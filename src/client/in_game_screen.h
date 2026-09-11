@@ -6,6 +6,7 @@
 #include "entity_hitmask.h"
 #include "dialog.h"
 #include "entity_renderer.h" // equipped_visual (the worn-piece unit build_worn yields)
+#include "font_cache.h" // font_face - the floating readouts name the face they resolve their atlas from
 #include "graphics_settings.h"
 #include "inventory_dialog.h"
 #include "inventory_panel.h" // panel_item (the shared item-surface unit) + the static item tooltip
@@ -13,7 +14,9 @@
 #include "map_environment.h"
 #include "npc_dialogue_bar.h"
 #include "weather.h"
-#include "effect_player.h" // spell/combat effect playback (the spell-book preview)
+#include "effect_player.h" // spell/combat effect playback + effect_handle (the stoppable wind-up)
+#include "sound_manager.h" // voice_handle (the wind-up voice, stopped with the wind-up)
+#include "spell_book_dialog.h" // spell_book_entry (the rows the screen builds from the cache + spell_learned)
 #include "spell_player.h"  // the data-driven magic layer (spells composed from effect blocks)
 #include "minimap.h"
 #include "portrait.h"
@@ -23,6 +26,8 @@
 #include "light_field.h"      // the per-sprite sampling of the same emitters the light layer draws
 #include "light_source.h"
 #include "shadow.h"
+#include "status_icon_bar.h" // the status icon row above the action bar (+ its hover tooltip)
+#include "status_overlays.h" // the colour a status casts over the entity carrying it (spells.md 4.47)
 #include "sound_bindings.h" // what plays each sound (creature/action, weapon class, named events)
 #include "tile_atlas.h"
 #include "tile_variant.h"
@@ -33,6 +38,7 @@
 #include "shared/game/map_file.h"
 #include "shared/game/pathfinding.h"
 #include "shared/game/player.h"
+#include "shared/game/relationship.h" // combatant_identity - what the nameplate/cursor resolve against
 #include "shared/util/claude_testing.h"
 
 #include <span>
@@ -81,6 +87,71 @@ struct ground_item
 	std::string item_name;                 // internal name (title-cased for the Alt label)
 };
 
+// ONE ENTITY'S STATUS BODY OVERLAY, mid-fade (spells.md 4.47, and the user's 2026-09-06 "the status
+// tints should fade in and fade out"). The tint itself is stateless - resolved from the entity's live
+// status list every frame - but a FADE is not: it is a value that has to remember where it was, and it
+// has to outlive the status it belongs to, because the ebb happens after the status is gone.
+//
+// TWO THINGS END A STATUS AND THEY REACH THE CLIENT DIFFERENTLY, so the fade-out is driven by both:
+//
+//  - it RUNS OUT. The server told us remaining_ms when it applied, so the ramp can be ANTICIPATORY -
+//    `level` follows the countdown down and reaches 0 as the status ends, rather than only starting to
+//    ebb once the expiry message lands. The countdown copy here is aged locally for exactly that, and
+//    for nothing else: it is the "display hint for a countdown ring" handle_status_effects sanctions,
+//    never a timer that decides anything. The status is still dropped by the server's word alone.
+//  - it is REMOVED EARLY - Cancellation, Cure, death, a warp. There is no warning at all, so nothing
+//    can anticipate it. The status simply LEAVES the entity's list, `target` snaps to 0, and the same
+//    fall rate carries the colour off.
+//
+// Both cases run through one line of arithmetic (`level` easing toward `target`), which is why the
+// early removal needs no special case: it is the scheduled ramp with a target that arrived early.
+struct status_overlay_fade
+{
+	// The colour being painted, HELD AFTER THE STATUS IS GONE so the ebb has something to draw. Alpha 0
+	// with level 0 is "this entity has never had one", which is every entity most of the time.
+	color overlay{0, 0, 0, 0};
+	// HOW that colour is laid on, copied from the winning record for the same reason the colour is: the
+	// ebb outlives the status, so the model has to as well or a fading self-composite sheen would finish
+	// as an alpha wash.
+	status_tint_model model = status_tint_model::alpha;
+	// THE `replace` MODEL'S SIGNED PER-CHANNEL OFFSET, at full strength - the draw scales it by
+	// `overlay.a` and by `level`. Copied for the same reason everything else here is: the ebb runs after
+	// the record is gone, and an offset that reverted to zero mid-fade would snap the body back.
+	int offset_r = 0;
+	int offset_g = 0;
+	int offset_b = 0;
+	// DOES THE BODY STILL CAST ITS SHADOW. Unlike everything else on this struct it does NOT ride the
+	// fade: a shadow cannot be drawn 40% of the way, and cross-fading one would be a second treatment
+	// nobody authored. It flips with the winning record and flips back when the fade has fully ebbed,
+	// which is the same instant the rest of this struct is reset.
+	bool casts_shadow = true;
+	// HOW SOLID THE BODY IS at level 1 (opaque_body_alpha = untouched). The drawn alpha is interpolated
+	// between opaque and this by `level`, so the translucency arrives and leaves on the colour's ramp.
+	std::uint8_t body_alpha = opaque_body_alpha;
+	// THE RIPPLE (status_ripple), copied from the winning record for the same reason the colour and the model
+	// are: the ebb outlives the status, and a ripple dropped the instant the record went away would snap the
+	// body straight while it is still dissolving back. Only the veil's fade ever carries one - the loader
+	// refuses a ripple on any other model. It keeps no clock of its own: it waves on the ambient clock the
+	// trees sway on, phase-spread by entity id, so nothing here has to advance it.
+	status_ripple ripple;
+	// THE LIGHT the winning treatment throws (status_light), copied like everything else here so it ebbs out
+	// with the glow instead of going dark the instant the status leaves the list. gather_status_lights scales
+	// its intensity by `level`, which is what puts the light on the colour's own ramp.
+	status_light light;
+	int priority = 0;                // the winning status's priority, to decide a mid-fade swap
+	std::uint16_t status_id = 0;     // which status this colour came from (0 = none)
+	float level = 0.0f;              // 0 = invisible, 1 = the authored alpha. Multiplies overlay.a.
+	double fade_in_seconds = 0.0;    // the winning entry's authored ramps, copied so the ebb survives
+	double fade_out_seconds = 0.0;   // the status leaving the list (the authored value is gone with it)
+	// WHEN the winning status runs out, seeded ONCE from the packet's receipt time - an absolute deadline
+	// rather than a value stepped down per frame, for the reason status_icon_bar.h sets out: the frame
+	// loop caps and then DISCARDS its accumulator, so a subtracting countdown loses whole seconds across
+	// a hang and a status would fade early or outlive its fade.
+	std::chrono::steady_clock::time_point expires_at{};
+	bool timed = false;                // false = no countdown known: hold at full until the status leaves
+	std::uint32_t seeded_revision = 0; // which entity_status_effects the deadline was read from
+};
+
 // A remote entity the server streams into our interest area - a player OR a creature/npc - stored
 // polymorphically so the correct shared subclass drives its animation clock. is_creature selects the
 // renderer (creature_renderer vs player_renderer): display_id alone cannot, since display_id 0 is both
@@ -104,6 +175,42 @@ struct remote_entity
 	// feedback), so this exists for the agent journal and for whatever reads HP next, not for the HUD.
 	int hp = -1;
 	int max_hp = -1;
+	// A SERVER-DRIVEN WIND-UP (spell_cast_begin). While > 0 this entity is casting: it plays
+	// entity_action::spell_charge and the rune circle burns at its feet, for exactly the milliseconds the
+	// SERVER named on that message. The client holds no wind-up length of its own to fall back on, which
+	// is deliberate: only the server can know about a hasted cast. The effect is held BY HANDLE so the
+	// circle ends with the caster: a cast that is interrupted, or a caster who dies, warps or leaves view,
+	// must not leave one burning on empty ground (the same reason the local wind-up holds one).
+	double charge_seconds_left = 0.0;
+	effect_handle charge_effect = invalid_effect_handle;
+	// The entity's COMPLETE current status set as of the last entity_status_effects. REPLACED WHOLE every
+	// time and never merged: the message is the whole list, so an empty one means nothing is on them.
+	// It is the AURA'S ONLY OWNER (design/plans/spell_rendering.md D.4): the aura is read off this list
+	// every frame rather than registered anywhere, so it lives and dies with this record and warp, death
+	// and leaving view need no handling of their own. Sprite tint and overhead icons are still to come.
+	std::vector<hb::shared::net::active_status_entry> statuses;
+	// The BODY OVERLAY that set is currently painting, and how far along its fade is (spells.md 4.47).
+	// It lives on the entity for the same reason last_animation_step does - see that note: object ids are
+	// recycled, so a side map keyed by one outlives its entity and a new entity inheriting a retired id
+	// would inherit a half-faded tint with it. Here the fade dies with the record, exactly like the aura.
+	//
+	// TWO FADES, ONE PER LAYER (status_body_layer, spells.md 4.76): the winning TREATMENT, and the VEIL
+	// Invisibility lays over it. Two because the layers arrive, hold and ebb on their own clocks - an
+	// invisibility that breaks must dissolve back to a body that is still berserk, not blink its glow.
+	// BOTH DIE WITH THIS RECORD, and that is the whole of the conceal hand-off: when the server stops
+	// streaming this entity to a viewer, entity_vanished erases the record in the same pump, and every
+	// status visual - treatment, veil, aura, static and light - is gathered per frame off the live map, so
+	// none of them can outlive the body.
+	status_overlay_fade status_fade;
+	status_overlay_fade status_veil_fade;
+	// Bumped on every entity_status_effects for this entity. The fade re-seeds its countdown copy from
+	// the message when this moves, which is the only thing that distinguishes "the server just told us
+	// 4 s remain" from "we have been counting down locally for 4 s". See status_overlay_fade.
+	std::uint32_t statuses_revision = 0;
+	// When that message was TAKEN DELIVERY OF, which is what the fade's deadline is measured from. The
+	// revision says a fresh number arrived; this says when, and the two together are what let the fade
+	// hold an absolute deadline instead of a value it has to step down every frame.
+	std::chrono::steady_clock::time_point statuses_received_at{};
 	// Last animation STEP the footstep watcher saw, so it can fire on a CHANGE (update_footstep_sounds).
 	// It lives on the entity rather than in a side map keyed by object id: object ids are recycled by the
 	// server, and a side map outlived its entity on every removal path but one - so a new entity landing
@@ -135,6 +242,17 @@ struct cursor_pick
 	bool identifiable = false; // may show a nameplate (== id != 0)
 	bool attackable = false;   // may receive a swing right now (the permission verdict)
 	bool interactable = false; // may open a conversation
+};
+
+// How the LOCAL player's own sprite compares with whatever a cursor_pick found under the same point.
+// It is the ordering a click needs, and the reason it exists is that the self test used to run FIRST:
+// pointer_on_self's box is deliberately generous (~one tile wide, body+head tall), so any entity whose
+// art merely overlapped it - a creature standing directly NORTH, its head plainly clear of ours - was
+// swallowed into a pickup and could not be clicked at all.
+struct self_pick
+{
+	bool on_sprite = false;  // the point lands on our OWN pixel-perfect silhouette
+	bool hides_pick = false; // ...and we are drawn OVER the picked entity, so the eye sees us there
 };
 
 // The minimal in-world screen. It opens a persistent connection to the world server,
@@ -178,6 +296,11 @@ public:
 	// mark_local_player_dead - so the hook exercises the real death path instead of faking its result.
 	// False when the world link cannot carry the request (local test, or not entered yet).
 	[[nodiscard]] bool agent_debug_kill() override;
+	// Agent-bridge status body-visual preview: latch one statuses.json record on to the local body and
+	// hold it (empty name = release). It writes ONE pointer; the fade, the blend, the translucency and
+	// the draw are all the shipping path, which is the point - a preview that used a second draw would
+	// prove nothing about the one players see. See screen::agent_preview_status.
+	[[nodiscard]] bool agent_preview_status(std::string_view internal_name) override;
 	// Agent-bridge widget discovery: the open dialog windows FIRST (front to back, via dialog_manager)
 	// and then this screen's own HUD - the action-grid cells and the stance toggle - so the reported
 	// list is in the order handle_event resolves a click. The HUD rects are mapped out of the bar's
@@ -265,6 +388,10 @@ private:
 		int streak_index = -1; // >= 0 = a falling rain streak, drawn by the weather at this index
 		int effect_index = -1; // >= 0 = a live effect-preview instance (effect_player), in the air
 		int spell_index = -1;  // >= 0 = a live spell projectile/impact (spell_player), in the air
+		// >= 0 = ONE STATUS AURA on an entity, as an index into m_status_auras. It is a separate renderable
+		// from the entity itself so it can take tie 0 - the ground/decal layer entities draw in FRONT of -
+		// which is what makes the ring sit under the player instead of over them.
+		int aura_index = -1;
 		// Tie-break for co-located spell layers: the authored layer index, so a multi-layer impact draws
 		// in the order spells.json lists it. Sort stability alone is NOT enough - a volley pushes
 		// shot-major (shot0-L0, shot0-L1, shot1-L0, ...) so layers interleave by shot, and a one_per_tile
@@ -282,10 +409,127 @@ private:
 		// a vector because a draw_item is sorted every frame and a container member would be copied on
 		// every swap.
 		int worn_index = -1;
+		// ILLUSION'S APPEARANCE SWAP (world.db 0106 `masks_identity`): true when `entity` no longer points
+		// at the streamed body at all but at a stand-in from m_disguise_pool wearing the LOCAL player's
+		// look. Carried as a flag rather than inferred, because the worn-gear resolve below has to answer
+		// "whose equipment" and the stand-in keeps the real entity's id - so a lookup by id would hand
+		// back the gear the disguise is meant to hide.
+		bool disguised = false;
 		int shadow_source = celestial_shadow_source; // index into the controller's emitters, or celestial
 		// strength 0 by default, which is also how "this renderable casts nothing" is carried - a ground
 		// item and a rain streak never resolve a caster point, so they never get a projection
 		shadow_projection shadow_cast{0.0f, 0.0f, 0.0f};
+		// THE STATUS OVERLAY this entity draws, already resolved to a single colour (spells.md 4.47).
+		// ALPHA 0 IS "none", which is every renderable that is not an entity and every entity carrying no
+		// overlaying status. It is carried as a colour rather than an index into a pool - the pattern the
+		// worn list and the auras use - because a colour IS four bytes: the pool would cost an int of
+		// exactly the same width, plus an indirection, plus a container to keep alive.
+		//
+		// Resolved once in build_draw_items rather than at the draw, for the same reason worn_index is:
+		// resolving it means a cache lookup per status per entity, and the entity's status set is not
+		// reachable from a draw_item at all - the draw sees the entity, not the record holding it.
+		color status_tint{0, 0, 0, 0};
+		// WHICH DRAW MODEL lays it on (status_overlays.h, status_tint_model). Carried per item because two
+		// entities on screen can be under different statuses, and therefore different models, in the same
+		// frame - so this cannot be read once for the frame.
+		status_tint_model status_tint_mode = status_tint_model::alpha;
+		// THE `replace` MODEL'S OFFSET, already scaled through the record's strength and the fade - the
+		// draw applies it and does no arithmetic of its own. Three ints rather than a colour because the
+		// values are SIGNED: a colour cannot carry the -50 that pulls 1999's frozen red down.
+		int status_offset_r = 0;
+		int status_offset_g = 0;
+		int status_offset_b = 0;
+		// Does this entity cast its projected shadow this frame (statuses.json `casts_shadow`; 1999 drops
+		// it for an invisible body, Game.cpp:8615). Read by the SHADOW pass, which runs long before the
+		// body draw, which is why it is resolved on to the item rather than looked up down there.
+		bool status_casts_shadow = true;
+		// HOW SOLID THE ENTITY IS DRAWN, already resolved through the fade (spells.md 4.50 item 20).
+		// opaque_body_alpha is "untouched", which is every renderable that is not an entity and every
+		// entity carrying no translucent status. It MULTIPLIES with the corpse fade rather than replacing
+		// it, so an invisible player who dies still fades out to nothing. Since 4.76 it is BOTH layers'
+		// alphas multiplied - the winning treatment's own (no record authors one today) and the veil's.
+		std::uint8_t status_body_alpha = opaque_body_alpha;
+		// THE VEIL'S SHARE OF THAT, alone - the translucency the Invisibility layer contributes. Carried apart
+		// because it is the one translucency that also scales the TREATMENT: the veil dissolves the treated
+		// body as a whole, where a treatment's own body_alpha deliberately does not (resolve_status_body, and
+		// the body draw). opaque_body_alpha on every entity with no veil.
+		std::uint8_t status_veil_alpha = opaque_body_alpha;
+		// THE VEIL'S RIPPLE (spells.md 4.80), already resolved through its fade: `pixels` is the authored reach
+		// scaled by the veil's level, so a status arriving never waves a body that is still solid. Disabled on
+		// every renderable that is not an entity and on every entity with no rippling veil, which is the whole
+		// of the draw's test apart from the Graphics toggle, asked at the draw.
+		status_ripple status_veil_ripple;
+	};
+
+	// THE STATUS AURA: a looping ring under an entity for as long as the server says the status is on it
+	// (design/plans/spells.md 4.39, spell_rendering.md D.4). It is deliberately NOT an effect_player
+	// instance, and that is structural rather than a preference:
+	//
+	//  - an instance's position is fixed at spawn, so it cannot follow a walking entity (it only LOOKS
+	//    like it follows a caster because a caster is rooted);
+	//  - effect_player has exactly two lifetimes, play-once and a fixed 5 s loop. There is no
+	//    "loop until stopped", and pacing a 17-frame sheet across a 60 s buff is a slideshow;
+	//  - an instance with no owner outlives the entity it belongs to - the leak D.4 exists to design out.
+	//
+	// So the draw is STATELESS, read straight off the entity's held status set at its CURRENT position,
+	// with the frame index taken from a GLOBAL clock. Nothing is registered, nothing has a lifetime, and
+	// warp / death / leaving view need no handling at all: the set lives and dies with the entity record.
+	// Ten shielded players pulsing in unison is not a compromise - it is what the original did, and it
+	// reads as one status rather than ten.
+	struct status_aura_art
+	{
+		int frame_start = 0;
+		int frame_count = 1;
+		double frame_ms = 70.0;
+		effect_player::blend_mode blend = effect_player::blend_mode::additive;
+		// HOW FAR DOWN this sheet is pushed so its lowest ink reaches the ground the entity stands on -
+		// 0 for every sheet that already reaches it, which is three of our four. Measured once, in
+		// aura_art_of, from the sheet's own frames; see the comment there for why it is a floor and not
+		// an alignment.
+		int ground_offset_y = 0;
+		// HOW FAR ACROSS, so the sheet's ink straddles the entity rather than sitting beside it. The two
+		// axes are DIFFERENT CLAIMS and neither generalises to the other: y is a floor (only a sheet that
+		// hovers entirely above its tile is moved), x is a centring (every sheet is moved so its ink
+		// column is the entity's). Measured once in aura_art_of; the comment there carries the evidence.
+		int center_offset_x = 0;
+		// THE SHEET'S LOWEST INK, in anchor space (negative = above the anchor). ground_offset_y is derived
+		// from it, and an OVERHEAD aura needs the raw number as well: where a ring is floored on to a line
+		// fixed by the tile, a cloud is pinned to a line that belongs to the ENTITY and so cannot be
+		// resolved here at all. Measured once, in aura_art_of, alongside the floor.
+		int ink_bottom = 0;
+	};
+	// One aura to draw this frame: whose feet it sits at, which sheet, and where that sheet's name lives.
+	struct status_aura_draw
+	{
+		const hb::shared::game::entity* subject = nullptr;
+		const status_aura_art* art = nullptr; // into m_status_aura_art (stable; never erased)
+		std::string_view effect_id;           // a view of that map's KEY, so nothing is copied per frame
+		// HOW FAR DOWN this sheet is pushed for THIS entity. It lives on the draw rather than on the art
+		// because the overhead anchor is measured off the entity's own silhouette, so two entities of
+		// different heights carrying one status get different numbers from the same sheet. A ground aura
+		// simply copies the art's cached floor into it, so the draw reads one field either way.
+		int offset_y = 0;
+		// THE AUTHORED COLOUR-MOD FOR THIS RING, resolved from data/statuses.json when the aura was
+		// pushed. Empty on every status but one that SHARES its sheet with another and is told apart by
+		// hue (Absolute Magic Protection borrows Magic Protection's ring). Resolved here rather than at
+		// the draw so the per-frame path does no map lookup and reads one optional either way.
+		std::optional<color> tint;
+		// HOW MUCH OF THE BODY IS THERE for this ring to belong to (spells.md 4.79): the veil's alpha, so an
+		// invisible body's rings fade with it exactly as its treatment does, times a retired corpse's fade.
+		// Opaque on every body carrying neither.
+		std::uint8_t alpha = opaque_body_alpha;
+	};
+	// One body's static electricity this frame (statuses.json "static"). Gathered in the same walk as the
+	// auras and drawn apart from them - after the light layer, not in the depth-sorted pass
+	// (draw_status_statics says why) - so it takes no draw_item.
+	struct status_static_draw
+	{
+		const hb::shared::game::entity* subject = nullptr;
+		bool is_player = false;            // which hit masks measure its height (see push_status_auras)
+		const static_spec* spec = nullptr; // into m_status_overlays, loaded once and never erased
+		// 0..1, the SAME fade the body's rings take (status_aura_draw::alpha), so an invisible body's sparks
+		// dissolve with it (spells.md 4.79). A corpse carries no static at all (push_status_auras).
+		double strength = 1.0;
 	};
 
 	// The sun/moon caster, which is not in the emitter list as a shadow source: the celestial pair are
@@ -317,6 +561,94 @@ private:
 	// Gathers every renderable within the render radius and depth-sorts it into m_draw_items. Call once
 	// per frame BEFORE either consumer below - both read the list, neither builds it.
 	void build_draw_items(double extra_seconds);
+	// One entity's status auras, pushed into this frame's list as renderables of their own. Every status
+	// the entity holds is resolved through the content cache; a status the cache does not carry, or one
+	// whose row names no aura art (display_id ""), contributes nothing. `band` mirrors the entity's own
+	// draw band so the ring never floats out of the plane the body is in.
+	//
+	// This is also where the GROUND/OVERHEAD split is applied, because both halves of it need the entity:
+	// the vertical offset (an overhead aura is measured off this entity's silhouette) and the depth tie
+	// (a ring goes UNDER the body at tie 0, a cloud OVER it at the air tie). `is_player` picks which set
+	// of hit masks the silhouette is measured from - a player put through the creature masks measures
+	// some other creature's art.
+	//
+	// `fade_alpha` is HOW MUCH OF THE BODY IS THERE - the veil's alpha times a retired corpse's fade - and it
+	// scales every ring and spark pushed for it (spells.md 4.79: "Fade status rings and sparks"). The status
+	// light is the one visual it does not reach, because the light is the ground's, not the body's.
+	void push_status_auras(const hb::shared::game::entity& subject, bool is_player,
+	                       std::span<const hb::shared::net::active_status_entry> statuses, int band,
+	                       std::uint8_t fade_alpha, std::vector<draw_item>& items);
+	// The aura's art, resolved once and memoized. nullptr when effects.json does not know the id - which
+	// is the same "show nothing rather than guess" answer an unresolved content id gets everywhere else.
+	[[nodiscard]] const status_aura_art* aura_art_of(const std::string& display_id,
+	                                                 std::string_view& out_key);
+	// ONE aura at its depth slot: the sheet's current global frame, at the entity's live foot point.
+	void draw_status_aura(renderer& target, const draw_item& item, double extra_seconds);
+	// EVERY GATHERED BODY'S STATIC ELECTRICITY, drawn AFTER the light layer's multiply so it reads at night as
+	// well as by day. `depth_lit_wanted` and `depth_view_tile_y` are the frame's own, so a spark behind a wall
+	// is cut by the same depth compare the lit effects' cores use.
+	void draw_status_statics(renderer& target, double extra_seconds, bool depth_lit_wanted,
+	                         int depth_view_tile_y);
+	// ONE ENTITY'S OVERLAY FADE ON ONE LAYER, advanced by this frame (spells.md 4.47, 4.76). It resolves the
+	// status set to a single record on `layer` - each status goes id -> content cache -> internal_name ->
+	// statuses.json, a record on the other layer is skipped, and the HIGHEST PRIORITY left wins outright,
+	// because flat colours do not blend and two laid over one another read as neither status - then eases
+	// `fade.level` toward it. It is called once per layer per entity, so the veil (Invisibility) and the
+	// winning treatment (Berserk, say) each hold a fade of their own. The cache lookup is what makes
+	// any of it resolvable: the wire carries a bare integer and nothing else can say what it is.
+	// `revision` is the entity's statuses_revision, which is how the countdown copy knows a fresh
+	// remaining_ms has arrived rather than continuing to age the one it had. `dead` is the entity's corpse
+	// marker: on a dead body a layer whose status has left the set is dropped AT ONCE instead of ebbing, so a
+	// corpse shows only what the server's post-death set still carries (spells.md 4.79).
+	void advance_status_overlay(std::span<const hb::shared::net::active_status_entry> statuses,
+	                            std::uint32_t revision,
+	                            std::chrono::steady_clock::time_point received_at, status_body_layer layer,
+	                            bool dead, status_overlay_fade& fade, double step_seconds) const;
+	// The colour that fade paints RIGHT NOW - the held overlay with its alpha scaled by `level`. Alpha 0
+	// means "draw nothing", which is both "no status" and "the ebb has finished".
+	[[nodiscard]] static color status_tint_of(const status_overlay_fade& fade);
+	// THE `replace` MODEL'S OFFSET RIGHT NOW - the held triple scaled by the record's own strength
+	// (`overlay.a`) and by `level`. All zero means "shift nothing", which is every model but `replace`
+	// and every entity carrying no status. Three out-parameters rather than a returned colour because
+	// the values are SIGNED and a colour cannot hold a negative channel.
+	static void status_offsets_of(const status_overlay_fade& fade, int& out_r, int& out_g, int& out_b);
+	// HOW SOLID THE BODY IS DRAWN right now - opaque eased toward the winning record's authored
+	// body_alpha by the same `level` the colour rides, so an Invisibility dissolves in over its fade
+	// instead of the body blinking to translucent the instant the status lands (spells.md 4.50 item 20).
+	// Returns opaque_body_alpha whenever no translucent status is on the entity, which is the common case.
+	[[nodiscard]] static std::uint8_t status_body_alpha_of(const status_overlay_fade& fade);
+	// ONE BODY'S TWO LAYERS, resolved on to its draw item (spells.md 4.76): the treatment's colour, model and
+	// offsets, a shadow either layer can take away, and a body alpha that is both layers' multiplied - with
+	// the veil's share carried apart, because it is the one translucency that scales the treatment too.
+	static void resolve_status_body(draw_item& item, const status_overlay_fade& treatment,
+	                                const status_overlay_fade& veil);
+	// THE KEY AUDIT. Every table the client keys on a status's internal_name - data/statuses.json's body
+	// treatments and status_icon_bar's icon bindings - checked against the status names the content cache
+	// actually holds, with one warning per key that matches none.
+	//
+	// IT EXISTS BECAUSE THE FAILURE IS SILENT. A record under a key no status carries is never found, and
+	// "this status authors no treatment" is a legitimate, common answer - so a misspelled key produces
+	// exactly the same pixels as a status nobody has authored yet, and nothing anywhere reports it. That
+	// is not hypothetical: data/statuses.json authored invisibility's translucency under `invisibility`
+	// while world.db's status_effects row 13 is named `invisible`, the model was correct, and it shipped
+	// drawing nothing because nothing was ever looking it up. One line at boot would have caught it the
+	// first time the client entered the world.
+	//
+	// IT RUNS ONCE PER CACHE REBUILD, not once per frame and not once per run: the status catalogue is
+	// server content that arrives in the world-enter handshake and can be pushed again live, so a rename
+	// on the server can introduce (or clear) a drift mid-session. `m_status_key_audit_generation` is the
+	// watermark, and the cache being non-empty is the readiness test - an audit against a cache that has
+	// not arrived yet would report every key in the file.
+	void audit_status_key_bindings();
+#ifdef DEF_CLAUDE_TESTING
+	// The held preview's own ramp, standing in for advance_status_overlay on the local body while a
+	// preview is latched - on the ONE LAYER the previewed record resolves on, so the other layer keeps
+	// reading the server's list and a previewed Invisibility can be looked at over a real Berserk. It
+	// seeds the same fields the real resolution seeds and eases `level` toward 1
+	// at the record's own fade_in - so what is on screen is the shipping fade with the shipping colour,
+	// and only the SOURCE of the winning record differs.
+	void advance_status_preview(status_overlay_fade& fade, double step_seconds) const;
+#endif
 	// The SHADOW FIELD, drawn from that list. It goes into the LIGHT buffer, not the world: a shadow is
 	// the absence of light, not dark paint on the ground, and only a shadow that removes a specific
 	// light's contribution can be filled back in by a different light standing over it.
@@ -359,17 +691,28 @@ private:
 	// frame's interpolation offset because the bugs are DRAWN at that instant, and a pure position
 	// function is only a single source of truth if both callers pass it the same time.
 	void gather_firefly_lights(double extra_seconds);
+	// Every treated body's authored LIGHT (statuses.json "light", status_light) - berserk's warm pool - so the
+	// light layer lifts the dark where that body stands instead of burying its glow. Rides the body's fade.
+	void gather_status_lights(double extra_seconds);
 	// Overlays a player's worn equipment on the body (over the same foot anchor). Takes the already-resolved
 	// world models (build_worn output) so the caller resolves them once and shares the list with the under pass.
 	// `alpha` fades the gear with the body, so a fading corpse keeps what it was wearing.
+	//
+	// `self_composite` non-null runs the SELF-COMPOSITE variant instead: each piece's own art added back
+	// over itself in that colour, per piece and in draw order, so the status sheen reaches the gear without
+	// a hidden piece ghosting through the one over it (entity_renderer, the self-composite draws).
 	void draw_player_equipment(const hb::shared::game::entity& subject,
 	                           std::span<const equipped_visual> worn, int x, int y,
-	                           std::uint8_t alpha = entity_opaque_alpha);
+	                           std::uint8_t alpha = entity_opaque_alpha,
+	                           const color* self_composite = nullptr);
 	// Draws the behind-the-body equipment (a cape when facing the camera) BEFORE the body, so the body then
-	// occludes it. Same worn list as draw_player_equipment; the two bracket the body draw.
+	// occludes it. Same worn list as draw_player_equipment; the two bracket the body draw. `self_composite`
+	// as above - and this is the call that must run BEFORE the body, so the body's own opaque blit wipes the
+	// sheen off the part of the piece it covers and only the visible sliver keeps it.
 	void draw_player_equipment_under(const hb::shared::game::entity& subject,
 	                                 std::span<const equipped_visual> worn, int x, int y,
-	                                 std::uint8_t alpha = entity_opaque_alpha);
+	                                 std::uint8_t alpha = entity_opaque_alpha,
+	                                 const color* self_composite = nullptr);
 	// Resolves a worn-item snapshot to the world models to overlay (skips pieces with no model pak).
 	std::vector<equipped_visual> build_worn(std::span<const panel_item> equipped) const;
 	// The worn list an item's worn_index points at, or an empty span for anything that has none.
@@ -417,14 +760,96 @@ private:
 	// The horizontal scale from the 640-logical world view to the (possibly wider) UI width, so world-anchored
 	// overlays (nameplates, damage numbers) sit over their entity in widescreen. Identity at 4:3 / letterbox.
 	[[nodiscard]] float overlay_scale() const;
+	// The scale every WORLD-ANCHORED text draw takes - overhead names, say bubbles, cast announcements,
+	// floating damage numbers, ground-item labels. It is the world composite's own world-px -> UI-px
+	// factor for the live camera zoom (graphics_settings.h, world_text_scale), so a label is a world
+	// object: it shrinks and slides with the sprite it belongs to, and every gap, pitch and rise around
+	// it is a world distance rather than a fixed on-screen one. UI text never sees this.
+	[[nodiscard]] float world_text_scale() const;
 	// Whether ground-item name labels are currently shown (hold mode: while Alt is held; toggle mode: latched).
 	[[nodiscard]] bool ground_names_visible() const;
 	// Draws the Alt-revealed name label above each in-view ground tile (top item, ellipsis if stacked).
 	void draw_ground_item_labels(renderer& target);
+	// WHICH OF A TARGET'S THREE COLUMNS a floating readout belongs to. A spell's footprint has two parts
+	// that must not read alike: the impact tile pays the full roll, the tiles around it pay
+	// spell_outcomes.splash_damage_pct of it. The DIRECT figure keeps the centre column over the head -
+	// unchanged in position and in size from before splash existed - and a SPLASH figure is pushed clear
+	// to one side in a smaller face (user, 2026-09-07: *"when we deal splash damage, we should indicate
+	// them on the left/right of the damage column above the entities head"*, *"Smaller font"*).
+	//
+	// The three columns stack INDEPENDENTLY: they are separated horizontally, so a splash figure has no
+	// reason to climb over a direct one, and a direct hit's column behaves exactly as it always did.
+	enum class readout_column : std::uint8_t
+	{
+		centre, // a direct hit, and every melee blow and pool change there has ever been
+		left,
+		right
+	};
+	// WHICH FACE AND WHAT SIZE one floating readout draws at. It exists because three passes must agree on
+	// the answer - the draw, the column's height measurement, and the side column's width measurement -
+	// and the first two were already two copies of the same branch before splash added a third.
+	struct readout_style
+	{
+		font* base = nullptr;              // the pinned face; its line height is the pre-scale measurement
+		font_face face = font_face::body;  // what the draw pass resolves its atlas from
+		double scale = 1.0;                // pre-world-scale multiplier applied to that face
+	};
+	// The face/size choice for one readout: `amount` and `has_label` pick the tier exactly as they always
+	// have, then `splash` shrinks it. See damage_number_splash_scale for the floor that keeps the smallest
+	// splash figure at a size the user has already had to have raised once.
+	[[nodiscard]] readout_style damage_number_style(int amount, bool has_label, bool splash) const;
 	// Ages the floating damage numbers (rise + fade) and drops expired ones.
 	void update_damage_numbers(double step_seconds);
-	// Spawns a floating damage number rising from a foot world position (combat outcome / debug trigger).
-	void spawn_damage_number(int amount, double foot_world_x, double foot_world_y, bool is_heal = false);
+	// Spawns a floating damage number rising from a world position (combat outcome / debug trigger).
+	// `anchor_id` is the object the readout belongs to - it is what the column is keyed on, so two blows on
+	// one target stack instead of piling on the same pixels.
+	// TWO ANCHORS pass through `foot_world_y`, and the CALLER picks which: the silhouette top for damage,
+	// and the entity's render centre for a POOL change (a heal). Both then rise by the same gap and curve,
+	// so the difference is purely where the column starts (user, 2026-09-06).
+	// ALWAYS DIRECT (the centre column): the two producers that reach it are a melee swing and the local
+	// player's own pool push, and neither has a splash footprint to be part of.
+	void spawn_damage_number(std::uint32_t anchor_id, int amount, double foot_world_x, double foot_world_y,
+	                         bool is_heal = false);
+	// Where a NEW readout of `height` on this target starts, in pre-world-scale logical px above the head
+	// gap: the LOWEST row a readout that tall would not overlap where the live numbers on the same anchor
+	// stand right now. Occupancy, not liveness - a number rises over its life and frees the row it spawned
+	// on, so consecutive blows keep landing at the head while simultaneous ones still form a column.
+	// Measuring their real heights (rather than multiplying a row count by one assumed pitch) is what keeps
+	// a MIXED column honest - a prominent figure and a low one differ in height.
+	// PER COLUMN: only readouts in the SAME column are tested. The three columns are separated
+	// horizontally, so a splash figure never has to climb over a direct one, and the centre column's
+	// behaviour is bit-for-bit what it was before the side columns existed.
+	[[nodiscard]] float next_damage_stack_offset(std::uint32_t anchor_id, readout_column column,
+	                                             float height) const;
+	// One readout's own line height in the same units: the face and size the draw pass will pick for this
+	// amount, MEASURED off that font rather than derived from the scale factors by hand.
+	[[nodiscard]] float damage_number_height(int amount, bool has_label, bool splash) const;
+	// Half the width of ONE readout in the same pre-world-scale logical px, measured off the base face so
+	// it is a world measurement like the height and holds at every zoom. The side columns are placed from
+	// it: a splash figure is pushed out by half an assumed direct figure plus half of its own.
+	[[nodiscard]] float damage_number_half_width(std::string_view text, const readout_style& style) const;
+	// WHICH SIDE a new splash readout takes, and how far out. It picks the side whose column is free
+	// LOWEST (ties to the left), which alternates left/right under simultaneous arrival with no toggle to
+	// keep and no per-target state to clean up, and returns to whichever side has already been vacated.
+	// The pair it fills in is the column and the centre-to-centre distance, both fixed for life at spawn.
+	void place_splash_readout(std::uint32_t anchor_id, std::string_view text, const readout_style& style,
+	                          float height, readout_column& column, float& side_offset) const;
+	// The spell twin: a figure tinted by its payload's ELEMENT, or a `label` ("Resisted") drawn where the
+	// figure would be - in the neutral word ink, never the element's (spells.md 4.75). Separate from the
+	// plain overload so a melee blow cannot accidentally acquire an element, and so the resist readout has
+	// one place that decides what it says.
+	// `from_spell` (spell_hit.spell_id != 0, carried on the impact) is what lets `element` tint the figure
+	// at all. The readout gate also sends a LABEL or a SPLASH here on its own, and such a readout keeps the
+	// melee ink unless the flag says a spell made it - never inferred from the element, since 0 is Magic.
+	// `is_heal` decides the WORDING ("+N" against "-Npts") and is tested before any ink: a heal is green
+	// whatever element its spell carries. A spell heal used to read "-17pts" because this producer never
+	// set the flag that the melee one did.
+	// `splash` is the wire's own spell_hit.splash and is the ONLY thing that puts a readout in a side
+	// column: melee and pool changes never reach here, and nothing about a spell's beats or element could
+	// answer the question (protocol.h states why it is on the wire rather than derived).
+	void spawn_spell_number(std::uint32_t anchor_id, int amount, double foot_world_x, double foot_world_y,
+	                        bool from_spell, hb::shared::game::damage_element element, std::string label,
+	                        bool is_heal = false, bool splash = false);
 	// IDENTIFY: the topmost streamed entity - player or creature, living or DEAD - whose pixel-perfect
 	// silhouette the logical point lands on, within the hit margin, with both verdicts (attackable /
 	// interactable) resolved on it. `id` is 0 when nothing is there. This is the ONLY hit test in the
@@ -438,14 +863,35 @@ private:
 	// TARGET: whether the player may swing at this streamed entity right now. Consults the SHARED
 	// permission rule (attack_permission_of, so the client's affordance and the server's damage gate can
 	// never disagree), the entity's kind - a player and a creature flatten to different identities, and
-	// getting that wrong drops the criminal/engagement rules silently - the no-damage zone, and the
-	// force-attack latch. A corpse is never a target. Drives the cursor, the click gate and the hold-repeat.
-	// It also carries the one CLIENT-ONLY rule on top of the shared verdict: any PLAYER target needs the
-	// force modifier (the 1999 input gate), which only ever narrows what the client asks for.
+	// getting that wrong drops the criminal/engagement rules silently - the no-damage zone, and safe
+	// attack mode. A corpse is never a target. Drives the cursor, the click gate and the hold-repeat.
+	// It also carries the one CLIENT-ONLY rule on top of the shared verdict: any PLAYER target needs safe
+	// attack mode OFF (the 1999 input gate), which only ever narrows what the client asks for.
+	//
+	// MELEE ONLY, and structurally so: every one of its consumers is unreachable while a spell is armed
+	// (cursor_frame returns the cast frame before it reads the pick, and both mouse buttons return out of
+	// handle_event into cast_armed_spell / cancel_armed_cast before they read `attackable`). So it takes
+	// melee_safe_attack_armed() and a held Ctrl still opens an ally to a swing.
 	[[nodiscard]] bool attackable_target(const remote_entity& remote) const;
-	// Whether the force modifier is on: the latched Ctrl+A mode, or Ctrl held as its immediate alias.
-	// Single source for the cursor affordance, the click gate and attack_request.ctrl_attack.
-	[[nodiscard]] bool force_attack_armed() const;
+	// SAFE ATTACK MODE, sampled right now (spells.md 4.58). TRUE means allies and the caster are
+	// PROTECTED - the cautious value - which is the reverse of the force_attack_armed() this replaced.
+	//
+	// TWO SAMPLERS, BECAUSE CTRL IS PHYSICAL COMBAT ONLY (user rule, 2026-09-07). They are deliberately
+	// two named accessors rather than one with a bool parameter, so a call site says which rule it takes
+	// without anyone having to open the accessor to find out:
+	//
+	//   melee_safe_attack_armed() = game.safe_attack && !ctrl_down   the latch, Ctrl as a one-swing override
+	//   spell_safe_attack_armed() = game.safe_attack                 the latch ALONE; a held Ctrl does nothing
+	//
+	// A player therefore turns safe mode off with Ctrl+A and casts on themselves or an ally with no
+	// modifier held. Holding Ctrl to self-cast was the complaint that produced this split: Ctrl is the
+	// melee momentary override and nothing else.
+	//
+	// Both read game_settings::safe_attack, which is PERSISTED and now starts OFF (2026-09-08), so out of
+	// the box both return false and neither an ally swing nor a self-cast asks for anything. Nothing about
+	// the two rules moved - only where the value lives and what it starts as.
+	[[nodiscard]] bool melee_safe_attack_armed() const;
+	[[nodiscard]] bool spell_safe_attack_armed() const;
 	// Whether a swing would be no-op'd by the zone: the whole map's damage flag, or a no-damage pad under
 	// either party. The server is the real authority; this keeps the cursor and the click honest.
 	[[nodiscard]] bool zone_blocks_damage(const hb::shared::game::entity& target) const;
@@ -458,6 +904,13 @@ private:
 	// Local death: start the dying animation, freeze input, and drop any in-flight move/attack/pickup so the
 	// player holds still until revive. Idempotent (guards on m_player_dead).
 	void mark_local_player_dead();
+	// ...and its inverse: the server says WE are alive again. The local dead state follows the
+	// authoritative status, not the side effect of a teleport - a resurrection cast on our corpse stands us
+	// up WHERE WE FELL (no warp at all), so a client that only cleared the flag in apply_warp sat behind the
+	// "You have died" window while its own hp bar showed it alive. Stands the body up, closes that window
+	// and takes a standing resurrection offer with it. Idempotent (guards on m_player_dead); the warp-home
+	// Revive path still clears through apply_warp at the fade midpoint, and is deliberately untouched.
+	void mark_local_player_revived();
 
 	// --- combat / world audio (data-bound via sound_bindings) ---
 	// Plays a sound at an entity's tile centre, so the mixer pans and attenuates it against the
@@ -478,6 +931,15 @@ private:
 	                        const hb::shared::game::entity* attacker,
 	                        const hb::shared::game::entity* target, const remote_entity* attacker_remote,
 	                        const remote_entity* target_remote);
+	// A spell hit's RECOIL SOUNDS, on 1999's damage-motion frames: the hand-attack thud on frame 4 and the
+	// target's own voice (a creature's grunt, or the pain voice for a player's sex) on frame 5, counted in the
+	// target's hit-action frames from the moment its recoil starts. Called wherever the impact queue starts a
+	// recoil: every recoil drops what the target's previous one had still to play (1999 restarted the motion),
+	// and only a spell's that the target survives schedules a new pair (pending_impact::hit_sounds).
+	void restart_recoil_sounds(const hb::shared::game::entity& target, bool target_is_creature, bool with_sounds);
+	// Counts the scheduled recoil sounds down and plays each on its frame. A target that has died or left the
+	// stream first is dropped unplayed: a kill sounds its dying voice, never the recoil's.
+	void update_recoil_sounds(double step_seconds);
 	// Per-step footfalls: watches each visible entity's animation frame and fires on the frames the
 	// original used, since nothing else in the client observes a frame CHANGE.
 	void update_footstep_sounds();
@@ -497,7 +959,76 @@ private:
 	void face_cursor(int screen_x, int screen_y);
 	// Pathfind from the player's current tile to (tile_x, tile_y) and adopt the result; the player then
 	// walks it one tile per step. Clears the path when no step is possible.
+	//
+	// DELIBERATELY HONEST ABOUT ITS ARGUMENT: Illusion Movement's mirror is applied at the CALL SITES
+	// that represent player INTENT (illusion_mirror_goal), never in here. Only a ground click and the
+	// held drag-repath are the player choosing a destination; a chase-to-attack, a walk-to-talk and the
+	// re-path after a move_reject all name a tile the game has already decided on, and inverting one of
+	// those would walk the player away from the tile the server just corrected them onto.
 	void issue_move_to(int tile_x, int tile_y);
+
+	// --- ILLUSION (spells.md 4.50 items 25-28) - both halves read the LOCAL player's own status set ---
+	//
+	// Is a status carrying `flag` live on the local player right now? The flag is a column of the status
+	// CACHE row (protocol.h status_effect_cache_row), so a status the cache cannot resolve contributes
+	// nothing rather than a guess - the same rule the character sheet's defence sum follows.
+	[[nodiscard]] bool local_status_flag_active(
+		std::uint8_t hb::shared::net::status_effect_cache_row::* flag) const;
+	// Illusion #80 / Mass Illusion #90: while this holds, every OTHER entity's NAMEPLATE reads as the
+	// local player's own faction. See viewed_identity_of for exactly how far the lie reaches.
+	[[nodiscard]] bool illusion_disguises_factions() const
+	{
+		return local_status_flag_active(&hb::shared::net::status_effect_cache_row::disguises_factions);
+	}
+	// Illusion Movement #77 / Mass #95: while this holds, a walk goal the PLAYER chose is mirrored
+	// through the player. This is the client input transform world_runtime.h:1211 states the server
+	// cannot enforce - a move_request carries a tile, never the input that picked it.
+	[[nodiscard]] bool illusion_inverts_movement() const
+	{
+		return local_status_flag_active(&hb::shared::net::status_effect_cache_row::inverts_movement);
+	}
+	// Illusion #80 / Mass Illusion #90 (world.db 0106 `masks_identity`): while this holds, every OTHER
+	// PLAYER is drawn wearing the LOCAL player's own appearance and gear, and their nameplate name line
+	// reads the masked placeholder instead of who they are. See disguised_body for the swap and
+	// draw_entity_overlays for the name.
+	[[nodiscard]] bool illusion_masks_identity() const
+	{
+		return local_status_flag_active(&hb::shared::net::status_effect_cache_row::masks_identity);
+	}
+	// The stand-in body a disguised remote PLAYER is drawn from: `subject`'s pose (tile, slide, facing,
+	// action and animation clock) wearing the LOCAL player's appearance. `slot` indexes m_disguise_pool,
+	// which owns the copies for the frame - build_draw_items hands out consecutive slots.
+	//
+	// THE APPEARANCE IS READ LIVE, WHICH DIVERGES FROM 1999 ON PURPOSE. _SetIlusionEffect
+	// (reference/original/Client/Game.cpp:22499) SNAPSHOT the source's look once, when the status landed,
+	// because its source was an arbitrary entity handle that could walk out of view and stop being
+	// readable. Ours cannot: the source is always the viewer themself, who is by definition present and
+	// known every frame. Reading it live is strictly simpler - no snapshot to take, hold or invalidate -
+	// and it cannot go stale, so a victim who changes armour mid-illusion sees the crowd change with them
+	// instead of the disguise silently drifting off their real appearance.
+	[[nodiscard]] const hb::shared::game::entity* disguised_body(const hb::shared::game::player& subject,
+	                                                             std::size_t slot);
+	// Reflect a goal tile through the player: goal' = p + (p - goal). Returns the tile unchanged when no
+	// inverting status is live, so a call site reads as "the player asked for this" either way.
+	[[nodiscard]] hb::shared::game::tile_coord illusion_mirror_goal(
+		hb::shared::game::tile_coord goal) const;
+	// The identity another entity is DISPLAYED with: identity_of, plus Illusion's faction lie. Used by
+	// the nameplate and nothing else - see the definition for why the attack cursor stays honest.
+	[[nodiscard]] hb::shared::game::combatant_identity viewed_identity_of(
+		const hb::shared::game::entity& subject, bool is_player) const;
+	// THE TWO LINES OF THE HOVER NAMEPLATE, AS TEXT. Both the draw and the agent-bridge probe resolve
+	// through these rather than each building the string themselves - a probe that reported a plate the
+	// screen was not drawing would be worse than no probe, and there is no way to read a nameplate out of
+	// a screenshot to catch the drift.
+	//
+	// Line 1: a player's own name, a creature's localized kind name - or the masked placeholder when the
+	// viewer carries `masks_identity` and the subject is a player. Empty when nothing resolves.
+	[[nodiscard]] std::string plate_name_of(const remote_entity& remote) const;
+	// Line 2: the allegiance label - or 1999's "(Unknown)" when the viewer carries `disguises_factions`,
+	// in which case no relationship is computed at all. The caller picks the colour (name_color_unknown
+	// against the three relationship colours), because only the honest line has a relationship to tint by.
+	[[nodiscard]] std::string plate_allegiance_of(const hb::shared::game::entity& subject,
+	                                              bool is_player) const;
 	// When the current step's slide completes, start the next step of the planned path (re-pathing if
 	// the next tile became unwalkable). Idles when the path is exhausted.
 	void advance_along_path();
@@ -559,6 +1090,12 @@ private:
 	void journal_entity_equipment(std::uint32_t object_id, std::size_t worn_count);
 	void journal_entity_status(const hb::shared::net::entity_status_changed& status, bool is_self);
 	void journal_attack_event(const hb::shared::net::attack_event& event);
+	// Agent journal: the safe-attack byte a SWING just put on the wire, with the latch and the held Ctrl
+	// broken out beside it. attack_event is the server's echo and carries the outcome, never the mode the
+	// request asked for, so this is the only place the melee half of the mode is observable. Its cast
+	// counterpart is spell_release_sent (journal_cast_aim), which is what makes "Ctrl moves the swing's
+	// byte and not the cast's" assertable from two journal rows.
+	void journal_attack_request(std::uint32_t target_id, std::uint8_t attack_type, bool safe_attack);
 	// Agent journal (agent_journal.h): records the stance the player just switched TO. Only the paths
 	// that actually MOVE the pose locally call it (the un-networked fallback); the authoritative change
 	// is reported by journal_entity_status when entity_status_changed arrives for us.
@@ -579,9 +1116,16 @@ private:
 	// Agent journal: records a world click DROPPED because the armed spell is still winding up. A
 	// client.warnings event rather than a state one - nothing happened, and the point is that a caller
 	// (or a person) can see WHY nothing happened instead of concluding the cast path is broken.
-	// BOTH buttons swallow on that wind-up and share this one event type: `reason` is the closed set
-	// cast_ignored_charging (left - the cast/target) / cast_ignored_cancel_too_early (right - the cancel).
+	// LEFT-BUTTON ONLY now: `reason` is the closed set cast_ignored_aim_sent / cast_ignored_charging. The
+	// right button no longer swallows anything - it cancels (4.35 point 4), so `cancel_too_early` is gone.
 	void journal_cast_click_ignored(int screen_x, int screen_y, std::string_view reason);
+	// Agent journal: the AIM a spell release just put on the wire, next to the tile the cursor's own
+	// ground coordinate would have given. The two differ by one to two tiles whenever a body was clicked
+	// (its art stands north of its tile), so the pair is the whole evidence that an entity click aims at
+	// the entity rather than at the ground behind it - and that a bare-ground click still sends target 0
+	// with the cursor's tile untouched.
+	void journal_cast_aim(std::uint32_t target_id, hb::shared::game::tile_coord aim,
+	                      hb::shared::game::tile_coord cursor_tile, bool on_self);
 
 	// the debug overlays (grid/path/tints/overview), the free-cam, run latch, and the camera/minimap zoom now
 	// live in game_settings (m_context.game), the single source of truth shared by the Settings Debug tab and
@@ -752,8 +1296,15 @@ private:
 	// Sends a pickup attempt for a ground item (the server re-resolves the authoritative top on the tile).
 	void send_pickup_request(std::uint32_t ground_instance_id);
 	// Whether the cursor (logical 640x480 coords) is over the player's OWN character - its sprite box or its
-	// foot tile. A self-click initiates a pickup (it must NEVER fall through to a move/attack).
+	// foot tile. A self-click initiates a pickup. GENEROUS on purpose, so it is never the FIRST test a click
+	// runs: pair it with self_pick_at, which decides whether the box may beat what is actually drawn there.
 	[[nodiscard]] bool pointer_on_self(int logical_x, int logical_y);
+	// WHAT YOU CLICKED IS WHAT YOU SEE. Resolves the local player against `hit` (pick_at's verdict for the
+	// SAME point): our own pixel-perfect silhouette, tested with the same mask and margin every remote gets,
+	// and then the draw order - build_draw_items sorts by row then column, so the greater key is drawn last
+	// and is the one on screen where two silhouettes overlap. With nothing picked, hides_pick is true (there
+	// is nothing to lose to) and the caller falls back to the generous box unchanged.
+	[[nodiscard]] self_pick self_pick_at(int logical_x, int logical_y, const cursor_pick& hit);
 	// While the left button is held, re-select the action from what is under the cursor each frame (self ->
 	// pickup, enemy -> attack, ground -> move), so switching targets mid-hold switches the action. Only flips
 	// the mode flags; the per-mode update blocks do the throttled work.
@@ -781,6 +1332,11 @@ private:
 	// The same notice line, driven by a LOCAL event rather than a server code (the force-attack latch).
 	// Takes the lang.json id; the two share one text slot so a notice can never stack on a notice.
 	void show_local_notice(std::string_view lang_id);
+	// The same slot again, for a line the client COMPOSED rather than looked up whole - the Scan readout,
+	// which is a lang.json template with the target's name and its four numbers woven in. It takes its own
+	// duration because a reading is not a rejection: a refusal is over the moment you understand it, where
+	// four numbers have to be read.
+	void show_notice_text(std::string text, double seconds);
 	std::string m_notice_text;       // the current action-rejection notice (empty = none shown)
 	double m_notice_seconds = 0.0;   // remaining display time for m_notice_text
 	double m_grab_anim_timer = 0.0;  // grab-hand cursor animation clock (wraps every two frame intervals)
@@ -788,14 +1344,23 @@ private:
 	bool m_prev_alt_down = false;         // previous-frame Alt state, for toggle-mode edge detection
 	bool m_alt_click_since_press = false; // a mouse click happened during this Alt hold (so it was Alt+click,
 	                                      // e.g. a crit-attack, not a clean tap - suppresses the label toggle)
-	// FORCE ATTACK, a LATCHED mode toggled by Ctrl+A - the original's m_bForceAttack with its on/off event
-	// message (reference/original/Client/Game.cpp:25003-25011), not a held modifier. Two reasons it is a
-	// latch: a four-tile chase with Ctrl held is not a real input (both the queued attack and the
-	// hold-repeat used to drop their target the instant Ctrl was released mid-approach), and a held
-	// modifier is unreachable from the test bridge at all - screen_context::shift/ctrl/alt_down are
-	// overwritten every frame from SDL_GetModState (window.cpp), while a Ctrl+A key chord is deliverable.
-	// Held Ctrl stays an immediate alias for the convenience.
-	bool m_force_attack = false;
+	// SAFE ATTACK MODE, a LATCHED mode toggled by Ctrl+A - the original's safe-attack setting, not a held
+	// modifier. It is a latch because a four-tile chase with Ctrl held is not a real input: both the
+	// queued attack and the hold-repeat used to drop their target the instant Ctrl was released
+	// mid-approach. (The second reason once given for it - that a held modifier was unreachable from the
+	// test bridge, since screen_context::shift/ctrl/alt_down are overwritten every frame from
+	// SDL_GetModState in window.cpp - no longer holds: hb_modifiers latches a modifier ORed over the
+	// hardware state, and this split was verified through it. The chase argument is the one that stands.)
+	// Held Ctrl remains the momentary override, now meaning "unsafe for this one SWING"
+	// (melee_safe_attack_armed()) - and a swing is all it means: a cast reads this latch on its own
+	// (spell_safe_attack_armed()).
+	//
+	// THE LATCH ITSELF IS NO LONGER A MEMBER HERE. It moved to game_settings::safe_attack (the "game"
+	// section of client.json) because a member of this screen cannot outlive the screen: it was re-seeded
+	// from a literal every time the in-game screen was constructed, so every login threw the player's
+	// choice away and the user read that as the setting not being retained (2026-09-08). Nothing is
+	// mirrored back into a member here on purpose - one copy, in the settings struct, is what makes the
+	// loaded value the value the very first frame draws from.
 
 	// click-to-move: the remaining planned steps (excludes the tile the player is on), the index of the
 	// next one to step into, and the standing destination (kept so a held mouse can re-path toward the
@@ -811,9 +1376,6 @@ private:
 	// sheet's Level-Up pulse). m_hud_pulse rides 0..1 off the accumulating phase, driven in update().
 	double m_hud_pulse_phase = 0.0;
 	double m_hud_pulse = 0.0;
-	// client-side cooldown so the Escape recall cannot be spammed (counts down in update()); a press is ignored
-	// while > 0.
-	double m_recall_cooldown_seconds = 0.0;
 	dialog_manager m_dialogs;       // in-game dialog windows (Settings, Character, and the inventory)
 	portrait_compositor m_portrait; // the character head portrait drawn inside the HUD portrait ring
 	// the player's bag contents, fed to the open inventory window each frame. Replaced wholesale from each
@@ -875,9 +1437,13 @@ private:
 	void send_facing_change(std::uint8_t direction);
 	// Ask the server to revive the dead player at their home-town spawn (no-op when not networked).
 	void send_revive_request();
-	// Ask the server to recall (warp) the live player to a random town spawn - the Escape debug convenience.
-	// Rate-limited by m_recall_cooldown_seconds so it cannot be spammed. No-op when not networked.
-	void send_recall_request();
+	// Answer the standing resurrection offer: true raises us where we lie, false clears it and nothing
+	// happens. NEVER sent for a lapse - a timeout is the absence of an answer, not a "no". The message
+	// names no offer; the session and the server's one-offer-per-player rule identify it.
+	void send_resurrect_answer(bool accept);
+	// Someone cast Resurrection on our corpse: put (or REPLACE) the Yes/No question on screen. Seen only by
+	// the dead player - the caster is told neither the answer nor the silence, deliberately.
+	void handle_resurrect_offer(const hb::shared::net::resurrect_offer& offer);
 	// Submit a staged stat-point batch (per-stat deltas, canonical order) to the server (no-op when not
 	// networked). The server validates + recomputes vitals + persists and re-sends the authoritative stats.
 	void send_allocate_stats(const std::array<int, 7>& deltas);
@@ -891,7 +1457,7 @@ private:
 	// true for a left click (may path / dash) and false for a right click (a stationary attack attempt).
 	void engage_target(const hb::shared::game::entity& target, bool allow_move);
 
-	// --- NPC dialogue (design/plans/npc-dialogue.md) ---
+	// --- NPC dialogue (design/decisions/npc-dialogue.md) ---
 	// Whether this streamed remote is a talkable NPC for us: a live creature with dialogue offerings in
 	// the content cache and a non-hostile relationship. Drives the cursor, the click routing, and the
 	// approach - the server re-validates everything on the request.
@@ -944,26 +1510,128 @@ private:
 	[[nodiscard]] std::unique_ptr<dialog> make_shop_dialog();
 	[[nodiscard]] std::unique_ptr<dialog> make_spell_book_dialog(); // dev: the effect-preview list
 
-	// --- spell charge (see m_charged_spell_id) --------------------------------------------------------
-	// Begin the wind-up for the armed spell: root the caster, start the charge animation, and run the feet
-	// effect + the charge sound for the window. No-op if a cast is already charging or charged - one
-	// charge per cast, which is what stops a held click firing the same spell over and over.
-	void begin_spell_charge();
-	// Release the charged spell at the clicked point (the actual cast), then clear the charge state.
-	void release_charged_spell(int screen_x, int screen_y);
-	// Abandon a charge or a held charged spell without casting: stops the sound, drops the state, and
-	// settles the caster back to its stand pose.
-	void cancel_spell_charge();
-	// Tick the wind-up. On completion the caster is freed and left holding the spell - and a right button
-	// ALREADY DOWN at that moment cancels it immediately, which is what makes holding right through the
-	// charge read as "cancel the instant it is ready".
-	void update_spell_charge(double step_seconds);
-	// Whether a cast is winding up right now (the caster is rooted and cannot act).
-	[[nodiscard]] bool is_charging_spell() const { return m_charge_seconds_left > 0.0; }
+	// --- casting (see m_cast_spell_id / m_cast_arm / m_server_cast_seconds) ---------------------------
+	// STEP 2 OF THE TWO-STEP CAST: the player clicked the target, so send the aim for the spell that is
+	// already winding up (spell_release_request). It does NOT wait for the wind-up to finish - the whole
+	// point of the split is that the aim click lands DURING it - and it does NOT disarm: an aim can be
+	// refused, and a refused aim leaves the spell armed (spells.md 4.32, amended). THERE IS NO LOCAL
+	// WIND-UP; everything the cast looks like arrives as spell_cast_begin / spell_cast_resolved.
+	void cast_armed_spell(int screen_x, int screen_y);
+	// STEP 1: the player picked the row, so ask the server to start winding this spell up
+	// (spell_arm_request). Nothing local happens here - no pose, no circle, no voice, no root - because
+	// the server decides whether the arm is allowed and answers with spell_cast_begin if it is.
+	void arm_spell(const spell_arm& armed);
+	// Start OUR OWN wind-up from the server's spell_cast_begin: root the caster, play the charge pose,
+	// run the rune circle for exactly `charge_seconds`, and play the charge voice at its natural length.
+	// The one and only wind-up a cast has, and the mirror of what handle_spell_cast_begin does to a
+	// remote caster.
+	void begin_server_wind_up(double charge_seconds, hb::shared::game::direction facing);
+	// End our own wind-up early and settle the caster: the resolve, a refusal, a warp. Leaves the pose
+	// alone when the player is dead (the dying animation owns it).
+	void end_local_wind_up();
+	// End everything the WIND-UP is putting out - the feet effect and the voice line - and drop both
+	// handles. The one place that does it, so a cancel cannot silence the voice while leaving the circle
+	// burning, or the reverse. Unconditional: a handle whose instance already retired matches nothing.
+	void end_charge_output();
+	// Whether a cast is winding up right now (the caster is rooted by the SERVER and cannot act).
+	[[nodiscard]] bool is_charging_spell() const { return m_server_cast_seconds > 0.0; }
+	// Put a caster's spell name over their head - the local player and every remote one alike (4.11).
+	// Resolves the name through the cache (raw fallback) and adds the `!` at draw, never to the stored
+	// string. A no-op for a spell the cache has never delivered.
+	void announce_cast_name(std::uint32_t caster_id, std::uint16_t spell_id);
 	// Drop the armed spell AND the spell book's highlight together. Both ends of a cast disarm - casting
 	// consumes the spell, cancelling throws it away - and the book has to stop showing a row as armed
-	// either way, or the highlight claims a state the screen no longer holds.
+	// either way, or the highlight claims a state the screen no longer holds. Also the ONE reset point for
+	// m_cast_cancel_echo_pending, since every route that ends a cast comes through here.
 	void disarm_spell();
+	// Whether the player still has a cast they can call off: armed and unaimed, aimed and waiting for the
+	// resolve, or winding up with the arm already gone. After spells.md 4.35 point 4 that is every state a
+	// cast can be in short of resolved, which is why the right button no longer has three branches.
+	[[nodiscard]] bool has_cancellable_cast() const;
+	// THE PLAYER GAVE THE CAST UP - a right-click, or a step they asked for (4.35b/c). Tears the local
+	// state down UNCONDITIONALLY - wind-up pose, rune circle, charge voice, overhead name, arm state, book
+	// highlight - and THEN sends spell_cancel_request. That order is a rule, not a detail: a local abandon
+	// must never be gated on a server reply, or a dropped packet strands the character with no way out but
+	// a logout. The server's spell_cast_cancelled comes back as confirmation, never as permission.
+	void cancel_armed_cast();
+	// Apply a refusal to the ARMED CAST, before it is shown as text. Three outcomes, and the difference is
+	// the two-step cast's whole point: an AIM refusal walks the arm back to armed (the click was refused,
+	// not the cast), an interruption or a fizzle ends the wind-up and disarms, and a refused ARM disarms a
+	// row the server never armed. Every other notice is not about a cast and passes through untouched.
+	void apply_cast_notice(hb::shared::net::notice_code code);
+	// The Scan answer (spells.md 4.60): compose the caster's readout from a lang.json template, the four
+	// numbers, and the target's name resolved through the content cache (raw on a miss). A SNAPSHOT, drawn
+	// as a reading rather than as anything that keeps itself up to date.
+	void handle_spell_scan_result(const hb::shared::net::spell_scan_result& result);
+
+	// --- spells on the wire (protocol.h 0x00BB-0x00BF + 0x00C6 in, 0x00C3-0x00C5 out) ------------------
+	// Ask the server to WIND THIS SPELL UP (step 1). No aim rides it - there is none yet - only the
+	// caster's facing at the moment the row was picked. Silent no-op for an arm with no server spell
+	// behind it (the dev Magic page), which keeps the effect-authoring harness working offline.
+	void send_spell_arm(std::uint16_t spell_id, hb::shared::game::direction facing);
+	// FIRE THE WOUND-UP SPELL at this aim (step 2). The aim is the only thing the client decides; this is
+	// what makes the cast real, and everything the player then sees of it comes back as
+	// spell_cast_resolved / spell_hit. Sent at most once per arm: the server drops a second release
+	// against one arm as an anti-cheat signal, which is what m_cast_arm's released state exists to stop.
+	void send_spell_release(std::uint16_t spell_id, std::uint32_t target_id, int tile_x, int tile_y,
+	                        hb::shared::game::direction facing);
+	// (There is no self-cast release here any more. It existed for spell_target::self spells, which have
+	// nothing to point at, and world.db 0064 left the catalogue with none - so every spell's aim now comes
+	// from the player's click and send_spell_release above is the only route it takes.)
+	// DROP WHATEVER I HAVE ARMED (spell_cancel_request, 0x00C5). No payload: the session names the caster
+	// and the server cancels that caster's cast, so there is nothing for the two sides to disagree about
+	// and a cancel that races the resolve is a harmless no-op. Never sent on its own - it always follows a
+	// local teardown, so the client is already free by the time this reaches the wire.
+	void send_spell_cancel();
+	// A wind-up started on a named caster. Runs for the message's OWN cast_ms - the authoritative number
+	// for this cast - and drives a remote caster's charge pose and rune circle, which is what stops other
+	// people's casts being invisible. On our own id it reconciles the prediction already running rather
+	// than restarting it.
+	void handle_spell_cast_begin(const hb::shared::net::spell_cast_begin& begin);
+	// A cast landed: play its whole beat schedule. Each beat is a tile, an offset from the resolve and an
+	// authored variant; its target_id is an ANCHOR for the numbers that follow, never a hit list, so a
+	// beat naming an id we do not know still draws at its tile.
+	void handle_spell_cast_resolved(const hb::shared::net::spell_cast_resolved& resolved);
+	// A named caster's wind-up ended WITHOUT firing (spell_cast_cancelled, 0x00C6) - they cancelled, moved,
+	// re-armed, took damage, died or warped. Takes down everything the wind-up put out on that caster, ours
+	// and a stranger's alike: the rune circle, the charge pose, the voice and the overhead spell name. With
+	// the aim window deleted (4.35a) a cancelled cast has no natural end, so without this the circle burns
+	// for ever - and on our own caster the arm state is never released, which strands the player.
+	void handle_spell_cast_cancelled(const hb::shared::net::spell_cast_cancelled& cancelled);
+	// A spell struck a target: the flinch and the floating readout, scheduled onto the beat that anchored
+	// it so the number lands with the ice rather than at the resolve.
+	//
+	// A FIELD TICK ARRIVES HERE TOO, carrying cast_id = the field's id. Nothing about that needed handling:
+	// an unknown cast_id already means "no schedule names this target", which reads the number out at once
+	// - which is exactly right for a hazard that struck someone standing in it this second.
+	void handle_spell_hit(const hb::shared::net::spell_hit& hit);
+	// ONE BURNING CELL of a persistent ground field entered our interest area, or was just placed there
+	// (design/plans/ground_fields.md 8). The same message covers both, and `age_ms` is what tells them
+	// apart: 0 plays the ignition, anything else joins the loop mid-cycle so walking back into view of a
+	// burning wall does not re-light it.
+	//
+	// A FIELD IS A STREAMED WORLD OBJECT, not a beat. A beat is a one-shot render event with no lifetime
+	// and no re-send, so a player arriving ten seconds after the cast would receive nothing at all - which
+	// is invisible to exactly the observer a lingering hazard exists for. This follows the ground-item
+	// pattern instead, per cell.
+	void handle_ground_field_appeared(const hb::shared::net::ground_field_appeared& appeared);
+	// A known field cell is gone. The REASON decides whether it dies on screen: expiry and an early
+	// removal play the closing stage, leaving the interest area drops the instance silently.
+	void handle_ground_field_vanished(const hb::shared::net::ground_field_vanished& vanished);
+	// Replace an entity's status set from the wire. The message is the COMPLETE current list, so this
+	// assigns and never merges; an empty list means nothing is on them.
+	void handle_status_effects(const hb::shared::net::entity_status_effects& statuses);
+	// End a remote caster's wind-up: stop the rune circle and settle the pose. Called when the cast
+	// resolves, when the caster dies or vanishes, and on a warp - so a circle never outlives its caster.
+	void end_remote_charge(remote_entity& caster);
+	// The player's book rows, built from the spells CACHE (the server's numbers) filtered to what has
+	// been learned, and greyed where the INT requirement is no longer met. In a debug build an empty book
+	// falls back to the hand-written fixtures, which is how the layout stays exercised before anything is
+	// learned - a learned spell always displays the server's values, never a fixture's.
+	[[nodiscard]] std::vector<spell_book_entry> build_spell_book_rows() const;
+	// Push freshly built rows into an OPEN book (a no-op when it is closed), so a spell learned - or the
+	// spell cache arriving - shows without the player closing and reopening the window.
+	void refresh_spell_book();
 	// One shop ware / buy-back row as a display item, resolved from the items cache (raw internal name -
 	// the shop surfaces localize at render exactly like the inventory tooltip).
 	[[nodiscard]] panel_item make_shop_panel_item(std::uint32_t item_id, int quantity) const;
@@ -1071,6 +1739,16 @@ private:
 	// (m_cast_spell_id) casts at the next world click - mutually exclusive with an armed effect.
 	spell_player m_spells{m_effects};
 	std::string m_cast_spell_id; // the armed spell display_id (empty = no spell armed)
+	// data/statuses.json (also inside effects.hba): the client's per-status presentation - which statuses
+	// cast a colour over the entity holding them and how strongly, and which end of the entity a status's
+	// aura hangs at. Loaded beside the spell catalogue; read by advance_status_overlay (the colour) and
+	// push_status_auras (the anchor), both of which key it on the status's internal_name.
+	status_overlays m_status_overlays;
+	// THE KEY AUDIT'S WATERMARK - the content cache generation the last audit ran against, so it re-runs
+	// exactly when the status catalogue changes and at no other time. 0 is "never audited", and the cache
+	// generation starts above it on its first rebuild, so a client that never receives the statuses
+	// resource never audits and never reports a drift it cannot actually see.
+	std::uint64_t m_status_key_audit_generation = 0;
 	// the weather's ground probe: maps a view pixel to "is there walkable ground here?" - rain
 	// streaks, splashes, and lightning patches show over walkable tiles only
 	[[nodiscard]] ground_probe rain_ground_probe() const;
@@ -1116,6 +1794,30 @@ private:
 	// entries it reuses instead of freeing them, which is what stops a screen of players re-allocating a
 	// list per player per frame. Rebuilt every frame with m_draw_items and never read across frames.
 	std::vector<std::vector<equipped_visual>> m_worn_pool;
+	// ILLUSION'S STAND-IN BODIES (draw_item::disguised). One entry per disguised player on screen this
+	// frame, each a copy of that player's own pose wearing the local player's look, so the sprite pass,
+	// the shadow pass and the depth stamp all read one consistent disguised body rather than three
+	// versions of the swap. unique_ptr rather than a plain vector of players because draw_item holds a
+	// RAW POINTER into this pool and the pool grows as more disguised players come into view - a
+	// vector<player> would reallocate and leave every earlier item pointing at freed storage.
+	// Rebuilt with m_draw_items every frame and never read across frames.
+	std::vector<std::unique_ptr<hb::shared::game::player>> m_disguise_pool;
+	// Resolved ONCE per aura display_id, the first frame that aura is seen, and never again: every lookup
+	// into effects.json is keyed by string and allocates, and this one would otherwise run per aura per
+	// entity per frame. unordered_map is chosen for its POINTER STABILITY - m_status_auras below holds a
+	// pointer to a value and a view of a key, and neither may move when a later aura is inserted.
+	std::unordered_map<std::string, status_aura_art> m_status_aura_art;
+	// This frame's status auras (draw_item::aura_index points in here). Rebuilt with m_draw_items and
+	// never read across frames - it holds a raw pointer to an entity the streams own.
+	std::vector<status_aura_draw> m_status_auras;
+	// This frame's static electricity (push_status_auras gathers it, draw_status_statics draws it). Rebuilt
+	// with m_draw_items and never read across frames, for the same reason m_status_auras is not.
+	std::vector<status_static_draw> m_status_statics;
+	// The one drawer every crackling body shares - it holds only its strip texture and scratch paths.
+	static_electricity m_static_electricity;
+	// THE GLOBAL AURA CLOCK, and global is the point: every aura on screen takes its frame from this one
+	// number, so two shielded players pulse together. Per-entity clocks would drift into a shimmer.
+	double m_status_aura_seconds = 0.0;
 	// the ambient-life clock: drives the tree canopy sway and the fireflies' orbits/blink
 	double m_ambient_life_seconds = 0.0;
 	// THE SWITCH. An object's light is ON or OFF - it does not have a brightness that tracks the hour
@@ -1185,6 +1887,10 @@ private:
 	[[nodiscard]] rect hud_scale_rect(const hud_transform& t, const rect& r) const;
 	[[nodiscard]] rect hud_scale_rect(const rect& r) const;
 	void hud_local_point(int screen_x, int screen_y, int& local_x, int& local_y) const;
+	// The bottom action bar's own press. Offered BEFORE the dialog stack (handle_event) because the bar
+	// draws above every normal-tier window: hit-test order has to follow draw order, or a window dragged
+	// under the bar swallows clicks on buttons drawn on top of it. Returns true when the bar took it.
+	bool handle_hud_press(const event& incoming);
 
 	// how a HUD number sits within its anchor rect (chosen to reproduce each call site's exact rounding):
 	// right = hug the anchor's right edge, vertically span-centred (the HP/MP value); centred = span-centred
@@ -1215,6 +1921,10 @@ private:
 	// THE frame's pick (see cursor_pick above). Resolved once per simulation step by update_cursor_pick,
 	// then read - never recomputed - by the nameplate, the cursor frame and the held-action resolve.
 	cursor_pick m_cursor_pick;
+	// The frame's SELF verdict for the same point (see self_pick above), resolved beside the pick so the
+	// cursor art, the held action and the click all answer "is our own body what is drawn here?" from ONE
+	// hit test per step rather than three, and can never disagree about it.
+	self_pick m_cursor_self;
 	// floating combat damage numbers: each rises from a foot world position and fades over its lifetime.
 	// The font (decorative script face vs default bold TTF) is the live graphics setting, read each draw.
 	struct damage_number
@@ -1224,6 +1934,43 @@ private:
 		double world_y = 0.0;
 		double age_seconds = 0.0;
 		bool is_heal = false; // a heal (HP gain) draws green "+N" instead of the damage "-Npts"
+		// WHETHER A SPELL MADE THIS READOUT: the impact's from_spell, which is spell_hit.spell_id != 0.
+		// It, and never the element, picks the element ink over the melee ochre - 0 is Magic now, a real
+		// element (design/plans/spells.md 4.73b), so no element value is left that means "not a spell". A
+		// swing, a pool push and a status tick all leave it false.
+		bool from_spell = false;
+		// The spell's element, which tints the FIGURE when from_spell (ui_colors::element_color): a Blizzard
+		// reads as ice rather than as the melee ochre. Unread otherwise - and unread for a label.
+		hb::shared::game::damage_element element = hb::shared::game::damage_element::magic;
+		// Drawn INSTEAD of the number when set - "Resisted" / "Immune". A resisted spell has no number,
+		// and drawing nothing would make a resist indistinguishable from the spell not firing at all.
+		// A LABEL IS ALWAYS NEUTRAL INK (spell_word_color, spells.md 4.75), whatever element the spell
+		// carries: the element ink says what hurt you, and these words are the report that nothing did.
+		std::string label;
+		// WHICH TARGET this readout belongs to, how far up that target's column it starts, and how tall it
+		// is. All three are fixed at spawn (next_damage_stack_offset) and never revisited: every number
+		// rises at the same rate, so one offset applied once keeps the whole stack apart for its whole
+		// life. `height` is carried rather than re-derived for two jobs - the column stacks by ACTUAL
+		// heights (a prominent figure and a low one can land on one target in the same instant), and the
+		// pair (stack_offset + the rise at this age, + height) is the live extent the next readout's slot
+		// search tests against.
+		// Both are pre-world-scale logical px, like damage_number_rise_pixels.
+		std::uint32_t anchor_id = 0;
+		float stack_offset = 0.0f;
+		float height = 0.0f;
+		// WHICH OF THE TARGET'S THREE COLUMNS this figure sits in, and how far out of the head's centre
+		// line it is pushed to get there (centre-to-centre, magnitude only - the side supplies the sign).
+		// Both are fixed at spawn beside stack_offset, for the same reason: the whole cluster has to hold
+		// its shape for the readout's life rather than shuffle under it. `side_offset` is 0 for the centre
+		// column, which is what every readout that is not a splash spell hit uses.
+		//
+		// A pre-world-scale logical px like stack_offset and height, so it is a WORLD distance: the side
+		// columns close in as the camera zooms out, exactly like the figures they separate.
+		readout_column column = readout_column::centre;
+		float side_offset = 0.0f;
+		// A splash figure is drawn in a smaller face (damage_number_splash_scale). Carried rather than
+		// re-derived from the column so the style helper is asked the same question at spawn and at draw.
+		bool splash = false;
 	};
 	std::vector<damage_number> m_damage_numbers;
 
@@ -1256,23 +2003,56 @@ private:
 	// (issue_move_to + advance_along_path); counts down in update(). 0 = free to move - either an unjittered
 	// instant spell, or one that authors cast_seconds 0 to stay castable on the move.
 	double m_cast_lock_seconds = 0.0;
-	// --- spell charge (the pre-cast wind-up) ----------------------------------------------------------
-	// A cast is TWO phases, and these three carry the first. CHARGING: m_charge_seconds_left > 0 - the
-	// caster is rooted, plays entity_action::spell_charge, the wait cursor shows and the feet effect + the
-	// charge sound run for exactly the charge window. CHARGED: the countdown has reached 0 and
-	// m_charged_spell_id is set - the caster is free to move again but is holding the spell, and must
-	// either cast it (left click) or cancel it (right click). Both empty/0 = no cast in flight.
+	// --- the wind-up (the SERVER'S, and the only one there is) ----------------------------------------
+	// The world.db spell id behind the armed display id, carried alongside it because the two answer
+	// different questions: the string picks the LOCAL visual, the number is what the cast request puts on
+	// the wire. 0 = no server spell behind this arm (the dev Magic page), in which case the local visual
+	// still plays at the click and nothing is ever sent.
+	std::uint16_t m_cast_spell_row_id = 0;
+	// WHERE THE ARMED SPELL IS IN THE TWO-STEP CAST (spells.md 4.32, amended). It is not derivable from
+	// the wind-up: an aim click may land while the wind-up still runs (that is the point of the split) and
+	// a release may equally land long after it has ended, since an arm no longer expires (4.35a).
 	//
-	// This is NOT m_cast_lock_seconds above. That one roots the caster AFTER a cast, while the spell's
-	// visuals stream out; this one runs BEFORE the cast exists at all. Keeping them apart is deliberate -
-	// they root the player for different reasons at opposite ends of the same action.
-	std::string m_charged_spell_id;      // the spell being charged, then held charged (empty = none)
-	double m_charge_seconds_left = 0.0;  // > 0 = still winding up; hits 0 -> charged and holding
-	double m_charge_total_seconds = 0.0; // the window this charge was started with (paces art + sound)
-	// The wind-up clip's REAL decoded length, measured once at world entry. Two jobs: asking for it forces
-	// the decode up front (an ogg decodes whole on first use, and paying that at the first cast is exactly
-	// the late start you hear), and it gives the rate its true numerator instead of an assumed 2s.
-	double m_cast_voice_seconds = 0.0;
+	// The state that earns its keep is `released`. The server DROPS a second release against one arm,
+	// silently, as an anti-cheat signal - so once the aim is on the wire the client must swallow further
+	// world clicks until the server answers, rather than sending an aim it knows will be discarded.
+	enum class spell_arm_state : std::uint8_t
+	{
+		none,     // nothing armed
+		armed,    // the arm request is out (or the arm is local-only): the next world click carries the aim
+		released, // the aim is on the wire: waiting for spell_cast_resolved or a refusal
+	};
+	// none whenever m_cast_spell_id is empty. An AIM REFUSAL (out_of_range / no_valid_target /
+	// magic_forbidden) walks this back from released to armed rather than clearing it: the refusal refuses
+	// the CLICK, never the cast, and the player re-clicks without burning another wind-up.
+	spell_arm_state m_cast_arm = spell_arm_state::none;
+	// A spell_cast_cancelled we ASKED FOR is on its way back (spells.md 4.35). The message names only a
+	// caster, so it cannot say who caused it, and there is exactly one case where that matters: a re-arm
+	// cancels the previous cast and arms the new one from ONE spell_arm_request, so the cancel arrives with
+	// the player's new selection already in m_cast_arm and clearing it would throw that selection away.
+	//
+	// A bool rather than a count, and it fails in the SAFE direction deliberately - losing it costs one
+	// re-pick, holding a stale one could cost a stranded character. So it is dropped whenever nothing local
+	// is left to protect, reset by disarm_spell on every route that ends a cast, and NEVER consulted by a
+	// local abandon: cancel_armed_cast frees the client first and tells the server second, so no dropped or
+	// unanswered packet can leave the player unable to move, attack or re-arm.
+	bool m_cast_cancel_echo_pending = false;
+	// THE WIND-UP'S OWN OUTPUT, held by handle so it can be ENDED with the wind-up rather than playing
+	// itself out over an abandoned cast (IS-0011). Both are dropped (not stopped) when the wind-up
+	// completes on schedule or the cast fires: the circle was paced to fill exactly that window, and the
+	// voice plays its natural length, which can run past it (spells.md 4.82). invalid_* = nothing in
+	// flight, and stopping that is a no-op.
+	effect_handle m_charge_effect = invalid_effect_handle;
+	voice_handle m_charge_voice = invalid_voice_handle;
+	// OUR CASTER'S WIND-UP, and there is exactly ONE per cast: it runs from spell_cast_begin (the server
+	// starts its wind-up when the request lands) to spell_cast_resolved, and during it the SERVER roots
+	// the caster and rejects moves. There is deliberately no local prediction beside it - selecting a
+	// spell in the book only ARMS it, so the player never sees a wind-up the server has not approved, and
+	// the client never roots a caster the server has not rooted. > 0 = winding up.
+	//
+	// This is NOT m_cast_lock_seconds above. That one holds a caster still while a purely LOCAL cast (the
+	// dev Magic page) streams its visuals out; this one is the real cast's approved window.
+	double m_server_cast_seconds = 0.0;
 	// dead: killed and awaiting a player-triggered revive. The dying animation plays out (one-shot, holds its
 	// final frame) and the player is immovable + cannot act until the Settings "Revive" button warps them home
 	// (cleared in apply_warp). Detected from the killing attack_event, backed by an hp<=0 update.
@@ -1312,8 +2092,111 @@ private:
 		double remaining_seconds = 0.0;
 		// false for a fight between two other parties: the flinch still plays, the number does not draw
 		bool show_number = true;
+		// a healing payload (spell_hit carries healing as a NEGATIVE amount) reads green "+N"
+		bool is_heal = false;
+		// A RESISTED or IMMUNE spell does not stagger its target: nothing landed on them, so the word is
+		// the whole feedback. A swing and a landed payload both keep the flinch.
+		bool flinch = true;
+		// CAME FROM A SPELL, set from spell_hit.spell_id != 0 and from nothing else. A swing never sets it,
+		// and neither does a periodic status tick, which rides spell_hit with spell_id 0 (protocol.h). The
+		// element cannot answer this any more - 0 is Magic (design/plans/spells.md 4.73b) - and cast_id
+		// cannot either, because a tick carries cast_id 0 as well.
+		bool from_spell = false;
+		// ...and that spell's element, which tints the number (ui_colors::element_color) instead of the melee
+		// ink. Read only when from_spell: a tick's element byte is unread on the wire and unread here. Never
+		// read for a resist or an immunity word, which draws neutral whatever the element (spells.md 4.75).
+		hb::shared::game::damage_element element = hb::shared::game::damage_element::magic;
+		// spell_hit.splash, carried through the impact queue untouched: the readout is scheduled at the
+		// blow's wind-up and only spawns when the strike lands, so the flag has to survive that wait. A
+		// swing never sets it - a melee blow has no footprint to be at the edge of.
+		bool splash = false;
+		// A DAMAGING SPELL THE TARGET SURVIVES, so the recoil it starts also sounds the hit: the hand-attack thud
+		// and the target's own voice (restart_recoil_sounds). Only spell_hit sets it - a swing sounds at its
+		// attack_event, and a kill plays the dying voice instead.
+		bool hit_sounds = false;
+		// Text shown INSTEAD of a number - a resist and an immunity have no number to show, and showing
+		// nothing at all is exactly the silence spell_hit_result exists to end. Empty = draw the number.
+		std::string label;
+		// The cast this impact came from, 0 for a melee swing. MEASURED ORDERING: the server sends
+		// spell_hit BEFORE spell_cast_resolved for the same cast, so the beat schedule an impact wants to
+		// be timed against does not exist yet when the impact is queued. It is carried here so the resolve,
+		// arriving in the SAME pump, can go back and place this impact on the beat that anchored it.
+		std::uint32_t cast_id = 0;
 	};
 	std::vector<pending_impact> m_pending_impacts;
+	// A spell hit's recoil sounds, waiting on the frames 1999 played them on (restart_recoil_sounds). At most
+	// ONE entry per target, because a new recoil on that target replaces whatever its last one had not played.
+	struct pending_hit_sounds
+	{
+		std::uint32_t target_id = 0;
+		double thud_seconds = 0.0;  // until the hand-attack thud, the recoil's frame 4
+		double voice_seconds = 0.0; // until the target's own voice, frame 5
+		bool thud_played = false;
+	};
+	std::vector<pending_hit_sounds> m_pending_hit_sounds;
+
+	//=========================================================================
+	// Spells - the wire side (design/plans/spells.md, protocol.h 0x00BA-0x00BF)
+	//=========================================================================
+	// EVERY spell the character has learned, by world.db id. Delivered as a burst of spell_learned at
+	// world entry (one per known spell, in the same flush as world_enter_response) and again on each
+	// later acquisition. It is ADDITIVE and never revokes: learning is permanent (4.17), so there is no
+	// "book cleared" signal to handle. Castability is DERIVED - learned AND INT >= the cached
+	// required_int - and never stored, so losing the INT greys the row without unlearning anything.
+	std::unordered_set<std::uint16_t> m_learned_spells;
+	// The book is minted by a factory when it opens, so it has to be told when its source changed: a
+	// spell_learned arriving, or the spells cache being delivered. Set by either, consumed in update().
+	bool m_spell_book_dirty = true;
+	std::uint64_t m_spell_cache_generation = 0; // content_cache::generation last built from
+
+	// ONE resolved cast still waiting to be spoken for. spell_cast_resolved carries the whole beat
+	// schedule; the spell_hit messages that follow carry the numbers, and nothing on a hit says WHEN in
+	// the schedule its target was struck. This maps a hit back onto the beat that anchored it, so an ice
+	// corridor's damage number appears with the ice that caused it rather than all at the resolve.
+	//
+	// Kept as a small list rather than a map: casts are few, short-lived and scanned once per hit.
+	struct resolved_cast
+	{
+		std::uint32_t cast_id = 0;
+		double age_seconds = 0.0; // retired once it outlives its own schedule (see spell_cast_memory_seconds)
+		// (target id -> the earliest beat offset naming it), in beat order. A beat's target_id is an
+		// ANCHOR, never a hit list: an id absent here simply means no beat named that target, and the
+		// hit then lands at once.
+		std::vector<std::pair<std::uint32_t, double>> anchors;
+	};
+	std::vector<resolved_cast> m_resolved_casts;
+	// The local player's own status set, the twin of remote_entity::statuses. Same rule: the message is
+	// the complete list, so this is replaced whole and never merged.
+	std::vector<hb::shared::net::active_status_entry> m_player_statuses;
+	// the local body's own overlay fades (the treatment and the veil over it, spells.md 4.76) + status
+	// revision - the fields remote_entity carries, for the one entity that is not in m_remote_entities
+	status_overlay_fade m_player_status_fade;
+	status_overlay_fade m_player_status_veil_fade;
+#ifdef DEF_CLAUDE_TESTING
+	// THE HELD AGENT PREVIEW (agent_preview_status): a borrowed pointer into m_status_overlays' map,
+	// which never erases, so it stays valid for the life of the screen. nullptr - the only state a
+	// release build can be in, because nothing sets it there - means "resolve the local body from the
+	// server's list", which is every real session.
+	const status_overlay* m_agent_preview_overlay = nullptr;
+	// Which record that is, so the reply and the log can name it back. Held separately rather than
+	// searched for, because the map is keyed by name and the value carries none.
+	std::string m_agent_preview_status_name;
+#endif
+	std::uint32_t m_player_statuses_revision = 0;
+	// When the last entity_status_effects for the local player was TAKEN DELIVERY OF. Every countdown
+	// derived from that message is an absolute deadline measured from here rather than a value stepped
+	// down per frame - see status_icon_bar.h for why a per-frame subtraction loses time across a hang.
+	std::chrono::steady_clock::time_point m_player_statuses_received_at{};
+	// The icon row above the action bar, drawn from m_player_statuses. It lays out in HUD-LOCAL space and
+	// the render maps it through the frame's own hud_transform, so it scales and re-centres with the bar.
+	status_icon_bar m_status_icons{m_context};
+	// Which m_player_statuses_revision the row was last laid out from. The layout is a MEASURE pass over
+	// the live set, so it runs when that set changes rather than every frame.
+	std::uint32_t m_status_icons_revision = 0;
+	// The slot the cursor is resting on this frame (-1 = none), resolved once in the HUD render pass and
+	// reused by the tooltip draw that happens later, after the modals - so the hit test and the tooltip
+	// cannot disagree about which icon is hovered.
+	int m_status_icon_hover = -1;
 };
 
 } // namespace hb::client

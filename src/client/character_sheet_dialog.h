@@ -82,6 +82,14 @@ public:
 		int attack_swing_ms = 600;
 		int defense_k = 60;
 		int defense_cap_pct = 80;
+		// FLAT DEFENCE FROM ACTIVE STATUSES, summed by the owner from the local player's status set through
+		// the content cache (status_effect_cache_row::defense_bonus). It is in the SAME unit as items.defense
+		// and the server adds it the same way, so the sheet folds it into the Defense total and into the
+		// Damage Reduction the total drives - a shield the sheet does not count is a sheet that lies, which
+		// is why the number rides on the cache row at all (design/plans/spells.md 4.39/4.41).
+		// It is shown SEPARATELY as well as folded in, so the player can see where the extra came from and
+		// notice when it drops off. 0 = nothing active, and the sheet reads exactly as it did before.
+		int status_defense_bonus = 0;
 	};
 	void set_stats(const sheet_stats& stats) { m_stats = stats; }
 	// opens the Level-Up allocate dialog. The owner (in_game_screen) wires this - it owns the connection the

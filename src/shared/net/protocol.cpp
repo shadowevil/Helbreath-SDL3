@@ -1,6 +1,7 @@
 #include "shared/net/protocol.h"
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 
 namespace hb::shared::net
@@ -1262,6 +1263,373 @@ std::optional<debug_kill_request> debug_kill_request::deserialize(const message&
 	return read_message<debug_kill_request>(received, [](payload_reader&, auto&) {});
 }
 
+//----------------------------------------------------------------------------
+// spells (design/plans/spells.md 4.32)
+//----------------------------------------------------------------------------
+
+message spell_arm_request::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u16(spell_id);
+	writer.write_u8(direction);
+	return writer.take();
+}
+
+std::optional<spell_arm_request> spell_arm_request::deserialize(const message& received)
+{
+	return read_message<spell_arm_request>(received, [](payload_reader& reader, auto& value)
+	{
+		value.spell_id = reader.read_u16();
+		value.direction = reader.read_u8();
+	});
+}
+
+message spell_release_request::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u16(spell_id);
+	writer.write_u32(target_id);
+	writer.write_u16(tile_x);
+	writer.write_u16(tile_y);
+	writer.write_u8(direction);
+	writer.write_u8(safe_attack);
+	return writer.take();
+}
+
+std::optional<spell_release_request> spell_release_request::deserialize(const message& received)
+{
+	return read_message<spell_release_request>(received, [](payload_reader& reader, auto& value)
+	{
+		value.spell_id = reader.read_u16();
+		value.target_id = reader.read_u32();
+		value.tile_x = reader.read_u16();
+		value.tile_y = reader.read_u16();
+		value.direction = reader.read_u8();
+		value.safe_attack = reader.read_u8();
+	});
+}
+
+message spell_cancel_request::serialize() const
+{
+	// no payload: the session identifies the caster, and the server cancels whatever that caster has armed
+	payload_writer writer(id);
+	return writer.take();
+}
+
+std::optional<spell_cancel_request> spell_cancel_request::deserialize(const message& received)
+{
+	return read_message<spell_cancel_request>(received, [](payload_reader& reader, auto& value)
+	{
+		static_cast<void>(reader);
+		static_cast<void>(value);
+	});
+}
+
+message spell_cast_begin::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(caster_id);
+	writer.write_u16(spell_id);
+	writer.write_u32(target_id);
+	writer.write_u16(tile_x);
+	writer.write_u16(tile_y);
+	writer.write_u8(direction);
+	writer.write_u16(cast_ms);
+	return writer.take();
+}
+
+std::optional<spell_cast_begin> spell_cast_begin::deserialize(const message& received)
+{
+	return read_message<spell_cast_begin>(received, [](payload_reader& reader, auto& value)
+	{
+		value.caster_id = reader.read_u32();
+		value.spell_id = reader.read_u16();
+		value.target_id = reader.read_u32();
+		value.tile_x = reader.read_u16();
+		value.tile_y = reader.read_u16();
+		value.direction = reader.read_u8();
+		value.cast_ms = reader.read_u16();
+	});
+}
+
+message spell_cast_cancelled::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(caster_id);
+	return writer.take();
+}
+
+std::optional<spell_cast_cancelled> spell_cast_cancelled::deserialize(const message& received)
+{
+	return read_message<spell_cast_cancelled>(received, [](payload_reader& reader, auto& value)
+	{
+		value.caster_id = reader.read_u32();
+	});
+}
+
+message spell_cast_resolved::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(cast_id);
+	writer.write_u32(caster_id);
+	writer.write_u16(spell_id);
+	writer.write_u16(origin_x);
+	writer.write_u16(origin_y);
+	writer.write_u8(direction);
+	writer.write_u16(aim_x);
+	writer.write_u16(aim_y);
+	// the variable-length tail follows the inventory_update precedent: a u16 count, then each element in
+	// declaration order. Both sides clamp to the same cap, so a malformed count cannot make either
+	// allocate without bound.
+	const std::size_t count = std::min(beats.size(), max_spell_beats);
+	writer.write_u16(static_cast<std::uint16_t>(count));
+	for (std::size_t i = 0; i < count; ++i)
+	{
+		writer.write_u16(beats[i].tile_x);
+		writer.write_u16(beats[i].tile_y);
+		writer.write_u16(beats[i].offset_ms);
+		writer.write_u8(beats[i].variant);
+		writer.write_u32(beats[i].target_id);
+	}
+	return writer.take();
+}
+
+std::optional<spell_cast_resolved> spell_cast_resolved::deserialize(const message& received)
+{
+	return read_message<spell_cast_resolved>(received, [](payload_reader& reader, auto& value)
+	{
+		value.cast_id = reader.read_u32();
+		value.caster_id = reader.read_u32();
+		value.spell_id = reader.read_u16();
+		value.origin_x = reader.read_u16();
+		value.origin_y = reader.read_u16();
+		value.direction = reader.read_u8();
+		value.aim_x = reader.read_u16();
+		value.aim_y = reader.read_u16();
+		const std::size_t count = std::min<std::size_t>(reader.read_u16(), max_spell_beats);
+		value.beats.reserve(count);
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			spell_beat beat;
+			beat.tile_x = reader.read_u16();
+			beat.tile_y = reader.read_u16();
+			beat.offset_ms = reader.read_u16();
+			beat.variant = reader.read_u8();
+			beat.target_id = reader.read_u32();
+			value.beats.push_back(beat);
+		}
+	});
+}
+
+message spell_hit::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(cast_id);
+	writer.write_u32(caster_id);
+	writer.write_u32(target_id);
+	writer.write_u16(spell_id);
+	writer.write_u8(element);
+	writer.write_u8(result);
+	writer.write_u8(killed);
+	// AFTER `killed` AND BEFORE `amount`, so the four u8 flags stay one contiguous run and the i32 keeps
+	// its natural place at the end of the payload (spell_outcomes.splash_damage_pct; user, 2026-09-07).
+	writer.write_u8(splash);
+	writer.write_i32(amount);
+	return writer.take();
+}
+
+std::optional<spell_hit> spell_hit::deserialize(const message& received)
+{
+	return read_message<spell_hit>(received, [](payload_reader& reader, auto& value)
+	{
+		value.cast_id = reader.read_u32();
+		value.caster_id = reader.read_u32();
+		value.target_id = reader.read_u32();
+		value.spell_id = reader.read_u16();
+		value.element = reader.read_u8();
+		value.result = reader.read_u8();
+		value.killed = reader.read_u8();
+		value.splash = reader.read_u8();
+		value.amount = reader.read_i32();
+	});
+}
+
+message spell_learned::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u16(spell_id);
+	writer.write_u8(result);
+	return writer.take();
+}
+
+std::optional<spell_learned> spell_learned::deserialize(const message& received)
+{
+	return read_message<spell_learned>(received, [](payload_reader& reader, auto& value)
+	{
+		value.spell_id = reader.read_u16();
+		value.result = reader.read_u8();
+	});
+}
+
+// ONE ENTRY IS NINETEEN BYTES, in this order: u16 status_effect_id, u64 remaining_ms, u8 stacks, i32 magnitude,
+// u32 tick_ms. The last two were APPENDED by design/plans/spells.md 4.78, agreed with the client before either
+// side was written. Reader order matches writer order top to bottom; a reader of the old eleven-byte layout walks
+// off its entries' boundaries, which is why both sides move in one change set.
+message entity_status_effects::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(object_id);
+	const std::size_t count = std::min(statuses.size(), max_active_statuses);
+	writer.write_u16(static_cast<std::uint16_t>(count));
+	for (std::size_t i = 0; i < count; ++i)
+	{
+		writer.write_u16(statuses[i].status_effect_id);
+		writer.write_u64(statuses[i].remaining_ms);
+		writer.write_u8(statuses[i].stacks);
+		writer.write_i32(statuses[i].magnitude);
+		writer.write_u32(statuses[i].tick_ms);
+	}
+	return writer.take();
+}
+
+std::optional<entity_status_effects> entity_status_effects::deserialize(const message& received)
+{
+	return read_message<entity_status_effects>(received, [](payload_reader& reader, auto& value)
+	{
+		value.object_id = reader.read_u32();
+		const std::size_t count = std::min<std::size_t>(reader.read_u16(), max_active_statuses);
+		value.statuses.reserve(count);
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			active_status_entry entry;
+			entry.status_effect_id = reader.read_u16();
+			entry.remaining_ms = reader.read_u64();
+			entry.stacks = reader.read_u8();
+			entry.magnitude = reader.read_i32();
+			entry.tick_ms = reader.read_u32();
+			value.statuses.push_back(entry);
+		}
+	});
+}
+
+// --- PERSISTENT GROUND FIELDS (design/plans/ground_fields.md 8) ---
+//
+// THE BYTE ORDER IS THE FROZEN CONTRACT and was agreed with the client agent before either side was
+// written. Reader order matches writer order top to bottom; payload_writer is a flat byte stream with
+// no alignment and no padding, so the order carries no arithmetic meaning and is not to be "tidied".
+// 24 bytes appeared, 5 bytes vanished.
+//
+// x / y are declared std::int16_t and move as u16, exactly as ground_item_appeared's do - a tile
+// coordinate is never negative in practice and the round-trip through the cast is lossless either way.
+message ground_field_appeared::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(field_cell_id);
+	writer.write_u32(field_id);
+	writer.write_u16(static_cast<std::uint16_t>(x));
+	writer.write_u16(static_cast<std::uint16_t>(y));
+	writer.write_u16(spell_id);
+	writer.write_u32(age_ms);
+	writer.write_u32(remaining_ms);
+	writer.write_u32(caster_id);
+	return writer.take();
+}
+
+std::optional<ground_field_appeared> ground_field_appeared::deserialize(const message& received)
+{
+	return read_message<ground_field_appeared>(received, [](payload_reader& reader, auto& value)
+	{
+		value.field_cell_id = reader.read_u32();
+		value.field_id = reader.read_u32();
+		value.x = static_cast<std::int16_t>(reader.read_u16());
+		value.y = static_cast<std::int16_t>(reader.read_u16());
+		value.spell_id = reader.read_u16();
+		value.age_ms = reader.read_u32();
+		value.remaining_ms = reader.read_u32();
+		value.caster_id = reader.read_u32();
+	});
+}
+
+message ground_field_vanished::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(field_cell_id);
+	writer.write_u8(reason);
+	return writer.take();
+}
+
+std::optional<ground_field_vanished> ground_field_vanished::deserialize(const message& received)
+{
+	return read_message<ground_field_vanished>(received, [](payload_reader& reader, auto& value)
+	{
+		value.field_cell_id = reader.read_u32();
+		value.reason = reader.read_u8();
+	});
+}
+
+//----------------------------------------------------------------------------
+// resurrection consent + the Scan answer (spells.md 4.50 item 8 and 4.60)
+//----------------------------------------------------------------------------
+
+message resurrect_offer::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(caster_id);
+	writer.write_fixed_string(caster_name, character_name_size);
+	writer.write_u32(expires_ms);
+	return writer.take();
+}
+
+std::optional<resurrect_offer> resurrect_offer::deserialize(const message& received)
+{
+	return read_message<resurrect_offer>(received, [](payload_reader& reader, auto& value)
+	{
+		value.caster_id = reader.read_u32();
+		value.caster_name = reader.read_fixed_string(character_name_size);
+		value.expires_ms = reader.read_u32();
+	});
+}
+
+message resurrect_answer::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u8(accept);
+	return writer.take();
+}
+
+std::optional<resurrect_answer> resurrect_answer::deserialize(const message& received)
+{
+	return read_message<resurrect_answer>(received, [](payload_reader& reader, auto& value)
+	{
+		value.accept = reader.read_u8();
+	});
+}
+
+message spell_scan_result::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(target_id);
+	writer.write_string(target_name);
+	writer.write_i32(hp);
+	writer.write_i32(max_hp);
+	writer.write_i32(mp);
+	writer.write_i32(max_mp);
+	return writer.take();
+}
+
+std::optional<spell_scan_result> spell_scan_result::deserialize(const message& received)
+{
+	return read_message<spell_scan_result>(received, [](payload_reader& reader, auto& value)
+	{
+		value.target_id = reader.read_u32();
+		value.target_name = reader.read_string();
+		value.hp = reader.read_i32();
+		value.max_hp = reader.read_i32();
+		value.mp = reader.read_i32();
+		value.max_mp = reader.read_i32();
+	});
+}
+
 message chat_message::serialize() const
 {
 	payload_writer writer(id);
@@ -1570,6 +1938,196 @@ npc_dialogue_cache parse_npc_dialogue_blob(std::span<const std::uint8_t> bytes)
 	return data;
 }
 
+namespace
+{
+
+// ONE hb::shared::game::magnitude_band, in the order protocol.h's spell_cache_row contract states: the three
+// i32 inputs, the stat as a u16, the floor as an i32, and the rate as the u64 BIT PATTERN of its double. The
+// bit_cast is the point - the value a client reads back is the exact double the server rolls with, where a
+// decimal or fixed-point form would round, and a tooltip one point off the roll is what the contract prevents.
+void write_magnitude_band(payload_writer& writer, const hb::shared::game::magnitude_band& band)
+{
+	writer.write_i32(band.magnitude_min);
+	writer.write_i32(band.magnitude_max);
+	writer.write_i32(band.magnitude_bonus);
+	writer.write_u16(static_cast<std::uint16_t>(band.scale_stat));
+	writer.write_i32(band.scale_floor);
+	writer.write_u64(std::bit_cast<std::uint64_t>(band.scale_percent_per));
+}
+
+[[nodiscard]] hb::shared::game::magnitude_band read_magnitude_band(payload_reader& reader)
+{
+	hb::shared::game::magnitude_band band;
+	band.magnitude_min = reader.read_i32();
+	band.magnitude_max = reader.read_i32();
+	band.magnitude_bonus = reader.read_i32();
+	// an unknown code is carried as-is: primary_stat_of answers 0 for it, which scales nothing
+	band.scale_stat = static_cast<hb::shared::game::stat_code>(reader.read_u16());
+	band.scale_floor = reader.read_i32();
+	band.scale_percent_per = std::bit_cast<double>(reader.read_u64());
+	return band;
+}
+
+} // namespace
+
+std::vector<std::uint8_t> serialize_spells_blob(const std::vector<spell_cache_row>& rows)
+{
+	payload_writer writer; // framing-free (hashed + stored, not a message)
+	const std::size_t count = std::min(rows.size(), max_cache_rows);
+	writer.write_u16(static_cast<std::uint16_t>(count));
+	for (std::size_t i = 0; i < count; ++i)
+	{
+		const spell_cache_row& row = rows[i];
+		writer.write_u16(row.id);
+		writer.write_string(row.spell_name);
+		writer.write_string(row.display_id);
+		writer.write_u16(row.behaviour);
+		writer.write_u16(row.target_kind);
+		writer.write_u16(row.area_shape);
+		writer.write_u16(row.element);
+		writer.write_u16(row.category);
+		writer.write_u16(row.required_int);
+		writer.write_u16(row.required_level);
+		writer.write_u16(row.required_spirit);
+		writer.write_i32(row.mana_cost);
+		writer.write_i32(row.learn_cost);
+		writer.write_u16(row.circle);
+		writer.write_u16(row.cast_ms);
+		writer.write_u16(row.cooldown_ms);
+		writer.write_u16(row.cast_range_tiles);
+		writer.write_u16(row.area_x_tiles);
+		writer.write_u16(row.area_y_tiles);
+		writer.write_u16(row.line_start_tiles);
+		writer.write_u16(row.line_length_tiles);
+		writer.write_u16(row.line_width_tiles);
+		writer.write_u16(row.tick_count);
+		writer.write_u16(row.tick_interval_ms);
+		// THE TOOLTIP BANDS (protocol.h, spell_cache_row: the contract block). This tail was REWRITTEN on
+		// 2026-09-10, not appended to - four pre-computed numbers became four bands of authored inputs and a u16
+		// rider duration joined them. So the blob's hash moves, every client refetches on its next handshake,
+		// and the world server exe and the client exe must be redeployed TOGETHER: a live server writing one
+		// layout while a client parses the other runs the reader off the end, and parse_spells_blob answers {} -
+		// an empty spell book with no error anywhere (the failure serialize_status_effects_blob records from
+		// 2026-09-08).
+		write_magnitude_band(writer, row.tooltip_magnitude);
+		writer.write_u16(row.tooltip_status_ms);
+		write_magnitude_band(writer, row.tooltip_status_tick);
+		writer.write_u32(row.tooltip_field_duration_ms);
+		write_magnitude_band(writer, row.tooltip_field_magnitude);
+		writer.write_u16(row.tooltip_field_status_ms);
+		write_magnitude_band(writer, row.tooltip_field_status_tick);
+	}
+	return writer.take_bytes();
+}
+
+std::vector<spell_cache_row> parse_spells_blob(std::span<const std::uint8_t> bytes)
+{
+	std::vector<spell_cache_row> rows;
+	payload_reader reader(bytes);
+	const std::size_t count = std::min<std::size_t>(reader.read_u16(), max_cache_rows);
+	rows.reserve(count);
+	for (std::size_t i = 0; i < count; ++i)
+	{
+		spell_cache_row row;
+		row.id = reader.read_u16();
+		row.spell_name = reader.read_string();
+		row.display_id = reader.read_string();
+		row.behaviour = reader.read_u16();
+		row.target_kind = reader.read_u16();
+		row.area_shape = reader.read_u16();
+		row.element = reader.read_u16();
+		row.category = reader.read_u16();
+		row.required_int = reader.read_u16();
+		row.required_level = reader.read_u16();
+		row.required_spirit = reader.read_u16();
+		row.mana_cost = reader.read_i32();
+		row.learn_cost = reader.read_i32();
+		row.circle = reader.read_u16();
+		row.cast_ms = reader.read_u16();
+		row.cooldown_ms = reader.read_u16();
+		row.cast_range_tiles = reader.read_u16();
+		row.area_x_tiles = reader.read_u16();
+		row.area_y_tiles = reader.read_u16();
+		row.line_start_tiles = reader.read_u16();
+		row.line_length_tiles = reader.read_u16();
+		row.line_width_tiles = reader.read_u16();
+		row.tick_count = reader.read_u16();
+		row.tick_interval_ms = reader.read_u16();
+		row.tooltip_magnitude = read_magnitude_band(reader);
+		row.tooltip_status_ms = reader.read_u16();
+		row.tooltip_status_tick = read_magnitude_band(reader);
+		row.tooltip_field_duration_ms = reader.read_u32();
+		row.tooltip_field_magnitude = read_magnitude_band(reader);
+		row.tooltip_field_status_ms = reader.read_u16();
+		row.tooltip_field_status_tick = read_magnitude_band(reader);
+		rows.push_back(std::move(row));
+	}
+	if (!reader.is_valid())
+	{
+		return {}; // corrupt blob -> no spell defs (the book is empty until the next fetch)
+	}
+	return rows;
+}
+
+std::vector<std::uint8_t> serialize_status_effects_blob(const std::vector<status_effect_cache_row>& rows)
+{
+	payload_writer writer; // framing-free (hashed + stored, not a message)
+	const std::size_t count = std::min(rows.size(), max_cache_rows);
+	writer.write_u16(static_cast<std::uint16_t>(count));
+	for (std::size_t i = 0; i < count; ++i)
+	{
+		const status_effect_cache_row& row = rows[i];
+		writer.write_u16(row.id);
+		writer.write_string(row.internal_name);
+		writer.write_string(row.display_id);
+		writer.write_u8(row.positive);
+		writer.write_i32(row.defense_bonus);
+		writer.write_u16(row.magic_protection_pct);
+		// APPENDED, so every field above keeps the offset it had. The row grows by two bytes, the
+		// resource hash moves, and every client refetches the blob once through the existing cache
+		// handshake - no new message, no new resource, no version field on the row.
+		writer.write_u8(row.disguises_factions);
+		writer.write_u8(row.inverts_movement);
+		// AND THE THIRD FLAG APPENDED THE SAME WAY (world.db 0106), for the same reason and with the
+		// same one cost: THIS ROW IS SHARED CODE THAT LINKS INTO THE WORLD SERVER, so widening it is a
+		// packet-contract change and not a client detail. On 2026-09-08 a client-only widening left a
+		// stale server writing narrow rows; the client's parser ran off the end, returned {}, and the
+		// whole status catalogue went from 18 rows to 0 with no error anywhere. Both binaries are built
+		// from one source state or the catalogue silently empties.
+		writer.write_u8(row.masks_identity);
+	}
+	return writer.take_bytes();
+}
+
+std::vector<status_effect_cache_row> parse_status_effects_blob(std::span<const std::uint8_t> bytes)
+{
+	std::vector<status_effect_cache_row> rows;
+	payload_reader reader(bytes);
+	const std::size_t count = std::min<std::size_t>(reader.read_u16(), max_cache_rows);
+	rows.reserve(count);
+	for (std::size_t i = 0; i < count; ++i)
+	{
+		status_effect_cache_row row;
+		row.id = reader.read_u16();
+		row.internal_name = reader.read_string();
+		row.display_id = reader.read_string();
+		row.positive = reader.read_u8();
+		row.defense_bonus = reader.read_i32();
+		row.magic_protection_pct = reader.read_u16();
+		row.disguises_factions = reader.read_u8();
+		row.inverts_movement = reader.read_u8();
+		row.masks_identity = reader.read_u8();
+		rows.push_back(std::move(row));
+	}
+	if (!reader.is_valid())
+	{
+		// corrupt blob -> no status defs. The gameplay effect is unchanged (the server applies statuses
+		// either way); the client simply has no name and no aura to draw until the next fetch.
+		return {};
+	}
+	return rows;
+}
+
 message cache_sync_request::serialize() const
 {
 	payload_writer writer(id);
@@ -1836,7 +2394,7 @@ message attack_request::serialize() const
 	writer.write_u32(target_id);
 	writer.write_u8(attack_type);
 	writer.write_u8(stance);
-	writer.write_u8(ctrl_attack);
+	writer.write_u8(safe_attack);
 	return writer.take();
 }
 
@@ -1847,7 +2405,7 @@ std::optional<attack_request> attack_request::deserialize(const message& receive
 		value.target_id = reader.read_u32();
 		value.attack_type = reader.read_u8();
 		value.stance = reader.read_u8();
-		value.ctrl_attack = reader.read_u8();
+		value.safe_attack = reader.read_u8();
 	});
 }
 

@@ -47,3 +47,78 @@ _Split out of `design/decisions.md` to keep the ledger lean; this is still part 
    crashes always forced to `runtime_error.log` (entry-point catch + terminate handler).
    `log::initialize("<app>")` opens every `main()`. Full spec: `coding_standards.md` Â§13.
 8. **Coding standards: `claude_docs/coding_standards.md`** (summary in `CLAUDE.md`) â€” snake_case for all identifiers (no Hungarian/PascalCase/`k` prefixes), tabs + Allman braces, `m_` members, `hb::shared|client|server|tools::` namespaces, `unique_ptr`-only ownership, exceptions-for-fatal / bool-for-recoverable, `//` comments only. Sole exception: packed wire-protocol structs keep Hungarian field names to mirror the 1999 byte layout. JSON keys we author are snake_case.
+9. **INVALID AUTHORED DATA IS LOGGED AND DISABLED, NEVER SILENTLY ACCEPTED** (user, 2026-09-07) -
+   *"The C++ should log any SQL discrepancies not just allow it. Invalid configuration is real and
+   should be logged as an error or warning, effectively disabling that specific thing."* A row the
+   code cannot honour is a CONFIGURATION FAULT and must behave like one: **name it in the log, disable
+   that one thing, and keep running.** Three parts, all required:
+   - **Log at `warning` or `error`, naming the ROW and the OFFENDING VALUE** - not a count. A "dropped
+     N rows" line tells nobody which ward stopped working.
+   - **Disable the specific thing**, not the system. One bad outcome drops that outcome; it does not
+     refuse the spell, and it never takes the server down.
+   - **Validate against the C++ MEANING, not merely the column's range.** A value inside a CHECK can
+     still be one the code has no case for, and only the enum knows which integers are named.
+
+   **The rule exists because the silent path shipped a real bug.** Migration 0078 seeded Magic
+   Protection's modifier on `damage_type 2`; a PM ruling then renumbered the enum so 2 became `air` and
+   `magic` became 6. The loader validated only `aspect > none`, so the row loaded cleanly, attached to
+   the ward, and waited for a pass no code can produce - **the ward mitigated nothing in combat and
+   displayed 0%, with no warning anywhere.** Fixed by world.db 0080.
+
+   **The reusable half:** an enum lives in C++ and the rows live in SQL, so **neither language can
+   notice the disagreement** - which is why the check must be written deliberately and cannot be left
+   to a constraint. A `CHECK` cannot do this job: a ceiling makes every new enum member a full table
+   rebuild, and it would not have caught this bug anyway, since 2 is inside any range that admits 12.
+   And note what no automatic check can catch: a **wrong-but-named** value (a row on `fire` for a ward
+   that meant `magic`) is legal to both sides. What the rule buys is that a renumbering can never again
+   strand a row silently.
+
+   **A decision that renumbers an enum invalidates every row already seeded against it** - including
+   rows in migrations written but not yet applied. Whoever makes that ruling owns re-checking the seeds.
+
+---
+
+## 10. A TUNABLE NUMBER LIVES IN DATA, NEVER IN A C++ CONSTANT
+
+**User, 2026-09-08, twice in two minutes:**
+
+> "Berserk should be modifiable via data not hard-coded. Hope that was accounted for"
+>
+> "We do not like hard coded data if we might want to modify it"
+
+**THE TEST, in the user's own sharpening of it the same day:**
+
+> "Hard coding is fine for specific things, but real thought needs to be put into it. **Is it something
+> that might be a balance tuning in the future?**"
+
+So the rule is NOT "no constants" and it is NOT a mechanical sweep. **Hard-coding is legitimate**, and the
+obligation the rule creates is a moment of thought at the point of writing the number, answering one
+question: *could this ever be a balance dial?* If yes it belongs in `world.db` (content) or
+`worldserver.json` via `combat_config` (behaviour), both of which already carry precedent - spell
+magnitudes, `criminal.brand_per_kill`, the regen weight maps. If no, a `constexpr` is the right answer and
+nobody should be moved by the rule to change it.
+
+**What stays a constant, and stays without apology:** a protocol id, an enum value, a buffer size, a bit
+width, an array bound, anything the wire depends on. Nobody balances those, and making them configurable
+makes them breakable. A number that exists so something CANNOT go wrong is an invariant, not a dial.
+
+**The failure this rule guards against is the ABSENT decision, not the constant.** A tunable number that
+became a literal because nobody paused to ask is the fault; a literal chosen deliberately, with the reason
+stated, is correct even if someone later disagrees with it. That is why every application of this rule must
+report BOTH lists - what moved to data, and what deliberately did not, each with its one-line reason.
+
+**Why it earns a hard rule rather than a preference.** A hard-coded balance number is invisible twice
+over: it does not appear in any migration, so the acceptance diffs that guard our content cannot see it,
+and it cannot be changed by the person who owns the balance without a build. Every tuning pass this
+project has run - eight of them on the damage catalogue alone - was possible only because the numbers were
+rows. The moment one is a literal, it stops being tunable and starts being an engineering task.
+
+**The trap that produced this rule.** A number can be data and still LOOK hard-coded, which is how it was
+raised: Berserk's factor is authored on `status_effect_damage_modifiers` and read at
+`world_runtime.cpp:4824`, but a SELF-TEST fixture nearby held `constexpr double berserk = 1.5` as a
+literal. It read no row, so it could never fail, and it survived the row moving to 2.0 while asserting the
+old value in a comment. **A test that restates a data value instead of reading it is a second source of
+truth**, and it drifts silently by construction. Tests read the row.
+
+**Applied retroactively the same night** to the summon cap, the summon lifetime fallback, the resurrection
+revive fraction and the offer expiry - all authored hours earlier as constants, all genuinely tunable.

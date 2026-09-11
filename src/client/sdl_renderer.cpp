@@ -394,6 +394,21 @@ void sdl_renderer::apply_settings(const graphics_settings& settings)
 		log::warning("vsync requested {} but backend '{}' reports {}", wanted_vsync,
 		             SDL_GetRendererName(m_renderer), actual_vsync);
 	}
+
+	// A minimized (or otherwise zero-area) window reports a 0x0 drawable here. Recreating the GPU
+	// swapchain's present mode/composition against that size crashed inside the NVIDIA Vulkan/OpenGL
+	// driver (nvoglv64.dll, integer divide-by-zero - measured 2026-09-10 launching with
+	// `-WindowStyle Minimized`, before this guard existed). Nothing below this point needs to run while
+	// there is nothing to present to: the app loop's own output-size check re-invokes apply_settings the
+	// moment the window has a real size again (application.cpp), and this guard also covers the
+	// constructor's call (a window that starts minimized would otherwise hit this on the very first frame).
+	int probe_w = 0, probe_h = 0;
+	SDL_GetRenderOutputSize(m_renderer, &probe_w, &probe_h);
+	if (probe_w <= 0 || probe_h <= 0)
+	{
+		return;
+	}
+
 	// ...and on a GPU backend, set the swapchain PRESENT MODE ourselves, because the call above does not
 	// reach it. Measured on the D3D12 device: SDL_SetRenderVSync returns true and reads back the value it
 	// was given, while the swapchain keeps presenting on vblank - so the frame rate stays pinned to the
@@ -1584,7 +1599,8 @@ void sdl_renderer::end_shadow_mask()
 
 void sdl_renderer::begin_light_merge()
 {
-	// the scratch the pools screen-merge in; meaningless without an active light layer
+	// the scratch one lamp's pool and its own shadow mask meet in (renderer.h, begin_light_merge);
+	// meaningless without an active light layer
 	if (!m_light_layer_active)
 	{
 		return;
@@ -1604,10 +1620,10 @@ void sdl_renderer::begin_light_merge()
 		{
 			log::error("light merge target {}x{} failed: {}", m_light_target_w, m_light_target_h,
 			           SDL_GetError());
-			// pools then screen straight onto the COLORED ambient, which costs them a per-channel gain
-			// of (1 - ambient): against the far-night ambient that is 0.78 / 0.73 / 0.61, so the pools
-			// come out dimmer AND warm-biased (blue loses most). Degraded, not corrupt - the scene stays
-			// readable and every pool is still there, just weaker and slightly off-hue.
+			// the lamp's pool then draws straight onto the light layer, and begin_shadow_mask returns its
+			// multiply there too - so that lamp's shadows darken the sky term and every other pool under
+			// them instead of only its own light. Degraded, not corrupt - the scene stays readable and every
+			// pool is still there, its shadows just too broad in what they take away.
 			return;
 		}
 		m_light_merge_w = m_light_target_w;
@@ -1619,13 +1635,12 @@ void sdl_renderer::begin_light_merge()
 		log::warning("set light merge target failed: {}", SDL_GetError());
 		return;
 	}
-	// black = "no local light": screen-merged pools rise from it, and the additive composite back onto
-	// the light layer leaves un-pooled pixels untouched. Alpha stays opaque so the ADD carries RGB 1:1.
-	// The black start is also what makes the merge FIELD-INDEPENDENT: screen attenuates the source by
-	// (1 - dst), so screening onto the celestial fill would scale each channel differently, while
-	// screening onto 0 is the identity - the pools come out at exactly their authored color. The layer's
-	// own black start does NOT make this redundant: by the time the pools merge it holds the sun, the
-	// moon, the cloud shadows and the player's pool, so the destination here would be far from zero.
+	// black = "no local light": the lamp's pool is ADDED into it, the shadow mask then multiplies that pool
+	// and nothing else, and the additive composite back onto the light layer leaves un-pooled pixels
+	// untouched. Alpha stays opaque so the ADD carries RGB 1:1. The black start is what confines the mask:
+	// the layer itself already holds the sun, the moon, the cloud shadows and every pool drawn before this
+	// one, and a multiply there would darken all of them. (Were a screen or max merge ever wired back in,
+	// black would also keep it hue-neutral - renderer.h, begin_light_merge, keeps that analysis.)
 	SDL_SetRenderDrawBlendMode(m_renderer, SDL_BLENDMODE_NONE);
 	SDL_SetRenderDrawColor(m_renderer, light_layer_dark_level, light_layer_dark_level,
 	                       light_layer_dark_level, light_layer_opaque);
@@ -1645,10 +1660,8 @@ void sdl_renderer::end_light_merge()
 		log::warning("restore light target failed: {}", SDL_GetError());
 		return;
 	}
-	// ONE additive blit: the pools merged among THEMSELVES in the scratch (screen, hue-neutral against
-	// black), and this single ADD is the only place the ambient enters - so the falloff fades warmly
-	// into the night instead of picking up the per-channel bias that merging directly onto a colored
-	// ambient would impose on every pool
+	// ONE additive blit: the lamp's pool, already masked by its own shadows, added onto the light layer -
+	// the only place that pool meets the ambient and every other light
 	SDL_SetTextureBlendMode(m_light_merge_target, SDL_BLENDMODE_ADD);
 	SDL_RenderTexture(m_renderer, m_light_merge_target, nullptr, nullptr);
 }
@@ -1725,6 +1738,53 @@ void sdl_renderer::draw_tinted_additive(const texture& source_texture, const rec
 {
 	SDL_Texture* native = to_sdl(source_texture).get_native();
 	SDL_SetTextureBlendMode(native, SDL_BLENDMODE_ADD);
+	SDL_SetTextureColorMod(native, tint.r, tint.g, tint.b);
+	SDL_SetTextureAlphaMod(native, tint.a);
+	const SDL_FRect source_rect{static_cast<float>(source.x), static_cast<float>(source.y),
+	                            static_cast<float>(source.width), static_cast<float>(source.height)};
+	SDL_FRect dest_rect{static_cast<float>(dest_x), static_cast<float>(dest_y),
+	                    static_cast<float>(source.width), static_cast<float>(source.height)};
+	apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
+	SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
+	SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
+}
+
+void sdl_renderer::draw_tinted_subtractive(const texture& source_texture, const rect& source, int dest_x,
+                                           int dest_y, const color& tint)
+{
+	// dst = dst - src * src_alpha, per channel, clamped at zero by the hardware.
+	//
+	// IT IS REV_SUBTRACT, NOT SUBTRACT, and the two are the opposite way round from what the names
+	// suggest: SDL defines SDL_BLENDOPERATION_SUBTRACT as `src - dst` and REV_SUBTRACT as `dst - src`.
+	// Composing the wrong one is not a subtle error - `src - dst` INVERTS the sprite (a cold offset came
+	// out orange, a green one magenta) and, because a transparent source pixel contributes zero, it wipes
+	// the whole blit rectangle to black around the art. Both were on screen before this comment existed.
+	//
+	// The SOURCE factor carries the coverage and the DESTINATION factor is ONE, so what lands is the tint
+	// colour taken out of the framebuffer in proportion to how much of the pixel the texture covers - and
+	// a fully transparent source leaves `dst - 0`, which is the untouched pixel.
+	if (m_sub_blend == 0)
+	{
+		m_sub_blend = static_cast<std::uint32_t>(SDL_ComposeCustomBlendMode(
+		    SDL_BLENDFACTOR_SRC_ALPHA, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_REV_SUBTRACT,
+		    SDL_BLENDFACTOR_ZERO, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD));
+	}
+	SDL_Texture* native = to_sdl(source_texture).get_native();
+	if (!SDL_SetTextureBlendMode(native, static_cast<SDL_BlendMode>(m_sub_blend)))
+	{
+		// NOTHING is drawn, deliberately. The texture would keep BLEND and stamp the tint OPAQUELY over the
+		// sprite, which is not a weaker version of taking light out - it is a solid colour where the art
+		// used to be. A status that loses half its treatment still reads as that status; one that gains a
+		// flat silhouette reads as a rendering fault.
+		if (!m_sub_blend_unsupported)
+		{
+			m_sub_blend_unsupported = true;
+			log::warning("subtractive blend unsupported by '{}'; a status model's down-shift is skipped",
+			             get_backend_name());
+		}
+		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND);
+		return;
+	}
 	SDL_SetTextureColorMod(native, tint.r, tint.g, tint.b);
 	SDL_SetTextureAlphaMod(native, tint.a);
 	const SDL_FRect source_rect{static_cast<float>(source.x), static_cast<float>(source.y),

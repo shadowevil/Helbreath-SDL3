@@ -123,6 +123,28 @@ window::window(const std::string& title, const graphics_settings& settings)
 		throw std::runtime_error(std::format("SDL_CreateWindow failed: {}", SDL_GetError()));
 	}
 
+	// A launch that requests a minimized window (e.g. `Start-Process -WindowStyle Minimized`) can leave
+	// the window already flagged minimized straight out of SDL_CreateWindow, before any event is ever
+	// pumped. The renderer is constructed right after this one (application.cpp) and claims this window
+	// for its GPU swapchain - and doing that against a 0x0 (minimized) drawable crashed inside the NVIDIA
+	// Vulkan driver (nvoglv64.dll, integer divide-by-zero: measured 2026-09-10, and reproduced again
+	// 2026-09-11 with the later per-frame minimize guards already in place, because this crash is INSIDE
+	// SDL_CreateRenderer itself, before the app ever gets a chance to check a size). So force it out of
+	// that state here, before the renderer exists to see it - a real player never launches minimized, and
+	// an agent that wants the window hidden can minimize it right after launch instead, which the
+	// per-frame path (window::poll_events below, application.cpp's main loop) handles safely.
+	if ((SDL_GetWindowFlags(m_window) & SDL_WINDOW_MINIMIZED) != 0)
+	{
+		SDL_RestoreWindow(m_window);
+		SDL_SyncWindow(m_window); // block until the restore actually lands - never let the renderer see 0x0
+		if ((SDL_GetWindowFlags(m_window) & SDL_WINDOW_MINIMIZED) != 0)
+		{
+			log::warning("window still reports minimized after a forced restore at startup - the "
+			             "renderer may still see a 0x0 drawable");
+		}
+	}
+	m_minimized = (SDL_GetWindowFlags(m_window) & SDL_WINDOW_MINIMIZED) != 0;
+
 	// the game draws its own cursor sprite (original behavior)
 	SDL_HideCursor();
 
@@ -273,6 +295,15 @@ void window::poll_events(std::vector<event>& out_events)
 			out_events.push_back(wheeled);
 			break;
 		}
+		// The drawable area collapses to 0x0 while minimized on this backend - track it so the app loop
+		// can skip rendering and resize work rather than submit a 0x0 surface to the GPU (see is_minimized).
+		// Neither event carries game input, so nothing is pushed to out_events.
+		case SDL_EVENT_WINDOW_MINIMIZED:
+			m_minimized = true;
+			break;
+		case SDL_EVENT_WINDOW_RESTORED:
+			m_minimized = false;
+			break;
 		default:
 			break;
 		}

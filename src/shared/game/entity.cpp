@@ -29,32 +29,29 @@ void entity::turn(int delta)
 
 void entity::start_move(direction dir, bool running)
 {
+	// A STEP IS slide_to WITH THE DESTINATION DERIVED FROM THE FACING, and nothing else - the two used to
+	// be two copies of the same seven lines, which is one edit away from a locally predicted step and a
+	// streamed remote's step pacing their slides differently.
 	const tile_delta delta = direction_delta(dir);
+	slide_to(static_cast<std::int16_t>(m_tile_x + delta.dx), static_cast<std::int16_t>(m_tile_y + delta.dy),
+	         dir, running);
+}
+
+void entity::slide_to(std::int16_t to_x, std::int16_t to_y, direction dir, bool running)
+{
 	// Read where the entity is DRAWN before anything below moves the tile: the new slide continues from
 	// that exact sub-tile position, so a step that starts before the previous one finished on screen does
 	// not pop forward onto the logical tile first.
 	const double origin_x = slide_position_x();
 	const double origin_y = slide_position_y();
 	// logical tile jumps to the destination now (tile-true); the render slide catches up behind it
-	m_tile_x = static_cast<std::int16_t>(m_tile_x + delta.dx);
-	m_tile_y = static_cast<std::int16_t>(m_tile_y + delta.dy);
-	set_direction(static_cast<std::uint8_t>(dir));
-	const std::uint8_t gait = running ? run_action() : walk_action();
-	start_action(gait);
-	// the gait's own duration, not the current action's: a refused action change (dying) still moved the
-	// tile, so the slide must still be paced like the step it was
-	begin_slide(origin_x, origin_y, action_duration(gait));
-}
-
-void entity::slide_to(std::int16_t to_x, std::int16_t to_y, direction dir, bool running)
-{
-	const double origin_x = slide_position_x();
-	const double origin_y = slide_position_y();
 	m_tile_x = to_x;
 	m_tile_y = to_y;
 	set_direction(static_cast<std::uint8_t>(dir));
 	const std::uint8_t gait = running ? run_action() : walk_action();
 	start_action(gait);
+	// the gait's own duration, not the current action's: a refused action change (dying) still moved the
+	// tile, so the slide must still be paced like the step it was
 	begin_slide(origin_x, origin_y, action_duration(gait));
 }
 

@@ -12,6 +12,21 @@
 # The server MUST be given --run-seconds: world_runtime::run(0) never returns, so a bare launch
 # hangs this script forever instead of failing.
 #
+# THIS SCRIPT REPORTED PASS ON A SERVER THAT NEVER SERVED, from whenever it was written until
+# 2026-09-08. Two defects combined:
+#
+#   * It configured port 18201 and let interserver_port default to 18301 - the two ports the dev pair
+#     holds. Beside the running dev servers the test server could not bind. That is exactly the defect
+#     filed as bug 0011 against handoff_verify.ps1, which this script's own "what is NOT known" section
+#     had wondered about.
+#   * EVERY LINE IT ASSERTED ON IS LOGGED DURING CONSTRUCTION, before run() binds anything. So the
+#     bind failed, run() returned 1, and the map registry, the spawn validation and all three
+#     databases' migration history had already been logged and written. Every assertion passed.
+#
+# It therefore reported PASS precisely when a developer was most likely to run it: with the dev
+# servers up. Both halves are fixed below - ports that miss the dev pair, and an assertion on a line
+# that only exists AFTER both listeners bind, plus a blanket check for any ERROR line.
+#
 #   world_boot_verify.ps1 [-Configuration Debug|Release]
 
 param(
@@ -49,10 +64,17 @@ New-Item -ItemType Directory -Force $testDir | Out-Null
 # exactly as the real bin/server deploy does - the server reads db + maps from here (assets_dir).
 & (Join-Path $PSScriptRoot 'deploy_assets.ps1') -Side server -Dest $testDir | Out-Null
 
+# Ports chosen to miss the dev pair (18201 game, 18301 inter-server) - see the header. Both are
+# config keys the server already reads (`app.cpp` takes `interserver_port` with a default), so this
+# needed no server change; the old script simply never set the second one.
+$gamePort = 18292
+$interserverPort = 18392
+
 $config = [ordered]@{
-	bind_address = '127.0.0.1'
-	port         = 18201
-	max_players  = 50
+	bind_address     = '127.0.0.1'
+	port             = $gamePort
+	interserver_port = $interserverPort
+	max_players      = 50
 	databases    = [ordered]@{
 		player   = 'data/player.db'
 		gamedata = 'data/gamedata.db'
@@ -82,6 +104,17 @@ Write-Output '[3/4] checking registry + spawn validation'
 $logPath = Join-Path $testDir 'worldserver.log'
 if (-not (Test-Path $logPath)) { Fail "no worldserver.log produced at $logPath" }
 $log = Get-Content $logPath -Raw
+
+# THE ASSERTION WHOSE ABSENCE PRODUCED THE FALSE PASS. This line is printed inside run(), after both
+# listeners bind; everything below it is logged during construction and cannot distinguish a serving
+# server from one that constructed and returned 1.
+if ($log -notmatch "world: game port listening on port $gamePort") {
+	Fail "world server never reached a SERVING state (no 'game port listening' line) - it constructed and returned, so every check below would have passed regardless"
+}
+if ($log -match '\[ERROR\]') {
+	$firstError = ([regex]'(?m)^.*\[ERROR\].*$').Match($log).Value
+	Fail "world server logged an ERROR: $firstError"
+}
 
 if ($log -notmatch "active map 'default' loaded") { Fail "active map 'default' not loaded from registry" }
 if ($log -notmatch 'initial spawn \(134,37\) dir 4 is valid') { Fail 'starting spawn did not validate at (134,37)' }
@@ -124,8 +157,18 @@ foreach ($name in @('world', 'gamedata', 'player')) {
 	if ($files.Count -eq 0) { Fail "no $name migrations found under stage/server/db/$name" }
 	$expectedVersion = [int]($files[-1].Name.Substring(0, 4))
 	foreach ($step in $files) {
-		if ((Get-Content $step.FullName -Raw) -notmatch '(?m)^\s*--\s*release:\s*\S') {
-			Fail "$name/$($step.Name) declares no '-- release:' header"
+		# Anchored to the LEADING comment block, exactly as parse_release_declaration anchors it. A
+		# bare file-wide match is weaker than the runner: a header below the first statement would
+		# pass this lint and be recorded 'unspecified'.
+		$leading = @()
+		foreach ($line in ((Get-Content $step.FullName -Raw) -split "`r?`n")) {
+			$trimmed = $line.Trim()
+			if ($trimmed -eq '') { continue }
+			if ($trimmed.StartsWith('--')) { $leading += $trimmed; continue }
+			break
+		}
+		if (($leading -join "`n") -notmatch '(?m)^\s*--\s*release:\s*\S') {
+			Fail "$name/$($step.Name) has no '-- release:' header in its LEADING comment block"
 		}
 	}
 	if ($log -notmatch "$name.db: open \(schema $expectedVersion, $($files.Count) migrations recorded\)") {
@@ -136,5 +179,5 @@ foreach ($name in @('world', 'gamedata', 'player')) {
 }
 if ($log -match 'declares no') { Fail 'a migration was applied without a release declaration' }
 
-Write-Output "PASS: world registry seeded, 'default' active and loaded, initial spawn (134,37) valid, world/gamedata/player migration history recorded"
+Write-Output "PASS: world server REACHED A SERVING STATE with no errors, registry seeded, 'default' active and loaded, initial spawn (134,37) valid, world/gamedata/player migration history recorded"
 exit 0

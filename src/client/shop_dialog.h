@@ -24,11 +24,13 @@ class text_box;
 // Gold is a plain currency item (server item id 12, display_id 32); it has no dedicated HUD icon - its coin
 // picture is just the pack frame its display_id resolves to, like any item. The price read-out resolves the
 // live display_id from the items cache (gold_item_id); this constant is the FALLBACK for a cache-less run
-// (the dev shop-test screen, or before the cache handshake lands).
+// (before the cache handshake lands - it also covered the retired dev shop-test screen).
 inline constexpr int gold_display_id = 32;
 
-// The dev harness's placeholder sale value (world.db items.sell_price default = 100). The real per-item value
-// rides the items cache row (panel_item.sell_price); only the cache-less test screen shows this flat price.
+// The placeholder sale value (world.db items.sell_price default = 100). The real per-item value rides the
+// items cache row (panel_item.sell_price); this flat price is what a cache-less path falls back to - the
+// drag payload the sell confirm gets when the sell-item resolver cannot price the item, and the repair
+// read-out's starting sell value.
 inline constexpr int shop_default_sell_price = 100;
 
 // The square the confirm modal fits an item sprite into.
@@ -75,7 +77,7 @@ void draw_shop_item_icon(renderer& target, screen_context& ctx, const rect& area
 // ware list (each ware: a "Buy" button + a +/- quantity stepper + the running price) plus a stationary
 // buy-back slot. The Sell tab has a fixed "drag to sell" instruction, a scrollable list of previously-sold
 // items (each with a "Buy Back" button), and is a drop target - a bag item dropped on it is sold. One tabbed
-// window serves both roles; the dev test screen opens two instances, one focused per tab.
+// window serves both roles (the retired dev test screen opened two instances, one focused per tab).
 class shop_dialog : public closable_dialog, public item_drop_target
 {
 public:
@@ -103,8 +105,8 @@ public:
 		m_can_repair = can_repair;
 	}
 
-	// The owner performs the actual money/inventory move (phase 1: the test screen mutates local state; phase 2:
-	// sends a request). sell is handed the bag guid dropped on the Sell tab; buy_back the sold-pool index of the
+	// The owner performs the actual money/inventory move (phase 1 mutated local state in the dev test screen;
+	// phase 2, which is what ships, sends a request to the server). sell is handed the bag guid dropped on the Sell tab; buy_back the sold-pool index of the
 	// card / slot whose button was clicked; buy the ware index + quantity. skip_change reports the "skip this
 	// dialog" tick so the owner can persist it + feed it back via set_skip_sell_confirm.
 	void set_sell_handler(std::function<void(std::uint64_t guid)> handler) { m_on_sell = std::move(handler); }
@@ -167,6 +169,14 @@ protected:
 	[[nodiscard]] bool page_has_open_popup(int page) const override;
 	bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
 	void render_cursor_overlay(renderer& target, screen_context& ctx) override; // item tooltip on hover
+#ifdef DEF_CLAUDE_TESTING
+	// Agent-bridge widget discovery: the ACTIVE tab's own controls - the Buy header's search field and
+	// two filter dropdowns, each visible ware's -/+ stepper and Buy button, each Sell row's Buy Back,
+	// the Buy tab's stationary buy-back slot, and the Repair tab's slot + its two buttons. All of them
+	// are plain kit controls with their own rects, not the item GRID the playbook documents as
+	// unenumerable, so a test clicks them by name instead of measuring a screenshot.
+	void agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx) override;
+#endif
 	[[nodiscard]] item_drop_target* as_drop_target() override { return this; }
 	void clear_hover() override
 	{
@@ -256,11 +266,18 @@ private:
 	// geometry computed in layout_page / the footer (render + event passes share it so hit rects match the art)
 	std::vector<rect> m_stock_rows; // displayed Buy cards (one per filtered ware)
 	std::vector<rect> m_sold_rows;  // displayed Sell cards
+	// The active page's VISIBLE content band, as layout_page was handed it. Kept so the widget report can
+	// clip its rows to the same viewport the scroll view draws through - a list longer than the window
+	// would otherwise report rows sitting above and below the panel, which read as clickable and are not.
+	rect m_content_area{};
 	rect m_buyback_slot{};          // Buy tab stationary buy-back slot (last computed footer slot)
 
 	int m_hover_index = -1;    // displayed card under the cursor, -1 = none (drives the tooltip)
 	bool m_buyback_hover = false; // the cursor is over the Buy tab's buy-back slot (front sold item)
-	bool m_force_sell_cue = false; // capture-only override for the drag-to-sell overlay (never set in a release build)
+	// capture-only override for the drag-to-sell overlay. It is READ by the Sell tab's draw and set by
+	// set_force_sell_cue, which nothing calls today - the three capture hooks above are wired to no bridge
+	// command, so a release build never sets it and neither does a debug one.
+	bool m_force_sell_cue = false;
 };
 
 } // namespace hb::client

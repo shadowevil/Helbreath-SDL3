@@ -19,7 +19,6 @@
 #include "shared/game/entity_registry.h"
 
 #include <chrono>
-#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -53,6 +52,7 @@ public:
 	[[nodiscard]] std::string agent_reload_pivots(std::string_view archive, std::string_view entry,
 	                                              std::string_view dir) override;
 	[[nodiscard]] bool agent_debug_kill() override;
+	[[nodiscard]] bool agent_preview_status(std::string_view internal_name) override;
 	[[nodiscard]] std::vector<agent_widget> agent_widgets() override;
 	input_modifiers agent_set_modifier_latch(std::optional<bool> shift, std::optional<bool> ctrl,
 	                                         std::optional<bool> alt) override;

@@ -24,6 +24,12 @@ namespace
 // frame and drop the rest of the lag instead of spiraling.
 constexpr int max_updates_per_frame = 5;
 
+// How long to idle each iteration while the window is minimized (or otherwise has no drawable area) and
+// rendering is skipped. Without this the loop has nothing left to pace it - present() is the only
+// blocking point when vsync is on (sdl_renderer::apply_settings), and skipping it would spin a core at
+// 100% for the whole time the window sits minimized.
+constexpr std::chrono::milliseconds minimized_idle_sleep{15};
+
 // Asset root resolution (decisions.md: runtime variable, never compile-time):
 // explicit override -> the working directory itself when it holds asset content
 // (bin/client and shipped installs carry fonts/, sprites/, ... directly) -> walk upward to
@@ -244,10 +250,21 @@ int application::run()
 		// output identical while the presentation still has to be rebuilt - which showed up as a window
 		// keeping its letterbox bars after returning from fullscreen. It also covers a batching backend
 		// reporting a stale output size for a frame after the swapchain changes.
+		//
+		// A minimized window's drawable collapses to 0x0 (`m_window.is_minimized()` catches this from the
+		// SDL window event; the output-size check backs it up for the platforms/backends where that lags
+		// a frame). Recreating the swapchain's presentation against a 0x0 output crashed inside the NVIDIA
+		// Vulkan/OpenGL driver (nvoglv64.dll, integer divide-by-zero - measured 2026-09-10 launching with
+		// `-WindowStyle Minimized`), so neither the reapply below nor render/present run without real area.
+		// `last_output_w/h` are deliberately left at their last valid values while minimized: restoring to
+		// that same size then reports no change, which is correct - nothing was invalidated, since nothing
+		// touched the presentation while there was no area to present to.
 		int output_w = 0, output_h = 0;
 		m_renderer.get_output_size(output_w, output_h);
 		const bool fullscreen_now = m_window.is_fullscreen();
-		if (output_w != last_output_w || output_h != last_output_h || fullscreen_now != last_fullscreen)
+		const bool has_drawable_area = output_w > 0 && output_h > 0 && !m_window.is_minimized();
+		if (has_drawable_area
+		    && (output_w != last_output_w || output_h != last_output_h || fullscreen_now != last_fullscreen))
 		{
 			m_renderer.apply_settings(m_config.graphics);
 			m_game.on_display_changed(m_renderer.logical_scale());
@@ -281,25 +298,45 @@ int application::run()
 		// measured round-trip near the true wire latency rather than pegged at one ~16ms sim tick.
 		m_game.poll_network();
 
-		const double interpolation_alpha = accumulator_seconds / simulation_step_seconds;
-		m_game.render(m_renderer, interpolation_alpha);
-
-		++frames_rendered;
+		// Skip rendering (and therefore presenting) entirely without a real drawable area - see the note
+		// above has_drawable_area. m_game.render() would otherwise size world/light/depth targets and the
+		// UI presentation off a 0x0 output, and present() would submit that same 0x0 surface to the GPU.
+		if (has_drawable_area)
+		{
+			const double interpolation_alpha = accumulator_seconds / simulation_step_seconds;
+			m_game.render(m_renderer, interpolation_alpha);
+			++frames_rendered;
+		}
 #ifdef DEF_CLAUDE_TESTING
-		// pump the external-agent bridge here - after render, before present - so a screenshot command
-		// captures the frame just drawn, and any synthetic input it injects applies now (visible next frame).
+		// Pump the external-agent bridge here regardless of has_drawable_area - after render, before
+		// present - so a screenshot command captures the frame just drawn, and any synthetic input it
+		// injects applies now (visible next frame). Keeping this unconditional is what makes "minimize the
+		// window and drive it via the bridge" (agent_bridge_playbook.md) work: ping/get_state/widgets/input
+		// keep answering even while there is nothing to draw; only a screenshot taken during that window
+		// would read back a stale (or absent) frame, which the existing readback-failure path already
+		// reports as an error rather than crashing.
 		if (m_bridge.is_listening())
 		{
 			m_bridge.poll(m_game, m_renderer);
 		}
 #endif
-		m_renderer.present();
+		if (has_drawable_area)
+		{
+			m_renderer.present();
+		}
 
 		// When vsync is on it paces the loop; when off, honour the refresh rate (uncapped if 0).
 		// "Refresh rate" here is how often the GAME renders - the monitor's own rate belongs to the OS
 		// and we never set it. It is the single frame-rate control; the old fps_cap was the same knob
 		// under a second name and is migrated into this one on load.
-		if (!m_config.graphics.vsync && m_config.graphics.refresh_rate > 0)
+		if (!has_drawable_area)
+		{
+			// present() is normally the loop's only blocking point when vsync is on (sdl_renderer::
+			// apply_settings); with it skipped there is nothing left to pace a minimized window, so it
+			// would otherwise spin a core at 100% for as long as the window stays minimized.
+			std::this_thread::sleep_for(minimized_idle_sleep);
+		}
+		else if (!m_config.graphics.vsync && m_config.graphics.refresh_rate > 0)
 		{
 			// advance the absolute grid by one frame and sleep to it; if we fell behind (a slow frame
 			// or a just-changed cap) resync to now so we never burst to catch up.

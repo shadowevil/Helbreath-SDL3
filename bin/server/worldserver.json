@@ -31,6 +31,17 @@
                                   "level":  2.0
                               },
                    "hunger_max":  100,
+                   "spells":  {
+                              "summon_max_per_caster":  3,
+                              "summon_default_lifetime_ms":  60000,
+                              "summon_placement_radius_tiles":  2,
+                              "summon_follow_distance_tiles":  2,
+                              "summon_leash_tiles":  12,
+                              "summon_retarget_delay_ms":  1500,
+                              "summon_defends_summoner":  true,
+                              "resurrect_hp_fraction":  0.5,
+                              "resurrect_offer_ms":  30000
+                   },
                    "stamina":  {
                                    "run_cost_per_tile":  0.5,
                                    "hunger_percent_per_stamina":  0.05,
@@ -44,7 +55,7 @@
                                             "amount_min":  2,
                                             "amount_max":  5,
                                             "amount_bonus_max":  2.0,
-                                            "interval_cut_max":  0.20
+                                            "interval_cut_max":  0.40
                                         },
                                  "mp":  {
                                             "interval_min_ms":  15000,
@@ -52,7 +63,7 @@
                                             "amount_min":  1,
                                             "amount_max":  3,
                                             "amount_bonus_max":  2.0,
-                                            "interval_cut_max":  0.20
+                                            "interval_cut_max":  0.40
                                         },
                                  "sp":  {
                                             "interval_min_ms":  6000,
@@ -92,7 +103,7 @@
     "max_players":  500,
     "port":  18201,
     "sky":  {
-                "day_cycle_seconds":  600,
+                "day_cycle_seconds":  3600,
                 "day_percent":  50,
                 "night_percent":  50,
                 "sim_tick_seconds":  5,

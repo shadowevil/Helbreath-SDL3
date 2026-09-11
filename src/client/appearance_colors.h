@@ -5,7 +5,6 @@
 #include "shared/game/appearance.h"
 
 #include <array>
-#include <cstdint>
 
 namespace hb::client::appearance
 {

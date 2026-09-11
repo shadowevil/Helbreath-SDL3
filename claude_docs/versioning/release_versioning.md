@@ -7,9 +7,11 @@ Major.Minor.Patch
 ```
 
 The release version is never incremented automatically, and **never without the user's explicit
-approval** (binding user rule, 2026-09-03). An agent may propose a bump for its own component in
-its report and the PM relays it, but the number moves only when the user says so - a proposal is
-not authorization, and no release moves as a side effect of shipping a change.
+decision** (binding user rule, 2026-09-03). **A version branch keeps its version, period** (binding
+user rule, 2026-09-11): once the branch is cut, no component's release moves on it - not per change,
+not per push. Version changes are decided deliberately, per component, when a NEW version branch is
+cut; agents do not propose bumps mid-branch, and no release moves as a side effect of shipping a
+change.
 
 ## Three Components, Three Versions
 
@@ -23,8 +25,8 @@ and each carries its own hand-assigned release:
 | **sql** | the databases: schema, migrations and seed data | the `sql` agent |
 
 They are assigned in one place - `client_release`, `server_release` and `sql_release` in
-`src/shared/util/version.h` - and moving one never moves another. A change confined to the client
-bumps the client release and leaves server and sql exactly where they were.
+`src/shared/util/version.h` - and moving one never moves another. When a new version branch moves
+the client release, server and sql stay exactly where they were unless the user moves them too.
 
 The rules below (Major / Minor / Patch / maturity) apply to each component **separately**, read
 against that component's own scope: a "new feature" for the client is a rendering or UI feature,

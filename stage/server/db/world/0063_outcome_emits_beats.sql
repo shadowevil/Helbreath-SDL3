@@ -1,0 +1,87 @@
+-- release: 0.1.1-alpha
+-- world.db schema v63: `spell_outcomes.emits_beats` - whether an outcome's tiles are DRAWN. One column,
+-- and it separates the two things a spell_outcome row has meant since 0055: what it does, and what the
+-- observer sees it do. Then it is set on exactly one row - Energy Bolt's splash.
+--
+-- WHY. User, 2026-09-06, playing Energy Bolt: "Energy bolt is a single visual spell cast. Currently it
+-- does 9 projectiles instead of an implied splash damage area. Otherwise it works."
+-- (design/plans/spells.md 4.42.)
+--
+-- THE CAUSE, read out of the resolver rather than guessed. resolve_spell_cast (server/world_runtime.cpp
+-- ~5352-5410) walks EVERY outcome, collects its tiles, and emits ONE WIRE BEAT PER DISTINCT TILE the cast
+-- touches. Nothing in that loop asks what the outcome IS - a damage, a heal, a status and an item drop all
+-- contribute their tiles identically. Energy Bolt's second outcome is `area_around_target` at radius 1,
+-- which is a 3x3 = nine tiles, so nine beats go on the wire and the client draws nine bolts for a spell
+-- whose whole visual is one bolt with a splash under it.
+--
+-- WHY IT IS A COLUMN AND NOT A RESOLVER RULE. There is no property of an outcome the code could infer this
+-- from. "Area outcomes do not draw" is wrong - Blizzard's 7x7 area SHOULD draw, it is the storm. "Only the
+-- first outcome draws" is wrong - Blizzard's corridor is outcome 1 and its area is outcome 3 and both are
+-- the spell. Whether a footprint is part of the picture is an AUTHORING decision about one spell, which is
+-- precisely the definition of data on this project. So it is a column, and the resolver reads it.
+--
+-- THE DEFAULT IS 1 AND THAT IS THE LOAD-BEARING HALF. Every outcome that exists today draws, and must keep
+-- drawing: Blizzard's corridor, its 7x7 area and its aimed tile are all part of one storm the user has
+-- already reviewed and tuned. A default of 0 would silently blank the catalogue's visuals, which is the
+-- worse failure of the two by a distance - an outcome that draws too much is reported in one play session
+-- (this one was), an outcome that stopped drawing looks like a broken client.
+--
+-- THE CHECK IS `IN (0, 1)` rather than a lower bound, and this deliberately differs from the rule 0058
+-- applied to `pool`. That rule is about ENUMS, where a new value is a real prospect and a ceiling turns
+-- each one into a table rebuild. This is a BOOLEAN, and it is authored as one - every boolean already on
+-- `spells` and `spell_outcomes` carries `IN (0, 1)` (grants_experience, retarget_each_tick, learnable,
+-- the four can_target_* columns), so the constraint follows the table's own convention rather than
+-- inventing a second one. If presentation ever needs a spectrum rather than a switch - a density, a
+-- variant, a delay - that is a NEW column describing a new thing, not this one widened.
+--
+-- IT IS A PRESENTATION FLAG AND NOTHING ELSE, stated here because the whole value of the column is that a
+-- reader can trust it. An outcome with emits_beats 0 still applies IN FULL: every tile, every roll, every
+-- status, every experience grant. Only the wire's beat list is shorter. Energy Bolt's splash keeps dealing
+-- its 3..9 to all nine tiles after this; it simply stops announcing each one with a projectile.
+--
+-- AGREED WITH THE SERVER AGENT before this was written, which is where the two halves meet: it reads the
+-- column in resolve_spell_cast and defaults an ABSENT column to 1 (draw) with a named boot warning, the
+-- same shape `pool` was given in 0058, so an unmigrated world.db is visually unchanged rather than blank.
+-- It was also warned of the one trap in the implementation - the beat list is deduplicated by tile
+-- (`beat_tiles.insert(packed)`), so a non-emitting outcome must skip the beat block ENTIRELY rather than
+-- only its push_back, or it claims tiles a later emitting outcome then finds already taken and draws
+-- nothing for. Energy Bolt would survive the shallow version by ordinal accident; a set authored the other
+-- way round would lose its visual outright.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- THE CATALOGUE WAS SWEPT FOR OTHERS, because the project manager asked whether anything else draws when
+-- it should not and the answer is measured rather than assumed. Every outcome in the live world.db, with
+-- the DISTINCT tiles it contributes after the resolver's per-tile dedup:
+--
+--   blizzard                 4 outcomes, corridor + 7x7 + aim tile   many beats - INTENDED, it is a storm
+--   magic_missile            1 outcome, target_entity                1 beat
+--   heal / great_heal        1 outcome each, target_entity           1 beat
+--   stamina_recovery x2      1 outcome each, target_entity           1 beat
+--   create_food              2 outcomes, both target_tile, pick-one  1 beat (same tile, and only the
+--                                                                    picked member contributes tiles)
+--   the four protections     1 outcome each                          1 beat
+--   energy_bolt              aimed tile + area_around_target r1      9 beats  <- THE ONLY ONE
+--
+-- So one row changes and no other. Blizzard is deliberately untouched: many beats IS its visual, the user
+-- has tuned it live (its area outcome sits at radius 1 in the live database against 0055's seeded 3), and
+-- nothing here asserts a value over that tuning.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- THE SEED IS AN UPDATE, NOT AN UPSERT, for 0062's reason: row 106 exists (0059 inserted it and is
+-- applied), so there is nothing to insert, and a full-row upsert would silently re-assert 0059's numbers
+-- over any live hand-tuning done since. This touches ONE column of ONE row and is idempotent by
+-- construction. It is keyed through `spell_outcome_sets.internal_name` rather than on the bare id so the
+-- statement says WHICH outcome it means in words - ids are arbitrary since 0060 reseeded them, and a
+-- reader should not have to look up what 106 was.
+
+ALTER TABLE spell_outcomes ADD COLUMN emits_beats INTEGER NOT NULL DEFAULT 1
+	CHECK (emits_beats IN (0, 1));
+
+-- ENERGY BOLT'S SPLASH STOPS DRAWING. Named by its set and its ordinal: set `energy_bolt`, ordinal 2, the
+-- `area_around_target` (outcome_target 3) row at radius 1. Its ordinal 1 sibling - the aimed hit that is
+-- the bolt itself - keeps emits_beats 1 and is not touched, so the spell still draws exactly one bolt at
+-- the tile the player clicked.
+UPDATE spell_outcomes SET emits_beats = 0
+WHERE ordinal = 2
+  AND target = 3
+  AND set_id = (SELECT id FROM spell_outcome_sets WHERE internal_name = 'energy_bolt');

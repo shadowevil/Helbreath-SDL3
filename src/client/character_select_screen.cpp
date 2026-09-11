@@ -24,10 +24,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <exception>
 #include <format>
 #include <cstddef>
-#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -51,7 +49,7 @@ constexpr int grid_cols = 3;
 constexpr int grid_rows = 2;
 
 constexpr int side_margin = 14;                // panels use more of the screen width
-constexpr int panel_w = 640 - 2 * side_margin; // 612
+constexpr int panel_w = view_width - 2 * side_margin; // 612
 constexpr float grid_fill_opacity = 0.75f;     // 25% transparent so the background shows through
 constexpr float panel_fill_darken = 0.50f;     // then darken the panel interior (50%)
 
@@ -91,7 +89,7 @@ constexpr int nav_button_h = 18;
 constexpr int nav_button_gap = 6;
 constexpr int nav_button_y = 438;
 constexpr int nav_buttons_total = button_count * nav_button_w + (button_count - 1) * nav_button_gap;
-constexpr int nav_button_first_x = (640 - nav_buttons_total) / 2;
+constexpr int nav_button_first_x = (view_width - nav_buttons_total) / 2;
 
 constexpr int button_start = 0;
 constexpr int button_new_character = 1;
@@ -174,7 +172,7 @@ constexpr int dialog_button_bottom_margin = 22; // button bottom edge to the pan
 
 [[nodiscard]] constexpr rect centered_dialog(int w, int h)
 {
-	return rect{(640 - w) / 2, (480 - h) / 2, w, h};
+	return rect{(view_width - w) / 2, (view_height - h) / 2, w, h};
 }
 [[nodiscard]] constexpr int dialog_buttons_y(const rect& area)
 {
@@ -809,7 +807,6 @@ void character_select_screen::render(renderer& target)
 	                                   .fill_opacity = grid_fill_opacity, .fill_darken = panel_fill_darken});
 
 	// the title on a standalone label plate riding fully above the panel's top edge
-	font& body = m_context.font_regular;
 	draw_standalone_title_plate(target, box, m_context.font_title, lang::get("charselect.title"),
 	                            grid_panel.x + grid_panel.width / 2, grid_panel.y, title_gap);
 

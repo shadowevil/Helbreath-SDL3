@@ -27,7 +27,8 @@ public:
 	window& operator=(const window&) = delete;
 
 	// Drains the platform event queue, appending translated events. Alt+Enter is consumed here
-	// (toggles fullscreen) and never reaches the game.
+	// (toggles fullscreen) and never reaches the game. Minimize/restore are also consumed here (they
+	// update is_minimized()) and never reach the game either.
 	void poll_events(std::vector<event>& out_events);
 
 	// Applies the live display settings: toggles borderless fullscreen and/or resizes + recenters the
@@ -42,6 +43,14 @@ public:
 	// match leaves the size identical while the presentation must still be rebuilt.
 	[[nodiscard]] bool is_fullscreen() const { return m_fullscreen; }
 
+	// Whether the window is minimized (iconified). A minimized window's drawable area collapses to 0x0;
+	// recreating the GPU swapchain (or presenting to it) against that size crashed inside the NVIDIA
+	// Vulkan/OpenGL driver (nvoglv64.dll, integer divide-by-zero, measured 2026-09-10 launching with
+	// `-WindowStyle Minimized`). The app loop uses this - alongside the output size, which is the more
+	// direct signal but lags one event behind on some backends - to skip rendering and resize work while
+	// there is nothing to draw to.
+	[[nodiscard]] bool is_minimized() const { return m_minimized; }
+
 	[[nodiscard]] SDL_Window* get_native_handle() const
 	{
 		return m_window;
@@ -55,6 +64,7 @@ private:
 
 	SDL_Window* m_window = nullptr;
 	bool m_fullscreen = false;
+	bool m_minimized = false;
 };
 
 } // namespace hb::client

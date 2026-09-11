@@ -52,7 +52,9 @@ struct span
 void split(std::string_view text, std::vector<span>& out);
 
 // The advance of the whole run in LOGICAL px: text through the body face, each token through the
-// emoji face's own advance.
+// emoji face's own advance. Always the UNSCALED width - a caller drawing the run at a scale (the say
+// bubbles, at the world's own scale) multiplies, so a line is measured and wrapped once whatever it is
+// later drawn at.
 [[nodiscard]] int measure(const font& body, const font& emoji_face, std::string_view text);
 
 // Draws the run at (x, y) - the top-left of the line box. The text takes the original three-offset
@@ -61,6 +63,13 @@ void split(std::string_view text, std::vector<span>& out);
 // the row, so an aging log line and its emoji go together.
 void draw_shadowed(renderer& target, font& body, font& emoji_face, std::string_view text, int x, int y,
                    const color& ink, const color& shadow);
+
+// The same run at an arbitrary SCALE and float position: text, emoji and the pen between them all ride
+// the scale, so a mixed line stays one line. This is what world-anchored chat draws through - a say
+// bubble belongs to a character, so it takes the world's scale and shrinks with its speaker when the
+// camera zooms out. draw_shadowed above IS this at scale 1.0.
+void draw_shadowed_scaled(renderer& target, font& body, font& emoji_face, std::string_view text, float x,
+                          float y, float scale, const color& ink, const color& shadow);
 
 // font::wrap_text / wrap_text_hanging measured through `measure` above, so a line carrying emoji wraps
 // to what it will actually DRAW as rather than to the width of its shortcodes. Same algorithm as the

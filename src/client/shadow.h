@@ -8,7 +8,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <filesystem>
 #include <unordered_map>
 #include <vector>
 
@@ -32,7 +31,11 @@ struct shadow_projection
 
 // The historical fixed look (light at the lower-right): geometry measured from the original's baked
 // shadows (0.42x height foreshorten) with the user-tuned extra left lean (0.42 * tan(55.8deg) = 0.617).
-// Used by the test screens (no world/light exists there) and as the light's calibration reference.
+//
+// It has NO caller today and it stays anyway: it is the CALIBRATION REFERENCE the live sun projection is
+// judged against - the numbers are measurements of the 1999 art, not a default anyone picked, and they are
+// not recoverable from anything else in the tree. (It also served the standalone dev screens, which drew
+// with no world or light; those are retired, which is why the last call site went.)
 inline constexpr shadow_projection default_shadow_projection{-0.617f, -0.42f, 1.0f};
 
 // Ground darkening at full coverage (0..1; 0.75 reproduces the 1999 ~25% darken).
@@ -106,8 +109,13 @@ public:
 	// Baked WHITE so the caller decides what it means - white to punch a hole in the shadow field, and
 	// anything else if a later pass wants the same footprint for a different purpose (the depth stamp
 	// wants exactly this geometry, carrying a depth value instead of a mask).
+	//
+	// `blend` is how that colour meets the pixels already there. The masks and the depth stamp want
+	// alpha-over (the default). An ADDITIVE status overlay - Berserk, Invisibility - wants the same
+	// geometry to only ever brighten, so the armour under it keeps its own shading instead of being
+	// flattened toward a flat cutout the way a strong alpha tint does.
 	void draw_silhouette(renderer& target, std::size_t sheet, std::size_t frame, int sx, int sy,
-	                     const color& tint);
+	                     const color& tint, tint_blend blend = tint_blend::alpha);
 
 	[[nodiscard]] bool is_loaded() const
 	{

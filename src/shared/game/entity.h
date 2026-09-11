@@ -25,6 +25,7 @@ enum class faction : std::uint8_t
 	elvine = 4,   // players + Elvine NPCs/guards
 };
 
+// Total enumerator count (for iteration / validation). Grows with the enum above, never renumbers.
 constexpr std::uint8_t faction_count = 5;
 
 // A player's PvP opt-in (player-only state; creatures never carry it). Civilian cannot INITIATE attacks
@@ -48,6 +49,16 @@ enum class engagement : std::uint8_t
 // time over the action's frame period (from the kind's timing table). The server ticks at 20 tps
 // (50 ms steps); the client at frame rate - both walk the same milliseconds, so an action finishes
 // at the same moment on each side.
+//
+// THAT IS A PROMISE EACH SIDE HAS TO KEEP BY ACTUALLY CALLING advance(), and it is not free-standing:
+// nothing here ticks itself. The client drives it from its frame loop; the server from
+// world_runtime::advance_entities() on the 20 tps sim tick. It was written as a guarantee before the
+// server made a single such call, and the sentence read true enough that the resulting bug was hunted on
+// the client first: with no clock, m_action_finished is false forever, so every gate keyed on it stays
+// shut (player::can_start refuses EVERY action change once dying is set, which silently pinned a
+// resurrected player in the dying action and zeroed the wire's running flag on all their steps), and the
+// render slide clock never moves either, so is_sliding() reads true and move_progress() 0.0 for the rest
+// of that entity's life. A new host for this state machine keeps this promise or inherits all of that.
 //
 // Action model: the client starts actions optimistically and reports them; the server validates
 // with can_start() and the same timing, and rejects with its authoritative state when invalid.

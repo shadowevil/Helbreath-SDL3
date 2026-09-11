@@ -285,6 +285,17 @@ public:
 		return {};
 	}
 
+	// Agent-bridge STATUS BODY-VISUAL PREVIEW (agent_bridge.h `preview_status` command): paint the body
+	// treatment data/statuses.json authors for `internal_name` on to the local player, holding it until
+	// an empty name releases it. A RENDER PREVIEW ONLY - it applies no status, sends nothing, and is
+	// invisible to every other client (see game::agent_preview_status). Returns false when this screen
+	// has no local body to paint, or when nothing is authored under that name. Debug/testing builds only.
+	[[nodiscard]] virtual bool agent_preview_status(std::string_view internal_name)
+	{
+		static_cast<void>(internal_name);
+		return false;
+	}
+
 	// Agent-bridge testing kill (agent_bridge.h kill_player command): ASK THE SERVER to kill this
 	// character, so that anything gated on player death is reachable from a test at all. The screen
 	// sends net::debug_kill_request and sets NOTHING locally - death comes back over the wire by the

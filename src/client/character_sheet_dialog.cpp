@@ -96,7 +96,8 @@ struct stat_category
 // total = round(roll * (1 + str_frac)), str_frac ramping 0..(bonus_bp/1000) linearly across stat_base..stat_cap.
 struct combat_derived
 {
-	int defense = 0;
+	int defense = 0;      // worn armour + every active status's flat bonus (what the server mitigates with)
+	int worn_defense = 0; // the worn half alone, so the buff can be shown as the difference it makes
 	int damage_min = 0;
 	int damage_max = 0;
 	int damage_reduction_pct = 0; // min(cap, defense/(defense+k)) * 100 - mirrors the server's mitigation
@@ -126,6 +127,13 @@ combat_derived compute_combat(const character_sheet_dialog::sheet_stats& s, std:
 			weapon_worn = true;
 		}
 	}
+	// ACTIVE STATUSES MOVE DEFENCE TOO, and the sheet has to say so. A Defense Shield adds a flat bonus in
+	// the same unit as items.defense (design/plans/spells.md 4.41), the server mitigates with the sum, and a
+	// sheet that showed only the worn half would quietly under-report the Damage Reduction for the whole 60
+	// seconds the buff is up. The worn total is kept beside it so the buff can be displayed as its own term
+	// rather than vanishing into one number.
+	out.worn_defense = out.defense;
+	out.defense = std::max(0, out.defense + s.status_defense_bonus);
 	const int strength = s.attributes[0];
 	const double span = static_cast<double>(std::max(1, s.stat_cap - s.stat_base));
 	const double str_frac =
@@ -168,7 +176,14 @@ std::vector<stat_category> all_categories(const character_sheet_dialog::sheet_st
 		 {{lang::get("charsheet.damage"), std::format("{}-{}", combat.damage_min, combat.damage_max)},
 		  {lang::get("charsheet.attack_speed"), std::format("{:.2f}/s", combat.attack_speed)},
 		  {lang::get("charsheet.dps"), std::format("{:.1f}", combat.dps)},
-		  {lang::get("charsheet.defense"), std::format("{}", combat.defense)},
+		  // Defense reads "65 (+15)" while a status is adding to it: the total the server actually mitigates
+		  // with, and the buffed term spelled out beside it so a player can see it arrive and see it lapse.
+		  // The signed format covers an affliction that SUBTRACTS - "(-5)" rather than "(+-5)" - because
+		  // nothing here decides that a status is a boon.
+		  {lang::get("charsheet.defense"),
+		   combat.defense == combat.worn_defense
+		       ? std::format("{}", combat.defense)
+		       : std::format("{} ({:+})", combat.defense, combat.defense - combat.worn_defense)},
 		  {lang::get("charsheet.damage_reduction"), std::format("{}%", combat.damage_reduction_pct)}}},
 		{lang::get("charsheet.general"),
 		 {{lang::get("charsheet.level"), std::format("{}", s.level)},

@@ -141,7 +141,7 @@ std::string entry_subtitle(const panel_item& item)
 }
 
 // The gold coin's live display id from the items cache (the currency is a plain item and its icon is
-// authored data); the phase-1 constant stays as the fallback for a cache-less run (the dev test screen).
+// authored data); the phase-1 constant stays as the fallback for a cache-less run.
 int gold_coin_display_id(screen_context& ctx)
 {
 	const hb::shared::net::item_cache_row* gold =
@@ -799,6 +799,7 @@ bool shop_dialog::handle_page_footer_event(const event& incoming, int page, cons
 
 void shop_dialog::layout_page(int page, const rect& area, int top_y, screen_context&)
 {
+	m_content_area = area; // the visible band, kept for the widget report's row clip
 	if (page == page_repair)
 	{
 		m_repair_box = repair_slot_rect(area); // render + event share the box rect
@@ -1138,6 +1139,130 @@ void shop_dialog::preview_repair_item()
 	m_repair_item.sell_price = shop_default_sell_price; // the shared cost formula prices from the sell value
 	m_repair_cur = 0; // broken -> red durability
 	m_repair_max = 1000;
+}
+
+namespace
+{
+
+// The id suffix that names ONE ware / sold row. The item's raw INTERNAL name is used wherever it has
+// one, because that is what survives a re-filtered or re-ordered list - a row index survives neither,
+// and the Buy list is filtered by a live search field. `fallback_index` covers the two cases a name
+// cannot: a cache-miss item that arrived nameless, and a duplicate (the buy-back pool can genuinely
+// hold two of the same thing), so an id is never silently ambiguous inside one report.
+[[nodiscard]] std::string shop_row_key(const panel_item& item, std::size_t fallback_index,
+                                       std::vector<std::string>& used)
+{
+	std::string key = item.name.empty() ? std::to_string(fallback_index) : item.name;
+	if (std::ranges::find(used, key) != used.end())
+	{
+		key += "_" + std::to_string(fallback_index);
+	}
+	used.push_back(key);
+	return key;
+}
+
+} // namespace
+
+void shop_dialog::agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx)
+{
+	const int page = active_page();
+
+	// --- the Buy tab's fixed header: the search field + the two filter dropdowns.
+	// layout_header_controls is re-run here for the same reason the base re-runs layout_page: a window
+	// asked about before its first draw has never placed them, and a row of zero rects reads as
+	// "the controls are gone" rather than "the window just opened".
+	if (page == page_buy && page_header_height(page) > 0)
+	{
+		ensure_controls(ctx);
+		layout_header_controls(agent_header_rect(ctx));
+		if (m_search)
+		{
+			// the label is the field's own placeholder - the only text it ever shows of its own
+			add_widget_value(out, "search", widget_kind::text_field, lang::get("shop.search_hint"),
+			                 m_search->bounds(), field_value(m_search->get_value(), m_search->is_masked()));
+		}
+		add_widget_value(out, "filter_type", widget_kind::dropdown, m_type_filter.selected_text(),
+		                 m_type_filter.bounds(), std::string(m_type_filter.selected_text()),
+		                 m_type_filter.enabled());
+		add_widget_value(out, "filter_subtype", widget_kind::dropdown, m_subtype_filter.selected_text(),
+		                 m_subtype_filter.bounds(), std::string(m_subtype_filter.selected_text()),
+		                 m_subtype_filter.enabled());
+	}
+
+	// --- the Repair tab: the centre drop slot plus the two footer buttons.
+	if (page == page_repair)
+	{
+		const bool filled = m_repair_item.guid != 0;
+		// the slot ACTS only when it holds something (a click returns the item to the bag); empty it is a
+		// drop target, which is a drag, not a click - reported disabled rather than dropped
+		add_widget(out, "repair_slot", widget_kind::slot,
+		           filled ? item_display_name(ctx, m_repair_item) : std::string{}, m_repair_box, filled);
+		const rect footer = agent_footer_rect(ctx);
+		if (footer.height > 0)
+		{
+			const repair_buttons buttons = layout_repair_buttons(footer);
+			add_widget(out, "repair_all", widget_kind::button, lang::get("shop.repair_all"), buttons.all);
+			add_widget(out, "repair_one", widget_kind::button, lang::get("shop.repair"), buttons.one, filled);
+		}
+		return;
+	}
+
+	// --- the list rows. Only the rows INSIDE the viewport are reported - the same clip render_contents
+	// draws through - so a long ware list cannot flood the report and scrolling is what reaches the rest,
+	// exactly as it is for a player.
+	const std::vector<rect>& rows = page == page_buy ? m_stock_rows : m_sold_rows;
+	std::vector<std::string> used_keys;
+	used_keys.reserve(rows.size());
+	for (std::size_t i = 0; i < rows.size(); ++i)
+	{
+		const rect& row = rows[i];
+		if (row.y + row.height < m_content_area.y || row.y > m_content_area.y + m_content_area.height)
+		{
+			continue;
+		}
+		const bool with_stepper = page == page_buy;
+		const card_controls controls = layout_card_controls(row, with_stepper);
+		if (page == page_buy)
+		{
+			if (i >= m_filtered_stock.size())
+			{
+				break;
+			}
+			const std::size_t stock_index = m_filtered_stock[i];
+			const shop_stock_entry& entry = m_stock[stock_index];
+			const std::string key = shop_row_key(entry.item, i, used_keys);
+			const int quantity = m_stock_qty[stock_index];
+			// the stepper glyphs are kit sprites and carry no text of their own, so the id is the handle;
+			// the quantity read-out is inert (nothing routes a click to it) but carries the number a
+			// caller needs to know how many the Buy button is about to charge for
+			add_widget(out, "minus_" + key, widget_kind::button, {}, controls.minus);
+			add_widget_value(out, "qty_" + key, widget_kind::text_field, {}, controls.qty,
+			                 std::to_string(quantity), false);
+			add_widget(out, "plus_" + key, widget_kind::button, {}, controls.plus);
+			add_widget(out, "buy_" + key, widget_kind::button, lang::get("shop.buy"), controls.button);
+			continue;
+		}
+		if (i >= m_sold.size())
+		{
+			break;
+		}
+		add_widget(out, "buyback_" + shop_row_key(m_sold[i].item, i, used_keys), widget_kind::button,
+		           lang::get("shop.buyback"), controls.button);
+	}
+
+	// --- the Buy tab's stationary buy-back slot, in the footer: one button offering the newest sold item
+	// back. Reported disabled when the pool is empty, which is exactly the state where the slot is drawn
+	// and does nothing.
+	if (page == page_buy)
+	{
+		const rect footer = agent_footer_rect(ctx);
+		if (footer.height > 0)
+		{
+			const rect slot = buyback_slot_rect(footer);
+			add_widget(out, "buyback_front", widget_kind::button, lang::get("shop.buyback"),
+			           layout_card_controls(slot, false).button, !m_sold.empty());
+		}
+	}
 }
 #endif
 

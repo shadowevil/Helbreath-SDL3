@@ -183,3 +183,10 @@ still open, the measured performance figures) and
 [`lighting-rework-design.md`](plans/partial/lighting-rework-design.md) (that rework's design record and
 rationale, sections 1 through 10b - where a citation to a numbered lighting section resolves).
 Effect and spell authoring has its own index: [`design/effects.md`](effects.md).
+
+**The open backlog from the 2026-09-08 whole-project review is
+[`plans/cleanup_backlog.md`](plans/cleanup_backlog.md)** - the findings that were deliberately NOT acted
+on because they change behaviour, cost a migration, or need a design call. Read section 1 before any
+`world.db` rebuild: four Blizzard values are tuned on the live rows only and exist in no migration. It
+also records why our verification scripts can report PASS having proved nothing, and the rule that kept
+the pass from deleting the project's deliberately-unimplemented vocabulary.

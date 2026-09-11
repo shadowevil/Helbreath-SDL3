@@ -7,6 +7,10 @@
 #include "shared/util/log.h"
 
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <ctime>
+#include <string>
 #include <utility>
 
 namespace hb::client
@@ -286,6 +290,17 @@ std::vector<int> detect_refresh_rates(const renderer& target)
 		rates.push_back(rate);
 	}
 	return rates;
+}
+
+std::string local_time_string()
+{
+	const std::time_t now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+	std::tm broken{};
+	localtime_s(&broken, &now);
+	char buffer[32] = {};
+	std::snprintf(buffer, sizeof buffer, "%04d-%02d-%02d  %02d:%02d:%02d", broken.tm_year + 1900,
+	              broken.tm_mon + 1, broken.tm_mday, broken.tm_hour, broken.tm_min, broken.tm_sec);
+	return buffer;
 }
 
 } // namespace hb::client

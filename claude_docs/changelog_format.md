@@ -7,20 +7,38 @@ Every completed change is recorded in **two** files at the repo root, written as
 | `user-changelog.md` | players and non-coders | Generalized bug fixes, feature additions and feature changes - what someone would notice playing the game |
 | `dev-changelog.md` | the team | Verbose and technical, split by the agent that did the work |
 
-Both hold **exactly one living entry** covering everything pending since the last commit, and
-**both are cleared at each commit** - they are not running histories. This is a binding user
-rule; the summary lives in `CLAUDE.md`. Committed history is `git log`.
+Both hold **exactly one living entry** covering everything done so far ON THIS BRANCH, and
+**both are cleared when a NEW BRANCH is cut - never at a commit** (binding user rule, 2026-09-05).
+They are not running histories, but they are not per-commit either: the entry accumulates across
+every commit on the branch, so that when the branch is PR'd it already describes the whole effort.
+The summary lives in `CLAUDE.md`. Committed history is `git log`.
 
 `changelog.md` is retired. It was a single mixed file; its role is now split across the two above.
 
+## When to clear
+
+**Clearing is a BRANCH event, not a commit event.** Cut a new working branch -> clear both files as
+the first act on it, before any work lands. That is the only time either file is emptied.
+
+A commit never clears them. The entry that produced the commit message stays in place and the next
+piece of work on that branch merges into it, so the files always describe the branch, not the last
+commit.
+
 ## Before writing either file
 
-Run `git status --porcelain` and branch on the result:
+**Read the file itself** - the tree's state is irrelevant now, because a clean tree right after a
+commit still has a live entry that must be kept:
 
-- **Tree clean** -> clear both files and write fresh entries.
-- **Tree dirty and the file is non-empty** -> **merge** the new work into the existing entry:
-  drop each new bullet into its category, revise the title so it covers the full pending set, and
-  revise the summary and date. Never stack a second titled entry below the first.
+- **File empty** -> write a fresh entry (this is a newly cut branch).
+- **File non-empty** -> **merge** the new work into the existing entry: drop each new bullet into
+  its category, revise the title so it covers everything the branch has done, and revise the
+  summary and date. Never stack a second titled entry below the first.
+
+**The consequence for commit messages, stated so it is not a surprise:** the message is assembled
+from `user-changelog.md`, and that entry now grows over the branch - so a later commit's message
+restates work already described by an earlier one. That is intended. The message describes the
+branch's state at that commit, and the final one is the complete entry the PR wants. Do not trim
+the entry to make one commit message tidier; the entry belongs to the branch.
 
 The two files always describe the SAME pending change set and carry the SAME title. Write the
 dev entry first (it is assembled from what the agents reported), then generalize it into the user

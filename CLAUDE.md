@@ -29,9 +29,11 @@ damage, plus an index of what to read and when. Everything else lives one pointe
 - **Git: local commits are allowed; PUSHING is the user's alone** (granted 2026-09-03). Stage and
   commit locally whenever it is sensible - a coherent, verified change set, never a half-finished one
   and never while a sub-agent is still editing. **NEVER push, pull, reset --hard, force, or rewrite
-  history**, and never commit on `master`: branch first. The commit message is assembled from
-  `user-changelog.md`, and **both changelogs are cleared as part of committing**. Editing
-  `.gitignore` is allowed.
+  history**, and never commit on `master`: branch first. **New branches are named `dev-##-<specific name>`**
+  (user rule, 2026-09-11) - a two-digit sequence number, NOT a version, since each component versions itself
+  (e.g. the next after the spells branch is `dev-05-<name>`). Existing branches keep their names. The commit message is assembled from
+  `user-changelog.md`, which is **NOT cleared by the commit** - it keeps accumulating across the
+  branch. Editing `.gitignore` is allowed.
 - **Backup before modifying**: before editing or deleting any existing file, save it into a change
   set via `src/tools/scripts/backup.ps1 save -Label <task> -Files <paths...>` (track created files
   with `-NewFiles`). Sets live in `.backups/` (gitignored). Keep the set until the change builds and
@@ -40,10 +42,11 @@ damage, plus an index of what to read and when. Everything else lives one pointe
 - **Maintain the two changelogs** (repo root) for every completed change, as two steps:
   `dev-changelog.md` (technical, split by area) first, then generalize it into `user-changelog.md`
   (what a player would notice, no jargon or paths). Both hold exactly **one living entry**, share a
-  title, and are **cleared at each commit** - so run `git status --porcelain` first: clean tree ->
-  fresh entries; dirty tree with a non-empty file -> merge into the existing entry, never stack a
-  second. Terse one-sentence bullets. `changelog.md` is retired. The exact section names and rules
-  are `claude_docs/changelog_format.md` - read it when writing them.
+  title, and are **cleared when a NEW BRANCH is cut, never at a commit** (user rule, 2026-09-05) - so
+  the living entry accumulates the whole branch's work and is complete when the branch is PR'd. The
+  test is therefore the FILE, not the tree: empty file -> fresh entry; non-empty file -> merge into
+  it, never stack a second. Terse one-sentence bullets. `changelog.md` is retired. The exact section
+  names and rules are `claude_docs/changelog_format.md` - read it when writing them.
 - **Never blanket-kill `client.exe`** - a running one may be the user testing. Track the PIDs you
   launch and stop only those; a build failing with `LNK1168` means the exe is locked, so ask the user
   to close it.
@@ -70,6 +73,10 @@ Agent definitions live in `.claude/agents/{sql,server,client,test}.md`.
   docs, build, versioning, tooling - is **project** work and stays with the PM.
 - **Every agent may READ the whole repo; an agent may only WRITE inside its own area.** A change that
   crosses a boundary is coordinated, never reached across.
+- **Scratch lives in `working/.claude-working/<role>/` (gitignored) and is deleted before the agent
+  reports** (user rule, 2026-09-10) - including the working directory of anything it launches, since a
+  server or runner started from the repo root can leave `data/*.db` there. Check `git status --short`
+  for strays after every wave.
 - **`test` never fixes what it finds** (a tester that edits code becomes the author of what it is
   testing). Dispatch it AFTER the change is built and deployed, never alongside the agent writing it.
   It reports `verified` / `failed` / `unverified (and why)`, and an `unverified` is never rounded up
@@ -86,10 +93,11 @@ Agent definitions live in `.claude/agents/{sql,server,client,test}.md`.
 - **PM-only, never delegated**: the user conversation and any blocking question, the `backup.ps1`
   change set (taken BEFORE dispatching, purged after the user confirms), the build and its honest
   result, and both changelogs.
-- **A release bump is the USER'S call, never ours** (binding user rule, 2026-09-03). An agent may
-  PROPOSE one for its own component in its report; the PM relays the proposal and applies it only
-  after the user explicitly approves. Never bump a release as part of delivering a change, and never
-  treat an agent's proposal as authorization.
+- **A release bump is the USER'S call, never ours, and a version branch KEEPS ITS VERSION** (binding
+  user rules, 2026-09-03 and 2026-09-11). Once a version branch is cut, every component stays at its
+  release for the whole life of that branch - nothing bumps on it, per change or per push. Version
+  changes are decided deliberately by the user, per component, when a NEW version branch is cut.
+  Agents do not propose bumps mid-branch, and a release never moves as part of delivering a change.
 
 Full rules - dispatch mechanics, the deadlock rule, the change-set lifecycle:
 `claude_docs/team_workflow.md`.

@@ -60,7 +60,15 @@ value read_column(sqlite3_stmt* statement, int column)
 	case SQLITE_FLOAT:
 		return sqlite3_column_double(statement, column);
 	case SQLITE_TEXT:
-		return std::string(reinterpret_cast<const char*>(sqlite3_column_text(statement, column)));
+	{
+		// Sized rather than NUL-terminated, matching the blob case below: a TEXT value is a byte range
+		// that may legally contain an embedded NUL, and the C-string constructor would silently truncate
+		// there. sqlite3_column_text MUST be called before sqlite3_column_bytes - the length is only
+		// correct for the type the last accessor converted to.
+		const auto* text = sqlite3_column_text(statement, column);
+		const int size = sqlite3_column_bytes(statement, column);
+		return std::string(reinterpret_cast<const char*>(text), static_cast<std::size_t>(size));
+	}
 	case SQLITE_BLOB:
 	{
 		const auto* data = static_cast<const std::uint8_t*>(sqlite3_column_blob(statement, column));
@@ -88,48 +96,39 @@ bool bind_fields(sqlite3_stmt* statement, const fields& values, int& index,
 	return true;
 }
 
-// Builds "name1 = ?, name2 = ?" / "name1 = ? AND name2 = ?" fragments. Field names
-// come from code (never user input), values always go through bound parameters.
-std::string placeholder_list(const fields& values, const char* separator)
+// The column name of one entry, whether it came from a field map (a pair) or a bare column list.
+const std::string& name_of(const std::pair<const std::string, value>& entry)
+{
+	return entry.first;
+}
+
+const std::string& name_of(const std::string& name)
+{
+	return name;
+}
+
+// Joins entry names with `separator`, giving each the same `suffix`. Every SQL fragment this layer
+// builds is one of three shapes made here, so the joining lives in one place rather than in three
+// near-identical loops:
+//
+//   join_names(values,    ", ",    "")       ->  "name1, name2"              a column list
+//   join_names(values,    ", ",    " = ?")   ->  "name1 = ?, name2 = ?"      an UPDATE's SET
+//   join_names(condition, " AND ", " = ?")   ->  "name1 = ? AND name2 = ?"   a WHERE
+//
+// Names come from code and are NEVER user input; every value goes through a bound parameter instead
+// (bind_fields), which is what keeps a caller-supplied field map from becoming an injection surface.
+template <class container>
+std::string join_names(const container& entries, const char* separator, const char* suffix)
 {
 	std::string text;
-	for (const auto& [name, bound] : values)
+	for (const auto& entry : entries)
 	{
 		if (!text.empty())
 		{
 			text += separator;
 		}
-		text += name;
-		text += " = ?";
-	}
-	return text;
-}
-
-// Joins bare column names into "name1, name2, name3". Names come from code (never user input).
-std::string column_name_list(const fields& values)
-{
-	std::string text;
-	for (const auto& [name, bound] : values)
-	{
-		if (!text.empty())
-		{
-			text += ", ";
-		}
-		text += name;
-	}
-	return text;
-}
-
-std::string column_name_list(const std::vector<std::string>& columns)
-{
-	std::string text;
-	for (const std::string& name : columns)
-	{
-		if (!text.empty())
-		{
-			text += ", ";
-		}
-		text += name;
+		text += name_of(entry);
+		text += suffix;
 	}
 	return text;
 }
@@ -295,7 +294,27 @@ bool reconcile_history(database& db, const std::string& database_name,
                        const std::vector<migration_file>& steps, int current)
 {
 	const std::string table(migration_table);
-	const std::vector<row> recorded = db.select(table, {"version", "checksum"}, {});
+	const std::vector<row> recorded = db.select(table, {"version", "description", "checksum"}, {});
+
+	// The highest migration THIS BUILD carries. `steps` is sorted by version, so it is the last one.
+	const int highest_file = steps.empty() ? 0 : steps.back().version;
+
+	// AN OLD BINARY AGAINST A NEWER DATABASE, which is the ordering hazard 0078 reasoned about at
+	// length and which nothing used to report. The schema version is past every migration file present,
+	// so this build cannot know what shaped the database and has nothing to apply - a later binary
+	// migrated it and this one is behind. Checked BEFORE the backfill below, because a database can be
+	// both ahead of these files and without a history table.
+	//
+	// A WARNING AND NOT A REFUSAL, deliberately: a developer on an older branch must still be able to
+	// boot against a database a newer branch migrated, and refusing to start would not un-migrate it.
+	// What they should expect is code reading columns the newer migrations may have moved.
+	if (current > highest_file)
+	{
+		log::warning("{}: schema version {} is AHEAD of the highest migration file ({}) - this build's "
+		             "migrations are older than the database, so nothing will be applied and any column a "
+		             "later migration added, renamed or dropped is unknown here",
+		             database_name, current, highest_file);
+	}
 
 	// A database migrated before this table existed has a schema version but no history. Its
 	// rows are reconstructed from the files it must already have run; backfilled = 1 marks them,
@@ -350,6 +369,30 @@ bool reconcile_history(database& db, const std::string& database_name,
 			log::warning("{}: migration {} ({}) changed since it was applied ({} -> {})", database_name,
 			             step.version, step.description, found->second, step.checksum);
 		}
+	}
+
+	// THE OTHER HALF OF THE APPEND-ONLY CHECK, AND THE MORE DESTRUCTIVE HALF. The loop above walks the
+	// FILES and looks each one up in the history, so it can only ever notice a file whose bytes changed:
+	// a file that is GONE never enters `steps` at all and was compared against nothing. Deleting an
+	// applied migration is the worse of the two violations - an edit leaves the data the old file
+	// produced and a new migration can correct it, while a deletion means no fresh database can ever
+	// reach the shape this one is in - and it was the half with no detector.
+	//
+	// Only versions AT OR BELOW the highest file present are reported. Everything above that is the
+	// "database is ahead of this build" case, already named once above; listing it again per version
+	// would bury the one line that explains it under one line per migration.
+	for (const row& entry : recorded)
+	{
+		const int version = static_cast<int>(cell_int(entry, "version"));
+		if (version > highest_file ||
+		    std::ranges::binary_search(steps, version, {}, &migration_file::version))
+		{
+			continue;
+		}
+		log::warning("{}: migration {} ({}) is recorded as applied but its file is missing - a deleted "
+		             "migration is an append-only violation the checksum check cannot see, and a fresh "
+		             "database can no longer be brought to this one's shape",
+		             database_name, version, cell_text(entry, "description"));
 	}
 	return true;
 }
@@ -582,7 +625,7 @@ void database::close()
 
 std::int64_t database::insert(const std::string& table, const fields& values)
 {
-	const std::string names = column_name_list(values);
+	const std::string names = join_names(values, ", ", "");
 	std::string marks;
 	for (std::size_t i = 0; i < values.size(); ++i)
 	{
@@ -614,10 +657,10 @@ std::int64_t database::insert(const std::string& table, const fields& values)
 
 std::int64_t database::update(const std::string& table, const fields& values, const where& condition)
 {
-	std::string sql = std::format("UPDATE {} SET {}", table, placeholder_list(values, ", "));
+	std::string sql = std::format("UPDATE {} SET {}", table, join_names(values, ", ", " = ?"));
 	if (!condition.empty())
 	{
-		sql += std::format(" WHERE {}", placeholder_list(condition, " AND "));
+		sql += std::format(" WHERE {}", join_names(condition, " AND ", " = ?"));
 	}
 
 	prepared statement(m_handle, sql, m_name);
@@ -644,7 +687,7 @@ std::int64_t database::remove(const std::string& table, const where& condition)
 	std::string sql = std::format("DELETE FROM {}", table);
 	if (!condition.empty())
 	{
-		sql += std::format(" WHERE {}", placeholder_list(condition, " AND "));
+		sql += std::format(" WHERE {}", join_names(condition, " AND ", " = ?"));
 	}
 
 	prepared statement(m_handle, sql, m_name);
@@ -668,12 +711,12 @@ std::int64_t database::remove(const std::string& table, const where& condition)
 std::vector<row> database::select(const std::string& table, const std::vector<std::string>& columns,
                                   const where& condition, int limit)
 {
-	const std::string column_list = columns.empty() ? "*" : column_name_list(columns);
+	const std::string column_list = columns.empty() ? "*" : join_names(columns, ", ", "");
 
 	std::string sql = std::format("SELECT {} FROM {}", column_list, table);
 	if (!condition.empty())
 	{
-		sql += std::format(" WHERE {}", placeholder_list(condition, " AND "));
+		sql += std::format(" WHERE {}", join_names(condition, " AND ", " = ?"));
 	}
 	if (limit > 0)
 	{
@@ -710,7 +753,7 @@ std::int64_t database::count(const std::string& table, const where& condition)
 	std::string sql = std::format("SELECT COUNT(*) FROM {}", table);
 	if (!condition.empty())
 	{
-		sql += std::format(" WHERE {}", placeholder_list(condition, " AND "));
+		sql += std::format(" WHERE {}", join_names(condition, " AND ", " = ?"));
 	}
 	prepared statement(m_handle, sql, m_name);
 	if (statement.get() == nullptr)

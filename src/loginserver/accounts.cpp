@@ -31,6 +31,12 @@ bool is_valid_name(const std::string& name)
 	                            (character >= '0' && character <= '9'); });
 }
 
+// The printable ASCII window a password may be written in, byte for byte. The whole account path is ASCII
+// by design, so a byte outside this is a malformed or hostile client rather than an exotic password - the
+// same reading (and the same two bounds) the chat path states in world_runtime.cpp.
+constexpr char password_printable_min = 32;  // space
+constexpr char password_printable_max = 126; // '~'
+
 bool is_valid_password(const std::string& password)
 {
 	if (password.size() < hb::shared::net::account_password_min_size ||
@@ -39,7 +45,8 @@ bool is_valid_password(const std::string& password)
 		return false;
 	}
 	return std::all_of(password.begin(), password.end(),
-	                   [](char character) { return character >= 32 && character <= 126; });
+	                   [](char character)
+	                   { return character >= password_printable_min && character <= password_printable_max; });
 }
 
 bool is_valid_email(const std::string& email)
@@ -64,7 +71,7 @@ std::int64_t now_seconds()
 
 // cheap per-session proof of a password the slow hash already verified once;
 // salt and pepper are fixed-length, so the concatenation cannot be ambiguous
-std::array<std::uint8_t, 32> session_proof(const std::string& password, const std::string& salt,
+hb::shared::password::sha256_digest session_proof(const std::string& password, const std::string& salt,
                                            const std::string& pepper)
 {
 	std::vector<std::uint8_t> bytes;
@@ -75,8 +82,8 @@ std::array<std::uint8_t, 32> session_proof(const std::string& password, const st
 	return hb::shared::password::sha256(bytes);
 }
 
-bool proofs_equal(const std::array<std::uint8_t, 32>& first,
-                  const std::array<std::uint8_t, 32>& second)
+bool proofs_equal(const hb::shared::password::sha256_digest& first,
+                  const hb::shared::password::sha256_digest& second)
 {
 	// constant-time comparison
 	unsigned char difference = 0;

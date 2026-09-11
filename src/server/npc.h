@@ -1,5 +1,7 @@
 #pragma once
 
+#include "active_status.h"
+
 #include "shared/game/creature.h"
 #include "shared/game/pathfinding.h"
 
@@ -28,6 +30,10 @@ struct npc
 		wander,    // drift to random reachable tiles within wander_radius of spawn
 		chase,     // path toward an acquired target, re-planning as it moves
 		returning, // target lost / leashed: path back to spawn, then wander again
+		follow,    // A SUMMON'S HEEL. Trail the summoner and close when the gap opens past
+		           // combat.spells.summon_follow_distance_tiles. Only a summon ever enters it: it is the one
+		           // state whose anchor is another ENTITY rather than a fixed tile, so a creature with no
+		           // summoner_character_id has nothing to follow and would sit in it forever.
 	};
 
 	hb::shared::game::creature entity; // id (== guid), tile, facing, action, display_id (the shared sim state)
@@ -38,6 +44,42 @@ struct npc
 	// template / spawner identity (for persistence and respawn accounting)
 	int creature_id = 0; // -> world.db creatures template
 	int spawn_id = 0;    // -> world.db creature_spawns that owns this instance
+
+	// --- CONJURED BY A SPELL (Summon Creature, #31 - spells.md 4.50 item 7) ---
+	//
+	// A summon has NO spawn to belong to: spawn_id stays 0, nothing counts it against a spawn's cap, and
+	// it is NEVER written to gamedata.spawned_creatures. That last point is the load-bearing one - a
+	// persisted summon would be resurrected by every reboot for the rest of the world's life, and a
+	// spammable INT 38 spell would fill the map with them one restart at a time.
+	//
+	// All of these are runtime state that dies with the process, exactly like `statuses` above.
+	//
+	// WHO OWNS IT, and it is the CHARACTER id rather than the object id for the reason ground_field
+	// learned the hard way (world_runtime.h, ground_field::caster_character_id): an object id is minted
+	// fresh by every world enter, so a summoner who relogs comes back as a DIFFERENT id and every rule
+	// keyed on the old one silently stops recognising them. For a wall that meant relogging exempted you
+	// from your own fire; here it would mean relogging orphaned your own pet AND exempted you from the
+	// per-caster cap, so the relog would be the way to hold six summons instead of three. 0 = not a
+	// summon, which is the single test the rest of the server uses (see is_summon()).
+	//
+	// THERE IS DELIBERATELY NO `summoner_id` BESIDE IT. An object-id copy of the same link would be
+	// correct on the day it was written and wrong the moment the owner relogged, and a stale field that
+	// reads like an identity is how the two get used interchangeably. Anything that genuinely needs the
+	// owner's CURRENT object id (a future nameplate tint, a pet frame) resolves it at the moment it is
+	// needed: world_runtime::find_session_by_character(summoner_character_id)->entity.id().
+	std::int64_t summoner_character_id = 0;
+	// EARLIEST TIME THIS SUMMON MAY ADOPT A NEW INHERITED TARGET (combat.spells.summon_retarget_delay_ms).
+	// Without it a summoner swinging at two things in turn makes their pet ping-pong between them and
+	// close on neither. It gates ONLY inheritance: the summon's own aggro and its retaliation are
+	// unaffected, because neither of those is something the owner can make flip twice a second.
+	double next_inherit_time = 0.0;
+	double expires_at_seconds = 0.0; // monotonic time this instance retires on its own (0 = never).
+	                                 // Read by reap_dead_creatures, which vanishes it the same way it
+	                                 // retires a finished corpse - no death, so no loot and no experience.
+
+	// Is this instance a conjured summon? ONE test, so the "was it persisted", "does it follow", "does it
+	// count against the cap" and "may it inherit" questions can never answer differently from each other.
+	[[nodiscard]] bool is_summon() const { return summoner_character_id != 0; }
 
 	// rolled-once instance stats: fixed for the instance's life, persisted in gamedata.spawned_creatures
 	// so a reboot restores the exact creature (per-attack damage/crit and experience are rolled at use).
@@ -71,6 +113,13 @@ struct npc
 	double step_pause = 0.0;         // rest on the tile after arriving, before the next step (>= one tick)
 	double next_step_time = 0.0;     // earliest time the next step may begin
 	double next_decision_time = 0.0; // when to re-evaluate state / re-plan the path
+	// THE CURRENT STEP'S ORIGIN AND START, for spell beats (spells.md 4.4b). entity.tile_x/y is already the
+	// DESTINATION the instant a step starts, so a beat landing mid-glide sees only half the straddle without
+	// these. Stamped at the one place a creature steps; the glide runs for step_interval from
+	// step_started_seconds. Read ONLY through world_runtime::step_occupancy, which refuses a stale origin
+	// (settled, or not one tile from the destination), so a spawn or a teleport cannot revive an old tile.
+	int step_from_x = 0, step_from_y = 0;
+	double step_started_seconds = 0.0;
 
 	double next_attack_time = 0.0; // earliest time this creature may strike its target again (attack cadence)
 	double flinch_until = 0.0; // staggered by a hit until this time: cannot move or strike while it plays
@@ -88,6 +137,12 @@ struct npc
 
 	std::vector<hb::shared::game::tile_coord> path; // remaining steps to walk
 	std::size_t path_index = 0;
+
+	// TIMED states currently on this creature (a freeze, a poison). Server-only runtime state, never on
+	// the shared entity and never persisted - a creature that is retired and respawned comes back clean.
+	// Empty in the common case, which is what makes the world loop's status sweep free (it touches only
+	// entities that actually carry one).
+	std::vector<active_status> statuses;
 };
 
 } // namespace hb::server

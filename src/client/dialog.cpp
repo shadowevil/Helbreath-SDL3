@@ -70,11 +70,15 @@ void dialog_local_point(const rect& panel, float scale, int screen_x, int screen
 	local_y = static_cast<int>(std::lround(py + (static_cast<float>(screen_y) - py) / scale));
 }
 
-#ifdef DEF_CLAUDE_TESTING
 // The FORWARD of dialog_local_point: a rect in the window's unscaled local space -> the logical screen
 // rect it is drawn at. Same pivot helper, so the two can never drift apart - which matters because the
 // agent bridge's widget report is only ever checked against a screenshot, and a silently wrong mapping
 // at a non-default UI scale would read as "the button moved" rather than "the report is wrong".
+//
+// NOT INSIDE DEF_CLAUDE_TESTING, and it must not go back in. It was, and that broke the RELEASE build
+// outright (C3861 at the call in dialog_manager::keep_grip_reachable): the widget report is only one of
+// its two callers and the other is ordinary gameplay - keeping a window's drag grip above the action bar,
+// which every player relies on and no test does. The guard is the CALLER'S property, not this helper's.
 [[nodiscard]] rect dialog_screen_rect(const rect& panel, float scale, const rect& local)
 {
 	int pivot_x = 0;
@@ -93,7 +97,6 @@ void dialog_local_point(const rect& panel, float scale, int screen_x, int screen
 	return rect{left, top, std::max(1, static_cast<int>(std::lround(x1)) - left),
 	            std::max(1, static_cast<int>(std::lround(y1)) - top)};
 }
-#endif
 
 // Renders one dialog window inside the renderer's scale-about-pivot scope so the whole window (chrome,
 // content, dropdown popups, scroll clip) scales about its panel centre. The scope is applied at EVERY
@@ -290,31 +293,46 @@ void dialog::render_background(renderer& target, screen_context& ctx)
 	}
 }
 
+dialog::page_bands dialog::layout_active_page(screen_context& ctx)
+{
+	page_bands bands;
+	compute_layout(ctx, bands.content_area, bands.tabs_top);
+
+	const int page = active_page();
+	const int header_h = page_header_height(page);
+	const int footer_h = page_footer_height(page);
+	const rect& content_area = bands.content_area;
+	bands.header_area = rect{content_area.x, content_area.y, content_area.width, header_h};
+	bands.footer_area = rect{content_area.x, content_area.y + content_area.height - footer_h,
+	                         content_area.width, footer_h};
+	bands.scroll_viewport = rect{content_area.x, content_area.y + header_h, content_area.width,
+	                             content_area.height - header_h - footer_h};
+
+	scroll_view& sv = m_page_scroll[static_cast<std::size_t>(page)];
+	sv.set_viewport(bands.scroll_viewport);
+	sv.set_content_height(page_content_height(page));
+	const int top_y = sv.content_rect().y - sv.scroll_offset();
+	layout_page(page, sv.content_rect(), top_y, ctx);
+	bands.scroll = &sv;
+	return bands;
+}
+
 void dialog::render(renderer& target, screen_context& ctx)
 {
 	ensure_pages();
 	sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
 
-	rect content_area;
-	int tabs_top = 0;
-	compute_layout(ctx, content_area, tabs_top);
+	const page_bands bands = layout_active_page(ctx);
 
 	render_background(target, ctx); // phase 1: the panel (default content-box chrome, or the window's own art)
 
 	const int page = active_page();
 	const int header_h = page_header_height(page);
 	const int footer_h = page_footer_height(page);
-	const rect header_area{content_area.x, content_area.y, content_area.width, header_h};
-	const rect footer_area{content_area.x, content_area.y + content_area.height - footer_h, content_area.width,
-	                       footer_h};
-	const rect scroll_viewport{content_area.x, content_area.y + header_h, content_area.width,
-	                           content_area.height - header_h - footer_h};
-
-	scroll_view& sv = m_page_scroll[static_cast<std::size_t>(page)];
-	sv.set_viewport(scroll_viewport);
-	sv.set_content_height(page_content_height(page));
-	const int top_y = sv.content_rect().y - sv.scroll_offset();
-	layout_page(page, sv.content_rect(), top_y, ctx);
+	const rect header_area = bands.header_area;
+	const rect footer_area = bands.footer_area;
+	const int tabs_top = bands.tabs_top;
+	scroll_view& sv = *bands.scroll;
 
 	sv.begin(target);
 	render_contents(target, page, sv.content_rect(), ctx); // phase 2: the body
@@ -389,21 +407,15 @@ bool dialog::handle_event(const event& incoming_raw, screen_context& ctx)
 	}
 
 	const int page = active_page();
-	rect content_area;
-	int tabs_top = 0;
-	compute_layout(ctx, content_area, tabs_top);
+	const page_bands bands = layout_active_page(ctx);
+	const rect content_area = bands.content_area;
+	const rect header_area = bands.header_area;
+	const rect footer_area = bands.footer_area;
+	const rect scroll_viewport = bands.scroll_viewport;
 	const int header_h = page_header_height(page);
 	const int footer_h = page_footer_height(page);
-	const rect header_area{content_area.x, content_area.y, content_area.width, header_h};
-	const rect footer_area{content_area.x, content_area.y + content_area.height - footer_h, content_area.width,
-	                       footer_h};
-	const rect scroll_viewport{content_area.x, content_area.y + header_h, content_area.width,
-	                           content_area.height - header_h - footer_h};
-	scroll_view& sv = m_page_scroll[static_cast<std::size_t>(page)];
-	sv.set_viewport(scroll_viewport);
-	sv.set_content_height(page_content_height(page));
-	const int top_y = sv.content_rect().y - sv.scroll_offset();
-	layout_page(page, sv.content_rect(), top_y, ctx);
+	const int tabs_top = bands.tabs_top;
+	scroll_view& sv = *bands.scroll;
 	if (!m_tabs.empty())
 	{
 		m_tabs.layout(m_panel.x + tab_left_inset, tabs_top, ctx.dialog_font_label, kit);
@@ -440,8 +452,11 @@ bool dialog::handle_event(const event& incoming_raw, screen_context& ctx)
 	switch (incoming.type)
 	{
 	case event_type::mouse_wheel:
-		// the page scroll gets first crack; if the page does not scroll (a window with its OWN nested scroll
-		// region instead), fall through to the page handler so that region can take the wheel
+		// The page scroll gets first crack, and it is REGION-AWARE for free: scroll_view takes the wheel
+		// only when it overflows AND the cursor is over its viewport, which excludes the fixed header and
+		// footer bands. Everything else falls through to the page handler - a window with its OWN nested
+		// scroll region, a fixed band whose wheel means something else (the spell book's circle strip),
+		// or a list short enough that scrolling it would be a dead gesture.
 		if (sv.handle_event(incoming))
 		{
 			return true;
@@ -558,7 +573,14 @@ bool dialog::handle_event(const event& incoming_raw, screen_context& ctx)
 		}
 		if (footer_h > 0 && footer_area.contains(incoming.x, incoming.y))
 		{
-			return true; // block the release from the controls hidden behind the footer band
+			// The band's OWN controls get the release first, exactly as the header branch above does -
+			// then it is blocked. Swallowing it outright (which this did) is not the same rule: it kept
+			// the release off the controls hidden BEHIND the band, but it also kept it off the band's own,
+			// so a footer control that commits on release could never commit at all. Nothing noticed
+			// because every footer control so far commits on the PRESS; the spell book's circle strip is
+			// the first that does not.
+			handle_page_footer_event(incoming, page, footer_area, ctx);
+			return true; // the band is opaque: the release never reaches what is behind it
 		}
 		if (sv.handle_event(incoming) || handle_page_event(incoming, page, ctx))
 		{
@@ -652,6 +674,14 @@ rect dialog::agent_footer_rect(screen_context& ctx)
 	const int footer_h = page_footer_height(active_page());
 	return rect{content_area.x, content_area.y + content_area.height - footer_h, content_area.width,
 	            footer_h};
+}
+
+rect dialog::agent_header_rect(screen_context& ctx)
+{
+	rect content_area{};
+	int tabs_top = 0;
+	compute_layout(ctx, content_area, tabs_top);
+	return rect{content_area.x, content_area.y, content_area.width, page_header_height(active_page())};
 }
 
 std::vector<agent_widget> dialog::agent_widgets(screen_context& ctx)
@@ -925,6 +955,50 @@ bool dialog_manager::has_modal() const
 	return false;
 }
 
+void dialog_manager::keep_grip_reachable(dialog& window, screen_context& ctx) const
+{
+	if (m_drag_floor == no_drag_floor || window.is_capturing())
+	{
+		return; // no floor installed, or the window is mid-drag: never fight the cursor
+	}
+	const rect& band = window.title_band();
+	if (band.width <= 0 || band.height <= 0)
+	{
+		return; // not laid out yet (the band is computed on the first render pass)
+	}
+	if (band.y >= window.panel().y)
+	{
+		// a window that draws its OWN art has no header strip - compute_layout makes the WHOLE panel the
+		// grip - so any part of it still peeking above the bar is grabbable and it can never be stranded.
+		// Skipping it also leaves the minimap's corner snap alone, which would otherwise be fought here.
+		return;
+	}
+	// the band as it is DRAWN, not as it is authored: a window at a UI scale other than 1.0 renders scaled
+	// about its own centre, so the authored band and the on-screen one are different rows of pixels, and
+	// clamping the authored one would let the drawn grip sit under the bar at every other scale.
+	const float scale = window.scales_with_ui_scale() ? dialog_ui_scale(ctx) : 1.0f;
+	const rect drawn = dialog_screen_rect(window.panel(), scale, band);
+	const int overshoot = drawn.y + drawn.height - m_drag_floor;
+	if (overshoot > 0)
+	{
+		window.set_position(window.panel().x, window.panel().y - overshoot);
+	}
+}
+
+bool dialog_manager::any_capturing() const
+{
+	// the const twin of topmost_capturing(): the CALLER outside the manager only needs to know THAT a
+	// window owns the mouse, never which one, so it does not hand out a mutable dialog to find out.
+	for (const std::unique_ptr<dialog>& window : m_dialogs)
+	{
+		if (window->is_capturing())
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 bool dialog_manager::blocks_world_input() const
 {
 	for (const std::unique_ptr<dialog>& window : m_dialogs)
@@ -1155,6 +1229,7 @@ void dialog_manager::update(double step_seconds, screen_context& ctx)
 	for (const std::unique_ptr<dialog>& window : m_dialogs)
 	{
 		window->update(step_seconds);
+		keep_grip_reachable(*window, ctx); // no window may settle with its grip under the action bar
 	}
 	// open any child dialogs a dialog requested this frame (e.g. a confirm-revert modal). Collect first so
 	// opening does not invalidate the iteration.

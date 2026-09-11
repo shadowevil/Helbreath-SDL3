@@ -32,9 +32,19 @@ entity (e.g. amphis) uses a default or defines its own logic; the player must NO
   `creature_renderer`. Remote streamed entities are `player` for now (other characters); they move
   to polymorphic `make_entity` storage when monsters start streaming.
 - **No wire/db impact.** The action enum never crossed the wire (the server streams
-  position/direction/running; each side runs its own clock), so this was internal only. Server
-  change was minimal: NPCs became `creature`, and the teleport-slide duration now comes from the
-  moving entity's own `action_duration`.
+  position/direction/running), so this was internal only. Server change was minimal: NPCs became
+  `creature`, and the teleport-slide duration now comes from the moving entity's own
+  `action_duration`.
+
+  **CORRECTED 2026-09-09: "each side runs its own clock" described the INTENT, not the state.** The
+  server ran no animation clock at all - it never called `entity::advance()` once - so a server-side
+  action never finished and `player::can_start` refused every change after a death, permanently. A
+  resurrected player therefore streamed `running = 0` on every step while their tiles advanced at run
+  cadence, and their `settled_at_seconds` read the dying animation's 640 ms instead of the gait's 304,
+  making them harder for creatures to strike and doubling how long spell beats saw them straddling a
+  tile. `world_runtime::advance_entities()` now makes the sentence true. See
+  `src/shared/game/entity.h`, whose own timing note was written as a guarantee before either side
+  kept it.
 
 **entity display_id registry (2026-06-16, user-directed).** The server addresses an entity on the
 wire by a stable **`display_id`** ("show entity N doing action A") - the same indirection tiles /

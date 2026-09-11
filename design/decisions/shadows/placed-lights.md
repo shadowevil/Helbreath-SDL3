@@ -52,7 +52,7 @@ _Split out of `design/decisions/shadows.md` to keep lookups cheap; this is still
   head's level and tint, mean flame) BEFORE anything screens against them. Without that the three-headed
   plaza lamp's three near-identical pools would screen to pure white and turn an ordinary lamp post into
   a hole in the light layer. Separate emitters DO screen together - that merge is the point. The classic
-  max path is kept behind the "Blended light" graphics setting for a side-by-side.
+  max path was kept behind the "Blended light" graphics setting for a side-by-side (the setting was removed 2026-09-10, spells.md 4.79; the max and screen blends stay in the renderer, dormant).
   **Lamp shadows (2026-07-04, user).** Lamps cast: every caster resolves ONE shadow from the STRONGEST
   light (user pick) - combined_projection_at compares the celestial candidate (sun/moon) against every
   lamp pool the caster stands in; a lamp's claim starts at 0.55 x brightness x (1 - time_strength)

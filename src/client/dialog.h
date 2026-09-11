@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -77,6 +78,9 @@ public:
 	void select_tab(int index); // open straight to a given page (e.g. Settings -> Graphics)
 
 	[[nodiscard]] const rect& panel() const { return m_panel; }
+	// The draggable header band, in the window's own UNSCALED space (it hangs above the panel). Public
+	// because the manager has to keep it reachable - see dialog_manager::set_drag_floor.
+	[[nodiscard]] const rect& title_band() const { return m_title_band; }
 	[[nodiscard]] dialog_tier tier() const { return m_tier; }
 	[[nodiscard]] dialog_id id() const { return m_id; }
 	[[nodiscard]] bool wants_close() const { return m_wants_close; }
@@ -162,6 +166,12 @@ protected:
 	// beside the one render runs so the two cannot drift.
 	[[nodiscard]] rect agent_footer_rect(screen_context& ctx);
 
+	// The active page's fixed HEADER band, the same rect render_page_header and
+	// handle_page_header_event are handed. Same reasoning as the footer: a window whose header holds
+	// live controls (the shop's search field + filter dropdowns) has to recompute the band to report
+	// them, and this is that computation kept beside render's.
+	[[nodiscard]] rect agent_header_rect(screen_context& ctx);
+
 	// The derived window's own controls, appended in this window's UNSCALED LOCAL space - the same rects
 	// layout_page produced and handle_page_event tests against. agent_widgets() stamps the owner and maps
 	// them to screen space, so an override here never touches the UI scale. Ids are bare
@@ -227,6 +237,21 @@ private:
 	// Chrome geometry derived from the content-box slice sizes (so it tracks the baked chrome scale). Fills
 	// the full content rect + the bottom-tab anchor, and updates the title/tab hit bands.
 	void compute_layout(screen_context& ctx, rect& content_area, int& tabs_top);
+
+	// Where the active page's three bands ended up, plus the scroll view that owns the middle one.
+	struct page_bands
+	{
+		rect content_area{}; // the whole content rect inside the chrome
+		rect header_area{};  // the fixed band at the top (height 0 when the page has no header)
+		rect footer_area{};  // the fixed band at the bottom (height 0 when the page has no footer)
+		rect scroll_viewport{}; // the scrolling middle band (content minus header and footer)
+		int tabs_top = 0;    // y the bottom tab strip hangs from
+		scroll_view* scroll = nullptr; // the active page's scroll view, viewport + content height applied
+	};
+	// Runs the page's layout pass: chrome geometry, the header/scroll/footer split, the scroll view's
+	// viewport and content height, then layout_page. render() and handle_event() BOTH need the result and
+	// both must see the same rects, so this is one function rather than the same fourteen lines twice.
+	page_bands layout_active_page(screen_context& ctx);
 
 	tab_strip m_tabs;
 	std::vector<scroll_view> m_page_scroll; // one per page: independent scroll positions
@@ -346,6 +371,17 @@ public:
 		return static_cast<T*>(find(id));
 	}
 	[[nodiscard]] bool has_modal() const;
+	// True when SOME open window currently owns the mouse wherever the cursor is - mid-drag, or with a
+	// popup open (dialog::is_capturing). The in-game screen asks before letting the HUD action bar
+	// pre-empt a press, so dragging a window across the bar is never interrupted by the bar underneath it.
+	[[nodiscard]] bool any_capturing() const;
+	// The lowest logical y a window's TITLE BAND may come to rest at. The in-game screen sets it to the top
+	// of the action bar, and it exists because of the hit-test order: the bar is offered a press BEFORE the
+	// windows (it draws above them), so a window parked with its grip under the bar would have no grabbable
+	// chrome left at all - the user could drag it there and never drag it back. update() lifts any settled
+	// window back above the floor, which also repairs a placement restored from an older session.
+	// Default: no floor.
+	void set_drag_floor(int logical_y) { m_drag_floor = logical_y; }
 	[[nodiscard]] bool any_open() const { return !m_dialogs.empty(); }
 	// True when an open window covers the play field (the big map): the screen suppresses world clicks while
 	// it is up, and render_under_hud dims the world behind it.
@@ -389,6 +425,9 @@ private:
 	void raise(std::size_t index);
 	void reap();
 	[[nodiscard]] dialog* topmost_capturing();
+	// Lift one settled window until its title band clears m_drag_floor (see set_drag_floor). No-op while
+	// the window is being dragged, so the snap lands on release rather than fighting the cursor.
+	void keep_grip_reachable(dialog& window, screen_context& ctx) const;
 
 	std::unordered_map<dialog_id, dialog_factory> m_factories;
 	std::vector<std::unique_ptr<dialog>> m_dialogs; // z-order: front of the screen = back of the vector
@@ -396,6 +435,10 @@ private:
 	// the live screen_context, refreshed at the top of every handle_event/update/render pass, so install()
 	// can call a freshly-minted dialog's on_open() (needs the UI width) without threading ctx through open().
 	screen_context* m_ctx = nullptr;
+	// the floor set_drag_floor installs; the sentinel means "no floor", which is what a screen that never
+	// sets one (the menus) keeps.
+	static constexpr int no_drag_floor = std::numeric_limits<int>::max();
+	int m_drag_floor = no_drag_floor;
 	// last on-screen position per dialog_id, captured on close and restored on the next open, so a window
 	// reopens where the user left it (the registry mints a fresh instance each open).
 	struct saved_placement

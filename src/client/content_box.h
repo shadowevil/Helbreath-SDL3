@@ -102,6 +102,33 @@ void fill_rounded_rect(renderer& target, const rect& area, int radius, const col
 // than stacking two translucent layers: the four straight edges plus the four corner arcs.
 void stroke_rounded_rect(renderer& target, const rect& area, int radius, const color& line);
 
+// The same outline with a GAP in its bottom edge - the MOUTH a callout's tail attaches at, so the border
+// runs AROUND the tail instead of drawing a line across where it joins the body (which is what makes a
+// speech bubble read as one shape rather than as a triangle stuck on a box). `mouth_x0` / `mouth_x1` are
+// absolute logical x and are themselves KEPT: they are the two posts the tail's own edges rise into, and
+// only the span strictly between them is left open. A mouth that is empty, inverted, or outside the
+// straight bottom run leaves the edge whole - which is how stroke_rounded_rect above is expressed, so the
+// plain outline and the open one are one piece of geometry rather than two that can drift apart.
+void stroke_rounded_rect_open_bottom(renderer& target, const rect& area, int radius, int mouth_x0,
+                                     int mouth_x1, const color& line);
+
+// A CLOCK SWEEP over `area`: the wedge that has already been swept, starting straight up (12 o'clock)
+// and turning CLOCKWISE by `swept_fraction` of a full turn, filled in `fill` and clipped to the rect.
+// 0 draws nothing, 1 fills the whole (rounded) rect, and the two bounding edges are radial lines from the
+// rect's centre - so a translucent `fill` over an icon reads as a countdown veil eating the icon, which is
+// what the status row uses it for.
+//
+// `radius` rounds the clip exactly the way fill_rounded_rect rounds its fill, sharing that function's
+// corner arc - so a veil over art with rounded corners stops at the art instead of painting the
+// transparent triangles outside it. Pass 0 for a square clip.
+//
+// It lives HERE rather than in that row for the same reason fill_rounded_rect does: it is a shape, not a
+// screen, and the second surface that wants a cooldown or a cast-time dial must not draw its own arc math
+// a second time. Built out of horizontal fill_rect runs like the rounded chrome above, so it needs no
+// renderer primitive that does not already exist and honours the same alpha blend.
+void fill_pie_sweep(renderer& target, const rect& area, double swept_fraction, int radius,
+                    const color& fill);
+
 // The inclusive range a cursor-anchored overlay's top-left may take on ONE axis, in the LOGICAL space the
 // caller lays the box out in. `high` is never below `low`, so a caller can clamp straight into it.
 struct overlay_bounds

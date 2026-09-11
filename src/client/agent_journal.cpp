@@ -261,7 +261,7 @@ void agent_journal::append(journal_channel channel, std::string_view type, std::
 }
 
 agent_journal::drain_result agent_journal::drain(std::uint64_t since, std::size_t max_events,
-                                                 const std::vector<std::string>& selectors,
+                                                 const journal_selector& selector,
                                                  std::vector<journal_event>& out,
                                                  journal_drain_accounting accounting)
 {
@@ -276,16 +276,9 @@ agent_journal::drain_result agent_journal::drain(std::uint64_t since, std::size_
 		{
 			continue;
 		}
-		if (!selectors.empty())
+		if (!selector.matches(candidate.channel, candidate.type))
 		{
-			const bool wanted = std::ranges::any_of(selectors, [&](const std::string& selector)
-			{
-				return journal_channel_matches(candidate.channel, selector);
-			});
-			if (!wanted)
-			{
-				continue;
-			}
+			continue;
 		}
 		if (out.size() >= max_events)
 		{
@@ -297,7 +290,7 @@ agent_journal::drain_result agent_journal::drain(std::uint64_t since, std::size_
 	}
 	// A truncated drain may only claim what it actually handed over, or the events past the cut would
 	// be skipped forever. An untruncated one consumes everything recorded so far, including events the
-	// caller's channel filter excluded (it asked not to see them).
+	// caller's filter excluded - on EITHER axis, channel or type (it asked not to see them).
 	result.cursor = result.truncated ? last_returned + 1 : m_next_seq;
 	// The dropped count is REPORTED either way - an observing read that hid it would be worse than
 	// one that repeats it - but only a consuming drain clears it and moves the read mark. Leaving the

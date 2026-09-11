@@ -4,7 +4,6 @@
 #include "sprite.h"
 
 #include <cstddef>
-#include <filesystem>
 #include <memory>
 #include <string>
 #include <unordered_set>

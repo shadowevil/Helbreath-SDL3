@@ -25,10 +25,7 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cstdint>
-#include <cstdio>
-#include <ctime>
 #include <format>
 #include <span>
 #include <string>
@@ -92,37 +89,17 @@ constexpr std::array<std::string_view, sound_channel_count> channel_hint_ids = {
 // gap between the inline mute checkbox and the channel label (matches the toggle's own label gap)
 constexpr int checkbox_label_gap = 8;
 
-std::string local_time_string()
-{
-	const std::time_t now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
-	std::tm broken{};
-	localtime_s(&broken, &now);
-	char buffer[32] = {};
-	std::snprintf(buffer, sizeof buffer, "%04d-%02d-%02d  %02d:%02d:%02d", broken.tm_year + 1900,
-	              broken.tm_mon + 1, broken.tm_mday, broken.tm_hour, broken.tm_min, broken.tm_sec);
-	return buffer;
-}
-
 // the wall lanterns in the 16:9 settings backdrop (1920x1080), in SOURCE-IMAGE pixels; the glow follows the
 // image through the cover fit. (Estimated from the art; tweak if a glow sits off a flame.)
-struct lantern
-{
-	int image_x = 0;
-	int image_y = 0;
-	double phase = 0.0;
-};
-constexpr std::array<lantern, 3> lanterns{{
+constexpr std::array<backdrop_flame, 3> lanterns{{
 	{300, 220, 0.0},
 	{1090, 430, 1.7},
 	{1300, 470, 3.1},
 }};
 
 constexpr int glow_texture_size = 128;
-constexpr color flame_color{255, 240, 180, 255};
-constexpr double glow_min_intensity = 0.35;
-constexpr double glow_max_intensity = 0.7;
-constexpr double glow_image_radius = 210.0;
-constexpr double glow_radius_jitter = 0.12;
+constexpr backdrop_flame_style lantern_style{
+	.tint = color{255, 240, 180, 255}, .min_intensity = 0.35, .max_intensity = 0.7, .image_radius = 210.0};
 
 } // namespace
 
@@ -1006,25 +983,7 @@ void settings_screen::render(renderer& target)
 
 	// lantern glows + dust + a dim veil all draw in OUTPUT space (full window), behind the UI
 	target.begin_overlay();
-	if (m_glow)
-	{
-		for (const lantern& light : lanterns)
-		{
-			const double f = flicker(m_elapsed, light.phase);
-			const double intensity = glow_min_intensity + (glow_max_intensity - glow_min_intensity) * f;
-			const double radius =
-				glow_image_radius * fit.scale() * (1.0 - glow_radius_jitter + 2.0 * glow_radius_jitter * f);
-			const float center_x = fit.to_output_x(static_cast<float>(light.image_x));
-			const float center_y = fit.to_output_y(static_cast<float>(light.image_y));
-			const color tint{flame_color.r, flame_color.g, flame_color.b,
-			                 static_cast<std::uint8_t>(intensity * 255.0 + 0.5)};
-			target.draw_tinted_scaled_additive(*m_glow, rect{0, 0, m_glow_size, m_glow_size},
-			                                   static_cast<float>(center_x - radius),
-			                                   static_cast<float>(center_y - radius),
-			                                   static_cast<float>(2.0 * radius), static_cast<float>(2.0 * radius),
-			                                   tint);
-		}
-	}
+	draw_backdrop_flames(target, m_glow.get(), m_glow_size, lanterns, fit, lantern_style, m_elapsed);
 	if (m_dust)
 	{
 		m_dust->render(target);

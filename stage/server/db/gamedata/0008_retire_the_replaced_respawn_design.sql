@@ -1,0 +1,189 @@
+-- release: 0.1.1-alpha
+-- gamedata.db schema v8: `spawned_creatures` STILL DESCRIBES A DESIGN THAT WAS REPLACED BEFORE IT WAS
+-- BUILT. Four columns from it are dropped (`ai_state`, `target_guid`, `respawn_at`, `last_damaged_at`) and
+-- one unusable index goes with them. A FIFTH column of the same design - `dead` - is deliberately KEPT,
+-- and section 3 is the argument for that, because it is the one place in this cleanup wave where the safe
+-- answer and the tidy answer point in opposite directions. No row is inserted, deleted or altered: all
+-- 4,709 live instances survive with every value a reader has ever looked at.
+--
+-- WHY. The whole-project review of 2026-09-08 (design/plans/cleanup_backlog.md sections 4c and 4e); the
+-- user approved acting on all of it. This is the gamedata third of one change set that also lands as world
+-- 0108 (two unread columns + eight indexes) and player 0013 (two indexes). Three files because the three
+-- databases are separate and a migration in one may not assume a table in another.
+--
+-- THE RULE THIS FILE KEEPS, since four of five columns go and it would be easy to read as a sweep: UNUSED
+-- AND EXPLAINED = IT STAYS. This project deliberately lands vocabulary ahead of implementation. What is
+-- dropped below is not vocabulary waiting for its feature; it is the residue of a design that was tried,
+-- replaced, and left in the schema describing a world that does not exist.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 1. THE DESIGN 0001 DESCRIBES, AND THE ONE THAT WAS ACTUALLY BUILT.
+--
+-- 0001's own header states it plainly:
+--
+--     "the world server loads this table at boot and resumes the population (a damaged creature stays
+--      damaged; a dead one respawns once respawn_at passes)"
+--
+-- HALF OF THAT IS TRUE AND HALF OF IT DESCRIBES SOMETHING THAT WAS NEVER BUILT. A damaged creature really
+-- does stay damaged - `current_hp` / `current_mp` are persisted and restored, and that is the whole point
+-- of the table. But THERE IS NO RESPAWN TIMER. A corpse is not marked dead and left to age: it is
+-- `remove()`d from this table outright, and the population is topped back up to each spawn's limit at
+-- BOOT, from world.db's `creature_spawns`. There is no row for a timer to be stored on, because the row
+-- is gone.
+--
+-- SO THE FOUR COLUMNS ARE NOT UNIMPLEMENTED - THEY ARE UNIMPLEMENTABLE IN THIS SHAPE, and each one for its
+-- own reason rather than as a batch:
+--
+--   ai_state         Never written, never read, 0 on all 4,709 rows. The CONCEPT is alive and well - the
+--                    server's npc::ai_state enum (wander / chase / follow / returning) drives every
+--                    creature every tick - but it lives IN MEMORY and is deliberately not persisted: a
+--                    resumed instance is put back into `wander` by init_npc_from_template. That is not an
+--                    omission, it is correct. Persisting `chase` would restore a creature chasing a target
+--                    that no longer exists, and there is nothing sensible for the resume path to do with
+--                    it. The column asks the schema to record a value the design has decided not to keep.
+--
+--   target_guid      Never written, never read, 0 on all 4,709 rows. Cannot be made meaningful even in
+--                    principle: a target is a live entity id, and player entity ids are handed out per
+--                    session. A guid persisted across a reboot names either nothing or, worse, somebody
+--                    else. This column could only ever be restored as garbage.
+--
+--   respawn_at       Never written, never read, 0 on all 4,709 rows, and THIS IS THE ONE THAT LOOKS LIKE
+--                    IT SHOULD BE KEPT AS RESERVED, so the argument is spelled out. A drop is
+--                    irreversible and a real respawn timer is a plausible future feature - but this column
+--                    is not the shape that feature would need. A pending respawn belongs to the SPAWN
+--                    (a slot owed a creature), not to an instance row, and the instance row is deleted
+--                    when the creature dies. A future timer is therefore a per-spawn record - its own
+--                    small table, or a count and a due time keyed by spawn_id - and NOT a column on a
+--                    table of live instances. Keeping `respawn_at` here does not reserve the right shape;
+--                    it advertises the wrong one, and the next author would build against it because
+--                    0001's header tells them to. DROPPING THIS COLUMN IS NOT A DECISION AGAINST RESPAWN
+--                    TIMERS. It is a decision that when one is built it gets designed rather than
+--                    inherited.
+--
+--   last_damaged_at  Never written, never read, 0 on all 4,709 rows. Same class as target_guid: whatever
+--                    clock it was meant to hold, it cannot be compared with anything after a restart, and
+--                    the aggro/leash decisions that would want it all work off live tick time.
+--
+-- MIGRATION 0001'S HEADER CANNOT BE CORRECTED IN PLACE - migrations are append-only, and editing it would
+-- break its checksum and its own history row. THIS FILE IS THAT CORRECTION. A reader who finds 0001's
+-- respawn_at sentence should land here.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 2. NO BINARY CAN NOTICE THESE FOUR, WHICH IS WHY THEY NEED NO COORDINATED DEPLOY.
+--
+-- Applying the 0078 both-directions test:
+--
+--   old binary + new database   `select *` on spawned_creatures returns thirteen columns instead of
+--                               seventeen. Nothing in src/ names any of the four, in any build. The insert
+--                               path (persist_new_creature) names exactly twelve columns and none of them
+--                               is one of these, so it keeps working unchanged; the save path
+--                               (save_all_creatures) updates five, likewise. NOTHING DEGRADES.
+--   new binary + old database   the four columns are still there, still at 0, still unread. NOTHING
+--                               DEGRADES.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 3. `dead` IS KEPT, AND IT IS THE INTERESTING ONE BECAUSE THE READER EXISTS AND CANNOT FIRE.
+--
+-- WHAT IT IS: the fifth column of the same replaced design. 0 on all 4,709 rows. NOTHING WRITES IT -
+-- corpses are `remove()`d, so no code path can ever set it to 1. It is the flag of the persist-the-corpse
+-- design that section 1 shows was replaced.
+--
+-- BUT UNLIKE THE OTHER FOUR IT HAS A READER. world_runtime's spawn_npcs, resuming the population, does:
+--
+--     if (as_int64(row.at("dead")) != 0) { continue; }
+--
+-- and that branch is unreachable, because the value is unreachable. By the tidiness argument alone it
+-- should go with the others, and the review listed it alongside them.
+--
+-- IT IS KEPT BECAUSE DROPPING IT WOULD CONVERT A HARMLESS DEPLOY MISMATCH INTO A WORLD SERVER THAT DOES
+-- NOT BOOT. `row.at()` is std::map::at - it THROWS on a missing key, and this is the strict read path, by
+-- design (the review recorded the split: content loaders use the tolerant cell readers, runtime paths use
+-- strict `std::get` + `row.at()` so a typo is a loud failure rather than a silent 0). So:
+--
+--   old binary + new database   `select *` no longer returns a `dead` key, `row.at("dead")` throws
+--                               std::out_of_range inside spawn_npcs, and the world server dies during
+--                               boot. Not a degradation - a refusal to start.
+--
+-- THAT IS THE EXACT ORDERING HAZARD world 0078 SPENT FORTY LINES ON, and its conclusion applies verbatim:
+-- keep the column so a mismatched deploy is boring instead of catastrophic, and drop it in a dedicated
+-- later migration once no deployed binary reads the name. 0078 wrote that rule for two retired columns in
+-- world.db; this is the same situation and it gets the same answer. Overruling it here to save one column
+-- on a table nobody browses would be trading a real risk for a cosmetic gain.
+--
+-- IT MATTERS MORE THAN USUAL RIGHT NOW because the migration runner is, in this same change set, gaining a
+-- warning for precisely this case - a database whose schema version is AHEAD of the migration files the
+-- running binary carries. That detector exists because developers really do run an older branch's build
+-- against a database a newer branch migrated. Landing a change that turns that situation from "a warning
+-- in the log" into "the world server will not start" in the same breath as the detector would be
+-- self-defeating.
+--
+-- WHAT WOULD MAKE THE DROP FREE, AND IT IS ONE LINE OF SERVER CODE: remove the `dead` test from
+-- spawn_npcs. That is safe in BOTH directions and needs no schema change at all - a server that does not
+-- read the column works against a database that has it and one that does not. The branch is dead code
+-- today by measurement, not by opinion. Once that has shipped, `dead` is droppable by a one-statement
+-- migration with no gate and no coordination, and this file's decision costs nothing but the delay.
+--
+-- SO THE RECORD, FOR THE MIGRATION AFTER NEXT: `spawned_creatures.dead` IS RETIRED AND DEAD. It is not a
+-- flag, it is not a filter, and no code should read it or write it. It remains only so an older binary
+-- that still reads it finds a 0 - which correctly means "this instance is alive" - and starts.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 4. `idx_spawned_creatures_map` AND `idx_ground_items_map` CANNOT BE CHOSEN BY ANY QUERY THIS PROJECT CAN
+-- EMIT. The access layer's `where` is equality-only with no ORDER BY, no ranges and no raw SQL outside
+-- src/shared/db/, so an index needs a read that filters on its leading column. Neither table has one:
+--
+--   spawned_creatures   the only read is the boot resume in spawn_npcs, `select(..., {}, {})` - a full
+--                       scan of all 4,709 rows into memory. Writes address `guid`. `map` is written on
+--                       insert and never updated and never filtered, so the index is pure write cost.
+--   ground_items        the only read is the boot resume, also `select(..., {}, {})`. Removes address
+--                       `ground_instance_id`.
+--
+-- There is a second reason this particular index has never been useful and it is worth recording, because
+-- someone will try to use it: `spawned_creatures.map` stores the map's INTERNAL NAME ('default'), not its
+-- numeric id, so the obvious `where map = 1` returns zero rows and reads as "nothing spawned here". That
+-- trap is documented in claude_docs/environment.md and has already produced one wrong conclusion.
+--
+-- idx_buyback_history_character (account_id, character_id) STAYS - load_buyback_rows really does filter on
+-- both, and it is the evidence this was measured rather than applied as a policy. The general argument for
+-- dropping an unusable index rather than neutralizing it (an index has no name any binary can ask for, so
+-- 0078's deploy-safety reasoning has nothing to hold on to) is in world 0108 section 4 and is not
+-- restated here.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 5. MEASURED, NOT ASSUMED. Every statement below was run against a checkpointed snapshot of the live
+-- bin/server/data/gamedata.db, taken through its -wal sidecar via the SQLite backup API - a plain file
+-- copy, or immutable=1, reads the stale main file and would have proved nothing. Run with the runner's
+-- `PRAGMA foreign_keys = ON` in force and all statements inside one transaction, exactly as
+-- database::apply_migrations applies them. Results:
+--
+--   - all six statements succeeded; SQLite does not refuse any of these DROP COLUMNs (none of the four is
+--     indexed, none appears in a CHECK, none is part of the PRIMARY KEY - those are the three cases it
+--     does refuse, and none applies);
+--   - row counts unchanged on every table (4,709 spawned_creatures, 79 sky_state, 5 buyback_history,
+--     1 world_clock_state, 0 ground_items);
+--   - the surviving definition is thirteen columns - the original twelve of the live design plus `dead`,
+--     which moves from position fifteen to last - and every surviving column keeps its relative order.
+--     No read site can see even that, because every read of this table is by column NAME;
+--   - `dead` is still 0 on all 4,709 rows and still readable, so an older binary's `row.at("dead")`
+--     continues to find its no-op value (section 3);
+--   - `PRAGMA integrity_check` returns ok and `PRAGMA foreign_key_check` is empty afterwards;
+--   - the only index left in the database is idx_buyback_history_character.
+--
+-- Stated because it is a difference even though it is not a material one: measured under SQLite 3.50.4
+-- while the server vendors 3.53.2 (external/sqlite). DROP COLUMN arrived in 3.35 and the build defines no
+-- SQLITE_OMIT_ALTERTABLE, so both are well past the only feature gate this file depends on.
+
+-- ---------------------------------------------------------------------------------------------------
+-- The two indexes first, then the columns. SQLite refuses to drop an INDEXED column, and neither index
+-- covers any of the four, so the order is not load-bearing here - it is written this way because reading
+-- it in this order is what tells the next author that the interaction exists.
+
+DROP INDEX idx_spawned_creatures_map;
+DROP INDEX idx_ground_items_map;
+
+-- The four columns of the replaced design. `dead` is NOT among them - see section 3.
+
+ALTER TABLE spawned_creatures DROP COLUMN ai_state;
+ALTER TABLE spawned_creatures DROP COLUMN target_guid;
+ALTER TABLE spawned_creatures DROP COLUMN respawn_at;
+ALTER TABLE spawned_creatures DROP COLUMN last_damaged_at;

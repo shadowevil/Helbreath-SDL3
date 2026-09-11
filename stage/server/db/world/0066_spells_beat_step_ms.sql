@@ -1,0 +1,78 @@
+-- release: 0.1.1-alpha
+-- world.db schema v66: `spells.beat_step_ms` - the cadence of a spell's beat ramp, in milliseconds per
+-- tile of reach. One column, taking 40 for every spell from its own default, and NO per-row override:
+-- nothing in the catalogue differs from the default today, so nothing below is an UPDATE.
+--
+-- WHY. User, 2026-09-06, playing the offensive spells: "I think we need to speed up Energy Bolt, Magic
+-- Missile - they take entirely too long to arrive for being fast moving magic spells. I would even say
+-- blizzard too... Maybe we do 40ms per tile?" (design/plans/spells.md 4.45.)
+--
+-- WHAT THE NUMBER CONTROLS. resolve_spell_cast (server/world_runtime.cpp ~5386) emits one wire beat per
+-- distinct tile a cast touches and times each one `chebyshev_distance(caster, tile) * step`. That step
+-- has been the compile-time constant `spell_beat_step_ms = 80` since beats shipped - the 1999 client's
+-- own controller cadence, 8 frames at 80 ms. This migration moves it into the catalogue so it is
+-- authored per spell instead of shared by all of them, and lowers it to 40.
+--
+-- WHY IT IS PER SPELL AND NOT SIMPLY A RETUNED CONSTANT. The constant was doing two unrelated jobs with
+-- one number: for a corridor spell it is a SWEEP CADENCE across a footprint, and for a single-tile
+-- direct spell it is the ENTIRE arrival time of the projectile. A wand bolt and an ice storm have no
+-- reason to share one number, and the day either wants retuning it must not drag the other along.
+-- Separating them costs one column and no code beyond a read.
+--
+-- WHY 40. 40 ms/tile is 25 tiles/sec, and the two bolt spells author `speed_tiles: 24` in the client's
+-- own data/spells.json (measured by the client agent). Since spells.md 4.44 the client derives a
+-- wire-driven shot's speed from the server's deadline rather than from `speed_tiles`, so at 40 the two
+-- authorities agree to within 4% where at 80 the bolt flew at barely half its authored speed. The user
+-- chose the number for how the spells FEEL; that it also reconciles the two is recorded here as a
+-- consequence, not as the reason.
+--
+-- THE DEFAULT IS THE WHOLE SEED, DELIBERATELY. `ADD COLUMN ... NOT NULL DEFAULT 40` gives every one of
+-- the twelve existing spells the new cadence, so not a single UPDATE appears below. An override that
+-- set a spell to the value the default already gives it would be a statement no reader could account
+-- for. The column exists for tunability that is not needed yet: the first spell that genuinely wants a
+-- different cadence gets its own migration, carrying its own reason.
+--
+-- THE CHECK IS A LOWER BOUND ONLY, matching every other millisecond column on this table - cast_ms,
+-- cooldown_ms and duration_ms all carry `>= 0` and no ceiling. The upper bound lives in the reader
+-- instead: the server agent clamps the loaded value to [0, 65535] in spell_service because that is what
+-- `spell_beat.offset_ms` (a u16) can express, and a limit imposed by the WIRE belongs with the code that
+-- writes the wire, not in a CHECK that would have to be rebuilt if the field ever widened. Zero is legal
+-- and means every beat lands at the resolve - a whole footprint arriving at once, which is exactly what
+-- 1999 did before the ramp existed.
+--
+-- AGREED WITH THE SERVER AGENT BEFORE THIS WAS WRITTEN, and it reads the column in spell_service.
+-- An ABSENT column falls back to 80 - NOT to 40 - with a named boot warning, the shape `pool` was given
+-- in 0058 and `emits_beats` in 0063. The asymmetry is deliberate and is the server agent's call: 80 is
+-- the PRE-migration behaviour, so an unmigrated world.db keeps running exactly as it always did and says
+-- so loudly, rather than quietly acquiring tuning its schema never received.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- A MEASUREMENT FOR WHOEVER TUNES THIS NEXT, because the figures in the plan describe a footprint the
+-- resolver does not actually produce, and this column is the knob someone will reach for next.
+--
+-- spells.md 4.45 reasons about Blizzard's corridor as "tiles 2..13" and so puts its beat span at eleven
+-- steps. It is never eleven. `collect_line_tiles` breaks the walk the moment it is within one tile of
+-- the aim point (world_runtime.cpp ~4961, faithful to the original's own
+-- `if ((abs(tX - dX) <= 1) && (abs(tY - dY) <= 1)) break;`), and the aim itself is refused beyond
+-- `cast_range_tiles`, which is 9. So `line_length_tiles` 13 is a ceiling no legal cast can reach, and
+-- the span is set by where the player CLICKED rather than by the authored corridor length.
+--
+-- Simulated over every legal aim, the span between a cast's nearest and furthest beat:
+--
+--   aim reach     1     2     3     4     5     6     7     8     9
+--   steps         3     2     3     4     5     6     7     8     9
+--   span at 80  240   160   240   320   400   480   560   640   720   ms
+--   span at 40  120    80   120   160   200   240   280   320   360   ms
+--
+-- The nearest beat sits at reach 1, not 2 - the four-arm plus around corridor step 2 puts a tile one
+-- square from the caster - and the furthest at reach 10, not 13, contributed by the radius-1 area
+-- around a full-range aim. So Blizzard's widest span was 720 ms and is now 360 ms.
+--
+-- THIS DOES NOT CHANGE THE DECISION, only the numbers behind it. `spell_player::beat_delays` compresses
+-- only when the wire span EXCEEDS the authored volley span, and Blizzard's authored span is 483 ms, so
+-- at 40 ms per tile no legal aim compresses at all - which is the outcome 4.45 asked for, reached with
+-- more margin than it expected. What the figures do correct is the fault being fixed: the compression
+-- was 67% at full range and did not occur below aim reach 7, rather than a flat 54.9% at every range.
+
+ALTER TABLE spells ADD COLUMN beat_step_ms INTEGER NOT NULL DEFAULT 40
+	CHECK (beat_step_ms >= 0);

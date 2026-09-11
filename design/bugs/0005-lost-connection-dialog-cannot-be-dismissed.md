@@ -11,6 +11,13 @@ select - **despite the dialog's own text promising one**. The client has to be k
 
 Observed for 500+ seconds of repeated Enter, Escape and click attempts before the client was killed.
 
+**Re-confirmed 2026-09-06 by the user, and it is worse than first logged.** The dialog also appears
+when world entry is REJECTED rather than when a connection is genuinely lost - see bug 0016, where a
+character with out-of-range stats is refused and the client reports it as a lost connection. So the
+message is wrong about the cause AND the player cannot get back to character selection to try
+another character. The two bugs compound: a single bad character row strands the client entirely,
+and killing the process is the only way out.
+
 ## What should happen
 
 Either the dialog dismisses to character select on any of the keys it implies, or - better, since

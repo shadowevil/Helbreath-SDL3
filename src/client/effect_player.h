@@ -5,6 +5,7 @@
 
 #include "shared/game/sprite_sheet.h" // sprite_frame (frame rects the effect sheets carry)
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -28,6 +29,14 @@ struct loaded_sprite;
 // is ONE sheet of frames; the player spawns short-lived instances at a world position, animates them at
 // the effect's frame rate, and draws each frame additively (or alpha-over) through the renderer. Today's
 // only consumer is the spell-book preview harness; the magic system will drive it later (design/effects.md).
+// Opaque handle to a LIVE one-shot instance (spawn_once), so a caller that owns a reason for the effect
+// can also end it - a cancelled spell wind-up, a caster who dies or leaves view mid-charge. 0 = no
+// instance: spawn_once returns it for an unknown id or a failed load, so a caller can hold and stop() it
+// unconditionally either way. Handles are minted from a monotonic counter and never reused, so a stale
+// handle (the instance already retired on its own) matches nothing and stop() is a harmless no-op.
+using effect_handle = std::uint32_t;
+constexpr effect_handle invalid_effect_handle = 0;
+
 class effect_player
 {
 public:
@@ -133,8 +142,18 @@ public:
 	//
 	// ground_level draws it UNDER the entities on its tile rather than in the air over them - for an effect
 	// playing at a character's own feet, which otherwise covers the character it belongs to.
-	void spawn_once(std::string_view id, double world_x, double world_y, renderer& target,
-	                asset_archives& archives, double total_seconds = 0.0, bool ground_level = false);
+	//
+	// Returns a handle to the live instance (invalid_effect_handle when nothing spawned). A one-shot is
+	// spawned for a REASON the caller owns - a spell wind-up, a channelled cast - and that reason can end
+	// before the art does (the caster cancels, dies, warps, leaves view), so the caller has to be able to
+	// end it too. Ignore the handle for a fire-and-forget burst; hold it for anything whose cause can stop.
+	effect_handle spawn_once(std::string_view id, double world_x, double world_y, renderer& target,
+	                         asset_archives& archives, double total_seconds = 0.0, bool ground_level = false);
+
+	// Retire the live one-shot `handle` immediately. A no-op for invalid_effect_handle and for an instance
+	// that has already finished (handles are never reused, so a stale one simply matches nothing) - so a
+	// caller stops unconditionally rather than tracking whether the effect is still running.
+	void stop(effect_handle handle);
 
 	// Whether a live instance draws at ground level (under entities). Read by the world pass when it
 	// assigns each renderable its co-located tie.
@@ -243,14 +262,31 @@ public:
 	// spell emitter's scatter is a fraction of, so a spread scales with the effect's own size. 0 when the
 	// effect is not loaded (the caller then applies no scatter).
 	[[nodiscard]] double sprite_radius(std::string_view id) const;
+	// The VERTICAL EXTENT of a PRELOADED effect's ink over the frame window [frame_start, +frame_count),
+	// as the UNION of those frames' boxes in ANCHOR space - pivot-relative, screen-Y down, so "above the
+	// anchor" is negative. out_top is the topmost ink row, out_bottom the row just past the lowest.
+	// The union, not per frame, because per-frame pivots ARE an effect's animation path: a caller placing
+	// a sheet must move the whole animation as one object or it flattens the motion out of it.
+	// False when the effect is not loaded or its window is empty - the caller then applies no placement.
+	[[nodiscard]] bool frame_extent_y(std::string_view id, int frame_start, int frame_count, int& out_top,
+	                                  int& out_bottom) const;
+	// The HORIZONTAL extent of the same window, on the same terms: the union of the frames' boxes in
+	// ANCHOR space, out_left the leftmost ink column and out_right the column just past the rightmost.
+	// Kept a separate call rather than folded into frame_extent_y because the two axes answer different
+	// placement questions and every caller so far wants exactly one of them.
+	[[nodiscard]] bool frame_extent_x(std::string_view id, int frame_start, int frame_count, int& out_left,
+	                                  int& out_right) const;
 	// Draw ONE absolute frame of a PRELOADED effect at a world position with a blend - the primitive a
 	// spell builds projectiles/impacts from. Silent no-op if the effect isn't loaded. frame_index is
 	// absolute into the sheet (a directional effect picks dir * frames_per_direction + step); it is clamped
 	// into range. tint_override replaces the effect's own sprite colour-mod (a spell layer's per-spell
-	// tint over a shared effect; nullopt = the effect's own).
+	// tint over a shared effect; nullopt = the effect's own). `alpha` fades the whole blit - a status ring on a
+	// body that is itself dissolving (design/plans/spells.md 4.79) - and stays opaque_alpha, untouched, for
+	// every caller that does not ask.
+	static constexpr std::uint8_t opaque_alpha = 255;
 	void draw_frame(renderer& target, const camera& view, std::string_view id, int frame_index,
 	                double world_x, double world_y, blend_mode blend,
-	                const std::optional<color>& tint_override = {}) const;
+	                const std::optional<color>& tint_override = {}, std::uint8_t alpha = opaque_alpha) const;
 
 private:
 	struct effect_def
@@ -312,6 +348,9 @@ private:
 		// Per-INSTANCE and not per-effect, because the same sheet can legitimately be both: a burst at the
 		// feet is ground, the same burst thrown at a target is in the air.
 		bool ground_level = false;
+		// This instance's stop handle, or 0 for one nobody can stop (every looping preview, and a
+		// fire-and-forget one-shot whose caller dropped the handle). Minted from m_next_handle.
+		effect_handle handle = invalid_effect_handle;
 	};
 
 	// The per-frame delay an instance actually plays at. The ONE place that resolves the override, because
@@ -364,10 +403,11 @@ private:
 
 	// Draw a single frame of a loaded effect at a world position with a blend (the shared blit both the
 	// preview instances and the spell primitive route through). frame_index is clamped into the sheet.
-	// tint_override replaces the def's sprite colour-mod for this draw (nullopt = the def's own).
+	// tint_override replaces the def's sprite colour-mod for this draw (nullopt = the def's own); alpha fades
+	// the blit (draw_frame).
 	void draw_one(renderer& target, const camera& view, const loaded_effect& art, int frame_index,
 	              double world_x, double world_y, blend_mode blend,
-	              const std::optional<color>& tint_override = {}) const;
+	              const std::optional<color>& tint_override = {}, std::uint8_t alpha = opaque_alpha) const;
 
 	// The absolute sheet frame a live instance shows right now (its loop position, or the held last frame
 	// for a one-shot). Shared by the sprite blit and the shadow blit so they never disagree.
@@ -377,6 +417,10 @@ private:
 	std::unordered_map<std::string, loaded_effect> m_art; // texture cache, keyed by effect id
 	std::vector<std::string> m_ids;
 	std::vector<instance> m_instances;
+	// The stop-handle counter. MONOTONIC and never reused, so a handle held past its instance's own
+	// retirement can only ever match nothing - a recycled id would make a late stop() kill whatever
+	// happened to land in the slot next.
+	effect_handle m_next_handle = invalid_effect_handle;
 };
 
 } // namespace hb::client

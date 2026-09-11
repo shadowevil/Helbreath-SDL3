@@ -115,6 +115,13 @@ public:
 		return m_current != nullptr && m_current->agent_debug_kill();
 	}
 
+	// Agent bridge: paint a status's authored body treatment on the active screen's local player (see
+	// screen::agent_preview_status). False when there is no screen, or it cannot preview.
+	[[nodiscard]] bool current_screen_preview_status(std::string_view internal_name)
+	{
+		return m_current != nullptr && m_current->agent_preview_status(internal_name);
+	}
+
 	// Agent bridge: the active screen's interactive widgets (see screen::agent_widgets). Empty when
 	// there is no screen, or the screen reports none.
 	[[nodiscard]] std::vector<agent_widget> current_screen_widgets()

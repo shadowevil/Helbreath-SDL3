@@ -55,7 +55,9 @@ section 2a. A single-client session never has to think about any of this.
    (`sdl_renderer.cpp:287`), so renderer creation falls back (`sdl_renderer.cpp:166-173`) and every
    shader path switches itself off (`... exposes no GPU device`, `sdl_renderer.cpp:1340-1347`). It does
    not crash - **that is the trap**: the client starts, the bridge answers, screenshots come back, all
-   off a backend no player runs. Minimize the window or park it behind another; nothing hides it.
+   off a backend no player runs. Minimize the window once it is up, or park it behind another; nothing hides it. Do not rely on
+   `-WindowStyle Minimized`: a window that starts minimized is forced back to shown before the renderer
+   exists (a 0x0 start used to crash the NVIDIA driver), so minimize it as a separate step after launch.
 
    Launch from `bin/client` so the asset root + HUD scale are correct. `--start-screen <name>` boots
    straight to a screen. The set is CLOSED - `menu, loading, account, settings, exit, login, charselect,
@@ -236,12 +238,25 @@ what has actually bitten someone. All of it was measured 2026-09-03.
   a private stream. Check which world you are in before blaming the pump for missing events - an
   earlier revision of this bullet asserted the pump always runs, and that sent a tester chasing a
   red herring.
+- **A drain WITHOUT `since` right after `hb_wait_for` resumes from the WAIT's cursor** (measured
+  2026-09-10, verifying spell sounds). The events that arrived between the previous drain and the
+  wait's match were skipped until an explicit `since` was passed. When checking what an action
+  produced, note the cursor BEFORE the action and drain with that `since` after the wait.
+- **Inside `hb_batch`, a drain without `since` can return 0 events while the cursor still advances**
+  (measured 2026-09-10: the cursor moved 204 -> 271 and 401 -> 721 with nothing returned; replaying the
+  same windows with an explicit `since` recovered 27 and 96 events). In a batch, always pass `since`.
+- **Sound journal events** (`audio.sound`): `sound_play` (`id`, `source`, `looping`, `positional`,
+  `pitch`), `sound_refused` (with a reason), `sound_stop` (`source`, and `reason: restarted` when the cap
+  restarted an older copy), `impact_folded` (`id`, `cast` - a simultaneous identical impact that played
+  once) and `field_loop`. They prove a voice STARTED, never how it sounds.
 - **A large `max` blows the tool's output cap.** `max:2000` in a busy scene returned 155,616
   characters and hard-failed on the token limit, spilling to a file that then needs `grep`. A slime
   swarm generates 15-20 events/sec. Repeated identical events now collapse into one row carrying
   `count` / `seq_last` / `t_ms_last` (a single event still serializes exactly as before), which is
   what makes the 1000-event default affordable.
-- **`drain` has no regex filter**, only whole-channel selection - unlike `hb_subscribe`, which takes
+- **`drain` filters on TWO axes** (since 2026-09-06): `channels` by dotted-segment prefix, plus
+  `types` / `exclude_types` by EXACT event-type match, with `types` applied first. It has no regex
+  filter - unlike `hb_subscribe`, which takes
   `filter`/`exclude`. Narrowing to a couple of packet types means pulling a whole channel and
   filtering client-side.
 - **`hb_journal_config` with no arguments is a READ-BACK** of the resolved concrete channel map -
@@ -268,7 +283,7 @@ Three spaces:
 - **window / output pixels** - what a screenshot shows (1920x1080 by default here).
 - **logical UI** - 480 tall; **640** wide for menus, **`ui_width` (~853 at 16:9)** in-world (it widens
   to fill the window). Every `event.x/y` the game handles is in this space.
-- **world tile** - the map grid, e.g. `(138,37)`.
+- **world tile** - the map grid, e.g. `(141,35)`.
 
 The mouse tools take `space`:
 - **`space:"window"`** = the x,y are output pixels read off a screenshot; the bridge runs them through
@@ -285,7 +300,8 @@ in screenshot pixels and it just works. (Real human mouse input uses a separate 
 
 **`hb_probe {x,y,space}` verifies + aims.** It returns the resolved `logical` coord, the `output_size`
 vs `window_size` (the DPI factor - equal on a 1:1 display, output larger when scaled), `ui_width`, and
-in-world the `world_tile`, any attackable `creature_id`, the `player_tile`, `combat_stance`, and whether
+in-world the `world_tile`, the picked `entity_id` (always) with `creature_id` alongside it ONLY when
+the pick is not a player, the `player_tile`, `combat_stance`, and whether
 the point hits the HUD / stance button. Probe before clicking to confirm you are aimed at the right
 tile/creature (or the right button). Screen centre always maps to the player's own tile.
 
@@ -357,7 +373,7 @@ Notes that save a session:
   comes from server data, so read it rather than assume it.
 - `char_create.create` reports `enabled:false` while the name is empty or stat points remain, which
   is exactly the state that used to produce a silently-ignored click.
-- **Item grids are NOT enumerated** (`inventory`, `character_sheet`, `shop*`): their cells are
+- **Item grids are NOT enumerated** (`inventory`, `character_sheet`): their cells are
   addressed by item GUID, not a stable id. Nor are `big_map` / `minimap` (no discrete controls).
   Those still need coordinates.
 - Widgets cover UI only. In-world targeting is `space:"window"` + `hb_probe`; a creature is not a
@@ -386,13 +402,25 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   lands hits. Toggle with **Tab** (or the HUD stance button). Confirm via `hb_probe` `combat_stance`.
 - **Camera-locked coordinates.** See section 4 - re-probe between moves; do not reuse a screen pixel.
 - **Town vs monster maps.** The starting spawn (map 1, "Traveler Zone") is a safe town with NPCs and a
-  practice `dummy` at tile **(138,37)** (attackable, great for combat tests). Real monsters
+  practice `dummy` at tile **(141,35)** (attackable, great for combat tests). Real monsters
   (slime/orc/skeleton/...) spawn on OTHER maps (see `bin/server/data/world.db` `creature_spawns`).
 - **Prefilled login field** -> `hb_set_text` (not `hb_text`, which appends and a full field ignores).
 - **`hb_get_state` is shallow** (screen id, cursor, mouse). For world position / creatures / tiles use
   `hb_probe`. Note `hb_probe` only returns anything IN THE WORLD - the in-game screen is the only one
   that implements it, so probing a menu returns `{}`. Its fields are nested under `detail`, and are
-  conditional: `on_stance_button` appears only when `on_hud`, `world_tile`/`creature_id` only when not.
+  conditional: `on_stance_button` appears only when `on_hud`, `world_tile`/`entity_id` only when not,
+  and `creature_id` only when the pick is a creature rather than a player.
+- **`safe_attack` in a probe is the ARMED value**, not the sticky toggle (corrected 2026-09-06 - it
+  used to report the latch alone, so a held-Ctrl modifier read wrong while blows were landing and
+  contradicted `attackable` in the same reply). The probe also breaks out `safe_attack_toggle` and
+  `ctrl_down`, so "why is it armed" needs no second call.
+  **RENAMED AND INVERTED 2026-09-07** (`spells.md` 4.58): the keys were `force_attack` /
+  `force_attack_toggle`, and the sense has flipped. **`safe_attack` true means allies and the caster
+  are PROTECTED** - the safe default - where `force_attack` true meant forcing THROUGH the protection.
+  **SPLIT 2026-09-07, later the same day**: Ctrl is a MELEE-only override, so there are now two armed
+  values and the probe reports both. `safe_attack` is the MELEE value, `m_safe_attack && !ctrl_down`;
+  `safe_attack_spell` is the CAST value, the latch alone. Held Ctrl makes them diverge, which is the
+  point - `attackable` follows the melee one and reads TRUE when it is false.
 - **Held modifiers go through `hb_modifiers`** - and ONLY through it. `screen_context::shift_down` /
   `ctrl_down` / `alt_down` are refreshed every frame from `SDL_GetModState()`
   (`src/client/window.cpp:203-211`), so a bridge event's `shift`/`ctrl` flags decorate that one event
@@ -408,34 +436,35 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
     `hb_wait_for {"state":"latch_alt","equals":true}` resolves (a nested object would not).
   - A key chord still works and is still preferable where it fits: `hb_key {name:"a", ctrl:true}` is
     delivered, which is why force attack is a latched Ctrl+A.
-- **A spell DOES cast over the bridge - but arming starts a 1.28 s wind-up that swallows clicks in
-  silence.** Diagnosed 2026-09-05; this entry previously said the ground click never fires the cast,
-  and that was wrong. Selecting a spell row IS the wind-up: `on_select_spell` calls
-  `begin_spell_charge()` immediately (`in_game_screen.cpp:2969-2980`, `spell_charge_seconds = 1.28`
-  at `:200`), and until it elapses `handle_event` returns early (`:6366-6371`) - the click is dropped
-  with NO log line and NO journal event, which is exactly why this read as "casting is broken".
-  Measured on one client at one target point: clicking immediately gives only the charge's own
-  `effect_start`; clicking 1.5 s after arming gives `visual.effect / spell_start {id: magic_missile}`
-  then the launch and impact sounds.
-  **So: arm, then wait for the wind-up, then click.** A swallowed click is no longer silent - it
-  emits `client.warnings` / `cast_click_ignored` carrying `spell`, `remaining_ms`, `charge_ms`, the
-  logical click point and the target tile, so "my click did nothing" is one drain from its answer:
+- **A spell cast is TWO clicks, and the wind-up sits between them.** Rewritten 2026-09-06; every
+  earlier version of this entry is wrong, including the "arm, then wait for the wind-up, then click"
+  advice, which is now backwards.
+  1. **Click the spell row.** That alone sends `spell_arm_request` - no local pose, circle or voice.
+     The server answers `spell_cast_begin` ~30 ms later carrying the authoritative `cast_ms`, and the
+     wind-up starts. `spell_charge_seconds` is no longer the source of truth for its length.
+  2. **Click the target.** The aim is EXPECTED during the wind-up and is no longer swallowed; a
+     release landing mid-wind-up does not fire early, the server waits its own `cast_ms` out and then
+     sends `spell_cast_resolved`. That resolve is what consumes the arm.
+  A measured clean run, aiming out of range first (client-uptime ms):
   ```
-  client.warnings/cast_click_ignored {"charge_ms":1280,"reason":"charging","remaining_ms":1247,
-    "spell":"magic_missile","tile_x":129,"tile_y":34,"x":266,"y":178}
+  370242  packet_out spell_arm_request      <- the SPELL ROW click, no world click
+  370288  packet_in  spell_cast_begin cast_ms=1280
+  370591  packet_out spell_release_request  <- aim 303 ms INTO the wind-up, not swallowed
+  370622  packet_in  action_notice          <- "That is out of range." - STILL ARMED
+  370975  packet_out spell_release_request  <- second aim, no second arm
+  371571  packet_in  spell_cast_resolved    <- exactly cast_ms after begin; one arm, one mana
   ```
-  A RIGHT-click during the wind-up is swallowed on the same early return and reports itself the same
-  way, distinguished only by `reason` (built 2026-09-05; this line previously said it was still
-  silent). `reason` is a closed two-value set - `"charging"` for the left click's dropped cast,
-  `"cancel_too_early"` for the right click's dropped cancel, cancel being offered only once the
-  charge completes. Same channel, same type, same eight fields either way.
-  **A right click AFTER the charge completes is a real cancel and correctly emits NOTHING** - it did
-  something, so it is not a swallow.
-- **The whole 1.28 s wind-up must live inside ONE `hb_batch`.** A model round trip between two tool
-  calls is ~10 s, so a sequence split across them lets the charge complete in the gap: the right
-  click then takes the charged-and-held branch and legitimately cancels, and the following left click
-  walks instead of casting. That reads exactly like a broken cancel guard and is not - it cost one
-  pass on 2026-09-05.
+  **A refused aim leaves the spell armed**, so `out_of_range` / `no_valid_target` / `magic_forbidden`
+  cost you a click, not the cast. `cast_interrupted` / `cast_failed` disarm.
+- **`cast_click_ignored` now has a THREE-value `reason`**, not two: `"charging"` (a local dev-page
+  cast still predicting its own wind-up), `"cancel_too_early"` (a right click after the aim is on the
+  wire - that cast is committed), and `"aim_sent"` (a further world click while a release is already
+  in flight; the server drops a second release as an anti-cheat signal, so the client will not send
+  one). Same channel, same type, same fields.
+- **The wind-up no longer has to live inside one `hb_batch`.** It did when the aim click was
+  swallowed during it; now the aim is expected during the wind-up, so a model round trip between the
+  row click and the target click is harmless. What still must be batched is anything measuring the
+  wind-up's own timing.
 - **Passwords are hashed** in `player.db` - you cannot recover an existing account's password. Make a
   fresh account via the New Account page when you need known credentials.
 - **A drag is `hb_mouse_down` -> `hb_mouse_move` -> `hb_mouse_up`, in ONE `hb_batch`.** `click` still
@@ -470,7 +499,33 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   but it reads as a broken tool and has now cost one session. Put the wait BEFORE the action, or
   read the returned trail instead of trusting the verdict.
 - **HUD clicks are consumed** before world commands; a click just outside a button falls through to the
-  world (probe reports `on_hud` / `on_stance_button` so you can tell).
+  world (probe reports `on_hud` / `on_stance_button` so you can tell). **The hit region is far wider
+  than the visible panel** - measured 2026-09-06 at `ui_width` 853, window (672,900) and (300,990)
+  both probe `on_hud:true` and silently swallow a world click, while (200,1000) - lower AND further
+  left - does not. The chat overlay counts as HUD. Practically: **probe before every world click
+  below roughly y=780 output px**, or a move batch does nothing and says nothing.
+- **Two back-to-back `hb_click` steps in ONE `hb_batch` register as a double-click.** There is no
+  double-click action and none is needed - that is how a potion gets used. Undocumented until
+  2026-09-06; it works, and it is the only way to express one.
+- **`hb_widgets` can report STALE BOUNDS for a dialog that re-centres.** Measured 2026-09-06: the
+  Spell Book was reported at logical (315,91) while it was actually drawn at ~(707,131). The hit area
+  follows the DRAWING, not the report, so `hb_click_widget` on a row silently no-ops - it returns
+  `ok`, nothing happens, and a `hb_wait_for` on the effect it should have produced then times out and
+  reads as "the arm never landed". It cost a large share of one agent's verification budget. If a
+  widget click does nothing, screenshot and compare the drawn position against the reported one
+  before believing the report.
+- **`hb_batch` has a 180 s sequence budget.** A batch of 20 x `hb_wait 10000` aborted at step 18 with
+  `sequence exceeded its 180s budget`, leaving the client partway through the sequence. Batching long
+  waits to sit out a regen window does not work; break it into several batches.
+- **A world click that resolves to NOTHING is silent.** `hb_click` reports `ok` whether it attacked,
+  walked, started a pickup or did nothing. Worst case, measured 2026-09-06: a click directly on the
+  player's own sprite starts a pickup and returns before entity targeting, and the sprite covers the
+  tile NORTH of the foot tile - so **a target standing directly north is unattackable by click**
+  while `hb_probe` at that same pixel reports `attackable: true`. Attack from a diagonal or from the
+  north instead. Twenty clicks produced zero `attack_event`s before this was spotted.
+- **The practice dummy is a RANGED spawn, not a fixed tile.** This playbook, `CLAUDE.md` and
+  `.claude/agents/test.md` all say (141,35); the live instance was at (141,35) and its successors
+  respawned at (141,35) then (136,38). Read it as "near (141,35)" and re-probe each time.
 
 ## 8. Test fixtures + direct-wire check
 
@@ -490,7 +545,7 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   character shipped empty and that made every item-facing check unverifiable: no shop NPC is
   reachable from the town spawn either (`tom`, the only interactable shop keeper, spawns on the
   `bsmith_*` interiors), so an empty inventory means no way to raise an item tooltip at all.
-- **Attack target:** the `dummy` at tile (138,37) near the town spawn.
+- **Attack target:** the `dummy` at tile (141,35) near the town spawn.
 - **A first-character-sensitive behaviour needs that character in its OWN `hb_text` call.** A
   multi-character `hb_text` arrives as ONE text-input event, so per-keystroke logic never runs on the
   head of the string: `hb_text "!hello"` leaves a literal bang in the chat field on the SAY channel,

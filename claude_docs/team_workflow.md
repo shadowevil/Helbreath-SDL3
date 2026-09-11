@@ -11,7 +11,7 @@ may change what, how the specialists coordinate, and how a change set reaches th
 | SQL | `sql` | `stage/server/db/**`, `src/shared/db/**`, schema, migrations, seed data |
 | Server | `server` | `src/server/**`, `src/loginserver/**`, server-side shared code and wire protocol |
 | Client | `client` | `src/client/**`, `stage/client/data/*.hba`, client-side shared code and wire protocol |
-| Test | `test` | Nothing in `src/`, `stage/` or `bin/` - it verifies and reports. Writes only `build/screenshots/` and `working/.claude-working/` |
+| Test | `test` | Nothing in `src/`, `stage/` or `bin/` - it verifies and reports. Writes only `build/screenshots/` and `working/.claude-working/test/` |
 
 Definitions live in `.claude/agents/{sql,server,client,test}.md`. Each file is the agent's own
 standing brief; this document is the contract between them.
@@ -24,6 +24,14 @@ that area.
 
 **Every agent may READ the whole repo. An agent may only WRITE inside the area it owns.** When a
 change needs to cross a boundary, it is coordinated (below), never reached across.
+
+**Scratch is not an area, and it does not outlive the task** (user rule, 2026-09-10). Each agent's
+throwaway files - probe scripts, databases, fixture copies, logs - live in
+`working/.claude-working/<role>/`, which is gitignored, and are deleted before the report. The
+same holds for the working directory of anything an agent launches: a server or runner started from
+the repo root can create `data/*.db` there, and stub databases made that way were committed at the
+root twice. The PM checks `git status --short` after every wave, before building or committing,
+for anything left outside the deliverables.
 
 Work that belongs to no specialist - documentation, build scripts, versioning, tooling, repo
 layout - is **project** work and is done by the project manager directly.
@@ -41,12 +49,26 @@ The PM alone:
 - takes the `backup.ps1` change set BEFORE dispatching, and purges it once the user confirms;
 - runs the build and reports the result honestly, including failures, and verifies in the running
   game where the change is visible;
-- relays a release bump an agent proposed and applies it ONLY once the user has explicitly
-  approved it - a bump is the user's decision, not the PM's or the agent's
-  (`claude_docs/versioning/`).
+- applies a release change ONLY when the user decides one as a new version branch is cut - a
+  version branch keeps its version for its whole life, and the number is the user's decision, not
+  the PM's or an agent's (`claude_docs/versioning/`).
 
 ## Dispatching
 
+- **ONE AGENT PER ROLE AT A TIME** (user rule, 2026-09-06), enforced by the mailbox rather than
+  merely written here. A role is an ownership boundary - `client` owns `src/client/**` - so two
+  agents of one role are two authors of the same files. It has already cost real work: two client
+  agents were mid-edit on `in_game_screen.cpp` at once, one built the other's half-finished header
+  change as a compile error, and a `stop` message meant for one was consumed by the other.
+  - **Before dispatching, check** `python src/tools/scripts/mailbox.py claims`.
+  - An agent's FIRST tool call is `mailbox.py claim --as <role> --label "<task>"`, which mints its
+    guid and refuses (exit 3) if the role is held. A refused agent stops and reports.
+  - Mail is addressed to that guid (`send --to client --for <guid>`), so a role's inbox can no
+    longer be eaten by the wrong agent. `check` still shows another agent's mail, marked `~`,
+    without blocking on it.
+  - Polling is the heartbeat: a claim nobody has polled for 45 minutes goes stale and the next
+    `claim` takes it over loudly. The PM frees a dead one with `release --as <role> --force`.
+  - Work that genuinely wants two agents of one role wants **two sequential dispatches** instead.
 - One agent per area of a change set. A change touching two areas gets two agents, dispatched in
   the order the dependency runs (schema before the code that reads it; packet agreed before
   either side is written).
@@ -57,9 +79,31 @@ The PM alone:
   migration numbers - so the agent is not left guessing at a boundary it cannot cross.
 
 Mechanically: dispatch with the `Agent` tool and `subagent_type` set to `sql`, `server`, `client`
-or `test`; continue a live agent with `SendMessage` addressed to it, which keeps its context. A
-fresh `Agent` call starts that agent over with nothing. Independent agents go out as multiple tool
-uses in ONE message.
+or `test`. A fresh `Agent` call starts that agent over with nothing. Independent agents go out as
+multiple tool uses in ONE message.
+
+**`SendMessage` does not work here.** The desktop app blocks it in two places at once - the child
+spawn carries `--disallowedTools SendMessage`, and a `PreToolUse` hook denies it as
+`cli_native_send_message` - so a running agent cannot be reached that way (diagnosed 2026-09-05).
+
+**Use the mailbox instead** (`src/tools/scripts/mailbox.py`). It is PULL-based: nothing pushes, and
+a message only lands because the agent polls for it. Every agent definition now tells its agent to
+**poll its own inbox between tool calls**, and each inbox holds only messages addressed to that one
+agent.
+
+    python src/tools/scripts/mailbox.py send --to sql --priority stop --subject "..." --body "..."
+    python src/tools/scripts/mailbox.py check --as sql     # exit 2 when a 'stop' is waiting
+    python src/tools/scripts/mailbox.py read  --as sql
+
+Priorities say WHEN to act: **stop** = re-read before writing anything further, and say so and halt
+if work already done is now wrong; **soon** = apply at the next checkpoint; **fyi** = read before
+reporting. Messages live in gitignored scratch and are a working channel, never a record - anything
+that must survive the task goes in the agent's REPORT.
+
+**The one thing the mailbox cannot do** is reach an agent dispatched before its definition carried
+the polling rule, or one that simply does not poll. It narrows the window; it does not close it. A
+decision that would invalidate an agent's whole task is still a reason to let it finish and redo the
+work, not to assume the message landed.
 
 **`test` is dispatched AFTER the change it verifies is built and deployed**, never alongside the
 agent writing it - there is nothing to verify yet, and both would be driving the same client. Give
@@ -103,16 +147,18 @@ Each component carries its own hand-assigned release, and **each agent owns its 
 `client_release`, `server_release` (world and login together) and `sql_release` are three separate
 lines in `src/shared/util/version.h`. There is no project-wide version.
 
-- An agent proposes a bump for ITS component only, in its report, with the reason
+- **A version branch keeps its version, period** (binding user rule, 2026-09-11). Every component
+  stays at its release for the whole life of the branch; agents do not propose bumps mid-branch.
+  When a NEW version branch is cut, the user decides each component's number deliberately
   (`claude_docs/versioning/release_versioning.md`: Major for overhauls, Minor for meaningful
-  additions, Patch for fixes and maintenance). **The PM relays the proposal to the user and applies
-  it only on explicit approval** (binding user rule, 2026-09-03) - a proposal is not authorization,
-  and no release moves as a side effect of shipping a change.
+  additions, Patch for fixes and maintenance), read against what that component changed - and no
+  release ever moves as a side effect of shipping a change (binding user rule, 2026-09-03).
 - Never bump another component's release, and never bump one as a side effect of a change - a
   release number moves because someone decided it should.
 - The Build ID is shared: one build, one source state, all three components report the same
   `<High>+<Low>`.
-- A cross-boundary change may bump both sides' releases, or neither. They are independent numbers,
+- When a new version branch is cut, a cross-boundary effort may move both sides' releases, or
+  neither. They are independent numbers,
   not a matched set.
 
 ## Migration authoring (SQL agent)
@@ -123,6 +169,21 @@ already be applied to a live database. Mistakes are corrected by a new migration
 Each file is `stage/server/db/<database>/NNNN_<snake_case_description>.sql`, where `NNNN` is the
 next unused number for THAT database. `NNNN` is the schema version: it orders application and is
 stamped into `PRAGMA user_version`.
+
+**Tune on the live rows; write ONE migration at the end.** Append-only does NOT mean a migration per
+tweak. While a number is still being decided - a mana cost, a radius, a range - change it directly in
+the live database and iterate there; write the migration once the value is settled. The alternative
+is thirty migrations whose only purpose is to arrive at the thirty-first, each one permanent and each
+one a row in every database's history.
+
+Two things that habit owes in return, because a live row is not a record:
+
+- **Write the pending values down somewhere durable** - the effort's plan file is the natural home.
+  A live row survives no rebuild, no wipe and no fresh clone, and "what were we going to seed?" is
+  not a question the database can answer.
+- **Say which values are live-only whenever you report them.** A number that exists as a live row and
+  not in a migration will vanish the moment anyone rebuilds, and someone reading a changelog has no
+  way to tell the two apart.
 
 Every migration header must carry a release declaration naming the release it ships in:
 
@@ -149,8 +210,8 @@ migrated before the table existed are backfilled from the migration files on nex
 Each agent ends its work with a report to the PM containing:
 
 1. what changed, in plain terms;
-2. any contract the other agents must match (packet layout, migration number, column names), and
-   whether its own component's release should bump, with the reason;
+2. any contract the other agents must match (packet layout, migration number, column names) - no
+   release-bump proposal, since a version branch keeps its version;
 3. **dev-changelog bullets for its own section**, terse and technical, grouped under
    Fixed / Added / Changed / Removed.
 
@@ -163,10 +224,13 @@ entry itself. Format and rules: `claude_docs/changelog_format.md`.
 1. PM scopes the work and asks any blocking question.
 2. PM takes a `backup.ps1` change set covering every file to be touched.
 3. PM agrees the cross-boundary contracts and dispatches the agents.
-4. Agents implement inside their own areas and report back.
-5. PM builds, and verifies in the running game where the change is visible.
-6. PM writes `user-changelog.md` and `dev-changelog.md`.
+4. Agents implement inside their own areas, delete their scratch, and report back.
+5. PM checks `git status --short` for strays, builds, and verifies in the running game where the change is visible.
+6. PM writes `user-changelog.md` and `dev-changelog.md` - MERGING into the branch's living entry
+   when one is already there, which after the first change on a branch it always is.
 7. The PM may commit locally once the change set is coherent and verified - never mid-agent, never
    a half-finished tree, never on `master`. **Pushing remains the user's alone** (granted
-   2026-09-03), as does any history rewrite. Agents never touch git at all.
-8. After the user confirms, PM purges the backup set and clears both changelogs at the commit.
+   2026-09-03), as does any history rewrite. Agents never touch git at all. **The commit does NOT
+   clear the changelogs** (user rule, 2026-09-05) - they are cleared only when a new branch is cut,
+   so the entry accumulates across the branch and is complete by the time it is PR'd.
+8. After the user confirms, PM purges the backup set. The changelogs stay as they are.

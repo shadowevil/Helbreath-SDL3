@@ -112,7 +112,8 @@ TWO RULES THAT KEEP THIS FROM OVERREACHING:
    `draw_tinted_scaled_screen` are not lamp features - they are the accumulation model section 2 proved
    out and the field is built on. Deleting them would mean rebuilding the identical thing. Note the
    consequence: with no pools left to merge, the "Blended light" setting has no consumer until the field
-   lands, so it goes dormant rather than being deleted.
+   lands, so it goes dormant rather than being deleted. (It was deleted after all on 2026-09-10 - spells.md 4.79 - as a
+   player-facing row that did nothing; the blends it chose between stay.)
 
 WHY THIS ORDER. Authoring or tuning any emitter now means tuning against a system that is about to change
 how light is DELIVERED (per sprite, at depth). Everything tuned before phase 7 would need re-tuning after
@@ -596,7 +597,7 @@ graphics setting so the current look stays available for a side-by-side at night
    fuse, not stack hotter" rule holds for the heads of one post while separate posts genuinely merge.
    Scope was cut during review - the halo overdrive and `light_scale` both survive, for the measured
    reasons in section 2. What the reset took is the LAMPS; the accumulation mechanism this phase proved
-   out - the merge scratch, the screen blend, the classic max blend and the "Blended light" setting -
+   out - the merge scratch, the screen blend, the classic max blend (the "Blended light" setting itself was removed 2026-09-10, spells.md 4.79) -
    is intact and dormant, waiting for the field's first pool.
 2. **Black start, sun as emitter. BUILT 2026-07-27, in three landings.** Clear to black; the sun and moon
    become emitters (`renderer::add_light_fill`); the night floor moves onto the moon; the player's focus

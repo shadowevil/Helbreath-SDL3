@@ -1,0 +1,171 @@
+-- release: 0.1.1-alpha
+-- world.db schema v83: ENERGY STRIKE'S FLIGHT RAMP GETS A THIRD VALUE, 11 -> 6 ms per tile. ONE INTEGER
+-- ON ONE ROW. No column is added, dropped or changed in meaning; no magnitude, no geometry, no strike
+-- count, no stagger, no chance and no other spell is touched by this file.
+--
+-- WHY. User, 2026-09-07, after playing the build 0082 shipped. Verbatim and entire:
+--
+--     "Energy Strike needs to be 75% faster"
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 1. THE ARITHMETIC, AND THE READING OF "FASTER" IT RESTS ON.
+--
+-- `spells.beat_step_ms` is MILLISECONDS PER TILE, so faster is a SMALLER number and the ask is a
+-- DIVISION. Which division is the only judgement in this file, and it is settled by precedent rather
+-- than by taste: 0073 and 0076 both read "a 50% bump in speed" as a division by 1.5 - 0076 says it in as
+-- many words, "+50% is a division by 1.5" - so +75% is a division by 1.75 and nothing else.
+--
+--   11 / 1.75 = 44/7 = 6.285714...
+--
+-- THE ROUNDING RULE IS 0073'S AND 0076'S, UNCHANGED: the wire field is an integer, so take the nearest
+-- one, and check that the integer whose RATIO sits closest to the asked-for 1.750x is the same integer.
+-- Both readings agree here, so no tie-break is needed:
+--
+--   candidate   |cand - 6.2857|   ratio 11/cand   err vs 1.750x
+--   ---------   ---------------   --------------   -------------
+--        5           1.2857          2.2000x          +25.71%
+--        6           0.2857          1.8333x           +4.76%     <- taken on both criteria
+--        7           0.7143          1.5714x          -10.20%
+--
+-- SO THE VALUE IS 6, and it lands 4.76% FAST of the literal ask. The rejected neighbour is named so it
+-- is not re-litigated: 7 is 10.20% SLOW, more than twice the error in the direction the user did not
+-- ask for, on a spell they have now asked to speed up twice.
+--
+-- THE OTHER ENGLISH READING, NAMED AND REJECTED. "75% faster" can also be heard as "cut the time by
+-- 75%", which is 11 * 0.25 = 2.75 -> 3, a different value entirely. It is rejected because the project
+-- has already fixed the convention twice and the two readings DIVERGE under it: at 50%, "half the time"
+-- would have given 42 -> 21 and 0073 shipped 42 -> 28. The precedent is that "+X% speed" divides the
+-- step by (1 + X/100), and this file follows it rather than reopening it.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 2. WHAT IT LANDS ON, AND THE FULL LEDGER - because this is the row's THIRD value and the third one is
+-- where compounding stops being invisible.
+--
+--   migration            step   13-tile flight   what set it
+--   ------------------   ----   --------------   -------------------------------------------------
+--   0066 (the default)     40        520 ms      ADD COLUMN ... DEFAULT 40 - every spell, unauthored
+--   0070                   17        221 ms      DERIVED FROM THE ART: speed_tiles 60.0, 1000/60 = 17
+--   0076                   11        143 ms      user, "another 50% bump in speed"
+--   0083 (this file)        6         78 ms      user, "75% faster"
+--
+-- 17 -> 6 IS 2.833x, AND THE TWO ASKS COMPOUND TO 1.5 * 1.75 = 2.625x. The delivered figure is 7.94%
+-- faster than the two requests multiplied together, because BOTH roundings went the fast way (17/1.5 =
+-- 11.33 -> 11, then 11/1.75 = 6.29 -> 6). Neither rounding was wrong on its own - each took the nearest
+-- integer, which is the rule - but the drift is one-directional and it is now large enough to state.
+-- A THIRD cut would compound it again; if the exact ratio ever matters more than the nearest integer,
+-- that is the point at which this column wants a finer unit, not a different rounding rule.
+--
+-- THE VALUE IS NO LONGER DERIVED FROM THE ART, AND THAT IS THE REAL COST OF THIS FILE. 4.33a is the
+-- standing rule - the art specifies the look, and where the server and the art must agree on a number
+-- the server's is derived from the art - and 0070 applied it exactly, taking 17 from an authored
+-- `speed_tiles` of 60.0 so the missile crossed the ground at the speed its own art states. At step 6
+-- the missile crosses at 1000/6 = 166.7 tiles/s against an authored 60.0, which is 2.78x the art (0076
+-- had already taken it to 1.52x). This row is now a TUNED number and not a derived one. That is the
+-- user's call and it is what they asked for twice; it is recorded here so that nobody later reads 0070's
+-- derivation as still describing this row, and so that a future re-derivation from the art is understood
+-- to be a 2.8x SLOWDOWN rather than a correction.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 3. THE 50 ms FLIGHT FLOOR, WHICH IS THE THING THIS FILE IS ACTUALLY ABOUT.
+--
+-- 0076 section 2 recorded that `spell_player::spawn_shot` fits a travelling shot's flight to the
+-- server's arrival offset and then floors it at `min_flight_seconds` (0.05), so a cast whose offset
+-- falls below 50 ms is DRAWN arriving at 50 ms while the damage lands at the offset - the picture trails
+-- the damage by (50 - offset) ms. It reported the floor biting at reach <= 4 with a worst desync of
+-- 39 ms. At step 6 the floor bites much further out, and the numbers are stated in full because this is
+-- the third value on this row and the effect compounds:
+--
+--   step   floor bites at   offset there   worst desync   share of the 13-tile aim area
+--   ----   --------------   ------------   ------------   -----------------------------
+--    11      reach <= 4         44 ms         39 ms         81 / 729 tiles = 11.1%
+--     6      reach <= 8         48 ms         44 ms        289 / 729 tiles = 39.6%
+--
+-- (reach is Chebyshev from the CASTER - `world_runtime::resolve_spell_cast`, its `beat_offset_of_tile`
+-- lambda. The share is the count of aim tiles at reach <= 8 against those at reach <= 13, both as
+-- Chebyshev squares: 17^2 against 27^2.)
+--
+-- SO THE FLOOR NOW COVERS ROUGHLY FOUR TENTHS OF THE CASTABLE AREA, up from one tenth, and inside it the
+-- drawn flight is a CONSTANT 50 ms whatever the distance. That is the sentence that matters more than
+-- the desync: from one tile out to eight, the missile takes exactly as long to arrive, so DISTANCE STOPS
+-- BEING LEGIBLE in the picture. Only the outer ring, reach 9..13, still shows a flight that grows with
+-- range, and it grows from 54 ms to 78 ms.
+--
+-- IT IS SMALLER THAN 0076 MADE IT SOUND, THOUGH, AND THAT IS A CORRECTION TO MY OWN EARLIER REPORT. A
+-- beat's offset is not the ramp alone. `world_runtime::strike_beat_offset_ms` computes
+--
+--     offset_ms = reach * beat_step_ms + roll_index * strike_step_ms
+--
+-- and energy_strike's `strike_step_ms` is 80. So for roll_index >= 1 the offset is at least 80 ms, which
+-- is already past the 50 ms floor at EVERY reach and at every value this column has ever held. ONLY THE
+-- FIRST OF THE EIGHT STRIKES CAN EVER BE FLOORED - one shot in eight, once per cast. 0076's "floors at
+-- reach <= 4" was true of the roll-0 strike and was written as though it were true of the cast; the
+-- corrected statement is that at step 6 one strike in eight, on about 40% of aims, is drawn up to 44 ms
+-- behind its own damage.
+--
+-- NOT FIXED HERE, for 0076's reasons unchanged: raising the value to dodge the floor gives back the
+-- speed the user has now asked for twice, and `min_flight_seconds` is client code and not this file's to
+-- move. 44 ms is under three frames at 60 Hz, on one strike of eight.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 4. THE RHYTHM IS NOW THE VOLLEY AND ALMOST NOTHING ELSE, WHICH IS ARGUABLY THE RIGHT END STATE.
+--
+-- Energy Strike is 8 strikes at `strike_step_ms` 80 over a `scatter_radius` 1 box - a 3x3 - and 0073
+-- seeded that 80 as a STRAIGHT READ of the art's own authored `count` 8 / `jitter_ms` 80. Two spans are
+-- therefore in play, and after this file they are not close:
+--
+--                                  step 11   step 6
+--   ----------------------------   -------   ------
+--   authored volley span, 7 x 80    560 ms   560 ms   (unchanged - this file does not touch it)
+--   ramp spread across the 3x3       22 ms    12 ms   (2 tiles of reach difference x the step)
+--   ramp at full range, 13 tiles    143 ms    78 ms
+--   whole cast at full range        703 ms   638 ms   ramp is 20.3% of it -> 12.2%
+--
+-- WITHIN ONE CAST THE RAMP IS NOW 12 ms AGAINST A 560 ms VOLLEY - 2.1% of the spread, down from 3.8%.
+-- So yes: the schedule is the authored volley, and the distance ramp survives only as a small uniform
+-- lead-in that shifts the whole volley later the further you cast. The spell's rhythm is its 8 x 80
+-- barrage, and 0083 does not change that rhythm by a millisecond.
+--
+-- THE ORDER WAS NEVER AT RISK AND STILL IS NOT: the stagger gap (80 ms) exceeds the worst ramp spread
+-- (12 ms, and 22 ms before), so the eight strikes always land in roll order 0..7 at every aim. This was
+-- equally true at 17 and at 11; it is stated because a shrinking ramp is the direction that makes it
+-- SAFER, not riskier, and a reader should not have to re-derive that.
+--
+-- THE CLIENT DOES NOT RESHAPE ANY OF THIS. `spell_player::beat_delays` has two paths and energy_strike
+-- takes the TRAVELLING one - no scale, no dither, the server's offsets pass through verbatim (0073
+-- records the partition and 0075 confirmed this row keeps its ramp because something genuinely crosses
+-- the ground). So the 80 ms the player sees is the 80 ms in this table, and the 6 ms is the 6 ms.
+--
+-- ONE SMALL CONSEQUENCE THAT FOLLOWS. `emits_beats` is 1 - one beat per tile - and each strike splashes
+-- `radius` 1, so one strike's nine tiles sit at reaches differing by up to 2. Their offsets therefore
+-- spread 12 ms instead of 22, so a single strike's splash reads as one flash slightly more crisply than
+-- it did. Nothing about the count changes: 8 strikes x 9 tiles is 72 applications worst case, the same
+-- before and after, far under net::max_spell_beats (256).
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 5. WHETHER 6 IS WHAT WAS WANTED IS THE USER'S TO SAY, AND THE HONEST SUMMARY IS THIS.
+--
+-- At 6 ms/tile the missile is on screen for 3 frames at 60 Hz on every cast inside 8 tiles, and for 4.7
+-- frames at maximum range. A spell asked to be faster three times has arrived somewhere close to
+-- INSTANT rather than merely fast, and "fast" and "instant" are different things: the second one has no
+-- travel to read, so the projectile art stops carrying distance and becomes a flash at the destination.
+-- The change is applied exactly as asked - it is one value and the user asked for it - and the number is
+-- written down here so the judgement can be made on the number rather than on the feel of it. If the
+-- picture is now too instant, the lever is this same column and the honest range is 8..11.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 6. WHAT DOES NOT MOVE. `magnitude_min` 1, `magnitude_max` 4, `magnitude_bonus` 3, `scale_stat` 5 and
+-- its scaling, `strike_count` 8, `scatter_radius` 1, `radius` 1, `strike_step_ms` 80, `emits_beats` 1,
+-- `chance_pct` 100, `cast_range_tiles` 13, `area_x_tiles` / `area_y_tiles` 1, `mana_cost` 65, `cast_ms`
+-- 1280, every hit cap and every targeting flag. No other spell's `beat_step_ms` changes: the ten other
+-- travelling rows keep the values 0070, 0073 and 0076 gave them. No release bump - the user was explicit
+-- that the remaining spells come first - so the header quotes `sql_release` 0.1.1-alpha as it stands.
+--
+-- NO CACHE VERSION IS BUMPED BY HAND. The catalogue blob is content-hashed, so this row change
+-- invalidates the client's copy on its own (0076 section 3 records the mechanism).
+--
+-- RE-RUNNABLE, and keyed on `spells.spell_name` rather than on id: ids have been auto-increment since
+-- 0060 and say nothing about which spell they mean. The single statement below is an unconditional
+-- UPDATE to a fixed value, so it reaches the same state from any starting point, including from a re-run
+-- of itself.
+
+UPDATE spells SET beat_step_ms = 6 WHERE spell_name = 'energy_strike';

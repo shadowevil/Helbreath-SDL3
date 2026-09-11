@@ -6,7 +6,6 @@
 
 #include <cstddef>
 #include <utility>
-#include <vector>
 
 namespace hb::client
 {

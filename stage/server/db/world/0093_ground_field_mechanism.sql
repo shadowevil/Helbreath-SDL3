@@ -1,0 +1,227 @@
+-- release: 0.1.1-alpha
+-- world.db schema v93: THE PERSISTENT GROUND FIELD MECHANISM. `spell_outcomes` gains five columns that
+-- let an outcome PLACE something that stays on the map after the cast has resolved and acts on whoever
+-- is inside it. NO CONTENT: not one row is written, not one row is read, and no spell becomes a field
+-- in this file. It is the dormant loop only.
+--
+-- WHY. User, 2026-09-07, naming the six type-14 spells of `Magic.cfg` as one venture (design/plans/
+-- spells.md 4.50, items 9-14 - Fire Wall, Fire Field, Poison Cloud, Spike Field, Ice Storm, Cloud Kill):
+--
+--     "these are square specific field spells, so we might need to add the ability to specify width and
+--      height columns, used by only the field type spells."
+--
+-- The whole design is design/plans/ground_fields.md; section 7 is this file's specification and section
+-- 10 is the order it lands in. Nothing in the engine holds a lingering area today: every outcome
+-- resolves and is gone.
+--
+-- SEPARATE FROM ITS CONTENT ON PURPOSE, which is 0067's reason restated: switching on a dormant loop is
+-- worth being able to point at, and worth being able to revert on its own. The six spells, their
+-- placement sets, their payload sets and their localization are a LATER migration (ground_fields.md
+-- section 10 step 3) and are deliberately not here. Until that migration lands this file changes the
+-- behaviour of exactly nothing.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- THE FIVE COLUMNS.
+--
+--   field_shape           0 = NOT A FIELD (every row that exists today, and the default)
+--                         1 = RECT   - `field_width` x `field_height` centred on the aim
+--                         2 = WALL   - `field_width` cells laid ACROSS the cast direction
+--   field_width           see below - a FULL TILE COUNT
+--   field_height          see below - a FULL TILE COUNT, unread when field_shape = 2
+--   field_group           the stacking key: one cell per tile PER GROUP, newest wins
+--   field_outcome_set_id  the outcome set the field applies at each cell on each tick
+--
+-- `field_shape` IS THE SAME TWO-MEMBER DOMAIN AS `Magic.cfg`'s Value11, BUT THE TWO NUMBERS ARE
+-- INVERTED, AND THAT IS A TRAP WORTH A PARAGRAPH RATHER THAN A FOOTNOTE.
+--
+-- The original, read out of reference/original/HGServer/Game.cpp:19554 rather than taken from any
+-- summary of it:
+--
+--     switch (m_pMagicConfigList[sType]->m_sValue11) {
+--     case 1:   // wall - type
+--     case 2:   // Field
+--
+-- so 1999 is 1 = WALL, 2 = FIELD, and this column is 1 = RECT, 2 = WALL. A transcriber who copies
+-- Value11 straight across turns Fire Wall (`1 1 2`, Value11 = 1) into a 5x1 RECT and Fire Field
+-- (`1 2 1`, Value11 = 2) into a WALL - one wrong shape each, both of which would still resolve and
+-- neither of which would look obviously broken. THE CONVERSION IS 1 <-> 2, EVERY TIME.
+--
+-- design/plans/ground_fields.md section 7 says this column "mirrors Value11 one for one so the
+-- transcription is checkable". THAT SENTENCE IS WRONG - it is contradicted by the plan's own decoding
+-- table in section 2 - and it is corrected here rather than repeated, because a header that repeats a
+-- false reassurance is worse than one that says nothing. The plan's shape ASSIGNMENTS are right (Fire
+-- Wall is a wall, the other five are rects); only its claim about the numbering is not. The content
+-- migration that seeds the six spells must do the swap explicitly and say that it did.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- `field_width` / `field_height` ARE FULL TILE COUNTS, NOT HALF-EXTENTS. THIS IS THE ONE PLACE IN THE
+-- SCHEMA WHERE THAT IS TRUE, AND THE SCOPING IS WHAT MAKES IT ACCEPTABLE.
+--
+-- Every other area this schema carries is a half-extent: `spell_outcomes.radius`, `scatter_radius`,
+-- `spells.area_x_tiles` / `area_y_tiles`, `line_width_tiles`. A half-extent can only produce ODD
+-- squares - 1 -> 3x3, 2 -> 5x5 - and that is exactly the wall spells.md 4.49 BLOCKER 1 ran into when
+-- the user asked for a 4x4 Lightning Strike. It was REFUSED there: adding an even-size capability to
+-- `radius` would have been a schema plus resolver change that altered the meaning of EVERY EXISTING ROW,
+-- and the user closed it instead by taking the odd square ("5x5 is fine", 2026-09-07).
+--
+-- These two columns are the same capability and are accepted, for one reason and only one: THEY ARE NEW
+-- COLUMNS READ ONLY WHEN `field_shape != 0`. No existing row has a field shape, so no existing row's
+-- half-extent meaning is touched, no existing reader learns a second convention, and the two conventions
+-- can never be confused at a call site because they live on different columns with different names. The
+-- refusal at 4.49 was about REDEFINING a shared column; this is about ADDING a scoped one. Anyone later
+-- tempted to make `radius` even-sided should read that sentence before starting.
+--
+-- A FIELD WANTS A LITERAL WIDTH AND HEIGHT, which is why the capability is genuinely needed here rather
+-- than merely convenient: Fire Wall is FIVE cells across and ONE deep, and 5x1 is not a half-extent of
+-- anything. The 1999 handler wrote the same thing as a half-extent (`m_sValue12`, Game.cpp:19545, wall
+-- `for (i = 1; i <= Value12; i++)` at aim +/- i and field `for (ix = dX - Value12; ...)`), so its walls
+-- were always 2n+1 long and its fields always odd squares. Stating the count directly is a deliberate
+-- improvement over the original and the reason the seed table in ground_fields.md section 7 can carry a
+-- 5x1 wall at all.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- WHERE THE LIFETIME AND THE CADENCE LIVE: `duration_ms` AND `tick_ms`, ALREADY ON THIS TABLE.
+--
+-- No new time columns. A placement row's `duration_ms` is HOW LONG EACH CELL BURNS and its `tick_ms` is
+-- HOW OFTEN each cell fires - the 1999 gate is once per second (Game.cpp:47089), so 1000 is the seed
+-- value and it is data rather than a constant precisely so it is tunable without another migration.
+--
+-- Reusing the two existing columns also inherits the table-level CHECK 0055 already wrote for the status
+-- riders - `CHECK (tick_ms = 0 OR duration_ms > 0)` - which on a field means a cell can never be given a
+-- cadence without a lifetime, i.e. can never tick for ever. That guard was authored for a different
+-- feature and holds for this one unchanged, which is the whole argument for not inventing new columns.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- CORRECTION TO 0055: `spells.duration_ms` IS RETIRED. IT IS NOT DROPPED; IT IS DOCUMENTED AS DEAD.
+--
+-- 0055 created it with the comment "how long a FIELD this spell places persists. A status rider's
+-- duration is on its outcome row, not here." THAT COMMENT IS NOW WRONG and this header is the
+-- correction, exactly as 0069 corrected 0063's `emits_beats` premise in its own header.
+--
+-- THREE REASONS THE LIFETIME BELONGS ON THE PLACEMENT OUTCOME AND NOT ON THE SPELL:
+--
+--   1. It is where a duration ALREADY lives. `spell_outcomes.duration_ms` has carried every status
+--      rider's lifetime since 0055; a field is a hazard with a lifetime and putting it anywhere else
+--      would give this schema two unrelated meanings for "how long".
+--   2. The CHECK that makes a lifetime safe is ALREADY THERE, on the outcome row and not on the spell:
+--      `CHECK (tick_ms = 0 OR duration_ms > 0)`. `spells` has no such pairing and would need one added.
+--   3. ONE CAST PLACING TWO FIELDS WITH DIFFERENT LIFETIMES IS ONLY EXPRESSIBLE ON THE OUTCOME. A spell
+--      is one row; its outcome set is many. The spell-level column cannot describe a spell that lays a
+--      30 s wall and a 10 s cloud, and a column that cannot describe the mechanic it was named for is
+--      not a column worth keeping.
+--
+-- MEASURED, NOT ASSUMED: `SELECT DISTINCT duration_ms FROM spells` on the live database (34 rows,
+-- schema v92, read 2026-09-07) returns exactly one value, 0. Nothing reads it, nothing writes it, and
+-- retiring it costs nobody anything.
+--
+-- WHY IT IS NOT DROPPED. SQLite cannot rewrite a column comment, and it cannot drop a column without the
+-- twelve-step table rebuild (create, copy, drop, rename, recreate every index) that 0069 declined for a
+-- far better reason than this one. A rebuild of `spells` to delete a column that is 0 everywhere and read
+-- nowhere would risk 34 live rows to remove a word. It stays, at 0, unread. THE RULE FOR ANY FUTURE
+-- AUTHOR: do not write to `spells.duration_ms`, and do not read it. A field's lifetime is
+-- `spell_outcomes.duration_ms` on the `place_field` row.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- HOW A FIELD KNOWS WHAT TO APPLY: `field_outcome_set_id`, A REFERENCE TO AN ORDINARY OUTCOME SET.
+--
+-- Each tick, at each cell, the field applies the whole referenced set AS IF THAT CELL WERE THE AIM. That
+-- is the entire payload vocabulary - there is none new. A field that damages is one `damage` row at
+-- `target_tile`; a field that poisons is `damage` plus `apply_status`, the same two-row shape Blizzard's
+-- corridor and freeze already use with the ordinal load-bearing for the same reason; a field that ticks
+-- wider than it draws is `area_around_target` with a radius, which is what Ice Storm's 1999 5x5 tick
+-- around a single tornado becomes with zero new semantics.
+--
+-- THE COLUMN IS NULLABLE AND MUST BE. SQLite refuses `ALTER TABLE ADD COLUMN` of a REFERENCES column
+-- whose default is anything but NULL while `PRAGMA foreign_keys` is ON, and the runner turns foreign
+-- keys on for every connection (`src/shared/db/database.cpp`, open). NULL is also the honest value: a
+-- row that is not a field has no set to point at. The pairing - shape non-zero implies set non-null -
+-- is therefore enforced by the BOOT VALIDATOR rather than by the table, which is stated below so nobody
+-- reads the nullable column as an oversight.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- STACKING: `field_group` IS A SCOPING KEY, AND IT EXISTS BECAUSE THE PICTURE AND THE DAMAGE MUST AGREE.
+--
+-- One cell per tile per group, newest wins. The obvious key would be `(map, tile, spell_id)` and it is
+-- wrong: the CLIENT matches its live instances BY EFFECT and the server does not know effects, so a Fire
+-- Wall cast over a Fire Field - both drawing `fire_column_2` - would show ONE flame and tick TWICE. A
+-- player seeing one fire and taking two fires' damage is precisely the lie spells.md 4.33 exists to
+-- prevent. `field_group` is authored so that fields SHARING AN EFFECT SHARE A GROUP, which makes the
+-- server's key `(map, tile, field_group)` agree with what the client draws by construction.
+--
+-- Newest-wins is a deliberate divergence from 1999, which REFUSED the new placement (Game.cpp:25502).
+-- The client already shipped the right rule (design/effects/staged.md 10a: "the tile's fire belongs to
+-- whoever placed it last") and re-igniting is invisible because a staged layer resumes mid-loop. Under
+-- 1999's rule, topping up your own dying wall does nothing.
+--
+-- Two DIFFERENT groups overlapping is not exclusive: a target inside both takes both. 4.46's one-ward
+-- rule does not apply - exclusivity exists to stop a player silently downgrading their own buff, and a
+-- hazard is not a buff.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- LOWER-BOUND CHECKS, NOT ENUM LISTS. This is the convention 0058 set for `pool` and 0069 confirmed the
+-- hard way, rebuilding `emits_beats` specifically to replace an `IN (0, 1)` ceiling with a floor after
+-- that ceiling cost a table rewrite the first time a third value was wanted. `field_shape` has exactly
+-- two meanings today and it is easy to name a third - a disc, or a cone - so `IN (0, 1, 2)` would buy a
+-- constraint that demands a rebuild the day it is needed. The domain is not closed. The ceiling lives in
+-- the READER: an unknown shape is a validator drop with a named boot warning, never a silent resolve.
+--
+-- THE STATED CONSEQUENCE, so it is not discovered: the database will accept a shape the server has no
+-- case for, and will accept a half-authored field row (a shape with no set, or a width of 0). Both are
+-- the validator's job, and the gate agreed with the server agent is:
+--
+--     a `place_field` row must carry field_shape != 0, duration_ms > 0, tick_ms > 0 and a NON-NULL
+--     field_outcome_set_id; the referenced payload set may only use `target_tile` or
+--     `area_around_target`. A bad row is DROPPED and logged, never resolved wrong.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- THE SERVER SIDE, LANDING IN THE SAME CHANGE SET AND NOT IN THIS FILE. `spell.h` gains
+-- `outcome_kind::place_field = 12` - the next unused value after 11 `resurrect` - together with its
+-- `outcome_kind_name()` entry and the 0055 kind comment, which move as one because that switch has no
+-- `default` and the compiler finds the third site. THE COLUMNS ABOVE ARE INERT WITHOUT IT: the resolver's
+-- only test is `kind == place_field`, so a database migrated ahead of the server places no fields at all
+-- rather than misreading anything. That is the safe direction and it is why the schema may land first.
+--
+-- IT LANDS ON `spell_outcomes`, NOT ON `spells`, per 4.32: the server must never read the spell columns
+-- to resolve. `spells.area_x_tiles` / `area_y_tiles` stay what they have been since 0055 - the CLIENT's
+-- ground preview under the cursor - and are authored to match the field's footprint when the content
+-- migration seeds it.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- THE ACCEPTANCE TEST: ZERO ROWS MOVE. 0072's test, reused verbatim.
+--
+-- `field_shape` DEFAULT 0 is "not a field", the resolver's only entry point is `kind == place_field`,
+-- and no seeded row carries kind 12 - so every existing row is unchanged BY CONSTRUCTION rather than by
+-- inspection. PROVED RATHER THAN ASSERTED, which is the point of the test existing at all: this file was
+-- applied to a snapshot of the live bin/server/data/world.db (user_version 92, WAL included, taken
+-- read-only while the world server was running), and the whole of `spells` (34 rows) and
+-- `spell_outcomes` (50 rows) was diffed row by row and column by column against the same snapshot
+-- unmigrated.
+--
+--     RESULT: 0 rows changed, 0 rows added, 0 rows removed, in BOTH tables. The only differences
+--     anywhere in the database are the five new columns' existence, NULL/0 on every row, and the
+--     schema_migrations / user_version bookkeeping.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 1. THE COLUMNS. Added at the END of the table, so `SELECT *` keeps the column order every existing
+-- reader already sees and an UNMIGRATED database simply lacks them - which the server detects by
+-- PRESENCE and reports at boot, rather than reading a missing column as a silent 0. This is the same
+-- shape 0072 used for `strike_count` / `scatter_radius`, and the reason the two halves of this change
+-- set can be deployed in either order without a broken intermediate state.
+--
+-- These five ALTER TABLEs are the whole file. They are not idempotent - re-running them fails on a
+-- duplicate column - and they do not need to be: the migration runner applies a file exactly once and
+-- records it in schema_migrations.
+
+ALTER TABLE spell_outcomes ADD COLUMN field_shape INTEGER NOT NULL DEFAULT 0
+	CHECK (field_shape >= 0);
+
+ALTER TABLE spell_outcomes ADD COLUMN field_width INTEGER NOT NULL DEFAULT 0
+	CHECK (field_width >= 0);
+
+ALTER TABLE spell_outcomes ADD COLUMN field_height INTEGER NOT NULL DEFAULT 0
+	CHECK (field_height >= 0);
+
+ALTER TABLE spell_outcomes ADD COLUMN field_group INTEGER NOT NULL DEFAULT 0
+	CHECK (field_group >= 0);
+
+ALTER TABLE spell_outcomes ADD COLUMN field_outcome_set_id INTEGER REFERENCES spell_outcome_sets(id);

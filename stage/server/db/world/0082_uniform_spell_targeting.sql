@@ -1,0 +1,181 @@
+-- release: 0.1.1-alpha
+-- world.db schema v82: EVERY SPELL MAY NOW REACH EVERY RELATIONSHIP. All thirty-four rows in `spells`
+-- are set to can_target_self = can_target_friendly = can_target_enemy = 1. No column is added, dropped
+-- or renamed, no constraint changes, and no magnitude, geometry or timing value is touched.
+--
+-- WHY. Decision 4.58 (design/plans/spells.md, user 2026-09-07) moves ally protection off the SPELL and
+-- onto the PLAYER:
+--
+--     "I think the original game did not protect allies from spells, it relied on the user to use safe
+--      attack mode, which then did skip allies. So, instead of our gated CTRL I would like to go back
+--      to that. This also includes damaging yourself"
+--
+-- and the user then ruled on what that means for these three columns:
+--
+--     "The column and functionality can stay, but the gameplay should change"
+--     "All spells become flag 1 on those columns"
+--
+-- So the columns are NOT deleted and the code that reads them is NOT deleted. They are set to the value
+-- that stops them constraining anything, because the constraint now lives in a persistent per-player
+-- safe attack mode that the server agent is building alongside this file. This is a DATA change with a
+-- CODE counterpart, not a schema change.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 1. WHAT THIS SUPERSEDES INSIDE 4.58 ITSELF, said here because a later reader will otherwise find the
+-- decision entry and this file disagreeing and have no way to tell which is current.
+--
+-- 4.58 carries a paragraph headed "What is NOT deleted" which argues the opposite of this migration:
+--
+--     "`can_target_enemy` / `can_target_friendly` / `can_target_self` also express what a spell is FOR -
+--      Heal carries `can_target_enemy 0` because healing a foe is not a thing the spell does ... a
+--      single-target spell's columns say who it may be aimed AT; safe mode says who inside an AREA is
+--      skipped."
+--
+-- That paragraph was written BEFORE the user said "all spells become flag 1". The later instruction
+-- wins, and it wins on a coherent reading rather than by being newer: safe mode governs HARM, not help,
+-- so a spell that heals has nothing to be protected from and no reason to carry a refusal. The
+-- descriptive reading survives in the column NAMES and in this file; it no longer survives in the
+-- values. If the descriptive meaning is ever wanted back it is one UPDATE, and nothing here is lost.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 2. THE BEFORE STATE, READ OFF THE LIVE world.db (user_version 80, read with its -wal present) rather
+-- than assembled from the seed migrations. Thirty-four rows in three groups; twenty-eight change.
+--
+-- A. ALREADY 1/1/1 - SIX ROWS, UNCHANGED BY THIS FILE. They are named so the UPDATE's row count is
+--    explainable and so nobody later reads "28 changed" as a missing six:
+--
+--      create_food             (id  2, c0, support)   0064/0055 seed
+--      defense_shield          (id  9, c1, buff)      0064 - the four protections went tile-aimed
+--      greater_defense_shield  (id 10, c4, buff)      0064
+--      magic_protection        (id 11, c3, buff)      0064
+--      arrow_protection        (id 12, c0, buff)      0064
+--      cancellation            (id 34, c8, offensive) 0079 - self and friendly opened for the cleanse
+--
+-- B. can_target_enemy 0 -> 1 - FIVE ROWS. Self and friendly were already 1; only the enemy column moves:
+--
+--      heal                    (id  1, c0, support, entity-aimed)
+--      great_heal              (id  4, c2, support, entity-aimed)
+--      stamina_recovery        (id  5, c0, support, entity-aimed)
+--      great_stamina_recovery  (id  6, c2, support, entity-aimed)
+--      cure                    (id 33, c3, support, entity-aimed)
+--
+--    THIS IS THE "YOU MAY NOW HEAL AN ENEMY" CHANGE, and it is FIVE rows, not the two the request
+--    named - the two stamina restores and Cure sit in exactly the same position as the two heals and
+--    are moved with them. 0059 wrote the original refusal down as a deliberate departure from 1999
+--    ("1999 would happily have let you heal an enemy, and refusing it is ours"), so this is a return to
+--    the original's behaviour rather than a new invention.
+--
+-- C. 0/0/1 -> 1/1/1 - TWENTY-THREE ROWS, every offensive spell. Both self and friendly move. The split
+--    inside this group is load-bearing and is NOT the same change twice (section 3):
+--
+--    GROUND-AIMED, ELEVEN:
+--      blizzard (c8), lightning_bolt (c5), chill_wind (c5), energy_strike (c6), ice_strike (c6),
+--      lightning_strike (c7), bloody_shock_wave (c7), mass_chill_wind (c7), mass_ice_strike (c8),
+--      meteor_strike (c9), mass_magic_missile (c9)
+--
+--    ENTITY-AIMED, TWELVE:
+--      magic_missile (c0), energy_bolt (c1), fire_ball (c1), poison (c2), fire_strike (c3),
+--      lightning_arrow (c3), tremor (c3), lightning (c4), triple_energy_bolt (c4),
+--      mass_lightning_arrow (c5), mass_poison (c5), mass_fire_strike (c6)
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 3. WHAT ACTUALLY CHANGES IN PLAY, MEASURED AGAINST THE READ SITES rather than assumed from the column
+-- names. There are three of them and they do not treat the three columns alike.
+--
+-- READ SITE 1 - world_runtime::handle_spell_release, gate 8, CAST TIME, ENTITY-AIMED ONLY. Guarded on
+-- `entity_aimed && category == offensive && a named target`. On `needs_force` it consults
+-- can_target_friendly and, at 0, REFUSES THE WHOLE CAST with notice no_valid_target.
+--   => For the TWELVE entity-aimed offensive spells this is the biggest single change in the file: an
+--      ally-aimed Fire Ball is refused outright today and is accepted after it. For the ELEVEN
+--      ground-aimed ones this gate never ran (a ground aim names a tile, not an entity), so their
+--      friendly change is invisible here.
+--
+-- READ SITE 2 - world_runtime::apply_spell_beat, PER VICTIM, at each beat. Two consecutive gates:
+--      if (victim_id == caster_id && !spell.can_target_self) continue;          <-- not category-guarded
+--      if (category == offensive && victim_id != caster_id) { ...can_target_friendly... }
+--   => can_target_friendly 1 stops the resolver skipping an ally caught in a footprint. This is the
+--      gate the eleven ground-aimed spells actually depend on, and after this file they no longer
+--      depend on the server's recent entity_aimed fix at all - that fix stays correct, and stays the
+--      right behaviour for any future spell seeded friendly 0.
+--
+-- READ SITE 3 - world_runtime::exclusive_ward_blocked, which deliberately MIRRORS read site 2's two
+-- skips so the ward-already-carried refusal can only judge victims the resolver would really have
+-- reached. It needs no separate reasoning: it moves with site 2 by construction.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 4. THE CONSEQUENCE THAT IS NOT A SIDE EFFECT AND MUST NOT BE DISCOVERED IN PLAY: SETTING
+-- can_target_self = 1 ON TWENTY-THREE OFFENSIVE SPELLS MAKES A CASTER A VALID VICTIM OF THEIR OWN SPELL.
+--
+-- The self skip at read site 2 is the ONLY thing that has ever kept a caster out of their own blast, and
+-- the permission gate immediately below it is scoped `victim_id != caster_id`, so it can never stand in
+-- for the skip. Once this file is applied, a player standing inside their own Blizzard takes their own
+-- Blizzard, and a self-aimed Fire Ball resolves on the caster - handle_spell_release routes a self aim
+-- through its `aimed_at_self` branch, which deliberately leaves target_player null so that gate 8 never
+-- examines it, precisely because "the caster's exemption is can_target_self, applied per victim at the
+-- beat".
+--
+-- THIS IS INTENDED, NOT AN OVERSIGHT. 4.58 asks for it in the user's own words - "This also includes
+-- damaging yourself" - and names what makes it survivable: safe attack mode DEFAULTS ON, so a player is
+-- protected from their own area until they choose otherwise.
+--
+-- WHICH MAKES THE ORDERING A REAL CONSTRAINT AND NOT A PREFERENCE. Until the server's safe-mode half
+-- exists there is no ON to default to, so a world.db carrying this migration under a pre-safe-mode
+-- server has unavoidable self-damage on every offensive spell and no toggle. THIS FILE AND THE
+-- SAFE-MODE CODE LAND TOGETHER. That has been sent to the server agent rather than left in a comment
+-- for it to find.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 5. can_target_enemy IS LOADED AND NEVER READ, so group B changes no behaviour at all today - and that
+-- is measured, not assumed. `grep -rn "target_enemy" src/` returns exactly two lines in the whole tree:
+--
+--      spell_service.cpp, spell_service::load    the load, alongside its two siblings
+--      spell_service.h,   spell_definition       the struct member, defaulted true
+--
+-- There is no third line. No gate anywhere consults it. So "a player can now heal an enemy" is already
+-- true in the running game and this file does not enable it - it stops the DATA claiming otherwise. The
+-- two columns beside it have three read sites between them; this one has none, and a later reader
+-- should know that before hunting for the gate that changed.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 6. NO CHECK CONSTRAINT REFUSES ALL-ONES, verified against the live table rather than the seed file,
+-- because a table can be rebuilt by a later migration and the DDL that matters is the one in the
+-- database. Read back from sqlite_master on world.db (user_version 80): the three targeting columns
+-- carry only their own `IN (0, 1)` column checks, and the ONE table-level constraint on `spells` is
+-- `CHECK (buyable = 0 OR learnable = 1)`, which names neither column. Nothing spans two targeting
+-- columns, so no combination of them can be incoherent by construction. There are no triggers and no
+-- views on `spells`, and its only index is the implicit unique index on spell_name. 1 satisfies every
+-- constraint that can see these columns, on every row.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 7. IS 1/1/1 MEANINGFUL ON EVERY ROW? NO - AND THE ROWS WHERE IT IS INERT ARE NAMED RATHER THAN CARVED
+-- OUT. The user said "all spells" and this file does all thirty-four; the honest report is which of
+-- them the value cannot reach, not a quiet exception list.
+--
+--   create_food   Its outcomes are two create_item entries granted TO THE CASTER, so the spell has no
+--                 victim other than the caster and friendly / enemy describe a relationship it never
+--                 evaluates. It was ALREADY 1/1/1 before this file, so nothing here even moves it.
+--   the restores  stamina_recovery / great_stamina_recovery are entity-aimed restore_pool: enemy 1 is
+--                 meaningful in principle (restoring a foe's stamina is a thing you may now do) and
+--                 inert in practice for the same reason as every other row - section 5.
+--
+-- NO ROW IS ACTIVELY NONSENSE AT 1/1/1. Nothing is refused that a coherent reading would want refused:
+-- a support spell reaching an enemy is help, which safe mode does not govern, and an offensive spell
+-- reaching self or ally is exactly what 4.58 hands to the player instead of to the data.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 8. RE-RUNNABLE AND ORDER-INDEPENDENT. The statement writes constants to every row with no WHERE, so
+-- it converges from any starting state and a second application is a no-op. It is deliberately NOT
+-- keyed on spell names: the ruling is "all spells", including any row a later migration adds before
+-- this one is applied to a given database, and a name list would silently miss those. Applied to a copy
+-- of the live world.db - 0081 first, then this file - before it was committed: 34 rows updated, 34 rows
+-- at 1/1/1 afterwards, integrity_check ok, foreign_key_check clean, and every other column byte-identical.
+
+-- ---------------------------------------------------------------------------------------------------
+-- THE UPDATE. Sections 1 and 2. One statement, no WHERE, all thirty-four rows - the uniformity IS the
+-- ruling, and a reader must be able to see that it is unconditional without reconstructing it from a
+-- list of names.
+
+UPDATE spells
+SET can_target_self     = 1,
+	can_target_friendly = 1,
+	can_target_enemy    = 1;

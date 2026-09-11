@@ -1,6 +1,7 @@
 #pragma once
 
-#include "renderer.h" // renderer, texture
+#include "cover_fit.h" // cover_fit (backdrop-anchored flame glows map through it)
+#include "renderer.h"  // renderer, texture
 
 #include <algorithm>
 #include <cmath>
@@ -8,6 +9,7 @@
 #include <cstdint>
 #include <memory>
 #include <numbers>
+#include <span>
 #include <vector>
 
 namespace hb::client
@@ -20,6 +22,56 @@ namespace hb::client
 	const double v = 0.62 + 0.22 * std::sin(t * 10.0 + phase) + 0.12 * std::sin(t * 17.3 + phase * 2.3)
 	                 + 0.08 * std::sin(t * 27.9 + phase * 0.6);
 	return std::clamp(v, 0.0, 1.0);
+}
+
+// A flame painted into a cover-fit backdrop (a wall torch, a hanging lantern), located in SOURCE-IMAGE
+// pixels so its glow follows the art as the visible crop changes with resolution. The phase is per-flame so
+// two lanterns on one wall never flicker in lockstep.
+struct backdrop_flame
+{
+	int image_x = 0; // glow center, in source-image pixels
+	int image_y = 0;
+	double phase = 0.0;
+};
+
+// How bright and how large that glow reads. The defaults are the main menu's torches; the login and settings
+// backdrops dim and resize them from there (the numbers are that screen's, the MATH is not).
+struct backdrop_flame_style
+{
+	color tint{255, 240, 180, 255}; // white-yellow
+	double min_intensity = 0.5;
+	double max_intensity = 1.0;
+	double image_radius = 200.0; // glow radius in SOURCE-IMAGE pixels; the cover fit scales it to output
+	double radius_jitter = 0.12; // +/- fraction of the radius, driven by the flicker
+};
+
+// Draws one additive radial glow per flame, in OUTPUT space, sized and placed through the cover fit. Every
+// front-end backdrop lights itself this way and all three wrote the same eight lines out by hand; the
+// arithmetic lives here now so a change to how a flame reads cannot land on one screen and miss two.
+// `glow` is the make_glow texture the screen already owns (nullptr = nothing to draw).
+inline void draw_backdrop_flames(renderer& target, const texture* glow, int glow_size,
+                                 std::span<const backdrop_flame> flames, const cover_fit& fit,
+                                 const backdrop_flame_style& style, double elapsed)
+{
+	if (glow == nullptr)
+	{
+		return;
+	}
+	for (const backdrop_flame& flame : flames)
+	{
+		const double f = flicker(elapsed, flame.phase);
+		const double intensity = style.min_intensity + (style.max_intensity - style.min_intensity) * f;
+		const double radius =
+			style.image_radius * fit.scale() * (1.0 - style.radius_jitter + 2.0 * style.radius_jitter * f);
+		const float center_x = fit.to_output_x(static_cast<float>(flame.image_x));
+		const float center_y = fit.to_output_y(static_cast<float>(flame.image_y));
+		const color tint{style.tint.r, style.tint.g, style.tint.b,
+		                 static_cast<std::uint8_t>(intensity * 255.0 + 0.5)};
+		target.draw_tinted_scaled_additive(*glow, rect{0, 0, glow_size, glow_size},
+		                                   static_cast<float>(center_x - radius),
+		                                   static_cast<float>(center_y - radius), static_cast<float>(2.0 * radius),
+		                                   static_cast<float>(2.0 * radius), tint);
+	}
 }
 
 // THE S-CURVE, named because nothing in src/ had a name for it and this file was writing it out by hand in

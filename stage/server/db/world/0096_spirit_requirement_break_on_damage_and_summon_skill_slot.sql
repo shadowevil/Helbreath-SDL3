@@ -1,0 +1,173 @@
+-- release: 0.1.1-alpha
+-- world.db schema v96: THREE COLUMNS THE NEXT WAVES OF DECISION 4.50 NEED, AND NO CONTENT AT ALL. Not
+-- one row is written, not one row is read, and no spell, status or outcome changes behaviour in this
+-- file. Every column is dormant until a later migration seeds it.
+--
+-- WHY IT IS SEPARATE FROM ITS CONTENT. 0067's reason and 0093's, restated: a schema addition that can
+-- be pointed at and reverted on its own is worth more than one tangled into the rows that first use
+-- it, and the three columns here belong to three DIFFERENT spells landing in three different waves.
+-- Bundling them with any one of those spells would make the other two look like side effects.
+--
+-- THE SCHEMA MAY LAND FIRST, WHICH IS WHY IT DOES. Each column's default is the value that means "this
+-- row is not using it", so a database migrated ahead of the server behaves exactly as it did before
+-- and a server built ahead of the database reads a column that is simply absent. Neither half is
+-- dangerous alone, which is not true of every schema change - 0078's protection inversion was a
+-- matched pair that had to land together - and it is stated here so a later reader does not have to
+-- work out which kind this one is.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- THE ACCEPTANCE TEST: ZERO ROWS MOVE. 0093's test, reused verbatim.
+--
+-- All three columns are added at the END of their table with a default that is already the meaning of
+-- every existing row, and nothing reads them yet - so every row is unchanged BY CONSTRUCTION rather
+-- than by inspection. PROVED RATHER THAN ASSERTED, because "by construction" is exactly the phrasing
+-- that hides a mistake: this file was applied to a snapshot of the live bin/server/data/world.db
+-- (user_version 94, WAL and SHM included, taken read-only), and the whole of `spells` (40 rows),
+-- `spell_outcomes` (65 rows) and `status_effects` (7 rows) was diffed row by row and column by column
+-- against the same snapshot unmigrated.
+--
+--     RESULT: 0 rows changed, 0 rows added, 0 rows removed, in ALL THREE tables. Every new column
+--     holds 0 on every row - asserted, not eyeballed. The only differences anywhere in the database
+--     are the three columns' existence and the schema_migrations / user_version bookkeeping.
+--
+-- The same test was then re-run with 0095 applied first, so the identity holds on the shape this file
+-- will actually meet on deploy: 0 rows changed, added or removed in all three tables, against 43
+-- `spells` rows, 71 `spell_outcomes` rows and 8 `status_effects` rows.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 1. `spells.required_spirit` - THE FIRST REQUIREMENT THAT IS NEITHER INT NOR LEVEL. (4.50 item 8)
+--
+-- User, 2026-09-07, on Resurrection: INT 100 AND SPIRIT 200. Magic.cfg #94 says ReqInt 0, which is a
+-- 1999 artefact the user is deliberately overriding - the original gated that spell on nothing at all.
+--
+-- `spells` carries `required_int` and `required_level` and nothing else, so a second stat requirement
+-- has no home. It gets its own column rather than a generic (stat, value) child table, and that is a
+-- deliberate choice against the shape this schema usually reaches for:
+--
+--   TWO REQUIREMENTS IN TWENTY MIGRATIONS is not a pattern, it is two requirements. A child table
+--   would cost a join on the hottest read in the catalog (every spell row, every boot, every cache
+--   build) to express a generality nothing has asked for, and it would make the SIMPLE case - "does
+--   this character meet the bar" - a set operation instead of two comparisons.
+--
+--   IT ALSO WOULD NOT BE FREE TO GET WRONG. `required_int` is read in the cast gate, the book's greying
+--   rule and the learn gate, and 4.17 is explicit that castability is DERIVED (`learned AND
+--   intelligence >= required_int`) and never stored. A third requirement is one more `&&` at each of
+--   those sites; a requirement TABLE is a loop, and a loop over an empty set is a different kind of
+--   bug from a comparison against 0.
+--
+-- If a third stat requirement ever arrives, THAT is the moment to reconsider - and the conversion is a
+-- migration, not a redesign, because the columns are additive and nothing joins on them.
+--
+--   0 = NO SPIRIT GATE, and every one of the 43 rows that exists when this lands means exactly that.
+--   `spirit` is a real stat: a `player.db characters` column (verified) and `stat_code` 6 (`spi`) in
+--   shared/game/spell.h, the same enum `spell_outcomes.scale_stat` already uses. It is NOT a new
+--   concept, only a new gate.
+--
+-- CROSS-DATABASE BY NATURE AND THAT IS FINE: the value lives in world.db and the stat it is compared
+-- against lives in player.db, so no foreign key can express the relationship and none is attempted.
+-- Consistency between the three databases is the server's job, exactly as it already is for
+-- `required_int`.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 2. `status_effects.breaks_on_damage` - THE ONE BOOLEAN THAT SEPARATES HOLD PERSON FROM PARALYZE.
+--     (4.50 items 15-16)
+--
+-- User, 2026-09-07, and the pair is deliberate rather than incidental:
+--
+--   Hold Person  "Similar to Paralyze, it immobilizes the player or entity. Hold person released by
+--                 damage and should last 30s."
+--   Paralyze     "should last only 15s because this is the one that does not release on damage. This
+--                 is an indefinite hold on the person until the time is up or the spell is cancelled
+--                 with the Cancellation spell."
+--
+-- ONE STATUS OR TWO? Two. They share `blocks_move` and differ in exactly one behaviour, and the naive
+-- reading is that one `immobile` status applied at two durations covers both. It does not: the break
+-- rule is a property of the SPELL that applied it, and `entity_status_effects` carries the status id
+-- and not the outcome that produced it - so a single status could not tell the server which of the two
+-- rules a given application is under. Two rows, one column, no ambiguity. (4.53 also requires each to
+-- author a body visual, which is a second reason they are not interchangeable.)
+--
+-- IT LANDS ON `status_effects` AND NOT ON `spell_outcomes` for the same reason every other gate does:
+-- the schema's own comment calls this block "the GATES it imposes. A new status that only combines
+-- these needs no code", and the rule travels with the status once it is on a body. An outcome column
+-- would put it on the application and lose it the moment the status was stored.
+--
+--   0 = DAMAGE DOES NOT RELEASE IT, which is the behaviour of all seven statuses that exist today and
+--   of Paralyze when it is seeded. 1 is Hold Person. THE SERVER MUST STILL BUILD THE RELEASE - this
+--   column states the rule and applies nothing; the damage path has no status-clearing step today, so
+--   an unmigrated server reading a 1 would simply never honour it rather than misbehave.
+--
+-- WHAT IT IS NOT: a general dispel. Cure clears poison by naming it, and Cancellation strips wards by
+-- naming them; this is the third, narrower thing - a status that ends itself when its bearer is hurt,
+-- by anyone, including by the caster who applied it.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 3. THE WEIGHTED SUMMON LIST - AND THE MEASURED FINDING THAT IT NEEDS ALMOST NOTHING. (4.50 item 7)
+--
+-- User, 2026-09-07, on Summon Creature: "a list of creatures with weights and eventually a column
+-- specifying the skill level requirement. The allowed list would be selected based on their skill list
+-- and the entries at or below their level."
+--
+-- THE WEIGHTED LIST ALREADY EXISTS AND NO SECOND VOCABULARY IS INVENTED FOR IT. `spell_outcomes`
+-- carries `roll_group` and `roll_weight`, and they are exactly weighted pick-one: a non-zero group is
+-- ONE row chosen from its members by weight, resolved once per cast before a tile is collected
+-- (world_runtime.cpp:7164-7205, `pick_roll_group_winner`). Create Food has used it since 0055 to grant
+-- Meat OR Bread. So Summon Creature's list is N `summon` rows (kind 9), each naming its own
+-- `creature_id`, all sharing one `roll_group`, each carrying its own `roll_weight` - and the ONLY
+-- thing missing from that picture is the skill bar the user asked to author now:
+--
+--     spell_outcomes  (.., set 5x, ordinal 1, kind 9, target 2, creature_id A, roll_group 1,
+--                      roll_weight 50, required_skill_level 0)
+--                     (.., set 5x, ordinal 1, kind 9, target 2, creature_id B, roll_group 1,
+--                      roll_weight 30, required_skill_level 0)   ... and so on
+--
+-- Three properties of that shape are worth stating because they were checked rather than hoped for:
+--
+--   MEMBERS OF ONE GROUP DELIBERATELY SHARE AN ORDINAL - the schema's own comment says so, and the
+--   ordinal is not UNIQUE - so a list of eight creatures is eight rows at ordinal 1 and needs no
+--   invented ordering.
+--   A LOSER IS NOT SCHEDULED AT ALL, so the beat schedule carries only the creature that is actually
+--   summoned and observers never see a visual for a summon that did not happen.
+--   `roll_weight` 0 IS LEGAL and means "never picked", so the forward slot below can be emulated by
+--   hand today if anyone needs to test the shape before skills exist.
+--
+--   `spell_outcomes.required_skill_level`
+--
+--     0 = NO SKILL BAR, always eligible - the value of every row that exists, and the value the whole
+--     seeded list will carry until skills are built, which is the user's "it would be one list" state.
+--
+-- WHAT THE COLUMN DOES NOT SAY, AND THIS IS THE HONEST LIMIT OF IT: it names a LEVEL and not a SKILL.
+-- The skill is the one the spell itself trains - Summon Creature's own - and there is no skill table,
+-- no skill id and no character skill row anywhere in the three databases yet. A `required_skill_id`
+-- alongside it would be a second dormant column pointing at a table that does not exist, and this
+-- project has been bitten repeatedly by authored-but-unreachable columns (the "bug 0018 pattern",
+-- named again in 4.50 item 1). ONE column, the one the user named, singular in their own sentence.
+-- If a later design needs a per-outcome skill id, that is a second column and a second migration, and
+-- it will be able to see what the skill system actually looks like.
+--
+-- THE FILTER IS THE SERVER'S AND IT IS NOT A NO-OP. Today `pick_roll_group_winner` weighs EVERY member
+-- of a group. "Entries at or below their level" means excluding the ineligible rows BEFORE the weighted
+-- pick, which redistributes probability across the survivors rather than re-rolling - a real change to
+-- that function, and one that must also decide what happens when a group's whole eligible set is
+-- empty. Named here so that whoever builds skills knows this column is waiting and knows it is not
+-- free.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 4. WHAT THIS FILE DOES NOT DO.
+--
+-- No row is inserted, updated or deleted. No existing column changes type, default, constraint or
+-- meaning. No table is created or dropped. Resurrection, Hold Person, Paralyze and Summon Creature are
+-- all still unseeded after this file and none of them becomes castable because of it.
+--
+-- The three ALTER TABLEs are the whole file. They are not idempotent - re-running them fails on a
+-- duplicate column - and they do not need to be: the migration runner applies a file exactly once and
+-- records it in `schema_migrations`.
+
+ALTER TABLE spells ADD COLUMN required_spirit INTEGER NOT NULL DEFAULT 0
+	CHECK (required_spirit >= 0);
+
+ALTER TABLE status_effects ADD COLUMN breaks_on_damage INTEGER NOT NULL DEFAULT 0
+	CHECK (breaks_on_damage IN (0, 1));
+
+ALTER TABLE spell_outcomes ADD COLUMN required_skill_level INTEGER NOT NULL DEFAULT 0
+	CHECK (required_skill_level >= 0);

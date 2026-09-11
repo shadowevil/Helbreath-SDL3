@@ -57,13 +57,58 @@ constexpr float max_camera_zoom = 2.0f;     // 4x the area (1280x960 view); the 
 constexpr float camera_zoom_step = 0.25f;   // quarter (linear) steps
 constexpr float default_camera_zoom = 1.25f; // locked default: the ~800x600 view (25x19 tiles)
 
+// TEXT DRAWN ON THE WORLD - overhead names, say bubbles, cast announcements, floating damage numbers,
+// ground-item labels - is a WORLD OBJECT in size and in position. When the camera zooms out it shrinks
+// and moves exactly like the sprite it belongs to; nothing compensates for the zoom to hold a constant
+// on-screen size, and nothing re-anchors (user directive, 2026-09-06).
+//
+// The factor is the world composite's own world-px -> UI-logical-px ratio. The world view is the 640x480
+// view times the zoom and is then magnified to the window, so one world pixel covers 1/zoom of a UI
+// logical pixel. Every size and every offset a world label uses multiplies by this.
+//
+// It is a SCALE, not a re-rasterization: world text is drawn AFTER the world composite, in the crisp UI
+// pass, and resolves its glyph atlas at the density this scale lands on - so it behaves like part of the
+// world while still being rasterized at the display's native resolution, rather than being baked into
+// the composite and magnified soft along with the tiles.
+//
+// THE REFERENCE POINT IS THE DEFAULT ZOOM, NOT 1.0 (user, 2026-09-06: "What we had before we moved it to
+// world zoom space was perfect. But what I did not like was that it stayed the same scale when I zoomed
+// out"). The ratio above is 1/zoom, which is 0.8 at the locked default of 1.25 - so the day world text
+// became world-scaled every label silently lost 20% of the size it had always drawn at, and each surface
+// has since been given its 20% back one constant at a time (1 / 0.8 = 1.25 exactly). Dividing the DEFAULT
+// zoom by the live one instead moves the 1.0x point onto the zoom the player actually plays at: the
+// default renders at the pre-world-scaling size, zooming in enlarges and zooming out shrinks, which is
+// the whole of what was asked for. It is still the same world-px -> UI-px ratio, just expressed relative
+// to the default view rather than to the 640x480 one nobody sits at.
+//
+//   zoom 1.00 (in)        -> 1.25   bigger when zoomed in
+//   zoom 1.25 (default)   -> 1.00   what world text drew at before it was world-scaled
+//   zoom 2.00 (out)       -> 0.625  smaller when zoomed out
+constexpr float min_world_text_scale =
+	default_camera_zoom / max_camera_zoom; // 0.625 - the far zoom, five eighths of default size
+
+[[nodiscard]] inline float world_text_scale(float camera_zoom)
+{
+	return default_camera_zoom / std::clamp(camera_zoom, min_camera_zoom, max_camera_zoom);
+}
+
 // Action-bar scale: a user-driven RUNTIME multiplier on the in-game action bar, scaled about its
 // bottom-centre so it always stays centred. This is the sanctioned exception to "resize art on the
 // asset" - it must be render-time because the user drives it live.
-// 100% applies NO scaling (the art at its native baked size); 50% is half, 200% is double.
+// 100% applies NO scaling (the art at its native baked size); 50% is half, 150% is half again.
+//
+// THE CEILING IS 150%, not 200% (user's call, 2026-09-08). The bar is authored 640 logical px wide and
+// scales about the window's bottom-centre, so above ~133% it is WIDER THAN THE UI VIEW at 16:9
+// (853 / 640 = 1.333) and everything anchored to its outer edges walks off the screen - measured at
+// 200%, the status-icon row's first slot laid out at logical x=-180 and was drawn entirely outside the
+// window. 150% keeps the overflow to something the edges can absorb. It is also what sizes the status
+// icon sheet's bake (asset_ids.h): the largest the icons can ever be drawn is this ceiling times the
+// window's presentation scale, so moving this number invalidates that bake.
+// A stored 1.75 / 2.0 from an older client.json is clamped on load (graphics_settings.cpp) and lands
+// exactly on the 150% step, so a stale file never falls off the slider.
 constexpr float min_action_bar_scale = 0.5f;
-constexpr float max_action_bar_scale = 2.0f;
-constexpr float action_bar_scale_step = 0.05f; // 5% increments on the slider (50/55/.../200)
+constexpr float max_action_bar_scale = 1.5f;
+constexpr float action_bar_scale_step = 0.05f; // 5% increments on the slider (50/55/.../150)
 constexpr float default_action_bar_scale = 1.0f;
 // The bar art is baked a touch larger than the size that plays best, so the slider's "100%" maps to 95% of
 // the native size on screen (the user keeps a 100% default that reads correctly) - applied at render only,
@@ -183,12 +228,13 @@ struct graphics_settings
 	// the trees' gentle canopy sway. Purely cosmetic, but ambient motion can be annoying or
 	// disorienting for some players, so it is a real Graphics toggle; off = trees draw static.
 	bool tree_sway = true;
-	// how overlapping light POOLS merge in the light layer. On (the default) SCREENS them together -
-	// dst + src*(1 - dst) - so two adjacent pools read about 1.5x brighter and fuse into one shape while
-	// staying bounded, which is what a real overlap looks like. Off restores the classic MAX merge, where
-	// an overlap is never brighter than the brighter of the two pools and the shapes just union. This
-	// exists so the two can be put side by side at night, which is the only way to judge the change.
-	bool light_screen_blend = true;
+	// the RIPPLE an invisible body's rows move in (design/plans/spells.md 4.80) - the trees' sway put to a second
+	// subject. Ambient motion again, so a real Graphics toggle beside tree_sway, on by default. It governs the
+	// ripple and NOTHING ELSE: off, an invisible body is still drawn steady and translucent, because the
+	// translucency belongs to the status and never to a setting.
+	// (The "light_screen_blend" toggle that sat here was removed by spells.md 4.79: it was saved, loaded and
+	// shown while nothing read it. A client.json still carrying the key loads cleanly - it is simply not read.)
+	bool invisibility_ripple = true;
 	// user scale of the in-game action bar, applied at render time (the sanctioned draw-scale exception).
 	float action_bar_scale = default_action_bar_scale;
 	// user scale of the in-game dialog windows, applied at render time (the same draw-scale exception);

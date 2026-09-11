@@ -20,7 +20,7 @@ namespace hb::client
 // static. On top of that, three INDEPENDENT weather layers - rain, storm rumble, and delayed
 // positional thunderstrikes - fade in and out with the current map's precipitation (weather01). This
 // is SEPARATE from the persistent MENU bed the front-end screens own via play_ambiance_bed; the
-// in-world screen drives this one each frame (design/plans/sound-system.md). All fades route through
+// in-world screen drives this one each frame (design/decisions/sound-system.md). All fades route through
 // the mixer's per-voice director fade, so the weather layers duck the bed via set_weather_duck.
 class ambient_director
 {

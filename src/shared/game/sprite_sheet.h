@@ -11,8 +11,11 @@ namespace hb::shared::sprite_sheet
 // the outer container; this frame layout is the original Helbreath sprite format, reference: PAKLib).
 // Per-sheet frame record as stored: { u16 x, y, w, h; i16 pivot_x, pivot_y } (12 bytes).
 
-// Sanity cap carried over from the reference implementation: the most frames one sheet may hold. The
-// tile / object registries keep their per-sheet counts within this.
+// Sanity cap carried over from the reference implementation: the most frames one sheet may hold.
+// NOTHING ENFORCES IT, and nothing reads it. No loader compares a sheet's frame count against it, and
+// the "must stay <= max_frames" note on tiles_per_sheet / objects_per_sheet (shared/game/tile_geometry.h)
+// is a convention kept by hand - those are plain literals with no static_assert behind them. So this is
+// the RECORDED reference limit, not a checked one; a sheet that exceeds it is refused by nothing here.
 inline constexpr std::uint32_t max_frames = 1000;
 
 struct sprite_frame

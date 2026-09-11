@@ -17,13 +17,13 @@ namespace
 
 // The goal-roll bands: a weighted pick chooses a band, then a uniform roll inside it. Ranges are
 // fixed (the weights in worldserver.json are the tuning surface); they cover [0,1] contiguously.
-constexpr double cloud_bands[4][2] = {
+constexpr double cloud_bands[cloud_band_count][2] = {
 	{0.00, 0.15}, // clear
 	{0.15, 0.45}, // light
 	{0.45, 0.75}, // cloudy
 	{0.75, 1.00}, // dense
 };
-constexpr double weather_bands[5][2] = {
+constexpr double weather_bands[weather_band_count][2] = {
 	{0.00, 0.15}, // none
 	{0.15, 0.40}, // drizzle
 	{0.40, 0.65}, // rainy
@@ -110,8 +110,8 @@ sky_config parse_sky_config(const nlohmann::json& sky)
 			weights[i] = std::max(0.0, list[i].get<double>());
 		}
 	};
-	read_weights("cloud_weights", config.cloud_weights, 4);
-	read_weights("weather_weights", config.weather_weights, 5);
+	read_weights("cloud_weights", config.cloud_weights, cloud_band_count);
+	read_weights("weather_weights", config.weather_weights, weather_band_count);
 	return config;
 }
 
@@ -208,8 +208,8 @@ void sky_service::load(const std::vector<std::string>& map_names,
 		}
 		else
 		{
-			sky.clouds.goal = roll_goal(m_config.cloud_weights, 4, cloud_bands);
-			sky.weather.goal = roll_goal(m_config.weather_weights, 5, weather_bands);
+			sky.clouds.goal = roll_goal(m_config.cloud_weights, cloud_band_count, cloud_bands);
+			sky.weather.goal = roll_goal(m_config.weather_weights, weather_band_count, weather_bands);
 			static_cast<void>(m_gamedata.insert("sky_state", {{"map", name},
 			                                                  {"clouds", sky.clouds.value},
 			                                                  {"weather", sky.weather.value},
@@ -279,8 +279,8 @@ void sky_service::update(double now_seconds)
 	for (auto& [name, sky] : m_maps)
 	{
 		bool moved = false;
-		step_level(sky.clouds, m_config.cloud_weights, 4, cloud_bands, now_seconds, moved);
-		step_level(sky.weather, m_config.weather_weights, 5, weather_bands, now_seconds, moved);
+		step_level(sky.clouds, m_config.cloud_weights, cloud_band_count, cloud_bands, now_seconds, moved);
+		step_level(sky.weather, m_config.weather_weights, weather_band_count, weather_bands, now_seconds, moved);
 		if (moved)
 		{
 			sky.dirty = true;

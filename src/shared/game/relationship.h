@@ -37,12 +37,21 @@ struct combatant_identity
 // Whether one combatant may DAMAGE another. Deliberately a SEPARATE question from the relationship:
 // the relationship answers "what is this to me" (cursor frame, nameplate colour, AI default), while
 // the permission answers "may I swing at it" - and the two do not line up. A friendly is attackable
-// with the force modifier held; a traveler reads neutral yet may never be attacked at all.
+// with safe attack mode off; a traveler reads neutral yet may never be attacked at all.
+//
+// STILL THREE-WAY, AND STILL LOAD-BEARING AFTER 4.58. Safe attack mode did not replace this verdict, it
+// replaced the ANSWER TO ONE THIRD OF IT: `needs_force` names exactly the set of targets whose fate the
+// player's safe mode decides, and the other two verdicts are not the player's to decide at all. Without
+// it there is no way to say "protectable" apart from "hostile" and "never".
 enum class attack_permission : std::uint8_t
 {
-	allowed = 0,     // swing freely
-	needs_force = 1, // permitted only with the force-attack modifier (Ctrl) held
-	forbidden = 2,   // blocked outright - the force modifier does not open it
+	allowed = 0,     // hostile: swing freely, whatever the attacker's safe attack mode says
+	// PROTECTABLE. Permitted only with the attacker's SAFE ATTACK MODE OFF (spells.md 4.58) - which
+	// before that decision was a held Ctrl, hence the name. The name is kept because renaming it is a
+	// shared-header rename the client's cursor code reads too, and the meaning it points at is unchanged:
+	// this target is not hostile, so somebody has to say yes before it is struck.
+	needs_force = 1,
+	forbidden = 2,   // blocked outright - turning safe attack mode off does not open it
 };
 
 // The two PLAYER-VS-PLAYER damage gates (design/combat_design.md section 4, step 3). Both are
@@ -78,7 +87,7 @@ struct pvp_rules
 // Whether `attacker` may damage `target`. Pure, and shared so the server's damage gate and the
 // client's cursor affordance can never disagree - which is the whole reason this file lives in
 // shared/. A NON-player pair (anything involving a creature) keeps the plain relationship rule
-// (hostile = free, anything else = force); only a player-vs-player pair consults the two gates.
+// (hostile = free, anything else is protectable); only a player-vs-player pair consults the two gates.
 // The rules argument defaults to the shipped defaults so a caller with no access to the server's
 // configuration (the client, drawing its cursor) still gets the same verdict. The server always
 // passes its own combat.pvp block; if an operator turns a gate off, the client's cursor is an

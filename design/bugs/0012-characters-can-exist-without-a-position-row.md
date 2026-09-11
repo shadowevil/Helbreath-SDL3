@@ -1,12 +1,12 @@
 # 0012 - a character can exist with no character_position row, and nothing prevents it
 
 Logged 2026-09-05, found by the SQL agent while building the multi-client sync fixtures and confirmed
-by the PM against the live dev database.
+by the PM against the live player.db.
 
 ## what happens
 
 `stage/server/db/player/0003_character_position.sql` states that every character has a position row.
-Seven of the eighteen characters in the dev database do not:
+Seven of the eighteen characters in player.db do not:
 
     id  3  Cedric
     id  5  Evelyn

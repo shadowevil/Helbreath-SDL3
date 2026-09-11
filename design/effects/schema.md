@@ -37,12 +37,69 @@ _Split out of `design/effects.md` to keep lookups cheap. Section numbers are UNC
 
 Spell level:
 
-- `speed_tiles` - flight speed, and the impact's wait.
+- `speed_tiles` - the speed of something CROSSING THE GROUND, and nothing else. It is read three
+  different ways depending on what the spell actually puts in the air, and only the first two do
+  anything (`spell_player::spawn_shot`):
+  - **travels** (a projectile layer anchored to the caster) - the flight, and the impact's wait. A
+    server-resolved beat ignores the number entirely and fits the flight to the server's arrival
+    (4.44), so this is the authority only for a local, display-only cast.
+  - **falls** (a projectile layer with `spawn_point: target` + `fall_ms`) - a FLOOR under the
+    authored fall: the impact waits for `max(flight, fall_ms)`. All four falling spells author
+    `500.0` so the flight collapses under the 0.05 s `min_flight_seconds` floor and the wait is the
+    fall alone at every cast distance. **That 500.0 is load-bearing, not a leftover** - a real speed
+    lets a long cast outlast its own drop (at 60 tiles/sec, past ~17 tiles) and the shard then
+    lingers on the ground with its shatter firing late.
+  - **neither** (no `projectile` group at all) - INERT. The impact waits exactly 0 and lands on its
+    beat whatever this says (4.51). The `500.0` on those 51 entries is a RETIRED idiom from when the
+    wait was billed from the cast distance regardless of whether anything was in the air; the fix is
+    in the client, so an unconverted entry still reading `60.0` is no longer paying anything.
 - `count` - volley size.
 - `jitter_ms` - an even step, or a random `{min,max}` window.
 - `cast_ms` - the post-cast movement lock.
 - `spread` - how each shot re-aims: an explicit `tiles` pattern in world or facing space, a `radius`
   disk, a `width` x `height` rectangle, or `path_width` along the caster-to-target line.
+- `end_burst` - a cluster fired once at the aim tile when the cast finishes, parsed as a small spell
+  of its own: `count`, `jitter_ms` and a `spread`. `path_width` inside it is rejected with a warning,
+  because a burst is a cluster at a point and has no path to lie along.
+
+**`count` and the `spread` FOOTPRINT are local-only on a server-driven cast** (measured 2026-09-06,
+`spell_player.cpp`). There are two entry points and they do not agree:
+
+| | `spell_player::cast` (:1590) | `spell_player::cast_beat` (:1865) |
+|---|---|---|
+| used by | a local/dev-page cast | every cast the server resolves |
+| footprint | INVENTED here - `count` shots over `spread.tiles` / `path_width_tiles` | the server's beat schedule, one shot per beat |
+| `count` | honoured | ignored |
+| `spread.path_width` / `.tiles` | honoured | ignored |
+| `spread` at all | full re-aim | survives only as a +/-0.5 tile scatter inside the tile the server named |
+| layer `position.along_path` / `.tiles` | honoured | **ignored** (2026-09-08) |
+| layer `position.count` ON such a layer | honoured | **ignored** - it is the pattern's length |
+| layer `position.count` with no tile pattern | honoured | honoured - it is a cluster size |
+
+**The layer emitter's TILE-SPACE placement is local-only too** (corrected 2026-09-08; this table
+previously said only the spell level was suppressed, and the paragraph below still claimed every
+per-layer key transferred). A wire beat names ONE TILE the server has already chosen, so a layer that
+places instances on tiles of its OWN applies the footprint twice. Earth Shock Wave measured it: its two
+impact layers each step ten instances along the whole caster-to-target line, so a ten-beat corridor drew
+ten overlapping corridors - 200 sprites for a schedule of 20, fused into a solid smear, while a
+local-only cast of the same spell looked right because it has no beats to multiply. `spell_player`'s
+`cast_beat` now suppresses `along_path` and `tiles`, exactly as `place_field_cell` already did for a
+streamed field cell (section 10).
+
+Everything else - the per-layer art, `offsets`, `scatter`, a cluster `count`, emitter `jitter_ms`,
+layering, timing, `end_burst` - goes through the same `spawn_shot` on both paths and therefore
+transfers. The dividing line is what the key MEASURES IN: `tiles` and `along_path` are tile-space and
+are the server's to decide; pixel `offsets` and a `scatter` given as a fraction of the effect's own
+sprite radius position art WITHIN the named tile and stay the art's.
+
+**`cast_volley_beat` is not affected and must not be**: a resolve carrying exactly ONE beat means "the
+art is the whole picture", so it composes the authored volley in full, tile patterns included. Bloody
+Shock Wave is the live case - `along_path` over 7 steps, resolved as a single beat at the aim.
+
+**So the shape of a real spell's footprint is the SERVER'S, from `spell_outcomes`; the authored entry
+owns what a shot looks like where it lands.** Tuning a corridor's width by editing `path_width` looks
+right on a dev-page cast and changes nothing in the game - it has already cost one tuning pass. Judge
+any footprint change from a cast made through the spell book against a running server.
 
 Two layer GROUPS, `projectile` and `impact`. Each is a single object, a bare array, or
 `{ "mode": ..., "layers": [...] }` with mode `all` / `single` / `order` / `random` / `random_cast`.
@@ -68,6 +125,8 @@ intermediate `fx.*` recipe layer and no override mechanism - a spell composes ef
 - **Blizzard** - 24 shots on a 3-tile-wide path spread, each a randomly chosen ice shard spawning
   220 px above its own landing point and falling for 269 ms, with a three-layer impact.
 - **Earth Shock Wave** - two layers of ten instances stepped along the cast line from one tile out.
+  That is the LOCAL cast; on a server-resolved one the beat schedule steps the line instead and each
+  beat draws one instance per layer (see the table above).
 - **Fire Wall** - one staged effect on five facing-space tiles, holding its `burn` stage for 30 s.
 
 None of that is code.

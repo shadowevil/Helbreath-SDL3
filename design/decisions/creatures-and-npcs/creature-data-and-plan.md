@@ -72,3 +72,28 @@ small messages, added with combat (phase 4).
    like the map/spawn-point pipeline).
 4. Player<->entity interaction through `entity_service`: attack, take damage (server calc + outcome
    to client), death/exp, tile-movement testing.
+
+## Creature GOLD is 1999 data and is deliberately left as authored
+
+Reviewed 2026-09-06 after the user asked whether the `gold_min`/`gold_max` columns default to 1. They
+do not - `0008_creatures.sql:32-33` declares `NOT NULL DEFAULT 0`, and the live table agrees. Gold
+comes from the 1999 creature config, read by `gen_creatures_seed.ps1` at tokens 6 and 7.
+
+The distribution is strange and is recorded here so nobody re-raises it as a fault:
+
+| gold (min, max) | creatures |
+|---|---|
+| (2222, 2222) | 29 |
+| (1, 1) | 16 |
+| (2222, 2223) | 6 |
+| (198945, 199995) | 2 |
+| plausible ranges (120-350) | a handful |
+
+**The user's call, 2026-09-06: "It must have been authored that way previously - we can leave it."**
+So it stays. It has NOT been proven authentic - the repeated 2222 and the six-figure pair are equally
+consistent with a token-index misread in the generator, and nobody has diffed the values against the
+original config to settle which. If creature gold ever starts mattering to the economy, that diff is
+the first thing to do; until then this is content nobody spends.
+
+Related: creature `regen_time` / `regen_percent` / `regen_tick` are read and never applied - see
+`design/bugs/0018`.

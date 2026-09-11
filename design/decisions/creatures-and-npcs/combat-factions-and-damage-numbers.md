@@ -49,7 +49,10 @@ is ready.** All client-side (no wire/server change):
   slightly alpha-blended (peak ~224/255). The 1:1 conversion preserves the original's luminosity loss; it
   is the authored value, not a guess (reference/original/Client/Game.cpp:727, Misc.cpp ColorTransfer, DXC_ddraw.cpp).
 - **FONT toggle:** the numbers render through the decorative script face (`black_chancery.ttf`) OR the
-  default bold TTF - a persisted `graphics_settings.damage_numbers_decorative`, toggled in-world with `u`.
+  default bold TTF - a persisted `graphics_settings.damage_numbers_decorative`, exposed to players as
+  **Settings > Graphics > Quality > "Ornate damage numbers"** (2026-09-06). It was previously an
+  undocumented `u` key, which is retired: a single unmodified letter that silently persisted a
+  graphics setting turned the decorative face off in the user's own config and cost a bug report.
   This was the original SPRITE font until the sprite banks were retired: black_chancery is the TrueType
   original the 1999 art was pre-rendered from, so the lettering is unchanged, but it now bakes per size
   at SCREEN density instead of block-magnifying with the world.

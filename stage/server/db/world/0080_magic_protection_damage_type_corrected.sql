@@ -1,0 +1,159 @@
+-- release: 0.1.1-alpha
+-- world.db schema v80: MAGIC PROTECTION HAS BEEN PROTECTING AGAINST AIR. One row moves from damage_type
+-- 2 to damage_type 6 and the ward starts working. Nothing else changes - no column, no table, no other
+-- row - and 0078's enum table is SUPERSEDED here rather than edited, because 0078 is applied and
+-- checksummed and a migration is never edited.
+--
+-- WHY. The client agent found the tooltip reading "turning aside 0% of the harm hostile magic would do"
+-- under a ward the player had paid 120 mana for, the PM confirmed it, and both halves were re-measured
+-- here on a copy of the live world.db rather than taken on report:
+--
+--     live status_effect_damage_modifiers (world.db at user_version 78, two rows and no more)
+--       (4, magic_protection, damage_type  2, protection_pct 50)   <-- 2 is `air`
+--       (5, arrow_protection, damage_type 12, protection_pct 50)   <-- 12 is `arrow`, correct
+--
+-- BOTH READ SITES FILTER ON `damage_type::magic` = 6, SO BOTH FIND NOTHING AND BOTH REPORT NO PROTECTION:
+--
+--   cache_service.cpp:401-407   selects the whole table, skips every row whose damage_type is not
+--                               `magic`, and ships the client a protection of 0. That is the tooltip.
+--   world_runtime.cpp:7083      asks status_protection_scale(statuses, damage_type::magic) for the
+--                               mitigation on every damaging spell; with no matching row the scale is
+--                               1.0 and the hit lands in full. SO THE WARD WAS DOING NOTHING IN COMBAT
+--                               EITHER, not merely displaying nothing. That is the half worth naming.
+--
+-- The row was never junk and was never dropped: spell_service.cpp:224 validates only `damage_type > 0`,
+-- so a 2 loads cleanly, attaches to Magic Protection, and waits to be asked for by an `air` pass that no
+-- code in this project can produce. A protection that is loaded, valid and unreachable is the exact shape
+-- of design/bugs/0018, arrived at from a different direction.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 1. HOW THE 2 GOT THERE, WHICH MATTERS MORE THAN THE 2. This is not a typo and re-reading the seed
+-- would not have caught it.
+--
+-- 0078 was written against the enum numbering that existed when it was written, where `magic` WAS 2 - its
+-- own section 3 records that numbering, and its `SELECT id, 2, ...` was correct against it. The SQL and
+-- the server agent then disagreed on the numbering, the PM ruled that `damage_type` must be a strict
+-- superset of `damage_element` (earth 1, air 2, fire 3, water 4 kept, everything else appended from 5),
+-- and that ruling is right - it is the only numbering under which a spell's element converts to a damage
+-- aspect by doing nothing at all, and it moved zero stored `spells.element` rows. But it moved `magic`
+-- from 2 to 6, and the seed that had already been written against the old numbering was not re-checked
+-- against the new one.
+--
+-- SO THE RULE THIS FILE EXISTS TO WRITE DOWN: A DECISION THAT RENUMBERS AN ENUM INVALIDATES EVERY ROW
+-- ALREADY SEEDED AGAINST IT, including rows in migrations that are written but not yet applied. The enum
+-- lives in C++ and the rows live here, so nothing in either language can notice the disagreement -
+-- SQLite sees an integer that satisfies `> 0` and the loader sees an aspect it has no opinion about. The
+-- next renumbering must be followed by a sweep of every seeded value, and the boot-time guard proposed in
+-- section 5 is the mechanical version of that sweep.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 2. WHAT ELSE WAS CHECKED AND IS NOT WRONG, because "one row is wrong" is only useful next to the list
+-- of what was verified right. All four checks were run against the built headers and the live rows:
+--
+--   arrow_protection ON 12   CORRECT and NOT touched. `damage_type::arrow = 12` in shared/game/damage.h,
+--                            and 12 is the one code the two numberings agree on besides `fire` - the
+--                            user's eleven ended at 11 under both, so `arrow` was appended at 12 either
+--                            way. It stays a declared forward slot: archery does not exist, so nothing
+--                            can carry the aspect and the row still cannot be reached.
+--
+--   NOTHING ELSE STORES A damage_type. Every migration in stage/server/db was searched: only 0078 ever
+--                            writes the column, in three statements - the inversion backfill and the
+--                            retune (both damage_type 2, both meaning `magic`) and the arrow slot (12).
+--                            The two other databases have no such column at all.
+--
+--   spells.element IS NOT AFFECTED, and this is the ruling paying for itself. It stores `damage_element`
+--                            (spell.h:155), the live values are 0, 1, 2, 3 and 4 across 34 spells, and
+--                            under the superset numbering every one of those integers already means the
+--                            same aspect in `damage_type`. Nothing to move, which is precisely the
+--                            property the PM's ruling bought.
+--
+--   THE 2 ROW IS THE ONLY ONE 0078 COULD HAVE PRODUCED. Its backfill wrote a row for every status whose
+--                            `magic_damage_pct <> 100`, and 0061 seeded 70 on Magic Protection and 100
+--                            everywhere else - so a database rebuilt by replaying all 80 migrations
+--                            produces exactly the same single row as the live one. The fix is complete
+--                            in both directions, not just against today's live rows.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 3. 0078 SECTION 3 IS SUPERSEDED. ITS CODE TABLE IS WRONG AND A READER MUST BE SENT FORWARD TO THIS ONE.
+--
+-- 0078 is applied and checksummed and is NOT edited (append-only), so the correction lives here - the
+-- same device 0074 used for 0072 and 0079 used for 0068. 0078's section 3 records the pre-ruling
+-- numbering as fact and its section 3 "COLLISION" table then reports earth -> 8, air -> 7 and water -> 6
+-- as live hazards. Every one of those lines is now false. THE CODES ARE `hb::shared::game::damage_type`
+-- in src/shared/game/damage.h, which is the single source of truth, and they are:
+--
+--   0  none        never a row (this schema's rule, and spell_service.cpp:224 drops one on sight)
+--   1  earth       5  physical      9  blood
+--   2  air         6  magic        10  shadow
+--   3  fire        7  poison       11  light
+--   4  water       8  electric     12  arrow
+--
+-- AND THE COLLISION 0078 REPORTED IS RESOLVED RATHER THAN OUTSTANDING. `damage_element` (none 0, earth 1,
+-- air 2, fire 3, water 4) is now EXACTLY `damage_type` restricted to its first five values, so the two
+-- vocabularies agree everywhere they overlap and converting one to the other is the identity. 0078's
+-- "the project now has two element vocabularies whose integers contradict each other" was true when it
+-- was written and is not true now. The only thing that survives of that section is its closing sentence -
+-- `damage_element` should eventually retire into `damage_type` - and nothing forces it today.
+--
+-- 1..4 ARE THEREFORE LOAD-BEARING AND CANNOT BE RENUMBERED even though no protection uses them yet:
+-- `spells.element` is already seeded with them and already shipped to the client's content cache. 5..12
+-- are stable for the ordinary reason (they are stored here), and a thirteenth aspect is APPENDED at 13.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 4. THE FORM OF THE ONE STATEMENT, WHICH IS THREE DECISIONS.
+--
+-- KEYED ON `damage_type = 2`, NOT ON `internal_name = 'magic_protection'`. Both select the same single row
+-- today and on a full replay (section 2), so the choice is about what happens on a database that is
+-- neither: EVERY damage_type-2 row in existence was authored by 0078 believing 2 meant `magic`, because
+-- 0078 is the only writer of the column, so moving all of them is the complete statement of the fix. A
+-- name-keyed statement would leave a stale `air` protection behind on any status a dev had tuned. Nothing
+-- in this project has ever authored a genuine air protection and nothing can produce an air pass to meet
+-- one, so there is no true 2-row for this to catch by mistake.
+--
+-- `OR REPLACE`, AND IT RESOLVES A COLLISION THAT CANNOT HAPPEN ON A MIGRATED DATABASE. The primary key is
+-- (status_effect_id, damage_type), so the move would fail if that status already had a damage_type-6 row.
+-- No migration has ever written a 6; only a hand-tuned live row could be one. Each migration runs inside
+-- its own transaction and a failure rolls the whole file back and refuses to run any further one
+-- (database.cpp:534), so a plain UPDATE would not corrupt anything - it would strand that database at
+-- version 79 and stop the server booting, which is a worse answer than resolving the tie. It is resolved
+-- in favour of the row this file moves, on the project's own rule that a live row is not a record: the
+-- authored 0078 value is the durable one and a hand-tuned 6 is scratch by definition. The table has no
+-- children, so the REPLACE deletes a row and cascades nothing.
+--
+-- RE-RUNNABLE. After this runs no row carries damage_type 2, so the predicate stops matching and a second
+-- application is a no-op. Nothing here depends on 0079, which touches only `spells`, `spell_outcomes` and
+-- `localization`; this file is ordered after it only because 80 follows 79.
+--
+-- ---------------------------------------------------------------------------------------------------
+-- 5. WHAT IS DELIBERATELY NOT IN THIS FILE.
+--
+-- THE GUARD THAT WOULD HAVE CAUGHT THIS IS SERVER CODE, and it is proposed in this migration's report
+-- rather than attempted here. `spell_service.cpp:224` validates a loaded aspect against `> none` and
+-- nothing else, so 2 was as acceptable to it as 6; a check that every loaded `damage_type` is a NAMED
+-- enum member, logged loudly per row, would have failed at the first server start after the ruling
+-- instead of shipping a silent 0% to the client. No CHECK constraint can do this job - 0078 argued that
+-- correctly and this file does not reopen it. A ceiling in SQLite would make every new aspect a full
+-- table rebuild, and it would not have caught THIS bug anyway: 2 is inside any ceiling that admits 12.
+-- The validation belongs where the enum lives.
+--
+-- THE `status_class` COLUMN AND THE CLASS SWEEP proposed in 0079's report are not here either. That is
+-- accepted and waiting on a server contract - a new `outcome_kind` and the agreed column name - and this
+-- file is the damage_type fix and nothing else. Two unrelated changes in one migration is how a rollback
+-- becomes a choice between them.
+--
+-- NO RELEASE BUMP: the user is holding every bump until the spell catalogue is complete, so the header
+-- quotes `sql_release` 0.1.1-alpha as it stands.
+--
+-- NO DESCRIPTION CHANGE. `status_effect.magic_protection.description` (0078) reads "turning aside
+-- {magic_protection_pct}% of the harm hostile magic would do", which was always the right sentence - it
+-- was the number behind the token that was missing. The token still renders verbatim until the client
+-- reads the modifier row for `magic`, so the visible change from this file lands in COMBAT first and in
+-- the tooltip when that work does.
+
+-- ---------------------------------------------------------------------------------------------------
+-- THE MOVE. Sections 1 and 4. damage_type 2 (`air`) -> 6 (`magic`) on the row 0078 seeded for Magic
+-- Protection. The value 50 is 0078's and does not move; only the aspect it hangs on does.
+
+UPDATE OR REPLACE status_effect_damage_modifiers
+SET damage_type = 6
+WHERE damage_type = 2;

@@ -151,18 +151,26 @@ int font::measure_emoji(int codepoint) const
 
 void font::draw_icon(renderer& target, int codepoint, int x, int y, const color& icon_color)
 {
+	draw_icon_scaled(target, codepoint, static_cast<float>(x), static_cast<float>(y), 1.0f, icon_color);
+}
+
+void font::draw_icon_scaled(renderer& target, int codepoint, float x, float y, float scale,
+                            const color& icon_color)
+{
 	const glyph* found = find_sparse(codepoint);
 	if (found == nullptr || m_atlas == nullptr || found->source.width <= 0)
 	{
 		return; // not carried by this face: leave a gap rather than draw the wrong glyph
 	}
 	// same convention as draw_glyph_run: position in DEVICE pixels off the shared baseline so the icon
-	// snaps to the pixel grid, then hand the renderer the logical box it should occupy
-	const float baseline = static_cast<float>(y) + m_ascent;
-	const float glyph_x = static_cast<float>(x) + found->x_offset;
-	const float glyph_y = baseline + found->y_offset;
-	const float w = static_cast<float>(found->source.width) / m_atlas_scale;
-	const float h = static_cast<float>(found->source.height) / m_atlas_scale;
+	// snaps to the pixel grid, then hand the renderer the logical box it should occupy. Every term rides
+	// `scale`, so the glyph keeps its place inside a run drawn at that scale rather than standing at full
+	// size beside shrunken text.
+	const float baseline = y + m_ascent * scale;
+	const float glyph_x = x + found->x_offset * scale;
+	const float glyph_y = baseline + found->y_offset * scale;
+	const float w = static_cast<float>(found->source.width) / m_atlas_scale * scale;
+	const float h = static_cast<float>(found->source.height) / m_atlas_scale * scale;
 	target.draw_tinted_scaled(*m_atlas, found->source, glyph_x, glyph_y, w, h, icon_color);
 }
 
@@ -172,6 +180,13 @@ void font::draw_emoji(renderer& target, int codepoint, int x, int y, std::uint8_
 	// identity for the renderer's colour modulation, so the atlas's own painted colours reach the
 	// screen untouched; `alpha` is the one thing a caller may vary, for a fade.
 	draw_icon(target, codepoint, x, y, color{opaque_alpha, opaque_alpha, opaque_alpha, alpha});
+}
+
+void font::draw_emoji_scaled(renderer& target, int codepoint, float x, float y, float scale,
+                             std::uint8_t alpha)
+{
+	draw_icon_scaled(target, codepoint, x, y, scale,
+	                 color{opaque_alpha, opaque_alpha, opaque_alpha, alpha});
 }
 
 void font::bake_icons(renderer& target, float pixel_height, float device_scale)
@@ -605,11 +620,22 @@ void font::draw_text_scaled_additive(renderer& target, std::string_view text, fl
 void font::draw_text_shadowed(renderer& target, std::string_view text, int x, int y,
                               const color& text_color, const color& shadow_color)
 {
-	// the original's exact three passes (Game.cpp::PutString, cBGtype 1)
-	draw_text(target, text, x, y + 1, shadow_color);
-	draw_text(target, text, x + 1, y + 1, shadow_color);
-	draw_text(target, text, x + 1, y, shadow_color);
-	draw_text(target, text, x, y, text_color);
+	draw_text_scaled_shadowed(target, text, static_cast<float>(x), static_cast<float>(y), 1.0f,
+	                          text_color, shadow_color);
+}
+
+void font::draw_text_scaled_shadowed(renderer& target, std::string_view text, float x, float y,
+                                     float scale, const color& text_color, const color& shadow_color)
+{
+	// the original's exact three passes (Game.cpp::PutString, cBGtype 1). The offset stays ONE LOGICAL
+	// PIXEL whatever the text scale - see the header: the shadow is a lift off the background, not a
+	// measurement, and a scaled one rounds away exactly where it is needed most.
+	constexpr float shadow_offset_pixels = 1.0f;
+	draw_glyph_run(target, text, x, y + shadow_offset_pixels, scale, shadow_color, false);
+	draw_glyph_run(target, text, x + shadow_offset_pixels, y + shadow_offset_pixels, scale, shadow_color,
+	               false);
+	draw_glyph_run(target, text, x + shadow_offset_pixels, y, scale, shadow_color, false);
+	draw_glyph_run(target, text, x, y, scale, text_color, false);
 }
 
 std::vector<std::string> font::wrap_text(std::string_view text, int max_width) const

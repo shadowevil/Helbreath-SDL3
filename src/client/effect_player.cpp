@@ -511,18 +511,18 @@ void effect_player::spawn(std::string_view id, double world_x, double world_y,
 #endif
 }
 
-void effect_player::spawn_once(std::string_view id, double world_x, double world_y, renderer& target,
-                               asset_archives& archives, double total_seconds, bool ground_level)
+effect_handle effect_player::spawn_once(std::string_view id, double world_x, double world_y, renderer& target,
+                                        asset_archives& archives, double total_seconds, bool ground_level)
 {
 	const auto def_it = m_defs.find(std::string(id));
 	if (def_it == m_defs.end())
 	{
-		return;
+		return invalid_effect_handle;
 	}
 	const loaded_effect* art = ensure_loaded(def_it->first, def_it->second, target, archives);
 	if (art == nullptr)
 	{
-		return;
+		return invalid_effect_handle;
 	}
 	// pace the sheet to the caller's duration when it asked for one: the whole animation spread over
 	// total_seconds, so the art fills the window rather than finishing early and holding
@@ -532,14 +532,42 @@ void effect_player::spawn_once(std::string_view id, double world_x, double world
 		frame_ms_override = total_seconds * 1000.0 / def_it->second.frame_count;
 	}
 	// one_shot = true: plays through its frames once (see update's per-instance lifetime), then retires
-	m_instances.push_back(instance{&def_it->second, art, def_it->first, world_x, world_y, 0.0,
-	                               def_it->second.default_blend, true, frame_ms_override, ground_level});
+	const effect_handle handle = ++m_next_handle;
+	instance live{&def_it->second, art,   def_it->first, world_x,           world_y,     0.0,
+	              def_it->second.default_blend, true,    frame_ms_override, ground_level};
+	live.handle = handle;
+	m_instances.push_back(std::move(live));
 #ifdef DEF_CLAUDE_TESTING
 	journal_record(journal_channel::visual_effect, "effect_start", [&](journal_fields& fields)
 	{
-		fields.add("id", def_it->first).add("x", world_x).add("y", world_y).add("one_shot", true);
+		fields.add("id", def_it->first)
+			.add("x", world_x)
+			.add("y", world_y)
+			.add("one_shot", true)
+			.add("handle", handle);
 	});
 #endif
+	return handle;
+}
+
+void effect_player::stop(effect_handle handle)
+{
+	if (handle == invalid_effect_handle)
+	{
+		return;
+	}
+	const auto match = [handle](const instance& live) { return live.handle == handle; };
+#ifdef DEF_CLAUDE_TESTING
+	const auto found = std::find_if(m_instances.begin(), m_instances.end(), match);
+	if (found != m_instances.end())
+	{
+		journal_record(journal_channel::visual_effect, "effect_stop", [&](journal_fields& fields)
+		{
+			fields.add("id", found->id).add("handle", handle);
+		});
+	}
+#endif
+	std::erase_if(m_instances, match);
 }
 
 bool effect_player::world_sprite_ground_level(std::size_t index) const
@@ -569,7 +597,7 @@ void effect_player::update(double step_seconds)
 
 void effect_player::draw_one(renderer& target, const camera& view, const loaded_effect& art, int frame_index,
                              double world_x, double world_y, blend_mode blend,
-                             const std::optional<color>& tint_override) const
+                             const std::optional<color>& tint_override, std::uint8_t alpha) const
 {
 	if (art.tex == nullptr || art.frames.empty())
 	{
@@ -578,7 +606,9 @@ void effect_player::draw_one(renderer& target, const camera& view, const loaded_
 	// the sprite colour-mod: a caller's per-draw override, else the effect's own (white for almost every
 	// effect = unchanged; green for a poison recolour)
 	const color base = tint_override.value_or(art.tint);
-	const color full{base.r, base.g, base.b, 255};
+	// THE COLOUR-MOD'S ALPHA IS THE CALLER'S FADE, never the tint's: a tint authors a hue, and an alpha carried
+	// in through it would fade every draw of that effect everywhere. Opaque unless a caller asks (draw_frame).
+	const color full{base.r, base.g, base.b, alpha};
 	const int total = static_cast<int>(art.frames.size());
 	const int index = std::clamp(frame_index, 0, total - 1);
 	const hb::shared::sprite_sheet::sprite_frame& f = art.frames[static_cast<std::size_t>(index)];
@@ -1061,16 +1091,71 @@ double effect_player::sprite_radius(std::string_view id) const
 	return widest / 2.0;
 }
 
+bool effect_player::frame_extent_y(std::string_view id, int frame_start, int frame_count, int& out_top,
+                                   int& out_bottom) const
+{
+	const auto it = m_art.find(std::string(id));
+	if (it == m_art.end() || it->second.frames.empty())
+	{
+		return false; // not preloaded - there is nothing to measure
+	}
+	// CLAMPED THE WAY current_frame CLAMPS, deliberately: a def whose window overruns its sheet must be
+	// measured over the frames it will actually DRAW, or the placement is derived from a neighbouring
+	// effect's art on a shared sheet - the same trap world_sprite_light was fixed for.
+	const auto total = static_cast<int>(it->second.frames.size());
+	const int first = std::clamp(frame_start, 0, total - 1);
+	const int count = std::clamp(frame_count, 1, total - first);
+	const hb::shared::sprite_sheet::sprite_frame& seed = it->second.frames[static_cast<std::size_t>(first)];
+	int top = seed.pivot_y;
+	int bottom = seed.pivot_y + static_cast<int>(seed.height);
+	for (int index = first + 1; index < first + count; ++index)
+	{
+		const hb::shared::sprite_sheet::sprite_frame& f = it->second.frames[static_cast<std::size_t>(index)];
+		top = std::min(top, static_cast<int>(f.pivot_y));
+		bottom = std::max(bottom, static_cast<int>(f.pivot_y) + static_cast<int>(f.height));
+	}
+	out_top = top;
+	out_bottom = bottom;
+	return true;
+}
+
+bool effect_player::frame_extent_x(std::string_view id, int frame_start, int frame_count, int& out_left,
+                                   int& out_right) const
+{
+	const auto it = m_art.find(std::string(id));
+	if (it == m_art.end() || it->second.frames.empty())
+	{
+		return false; // not preloaded - there is nothing to measure
+	}
+	// CLAMPED THE WAY current_frame CLAMPS, for the reason frame_extent_y spells out: a def whose window
+	// overruns its sheet must be measured over the frames it will actually DRAW.
+	const auto total = static_cast<int>(it->second.frames.size());
+	const int first = std::clamp(frame_start, 0, total - 1);
+	const int count = std::clamp(frame_count, 1, total - first);
+	const hb::shared::sprite_sheet::sprite_frame& seed = it->second.frames[static_cast<std::size_t>(first)];
+	int left = seed.pivot_x;
+	int right = seed.pivot_x + static_cast<int>(seed.width);
+	for (int index = first + 1; index < first + count; ++index)
+	{
+		const hb::shared::sprite_sheet::sprite_frame& f = it->second.frames[static_cast<std::size_t>(index)];
+		left = std::min(left, static_cast<int>(f.pivot_x));
+		right = std::max(right, static_cast<int>(f.pivot_x) + static_cast<int>(f.width));
+	}
+	out_left = left;
+	out_right = right;
+	return true;
+}
+
 void effect_player::draw_frame(renderer& target, const camera& view, std::string_view id, int frame_index,
                                double world_x, double world_y, blend_mode blend,
-                               const std::optional<color>& tint_override) const
+                               const std::optional<color>& tint_override, std::uint8_t alpha) const
 {
 	const auto it = m_art.find(std::string(id));
 	if (it == m_art.end())
 	{
 		return; // not preloaded - the spell must preload the effects it composes
 	}
-	draw_one(target, view, it->second, frame_index, world_x, world_y, blend, tint_override);
+	draw_one(target, view, it->second, frame_index, world_x, world_y, blend, tint_override, alpha);
 }
 
 } // namespace hb::client

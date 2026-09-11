@@ -115,7 +115,7 @@ void creature_renderer::draw_shadow(const game::entity& subject, int x, int y, s
 }
 
 void creature_renderer::draw_silhouette(const game::entity& subject, std::span<const equipped_visual> worn,
-                                        int x, int y, const color& tint)
+                                        int x, int y, const color& tint, tint_blend blend)
 {
 	static_cast<void>(worn); // a creature wears nothing separable - see the header
 
@@ -124,7 +124,27 @@ void creature_renderer::draw_silhouette(const game::entity& subject, std::span<c
 	{
 		return;
 	}
-	art->shadow.draw_silhouette(m_target, subject.action(), subject.animation_frame(), x, y, tint);
+	art->shadow.draw_silhouette(m_target, subject.action(), subject.animation_frame(), x, y, tint, blend);
+}
+
+void creature_renderer::draw_self_composite(const game::entity& subject, int x, int y, std::uint8_t alpha,
+                                            const color& modulate)
+{
+	entity_art* art = ensure_loaded(subject.display_id());
+	if (art == nullptr || !art->usable)
+	{
+		return;
+	}
+	const std::size_t sheet = subject.action();
+	const std::size_t frame = subject.animation_frame();
+	sprite& art_sheet = (*art->sheets)[sheet];
+	// ONE SHEET, SO ONE PAIR OF BLITS. A creature's art is a single composited sheet with everything it
+	// carries already drawn into it, so there is no layer order to interleave and no piece that can ghost
+	// through another - the whole reason player_renderer needs three entry points collapses here to this.
+	art_sheet.draw_tinted(m_target, frame, x, y, color{255, 255, 255, alpha});
+	// the sprite's own texels added back over themselves, scaled per channel: highlights bloom, dark hide
+	// stays dark, and the creature reads as lit from inside rather than washed with a colour
+	art_sheet.draw_tinted_additive(m_target, frame, x, y, modulate);
 }
 
 } // namespace hb::client

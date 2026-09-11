@@ -23,6 +23,7 @@ enum class dialog_id : std::uint8_t
 	drop_confirm,   // "drop this item?" confirmation modal (Yes/No + don't-ask-again)
 	quantity,       // "how many?" amount picker modal (numeric field + -/+ steppers): drop / sell / transfer
 	revive,         // "You have died" window: a movable, non-closable prompt with the single Revive action
+	resurrect_offer, // "<caster> offers to raise you": the dead player's Yes/No, with its own lapse countdown
 	stat_allocate,  // the Level-Up window: stage stat-point spends from the unspent pool, then submit the batch
 	shop,           // the in-game Shop window (opened by the server's shop_open; tabs from the shop's capabilities)
 	shop_buy,       // dev harness: the shop window opened on its Buy tab (scrollable wares + the buy-back slot)
@@ -56,6 +57,8 @@ enum class dialog_id : std::uint8_t
 		return "quantity";
 	case dialog_id::revive:
 		return "revive";
+	case dialog_id::resurrect_offer:
+		return "resurrect_offer";
 	case dialog_id::stat_allocate:
 		return "stat_allocate";
 	case dialog_id::shop:

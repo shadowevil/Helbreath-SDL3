@@ -7,7 +7,7 @@
 namespace hb::client
 {
 
-// The four mixer channels every sound declares (design/plans/sound-system.md). Master sits above them
+// The four mixer channels every sound declares (design/decisions/sound-system.md). Master sits above them
 // as a fifth gain stage, not a channel a sound can pick.
 enum class sound_channel : int
 {

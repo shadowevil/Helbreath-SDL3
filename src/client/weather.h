@@ -332,6 +332,15 @@ private:
 	float m_flash_x = 0.0f;                     // the strike's WORLD spot and ground reach
 	float m_flash_y = 0.0f;
 	float m_flash_radius = 0.0f;
+	// WHERE THE LAST BOLT LANDED, kept so the next one can refuse to land on top of it (begin_strike's
+	// restrike exclusion). Its own pair rather than m_flash_x/y read back, for two reasons: the
+	// exclusion is tested while the new strike is still being CHOSEN, so it must not be reading a field
+	// the same function is on its way to overwrite, and it needs the flag below - without one, the first
+	// strike of a session would be excluded from wherever a zero-initialized m_flash_x/y happened to
+	// sit, which is a real spot on the map rather than "nowhere".
+	double m_last_strike_x = 0.0;
+	double m_last_strike_y = 0.0;
+	bool m_has_last_strike = false;
 	std::unique_ptr<texture> m_ripple_ring; // lazily built ring sprite (see make_ring)
 	// soft blob: the cloud puffs. NOT a plateau - see make_cloud_puff for why a flat disc reads as a disc
 	std::unique_ptr<texture> m_cloud_puff;

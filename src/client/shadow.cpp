@@ -399,7 +399,7 @@ sprite* shadow_caster::build_silhouette(renderer& target, std::size_t sheet_inde
 }
 
 void shadow_caster::draw_silhouette(renderer& target, std::size_t sheet, std::size_t frame, int sx, int sy,
-                                    const color& tint)
+                                    const color& tint, tint_blend blend)
 {
 	if (sheet >= m_sheets.size() || frame >= m_sheets[sheet].frames.size())
 	{
@@ -427,7 +427,7 @@ void shadow_caster::draw_silhouette(renderer& target, std::size_t sheet, std::si
 	}
 	const hb::shared::sprite_sheet::sprite_frame shape = image->get_frame(0);
 	image->draw_region_tinted(target, 0, rect{0, 0, shape.width, shape.height}, sx + shape.pivot_x,
-	                          sy + shape.pivot_y, tint);
+	                          sy + shape.pivot_y, tint, blend);
 }
 
 #ifdef DEF_CLAUDE_TESTING

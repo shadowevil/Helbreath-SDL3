@@ -22,8 +22,10 @@
 #include "item_catalog.h"
 #include "light_emitters.h" // object-mounted lights (lamp posts, wall torches) from light_emitters.json
 #include "minimap_dialog.h"
+#include "object_display_ids.h" // no symbol used here - included so its cell static_asserts are BUILT
 #include "object_tree_table.h"
 #include "portrait.h"
+#include "resurrect_offer_dialog.h"
 #include "revive_dialog.h"
 #include "settings_dialog.h"
 #include "shop_dialog.h"
@@ -32,6 +34,7 @@
 #include "sprite.h"
 #include "stat_allocate_dialog.h"
 #include "tile_sheet_set.h"
+#include "ui_colors.h"  // element_color - the palette a spell's damage number is tinted from
 #include "ui_effects.h" // make_glow (the shared radial falloff every soft light draws with)
 
 #include "shared/game/creature.h"
@@ -42,6 +45,7 @@
 #include "shared/game/object_registry.h"
 #include "shared/game/relationship.h"
 #include "shared/game/shop.h" // the shared economy rules (the gold item id + the repair-cost formula)
+#include "shared/game/spell_magnitude.h" // the tooltip's ranges, by the formula the server's roll uses
 #include "shared/game/tile_registry.h"
 #include "shared/net/protocol.h"
 #include "shared/util/log.h"
@@ -58,7 +62,9 @@
 #include <cstddef>
 #include <cstdlib>
 #include <format>
+#include <iterator> // make_move_iterator: composing the agent widget report out of two ordered halves
 #include <limits>
+#include <numbers>
 #include <optional>
 #include <span>
 #include <string>
@@ -94,6 +100,12 @@ constexpr color name_color_friendly{30, 200, 30, 255};
 // blue ground. Brightened toward azure (more green channel = higher luminance) so it stays clearly "blue"
 // but reads against any background; paired with the near-opaque shadow above.
 constexpr color name_color_neutral{96, 156, 255, 255};
+// the ALLEGIANCE-WITHHELD colour, used for the "(Unknown)" line a viewer under Confusion or Illusion
+// gets instead of a faction (world.db 0106 `disguises_factions`). Verbatim from the original's own
+// (150,150,150) at reference/original/Client/Game.cpp:29127 - unlike the neutral blue above it needs no
+// brightening, because a mid grey already carries against both dark ground and daylight, and reading
+// clearly as NEITHER of the three relationship colours is the entire point of it.
+constexpr color name_color_unknown{150, 150, 150, 255};
 // the NAME line (line 1): white, or red when the entity is a flagged criminal player (the original keeps the
 // name white and shows the "Criminal" status on the faction line; we additionally redden the name itself).
 constexpr color name_line_color{255, 255, 255, 255};
@@ -184,34 +196,56 @@ constexpr double run_wet_ground_threshold = 0.15;
 constexpr int caster_body_height = 80;
 constexpr double cast_launch_fraction = 0.75;
 
-// --- the spell charge (the pre-cast wind-up) ---------------------------------------------------------
-// How long a cast takes to charge - THE ORIGINAL'S OWN NUMBER, not a guess. The 1999 client gives the
-// magic action 16 frames at a 40ms period (MapData.cpp:36-37, m_sMaxFrame 15 + m_sFrameTime 40), and a
-// player advances a frame only every OTHER period (the sprite-omit toggle, MapData.cpp:1830-1836), so
-// the wind-up runs 16 x 80ms = 1.28s. There is no separate cast timer in the original: the animation IS
-// the cast, which is why anything longer than it shows as dead air at the end.
-//
-// The original also SPEEDS THIS UP with magic mastery - at mastery 100 the per-frame delay drops by 17ms
-// (MapData.cpp:1808-1810), giving 16 x 46ms = 0.74s. That belongs to the server once it owns cast time.
-//
-// INTERIM: the server will author this per spell and the client will honour what it is told (see the
-// cast-protocol ticket), so it lives here as ONE named constant. Deliberately not spells.json's
-// `cast_seconds`, a different quantity: that one roots the caster AFTER a cast while its visuals stream.
-constexpr double spell_charge_seconds = 1.28;
+// --- the spell wind-up -------------------------------------------------------------------------------
+// THE CLIENT HOLDS NO WIND-UP LENGTH AT ALL, and that is the point. `spell_charge_seconds = 1.28` used
+// to live here - the 1999 client's own figure (16 magic frames at an effective 80ms, MapData.cpp:36-37
+// plus the sprite-omit toggle at :1830-1836) - and it was the last client constant that was still the
+// source of truth for a gameplay number (design/plans/spells.md sect. 2). It is gone with the local
+// prediction that used it: a cast's wind-up is the SERVER'S, arriving as spell_cast_begin's cast_ms,
+// which is the number a haste effect will vary per cast. The 1999 default now lives in world.db
+// spells.cast_ms, where it is data.
+// ms -> seconds. Every spell number on the wire is milliseconds (cast_ms, offset_ms, remaining_ms) and
+// every clock in this screen is seconds, so the conversion has one name rather than a literal per site.
+constexpr double milliseconds_per_second = 1000.0;
+// Which of the seven primary stats INT is (str, vit, dex, INT, mag, spi, agi) - the book's cast gate
+// reads it, and an index into a 7-array is exactly the kind of literal that goes wrong silently.
+constexpr std::size_t stat_intelligence_index = 3;
+// And which one SPI is, in the same seven-stat order. The book's second cast gate reads it, for the same
+// reason the first one does: the server refuses a spirit-gated spell it never told the book about.
+constexpr std::size_t stat_spirit_index = 5;
+// How long a resolved cast is remembered for the sake of anchoring its hits onto its own beats. Beats
+// carry a u16 offset_ms, so a schedule cannot outrun this; the memory exists only to map a hit back
+// onto the beat that struck its target and is retired as soon as no hit can still refer to it.
+constexpr double spell_cast_memory_seconds = 70.0;
 // Played at the caster's feet for the whole charge, paced to fill it whatever the art was authored at.
+//
+// ITS HEIGHT IS AUTHORED ON THE SHEET, not here. The rune read as sitting a tile behind the caster
+// rather than under them (user, 2026-09-08), and the comparison that settles a placement question like
+// this is the 1999 art: `energy_ball_8` is effect5.pak sprite 7, and our frame table carried its
+// seventeen pivots VERBATIM - same rects, same pvx, same pvy - so the height was faithful and the drop
+// is a deliberate change rather than a correction. (There is nothing else to match on the 1999 side:
+// that sprite's only draw site is effect case 57, which the 1999 server never dispatches - every
+// DEF_COMMONTYPE_MAGIC effect it sends is magic_number + 100 - so the original never drew a rune circle
+// under a casting player at all.) Every frame's pivotY moved down 10 px in effects.hba, which keeps the
+// authored per-frame track (it compensates the sheet's 35 -> 60 px growth) and only lowers it.
 constexpr std::string_view spell_charge_effect = "energy_ball_8";
-// How long the wind-up CLIP itself runs (character/spellcast.ogg). The sound is not named here: it comes
-// from the character binding table like every other player voice line (sound_bindings character_sound::
-// cast), so the manifest stays the one place a sound is chosen. This is only the clip's natural length,
-// which is what a rate scaled to the cast has to be computed against.
-constexpr double spell_charge_sound_seconds = 2.0;
 #ifdef DEF_CLAUDE_TESTING
 // The CLOSED set of reasons a world click is dropped by a cast in flight, as they appear in
-// client.warnings / cast_click_ignored. Both swallows happen on the same wind-up and share one event
-// type - the reason is what tells them apart, so it is a named token rather than a literal at the
-// call site (the same shape sound_manager's refusal reasons take).
-constexpr std::string_view cast_ignored_charging = "charging";           // left click: the cast/target was dropped
-constexpr std::string_view cast_ignored_cancel_too_early = "cancel_too_early"; // right click: cancel is not offered yet
+// client.warnings / cast_click_ignored. Every swallow shares one event type - the reason is what tells
+// them apart, so it is a named token rather than a literal at the call site (the same shape
+// sound_manager's refusal reasons take).
+//
+// NOTE that arming no longer swallows the aim click: the two-step cast expects the target click to land
+// DURING the wind-up, so `charging` is now the rare desync case rather than the ordinary one it was when
+// a single click had to both start and fire the cast.
+//
+// `cancel_too_early` WAS the third member and was RETIRED 2026-09-06 with spells.md 4.35 point 4: a
+// released-but-unresolved cast is cancellable, so a right click is never too early and there is nothing
+// left for that reason to name. The right button now sends spell_cancel_request instead of recording a
+// swallow, which is also what un-wedges the `aim_sent` dead end below - an aim that never resolved used
+// to swallow every click for the rest of the session with no way out but Escape.
+constexpr std::string_view cast_ignored_aim_sent = "aim_sent";          // left click: an aim is already on the wire
+constexpr std::string_view cast_ignored_charging = "charging";           // left click: rooted with nothing armed
 #endif
 constexpr int cursor_frame_actionable = 6;  // an interactable keeper (shop/quest)
 constexpr int cursor_frame_hourglass = 8;   // input blocked (warps/transitions)
@@ -224,6 +258,11 @@ constexpr double pickup_cooldown_seconds = 0.2;
 constexpr std::uint8_t ground_item_unowned_alpha = 110;
 // how long an action-rejection notice (full tile, full bag, ...) stays on screen, in seconds
 constexpr double ground_notice_seconds = 2.5;
+// HOW LONG THE SCAN READOUT HOLDS. Longer than a rejection notice on purpose: a refusal is one clause and
+// is done the moment it is understood, where the scan is a name and four numbers the player spent mana to
+// obtain. Still transient, because the reading is a SNAPSHOT - nothing updates it, so a line that stayed
+// would go on asserting a hit-point total that stopped being true.
+constexpr double spell_scan_notice_seconds = 6.0;
 // the notice baseline y in the 480-tall UI view (upper-middle, clear of the bottom HUD)
 constexpr float ground_notice_y = 158.0f;
 // Alt-revealed ground-item name labels: how far above the tile centre the label sits, and its colour.
@@ -335,12 +374,43 @@ constexpr double vital_fill_snap_epsilon = 1e-6;
 	}
 	return items;
 }
+
+// The items-cache definition -> the panel_item fields every window reads off it (tooltip stats, icon, price).
+// The inventory stream and the shop ware builder both fill an entry from the same row and were writing the
+// same sixteen assignments out by hand, so a field added to item_cache_row could reach one window and not the
+// other. DURABILITY is deliberately NOT here: it is per-INSTANCE for an owned item (off the wire) and
+// full-of-max for a shop ware, so each caller sets it itself.
+void apply_item_definition(panel_item& entry, const hb::shared::net::item_cache_row& def)
+{
+	entry.display_id = static_cast<int>(def.display_id);
+	entry.item_type = static_cast<int>(def.item_type);
+	entry.item_sub_type = static_cast<int>(def.item_sub_type);
+	entry.material_type = static_cast<int>(def.material_type);
+	entry.equip_position = static_cast<int>(def.equip_position);
+	entry.effect_id = static_cast<int>(def.effect_id);
+	entry.effect_type = static_cast<int>(def.effect_type);
+	entry.effect_value1 = def.effect_value1;
+	entry.effect_value2 = def.effect_value2;
+	entry.damage_min = static_cast<int>(def.damage_min);
+	entry.damage_max = static_cast<int>(def.damage_max);
+	entry.defense = static_cast<int>(def.defense);
+	entry.sex_restriction = static_cast<int>(def.sex_restriction);
+	entry.sell_price = def.sell_price;
+	entry.effect_name = def.effect_name;
+	entry.name = def.item_name; // the raw internal name doubles as the loc key (localized at render)
+}
+
 // damage numbers: the original's distinct YELLOW, converted 1:1 from its source. The original authored
 // colour-table entry [13] as RGB(85,85,8) "Yellow", packed to RGB565 (components R5=10, G6=21, B5=1),
 // then drew the damage text at x2 brightness in 565-space (its colour "hack") -> components (20,42,2) ->
 // bit-replicated back to RGBA8888 = (165,170,16). It was also slightly alpha-blended (peak alpha < full).
 constexpr color damage_number_color{165, 170, 16, 255};
 constexpr color heal_number_color{86, 222, 96, 255};   // green "+N" for an HP gain (regen / potion), same style
+// THE ONE INK EVERY RESIST AND IMMUNITY WORD DRAWS IN, whatever the spell's element (design/plans/spells.md
+// 4.75, user: "Keep resisted and immune neutral"). It is the melee figure's ochre - the ink those words drew in
+// for every elementless spell before 4.73b made Magic a real element and turned them violet on all 38 Magic
+// spells. An element ink says what HURT you; "Resisted" and "Immune" report that nothing did.
+constexpr color spell_word_color = damage_number_color;
 constexpr int damage_number_base_alpha = 224;          // peak alpha (slightly translucent, like the original)
 constexpr int damage_number_head_gap_pixels = 6;       // gap between the silhouette top (head) and the number
 constexpr int name_font_reduction_pixels = 3;          // shrink the name label by this many px (2-4 range)
@@ -350,7 +420,60 @@ constexpr double damage_number_pop_start_scale = 0.35; // initial size at the st
 constexpr int damage_number_rise_pixels = 26;          // graceful slide distance over its life (logical px)
 constexpr double damage_number_fade_start = 0.55;      // fraction of life before it begins fading out
 constexpr int damage_number_prominent_threshold = 12;  // >= this uses the full/chosen font; below is small
-constexpr double damage_number_low_scale = 0.7;        // size multiplier for low (< threshold) damage numbers
+// Size multiplier for low (< threshold) damage numbers. It was briefly 0.7 x 1.25 = 0.875 to claw back
+// the 20% world_text_scale was taking at the default zoom; that is fixed at the boundary now
+// (graphics_settings.h), so it is back to the authored 0.7.
+constexpr double damage_number_low_scale = 0.7;
+// THE COLUMN. Several outcomes can land on ONE target in the SAME instant - Blizzard's corridor, area and
+// aimed-tile outcomes all resolve on the aim tile and tie on offset_ms - so there is no arrival-time spread
+// to lean on and the separation has to be applied AT SPAWN: a new number takes the lowest row that is not
+// occupied RIGHT NOW. It is fixed there for life, so no per-frame re-layout is needed (one would also slide
+// numbers against each other, which reads worse than the overlap it fixed).
+//
+// "Occupied right now" is the whole rule, and it is not the same as "alive". A readout RISES over its life,
+// so a fraction of a second after it appears it has physically vacated the row it spawned on and the next
+// blow belongs there again. Stacking against every LIVE number instead made the column creep upward under
+// sustained attack - each hit cleared the top of a number that was no longer there - and it only reset
+// during a gap long enough for the whole stack to expire (user, 2026-09-06: "the offset of the damage
+// numbers keeps increasing with consecutive attacks instead of resetting"). Testing where the numbers ARE
+// separates the two cases that must behave differently: outcomes that TIE all sit at rise 0 and still spill
+// upward into a legible column, while consecutive blows a second apart each start at the head again.
+// The clearance a readout is placed with when it does have to go above another. It is not added to the
+// occupancy TEST: a prominent readout is nearly as tall as the whole rise distance, so inflating the test
+// by a gap would keep its row "busy" for almost its entire life and bring the creeping column straight
+// back. The rest of the step is the number's OWN measured line height, because a column can mix a
+// prominent figure with a low one and a single assumed pitch would either overlap or leave a gap.
+constexpr int damage_number_stack_gap_pixels = 3;
+// The column's depth cap, in rows of the tallest (prominent) readout. Past it the offset stops growing and
+// the deepest numbers share the top of the column: a column that runs off the top of the view (or over the
+// HUD) is a worse fault than the overlap, and 5+ simultaneous figures on one target are past reading
+// anyway. Nothing is dropped - every number still draws, and nothing is evicted early.
+constexpr int damage_number_stack_max_rows = 4;
+// THE SIDE COLUMNS. A spell's impact tile pays the full roll and the tiles around it pay
+// spell_outcomes.splash_damage_pct of the same roll, and a player who cannot tell the two apart cannot see
+// the mechanic at all (user, 2026-09-07: "when we deal splash damage, we should indicate them on the
+// left/right of the damage column above the entities head", "Smaller font"). Position carries most of it -
+// a splash figure leaves the centre column entirely - and the size is the confirmation.
+//
+// THE SIZE IS MEASURED, not picked. The two sizes this system already ships are the prominent readout
+// (font_damage, line height 20) and the low one (font_regular's 14 x damage_number_low_scale = 9.8). The
+// geometric midpoint of the pair is sqrt(20 x 9.8) = 14.0 exactly, and 20 x 0.7 lands on it: a splash
+// figure is then 30% shorter than the direct figure beside it and still 43% taller than the smallest
+// figure the game already draws. It is the same NUMBER as damage_number_low_scale and deliberately not the
+// same constant - one answers "how much quieter is a small hit", the other "how much quieter is a splash
+// hit", and they must be free to move apart.
+constexpr double damage_number_splash_scale = 0.7;
+// The horizontal clearance between the centre column and a side column, the twin of the head gap so the
+// air around the whole cluster reads the same on both axes. It is a FLOOR on the separation and not the
+// whole of it - the side offset also carries half of each figure's own width, so a long splash number
+// moves further out instead of growing back into the centre.
+constexpr int damage_number_splash_side_gap_pixels = 6;
+// The centre column's ASSUMED width, as the amount the reference figure is built from: three digits, the
+// common case at these damage numbers. The side columns are placed clear of THIS rather than of whatever
+// happens to be in the centre right now, so a splash figure sits at the same distance whether its direct
+// twin has already arrived, has expired, or was never sent at all. A four-digit figure encroaches about
+// half a digit into the clearance, which is what the clearance is there to absorb.
+constexpr int damage_number_centre_reference_amount = 100;
 constexpr int creature_hit_margin_pixels = 5;          // pixel-perfect hit margin (>= 5px, user spec)
 constexpr int depth_tile_stride = 4096;                // tile_y*stride + tile_x: a monotone draw-depth key
 
@@ -384,9 +507,29 @@ constexpr double ghost_collapse_interval_seconds = 0.01;
 // the damage number lands at this fraction of the attacker's swing, so it reads as the blow connecting
 // (the strike is partway through the wind-up/recover arc) rather than popping at the swing's first frame
 constexpr double attack_impact_fraction = 0.45;
+// A SPELL HIT'S RECOIL SOUNDS land on 1999's damage-motion frames (MapData.cpp iObjectFrameCounter, the
+// DEF_OBJECTDAMAGE branch): the hand-attack thud on frame 4 and the victim's own voice on frame 5. That motion
+// drew its recoil art on frames 0-3 only (DrawObject_OnDamage tests cFrame < 4) and ran four frames past it
+// (m_sMaxFrame 3 + 4), so the thud lands as the recoil ends and the voice one frame later. Both are counted in
+// the target's own hit-action frames (restart_recoil_sounds).
+constexpr double recoil_thud_frame = 4.0;
+constexpr double recoil_voice_frame = 5.0;
 // corpse fade-out: once the server retires a slain creature (entity_vanished), its body fades over this
 // long instead of popping. The server holds the corpse for combat.corpse_linger_seconds before that.
 constexpr double corpse_fade_seconds = 0.5;
+
+// HOW MUCH OF A CORPSE IS LEFT, as an alpha: opaque until the server retires the body (fade_elapsed < 0), then
+// down to nothing over corpse_fade_seconds. ONE definition, because the body, its rings and its light all fade
+// on it and must never disagree about how far a dissolving corpse has gone (spells.md 4.79).
+[[nodiscard]] std::uint8_t corpse_alpha_of(double fade_elapsed)
+{
+	if (fade_elapsed < 0.0)
+	{
+		return entity_opaque_alpha;
+	}
+	return static_cast<std::uint8_t>(std::lround(
+		(1.0 - std::clamp(fade_elapsed / corpse_fade_seconds, 0.0, 1.0)) * entity_opaque_alpha));
+}
 
 // --- movement reconciliation (a rejected step) ---
 // How far a correction may be GLIDED rather than snapped, in tiles (Chebyshev, from where the player is
@@ -410,6 +553,32 @@ constexpr double move_correction_glide_seconds = 0.2;
 {
 	const double u = 1.0 - t;
 	return 1.0 - u * u * u;
+}
+// How far a damage readout has RISEN from the row it spawned on, at `age`, in pre-world-scale logical
+// px. ONE definition, shared by the draw pass and the column's slot search - the search asks "where is
+// that number right now", and a second copy of this curve could answer differently from the one that
+// draws it and hand a new readout a row that is still occupied.
+[[nodiscard]] double damage_number_rise_at(double age)
+{
+	if (age <= damage_number_pop_seconds)
+	{
+		return 0.0; // it is still popping in: it has not started to climb
+	}
+	const double r = std::clamp((age - damage_number_pop_seconds)
+	                                / (damage_number_lifetime_seconds - damage_number_pop_seconds),
+	                            0.0, 1.0);
+	return ease_out_cubic(r) * damage_number_rise_pixels;
+}
+
+// WHAT A FLOATING FIGURE SAYS. One definition, because two passes build it: the draw shows it, and the
+// side columns MEASURE a reference figure to decide how far out to sit. A suffix that lived in only one of
+// them would drift out of the other and the side offsets would silently stop clearing the centre.
+//
+// (This is combat notation from the 1999 client, not UI prose - it is not a lang.json string, for the same
+// reason a minus sign is not.)
+[[nodiscard]] std::string damage_readout_text(int amount, bool is_heal)
+{
+	return is_heal ? "+" + std::to_string(amount) : "-" + std::to_string(amount) + "pts";
 }
 
 constexpr int view_width = 640;
@@ -1071,21 +1240,95 @@ constexpr double tree_sway_speed_b = 1.47;
 constexpr double tree_sway_weight_a = 0.62;
 constexpr double tree_sway_weight_b = 0.38;
 constexpr double tree_sway_trunk_exponent = 2.0; // amplitude ~ height_fraction^2: trunk pinned
+// the second wave's phase runs this much faster than the first's, so the pair never share a crest for long
+constexpr double tree_sway_phase_ratio_b = 1.7;
 // One tree's ambient-life phase, seeded from its tile position: two multipliers spread neighbouring
 // trees so their sway - and the fireflies orbiting them - never move in lockstep.
 constexpr double tree_phase_per_tile_x = 13.7;
 constexpr double tree_phase_per_tile_y = 7.3;
 
-// The sideways shear at a given art row (art-local y, 0 = the frame's top).
-[[nodiscard]] double tree_sway_offset(double art_y, double frame_height, double time, double phase)
+// THE SWAY'S SHAPE - how far the bands move and how that varies up the art. The trees and an invisible body
+// (design/plans/spells.md 4.80) are two shapes over ONE mechanism: the same thin bands at whole-pixel offsets,
+// the same two non-harmonic waves above, and band_sway_offset below evaluating both. Nothing about a wave is
+// duplicated for the second subject; only these four numbers differ.
+struct band_sway
 {
+	double max_pixels = 0.0;   // the peak shift, where the profile is 1 and both waves crest together
+	double pin_exponent = 0.0; // reach ~ height_fraction^exponent: 2 pins a trunk, 0 moves every band alike
+	double speed = 1.0;        // a multiple of the two wave rates (1 = the trees' own pace)
+	double waves = 0.0;        // wavelengths the phase travels across the art's height (0 = one phase, a bend)
+};
+// THE TREES, exactly as they swayed before the shape was lifted out: trunk pinned, one phase, their own pace.
+// speed 1 and waves 0 reduce band_sway_offset to the old per-tree formula term for term, so no tree pixel moves.
+constexpr band_sway tree_sway_shape{tree_sway_max_pixels, tree_sway_trunk_exponent, 1.0, 0.0};
+
+// AN INVISIBLE BODY'S RIPPLE (spells.md 4.80) - the same mechanism in a body's shape. Its reach, pace and
+// wavelength count are the status's data (statuses.json "ripple", status_ripple); what stays here is what a
+// BODY is, which no status gets to change.
+//
+// NO PIN. A body has no trunk, and a trunk-pinned curve would hold the feet still and wave only the head, so
+// every band of a body reaches alike and the ripple's phase travels instead (status_ripple).
+constexpr double body_ripple_pin_exponent = 0.0;
+// Thinner than a crown's bands: a body is a fraction of a tree's height and the ripple's phase TRAVELS over
+// it, so its offset changes faster per row than a crown's single bend. At the authored reach and wavelength,
+// six rows keep neighbouring bands within a pixel of each other, which is what makes the steps read as a bend.
+constexpr int body_ripple_band_pixels = 6;
+// Spreads bodies that went invisible together, as tile position spreads trees, so neighbouring ids never sit
+// at the same point of the cycle.
+constexpr double body_ripple_phase_per_id = 2.39;
+// How far past its band the lowest band's clip runs down, the highest's runs up, and every band's runs across.
+// The bands are measured off the silhouette, but a boot below the anchor or a weapon raised over the head is
+// still art that has to land in SOME band - a row outside every band would simply vanish.
+constexpr int body_ripple_clip_reach = 4096;
+
+// The sideways shift at a given art row (art-local y, 0 = the art's top).
+[[nodiscard]] double band_sway_offset(const band_sway& shape, double art_y, double frame_height, double time,
+                                      double phase)
+{
+	constexpr double two_pi = 2.0 * std::numbers::pi;
 	const double height_fraction =
 		frame_height > 0.0 ? std::clamp(1.0 - art_y / frame_height, 0.0, 1.0) : 0.0;
-	const double amplitude =
-		tree_sway_max_pixels * std::pow(height_fraction, tree_sway_trunk_exponent);
-	const double wave = tree_sway_weight_a * std::sin(time * tree_sway_speed_a + phase)
-	    + tree_sway_weight_b * std::sin(time * tree_sway_speed_b + phase * 1.7);
+	const double amplitude = shape.max_pixels * std::pow(height_fraction, shape.pin_exponent);
+	// the phase THIS band sits at: the art's own, less how far up the art the wave has had to travel to reach
+	// it - subtracted, so the crest CLIMBS as time runs. waves 0 leaves exactly the one phase a tree has.
+	const double band_phase = phase - two_pi * shape.waves * height_fraction;
+	const double wave_time = time * shape.speed;
+	const double wave = tree_sway_weight_a * std::sin(wave_time * tree_sway_speed_a + band_phase)
+	    + tree_sway_weight_b * std::sin(wave_time * tree_sway_speed_b + band_phase * tree_sway_phase_ratio_b);
 	return amplitude * wave;
+}
+
+// THE BODY'S BAND DRAW (spells.md 4.80). The trees' bands, cut by a CLIP instead of by the source rect, because
+// a body is not one sheet: it is the body, every worn piece and any treatment stamped over them, and a
+// source-rect band of each layer would need every layer to agree on where its rows are. Clipping the whole
+// composite to one band and drawing it at that band's offset lands exactly the pixels a band of one flattened
+// sprite would. It costs one composite draw per band - about fifteen for a player-sized body - and only while a
+// body ripples.
+//
+// THE BANDS ARE COUNTED UP FROM THE FOOT, so a walk cycle that bobs the head never moves a band edge - only the
+// height the wave is measured over, which shifts an offset by a fraction of a pixel. The lowest band's clip runs
+// on down and the highest's on up (body_ripple_clip_reach), so no row of any layer falls outside every band.
+template <typename draw_at_x>
+void draw_body_in_bands(renderer& target, const band_sway& shape, int foot_x, int foot_y, double body_height,
+                        double time, double phase, const draw_at_x& draw)
+{
+	const int band_count =
+		std::max(1, static_cast<int>(std::ceil(body_height / static_cast<double>(body_ripple_band_pixels))));
+	const double art_top = static_cast<double>(foot_y) - body_height;
+	for (int band = 0; band < band_count; ++band)
+	{
+		const int band_bottom = foot_y - band * body_ripple_band_pixels;
+		const int band_top = band_bottom - body_ripple_band_pixels;
+		const int clip_top = band == band_count - 1 ? band_top - body_ripple_clip_reach : band_top;
+		const int clip_bottom = band == 0 ? band_bottom + body_ripple_clip_reach : band_bottom;
+		const double band_center = (band_top + band_bottom) / 2.0;
+		const int offset = static_cast<int>(
+			std::lround(band_sway_offset(shape, band_center - art_top, body_height, time, phase)));
+		target.push_clip(rect{foot_x - body_ripple_clip_reach, clip_top, 2 * body_ripple_clip_reach,
+		                      clip_bottom - clip_top});
+		draw(foot_x + offset);
+		target.pop_clip();
+	}
 }
 
 // Fireflies: the drawn form of one bug - a bright head with a 1px trail of its own recent positions
@@ -1207,6 +1450,13 @@ private:
 	case msg::object_vanished:
 	case msg::ground_item_appeared:
 	case msg::ground_item_vanished:
+	// A FIELD CELL IS AOI-STREAMED TOO, and buffering it is not optional: the warp's midpoint swap calls
+	// m_spells.clear(), so a cell for the DESTINATION map that arrived during the fade-out would be wiped
+	// by the very clear that is emptying the old map - and nothing re-sends it, because the server has
+	// already recorded it as known. Buffered here it is replayed after the clear, which is what the other
+	// four streamed collections already rely on.
+	case msg::ground_field_appeared:
+	case msg::ground_field_vanished:
 	case msg::teleport_tile_appeared:
 	case msg::teleport_tile_vanished:
 #ifdef DEF_CLAUDE_TESTING
@@ -1217,6 +1467,34 @@ private:
 		return false;
 	}
 }
+
+// THE AURA GROUND LINE: how far BELOW an entity's render anchor a status aura's lowest ink has to reach
+// before that aura reads as something the entity is standing in. entity_render_center is the TILE CENTRE
+// (tile * 32 + 16), so half a tile down is the NEAR EDGE of the tile the entity occupies - the line an
+// aura asked to "sit under the player" has to touch. It is derived from the tile rather than measured off
+// any one sheet, so it does not encode a single piece of art's habits.
+constexpr int aura_ground_line = tile_pixels / 2;
+
+// THE AURA'S HORIZONTAL ANCHOR, and it is a CENTRE rather than a line: an aura is a ring around its
+// owner, so the one thing always true of it on this axis is that the entity stands in the MIDDLE of its
+// ink. There is no "x floor" to state - nothing about an aura is ever correct hanging off to one side -
+// which is why the two axes get different rules rather than one shared one.
+constexpr int aura_center_divisor = 2;
+
+// THE DEPTH TIES within one tile, shared by build_draw_items and push_status_auras. On a tile tie the
+// larger number draws later, so: 0 is the ground/decal layer, 1 is an entity standing on it, and 2 is
+// anything in the AIR over it - a rain streak, a projectile, and an OVERHEAD status aura, which is the
+// only aura at this tie. A ground aura keeps tie 0 so the entity stands in front of its own ring; a
+// cloud on the head has to cover the entity for the same reason 1999 drew it last, after the whole body
+// and gear stack (CheckActiveAura2 is the final call of the character draw, Client/Game.cpp:8840).
+constexpr int ground_draw_tie = 0;
+constexpr int air_draw_tie = 2;
+
+// The shortest a status overlay's fade may be (status_overlays.h authors the real values). The ramp
+// rate is step / duration, so this is the guard that keeps the divisor off zero as well as the floor
+// the loader already clamps authored values to - stated in both places because either one alone would
+// leave the other free to divide by nothing.
+constexpr double min_status_fade_seconds = 0.016;
 
 } // namespace
 
@@ -1281,6 +1559,9 @@ in_game_screen::in_game_screen(screen_context& context, std::string world_host,
 
 in_game_screen::~in_game_screen()
 {
+	// a burning ground field's crackle is a LOOP the mixer holds by handle, and the spell layer is what
+	// stops it - so clear that first, or the fire would play on under the menu
+	m_spells.clear();
 	// leaving the world: positional sounds lose their reference point, so they play flat again
 	// (menus never trigger world audio; the next in-world screen re-seats the listener)
 	m_context.audio.clear_listener();
@@ -1359,6 +1640,9 @@ void in_game_screen::apply_spawn(const hb::shared::net::world_enter_response& sp
 	{
 		m_stats.attributes[i] = static_cast<int>(spawn.stats[i]);
 	}
+	// the spell book's tooltips quote ranges computed from these stats (build_spell_book_rows), so a book built
+	// before they arrived re-binds against the real ones
+	m_spell_book_dirty = true;
 	m_stats.unspent_points = static_cast<int>(spawn.unspent_stat_points);
 	m_stats.base = static_cast<int>(spawn.stat_base);
 	m_stats.cap = static_cast<int>(spawn.stat_cap);
@@ -1372,9 +1656,10 @@ void in_game_screen::apply_spawn(const hb::shared::net::world_enter_response& sp
 	m_stats.defense_cap_pct = static_cast<int>(spawn.defense_cap_pct);
 	// WARM THE WIND-UP CLIP. An ogg is decoded whole on first use, so leaving it to the first cast pays
 	// that decode exactly when the sound is supposed to start - which is the late start. Asking for its
-	// length here forces and caches the decode, and hands back the real length for the rate math.
-	m_cast_voice_seconds = m_context.audio.sound_length_seconds(
-		sound_bindings::character(sound_bindings::character_sound::cast, m_player.look().sex));
+	// length forces and caches the decode. The length itself is not needed: the clip plays at its natural
+	// speed, not stretched to the wind-up (spells.md 4.82).
+	static_cast<void>(m_context.audio.sound_length_seconds(
+		sound_bindings::character(sound_bindings::character_sound::cast, m_player.look().sex)));
 	// time the player's swing animation + pacing to the server's authoritative swing speed, so the
 	// animation lasts exactly one swing and the client never swings faster than a hit can land
 	m_player.set_attack_swing_seconds(static_cast<double>(spawn.attack_swing_ms) / 1000.0);
@@ -1443,6 +1728,10 @@ void in_game_screen::apply_warp(const hb::shared::net::world_warp& warp)
 	// across the teleport and float over the destination when it fades in - the swap must reveal a clean scene.
 	m_damage_numbers.clear();
 	m_pending_impacts.clear();
+	m_pending_hit_sounds.clear(); // the recoils they would sound belong to bodies on the map being left
+	// ...and the beat schedules they were being anchored onto: the casts they describe happened on the map
+	// being left, and a hit for one of them can no longer arrive.
+	m_resolved_casts.clear();
 	// Same reasoning for the overhead say lines: every one of them is anchored to an entity on the map
 	// being left, and m_remote_entities has just been emptied out from under them.
 	m_say.clear();
@@ -1452,6 +1741,16 @@ void in_game_screen::apply_warp(const hb::shared::net::world_warp& warp)
 	// burning at the old map's coordinates for the rest of its life after the swap.
 	m_spells.clear();
 	m_effects.clear();
+	// ...and the wind-up whose circle was among them: a warp interrupts a cast (the server says so with
+	// cast_interrupted), and the effect handle just cleared above no longer names anything. The voice IS
+	// stopped, since a clip is not held by the effect player and would otherwise follow us across.
+	m_server_cast_seconds = 0.0;
+	m_charge_effect = invalid_effect_handle;
+	m_context.audio.stop(m_charge_voice);
+	m_charge_voice = invalid_voice_handle;
+	// ...and the ARM behind it. The server cancelled the cast on its side, so leaving the book's row lit
+	// on the new map would offer a click that has nothing armed behind it any more.
+	disarm_spell();
 #ifdef DEF_CLAUDE_TESTING
 	m_creature_spawns.clear();
 #endif
@@ -1469,6 +1768,12 @@ void in_game_screen::apply_warp(const hb::shared::net::world_warp& warp)
 	{
 		m_player_dead = false;
 		m_dialogs.close(dialog_id::revive);
+		// A STANDING RESURRECTION OFFER GOES WITH IT. The server clears the offer when the player revives by
+		// their own hand and says nothing about it (there is no "your offer is gone" message and there
+		// should not be), so this close is the only thing that takes a Yes/No off the screen of a player
+		// who is already back on their feet. close() on an unopened dialog is a no-op, so this costs
+		// nothing on an ordinary teleport.
+		m_dialogs.close(dialog_id::resurrect_offer);
 	}
 #ifdef DEF_CLAUDE_TESTING
 	const std::string previous_map = m_map_name;
@@ -1507,6 +1812,7 @@ void in_game_screen::begin_warp(const hb::shared::net::world_warp& warp)
 	if (m_player_dead)
 	{
 		m_dialogs.close(dialog_id::revive);
+		m_dialogs.close(dialog_id::resurrect_offer); // the offer dies with the death, at the fade's start
 	}
 	else
 	{
@@ -1681,7 +1987,7 @@ void in_game_screen::draw_swaying_tree(renderer& target, sprite& sheet, std::siz
 			std::min(band_top + tree_sway_band_pixels, static_cast<int>(frame.height));
 		const double band_center = (band_top + band_bottom) / 2.0;
 		const int offset = static_cast<int>(
-			std::lround(tree_sway_offset(band_center, frame.height, time, phase)));
+			std::lround(band_sway_offset(tree_sway_shape, band_center, frame.height, time, phase)));
 		sheet.draw_region_tinted(target, frame_index,
 		                         rect{0, band_top, frame.width, band_bottom - band_top},
 		                         base_x + offset, base_y + band_top, color{255, 255, 255, 255});
@@ -1953,6 +2259,90 @@ void in_game_screen::gather_object_lights()
 	}
 }
 
+void in_game_screen::gather_status_lights(double extra_seconds)
+{
+	// A TREATED BODY THAT SHINES (user, 2026-09-10, confirming that the light layer swallows Berserk at night:
+	// "It might be wise to actually add a light source to the berserk effect so it shines through"). The glow
+	// is drawn in the world pass and the light layer then multiplies the whole frame, so at night the glow is
+	// darkened along with the body under it and no strength can push it past the dark. An emitter raises that
+	// ceiling where the body stands: the pool lifts the night round the berserker and the glow reads on top.
+	// By day the sun has already filled the light layer to the top, so the pool adds nothing.
+	//
+	// AN EMITTER LIKE EVERY OTHER, declared to the one list: no bespoke pass and no compositing rules of its
+	// own. It rides the body's FADE (status_overlay_fade::light), so only the light of the record that wins its
+	// LAYER shines, and it blooms on and ebbs off with the glow, its intensity scaled by the same level.
+	// BOTH LAYERS ARE ASKED (spells.md 4.76), which is what lets an invisible berserker's pool shine: Berserk
+	// wins the treatment layer under Invisibility's veil. The veil does not dim the pool - it lights the ground
+	// round the body, not the body - so at night the faint glow still has the light it needs to read.
+	//
+	// EVERY BODY IS WALKED - other players, creatures and the local player alike - so every observer sees it.
+	//
+	// THE FLAGS ARE THE CONTRACT, stated rather than implied:
+	//   produces_shadows false - a glow round a body lights it; nothing should fall from it, and a light that
+	//                            walks with a player would swing every nearby shadow as they moved.
+	//   occludable true        - the pool takes the depth compare at the body's own row, so something standing
+	//                            IN FRONT of the berserker is not lit from behind - the reason the stamp exists.
+	//   weather_dimmed false   - it is not in the sky; an overcast does not reach it.
+	//   hard_edged false       - a soft wash with no rim; a hardened falloff would draw a disc round the body.
+	// The pool is centred `lift` px UP the body rather than at the feet, because the ellipse lies flat on the
+	// screen and a pool at the feet lights the boots and leaves the face dark - but it still COMPARES at the
+	// foot's row (depth_row_override), which is where the body stands in the sort.
+	//
+	// Phase-shifted by entity id, as the lamps are by position, so two berserkers side by side do not breathe
+	// in unison.
+	constexpr double flicker_phase_per_id = 0.37;
+	//
+	// A RETIRED CORPSE'S FADE DOES REACH IT (spells.md 4.79). The veil must not dim the pool - that light is the
+	// ground's - but a body dissolving away takes its light with it, or the last thing on the tile would be a
+	// pool round nothing. It matters only for a status that survives death, and none does today.
+	const auto push_status_light = [&](const game::entity& subject, const status_overlay_fade& fade,
+	                                   std::uint8_t corpse_alpha)
+	{
+		const status_light& light = fade.light;
+		if (!light.enabled || fade.level <= 0.0f || corpse_alpha == 0)
+		{
+			return;
+		}
+		const world_point foot = entity_render_center(subject, extra_seconds, tile_pixels);
+		light_emitter emitter;
+		emitter.world_x = foot.x;
+		emitter.world_y = foot.y - light.lift;
+		emitter.depth_row_override = foot.y / tile_pixels;
+		emitter.depth_tile_y = subject.tile_y();
+		emitter.depth_tile_x = subject.tile_x();
+		emitter.shape = light_shape::radial;
+		emitter.radius = light.radius;
+		emitter.radius_y = light.radius_y;
+		emitter.tint = light.tint;
+		emitter.intensity = static_cast<float>(light.intensity * static_cast<double>(fade.level) *
+		                                       (static_cast<double>(corpse_alpha) / entity_opaque_alpha));
+		if (light.flicker > 0.0)
+		{
+			// BRIGHTNESS ONLY - light_emitter::flicker_scale, never `intensity`, exactly as the lamps do it
+			const double phase = static_cast<double>(subject.id()) * flicker_phase_per_id;
+			emitter.flicker_scale = static_cast<float>(
+				1.0 + light.flicker * flame_noise(m_ambient_life_seconds / light.flicker_seconds + phase));
+		}
+		emitter.produces_shadows = false;
+		emitter.occludable = true;
+		emitter.weather_dimmed = false;
+		emitter.hard_edged = false;
+		m_lights.push(emitter);
+	};
+	for (const auto& remote : m_remote_entities)
+	{
+		if (remote.second.sim != nullptr)
+		{
+			const std::uint8_t corpse_alpha = corpse_alpha_of(remote.second.fade_elapsed);
+			push_status_light(*remote.second.sim, remote.second.status_fade, corpse_alpha);
+			push_status_light(*remote.second.sim, remote.second.status_veil_fade, corpse_alpha);
+		}
+	}
+	// the local body is never a retired corpse - it holds its dying pose until the revive warp
+	push_status_light(m_player, m_player_status_fade, entity_opaque_alpha);
+	push_status_light(m_player, m_player_status_veil_fade, entity_opaque_alpha);
+}
+
 void in_game_screen::gather_firefly_lights(double extra_seconds)
 {
 	// FIREFLIES EMIT. They have been DRAWN since long before the lighting rework - a bright head and a
@@ -2061,14 +2451,12 @@ void in_game_screen::build_draw_items(double extra_seconds)
 {
 	const int player_x = m_player.tile_x();
 	const int player_y = m_player.tile_y();
-	const int origin_x = m_camera.origin_x();
-	const int origin_y = m_camera.origin_y();
 	const int radius_squared = m_object_render_radius_tiles * m_object_render_radius_tiles;
 
 	// draw_item and the sort rule now live in the header - the list is shared by the shadow pass and the
-	// sprite pass, which is the whole reason it stopped being a local.
-	constexpr int streak_draw_tie = 2; // a streak draws after the object/entity on its impact tile
-	constexpr int air_draw_tie = 2;    // effects/projectiles are in the air over their tile (like a streak)
+	// sprite pass, which is the whole reason it stopped being a local. The tie values themselves moved to
+	// file scope when the overhead status aura needed the air tie too (see the constants there).
+	constexpr int streak_draw_tie = air_draw_tie; // a streak draws after the object/entity on its tile
 	std::vector<draw_item>& items = m_draw_items;
 	items.clear(); // keeps the capacity: the steady state allocates nothing
 	items.reserve(m_map_objects.size() + m_remote_entities.size() + 1);
@@ -2084,6 +2472,12 @@ void in_game_screen::build_draw_items(double extra_seconds)
 		}
 		items.push_back({live_draw_band, object.tile_y, object.tile_x, 0, &object, nullptr});
 	}
+	// ILLUSION'S APPEARANCE SWAP, resolved once for the frame (world.db 0106 `masks_identity`;
+	// reference/original/Client/Game.cpp:2097-2106). Read here rather than per entity because it is a
+	// property of the VIEWER, not of the thing being drawn - it cannot differ between two entities in one
+	// frame, and local_status_flag_active walks the local status set on every call.
+	const bool mask_identity = illusion_masks_identity();
+	std::size_t disguise_slot = 0;
 	for (const auto& remote : m_remote_entities)
 	{
 		const game::entity& other = *remote.second.sim;
@@ -2095,11 +2489,61 @@ void in_game_screen::build_draw_items(double extra_seconds)
 		items.push_back({remote.second.dead ? corpse_draw_band : live_draw_band, other.tile_y(),
 		                 other.tile_x(), 1, nullptr, &other, remote.second.is_creature,
 		                 remote.second.fade_elapsed});
+		// the status TINT rides on the body's own renderable (unlike the aura, which is a renderable of
+		// its own at tie 0): it draws over the sprite, so it belongs to the sprite's draw. Read, never
+		// resolved, here - update() advanced both layers' fades once for the whole frame.
+		resolve_status_body(items.back(), remote.second.status_fade, remote.second.status_veil_fade);
+		// EVERY OTHER PLAYER WEARS YOUR FACE. 1999 gated the substitution on
+		// `strcmp(_tmp_cName, m_cPlayerName) != 0 && _tmp_sOwnerType < 10` - "not me, and a player" - and
+		// owner type 10 is where GetNpcName's table STARTS (Game.cpp:30008, case 10 = Slime), so `< 10`
+		// is exactly "is a player". CREATURES ARE EXCLUDED, which is also the user's own wording for the
+		// spell ("makes other players look like the affected user"): a cyclops redrawn as a human would
+		// not be a disguise, it would be a different monster.
+		//
+		// "NOT ME" NEEDS NO TEST HERE. m_remote_entities holds only OTHER entities - the local body is
+		// pushed separately below - so the viewer keeps their own appearance for free, where 1999 had to
+		// compare names for it.
+		//
+		// A CORPSE IS DISGUISED TOO. 1999 swapped on the drawn tile with no regard for the dying pose,
+		// and the reason survives the port: a body on the ground is exactly as identifying as a standing
+		// one, and leaving corpses honest would let a victim read the field by counting the dead.
+		if (mask_identity && !remote.second.is_creature)
+		{
+			items.back().entity =
+				disguised_body(static_cast<const game::player&>(other), disguise_slot);
+			items.back().disguised = true;
+			++disguise_slot;
+		}
 	}
 	// the local body follows the same rule - m_player_dead is its own dead marker (mark_local_player_dead
 	// sets it; the revive warp clears it)
 	items.push_back({m_player_dead ? corpse_draw_band : live_draw_band, m_player.tile_y(),
 	                 m_player.tile_x(), 1, nullptr, &m_player});
+	resolve_status_body(items.back(), m_player_status_fade, m_player_status_veil_fade);
+	// STATUS AURAS, one renderable per drawn status per entity. They are gathered here rather than drawn
+	// with the body because each needs a tie of its OWN: a ground aura takes tie 0 - the ground/decal
+	// layer an entity (tie 1) stands in FRONT of - which is what puts the ring under the player's feet
+	// instead of over the character, while an overhead one takes the air tie so the cloud covers the head
+	// it sits on. push_status_auras picks per status.
+	m_status_auras.clear();
+	m_status_statics.clear();
+	for (const auto& remote : m_remote_entities)
+	{
+		if (remote.second.sim == nullptr)
+		{
+			continue;
+		}
+		// HOW MUCH OF THE BODY IS THERE for its rings and sparks (spells.md 4.79): the veil's alpha, exactly as the
+		// veil scales the body's treatment, times a retired corpse's fade
+		const std::uint8_t fade_alpha = static_cast<std::uint8_t>(
+			(static_cast<int>(status_body_alpha_of(remote.second.status_veil_fade)) *
+			 static_cast<int>(corpse_alpha_of(remote.second.fade_elapsed))) /
+			static_cast<int>(entity_opaque_alpha));
+		push_status_auras(*remote.second.sim, !remote.second.is_creature, remote.second.statuses,
+		                  remote.second.dead ? corpse_draw_band : live_draw_band, fade_alpha, items);
+	}
+	push_status_auras(m_player, true, m_player_statuses, m_player_dead ? corpse_draw_band : live_draw_band,
+	                  status_body_alpha_of(m_player_status_veil_fade), items);
 	// ground items: only the TOP (highest z) item per tile is drawn; the rest are buried under it. tie 0
 	// (like a ground decal) so an entity (tie 1) on the same tile stands in front of it.
 	std::unordered_map<std::uint32_t, const ground_item*> ground_tops; // packed (x<<16|y) -> top item
@@ -2124,7 +2568,7 @@ void in_game_screen::build_draw_items(double extra_seconds)
 		draw_item d;
 		d.tile_y = gi->tile_y;
 		d.tile_x = gi->tile_x;
-		d.tie = 0;
+		d.tie = ground_draw_tie;
 		d.ground = gi;
 		items.push_back(d);
 	}
@@ -2161,7 +2605,7 @@ void in_game_screen::build_draw_items(double extra_seconds)
 		d.tile_x = static_cast<int>(std::floor(world_x / tile_pixels));
 		// a ground-level instance sorts with the decals (tie 0) so the entity standing on the tile draws
 		// IN FRONT of it - an effect at a caster's own feet must not cover the caster
-		d.tie = m_effects.world_sprite_ground_level(e) ? 0 : air_draw_tie;
+		d.tie = m_effects.world_sprite_ground_level(e) ? ground_draw_tie : air_draw_tie;
 		d.effect_index = static_cast<int>(e);
 		items.push_back(d);
 	}
@@ -2215,7 +2659,15 @@ void in_game_screen::build_draw_items(double extra_seconds)
 			continue; // only a player wears anything separable from its own art
 		}
 		const std::vector<panel_item>* equipped = nullptr;
-		if (item.entity == &m_player)
+		// THE DISGUISE BRANCH COMES FIRST, and it has to: a stand-in body keeps the real player's id (the
+		// pose was copied wholesale), so the lookup below would find them and hand back the very gear the
+		// swap exists to hide - a crowd with your face wearing their own armour. 1999 had this for free,
+		// because its four packed appearance values WERE the equipment; ours are two systems and both
+		// halves have to be replaced.
+		//
+		// LIVE, like the look - see disguised_body for why we do not snapshot. A victim who swaps armour
+		// mid-illusion re-dresses the whole crowd on the next frame.
+		if (item.disguised || item.entity == &m_player)
 		{
 			equipped = &m_equipped_items;
 		}
@@ -2262,6 +2714,689 @@ void in_game_screen::build_draw_items(double extra_seconds)
 	}
 }
 
+//=============================================================================
+// STATUS AURAS (design/plans/spells.md 4.39, spell_rendering.md D.4)
+//
+// The 1999 successor's idiom, copied deliberately: CheckActiveAura is stateless - no instance, no
+// registry, no lifetime - and blits at the entity's CURRENT position from a global frame counter. Three
+// consequences fall out of that shape rather than being handled:
+//
+//   - it follows a walking entity for free, because there is nothing to move;
+//   - warp, death and leaving view need no code at all, because the status set is a field of the entity
+//     record and dies with it (the aura leak D.4 exists to design out cannot happen);
+//   - it loops for as long as the server says the status is on, with no "loop until stopped" lifetime
+//     to invent - the only thing that ends it is the next entity_status_effects.
+//
+// The counter being GLOBAL is also deliberate: ten shielded players pulse in unison, which reads as one
+// status rather than ten and costs nothing.
+//=============================================================================
+
+const in_game_screen::status_aura_art* in_game_screen::aura_art_of(const std::string& display_id,
+                                                                   std::string_view& out_key)
+{
+	if (const auto found = m_status_aura_art.find(display_id); found != m_status_aura_art.end())
+	{
+		out_key = found->first;
+		// frame_count 0 is the NEGATIVE memo (see below) - a key effects.json does not carry, remembered
+		// so the failed lookup and its warning happen once rather than sixty times a second
+		return found->second.frame_count > 0 ? &found->second : nullptr;
+	}
+	// FIRST SIGHT OF THIS AURA. Everything about it is read out of effects.json exactly once - the frame
+	// window, the pace and the blend - because every one of those lookups is keyed by string and
+	// allocates, and this would otherwise run per aura per entity per frame.
+	status_aura_art art;
+	int frame_start = -1;
+	int frame_count = -1;
+	m_effects.window_of(display_id, frame_start, frame_count);
+	if (frame_start < 0 || frame_count <= 0)
+	{
+		// effects.json does not carry this key. Draw nothing rather than guess at a sheet - but SAY SO
+		// once: a status whose art key is mis-authored is otherwise indistinguishable on screen from a
+		// status that correctly has no aura, and that is exactly the silent-content failure to avoid.
+		hb::log::warning("status aura: no effect '{}' in effects.json - that status draws no aura",
+		                 display_id);
+		art.frame_count = 0;
+		const auto refused = m_status_aura_art.emplace(display_id, art);
+		out_key = refused.first->first;
+		return nullptr;
+	}
+	art.frame_start = frame_start;
+	art.frame_count = frame_count;
+	art.frame_ms = std::max(1.0, m_effects.frame_ms(display_id));
+	art.blend = m_effects.default_blend(display_id);
+	// The sheet itself, loaded once. preload_lights already pulled in every effect that authors a light
+	// block (which today is every aura sheet), but an aura on an unlit sheet would otherwise never draw:
+	// draw_frame is a silent no-op for art that was never loaded.
+	m_effects.preload(display_id, m_context.target, m_context.archives);
+	// WHERE IT SITS, and it is a FLOOR rather than a re-placement: a sheet whose ink already reaches the
+	// ground line keeps its authored height exactly, and only one that floats entirely above it is pulled
+	// down onto it. Measured here, once, for the same reason the frame window is - it walks the sheet's
+	// frame table, and this function is the only place that is not per aura per entity per frame.
+	//
+	// WHY A FLOOR AND NOT AN ALIGNMENT. These pivots are 1999's, recovered verbatim, and the original
+	// applied a SECOND per-sheet offset on top of them at aura draw time (CheckActiveAura,
+	// reference/original/Client/Game.cpp:42095). Deriving that offset beats transcribing it, and the
+	// original's own numbers are what says so - measured against all three sheets it names, the floor
+	// lands the ring within a few pixels of where 1999 put it (design/plans/spells.md 4.43).
+	//
+	// A FLOOR rather than an alignment because the two are not the same claim. An alignment asserts where
+	// every aura belongs and would sink a sheet that already reaches the ground; a floor asserts only that
+	// no aura may hover entirely ABOVE the tile its owner stands on, which is the one thing that is always
+	// wrong. So a sheet authored to stand on the ground keeps its height untouched and a sheet that floats
+	// is pulled down to it - which is exactly the split the reported fault had: summon_swirl's ink ran
+	// -65..-18, never reaching the ground at all, and read as the "one tile up, behind the player" the
+	// user saw on Arrow Protection.
+	int ink_top = 0;
+	int ink_bottom = 0;
+	if (m_effects.frame_extent_y(display_id, art.frame_start, art.frame_count, ink_top, ink_bottom))
+	{
+		art.ink_bottom = ink_bottom;
+		art.ground_offset_y = std::max(0, aura_ground_line - ink_bottom);
+		hb::log::debug("status aura '{}': ink {}..{} in anchor space, ground offset +{}", display_id,
+		               ink_top, ink_bottom, art.ground_offset_y);
+	}
+	// AND WHERE IT SITS ACROSS, which the ground line alone could never fix: the floor above solved one
+	// axis and left every sheet exactly where its pivots put it horizontally, which for two of these three
+	// is a long way off to the left of the entity. Same method as the floor - derive it, then check the
+	// derivation against the numbers 1999 authored by hand (CheckActiveAura,
+	// reference/original/Client/Game.cpp:42095, which adds a per-sheet (x, y) to the SAME anchor our
+	// entity_render_center is):
+	//
+	//   sheet          ink x, anchor space   derived   1999's authored x
+	//   fire_ring         -100 .. -51          +75            +75
+	//   spin_slash        -120 .. -81         +100           +101
+	//   summon_swirl       -22 ..  21           +0             +0
+	//
+	// Three sheets, and the worst disagreement is a single pixel - so the rule IS what the original was
+	// doing by hand, and summon_swirl is the control that proves it: the one sheet 1999 gave no x offset
+	// is the one this derives nothing for, and it is the one the user confirmed already looked right.
+	// (Truncating division, deliberately: it lands 75/100/0 against 75/101/0, where rounding away from
+	// zero would land 76/101/1 and miss two of the three instead of one.)
+	int ink_left = 0;
+	int ink_right = 0;
+	if (m_effects.frame_extent_x(display_id, art.frame_start, art.frame_count, ink_left, ink_right))
+	{
+		art.center_offset_x = -(ink_left + ink_right) / aura_center_divisor;
+		hb::log::debug("status aura '{}': ink {}..{} across in anchor space, centre offset {:+}", display_id,
+		               ink_left, ink_right, art.center_offset_x);
+	}
+	const auto inserted = m_status_aura_art.emplace(display_id, art);
+	out_key = inserted.first->first;
+	return &inserted.first->second;
+}
+
+void in_game_screen::push_status_auras(const hb::shared::game::entity& subject, bool is_player,
+                                       std::span<const hb::shared::net::active_status_entry> statuses,
+                                       int band, std::uint8_t fade_alpha, std::vector<draw_item>& items)
+{
+	for (const hb::shared::net::active_status_entry& live : statuses)
+	{
+		// THE WHOLE REASON THE STATUS CACHE EXISTS. entity_status_effects carries a bare integer; only
+		// the cache can say what it is, and a miss means the resource has not been delivered yet - so
+		// nothing is drawn rather than a guessed sheet.
+		const hb::shared::net::status_effect_cache_row* row = m_context.content.status_effect_of(
+			live.status_effect_id);
+		if (row == nullptr)
+		{
+			continue; // unknown to the cache - the resource has not been delivered yet
+		}
+		// THE AUTHORED PRESENTATION, read from data/statuses.json by the SAME internal_name the tint and
+		// the loc strings use. It is looked up BEFORE the sheet is chosen rather than after, because it
+		// can now decide WHICH sheet as well as where that sheet hangs.
+		const status_overlay* authored = m_status_overlays.find(row->internal_name);
+		// STATIC ELECTRICITY rides the same record and is gathered in this same walk rather than a second pass
+		// over the status set - but it is not an aura and takes no draw_item: it draws after the light layer
+		// (draw_status_statics). A corpse carries none; a body that has stopped moving has stopped crackling.
+		if (authored != nullptr && authored->has_static && band != corpse_draw_band)
+		{
+			m_status_statics.push_back(status_static_draw{&subject, is_player, &authored->static_charge,
+			                                              static_cast<double>(fade_alpha) / entity_opaque_alpha});
+		}
+		// THE SERVER'S SHEET WINS AND THE CLIENT'S ONLY FILLS A BLANK - see status_overlay::aura_effect.
+		// `status_effects.display_id` stays authoritative: an authored sheet is consulted ONLY where that
+		// column is empty, so no client record can ever move an aura the server named. It exists because
+		// SQL deliberately seeded five statuses blank and recorded that picking a sheet for them was a
+		// client question (spells.md 4.53), and this is the line where the client answers it.
+		const std::string& sheet_id = !row->display_id.empty() ? row->display_id
+		                              : authored != nullptr   ? authored->aura_effect
+		                                                      : row->display_id;
+		if (sheet_id.empty())
+		{
+			continue; // a status that authors no aura on either side - still the common case
+		}
+		std::string_view key;
+		const status_aura_art* art = aura_art_of(sheet_id, key);
+		if (art == nullptr)
+		{
+			continue;
+		}
+		// GROUND, OVERHEAD OR BODY. A status with no record is ground, so nothing that already worked
+		// moves. GROUND and BODY resolve to the SAME position and differ only in the tie below - see
+		// status_aura_anchor.
+		const status_aura_anchor anchor = authored != nullptr ? authored->aura_anchor
+		                                                     : status_aura_anchor::ground;
+		const bool overhead = anchor == status_aura_anchor::overhead;
+		const bool over_entity = anchor != status_aura_anchor::ground;
+		draw_item d;
+		d.draw_band = band; // the body's own plane, so the ring never floats out from under a corpse
+		d.tile_y = subject.tile_y();
+		d.tile_x = subject.tile_x();
+		// a ring is a decal the entity (tie 1) stands in FRONT of; a cloud on the head is in the air over
+		// the tile and covers it, exactly as 1999 drew it last in the character pass. BODY takes the air
+		// tie too, and that tie is the ONLY thing it takes: sparks and flames are placed exactly where a
+		// ring would be and simply draw over the entity rather than behind it.
+		d.tie = over_entity ? air_draw_tie : ground_draw_tie;
+		d.aura_index = static_cast<int>(m_status_auras.size());
+		items.push_back(d);
+		// WHERE IT HANGS, resolved here rather than in aura_art_of because only the overhead rule needs
+		// the entity: it puts the sheet's lowest ink on the top of THIS entity's own silhouette, so one
+		// sheet lands at a different height on a player and on something twice its size. That is our
+		// derivation of what 1999 hand-typed - it hung the cloud at sY + 120 - _iAttackerHeight[type]
+		// (CheckActiveAura2, Client/Game.cpp:42148-42152), a per-owner-type height table. Measured
+		// against it: the player body is pivot_y -56 (Wm.pak sprite 0), the cloud's lowest ink is -136,
+		// so this derives +80 where the original authored +85 - a 5 px disagreement, the same order as
+		// the ground floor's worst (it derives 34/137/103 against 1999's 35/135/107 on the three ward
+		// sheets). Measured off the CURRENT animation frame, so the cloud rides the head as the entity
+		// moves rather than hovering at a fixed height above a bobbing body.
+		//
+		// BODY TAKES THE GROUND BRANCH, which is the whole of what makes it cheap: it is a ground aura in
+		// every respect except the tie above, so `overhead` and not `over_entity` is the right test here
+		// and the two must not be collapsed. `fire_flames_smoke` is the case that exercises it - 1999's
+		// pivots float its ink at -140..-44, entirely clear of the tile, so the ground FLOOR pulls it down
+		// +60 to -80..+16 and the flames stand on the ground and rise past the head. The floor was written
+		// for the ward rings and this is the first new sheet to need it since.
+		const int offset_y = overhead ? m_hitmask.silhouette_top(subject, is_player) - art->ink_bottom
+		                              : art->ground_offset_y;
+		// AND ITS COLOUR-MOD, from the same authored record. Absent on all but the ward that shares its
+		// sheet with another (statuses.json `aura_tint`), so nothing that already drew moves a pixel.
+		std::optional<color> tint;
+		if (authored != nullptr && authored->has_aura_tint)
+		{
+			tint = authored->aura_tint;
+		}
+		m_status_auras.push_back(status_aura_draw{&subject, art, key, offset_y, tint, fade_alpha});
+	}
+}
+
+void in_game_screen::draw_status_aura(renderer& target, const draw_item& item, double extra_seconds)
+{
+	const status_aura_draw& aura = m_status_auras[static_cast<std::size_t>(item.aura_index)];
+	if (aura.subject == nullptr || aura.art == nullptr || aura.alpha == 0)
+	{
+		return;
+	}
+	// THE GLOBAL CLOCK, not a per-entity one - see m_status_aura_seconds. The modulo is taken in 64-bit
+	// because this counter runs for the whole session and a 32-bit millisecond count is only 24 days.
+	const auto elapsed_ms = static_cast<std::int64_t>(m_status_aura_seconds * milliseconds_per_second);
+	const auto step = static_cast<std::int64_t>(elapsed_ms / aura.art->frame_ms);
+	const int frame = aura.art->frame_start +
+	                  static_cast<int>(step % static_cast<std::int64_t>(aura.art->frame_count));
+	// the entity's LIVE interpolated foot point, the same one its body is drawn at, so the ring slides
+	// with a walking player instead of snapping tile to tile
+	const world_point center = entity_render_center(*aura.subject, extra_seconds, tile_pixels);
+	// PLACED AND CENTRED ON THE ENTITY, by the horizontal offset measured for this sheet (aura_art_of)
+	// and the vertical one resolved for this entity (push_status_auras) - both applied to every frame
+	// alike, so the sheet's per-frame pivots, which ARE its animation path, still play unaltered and only
+	// the whole animation has moved. The camera transform is strictly 1:1 world px to target px (camera.h
+	// set_viewport), so these world nudges are exactly that many screen pixels at every zoom.
+	// The authored colour-mod rides as draw_frame's own tint_override - the same argument a spell layer
+	// uses to tint a shared effect, which is exactly this case: two wards, one ring, told apart by hue.
+	// An unset optional is "the sheet's own colour", so every other aura takes the untouched path.
+	// AT THE BODY'S OWN FADE (status_aura_draw::alpha, spells.md 4.79): an invisible body's ring dissolves with
+	// the body instead of standing at full strength round a figure the eye can barely find.
+	m_effects.draw_frame(target, m_camera, aura.effect_id, frame, center.x + aura.art->center_offset_x,
+	                     center.y + aura.offset_y, aura.art->blend, aura.tint, aura.alpha);
+}
+
+//=============================================================================
+// STATIC ELECTRICITY ON A BODY (statuses.json "static"; static_electricity.h for the shape itself)
+//
+// WHY IT DRAWS AFTER THE LIGHT LAYER AND NOT IN THE DEPTH-SORTED PASS. The world pass is multiplied by the
+// light layer once it is finished, so anything drawn in it comes out only as bright as the light over it
+// allows: a gold spark under the moon's fill (about 56, 68, 100) lands near (56, 53, 18), a dull olive smear
+// on a dark body. Drawn AFTER that multiply it is added to the finished frame at full strength, at noon and
+// at midnight alike - and nothing else moves: the body under it stays exactly as dark as the night made it.
+// The opposite trap is the weather strike's: light drawn INTO the light layer is capped by a daylit frame
+// that is already full, and vanishes at noon. This is neither of those.
+//
+// WHAT LEAVING THE SORTED PASS COSTS, and how it is paid. That pass is what occludes, so a spark drawn over
+// the finished frame would draw over a wall standing in front of the body. The depth stamp answers exactly
+// that question, so each body's sparks run through the same depth compare the lit effects' cores use, at
+// the body's own row: a nearer sprite cuts them and the body itself does not. On a backend with no depth
+// compare they draw uncut, which is the degradation every effect core already takes there.
+//=============================================================================
+
+void in_game_screen::draw_status_statics(renderer& target, double extra_seconds, bool depth_lit_wanted,
+                                         int depth_view_tile_y)
+{
+	// A floor on the measured height, for art the hit masks cannot resolve - silhouette_top then returns a
+	// safe default that can sit at the foot, and static over a body with no height would draw nothing at all.
+	constexpr double min_body_height = tile_pixels;
+	const double seconds = m_status_aura_seconds + extra_seconds;
+	for (const status_static_draw& crackle : m_status_statics)
+	{
+		if (crackle.subject == nullptr || crackle.spec == nullptr || crackle.strength <= 0.0)
+		{
+			continue;
+		}
+		const world_point foot = entity_render_center(*crackle.subject, extra_seconds, tile_pixels);
+		// silhouette_top is NEGATIVE above the foot, so the height is its negation - measured off the current
+		// animation frame, so the web follows a body that crouches or rears
+		const double body_height =
+			std::max(min_body_height,
+			         -static_cast<double>(m_hitmask.silhouette_top(*crackle.subject, crackle.is_player)));
+		const bool depth_lit =
+			depth_lit_wanted
+			&& target.begin_depth_lit(
+				static_cast<float>(depth_row_biased(foot.y / tile_pixels, depth_view_tile_y)), pool_depth_softness);
+		m_static_electricity.draw(target, m_camera, *crackle.spec, foot, body_height, crackle.subject->id(),
+		                          seconds, crackle.strength);
+		if (depth_lit)
+		{
+			target.end_depth_lit();
+		}
+	}
+}
+
+//=============================================================================
+// STATUS BODY OVERLAYS (design/plans/spells.md 4.47 for the tint, 4.50 items 18 and 20 for the
+// additive treatments, 4.53 for the rule that every status must author one)
+//
+// The aura above draws a ring UNDER the entity; this tints the entity itself. The two are different
+// mechanisms and coexist deliberately: a warded, chilled player carries a ring at their feet and a blue
+// cast over their armour.
+//
+// ONE PATH, A HANDFUL OF KNOBS. A record in statuses.json authors a DRAW MODEL, its numbers, a body
+// alpha and a ripple, and every treatment built so far is a point in that space rather than its own
+// mechanism (status_overlays.h has the models; this note is stale the moment it disagrees with them):
+//
+//   chilled / poisoned      `replace`, opaque body      an affliction the body has GONE, by per-channel
+//   inhibited / holds                                   offsets applied to its own pixels
+//   berserk                 `composite`, opaque body    a power-up glowing out of the armour, the art's
+//                                                       own light added back over itself
+//   invisible               `translucent`, FAINT body   no colour at all - a body held steady at 120/255,
+//                                                       its rows rippling (4.80), and no shadow
+//
+// TWO LAYERS, AND ONLY ONE OF THEM BLENDS (spells.md 4.76; status_overlays.h, status_body_layer). The first
+// four resolve ONE winner by priority, exactly as 4.53 built it - Berserk against Chilled is still one look.
+// `translucent` is resolved apart, as a VEIL over whichever of them won, because Invisibility is the one
+// treatment with no colour to fight over: an ally watching an invisible berserker sees the glow, the pool
+// of light and any static or aura, all of it faint. Enemies see none of it because the server never streams
+// them the body (concealed_from_viewer); the client's whole part is the layering.
+//
+// HOW THE VEIL MEETS A TREATMENT: IT DISSOLVES THE TREATED BODY AS A WHOLE. The body is drawn at the veil's
+// alpha and the treatment is scaled by the SAME alpha - the self-composite's added sheen, the `replace`
+// offsets, a flat colour - so on screen it is ground * (1 - a) + a * (treated body): the berserk look at
+// exactly the faintness Invisibility gives any body. The alternative, a sheen left at
+// full over a faint body, adds the armour's own highlights straight on to the ground - an invisible
+// berserker would read almost as solid as a visible one, and stacking a buff would quietly undo the
+// translucency the user signed off at 120. The status LIGHT is the deliberate exception and stays at full:
+// it lights the ground round the body rather than the body, and at night it is what keeps the faint glow
+// readable. The body's RINGS AND SPARKS are no exception (4.79): they are the body's, and fade with it too.
+// (A treatment's OWN body_alpha, which no record authors today, still does not scale its own
+// treatment - see the body draw. Only the veil does.)
+//
+// TWO ADDITIONS RIDE A RECORD WITHOUT BEING A MODEL. A LIGHT (berserk) is declared as an emitter by
+// gather_status_lights, so its glow is not buried by the light layer's multiply at night; STATIC ELECTRICITY
+// (electrocuted) is procedural bolts drawn after that multiply by draw_status_statics. Neither touches the
+// body's own pixels, and electrocuted no longer authors a model at all.
+//
+// The additive blend is why Berserk reaches "armor included" convincingly: an ALPHA wash strong enough
+// to read as orange on dark plate also flattens the plate, because it replaces the sprite's own pixels
+// in proportion to its alpha. An additive one adds to them, so every highlight the armour art carries
+// survives and the whole piece simply moves toward the hue. Same silhouette bake, same call, one flag.
+//
+// It is one extra draw_silhouette per afflicted entity - the primitive already stamps the body AND every
+// worn piece in one flat colour, from a white coverage-alpha bake, which is a colour OVERLAY and not a
+// multiply. The depth stamp calls it every frame already, so the bakes are warm and this is a second
+// call into a hot cache rather than new work.
+//
+// WHAT IT COVERS, and the one thing it does not: body + every worn piece. HAIR IS NOT IN IT - the
+// silhouette is baked off the body sheet and the equipment paks, and hair is a third layer with no bake
+// of its own. That happens to match 1999, which recoloured the body sprite alone (Game.cpp:8630-8632)
+// and left mantle, hair, boots and hands untouched. Reaching the gear at all is our own improvement, so
+// the divergence runs the other way from the usual one.
+//=============================================================================
+
+void in_game_screen::advance_status_overlay(
+	std::span<const hb::shared::net::active_status_entry> statuses, std::uint32_t revision,
+	std::chrono::steady_clock::time_point received_at, status_body_layer layer, bool dead,
+	status_overlay_fade& fade, double step_seconds) const
+{
+	const status_overlay* winner = nullptr;
+	const hb::shared::net::active_status_entry* winning_entry = nullptr;
+	for (const hb::shared::net::active_status_entry& live : statuses)
+	{
+		// the same resolution the aura makes, and for the same reason: the wire carries a bare integer,
+		// and a cache miss means the resource has not arrived yet - so draw nothing rather than guess
+		const hb::shared::net::status_effect_cache_row* row =
+			m_context.content.status_effect_of(live.status_effect_id);
+		if (row == nullptr || row->internal_name.empty())
+		{
+			continue;
+		}
+		const status_overlay* authored = m_status_overlays.find(row->internal_name);
+		if (authored == nullptr || !authored->treats_body() || authored->layer() != layer)
+		{
+			// the common case: a status that leaves the entity's own pixels alone. TREATS_BODY rather
+			// than a bare alpha test, so a status that only makes the body translucent still competes. And a
+			// record on the OTHER layer is no rival at all (status_body_layer): Invisibility never takes the
+			// treatment from Berserk, and Berserk never takes the veil from Invisibility.
+			continue;
+		}
+		// HIGHEST PRIORITY WINS OUTRIGHT - see status_overlays.h. Strictly greater, so a tie keeps the
+		// one the server listed first rather than the last one scanned.
+		if (winner == nullptr || authored->priority > winner->priority)
+		{
+			winner = authored;
+			winning_entry = &live;
+		}
+	}
+
+	// WHERE THE FADE IS HEADING. 1 while a tinting status is on the entity, 0 once none is - and, while
+	// one is, the tail of its own countdown, so a status that runs out has already ebbed to nothing by
+	// the time it ends instead of starting to ebb afterwards.
+	double target = 0.0;
+	if (winner != nullptr && winning_entry != nullptr)
+	{
+		// ADOPT THE WINNER'S COLOUR AND ITS RAMPS. On a swap the level is deliberately NOT reset: two
+		// statuses handing over should change hue, not blink through transparent.
+		fade.overlay = winner->overlay;
+		// AND ITS BLEND AND ITS TRANSLUCENCY. The whole body treatment travels together, because they are
+		// one look: an additive glow at an alpha record's translucency, or the reverse, is neither status.
+		// ONE record wins EACH LAYER. 4.53 accepted that an invisible berserker read as invisible and not as
+		// a blend ("more of a trade off instead of a real issue"); 4.76 took that back for Invisibility alone,
+		// which is why the veil is resolved by a second call rather than competing here. Within a layer the
+		// priorities still pick the winner.
+		fade.model = winner->model;
+		fade.offset_r = winner->offset_r;
+		fade.offset_g = winner->offset_g;
+		fade.offset_b = winner->offset_b;
+		fade.casts_shadow = winner->casts_shadow;
+		fade.body_alpha = winner->body_alpha;
+		// AND ITS RIPPLE (spells.md 4.80). It carries no phase to disturb on a swap - it waves on the ambient
+		// clock - so a veil handing over changes how far the rows move and never jumps them to a new point.
+		fade.ripple = winner->ripple;
+		// AND ITS LIGHT, for the same reason: it is part of the look, and it has to outlive the status so the
+		// pool ebbs with the glow rather than going out under it.
+		fade.light = winner->light;
+		fade.priority = winner->priority;
+		fade.fade_in_seconds = winner->fade_in_seconds;
+		fade.fade_out_seconds = winner->fade_out_seconds;
+		// RE-SEED THE DEADLINE ONLY WHEN THE SERVER SPOKE, or when a different status took over. Any
+		// other frame just READS it - which is the whole reason a copy exists: entity_status_effects
+		// arrives on CHANGE, so its remaining_ms is a snapshot and re-reading it every frame would freeze
+		// the tail at whatever it said when it landed.
+		//
+		// AN ABSOLUTE DEADLINE, not a per-frame subtraction. This used to be `-= step_seconds`, and that
+		// is the hang bug status_icon_bar.h documents: `step_seconds` is the FIXED 60 Hz simulation step
+		// and application.cpp caps the catch-up at 5 of them per rendered frame, then throws the rest of
+		// the accumulator away - so a 5-second stall advanced this tail by 83 ms and a chill would fade
+		// late by nearly the whole stall. The deadline does not notice a stall at all.
+		if (fade.seeded_revision != revision || fade.status_id != winning_entry->status_effect_id)
+		{
+			fade.seeded_revision = revision;
+			fade.status_id = winning_entry->status_effect_id;
+			// 0 on the wire means "no duration" - a status that holds until it is removed
+			fade.timed = winning_entry->remaining_ms > 0;
+			fade.expires_at = received_at + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+				std::chrono::duration<double>(static_cast<double>(winning_entry->remaining_ms) /
+			                                  milliseconds_per_second));
+		}
+		const double remaining_seconds =
+			fade.timed ? std::max(0.0, std::chrono::duration<double>(
+			                               fade.expires_at - std::chrono::steady_clock::now())
+			                               .count())
+			           : -1.0;
+		target = remaining_seconds < 0.0
+			         ? 1.0 // no countdown: hold at full and let the removal drive the ebb
+			         : std::min(1.0, remaining_seconds / std::max(min_status_fade_seconds,
+			                                                     fade.fade_out_seconds));
+	}
+
+	// ONE LINE FOR BOTH ENDINGS. A scheduled expiry walks `target` down at exactly the fall rate, so the
+	// level tracks it; an early removal drops `target` to 0 in one frame and the level eases down at the
+	// same rate from wherever it had reached. Neither needs a case of its own.
+	const double rate_seconds = target > static_cast<double>(fade.level)
+		                            ? std::max(min_status_fade_seconds, fade.fade_in_seconds)
+		                            : std::max(min_status_fade_seconds, fade.fade_out_seconds);
+	const double step = step_seconds / rate_seconds;
+	const double level = static_cast<double>(fade.level);
+	fade.level = static_cast<float>(std::clamp(
+		level + std::clamp(target - level, -step, step), 0.0, 1.0));
+	// A DEAD BODY SHOWS ONLY WHAT IT WAS SENT (spells.md 4.79: "statuses should all clear on death"). The server
+	// sheds every status at death except one flagged to persist, and announces the set that survives - so on a
+	// corpse a layer whose status has left that set is dropped HERE, at once, rather than ebbing: no tint, veil,
+	// ripple or light is left standing on a body through a fade the server never asked for. A status that
+	// survived is still in the set, still wins, and draws as it did; nothing here needs to know which ones may.
+	if (winner == nullptr && (dead || fade.level <= 0.0f))
+	{
+		fade = status_overlay_fade{}; // ebbed out, or on a corpse, with nothing on the entity: "never had one"
+	}
+}
+
+color in_game_screen::status_tint_of(const status_overlay_fade& fade)
+{
+	if (fade.overlay.a == 0 || fade.level <= 0.0f)
+	{
+		return color{0, 0, 0, 0};
+	}
+	color tint = fade.overlay;
+	tint.a = static_cast<std::uint8_t>(std::lround(static_cast<float>(fade.overlay.a) * fade.level));
+	return tint;
+}
+
+void in_game_screen::status_offsets_of(const status_overlay_fade& fade, int& out_r, int& out_g,
+                                       int& out_b)
+{
+	if (fade.level <= 0.0f)
+	{
+		out_r = 0;
+		out_g = 0;
+		out_b = 0;
+		return;
+	}
+	// the same arithmetic status_overlay::scaled_offsets does, against the FADE's copy of the triple -
+	// the record is gone by the time an ebb finishes, which is exactly why the fade holds its own copy
+	const float scale = fade.level * static_cast<float>(fade.overlay.a) / 255.0f;
+	out_r = static_cast<int>(std::lround(static_cast<float>(fade.offset_r) * scale));
+	out_g = static_cast<int>(std::lround(static_cast<float>(fade.offset_g) * scale));
+	out_b = static_cast<int>(std::lround(static_cast<float>(fade.offset_b) * scale));
+}
+
+std::uint8_t in_game_screen::status_body_alpha_of(const status_overlay_fade& fade)
+{
+	if (fade.body_alpha >= opaque_body_alpha || fade.level <= 0.0f)
+	{
+		return opaque_body_alpha;
+	}
+	// OPAQUE EASED TOWARD THE AUTHORED VALUE by the fade level - level 0 is a solid body, level 1 the
+	// authored translucency. It rides the SAME ramp the colour does rather than a second one, so a status
+	// arriving dissolves the body in step with its glow blooming on; two clocks would let one finish
+	// first and the body would flicker solid under a half-faded glow.
+	//
+	// AND THEN IT HOLDS (spells.md 4.80: "Invisibility should be a steady fade"). Nothing modulates it once the
+	// fade has landed. The alpha shimmer that rode this value read as the body fading in and out however it was
+	// tuned; the shimmer is now a ripple of the body's rows (status_ripple), and visibility never moves.
+	const double faded = static_cast<double>(opaque_body_alpha) -
+	                     static_cast<double>(opaque_body_alpha - fade.body_alpha) * static_cast<double>(fade.level);
+	return static_cast<std::uint8_t>(
+		std::lround(std::clamp(faded, 0.0, static_cast<double>(opaque_body_alpha))));
+}
+
+void in_game_screen::resolve_status_body(draw_item& item, const status_overlay_fade& treatment,
+                                         const status_overlay_fade& veil)
+{
+	// THE TREATMENT'S LOOK: colour, model and offsets come from the winning treatment alone - the veil authors
+	// no colour, by the definition of its model.
+	item.status_tint = status_tint_of(treatment);
+	item.status_tint_mode = treatment.model;
+	status_offsets_of(treatment, item.status_offset_r, item.status_offset_g, item.status_offset_b);
+	// EITHER LAYER CAN TAKE THE SHADOW AWAY. An invisible berserker casts none, exactly as an invisible body
+	// does: the shadow is the one part of a character that a translucency cannot fade.
+	item.status_casts_shadow = treatment.casts_shadow && veil.casts_shadow;
+	// BOTH LAYERS' ALPHAS MULTIPLY into the body's, and the veil's share rides apart - it is the one that
+	// also scales the treatment at the draw, so the treated body dissolves as a whole (the note above
+	// advance_status_overlay).
+	item.status_veil_alpha = status_body_alpha_of(veil);
+	item.status_body_alpha = static_cast<std::uint8_t>(
+		(static_cast<int>(status_body_alpha_of(treatment)) * static_cast<int>(item.status_veil_alpha)) /
+		static_cast<int>(opaque_body_alpha));
+	// THE VEIL'S RIPPLE, grown in on the veil's own level (spells.md 4.80), so it waves a body only as far as the
+	// body has dissolved. Level 0 leaves a reach of 0, which is disabled.
+	item.status_veil_ripple = veil.ripple;
+	item.status_veil_ripple.pixels = veil.ripple.pixels * veil.level;
+}
+
+//=============================================================================
+// THE STATUS KEY AUDIT (see in_game_screen.h, audit_status_key_bindings).
+//
+// TWO CLIENT TABLES ARE KEYED ON A STATUS'S internal_name and neither can detect its own typo:
+//
+//   data/statuses.json  the body treatment - what the status does to the entity's pixels.
+//   status_icon_bar     the icon binding  - which symbol the owner's own plate carries.
+//
+// Both are LOOKUPS BY NAME, and in both a miss is a legitimate answer. It stays legitimate even now that
+// the icon table is complete: ten of the eighteen statuses author no body treatment (measured off this
+// very audit's boot line, 2026-09-08 - 8 authored treatments against 18 cached statuses), so a key that
+// matches nothing produces exactly the pixels a status nobody has authored produces, and no amount of
+// care at the lookup site can tell the two apart. The check has to run the other way round, and it has
+// to be told what the real names are - which is what the content cache holds.
+//
+// The icon half of that sentence used to read "two deliberately carry no icon" and no longer holds -
+// every status world.db seeds is bound (status_icon_bar's table). That makes the audit MORE useful, not
+// less: with no legitimate icon gaps left, any icon miss it reports is now unambiguously a fault.
+//
+// THIS IS NOT HYPOTHETICAL. statuses.json authored invisibility's translucency under `invisibility`; the
+// status is `invisible`. The `translucent` model, the alpha, the dropped shadow and the fades were all
+// correct and it shipped drawing a completely solid body, because nothing ever reached the record. One
+// warning at boot would have ended that on the first run.
+//=============================================================================
+
+void in_game_screen::audit_status_key_bindings()
+{
+	// THE CACHE IS THE AUTHORITY and it arrives over the wire, so this waits for it rather than assuming
+	// it. An empty catalogue is "not delivered yet", not "no statuses exist", and auditing against one
+	// would report every key in both tables as broken - the loudest possible way to be wrong.
+	if (m_context.content.status_effect_count() == 0)
+	{
+		return;
+	}
+	m_status_key_audit_generation = m_context.content.generation();
+	int unmatched = 0;
+	for (const std::string_view key : m_status_overlays.authored_keys())
+	{
+		if (!m_context.content.has_status_named(key))
+		{
+			// NAMED, and named as INERT rather than as an error, because that is the actual consequence:
+			// the file is well-formed, the record parsed, and it simply never draws. An author reading
+			// "unknown key" would go looking for a parse fault that is not there.
+			hb::log::warning("statuses: '{}' matches no status in the cache - its body treatment is inert",
+			                 key);
+			++unmatched;
+		}
+	}
+	for (const std::string_view key : status_icon_bar::bound_status_names())
+	{
+		if (!m_context.content.has_status_named(key))
+		{
+			hb::log::warning("status icons: '{}' matches no status in the cache - its binding is inert",
+			                 key);
+			++unmatched;
+		}
+	}
+	// The clean result is logged too, and deliberately: a guard that only ever speaks when something is
+	// wrong is a guard nobody can tell apart from one that was never wired up. This line is the proof it
+	// ran, and the count is the proof of what it looked at.
+	hb::log::info("status keys audited: {} authored treatment(s) + {} icon binding(s) against {} cached "
+	              "status(es), {} unmatched",
+	              m_status_overlays.authored_keys().size(), status_icon_bar::bound_status_names().size(),
+	              m_context.content.status_effect_count(), unmatched);
+}
+
+#ifdef DEF_CLAUDE_TESTING
+void in_game_screen::advance_status_preview(status_overlay_fade& fade, double step_seconds) const
+{
+	if (m_agent_preview_overlay == nullptr)
+	{
+		return;
+	}
+	// THE SAME SEEDING advance_status_overlay does for a winner, minus the countdown: a preview has no
+	// remaining_ms because it has no status behind it, so it holds at full rather than anticipating an
+	// expiry. Everything downstream - the tint, the blend, the body alpha, the draw - is untouched.
+	fade.overlay = m_agent_preview_overlay->overlay;
+	fade.model = m_agent_preview_overlay->model;
+	fade.offset_r = m_agent_preview_overlay->offset_r;
+	fade.offset_g = m_agent_preview_overlay->offset_g;
+	fade.offset_b = m_agent_preview_overlay->offset_b;
+	fade.casts_shadow = m_agent_preview_overlay->casts_shadow;
+	fade.body_alpha = m_agent_preview_overlay->body_alpha;
+	fade.ripple = m_agent_preview_overlay->ripple;
+	fade.light = m_agent_preview_overlay->light;
+	fade.priority = m_agent_preview_overlay->priority;
+	fade.fade_in_seconds = m_agent_preview_overlay->fade_in_seconds;
+	fade.fade_out_seconds = m_agent_preview_overlay->fade_out_seconds;
+	fade.timed = false;
+	// eased at the record's own fade_in, so a preview blooms on exactly as the real status would
+	const double rate_seconds = std::max(min_status_fade_seconds, fade.fade_in_seconds);
+	const double level = static_cast<double>(fade.level);
+	fade.level = static_cast<float>(std::min(1.0, level + step_seconds / rate_seconds));
+}
+
+bool in_game_screen::agent_preview_status(std::string_view internal_name)
+{
+	if (internal_name.empty())
+	{
+		// RELEASE. The pointer is dropped and nothing else is touched, so the next frame's ordinary
+		// advance_status_overlay finds no winner and walks the held colour off at its own fade_out.
+		hb::log::info("status preview released (was '{}')",
+		              m_agent_preview_status_name.empty() ? "none" : m_agent_preview_status_name);
+		m_agent_preview_overlay = nullptr;
+		m_agent_preview_status_name.clear();
+		return true;
+	}
+	if (m_phase != phase::entered)
+	{
+		return false; // no local body on screen to paint
+	}
+	const status_overlay* authored = m_status_overlays.find(internal_name);
+	if (authored == nullptr || !authored->treats_body())
+	{
+		// An unknown name and a name that authors only an aura are the same answer: there is no body
+		// treatment to preview. Reported as a failure rather than a silent no-op, because "I asked for
+		// the tint and saw nothing" is exactly the ambiguity this command exists to remove.
+		return false;
+	}
+	m_agent_preview_overlay = authored;
+	m_agent_preview_status_name.assign(internal_name);
+	const char* model_name = "alpha";
+	switch (authored->model)
+	{
+	case status_tint_model::additive:
+		model_name = "additive";
+		break;
+	case status_tint_model::replace:
+		model_name = "replace";
+		break;
+	case status_tint_model::composite:
+		model_name = "composite";
+		break;
+	case status_tint_model::translucent:
+		model_name = "translucent";
+		break;
+	case status_tint_model::alpha:
+		break;
+	}
+	hb::log::info("status preview '{}': {} rgba({},{},{},{}) offset({},{},{}) body_alpha {} shadow {} "
+	              "ripple {:.2f} px x{:.2f} over {:.2f} wave(s)",
+	              m_agent_preview_status_name, model_name, authored->overlay.r, authored->overlay.g,
+	              authored->overlay.b, authored->overlay.a, authored->offset_r, authored->offset_g,
+	              authored->offset_b, authored->body_alpha, authored->casts_shadow, authored->ripple.pixels,
+	              authored->ripple.speed, authored->ripple.waves);
+	return true;
+}
+#endif
+
 // THE SHADOW FIELD. It draws into the LIGHT BUFFER, not into the world, and that relocation is the whole
 // point: a shadow is the ABSENCE of light, not dark paint on the ground. Painted onto the world it was
 // just dark pixels by the time the light layer arrived - indistinguishable from dark cobblestone, and
@@ -2288,8 +3423,6 @@ void in_game_screen::draw_world_shadows(renderer& target, double extra_seconds, 
 		return;
 	}
 	constexpr color unshadowed{255, 255, 255, 255};
-	const int origin_x = m_camera.origin_x();
-	const int origin_y = m_camera.origin_y();
 	for (const draw_item& item : m_draw_items)
 	{
 		// INTERLEAVED, in depth order, exactly as the original did it: each caster's band goes down and
@@ -2366,8 +3499,14 @@ void in_game_screen::draw_caster_shadow(renderer& target, const draw_item& item,
 			m_context.object_shadows.draw(target, shadow, cell.sprite, cell.frame, anchor_x, anchor_y,
 			                              item.shadow_cast);
 		}
-		else if (item.entity != nullptr)
+		else if (item.entity != nullptr && item.status_casts_shadow)
 		{
+			// AN INVISIBLE BODY CASTS NOTHING - 1999 guards the shadow draw with `!bInv`
+			// (Game.cpp:8615), and the reason survives the port: a body half dissolved into the ground
+			// with a crisp black shadow still under it reads as a rendering fault, because the shadow is
+			// the one part of the character that did not fade. Authored per record (`casts_shadow`) rather
+			// than implied by the model, so a future treatment can drop its shadow without also being
+			// translucent.
 			const world_point center = entity_render_center(*item.entity, extra_seconds, tile_pixels);
 			entity_renderer& compositor = item.is_creature ? m_context.creatures : m_context.entities;
 			compositor.draw_shadow(*item.entity, m_camera.to_screen_x(center.x),
@@ -2403,8 +3542,10 @@ void in_game_screen::stamp_caster_silhouette(renderer& target, const draw_item& 
 	{
 		const world_point center = entity_render_center(*item.entity, extra_seconds, tile_pixels);
 		entity_renderer& compositor = item.is_creature ? m_context.creatures : m_context.entities;
+		// ALPHA-OVER, always: this stamp is a MASK (the shadow hole, the depth value), not a look. An
+		// additive one would add its value to whatever the buffer held instead of replacing it.
 		compositor.draw_silhouette(*item.entity, worn, m_camera.to_screen_x(center.x),
-		                           m_camera.to_screen_y(center.y), tint);
+		                           m_camera.to_screen_y(center.y), tint, tint_blend::alpha);
 	}
 }
 
@@ -2628,7 +3769,12 @@ void in_game_screen::draw_world_sprites(renderer& target, double extra_seconds)
 	const int origin_y = m_camera.origin_y();
 	for (const draw_item& item : m_draw_items)
 	{
-		if (item.effect_index >= 0)
+		if (item.aura_index >= 0)
+		{
+			// a status aura at the ground layer, under the entity that owns it (see draw_status_aura)
+			draw_status_aura(target, item, extra_seconds);
+		}
+		else if (item.effect_index >= 0)
 		{
 			// a live effect-preview instance at its depth slot: the additive/alpha/none glow over the world
 			const auto effect = static_cast<std::size_t>(item.effect_index);
@@ -2765,31 +3911,163 @@ void in_game_screen::draw_world_sprites(renderer& target, double extra_seconds)
 			// retired them - and did it at full opacity, because player_renderer had no draw_with_alpha
 			// and the base discarded the alpha. Both halves now run the same three passes, and the alpha
 			// is the only difference between them.
-			const std::uint8_t alpha =
-				item.fade_elapsed >= 0.0
-					? static_cast<std::uint8_t>(std::lround(
-						  (1.0 - std::clamp(item.fade_elapsed / corpse_fade_seconds, 0.0, 1.0)) * 255.0))
-					: entity_opaque_alpha;
+			const std::uint8_t corpse_alpha = corpse_alpha_of(item.fade_elapsed);
+			// THE STATUS TRANSLUCENCY FOLDS INTO THE BODY'S ALPHA, and MULTIPLIES with the corpse fade
+			// rather than replacing it (spells.md 4.50 item 20). Two independent reasons for a body to be
+			// less than solid - a status half-dissolving it and a corpse dissolving away - compose, so an
+			// invisible player who is killed still fades all the way to nothing instead of stalling at the
+			// status's own alpha. Every entity that carries neither is status_body_alpha 255 times 255,
+			// which is exactly the value this used to be.
+			const std::uint8_t alpha = static_cast<std::uint8_t>(
+				(static_cast<int>(corpse_alpha) * static_cast<int>(item.status_body_alpha)) /
+				entity_opaque_alpha);
 			// the worn list was resolved once in build_draw_items - three passes read it now, and the
 			// depth stamp runs before this one, so it could not be built here any more
 			const std::span<const equipped_visual> worn = worn_of(item);
-			// under-body layer (a back-facing cape) draws between the shadow and the body so the body
-			// then occludes it; the rest of the gear draws over the body just below.
-			if (!worn.empty())
+			// THE STATUS TREATMENT, resolved BEFORE the body draws rather than after it. The two flat
+			// models still paint last, over the finished entity, but `composite` has to INTERLEAVE: it
+			// re-draws the entity's own art per layer, and additive blending does not occlude, so a pass
+			// run at the end would push a behind-the-body blade straight through the chest and the pants
+			// through the armour (entity_renderer, the self-composite draws). Every model needs its
+			// numbers in hand here, which is why this moved up from the bottom of the block.
+			//
+			// The strength is scaled by the CORPSE fade, so a fading corpse fades its treatment with it -
+			// otherwise a frozen body dissolved out from under a tint that stayed at full strength, and the
+			// last thing on the tile was a flat blue ghost of a sprite that had gone.
+			//
+			// AND BY THE VEIL (spells.md 4.76): the translucency Invisibility lays over the winning treatment
+			// dissolves the TREATED body, so the sheen, the offsets and a flat colour all fade with the body they
+			// sit on. An invisible berserker reads as a berserker at Invisibility's faintness rather than as a
+			// full-strength glow standing on the ground with a ghost inside it, which would let a buff undo the
+			// translucency the user signed off.
+			//
+			// IT IS NOT SCALED BY A TREATMENT'S OWN TRANSLUCENCY, and the two are kept apart on purpose: a
+			// record authors "how faint the body is" and "how strongly it is treated" as two independent
+			// numbers, so a treatment folded into its own translucency would fade in exact step with the thing
+			// it is laid over and the entity would simply have got dimmer. No treatment record authors a
+			// body_alpha today, but one that does depends on this - which is why status_veil_alpha rides apart
+			// from status_body_alpha rather than being read back out of it.
+			const int treatment_strength =
+				(static_cast<int>(corpse_alpha) * static_cast<int>(item.status_veil_alpha)) / entity_opaque_alpha;
+			color tint = item.status_tint;
+			tint.a = (tint.a > 0 && treatment_strength > 0)
+				         ? static_cast<std::uint8_t>((static_cast<int>(tint.a) * treatment_strength) / entity_opaque_alpha)
+				         : static_cast<std::uint8_t>(0);
+			// the `replace` offset rides the same two fades, for the same reasons and by the same factor
+			const auto fade_offset = [&](int channel)
 			{
-				draw_player_equipment_under(*item.entity, worn, screen_x, screen_y, alpha);
-			}
-			if (alpha == entity_opaque_alpha)
+				return (channel * treatment_strength) / entity_opaque_alpha;
+			};
+			const int offset_r = fade_offset(item.status_offset_r);
+			const int offset_g = fade_offset(item.status_offset_g);
+			const int offset_b = fade_offset(item.status_offset_b);
+			const bool self_composite =
+				tint.a > 0 && item.status_tint_mode == status_tint_model::composite;
+			// THE BODY, EVERY PASS OF IT, AT A GIVEN X - the under-gear, the body or its self-composite, the gear
+			// over it and the footprint stamps. Gathered into one call so the ripple (spells.md 4.80) can draw the
+			// whole composite once per band at that band's offset, while a body with no ripple draws it once at its
+			// own x exactly as before. The treatment rides inside it on purpose: a stamped tint left outside would
+			// stand still over rows that had moved.
+			const auto draw_body_at = [&](const int body_x)
 			{
-				compositor.draw(*item.entity, screen_x, screen_y);
+				// under-body layer (a back-facing cape) draws between the shadow and the body so the body
+				// then occludes it; the rest of the gear draws over the body just below.
+				if (!worn.empty())
+				{
+					draw_player_equipment_under(*item.entity, worn, body_x, screen_y, alpha,
+					                            self_composite ? &tint : nullptr);
+				}
+				if (self_composite)
+				{
+					compositor.draw_self_composite(*item.entity, body_x, screen_y, alpha, tint);
+				}
+				else if (alpha == entity_opaque_alpha)
+				{
+					compositor.draw(*item.entity, body_x, screen_y);
+				}
+				else
+				{
+					compositor.draw_with_alpha(*item.entity, body_x, screen_y, alpha);
+				}
+				if (!worn.empty())
+				{
+					draw_player_equipment(*item.entity, worn, body_x, screen_y, alpha,
+					                      self_composite ? &tint : nullptr);
+				}
+				// THE FOOTPRINT MODELS, last, over the finished entity. All three stamp the same white
+				// coverage bake - body plus every worn piece - and differ only in how the stamp meets the
+				// pixels under it. Outside the worn test on purpose: a creature wears nothing separable and
+				// must still be treated, and the silhouette call takes the worn span as its "does gear count"
+				// flag rather than requiring it.
+				//
+				// `replace` IS TWO STAMPS, NOT ONE, and that is the whole of 1999's PutSpriteRGB: a signed
+				// per-channel offset is an ADD of the channels it pushes up and a SUBTRACT of the ones it pulls
+				// down, and neither pass touches a channel the other one owns. Frozen's (-50, -15, +10) is
+				// therefore a subtract of (50, 15, 0) and an add of (0, 0, 10) - red and green taken OUT of the
+				// body, a little blue put in. The clamping at both ends is the model's artefact and is left to
+				// happen: crushing every dark red texel to nothing is exactly what flattens a held or frozen
+				// body into stone, and it is why this model and not `composite` belongs on an affliction.
+				//
+				// Unlike the composite pass these need no interleaving. A constant per channel does not care
+				// what art is underneath it, so one stamp over the finished entity gives the same pixels as
+				// stamping each layer as it is drawn - and the footprint bake already covers the gear.
+				if (item.status_tint_mode == status_tint_model::replace)
+				{
+					if (offset_r > 0 || offset_g > 0 || offset_b > 0)
+					{
+						compositor.draw_silhouette(
+							*item.entity, worn, body_x, screen_y,
+							color{static_cast<std::uint8_t>(std::max(0, offset_r)),
+						          static_cast<std::uint8_t>(std::max(0, offset_g)),
+						          static_cast<std::uint8_t>(std::max(0, offset_b)), entity_opaque_alpha},
+							tint_blend::additive);
+					}
+					if (offset_r < 0 || offset_g < 0 || offset_b < 0)
+					{
+						compositor.draw_silhouette(
+							*item.entity, worn, body_x, screen_y,
+							color{static_cast<std::uint8_t>(std::max(0, -offset_r)),
+						          static_cast<std::uint8_t>(std::max(0, -offset_g)),
+						          static_cast<std::uint8_t>(std::max(0, -offset_b)), entity_opaque_alpha},
+							tint_blend::subtractive);
+					}
+				}
+				// THE TWO FLAT MODELS. Nothing in the catalogue ships on either any more - every record is on
+				// one of the three 1999 models - and they are kept working anyway, because a record may want a
+				// flat colour and one authored before the others existed must keep the pixels it had.
+				//
+				// `translucent` falls through both tests and draws nothing here, which is the point of it: it
+				// authors no colour, and the whole of its treatment is the body alpha above and the shadow it
+				// does not cast.
+				else if (tint.a > 0 && !self_composite)
+				{
+					compositor.draw_silhouette(*item.entity, worn, body_x, screen_y, tint,
+					                           item.status_tint_mode == status_tint_model::additive
+					                               ? tint_blend::additive
+					                               : tint_blend::alpha);
+				}
+			};
+			// THE RIPPLE, only where the veil carries one AND the Graphics toggle allows it (spells.md 4.80: "The
+			// on/off switch turns the ripple on/off"). Off, the same body draws once, steady and translucent - the
+			// toggle never touches the translucency, which is the status's. Everyone who can see the body sees the
+			// ripple: the veil rides the status set the server streams to every viewer allowed the body at all, and
+			// an enemy is never sent an invisible body.
+			if (m_context.graphics.invisibility_ripple && item.status_veil_ripple.enabled())
+			{
+				const band_sway ripple_shape{item.status_veil_ripple.pixels, body_ripple_pin_exponent,
+				                             item.status_veil_ripple.speed, item.status_veil_ripple.waves};
+				// measured off the current animation frame, as the statics are, with the same one-tile floor for
+				// art the hit masks cannot resolve
+				const double body_height = std::max(
+					static_cast<double>(tile_pixels),
+					-static_cast<double>(m_hitmask.silhouette_top(*item.entity, !item.is_creature)));
+				draw_body_in_bands(target, ripple_shape, screen_x, screen_y, body_height,
+				                   m_ambient_life_seconds + extra_seconds,
+				                   static_cast<double>(item.entity->id()) * body_ripple_phase_per_id, draw_body_at);
 			}
 			else
 			{
-				compositor.draw_with_alpha(*item.entity, screen_x, screen_y, alpha);
-			}
-			if (!worn.empty())
-			{
-				draw_player_equipment(*item.entity, worn, screen_x, screen_y, alpha);
+				draw_body_at(screen_x);
 			}
 		}
 	}
@@ -2820,27 +4098,43 @@ std::vector<equipped_visual> in_game_screen::build_worn(std::span<const panel_it
 }
 
 void in_game_screen::draw_player_equipment(const game::entity& subject, std::span<const equipped_visual> worn,
-                                           int x, int y, std::uint8_t alpha)
+                                           int x, int y, std::uint8_t alpha, const color* self_composite)
 {
 	if (worn.empty())
 	{
 		return;
 	}
-	m_context.entities.draw_equipment(subject.look(), worn, static_cast<std::uint8_t>(subject.action()),
-	                                  subject.animation_frame(), x, y, subject.facing(), alpha);
+	const auto action = static_cast<std::uint8_t>(subject.action());
+	if (self_composite != nullptr)
+	{
+		m_context.entities.draw_equipment_self_composite(subject.look(), worn, action,
+		                                                 subject.animation_frame(), x, y, subject.facing(),
+		                                                 alpha, *self_composite);
+		return;
+	}
+	m_context.entities.draw_equipment(subject.look(), worn, action, subject.animation_frame(), x, y,
+	                                  subject.facing(), alpha);
 }
 
 void in_game_screen::draw_player_equipment_under(const game::entity& subject,
                                                  std::span<const equipped_visual> worn, int x, int y,
-                                                 std::uint8_t alpha)
+                                                 std::uint8_t alpha, const color* self_composite)
 {
 	if (worn.empty())
 	{
 		return;
 	}
-	m_context.entities.draw_equipment_under_body(subject.look(), worn,
-	                                             static_cast<std::uint8_t>(subject.action()),
-	                                             subject.animation_frame(), x, y, subject.facing(), alpha);
+	const auto action = static_cast<std::uint8_t>(subject.action());
+	if (self_composite != nullptr)
+	{
+		m_context.entities.draw_equipment_under_body_self_composite(subject.look(), worn, action,
+		                                                            subject.animation_frame(), x, y,
+		                                                            subject.facing(), alpha,
+		                                                            *self_composite);
+		return;
+	}
+	m_context.entities.draw_equipment_under_body(subject.look(), worn, action, subject.animation_frame(), x,
+	                                             y, subject.facing(), alpha);
 }
 
 void in_game_screen::register_dialogs()
@@ -2864,6 +4158,12 @@ void in_game_screen::register_dialogs()
 	// Revive button asks the server to revive us at the home-town spawn.
 	m_dialogs.register_dialog(dialog_id::revive, [this]()
 	                          { return std::make_unique<revive_dialog>([this]() { revive_character(); }); });
+	// "<caster> offers to raise you": the dead player's Yes/No on a standing resurrection offer. Opened by
+	// resurrect_offer, closed by its own answer, by its own lapse countdown, or by the revive warp landing
+	// (a player who stood up by their own hand has nothing left to accept).
+	m_dialogs.register_dialog(dialog_id::resurrect_offer, [this]()
+	                          { return std::make_unique<resurrect_offer_dialog>(
+	                                [this](bool accept) { send_resurrect_answer(accept); }); });
 	// the Level-Up window: opened from the Character sheet, submits a staged stat-point batch to the server.
 	m_dialogs.register_dialog(dialog_id::stat_allocate, [this]() { return make_stat_allocate_dialog(); });
 	// the Shop window: opened by the server's shop_open (design/plans/shop-dialog.md); its tabs follow the
@@ -2877,10 +4177,31 @@ void in_game_screen::register_dialogs()
 	// placement the user ruled out, and re-loading would re-run the per-pixel bake on every map change.
 	m_spells.load(m_context.archives);  // data/spells.json (inside effects.hba) -> the Magic tab + casting
 	m_spells.preload(m_context.target, m_context.archives); // load the effects the spells compose, up front
+	// data/statuses.json (the same archive): the colour each status casts over the entity carrying it.
+	// Nothing to preload - the overlay reuses the silhouette bakes the depth stamp already keeps warm.
+	static_cast<void>(m_status_overlays.load(m_context.archives));
+	// general.hba -> the status icon row above the action bar. A failure leaves the row drawing nothing
+	// (it warns for itself), which costs the icons but never the screen.
+	static_cast<void>(m_status_icons.load());
 	// a cast's sounds come back out here, at the world point that raised them, so they attenuate and pan
-	// like any other world sound. The spell layer decides WHEN; the screen owns the mixer.
-	m_spells.set_sound_sink([this](std::string_view sound_id, double world_x, double world_y)
-	                        { m_context.audio.play(sound_id, world_x, world_y); });
+	// like any other world sound. The spell layer decides WHEN; the screen owns the mixer. A ground field's
+	// loop is a voice handle the spell layer holds, moves and stops (spells.md 4.82).
+	spell_player::sound_hooks spell_sounds;
+	spell_sounds.play = [this](std::string_view sound_id, double world_x, double world_y,
+	                           spell_player::sound_overlap overlap)
+	{
+		const voice_cap_policy cap_policy = overlap == spell_player::sound_overlap::restart_oldest_at_cap
+		                                        ? voice_cap_policy::restart_oldest
+		                                        : voice_cap_policy::refuse_newest;
+		m_context.audio.play(sound_id, world_x, world_y, no_sound_source, cap_policy);
+	};
+	spell_sounds.start_loop = [this](std::string_view sound_id, double world_x, double world_y)
+	{ return static_cast<spell_player::sound_loop>(m_context.audio.play_loop(sound_id, world_x, world_y)); };
+	spell_sounds.move_loop = [this](spell_player::sound_loop loop, double world_x, double world_y)
+	{ m_context.audio.set_voice_position(static_cast<voice_handle>(loop), world_x, world_y); };
+	spell_sounds.stop_loop = [this](spell_player::sound_loop loop)
+	{ m_context.audio.stop(static_cast<voice_handle>(loop)); };
+	m_spells.set_sound_hooks(std::move(spell_sounds));
 	m_dialogs.register_dialog(dialog_id::entering, []() { return std::make_unique<entering_dialog>(); });
 	m_dialogs.register_dialog(dialog_id::drop_confirm, [this]()
 	                          { return std::make_unique<drop_confirm_dialog>(
@@ -2957,15 +4278,151 @@ std::unique_ptr<dialog> in_game_screen::make_stat_allocate_dialog()
 	return allocate;
 }
 
+std::vector<spell_book_entry> in_game_screen::build_spell_book_rows() const
+{
+	// THE PLAYER'S ROWS, and every number on them is the SERVER'S. A spell reaches the book by being
+	// learned (the spell_learned burst at world entry, plus later acquisitions); what it costs, what it
+	// requires and what its tooltip says all come from the spells cache row, which the server resolved
+	// from its own tables at cache-build time. Nothing here invents a figure.
+	std::vector<spell_book_entry> rows;
+	const int player_int = m_stats.attributes[stat_intelligence_index];
+	const int player_spirit = m_stats.attributes[stat_spirit_index];
+	for (const std::uint16_t spell_id : m_learned_spells)
+	{
+		const hb::shared::net::spell_cache_row* row = m_context.content.spell_of(spell_id);
+		if (row == nullptr)
+		{
+			continue; // learned, but the cache has not delivered its definition - draw nothing rather than a guess
+		}
+		spell_book_entry entry;
+		// `id` is the INTERNAL name: the loc_spell entity ('spell.<name>.name') and the raw fallback the
+		// house rule shows until that string arrives. display_id is the separate art key.
+		entry.id = row->spell_name;
+		entry.display_id = row->display_id;
+		entry.spell_id = row->id;
+		entry.circle = static_cast<int>(row->circle);
+		entry.mana = static_cast<int>(row->mana_cost);
+		entry.required_int = static_cast<int>(row->required_int);
+		entry.required_spirit = static_cast<int>(row->required_spirit);
+		entry.element = static_cast<hb::shared::game::damage_element>(row->element);
+		// CASTABILITY IS DERIVED, never stored (4.17): losing the stat greys the row and unlearns nothing,
+		// and restoring the points re-enables it with nothing to re-learn. The server enforces the same
+		// gates at cast time (int_too_low), so this is display only.
+		//
+		// TWO GATES NOW, AND A ROW CAN ONLY CARRY ONE REASON. required_spirit joined the cache row because
+		// the server has always gated on it and the book could not see it - a spirit-gated spell drew as
+		// castable and was refused at the gate. INT is checked FIRST where both are violated: INT is the
+		// stat that buys a spell in the first place, so it is the one a player is more likely to be able to
+		// act on, and a single row cannot say "and also".
+		entry.lock = spell_text::spell_lock::none;
+		if (player_int < static_cast<int>(row->required_int))
+		{
+			entry.lock = spell_text::spell_lock::insufficient_int;
+		}
+		else if (player_spirit < static_cast<int>(row->required_spirit))
+		{
+			entry.lock = spell_text::spell_lock::insufficient_spirit;
+		}
+		// The description itself is server-authored prose and resolves through loc_spell at render time;
+		// what the client supplies is the VALUES its named placeholders weave in.
+		//
+		// EVERY STAT-SCALED FIGURE IS THIS CHARACTER'S OWN (design/plans/spells.md 4.74). The cache row carries
+		// each band as the server AUTHORED it - range, bonus, stat, floor and rate, never a finished number -
+		// and the range is computed here against m_stats.attributes, the seven stats exactly as the server last
+		// sent them, by the shared functions the server's own roll calls (shared/game/spell_magnitude.h). So
+		// the tooltip and the roll cannot disagree by construction: a Spirit-200 Great Heal reads 109 to 291
+		// where the unscaled band read 12 to 32, and a character with no stat above a band's floor reads the
+		// base range, because that is what the formula pays them.
+		//
+		// RE-BOUND WHENEVER THE STATS MOVE: world entry and stats_updated mark the book dirty, so the hover
+		// after a stat point is spent quotes the new range. A band is inputs, never a cached number.
+		//
+		// EACH PAIR BINDS ONLY WHEN ITS COMPUTED MAX IS ABOVE 0, and each duration only when it is above 0 -
+		// the gate the old fields had, applied to the computed value. An unbound token prints VERBATIM and a
+		// debug build names it once in the log (spell_text::weave), which is the visible failure the house
+		// rule wants instead of a 0 that reads as content.
+		const std::span<const int, game::primary_stat_count> stats(m_stats.attributes);
+		const auto stat_for = [&stats](const game::magnitude_band& band)
+		{ return game::primary_stat_of(band.scale_stat, stats); };
+		const auto bind_range = [&entry](const char* min_token, const char* max_token, game::magnitude_range range)
+		{
+			if (range.max > 0)
+			{
+				entry.description_values.push_back({min_token, std::to_string(range.min)});
+				entry.description_values.push_back({max_token, std::to_string(range.max)});
+			}
+		};
+		const auto bind_duration = [&entry](const char* token, int milliseconds)
+		{
+			if (milliseconds > 0)
+			{
+				entry.description_values.push_back({token, spell_text::duration_text(milliseconds)});
+			}
+		};
+		// THE SPELL'S OWN SET: its headline band - per CAST, and a heal's health or a drain's pool as much as
+		// a strike's damage, still quoted as {damage_*} because the live descriptions already say so - and its
+		// first status rider, whose duration and per-TICK band always describe the same status.
+		bind_range("damage_min", "damage_max",
+		           game::scaled_band(row->tooltip_magnitude, stat_for(row->tooltip_magnitude)));
+		bind_duration("status_duration", row->tooltip_status_ms);
+		bind_range("status_tick_min", "status_tick_max",
+		           game::status_tick_range(row->tooltip_status_tick, stat_for(row->tooltip_status_tick)));
+		// THE GROUND FIELD'S, deliberately SEPARATE tokens from the set above. A field spell's own outcome set
+		// holds one `place_field` row carrying no magnitude, so its headline band is zero and {damage_min} never
+		// quietly becomes a per-tick number; what a body standing in the field takes lives on the PAYLOAD set
+		// that row names, and the server projects that set's first magnitude row and first status rider into
+		// the tooltip_field_* bands (protocol.h, spell_cache_row). Poison Cloud and Cloud Kill have carried a
+		// rider and no strike since world.db 0113 (4.74: the cloud applies, the status damages), so their
+		// {field_damage_*} does not bind; Fire Wall and Fire Field carry both.
+		//
+		// THE FIELD AND TICK BANDS ARE PER TICK, NOT PER CAST AND NOT PER SECOND. Every authored field and
+		// periodic status ticks at 1000 ms today, so per tick reads as per second, but the cadence deliberately
+		// does not ride the wire - world.db 0078 refused a {tick_interval} token as "a transform, not a
+		// column" - and a description states the cadence in its own prose. So there is no {field_tick} to
+		// bind, and neither the token names nor this comment says "per second": the day one field ticks at
+		// 500 ms the word would be a lie no data change could correct.
+		bind_duration("field_duration", static_cast<int>(row->tooltip_field_duration_ms));
+		bind_range("field_damage_min", "field_damage_max",
+		           game::scaled_band(row->tooltip_field_magnitude, stat_for(row->tooltip_field_magnitude)));
+		bind_duration("field_status_duration", row->tooltip_field_status_ms);
+		bind_range("field_status_tick_min", "field_status_tick_max",
+		           game::status_tick_range(row->tooltip_field_status_tick, stat_for(row->tooltip_field_status_tick)));
+		rows.push_back(std::move(entry));
+	}
+	// STABLE ORDER. The learned set is a hash set, so its iteration order is an implementation detail that
+	// may differ between runs; the book buckets rows by circle and then draws them in list order, so
+	// without this two rows on one page could swap places between sessions for no reason a player could
+	// see. Sorted by circle then id, which is the order the spell table itself is authored in.
+	std::sort(rows.begin(), rows.end(), [](const spell_book_entry& a, const spell_book_entry& b)
+	{
+		return a.circle != b.circle ? a.circle < b.circle : a.spell_id < b.spell_id;
+	});
+	// NO FALLBACK ROWS. A book with nothing learned in it is EMPTY, in every build - the hand-written
+	// fixtures that used to fill it read as real spells in a live session and were removed once Blizzard
+	// existed to exercise the layout. An empty book is the honest answer to "what have I learned".
+	return rows;
+}
+
+void in_game_screen::refresh_spell_book()
+{
+	m_spell_book_dirty = false;
+	if (dialog* book = m_dialogs.find(dialog_id::spell_book); book != nullptr)
+	{
+		static_cast<spell_book_dialog*>(book)->set_spells(build_spell_book_rows());
+	}
+}
+
 std::unique_ptr<dialog> in_game_screen::make_spell_book_dialog()
 {
-	// the Magic tab: the data-driven spells, shown by their raw name, armed by their display_id
-	std::vector<std::string> spell_ids;
-	std::vector<std::string> spell_names;
+	std::vector<spell_book_entry> rows = build_spell_book_rows();
+
+	// the dev Magic page: every data-driven display entry, armed by its display_id. Its NAMES are gone -
+	// spells.json no longer carries one - so the page lists the raw ids, which is what it always wanted to
+	// be: an effect-authoring harness, not a player surface.
+	std::vector<std::string> preview_spell_ids;
 	for (const spell_player::spell_entry& entry : m_spells.spells())
 	{
-		spell_ids.push_back(entry.id);
-		spell_names.push_back(entry.name);
+		preview_spell_ids.push_back(entry.id);
 	}
 	// arming an effect and arming a spell are mutually exclusive (only one thing casts on the next click)
 	spell_book_callbacks callbacks;
@@ -2973,161 +4430,1055 @@ std::unique_ptr<dialog> in_game_screen::make_spell_book_dialog()
 	{
 		m_cast_effect_id = effect_id;
 		m_cast_spell_id.clear();
+		m_cast_spell_row_id = 0;
+		m_cast_arm = spell_arm_state::none; // an effect and a spell are mutually exclusive arms
 	};
-	callbacks.on_select_spell = [this](const std::string& spell_id)
-	{
-		// ORDER MATTERS: cancel FIRST. cancel_spell_charge disarms, so arming before it would wipe the
-		// spell we just picked and leave begin_spell_charge with nothing to start.
-		cancel_spell_charge(); // re-picking mid-charge restarts on the new spell rather than stacking
-		m_cast_spell_id = spell_id;
-		m_cast_effect_id.clear();
-		// SELECTING the spell starts the wind-up - it is not a separate click. That is the original's
-		// shape: UseMagic() sets the magic command the moment a spell is chosen and only then opens
-		// pointing mode for the target (Game.cpp:41938-41962, 32490-32499). Choose, charge, then click
-		// the target: two clicks, not three.
-		begin_spell_charge();
-	};
+	callbacks.on_select_spell = [this](const spell_arm& armed) { arm_spell(armed); };
 	callbacks.on_clear = [this]()
 	{
 		m_cast_effect_id.clear();
-		m_cast_spell_id.clear();
-		cancel_spell_charge(); // disarming mid-wind-up abandons it rather than leaving it stranded
+		disarm_spell();
 	};
 	callbacks.on_set_blend = [this](std::optional<effect_player::blend_mode> blend)
 	{ m_cast_blend_override = blend; };
-	return std::make_unique<spell_book_dialog>(m_effects.ids(), std::move(spell_ids), std::move(spell_names),
-	                                           std::move(callbacks));
+	return std::make_unique<spell_book_dialog>(std::move(rows), m_effects.ids(),
+	                                           std::move(preview_spell_ids), std::move(callbacks));
 }
 
 //=============================================================================
-// Spell charge - the pre-cast wind-up
+// Casting - TWO CLICKS, and the wind-up starts on the first (spells.md 4.32, amended)
+//
+// A cast is: pick the spell in the book (ARM - spell_arm_request, and the server answers by starting the
+// wind-up), then click the target tile (RELEASE - spell_release_request carries the aim). The wind-up
+// runs BETWEEN the two clicks, which is the whole reason the request is split: the player is winding up
+// before they have pointed at anything, exactly as the original did (Client/Game.cpp:32491 sends the
+// motion command at SELECT time and only then enters pointing mode).
+//
+// Nothing here predicts. The wind-up, the root and the payload are all the server's, so
+// the player never sees a cast the server did not authorise and the client never roots a caster the
+// server has not rooted. The client's only decisions are WHICH spell and WHERE.
 //=============================================================================
 
-void in_game_screen::begin_spell_charge()
+void in_game_screen::arm_spell(const spell_arm& armed)
 {
-	if (is_charging_spell() || !m_charged_spell_id.empty() || m_cast_spell_id.empty())
-	{
-		return; // already in flight, or nothing armed
-	}
-	m_charged_spell_id = m_cast_spell_id;
-	m_charge_total_seconds = spell_charge_seconds;
-	m_charge_seconds_left = spell_charge_seconds;
-
-	// rooted for the wind-up: drop any walk in progress so the caster stops where they stand
-	m_has_move_goal = false;
-	m_path.clear();
-	m_path_index = 0;
-	m_player.start_action(game::entity_action::spell_charge);
-
-	// the feet effect, paced to fill the charge however the sheet was authored
-	const double feet_x = m_player.tile_x() * tile_pixels + tile_pixels / 2.0;
-	const double feet_y = m_player.tile_y() * tile_pixels + tile_pixels / 2.0;
-	// ground_level: it plays at the caster's own feet, so it draws UNDER them - in the air it covers the
-	// very character casting it
-	m_effects.spawn_once(spell_charge_effect, feet_x, feet_y, m_context.target, m_context.archives,
-	                     m_charge_total_seconds, true);
-
-	// The wind-up voice line, through the same character binding every other player sound uses (the
-	// manifest already binds `cast` -> char_spellcast for both sexes), at a rate that makes the clip fill
-	// the charge: a 1s cast plays the 2s clip twice as fast. It is a resample, so a faster cast is also a
-	// higher one - which is what "play it at the speed of the cast" asks for.
+	// A RE-ARM REPLACES THE ARM (spells.md 4.35d), and this used to be a refusal: while a server spell was
+	// armed the client returned here without sending, because the server dropped a second
+	// spell_arm_request silently. Both halves are gone - the server now cancels the old cast
+	// unconditionally and arms the new one - and a client that still refused would leave re-arm broken
+	// from the other side: the book's highlight has ALREADY moved to the new row by the time this is
+	// called, so refusing meant the screen said one spell and the server held another.
 	//
-	// NOTE it is not silenced by a cancel: a one-shot has no handle to stop, so an abandoned charge plays
-	// its wind-up out. That needs a stoppable one-shot - IS-0011.
-	const std::string_view cast_voice =
-		sound_bindings::character(sound_bindings::character_sound::cast, m_player.look().sex);
-	// rate = clip length / charge length. The numerator is the clip's MEASURED length (warmed at world
-	// entry), not an assumed one, so the fit stays right if the asset is ever re-cut.
-	const double clip_seconds = m_cast_voice_seconds > 0.0 ? m_cast_voice_seconds
-	                                                       : spell_charge_sound_seconds;
-	m_context.audio.play_at_rate(cast_voice, feet_x, feet_y,
-	                             static_cast<float>(clip_seconds
-	                                                / std::max(0.01, m_charge_total_seconds)));
+	// The old arm's cancel comes back as spell_cast_cancelled BEFORE the new spell_cast_begin, and that
+	// echo is what takes the old rune circle, pose, voice and overhead name down. Nothing is torn down
+	// here: the wind-up is the server's, so its end is the server's too. What IS recorded is that an echo
+	// is coming, so handle_spell_cast_cancelled does not read it as the world cancelling the NEW arm the
+	// player just made (which would clear a selection the server is about to honour - the wedge this
+	// whole section exists to avoid).
+	const bool replacing_server_arm = m_networked && m_cast_spell_row_id != 0 &&
+	                                  (m_cast_arm != spell_arm_state::none || is_charging_spell());
+	if (replacing_server_arm && armed.spell_id == 0)
+	{
+		// THE NEW ARM IS LOCAL-ONLY (the dev Magic page, spell id 0), so no spell_arm_request follows to
+		// displace the old one and the server would keep a rooted caster armed for a cast the player has
+		// walked away from. Sent HERE, before the state below overwrites it, so the journal names the arm
+		// being dropped rather than the one replacing it.
+		send_spell_cancel();
+	}
+	if (replacing_server_arm)
+	{
+		m_cast_cancel_echo_pending = true;
+	}
+	// SELECTING A SPELL ARMS IT AND ASKS FOR THE WIND-UP - and does nothing else locally: no pose, no
+	// rune circle, no voice, no movement root. Every one of those is the server's answer (spell_cast_begin),
+	// so a refused arm looks like nothing happened rather than like a cast that fizzled halfway.
+	m_cast_spell_id = armed.display_id;
+	m_cast_spell_row_id = armed.spell_id;
+	m_cast_effect_id.clear();
+	m_cast_arm = spell_arm_state::armed;
+	// the facing the caster already has: there is no aim to face yet, and the release will overwrite it.
+	// This request is ALSO what cancels any previous arm - the server does that on arrival, before its own
+	// gates (4.35d) - so a re-arm sends no separate cancel. A no-op for a local-only arm.
+	send_spell_arm(m_cast_spell_row_id, static_cast<game::direction>(m_player.facing()));
 }
 
-void in_game_screen::release_charged_spell(int screen_x, int screen_y)
+void in_game_screen::cast_armed_spell(int screen_x, int screen_y)
 {
-	if (m_charged_spell_id.empty())
+	if (m_cast_spell_id.empty())
 	{
 		return;
 	}
-	const game::tile_coord tile = tile_at_screen(screen_x, screen_y);
-	// the missile launches from the caster's tile toward the target; the facing is computed the same
-	// way the player turns (direction_to) - the server will broadcast it later.
-	const game::direction dir = game::direction_to(m_player.tile_x(), m_player.tile_y(), tile.x, tile.y);
+	const game::tile_coord cursor_tile = tile_at_screen(screen_x, screen_y);
+	// AIM IS ENTITY THEN TILE, FOR EVERY SPELL - "what was clicked, and if nothing was clicked, where".
+	//
+	// The pick used to run only for target_kind == entity, and that left every ground-aimed spell aiming at
+	// the GROUND TILE UNDER THE CURSOR rather than at the body the player clicked. Those are not the same
+	// tile: picking is a pixel-perfect hitmask test over the whole silhouette, so a standing humanoid's art
+	// covers tiles one to two rows NORTH of the tile it occupies (measured: 45 of a male's 71 pickable rows
+	// - 63% - resolve to the wrong tile, 65% female, 32% for a creature; only the bottom 26 px agree). A
+	// ward resolves at radius 0, so one tile off was a total miss on a target the player had clicked dead on.
+	//
+	// So the pick runs unconditionally and the ENTITY'S OWN TILE becomes the aim. It is deliberately NOT
+	// gated on the spell's targeting flags either: whether an entity is a LEGAL target is the server's
+	// judgement (spells.md 4.56 - the tolerance here is bounded client trust), and this side's only job is
+	// to report honestly what was under the click. The server resolves target_id against its own entity
+	// list and uses the tile only as the fallback, so a client-supplied tile is never trusted for a named
+	// entity.
+	//
+	// SAME ORDERING AS A CLICK-TO-ATTACK (self_pick_at): the entity under the pixel wins, and our own body
+	// only wins where our art is what is actually drawn there - which is what makes a self-cast land on
+	// ourselves instead of on the ground two tiles north of our feet. A pick that is not `identifiable` is
+	// no pick at all (id 0), and falls through to the cursor's tile like bare ground.
+	//
+	// pointer_on_self's generous box is NOT consulted: it is a whole tile wide and swallows entities that
+	// merely overlap it, and a click on our own foot TILE that misses our silhouette already carries that
+	// tile as the cursor's own aim.
+	const cursor_pick hit = pick_at(screen_x, screen_y);
+	const self_pick self = self_pick_at(screen_x, screen_y, hit);
+	const remote_entity* picked = (!self.hides_pick && hit.identifiable) ? remote_of(hit.id) : nullptr;
+	std::uint32_t target_id = 0;
+	game::tile_coord tile = cursor_tile;
+	if (picked != nullptr && picked->sim != nullptr)
+	{
+		target_id = hit.id;
+		tile.x = picked->sim->tile_x();
+		tile.y = picked->sim->tile_y();
+	}
+	else if (self.on_sprite)
+	{
+		target_id = m_player.id();
+		tile.x = m_player.tile_x();
+		tile.y = m_player.tile_y();
+	}
+	// the cast launches from the caster's tile toward the aim; the facing is computed the same way the
+	// player turns (direction_to) and rides the request, so the server composes from the same direction.
+	// A SELF-CAST HAS NO DIRECTION - direction_to returns south for a zero delta - so the caster keeps the
+	// facing it already has rather than snapping south the moment it targets itself.
+	const bool aiming_at_own_tile = tile.x == m_player.tile_x() && tile.y == m_player.tile_y();
+	game::direction dir = static_cast<game::direction>(m_player.facing());
+	if (!aiming_at_own_tile)
+	{
+		dir = game::direction_to(m_player.tile_x(), m_player.tile_y(), tile.x, tile.y);
+	}
+	// THE AIM GOES TO THE SERVER. Everything the player sees of the cast comes back - the wind-up on every
+	// observer (spell_cast_begin, already running by now), the tiles it covers and when
+	// (spell_cast_resolved), and the numbers (spell_hit). The client composes none of it: a locally
+	// invented footprint would draw ice on tiles the resolver never touched, which is the one thing a
+	// renderer must not do.
+	//
+	// THE CASTER TURNS TO FACE THE AIM at the click. This is presentation, not authority - the server
+	// sets the direction it composes from off the same request - and it is what stops the character
+	// standing the wrong way for the remainder of the wind-up.
+	m_player.set_direction(static_cast<std::uint8_t>(dir));
+	send_spell_release(m_cast_spell_row_id, target_id, tile.x, tile.y, dir);
+#ifdef DEF_CLAUDE_TESTING
+	journal_cast_aim(target_id, tile, cursor_tile, picked == nullptr && self.on_sprite);
+#endif
+
+	if (m_cast_spell_row_id != 0)
+	{
+		// THE AIM IS ON THE WIRE AND THE ARM IS NOT SPENT. Two things follow from that, and they are the
+		// heart of the two-step cast:
+		//
+		//  - The spell stays ARMED - the book keeps its row lit, the cursor keeps its cast frame - because
+		//    an aim can be refused (out of range, no valid target, forbidden) and a refused aim leaves the
+		//    cast armed and re-clickable. Disarming here would make every mis-click cost a whole wind-up.
+		//  - Further world clicks are swallowed until the server answers, because the server DROPS a second
+		//    release against one arm as an anti-cheat signal. `released` is what makes that click a
+		//    recorded no-op instead of a packet that vanishes.
+		m_cast_arm = spell_arm_state::released;
+		return;
+	}
+	// NO SERVER SPELL BEHIND THIS ARM (the dev Magic page): nothing was sent, so nothing is coming back.
+	// The local composition still runs, which is what keeps effect authoring possible against spells.json
+	// entries no world.db row exists for - and it carries its own movement lock, since there is no
+	// spell_cast_begin to root the caster. A real spell deliberately does NOT take this path: it would
+	// draw the cast twice, once invented and once resolved.
 	const double from_x = m_player.tile_x() * tile_pixels + tile_pixels / 2.0;
 	const double from_y = m_player.tile_y() * tile_pixels + tile_pixels / 2.0;
 	const double to_x = tile.x * tile_pixels + tile_pixels / 2.0;
 	const double to_y = tile.y * tile_pixels + tile_pixels / 2.0;
-	m_spells.cast(m_charged_spell_id, dir, from_x, from_y, to_x, to_y,
+	m_spells.cast(m_cast_spell_id, dir, from_x, from_y, to_x, to_y,
 	              cast_launch_fraction * caster_body_height);
-	// a streamed cast holds the player still for its cast_length (0 for an instant spell, or one that
-	// authors cast_seconds 0): stop any current walk and lock movement until it finishes launching.
-	m_cast_lock_seconds = m_spells.cast_length(m_charged_spell_id);
+	m_cast_lock_seconds = m_spells.cast_length(m_cast_spell_id);
 	if (m_cast_lock_seconds > 0.0)
 	{
 		m_has_move_goal = false;
 		m_path.clear();
 		m_path_index = 0;
 	}
-	m_charged_spell_id.clear();
-	m_charge_total_seconds = 0.0;
-	// A CAST CONSUMES THE ARM. Casting does not leave the spell loaded for another click - the original
-	// works the same way (the magic command is set once by UseMagic and reset to DEF_OBJECTSTOP the moment
-	// it fires, Game.cpp:32499), so casting again means choosing the spell again. Without this the cast
-	// cursor stays up and the next world click silently starts a fresh wind-up.
+	// A LOCAL-ONLY CAST CONSUMES ITS ARM AT THE CLICK, because nothing is coming back to consume it later.
+	// A SERVER spell returned above and is disarmed by its resolve (or by a refusal that ends it), which
+	// is what lets a refused aim be re-clicked.
 	disarm_spell();
 }
 
 void in_game_screen::disarm_spell()
 {
 	m_cast_spell_id.clear();
+	m_cast_spell_row_id = 0;
+	m_cast_arm = spell_arm_state::none;
+	// THE LOCAL CAST IS OVER, so no cancel echo is owed to anything any more. This is the one reset point
+	// for the counter and it is why cancel_armed_cast disarms BEFORE it counts its own echo: every route
+	// that ends a cast (the resolve, a refusal, a death, a warp, the book's clear) already comes through
+	// here, so a counter left standing by a race cannot outlive the cast it was protecting.
+	m_cast_cancel_echo_pending = false;
 	if (dialog* book = m_dialogs.find(dialog_id::spell_book); book != nullptr)
 	{
 		static_cast<spell_book_dialog*>(book)->clear_selection();
 	}
 }
 
-void in_game_screen::cancel_spell_charge()
+bool in_game_screen::has_cancellable_cast() const
 {
-	if (m_charged_spell_id.empty() && m_charge_seconds_left <= 0.0)
+	// ANY cast the player can still call off, and after spells.md 4.35 point 4 that is all of them: armed
+	// and unaimed, aimed and waiting for the resolve, or winding up with the arm already gone. The one
+	// state that is NOT cancellable is a cast that has resolved, and by then there is nothing here to see.
+	return !m_cast_spell_id.empty() || is_charging_spell();
+}
+
+void in_game_screen::cancel_armed_cast()
+{
+	// THE PLAYER GAVE THIS CAST UP - the right-click, or a step they asked for. One helper for both,
+	// because the two used to disagree: the right-click tore down locally and told nobody, so the server
+	// kept a rooted caster armed and then dropped the player's NEXT spell as a duplicate arm, and moving
+	// was refused outright (move_reject reason 5). Both are gone; this is the client half of 4.35c.
+	// A local-only arm (the dev Magic page) never reached the server, so there is nothing there to release.
+	const bool server_cast = m_networked && (m_cast_spell_row_id != 0 || is_charging_spell());
+	if (server_cast)
+	{
+		send_spell_cancel(); // sent BEFORE the teardown, so its journal row still names the live cast
+	}
+	m_cast_lock_seconds = 0.0; // the LOCAL-only cast hold, if this was a dev-page cast
+	// the wind-up's own output goes with the wind-up: pose, rune circle, charge voice, overhead name
+	end_local_wind_up();
+	m_say.clear_cast(m_player.id());
+	disarm_spell(); // arm state + the book's row highlight, and it zeroes the echo counter
+	if (server_cast)
+	{
+		// The echo is counted AFTER disarm_spell zeroed the counter, so the spell_cast_cancelled coming
+		// back is recognised as our own doing rather than as the world taking a cast away.
+		m_cast_cancel_echo_pending = true;
+	}
+}
+
+void in_game_screen::apply_cast_notice(hb::shared::net::notice_code code)
+{
+	// WHAT A REFUSAL DOES TO THE ARM, and the three groups are genuinely different (spells.md 4.32,
+	// amended). A REFUSAL is what this handles and all it handles: a cast the WORLD took away arrives as
+	// spell_cast_cancelled instead (4.35), a separate message with its own handler. The two overlap on
+	// death and on a warp, where the server sends both - the cancel retracts the circle on every observer,
+	// the notice explains it to the caster - and both are idempotent, so their order does not matter.
+	// What no longer reaches here at all is a PLAYER'S own cancel: a right-click, a step or a re-arm
+	// carries no notice by design, so cast_interrupted (15) now means strictly death or warp.
+	switch (code)
+	{
+	case hb::shared::net::notice_code::out_of_range:
+	case hb::shared::net::notice_code::no_valid_target:
+	case hb::shared::net::notice_code::magic_forbidden:
+	case hb::shared::net::notice_code::already_protected:
+	case hb::shared::net::notice_code::safe_mode_forbids:
+		// AN AIM REFUSAL REFUSES THE CLICK, NEVER THE CAST. The wind-up is real and either still running
+		// or already over with the arm still held, so the spell goes back to ARMED and the next click
+		// re-aims it for free. Making a mis-click cost another full wind-up would be a worse game and is
+		// not what the server does - an arm ends when it is CAST or CANCELLED, and by nothing else (4.35a2).
+		//
+		// already_protected belongs HERE and not with the refused arms (4.46). The ward is refused at the
+		// AIM gate, before a point of mana is spent, and the protections are tile-aimed - so the very next
+		// tile may hold an unwarded ally. Dropping the arm would charge a second wind-up for pointing at
+		// the one square that was already covered, which is the mis-click case this group exists for.
+		//
+		// safe_mode_forbids belongs here too, and it is the one member RE-AIMING DOES NOT FIX - the cast
+		// is refused by the player's own attack mode, so every tile answers the same way. It is in this
+		// group because of what the group actually protects: the arm, when the server refused before
+		// arming anything and nothing was spent. The recovery is Ctrl+A and a second click, and charging
+		// a full wind-up for a toggle is exactly the tax the group exists to avoid. Holding the arm also
+		// keeps the book's lit row honest - the spell is still armed, because the server never took it.
+		if (m_cast_arm == spell_arm_state::released)
+		{
+			m_cast_arm = spell_arm_state::armed;
+		}
+		break;
+	case hb::shared::net::notice_code::cast_interrupted:
+	case hb::shared::net::notice_code::cast_failed:
+		// THE CAST IS OVER WITHOUT RESOLVING - a fizzled roll, a death, a warp. (There is no fourth case
+		// any more: an arm no longer expires, so "the aim window ran out" cannot happen - 4.35a.) Release
+		// the wind-up (otherwise the caster holds the charge pose, and the circle at their feet, until the
+		// effect runs out on its own) and drop the arm with it. spell_cast_cancelled does the same work
+		// and usually arrives first; both are idempotent, so whichever lands second is a no-op.
+		m_cast_lock_seconds = 0.0;
+		end_local_wind_up();
+		m_say.clear_cast(m_player.id());
+		disarm_spell();
+		break;
+	case hb::shared::net::notice_code::not_enough_mana:
+	case hb::shared::net::notice_code::spell_on_cooldown:
+	case hb::shared::net::notice_code::int_too_low:
+	case hb::shared::net::notice_code::level_too_low:
+	case hb::shared::net::notice_code::spirit_too_low:
+		// A REFUSED ARM. No wind-up was ever started and no spell_cast_begin was broadcast, so there is
+		// nothing to end - but the book lit a row the server never armed, and it has to stop saying so.
+		//
+		// The three stat codes (18/22/23) are ONE refusal split three ways for the WORDING alone: the
+		// same gate, at the same moment, having armed the same nothing. They must never drift apart
+		// here - what a stat shortfall does to the arm cannot depend on which stat it was.
+		disarm_spell();
+		break;
+	case hb::shared::net::notice_code::status_forbids:
+		// A STATUS ON US REFUSED THE ACTION, and it is the one code whose meaning depends on OUR OWN ARM
+		// STATE (protocol.h notice_code 21). One value serves both cast gates because the server is exact
+		// about which state each leaves behind, so the two can never disagree:
+		//
+		//   armed    - the ARM gate refused and the server armed NOTHING. Same as the refused-arm group
+		//              above: no wind-up ran, but the book lit a row that does not exist. Drop it.
+		//   released - the RELEASE gate refused. The server STILL HOLDS the arm and spent nothing, so this
+		//              is an AIM refusal: walk back to armed and the next click re-aims for free. Losing
+		//              the arm here would charge a second wind-up for a status the player has to wait out
+		//              either way, and would also disagree with the server about what is armed.
+		//   none     - an ATTACK or a PICKUP was refused. There is no cast to fix; the notice line is the
+		//              whole of the client's answer.
+		//
+		// Written as one case rather than folded into either group because it belongs to NEITHER: both
+		// groups act unconditionally, and the whole point of this code is that the correct action is not
+		// knowable from the code alone.
+		if (m_cast_arm == spell_arm_state::armed)
+		{
+			disarm_spell();
+		}
+		else if (m_cast_arm == spell_arm_state::released)
+		{
+			m_cast_arm = spell_arm_state::armed;
+		}
+		break;
+	default:
+		break; // every other notice is about something that is not a cast
+	}
+}
+
+void in_game_screen::begin_server_wind_up(double charge_seconds, hb::shared::game::direction facing)
+{
+	end_charge_output(); // a second begin replaces the first rather than stacking two circles
+	m_server_cast_seconds = charge_seconds;
+	// rooted for the wind-up, exactly as the server has us rooted: drop any walk in progress so the
+	// caster stops where they stand rather than being rubber-banded back a step at a time
+	m_has_move_goal = false;
+	m_path.clear();
+	m_path_index = 0;
+	m_player.set_direction(static_cast<std::uint8_t>(facing));
+	m_player.start_action(game::entity_action::spell_charge);
+
+	// the feet effect, paced to fill the wind-up however the sheet was authored
+	const double feet_x = m_player.tile_x() * tile_pixels + tile_pixels / 2.0;
+	const double feet_y = m_player.tile_y() * tile_pixels + tile_pixels / 2.0;
+	// ground_level: it plays at the caster's own feet, so it draws UNDER them - in the air it covers the
+	// very character casting it. The HANDLE is kept because the wind-up has reasons to end before the art
+	// does: a refusal, a death, a warp (IS-0011).
+	m_charge_effect = m_effects.spawn_once(spell_charge_effect, feet_x, feet_y, m_context.target,
+	                                       m_context.archives, charge_seconds, true);
+
+	// The wind-up voice line, through the same character binding every other player sound uses (the
+	// manifest binds `cast` -> char_spellcast for both sexes), at the clip's NATURAL SPEED - for our own
+	// caster exactly as for everyone else's, which is what 1999 did (spells.md 4.82). It used to be
+	// resampled to fill the wind-up, about 1.6x fast and high over a 1280 ms cast; the user reversed that.
+	// The clip can therefore outlast the wind-up, so a cast that FIRES lets it finish (see
+	// handle_spell_cast_resolved) and only an abandoned one cuts it.
+	m_charge_voice = m_context.audio.play_stoppable(
+		sound_bindings::character(sound_bindings::character_sound::cast, m_player.look().sex), feet_x,
+		feet_y, m_player.id());
+}
+
+void in_game_screen::end_local_wind_up()
+{
+	if (m_server_cast_seconds <= 0.0)
 	{
 		return;
 	}
-	const bool was_charging = is_charging_spell();
-	m_charged_spell_id.clear();
-	m_charge_seconds_left = 0.0;
-	m_charge_total_seconds = 0.0;
-	// NOTE: the wind-up sound keeps playing to its end on a cancel - a one-shot cannot be stopped without
-	// a voice handle, which lands with the rate work (see begin_spell_charge).
-	if (was_charging)
+	m_server_cast_seconds = 0.0;
+	// END THE WIND-UP'S OWN OUTPUT with the wind-up (IS-0011). Both stops are unconditional: a handle
+	// whose instance/voice already finished on its own matches nothing, so there is nothing here to test
+	// for. This matters beyond the local caster - the rune circle drawn for a REMOTE cast lives for the
+	// server's whole cast_ms, and a caster who is refused, dies, warps or leaves view would otherwise
+	// leave it burning on empty ground.
+	end_charge_output();
+	if (!m_player_dead)
 	{
-		m_player.start_rest(); // settle out of the charge pose (a charged-and-held caster is already standing)
+		m_player.start_rest(); // settle out of the charge pose
 	}
-	// cancelling throws the spell away entirely, so it disarms exactly like a cast does - a right click
-	// leaves you with nothing loaded rather than a live arm the next click would re-charge
+}
+
+void in_game_screen::end_charge_output()
+{
+	m_effects.stop(m_charge_effect);
+	m_context.audio.stop(m_charge_voice);
+	m_charge_effect = invalid_effect_handle;
+	m_charge_voice = invalid_voice_handle;
+}
+
+void in_game_screen::announce_cast_name(std::uint32_t caster_id, std::uint16_t spell_id)
+{
+	// THE SPELL'S NAME, never the caster's (4.11): who cast it is answered by which character is playing
+	// the animation, and the hover nameplate still answers "who is that" independently.
+	const hb::shared::net::spell_cache_row* row = m_context.content.spell_of(spell_id);
+	if (row == nullptr || row->spell_name.empty())
+	{
+		return; // the cache has never delivered this spell: say nothing rather than invent a label
+	}
+	// server-authored content, resolved through the cache with the RAW internal name as the fallback, so
+	// an un-localized spell reads `blizzard` over the caster on purpose (the house localization rule)
+	namespace loc = hb::shared::game::localization;
+	m_say.announce_cast(caster_id, m_context.content.localization().resolve(
+	                                   loc::ns_spell, row->spell_name, loc::field_name, row->spell_name));
+}
+
+//=============================================================================
+// Spells on the wire (design/plans/spells.md; protocol.h 0x00BB-0x00BF + 0x00C6 inbound, 0x00C3-0x00C5
+// outbound)
+//
+// The whole slice in one sentence: the client asks, and renders exactly what comes back. It sends the arm
+// and the release (spell_arm_request / spell_release_request) and composes nothing of its own from them -
+// the wind-up on every observer, the tiles the cast covers and when, the numbers and the statuses are all
+// server-stated, and each of the five inbound messages below turns one of those statements into pixels.
+//
+// The aim is one of those statements: spell_cast_resolved carries aim_x / aim_y - the tile the resolver
+// centred its area outcome on - because a spell's authored climax has to land there and the beat list
+// cannot answer it (an area's farthest beat is its own corner, not the aim). It is NOT read from
+// spell_cast_begin, which is broadcast at ARM before any aim exists.
+//=============================================================================
+
+void in_game_screen::send_spell_arm(std::uint16_t spell_id, hb::shared::game::direction facing)
+{
+	if (spell_id == 0 || !m_networked)
+	{
+		return; // an arm with no server spell behind it (the dev harness), or an offline screen
+	}
+	// STEP 1. This is what starts the wind-up, and it carries NO AIM because there is none yet - the
+	// player has picked a spell and not yet pointed at anything. The server runs the aimless gates and
+	// answers with spell_cast_begin, which is where the pose, the circle and the voice come from.
+	hb::shared::net::spell_arm_request arm;
+	arm.spell_id = spell_id;
+	arm.direction = static_cast<std::uint8_t>(facing);
+	m_connection.queue(arm.serialize());
+}
+
+void in_game_screen::send_spell_release(std::uint16_t spell_id, std::uint32_t target_id, int tile_x,
+                                        int tile_y, hb::shared::game::direction facing)
+{
+	if (spell_id == 0 || !m_networked)
+	{
+		return; // an arm with no server spell behind it (the dev harness), or an offline screen
+	}
+	// STEP 2. It may arrive DURING the wind-up or after it: the server resolves at the moment its own
+	// cast_ms elapses either way (protocol.h, spell_release_request), so this is never gated on the
+	// wind-up having finished - gating it would put a click's worth of delay on every cast for nothing.
+	hb::shared::net::spell_release_request release;
+	release.spell_id = spell_id;
+	release.target_id = target_id;
+	// the aim ALWAYS rides, even for an entity-aimed spell: the fields are fixed-size and the server
+	// validates whichever one the spell's target_kind makes meaningful
+	release.tile_x = static_cast<std::uint16_t>(std::max(0, tile_x));
+	release.tile_y = static_cast<std::uint16_t>(std::max(0, tile_y));
+	release.direction = static_cast<std::uint8_t>(facing);
+	// SAFE ATTACK MODE, sampled HERE and not at the arm (spells.md 4.36/4.58) - the release click is the
+	// cast's swing, so the mode is read at the commit exactly as melee reads it per blow, and the server
+	// snapshots it onto the cast so a toggle mid-flight cannot re-judge beats already in the air.
+	//
+	// 1 = protected (allies AND the caster are skipped), 0 = everything in the area is struck, the caster
+	// included. This is the ONLY thing standing between a player and their own Blizzard now that every
+	// spell is 1/1/1 on its targeting columns, so it is read through an accessor rather than recomputed
+	// here.
+	//
+	// THE LATCH ALONE - spell_safe_attack_armed() does not consult a held Ctrl, and that is the whole
+	// difference from the melee sampler beside it: CTRL IS PHYSICAL ALLIED COMBAT ONLY (user rule,
+	// 2026-09-07). A player turns the mode off with Ctrl+A and then casts on themselves or an ally with
+	// no modifier held; holding Ctrl while casting changes nothing about this byte.
+	release.safe_attack = spell_safe_attack_armed() ? 1 : 0;
+	m_connection.queue(release.serialize());
+}
+
+void in_game_screen::send_spell_cancel()
+{
+	if (!m_networked)
+	{
+		return; // an offline screen: there is no server holding a cast to release
+	}
+	// NO PAYLOAD, and that is the contract's choice rather than an omission: the session names the caster
+	// and the server drops whatever THAT caster has armed, so there is no spell id for the two sides to
+	// disagree about. A cancel that races the resolve is a plain no-op server-side, never an error, which
+	// is what lets this be sent on the player's intent instead of on a state the client has to be sure of.
+	const hb::shared::net::spell_cancel_request cancel;
+	m_connection.queue(cancel.serialize());
+#ifdef DEF_CLAUDE_TESTING
+	journal_record(journal_channel::visual_effect, "spell_cancel_sent", [&](journal_fields& fields)
+	{
+		fields.add("spell", m_cast_spell_id)
+			.add("remaining_ms", static_cast<std::int64_t>(m_server_cast_seconds * 1000.0 + 0.5));
+	});
+#endif
+}
+
+void in_game_screen::handle_spell_cast_begin(const hb::shared::net::spell_cast_begin& begin)
+{
+	// THE SERVER'S OWN cast_ms, and there is no client number to prefer over it any more. This is what a
+	// haste effect will vary per cast, so pacing the circle to anything else would put the art and the
+	// authority out of step the first time they differ - and today they already differ per spell.
+	const double charge_seconds = std::max(0.0, begin.cast_ms / milliseconds_per_second);
+	// NOTE begin.tile_x / begin.tile_y are NOT an aim and are deliberately unread here. This message is
+	// broadcast at ARM, before the player has clicked anything, so those fields carry the CASTER'S OWN
+	// tile. The aim arrives with the resolve, as spell_cast_resolved::aim_x / aim_y.
+	// THE OVERHEAD SPELL NAME (4.11), on every caster alike - ours and everyone else's. It goes up here
+	// rather than at the resolve because the original announced the cast as it BEGAN, which is what makes
+	// a wind-up readable: you can see what is coming before it lands.
+	announce_cast_name(begin.caster_id, begin.spell_id);
+	if (begin.caster_id == m_player.id())
+	{
+		// OUR OWN cast, and this message starts the ONE wind-up it has. Nothing was predicted at arming
+		// time on purpose (see the casting block above), so there is no local guess to reconcile against:
+		// the pose, the circle, the voice and the movement root all begin here, paced to the server's own
+		// cast_ms, and the caster reads as casting for exactly as long as the server has them rooted.
+		//
+		// NO AIM IS SENT FROM HERE. There used to be a self-cast auto-release on this line: a
+		// spell_target::self spell has nothing to point at, so the client fired its own aim the moment the
+		// arm was confirmed. Nothing is self-cast any more - world.db 0064 re-pointed the four protections
+		// at the ground and no row carries target_kind 0 - so the branch could never run, and the aim now
+		// always comes from the player's click, on every spell alike.
+		if (charge_seconds <= 0.0)
+		{
+			return; // an instant cast has no wind-up to show
+		}
+		begin_server_wind_up(charge_seconds, static_cast<hb::shared::game::direction>(begin.direction));
+#ifdef DEF_CLAUDE_TESTING
+		journal_record(journal_channel::visual_effect, "spell_cast_begin", [&](journal_fields& fields)
+		{
+			fields.add("caster", begin.caster_id).add("spell", begin.spell_id).add("cast_ms", begin.cast_ms);
+		});
+#endif
+		return;
+	}
+	const auto found = m_remote_entities.find(begin.caster_id);
+	if (found == m_remote_entities.end() || found->second.sim == nullptr)
+	{
+		return; // a caster outside our view: nothing to draw it on
+	}
+	remote_entity& caster = found->second;
+	end_remote_charge(caster); // a second begin replaces the first rather than stacking two circles
+	if (charge_seconds <= 0.0)
+	{
+		return; // an instant cast has no wind-up to show
+	}
+	caster.charge_seconds_left = charge_seconds;
+	// face the caster at what they are aiming at, so the charge pose points the right way
+	caster.sim->set_direction(begin.direction);
+	caster.sim->start_action(static_cast<std::uint8_t>(game::entity_action::spell_charge));
+	// THE RUNE CIRCLE, on someone else's feet. This is the message's whole reason for existing: without
+	// it a remote caster stood still for a second and then ice appeared, with nothing to read as a cast.
+	// ground_level (it would otherwise cover the character it belongs to), and paced to the server's
+	// window - the same call the local wind-up makes.
+	const double feet_x = caster.sim->tile_x() * tile_pixels + tile_pixels / 2.0;
+	const double feet_y = caster.sim->tile_y() * tile_pixels + tile_pixels / 2.0;
+	caster.charge_effect = m_effects.spawn_once(spell_charge_effect, feet_x, feet_y, m_context.target,
+	                                            m_context.archives, charge_seconds, true);
+	// the caster's voice, positional like every other character sound (a distant cast is quiet)
+	play_sound_at(*caster.sim, sound_bindings::character(sound_bindings::character_sound::cast,
+	                                                     caster.sim->look().sex));
+#ifdef DEF_CLAUDE_TESTING
+	journal_record(journal_channel::visual_effect, "spell_cast_begin", [&](journal_fields& fields)
+	{
+		fields.add("caster", begin.caster_id).add("spell", begin.spell_id).add("cast_ms", begin.cast_ms);
+	});
+#endif
+}
+
+void in_game_screen::handle_spell_cast_cancelled(const hb::shared::net::spell_cast_cancelled& cancelled)
+{
+	// A WIND-UP ENDED WITHOUT FIRING, on any caster we can see. Every observer that got the matching
+	// spell_cast_begin gets this, and it exists because - with the aim window deleted (4.35a) - a cancelled
+	// cast has no natural end: the rune circle it started would otherwise burn on that caster forever.
+	//
+	// Everything the wind-up put out comes down together, ours and a stranger's alike: the circle, the
+	// charge pose, the voice, and the spell name over the head. The name is chrome of the wind-up exactly
+	// like the circle is, so it goes with it rather than sitting over someone who has visibly stopped.
+	m_say.clear_cast(cancelled.caster_id);
+#ifdef DEF_CLAUDE_TESTING
+	const bool own_cast = cancelled.caster_id == m_player.id();
+	journal_record(journal_channel::visual_effect, "spell_cast_cancelled", [&](journal_fields& fields)
+	{
+		fields.add("caster", cancelled.caster_id)
+			.add("mine", own_cast)
+			.add("echo", own_cast && m_cast_cancel_echo_pending);
+	});
+#endif
+	if (cancelled.caster_id != m_player.id())
+	{
+		if (const auto found = m_remote_entities.find(cancelled.caster_id); found != m_remote_entities.end())
+		{
+			end_remote_charge(found->second);
+		}
+		return;
+	}
+	m_cast_lock_seconds = 0.0;
+	end_local_wind_up();
+	// WHOSE CANCEL WAS THIS? The message cannot say - it carries a caster id and nothing else - so the
+	// client remembers whether it asked for one. There is exactly one case where clearing the arm here
+	// would be WRONG, and it is the re-arm: the server cancels the old cast and arms the new one from a
+	// single spell_arm_request, so this message arrives with the NEW selection already sitting in the arm
+	// state. Clearing it would leave the player winding up a cast the book no longer shows and no click can
+	// aim - the very wedge 4.35 exists to close.
+	//
+	// Every other cancel is news and disarms: death, a warp, a fizzle, and above all TAKING DAMAGE, which
+	// is the route the user hit in live play and the reason handling this message at all is urgent.
+	//
+	// The flag is a single bool rather than a count, and it fails in the SAFE direction on purpose. Losing
+	// it costs a re-pick; a stale one held over would cost a stranded character, so it is also dropped
+	// whenever nothing local is left for it to protect, and reset by disarm_spell on every route that ends
+	// a cast. A local abandon never depends on it either way (cancel_armed_cast tears down first and asks
+	// second), so no dropped or unanswered packet can leave the player unable to free themselves.
+	if (m_cast_arm == spell_arm_state::none)
+	{
+		m_cast_cancel_echo_pending = false; // nothing local left to protect: a pending echo is stale
+	}
+	if (m_cast_cancel_echo_pending)
+	{
+		m_cast_cancel_echo_pending = false; // one echo per local abandon; the next cancel is news again
+		return;
+	}
 	disarm_spell();
 }
 
-void in_game_screen::update_spell_charge(double step_seconds)
+void in_game_screen::end_remote_charge(remote_entity& caster)
 {
-	if (!is_charging_spell())
+	m_effects.stop(caster.charge_effect);
+	caster.charge_effect = invalid_effect_handle;
+	if (caster.charge_seconds_left > 0.0 && caster.sim != nullptr && !caster.dead)
 	{
+		caster.sim->start_rest(); // settle out of the charge pose
+	}
+	caster.charge_seconds_left = 0.0;
+}
+
+void in_game_screen::handle_spell_cast_resolved(const hb::shared::net::spell_cast_resolved& resolved)
+{
+	// the wind-up is over the moment the cast lands, for a remote caster as much as for us
+	if (resolved.caster_id == m_player.id())
+	{
+		// THE CAST FIRED, so its cry plays out. The voice runs its natural length and can outlast the
+		// wind-up (spells.md 4.82); only an ABANDONED cast cuts it, so the handle is let go here, before
+		// end_local_wind_up stops what is left of the charge.
+		m_charge_voice = invalid_voice_handle;
+		end_local_wind_up();
+		// AND THE ARM IS SPENT. This is the one place a server cast consumes it - the aim click deliberately
+		// does not, so a refused aim can be re-clicked - and the book's row un-lights here, which is what
+		// tells the player the spell has actually gone. Casting again means picking the row again, exactly
+		// as the original did (Game.cpp:32499 resets the magic command the moment it fires).
+		disarm_spell();
+	}
+	else if (const auto found = m_remote_entities.find(resolved.caster_id); found != m_remote_entities.end())
+	{
+		end_remote_charge(found->second);
+	}
+	const hb::shared::net::spell_cache_row* row = m_context.content.spell_of(resolved.spell_id);
+	if (row == nullptr || row->display_id.empty())
+	{
+		// the cache does not hold this spell: draw NOTHING rather than guess at a look. The hits and the
+		// statuses still apply - they carry their own meaning - so the cast is felt, not seen.
+		hb::log::warning("spell resolve for unknown spell id {} (cache miss) - no visual", resolved.spell_id);
 		return;
 	}
-	m_charge_seconds_left = std::max(0.0, m_charge_seconds_left - step_seconds);
-	if (m_charge_seconds_left > 0.0)
+	const double origin_x = resolved.origin_x * tile_pixels + tile_pixels / 2.0;
+	const double origin_y = resolved.origin_y * tile_pixels + tile_pixels / 2.0;
+	const auto direction = static_cast<hb::shared::game::direction>(resolved.direction);
+
+	// REMEMBER THE SCHEDULE, so the spell_hit messages that follow can be placed on it. A hit says WHO
+	// and HOW MUCH and never WHEN; the beat that named that target is the when.
+	resolved_cast& memory = m_resolved_casts.emplace_back();
+	memory.cast_id = resolved.cast_id;
+
+	// WHEN EACH BEAT PLAYS. The wire offsets state the order the storm sweeps in and how the tiles are
+	// spaced relative to each other; the spell's AUTHORED volley states how long the whole thing takes
+	// and how ragged it is. spell_player maps the one onto the other, so a corridor reads as the column
+	// of falling ice it was composed as instead of a front crawling across the ground - and every number
+	// it counts down still derives from what the server sent.
+	std::vector<int> wire_offsets;
+	wire_offsets.reserve(resolved.beats.size());
+	for (const hb::shared::net::spell_beat& beat : resolved.beats)
 	{
+		wire_offsets.push_back(static_cast<int>(beat.offset_ms));
+	}
+	const std::vector<double> beat_delays = m_spells.beat_delays(row->display_id, wire_offsets);
+
+	// ONE BEAT MEANS "THE ART IS THE WHOLE PICTURE" (spell_player::cast_volley_beat). On the wire sprites
+	// equal beats, so a spell whose authored art multiplies itself - ice_strike's 21 shards, energy_strike's
+	// 8 strikes - drew exactly one sprite when its outcome asked for a single beat at the aim
+	// (spell_service.h, beat_mode_single_at_aim). A sweep still gets one shot per beat: many beats mean the
+	// SERVER owns the footprint and a second one invented on top of it would double the picture.
+	//
+	// The test is the beat count and nothing else, which is why this needs no wire change - the distinction
+	// the two spell_player paths were built for is already on the wire.
+	const bool authored_volley = resolved.beats.size() == 1;
+
+	// THE FOOTPRINT THE SERVER ACTUALLY DAMAGES, in whole tiles. area_x_tiles / area_y_tiles are
+	// HALF-extents, so the box is 2n+1 tiles on each axis - the same arithmetic the resolver's own
+	// rectangle uses, which is the point: retune the footprint in world.db and the picture moves with it
+	// in one edit (spells.md 4.33). A row stating no area at all leaves both at 0 and whatever the spell
+	// authored stands.
+	//
+	// BOTH the one-beat volley and the climax are sized by it. The climax already was; the volley was not,
+	// so an authored `spread` decided where the shots landed while the resolver harmed a box of its own -
+	// ice_strike drew 21 shards over 3.5 x 1.75 tiles inside a 5x5 it damaged, which is exactly the "ice
+	// landing on people standing outside the visible burst" 4.33 was written against.
+	const double block_width = row->area_x_tiles > 0 ? row->area_x_tiles * 2.0 + 1.0 : 0.0;
+	const double block_height = row->area_y_tiles > 0 ? row->area_y_tiles * 2.0 + 1.0 : 0.0;
+
+	bool sounded = false;
+	std::size_t beat_index = 0;
+	for (const hb::shared::net::spell_beat& beat : resolved.beats)
+	{
+		const double delay = beat_delays[beat_index++];
+		const double to_x = beat.tile_x * tile_pixels + tile_pixels / 2.0;
+		const double to_y = beat.tile_y * tile_pixels + tile_pixels / 2.0;
+		// A BEAT IS A TILE, NOT A HIT. Its target_id is an ANCHOR for the numbers that arrive separately -
+		// an id this viewer has never heard of is drawn at its tile with the id ignored, and a beat may
+		// legitimately carry the CASTER's own id when his tile falls inside the footprint while he takes
+		// no damage at all. So nothing here consults the entity map, and nothing here draws a number.
+		if (authored_volley)
+		{
+			m_spells.cast_volley_beat(row->display_id, direction, origin_x, origin_y, to_x, to_y,
+			                          cast_launch_fraction * caster_body_height, delay, beat.variant,
+			                          !sounded, block_width, block_height, resolved.cast_id);
+		}
+		else
+		{
+			m_spells.cast_beat(row->display_id, direction, origin_x, origin_y, to_x, to_y,
+			                   cast_launch_fraction * caster_body_height, delay, beat.variant, !sounded,
+			                   resolved.cast_id);
+		}
+		sounded = true;
+		if (beat.target_id != 0)
+		{
+			// the FIRST beat naming a target wins: a corridor may cross the same character twice, and the
+			// flinch belongs with the first thing that reached them
+			const auto already = std::find_if(memory.anchors.begin(), memory.anchors.end(),
+			                                  [&](const std::pair<std::uint32_t, double>& anchor)
+			                                  { return anchor.first == beat.target_id; });
+			if (already == memory.anchors.end())
+			{
+				memory.anchors.push_back({beat.target_id, delay});
+			}
+		}
+	}
+	// THE CLIMAX, once, on the tile the cast was AIMED at. A beat schedule describes a sweep and stops;
+	// the arrival is a separate authored thing (spell_player::burst_spec), and it is the only part of a
+	// resolve the wire does not place, because the aim point is not one of the tiles the schedule names.
+	//
+	// It waits out the LAST beat, so it is the end of the cast rather than a second thing happening
+	// during it - the beats are already scaled onto the spell's own rhythm, so this rides that same clock.
+	// A spell with no authored burst never looks for an aim, and an aim we never saw plays nothing.
+	if (m_spells.has_end_burst(row->display_id) && !beat_delays.empty())
+	{
+		const double last_beat = *std::max_element(beat_delays.begin(), beat_delays.end());
+		const double aim_x = resolved.aim_x * tile_pixels + tile_pixels / 2.0;
+		const double aim_y = resolved.aim_y * tile_pixels + tile_pixels / 2.0;
+		// THE BLOCK IS THE ROW'S, not the spell file's - measured once above the beat loop, because the
+		// volley is now sized by the same box and the two must not be able to disagree.
+		m_spells.cast_end_burst(row->display_id, direction, origin_x, origin_y, aim_x, aim_y,
+		                        cast_launch_fraction * caster_body_height, last_beat, block_width,
+		                        block_height);
+	}
+	// PLACE ANY HITS THAT ARRIVED FIRST. With PER-BEAT resolution the server now sends spell_hit AFTER the
+	// spell_cast_resolved that describes the schedule, so the ordinary case is timed in handle_spell_hit
+	// against the schedule this client already holds - and this loop usually finds nothing. It stays because
+	// the ordering is the server's to choose, not ours to depend on: an impact that DID arrive first was
+	// queued with no schedule to be timed against, and this is the only place that can still time it. Such
+	// an impact is also still un-ticked (the frame runs update() before poll_network(), so nothing queued
+	// during this pump has aged yet), which is what makes placing it here exactly as good as having known
+	// the offset when it arrived.
+	for (pending_impact& impact : m_pending_impacts)
+	{
+		if (impact.cast_id != resolved.cast_id)
+		{
+			continue;
+		}
+		for (const std::pair<std::uint32_t, double>& anchor : memory.anchors)
+		{
+			if (anchor.first == impact.target_id)
+			{
+				impact.remaining_seconds = anchor.second;
+				break;
+			}
+		}
+	}
+#ifdef DEF_CLAUDE_TESTING
+	journal_record(journal_channel::visual_effect, "spell_cast_resolved", [&](journal_fields& fields)
+	{
+		fields.add("cast", resolved.cast_id)
+			.add("caster", resolved.caster_id)
+			.add("spell", resolved.spell_id)
+			.add("display", row->display_id)
+			.add("beats", resolved.beats.size());
+	});
+#endif
+}
+
+void in_game_screen::handle_spell_hit(const hb::shared::net::spell_hit& hit)
+{
+	const auto result = static_cast<hb::shared::game::spell_hit_result>(hit.result);
+	const auto element = static_cast<hb::shared::game::damage_element>(hit.element);
+	// WHEN it reads out: on the beat that anchored this target, so an ice corridor's numbers walk down the
+	// corridor with the ice instead of all appearing at the resolve.
+	//
+	// THIS IS THE ORDINARY PATH NOW. With per-beat resolution the server sends spell_cast_resolved FIRST
+	// and then the spell_hits as each beat lands, so the schedule is already here and the lookup below
+	// normally succeeds. (It used to be the other way round - hits ahead of the resolve - which is why
+	// handle_spell_cast_resolved still walks the impacts it finds already queued.) Nothing here had to
+	// change with the ordering: for a hit arriving in the same pump as its resolve, age_seconds is 0 and
+	// the subtraction yields the anchor unaltered, exactly what the old path produced. A miss here is
+	// still legitimate - a cast with no beat naming this target must land at once rather than wait for a
+	// schedule that will never mention it.
+	double delay = 0.0;
+	for (const resolved_cast& cast : m_resolved_casts)
+	{
+		if (cast.cast_id != hit.cast_id)
+		{
+			continue;
+		}
+		for (const std::pair<std::uint32_t, double>& anchor : cast.anchors)
+		{
+			if (anchor.first == hit.target_id)
+			{
+				delay = std::max(0.0, anchor.second - cast.age_seconds);
+				break;
+			}
+		}
+		break;
+	}
+	// WHO SEES A NUMBER: the same rule the melee readout follows - only a blow the local player dealt or
+	// took reads out, so a passer-by does not get the whole damage log of a fight across the square. The
+	// FLINCH is not gated: a bystander must still see the target recoil.
+	const bool local_is_involved = hit.caster_id == m_player.id() || hit.target_id == m_player.id();
+	pending_impact impact;
+	impact.target_id = hit.target_id;
+	impact.remaining_seconds = delay;
+	// A SPELL, decided by spell_id and by nothing else (protocol.h, spell_hit.element). A periodic status
+	// tick rides this same message with spell_id 0 and an element byte of 0 - which is MAGIC now, not "no
+	// element" (design/plans/spells.md 4.73b) - so the element cannot tell the two apart, and neither can
+	// cast_id, which a tick also leaves at 0.
+	impact.from_spell = hit.spell_id != 0;
+	impact.element = element;
+	impact.cast_id = hit.cast_id;
+	// DIRECT OR SPLASH, straight off the wire and never inferred. It rides the impact queue rather than
+	// being re-derived at the readout, because by the time the strike lands the message is long gone -
+	// and there is nothing left to derive it FROM in any case: an emits_beats 0 outcome draws no beats at
+	// all and a corridor's direct set is its Bresenham path, so the beat list cannot answer it
+	// (protocol.h, spell_hit.splash). It is a SEPARATE axis from `result` - a splash tile can be resisted
+	// or immune just as a direct one can - so the switch below never touches it.
+	impact.splash = hit.splash != 0;
+	switch (result)
+	{
+	case hb::shared::game::spell_hit_result::resisted:
+		// A RESIST IS NOT SILENCE. It carries no number - the payload did not apply at all, it was not
+		// merely reduced - so it reads out as a word instead. Without this a resisted cast and a cast that
+		// never fired look exactly alike, which is the confusion spell_hit_result exists to end.
+		impact.label = std::string(lang::get("spell.hit.resisted"));
+		impact.show_number = local_is_involved;
+		impact.flinch = false;
+		break;
+	case hb::shared::game::spell_hit_result::immune:
+		impact.label = std::string(lang::get("spell.hit.immune"));
+		impact.show_number = local_is_involved;
+		impact.flinch = false;
+		break;
+	case hb::shared::game::spell_hit_result::landed:
+	default:
+		// amount is damage, or HEALING as a NEGATIVE. A landed payload of 0 is legitimate (a status-only
+		// outcome) and reads out as nothing rather than as "-0pts".
+		impact.amount = std::abs(hit.amount);
+		impact.is_heal = hit.amount < 0;
+		// ONE READOUT PER POOL CHANGE, and the LOCAL player's belongs to the pool push, not to the spell.
+		// A heal on yourself drew TWO identical figures (user, 2026-09-06): this one, and the green "+N"
+		// the entity_hp handler floats for any HP GAIN. The pool push is the one that has to survive,
+		// because it is the ONLY readout a regen tick or a drunk potion has - no spell_hit is sent for
+		// either - and it is the one already sitting at the position the user picked.
+		//
+		// WHY THIS IS EXACT rather than a de-duplication window, which the arrival order rules out anyway
+		// (the server calls apply_health_delta -> broadcast_entity_hp BEFORE broadcast_spell_hit, so the
+		// pool push is always handled first, in the same pump): a landed spell heal on the local player
+		// ALWAYS produces an entity_hp gain that reads out, one for one.
+		//   - the amount is the same figure: spell_hit.amount is -(hp_after - hp_before), the applied
+		//     delta, not the roll (world_runtime.cpp, the heal and restore_pool outcomes);
+		//   - a heal of 0 (already full) shows nothing on either path - hit.amount == 0 fails the test
+		//     below, and hp == prev_hp fails the entity_hp handler's;
+		//   - the entity_hp handler's `prev_hp > 0` respawn guard can never bite a spell heal, because
+		//     collect_tile_occupants skips a dead session outright, so a spell cannot reach one;
+		//   - MP and SP never ride spell_hit at all (they are owner-private in vitals_update), so a
+		//     negative amount here is always an HP heal and never some other pool.
+		// A heal on ANYONE ELSE keeps its spell readout: entity_hp is only read out for the local player,
+		// and creatures are never sent one at all, so the spell path is the only thing that would draw.
+		impact.show_number =
+			local_is_involved && hit.amount != 0 && !(impact.is_heal && hit.target_id == m_player.id());
+		// ONLY DAMAGE STAGGERS. `amount` is the wire's own discriminator, not a guess from a sign bit:
+		// protocol.h states the field as "damage, or healing as a NEGATIVE", and is_heal above already
+		// reads it that way for the green readout. A heal landing on you played the recoil animation
+		// (user, 2026-09-06: "Healing also causes the damage animation instead of doing nothing"), and so
+		// did a landed payload of 0 - the status-only outcome the branch above already documents, which is
+		// exactly what casting a protection on an ally is. Being helped is not being hit, and neither
+		// staggers now; a resist and an immunity already cleared this for the same reason.
+		impact.flinch = hit.amount > 0;
+		// AND A HIT THE TARGET SURVIVES SOUNDS ITS RECOIL - the thud, then the target's own voice. 1999 broadcast
+		// magic damage as the damage motion a blow uses (Effect_Damage_Spot, sV2 = 0) and its client voiced that
+		// motion; a kill sent the dying motion instead, which the killed branch below voices. A resist, an
+		// immunity, a heal and a status-only payload start no recoil, so none of them sounds one.
+		impact.hit_sounds = impact.from_spell && hit.amount > 0 && hit.killed == 0;
+		break;
+	}
+	m_pending_impacts.push_back(impact);
+
+	// death: exactly as a killing swing is handled, so a spell kill and a melee kill retire a body the
+	// same way (the corpse fades on the server's entity_vanished rather than popping)
+	if (hit.killed != 0)
+	{
+		if (hit.target_id == m_player.id())
+		{
+			mark_local_player_dead();
+			play_sound_at(m_player, sound_bindings::character(sound_bindings::character_sound::dying,
+			                                                  m_player.look().sex));
+		}
+		else if (const auto found = m_remote_entities.find(hit.target_id); found != m_remote_entities.end())
+		{
+			remote_entity& target = found->second;
+			end_remote_charge(target); // a caster killed mid-wind-up takes its circle with it
+			target.dead = true;
+			if (target.sim != nullptr)
+			{
+				target.sim->start_action(target.is_creature
+				                             ? static_cast<std::uint8_t>(game::creature_action::dying)
+				                             : static_cast<std::uint8_t>(game::entity_action::dying));
+				if (target.is_creature)
+				{
+					play_creature_sound(target, sound_bindings::creature_sound::dying);
+				}
+				else
+				{
+					play_sound_at(*target.sim,
+					              sound_bindings::character(sound_bindings::character_sound::dying,
+					                                        target.sim->look().sex));
+				}
+			}
+		}
+	}
+#ifdef DEF_CLAUDE_TESTING
+	journal_record(journal_channel::visual_damage, "spell_hit", [&](journal_fields& fields)
+	{
+		fields.add("cast", hit.cast_id)
+			.add("caster", hit.caster_id)
+			.add("target", hit.target_id)
+			.add("spell", hit.spell_id)
+			.add("element", static_cast<int>(hit.element))
+			.add("result", static_cast<int>(hit.result))
+			.add("killed", hit.killed != 0)
+			.add("splash", hit.splash != 0)
+			.add("amount", hit.amount)
+			.add("delay", delay);
+	});
+#endif
+}
+
+void in_game_screen::handle_ground_field_appeared(const hb::shared::net::ground_field_appeared& appeared)
+{
+	const hb::shared::net::spell_cache_row* row = m_context.content.spell_of(appeared.spell_id);
+	if (row == nullptr || row->display_id.empty())
+	{
+		// The cache does not hold this spell, so there is no look to draw. Say so once and draw NOTHING
+		// rather than guess - the same rule handle_spell_cast_resolved follows, and for the same reason:
+		// the hazard is still real and still ticking, and the hits it deals will read out on their own.
+		hb::log::warning("ground field cell {} names unknown spell id {} (cache miss) - no visual",
+		                 appeared.field_cell_id, appeared.spell_id);
 		return;
 	}
-	// the wind-up is done: the caster stands and is free to walk again, still holding the spell
-	m_player.start_rest();
-	// a right button ALREADY HELD at this instant cancels immediately - "hold right to cancel the moment
-	// it is ready". A press-and-release DURING the charge is not held now, so it correctly does nothing.
-	if (m_right_held)
+	// THE TILE CENTRE, exactly as a beat's is. A cell is one tile and nothing about it is sub-tile.
+	const double world_x = appeared.x * tile_pixels + tile_pixels / 2.0;
+	const double world_y = appeared.y * tile_pixels + tile_pixels / 2.0;
+	m_spells.place_field_cell(appeared.field_cell_id, appeared.field_id, row->display_id, world_x, world_y,
+	                          appeared.age_ms, appeared.remaining_ms);
+#ifdef DEF_CLAUDE_TESTING
+	journal_record(journal_channel::visual_effect, "ground_field_appeared", [&](journal_fields& fields)
 	{
-		cancel_spell_charge();
+		fields.add("cell", appeared.field_cell_id)
+			.add("field", appeared.field_id)
+			.add("spell", appeared.spell_id)
+			.add("display", row->display_id)
+			.add("tile_x", static_cast<int>(appeared.x))
+			.add("tile_y", static_cast<int>(appeared.y))
+			.add("age_ms", appeared.age_ms)
+			.add("remaining_ms", appeared.remaining_ms)
+			.add("caster", appeared.caster_id);
+	});
+#endif
+}
+
+void in_game_screen::handle_ground_field_vanished(const hb::shared::net::ground_field_vanished& vanished)
+{
+	const auto reason = static_cast<hb::shared::game::field_vanish_reason>(vanished.reason);
+	// THE ONE THING THE REASON DECIDES. Expiry and an early removal are the hazard ENDING, so the art
+	// dies down; leaving the interest area is the OBSERVER moving, and an outro there would show a wall
+	// dying while it is still burning behind us - and the next step back would stream it in alive again.
+	// An unknown code from a newer server errs toward the outro: a dying fire is a smaller lie than one
+	// that keeps burning on a tile the server no longer holds.
+	const bool play_outro = reason != hb::shared::game::field_vanish_reason::left_area;
+	m_spells.retire_field_cell(vanished.field_cell_id, play_outro);
+#ifdef DEF_CLAUDE_TESTING
+	journal_record(journal_channel::visual_effect, "ground_field_vanished", [&](journal_fields& fields)
+	{
+		fields.add("cell", vanished.field_cell_id)
+			.add("reason", static_cast<int>(vanished.reason))
+			.add("outro", play_outro);
+	});
+#endif
+}
+
+void in_game_screen::handle_status_effects(const hb::shared::net::entity_status_effects& statuses)
+{
+	// THE MESSAGE IS THE COMPLETE LIST. Assign, never merge: an empty list is the server saying nothing is
+	// on them, and an accumulating client would then hold statuses that expired minutes ago. The
+	// remaining_ms on each entry is a DISPLAY HINT for a countdown ring and never a timer that decides
+	// anything - the next message is the truth, and a status is not dropped locally when its own countdown
+	// reaches zero.
+	// The revision bump beside each assignment is what tells the overlay fade that a FRESH remaining_ms
+	// has landed, so it re-seeds its countdown copy instead of continuing to age the previous one
+	// (status_overlay_fade). It is deliberately bumped on every message, including one that changes
+	// nothing: an unchanged status set still carries a newer remaining_ms than the copy being aged.
+	if (statuses.object_id == m_player.id())
+	{
+		m_player_statuses = statuses.statuses;
+		++m_player_statuses_revision;
+		// STAMPED HERE, at delivery, because the icon row and the overlay fade both turn remaining_ms into
+		// an absolute deadline and the frame that consumes it is later than the frame that received it.
+		m_player_statuses_received_at = std::chrono::steady_clock::now();
 	}
+	else if (const auto found = m_remote_entities.find(statuses.object_id); found != m_remote_entities.end())
+	{
+		found->second.statuses = statuses.statuses;
+		++found->second.statuses_revision;
+		found->second.statuses_received_at = std::chrono::steady_clock::now();
+	}
+#ifdef DEF_CLAUDE_TESTING
+	// The set is now DRAWN (the aura, build_draw_items -> draw_status_aura) as well as held, so the journal
+	// records what the client could RESOLVE the id into as well as the id itself: the internal name and the
+	// aura art key both come from the status cache, and an empty pair here is the signature of a cache that
+	// has not been delivered - which is otherwise indistinguishable on screen from a status with no aura.
+	journal_record(journal_channel::state_entity, "status_effects", [&](journal_fields& fields)
+	{
+		fields.add("object", statuses.object_id).add("count", statuses.statuses.size());
+		if (!statuses.statuses.empty())
+		{
+			const hb::shared::net::active_status_entry& first = statuses.statuses.front();
+			fields.add("first_status", first.status_effect_id)
+				.add("first_remaining_ms", first.remaining_ms)
+				.add("first_stacks", first.stacks);
+			const hb::shared::net::status_effect_cache_row* row =
+				m_context.content.status_effect_of(first.status_effect_id);
+			fields.add("first_name", row != nullptr ? row->internal_name : std::string{})
+				.add("first_aura", row != nullptr ? row->display_id : std::string{});
+		}
+	});
+#endif
 }
 
 std::unique_ptr<dialog> in_game_screen::make_shop_dialog()
@@ -3238,25 +5589,10 @@ panel_item in_game_screen::make_shop_panel_item(std::uint32_t item_id, int quant
 		hb::log::warning("shop: item_id {} not in the items cache (placeholder ware)", item_id);
 		return entry;
 	}
-	entry.display_id = static_cast<int>(def->display_id);
-	entry.item_type = static_cast<int>(def->item_type);
-	entry.item_sub_type = static_cast<int>(def->item_sub_type);
-	entry.material_type = static_cast<int>(def->material_type);
-	entry.equip_position = static_cast<int>(def->equip_position);
-	entry.effect_id = static_cast<int>(def->effect_id);
-	entry.effect_type = static_cast<int>(def->effect_type);
-	entry.effect_value1 = def->effect_value1;
-	entry.effect_value2 = def->effect_value2;
-	entry.damage_min = static_cast<int>(def->damage_min);
-	entry.damage_max = static_cast<int>(def->damage_max);
-	entry.defense = static_cast<int>(def->defense);
-	entry.sex_restriction = static_cast<int>(def->sex_restriction);
-	entry.sell_price = def->sell_price;
+	apply_item_definition(entry, *def);
 	// a shop ware displays whole: full durability of the definition's max (0/0 = indestructible)
 	entry.max_durability = static_cast<int>(def->max_durability);
 	entry.current_durability = static_cast<int>(def->max_durability);
-	entry.effect_name = def->effect_name;
-	entry.name = def->item_name; // the raw internal name doubles as the loc key (localized at render)
 	return entry;
 }
 
@@ -3542,6 +5878,12 @@ bool in_game_screen::attackable_target(const remote_entity& remote) const
 	// flattened every target as a CREATURE, so compute_relationship took the creature rule instead of the
 	// PvP one - a criminal same-faction player read FRIENDLY and a criminal traveler read NEUTRAL, silently
 	// dropping the whole open-target mechanic. remote_entity knows the kind, so it is passed in.
+	// identity_of AND NOT viewed_identity_of, deliberately: Illusion's faction lie stops at the
+	// nameplate. This one predicate answers BOTH the cursor frame and the click routing (handle_event
+	// sends the swing on `hit.attackable`), so a disguised entity reading friendly here would not merely
+	// change a colour - it would take away the victim's ability to swing back at the thing deceiving
+	// them. That is a gameplay ruling nobody has made, and a cursor that lied while the server still
+	// accepted the attack would be the worst of both. Display may lie; an affordance may not.
 	const game::combatant_identity target_identity = identity_of(target, !remote.is_creature);
 	// the SHARED permission rule - the same function the server's damage gate calls, so the cursor's
 	// affordance and the server's verdict cannot disagree (an invulnerable keeper, traveler immunity and
@@ -3550,31 +5892,62 @@ bool in_game_screen::attackable_target(const remote_entity& remote) const
 		game::attack_permission_of(identity_of(m_player, true), target_identity);
 	if (permission == game::attack_permission::forbidden)
 	{
-		return false; // the force modifier does not open this one (a keeper, or a PvP immunity)
+		return false; // turning safe attack mode off does not open this one (a keeper, or a PvP immunity)
 	}
 	// THE CLIENT-ONLY RULE, ported from the original's own click gate (reference/original/Client/Game.cpp
 	// :31884 - `if ((sObjectType>=1) && (sObjectType<=6) && (m_bForceAttack==false)) break;`, sitting right
 	// after the `_iGetFOE(...) >= 0` foe test, where object types 1..6 are the player body types): ANY
-	// PLAYER target needs the force modifier - an enemy-faction one and a criminal included. Not in
+	// PLAYER target needs SAFE ATTACK MODE OFF - an enemy-faction one and a criminal included. Not in
 	// attack_permission_of - that answers "may this damage happen", which for enemy-faction PvP is still
 	// yes, and the server must keep saying yes. This is an INPUT gate: it stops a mis-click during a mob
 	// fight from opening PvP. The two stay in agreement because it only ever narrows - the client asks for
 	// strictly fewer swings than the server would permit, never one the server would refuse - and because
-	// send_attack_request carries the same armed flag, so a swing that passes here also passes the
+	// send_attack_request carries the same sampled mode, so a swing that passes here also passes the
 	// server's needs_force gate.
+	//
+	// `needs_force` KEEPS ITS NAME after 4.58 and its meaning is now "protectable - safe mode decides"
+	// (relationship.h). The test inverts because the flag did: it used to ask "is force on", it now asks
+	// "is protection off".
+	// MELEE'S sampler, held Ctrl and all, and that is not an oversight left behind by the cast split: this
+	// predicate has no reachable spell consumer to disagree with. With a spell armed, cursor_frame()
+	// returns cursor_frame_cast well above the branch that reads the pick, and both mouse buttons leave
+	// handle_event through cast_armed_spell() / cancel_armed_cast() before anything reads `attackable`. So
+	// the affordance this drives is only ever the sword, and a held Ctrl must keep showing an ally as
+	// meleeable or the momentary override loses its cursor.
 	if (permission == game::attack_permission::needs_force || !remote.is_creature)
 	{
-		return force_attack_armed();
+		return !melee_safe_attack_armed();
 	}
 	return true;
 }
 
-bool in_game_screen::force_attack_armed() const
+bool in_game_screen::melee_safe_attack_armed() const
 {
-	// The latched Ctrl+A mode, or Ctrl held as its immediate alias. THE one reading of "force is on":
-	// the cursor affordance, the click gate and the attack_request flag all come through here, so they
-	// cannot disagree about it (they did - see send_attack_request).
-	return m_force_attack || m_context.ctrl_down;
+	// SAFE ATTACK MODE for a SWING, sampled for this one blow (spells.md 4.58). The latch is the mode; a
+	// held Ctrl is the momentary override that turns it off for the swing in flight, which is exactly what
+	// Ctrl did before the inversion - so no melee gesture regresses.
+	//
+	// UNCHANGED BY THE DEFAULT MOVING OFF (2026-09-08), and worth stating because the override reads as if
+	// it should have: with the latch off this returns false whatever Ctrl is doing, so holding it is a
+	// no-op rather than a different answer. That is the same rule it always ran - Ctrl only ever REMOVED
+	// protection, never added it - and it becomes useful again the moment the player latches the mode on.
+	//
+	// THE one reading of "am I protected" for physical combat: the cursor affordance, the click gate, the
+	// hold-repeat and attack_request all come through here, so they cannot disagree about it (they did
+	// once - see send_attack_request).
+	return m_context.game.safe_attack && !m_context.ctrl_down;
+}
+
+bool in_game_screen::spell_safe_attack_armed() const
+{
+	// SAFE ATTACK MODE for a CAST: THE LATCH ALONE. m_context.ctrl_down is deliberately not read here.
+	//
+	// CTRL IS PHYSICAL ALLIED COMBAT ONLY (user rule, 2026-09-07). Sharing the melee sampler made a
+	// self-cast or an ally buff/heal demand a held Ctrl on top of the Ctrl+A latch, which is a modifier
+	// the player has no reason to associate with casting and which the bridge cannot deliver at all. So
+	// the cast reads the persistent mode and nothing else: Ctrl+A off, then click yourself or an ally with
+	// no key held. Holding Ctrl while casting is now a no-op rather than the precondition.
+	return m_context.game.safe_attack;
 }
 
 int in_game_screen::cursor_frame() const
@@ -3584,8 +5957,16 @@ int in_game_screen::cursor_frame() const
 	{
 		return cursor_frame_hourglass;
 	}
-	// winding up a cast: the caster is rooted and every world command is swallowed, so show the same wait
-	// cursor a warp does. A CHARGED spell falls through to the cast cursor below - that one is actionable.
+	// AN ARMED SPELL STILL WAITING FOR ITS AIM keeps the cast cursor, wind-up or not. This has to be
+	// tested BEFORE the wait cursor below, because in the two-step cast the aim click is expected to land
+	// DURING the wind-up - a wait cursor there would tell the player to hold off at exactly the moment
+	// they are supposed to click. A RELEASED cast falls through: from there they really are a spectator.
+	if (!m_cast_spell_id.empty() && m_cast_arm != spell_arm_state::released)
+	{
+		return cursor_frame_cast;
+	}
+	// winding up a cast with nothing left to aim: the SERVER has the caster rooted and every world command
+	// is swallowed, so show the same wait cursor a warp does.
 	if (is_charging_spell())
 	{
 		return cursor_frame_hourglass;
@@ -3608,7 +5989,10 @@ int in_game_screen::cursor_frame() const
 	// over a streamed entity - player or creature: the frame reads the FRAME'S PICK and re-derives nothing.
 	// This used to re-run its own `is_creature && !dead` filter, a second copy of the hover pick's, which
 	// is why relaxing the hover filter alone would still have left the attack cursor off a player.
-	if (m_cursor_pick.identifiable)
+	// ...unless OUR OWN body is what is drawn at that pixel (m_cursor_self), in which case the click is a
+	// self-pickup and the cursor must say so. Cursor and click read the one verdict, so neither the sword
+	// over an entity hidden behind us nor the plain pointer over one we can plainly see can come back.
+	if (m_cursor_pick.identifiable && !m_cursor_self.hides_pick)
 	{
 		if (const remote_entity* hovered = remote_of(m_cursor_pick.id); hovered != nullptr)
 		{
@@ -3672,6 +6056,17 @@ float in_game_screen::overlay_scale() const
 	return static_cast<float>(m_context.target.ui_width()) / static_cast<float>(view_width);
 }
 
+float in_game_screen::world_text_scale() const
+{
+	// One rule, one number, and it lives with the zoom it derives from (graphics_settings.h). Note it is
+	// deliberately UNIFORM - the vertical world-px -> UI-px ratio, applied to both axes - while the x
+	// POSITION still carries overlay_scale. In the stretch aspect the world is magnified further
+	// horizontally than vertically, and a label that followed that anisotropy exactly would draw
+	// horizontally stretched glyphs; a world object made of text stays square and only its anchor
+	// follows the wider world.
+	return hb::client::world_text_scale(m_camera_zoom);
+}
+
 bool in_game_screen::ground_names_visible() const
 {
 	// hold mode: visible only while Alt is held. toggle mode: a latched flag flipped on each Alt press.
@@ -3687,7 +6082,13 @@ void in_game_screen::draw_ground_item_labels(renderer& target)
 	}
 	const float zoom = m_camera_zoom;
 	const float overlay_scale = this->overlay_scale();
+	const float world_scale = world_text_scale();
+	// the pinned face carries the LOGICAL metrics every measurement below is in; the atlas the glyphs are
+	// actually pulled from is baked at the world scale, so a label reads native-sharp at every zoom.
+	// Resolved ONCE here - nothing else in this function touches the cache, so the lazy reference stays
+	// valid for the whole pass (font_cache.h).
 	font& label_font = m_context.font_regular;
+	font& draw_font = m_context.fonts.at(font_face::body, label_font.get_pixel_height(), world_scale);
 	const int player_x = m_player.tile_x();
 	const int player_y = m_player.tile_y();
 	const int radius_squared = m_object_render_radius_tiles * m_object_render_radius_tiles;
@@ -3735,15 +6136,19 @@ void in_game_screen::draw_ground_item_labels(renderer& target)
 		{
 			text += ground_label_stack_ellipsis;
 		}
-		// anchor centred above the tile centre (the same camera / ui_width mapping the nameplate uses)
+		// anchor centred above the tile centre (the same camera / ui_width mapping the nameplate uses).
+		// The lift off the tile is a WORLD distance, so the label keeps its place over the item at any
+		// zoom rather than floating further away as the world shrinks under it.
 		const int world_cx = slot.top->tile_x * tile_pixels + tile_pixels / 2;
 		const int world_cy = slot.top->tile_y * tile_pixels + tile_pixels / 2;
 		const float center_x = static_cast<float>(m_camera.to_screen_x(world_cx)) / zoom * overlay_scale;
-		const float top_y =
-			static_cast<float>(m_camera.to_screen_y(world_cy)) / zoom - ground_label_gap_pixels;
-		const float x = center_x - static_cast<float>(label_font.measure_text(text)) / 2.0f;
-		label_font.draw_text_scaled(target, text, x + 1.0f, top_y + 1.0f, 1.0f, creature_name_shadow);
-		label_font.draw_text_scaled(target, text, x, top_y, 1.0f, ground_label_color);
+		const float top_y = static_cast<float>(m_camera.to_screen_y(world_cy)) / zoom
+		    - static_cast<float>(ground_label_gap_pixels) * world_scale;
+		// measured through the atlas it is DRAWN from, so a centred label centres on exactly what lands
+		const float x =
+			center_x - static_cast<float>(draw_font.measure_text(text)) * world_scale / 2.0f;
+		draw_font.draw_text_scaled(target, text, x + 1.0f, top_y + 1.0f, world_scale, creature_name_shadow);
+		draw_font.draw_text_scaled(target, text, x, top_y, world_scale, ground_label_color);
 	}
 }
 
@@ -3775,7 +6180,7 @@ bool in_game_screen::say_anchor(std::uint32_t speaker_id, double extra_seconds, 
 void in_game_screen::entity_overlay_anchor(const game::entity& subject, double extra_seconds,
                                            float& center_x, float& foot_y) const
 {
-	// entity_render_center IS the expression draw_world_sorted places the SPRITE at, sampled at the same
+	// entity_render_center IS the expression draw_world_sprites places the SPRITE at, sampled at the same
 	// instant - so an overlay anchored through here cannot drift from the art it belongs to during a
 	// slide, a flinch, a stop or a death fade. It is one function rather than two identical copies for
 	// exactly that reason: two call sites computing "where is this character drawn" separately is how a
@@ -3791,6 +6196,10 @@ void in_game_screen::entity_overlay_anchor(const game::entity& subject, double e
 void in_game_screen::draw_entity_overlays(renderer& target, double extra_seconds)
 {
 	const float zoom = m_camera_zoom;
+	// Everything this function draws is anchored ON the world, so everything it draws is a world object:
+	// the plate under the feet, the gap above the head, the rise of a damage number and the glyph sizes
+	// of all of them multiply by this. Nothing here compensates for the zoom (world_text_scale()).
+	const float world_scale = world_text_scale();
 
 	// hover/target: the FRAME'S PICK (resolved once in update(), before anything reads it) - the topmost
 	// streamed entity whose silhouette the cursor is on. Its name is the only one shown, and it is shown
@@ -3809,86 +6218,96 @@ void in_game_screen::draw_entity_overlays(renderer& target, double extra_seconds
 		{
 			const game::entity& subject = *found->second.sim;
 			const bool subject_is_player = !found->second.is_creature;
-			// the name: a player's own name, or a creature's registered kind name
-			std::string name;
-			if (subject_is_player)
-			{
-				name = found->second.display_name;
-			}
-			else
-			{
-				// the creature's kind name, localized through the content cache. Prefer the TEMPLATE id from
-				// the wire (creatures cache -> the exact template internal_name), which disambiguates shared
-				// art like the three guard templates; fall back to the entity_registry ART name when the
-				// template is not cached (still localizes 1:1 art, e.g. slime). A missing creature.<name>.name
-				// key shows the raw internal name.
-				namespace loc = hb::shared::game::localization;
-				std::string internal;
-				if (const hb::shared::net::creature_cache_row* tmpl =
-				        m_context.content.creature_of(found->second.creature_id))
-				{
-					internal = tmpl->internal_name;
-				}
-				else if (const game::entity_entry* registered =
-				             m_context.entity_registry.entry_of(subject.display_id()))
-				{
-					internal = registered->internal_name;
-				}
-				if (!internal.empty())
-				{
-					name = m_context.content.localization().resolve(loc::ns_creature, internal, loc::field_name,
-					                                                internal);
-				}
-			}
+			// line 1's text, masked or not. Resolved by the same helper the agent-bridge probe reports
+			// through, so what a harness asserts and what a player reads cannot drift apart.
+			const std::string name = plate_name_of(found->second);
 			if (!name.empty())
 			{
 				const float line_height = static_cast<float>(label_font.get_line_height());
 				const float name_scale =
 					std::max(0.5f, (line_height - name_font_reduction_pixels) / line_height);
-				// The plate is post-scaled by name_scale, so it is drawn at a density the screen-pinned face is
-				// not baked at and a NEAREST-sampled atlas resamples. Take the atlas baked at exactly that
-				// density. The world overlay draws OUTSIDE any UI-scale scope, so name_scale is the whole chain
-				// (no effective_ui_scale here). The logical height is the pinned face's own, so the metrics
-				// below still read in the same LOGICAL units and the plate measures and sits where it did.
-				font& plate_font = m_context.fonts.at(font_face::body, label_font.get_pixel_height(), name_scale);
-				const float scaled_line = line_height * name_scale + nameplate_line_gap_pixels;
+				// The plate is a WORLD OBJECT, so its own reduction is multiplied by the world's scale:
+				// at the far zoom the name shrinks with the character it names instead of standing over a
+				// half-size sprite at full size.
+				const float plate_scale = name_scale * world_scale;
+				// The plate is post-scaled by plate_scale, so it is drawn at a density the screen-pinned face
+				// is not baked at and a NEAREST-sampled atlas resamples. Take the atlas baked at exactly that
+				// density. The world overlay draws OUTSIDE any UI-scale scope, so plate_scale is the whole
+				// chain (no effective_ui_scale here). The logical height is the pinned face's own, so the
+				// metrics below still read in the same LOGICAL units and the plate measures where it did.
+				font& plate_font =
+					m_context.fonts.at(font_face::body, label_font.get_pixel_height(), plate_scale);
+				const float scaled_line =
+					line_height * plate_scale + static_cast<float>(nameplate_line_gap_pixels) * world_scale;
 				// the SAME anchor the say bubble hangs from (entity_overlay_anchor) - the plate sits just
-				// below the foot, the bubble well above the head, and neither may drift from the sprite
+				// below the foot, the bubble well above the head, and neither may drift from the sprite.
+				// The drop below the foot is a WORLD distance too, so the plate stays tucked under the
+				// feet at every zoom rather than drifting off the character as the world shrinks.
 				float center_x = 0.0f;
 				float foot_y = 0.0f;
 				entity_overlay_anchor(subject, extra_seconds, center_x, foot_y);
-				const float top_y = foot_y + creature_name_gap_pixels;
+				const float top_y = foot_y + static_cast<float>(creature_name_gap_pixels) * world_scale;
 
 				// a centered, shadowed line helper
 				const auto draw_line = [&](const std::string& text, float y, color tint)
 				{
 					const float x =
-						center_x - static_cast<float>(plate_font.measure_text(text)) * name_scale / 2.0f;
-					plate_font.draw_text_scaled(target, text, x + 1.0f, y + 1.0f, name_scale,
+						center_x - static_cast<float>(plate_font.measure_text(text)) * plate_scale / 2.0f;
+					plate_font.draw_text_scaled(target, text, x + 1.0f, y + 1.0f, plate_scale,
 					                            creature_name_shadow);
-					plate_font.draw_text_scaled(target, text, x, y, name_scale, tint);
+					plate_font.draw_text_scaled(target, text, x, y, plate_scale, tint);
 				};
 
+				// THE WHOLE PLATE IS DRAWN FROM ONE IDENTITY, and that is what makes Illusion (#80 / #90)
+				// a two-line change rather than a bug farm. The colour, the faction line and the criminal
+				// red were three independent reads of the entity - relationship(), get_faction() and
+				// is_criminal() - so a lie applied to one of them produced a green plate reading "Elvine
+				// Criminal" in red. viewed_identity_of is now the single answer all three take.
+				const game::combatant_identity displayed = viewed_identity_of(subject, subject_is_player);
+
 				// line 1: the name - white, or red for a flagged criminal player
-				const bool is_criminal =
-					subject_is_player && static_cast<const game::player&>(subject).is_criminal();
+				const bool is_criminal = subject_is_player && displayed.criminal_count > 0;
 				draw_line(name, top_y, is_criminal ? name_line_criminal : name_line_color);
 
-				// line 2: the faction, tinted by the relationship. The nameplate colour follows the entity's
-				// FACTION, not the keeper rule - so an invulnerable shopkeeper (a neutral NPC) reads BLUE like
-				// any other neutral, not friendly-green. (The cursor still treats a keeper as interactable.)
-				game::combatant_identity target_identity = identity_of(subject, subject_is_player);
-				target_identity.invulnerable = false;
-				const game::relationship rel =
-					game::compute_relationship(identity_of(m_player, true), target_identity);
-				const color faction_color = rel == game::relationship::enemy      ? name_color_enemy
-				                            : rel == game::relationship::friendly ? name_color_friendly
-				                                                                  : name_color_neutral;
-				const game::engagement eng =
-					subject_is_player ? static_cast<const game::player&>(subject).get_engagement()
-					                  : game::engagement::civilian;
-				draw_line(faction_label(subject.get_faction(), subject_is_player, eng, is_criminal),
-				          top_y + scaled_line, faction_color);
+				// line 2: the allegiance.
+				//
+				// UNDER `disguises_factions` IT IS ONE FIXED STRING IN ONE FIXED GREY, and it asks
+				// compute_relationship nothing at all. That is 1999's own answer -
+				// `else if (m_bIsConfusion || (m_iIlusionOwnerH != 0))` writes "(Unknown)" at (150,150,150)
+				// (reference/original/Client/Game.cpp:29124) - and it is what makes CONFUSION a spell:
+				// Confusion carries no appearance swap and no name mask, so this line is the entirety of
+				// what it does, and "impossible to determine player allegience" is a promise only a
+				// refusal to answer can keep. Illusion carries the same flag, which is why it is a strict
+				// superset of Confusion rather than a sibling.
+				//
+				// IT REPLACES THE OLD LIE rather than joining it. This line used to print the VIEWER'S OWN
+				// faction on everything, so a field of enemies read friendly-green - a specific, confident
+				// falsehood. A player who learns the tell reads a green plate as "that one is lying to me"
+				// and has more information than before the spell landed; "(Unknown)" leaks nothing, and it
+				// is the string the original chose.
+				// The TEXT of both branches comes from one helper (the probe reads the same one); only the
+				// COLOUR is decided here, because the honest line's colour is a relationship the withheld
+				// line deliberately never computes.
+				const std::string allegiance = plate_allegiance_of(subject, subject_is_player);
+				if (illusion_disguises_factions())
+				{
+					draw_line(allegiance, top_y + scaled_line, name_color_unknown);
+				}
+				else
+				{
+					// the honest line: the faction, tinted by the relationship. The nameplate colour follows
+					// the entity's FACTION, not the keeper rule - so an invulnerable shopkeeper (a neutral
+					// NPC) reads BLUE like any other neutral, not friendly-green. (The cursor still treats a
+					// keeper as interactable.)
+					game::combatant_identity target_identity = displayed;
+					target_identity.invulnerable = false;
+					const game::relationship rel =
+						game::compute_relationship(identity_of(m_player, true), target_identity);
+					const color faction_color = rel == game::relationship::enemy      ? name_color_enemy
+					                            : rel == game::relationship::friendly ? name_color_friendly
+					                                                                  : name_color_neutral;
+					draw_line(allegiance, top_y + scaled_line, faction_color);
+				}
 			}
 		}
 	}
@@ -3901,17 +6320,20 @@ void in_game_screen::draw_entity_overlays(renderer& target, double extra_seconds
 	// The decorative face is a pinned SCREEN-density binding, so the numbers rasterize on the display's own
 	// pixel grid. The sprite bank it replaced was fixed-resolution art that magnified with the world, so it
 	// was only ever crisp at one zoom.
+	//
+	// The number itself is a WORLD OBJECT: its size, its gap above the head and the distance it rises are
+	// all world measurements, so a blow landed at the far zoom reads at the scale of the character that
+	// took it. The pop and the rise are unchanged in shape - only their units are the world's now.
 	for (const damage_number& number : m_damage_numbers)
 	{
 		const double age = number.age_seconds;
 		const double life_t = std::clamp(age / damage_number_lifetime_seconds, 0.0, 1.0);
 
-		const bool prominent = number.amount >= damage_number_prominent_threshold;
-		font& number_font = prominent ? (m_context.graphics.damage_numbers_decorative
-		                                     ? m_context.font_damage
-		                                     : m_context.font_bold)
-		                              : m_context.font_regular;
-		const double value_scale = prominent ? 1.0 : damage_number_low_scale;
+		// the face and the size come from the one helper the column's own measurements used at spawn, so
+		// what is drawn is exactly what was measured (a SPLASH figure is the smaller of the two sizes)
+		const readout_style style =
+			damage_number_style(number.amount, !number.label.empty(), number.splash);
+		const double value_scale = style.scale;
 
 		// pop: scale up from small with a slight overshoot over the first instant, then hold at full size
 		double scale = value_scale;
@@ -3921,15 +6343,10 @@ void in_game_screen::draw_entity_overlays(renderer& target, double extra_seconds
 			scale = value_scale * (damage_number_pop_start_scale +
 			                       (1.0 - damage_number_pop_start_scale) * ease_out_back(p));
 		}
-		// slide: only once it has finished popping does it rise, gracefully (decelerating)
-		double rise = 0.0;
-		if (age > damage_number_pop_seconds)
-		{
-			const double r = std::clamp((age - damage_number_pop_seconds) /
-			                                (damage_number_lifetime_seconds - damage_number_pop_seconds),
-			                            0.0, 1.0);
-			rise = ease_out_cubic(r) * damage_number_rise_pixels;
-		}
+		// slide: only once it has finished popping does it rise, gracefully (decelerating). The curve is
+		// damage_number_rise_at, which the column's slot search reads too - the row a readout has vacated
+		// is decided by exactly the distance drawn here.
+		const double rise = damage_number_rise_at(age) * world_scale;
 		// fade: hold near full (the original numbers were slightly alpha-blended), then fade over the tail
 		double alpha_fraction = 1.0;
 		if (life_t > damage_number_fade_start)
@@ -3943,23 +6360,74 @@ void in_game_screen::draw_entity_overlays(renderer& target, double extra_seconds
 		// world (identity at 4:3 / letterbox); the vertical (480) is unchanged
 		const float center_x = static_cast<float>(m_camera.to_screen_x(number.world_x)) / zoom * overlay_scale();
 		const float head_y = static_cast<float>(m_camera.to_screen_y(number.world_y)) / zoom;
-		// a heal (HP gain) reads green "+N"; damage reads the original "-Npts"
-		const std::string text =
-			number.is_heal ? "+" + std::to_string(number.amount) : "-" + std::to_string(number.amount) + "pts";
-		const float text_w = static_cast<float>(number_font.measure_text(text)) * static_cast<float>(scale);
-		const float text_h = static_cast<float>(number_font.get_line_height()) * static_cast<float>(scale);
+		// a LABEL ("Resisted") replaces the figure outright - a resisted payload has no number to show. A
+		// heal (HP gain) reads green "+N"; damage reads the original "-Npts".
+		const std::string text = !number.label.empty()
+		                             ? number.label
+		                             : damage_readout_text(number.amount, number.is_heal);
+		// the world's scale folded into the animated one: the pop and the resting size are both world
+		// measurements, so the whole readout is drawn at this
+		const float draw_scale = static_cast<float>(scale) * world_scale;
+		// The ATLAS is resolved at the RESTING density (value_scale x the world scale), never at the live
+		// popping one - a per-frame density would mint an atlas per frame and thrash the cache for no
+		// gain. So a number is native-sharp once it has settled and is only ever minified during the
+		// fraction of a second it is growing, exactly as it was before the world scale existed.
+		font& draw_font = m_context.fonts.at(style.face, style.base->get_pixel_height(),
+		                                     static_cast<float>(value_scale) * world_scale);
+		// measured through the atlas it is DRAWN from, so the readout centres on exactly what lands
+		const float text_w = static_cast<float>(draw_font.measure_text(text)) * draw_scale;
+		const float text_h = static_cast<float>(draw_font.get_line_height()) * draw_scale;
 		// the number's BOTTOM sits a gap above the silhouette top (the head), then rises; it grows upward
-		// as it pops, so it always reads ABOVE the head rather than over the body
-		const float bottom_y =
-			head_y - static_cast<float>(damage_number_head_gap_pixels) - static_cast<float>(rise);
-		const float draw_x = center_x - text_w / 2.0f;
+		// as it pops, so it always reads ABOVE the head rather than over the body.
+		//
+		// ITS PLACE IN THE TARGET'S COLUMN is added to that gap - fixed at spawn, so several outcomes
+		// landing in the same instant spill UPWARD as a legible column instead of piling on one line. A
+		// world distance like every other measurement here, so the column holds together at any zoom.
+		const float stack_rise = number.stack_offset * world_scale;
+		const float bottom_y = head_y
+		    - static_cast<float>(damage_number_head_gap_pixels) * world_scale
+		    - stack_rise
+		    - static_cast<float>(rise);
+		// ITS COLUMN. A direct figure is centred on the anchor exactly as every figure was before splash
+		// existed (side_offset is 0); a SPLASH figure is pushed clear to one side of that centre line.
+		//
+		// world_scale, NOT overlay_scale, for the same reason the size and the rise take it: this is a
+		// displacement made of TEXT, not a world position. The anchor above already carries overlay_scale
+		// so it follows the wider world in the stretch aspect; a text-shaped offset that followed the same
+		// anisotropy would pull the cluster apart horizontally while the glyphs in it stayed square.
+		const float side_shift =
+			number.column == readout_column::centre
+				? 0.0f
+				: number.side_offset * world_scale * (number.column == readout_column::left ? -1.0f : 1.0f);
+		const float draw_x = center_x + side_shift - text_w / 2.0f;
 		const float draw_y = bottom_y - text_h;
-		const color& base_col = number.is_heal ? heal_number_color : damage_number_color;
+		// A SPELL'S NUMBER TAKES ITS PAYLOAD'S ELEMENT (ui_colors::element_color - the same palette the
+		// book row's element line draws from, which is why it lives in ui_colors and not in the book).
+		// A melee blow and a status tick are not spells and keep the ordinary combat ink. WHICH IS WHICH IS
+		// number.from_spell, never the element: 0 is Magic now (design/plans/spells.md 4.73b), and a test
+		// on `element != none` would read a Magic Missile, which arrives as 0, as a melee blow.
+		//
+		// A HEAL IS TESTED FIRST AND IS ALWAYS GREEN, whatever element the spell carries (user,
+		// 2026-09-06). The element ink is for DAMAGE: it says what hurt you. Heal was then authored element
+		// `water` - which meant the SAME Heal read water-blue on the caster's screen (the spell path, which
+		// carries the element) and green on the recipient's (the pool path, which does not). One heal, two
+		// colours, decided by which side of it you were standing on. Testing is_heal first collapses that
+		// to green on both, and it still has to: Heal is Magic since 4.73b and would otherwise read violet.
+		//
+		// A WORD IS TESTED NEXT AND IS ALWAYS NEUTRAL (spell_word_color, spells.md 4.75). "Resisted" and
+		// "Immune" took the element ink until then - violet on every Magic spell once 4.73b made Magic an
+		// element, orange on a resisted Fireball - which coloured the one readout that says nothing hurt you
+		// in the colour of what would have. No label ever carries a heal, so the order of the first two tests
+		// changes nothing; heal stays first because it is the older rule.
+		const color base_col =
+			number.is_heal ? heal_number_color
+			               : (!number.label.empty() ? spell_word_color
+			                                        : (number.from_spell ? ui_colors::element_color(number.element)
+			                                                             : damage_number_color));
 		const color fill{base_col.r, base_col.g, base_col.b, alpha};
 		const color shadow{0, 0, 0, static_cast<std::uint8_t>(alpha / 2)};
-		number_font.draw_text_scaled(target, text, draw_x + 1.0f, draw_y + 1.0f,
-		                             static_cast<float>(scale), shadow);
-		number_font.draw_text_scaled(target, text, draw_x, draw_y, static_cast<float>(scale), fill);
+		draw_font.draw_text_scaled(target, text, draw_x + 1.0f, draw_y + 1.0f, draw_scale, shadow);
+		draw_font.draw_text_scaled(target, text, draw_x, draw_y, draw_scale, fill);
 	}
 }
 
@@ -3975,13 +6443,252 @@ void in_game_screen::update_damage_numbers(double step_seconds)
 	});
 }
 
-void in_game_screen::spawn_damage_number(int amount, double foot_world_x, double foot_world_y, bool is_heal)
+in_game_screen::readout_style in_game_screen::damage_number_style(int amount, bool has_label,
+                                                                  bool splash) const
 {
-	m_damage_numbers.push_back(damage_number{amount, foot_world_x, foot_world_y, 0.0, is_heal});
+	// THE ONE PLACE the face and the size are chosen. Three passes need the identical answer - the draw,
+	// the column's height measurement, and the side column's width measurement - and the first two were
+	// already two copies of this branch before splash arrived to make a third.
+	//
+	// a WORD ("Resisted") is prominent whatever the amount: there is no amount, and shrinking the one
+	// readout a resisted cast produces would make it the quietest thing on screen
+	const bool prominent = amount >= damage_number_prominent_threshold || has_label;
+	readout_style style;
+	style.base = prominent ? (m_context.graphics.damage_numbers_decorative ? &m_context.font_damage
+	                                                                      : &m_context.font_bold)
+	                       : &m_context.font_regular;
+	style.face = prominent ? (m_context.graphics.damage_numbers_decorative ? font_face::damage
+	                                                                      : font_face::body_bold)
+	                       : font_face::body;
+	style.scale = prominent ? 1.0 : damage_number_low_scale;
+	if (!splash)
+	{
+		return style;
+	}
+	style.scale *= damage_number_splash_scale;
+	// THE FLOOR, and the only place the splash reduction is allowed to be overruled. A splash figure
+	// derived from an ALREADY-LOW direct figure would compound the two reductions (14 x 0.7 x 0.7 = 6.9)
+	// and land well under the size the small numbers had to be RAISED to once already, for exactly this
+	// complaint. Clamped up, a splash of a low hit draws at the low size - the same height as a direct low
+	// hit, with the side column carrying the whole distinction. That is the deliberate trade: the position
+	// is the primary signal, and a number too small to read is not a signal at all.
+	//
+	// The invariant this preserves is that a splash figure is never TALLER than the direct figure it
+	// accompanies: the floor is the smallest direct size there is, so the clamp can only reach equality.
+	const double floor_height =
+		static_cast<double>(m_context.font_regular.get_line_height()) * damage_number_low_scale;
+	const double line_height = static_cast<double>(style.base->get_line_height());
+	if (line_height > 0.0 && line_height * style.scale < floor_height)
+	{
+		style.scale = floor_height / line_height;
+	}
+	return style;
+}
+
+float in_game_screen::damage_number_height(int amount, bool has_label, bool splash) const
+{
+	// the same face-and-size choice the draw pass makes, so the height measured here is the height that
+	// lands. get_line_height() is a LOGICAL measurement, independent of the atlas density the glyphs are
+	// baked at, which is why it can be read off the base font rather than a per-density atlas.
+	const readout_style style = damage_number_style(amount, has_label, splash);
+	return static_cast<float>(static_cast<double>(style.base->get_line_height()) * style.scale);
+}
+
+float in_game_screen::damage_number_half_width(std::string_view text, const readout_style& style) const
+{
+	// measured on the BASE face at density 1, so the result is a pre-world-scale logical measurement in
+	// the same units as the height and the stack offset - and therefore holds at every zoom, rather than
+	// being a width that only happens to be right at the density the atlas was last resolved for.
+	return static_cast<float>(static_cast<double>(style.base->measure_text(text)) * style.scale * 0.5);
+}
+
+float in_game_screen::next_damage_stack_offset(std::uint32_t anchor_id, readout_column column,
+                                               float height) const
+{
+	// THE LOWEST ROW THAT IS FREE ON SCREEN. Start at the head gap and walk up past anything a readout of
+	// `height` would actually overlap where it stands THIS INSTANT - stack_offset is where a number
+	// started, damage_number_rise_at says how far it has climbed since, and the two together are its live
+	// extent in the same pre-world-scale units.
+	//
+	// A number that has risen clear of the base row frees it, which is what makes a run of blows a second
+	// apart keep appearing at the same height instead of marching up the screen, while outcomes that land
+	// together (all at rise 0) still separate into a column.
+	float candidate = 0.0f;
+	// Each pass can only push the candidate UP, and it never returns to a readout it has already cleared,
+	// so one pass per live number is a hard bound on the sweep - and the live set is a handful.
+	bool pushed = true;
+	for (std::size_t pass = 0; pass < m_damage_numbers.size() && pushed; ++pass)
+	{
+		pushed = false;
+		for (const damage_number& number : m_damage_numbers)
+		{
+			// SAME TARGET AND SAME COLUMN. The three columns are separated horizontally, so a splash
+			// figure has no reason to climb over the direct figure beside it - and the centre column,
+			// tested only against other centre readouts, behaves exactly as it did before the side
+			// columns existed. Splash hits no longer push direct ones up the screen at all.
+			if (number.anchor_id != anchor_id || number.column != column)
+			{
+				continue;
+			}
+			const float bottom =
+				number.stack_offset + static_cast<float>(damage_number_rise_at(number.age_seconds));
+			const float top = bottom + number.height;
+			// a plain box overlap on the one axis a column has; the gap is the clearance applied when
+			// moving up, never a widening of the test (see damage_number_stack_gap_pixels)
+			if (candidate < top && bottom < candidate + height)
+			{
+				candidate = top + static_cast<float>(damage_number_stack_gap_pixels);
+				pushed = true;
+			}
+		}
+	}
+	if (candidate <= 0.0f)
+	{
+		return 0.0f; // the base row was free: this readout sits at the head gap, exactly as before
+	}
+	// THE DEPTH CAP, expressed as the height an all-prominent column of damage_number_stack_max_rows would
+	// reach. Past it the offset stops growing and the deepest numbers share the top of the column.
+	//
+	// EACH COLUMN IS CAPPED IN ITS OWN ROWS: the tallest thing a side column can hold is a splash-sized
+	// prominent figure, so a side column reaches its four rows in less vertical space than the centre one
+	// and can never overshoot it. Nothing is dropped and nothing is evicted early even past the cap - the
+	// deepest figures simply share the top row, which is a better fault than a column running off the top
+	// of the view. With four rows a side, EIGHT splash figures on one target stay separately legible; past
+	// that a single victim is being struck more times in one instant than anyone could read anyway.
+	const float tallest =
+		damage_number_height(damage_number_prominent_threshold, false, column != readout_column::centre);
+	const float cap = (damage_number_stack_max_rows - 1)
+	                  * (tallest + static_cast<float>(damage_number_stack_gap_pixels));
+	return std::min(candidate, cap);
+}
+
+void in_game_screen::place_splash_readout(std::uint32_t anchor_id, std::string_view text,
+                                          const readout_style& style, float height,
+                                          readout_column& column, float& side_offset) const
+{
+	// WHICH SIDE, decided by the columns themselves rather than by a toggle. Ask both sides where a figure
+	// this tall would have to start and take the side that answers LOWEST, ties to the left.
+	//
+	// Under simultaneous arrival that alternates exactly: the first splash finds both sides free at row 0
+	// and takes the left, the second finds the left busy and the right free and takes the right, the third
+	// finds both busy at row 0 and both free at row 1 and takes the left again - L, R, L, R. And because
+	// the answer is occupancy rather than a stored turn, a run of splash hits a second apart keeps landing
+	// on the left at the head (the previous one has risen clear) instead of ping-ponging for no reason,
+	// and a side that has been vacated is re-used before a fresh row is opened on the other.
+	//
+	// There is no per-target state to allocate, invalidate when the target dies, or clean up - which is
+	// what a "next side" toggle keyed by anchor id would have cost, for the same result.
+	// (the caller then asks the CHOSEN column for its slot, exactly as the centre path does, so one place
+	// still decides every readout's row. The repeat sweep is deterministic - nothing spawns in between -
+	// and costs a pass over a handful of live numbers.)
+	const float left_slot = next_damage_stack_offset(anchor_id, readout_column::left, height);
+	const float right_slot = next_damage_stack_offset(anchor_id, readout_column::right, height);
+	column = left_slot <= right_slot ? readout_column::left : readout_column::right;
+	// HOW FAR OUT, centre-to-centre: half an assumed direct figure, the clearance, and half of this
+	// figure's own width. Measuring the splash figure's own half-width is what stops a long one from
+	// growing back into the centre column - it moves further out instead - and the two sides stay
+	// symmetric whenever they carry figures of the same length, which for one spell's footprint they
+	// nearly always do.
+	const readout_style centre_style =
+		damage_number_style(damage_number_centre_reference_amount, false, false);
+	const float centre_half = damage_number_half_width(
+		damage_readout_text(damage_number_centre_reference_amount, false), centre_style);
+	side_offset = centre_half + static_cast<float>(damage_number_splash_side_gap_pixels)
+	              + damage_number_half_width(text, style);
+}
+
+void in_game_screen::spawn_damage_number(std::uint32_t anchor_id, int amount, double foot_world_x,
+                                         double foot_world_y, bool is_heal)
+{
+	damage_number number;
+	number.amount = amount;
+	number.world_x = foot_world_x;
+	number.world_y = foot_world_y;
+	number.is_heal = is_heal;
+	number.anchor_id = anchor_id;
+	// always the CENTRE column: a melee blow and a pool push have no splash footprint to be at the edge of
+	number.height = damage_number_height(amount, false, false);
+	number.stack_offset = next_damage_stack_offset(anchor_id, number.column, number.height);
+	m_damage_numbers.push_back(number);
 #ifdef DEF_CLAUDE_TESTING
 	journal_record(journal_channel::visual_damage, "damage_number", [&](journal_fields& fields)
 	{
-		fields.add("amount", amount).add("heal", is_heal).add("x", foot_world_x).add("y", foot_world_y);
+		fields.add("amount", amount)
+			.add("heal", is_heal)
+			.add("x", foot_world_x)
+			.add("y", foot_world_y)
+			.add("anchor", anchor_id)
+			.add("stack_offset", m_damage_numbers.back().stack_offset)
+			.add("height", m_damage_numbers.back().height);
+	});
+#endif
+}
+
+void in_game_screen::spawn_spell_number(std::uint32_t anchor_id, int amount, double foot_world_x,
+                                        double foot_world_y, bool from_spell,
+                                        hb::shared::game::damage_element element, std::string label,
+                                        bool is_heal, bool splash)
+{
+	damage_number number;
+	number.amount = amount;
+	number.world_x = foot_world_x;
+	number.world_y = foot_world_y;
+	number.from_spell = from_spell;
+	number.element = element;
+	// WHAT THE FIGURE SAYS. The draw tests this before any ink as well, so a heal is green whatever element
+	// its spell carries - but the TEXT branch is why it is set here: without it a heal read out as "-17pts"
+	// over the head of the player it had just healed
+	// (measured 2026-09-06: spell_hit amount -17 drew the damage wording). The melee producer has always
+	// passed this; this one dropped it, which is why only SPELL heals were affected.
+	number.is_heal = is_heal;
+	number.label = std::move(label);
+	number.anchor_id = anchor_id;
+	number.splash = splash;
+	const bool has_label = !number.label.empty();
+	number.height = damage_number_height(amount, has_label, splash);
+	// A SPLASH FIGURE LEAVES THE CENTRE COLUMN, whatever it says and whoever it lands on. A resist or an
+	// immunity on a splash tile is still a splash outcome and reads out beside the direct one; so is a
+	// splash HEAL, which keeps the green "+N" wording and the pool anchor every heal readout uses and
+	// simply takes a side column at that height instead of the head's. Nothing in the game emits splash
+	// healing today - this is what it will do when something does, rather than an undefined case.
+	//
+	// The ONE exception, and it is the pool path's rather than this one's: a splash heal landing on the
+	// LOCAL player is drawn by the entity_hp push (see the queue site in handle_spell_hit - it stands this
+	// producer down for a self-heal so one gain cannot draw two figures), and entity_hp carries no splash
+	// flag, so the player's own splash heal would read as an ordinary centred "+N".
+	if (splash)
+	{
+		// the text the SIDE OFFSET is measured from is the text that will be drawn, so a wide word
+		// ("Resisted") is pushed clear by its own width rather than by a figure's
+		const std::string measured = has_label ? number.label : damage_readout_text(amount, is_heal);
+		place_splash_readout(anchor_id, measured, damage_number_style(amount, has_label, true),
+		                     number.height, number.column, number.side_offset);
+	}
+	number.stack_offset = next_damage_stack_offset(anchor_id, number.column, number.height);
+	m_damage_numbers.push_back(number);
+#ifdef DEF_CLAUDE_TESTING
+	// the SAME journal event as a melee number, with the two spell-only fields added: an agent draining
+	// visual.damage reads one stream for both, rather than having to know which kind of blow it was
+	journal_record(journal_channel::visual_damage, "damage_number", [&](journal_fields& fields)
+	{
+		fields.add("amount", m_damage_numbers.back().amount)
+			.add("heal", is_heal)
+			.add("x", foot_world_x)
+			.add("y", foot_world_y)
+			.add("from_spell", from_spell)
+			.add("element", static_cast<int>(element))
+			.add("label", m_damage_numbers.back().label)
+			.add("anchor", anchor_id)
+			.add("stack_offset", m_damage_numbers.back().stack_offset)
+			.add("height", m_damage_numbers.back().height)
+			// the side columns' two measured outputs, so an agent draining visual.damage can check the
+			// geometry (which side, how far out) without a screenshot
+			.add("splash", splash)
+			.add("column", m_damage_numbers.back().column == readout_column::left
+			                   ? "left"
+			                   : (m_damage_numbers.back().column == readout_column::right ? "right"
+			                                                                              : "centre"))
+			.add("side_offset", m_damage_numbers.back().side_offset);
 	});
 #endif
 }
@@ -4054,6 +6761,7 @@ cursor_pick in_game_screen::pick_at(int logical_x, int logical_y)
 void in_game_screen::update_cursor_pick()
 {
 	m_cursor_pick = pick_at(m_context.mouse_x, m_context.mouse_y);
+	m_cursor_self = self_pick_at(m_context.mouse_x, m_context.mouse_y, m_cursor_pick);
 	m_hovered_creature_id = m_cursor_pick.id;
 }
 
@@ -4138,6 +6846,180 @@ void in_game_screen::face_cursor(int screen_x, int screen_y)
 	send_facing_change(facing);
 }
 
+// ============================ ILLUSION (spells.md 4.50 items 25-28) ============================
+//
+// Four spells, one mechanism: a status on the VICTIM that changes what the VICTIM sees. Illusion (#80)
+// and Mass Illusion (#90) share `disguises_factions`; Illusion Movement (#77) and Mass Illusion
+// Movement (#95) share `inverts_movement`. A "mass" form is the SAME status applied over a 5x5 from the
+// aim, so it needs nothing here at all - the server's wider footprint is the whole difference.
+//
+// WHY THE CLIENT AND NOT THE WIRE: the deception is per-viewer, and the viewer is the one holding the
+// status. Reading it off the local player's own set costs no packet, no per-observer fan-out and no
+// refresh problem - see protocol.h status_effect_cache_row for the full argument and for the one case
+// (an entity that looks friendly to EVERYONE) this shape deliberately cannot express.
+
+bool in_game_screen::local_status_flag_active(
+	std::uint8_t hb::shared::net::status_effect_cache_row::* flag) const
+{
+	for (const hb::shared::net::active_status_entry& live : m_player_statuses)
+	{
+		// A status the cache has not delivered yet resolves to nullptr and contributes NOTHING. That is
+		// the safe direction and the same rule the sheet's defence sum takes: an undelivered catalog
+		// must never invent a deception, because a player fooled by a cache miss could never be told why.
+		if (const hb::shared::net::status_effect_cache_row* row =
+		        m_context.content.status_effect_of(live.status_effect_id);
+		    row != nullptr && (row->*flag) != 0)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+game::combatant_identity in_game_screen::viewed_identity_of(const game::entity& subject,
+                                                            bool is_player) const
+{
+	game::combatant_identity id = identity_of(subject, is_player);
+	if (!illusion_disguises_factions())
+	{
+		return id;
+	}
+	// THE LIE. The allegiance LINE itself is not computed from this identity any more - under the flag the
+	// plate prints 1999's own "(Unknown)" in grey and never asks compute_relationship at all (see
+	// draw_entity_overlays) - so what is left here is the part of the deception that lives on the NAME
+	// line: the criminal brand is dropped, because a plate whose allegiance reads "(Unknown)" over a name
+	// burning red is not a partial disguise, it is a broken one. `team` is still overridden so that
+	// anything reading the DISPLAYED identity (the agent-bridge probe's plate_faction, and any future
+	// plate element) sees one consistent answer rather than the honest faction the line refuses to print.
+	id.team = m_player.get_faction();
+	id.criminal_count = 0;
+	//
+	// IT COVERS CREATURES AS WELL AS PLAYERS. That is 1999 read exactly: "(Unknown)" is written by
+	// DrawNpcName (Game.cpp:29124), which is the CREATURE plate - the player plate got its lie from the
+	// swapped status word instead. Applying the one string to both is the only reading under which
+	// Confusion, which does no appearance swap at all, does what its own notify string claims
+	// ("impossible to determine player allegience").
+	//
+	// THE LOCAL PLAYER NEVER REACHES HERE. The plate is drawn only for the hovered entry of
+	// m_remote_entities, which the local player is not in - so a victim's own criminal brand is never
+	// hidden from them by their own illusion.
+	//
+	// RULE 0 NO LONGER LEAKS THROUGH THE PLATE, and that is a side effect of the "(Unknown)" line worth
+	// recording. compute_relationship's first line is `if (viewer.criminal_count > 0) return enemy`
+	// (relationship.cpp), consulted before the target is looked at at all - so while the VIEWER was a
+	// flagged criminal the old faction-colour lie was a complete no-op on them: every plate already read
+	// enemy-red and nothing done to the target could change it. A line that prints one fixed string in one
+	// fixed grey asks compute_relationship nothing, so the viewer's own brand cannot colour it. The
+	// gameplay question underneath ("may a spell talk a criminal out of seeing the world as hostile?")
+	// is still unanswered and still belongs to the CURSOR, which stays honest either way.
+	return id;
+}
+
+std::string in_game_screen::plate_name_of(const remote_entity& remote) const
+{
+	if (!remote.is_creature)
+	{
+		// AND THE NAME IS THE HALF THAT ACTUALLY DELIVERS THE SPELL (world.db 0106 `masks_identity`;
+		// reference/original/Client/Game.cpp:29232, whose whole name block is guarded by
+		// `if (m_iIlusionOwnerH == 0)` and whose else branch writes "?????"). A field of identical bodies
+		// with their real names floating over them is not a disguise at all - the appearance swap on its
+		// own would ship a spell that fails its own description.
+		if (illusion_masks_identity())
+		{
+			return std::string(lang::get("world.nameplate_masked"));
+		}
+		return remote.display_name;
+	}
+	// PLAYERS ONLY, matching the swap and matching 1999: the masked string is written by DrawObjectName,
+	// while DrawNpcName goes on printing the creature's kind. A creature's plate names WHAT it is rather
+	// than WHO, its body was never disguised, and hiding "Cyclops" over a cyclops conceals nothing that is
+	// not already on screen.
+	//
+	// The creature's kind name, localized through the content cache. Prefer the TEMPLATE id from the wire
+	// (creatures cache -> the exact template internal_name), which disambiguates shared art like the three
+	// guard templates; fall back to the entity_registry ART name when the template is not cached (still
+	// localizes 1:1 art, e.g. slime). A missing creature.<name>.name key shows the raw internal name.
+	namespace loc = hb::shared::game::localization;
+	std::string internal;
+	if (const hb::shared::net::creature_cache_row* tmpl = m_context.content.creature_of(remote.creature_id))
+	{
+		internal = tmpl->internal_name;
+	}
+	else if (remote.sim != nullptr)
+	{
+		if (const game::entity_entry* registered =
+		        m_context.entity_registry.entry_of(remote.sim->display_id()))
+		{
+			internal = registered->internal_name;
+		}
+	}
+	if (internal.empty())
+	{
+		return {};
+	}
+	return m_context.content.localization().resolve(loc::ns_creature, internal, loc::field_name, internal);
+}
+
+std::string in_game_screen::plate_allegiance_of(const game::entity& subject, bool is_player) const
+{
+	if (illusion_disguises_factions())
+	{
+		return std::string(lang::get("world.faction.unknown"));
+	}
+	const game::combatant_identity displayed = viewed_identity_of(subject, is_player);
+	const game::engagement eng = is_player
+	                                 ? static_cast<const game::player&>(subject).get_engagement()
+	                                 : game::engagement::civilian;
+	return faction_label(displayed.team, is_player, eng, is_player && displayed.criminal_count > 0);
+}
+
+const game::entity* in_game_screen::disguised_body(const game::player& subject, std::size_t slot)
+{
+	while (slot >= m_disguise_pool.size())
+	{
+		m_disguise_pool.push_back(std::make_unique<game::player>());
+	}
+	game::player& body = *m_disguise_pool[slot];
+	// THE POSE IS THEIRS, THE LOOK IS YOURS. Everything the compositor reads other than the appearance -
+	// tile, slide origin and clock, facing, action, animation phase, stance - comes from the entity they
+	// really are, so a disguised player still walks where they walk and swings when they swing. Only
+	// look() is replaced, which is the whole of 1999's substitution once its four packed appearance values
+	// and its appearance colour are expressed as our appearance struct.
+	//
+	// THE STATUS WORD IS DELIBERATELY NOT COPIED, unlike 1999's `_tmp_iStatus = m_iStatus_IE`. Half of
+	// that word was the FOE/citizen/criminal bits, which are the FACTION lie and are handled by
+	// viewed_identity_of; the other half drove the body treatments, and ours are a far richer system than
+	// 1999's flat bits (status_overlays.h). Copying the viewer's treatment onto everyone would push an
+	// invisible player back to opaque and un-freeze a frozen one - a disguise that REVEALS is worse than
+	// no disguise, so the treatment stays with the body wearing it.
+	body = subject;
+	body.look() = m_player.look();
+	return &body;
+}
+
+game::tile_coord in_game_screen::illusion_mirror_goal(game::tile_coord goal) const
+{
+	if (!illusion_inverts_movement())
+	{
+		return goal;
+	}
+	// REFLECT THROUGH THE PLAYER: goal' = p + (p - goal). Click north-east and walk south-west, by the
+	// same number of tiles - which is what "inverts the players movements" means for a click-to-move
+	// game that has no movement keys to swap. Nothing is clamped here: issue_move_to re-reads
+	// walkability and occupancy from the mirrored tile and simply finds no path when the reflection
+	// lands off the map or inside a wall, which is the same outcome as clicking a wall honestly.
+	//
+	// THE REFLECTION MOVES WITH THE PLAYER, and on the HELD drag that is a real behaviour rather than a
+	// bug to file later. A single click mirrors ONCE and walks to a fixed tile, so it arrives and stops.
+	// The held drag re-mirrors every repath tick from the player's NEW tile, so the goal recedes by a
+	// tile for every tile walked and a victim holding the button toward somewhere flees from it for as
+	// long as they hold. That is the honest reading of the held drag (which already tracks the cursor
+	// continuously) run backwards, and it is a good deal more disorienting than a fixed inversion.
+	const int player_x = m_player.tile_x();
+	const int player_y = m_player.tile_y();
+	return game::tile_coord{player_x + (player_x - goal.x), player_y + (player_y - goal.y)};
+}
+
 void in_game_screen::issue_move_to(int tile_x, int tile_y)
 {
 	if (m_player_dead)
@@ -4148,13 +7030,22 @@ void in_game_screen::issue_move_to(int tile_x, int tile_y)
 	{
 		return; // locked during a teleport fade (covers click-to-move, which calls this directly)
 	}
+	// MOVING CANCELS THE CAST (spells.md 4.35b), and this used to be the opposite: the wind-up rooted the
+	// caster here and the server refused the step too (move_reject reason 5), so a player who changed
+	// their mind mid-cast was simply stuck. The 1999 convention is the other one - you move, you lose the
+	// cast - and nothing is spent by losing it, because mana goes at resolution.
+	//
+	// It fires on the player's INTENT, which is what the server matches: it cancels when the move REQUEST
+	// arrives, before validating the step, so a step then refused for terrain or a lost tile race still
+	// ends the cast on both sides. A client that waited for move_confirm would hold a cast the server had
+	// already dropped.
+	if (has_cancellable_cast())
+	{
+		cancel_armed_cast();
+	}
 	if (m_cast_lock_seconds > 0.0)
 	{
-		return; // locked while a spell cast streams out (the caster must stand still for its cast_length)
-	}
-	if (is_charging_spell())
-	{
-		return; // rooted for the pre-cast wind-up (freed the moment it completes, still holding the spell)
+		return; // locked while a purely LOCAL cast (the dev Magic page) streams its visuals out
 	}
 	// a move onto the tile we already stand on is a STOP, not a move: clear the goal + path so a held repath
 	// that lands on the player's own tile (after arriving under the cursor) settles cleanly instead of leaving a
@@ -4287,6 +7178,10 @@ void in_game_screen::advance_along_path()
 		// (reference/original/Client/Game.cpp:5787, "Traces de pas ou Tremor"). The puff alternates a few
 		// px to either side so consecutive steps read as left/right footfalls instead of one dead-centre
 		// trail; the offset matches the run sheet's own planted foot, which alternates about +/-4 px.
+		//
+		// NO STATUS SUPPRESSES THIS PUFF, deliberately - see the note above update_footstep_sounds. The
+		// user's Invisibility spec is explicit that footstep PARTICLES and sounds keep playing, because
+		// they are the spell's counterplay. Leave this unconditioned.
 		m_run_dust_left_foot = !m_run_dust_left_foot;
 		const double foot = m_run_dust_left_foot ? -run_dust_foot_offset : run_dust_foot_offset;
 		const std::string_view kicked = m_weather.weather01() > run_wet_ground_threshold
@@ -4351,13 +7246,20 @@ void in_game_screen::send_attack_request(std::uint32_t target_id, std::uint8_t a
 	request.target_id = target_id;
 	request.attack_type = attack_type;
 	request.stance = stance;
-	// The force modifier: it opens a swing at a target that is not hostile (the server's needs_force
-	// verdict). Read from the SAME pair attackable_target gates on - the latched Ctrl+A mode OR Ctrl held
-	// as its immediate alias. Reading only ctrl_down was a real split: with the latch armed and no key
+	// SAFE ATTACK MODE, sampled at the swing (spells.md 4.58). 1 = protected, and a target the server
+	// calls needs_force is refused; 0 opens the swing at a target that is not hostile. THE POLARITY IS
+	// THE REVERSE of the ctrl_attack this field replaced, so it is read through the accessor and never
+	// inverted by hand at a call site.
+	//
+	// THE MELEE sampler, so a held Ctrl still opens one blow at an ally. Read from the SAME value
+	// attackable_target gates on. Reading only ctrl_down was a real split: with the latch armed and no key
 	// held, the cursor advertised the swing, the click sent it, and the server dropped it at its
 	// needs_force gate with nothing at all shown for the miss.
-	request.ctrl_attack = force_attack_armed() ? 1 : 0;
+	request.safe_attack = melee_safe_attack_armed() ? 1 : 0;
 	m_connection.queue(request.serialize());
+#ifdef DEF_CLAUDE_TESTING
+	journal_attack_request(target_id, attack_type, request.safe_attack != 0);
+#endif
 }
 
 void in_game_screen::send_inventory_move(std::uint64_t guid, int pos_x, int pos_y, int pos_z)
@@ -4393,8 +7295,12 @@ void in_game_screen::send_equip(std::uint64_t guid)
 		{
 			hb::log::info("equip blocked: item '{}' is sex-restricted ({}) - wearer sex {}", item.name,
 			              item.sex_restriction, static_cast<int>(m_player.look().sex));
-			m_notice_text = std::string(lang::get("world.notice.wrong_sex"));
-			m_notice_seconds = ground_notice_seconds;
+			// world.LOCAL_notice.*, and through show_local_notice rather than by setting the two notice
+			// fields by hand. It used to be `world.notice.wrong_sex`, which read exactly like one of the
+			// server's notice_code strings and sat between two that are - but there has never been a
+			// `wrong_sex` in the enum, because this refusal is decided here and never travels. The
+			// namespace now says which kind it is without anyone having to check the enum to find out.
+			show_local_notice("world.local_notice.wrong_sex");
 			return;
 		}
 	}
@@ -4493,6 +7399,40 @@ bool in_game_screen::pointer_on_self(int logical_x, int logical_y)
 	return tile.x == m_player.tile_x() && tile.y == m_player.tile_y();
 }
 
+self_pick in_game_screen::self_pick_at(int logical_x, int logical_y, const cursor_pick& hit)
+{
+	// PIXEL-PERFECT ON OURSELVES, exactly as pick_at tests every remote: re-fit the cursor out of the UI's
+	// 4:3 letterbox into the world's aspect, scale into the world view, and offset from the foot anchor.
+	// The generous self box is NOT used here - it is what swallowed overlapping entities in the first place.
+	int wx = logical_x;
+	int wy = logical_y;
+	m_context.target.map_ui_to_world(wx, wy, wx, wy);
+	const world_point foot = entity_render_center(m_player, 0.0, tile_pixels);
+	const int rel_x = static_cast<int>(std::lround(wx * m_camera_zoom)) - m_camera.to_screen_x(foot.x);
+	const int rel_y = static_cast<int>(std::lround(wy * m_camera_zoom)) - m_camera.to_screen_y(foot.y);
+	self_pick result;
+	result.on_sprite = m_hitmask.hit_test(m_player, true, rel_x, rel_y, creature_hit_margin_pixels);
+
+	const remote_entity* other = hit.identifiable ? remote_of(hit.id) : nullptr;
+	if (other == nullptr || other->sim == nullptr)
+	{
+		result.hides_pick = true; // nothing under the point contests us
+		return result;
+	}
+	if (!result.on_sprite)
+	{
+		return result; // our art is not there at all: whatever was picked is what the player sees
+	}
+	// BOTH silhouettes cover the point, so the one drawn LATER is the one on screen. Same key
+	// build_draw_items sorts entities by (row, then column); the draw BAND is deliberately left out - it
+	// only ever demotes a corpse, and a corpse is neither attackable nor interactable, so every caller
+	// already falls through to the same pickup either way.
+	const int self_depth = m_player.tile_y() * depth_tile_stride + m_player.tile_x();
+	const int other_depth = other->sim->tile_y() * depth_tile_stride + other->sim->tile_x();
+	result.hides_pick = self_depth > other_depth;
+	return result;
+}
+
 bool in_game_screen::resolve_held_cursor(bool& on_self, bool& on_enemy, std::uint32_t& enemy_id)
 {
 	// Shared prologue for both held-action handlers: classify what the held cursor points at (self / an
@@ -4503,10 +7443,14 @@ bool in_game_screen::resolve_held_cursor(bool& on_self, bool& on_enemy, std::uin
 	{
 		return false;
 	}
-	on_self = pointer_on_self(m_context.mouse_x, m_context.mouse_y);
-	// the frame's pick, not a second hit test: identify and target were already resolved once this step
-	enemy_id = on_self ? 0 : m_cursor_pick.id;
+	// the frame's pick and its self verdict, not a second hit test: both were resolved once this step.
+	// The HELD action takes the same ordering as the click (self_pick_at): an entity our own body does not
+	// cover wins the cursor, so dragging a held left button over a creature standing north of us keeps
+	// attacking instead of flipping to a pickup the moment its art touches our generous self box.
+	enemy_id = m_cursor_self.hides_pick ? 0 : m_cursor_pick.id;
 	on_enemy = enemy_id != 0 && m_cursor_pick.attackable;
+	on_self = m_cursor_self.hides_pick
+	          && (m_cursor_self.on_sprite || pointer_on_self(m_context.mouse_x, m_context.mouse_y));
 	if (m_attack_target_id != 0 && !(on_enemy && enemy_id == m_attack_target_id))
 	{
 		m_attack_target_id = 0; // cursor left the engaged target: stop attacking it (no sticky targeting)
@@ -4676,6 +7620,36 @@ void in_game_screen::show_notice(hb::shared::net::notice_code code)
 	case hb::shared::net::notice_code::item_broken: id = "world.notice.item_broken"; break;
 	case hb::shared::net::notice_code::cannot_afford: id = "world.notice.cannot_afford"; break;
 	case hb::shared::net::notice_code::not_sellable: id = "world.notice.not_sellable"; break;
+	// spell cast refusals. spell_not_known is authored even though the CAST path never sends it (a cast of
+	// an unlearned spell is dropped silently, as an anti-cheat signal); the acquisition path can still
+	// raise the code, and a code with no string would be a silent failure either way.
+	case hb::shared::net::notice_code::spell_not_known: id = "world.notice.spell_not_known"; break;
+	case hb::shared::net::notice_code::not_enough_mana: id = "world.notice.not_enough_mana"; break;
+	case hb::shared::net::notice_code::spell_on_cooldown: id = "world.notice.spell_on_cooldown"; break;
+	case hb::shared::net::notice_code::out_of_range: id = "world.notice.out_of_range"; break;
+	case hb::shared::net::notice_code::no_valid_target: id = "world.notice.no_valid_target"; break;
+	case hb::shared::net::notice_code::cast_interrupted: id = "world.notice.cast_interrupted"; break;
+	case hb::shared::net::notice_code::cast_failed: id = "world.notice.cast_failed"; break;
+	case hb::shared::net::notice_code::magic_forbidden: id = "world.notice.magic_forbidden"; break;
+	// THE CAST GATE'S STAT BACKSTOP, THREE CODES SINCE 2026-09-09 (protocol.h 18 / 22 / 23). One gate
+	// tests INT, level and SPI and it answered all three with int_too_low, so the string had to stay
+	// vague enough to cover them ("you are not wise enough"). Resurrection (INT 100 / SPI 200) made that
+	// absurd rather than merely imprecise - a caster with INT 200 was told their intelligence was too
+	// low - so each requirement now carries its own code and its own line, and int_too_low's line
+	// NARROWED to INT alone. The server sends the first unmet one only, so exactly one of these prints.
+	case hb::shared::net::notice_code::int_too_low: id = "world.notice.int_too_low"; break;
+	case hb::shared::net::notice_code::level_too_low: id = "world.notice.level_too_low"; break;
+	case hb::shared::net::notice_code::spirit_too_low: id = "world.notice.spirit_too_low"; break;
+	case hb::shared::net::notice_code::already_protected: id = "world.notice.already_protected"; break;
+	// SAFE ATTACK MODE refused the cast (protocol.h notice_code 20). Only the attack-mode half of the
+	// rule arrives here: a field spell cast inside a no-damage zone is refused by the ordinary offensive
+	// gate and answers magic_forbidden (17) above, so this string must not mention safe zones.
+	case hb::shared::net::notice_code::safe_mode_forbids: id = "world.notice.safe_mode_forbids"; break;
+	// A STATUS EFFECT ON US REFUSED THE ACTION (protocol.h notice_code 21) - one code for all three gates
+	// (blocks_cast / blocks_attack / blocks_pickup), so the string must NOT name a status or an action. It
+	// cannot: the player already knows which action they attempted, and WHICH status is answered by their
+	// own icon bar and its pie timer, which is where they have to look to find out how long it lasts.
+	case hb::shared::net::notice_code::status_forbids: id = "world.notice.status_forbids"; break;
 	case hb::shared::net::notice_code::none:
 	default: return; // nothing to show
 	}
@@ -4686,6 +7660,38 @@ void in_game_screen::show_local_notice(std::string_view lang_id)
 {
 	m_notice_text = std::string(lang::get(lang_id));
 	m_notice_seconds = ground_notice_seconds;
+}
+
+void in_game_screen::show_notice_text(std::string text, double seconds)
+{
+	m_notice_text = std::move(text);
+	m_notice_seconds = seconds;
+}
+
+void in_game_screen::handle_spell_scan_result(const hb::shared::net::spell_scan_result& result)
+{
+	// THE SCAN ANSWER (spells.md 4.60), caster-only and never broadcast. It is a SNAPSHOT taken when the
+	// beat resolved, so it is drawn as a READING and not as a bar: nothing re-sends it when the target's
+	// hp moves afterwards, and a bar the client kept on screen would go on asserting a number that stopped
+	// being true the moment the next blow landed. A line that says what was true, and then goes, cannot
+	// lie about when it was true.
+	//
+	// THE STRING IS COMPOSED HERE, and that is the localization rule rather than a convenience. The server
+	// sends the VALUES because the alternative - " Player: %s HP:%d MP:%d." assembled server-side, which
+	// is what 1999 did down its chat channel - is a pre-resolved localized string on the wire.
+	//
+	// THE NAME RESOLVES THROUGH THE CONTENT CACHE, or shows RAW. target_name is either a character's name
+	// or a creature's internal_name; a character has no localization entry and correctly misses, and an
+	// un-localized creature shows its internal name, which is the house rule working rather than a gap.
+	namespace loc = hb::shared::game::localization;
+	const std::string display_name = m_context.content.localization().resolve(
+		loc::ns_creature, result.target_name, loc::field_name, result.target_name);
+	show_notice_text(std::vformat(lang::get("world.spell_scan_result"),
+	                              std::make_format_args(display_name, result.hp, result.max_hp, result.mp,
+	                                                    result.max_mp)),
+	                 spell_scan_notice_seconds);
+	hb::log::debug("scan: target {} ({}) hp {}/{} mp {}/{}", result.target_id, result.target_name, result.hp,
+	               result.max_hp, result.mp, result.max_mp);
 }
 
 void in_game_screen::begin_attack(std::uint32_t target_id, std::uint8_t attack_type)
@@ -5803,10 +8809,39 @@ void in_game_screen::mark_local_player_dead()
 	m_attack_target_id = 0;
 	m_swing_busy_seconds = 0.0;
 	m_player_flinch_seconds = 0.0;
+	// ...including a cast: dying breaks off the wind-up and takes the rune circle with it (IS-0011). The
+	// state is dropped inline rather than through end_local_wind_up(), which settles the caster to a STAND
+	// pose - that would overwrite the dying animation started three lines above, so the pose is left
+	// exactly as death set it.
+	m_server_cast_seconds = 0.0;
+	m_cast_lock_seconds = 0.0;
+	end_charge_output();
+	m_say.clear_cast(m_player.id()); // the announcement is wind-up chrome and goes with it
+	disarm_spell();
 	// the "You have died" window: its Revive button is the way back (or leaving the world, which auto-revives
 	// at the next login).
 	m_dialogs.open(dialog_id::revive);
 	hb::log::info("local player died - awaiting revive");
+}
+
+void in_game_screen::mark_local_player_revived()
+{
+	if (!m_player_dead)
+	{
+		return; // idempotent: a re-broadcast status and the warp path can both report the same revive
+	}
+	m_player_dead = false;
+	// stand the body back up. The dying one-shot holds its last frame and player::can_start refuses to leave
+	// it until it has finished - which it has, long before any resurrection can be cast on the corpse and
+	// answered. start_rest() rather than a forced peace stand: the combat stance decides the pose.
+	m_player.start_rest();
+	// the "You have died" window goes, and so does a standing resurrection offer. The server clears its own
+	// offer the moment the player stops being dead and says nothing about it (there is no "your offer is
+	// gone" message and there should not be), so this close is the only thing that takes a Yes/No off the
+	// screen of a player who is already back on their feet - the same pairing apply_warp makes.
+	m_dialogs.close(dialog_id::revive);
+	m_dialogs.close(dialog_id::resurrect_offer);
+	hb::log::info("local player revived in place - dead state cleared by the server's status");
 }
 
 //=============================================================================
@@ -5888,7 +8923,7 @@ void in_game_screen::play_attack_sounds(const hb::shared::net::attack_event& eve
 {
 	// A CREATURE attacking plays its own voice; a player swings their weapon. Both fire whether or
 	// not the blow lands - the swing happens either way.
-	constexpr std::uint8_t attack_type_critical = 2; // protocol.h: 0 basic, 1 dash, 2 critical
+	// (attack_type_critical / stance_peace are the file-scope wire constants near the top.)
 	if (attacker != nullptr)
 	{
 		if (attacker_remote != nullptr && attacker_remote->is_creature)
@@ -5920,10 +8955,13 @@ void in_game_screen::play_attack_sounds(const hb::shared::net::attack_event& eve
 	// AND for the `default:` creature case, then a nested switch layers the creature's grunt on top).
 	// Treating them as either/or left a struck monster grunting with no impact at all.
 	//
-	// The impact reads the ATTACKER's weapon, never the victim's gear. NOTE this is a deliberate
-	// deviation: the 1999 SERVER sent sV2 as 0 or -1 on every damage motion, so its client always
-	// resolved the hand-attack thud and the blade/arrow branches were unreachable. We have the
-	// attacker's weapon, so we play what that client was written to play.
+	// The impact reads the ATTACKER's weapon, never the victim's gear - 1999's rule for a blow. Its server
+	// put the attacker's weapon on a blow's damage motion as sV2 (iCalculateAttackEffect: a player's weapon
+	// appearance, or 1 for a creature) and its client resolved the hand, blade or arrow impact from that.
+	// Only a SPELL's damage motion carried sV2 = 0 (Effect_Damage_Spot), which always resolved the
+	// hand-attack thud - and a spell hit sounds from its recoil (restart_recoil_sounds), not from here.
+	// Not yet matched: a creature's blow resolves to weapon_class::none below, the hand thud, where
+	// 1999's 1 resolved the blade impact.
 	play_sound_at(*target, sound_bindings::weapon_hit(weapon_class_of(event.attacker_id)));
 	if (target_remote != nullptr && target_remote->is_creature)
 	{
@@ -5936,6 +8974,125 @@ void in_game_screen::play_attack_sounds(const hb::shared::net::attack_event& eve
 	}
 }
 
+void in_game_screen::restart_recoil_sounds(const game::entity& target, bool target_is_creature, bool with_sounds)
+{
+	const std::uint32_t target_id = target.id();
+	// A NEW RECOIL RESTARTS THE CLOCK. 1999 set a motion's frame back to 0 whenever a new motion arrived
+	// (MapData.cpp bSetOwner), so a recoil cut short by another never reached its frame 4 or 5: whatever the
+	// previous one still had to play goes, whichever kind of blow started this one. That is what keeps a
+	// strike sequence from machine-gunning a target - one thud and one voice per recoil, however many hits fed it.
+	const auto previous = std::find_if(m_pending_hit_sounds.begin(), m_pending_hit_sounds.end(),
+	                                   [target_id](const pending_hit_sounds& sounds)
+	                                   { return sounds.target_id == target_id; });
+	const bool restarted = previous != m_pending_hit_sounds.end();
+	if (restarted)
+	{
+		m_pending_hit_sounds.erase(previous);
+	}
+	if (!with_sounds && !restarted)
+	{
+		return; // a swing's recoil with nothing waiting: its own sounds played at its attack_event
+	}
+	double thud_seconds = 0.0;
+	double voice_seconds = 0.0;
+	if (with_sounds)
+	{
+		// FRAMES OF THE TARGET'S OWN HIT ACTION: its kind's nominal frame count, spread over the duration this
+		// instance plays. A creature re-keys its frames to its art but keeps that duration
+		// (creature::set_sheet_frame_counts), so a frame here is the nominal one either way.
+		const std::uint8_t hit_action = target_is_creature ? static_cast<std::uint8_t>(game::creature_action::hit)
+		                                                   : static_cast<std::uint8_t>(game::entity_action::hit);
+		const std::size_t nominal_frames =
+			target_is_creature
+				? game::creature_action_timings[static_cast<std::size_t>(game::creature_action::hit)].frames_per_direction
+				: game::timing_of(game::entity_action::hit).frames_per_direction;
+		const double frame_seconds = target.action_duration(hit_action) / static_cast<double>(nominal_frames);
+		thud_seconds = recoil_thud_frame * frame_seconds;
+		voice_seconds = recoil_voice_frame * frame_seconds;
+		m_pending_hit_sounds.push_back(pending_hit_sounds{target_id, thud_seconds, voice_seconds, false});
+	}
+#ifdef DEF_CLAUDE_TESTING
+	journal_record(journal_channel::audio_sound, "recoil_sounds", [&](journal_fields& fields)
+	{
+		fields.add("target", target_id)
+			.add("scheduled", with_sounds)
+			.add("restarted", restarted)
+			.add("thud_ms", thud_seconds * game::ms_per_second)
+			.add("voice_ms", voice_seconds * game::ms_per_second);
+	});
+#endif
+}
+
+void in_game_screen::update_recoil_sounds(double step_seconds)
+{
+	for (auto it = m_pending_hit_sounds.begin(); it != m_pending_hit_sounds.end();)
+	{
+		it->thud_seconds -= step_seconds;
+		it->voice_seconds -= step_seconds;
+		// THE TARGET AS IT STANDS NOW. A kill since the recoil began plays the dying voice instead - 1999's dying
+		// motion replaced the damage motion before it reached frame 4 - and a body gone from the stream has
+		// nothing left to sound from.
+		game::entity* target = nullptr;
+		const remote_entity* remote = nullptr;
+		bool target_dead = false;
+		if (it->target_id == m_player.id())
+		{
+			target = &m_player;
+			target_dead = m_player_dead;
+		}
+		else if (const auto found = m_remote_entities.find(it->target_id); found != m_remote_entities.end())
+		{
+			remote = &found->second;
+			target = found->second.sim.get();
+			target_dead = found->second.dead;
+		}
+		if (target == nullptr || target_dead)
+		{
+#ifdef DEF_CLAUDE_TESTING
+			journal_record(journal_channel::audio_sound, "recoil_sounds_dropped", [&](journal_fields& fields)
+			{
+				fields.add("target", it->target_id).add("thud_played", it->thud_played);
+			});
+#endif
+			it = m_pending_hit_sounds.erase(it);
+			continue;
+		}
+		if (!it->thud_played && it->thud_seconds <= 0.0)
+		{
+			// the hand-attack impact: what 1999's sV2 = 0 resolved on a magic damage motion, and the binding an
+			// unarmed blow's impact already uses
+			play_sound_at(*target, sound_bindings::weapon_hit(sound_bindings::weapon_class::none));
+			it->thud_played = true;
+		}
+		if (it->voice_seconds > 0.0)
+		{
+			++it;
+			continue;
+		}
+		// the target's own voice, exactly as a blow's impact adds it: a creature's grunt, or a player's pain voice
+		if (remote != nullptr && remote->is_creature)
+		{
+			play_creature_sound(*remote, sound_bindings::creature_sound::damage);
+		}
+		else
+		{
+			play_sound_at(*target, sound_bindings::character(sound_bindings::character_sound::damage,
+			                                                target->look().sex));
+		}
+		it = m_pending_hit_sounds.erase(it);
+	}
+}
+
+// FOOTFALLS ARE NEVER MUTED BY A STATUS, AND THAT IS DELIBERATE - DO NOT "FIX" IT.
+//
+// User, specifying Invisibility (design/plans/spells.md 4.50 item 20): "Footstep particles and sounds are
+// not muted or hidden." It is the counterplay to the spell, not an oversight: an invisible player is
+// heard, so a defender has something to react to and invisibility is an advantage rather than an erasure.
+//
+// So this function deliberately consults no status set at all - it looks exactly as it did before
+// Invisibility existed, and that IS the implementation. A future change that reaches in here to silence
+// a footfall for an invisible entity is reverting a design decision, not tightening a leak. The same
+// applies to the run-dust puff spawned in advance_along_path, which is likewise unconditioned.
 void in_game_screen::update_footstep_sounds()
 {
 	// 1999 fired a footfall on specific frames of the move animation. Nothing in our client observes a
@@ -6058,16 +9215,35 @@ void in_game_screen::send_revive_request()
 	m_connection.queue(request.serialize());
 }
 
-void in_game_screen::send_recall_request()
+void in_game_screen::send_resurrect_answer(bool accept)
 {
-	constexpr double recall_cooldown_seconds = 1.0; // rate-limit Escape so it cannot be spammed
-	if (!m_networked || m_recall_cooldown_seconds > 0.0)
+	if (!m_networked)
 	{
-		return; // recall is a server warp; a local test has no server, and the cooldown blocks spam
+		return; // the raise is a server action; a local test has nobody to answer
 	}
-	m_recall_cooldown_seconds = recall_cooldown_seconds;
-	hb::shared::net::recall_request request;
-	m_connection.queue(request.serialize());
+	// THE MESSAGE NAMES NO OFFER, and it does not have to: the session says who is answering and the server
+	// holds exactly one standing offer per dead player. An answer naming no standing offer is dropped and
+	// logged there, which is also what makes a race with the lapse harmless - a Yes pressed a moment late
+	// is refused by the authority rather than guessed at here.
+	hb::shared::net::resurrect_answer answer;
+	answer.accept = accept ? 1 : 0;
+	m_connection.queue(answer.serialize());
+}
+
+void in_game_screen::handle_resurrect_offer(const hb::shared::net::resurrect_offer& offer)
+{
+	// A SECOND OFFER REPLACES THE FIRST rather than queueing behind it, because that is what the server
+	// does: the newest caster is the one most likely still standing over the body, and holding the first
+	// offer would turn one cast on a corpse into a lock on it. open() on an already-open dialog is a no-op,
+	// so this is one path for both the first offer and every replacement - set_offer restarts the countdown
+	// and re-fits the panel to the new name.
+	m_dialogs.open(dialog_id::resurrect_offer);
+	if (auto* prompt = m_dialogs.find_as<resurrect_offer_dialog>(dialog_id::resurrect_offer))
+	{
+		prompt->set_offer(offer.caster_name, offer.caster_id, offer.expires_ms, m_context);
+	}
+	hb::log::info("resurrection offered by {} ({}), {} ms to answer", offer.caster_name, offer.caster_id,
+	              offer.expires_ms);
 }
 
 void in_game_screen::send_allocate_stats(const std::array<int, 7>& deltas)
@@ -6084,6 +9260,77 @@ void in_game_screen::send_allocate_stats(const std::array<int, 7>& deltas)
 	m_connection.queue(request.serialize());
 }
 
+bool in_game_screen::handle_hud_press(const event& incoming)
+{
+	// A press anywhere on the bottom HUD bar is consumed so it never falls through to a world
+	// move/attack/face - or, since the ordering fix, to a window sitting underneath the bar. The stance
+	// button toggles combat stance; an action-grid cell opens its window or just shows pressed feedback
+	// (the unbound cells are a placeholder). Returns true when the bar took the press.
+	if (incoming.type != event_type::mouse_button_down
+	    || (incoming.button != mouse_button::left && incoming.button != mouse_button::right))
+	{
+		return false;
+	}
+	// map the cursor into the HUD's UNSCALED space (the bar scales about its bottom-centre) before
+	// hit-testing, so clicks land on the bar wherever the user sized it.
+	int hud_px = 0;
+	int hud_py = 0;
+	hud_local_point(incoming.x, incoming.y, hud_px, hud_py);
+	if (!hud_bar_rect().contains(hud_px, hud_py))
+	{
+		return false;
+	}
+	if (incoming.button == mouse_button::left)
+	{
+		if (hud_stance_rect().contains(hud_px, hud_py))
+		{
+			if (!m_player_dead) // a dead player cannot change stance until revive
+			{
+				// the click sound is BUTTON feedback (the press did happen); the pose itself
+				// waits on the server's entity_status_changed, as the Tab path does.
+				m_context.audio.play_ui_click();
+				request_stance_change(!m_player.is_combat_stance());
+			}
+		}
+		else
+		{
+			const int cell = hud_action_cell_at(m_context.ui_widgets[ui_widgets::hud], hud_px, hud_py);
+			if (cell >= 0)
+			{
+				m_context.audio.play_ui_click(); // every action-grid cell click clicks
+			}
+			if (cell == hud_settings_cell)
+			{
+				// the bottom-right action button is the ONLY way to open Settings (user rule)
+				if (!m_dialogs.is_open(dialog_id::settings))
+				{
+					m_dialogs.open(dialog_id::settings);
+				}
+			}
+			else if (cell == hud_inventory_cell)
+			{
+				// the (0,1) action button shows/hides the inventory window (now a dialog)
+				m_dialogs.toggle(dialog_id::inventory);
+			}
+			else if (cell == hud_character_cell)
+			{
+				// the (0,0) action button toggles the Character window (equipment + stats)
+				m_dialogs.toggle(dialog_id::character_sheet);
+			}
+			else if (cell == hud_spellbook_cell)
+			{
+				// the (0,2) action button opens the spell-book: the effect-preview list (design/effects.md)
+				m_dialogs.toggle(dialog_id::spell_book);
+			}
+			else
+			{
+				m_hud_pressed_action = cell;
+			}
+		}
+	}
+	return true;
+}
+
 void in_game_screen::handle_event(const event& incoming)
 {
 	// a mouse click during an Alt hold marks it as Alt+click (not a clean tap), so the ground-label toggle
@@ -6091,6 +9338,23 @@ void in_game_screen::handle_event(const event& incoming)
 	if (incoming.type == event_type::mouse_button_down && m_context.alt_down)
 	{
 		m_alt_click_since_press = true;
+	}
+	// HIT-TEST ORDER FOLLOWS DRAW ORDER, and the HUD action bar is the case that had them disagreeing.
+	// It renders BETWEEN the manager's two passes (render_under_hud, then the bar, then render_over_hud),
+	// so it sits above every normal-tier window and below the modal tier - but its press used to be
+	// offered AFTER the whole dialog stack. A window merely dragged over the bar then swallowed clicks on
+	// buttons the player could plainly see drawn on top of it (measured 2026-09-06: with the spell book
+	// moved down over the bar, a left click on the Settings button opened nothing at all).
+	//
+	// Three claims still outrank the bar, and all three are "something already owns the mouse": a modal
+	// (it draws OVER the bar and dims the rest), a window mid-drag or with a popup open
+	// (dialog::is_capturing - dragging a window ACROSS the bar must not be interrupted by it), and a live
+	// item drag. Only the PRESS is taken here; move / release / wheel still go to the stack first, so a
+	// drag released over the bar completes in the broker exactly as before.
+	if (m_phase == phase::entered && !m_dialogs.has_modal() && !m_dialogs.any_capturing()
+	    && !m_dialogs.broker().active() && handle_hud_press(incoming))
+	{
+		return;
 	}
 	// every window - the inventory now included - is a dialog in the manager, which owns focus / z-order
 	// (click-to-raise) and the item-drag broker. A modal blocks everything (including Esc-to-leave); the
@@ -6115,13 +9379,13 @@ void in_game_screen::handle_event(const event& incoming)
 		m_npc_bar.close();
 		return;
 	}
-	if (incoming.type == event_type::key_down && incoming.key == key_code::escape)
-	{
-		// Escape no longer leaves the world (use the Settings window for that). As a debug convenience it now
-		// recalls the player to a random town spawn point.
-		send_recall_request();
-		return;
-	}
+	// ESCAPE CANCELS AND DOES NOTHING ELSE (design/plans/spells.md 4.50 item 6, the user: "Once this is
+	// implemented Escape should now do nothing except cancel things"). It used to warp the player to a random
+	// town spawn as a debug convenience, standing in for a Recall the game did not have; Recall is now a real
+	// spell, so the convenience has an owner and the key gives it up. Nothing is handled here on purpose - the
+	// three things Escape cancels all consumed it ABOVE and returned: an open modal / window (the dialog
+	// manager), the chat input line, and an NPC conversation. A press with none of those open now falls
+	// through to the world hotkeys, where it matches nothing, which is exactly "do nothing".
 	// Ctrl+R latches running on/off without holding shift (the original's run toggle). Like shift, it
 	// only takes effect when the next tile step begins - never mid-slide.
 	if (incoming.type == event_type::key_down && incoming.key == key_code::r && incoming.ctrl)
@@ -6130,19 +9394,35 @@ void in_game_screen::handle_event(const event& incoming)
 		hb::log::info("run toggle {}", m_context.game.run_toggle ? "on" : "off");
 		return;
 	}
-	// Ctrl+A latches FORCE ATTACK on/off - the original's m_bForceAttack, toggled by the same chord and
-	// announced by the same kind of on/off event line (reference/original/Client/Game.cpp:25003-25011).
-	// It is a mode, not a held key: a chase across four tiles with Ctrl held is not a real input, and the
-	// two "Ctrl released mid-approach" target drops in update() were the scar it left.
+	// Ctrl+A latches SAFE ATTACK MODE on/off - the original's safe-attack setting, toggled by the same
+	// chord and announced by the same kind of on/off event line
+	// (reference/original/Client/Game.cpp:25003-25011). It is a mode, not a held key: a chase across four
+	// tiles with Ctrl held is not a real input, and the two "Ctrl released mid-approach" target drops in
+	// update() were the scar it left. It starts OFF (user, 2026-09-08 - see game_settings::safe_attack), so
+	// the chord's first press is what turns protection ON, and the mode reads like the force-attack toggle
+	// it replaces rather than inverting it.
 	if (incoming.type == event_type::key_down && incoming.key == key_code::a && incoming.ctrl)
 	{
-		m_force_attack = !m_force_attack;
-		show_local_notice(m_force_attack ? "world.notice.force_attack_on"
-		                                 : "world.notice.force_attack_off");
-		hb::log::info("force attack {}", m_force_attack ? "on" : "off");
+		m_context.game.safe_attack = !m_context.game.safe_attack;
+		// PERSISTED AT THE TOGGLE, not at exit - the same shape Ctrl+M's minimap flag uses just below. The
+		// client does not rewrite client.json on shutdown, only when a setting is applied, so saving here is
+		// the difference between a choice that survives the next login and one that survives only a clean
+		// one. That is the whole bug the user reported (2026-09-08): the latch was never written anywhere,
+		// so every login handed back the default and read as the setting not being retained.
+		if (m_context.persist_game_settings)
+		{
+			m_context.persist_game_settings();
+		}
+		// world.LOCAL_notice.*: the toggle is the client's own, so its two announcements are not wire
+		// notices and are not named as if they were (lang.json, the CLIENT-LOCAL NOTICES block). The
+		// REFUSAL this mode produces IS the server's, and stays world.notice.safe_mode_forbids.
+		show_local_notice(m_context.game.safe_attack ? "world.local_notice.safe_attack_on"
+		                                             : "world.local_notice.safe_attack_off");
+		hb::log::info("safe attack mode {}", m_context.game.safe_attack ? "on" : "off");
 #ifdef DEF_CLAUDE_TESTING
-		journal_record(journal_channel::state_player, "force_attack_changed",
-		               [this](journal_fields& fields) { fields.add("force_attack", m_force_attack); });
+		journal_record(journal_channel::state_player, "safe_attack_changed",
+		               [this](journal_fields& fields)
+		               { fields.add("safe_attack", m_context.game.safe_attack); });
 #endif
 		return;
 	}
@@ -6203,16 +9483,10 @@ void in_game_screen::handle_event(const event& incoming)
 		hb::log::info("{}", shadow_mode_label(next));
 		return;
 	}
-	// 'u' toggles the floating damage-number font: the decorative script face <-> the default UI font.
-	// A persisted graphics setting; the change shows on the next damage number drawn.
-	if (incoming.type == event_type::key_down && incoming.key == key_code::u)
-	{
-		m_context.graphics.damage_numbers_decorative = !m_context.graphics.damage_numbers_decorative;
-		m_context.persist_graphics_settings();
-		hb::log::info("damage number font: {}",
-		              m_context.graphics.damage_numbers_decorative ? "decorative" : "default");
-		return;
-	}
+	// NOTE: the floating damage-number face used to be flipped here by an undocumented 'u' key that
+	// persisted the change the instant it was pressed, with only a log line to say so. It is now the
+	// Settings > Graphics > Quality row "Ornate damage numbers" (settings_catalog), so the choice is
+	// player-facing, labelled and reversible. Do not reintroduce a hidden key for a persisted setting.
 #ifdef DEF_CLAUDE_TESTING
 	// the dev view toggles flip the live game_settings (the Settings Debug tab drives the same fields); the
 	// effects with side effects - free-cam attach/detach, camera/minimap zoom - are applied in update()'s sync.
@@ -6268,70 +9542,8 @@ void in_game_screen::handle_event(const event& incoming)
 		return;
 	}
 
-	// clicks anywhere on the bottom HUD bar are consumed so they never fall through to a world
-	// move/attack/face. The stance button toggles combat stance; an action-grid cell just shows pressed
-	// feedback for now (placeholder - no bound action yet).
-	if (incoming.type == event_type::mouse_button_down
-	    && (incoming.button == mouse_button::left || incoming.button == mouse_button::right))
-	{
-		// map the cursor into the HUD's UNSCALED space (the bar scales about its bottom-centre) before
-		// hit-testing, so clicks land on the bar wherever the user sized it.
-		int hud_px = 0;
-		int hud_py = 0;
-		hud_local_point(incoming.x, incoming.y, hud_px, hud_py);
-		if (hud_bar_rect().contains(hud_px, hud_py))
-		{
-			if (incoming.button == mouse_button::left)
-			{
-				if (hud_stance_rect().contains(hud_px, hud_py))
-				{
-					if (!m_player_dead) // a dead player cannot change stance until revive
-					{
-						// the click sound is BUTTON feedback (the press did happen); the pose itself
-						// waits on the server's entity_status_changed, as the Tab path does.
-						m_context.audio.play_ui_click();
-						request_stance_change(!m_player.is_combat_stance());
-					}
-				}
-				else
-				{
-					const int cell = hud_action_cell_at(m_context.ui_widgets[ui_widgets::hud], hud_px, hud_py);
-					if (cell >= 0)
-					{
-						m_context.audio.play_ui_click(); // every action-grid cell click clicks
-					}
-					if (cell == hud_settings_cell)
-					{
-						// the bottom-right action button is the ONLY way to open Settings (user rule)
-						if (!m_dialogs.is_open(dialog_id::settings))
-						{
-							m_dialogs.open(dialog_id::settings);
-						}
-					}
-					else if (cell == hud_inventory_cell)
-					{
-						// the (0,1) action button shows/hides the inventory window (now a dialog)
-						m_dialogs.toggle(dialog_id::inventory);
-					}
-					else if (cell == hud_character_cell)
-					{
-						// the (0,0) action button toggles the Character window (equipment + stats)
-						m_dialogs.toggle(dialog_id::character_sheet);
-					}
-					else if (cell == hud_spellbook_cell)
-					{
-						// the (0,2) action button opens the spell-book: the effect-preview list (design/effects.md)
-						m_dialogs.toggle(dialog_id::spell_book);
-					}
-					else
-					{
-						m_hud_pressed_action = cell;
-					}
-				}
-			}
-			return;
-		}
-	}
+	// (the HUD action bar's own press is offered BEFORE the dialog stack, at the top of this function -
+	// it draws above every normal-tier window, so it must be hit-tested above them too.)
 
 	// an open NPC conversation: the bar hit-tests its own buttons and CONSUMES every other world click
 	// (the world stays visible but not clickable), while the HUD - handled above - keeps working.
@@ -6369,26 +9581,34 @@ void in_game_screen::handle_event(const event& incoming)
 		// character never budges while casting (user directive). A spell and a raw effect are mutually
 		// exclusive; the spell wins if somehow both are set.
 		//
-		// A spell is TWO clicks now: the first winds it up, the second releases it. That is what stops the
-		// old behaviour of a click firing the same spell again and again.
-		if (!m_cast_spell_id.empty() || !m_charged_spell_id.empty())
+		// THIS IS THE SECOND CLICK OF THE TWO. Picking the spell in the book armed it and started the
+		// wind-up; this click carries the aim, which is the one thing the book click could not know.
+		// It is deliberately NOT gated on the wind-up having finished - the aim is expected to arrive
+		// during it, and the server resolves at its own cast_ms either way.
+		if (!m_cast_spell_id.empty())
 		{
-			if (is_charging_spell())
+			if (m_cast_arm == spell_arm_state::released)
 			{
 #ifdef DEF_CLAUDE_TESTING
 				// the swallow is SILENT otherwise - no log line, no state change, nothing to observe - which
 				// is what made a bridge-driven cast read as "clicking does not fire the spell" for months.
-				// The click is still dropped (the caster is committed); it is only no longer invisible.
-				journal_cast_click_ignored(incoming.x, incoming.y, cast_ignored_charging);
+				// The click is still dropped (the aim is already on the wire and the server drops a second
+				// release against one arm); it is only no longer invisible.
+				journal_cast_click_ignored(incoming.x, incoming.y, cast_ignored_aim_sent);
 #endif
-				return; // winding up: the caster is committed until it completes (click swallowed)
+				return; // aimed already: waiting for the resolve or a refusal (click swallowed)
 			}
-			if (!m_charged_spell_id.empty())
-			{
-				release_charged_spell(incoming.x, incoming.y); // charged and held: this click casts it
-				return;
-			}
-			begin_spell_charge();
+			cast_armed_spell(incoming.x, incoming.y);
+			return;
+		}
+		if (is_charging_spell())
+		{
+#ifdef DEF_CLAUDE_TESTING
+			// winding up with nothing armed - the arm was disarmed under a live wind-up (a right-click
+			// abandon, a refusal racing the click). The caster is still rooted by the server, so the click
+			// cannot become a move; recording it keeps "my click did nothing" one drain from its answer.
+			journal_cast_click_ignored(incoming.x, incoming.y, cast_ignored_charging);
+#endif
 			return;
 		}
 		if (!m_cast_effect_id.empty())
@@ -6401,20 +9621,20 @@ void in_game_screen::handle_event(const event& incoming)
 			return;
 		}
 		m_left_held = true; // arm the held-action follow (update_held_left_action re-selects the mode by cursor)
-		// clicking your OWN character (sprite or foot tile) initiates a pickup, never a move - checked first
-		// so the click can never fall through to a walk command.
-		if (pointer_on_self(incoming.x, incoming.y))
-		{
-			m_pickup_held = true; // hold to keep picking up (drains the tile's stack top-down)
-			begin_pickup();
-			return;
-		}
+		// WHAT YOU CLICKED IS WHAT YOU SEE. The pick runs FIRST and the self-pickup only wins when our own
+		// sprite is the thing actually drawn at that pixel. The order used to be the other way round, and
+		// pointer_on_self's box is generous by design - so an entity that merely OVERLAPPED it (a creature
+		// standing directly north, its head clear of ours) was swallowed into begin_pickup and could not be
+		// attacked at all, while the cursor over the very same pixel still reported it as attackable.
+		// The pick is taken at the EVENT's own point, not the cached one: a click carries its own position.
+		const cursor_pick hit = pick_at(incoming.x, incoming.y);
+		const self_pick self = self_pick_at(incoming.x, incoming.y, hit);
 		// clicking an ATTACKABLE entity targets it: a LEFT click may path to it (or dash with Shift),
 		// engaging it for the hold-to-attack repeat. Modifiers pick the type (Alt = critical, Shift = dash,
 		// else basic). A non-attackable entity (a neutral without force-attack, a keeper, a corpse) is NOT
-		// a target - the click falls through to a talk (an interactable NPC) or a walk toward it.
-		// The pick is taken at the EVENT's own point, not the cached one: a click carries its own position.
-		if (const cursor_pick hit = pick_at(incoming.x, incoming.y); hit.identifiable)
+		// a target - the click falls through to a talk (an interactable NPC), the self-pickup below, or a
+		// walk toward it. A corpse or a dropped stack under our own feet therefore still loots as before.
+		if (!self.hides_pick)
 		{
 			const remote_entity* target = remote_of(hit.id);
 			if (target != nullptr && target->sim != nullptr)
@@ -6425,7 +9645,7 @@ void in_game_screen::handle_event(const event& incoming)
 					return;                            // consume the click: do not also issue a generic move
 				}
 				// a non-attackable INTERACTABLE NPC routes the click to TALK: approach + open the
-				// conversation (design/plans/npc-dialogue.md). Never falls through to a move.
+				// conversation (design/decisions/npc-dialogue.md). Never falls through to a move.
 				if (hit.interactable)
 				{
 					begin_npc_interact(*target->sim);
@@ -6433,10 +9653,19 @@ void in_game_screen::handle_event(const event& incoming)
 				}
 			}
 		}
+		// clicking your OWN character (silhouette, sprite box or foot tile) initiates a pickup, never a move.
+		if (self.on_sprite || pointer_on_self(incoming.x, incoming.y))
+		{
+			m_pickup_held = true; // hold to keep picking up (drains the tile's stack top-down)
+			begin_pickup();
+			return;
+		}
 		m_pending_attack_id = 0;   // a plain ground click clears any queued attack
 		m_attack_target_id = 0;    // ...and disengages the hold-to-attack target
 		m_pending_interact_id = 0; // ...and abandons a walk-to-talk intent (the player changed their mind)
-		const game::tile_coord target = tile_at_screen(incoming.x, incoming.y);
+		// A PLAIN GROUND CLICK IS PLAYER INTENT, so it is one of the two places Illusion Movement's
+		// mirror applies (illusion_mirror_goal; a no-op when no inverting status is live).
+		const game::tile_coord target = illusion_mirror_goal(tile_at_screen(incoming.x, incoming.y));
 		m_mouse_held = true;
 		m_repath_timer_seconds = 0.0;
 		issue_move_to(target.x, target.y);
@@ -6460,40 +9689,41 @@ void in_game_screen::handle_event(const event& incoming)
 	{
 		m_right_held = true;
 		m_facing_timer_seconds = 0.0;
-		// a cast in flight OWNS the right button: charged -> this cancels it; still winding up -> swallowed
-		// (cancel is only offered once the charge completes, and update_spell_charge honours a button still
-		// held at that moment). Either way it never falls through to a facing turn or a stationary attack.
-		if (is_charging_spell())
+		// A CAST IN FLIGHT OWNS THE RIGHT BUTTON, and it is now ONE case rather than three. The split used
+		// to be the AIM - an aim not yet given could be thrown away locally, an aim already on the wire was
+		// refused as "too early" - and both halves were wrong. The local throw-away told the server
+		// nothing, so it kept a rooted caster armed and then dropped the player's next spell as a duplicate
+		// arm; and the refusal made the most common fast-play moment the one moment a mis-click could not
+		// be taken back (spells.md 4.35 point 4: until it is CAST means until spell_cast_resolved, not
+		// until the aim is sent). It is also the escape from a released cast that never resolves, which
+		// used to swallow every click for the rest of the session with no way out but Escape.
+		//
+		// Either way it never falls through to a facing turn or a stationary attack.
+		if (has_cancellable_cast())
 		{
-#ifdef DEF_CLAUDE_TESTING
-			// the other half of the same silent swallow the left button had: an attempted CANCEL dropped
-			// because cancel is only offered once the charge completes. Same event type, same fields - only
-			// `reason` differs, so "my right click did nothing" is answered by the one drain too. The state
-			// above (m_right_held, m_facing_timer_seconds) is already set and stays set: this records the
-			// drop, it does not change it - update_spell_charge still cancels on a button held to completion.
-			journal_cast_click_ignored(incoming.x, incoming.y, cast_ignored_cancel_too_early);
-#endif
+			cancel_armed_cast();
 			return;
 		}
-		if (!m_charged_spell_id.empty())
+		// SAME ORDERING AS THE LEFT CLICK (self_pick_at): the entity under the pixel is tested first and the
+		// self-pickup only wins where our own art is what is drawn there. The right button had the identical
+		// early return, so a creature overlapping the generous self box could not be struck stationary either.
+		const cursor_pick right_hit = pick_at(incoming.x, incoming.y);
+		const self_pick right_self = self_pick_at(incoming.x, incoming.y, right_hit);
+		const remote_entity* right_target =
+			(!right_self.hides_pick && right_hit.attackable) ? remote_of(right_hit.id) : nullptr;
+		if (right_target != nullptr && right_target->sim != nullptr)
 		{
-			cancel_spell_charge();
+			engage_target(*right_target->sim, false); // right click: stationary - no path, no dash
 			return;
 		}
 		// a right click on your own character also initiates a pickup (consumed, never a facing/move)
-		if (pointer_on_self(incoming.x, incoming.y))
+		if (right_self.on_sprite || pointer_on_self(incoming.x, incoming.y))
 		{
 			m_pickup_held = true; // hold to keep picking up (drains the tile's stack top-down)
 			begin_pickup();
 			return;
 		}
-		const cursor_pick right_hit = pick_at(incoming.x, incoming.y);
-		const remote_entity* right_target = right_hit.attackable ? remote_of(right_hit.id) : nullptr;
-		if (right_target != nullptr && right_target->sim != nullptr)
-		{
-			engage_target(*right_target->sim, false); // right click: stationary - no path, no dash
-		}
-		else if (!m_player.is_moving())
+		if (!m_player.is_moving())
 		{
 			face_cursor(incoming.x, incoming.y);
 		}
@@ -6643,8 +9873,17 @@ void in_game_screen::update(double step_seconds)
 		std::max(m_camera.view_width(), m_camera.view_height()) / 2.0 / tile_pixels;
 	m_context.audio.set_listener(m_camera.center_x(), m_camera.center_y(), view_half_extent_tiles);
 	update_footstep_sounds(); // fires on animation-frame transitions, so it must run every frame
+	// the action bar's top is the windows' drag floor: the bar is offered a press BEFORE them (it draws
+	// above them), so a window whose grip came to rest under it could never be dragged back out. Set every
+	// frame because the bar's height follows the action-bar scale setting, which the user can change live.
+	m_dialogs.set_drag_floor(hud_scale_rect(hud_bar_rect()).y);
 	m_dialogs.update(step_seconds, m_context);
 	m_npc_bar.update(step_seconds); // typewriter reveal + caret clock + live localization refresh
+	// the status row's hover dwell AND its per-status countdowns. It reads the hover the LAST render
+	// resolved, which is the same one-frame lag the spell book's row tooltip runs on and is invisible
+	// against the half-second dwell. It must run EVERY frame: the countdowns are aged here, not in the
+	// draw, so an open tooltip and the pie both tick off a clock the render path does not own.
+	m_status_icons.update(step_seconds, m_status_icon_hover);
 	m_chat.update(step_seconds);    // line ages, the scrollbar's hover fade, the local send cooldown
 	m_say.update(step_seconds);     // the overhead lines: ages the live one, then puts the next queued up
 	// gentle brightness "breathe" for the action-bar Character button while stat points are unspent (mirrors
@@ -6659,7 +9898,8 @@ void in_game_screen::update(double step_seconds)
 	// keeps turning underneath them so stepping back outside lands on the right hour.
 	m_light.advance(step_seconds);
 	advance_world_clock(step_seconds);
-	m_ambient_life_seconds += step_seconds; // the tree-sway / firefly clock
+	m_ambient_life_seconds += step_seconds;  // the tree-sway / firefly clock
+	m_status_aura_seconds += step_seconds;   // the ONE clock every status aura on screen takes its frame from
 	if (m_map_light == map_environment::map_light::indoor)
 	{
 		m_light.set_time_of_day(light_default_time, 0.0);
@@ -6712,10 +9952,6 @@ void in_game_screen::update(double step_seconds)
 	m_ambient.update(step_seconds, ambient_in, m_context.audio);
 	m_effects.update(step_seconds); // advance + retire any live effect-preview instances
 	m_spells.update(step_seconds);  // advance + retire any in-flight spell projectiles
-	if (m_recall_cooldown_seconds > 0.0)
-	{
-		m_recall_cooldown_seconds = std::max(0.0, m_recall_cooldown_seconds - step_seconds);
-	}
 	// feed the open Character window the live appearance + equipped items each frame.
 	if (auto* sheet = m_dialogs.find_as<character_sheet_dialog>(dialog_id::character_sheet))
 	{
@@ -6748,6 +9984,21 @@ void in_game_screen::update(double step_seconds)
 		sheet_stats.attack_swing_ms = m_stats.attack_swing_ms;
 		sheet_stats.defense_k = m_stats.defense_k;
 		sheet_stats.defense_cap_pct = m_stats.defense_cap_pct;
+		// FLAT DEFENCE FROM ACTIVE STATUSES. The status catalog carries the number (it is a DISPLAY copy of
+		// a column the server alone applies, protocol.h status_effect_cache_row), so the sheet can fold a
+		// live Defense Shield into the same total the server mitigates with instead of under-reporting for
+		// the whole minute it is up. It SUMS across statuses because the server sums it; stacks multiply the
+		// same way. A status the cache cannot resolve contributes nothing rather than a guess.
+		int status_defense = 0;
+		for (const hb::shared::net::active_status_entry& live : m_player_statuses)
+		{
+			if (const hb::shared::net::status_effect_cache_row* row =
+			        m_context.content.status_effect_of(live.status_effect_id))
+			{
+				status_defense += row->defense_bonus * std::max<int>(1, live.stacks);
+			}
+		}
+		sheet_stats.status_defense_bonus = status_defense;
 		sheet->set_stats(sheet_stats);
 	}
 	// feed the open Level-Up window the live attributes + pool + cap each frame (staging is kept locally in the
@@ -6813,7 +10064,55 @@ void in_game_screen::update(double step_seconds)
 	// swing cannot start until this clears (gated in engage_target / the queued + repeat fires below).
 	m_player_flinch_seconds = std::max(0.0, m_player_flinch_seconds - step_seconds); // stagger timer (move lock)
 	m_cast_lock_seconds = std::max(0.0, m_cast_lock_seconds - step_seconds); // spell cast hold (stationary lock)
-	update_spell_charge(step_seconds); // the pre-cast wind-up (roots the caster, then frees them holding it)
+	// THE WIND-UP on our own caster (spell_cast_begin -> spell_cast_resolved), and the only one there is.
+	// The resolve normally ends it; this is the backstop for a cast that never resolves - a refusal, a
+	// disconnect - so the caster cannot be left stuck in the charge pose with a circle burning at their
+	// feet.
+	if (m_server_cast_seconds > 0.0)
+	{
+		m_server_cast_seconds = std::max(0.0, m_server_cast_seconds - step_seconds);
+		if (m_server_cast_seconds <= 0.0)
+		{
+			// dropped, not stopped: the circle was paced to this exact window and is finishing of its own
+			// accord, and the voice plays its natural length whatever the window (spells.md 4.82), so
+			// cutting either here would clip a completed wind-up
+			m_charge_effect = invalid_effect_handle;
+			m_charge_voice = invalid_voice_handle;
+			if (!m_player_dead)
+			{
+				m_player.start_rest();
+			}
+		}
+	}
+	// REMOTE wind-ups, driven by spell_cast_begin: each runs for exactly the cast_ms the server named and
+	// settles the caster's pose when it expires. The rune circle is paced to the same window by the effect
+	// itself, so it ends on its own; this only owns the pose and the state.
+	for (auto& [object_id, remote] : m_remote_entities)
+	{
+		if (remote.charge_seconds_left <= 0.0)
+		{
+			continue;
+		}
+		remote.charge_seconds_left = std::max(0.0, remote.charge_seconds_left - step_seconds);
+		if (remote.charge_seconds_left <= 0.0 && remote.sim != nullptr && !remote.dead)
+		{
+			remote.sim->start_rest();
+			remote.charge_effect = invalid_effect_handle; // paced to the window: it is finishing on its own
+		}
+	}
+	// age the remembered beat schedules and retire the ones no hit can still refer to
+	for (resolved_cast& cast : m_resolved_casts)
+	{
+		cast.age_seconds += step_seconds;
+	}
+	std::erase_if(m_resolved_casts, [](const resolved_cast& cast)
+	{ return cast.age_seconds >= spell_cast_memory_seconds; });
+	// the book's source changed - a spell was learned, or the spells cache was delivered/refreshed
+	if (m_spell_book_dirty || m_context.content.generation() != m_spell_cache_generation)
+	{
+		m_spell_cache_generation = m_context.content.generation();
+		refresh_spell_book();
+	}
 	m_pickup_cooldown_seconds = std::max(0.0, m_pickup_cooldown_seconds - step_seconds); // pickup anti-spam
 	m_notice_seconds = std::max(0.0, m_notice_seconds - step_seconds); // action-rejection notice fade-out
 	// while a button is held, the action FOLLOWS the cursor (re-selected each frame; the per-mode blocks below
@@ -7083,6 +10382,9 @@ void in_game_screen::update(double step_seconds)
 		}
 	}
 
+	// the recoil sounds already scheduled count down first, so a recoil the loop below starts begins next frame
+	update_recoil_sounds(step_seconds);
+
 	// impact-synced damage numbers: count each scheduled number down and spawn it when the swing's strike
 	// lands, anchored to the target's CURRENT head (it may have shifted a tile during the wind-up)
 	for (auto it = m_pending_impacts.begin(); it != m_pending_impacts.end();)
@@ -7117,17 +10419,53 @@ void in_game_screen::update(double step_seconds)
 			// the KIND picks the mask: a player anchored through the creature masks fell back to a fixed
 			// -32 (or measured some other creature's art), so the number appeared at a guessed height
 			const double head_y = foot.y + m_hitmask.silhouette_top(*target, !target_is_creature);
+			// THE TWO ANCHORS, and which kind of outcome owns each (user, 2026-09-06): above the head is
+			// the DAMAGE position, and the entity's render centre is the POOL position - where the green
+			// "+N" the entity_hp handler floats for the local player's own HP gains has always read. A
+			// heal is a pool change, so it takes the pool anchor whoever it lands on, and a heal on an
+			// ally now reads at exactly the height a heal on yourself does. Anything with a figure that
+			// is not a heal - and a word like "Resisted", which reports no pool movement at all - keeps
+			// the head.
+			//
+			// Only a heal on someone ELSE reaches this: the local player's own is drawn by the pool push
+			// and never queued (see the queue site). The branch is written for the readout's KIND rather
+			// than for the target, so it stays true if that ever changes.
+			const double readout_y = it->is_heal ? foot.y : head_y;
 			// only a blow the local player dealt or took reads out a number (see the queue site); the
 			// flinch below is deliberately NOT gated, so a bystander still sees the target recoil
 			if (it->show_number)
 			{
-				spawn_damage_number(it->amount, foot.x, head_y);
+				// a SPELL impact (from_spell: spell_hit.spell_id != 0) takes the spell readout - a figure in its
+				// element's ink or, for a resist or an immunity, a word in the neutral ink (spells.md 4.75); a swing
+				// and a status tick take the plain melee readout. The test is the flag and NEVER the element: 0 is
+				// Magic now (design/plans/spells.md 4.73b), so a Magic Missile arriving as 0 would
+				// otherwise read as a melee blow. It settles heals too: Heal and Great Heal both take
+				// the spell readout, where Great Heal (then authored element none) used to fall through
+				// to the melee one. The two draw alike - same column, anchor, "+N" and green - and the
+				// anchor above is chosen ahead of the branch because it follows the readout's kind,
+				// not which producer draws it.
+				//
+				// A LABEL or a SPLASH still opens the spell readout on its own. Neither arrives without a
+				// spell today - a resist or an immunity names the spell that missed, and splash is scoped
+				// to spell damage - but the melee readout knows neither a word nor a side column, so a
+				// readout carrying one must never fall through to it and lose it silently.
+				if (it->from_spell || it->splash || !it->label.empty())
+				{
+					spawn_spell_number(it->target_id, it->amount, foot.x, readout_y, it->from_spell,
+					                   it->element, it->label, it->is_heal, it->splash);
+				}
+				else
+				{
+					spawn_damage_number(it->target_id, it->amount, foot.x, readout_y, it->is_heal);
+				}
 			}
 			// flinch: the struck target plays its hit animation at the impact - but NEVER a DEAD target, so a
 			// killing blow's own dying pose holds (can_start also refuses a hit mid-dying, but a corpse whose
 			// death animation has finished must not twitch when the delayed number lands). For a surviving
-			// local player it also stops any swing + locks movement until the flinch finishes.
-			if (!target_dead)
+			// local player it also stops any swing + locks movement until the flinch finishes. A spell that
+			// did no DAMAGE clears `flinch` at the producer - a resist, an immunity, a heal, or a landed
+			// status-only payload - because nothing hurt the target, so nothing staggers them.
+			if (!target_dead && it->flinch)
 			{
 				if (target_is_creature)
 				{
@@ -7139,11 +10477,62 @@ void in_game_screen::update(double step_seconds)
 					m_player_flinch_seconds = m_player.action_duration(m_player.action());
 					m_swing_busy_seconds = m_player_flinch_seconds; // also blocks attacks during the flinch
 				}
+				// ...and its sounds restart with it: a spell's recoil schedules the thud and the voice, and any recoil
+				// drops what the target's previous one had still to play (restart_recoil_sounds).
+				restart_recoil_sounds(*target, target_is_creature, it->hit_sounds);
 			}
 		}
 		it = m_pending_impacts.erase(it);
 	}
 	update_damage_numbers(step_seconds); // age + retire the floating combat numbers
+	// THE STATUS KEY AUDIT, gated on the content cache having been rebuilt since the last one. That is one
+	// integer compare in the steady state and a full pass only when the status catalogue actually
+	// changes - the world-enter handshake, a live push, or the startup disk load. It sits here, next to
+	// the code that consumes those keys, rather than at world entry: the handshake answer and the enter
+	// response arrive in the same burst and their order is the server's business, so anything keyed to
+	// entry would be racing the delivery it depends on.
+	if (m_status_key_audit_generation != m_context.content.generation())
+	{
+		audit_status_key_bindings();
+	}
+	// THE STATUS BODY OVERLAYS' FADES (spells.md 4.47). Advanced here rather than in build_draw_items
+	// because a fade is state and the draw list is not: it must keep running for an entity whose tint is
+	// already gone, so the ebb finishes, and it must run exactly once per frame however many passes read
+	// the list. Every entity is stepped, not just the tinted ones - an entity with no status is the case
+	// that costs a single float compare and then resets itself to "never had one".
+	for (auto& remote : m_remote_entities)
+	{
+		// ONE CALL PER LAYER (status_body_layer, spells.md 4.76): the winning treatment, then the veil over it
+		advance_status_overlay(remote.second.statuses, remote.second.statuses_revision,
+		                       remote.second.statuses_received_at, status_body_layer::treatment, remote.second.dead,
+		                       remote.second.status_fade, step_seconds);
+		advance_status_overlay(remote.second.statuses, remote.second.statuses_revision,
+		                       remote.second.statuses_received_at, status_body_layer::veil, remote.second.dead,
+		                       remote.second.status_veil_fade, step_seconds);
+	}
+	// THE AGENT PREVIEW REPLACES the local body's own resolution while one is held, and only the local
+	// body's - every remote entity above still reads the server's list. It is not merged with the real
+	// statuses because a preview exists precisely for a status that has no server row to merge with.
+	// Releasing it (an empty name) drops straight back to the ordinary call, and the fade's held colour
+	// carries the ebb off, so a preview leaves exactly the way a real status does.
+	//
+	// IT REPLACES ONE LAYER - the one the previewed record resolves on - and the other keeps reading the
+	// server's list, so a previewed Invisibility can be looked at over a real Berserk, which is the pairing
+	// 4.76 is about.
+	for (const status_body_layer layer : {status_body_layer::treatment, status_body_layer::veil})
+	{
+		status_overlay_fade& fade =
+			layer == status_body_layer::veil ? m_player_status_veil_fade : m_player_status_fade;
+#ifdef DEF_CLAUDE_TESTING
+		if (m_agent_preview_overlay != nullptr && m_agent_preview_overlay->layer() == layer)
+		{
+			advance_status_preview(fade, step_seconds);
+			continue;
+		}
+#endif
+		advance_status_overlay(m_player_statuses, m_player_statuses_revision, m_player_statuses_received_at,
+		                       layer, m_player_dead, fade, step_seconds);
+	}
 	// count down the brief "Shadows: <mode>" label shown after the 'o' toggle
 	if (m_shadow_label_seconds > 0.0)
 	{
@@ -7217,7 +10606,12 @@ void in_game_screen::update(double step_seconds)
 			if (m_repath_timer_seconds >= repath_interval_seconds)
 			{
 				m_repath_timer_seconds = 0.0;
-				const game::tile_coord cursor = tile_at_screen(m_context.mouse_x, m_context.mouse_y);
+				// MIRRORED FIRST, THEN COMPARED. The held drag is the second half of player intent, so
+				// Illusion Movement applies here too - but m_move_goal holds the tile the player is
+				// actually WALKING to, which is already the mirrored one. Comparing the raw cursor
+				// against it would differ on every tick under the status and re-path continuously.
+				const game::tile_coord cursor =
+					illusion_mirror_goal(tile_at_screen(m_context.mouse_x, m_context.mouse_y));
 				// reuse the current path when the goal tile is unchanged (cheap; the full prefix-splice
 				// optimization is deferred - see decisions.md)
 				if (!m_has_move_goal || cursor.x != m_move_goal.x || cursor.y != m_move_goal.y)
@@ -7291,6 +10685,38 @@ void in_game_screen::poll_network()
 			if (const auto update = hb::shared::net::cache_update::deserialize(incoming))
 			{
 				m_context.content.apply(*update);
+			}
+			continue;
+		}
+		// THE SPELL BOOK ARRIVES IN THE ENTRY BURST. The server queues one spell_learned per known spell
+		// in the SAME flush as world_enter_response, so this is handled in any phase, ahead of the
+		// connecting branch below - which consumes and discards everything that is not the enter
+		// response. A handler that scanned for the enter response first would throw the whole book away
+		// and the character would look as though it had learned nothing.
+		//
+		// It is ADDITIVE and never revokes (4.17): there is no "book cleared" signal because learning is
+		// permanent. Learned is not the same as castable - castability is derived (learned AND the INT
+		// requirement still met) and a spell whose requirement lapsed is still sent and still learned.
+		if (id == hb::shared::net::message_id::spell_learned)
+		{
+			if (const auto learned = hb::shared::net::spell_learned::deserialize(incoming))
+			{
+				if (static_cast<hb::shared::game::spell_learn_result>(learned->result) ==
+				    hb::shared::game::spell_learn_result::learned)
+				{
+					if (m_learned_spells.insert(learned->spell_id).second)
+					{
+						m_spell_book_dirty = true;
+					}
+				}
+#ifdef DEF_CLAUDE_TESTING
+				journal_record(journal_channel::state_player, "spell_learned", [&](journal_fields& fields)
+				{
+					fields.add("spell", learned->spell_id)
+						.add("result", static_cast<int>(learned->result))
+						.add("known", m_learned_spells.size());
+				});
+#endif
 			}
 			continue;
 		}
@@ -7466,7 +10892,13 @@ void in_game_screen::poll_network()
 					else
 					{
 						// a live entity that simply left our interest area: drop it at once (no death fade).
-						// Its footstep watch rides on the entity, so it goes with it.
+						// Its footstep watch rides on the entity, so it goes with it - and so does its rune
+						// circle, which would otherwise burn on the ground it left (IS-0011's rule, applied
+						// to a caster who walks out of view mid-wind-up).
+						if (found != m_remote_entities.end())
+						{
+							end_remote_charge(found->second);
+						}
 						m_remote_entities.erase(vanished->object_id);
 						hb::log::info("remote entity vanished: object {}", vanished->object_id);
 #ifdef DEF_CLAUDE_TESTING
@@ -7619,13 +11051,32 @@ void in_game_screen::poll_network()
 								subject->start_rest();
 							}
 						}
-						else if (is_self && now_dead)
+						else if (is_self && now_dead != m_player_dead)
 						{
-							// defensive, and death only: the local revive is a server WARP home, and
-							// apply_warp clears the dead state at the fade midpoint. Clearing it here would
-							// stand the body up before the screen went black - the exact glitch begin_warp
-							// exists to avoid.
-							mark_local_player_dead();
+							// OUR OWN LIVE/DEAD STATE, AND IT IS AUTHORITATIVE IN BOTH DIRECTIONS NOW.
+							// Death already was (the killing attack_event usually beats this here, and
+							// mark_local_player_dead is idempotent). Revival was NOT: it was inferred from
+							// the warp home, on the reasoning that the only way back up was the Revive
+							// button. Resurrection broke that - it stands the target up WHERE THEY FELL,
+							// with no warp at all - so the revived player kept the "You have died" window
+							// over an hp bar that showed them alive, with nothing left to clear it.
+							//
+							// The message needed no change: revive_player_in_place already broadcasts this
+							// status to the subject as well as to observers.
+							if (now_dead)
+							{
+								mark_local_player_dead();
+							}
+							else if (m_warp_fade == warp_fade::none)
+							{
+								// NOT DURING A WARP, and that is what keeps the Revive button's path
+								// exactly as it was: revive_player clears `dead`, warps, and only then
+								// broadcasts, so this status lands mid-fade. Standing the body up here
+								// would pop it upright before the screen went black - the glitch begin_warp
+								// exists to avoid - and apply_warp clears the flag at the midpoint anyway,
+								// so skipping it here loses nothing.
+								mark_local_player_revived();
+							}
 						}
 					}
 #ifdef DEF_CLAUDE_TESTING
@@ -7760,6 +11211,42 @@ void in_game_screen::poll_network()
 #endif
 				}
 			}
+			// --- spells (protocol.h 0x00BB-0x00BF; spell_learned is handled above, in any phase) --------
+			else if (id == hb::shared::net::message_id::spell_cast_begin)
+			{
+				if (const auto begin = hb::shared::net::spell_cast_begin::deserialize(incoming))
+				{
+					handle_spell_cast_begin(*begin);
+				}
+			}
+			else if (id == hb::shared::net::message_id::spell_cast_cancelled)
+			{
+				if (const auto cancelled = hb::shared::net::spell_cast_cancelled::deserialize(incoming))
+				{
+					handle_spell_cast_cancelled(*cancelled);
+				}
+			}
+			else if (id == hb::shared::net::message_id::spell_cast_resolved)
+			{
+				if (const auto resolved = hb::shared::net::spell_cast_resolved::deserialize(incoming))
+				{
+					handle_spell_cast_resolved(*resolved);
+				}
+			}
+			else if (id == hb::shared::net::message_id::spell_hit)
+			{
+				if (const auto hit = hb::shared::net::spell_hit::deserialize(incoming))
+				{
+					handle_spell_hit(*hit);
+				}
+			}
+			else if (id == hb::shared::net::message_id::entity_status_effects)
+			{
+				if (const auto statuses = hb::shared::net::entity_status_effects::deserialize(incoming))
+				{
+					handle_status_effects(*statuses);
+				}
+			}
 			else if (id == hb::shared::net::message_id::entity_hp)
 			{
 				// A vitals push for the local player OR, now that the server broadcasts it, for a visible
@@ -7786,14 +11273,25 @@ void in_game_screen::poll_network()
 						const int prev_hp = m_vitals.hp;
 						m_vitals.hp = hp->hp;
 						m_vitals.max_hp = hp->max_hp;
-						// an HP GAIN (regen tick, drunk potion) floats a green "+N" up from the player - the same
-						// style as damage numbers. Guard prev > 0 so a respawn (0 -> full) does not spew one, and
-						// jitter the x a little so consecutive heals never stack on the exact same pixel.
+						// an HP GAIN (regen tick, drunk potion, or a heal cast on us) floats a green "+N" up
+						// from the player - the same style as damage numbers, at the POOL anchor (the render
+						// centre) rather than over the head, which is the damage anchor.
+						//
+						// THIS IS THE LOCAL PLAYER'S ONLY HEAL READOUT. A spell heal landing on us used to
+						// draw a second, identical figure over the head from the spell path as well (user,
+						// 2026-09-06: "healing produces two identical numbers"); handle_spell_hit now stands
+						// that one down for a heal whose target is us, precisely because this fires for the
+						// same gain. It has to be this one that survives: regen and potions send no
+						// spell_hit, so this is the only path that covers every HP gain there is.
+						//
+						// Guard prev > 0 so a respawn (0 -> full) does not spew one.
+						// (The lateral x jitter this used to carry is gone: overlapping readouts now spill
+						// UPWARD as a column like every other stack, which is the decided behaviour, and a
+						// sideways scatter fought it by moving the number off the character it belonged to.)
 						if (hp->hp > prev_hp && prev_hp > 0)
 						{
 							const world_point foot = entity_render_center(m_player, 0.0, tile_pixels);
-							const int jitter = ((static_cast<int>(m_damage_numbers.size()) % 5) - 2) * 5;
-							spawn_damage_number(hp->hp - prev_hp, foot.x + jitter, foot.y, true);
+							spawn_damage_number(m_player.id(), hp->hp - prev_hp, foot.x, foot.y, true);
 						}
 						// defensive: an hp update that drops us to 0 also opens the revive flow (the killing
 						// attack_event is the usual trigger; this covers a death that arrives without one).
@@ -7859,9 +11357,19 @@ void in_game_screen::poll_network()
 				// reads m_stats each frame, so a rejected batch reverts and an accepted one shows the new totals).
 				if (const auto update = hb::shared::net::stats_updated::deserialize(incoming))
 				{
+					bool attributes_moved = false;
 					for (std::size_t i = 0; i < m_stats.attributes.size(); ++i)
 					{
-						m_stats.attributes[i] = static_cast<int>(update->stats[i]);
+						const int value = static_cast<int>(update->stats[i]);
+						attributes_moved = attributes_moved || m_stats.attributes[i] != value;
+						m_stats.attributes[i] = value;
+					}
+					// THE BOOK'S TOOLTIPS QUOTE RANGES COMPUTED FROM THESE (build_spell_book_rows, spells.md 4.74), so a
+					// spent point re-binds them - but only on a real change, because a rebuild drops the book's hover and
+					// a level-up that moved only the point pool has nothing new to quote.
+					if (attributes_moved)
+					{
+						m_spell_book_dirty = true;
 					}
 					m_stats.unspent_points = static_cast<int>(update->unspent_stat_points);
 					m_vitals.hp = update->hp;
@@ -7939,12 +11447,47 @@ void in_game_screen::poll_network()
 					m_ground_items.erase(vanished->ground_instance_id);
 				}
 			}
+			else if (id == hb::shared::net::message_id::ground_field_appeared)
+			{
+				// one burning cell of a persistent hazard - placed just now, or streamed in already alight
+				if (const auto appeared = hb::shared::net::ground_field_appeared::deserialize(incoming))
+				{
+					handle_ground_field_appeared(*appeared);
+				}
+			}
+			else if (id == hb::shared::net::message_id::ground_field_vanished)
+			{
+				if (const auto vanished = hb::shared::net::ground_field_vanished::deserialize(incoming))
+				{
+					handle_ground_field_vanished(*vanished);
+				}
+			}
 			else if (id == hb::shared::net::message_id::action_notice)
 			{
 				// a brief reason an action was rejected (drop onto a full tile, full bag, not-your-loot, ...)
 				if (const auto notice = hb::shared::net::action_notice::deserialize(incoming))
 				{
-					show_notice(static_cast<hb::shared::net::notice_code>(notice->code));
+					const auto code = static_cast<hb::shared::net::notice_code>(notice->code);
+					apply_cast_notice(code);
+					show_notice(code);
+				}
+			}
+			else if (id == hb::shared::net::message_id::resurrect_offer)
+			{
+				// someone cast Resurrection on our corpse: the question goes on OUR screen and nobody
+				// else's, and the answer is ours (spells.md 4.50 item 8)
+				if (const auto offer = hb::shared::net::resurrect_offer::deserialize(incoming))
+				{
+					handle_resurrect_offer(*offer);
+				}
+			}
+			else if (id == hb::shared::net::message_id::spell_scan_result)
+			{
+				// the Scan answer, to the CASTER alone: a snapshot of the target's pools, composed here
+				// from a lang.json template because the values ride and the sentence does not (4.60)
+				if (const auto result = hb::shared::net::spell_scan_result::deserialize(incoming))
+				{
+					handle_spell_scan_result(*result);
 				}
 			}
 			else if (id == hb::shared::net::message_id::world_warp)
@@ -8020,22 +11563,7 @@ void in_game_screen::poll_network()
 						entry.max_durability = static_cast<int>(owned.max_durability);
 						if (def != nullptr)
 						{
-							entry.display_id = static_cast<int>(def->display_id);
-							entry.item_type = static_cast<int>(def->item_type);
-							entry.item_sub_type = static_cast<int>(def->item_sub_type);
-							entry.material_type = static_cast<int>(def->material_type);
-							entry.equip_position = static_cast<int>(def->equip_position);
-							entry.effect_id = static_cast<int>(def->effect_id);
-							entry.effect_type = static_cast<int>(def->effect_type);
-							entry.effect_value1 = def->effect_value1;
-							entry.effect_value2 = def->effect_value2;
-							entry.damage_min = static_cast<int>(def->damage_min);
-							entry.damage_max = static_cast<int>(def->damage_max);
-							entry.defense = static_cast<int>(def->defense);
-							entry.sex_restriction = static_cast<int>(def->sex_restriction);
-							entry.sell_price = def->sell_price;
-							entry.effect_name = def->effect_name;
-							entry.name = def->item_name;
+							apply_item_definition(entry, *def);
 						}
 						else
 						{
@@ -8071,7 +11599,7 @@ void in_game_screen::poll_network()
 			else if (id == hb::shared::net::message_id::npc_interact_open)
 			{
 				// an NPC interaction opened: the server rolled the greeting; everything displayable
-				// resolves from the dialogue cache by id (design/plans/npc-dialogue.md)
+				// resolves from the dialogue cache by id (design/decisions/npc-dialogue.md)
 				if (const auto open = hb::shared::net::npc_interact_open::deserialize(incoming))
 				{
 					hb::log::info("npc talk: opened with npc {} (greeting {})", open->npc_guid,
@@ -8260,7 +11788,7 @@ void in_game_screen::render(renderer& target)
 #endif
 			// the rain's ground SPLASHES lie at TILE LEVEL: ripples and specks draw over the bare
 			// ground but BEFORE the objects/entities below, so the world occludes them and the light
-			// layer shades them. The falling STREAKS are NOT drawn here - draw_world_sorted below
+			// layer shades them. The falling STREAKS are NOT drawn here - draw_world_sprites below
 			// interleaves each one by its own impact tile, so a drop in front of a prop draws over
 			// it and one behind is occluded (set_view_origin stays current for that pass too).
 			m_weather.set_view_origin(m_camera.to_world_x(0), m_camera.to_world_y(0));
@@ -8314,6 +11842,9 @@ void in_game_screen::render(renderer& target)
 			// holds if both pass the same time. They did not, and the glow trailed the bug by an
 			// interpolation step every frame.
 			gather_firefly_lights(extra_seconds);
+			// A TREATED BODY'S OWN LIGHT - berserk shining through the night. Declared here with every other
+			// emitter so the light layer below draws it like a lamp (see gather_status_lights).
+			gather_status_lights(extra_seconds);
 			// THE WEATHER'S LIGHTNING STRIKE. Procedural geometry with no sheet, so it authors its light
 			// rather than deriving it (design/effects.md 10c) - and current_flash_light already hands over
 			// the world spot, the ground ellipse and the flash envelope, so the emitter is just a
@@ -8939,18 +12470,24 @@ void in_game_screen::render(renderer& target)
 			}
 			// (each lamp's own shadows went down with its own pool, inside the loop above - that is what
 			// makes a lamp's shadow subtract that lamp's light rather than everything beneath it.)
-			// NOTHING ELSE CONTRIBUTES TO THE FIELD YET, and that is deliberate rather than a gap: the
-			// placed lamps, the firefly glows, the bolt channel and the weather's lightning wash all drew
-			// here - each with its own compositing - and were deleted together with the effect lights
-			// (design/plans/partial/lighting-rework.md 1a, user: "I do not want any lights in the world that is
-			// not part of the 1 field"). Until the field lands, night is the sun, the moon and the
-			// player's focus light, and the post-composite over-expose tier below is empty for the same
-			// reason - the lamp flame cores, the bolt kicker and the lightning kicker were all of it.
-			// The MECHANISM they used stays and goes dormant, because rebuilding it would mean building
-			// the identical thing twice: begin/end_light_merge, draw_tinted_scaled_screen and its classic
-			// max sibling, and the "Blended light" setting that picks between them, are the accumulation
-			// model the field is built on - not lamp features.
+			// EVERY CONTRIBUTOR ABOVE IS AN EMITTER IN THE ONE FIELD (m_lights). The placed lamps, the firefly
+			// glows, a treated body's light and the weather's lightning wash each drew here once with their own
+			// compositing, were deleted by design/plans/partial/lighting-rework.md 1a (user: "I do not want any
+			// lights in the world that is not part of the 1 field"), and came back as declared emitters - and every
+			// pool draws ADDITIVELY (draw_tinted_scaled_additive).
+			// THE SCREEN AND MAX BLENDS ARE DORMANT: draw_tinted_scaled_screen and draw_tinted_scaled_max have no
+			// caller. The "light screen blend" Graphics row meant to choose between them read nothing on this path
+			// and was removed (design/plans/spells.md 4.79). They are kept, not deleted, as the accumulation model
+			// the field may yet merge with. begin/end_light_merge is NOT dormant: it is the per-lamp shadow scope in
+			// the loop above. (Until
+			// 2026-09-10 this note said the field held only the sun, the moon and the focus light.)
 			target.end_light_layer();
+			// STATIC ELECTRICITY, over the lit frame and before the over-expose layer opens. A spark has to be
+			// ADDED to the finished, already-darkened world to read at night; adding it here or inside the
+			// over-expose buffer lands the same pixels (saturating addition is associative), and it is not put
+			// inside that buffer because the buffer hangs off a debug toggle and a status must read with the
+			// toggle off. draw_status_statics carries the reasoning and what it costs.
+			draw_status_statics(target, extra_seconds, depth_lit_wanted, depth_view_tile_y);
 			// THE SECOND LIGHT LAYER opens here, the moment the multiply has landed. Everything that needs
 			// to exceed a pixel's painted colour accumulates into it and is ADDED once at the end - which is
 			// the ceiling the multiply layer cannot break and the reason a strike could not flash.
@@ -9184,7 +12721,8 @@ void in_game_screen::render(renderer& target)
 			// could be right at every setting (design/plans/completed/chat_system.md, draw order).
 			m_say.render(target, [this, extra_seconds](std::uint32_t speaker_id, float& center_x,
 			                                           float& foot_y)
-			{ return say_anchor(speaker_id, extra_seconds, center_x, foot_y); });
+			{ return say_anchor(speaker_id, extra_seconds, center_x, foot_y); },
+			             world_text_scale());
 #ifdef DEF_CLAUDE_TESTING
 			if (m_context.game.debug_object_ids)
 			{
@@ -9266,6 +12804,11 @@ void in_game_screen::render(renderer& target)
 		// stamina / hunger fills (each EASES toward its true value via m_vital_fill so a hit/heal slides
 		// rather than snaps), the stance toggle, the action-button grid (a visual placeholder for now), and
 		// the exp bar. Layout offsets are HUD-local constants derived from the reference composite.
+		//
+		// Cleared BEFORE the bar's own guard rather than in an else: the status row is drawn inside this
+		// block, so a frame that draws no bar has no hovered icon, and the tooltip pass further down reads
+		// this without having to know why the bar was skipped.
+		m_status_icon_hover = -1;
 		if (m_vitals.max_hp > 0)
 		{
 			sprite& hud = m_context.ui_widgets[ui_widgets::hud];
@@ -9348,9 +12891,29 @@ void in_game_screen::render(renderer& target)
 			draw_vbar(ui_widgets::hud_stamina_fill, hud_stamina_x, m_vital_fill[2]);
 			draw_vbar(ui_widgets::hud_hunger_fill, hud_hunger_x, m_vital_fill[3]);
 
-			// stance toggle: peace or combat per the player's current stance
-			blit(m_player.is_combat_stance() ? ui_widgets::hud_stance_combat : ui_widgets::hud_stance_peace,
-			     hud_x + hud_stance_x, hud_y + hud_stance_y);
+			// STANCE TOGGLE, and it now has all THREE of its authored faces. The sheet has carried a third
+			// medallion since the HUD was baked (ui_widgets::hud_stance_safe, frame 9 of sprites/ui_widgets/01
+			// - the same sword on an AMBER glow where peace is grey and combat is red), and nothing drew it;
+			// the user found it (2026-09-08) and it is what safe attack mode was missing. It goes here rather
+			// than anywhere new because the art is a button FACE, sized to this exact slot: it needs no
+			// layout, and it keeps a client-side mode out of the status-icon row, which is for server-cached
+			// status EFFECTS and splits positive left / negative right.
+			//
+			// THE THREE COLOURS ARE A SCALE OF HOW DANGEROUS THE PLAYER IS, which is what settles the
+			// mapping - the state has two axes (stance, latch) and the art has three faces, so one
+			// combination has to share:
+			//   grey  peace                 - a swing deals no damage at all; the safest thing you can be
+			//   amber combat + safe attack  - armed, but allies and yourself are protected
+			//   red   combat, no protection - armed, nothing held back
+			// Peace + safe therefore draws grey, and that is not a lie: peace is further UP the same scale
+			// than safe-combat is. What it does not show is the latch's value while at peace, which a CAST
+			// still reads (spell_safe_attack_armed ignores stance) - stated here rather than papered over,
+			// because closing it means a fourth face and that is asset work, not a code change.
+			const std::size_t stance_frame =
+				!m_player.is_combat_stance() ? ui_widgets::hud_stance_peace
+				: m_context.game.safe_attack ? ui_widgets::hud_stance_safe
+				                             : ui_widgets::hud_stance_combat;
+			blit(stance_frame, hud_x + hud_stance_x, hud_y + hud_stance_y);
 
 			// action-button grid: each cell drawn from its own sliced frame; the hovered or pressed cell
 			// swaps in its lit frame. Hover uses the cursor mapped back into unscaled HUD space.
@@ -9451,6 +13014,32 @@ void in_game_screen::render(renderer& target)
 				                false);
 			}
 
+			// The STATUS ICON ROW, riding just above the bar: positive statuses anchored to the bar's LEFT
+			// edge, negative to its RIGHT edge, each side taking up to half the bar's width. Laid out in
+			// HUD-LOCAL space and mapped through this frame's transform, so it follows the action-bar
+			// scale and the window width for free.
+			//
+			// The layout is a measure pass over the live status set, so it runs when that set CHANGES, not
+			// every frame. The second condition is the cache race: a status whose cache row had not been
+			// delivered yet was skipped, and no further entity_status_effects is guaranteed to arrive to
+			// bump the revision - so an empty row against a non-empty set retries until it resolves.
+			{
+				const bool cache_gap = m_status_icons.slots().empty() && !m_player_statuses.empty();
+				if (m_status_icons_revision != m_player_statuses_revision || cache_gap)
+				{
+					// The RECEIPT time, not now: the row turns each remaining_ms into an absolute
+					// deadline, and this call is a render-pass measure that can trail the packet by a
+					// frame or two. Seeding from `now` here would bake that lag into every countdown.
+					m_status_icons.layout(hud_bar_rect(), m_player_statuses, m_player_statuses_received_at);
+					m_status_icons_revision = m_player_statuses_revision;
+				}
+				m_status_icons.render(target, [this, &t](const rect& r) { return hud_scale_rect(t, r); });
+				int sx = 0;
+				int sy = 0;
+				hud_local_point(m_context.mouse_x, m_context.mouse_y, sx, sy);
+				m_status_icon_hover = m_status_icons.slot_at(sx, sy);
+			}
+
 			// stamina / hunger hover tooltips: hovering either vertical bar shows its value (hunger as a
 			// percentage), like an item tooltip. Hit-tested in the unscaled HUD space (hud_local_point inverts the
 			// action-bar scale); drawn last so it sits above the bars + chrome.
@@ -9508,6 +13097,9 @@ void in_game_screen::render(renderer& target)
 		// item tooltips draw LAST - after the HUD and modals - so a tooltip near the bottom of the screen sits
 		// ABOVE the action bar instead of being painted over by it.
 		m_dialogs.render_tooltip_overlay(target, m_context);
+		// the status icon row's own tooltip, for the same reason and after the same modals: the row sits
+		// against the bottom of the view, which is precisely where the bar would paint over it.
+		m_status_icons.render_tooltip(target, m_status_icon_hover);
 
 		// teleport fade: a black overlay over EVERYTHING (world, UI, minimap), drawn last. Alpha ramps
 		// 0->1 fading out and 1->0 fading in, so the map switch at full black is hidden.
@@ -9605,6 +13197,26 @@ void in_game_screen::journal_attack_event(const hb::shared::net::attack_event& e
 	});
 }
 
+void in_game_screen::journal_attack_request(std::uint32_t target_id, std::uint8_t attack_type,
+                                            bool safe_attack)
+{
+	// THE BYTE THIS SWING PUT ON THE WIRE, and the outgoing half attack_event could never supply: the
+	// server's echo carries the outcome, never the mode the request asked for, so "did Ctrl reach the
+	// packet" was unassertable from the journal at all. Its cast counterpart is spell_release_sent's
+	// `safe_attack`, and the pair is what makes the melee/cast divergence provable without a screenshot.
+	//
+	// The two halves are broken out beside it for the same reason the probe breaks them out: the latch is
+	// sticky and the held key is not, so "why was it unsafe" is answerable from one row.
+	journal_record(journal_channel::state_player, "attack_request_sent", [&](journal_fields& fields)
+	{
+		fields.add("target_id", static_cast<std::int64_t>(target_id))
+			.add("attack_type", static_cast<int>(attack_type))
+			.add("safe_attack", safe_attack)
+			.add("safe_attack_toggle", m_context.game.safe_attack)
+			.add("ctrl_down", m_context.ctrl_down);
+	});
+}
+
 void in_game_screen::journal_stance_changed()
 {
 	journal_record(journal_channel::state_player, "stance_changed", [this](journal_fields& fields)
@@ -9689,24 +13301,53 @@ void in_game_screen::journal_cast_click_ignored(int screen_x, int screen_y, std:
 {
 	// The whole event is self-explaining on purpose: it names the spell, how much wind-up is left, how
 	// long the wind-up is, and the point that was clicked - so the answer to "why did my cast not fire"
-	// is the one row, with no follow-up call. `remaining_ms` is the number a caller acts on: wait that
-	// long and click again, and the cast releases.
+	// is the one row, with no follow-up call.
 	//
-	// `spell` is m_charged_spell_id and that is CORRECT for both buttons: begin_spell_charge is the only
-	// writer of a positive m_charge_seconds_left and it sets the id in the same breath from a non-empty
-	// m_cast_spell_id, so is_charging_spell() true implies a non-empty charged id. It is the winding-up
-	// spell; m_cast_spell_id is only the ARMED one, and re-arming mid-charge cancels first.
+	// `spell` is the ARMED display id and is normally SET, because in the two-step cast the arm outlives
+	// the aim click: `aim_sent` means this spell's aim is already on the wire and the server has not
+	// answered yet. It is empty only for `charging`, which is the desync case - rooted with the arm
+	// already thrown away. `remaining_ms` is what is left of the wind-up, and it no longer gates
+	// anything: the aim click is accepted during the wind-up by design.
 	const game::tile_coord tile = tile_at_screen(screen_x, screen_y);
 	journal_record(journal_channel::client_warnings, "cast_click_ignored", [&](journal_fields& fields)
 	{
-		fields.add("spell", m_charged_spell_id)
+		fields.add("spell", m_cast_spell_id)
 			.add("reason", reason)
-			.add("remaining_ms", static_cast<std::int64_t>(m_charge_seconds_left * 1000.0 + 0.5))
-			.add("charge_ms", static_cast<std::int64_t>(m_charge_total_seconds * 1000.0 + 0.5))
+			.add("remaining_ms", static_cast<std::int64_t>(m_server_cast_seconds * 1000.0 + 0.5))
 			.add("x", screen_x)
 			.add("y", screen_y)
 			.add("tile_x", static_cast<int>(tile.x))
 			.add("tile_y", static_cast<int>(tile.y));
+	});
+}
+
+void in_game_screen::journal_cast_aim(std::uint32_t target_id, game::tile_coord aim,
+                                      game::tile_coord cursor_tile, bool on_self)
+{
+	// BOTH TILES, always, because the fault this exists to catch is invisible from either one alone: a
+	// cast aimed at a body sends the BODY's tile while the cursor's own ground tile is one to two rows
+	// north of it, and a cast on bare ground sends target 0 with the two tiles equal. `cursor_tile_x/y` is
+	// therefore not redundant - it is the aim this click WOULD have sent before the entity was consulted.
+	//
+	// `safe_attack` is the BYTE THIS RELEASE PUT ON THE WIRE, re-sampled from the same accessor
+	// send_spell_release read a moment earlier, because the mode is the only thing keeping a player out
+	// of their own area spell (spells.md 4.58) and a wrong polarity is invisible from the aim alone.
+	// `ctrl_down` rides beside it to make the melee/cast split provable rather than merely asserted: a
+	// cast row with ctrl_down true and safe_attack still following the latch IS the evidence that a held
+	// Ctrl no longer reaches the cast.
+	journal_record(journal_channel::visual_effect, "spell_release_sent", [&](journal_fields& fields)
+	{
+		fields.add("spell", m_cast_spell_id)
+			.add("spell_row_id", static_cast<std::int64_t>(m_cast_spell_row_id))
+			.add("target_id", static_cast<std::int64_t>(target_id))
+			.add("on_self", on_self)
+			.add("safe_attack", spell_safe_attack_armed())
+			.add("safe_attack_toggle", m_context.game.safe_attack)
+			.add("ctrl_down", m_context.ctrl_down)
+			.add("tile_x", aim.x)
+			.add("tile_y", aim.y)
+			.add("cursor_tile_x", cursor_tile.x)
+			.add("cursor_tile_y", cursor_tile.y);
 	});
 }
 
@@ -9717,7 +13358,33 @@ std::string in_game_screen::agent_probe(int logical_x, int logical_y)
 	probe["player_tile"] = {static_cast<int>(m_player.tile_x()), static_cast<int>(m_player.tile_y())};
 	probe["combat_stance"] = m_player.is_combat_stance();
 	probe["player_dead"] = m_player_dead;
-	probe["force_attack"] = m_force_attack; // the latched Ctrl+A mode the target verdict reads
+	// SAFE ATTACK MODE, reported as the gates actually read it - and there are now TWO of them, because
+	// Ctrl is physical allied combat only (user rule, 2026-09-07). `safe_attack` stays the MELEE value
+	// (the Ctrl+A toggle MINUS a held Ctrl) so it keeps agreeing with `attackable` in the SAME reply,
+	// which is a melee affordance and does account for the modifier; reporting the bare toggle there once
+	// made the probe answer "on" while a held Ctrl was arming real same-faction PvP swings.
+	// `safe_attack_spell` is the byte a cast would put on the wire - the latch alone - so a caller can see
+	// the two diverge under a held Ctrl instead of inferring it. The halves are broken out beside them so
+	// "why is it unsafe" is answerable without a second call: the toggle is sticky, the held key is not.
+	//
+	// The polarity is 4.58's: TRUE means allies and the caster are protected. This replaces the
+	// `force_attack` / `force_attack_toggle` pair, which meant the opposite.
+	probe["safe_attack"] = melee_safe_attack_armed();
+	probe["safe_attack_spell"] = spell_safe_attack_armed(); // the cast's value: the latch, Ctrl ignored
+	probe["safe_attack_toggle"] = m_context.game.safe_attack;            // the sticky Ctrl+A mode on its own
+	probe["ctrl_down"] = m_context.ctrl_down;               // hardware Ctrl or the bridge's modifier latch
+
+	// THE TWO ILLUSION STATES, because neither is answerable from a screenshot. A nameplate colour has to
+	// be read out of pixels to be asserted, and the movement mirror has NO pixels at all - the only thing
+	// it changes is which tile a click resolves to, which is invisible until the player has already
+	// walked. Both are reported as the LOCAL PLAYER'S own state, which is where the statuses live.
+	probe["illusion_disguises_factions"] = illusion_disguises_factions();
+	probe["illusion_inverts_movement"] = illusion_inverts_movement();
+	// THE THIRD ONE IS THE LEAST ANSWERABLE OF ALL FROM A PICTURE: under `masks_identity` every other
+	// player is drawn wearing the viewer's own body and gear, so a screenshot of a successful disguise is
+	// a screenshot of an ordinary crowd - the harness cannot tell it from "the spell did nothing" without
+	// being told what the viewer is carrying.
+	probe["illusion_masks_identity"] = illusion_masks_identity();
 
 	// HUD hit-test first: a click on the bottom bar is consumed before any world command (see handle_event),
 	// so report whether this point lands on the bar and specifically on the stance toggle.
@@ -9736,25 +13403,96 @@ std::string in_game_screen::agent_probe(int logical_x, int logical_y)
 		// attackable creature whose silhouette it lands on - so the harness can aim a move/attack exactly.
 		const game::tile_coord tile = tile_at_screen(logical_x, logical_y);
 		probe["world_tile"] = {static_cast<int>(tile.x), static_cast<int>(tile.y)};
+		// WHERE A GROUND CLICK HERE WOULD ACTUALLY SEND THE PLAYER. Equal to world_tile normally, and the
+		// reflection through the player under Illusion Movement - so a harness asserts the mirror by
+		// reading one field instead of clicking and watching where the character ends up.
+		const game::tile_coord walk_to = illusion_mirror_goal(tile);
+		probe["walk_goal_tile"] = {static_cast<int>(walk_to.x), static_cast<int>(walk_to.y)};
 		// the same pick a real click resolves, reported with BOTH verdicts separately: identify admits a
 		// player and a corpse, target does not, and a harness that only ever saw "attackable" could not
 		// tell "nothing is there" from "there is a player there I may not swing at".
 		const cursor_pick hit = pick_at(logical_x, logical_y);
 		if (hit.identifiable)
 		{
-			probe["creature_id"] = hit.id; // kept under its old name: every existing harness reads it
+			// `entity_id` is THE id of whatever was picked, always present. `creature_id` is the older
+			// name kept for the harnesses that read it, and it now appears only when the pick really is
+			// a creature - a player used to be reported as a "creature_id", which reads as a mis-pick to
+			// anyone who has not memorised that the key predates players being pickable at all.
 			probe["entity_id"] = hit.id;
+			if (!hit.is_player)
+			{
+				probe["creature_id"] = hit.id;
+			}
 			probe["is_player"] = hit.is_player;
 			probe["dead"] = hit.dead;
 			probe["identifiable"] = true;
 			probe["attackable"] = hit.attackable;
 			probe["interactable"] = hit.interactable;
+			// AND WHETHER A CLICK WOULD REACH IT. `attackable` is the permission verdict alone, so a
+			// harness reading it in isolation once concluded "attackable: true, twenty clicks, zero
+			// swings" - the entity was behind our own sprite and the click became a self-pickup. This is
+			// the missing half: `self_hides_pick` true means a click here picks up instead of striking.
+			const self_pick self = self_pick_at(logical_x, logical_y, hit);
+			probe["on_self_sprite"] = self.on_sprite;
+			probe["self_hides_pick"] = self.hides_pick;
 			if (const remote_entity* remote = remote_of(hit.id); remote != nullptr)
 			{
 				probe["name"] = remote->display_name;
+				if (remote->sim != nullptr)
+				{
+					// WHAT THE NAMEPLATE WOULD SAY, resolved through the SAME viewed_identity_of the plate
+					// itself draws from - so this cannot drift from what is on screen, and a harness never
+					// has to read a colour out of a screenshot. `true_faction` sits beside it so the LIE is
+					// the assertion: under Illusion the two differ and plate_relationship reads friendly.
+					// faction values are shared/game/entity.h's enum (0 traveler, 1 neutral, 2 enemy,
+					// 3 aresden, 4 elvine).
+					const game::entity& subject = *remote->sim;
+					const game::combatant_identity shown = viewed_identity_of(subject, hit.is_player);
+					game::combatant_identity plate = shown;
+					plate.invulnerable = false; // the plate's own rule: a keeper reads by faction, not green
+					const game::relationship rel =
+						game::compute_relationship(identity_of(m_player, true), plate);
+					probe["true_faction"] = static_cast<int>(subject.get_faction());
+					probe["plate_faction"] = static_cast<int>(shown.team);
+					probe["plate_criminal"] = hit.is_player && shown.criminal_count > 0;
+					probe["plate_relationship"] = rel == game::relationship::enemy      ? "enemy"
+					                              : rel == game::relationship::friendly ? "friendly"
+					                                                                    : "neutral";
+					// AND THE TWO LINES AS TEXT, through the SAME helpers the plate draws from. The
+					// numeric fields above cannot express either half of the identity mask: under
+					// `masks_identity` the name line reads the masked placeholder and no faction number
+					// changes at all, and under `disguises_factions` the second line is one fixed string
+					// that `plate_relationship` - still computed, still reported - no longer describes.
+					// `name` above stays the entity's TRUE display name, so a harness asserts the lie by
+					// the two disagreeing.
+					probe["plate_name"] = plate_name_of(*remote);
+					probe["plate_allegiance"] = plate_allegiance_of(subject, hit.is_player);
+				}
 			}
 		}
 	}
+	// EVERY LIVE GROUND-FIELD CELL, not just the one under the point. A field's correctness is invisible
+	// to a screenshot - "it joined mid-loop instead of replaying the ignition" and "it is still in its
+	// repeating stage" are statements about which frame of which stage is showing, and a picture of a
+	// fire answers neither. The whole set rather than the probed tile because the tests that matter are
+	// about the SET: walk out of view and back (the same cells, no replayed intro), overlap two fields
+	// (one flame, or two), watch a wall die raggedly.
+	nlohmann::json fields = nlohmann::json::array();
+	for (const spell_player::field_cell_report& cell : m_spells.field_cells())
+	{
+		nlohmann::json row;
+		row["cell"] = cell.cell_id;
+		row["field"] = cell.field_id;
+		row["effect"] = cell.effect;
+		row["tile"] = {cell.tile_x, cell.tile_y};
+		row["frame"] = cell.frame;
+		row["stage"] = cell.stage_index;
+		row["repeating"] = cell.repeating;
+		row["life"] = cell.life_seconds;
+		row["hold"] = cell.hold_seconds;
+		fields.push_back(std::move(row));
+	}
+	probe["ground_fields"] = std::move(fields);
 	return probe.dump();
 }
 
@@ -9789,22 +13527,25 @@ bool in_game_screen::agent_debug_kill()
 
 std::vector<agent_widget> in_game_screen::agent_widgets()
 {
-	// The open windows come FIRST because handle_event gives them the event first: the reported order is
-	// the hit-test order, so the list reads as "what a click would reach", and nobody has to reason about
-	// z-order separately.
-	std::vector<agent_widget> out = m_dialogs.agent_widgets(m_context);
-	const std::size_t hud_first = out.size(); // everything before this named its own dialog as its owner
+	// A modal window swallows every event, and the bar does nothing at all before the world is entered:
+	// both are "drawn but dead", which is what enabled is for.
+	const bool modal = m_dialogs.has_modal();
+	const bool live = m_phase == phase::entered && !modal;
 
+	// THE HUD ACTION BAR IS REPORTED BEFORE THE WINDOWS, because that is now the order handle_event
+	// offers a press in: the bar renders between the manager's two passes, so it is above every
+	// normal-tier window. A modal is the exception - it draws over the bar AND swallows everything - so
+	// with one up the windows go first and every HUD entry reports disabled.
+	//
 	// The HUD is authored in a 638x80 space anchored to the window's bottom-centre and drawn through the
 	// action-bar scale, so every rect goes out through hud_scale_rect - the same mapping hud_local_point
 	// inverts for a real click. Reporting the authored rects would be right only at scale 1.0.
 	const hud_transform transform = hud_bg_transform();
 	sprite& hud = m_context.ui_widgets[ui_widgets::hud];
-	// A modal window swallows every event, and the bar does nothing at all before the world is entered:
-	// both are "drawn but dead", which is what enabled is for.
-	const bool live = m_phase == phase::entered && !m_dialogs.has_modal();
+	std::vector<agent_widget> screen_widgets;
 
-	add_widget_value(out, "hud.stance", widget_kind::button, {}, hud_scale_rect(transform, hud_stance_rect()),
+	add_widget_value(screen_widgets, "hud.stance", widget_kind::button, {},
+	                 hud_scale_rect(transform, hud_stance_rect()),
 	                 std::string(m_player.is_combat_stance() ? "combat" : "peace"),
 	                 live && !m_player_dead); // a dead player cannot change stance until revive
 
@@ -9816,11 +13557,31 @@ std::vector<agent_widget> in_game_screen::agent_widgets()
 	{
 		// the icon cells carry no text of their own - the id is the handle here, which is exactly why the
 		// widget record allows an empty label
-		add_widget(out, std::string(cell_ids[cell]), widget_kind::button, {},
+		add_widget(screen_widgets, std::string(cell_ids[cell]), widget_kind::button, {},
 		           hud_scale_rect(transform, hud_action_cell_rect(hud, cell)), live);
 	}
-	// only the HUD entries just added belong to this screen; the dialog entries already named themselves
-	set_widget_owner(out, hud_first, "screen:in_game");
+
+	// The status icon row, mapped through the SAME transform the bar's own cells are: it is laid out in
+	// HUD-local space, so a report of its authored rects would be right only at scale 1.0. The icons are
+	// display-only - nothing clicks them - so they report as slots rather than buttons, and `live` still
+	// gates them because a modal covers them like everything else on the bar.
+	m_status_icons.agent_widgets(screen_widgets,
+	                             [this, &transform](const rect& r) { return hud_scale_rect(transform, r); });
+
+	// The NPC conversation bar comes after the HUD because handle_event reaches it later: the HUD press
+	// returns before the bar is offered the click, so a bar button overlapped by the HUD would lose - and
+	// the report has to read as "what a click would reach". Its rects are already in logical screen space
+	// (it is not a scaled dialog), so nothing maps them.
+	m_npc_bar.agent_widgets(screen_widgets, live);
+	set_widget_owner(screen_widgets, 0, "screen:in_game"); // the dialog entries already name themselves
+
+	std::vector<agent_widget> windows = m_dialogs.agent_widgets(m_context);
+	std::vector<agent_widget> out;
+	out.reserve(screen_widgets.size() + windows.size());
+	std::vector<agent_widget>& first = modal ? windows : screen_widgets;
+	std::vector<agent_widget>& second = modal ? screen_widgets : windows;
+	out.insert(out.end(), std::make_move_iterator(first.begin()), std::make_move_iterator(first.end()));
+	out.insert(out.end(), std::make_move_iterator(second.begin()), std::make_move_iterator(second.end()));
 	return out;
 }
 #endif

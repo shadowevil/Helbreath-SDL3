@@ -47,7 +47,6 @@ constexpr double max_beam_light_width_per_length = 0.4;
 }
 #include "renderer.h"
 #include "sound_bindings.h" // which sound a spell phase / an effect raises
-#include "ui_effects.h"     // make_beam (the bolt's soft-edged strip)
 
 #include "shared/game/tile_registry.h" // tile_pixels
 #include "shared/util/log.h"
@@ -72,39 +71,22 @@ constexpr std::string_view manifest_path = "data/spells.json";
 constexpr double min_flight_seconds = 0.05; // a same-tile cast still shows a brief travel
 constexpr double ground_ellipse_squash = 0.5; // scatter y-range vs x-range: 2:1 so it lands on the floor
 
+// HOW CLOSE TWO LANDINGS OF ONE CAST MUST BEGIN TO SOUND AS ONE (spell_player::emit_impact_sound). 50 ms is
+// about where two onsets stop fusing into one event for the ear, and it sits between the two things it has
+// to tell apart, as world.db authors them on 2026-09-10: a strike CLUSTER spread only by the distance ramp
+// (Mass Fire Strike's strikes land 33 ms per tile of reach apart, and the window chains across those steps)
+// and a strike SEQUENCE (Energy Strike's 80 ms stagger, never closer than 68 ms after its 6 ms ramp), whose
+// landings must still be heard one at a time.
+constexpr double coincident_impact_window_seconds = 0.05;
+
 // --- procedural bolts ---
-constexpr int beam_texture_size = 16;      // the beam strip's own size; it is stretched far past this
-constexpr int max_bolt_splits = 7;         // 2^7 = 128 segments, well past what reads at this scale
+// The path walk, the strip texture and the draw are bolt_geometry.h's, shared with the status static. What
+// is left here is a strike's own: how its forks peel off, and how its locked shape is seeded.
 constexpr int max_bolt_forks = 6;
-constexpr double glow_pass_alpha = 0.45;   // the wide outer pass against the core's full strength
 constexpr double fork_alpha = 0.6;         // branches are dimmer than the main channel
 constexpr double fork_reach = 0.45;        // how far down the remaining drop a branch gets
 constexpr double fork_spread = 60.0;       // px a branch may wander sideways from straight down
 constexpr std::uint32_t locked_shape_salt = 0x10c1eu; // the frozen post-contact shape's seed mix
-
-// Blend two colours; t = 0 is `from`, 1 is `to`. Alpha rides `from` - the callers here carry alpha
-// separately (as a light intensity or a per-segment fade) and only ever want the hue mixed.
-color mix_color(const color& from, const color& to, double t)
-{
-	const auto channel = [t](std::uint8_t a, std::uint8_t b)
-	{
-		return static_cast<std::uint8_t>(std::clamp(a + (b - a) * t, 0.0, 255.0));
-	};
-	return color{channel(from.r, to.r), channel(from.g, to.g), channel(from.b, to.b), from.a};
-}
-
-// The unit perpendicular of the (ax, ay)->(bx, by) segment (screen +y is down), plus the segment's own
-// length so a caller that needs both does not take the square root twice. Zero normal for a zero-length
-// segment; the caller decides whether that is a skip or a harmless zero.
-double segment_normal(double ax, double ay, double bx, double by, double& normal_x, double& normal_y)
-{
-	const double dx = bx - ax;
-	const double dy = by - ay;
-	const double len = std::sqrt(dx * dx + dy * dy);
-	normal_x = len > 0.0 ? -dy / len : 0.0;
-	normal_y = len > 0.0 ? dx / len : 0.0;
-	return len;
-}
 
 // Read an authored tile pattern: `tiles` as [[dx, dy], ...] plus the `space` it is read in ("facing"
 // rotates it with the cast; "world", the default, is absolute). Two schema keys carry this same shape -
@@ -187,6 +169,11 @@ constexpr double max_cast_ms = 10000.0;
 // Ceiling on how long an impact may spend falling to the ground. A fall is a lead-in to the effect
 // actually playing, so an over-long one reads as a hang rather than a drop.
 constexpr double max_fall_ms = 5000.0;
+// The ceiling on an authored `hold_last_ms`. A tail is a BEAT at the end of an animation - a few hundred
+// milliseconds - so anything approaching this is a typo rather than an intent, and a layer held far
+// longer would be indistinguishable from one that never retires. A genuinely persistent effect is a
+// STAGED one (effects.json `stages` with a repeating middle), which is a different mechanism.
+constexpr double max_hold_last_ms = 3000.0;
 
 // The shortest a path RUN may be, so a cast at the caster's own feet still lays a line of instances
 // out the way they face rather than stacking every one on a single spot.
@@ -435,16 +422,16 @@ bool spell_player::load(asset_archives& archives)
 		};
 		read_end(*b, "from", spec.from);
 		read_end(*b, "to", spec.to);
-		spec.splits = std::clamp(b->value("splits", spec.splits), 1, max_bolt_splits);
+		spec.splits = std::clamp(b->value("splits", spec.splits), 1, bolt_max_splits);
 		spec.wander = std::max(0.0, b->value("wander", spec.wander));
 		spec.roughness = std::clamp(b->value("roughness", spec.roughness), 0.3, 0.9);
 		spec.forks = std::clamp(b->value("forks", spec.forks), 0, max_bolt_forks);
-		spec.core_width = std::max(0.5, b->value("core_width", spec.core_width));
-		spec.glow_width = std::max(0.5, b->value("glow_width", spec.glow_width));
+		spec.look.core_width = std::max(0.5, b->value("core_width", spec.look.core_width));
+		spec.look.glow_width = std::max(0.5, b->value("glow_width", spec.look.glow_width));
 		spec.flicker_seconds = std::clamp(b->value("flicker_ms", spec.flicker_seconds * ms_per_second),
 		                                  min_beam_flicker_ms, max_beam_flicker_ms) / ms_per_second;
 		spec.flashes = std::clamp(b->value("flashes", spec.flashes), 1, 60);
-		spec.leader_alpha = std::clamp(b->value("leader_alpha", spec.leader_alpha), 0.0, 1.0);
+		spec.look.leader_alpha = std::clamp(b->value("leader_alpha", spec.look.leader_alpha), 0.0, 1.0);
 		spec.surge_seconds = std::clamp(b->value("surge_ms", spec.surge_seconds * ms_per_second), 0.0,
 		                                max_beam_surge_ms) / ms_per_second;
 		spec.hold_seconds = std::clamp(b->value("hold_ms", spec.hold_seconds * ms_per_second), 0.0,
@@ -463,11 +450,11 @@ bool spell_player::load(asset_archives& archives)
 		// key is still present in spells.json (6.5 on lightning, 5.0 on the other two) where it is now
 		// skipped as an unknown key - exactly as invisible as it already was.
 		spec.path_light = std::clamp(b->value("path_light", spec.path_light), 0.0, max_beam_path_light);
-		parse_rgb(*b, "core", spec.core);
-		parse_rgb(*b, "glow", spec.glow);
-		parse_rgb(*b, "hot", spec.hot);
-		spec.hot_mix = std::clamp(b->value("hot_mix", spec.hot_mix), 0.0, 1.0);
-		spec.hot_width_gain = std::clamp(b->value("hot_width_gain", spec.hot_width_gain), 1.0, 4.0);
+		parse_rgb(*b, "core", spec.look.core);
+		parse_rgb(*b, "glow", spec.look.glow);
+		parse_rgb(*b, "hot", spec.look.hot);
+		spec.look.hot_mix = std::clamp(b->value("hot_mix", spec.look.hot_mix), 0.0, 1.0);
+		spec.look.hot_width_gain = std::clamp(b->value("hot_width_gain", spec.look.hot_width_gain), 1.0, 4.0);
 		spec.enabled = true;
 	};
 	// Which spell is being parsed, for diagnostics - parse_layer runs a couple of lambdas deep and the
@@ -600,6 +587,11 @@ bool spell_player::load(asset_archives& archives)
 		layer.spawn_height = std::max(0.0, block.value("spawn_height", 0.0));
 		// authored to FALL from that height, on its own clock, instead of tapering across the flight
 		layer.fall_seconds = std::clamp(block.value("fall_ms", 0.0), 0.0, max_fall_ms) / ms_per_second;
+		// ...and how long its FINAL pose is then held before the instance retires. Capped for the reason
+		// fall_ms is: an authored value orders of magnitude off is a typo, and a layer that held for a
+		// minute would be indistinguishable from one that never retired at all.
+		layer.hold_last_seconds =
+			std::clamp(block.value("hold_last_ms", 0.0), 0.0, max_hold_last_ms) / ms_per_second;
 		// where a projectile STARTS - the caster, or directly over the point it is going to land on
 		if (const auto sp = block.find("spawn_point"); sp != block.end() && sp->is_string())
 		{
@@ -756,7 +748,6 @@ bool spell_player::load(asset_archives& archives)
 			continue;
 		}
 		current_spell = def.id; // parse_layer reads this for its diagnostics
-		def.name = record.value("name", def.id);
 		// flight/volley config is spell-level; for the older schema it lived on the projectile object, so
 		// fall back to reading it there when the spell-level key is absent.
 		const nlohmann::json& proj = record.contains("projectile") ? record.at("projectile")
@@ -773,29 +764,59 @@ bool spell_player::load(asset_archives& archives)
 		{
 			def.cast_seconds = std::clamp(cs->get<double>(), 0.0, max_cast_ms) / ms_per_second;
 		}
-		// area barrage: each of the volley's `count` shots aims at its own scattered ground point
-		if (const auto sp = record.find("spread"); sp != record.end() && sp->is_object())
+		// One `spread` block, read the same way wherever it appears - on the spell (the volley barrage) and
+		// inside an `end_burst` (the climax's own cluster). Shared so the two can never drift on what a
+		// shape name means.
+		const auto parse_spread = [&](const nlohmann::json& sp, spread_spec& out)
 		{
-			def.spread.enabled = sp->value("enabled", true); // presence turns it on unless explicitly false
+			out.enabled = sp.value("enabled", true); // presence turns it on unless explicitly false
 			// a band down the whole cast line rather than a cluster at its end; the value is the band's
 			// WIDTH, which is what its `radius` / `width` / `height` siblings each name too
-			def.spread.path_width_tiles = std::max(0.0, sp->value("path_width", 0.0));
-			def.spread.radius_tiles = std::max(0.0, sp->value("radius", 0.0));
-			def.spread.width_tiles = std::max(0.0, sp->value("width", 0.0));
-			def.spread.height_tiles = std::max(0.0, sp->value("height", 0.0));
+			out.path_width_tiles = std::max(0.0, sp.value("path_width", 0.0));
+			out.radius_tiles = std::max(0.0, sp.value("radius", 0.0));
+			out.width_tiles = std::max(0.0, sp.value("width", 0.0));
+			out.height_tiles = std::max(0.0, sp.value("height", 0.0));
 			// an explicit per-shot aim pattern, in the same [[dx, dy]] form an emitter's tiles take
-			parse_tile_pattern(*sp, def.spread.tiles, def.spread.facing_space);
-			if (def.spread.facing_space && def.spread.tiles.empty())
+			parse_tile_pattern(sp, out.tiles, out.facing_space);
+			if (out.facing_space && out.tiles.empty())
 			{
 				log::warning("spell '{}' asks for a facing-space spread but authors no tiles - the random "
 				             "shapes are world-space, so the facing is ignored",
 				             def.id);
 			}
+		};
+		// area barrage: each of the volley's `count` shots aims at its own scattered ground point
+		if (const auto sp = record.find("spread"); sp != record.end() && sp->is_object())
+		{
+			parse_spread(*sp, def.spread);
 			// one shot per aim tile unless the spell states otherwise - the same rule an emitter pattern
 			// follows, so a pattern covers itself without also having to restate its own length in `count`
 			if (!def.spread.tiles.empty() && !record.contains("count"))
 			{
 				def.count = static_cast<int>(def.spread.tiles.size());
+			}
+		}
+		// THE CLIMAX: an extra volley at the aim end, on top of whatever schedule got the cast there.
+		// Parsed as a small spell of its own - count, jitter, spread - because that is exactly what it is;
+		// it borrows the spell's projectile and impact layers rather than authoring a second set.
+		if (const auto eb = record.find("end_burst"); eb != record.end() && eb->is_object())
+		{
+			def.end_burst.enabled = eb->value("enabled", true);
+			def.end_burst.count = std::max(1, eb->value("count", 1));
+			def.end_burst.jitter = parse_jitter(*eb, "jitter_ms");
+			if (const auto sp = eb->find("spread"); sp != eb->end() && sp->is_object())
+			{
+				parse_spread(*sp, def.end_burst.spread);
+				if (def.end_burst.spread.path_width_tiles > 0.0)
+				{
+					// a band is a property of the WAY to the target; a burst is what happens once it is
+					// reached, so the key has nothing to measure here. Say so rather than reading it as
+					// one of the shapes it is not.
+					log::warning("spell '{}' authors path_width inside end_burst - a burst is a cluster at "
+					             "one point, not a band along the cast, so it is ignored",
+					             def.id);
+					def.end_burst.spread.path_width_tiles = 0.0;
+				}
 			}
 		}
 		if (record.contains("projectile"))
@@ -806,7 +827,7 @@ bool spell_player::load(asset_archives& archives)
 		{
 			def.impact = parse_group(record.at("impact"), false);
 		}
-		m_list.push_back(spell_entry{def.id, def.name});
+		m_list.push_back(spell_entry{def.id});
 		m_defs.emplace(def.id, std::move(def));
 	}
 	log::info("spells: loaded {} spell(s) from {}", m_list.size(), manifest_path);
@@ -837,7 +858,7 @@ double spell_player::resolved_frame_ms(const effect_layer& layer) const
 	return layer.frame_ms_resolved;
 }
 
-double spell_player::layer_total_seconds(const effect_layer& layer) const
+double spell_player::layer_total_seconds(const effect_layer& layer, double hold_override) const
 {
 	if (layer.beam.enabled)
 	{
@@ -852,9 +873,17 @@ double spell_player::layer_total_seconds(const effect_layer& layer) const
 	{
 		for (const playback_stage& stage : layer.plan)
 		{
-			total += stage.seconds;
+			// A GROUND FIELD'S HOLD IS THE WIRE'S, and it replaces the authored one here and in
+			// layer_frame_at's walk - the two must substitute it identically or the instance is retired
+			// on one clock while it is drawn on another.
+			total += stage.repeat && hold_override >= 0.0 ? hold_override : stage.seconds;
 		}
 	}
+	// THE AUTHORED TAIL, added to whichever of the two branches produced the total: the hold happens
+	// AFTER the window (or the plan) has played out, so it extends the life rather than competing with
+	// it. Added before the fall floor and not after, so a layer that both falls and holds gets its hold
+	// on top of the drop rather than having the drop swallow it.
+	total += layer.hold_last_seconds;
 	// A falling impact lives at least as long as its drop: an instance whose window ends in mid-air
 	// would otherwise be retired before it ever reached the ground.
 	return std::max(total, layer.fall_seconds);
@@ -893,7 +922,8 @@ double spell_player::instance_elevation(const live_fx& fx, double life) const
 	return fx.elevation * (1.0 - t * t);
 }
 
-std::optional<int> spell_player::layer_frame_at(const effect_layer& layer, double life) const
+std::optional<int> spell_player::layer_frame_at(const effect_layer& layer, double life,
+                                                double hold_override) const
 {
 	if (life < 0.0)
 	{
@@ -905,8 +935,13 @@ std::optional<int> spell_player::layer_frame_at(const effect_layer& layer, doubl
 		const int step = static_cast<int>(life * 1000.0 / frame_ms);
 		if (step >= layer.frames)
 		{
-			// a shard whose tumble runs out before it lands holds its last pose for the rest of the drop
-			if (life < layer.fall_seconds)
+			// PAST THE WINDOW, and there are two reasons the last pose may still be owed. A shard whose
+			// tumble runs out before it lands holds it for the rest of the drop; an AUTHORED tail holds
+			// it for its own hold_last_seconds, measured from the end of the window rather than from
+			// the spawn - which is why the window's own length is added back here. Clamped to the final
+			// frame rather than cycled, so a hold can never read as a stutter.
+			const double window_seconds = layer.frames * frame_ms / ms_per_second;
+			if (life < layer.fall_seconds || life < window_seconds + layer.hold_last_seconds)
 			{
 				return layer.frame_start + layer.frames - 1;
 			}
@@ -918,9 +953,12 @@ std::optional<int> spell_player::layer_frame_at(const effect_layer& layer, doubl
 	double into = life;
 	for (const playback_stage& stage : layer.plan)
 	{
-		if (into >= stage.seconds)
+		// the repeating stage runs for the WIRE's hold when a ground field supplied one, exactly as
+		// layer_total_seconds sums it - see there for why the two must substitute alike
+		const double seconds = stage.repeat && hold_override >= 0.0 ? hold_override : stage.seconds;
+		if (into >= seconds)
 		{
-			into -= stage.seconds;
+			into -= seconds;
 			continue;
 		}
 		const int step = static_cast<int>(into * 1000.0 / frame_ms);
@@ -930,9 +968,12 @@ std::optional<int> spell_player::layer_frame_at(const effect_layer& layer, doubl
 		                                : std::min(step, stage.frame_count - 1);
 		return stage.frame_start + offset;
 	}
-	if (life < layer.fall_seconds)
+	// Past the plan, and the same two reasons to still owe the final pose apply: a drop still in the air,
+	// or an authored tail. `into` has had every stage's length subtracted from it by the walk above, so
+	// it is already "how far past the end we are" and compares against the hold directly.
+	if (life < layer.fall_seconds || into < layer.hold_last_seconds)
 	{
-		const playback_stage& last = layer.plan.back(); // still falling: hold the plan's final pose
+		const playback_stage& last = layer.plan.back();
 		return last.frame_start + last.frame_count - 1;
 	}
 	return std::nullopt; // past the end of the plan
@@ -967,8 +1008,17 @@ double spell_player::burn_cycle_offset(const effect_layer& layer, double life) c
 	return std::fmod(life - stage_start, cycle);
 }
 
-bool spell_player::refresh_tile_instance(const effect_layer& layer, int layer_order, double world_x,
-                                         double world_y)
+double spell_player::round_up_to_cycles(double seconds, double cycle)
+{
+	if (cycle <= 0.0)
+	{
+		return std::max(0.0, seconds);
+	}
+	return std::ceil(std::max(0.0, seconds) / cycle) * cycle;
+}
+
+spell_player::live_fx* spell_player::find_tile_instance(const effect_layer& layer, double world_x,
+                                                        double world_y)
 {
 	const auto tile_of = [](double v) { return static_cast<int>(std::floor(v / tile_pixels)); };
 	const int tile_x = tile_of(world_x);
@@ -985,32 +1035,61 @@ bool spell_player::refresh_tile_instance(const effect_layer& layer, int layer_or
 		{
 			continue;
 		}
-		// Where the burning flame currently sits inside its loop, measured against the layer that lit it.
-		const double life = fx.elapsed - fx.start_delay;
-		const double was_into = life < 0.0 ? 0.0 : burn_cycle_offset(*fx.layer, life);
-		// The tile's fire now belongs to whoever placed it LAST: re-point the instance at the new
-		// layer so it takes that spell's duration and tint, exactly as if it had lit it. A fire is one
-		// object per tile, so a second cast re-ignites the one there rather than adding to it.
-		fx.layer = &layer;
-		fx.layer_order = layer_order; // it now draws in the NEW spell's authored order too
-		fx.start_delay = 0.0; // it is already alight; its life restarts from now
-		// Resume at the SAME point in the loop rather than from zero. Rewinding to zero would replay the
-		// ignition, so a topped-up fire would visibly shrink and re-grow - the opposite of what
-		// refreshing should look like.
-		double stage_start = 0.0;
-		double cycle = 0.0;
-		fx.elapsed = repeating_cycle(layer, stage_start, cycle) ? stage_start + std::fmod(was_into, cycle)
-		                                                        : 0.0; // no repeat: play it again from the top
-		return true;
+		return &fx;
 	}
-	return false;
+	return nullptr;
+}
+
+double spell_player::adopt_instance(live_fx& fx, const effect_layer& layer, int layer_order) const
+{
+	// Where the burning flame currently sits inside its loop, measured against the layer that lit it.
+	const double life = fx.elapsed - fx.start_delay;
+	const double was_into = life < 0.0 ? 0.0 : burn_cycle_offset(*fx.layer, life);
+	// The tile's fire now belongs to whoever placed it LAST: re-point the instance at the new
+	// layer so it takes that spell's duration and tint, exactly as if it had lit it. A fire is one
+	// object per tile, so a second cast re-ignites the one there rather than adding to it.
+	fx.layer = &layer;
+	fx.layer_order = layer_order; // it now draws in the NEW spell's authored order too
+	fx.start_delay = 0.0; // it is already alight; its life restarts from now
+	// Resume at the SAME point in the loop rather than from zero. Rewinding to zero would replay the
+	// ignition, so a topped-up fire would visibly shrink and re-grow - the opposite of what
+	// refreshing should look like.
+	double stage_start = 0.0;
+	double cycle = 0.0;
+	if (!repeating_cycle(layer, stage_start, cycle))
+	{
+		fx.elapsed = 0.0; // no repeat: play it again from the top
+		return 0.0;
+	}
+	const double phase = std::fmod(was_into, cycle);
+	fx.elapsed = stage_start + phase;
+	return phase;
+}
+
+bool spell_player::refresh_tile_instance(const effect_layer& layer, int layer_order, double world_x,
+                                         double world_y)
+{
+	live_fx* burning = find_tile_instance(layer, world_x, world_y);
+	if (burning == nullptr)
+	{
+		return false;
+	}
+	(void)adopt_instance(*burning, layer, layer_order);
+	// A LOCAL CAST HANDS BACK THE AUTHORED PLAN. If the instance it just adopted was a server field cell,
+	// its wire hold and its cell key belong to a hazard that no longer owns this tile - keeping either
+	// would leave a fire the server can still name but the caster now owns, and a later vanish would cut
+	// short a flame the vanish has nothing to do with.
+	burning->hold_override = -1.0;
+	burning->field_cell_id = 0;
+	burning->field_id = 0;
+	return true;
 }
 
 void spell_player::ensure_beam_texture(renderer& target) const
 {
 	if (m_beam_texture == nullptr)
 	{
-		m_beam_texture = make_beam(target, beam_texture_size);
+		m_beam_texture = make_bolt_strip(target);
 	}
 }
 
@@ -1044,7 +1123,7 @@ spell_player::beam_phase spell_player::beam_phase_at(const beam_spec& spec, doub
 	if (life < leader)
 	{
 		// groping downward: a fresh shape every flicker, dim, nothing lit yet
-		out.alpha = spec.leader_alpha;
+		out.alpha = spec.look.leader_alpha;
 		out.shape_step = static_cast<int>(life / std::max(0.001, spec.flicker_seconds));
 		return out;
 	}
@@ -1054,7 +1133,7 @@ spell_player::beam_phase spell_player::beam_phase_at(const beam_spec& spec, doub
 	{
 		// the return stroke climbs the channel; brightness rises with how much of it is lit
 		out.lit_fraction = after / std::max(0.001, spec.surge_seconds);
-		out.alpha = spec.leader_alpha + (1.0 - spec.leader_alpha) * out.lit_fraction;
+		out.alpha = spec.look.leader_alpha + (1.0 - spec.look.leader_alpha) * out.lit_fraction;
 		return out;
 	}
 	out.lit_fraction = 1.0;
@@ -1067,97 +1146,6 @@ spell_player::beam_phase spell_player::beam_phase_at(const beam_spec& spec, doub
 	const double fading = (held - spec.hold_seconds) / std::max(0.001, spec.fade_seconds);
 	out.alpha = std::max(0.0, 1.0 - fading);
 	return out;
-}
-
-void spell_player::build_bolt_path(std::vector<world_point>& out, world_point a, world_point b,
-                                   int splits, double jitter, double roughness, std::mt19937& rng)
-{
-	out.clear();
-	out.push_back(a);
-	out.push_back(b);
-	std::uniform_real_distribution<double> sway(-1.0, 1.0);
-	double amount = jitter;
-	for (int level = 0; level < std::clamp(splits, 1, max_bolt_splits); ++level)
-	{
-		std::vector<world_point> next;
-		next.reserve(out.size() * 2);
-		for (std::size_t i = 0; i + 1 < out.size(); ++i)
-		{
-			const world_point p0 = out[i];
-			const world_point p1 = out[i + 1];
-			// push the midpoint along the PERPENDICULAR, so the channel wanders without doubling back
-			double nx = 0.0;
-			double ny = 0.0;
-			segment_normal(p0.x, p0.y, p1.x, p1.y, nx, ny);
-			const double push = sway(rng) * amount;
-			next.push_back(p0);
-			next.push_back(world_point{(p0.x + p1.x) * 0.5 + nx * push, (p0.y + p1.y) * 0.5 + ny * push});
-		}
-		next.push_back(out.back());
-		out.swap(next);
-		// each finer level wanders less far. At exactly 0.5 the fine detail vanishes and the channel
-		// reads as a smooth ribbon; holding more (roughness > 0.5) keeps the small kinks a real bolt has.
-		amount *= roughness;
-	}
-}
-
-void spell_player::draw_bolt_path(renderer& target, const camera& view,
-                                  const std::vector<world_point>& path, const beam_spec& spec,
-                                  double alpha, double lit_fraction) const
-{
-	if (m_beam_texture == nullptr || path.size() < 2)
-	{
-		return;
-	}
-	// The finished channel used to be handed to the LIGHT pass here, so its glow ribbon could never
-	// disagree with what was drawn. That whole tier is gone (design/plans/partial/lighting-rework.md 1a); if it
-	// returns, this is still the one place every polyline passes through, main channel and forks alike.
-	const rect source{0, 0, beam_texture_size, beam_texture_size};
-	const std::size_t segments = path.size() - 1;
-	// the return stroke lights the channel from its END (the impact) backwards
-	const std::size_t lit_from =
-		static_cast<std::size_t>((1.0 - std::clamp(lit_fraction, 0.0, 1.0)) * segments);
-	for (int pass = 0; pass < 2; ++pass)
-	{
-		const bool core = pass == 1;
-		const double base_width = (core ? spec.core_width : spec.glow_width);
-		const color& cold = core ? spec.core : spec.glow;
-		for (std::size_t i = 0; i < segments; ++i)
-		{
-			// segments the surge has reached burn hotter, whiter and wider; the rest stay the cold,
-			// dim leader
-			const bool lit = i >= lit_from;
-			const double heat = lit ? std::clamp(spec.hot_mix, 0.0, 1.0) : 0.0;
-			const double seg_alpha = lit ? alpha : alpha * spec.leader_alpha;
-			const double a = seg_alpha * (core ? 1.0 : glow_pass_alpha);
-			if (a <= 0.004)
-			{
-				continue;
-			}
-			const double width = base_width * (lit ? spec.hot_width_gain : 1.0);
-			const color hue = mix_color(cold, spec.hot, heat);
-			// ADDITIVE: a channel of light has to out-run the ground it is drawn over. Alpha-blended it
-			// can never exceed the backdrop, so at night it reads as dull grey (the first cut did).
-			const double x0 = view.to_screen_x(path[i].x);
-			const double y0 = view.to_screen_y(path[i].y);
-			const double x1 = view.to_screen_x(path[i + 1].x);
-			const double y1 = view.to_screen_y(path[i + 1].y);
-			double unit_x = 0.0;
-			double unit_y = 0.0;
-			if (segment_normal(x0, y0, x1, y1, unit_x, unit_y) <= 0.0)
-			{
-				continue;
-			}
-			const double nx = unit_x * width * 0.5; // half-width, perpendicular
-			const double ny = unit_y * width * 0.5;
-			const float xs[4] = {static_cast<float>(x0 - nx), static_cast<float>(x1 - nx),
-			                     static_cast<float>(x1 + nx), static_cast<float>(x0 + nx)};
-			const float ys[4] = {static_cast<float>(y0 - ny), static_cast<float>(y1 - ny),
-			                     static_cast<float>(y1 + ny), static_cast<float>(y0 + ny)};
-			const color tint{hue.r, hue.g, hue.b, static_cast<std::uint8_t>(std::clamp(a, 0.0, 1.0) * 255.0)};
-			target.draw_quad_additive(*m_beam_texture, source, xs, ys, tint);
-		}
-	}
 }
 
 // ONE BUILD PER FRAME, kept on the instance. This used to live inside draw_beam, which meant the geometry
@@ -1217,10 +1205,15 @@ void spell_player::draw_beam(const live_fx& fx, renderer& target, const camera& 
 		return;
 	}
 	ensure_beam_texture(target);
-	draw_bolt_path(target, view, fx.bolt_path, spec, phase.alpha, phase.lit_fraction);
+	if (m_beam_texture == nullptr)
+	{
+		return;
+	}
+	draw_bolt_path(target, *m_beam_texture, view, fx.bolt_path, spec.look, phase.alpha, phase.lit_fraction);
 	for (const std::vector<world_point>& branch : fx.bolt_forks)
 	{
-		draw_bolt_path(target, view, branch, spec, phase.alpha * fork_alpha, phase.lit_fraction);
+		draw_bolt_path(target, *m_beam_texture, view, branch, spec.look, phase.alpha * fork_alpha,
+		               phase.lit_fraction);
 	}
 }
 
@@ -1295,11 +1288,31 @@ bool spell_player::layer_spawns(const effect_layer& layer)
 	return !layer.effect.empty() || layer.beam.enabled;
 }
 
-int spell_player::layer_instance_count(const effect_layer& layer)
+bool spell_player::travels_from_caster(const spell_def& def)
+{
+	for (const effect_layer& layer : def.projectile.layers)
+	{
+		if (layer_spawns(layer) && layer.spawn_from == cast_anchor::caster)
+		{
+			return true; // something leaves the caster's hand, so there is a flight to fit to a deadline
+		}
+	}
+	return false;
+}
+
+int spell_player::layer_instance_count(const effect_layer& layer, bool server_owns_footprint)
 {
 	// one per authored anchor - or per TILE when a tile pattern is given, so a pattern covers itself
 	// exactly without also having to state its own length in `count`
 	const std::size_t anchors = std::max<std::size_t>(1, layer.position.offsets.size());
+	if (server_owns_footprint && layer_states_footprint(layer))
+	{
+		// THE COUNT BELONGS TO THE PATTERN. On a footprint layer the number states how many steps the
+		// pattern takes, so keeping it once the pattern is gone would stack the whole run on one point -
+		// ten earth rocks on a single tile, staggered 25 ms apart, which is a strobe rather than a wave.
+		// The anchors are pixels and survive, so a layer that authored several nudged copies keeps them.
+		return std::min(static_cast<int>(anchors), max_emitter_instances);
+	}
 	const int pattern = static_cast<int>(std::max(anchors, layer.position.tiles.size()));
 	return std::min(layer.position.count > 0 ? layer.position.count : pattern, max_emitter_instances);
 }
@@ -1329,7 +1342,8 @@ void spell_player::tile_step_offset(const std::pair<int, int>& step, hb::shared:
 void spell_player::spawn_layer_instances(const effect_layer& layer, int layer_order, bool is_projectile,
                                          hb::shared::game::direction dir, double from_x, double from_y,
                                          double to_x, double to_y, double flight, double start_delay,
-                                         double cast_launch_height, std::string_view sound_on_first)
+                                         double cast_launch_height, std::string_view sound_on_first,
+                                         bool server_owns_footprint, std::uint64_t cast_key)
 {
 	if (!layer_spawns(layer))
 	{
@@ -1337,15 +1351,22 @@ void spell_player::spawn_layer_instances(const effect_layer& layer, int layer_or
 	}
 	const double radius = layer.position.scatter.enabled ? m_effects.sprite_radius(layer.effect) : 0.0;
 	const std::size_t anchors = std::max<std::size_t>(1, layer.position.offsets.size());
-	const std::vector<std::pair<int, int>>& tiles = layer.position.tiles;
-	const int instances = layer_instance_count(layer);
+	// THE TILE-SPACE PLACEMENT, OFF ON A WIRE BEAT. Resolved once into two locals rather than checked at
+	// each of the two branches below, so the emitter can never end up half-suppressed - a run whose
+	// `along_path` was ignored while its `tiles` still fired would be a shape nobody authored. The header
+	// carries why a resolved beat suppresses these two and keeps everything else.
+	const bool replay_pattern = !server_owns_footprint;
+	static const std::vector<std::pair<int, int>> no_tiles;
+	const std::vector<std::pair<int, int>>& tiles = replay_pattern ? layer.position.tiles : no_tiles;
+	const bool run_along_path = layer.position.along_path && replay_pattern;
+	const int instances = layer_instance_count(layer, server_owns_footprint);
 	// A path run's geometry is the same for every instance it lays, so resolve it once rather than per
 	// instance: where the run begins, how far it reaches, and which way it points.
 	double run_unit_x = 0.0;
 	double run_unit_y = 0.0;
 	double run_start = 0.0;
 	double run_span = 0.0;
-	if (layer.position.along_path)
+	if (run_along_path)
 	{
 		double path_x = to_x - from_x;
 		double path_y = to_y - from_y;
@@ -1372,7 +1393,7 @@ void spell_player::spawn_layer_instances(const effect_layer& layer, int layer_or
 		const std::pair<double, double>& anchor = layer.position.offsets[static_cast<std::size_t>(k) % anchors];
 		double off_x = anchor.first;
 		double off_y = anchor.second;
-		if (layer.position.along_path)
+		if (run_along_path)
 		{
 			// step k of the run. Offsets here are measured from the TARGET, so each instance carries
 			// however much of the gap is still between it and the aim point.
@@ -1438,8 +1459,29 @@ void spell_player::spawn_layer_instances(const effect_layer& layer, int layer_or
 		{
 			fx.impact_sound = std::string{sound_on_first};
 		}
+		fx.cast_key = cast_key;
 		m_live.push_back(fx);
 	}
+}
+
+void spell_player::warn_unknown_display_id(std::string_view spell_id) const
+{
+	// The EMPTY id is not a fault and must stay silent: world.db seeds `display_id ''` deliberately for
+	// statuses and spells whose cast has no art at all (0097's three status rows say so in as many
+	// words), and warning about those would be a boot-time scroll of expected lines.
+	if (spell_id.empty())
+	{
+		return;
+	}
+	if (!m_warned_unknown_ids.insert(std::string(spell_id)).second)
+	{
+		return; // already reported - one line per id, not one per cast
+	}
+	hb::log::warning(
+		"spell display id '{}' is not in data/spells.json - this cast draws nothing. The server's "
+		"spells.display_id and the client display catalog have drifted; the spell still resolves and "
+		"still deals its damage, it is only invisible.",
+		spell_id);
 }
 
 void spell_player::cast(std::string_view spell_id, hb::shared::game::direction dir, double from_x,
@@ -1448,27 +1490,81 @@ void spell_player::cast(std::string_view spell_id, hb::shared::game::direction d
 	const auto it = m_defs.find(std::string(spell_id));
 	if (it == m_defs.end())
 	{
-		return; // unknown spell - harmless no-op
+		warn_unknown_display_id(spell_id);
+		return; // unknown spell - nothing to draw, but no longer silent about it
 	}
-	const spell_def& def = it->second;
+	// A LOCAL cast starts NOW and composes its own layer picks: no server arrival to hit, and no beat
+	// naming a look. Those are exactly the two things the wire entry point below supplies. It also states
+	// no footprint, so the authored spread is the whole specification - the dev Magic page has no
+	// world.db row behind it and must keep playing exactly what spells.json says.
+	play_volley(it->second, it->first, spell_id, dir, from_x, from_y, to_x, to_y, launch_height, 0.0,
+	            volley_variant_compose, false, true, 0.0, 0.0, m_next_local_cast_key++);
+}
+
+void spell_player::cast_volley_beat(std::string_view spell_id, hb::shared::game::direction dir,
+                                    double from_x, double from_y, double to_x, double to_y,
+                                    double launch_height, double delay_seconds, int variant,
+                                    bool play_launch_sound, double block_width_tiles,
+                                    double block_height_tiles, std::uint32_t cast_id)
+{
+	const auto it = m_defs.find(std::string(spell_id));
+	if (it == m_defs.end())
+	{
+		warn_unknown_display_id(spell_id);
+		return; // unknown display id - nothing to draw, but no longer silent about it
+	}
+	play_volley(it->second, it->first, spell_id, dir, from_x, from_y, to_x, to_y, launch_height,
+	            std::max(0.0, delay_seconds), variant, true, play_launch_sound, block_width_tiles,
+	            block_height_tiles, cast_id);
+}
+
+void spell_player::play_volley(const spell_def& def, const std::string& journal_id,
+                               std::string_view spell_id, hb::shared::game::direction dir, double from_x,
+                               double from_y, double to_x, double to_y, double launch_height,
+                               double base_delay, int variant, bool delay_is_arrival,
+                               bool play_launch_sound, double block_width_tiles,
+                               double block_height_tiles, std::uint64_t cast_key)
+{
+	// THE FOOTPRINT IS THE SERVER'S, exactly as the climax's already is (cast_end_burst). The authored
+	// `spread` says the volley SCATTERS; the row says how far, because the row is what the damage is
+	// computed from - so retuning a spell's area in world.db moves the shots with it in one edit and the
+	// drawn burst can no longer sit inside the damaged box (spells.md 4.33).
+	//
+	// A SPELL THAT AUTHORS NO SPREAD IS LEFT ALONE, and that is the rule, not an omission. meteor_strike
+	// and chill_wind are `single_at_aim` because they depict ONE event over a wide footprint - one meteor,
+	// one gust - and scattering their single shot into the box would move the meteor off the tile the
+	// player aimed at. The art says whether a spell scatters; the server says how far.
+	const spread_spec spread =
+		def.spread.enabled ? with_stated_footprint(def.spread, block_width_tiles, block_height_tiles)
+		                   : def.spread;
 #ifdef DEF_CLAUDE_TESTING
 	// one event for the whole cast, at the caster - a volley is one throw, not one per shot
 	journal_record(journal_channel::visual_effect, "spell_start", [&](journal_fields& fields)
 	{
-		fields.add("id", it->first)
+		fields.add("id", journal_id)
 			.add("from_x", from_x)
 			.add("from_y", from_y)
 			.add("to_x", to_x)
 			.add("to_y", to_y)
-			.add("shots", def.count);
+			.add("shots", def.count)
+			.add("area_w", spread.width_tiles)
+			.add("area_h", spread.height_tiles)
+			.add("arrival", delay_is_arrival);
 	});
+#else
+	(void)journal_id;
 #endif
-	// The launch sounds ONCE for the whole cast, at the caster - not per shot. A volley is one throw of
-	// several bolts, and the original raised its launch sound from the effect's creation rather than per
-	// missile. The impact is resolved here too but carried on the instances, since it must not sound
-	// until the burst it belongs to actually begins (see live_fx::impact_sound).
-	emit_sound(sound_bindings::spell_launch(spell_id), from_x, from_y);
+	// The `launch` binding sounds ONCE for the whole cast, at the caster: for most volleys the original
+	// raised its launch sound from the effect's creation rather than per missile. The spells it voiced
+	// shot by shot bind `shot_launch` instead, which spawn_shot sounds as each shot leaves (spells.md
+	// 4.82). The impact is resolved here too but carried on the instances, since it must not sound until
+	// the burst it belongs to actually begins (see live_fx::impact_sound).
+	if (play_launch_sound)
+	{
+		emit_sound(sound_bindings::spell_launch(spell_id), from_x, from_y);
+	}
 	const std::string_view impact_sound = sound_bindings::spell_impact(spell_id);
+	const std::string_view shot_launch_sound = sound_bindings::spell_shot_launch(spell_id);
 	// resolve the once-per-cast layer pick for order / random_cast (advances the group's round-robin)
 	const auto cast_pick = [&](const layer_group& group)
 	{
@@ -1489,12 +1585,18 @@ void spell_player::cast(std::string_view spell_id, hb::shared::game::direction d
 		}
 		return 0;
 	};
-	const int proj_pick = cast_pick(def.projectile);
-	const int impact_pick = cast_pick(def.impact);
+	// A BEAT'S `variant` OVERRIDES THE PICK, and only when the server actually named one. A resolved beat
+	// carries the look the server chose, which is precisely what an `order` / `random_cast` group's cast
+	// pick means - so a named variant is used for both groups. `volley_variant_compose` (a local cast, and
+	// a beat that named nothing) falls through to composing the pick here, which is what makes a one-beat
+	// wire cast draw the same volley the dev Magic page does rather than pinning every group to layer 0.
+	const bool named_variant = variant != volley_variant_compose && variant != 0;
+	const int proj_pick = named_variant ? variant : cast_pick(def.projectile);
+	const int impact_pick = named_variant ? variant : cast_pick(def.impact);
 	std::uniform_real_distribution<double> unit(0.0, 1.0);
 	// A path spread's band is the same for every shot in the volley - only the two random draws inside
 	// it vary - so the geometry resolves once here rather than per shot.
-	const double band = def.spread.path_width_tiles * tile_pixels;
+	const double band = spread.path_width_tiles * tile_pixels;
 	const double path_x = to_x - from_x;
 	const double path_y = to_y - from_y;
 	const double path_length = std::hypot(path_x, path_y);
@@ -1516,21 +1618,21 @@ void spell_player::cast(std::string_view spell_id, hb::shared::game::direction d
 		// A plain spell keeps the single aim point.
 		double shot_to_x = to_x;
 		double shot_to_y = to_y;
-		if (def.spread.enabled)
+		if (spread.enabled)
 		{
-			if (!def.spread.tiles.empty())
+			if (!spread.tiles.empty())
 			{
 				// deterministic: shot k always lands on entry k, so the footprint is learnable. The pattern
 				// resolves against the CAST direction, not this shot's own - a fan must stay a fan.
 				const std::pair<int, int>& step =
-					def.spread.tiles[static_cast<std::size_t>(i) % def.spread.tiles.size()];
+					spread.tiles[static_cast<std::size_t>(i) % spread.tiles.size()];
 				double tile_x = 0.0;
 				double tile_y = 0.0;
-				tile_step_offset(step, dir, def.spread.facing_space, tile_x, tile_y);
+				tile_step_offset(step, dir, spread.facing_space, tile_x, tile_y);
 				shot_to_x += tile_x;
 				shot_to_y += tile_y;
 			}
-			else if (def.spread.path_width_tiles > 0.0)
+			else if (spread.path_width_tiles > 0.0)
 			{
 				if (path_length <= 0.0)
 				{
@@ -1553,157 +1655,1008 @@ void spell_player::cast(std::string_view spell_id, hb::shared::game::direction d
 					shot_to_y = from_y + band_unit_y * along + band_unit_x * offset * ground_ellipse_squash;
 				}
 			}
-			else if (def.spread.width_tiles > 0.0 && def.spread.height_tiles > 0.0)
+			else if (spread.width_tiles > 0.0 && spread.height_tiles > 0.0)
 			{
-				const double half_w = 0.5 * def.spread.width_tiles * tile_pixels;
-				const double half_h = 0.5 * def.spread.height_tiles * tile_pixels * ground_ellipse_squash;
-				shot_to_x += (unit(m_rng) * 2.0 - 1.0) * half_w;
-				shot_to_y += (unit(m_rng) * 2.0 - 1.0) * half_h;
+				// ONE reading of width x height, shared with a burst's cluster: a rectangle in whole tiles,
+				// rotated with the cast when the block asks for facing space. This branch used to squash
+				// its depth by the floor ellipse and the burst's did not, so the same authored pair was two
+				// different blocks depending on which key it sat under. Unifying them is also what lets a
+				// STATED footprint arrive here: with_stated_footprint turns the server's box into exactly
+				// this pair, so the volley and the climax place their shots by one piece of code.
+				double rect_x = 0.0;
+				double rect_y = 0.0;
+				cluster_offset(spread, i, dir, rect_x, rect_y);
+				shot_to_x += rect_x;
+				shot_to_y += rect_y;
 			}
-			else if (def.spread.radius_tiles > 0.0)
+			else if (spread.radius_tiles > 0.0)
 			{
 				double disk_x = 0.0;
 				double disk_y = 0.0;
-				ground_ring_offset(m_rng, 0.0, def.spread.radius_tiles * tile_pixels, disk_x, disk_y);
+				ground_ring_offset(m_rng, 0.0, spread.radius_tiles * tile_pixels, disk_x, disk_y);
 				shot_to_x += disk_x;
 				shot_to_y += disk_y;
 			}
 		}
-		// re-time the flight for this shot's scattered distance so the missile speed stays constant, and face
-		// each missile along its own path (a wide spread would otherwise fly some missiles sideways)
-		const double shot_dist = std::hypot(shot_to_x - from_x, shot_to_y - from_y);
-		const double shot_flight = std::max(min_flight_seconds, shot_dist / (def.speed_tiles * tile_pixels));
-		const hb::shared::game::direction shot_dir =
-			def.spread.enabled ? hb::shared::game::direction_to(static_cast<int>(from_x), static_cast<int>(from_y),
-			                                                    static_cast<int>(shot_to_x),
-			                                                    static_cast<int>(shot_to_y))
-			                   : dir;
+#ifdef DEF_CLAUDE_TESTING
+		// WHERE EACH SHOT ACTUALLY LANDS, in tiles from the beat's own tile. It is the only way to measure
+		// the drawn footprint against the damaged one: a `spawn_point: target` shot spawns some 220 world
+		// px ABOVE its impact and falls into it, so a screenshot shows the art nowhere near the tiles it
+		// is about to cover, and the capture latency means the frame caught is rarely the frame wanted.
+		journal_record(journal_channel::visual_effect, "spell_shot", [&](journal_fields& fields)
+		{
+			fields.add("id", journal_id)
+				.add("shot", i)
+				.add("dx_tiles", (shot_to_x - to_x) / tile_pixels)
+				.add("dy_tiles", (shot_to_y - to_y) / tile_pixels);
+		});
+#endif
 		// timing: no jitter fires every shot at once; a step or {min,max} streams them out one after another
-		const double delay = def.jitter.delay_of(i, m_rng);
-		// active_layers hands back pointers INTO the group, so the pointer offset is the authored index -
-		// which the world pass uses to draw a multi-layer impact in the order spells.json lists it.
-		const std::vector<const effect_layer*> flying = active_layers(def.projectile, i, proj_pick);
-		// A FALLING projectile arrives when it lands, and its fall runs on its own clock rather than the
-		// cast distance - so arrival is the longer of the two. Without this the shatter would play on the
-		// ground while the ice that causes it was still in the air above.
-		double arrival = shot_flight;
-		for (const effect_layer* layer : flying)
+		//
+		// `base_delay` is 0 for a local cast, so the authored jitter IS the delay and nothing moves. On the
+		// wire path it is the beat's ARRIVAL, and the jitter rides ON TOP of it: the volley's own rhythm is
+		// preserved while the whole thing is pinned to the instant the server applies the damage, instead
+		// of starting at the resolve and landing a flight early (spells.md 4.44).
+		spawn_shot(def, i, dir, from_x, from_y, shot_to_x, shot_to_y, spread.enabled,
+		           base_delay + def.jitter.delay_of(i, m_rng), launch_height, proj_pick, impact_pick,
+		           impact_sound, shot_launch_sound, cast_key, delay_is_arrival);
+	}
+}
+
+std::vector<double> spell_player::beat_delays(std::string_view spell_id,
+                                              const std::vector<int>& offsets_ms) const
+{
+	std::vector<double> delays(offsets_ms.size(), 0.0);
+	const auto it = m_defs.find(std::string(spell_id));
+	if (it == m_defs.end() || offsets_ms.empty())
+	{
+		return delays; // unknown display id, or nothing to time - every beat plays at the resolve
+	}
+	const spell_def& def = it->second;
+	if (travels_from_caster(def))
+	{
+		// THE SERVER'S DEADLINE, UNTOUCHED. An offset is the moment the effect LANDS and the moment the
+		// damage is applied (spells.md 4.44), and a travelling shot can hit it exactly - spawn_shot fits
+		// the flight to the window. So the client states no opinion at all here: no scale (which would
+		// pull the picture in front of the damage) and no dither (which would push it behind). Choosing
+		// how a beat LOOKS is the renderer's; choosing WHEN it lands is not.
+		for (std::size_t index = 0; index < offsets_ms.size(); ++index)
 		{
-			arrival = std::max(arrival, layer->fall_seconds);
+			delays[index] = std::max(0.0, offsets_ms[index] / ms_per_second);
 		}
-		// WHEN THE IMPACT GOES OFF, and it is not the same question as when a projectile lands.
+		return delays;
+	}
+	const auto [low, high] = std::minmax_element(offsets_ms.begin(), offsets_ms.end());
+	const double wire_span = (*high - *low) / ms_per_second;
+	// EVERYTHING BELOW IS THE NON-TRAVELLING CASE ONLY - a storm whose shots appear over their own tiles.
+	// It has no flight to spend, so the authored volley is the only thing that can shape it.
+	//
+	// HOW LONG THE STORM TAKES is the authored volley's own span - the spell was composed as `count` shots
+	// at `jitter`, and that is the window the art was authored to read in. The wire span is the server's
+	// controller cadence over however many tiles this particular footprint covered, which grows with the
+	// footprint and has no relation to how long a shard is on screen. Left alone, a footprint deeper than
+	// the shot's own life can never light all at once, and a shape the player is meant to READ - a column,
+	// a ring - degrades into a front sweeping across the ground.
+	//
+	// COMPRESS ONLY, and SCALE ONLY - never shift. The whole schedule is multiplied by one factor, so a
+	// beat's offset from the resolve keeps its meaning (a corridor that starts two tiles out still opens a
+	// beat late, just proportionally sooner) and every relative spacing the server stated survives.
+	// Stretching a schedule that already fits would slow a cast the server timed tightly, and a spell that
+	// authors no volley rhythm (span 0) states no opinion, so its wire offsets pass through untouched.
+	const double authored_span = def.jitter.span(def.count);
+	const double scale =
+		authored_span > 0.0 && wire_span > authored_span ? authored_span / wire_span : 1.0;
+	// The dither's size is the authored jitter STEP - one beat's worth of the spell's own rhythm. It is
+	// what stops a rank of tiles the server timed to one instant landing as one hard line, and it is
+	// bounded by the step so it can never reorder the sweep by more than the gap it fills.
+	const double dither = def.jitter.enabled ? (def.jitter.even ? def.jitter.step
+	                                                            : def.jitter.max - def.jitter.min)
+	                                         : 0.0;
+	std::uniform_real_distribution<double> unit(0.0, 1.0);
+	for (std::size_t index = 0; index < offsets_ms.size(); ++index)
+	{
+		const double placed = offsets_ms[index] / ms_per_second * scale;
+		delays[index] = std::max(0.0, placed + unit(m_rng) * dither);
+	}
+	return delays;
+}
+
+void spell_player::cast_beat(std::string_view spell_id, hb::shared::game::direction dir, double from_x,
+                             double from_y, double to_x, double to_y, double launch_height,
+                             double delay_seconds, int variant, bool play_launch_sound, std::uint32_t cast_id)
+{
+	const auto it = m_defs.find(std::string(spell_id));
+	if (it == m_defs.end())
+	{
+		warn_unknown_display_id(spell_id);
+		return; // unknown display id - nothing to draw, but no longer silent about it
+	}
+	const spell_def& def = it->second;
+	if (play_launch_sound)
+	{
+		// ONE `launch` voice for the whole resolve, not one per beat: a corridor of ice is one throw, and
+		// the caller marks the first beat rather than this deciding for itself. A spell voiced per strike
+		// binds `shot_launch` instead, which spawn_shot sounds for every beat (spells.md 4.82).
+		emit_sound(sound_bindings::spell_launch(spell_id), from_x, from_y);
+	}
+	// THE SERVER'S BEAT SCHEDULE OWNS THE FOOTPRINT, NOT THE LOOK. def.count and def.spread exist to
+	// invent a footprint locally; a resolved cast already carries the tiles the damage landed on, so this
+	// lays exactly one shot per beat and invents no second footprint on top.
+	//
+	// AND THAT RULE REACHES INTO THE LAYERS, which for a long time it did not. Suppressing the SPELL-level
+	// footprint while the per-layer emitter still replayed its own `along_path` / `tiles` left the second
+	// half of the same fault standing: Earth Shock Wave's two impact layers each step ten instances along
+	// the whole caster-to-target line, so a ten-beat corridor drew ten overlapping corridors - 200 sprites
+	// where the schedule asked for 20, fused into one solid white smear (user, 2026-09-08, against a
+	// local-only cast of the same spell that looks right because it has no beats to multiply). The flag
+	// below is the ground-field rule (place_field_cell) applied to the cast path it was always the twin
+	// of, and it suppresses ONLY the tile-space placement - see spawn_layer_instances for what survives
+	// and why a cluster `count`, a `scatter` and a pixel `offsets` anchor are not footprints.
+	//
+	// What the authored entry DOES still own is what a shot looks like where it lands, and a barrage
+	// authored with a spread was never a stamp on a tile centre - it rained. Placing every shot on the
+	// exact centre of its tile turns a storm into a grid, so a spell that authors a spread scatters its
+	// landing point WITHIN the tile the server named: the same rain, over the server's own footprint. A
+	// spell with no spread (a bolt, a heal) is aimed, and lands dead on the tile.
+	double shot_to_x = to_x;
+	double shot_to_y = to_y;
+	if (def.spread.enabled)
+	{
+		std::uniform_real_distribution<double> centred(-0.5, 0.5);
+		shot_to_x += centred(m_rng) * tile_pixels;
+		shot_to_y += centred(m_rng) * tile_pixels;
+	}
+#ifdef DEF_CLAUDE_TESTING
+	const std::size_t live_before = m_live.size();
+#endif
+	// `variant` is the beat's authored look, mapped onto the layer groups' cast pick - which is precisely
+	// what a multi-layer `order` / `random_cast` group means (see layer_mode). A `random` group re-rolls
+	// per shot regardless, which is how blizzard's three ice sheets stay mixed across a resolve.
+	// THE LAST TWO ARGUMENTS ARE THE WHOLE DIFFERENCE between this and cast(): the delay handed in here is
+	// the beat's ARRIVAL, so the shot is fitted to it rather than started by it, and the footprint is the
+	// server's, so no emitter under this shot lays a tile pattern of its own.
+	spawn_shot(def, 0, dir, from_x, from_y, shot_to_x, shot_to_y, true, std::max(0.0, delay_seconds),
+	           launch_height, variant, variant, sound_bindings::spell_impact(spell_id),
+	           sound_bindings::spell_shot_launch(spell_id), cast_id, true, true);
+#ifdef DEF_CLAUDE_TESTING
+	// ONE EVENT PER BEAT, AND A BEAT IS EXACTLY ONE SHOT here - so counting these counts the shots a
+	// resolved cast actually made. cast() has spell_start (the whole volley) and spell_shot (each of the
+	// shots it invented); this path invents nothing and emitted neither, so "how many did the client
+	// draw" had to be inferred from the art instead of read off a trail. It has already cost one wrong
+	// diagnosis: a spell drawing one missile where three were authored looked like a spells.json fault
+	// and was in fact the server's beat count, which nothing on the client was reporting.
+	//
+	// `instances` IS THE SPRITE COUNT, and it is a different number from the shot: one shot lays one
+	// instance per active LAYER, plus whatever that layer's emitter multiplies it by. Reporting only the
+	// beat is what let the second half of the footprint fault hide for as long as it did - the log said
+	// ten beats, the screen showed two hundred sprites, and no row on either side reported the two
+	// hundred. Read it as "beats x layers" on a resolved cast; anything above that is an emitter
+	// replaying a pattern the server already owns.
+	//
+	// RECORDED AFTER THE SPAWN, so `instances` can be counted rather than predicted - which puts this row
+	// after the shot_timing rows of the same beat in a drain, not before them. It counts NEW instances, so
+	// a `one_per_tile` layer topping up a tile it already burns on shows as 0 rather than 1: that is the
+	// honest number here, because nothing new was drawn.
+	//
+	// dx/dy match spell_shot's convention (tiles from the beat's own tile) so the two are comparable;
+	// `arrival_ms` is the deadline the shot is fitted to, which is the number this path exists to hit.
+	journal_record(journal_channel::visual_effect, "cast_beat", [&](journal_fields& fields)
+	{
+		fields.add("id", it->first)
+			.add("to_x", to_x)
+			.add("to_y", to_y)
+			.add("dx_tiles", (shot_to_x - to_x) / tile_pixels)
+			.add("dy_tiles", (shot_to_y - to_y) / tile_pixels)
+			.add("arrival_ms", delay_seconds * ms_per_second)
+			.add("variant", variant)
+			.add("instances", static_cast<int>(m_live.size() - live_before));
+	});
+#endif
+}
+
+bool spell_player::has_end_burst(std::string_view spell_id) const
+{
+	const auto it = m_defs.find(std::string(spell_id));
+	return it != m_defs.end() && it->second.end_burst.enabled;
+}
+
+void spell_player::cluster_offset(const spread_spec& spread, int index, hb::shared::game::direction dir,
+                                  double& off_x, double& off_y)
+{
+	off_x = 0.0;
+	off_y = 0.0;
+	if (!spread.enabled)
+	{
+		return; // no shape authored: every shot of the cluster lands on the aim point
+	}
+	if (!spread.tiles.empty())
+	{
+		// deterministic: shot k always lands on entry k, so the footprint is learnable
+		const std::pair<int, int>& step = spread.tiles[static_cast<std::size_t>(index) % spread.tiles.size()];
+		tile_step_offset(step, dir, spread.facing_space, off_x, off_y);
+		return;
+	}
+	std::uniform_real_distribution<double> unit(0.0, 1.0);
+	if (spread.width_tiles > 0.0 && spread.height_tiles > 0.0)
+	{
+		// A RECTANGLE IN TILES, and neither half is floor-squashed the way the volley spread's identically
+		// named pair is (see cast()). The difference is what the number MEANS in each place: a volley
+		// spread scatters missiles around a point and reads as a shape lying on the ground, so halving its
+		// depth is what makes it lie down; a burst states a FOOTPRINT IN TILES, and squashing that would
+		// quietly make a "5 wide, 4 deep" block 5 by 2 while the authored number still said 4.
+		// WORLD AXES, like the resolver's own rectangle. The area outcome this block stands in for is a
+		// world-axis rectangle around the aim (world_runtime::collect_outcome_tiles), so measuring the
+		// block along the cast instead would have it lie across its own damage on every diagonal.
+		off_x = (unit(m_rng) * 2.0 - 1.0) * 0.5 * spread.width_tiles * tile_pixels;
+		off_y = (unit(m_rng) * 2.0 - 1.0) * 0.5 * spread.height_tiles * tile_pixels;
+		return;
+	}
+	if (spread.radius_tiles > 0.0)
+	{
+		ground_ring_offset(m_rng, 0.0, spread.radius_tiles * tile_pixels, off_x, off_y);
+	}
+}
+
+spell_player::spread_spec spell_player::with_stated_footprint(const spread_spec& authored,
+                                                              double block_width_tiles,
+                                                              double block_height_tiles)
+{
+	if (block_width_tiles <= 0.0 || block_height_tiles <= 0.0)
+	{
+		// no server row behind this cast: the authored numbers ARE the specification, which is what keeps
+		// the dev Magic page playing the spell as composed (spells.md 4.33a)
+		return authored;
+	}
+	spread_spec block = authored;
+	block.enabled = true;
+	block.tiles.clear();          // a stated size is a rectangle; it cannot also be a tile pattern
+	block.path_width_tiles = 0.0; // ...nor a band, nor a disk - the shape is decided here
+	block.radius_tiles = 0.0;
+	block.width_tiles = block_width_tiles;
+	block.height_tiles = block_height_tiles;
+	return block;
+}
+
+void spell_player::cast_end_burst(std::string_view spell_id, hb::shared::game::direction dir, double from_x,
+                                  double from_y, double to_x, double to_y, double launch_height,
+                                  double delay_seconds, double block_width_tiles, double block_height_tiles)
+{
+	const auto it = m_defs.find(std::string(spell_id));
+	if (it == m_defs.end())
+	{
+		warn_unknown_display_id(spell_id);
+		return; // unknown display id - nothing to draw, but no longer silent about it
+	}
+	if (!it->second.end_burst.enabled)
+	{
+		// A RESOLVED spell that simply has no climax. Split out from the unknown-id case above and left
+		// SILENT on purpose: authoring no end_burst is the common, correct state (only blizzard carries
+		// one), so warning here would bury the fault the branch above exists to report.
+		return;
+	}
+	const spell_def& def = it->second;
+	// THE SIZE IS THE SERVER'S when the server states one. Every other extent of a resolved cast is
+	// already the database's, because the beats are; the climax has no beat behind it, so this is one of
+	// the two places the size has to be handed in - and handing in the DAMAGE footprint is what stops the
+	// ice and the harm from drifting apart when someone retunes the spell (spells.md 4.33). The authored
+	// block is the fallback for a cast with no server row at all (the effect-authoring page). The other
+	// place is the authored volley (play_volley), and both go through the same substitution.
+	const spread_spec block =
+		with_stated_footprint(def.end_burst.spread, block_width_tiles, block_height_tiles);
+	const double start = std::max(0.0, delay_seconds);
+	const std::string_view burst_launch_sound = sound_bindings::spell_burst_launch(spell_id);
+	const std::size_t first_burst_instance = m_live.size();
+	for (int shot = 0; shot < def.end_burst.count; ++shot)
+	{
+		double off_x = 0.0;
+		double off_y = 0.0;
+		cluster_offset(block, shot, dir, off_x, off_y);
+		// NO IMPACT VOICE on a burst shot, and no EFFECT voice either (every instance is marked silent after
+		// the loop). Every beat of the resolve already sounds its own landing, so voicing these too would
+		// stack more copies of one sound onto the end of the cast. The burst is what the arrival LOOKS like;
+		// the arrival already has a voice. The effect voice was the half that leaked: Blizzard's comets reuse
+		// the storm's ice-shard layers, and their E46 voice hissed again once the storm was over (user,
+		// 2026-09-10: "Blizzard plays another sound randomly at the end").
 		//
-		// An impact used to be given a flight to wait out AND a start delay that already contained it, so
-		// it waited out both - delay + 2x arrival, invisible on a short cast and wrong everywhere. The
-		// delay is now the only place the wait lives and an impact is handed no flight at all, so the
-		// question below is purely "how long is the delay" (see the impact spawn).
-		//
-		// A BEAM MAKES IT WORSE, because a bolt does not fly at all: shot_flight is distance over
-		// projectile speed, a number about nothing here. A strike arrives when its leader reaches the
-		// ground and the return stroke begins - the end of the flicker phase. Measured off a recording, the
-		// burst was landing during the leader and was already gone by the time the channel reached full
-		// brightness (user: "the impact effect needs to happen during impact").
-		//
-		// So a beam's impact carries NO flight and puts the whole wait in the delay, which places it on
-		// contact exactly once.
-		// THE BEAM IS IN THE IMPACT GROUP, not the projectile one - a bolt does not travel, it strikes, so
-		// spells.json authors it alongside the burst it causes (see "lightning"). Looking for it among the
-		// flying layers found nothing, which is why timing it off them changed nothing at all.
-		double contact_seconds = 0.0;
-		bool group_has_beam = false;
-		for (const effect_layer* layer : active_layers(def.impact, i, impact_pick))
+		// A shot may still LAUNCH, under its own key burst_launch - its own because the per-tile storm before
+		// the climax is not comets. No spell binds it since 2026-09-10: Blizzard's comet launches sounded at
+		// the END of the cast, where 1999 raised them as the cast resolved, so Blizzard binds `launch`.
+		spawn_shot(def, shot, dir, from_x, from_y, to_x + off_x, to_y + off_y, true,
+		           start + def.end_burst.jitter.delay_of(shot, m_rng), launch_height, 0, 0, {},
+		           burst_launch_sound, 0);
+	}
+	// SILENT, as the loop says: the begin-edge voices of every instance this climax laid.
+	for (std::size_t index = first_burst_instance; index < m_live.size(); ++index)
+	{
+		m_live[index].silent = true;
+	}
+}
+
+bool spell_player::has_field_cell(std::uint32_t cell_id) const
+{
+	if (cell_id == 0)
+	{
+		return false; // 0 is the "not a field cell" marker on every other instance, not a key
+	}
+	return std::any_of(m_live.begin(), m_live.end(),
+	                   [cell_id](const live_fx& fx) { return fx.field_cell_id == cell_id; });
+}
+
+void spell_player::place_field_cell(std::uint32_t cell_id, std::uint32_t field_id,
+                                    std::string_view spell_id, double world_x, double world_y,
+                                    std::uint32_t age_ms, std::uint32_t remaining_ms)
+{
+	if (cell_id == 0)
+	{
+		return; // 0 keys nothing; it is what every non-field instance carries
+	}
+	const auto it = m_defs.find(std::string(spell_id));
+	if (it == m_defs.end())
+	{
+		return; // unknown display id - harmless no-op, exactly as an unknown cast is
+	}
+	if (has_field_cell(cell_id))
+	{
+		// A RE-SEND MUST NOT RESTART THE FIRE. The server's periodic reconcile can legitimately name a
+		// cell this client already holds; spawning a second instance would double the light on the tile
+		// and re-playing the first would replay its ignition, which is the exact fault age_ms exists to
+		// prevent.
+		log::debug("ground field cell {} already live - re-send ignored", cell_id);
+		return;
+	}
+	const spell_def& def = it->second;
+	// THE HOLD AND THE AGE ARE THE WIRE'S, AND BOTH ARE CLAMPED. They are data the client did not author,
+	// so they are bounded by the same ceiling an authored hold is (design/effects/staged.md, and
+	// max_stage_duration_ms's own comment already anticipated the value arriving from the server). A
+	// nonsense number then costs a fire that ends early, never one that burns for an hour.
+	const double age = std::clamp(static_cast<double>(age_ms), 0.0, max_stage_duration_ms) / ms_per_second;
+	const double remaining =
+		std::clamp(static_cast<double>(remaining_ms), 0.0, max_stage_duration_ms) / ms_per_second;
+	const bool placed_now = age_ms == 0;
+	// HOW MANY CELLS OF THIS FIELD ARE ALREADY DOWN. It is the emitter jitter's item index, and it is what
+	// gives a freshly-placed wall its ignition ripple back: the cells arrive in the server's placement
+	// order, which is the authored tile order (staged.md 10c binds the server to the same list), so
+	// counting them reproduces exactly the stagger a local cast lays. A streamed-in cell takes none of it.
+	int placed_before = 0;
+	if (field_id != 0)
+	{
+		placed_before = static_cast<int>(std::count_if(m_live.begin(), m_live.end(),
+		                                               [field_id](const live_fx& fx)
+		                                               { return fx.field_id == field_id; }));
+	}
+	// EVERY AUTHORED IMPACT LAYER COMPOSES THE CELL, whatever selection mode the group carries. A layer
+	// group's modes (`order`, `random`, `random_cast`) all mean "which look does THIS SHOT take", and a
+	// field cell is not a shot - it is a persistent object the server placed, and it must look the same
+	// to everyone who streams it in. Picking per cell would make one wall's five tiles five different
+	// fires, and two observers see different walls.
+	int order = 0;
+	int laid = 0;
+	// The effect the placement's VOICE comes from - the first layer that actually laid something. Empty
+	// when nothing did, which is also when nothing sounds.
+	std::string_view voice_effect;
+	// the fields whose tiles this cell took over by adoption; each is re-asked whether it still burns
+	std::vector<std::uint32_t> adopted_from;
+	for (const effect_layer& layer : def.impact.layers)
+	{
+		const int layer_order = order++;
+		if (!layer_spawns(layer) || layer.beam.enabled)
 		{
-			if (layer->beam.enabled)
+			// a beam is a strike, not a hazard that sits on a tile: it runs its own four phases and has
+			// no stage to hold, so a field made of one would flash once and be gone
+			continue;
+		}
+		// the layer's pixel anchor still applies - it nudges the art ON its tile and states no footprint.
+		// `tiles` / `count` / `scatter` / `along_path` do NOT: those are the local cast's footprint, and
+		// the server owns this one (see the header).
+		const std::pair<double, double> anchor =
+			layer.position.offsets.empty() ? std::pair<double, double>{0.0, 0.0} : layer.position.offsets[0];
+		double stage_start = 0.0;
+		double cycle = 0.0;
+		const bool holds = repeating_cycle(layer, stage_start, cycle);
+		// WHERE IN THE LOOP THIS CELL JOINS. A cell placed now starts at the top and plays its opening
+		// stage; one that has already been burning joins its repeating stage mid-cycle, which is the whole
+		// point of age_ms - it is 1999's bIsEvent boolean done honestly with a number.
+		const double phase = holds && !placed_now ? std::fmod(age, cycle) : 0.0;
+		// ...and how long it holds from here: the phase it joined at plus what the server says is left,
+		// rounded up to whole cycles so the closing stage takes over from the TOP of a loop exactly as an
+		// authored hold does. A layer with nothing to hold keeps its authored plan (-1) and simply plays
+		// out - a mis-authored field then looks wrong rather than burning forever.
+		const double hold = holds ? round_up_to_cycles(phase + remaining, cycle) : -1.0;
+		live_fx* burning = layer.one_per_tile
+			? find_tile_instance(layer, world_x + anchor.first, world_y + anchor.second)
+			: nullptr;
+		if (burning != nullptr)
+		{
+			// The tile already burns this effect: adopt it rather than laying a second flame (staged.md
+			// 10a). It keeps its own loop phase - re-igniting must stay invisible - so the hold is sized
+			// from THAT phase, not from the wire's.
+			const double resumed = adopt_instance(*burning, layer, layer_order);
+			// the tile passes to THIS field, so the field it came from may have just lost its last cell
+			if (burning->field_id != 0 && burning->field_id != field_id)
 			{
-				contact_seconds = layer->beam.flicker_seconds * layer->beam.flashes;
-				group_has_beam = true;
-				break;
+				adopted_from.push_back(burning->field_id);
+			}
+			burning->field_cell_id = cell_id;
+			burning->field_id = field_id;
+			burning->hold_override = holds ? round_up_to_cycles(resumed + remaining, cycle) : -1.0;
+			burning->silent = true;
+			if (voice_effect.empty())
+			{
+				voice_effect = burning->layer->effect;
+			}
+			++laid;
+			continue;
+		}
+		live_fx fx;
+		fx.layer = &layer;
+		fx.is_projectile = false;
+		// A CELL HAS NO FACING. The server named one tile, and the authored facing-space pattern that
+		// would have needed a direction is the footprint this path does not replay - so the cast
+		// direction states nothing here, and `dir` stays the enum's own first value rather than a
+		// borrowed one that would read as meaningful.
+		fx.dir = 0;
+		fx.from_x = world_x;
+		fx.from_y = world_y;
+		fx.to_x = world_x;
+		fx.to_y = world_y;
+		fx.off_x = anchor.first;
+		fx.off_y = anchor.second;
+		fx.elevation = layer.spawn_height;
+		fx.flight_seconds = 0.0; // nothing travels: the server placed it where it is
+		fx.layer_order = layer_order;
+		fx.seed = m_rng();
+		fx.field_cell_id = cell_id;
+		fx.field_id = field_id;
+		fx.hold_override = hold;
+		// A FIELD CELL NEVER SOUNDS ON THE BEGIN EDGE, and the placement below sounds instead. The edge is
+		// per INSTANCE, which is wrong twice over here: a field is ONE event however many tiles it covers,
+		// and a cell streamed in was already alight - replaying its ignition sound is the audible half of
+		// replaying its ignition frames. The edge also cannot fire for an instance whose delay is 0, which
+		// the first cell of a wall always has, so the placement could not rely on it either way.
+		fx.silent = true;
+		// A PLACED cell waits out its share of the authored ripple; a streamed-in one is already burning
+		// and enters at the loop phase age_ms implies. Note the two set DIFFERENT fields: the ripple is a
+		// start_delay counted down from elapsed 0, the phase is elapsed itself.
+		fx.start_delay = placed_now ? layer.position.jitter.delay_of(placed_before, m_rng) : 0.0;
+		fx.elapsed = holds && !placed_now ? stage_start + phase : 0.0;
+		if (voice_effect.empty())
+		{
+			voice_effect = layer.effect;
+		}
+		m_live.push_back(fx);
+		++laid;
+	}
+	if (laid == 0)
+	{
+		log::warning("ground field cell {} of spell '{}' composed nothing - the spell authors no impact "
+		             "layer a field can hold", cell_id, spell_id);
+		return;
+	}
+	// ONE SOUND FOR THE WHOLE PLACEMENT, raised HERE rather than left to the per-instance begin edge (see
+	// live_fx::silent). It is the only audio a field gets: the cast that places one resolves with an EMPTY
+	// beat schedule (the cells are the picture, not the beats), so play_volley never runs and its launch
+	// sound never fires.
+	if (placed_now && placed_before == 0)
+	{
+		emit_sound(sound_bindings::spell_impact(spell_id), world_x, world_y);
+		emit_sound(sound_bindings::effect_voice(voice_effect), world_x, world_y);
+	}
+	// AND THE FIELD'S LOOP: ONE per field, not per cell (spells.md 4.82). It starts with whichever of the
+	// field's cells this client sees FIRST, which is not necessarily the placement - a field placed out of
+	// sight joins its crackle mid-flame when it streams in, exactly as its art joins the loop mid-cycle -
+	// and every cell that arrives after it re-centres the voice.
+	if (field_id != 0)
+	{
+		if (!m_field_loops.contains(field_id) && m_sound_hooks.start_loop)
+		{
+			const std::string_view loop_sound = sound_bindings::spell_field_loop(spell_id);
+			if (!loop_sound.empty())
+			{
+				const sound_loop loop = m_sound_hooks.start_loop(loop_sound, world_x, world_y);
+				if (loop != no_sound_loop)
+				{
+					m_field_loops.emplace(field_id, loop);
+#ifdef DEF_CLAUDE_TESTING
+					journal_record(journal_channel::audio_sound, "field_loop", [&](journal_fields& fields)
+					{
+						fields.add("action", "start")
+							.add("field", field_id)
+							.add("sound", loop_sound)
+							.add("streamed_in", !placed_now);
+					});
+#endif
+				}
 			}
 		}
-		// WHAT THE BURST WAITS FOR. A beam supplies the group's timing only when the beam is the ONLY thing
-		// the cast throws, which is true of all three lightning spells today and is not a property of the
-		// schema. Author a spell that strikes AND flies a real projectile and the old group-wide answer
-		// handed the bolt's contact time (about 0.07 s) to every layer in the group, so the burst went off
-		// while its own missile was still most of a flight from landing - and the light went with it,
-		// because an impact's light follows its own art. When something IS in the air, the burst waits for
-		// the last of its causes to arrive instead.
-		double impact_wait = arrival;
-		if (group_has_beam)
+		refresh_field_loop(field_id);
+	}
+	for (const std::uint32_t previous : adopted_from)
+	{
+		refresh_field_loop(previous);
+	}
+}
+
+void spell_player::retire_field_cell(std::uint32_t cell_id, bool play_outro)
+{
+	if (cell_id == 0)
+	{
+		return;
+	}
+	// WHICH FIELD THIS CELL BELONGED TO, read before the cell stops answering to its key: that field's voice
+	// is re-asked afterwards whichever way the cell goes, and a field that just lost its last cell stops
+	// crackling (spells.md 4.82). That includes a field walking OUT of view, whose loop starts again when
+	// its cells stream back in.
+	std::uint32_t field_id = 0;
+	for (const live_fx& fx : m_live)
+	{
+		if (fx.field_cell_id == cell_id)
 		{
-			impact_wait = flying.empty() ? contact_seconds : std::max(contact_seconds, arrival);
+			field_id = fx.field_id;
+			break;
 		}
-		for (const effect_layer* layer : flying)
+	}
+	if (!play_outro)
+	{
+		// IT LEFT OUR INTEREST AREA, IT DID NOT DIE. Dropping it on the spot is the whole point of the
+		// vanish carrying a reason: playing the closing stage here would show a wall dying while it is
+		// still burning three tiles behind us, and the next step back would re-stream it alive again.
+		std::erase_if(m_live, [cell_id](const live_fx& fx) { return fx.field_cell_id == cell_id; });
+		refresh_field_loop(field_id);
+		return;
+	}
+	for (live_fx& fx : m_live)
+	{
+		if (fx.field_cell_id != cell_id || fx.layer == nullptr)
 		{
-			const int order = static_cast<int>(layer - def.projectile.layers.data());
-			// a layer that spawns over its landing point launches from THERE, not from the caster
-			const bool overhead = layer->spawn_from == cast_anchor::target;
-			spawn_layer_instances(*layer, order, true, shot_dir, overhead ? shot_to_x : from_x,
-			                      overhead ? shot_to_y : from_y, shot_to_x, shot_to_y, arrival, delay,
-			                      launch_height);
+			continue;
 		}
-		// the impact is held back until its cause has arrived, in its start delay (a same-tile cast still
-		// shows the brief travel, because the travel timer has a floor)
-		bool shot_impact_sounded = false;
-		for (const effect_layer* layer : active_layers(def.impact, i, impact_pick))
+		// THE CELL IS GONE AS FAR AS THE SERVER IS CONCERNED. What is left is a dying sprite on its own
+		// clock, so it stops answering to the key: a second vanish must not cut it again, and
+		// has_field_cell must not claim the hazard is still there.
+		fx.field_cell_id = 0;
+		double stage_start = 0.0;
+		double cycle = 0.0;
+		if (!repeating_cycle(*fx.layer, stage_start, cycle))
 		{
-			const int order = static_cast<int>(layer - def.impact.layers.data());
-			// THE BOLT ITSELF STARTS AT ONCE; only what it CAUSES waits for it. They share a group, so
-			// without this the channel would be delayed by its own contact time - it would wait for an
-			// event that cannot happen until it has already been drawn.
-			const double layer_wait = layer->beam.enabled ? 0.0 : impact_wait;
-			// AND NO IMPACT CARRIES A FLIGHT - the 0.0 below is deliberate, not a placeholder. The whole
-			// wait is spent in the start delay on the same line, BEFORE the instance's life begins, so
-			// handing the same seconds over a second time as flight_seconds charged the wait twice. It did
-			// not move the art (an impact's sprite plays from its own life), it moved the LIGHT: both light
-			// paths held off until life passed flight_seconds, so every burst lit a whole flight time after
-			// it appeared, and a burst shorter than its flight - lightning's is 8 frames at 18 ms against a
-			// travel timer several times that - never lit at all. flight_seconds now means what its name
-			// says, a projectile's travel, and only a projectile reads it.
-			// the spell's impact voice goes to the first impact LAYER of this shot: a burst built from
-			// rock plus dust plus a flash is one landing, not three. A layer wanting its own voice binds
-			// it per effect instead (sound_bindings::effect_voice).
-			const std::string_view shot_sound = shot_impact_sounded ? std::string_view{} : impact_sound;
-			shot_impact_sounded = true;
-			spawn_layer_instances(*layer, order, false, shot_dir, from_x, from_y, shot_to_x, shot_to_y, 0.0,
-			                      delay + layer_wait, launch_height, shot_sound);
+			continue; // nothing holds, so it is already playing straight out to its end
 		}
+		const double life = fx.elapsed - fx.start_delay;
+		if (life <= stage_start)
+		{
+			fx.hold_override = 0.0; // still igniting: it goes straight from the opening stage to the last
+			continue;
+		}
+		// Cut the hold at the top of the loop it is CURRENTLY in, never mid-cycle - the same rule the
+		// authored hold obeys, so a fire always dies down from a complete burn rather than mid-flicker.
+		// At most one cycle of extra burn (0.56 s on the flame, 1.2 s on the cloud), and nothing is
+		// damaging by then: the server has already stopped ticking this cell.
+		const double into = life - stage_start;
+		const double cut = round_up_to_cycles(into, cycle);
+		if (fx.hold_override < 0.0 || cut < fx.hold_override)
+		{
+			fx.hold_override = cut;
+		}
+		// (a cell already PAST its repeating stage is left exactly as it is - it is dying already, and
+		// re-timing it would restart the death it is half way through)
+	}
+	refresh_field_loop(field_id);
+}
+
+#ifdef DEF_CLAUDE_TESTING
+int spell_player::layer_stage_at(const effect_layer& layer, double life, double hold_override,
+                                 bool& repeating) const
+{
+	repeating = false;
+	if (layer.plan.empty() || life < 0.0)
+	{
+		return -1;
+	}
+	double into = life;
+	int index = 0;
+	for (const playback_stage& stage : layer.plan)
+	{
+		const double seconds = stage.repeat && hold_override >= 0.0 ? hold_override : stage.seconds;
+		if (into >= seconds)
+		{
+			into -= seconds;
+			++index;
+			continue;
+		}
+		repeating = stage.repeat;
+		return index;
+	}
+	return -1; // past the end of the plan
+}
+
+std::vector<spell_player::field_cell_report> spell_player::field_cells() const
+{
+	std::vector<field_cell_report> out;
+	for (const live_fx& fx : m_live)
+	{
+		if (fx.field_cell_id == 0 || fx.layer == nullptr)
+		{
+			continue;
+		}
+		const double life = fx.elapsed - fx.start_delay;
+		field_cell_report row;
+		row.cell_id = fx.field_cell_id;
+		row.field_id = fx.field_id;
+		row.effect = fx.layer->effect;
+		row.tile_x = static_cast<int>(std::floor((fx.to_x + fx.off_x) / tile_pixels));
+		row.tile_y = static_cast<int>(std::floor((fx.to_y + fx.off_y) / tile_pixels));
+		// the SAME frame the draw picks, from the same walk - a readout that re-derived it could agree
+		// with the code and disagree with the screen
+		row.frame = layer_frame_at(*fx.layer, life, fx.hold_override).value_or(-1);
+		row.stage_index = layer_stage_at(*fx.layer, life, fx.hold_override, row.repeating);
+		row.life_seconds = life;
+		row.hold_seconds = fx.hold_override;
+		out.push_back(std::move(row));
+	}
+	return out;
+}
+#endif
+
+void spell_player::spawn_shot(const spell_def& def, int shot_index, hb::shared::game::direction dir,
+                              double from_x, double from_y, double shot_to_x, double shot_to_y, bool reaim,
+                              double delay, double launch_height, int proj_pick, int impact_pick,
+                              std::string_view impact_sound, std::string_view launch_sound,
+                              std::uint64_t cast_key, bool delay_is_arrival, bool server_owns_footprint)
+{
+	// re-time the flight for this shot's scattered distance so the missile speed stays constant, and face
+	// each missile along its own path (a wide spread would otherwise fly some missiles sideways)
+	const double shot_dist = std::hypot(shot_to_x - from_x, shot_to_y - from_y);
+	double shot_flight = std::max(min_flight_seconds, shot_dist / (def.speed_tiles * tile_pixels));
+	// THE OFFSET IS AN ARRIVAL, SO THE FLIGHT FILLS IT (spells.md 4.44). A wire beat states when the
+	// effect LANDS, and the server applies the damage at that same instant. Treating it as a start delay
+	// bills the distance TWICE - the shot waits out the offset and then flies its own travel on top - so
+	// a 9-tile bolt showed nothing for the offset, then a flight, then an impact a whole flight after the
+	// damage it was supposed to accompany.
+	//
+	// THE SPEED IS THE SERVER'S HERE, NOT THE AUTHORED ONE. `speed_tiles` and the server's per-tile ramp
+	// are two answers to one physical fact and they do not agree, so `arrival - speed_tiles flight` is a
+	// number that can land anywhere including before the cast. The deadline is the one the damage was
+	// computed from, so the picture is fitted to it: launch at zero, fly for exactly the offset, arrive as
+	// the beat lands. `speed_tiles` stays the authority for a local, display-only cast that has no beat.
+	//
+	// Only a shot that CROSSES THE GROUND can do this. Ice that appears over its own tile and drops has
+	// no travel to stretch, and starting it earlier would open the storm before the cast threw it - so it
+	// keeps the offset as its start, exactly as before.
+	const bool fit_flight_to_arrival = delay_is_arrival && travels_from_caster(def);
+	const double launch_delay = fit_flight_to_arrival ? 0.0 : delay;
+	if (fit_flight_to_arrival)
+	{
+		shot_flight = std::max(min_flight_seconds, delay);
+	}
+	// THIS SHOT'S OWN LAUNCH, for a spell 1999 voiced shot by shot (spells.md 4.82): heard FROM THE CASTER,
+	// volume and pan, at the moment this shot leaves. That moment is `launch_delay` - a local volley's
+	// stagger, a falling or striking beat's own offset, or zero on a travelling wire beat whose flight is
+	// fitted to its arrival, where every shot leaves at the resolve together and the per-sound cap folds
+	// them.
+	emit_sound_after(launch_sound, launch_delay, from_x, from_y);
+	const hb::shared::game::direction shot_dir =
+		reaim ? hb::shared::game::direction_to(static_cast<int>(from_x), static_cast<int>(from_y),
+		                                       static_cast<int>(shot_to_x), static_cast<int>(shot_to_y))
+		      : dir;
+	// active_layers hands back pointers INTO the group, so the pointer offset is the authored index -
+	// which the world pass uses to draw a multi-layer impact in the order spells.json lists it.
+	const std::vector<const effect_layer*> flying = active_layers(def.projectile, shot_index, proj_pick);
+	// NOTHING IN THE AIR MEANS NOTHING TO WAIT FOR (spells.md 4.51). `arrival` is how long the impact
+	// holds off for its OWN CAUSE to reach the ground, so a spell that puts nothing in the air has no
+	// cause and no wait: its burst is due the instant the beat says so. Seeding this with shot_flight
+	// billed the cast DISTANCE to a spell with nothing crossing it - a heal cast seven tiles away held
+	// its own burst back past the beat the server had already applied the healing on, and the further
+	// it was cast the later it looked.
+	//
+	// THAT WAS BEING DODGED IN THE DATA and it is fixed here instead. Authoring an absurd `speed_tiles`
+	// (500) collapses the distance under min_flight_seconds, which is why 42 of the 51 non-travelling
+	// entries carry that number - but it still left a 50 ms residue, and it needed every entry to opt
+	// in one at a time, so a spell arriving unconverted arrived carrying the bug. The cause is one line
+	// and it is this one; the data now states nothing about a flight it does not have.
+	//
+	// A FALLING projectile still arrives when it LANDS, and its fall runs on its own clock rather than
+	// the cast distance - so arrival is the longer of the two. Without this the shatter would play on
+	// the ground while the ice that causes it was still in the air above.
+	double arrival = flying.empty() ? 0.0 : shot_flight;
+	for (const effect_layer* layer : flying)
+	{
+		arrival = std::max(arrival, layer->fall_seconds);
+	}
+	// WHEN THE IMPACT GOES OFF, and it is not the same question as when a projectile lands.
+	//
+	// An impact used to be given a flight to wait out AND a start delay that already contained it, so
+	// it waited out both - delay + 2x arrival, invisible on a short cast and wrong everywhere. The
+	// delay is now the only place the wait lives and an impact is handed no flight at all, so the
+	// question below is purely "how long is the delay" (see the impact spawn).
+	//
+	// A BEAM MAKES IT WORSE, because a bolt does not fly at all: shot_flight is distance over
+	// projectile speed, a number about nothing here. A strike arrives when its leader reaches the
+	// ground and the return stroke begins - the end of the flicker phase. Measured off a recording, the
+	// burst was landing during the leader and was already gone by the time the channel reached full
+	// brightness (user: "the impact effect needs to happen during impact").
+	//
+	// So a beam's impact carries NO flight and puts the whole wait in the delay, which places it on
+	// contact exactly once.
+	// THE BEAM IS IN THE IMPACT GROUP, not the projectile one - a bolt does not travel, it strikes, so
+	// spells.json authors it alongside the burst it causes (see "lightning"). Looking for it among the
+	// flying layers found nothing, which is why timing it off them changed nothing at all.
+	double contact_seconds = 0.0;
+	bool group_has_beam = false;
+	for (const effect_layer* layer : active_layers(def.impact, shot_index, impact_pick))
+	{
+		if (layer->beam.enabled)
+		{
+			contact_seconds = layer->beam.flicker_seconds * layer->beam.flashes;
+			group_has_beam = true;
+			break;
+		}
+	}
+	// WHAT THE BURST WAITS FOR. A beam supplies the group's timing only when the beam is the ONLY thing
+	// the cast throws, which is true of all three lightning spells today and is not a property of the
+	// schema. Author a spell that strikes AND flies a real projectile and the old group-wide answer
+	// handed the bolt's contact time (about 0.07 s) to every layer in the group, so the burst went off
+	// while its own missile was still most of a flight from landing - and the light went with it,
+	// because an impact's light follows its own art. When something IS in the air, the burst waits for
+	// the last of its causes to arrive instead.
+	double impact_wait = arrival;
+	if (group_has_beam)
+	{
+		impact_wait = flying.empty() ? contact_seconds : std::max(contact_seconds, arrival);
+	}
+#ifdef DEF_CLAUDE_TESTING
+	// THE WHOLE OF A SHOT'S TIMING, IN ONE LINE, because every timing fault this function has had was
+	// invisible from outside it. `cast_beat` reports the deadline the server set and `spell_shot`
+	// reports where a shot lands, but what the shot then DID with that deadline could only be inferred
+	// from a recording - which is how a phantom flight billed to spells with nothing in the air
+	// survived across 51 entries, and how it then got worked around in the data rather than fixed.
+	//
+	// Read it as three numbers that must agree: `deadline_ms` is what came in, `airborne_ms` is how long
+	// the burst waits for its own cause to reach the ground (0 when nothing is in the air, the authored
+	// fall when something drops, the fitted flight when something crosses the gap), and `impact_at_ms`
+	// is when the burst actually fires measured from the cast. On a wire beat impact_at_ms is what has
+	// to equal deadline_ms for the picture and the damage to coincide.
+	//
+	// NOT `arrival_ms`, deliberately, though that is the variable's name: `cast_beat` already publishes
+	// an `arrival_ms` and it is the SERVER's deadline, which appears here as `deadline_ms`. The two rows
+	// sit next to each other in a drain, so one name carrying two meanings would be read wrong on sight.
+	journal_record(journal_channel::visual_effect, "shot_timing", [&](journal_fields& fields)
+	{
+		fields.add("id", def.id)
+			.add("shot", shot_index)
+			.add("flying", static_cast<int>(flying.size()))
+			.add("beat", delay_is_arrival)
+			.add("deadline_ms", delay * ms_per_second)
+			.add("airborne_ms", arrival * ms_per_second)
+			.add("impact_at_ms", (launch_delay + impact_wait) * ms_per_second);
+	});
+#endif
+	for (const effect_layer* layer : flying)
+	{
+		const int order = static_cast<int>(layer - def.projectile.layers.data());
+		// a layer that spawns over its landing point launches from THERE, not from the caster
+		const bool overhead = layer->spawn_from == cast_anchor::target;
+		spawn_layer_instances(*layer, order, true, shot_dir, overhead ? shot_to_x : from_x,
+		                      overhead ? shot_to_y : from_y, shot_to_x, shot_to_y, arrival, launch_delay,
+		                      launch_height, {}, server_owns_footprint);
+	}
+	// the impact is held back until its cause has arrived, in its start delay (a same-tile cast still
+	// shows the brief travel, because the travel timer has a floor)
+	// WHICH LAYER CARRIES THE IMPACT VOICE: the first that waits for its cause, not a beam. A beam starts at
+	// once because it IS the cause, and a voice riding it put a strike's landing at the moment the leader
+	// left the sky - unheard only while nothing that began at once could sound (spells.md 4.82). A group of
+	// nothing but beams still voices its first. Picked from the SAME list the loop walks: a `random` group
+	// re-rolls on every active_layers call, so a second call could name a layer this shot never lays.
+	const std::vector<const effect_layer*> impact_layers = active_layers(def.impact, shot_index, impact_pick);
+	const auto waits = std::find_if(impact_layers.begin(), impact_layers.end(), [](const effect_layer* layer)
+	                                { return !layer->beam.enabled && layer_spawns(*layer); });
+	const effect_layer* impact_voice_layer =
+		waits != impact_layers.end() ? *waits : (impact_layers.empty() ? nullptr : impact_layers.front());
+	for (const effect_layer* layer : impact_layers)
+	{
+		const int order = static_cast<int>(layer - def.impact.layers.data());
+		// THE BOLT ITSELF STARTS AT ONCE; only what it CAUSES waits for it. They share a group, so
+		// without this the channel would be delayed by its own contact time - it would wait for an
+		// event that cannot happen until it has already been drawn.
+		const double layer_wait = layer->beam.enabled ? 0.0 : impact_wait;
+		// AND NO IMPACT CARRIES A FLIGHT - the 0.0 below is deliberate, not a placeholder. The whole
+		// wait is spent in the start delay on the same line, BEFORE the instance's life begins, so
+		// handing the same seconds over a second time as flight_seconds charged the wait twice. It did
+		// not move the art (an impact's sprite plays from its own life), it moved the LIGHT: both light
+		// paths held off until life passed flight_seconds, so every burst lit a whole flight time after
+		// it appeared, and a burst shorter than its flight - lightning's is 8 frames at 18 ms against a
+		// travel timer several times that - never lit at all. flight_seconds now means what its name
+		// says, a projectile's travel, and only a projectile reads it.
+		// the spell's impact voice goes to ONE impact layer of this shot (impact_voice_layer, above): a
+		// burst built from rock plus dust plus a flash is one landing, not three. A layer wanting its own
+		// voice binds it per effect instead (sound_bindings::effect_voice).
+		const std::string_view shot_sound = layer == impact_voice_layer ? impact_sound : std::string_view{};
+		spawn_layer_instances(*layer, order, false, shot_dir, from_x, from_y, shot_to_x, shot_to_y, 0.0,
+		                      launch_delay + layer_wait, launch_height, shot_sound,
+		                      server_owns_footprint, cast_key);
 	}
 }
 
 void spell_player::update(double step_seconds)
 {
+	// the coincidence window's clock, and the landings that have aged out of it (emit_impact_sound)
+	m_clock_seconds += step_seconds;
+	std::erase_if(m_recent_impact_sounds, [this](const recent_impact_sound& recent)
+	              { return m_clock_seconds - recent.at_seconds > coincident_impact_window_seconds; });
+	// the launches queued behind a volley's stagger go first, so a shot is heard leaving on the same frame
+	// its begin edge below lets it appear
+	for (pending_sound& pending : m_pending_sounds)
+	{
+		pending.seconds_left -= step_seconds;
+		if (pending.seconds_left <= 0.0)
+		{
+			emit_sound(pending.sound_id, pending.world_x, pending.world_y);
+		}
+	}
+	std::erase_if(m_pending_sounds, [](const pending_sound& pending) { return pending.seconds_left <= 0.0; });
 	for (live_fx& fx : m_live)
 	{
-		const bool was_waiting = fx.elapsed < fx.start_delay;
 		fx.elapsed += step_seconds;
 		// A layer BEGINS here, not at cast: an impact is held back by start_delay until whatever causes
 		// it has arrived, and a volley staggers its shots. Sounding it on this edge is what makes an
 		// impact land with the burst rather than with the cast that will eventually produce it.
-		if (was_waiting && fx.elapsed >= fx.start_delay)
+		//
+		// ONCE, ON A FLAG (live_fx::begun). The test used to be "waiting before this step and not after
+		// it", which an instance spawned with no delay never satisfies - so nothing that began at once
+		// ever sounded, and every spell without a projectile was silent (spells.md 4.82).
+		if (!fx.begun && fx.elapsed >= fx.start_delay)
 		{
-			double ground_x = 0.0;
-			double ground_y = 0.0;
-			instance_ground(fx, 0.0, ground_x, ground_y);
-			emit_sound(sound_bindings::effect_voice(fx.layer->effect), ground_x, ground_y);
-			if (!fx.is_projectile)
+			fx.begun = true;
+			if (!fx.silent)
 			{
-				emit_sound(fx.impact_sound, ground_x, ground_y);
+				double ground_x = 0.0;
+				double ground_y = 0.0;
+				instance_ground(fx, 0.0, ground_x, ground_y);
+				emit_sound(sound_bindings::effect_voice(fx.layer->effect), ground_x, ground_y);
+				if (!fx.is_projectile)
+				{
+					emit_impact_sound(fx, ground_x, ground_y);
+				}
 			}
 		}
 		// the bolt's channel, rebuilt here so it exists before ANYTHING reads it - the light declaration
 		// runs before the draw, and used to find no geometry at all
 		rebuild_bolt_geometry(fx, fx.elapsed - fx.start_delay);
 	}
-	std::erase_if(m_live, [this](const live_fx& fx)
+	// A FIELD CELL CAN BURN OUT ON ITS OWN CLOCK - its hold was sized from the wire's remaining_ms - before
+	// any vanish names it, so whether a field still burns is re-asked whenever a cell goes this way.
+	bool field_cell_expired = false;
+	std::erase_if(m_live, [this, &field_cell_expired](const live_fx& fx)
 	{
-		if (fx.layer == nullptr)
+		bool finished = true;
+		if (fx.layer != nullptr)
 		{
-			return true;
+			const double life = fx.elapsed - fx.start_delay;
+			const double lifetime =
+				fx.is_projectile ? fx.flight_seconds : layer_total_seconds(*fx.layer, fx.hold_override);
+			finished = life >= lifetime;
 		}
-		const double life = fx.elapsed - fx.start_delay;
-		const double lifetime = fx.is_projectile ? fx.flight_seconds : layer_total_seconds(*fx.layer);
-		return life >= lifetime;
+		if (finished && fx.field_cell_id != 0)
+		{
+			field_cell_expired = true;
+		}
+		return finished;
 	});
+	if (field_cell_expired)
+	{
+		std::vector<std::uint32_t> fields;
+		fields.reserve(m_field_loops.size());
+		for (const auto& entry : m_field_loops)
+		{
+			fields.push_back(entry.first);
+		}
+		for (const std::uint32_t field_id : fields)
+		{
+			refresh_field_loop(field_id);
+		}
+	}
+}
+
+void spell_player::clear()
+{
+	m_live.clear();
+	m_pending_sounds.clear();
+	m_recent_impact_sounds.clear();
+	if (m_sound_hooks.stop_loop)
+	{
+		for (const auto& entry : m_field_loops)
+		{
+			m_sound_hooks.stop_loop(entry.second);
+		}
+	}
+	m_field_loops.clear();
+}
+
+void spell_player::emit_impact_sound(const live_fx& fx, double world_x, double world_y)
+{
+	if (fx.impact_sound.empty())
+	{
+		return;
+	}
+	if (fx.cast_key != 0)
+	{
+		const auto landing = std::find_if(
+			m_recent_impact_sounds.begin(), m_recent_impact_sounds.end(), [&](const recent_impact_sound& recent)
+			{ return recent.cast_key == fx.cast_key && recent.sound_id == fx.impact_sound; });
+		if (landing != m_recent_impact_sounds.end())
+		{
+			// THE SAME LANDING TO THE EAR: fold it into the copy already sounding, and CHAIN the window from
+			// here, so a cluster whose strikes land a ramp step apart folds whole instead of re-sounding on
+			// every other step.
+			landing->at_seconds = m_clock_seconds;
+#ifdef DEF_CLAUDE_TESTING
+			journal_record(journal_channel::audio_sound, "impact_folded", [&](journal_fields& fields)
+			{
+				fields.add("id", fx.impact_sound).add("cast", fx.cast_key);
+			});
+#endif
+			return;
+		}
+		m_recent_impact_sounds.push_back(recent_impact_sound{fx.cast_key, fx.impact_sound, m_clock_seconds});
+	}
+	// A LATER LANDING SOUNDS ON ITS OWN, and restarts the oldest copy when the sound is at its cap: 1999
+	// restarted a busy buffer rather than dropping the new trigger, which is what kept every strike of a
+	// sequence audible (sound_overlap).
+	emit_sound(fx.impact_sound, world_x, world_y, sound_overlap::restart_oldest_at_cap);
+}
+
+void spell_player::emit_sound_after(std::string_view sound_id, double delay_seconds, double world_x,
+                                    double world_y)
+{
+	if (sound_id.empty())
+	{
+		return;
+	}
+	if (delay_seconds <= 0.0)
+	{
+		emit_sound(sound_id, world_x, world_y);
+		return;
+	}
+	m_pending_sounds.push_back(pending_sound{delay_seconds, std::string{sound_id}, world_x, world_y});
+}
+
+void spell_player::refresh_field_loop(std::uint32_t field_id)
+{
+	const auto found = m_field_loops.find(field_id);
+	if (found == m_field_loops.end())
+	{
+		return; // this field never started one (it binds no loop, or the mixer had nothing to give)
+	}
+	double sum_x = 0.0;
+	double sum_y = 0.0;
+	int alight = 0;
+	for (const live_fx& fx : m_live)
+	{
+		// a RETIRED cell dropped its key and is only a dying sprite now - its field no longer burns there
+		if (fx.field_id == field_id && fx.field_cell_id != 0)
+		{
+			sum_x += fx.to_x;
+			sum_y += fx.to_y;
+			++alight;
+		}
+	}
+	if (alight == 0)
+	{
+		if (m_sound_hooks.stop_loop)
+		{
+			m_sound_hooks.stop_loop(found->second);
+		}
+#ifdef DEF_CLAUDE_TESTING
+		journal_record(journal_channel::audio_sound, "field_loop", [&](journal_fields& fields)
+		{
+			fields.add("action", "stop").add("field", field_id);
+		});
+#endif
+		m_field_loops.erase(found);
+		return;
+	}
+	if (m_sound_hooks.move_loop)
+	{
+		m_sound_hooks.move_loop(found->second, sum_x / alight, sum_y / alight);
+	}
 }
 
 int spell_player::world_sprite_order(std::size_t index) const
@@ -1785,13 +2738,13 @@ bool spell_player::world_sprite_light(std::size_t index, light_emitter& out) con
 		double fade = 0.0;
 		if (beam_life < leader_end)
 		{
-			fade = b.leader_alpha; // the channel gropes downward, dim
+			fade = b.look.leader_alpha; // the channel gropes downward, dim
 		}
 		else if (beam_life < surge_end && b.surge_seconds > 0.0)
 		{
 			// contact: the return stroke climbs the channel and everything it passes snaps to full
-			fade = b.leader_alpha
-			       + (1.0 - b.leader_alpha) * ((beam_life - leader_end) / b.surge_seconds);
+			fade = b.look.leader_alpha
+			       + (1.0 - b.look.leader_alpha) * ((beam_life - leader_end) / b.surge_seconds);
 		}
 		else if (beam_life < hold_end)
 		{
@@ -1830,14 +2783,14 @@ bool spell_player::world_sprite_light(std::size_t index, light_emitter& out) con
 		// across against master's 200 px cap, and a band that wide over a bolt's whole length whites out
 		// the screen (user, with a capture). A pool's radius and a ribbon's half-width are not the same
 		// quantity and must not share a number.
-		out.radius = std::max(fx.layer->beam.glow_width * beam_light_width_gain, beam_min_channel_half_width);
+		out.radius = std::max(fx.layer->beam.look.glow_width * beam_light_width_gain, beam_min_channel_half_width);
 		// but never wider than the run it lights, or a short fork becomes a blob bigger than the branch
 		// that cast it
 		out.radius = std::min({out.radius, max_beam_light_width,
 		                       std::max(channel_length * max_beam_light_width_per_length,
 		                                beam_min_channel_half_width)});
 		out.radius_y = out.radius;
-		out.tint = fx.layer->beam.glow; // the channel's own glow colour, not the white-hot core
+		out.tint = fx.layer->beam.look.glow; // the channel's own glow colour, not the white-hot core
 		// PATH_LIGHT IS THE SPELL'S OWN KNOB, and it is already authored - Lightning says 2.0. It carries
 		// the channel's brightness rather than the light block's gain, because a procedural bolt has no
 		// effects.json entry for a gain to have come from in the first place.
@@ -1869,7 +2822,7 @@ bool spell_player::world_sprite_light(std::size_t index, light_emitter& out) con
 	}
 	else
 	{
-		const std::optional<int> at = layer_frame_at(*fx.layer, life);
+		const std::optional<int> at = layer_frame_at(*fx.layer, life, fx.hold_override);
 		if (!at)
 		{
 			return false; // its window is over; the sprite is gone and so is its light
@@ -1947,7 +2900,7 @@ void spell_player::draw_world_light(std::size_t index, renderer& target, const c
 	}
 	else
 	{
-		const std::optional<int> at = layer_frame_at(*fx.layer, life);
+		const std::optional<int> at = layer_frame_at(*fx.layer, life, fx.hold_override);
 		if (!at)
 		{
 			return;
@@ -1998,7 +2951,7 @@ void spell_player::draw_world_sprite(std::size_t index, renderer& target, const 
 	}
 	else
 	{
-		const std::optional<int> frame = layer_frame_at(layer, life);
+		const std::optional<int> frame = layer_frame_at(layer, life, fx.hold_override);
 		if (!frame)
 		{
 			return; // burst finished (retired this frame by update)
@@ -2064,7 +3017,7 @@ void spell_player::draw_world_shadow(std::size_t index, renderer& target, const 
 	}
 	else
 	{
-		const std::optional<int> frame = layer_frame_at(layer, life);
+		const std::optional<int> frame = layer_frame_at(layer, life, fx.hold_override);
 		if (!frame)
 		{
 			return;

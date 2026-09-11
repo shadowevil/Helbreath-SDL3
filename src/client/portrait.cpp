@@ -9,7 +9,6 @@
 #include "shared/game/item.h"
 
 #include <cmath>
-#include <format>
 
 namespace hb::client
 {

@@ -19,6 +19,7 @@
 
 #include <chrono>
 #include <optional>
+#include <cstdlib>
 #include <string>
 #include <thread>
 #include <vector>
@@ -78,13 +79,20 @@ std::optional<response_type> request(connection& conn, const request_type& outgo
 	return std::nullopt;
 }
 
-int run_probe(const std::string& login_host, const std::string& account, const std::string& password,
-              const std::string& character)
+// THE LOGIN PORT IS AN ARGUMENT, NOT A CONSTANT, and that is the whole point of the parameter.
+// It defaulted to hb::shared::net::login_server_port (18100) - the port the DEV PAIR holds - so this
+// probe could not be pointed anywhere else, and handoff_verify.ps1 could not run beside the running
+// dev servers. It did not fail cleanly either: on 2026-09-09 its own servers died with winsock 10048
+// and the probe then walked into the LIVE world, creating 'probehero' and entering the real map
+// (worldserver.log, 23:58:51). A test that silently retargets production is worse than one that
+// refuses to start. See design/bugs/0011 - the same defect, now fixed in all three scripts.
+int run_probe(const std::string& login_host, std::uint16_t login_port, const std::string& account,
+              const std::string& password, const std::string& character)
 {
-	auto login = connect_to(login_host, login_server_port);
+	auto login = connect_to(login_host, login_port);
 	if (!login.has_value())
 	{
-		hb::log::error("probe: cannot connect to login server at {}:{}", login_host, login_server_port);
+		hb::log::error("probe: cannot connect to login server at {}:{}", login_host, login_port);
 		return 1;
 	}
 
@@ -202,17 +210,31 @@ int main(int argc, char** argv)
 	std::string account = "probe";
 	std::string password = "probe123";
 	std::string character = "probehero";
+	std::uint16_t login_port = login_server_port;
 	if (argc > 1) login_host = argv[1];
 	if (argc > 2) account = argv[2];
 	if (argc > 3) password = argv[3];
 	if (argc > 4) character = argv[4];
+	// argv[5] is the login PORT. Appended rather than inserted so every existing call site keeps
+	// working unchanged, and it still DEFAULTS to the shared constant - so a caller that does not
+	// care behaves exactly as before, while a test harness can aim at its own isolated stack.
+	if (argc > 5)
+	{
+		const int parsed = std::atoi(argv[5]);
+		if (parsed <= 0 || parsed > 65535)
+		{
+			hb::log::error("probe: login port '{}' is not a port", argv[5]);
+			return 1;
+		}
+		login_port = static_cast<std::uint16_t>(parsed);
+	}
 
 	if (!hb::shared::net::tcp_socket::startup())
 	{
 		hb::log::error("probe: socket startup failed");
 		return 1;
 	}
-	const int code = run_probe(login_host, account, password, character);
+	const int code = run_probe(login_host, login_port, account, password, character);
 	hb::shared::net::tcp_socket::shutdown();
 	return code;
 #endif

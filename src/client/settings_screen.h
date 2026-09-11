@@ -8,9 +8,7 @@
 
 #include "shared/util/claude_testing.h"
 
-#include <array>
 #include <cstddef>
-#include <cstdint>
 #include <memory>
 #include <string_view>
 #include <utility>

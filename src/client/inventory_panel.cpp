@@ -6,11 +6,11 @@
 #include "font_cache.h"
 #include "item_text.h"
 #include "screen.h"
+#include "tooltip_style.h"
 
 #include "shared/game/item.h" // sex_can_wear (red restriction line)
 
 #include <algorithm>
-#include <cmath>
 #include <cstddef>
 #include <string>
 #include <vector>
@@ -22,89 +22,12 @@ namespace
 
 constexpr int view_height = 480; // the in-game UI view is 480 tall; its width fills the window
 
-// the item tooltip is deliberately minimal: a thin-bordered dark strip (no full panel chrome) with compact
-// text - the name, a stat block, and a smaller, lightly-greyed description. Sizes are in logical pixels; the
-// text is drawn at a post-scale off the body fonts, each baked at exactly that density (bind_tooltip_fonts),
-// so a post-scale above or below 1.0 is equally crisp - it is the atlas density that decides sharpness here,
-// not the direction of the scale.
-
-// The whole tooltip is enlarged by this factor: the original metrics were hard to read at 100% UI scale.
-// EVERY metric that defines the content box moves together - the three text post-scales AND the paddings,
-// gaps and column widths - so the block grows uniformly. Scaling only the text would leave the description
-// wrapping in an unchanged column, which makes the tooltip taller and narrower rather than more readable.
-// The two survivors are called out at their own lines below.
-constexpr float tooltip_readability_scale = 1.25f;
-constexpr float tooltip_metric_rounding = 0.5f; // round-to-nearest for the integer metrics below
-
-// The integer metrics are enlarged at COMPILE time (every result below is a constant), so the enlargement
-// costs nothing per frame and the base value each one came from stays readable in the source.
-constexpr int enlarged_metric(int base)
-{
-	return static_cast<int>(static_cast<float>(base) * tooltip_readability_scale + tooltip_metric_rounding);
-}
-
-constexpr float tooltip_name_scale = 0.82f * tooltip_readability_scale; // the name (white, bold): 1.025
-constexpr float tooltip_stat_scale = 0.74f * tooltip_readability_scale; // the stat rows: 0.925
-constexpr float tooltip_desc_scale = 0.72f * tooltip_readability_scale; // the description, smallest: 0.90
-constexpr int tooltip_pad_x = enlarged_metric(8);               // horizontal inner padding: 10
-constexpr int tooltip_pad_y = enlarged_metric(6);               // vertical inner padding (top + bottom): 8
-constexpr int tooltip_section_gap = enlarged_metric(4);         // gap between name / stats / description: 5
-constexpr int tooltip_stat_gap = enlarged_metric(16);           // min gap type-subtype (left) to material (right): 20
-constexpr int tooltip_desc_wrap = enlarged_metric(170);         // description column width (logical display px): 213
-constexpr int tooltip_max_content_width = enlarged_metric(240); // overall content cap (logical display px): 300
-// NOT enlarged: this is the clearance the CURSOR needs, not a property of the tooltip. Growing it would
-// push the box further from the pointer for no reason and clamp it against the view edge sooner.
-constexpr int tooltip_cursor_offset = 16; // offset from the cursor so the pointer never covers the text
-// NOT enlarged: the radius is chrome, so moving it changes the LOOK rather than the size, and it is the
-// same 4 the settings hint tooltip rounds its identical backing by (content_box.cpp).
-constexpr int tooltip_corner_radius = 4; // rounded-corner radius
-constexpr color tooltip_fill_color{18, 16, 15, 230};      // ~90% opaque dark backing
-constexpr color tooltip_border_color{150, 138, 116, 245}; // thin warm-grey rounded border
-constexpr color tooltip_divider_color{96, 90, 78, 255};   // the rule between the stats and the description
-constexpr color tooltip_name_color{245, 245, 245, 255};   // white item name
-constexpr color tooltip_stat_color{200, 200, 205, 255};   // light grey item stats (type / material / equip)
-constexpr color tooltip_effect_color{150, 210, 150, 255}; // soft green use-effect line (reads as beneficial)
-constexpr color tooltip_restriction_color{224, 96, 84, 255}; // red: a restriction the current player VIOLATES
-constexpr color tooltip_desc_color{162, 162, 165, 255};   // readable grey description (dark but legible)
+// The item tooltip's LOOK is the shared one - tooltip_style.h owns every colour, padding, radius and
+// post-scale, because the spell book draws the same strip at the same numbers (design/plans/spells.md
+// 4.28). What stays here is what is ITEM-specific: which rows exist, in what order, and what they say.
 
 // the rounded chrome (fill_rounded_rect / stroke_rounded_rect) is the SHARED kit helper in content_box.h -
 // the settings hint tooltip draws the same backing, so it lives in one place rather than per surface
-
-// The three text atlases the tooltip draws with - the same faces and logical sizes as the pinned screen
-// bindings, but each baked at the density its rows are ACTUALLY drawn at.
-struct tooltip_fonts
-{
-	font& name;
-	font& stat;
-	font& desc;
-};
-
-// Binds the three, each at the dialog UI scale times that block's own post-scale. A glyph atlas is
-// NEAREST-sampled, so text is only crisp where the bake density equals the draw density: these rows are
-// drawn inside the UI-scale scope AND then post-scaled by draw_text_scaled, so their true draw density is
-// the product - a density no pinned binding covers, and one nothing has ever baked for them before.
-//
-// The logical HEIGHT stays whatever the pinned faces use (asked of them rather than restated), and the
-// post-scales stay on the draw calls, so every measurement below is unchanged: font_cache reports metrics
-// in LOGICAL units and a TrueType advance is exactly linear in the bake size, so the same face at the same
-// logical height measures the same at any density. Only sharpness moves.
-//
-// Bound in TWO passes deliberately. font_cache::at hands back a reference that only a LATER lookup which
-// misses (and evicts) could invalidate; the first pass bakes anything missing, so the second pass is all
-// hits, and a hit never inserts. (Even the first pass is safe - max_lazy_font_atlases is far above the
-// three sizes in flight and eviction takes the COLDEST entry - but the second pass makes it structural
-// rather than a fact about the cap.) Nothing here outlives this draw, per font_cache.h.
-tooltip_fonts bind_tooltip_fonts(screen_context& ctx, float ui_scale)
-{
-	const float name_height = ctx.font_bold.get_pixel_height();
-	const float body_height = ctx.font_regular.get_pixel_height();
-	static_cast<void>(ctx.fonts.at(font_face::body_bold, name_height, ui_scale * tooltip_name_scale));
-	static_cast<void>(ctx.fonts.at(font_face::body, body_height, ui_scale * tooltip_stat_scale));
-	static_cast<void>(ctx.fonts.at(font_face::body, body_height, ui_scale * tooltip_desc_scale));
-	return tooltip_fonts{ctx.fonts.at(font_face::body_bold, name_height, ui_scale * tooltip_name_scale),
-	                     ctx.fonts.at(font_face::body, body_height, ui_scale * tooltip_stat_scale),
-	                     ctx.fonts.at(font_face::body, body_height, ui_scale * tooltip_desc_scale)};
-}
 
 // Draws the held item's tooltip - a minimal rounded strip (90% backing + 1px border, no panel chrome) - at
 // the cursor, clamped to the UI view. The manager draws this pass inside the owning window's UI scale about
@@ -114,14 +37,17 @@ tooltip_fonts bind_tooltip_fonts(screen_context& ctx, float ui_scale)
 void draw_item_tooltip(renderer& target, screen_context& ctx, const panel_item& item)
 {
 	const float overlay_scale = target.active_ui_scale();
-	const tooltip_fonts faces = bind_tooltip_fonts(ctx, overlay_scale);
+	// the item's ONE deviation from the spell tooltip's binding: the name is the bold BODY face, which
+	// has a real weight to carry the hierarchy (tooltip_style.h)
+	const tooltip_style::fonts faces =
+		tooltip_style::bind_fonts(ctx, overlay_scale, font_face::body_bold, tooltip_style::item_name_scale,
+	                              tooltip_style::item_stat_scale, tooltip_style::item_desc_scale);
 	font& name_font = faces.name;
 	font& stat_font = faces.stat;
 	font& body_font = faces.desc;
 	const auto scaled_w = [](font& f, std::string_view text, float scale)
-	{ return static_cast<int>(std::lround(static_cast<float>(f.measure_text(text)) * scale)); };
-	const auto scaled_h = [](font& f, float scale)
-	{ return static_cast<int>(std::lround(static_cast<float>(f.get_line_height()) * scale)); };
+	{ return tooltip_style::scaled_width(f, text, scale); };
+	const auto scaled_h = [](font& f, float scale) { return tooltip_style::scaled_height(f, scale); };
 
 	// localized stat strings (empty when the code is none/unknown); "type - subtype" collapses to whichever
 	// it has
@@ -168,7 +94,7 @@ void draw_item_tooltip(renderer& target, screen_context& ctx, const panel_item& 
 	}
 
 	// the description, wrapped to its display column + trimmed so every line shares the name's left edge
-	const int desc_wrap_width = static_cast<int>(static_cast<float>(tooltip_desc_wrap) / tooltip_desc_scale);
+	const int desc_wrap_width = static_cast<int>(static_cast<float>(tooltip_style::desc_wrap) / tooltip_style::item_desc_scale);
 	std::vector<std::string> lines =
 		display_desc.empty() ? std::vector<std::string>{} : body_font.wrap_text(display_desc, desc_wrap_width);
 	for (std::string& line : lines)
@@ -195,55 +121,55 @@ void draw_item_tooltip(renderer& target, screen_context& ctx, const panel_item& 
 	}
 
 	// measure each row's display width and find the content column
-	const int name_w = has_name ? scaled_w(name_font, display_name, tooltip_name_scale) : 0;
-	const int type_line_w = scaled_w(stat_font, type_line, tooltip_stat_scale);
-	const int material_w = scaled_w(stat_font, material_str, tooltip_stat_scale);
+	const int name_w = has_name ? scaled_w(name_font, display_name, tooltip_style::item_name_scale) : 0;
+	const int type_line_w = scaled_w(stat_font, type_line, tooltip_style::item_stat_scale);
+	const int material_w = scaled_w(stat_font, material_str, tooltip_style::item_stat_scale);
 	int stat_row_w = type_line.empty() ? material_w : type_line_w;
 	if (!type_line.empty() && !material_str.empty())
 	{
-		stat_row_w = type_line_w + tooltip_stat_gap + material_w;
+		stat_row_w = type_line_w + tooltip_style::stat_gap + material_w;
 	}
-	const int equip_w = scaled_w(stat_font, equip_str, tooltip_stat_scale);
-	const int effect_w = scaled_w(stat_font, effect_str, tooltip_stat_scale);
-	const int damage_w = scaled_w(stat_font, damage_str, tooltip_stat_scale);
-	const int defense_w = scaled_w(stat_font, defense_str, tooltip_stat_scale);
-	const int durability_w = scaled_w(stat_font, durability_str, tooltip_stat_scale);
-	const int gender_w = scaled_w(stat_font, gender_str, tooltip_stat_scale);
-	const int qty_w = scaled_w(stat_font, qty_str, tooltip_stat_scale);
+	const int equip_w = scaled_w(stat_font, equip_str, tooltip_style::item_stat_scale);
+	const int effect_w = scaled_w(stat_font, effect_str, tooltip_style::item_stat_scale);
+	const int damage_w = scaled_w(stat_font, damage_str, tooltip_style::item_stat_scale);
+	const int defense_w = scaled_w(stat_font, defense_str, tooltip_style::item_stat_scale);
+	const int durability_w = scaled_w(stat_font, durability_str, tooltip_style::item_stat_scale);
+	const int gender_w = scaled_w(stat_font, gender_str, tooltip_style::item_stat_scale);
+	const int qty_w = scaled_w(stat_font, qty_str, tooltip_style::item_stat_scale);
 	int desc_w = 0;
 	for (const std::string& line : lines)
 	{
-		desc_w = std::max(desc_w, scaled_w(body_font, line, tooltip_desc_scale));
+		desc_w = std::max(desc_w, scaled_w(body_font, line, tooltip_style::item_desc_scale));
 	}
 	const int content_w = std::min(std::max({name_w, stat_row_w, equip_w, effect_w, damage_w, defense_w,
 	                                         durability_w, gender_w, desc_w, qty_w}),
-	                               tooltip_max_content_width);
+	                               tooltip_style::max_content_width);
 
-	const int name_h = scaled_h(name_font, tooltip_name_scale);
-	const int stat_h = scaled_h(stat_font, tooltip_stat_scale);
-	const int line_h = scaled_h(body_font, tooltip_desc_scale);
+	const int name_h = scaled_h(name_font, tooltip_style::item_name_scale);
+	const int stat_h = scaled_h(stat_font, tooltip_style::item_stat_scale);
+	const int line_h = scaled_h(body_font, tooltip_style::item_desc_scale);
 
-	int box_h = tooltip_pad_y;
+	int box_h = tooltip_style::pad_y;
 	if (has_name)
 	{
 		box_h += name_h;
 	}
 	if (has_stats)
 	{
-		box_h += (has_name ? tooltip_section_gap : 0) + (has_stat_row ? stat_h : 0) + (has_equip ? stat_h : 0) +
+		box_h += (has_name ? tooltip_style::section_gap : 0) + (has_stat_row ? stat_h : 0) + (has_equip ? stat_h : 0) +
 		         (has_damage ? stat_h : 0) + (has_defense ? stat_h : 0) + (has_durability ? stat_h : 0) +
 		         (has_gender ? stat_h : 0) + (has_effect ? stat_h : 0);
 	}
 	if (has_desc)
 	{
-		box_h += 2 * tooltip_section_gap + 1 + static_cast<int>(lines.size()) * line_h; // gap + divider + gap
+		box_h += 2 * tooltip_style::section_gap + 1 + static_cast<int>(lines.size()) * line_h; // gap + divider + gap
 	}
 	if (has_qty)
 	{
-		box_h += tooltip_section_gap + stat_h; // a gap, then the right-aligned stack-size line
+		box_h += tooltip_style::section_gap + stat_h; // a gap, then the right-aligned stack-size line
 	}
-	box_h += tooltip_pad_y;
-	const int box_w = content_w + 2 * tooltip_pad_x;
+	box_h += tooltip_style::pad_y;
+	const int box_w = content_w + 2 * tooltip_style::pad_x;
 
 	// anchor near the cursor, clamped to the UI view. The bounds are the pre-image of the view under the
 	// active scale-about-cursor scope (see cursor_overlay_bounds), so the box reaches the real screen edge
@@ -251,64 +177,64 @@ void draw_item_tooltip(renderer& target, screen_context& ctx, const panel_item& 
 	const overlay_bounds x_range =
 		cursor_overlay_bounds(overlay_scale, ctx.mouse_x, box_w, ctx.target.ui_width());
 	const overlay_bounds y_range = cursor_overlay_bounds(overlay_scale, ctx.mouse_y, box_h, view_height);
-	const int box_x = std::clamp(ctx.mouse_x + tooltip_cursor_offset, x_range.low, x_range.high);
-	const int box_y = std::clamp(ctx.mouse_y + tooltip_cursor_offset, y_range.low, y_range.high);
+	const int box_x = std::clamp(ctx.mouse_x + tooltip_style::cursor_offset, x_range.low, x_range.high);
+	const int box_y = std::clamp(ctx.mouse_y + tooltip_style::cursor_offset, y_range.low, y_range.high);
 
 	// minimal rounded chrome: a 90%-opaque backing under a 1px rounded border (no content-box panel)
 	const rect box{box_x, box_y, box_w, box_h};
-	fill_rounded_rect(target, box, tooltip_corner_radius, tooltip_fill_color);
-	stroke_rounded_rect(target, box, tooltip_corner_radius, tooltip_border_color);
+	fill_rounded_rect(target, box, tooltip_style::corner_radius, tooltip_style::fill_color);
+	stroke_rounded_rect(target, box, tooltip_style::corner_radius, tooltip_style::border_color);
 
-	const int text_x = box_x + tooltip_pad_x; // the shared left edge for the name and every left-aligned row
-	int y = box_y + tooltip_pad_y;
+	const int text_x = box_x + tooltip_style::pad_x; // the shared left edge for the name and every left-aligned row
+	int y = box_y + tooltip_style::pad_y;
 	if (has_name)
 	{
 		name_font.draw_text_scaled(target, display_name, static_cast<float>(text_x), static_cast<float>(y),
-		                           tooltip_name_scale, tooltip_name_color);
+		                           tooltip_style::item_name_scale, tooltip_style::name_color);
 		y += name_h;
 	}
 	if (has_stats)
 	{
-		y += has_name ? tooltip_section_gap : 0;
+		y += has_name ? tooltip_style::section_gap : 0;
 		if (has_stat_row)
 		{
 			if (!type_line.empty())
 			{
 				stat_font.draw_text_scaled(target, type_line, static_cast<float>(text_x), static_cast<float>(y),
-				                           tooltip_stat_scale, tooltip_stat_color);
+				                           tooltip_style::item_stat_scale, tooltip_style::stat_color);
 			}
 			if (!material_str.empty())
 			{
-				const int material_x = box_x + box_w - tooltip_pad_x - material_w; // right-aligned
+				const int material_x = box_x + box_w - tooltip_style::pad_x - material_w; // right-aligned
 				stat_font.draw_text_scaled(target, material_str, static_cast<float>(material_x),
-				                           static_cast<float>(y), tooltip_stat_scale, tooltip_stat_color);
+				                           static_cast<float>(y), tooltip_style::item_stat_scale, tooltip_style::stat_color);
 			}
 			y += stat_h;
 		}
 		if (has_equip)
 		{
 			stat_font.draw_text_scaled(target, equip_str, static_cast<float>(text_x), static_cast<float>(y),
-			                           tooltip_stat_scale, tooltip_stat_color);
+			                           tooltip_style::item_stat_scale, tooltip_style::stat_color);
 			y += stat_h;
 		}
 		if (has_damage)
 		{
 			stat_font.draw_text_scaled(target, damage_str, static_cast<float>(text_x), static_cast<float>(y),
-			                           tooltip_stat_scale, tooltip_stat_color);
+			                           tooltip_style::item_stat_scale, tooltip_style::stat_color);
 			y += stat_h;
 		}
 		if (has_defense)
 		{
 			stat_font.draw_text_scaled(target, defense_str, static_cast<float>(text_x), static_cast<float>(y),
-			                           tooltip_stat_scale, tooltip_stat_color);
+			                           tooltip_style::item_stat_scale, tooltip_style::stat_color);
 			y += stat_h;
 		}
 		if (has_durability)
 		{
 			// red when broken (0): the item is unusable until repaired at a blacksmith
 			stat_font.draw_text_scaled(target, durability_str, static_cast<float>(text_x), static_cast<float>(y),
-			                           tooltip_stat_scale,
-			                           item_broken ? tooltip_restriction_color : tooltip_stat_color);
+			                           tooltip_style::item_stat_scale,
+			                           item_broken ? tooltip_style::restriction_color : tooltip_style::stat_color);
 			y += stat_h;
 		}
 		if (has_gender)
@@ -318,35 +244,35 @@ void draw_item_tooltip(renderer& target, screen_context& ctx, const panel_item& 
 			const bool blocked = ctx.wearer_sex >= 0 &&
 			                     !hb::shared::game::sex_can_wear(item.sex_restriction, ctx.wearer_sex);
 			stat_font.draw_text_scaled(target, gender_str, static_cast<float>(text_x), static_cast<float>(y),
-			                           tooltip_stat_scale, blocked ? tooltip_restriction_color : tooltip_stat_color);
+			                           tooltip_style::item_stat_scale, blocked ? tooltip_style::restriction_color : tooltip_style::stat_color);
 			y += stat_h;
 		}
 		if (has_effect)
 		{
 			stat_font.draw_text_scaled(target, effect_str, static_cast<float>(text_x), static_cast<float>(y),
-			                           tooltip_stat_scale, tooltip_effect_color);
+			                           tooltip_style::item_stat_scale, tooltip_style::effect_color);
 			y += stat_h;
 		}
 	}
 	if (has_desc)
 	{
-		y += tooltip_section_gap;
-		target.fill_rect(rect{text_x, y, box_w - 2 * tooltip_pad_x, 1}, tooltip_divider_color);
-		y += 1 + tooltip_section_gap;
+		y += tooltip_style::section_gap;
+		target.fill_rect(rect{text_x, y, box_w - 2 * tooltip_style::pad_x, 1}, tooltip_style::divider_color);
+		y += 1 + tooltip_style::section_gap;
 		for (const std::string& line : lines)
 		{
 			body_font.draw_text_scaled(target, line, static_cast<float>(text_x), static_cast<float>(y),
-			                           tooltip_desc_scale, tooltip_desc_color);
+			                           tooltip_style::item_desc_scale, tooltip_style::desc_color);
 			y += line_h;
 		}
 	}
 	if (has_qty)
 	{
 		// the stack size, right-aligned at the very bottom (below the description), like the material stat
-		y += tooltip_section_gap;
-		const int qty_x = box_x + box_w - tooltip_pad_x - qty_w;
+		y += tooltip_style::section_gap;
+		const int qty_x = box_x + box_w - tooltip_style::pad_x - qty_w;
 		stat_font.draw_text_scaled(target, qty_str, static_cast<float>(qty_x), static_cast<float>(y),
-		                           tooltip_stat_scale, tooltip_stat_color);
+		                           tooltip_style::item_stat_scale, tooltip_style::stat_color);
 		y += stat_h;
 	}
 }

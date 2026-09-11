@@ -411,6 +411,16 @@ class journal_pump:
 				"events": list(self._recent),
 			}
 
+	def last_cursor(self):
+		"""The newest cursor this client has read to, or None if nothing has been read yet.
+
+		An omitted 'since' used to replay the WHOLE ring - a ~10k-token foot-gun that bit a
+		verification pass twice. Defaulting to this makes the common call continue where the
+		caller left off; 'since: 0' still means "from the oldest retained event".
+		"""
+		with self._lock:
+			return self._cursor
+
 	def note_external_drain(self, result):
 		"""Fold a manual hb_journal_drain into the pump's cursor.
 
@@ -880,7 +890,8 @@ TOOLS = [
 		"name": "hb_probe",
 		"description": "Diagnostic: resolve a point and report what is under it - the logical coord, the "
 		               "output_size vs window_size (DPI factor; output larger when the display is scaled), "
-		               "ui_width, and in-world the world tile, any attackable creature (creature_id + "
+		               "ui_width, and in-world the world tile, the picked entity_id (creature_id only when it is "
+		               "not a player), attackability ("
 		               "attackable), the player's tile/stance, and HUD/stance-button hit-tests. Use to verify "
 		               "coordinate translation and to aim clicks precisely.",
 		"inputSchema": {
@@ -1139,7 +1150,14 @@ TOOLS = [
 		"inputSchema": {
 			"type": "object",
 			"properties": {
-				"since": {"type": "integer", "description": "cursor from a previous drain"},
+				"since": {"type": "integer",
+				          "description": "cursor from a previous drain. OMIT to continue from your last "
+				                         "drain (the usual call); pass 0 to replay the whole retained ring."},
+				"types": {"type": "array", "items": {"type": "string"},
+				          "description": "only these event types, e.g. ['attack_event','entity_hp'] to cut "
+				                         "entity_moved noise out of state.entity. Omit for all."},
+				"exclude_types": {"type": "array", "items": {"type": "string"},
+				                  "description": "drop these event types. Applied after 'types'."},
 				"max": {"type": "integer", "description": "cap on events returned this call"},
 				"channels": {
 					"type": "array",
@@ -2127,11 +2145,20 @@ def dispatch_tool(name, arguments, target=None):
 
 	if name == "hb_journal_drain":
 		args = {}
-		for key in ("since", "max"):
-			if arguments.get(key) is not None:
-				args[key] = int(arguments[key])
+		if arguments.get("max") is not None:
+			args["max"] = int(arguments["max"])
+		# 'since' omitted CONTINUES from this client's last read; 'since: 0' replays the whole ring.
+		if arguments.get("since") is not None:
+			args["since"] = int(arguments["since"])
+		else:
+			resume = target.pump.last_cursor()
+			if resume is not None:
+				args["since"] = resume
 		if arguments.get("channels"):
 			args["channels"] = [str(item) for item in arguments["channels"]]
+		for key in ("types", "exclude_types"):
+			if arguments.get(key):
+				args[key] = [str(item) for item in arguments[key]]
 		result, error = require_bridge(target, "journal_drain", args)
 		if error:
 			return tool_error(error)

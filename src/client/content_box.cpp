@@ -25,6 +25,7 @@ namespace
 // piece, kept here so the panel's proportions are tunable in one place. The absolute-px offsets were
 // re-tuned when the chrome art was baked at 75% (the slice SIZES auto-scaled from the frames; these
 // seating offsets are positioning, not scaling, so they were adjusted by hand).
+constexpr double two_pi = 6.283185307179586;     // one full turn, for fill_pie_sweep's hand angle
 constexpr int fill_overlap = 2;                  // px the fill extends under the border (no seam at the join)
 constexpr int header1_drop = 3;                  // px header type 1 drops onto the box to close the gap
 constexpr int header2_drop = 6;                  // px header type 2 drops onto the box to close the gap
@@ -513,9 +514,31 @@ void fill_rounded_rect(renderer& target, const rect& area, int radius, const col
 
 void stroke_rounded_rect(renderer& target, const rect& area, int radius, const color& line)
 {
+	// no mouth: a degenerate span leaves the bottom edge whole (stroke_rounded_rect_open_bottom)
+	stroke_rounded_rect_open_bottom(target, area, radius, 0, -1, line);
+}
+
+void stroke_rounded_rect_open_bottom(renderer& target, const rect& area, int radius, int mouth_x0,
+                                     int mouth_x1, const color& line)
+{
 	const int r = std::clamp(radius, 0, std::min(area.width, area.height) / 2);
-	target.fill_rect(rect{area.x + r, area.y, area.width - 2 * r, 1}, line);                   // top
-	target.fill_rect(rect{area.x + r, area.y + area.height - 1, area.width - 2 * r, 1}, line); // bottom
+	const int bottom_y = area.y + area.height - 1;
+	const int edge_x0 = area.x + r;                  // where the straight bottom run starts...
+	const int edge_x1 = area.x + area.width - r - 1; // ...and its last pixel
+	target.fill_rect(rect{edge_x0, area.y, area.width - 2 * r, 1}, line); // top
+	// THE BOTTOM EDGE, minus the mouth. The two posts THEMSELVES stay drawn - they are the corners the
+	// tail's own edges rise into - so what is removed is only the span strictly between them. A mouth
+	// outside the straight run, or an empty one, leaves the edge whole.
+	const bool has_mouth = mouth_x1 - mouth_x0 >= 2 && mouth_x0 >= edge_x0 && mouth_x1 <= edge_x1;
+	if (has_mouth)
+	{
+		target.fill_rect(rect{edge_x0, bottom_y, mouth_x0 - edge_x0 + 1, 1}, line);
+		target.fill_rect(rect{mouth_x1, bottom_y, edge_x1 - mouth_x1 + 1, 1}, line);
+	}
+	else
+	{
+		target.fill_rect(rect{edge_x0, bottom_y, area.width - 2 * r, 1}, line);
+	}
 	target.fill_rect(rect{area.x, area.y + r, 1, area.height - 2 * r}, line);                  // left
 	target.fill_rect(rect{area.x + area.width - 1, area.y + r, 1, area.height - 2 * r}, line); // right
 	for (int row = 0; row < r; ++row)
@@ -529,6 +552,79 @@ void stroke_rounded_rect(renderer& target, const rect& area, int radius, const c
 		target.fill_rect(rect{area.x + inset, bot_y, seg, 1}, line);
 		target.fill_rect(rect{area.x + area.width - inset - seg, top_y, seg, 1}, line);
 		target.fill_rect(rect{area.x + area.width - inset - seg, bot_y, seg, 1}, line);
+	}
+}
+
+void fill_pie_sweep(renderer& target, const rect& area, double swept_fraction, int radius,
+                    const color& fill)
+{
+	if (area.width <= 0 || area.height <= 0 || fill.a == 0)
+	{
+		return;
+	}
+	const double swept = std::clamp(swept_fraction, 0.0, 1.0);
+	if (swept <= 0.0)
+	{
+		return;
+	}
+	// The SAME clamp fill_rounded_rect applies, so the two agree about the corner shape by construction
+	// rather than by two callers passing the same number.
+	const int corner = std::clamp(radius, 0, std::min(area.width, area.height) / 2);
+	if (swept >= 1.0)
+	{
+		fill_rounded_rect(target, area, corner, fill); // a full turn is the whole shape - no walk needed
+		return;
+	}
+
+	// THE TWO BOUNDING RAYS, and a half-plane test instead of an atan2 per pixel. Screen space has y
+	// growing DOWNWARD, so cross(u, v) = u.x*v.y - u.y*v.x is positive exactly when v is CLOCKWISE of u -
+	// which is the direction a clock hand turns on screen, so the test needs no sign flip.
+	//
+	// The start ray is straight up, (0, -1), and its cross against a point collapses to the point's own x.
+	// The end ray is the hand's current heading. Up to a half turn the wedge is the INTERSECTION of the
+	// two half planes; past it the wedge is reflex and becomes their UNION - one bool, not a second path.
+	const double angle = swept * two_pi;
+	const double hand_x = std::sin(angle);
+	const double hand_y = -std::cos(angle);
+	const bool reflex = swept > 0.5;
+	const double centre_x = static_cast<double>(area.x) + static_cast<double>(area.width) * 0.5;
+	const double centre_y = static_cast<double>(area.y) + static_cast<double>(area.height) * 0.5;
+
+	for (int row = 0; row < area.height; ++row)
+	{
+		// The rounded clip, one row at a time and from the SAME arc the rounded fill uses: 0 along the
+		// straight run, growing to `corner` at the very corner rows.
+		const int edge_row = std::min(row, area.height - 1 - row);
+		const int inset = edge_row < corner ? rounded_corner_inset(edge_row, corner) : 0;
+		const int first = inset;
+		const int last = area.width - inset; // one past the last drawable column on this row
+		if (first >= last)
+		{
+			continue;
+		}
+		const double point_y = static_cast<double>(area.y + row) + 0.5 - centre_y;
+		int run_start = -1; // the column the current inside-run began at, or -1 while outside
+		// one past the last column so a run that reaches the clip's right edge is flushed by the same branch
+		for (int col = first; col <= last; ++col)
+		{
+			bool inside = false;
+			if (col < last)
+			{
+				const double point_x = static_cast<double>(area.x + col) + 0.5 - centre_x;
+				const bool after_start = point_x >= 0.0;                              // cross(up, p)
+				const bool before_hand = point_x * hand_y - point_y * hand_x >= 0.0;  // cross(p, hand)
+				inside = reflex ? (after_start || before_hand) : (after_start && before_hand);
+			}
+			if (inside && run_start < 0)
+			{
+				run_start = col;
+			}
+			else if (!inside && run_start >= 0)
+			{
+				target.fill_rect(rect{area.x + run_start, area.y + row, col - run_start, 1}, fill);
+				run_start = -1;
+			}
+		}
 	}
 }
 

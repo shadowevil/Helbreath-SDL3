@@ -12,8 +12,23 @@ namespace hb::shared::db
 
 // Column readers tolerant of SQLite's storage class: an INTEGER column comes back as int64 and a REAL column
 // as double, but a value authored as a whole number in a REAL column (or vice versa) can land in the other
-// variant, so each reader accepts both. A missing column yields the type's zero. This is the one-place
-// tolerant extraction the DB layer leaves to call sites; server services share it instead of re-declaring it.
+// variant, so each reader accepts both. A missing column yields the type's zero.
+//
+// WHO USES THESE, AND WHO DELIBERATELY DOES NOT. The tolerance is right for AUTHORED CONTENT - the world.db
+// tables a migration seeds, where a column the running binary predates is simply absent from a SELECT * and
+// must read as its default rather than throw. Every content loader takes that route: creature_service,
+// dialogue_service, item_service, shop_service, spell_service, net/cache_service.
+//
+// The PLAYER and RUNTIME paths (server/world_runtime.cpp, server/map_service.cpp,
+// loginserver/accounts.cpp) deliberately do NOT, and read `std::get<std::int64_t>(row.at(key))` instead.
+// That is strict on purpose and is not an oversight: a missing or misnamed column there throws at the first
+// row, where these readers would hand back a zero that becomes a stat, a level or an item quantity written
+// straight back to player.db on the next save. Loud beats silent for character data.
+//
+// The split is therefore CONTENT = tolerant, CHARACTER = strict. Neither side is free: the strict side can
+// take the world server down on a bad_variant_access where the tolerant side would only corrupt one row.
+// Which failure mode each new call site wants is a decision, not a style choice - pick the side by what the
+// table holds, and do not convert an existing one without saying why.
 [[nodiscard]] inline std::int64_t cell_int(const row& r, std::string_view key)
 {
 	const auto found = r.find(std::string(key));

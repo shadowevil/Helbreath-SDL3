@@ -5,6 +5,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -33,6 +34,13 @@ namespace hb::server
 // goals), then every sim tick nudges the level a random step toward it - gradual, never instant.
 // On arrival the level DWELLS (a rolled hold, weather settles like a real front) before re-rolling.
 
+// HOW MANY BANDS EACH SKY AXIS ROLLS ITS GOAL FROM. The weight array below, the band table in
+// sky_service.cpp and every roll take the count separately, so it is named once - the three used to
+// carry a bare 4 and a bare 5 in five places between them, and any one of them disagreeing would read
+// past the end of the weights the config had just filled.
+inline constexpr std::size_t cloud_band_count = 4;   // clear / light / cloudy / dense
+inline constexpr std::size_t weather_band_count = 5; // none / drizzle / rainy / heavy / thunderstorm
+
 struct sky_config
 {
 	double day_cycle_seconds = 3600.0; // one full in-game day, realtime (30 min day + 30 min night)
@@ -44,9 +52,10 @@ struct sky_config
 	double dwell_max_seconds = 600.0;
 	double clock_push_seconds = 2.0;   // how often the clock is re-sent to every client
 	double checkpoint_seconds = 30.0;  // sky state -> gamedata.db this often (crash tolerance)
-	// goal-roll band weights (any non-negative scale; zero disables a band)
-	double cloud_weights[4] = {30.0, 30.0, 25.0, 15.0};      // clear / light / cloudy / dense
-	double weather_weights[5] = {45.0, 20.0, 18.0, 10.0, 7.0}; // none / drizzle / rainy / heavy / thunder
+	// goal-roll band weights (any non-negative scale; zero disables a band); the band each entry names is
+	// listed beside cloud_band_count / weather_band_count above
+	double cloud_weights[cloud_band_count] = {30.0, 30.0, 25.0, 15.0};
+	double weather_weights[weather_band_count] = {45.0, 20.0, 18.0, 10.0, 7.0};
 };
 
 // Parses the "sky" block of worldserver.json (missing keys keep the defaults above; never throws).

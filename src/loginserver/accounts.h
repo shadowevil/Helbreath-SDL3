@@ -2,6 +2,7 @@
 
 #include "shared/db/database.h"
 #include "shared/net/protocol.h"
+#include "shared/util/password.h" // sha256_digest - the session-proof cache below stores one per account
 
 #include <array>
 #include <cstdint>
@@ -75,7 +76,7 @@ private:
 	// deliberately slow - so a successful full verify is remembered as one cheap
 	// salted hash per account. Memory only, never persisted; dropped on password
 	// change so a stale proof cannot outlive the credentials it proved.
-	std::unordered_map<std::int64_t, std::array<std::uint8_t, 32>> m_verified;
+	std::unordered_map<std::int64_t, hb::shared::password::sha256_digest> m_verified;
 };
 
 } // namespace hb::server::login

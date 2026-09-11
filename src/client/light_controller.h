@@ -117,8 +117,8 @@ struct light_emitter
 	bool weather_dimmed = true; // false = an overcast does not touch it, because it is not in the sky
 
 	// Whether this light lands on the ground with a BOUNDARY. True for anything modelling a real source,
-	// which is what lets its falloff harden as it burns harder (glow_power_for, in_game_screen.cpp - the
-	// edge is derived from intensity, never authored). False for an illumination that is a gradient by
+	// which is what lets its falloff harden as it burns harder (beam_plateau_for_rung, in_game_screen.cpp -
+	// the edge is derived from intensity, never authored). False for an illumination that is a gradient by
 	// design and has no edge to find: the player's focus light spans 840 px specifically to read as "you
 	// see better close to you", and giving that a rim would draw a hard disc around the player.
 	bool hard_edged = true;

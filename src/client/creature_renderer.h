@@ -8,7 +8,6 @@
 #include "shared/game/entity_registry.h"
 
 #include <cstdint>
-#include <filesystem>
 #include <memory>
 #include <unordered_map>
 
@@ -37,7 +36,12 @@ public:
 	// art is one sheet with everything it carries already drawn into it, so there is no separate gear to
 	// stamp. The parameter exists for the players (see entity_renderer::draw_silhouette).
 	void draw_silhouette(const hb::shared::game::entity& subject, std::span<const equipped_visual> worn,
-	                     int x, int y, const color& tint) override;
+	                     int x, int y, const color& tint, tint_blend blend) override;
+	// The body drawn at `alpha`, with its own art added straight back over it (entity_renderer, the
+	// self-composite draws). One sheet, so the two blits are the whole of it - there are no gear passes to
+	// override, and the base's no-ops for them are the right answer for a creature.
+	void draw_self_composite(const hb::shared::game::entity& subject, int x, int y, std::uint8_t alpha,
+	                         const color& modulate) override;
 	void configure_entity(hb::shared::game::entity& subject) override;
 
 private:

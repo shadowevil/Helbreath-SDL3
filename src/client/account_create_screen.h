@@ -5,8 +5,6 @@
 #include "server_request.h"
 #include "text_box.h"
 
-#include <memory>
-#include <string>
 
 namespace hb::client
 {

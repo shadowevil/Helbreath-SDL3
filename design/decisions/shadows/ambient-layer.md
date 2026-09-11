@@ -71,5 +71,5 @@ _Split out of `design/decisions/shadows.md` to keep lookups cheap; this is still
   pools, source halos, flame cores, the multi-head melt, the data-driven emitter table and loader, and
   the lamp half of the shadow path - is out of the client and will be re-authored as contributors to the
   one field. The entry stays as the historical record and the re-authoring reference; only the merge
-  MECHANISM it describes (the light-merge scratch, the max blend, the screen blend and the "Blended
-  light" setting) is still in the code, dormant.
+  MECHANISM it describes (the light-merge scratch, the max blend and the screen blend) is still in the code, dormant; the "Blended light" setting that chose
+  between them was removed 2026-09-10 (spells.md 4.79).

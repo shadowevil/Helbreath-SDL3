@@ -1,0 +1,43 @@
+-- release: 0.1.1-alpha
+-- world.db schema v58: `spell_outcomes.pool` - WHICH stat pool a restore_pool / drain_pool outcome moves.
+-- One column, and it is the only thing standing between the schema and the two stamina spells.
+--
+-- THE GAP IT CLOSES. `outcome_kind` has carried `restore_pool = 3` and `drain_pool = 4` since 0055, but
+-- `spell_outcomes` had no way to say WHICH pool, so "restore stamina" and "restore mana" were the same
+-- row and neither could be authored. Both Stamina Recovery spells are unexpressible without this, which
+-- is why it lands before the seed rather than with it (design/plans/spells.md 4.38, GAP 1).
+--
+-- THE CODES, fixed by the project manager so the two agents could not drift apart, and mirrored by the
+-- server as `stat_pool` in src/shared/game/spell.h:
+--
+--   0 none    1 hp    2 mp    3 sp
+--
+-- `heal` (kind 2) IS DELIBERATELY UNTOUCHED and stays HP-only. It is implemented, working, and read by
+-- Blizzard's neighbours, so it does not consult this column at all. That leaves exactly one redundancy -
+-- a `restore_pool` carrying `pool = hp` would duplicate `heal` - and the redundancy is the chosen cost,
+-- because the alternative is rewriting a working resolver to gain nothing. `restore_pool` and
+-- `drain_pool` are the two kinds that read `pool`, and in practice they are for MP and SP.
+--
+-- WHY THE DEFAULT IS 0 AND NOT 3. Every row that exists today (Blizzard's four, from 0055) is a damage,
+-- a status or a heal, and none of them names a pool. `none` is therefore the truthful value for all of
+-- them, and it stays truthful for every future outcome whose kind has nothing to do with a pool. A
+-- default of `sp` would have been convenient for exactly the two rows 0059 is about to write and a lie
+-- on every other row in the table.
+--
+-- NO UPPER-BOUND CHECK, following the rule 0055 set out for every enum column: SQLite cannot relax a
+-- CHECK without a full table rebuild, so an upper bound would turn each new enum value into a rebuild.
+-- A fourth pool is not far-fetched - hunger is a pool, and it already has a satiate_hunger outcome kind
+-- next door - so pinning the ceiling here would be paid for later. The lower bound is kept because it
+-- can never need relaxing, and SEMANTICS (which kinds require a pool, which forbid one) are the
+-- boot-time validator's job in the service that loads these rows, exactly as 0055 describes.
+--
+-- NOT WRITTEN AS AN UPSERT, and that is not an oversight. 0056 and 0057 are re-runnable because their
+-- rows had already been typed into the live dev world.db by hand and a plain INSERT would have aborted
+-- on the only database that exists. This is DDL: the runner applies each migration exactly once and
+-- checksums it (src/shared/db/database.cpp), and SQLite has no ADD COLUMN IF NOT EXISTS, so the plain
+-- form is both the correct one and the one every earlier column addition uses (0012, 0026, 0032, 0033).
+--
+-- Additive and back-compatible: every existing reader selects by NAME, and the one that selects the
+-- whole table (server/spell_service.cpp) simply gains a column it does not yet ask for.
+
+ALTER TABLE spell_outcomes ADD COLUMN pool INTEGER NOT NULL DEFAULT 0 CHECK (pool >= 0);
