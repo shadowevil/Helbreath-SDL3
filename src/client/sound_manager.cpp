@@ -37,6 +37,9 @@ constexpr std::string_view refused_per_sound_cap = "per_sound_cap";
 constexpr std::string_view refused_per_source_cap = "per_source_cap";
 constexpr std::string_view refused_out_of_range = "out_of_range";
 constexpr std::string_view refused_budget_full = "budget_full";
+// Why a voice ended before its clip did, as sound_stop's `reason`. Only set when nobody asked for the stop:
+// the per-sound cap cut the oldest copy to make room for a newer one (voice_cap_policy::restart_oldest).
+constexpr std::string_view stopped_restarted = "restarted";
 
 // Records one refused trigger. This is the event that would have made the footstep concurrency bug
 // self-evident, so it is a first-class event rather than a log line. It lands on client.warnings -
@@ -435,17 +438,22 @@ struct sound_manager::impl
 	}
 
 	// starts a voice for the definition. positional coords are world pixels; pass the listener
-	// position for a flat trigger. `source` is the emitter the per-sound cap is counted against.
-	// Returns the slot index or -1.
+	// position for a flat trigger. `source` is the emitter the per-sound cap is counted against, and
+	// `cap_policy` what a trigger past that cap does (voice_cap_policy). Returns the slot index or -1.
 	int start_voice(const sound_catalog::sound_def& def, bool force_loop, double world_x, double world_y,
-	                float rate = 1.0f, sound_source_id source = no_sound_source)
+	                sound_source_id source = no_sound_source,
+	                voice_cap_policy cap_policy = voice_cap_policy::refuse_newest)
 	{
 		if (!ready)
 		{
 			return -1;
 		}
 		const std::uint64_t now = now_milliseconds();
-		if (def.cooldown_ms > 0)
+		const bool looping = def.loop || force_loop;
+		// A LOOP IS NOT RATE-LIMITED. The cooldown guards against one trigger re-firing a one-shot; a loop
+		// is one voice held until its owner stops it, so there is nothing to guard, and the fire crackle's
+		// cooldown would otherwise refuse a second ground field lit within three seconds of the first.
+		if (def.cooldown_ms > 0 && !looping)
 		{
 			const auto last = last_trigger.find(def.id);
 			if (last != last_trigger.end() && now - last->second < static_cast<std::uint64_t>(def.cooldown_ms))
@@ -480,16 +488,42 @@ struct sound_manager::impl
 		//
 		// Loops are exempt: a bed is one voice by construction, and the ambiance crossfade deliberately
 		// runs two passes of the SAME id while it dissolves, which this would otherwise refuse.
-		if (!(def.loop || force_loop))
+		if (!looping)
 		{
 			int live = 0;
-			for (const voice_slot& slot : voices)
+			voice_slot* oldest = nullptr;
+			for (voice_slot& slot : voices)
 			{
 				if (slot.in_use && !slot.looping && !slot.stopping && slot.id == def.id &&
 				    slot.source == source)
 				{
 					++live;
+					if (oldest == nullptr || slot.started_at_ms < oldest->started_at_ms)
+					{
+						oldest = &slot;
+					}
 				}
+			}
+			// AT THE CAP, THE POLICY DECIDES WHICH COPY GOES. refuse_newest drops this trigger (below);
+			// restart_oldest cuts the oldest copy this source has sounding and lets this one play - the 1999
+			// rule (voice_cap_policy). The cut is a RELEASE, not a fade: the original stopped and rewound its
+			// buffer outright, and a fade would leave the cut copy sounding under its replacement, one copy
+			// past the cap, which is the stack the cap exists to prevent.
+			if (live >= def.max_voices && cap_policy == voice_cap_policy::restart_oldest && oldest != nullptr)
+			{
+				log::debug("sound '{}' is at its cap of {} from source {} - restarting the oldest copy", def.id,
+				           def.max_voices, source);
+#ifdef DEF_CLAUDE_TESTING
+				journal_record(journal_channel::audio_sound, "sound_stop", [&](journal_fields& fields)
+				{
+					fields.add("id", oldest->id)
+						.add("looping", false)
+						.add("source", source)
+						.add("reason", stopped_restarted);
+				});
+#endif
+				release_voice(*oldest);
+				--live;
 			}
 			if (live >= def.max_voices)
 			{
@@ -505,7 +539,11 @@ struct sound_manager::impl
 			}
 		}
 		const bool positional = def.positional && has_listener;
-		if (positional)
+		// NOR IS A LOOP SKIPPED FOR RANGE. The skip suits a one-shot, which is over before anyone could walk
+		// close enough to hear it; a loop outlives its start, so a ground field streamed in past the edge of
+		// hearing would stay silent for its whole life. It starts at zero gain instead (positional_gain is 0
+		// past the radius) and comes up as the listener approaches.
+		if (positional && !looping)
 		{
 			// the original skipped out-of-range sounds entirely rather than starting them silent
 			const double tile_size = static_cast<double>(hb::shared::game::tile_pixels);
@@ -557,7 +595,7 @@ struct sound_manager::impl
 		}
 
 		slot.in_use = true;
-		slot.looping = def.loop || force_loop;
+		slot.looping = looping;
 		slot.positional = def.positional;
 		slot.stopping = false;
 		slot.stop_fade_remaining = 0.0;
@@ -571,15 +609,14 @@ struct sound_manager::impl
 		slot.started_at_ms = now;
 		slot.id = def.id;
 		slot.source = source;
-		// `rate` RESAMPLES the clip: 2.0 plays it in half the time. miniaudio's pitch control is that
-		// resampler, so a rate change moves the pitch with the speed - which is the intent wherever a clip
-		// has to fill a window it was not authored for (a spell wind-up scaled to its cast time). It
-		// composes with the per-sound jitter rather than replacing it.
-		slot.pitch = rate;
+		// Every voice plays at its clip's NATURAL speed; only a sound that declares pitch_jitter is
+		// resampled, a little either way per trigger. A caller-supplied rate used to scale this, for the
+		// local caster's wind-up voice stretched to its cast time - reversed by the user (spells.md 4.82).
+		slot.pitch = 1.0f;
 		if (def.pitch_jitter > 0.0f)
 		{
 			std::uniform_real_distribution<float> jitter(-def.pitch_jitter, def.pitch_jitter);
-			slot.pitch = rate * (1.0f + jitter(rng));
+			slot.pitch = 1.0f + jitter(rng);
 		}
 		if (slot.pitch != 1.0f)
 		{
@@ -602,10 +639,13 @@ struct sound_manager::impl
 #ifdef DEF_CLAUDE_TESTING
 		journal_record(journal_channel::audio_sound, "sound_play", [&](journal_fields& fields)
 		{
+			// `pitch` is the resample applied: 1 is the clip's natural speed, and anything else is the sound's
+			// own pitch_jitter - the one way a drain can tell a voice played unstretched (spells.md 4.82)
 			fields.add("id", def.id)
 				.add("source", source)
 				.add("looping", slot.looping)
-				.add("positional", slot.positional);
+				.add("positional", slot.positional)
+				.add("pitch", slot.pitch);
 		});
 #endif
 		return index;
@@ -824,24 +864,25 @@ void sound_manager::play(std::string_view sound_id, sound_source_id source)
 }
 
 void sound_manager::play(std::string_view sound_id, double world_x, double world_y,
-                         sound_source_id source)
+                         sound_source_id source, voice_cap_policy cap_policy)
 {
 	const sound_catalog::sound_def* def = sound_catalog::get(sound_id);
 	if (def == nullptr)
 	{
 		return; // undeclared ids are harmless no-ops so trigger seams can precede their assets
 	}
-	static_cast<void>(m_impl->start_voice(*def, false, world_x, world_y, 1.0f, source));
+	static_cast<void>(m_impl->start_voice(*def, false, world_x, world_y, source, cap_policy));
 }
 
-voice_handle sound_manager::play_at_rate(std::string_view sound_id, double world_x, double world_y, float rate)
+voice_handle sound_manager::play_stoppable(std::string_view sound_id, double world_x, double world_y,
+                                           sound_source_id source)
 {
 	const sound_catalog::sound_def* def = sound_catalog::get(sound_id);
 	if (def == nullptr)
 	{
 		return invalid_voice_handle;
 	}
-	const int index = m_impl->start_voice(*def, false, world_x, world_y, std::max(0.01f, rate));
+	const int index = m_impl->start_voice(*def, false, world_x, world_y, source);
 	if (index < 0)
 	{
 		return invalid_voice_handle;
@@ -958,6 +999,24 @@ void sound_manager::stop(voice_handle handle)
 	slot->stopping = true;
 	slot->stop_fade_remaining = voice_stop_fade_seconds;
 	log::debug("sound stop: {} (fading out)", slot->id);
+#ifdef DEF_CLAUDE_TESTING
+	// the other half of sound_play, so a voice with a lifetime - a loop, a cut wind-up - can be seen to END
+	journal_record(journal_channel::audio_sound, "sound_stop", [&](journal_fields& fields)
+	{
+		fields.add("id", slot->id).add("looping", slot->looping);
+	});
+#endif
+}
+
+void sound_manager::set_voice_position(voice_handle handle, double world_x, double world_y)
+{
+	impl::voice_slot* slot = m_impl->slot_for(handle);
+	if (slot == nullptr)
+	{
+		return; // invalid or stale handle - harmless no-op
+	}
+	slot->world_x = world_x;
+	slot->world_y = world_y;
 }
 
 void sound_manager::play_music(std::string_view track_id)

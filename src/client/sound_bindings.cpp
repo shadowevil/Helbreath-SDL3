@@ -33,11 +33,14 @@ struct music_track
 	bool fallback = false;
 };
 
-// one spell's phase sounds; either may be empty (that phase is silent)
+// one spell's sounds (the header says when each fires); any may be empty, and that one is silent
 struct spell_row
 {
 	std::string launch;
+	std::string shot_launch;
+	std::string burst_launch;
 	std::string impact;
+	std::string field_loop;
 };
 
 struct binding_store
@@ -50,9 +53,9 @@ struct binding_store
 	std::unordered_map<std::string, weapon_class> weapon_by_model;
 	std::unordered_map<std::string, std::string> events;
 	std::vector<music_track> music;
-	// A spell's own two-phase shape: what it sounds like leaving the caster, and what its impact
-	// sounds like. This is the 1999 arrangement - a bolt raised one sound as it flew and another when
-	// it burst - and it is what most spells need.
+	// A spell's own sounds, by display id: its launch (once per cast, per shot, or per climax shot), its
+	// impact, and a ground field's loop. Launch + impact is the 1999 arrangement most spells need - a bolt
+	// raised one sound as it flew and another when it burst.
 	std::unordered_map<std::string, spell_row> spells;
 	// Per-EFFECT voices, for a spell whose layers each want their own. Keyed on the effect id rather
 	// than a layer position because the effect IS the layer's identity: an index would silently
@@ -269,7 +272,7 @@ void load_music(const asset_archives& archives, binding_store& data)
 } // namespace
 
 // data/spell_sounds.json: TWO tables, and they answer different questions.
-//   "spells"  - a spell's own phases (launch as it leaves the caster, impact when it lands)
+//   "spells"  - a spell's own sounds: launch, shot_launch, burst_launch, impact, field_loop (see the header)
 //   "effects" - a voice attached to an EFFECT, so a multi-layer projectile or impact sounds per layer
 // A row naming a sound the catalog does not declare is reported here rather than left as silence:
 // play() no-ops on an unknown id, which is right for a seam landing before its asset but means a typo
@@ -294,10 +297,26 @@ void load_spells(const asset_archives& archives, binding_store& data)
 			}
 			const std::string spell = entry.at("spell").get<std::string>();
 			spell_row row;
-			if (entry.contains("launch")) row.launch = first_sound(entry.at("launch"), "spell " + spell);
-			if (entry.contains("impact")) row.impact = first_sound(entry.at("impact"), "spell " + spell);
-			check(row.launch, "spell '" + spell + "' launch");
-			check(row.impact, "spell '" + spell + "' impact");
+			const auto read = [&](const char* key, std::string& out)
+			{
+				if (entry.contains(key))
+				{
+					out = first_sound(entry.at(key), "spell " + spell + " " + key);
+					check(out, "spell '" + spell + "' " + key);
+				}
+			};
+			read("launch", row.launch);
+			read("shot_launch", row.shot_launch);
+			read("burst_launch", row.burst_launch);
+			read("impact", row.impact);
+			read("field_loop", row.field_loop);
+			// ONE LAUNCH OR THE OTHER. Bound both ways, the first shot sounds it twice - once for the cast and
+			// once for itself - which is the stacking the per-shot key replaces rather than adds to.
+			if (!row.launch.empty() && row.launch == row.shot_launch)
+			{
+				log::warning("sound bindings: spell '{}' binds '{}' as both launch and shot_launch - its first "
+				             "shot will sound it twice", spell, row.launch);
+			}
 			data.spells[spell] = std::move(row);
 		}
 	}
@@ -333,16 +352,44 @@ bool load(const asset_archives& archives)
 	return !data.creatures.empty() || !data.events.empty();
 }
 
-std::string_view spell_launch(std::string_view spell_id)
+namespace
+{
+// a spell's row, or nullptr when the manifest binds that spell nothing at all
+[[nodiscard]] const spell_row* spell_row_of(std::string_view spell_id)
 {
 	const auto found = store().spells.find(std::string{spell_id});
-	return found == store().spells.end() ? std::string_view{} : std::string_view{found->second.launch};
+	return found == store().spells.end() ? nullptr : &found->second;
+}
+} // namespace
+
+std::string_view spell_launch(std::string_view spell_id)
+{
+	const spell_row* row = spell_row_of(spell_id);
+	return row == nullptr ? std::string_view{} : std::string_view{row->launch};
+}
+
+std::string_view spell_shot_launch(std::string_view spell_id)
+{
+	const spell_row* row = spell_row_of(spell_id);
+	return row == nullptr ? std::string_view{} : std::string_view{row->shot_launch};
+}
+
+std::string_view spell_burst_launch(std::string_view spell_id)
+{
+	const spell_row* row = spell_row_of(spell_id);
+	return row == nullptr ? std::string_view{} : std::string_view{row->burst_launch};
 }
 
 std::string_view spell_impact(std::string_view spell_id)
 {
-	const auto found = store().spells.find(std::string{spell_id});
-	return found == store().spells.end() ? std::string_view{} : std::string_view{found->second.impact};
+	const spell_row* row = spell_row_of(spell_id);
+	return row == nullptr ? std::string_view{} : std::string_view{row->impact};
+}
+
+std::string_view spell_field_loop(std::string_view spell_id)
+{
+	const spell_row* row = spell_row_of(spell_id);
+	return row == nullptr ? std::string_view{} : std::string_view{row->field_loop};
 }
 
 std::string_view effect_voice(std::string_view effect_id)

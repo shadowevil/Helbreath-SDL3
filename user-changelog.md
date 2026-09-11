@@ -39,6 +39,9 @@
 - **Electrocuted crackles with real lightning.** Small branching yellow sparks dance off the body, by day and by night, instead of a ring at the feet.
 - A player killed by someone else's burn now counts as killed by whoever set them alight, so the murder rules apply exactly as they would to the spell itself.
 - A glow, a light or an aura no longer lingers on a body after death; it goes the moment the body falls.
+- **Re-casting Poison or Burn can no longer weaken it.** A second cast keeps whichever is stronger and whichever lasts longer, so a weak cast is no longer a cheap cure.
+- **Minimizing the game no longer crashes it.** It rests while minimized and picks up exactly where it was when you bring it back.
+- The town Training Dummy now makes the same sound when struck as the other practice dummies, just as the original's did.
 
 **Added**
 - Spells are real - the fire, lightning and ice families, the healing and stamina spells, Create Food, Poison and Cure, Tremor, Cancellation, and four protections.
@@ -69,6 +72,8 @@
 - **A resisted spell says so.** Scan, healing, dispels, drains and teleports all used to fail in total silence, which was indistinguishable from a broken spell.
 - **Inhibition Casting has a symbol of its own.** It was the one status in the row that drew an empty plate.
 - **You can see what is wrong with someone.** Electrocuted, burning, confused and babbling characters now look it to everyone around them.
+- **Spells sound like the original.** Bolts, fireballs, lightning, ice, heals and blessings play the sounds the 1999 game used for them, heard from where they happen - volleys launch with every shot, a strike that lands in sequence sounds strike by strike, strikes that land together sound once, Celebrating Light pops with every firework, fire walls crackle for as long as they burn, and your casting cry plays at its natural pace.
+- **Spells hurt out loud.** A spell that lands on someone plays the thud and their pain cry - or a monster's grunt - just as a sword blow does, and a burning field does the same; Bloody Shock Wave now sounds every wave.
 
 **Changed**
 - **Safe attack mode returns.** Rather than each spell deciding whether it can hurt a friend, you decide: Ctrl+A protects your allies and yourself, holding Ctrl makes a single action unsafe, and standing in your own blizzard hurts while it is off. It starts off, it shows on the stance button in amber, and it remembers what you set.

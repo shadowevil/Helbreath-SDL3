@@ -114,9 +114,9 @@ working channel, never a record: anything that must survive the task goes in you
 # Versioning
 
 You own `client_release` in `src/shared/util/version.h` - the client's own release, independent of
-the server's and the databases'. Propose a bump in your report with the reason; the project manager
-relays it to the user, who alone approves it. Never edit another component's release, and never
-assume a proposal was accepted.
+the server's and the databases'. **Do not propose bumps**: a version branch keeps its version for its
+whole life (user rule, 2026-09-11), and the user decides each component's release when a new version
+branch is cut. Never edit any release yourself.
 
 # Coordination
 

@@ -931,6 +931,15 @@ private:
 	                        const hb::shared::game::entity* attacker,
 	                        const hb::shared::game::entity* target, const remote_entity* attacker_remote,
 	                        const remote_entity* target_remote);
+	// A spell hit's RECOIL SOUNDS, on 1999's damage-motion frames: the hand-attack thud on frame 4 and the
+	// target's own voice (a creature's grunt, or the pain voice for a player's sex) on frame 5, counted in the
+	// target's hit-action frames from the moment its recoil starts. Called wherever the impact queue starts a
+	// recoil: every recoil drops what the target's previous one had still to play (1999 restarted the motion),
+	// and only a spell's that the target survives schedules a new pair (pending_impact::hit_sounds).
+	void restart_recoil_sounds(const hb::shared::game::entity& target, bool target_is_creature, bool with_sounds);
+	// Counts the scheduled recoil sounds down and plays each on its frame. A target that has died or left the
+	// stream first is dropped unplayed: a kill sounds its dying voice, never the recoil's.
+	void update_recoil_sounds(double step_seconds);
 	// Per-step footfalls: watches each visible entity's animation frame and fires on the frames the
 	// original used, since nothing else in the client observes a frame CHANGE.
 	void update_footstep_sounds();
@@ -1513,8 +1522,9 @@ private:
 	// the server decides whether the arm is allowed and answers with spell_cast_begin if it is.
 	void arm_spell(const spell_arm& armed);
 	// Start OUR OWN wind-up from the server's spell_cast_begin: root the caster, play the charge pose,
-	// and run the rune circle + the charge voice for exactly `charge_seconds`. The one and only wind-up a
-	// cast has, and the mirror of what handle_spell_cast_begin does to a remote caster.
+	// run the rune circle for exactly `charge_seconds`, and play the charge voice at its natural length.
+	// The one and only wind-up a cast has, and the mirror of what handle_spell_cast_begin does to a
+	// remote caster.
 	void begin_server_wind_up(double charge_seconds, hb::shared::game::direction facing);
 	// End our own wind-up early and settle the caster: the resolve, a refusal, a warp. Leaves the pose
 	// alone when the player is dead (the dying animation owns it).
@@ -2028,9 +2038,10 @@ private:
 	// unanswered packet can leave the player unable to move, attack or re-arm.
 	bool m_cast_cancel_echo_pending = false;
 	// THE WIND-UP'S OWN OUTPUT, held by handle so it can be ENDED with the wind-up rather than playing
-	// itself out over an abandoned cast (IS-0011). Both are live only while the wind-up is: they are
-	// dropped (not stopped) when it completes on schedule, since both were paced to fill exactly that
-	// window and are finishing on their own. invalid_* = nothing in flight, and stopping that is a no-op.
+	// itself out over an abandoned cast (IS-0011). Both are dropped (not stopped) when the wind-up
+	// completes on schedule or the cast fires: the circle was paced to fill exactly that window, and the
+	// voice plays its natural length, which can run past it (spells.md 4.82). invalid_* = nothing in
+	// flight, and stopping that is a no-op.
 	effect_handle m_charge_effect = invalid_effect_handle;
 	voice_handle m_charge_voice = invalid_voice_handle;
 	// OUR CASTER'S WIND-UP, and there is exactly ONE per cast: it runs from spell_cast_begin (the server
@@ -2042,10 +2053,6 @@ private:
 	// This is NOT m_cast_lock_seconds above. That one holds a caster still while a purely LOCAL cast (the
 	// dev Magic page) streams its visuals out; this one is the real cast's approved window.
 	double m_server_cast_seconds = 0.0;
-	// The wind-up clip's REAL decoded length, measured once at world entry. Two jobs: asking for it forces
-	// the decode up front (an ogg decodes whole on first use, and paying that at the first cast is exactly
-	// the late start you hear), and it gives the rate its true numerator instead of an assumed 2s.
-	double m_cast_voice_seconds = 0.0;
 	// dead: killed and awaiting a player-triggered revive. The dying animation plays out (one-shot, holds its
 	// final frame) and the player is immovable + cannot act until the Settings "Revive" button warps them home
 	// (cleared in apply_warp). Detected from the killing attack_event, backed by an hp<=0 update.
@@ -2103,6 +2110,10 @@ private:
 		// blow's wind-up and only spawns when the strike lands, so the flag has to survive that wait. A
 		// swing never sets it - a melee blow has no footprint to be at the edge of.
 		bool splash = false;
+		// A DAMAGING SPELL THE TARGET SURVIVES, so the recoil it starts also sounds the hit: the hand-attack thud
+		// and the target's own voice (restart_recoil_sounds). Only spell_hit sets it - a swing sounds at its
+		// attack_event, and a kill plays the dying voice instead.
+		bool hit_sounds = false;
 		// Text shown INSTEAD of a number - a resist and an immunity have no number to show, and showing
 		// nothing at all is exactly the silence spell_hit_result exists to end. Empty = draw the number.
 		std::string label;
@@ -2113,6 +2124,16 @@ private:
 		std::uint32_t cast_id = 0;
 	};
 	std::vector<pending_impact> m_pending_impacts;
+	// A spell hit's recoil sounds, waiting on the frames 1999 played them on (restart_recoil_sounds). At most
+	// ONE entry per target, because a new recoil on that target replaces whatever its last one had not played.
+	struct pending_hit_sounds
+	{
+		std::uint32_t target_id = 0;
+		double thud_seconds = 0.0;  // until the hand-attack thud, the recoil's frame 4
+		double voice_seconds = 0.0; // until the target's own voice, frame 5
+		bool thud_played = false;
+	};
+	std::vector<pending_hit_sounds> m_pending_hit_sounds;
 
 	//=========================================================================
 	// Spells - the wire side (design/plans/spells.md, protocol.h 0x00BA-0x00BF)

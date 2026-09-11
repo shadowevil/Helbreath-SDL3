@@ -702,7 +702,7 @@ struct status_effect_definition
 	std::string internal_name;
 	bool positive = false;      // 1 = a boon, 0 = an affliction (display + future dispel rules)
 	int exclusive_group = 0;    // two statuses sharing a non-zero group cannot coexist
-	int reapply_policy = 0;     // hb::shared::game::reapply_policy
+	int reapply_policy = 0;     // hb::shared::game::reapply_policy; load disables a row naming no policy
 	int max_stacks = 1;
 	int default_tick_ms = 0;    // 0 = not periodic
 	bool blocks_move = false;

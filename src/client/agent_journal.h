@@ -48,7 +48,8 @@ enum class journal_channel : std::uint8_t
 	state_player,     // player_moved, player_stat_changed, stance_changed
 	state_map,        // map_changed
 	state_entity,     // entity_appeared, entity_left
-	audio_sound,      // sound_play (successful triggers only; a refusal is a client warning)
+	audio_sound,      // sound_play (successful triggers only; a refusal is a client warning), sound_stop, field_loop,
+	                  // impact_folded (a cast's impact sound landing with an identical one, sounded once)
 	visual_damage,    // damage_number
 	visual_effect,    // effect_start, spell_start, spell_shot, cast_beat
 	net_packet,       // packet_in, packet_out - ordinary traffic is observational, not diagnostic

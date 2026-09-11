@@ -2774,7 +2774,7 @@ bool world_runtime::self_test_status_magnitude_floor()
 	// the landing floor, and the overwrite step apply_status takes.
 	constexpr std::uint32_t first_caster_id = 4701;
 	constexpr std::uint32_t second_caster_id = 4702;
-	constexpr int poison_status_id = 6;      // world.db status_effects: poison, reapply_policy overwrite
+	constexpr int poison_status_id = 6;      // world.db status_effects: poison; the overwrite step is driven directly
 	constexpr int burn_magnitude = 10;       // every burn source's roll (world.db 0115, section 1)
 	constexpr int poison_magnitude = 12;     // Poison's roll
 	constexpr int cloud_kill_magnitude = 18; // Cloud Kill's and Mass Poison's
@@ -2808,6 +2808,258 @@ bool world_runtime::self_test_status_magnitude_floor()
 	          poisoned.magnitude == hb::shared::game::status_tick_roll_min && poisoned.tick_interval > 0.0,
 	      "status floor: A SLIVER LANDING ON A LIVE MAGNITUDE-18 POISON DOES NOT ZERO IT - the overwrite leaves a "
 	      "poison of 1 that still ticks, where it used to leave 0");
+
+	return check.ok();
+}
+
+bool world_runtime::self_test_status_reapply_strongest()
+{
+	hb::shared::util::self_test_checks check;
+	namespace game = hb::shared::game;
+
+	// --- A RE-CAST KEEPS THE STRONGEST AND THE LONGEST (user, 2026-09-10; spells.md 4.81) ---
+	//
+	// Poison and Burn reapplied under `overwrite`, which replaces magnitude, expiry, cadence and source outright - so a
+	// weak or grazing re-cast lightened a strong poison and a short one cut a long one short: a cure cheaper than Cure.
+	// world.db 0117 moves both to `strongest`. EVERY CASE GOES THROUGH reapply_active_status, the already-carried half
+	// of apply_status, so each check proves the policy code ROUTES to its step as well as what the step does.
+	//
+	// THE ROWS ARE SYNTHETIC ON PURPOSE. The policy is what is under test, and this run's world.db may or may not carry
+	// 0117 yet; a check reading the seeded row would be testing when the seed landed, not the rule.
+	constexpr int poison_status_id = 6;            // world.db status_effects: poison (its policy is set below)
+	constexpr int seeded_strongest_code = 4;       // the integer world.db 0117 writes into reapply_policy
+	constexpr int unnamed_policy_code = 5;         // one past the last named policy
+	constexpr int negative_policy_code = -1;
+	constexpr int wraps_onto_refuse_code = 256;    // a u8 cast lands it on refuse (0)
+	constexpr int wraps_onto_strongest_code = 260; // a u8 cast lands it on strongest (4)
+	constexpr std::uint32_t first_caster_id = 4811;
+	constexpr std::uint32_t second_caster_id = 4812;
+	constexpr std::uint32_t first_cast_id = 1;
+	constexpr std::uint32_t second_cast_id = 2;
+	constexpr std::uint32_t second_field_id = 3;   // the second application came from a field's tick
+	constexpr int first_spell_id = 9811;
+	constexpr int second_spell_id = 9812;
+	constexpr int poison_magnitude = 12;           // Poison's roll
+	constexpr int cloud_kill_magnitude = 18;       // Cloud Kill's and Mass Poison's
+	constexpr int quick_tick_ms = 1000;
+	constexpr int slow_tick_ms = 2000;
+	constexpr double now = 1500.0;
+	constexpr double long_seconds = 8.0;
+	constexpr double short_seconds = 4.0;
+	constexpr double tick_nearly_due_seconds = 0.25;
+	constexpr double slow_tick_far_seconds = 1.75; // further off than a quick arrival's first tick
+	constexpr double sliver_share = 0.02;          // 12 x 0.02 grazes to 0, which the landing floor lifts to 1
+	constexpr int weathered_stacks = 2;            // not a count poison reaches; it shows stacks are left alone
+	const status_source first_application{first_caster_id, first_spell_id, first_cast_id, 0};
+	const status_source second_application{second_caster_id, second_spell_id, second_cast_id, second_field_id};
+	const double quick_tick = status_tick_seconds_of(quick_tick_ms);
+	const double slow_tick = status_tick_seconds_of(slow_tick_ms);
+	const int strongest_code = static_cast<int>(game::reapply_policy::strongest);
+	const int overwrite_code = static_cast<int>(game::reapply_policy::overwrite);
+
+	const auto poison_row = [&](int policy, const char* internal_name)
+	{
+		status_effect_definition row;
+		row.id = poison_status_id;
+		row.internal_name = internal_name;
+		row.reapply_policy = policy;
+		row.default_tick_ms = quick_tick_ms;
+		return row;
+	};
+	const status_effect_definition strongest_row = poison_row(strongest_code, "poison");
+	const status_effect_definition overwrite_row = poison_row(overwrite_code, "poison");
+	const auto same_source = [](const status_source& left, const status_source& right)
+	{
+		return left.caster_id == right.caster_id && left.spell_id == right.spell_id && left.cast_id == right.cast_id &&
+		       left.field_id == right.field_id;
+	};
+	// a poison already on the carrier: how hard it rolls, how long is left, how fast it ticks, and whose it is
+	const auto carried = [&](int magnitude, double seconds_left, double tick_seconds, const status_source& source)
+	{
+		return fresh_active_status(poison_status_id, magnitude, now + seconds_left, tick_seconds, source, now);
+	};
+
+	// --- THE CODE ---
+	check(strongest_code == seeded_strongest_code && game::is_known_reapply_policy(seeded_strongest_code),
+	      "strongest reapply: the policy is code 4 and the enum names it - the integer world.db 0117 seeds on Poison "
+	      "and Burn");
+	check(game::is_known_reapply_policy(static_cast<int>(game::reapply_policy::refuse)) &&
+	          game::is_known_reapply_policy(static_cast<int>(game::reapply_policy::refresh)) &&
+	          game::is_known_reapply_policy(overwrite_code) &&
+	          game::is_known_reapply_policy(static_cast<int>(game::reapply_policy::stack)),
+	      "strongest reapply: the four policies before it are still named - adding a fifth disables no row already "
+	      "seeded");
+	check(!game::is_known_reapply_policy(unnamed_policy_code) && !game::is_known_reapply_policy(negative_policy_code) &&
+	          !game::is_known_reapply_policy(wraps_onto_refuse_code) &&
+	          !game::is_known_reapply_policy(wraps_onto_strongest_code),
+	      "strongest reapply: 5, -1, 256 and 260 name no policy - the last two are what a u8 cast wraps onto refuse "
+	      "and strongest, which is why the loader asks the integer");
+
+	// --- A WEAKER RE-CAST LEAVES BOTH ---
+	{
+		active_status live = carried(cloud_kill_magnitude, long_seconds, quick_tick, first_application);
+		const active_status before = live;
+		const bool changed = reapply_active_status(live, strongest_row, poison_magnitude, now + short_seconds,
+		                                           slow_tick, second_application, now);
+		check(!changed && live.magnitude == cloud_kill_magnitude && live.expires_at == before.expires_at,
+		      "strongest reapply: A WEAKER RE-CAST LEAVES BOTH MAGNITUDE AND EXPIRY - a 12 for 4 s lands on an 18 "
+		      "with 8 s left and changes nothing, so nothing is broadcast");
+		check(same_source(live.source, first_application) && live.tick_interval == before.tick_interval &&
+		          live.next_tick_at == before.next_tick_at,
+		      "strongest reapply: and it takes neither the source nor the cadence - the 18 is still the poison doing "
+		      "the damage, on its own clock");
+	}
+
+	// --- A STRONGER BUT SHORTER RE-CAST ---
+	{
+		active_status live = carried(poison_magnitude, long_seconds, slow_tick, first_application);
+		const active_status before = live;
+		const bool changed = reapply_active_status(live, strongest_row, cloud_kill_magnitude, now + short_seconds,
+		                                           quick_tick, second_application, now);
+		check(changed && live.magnitude == cloud_kill_magnitude && live.expires_at == before.expires_at,
+		      "strongest reapply: A STRONGER BUT SHORTER RE-CAST RAISES THE MAGNITUDE AND KEEPS THE LONGER EXPIRY - "
+		      "an 18 for 4 s on a 12 with 8 s left leaves an 18 with 8 s left");
+		check(same_source(live.source, second_application) && live.tick_interval == quick_tick,
+		      "strongest reapply: THE SOURCE AND TICK INTERVAL FOLLOW THE KEPT MAGNITUDE - the stronger arrival's "
+		      "caster, spell, cast and field are recorded and its 1 s cadence ticks, though the clock is the older "
+		      "cast's");
+	}
+
+	// --- A WEAKER BUT LONGER RE-CAST ---
+	{
+		active_status live = carried(cloud_kill_magnitude, short_seconds, slow_tick, first_application);
+		const active_status before = live;
+		const bool changed = reapply_active_status(live, strongest_row, poison_magnitude, now + long_seconds,
+		                                           quick_tick, second_application, now);
+		check(changed && live.magnitude == cloud_kill_magnitude && live.expires_at == now + long_seconds,
+		      "strongest reapply: A WEAKER BUT LONGER RE-CAST KEEPS THE MAGNITUDE AND TAKES THE LONGER EXPIRY - a 12 "
+		      "for 8 s on an 18 with 4 s left leaves an 18 with 8 s left");
+		check(same_source(live.source, first_application) && live.tick_interval == before.tick_interval &&
+		          live.next_tick_at == before.next_tick_at,
+		      "strongest reapply: and the source and tick interval stay with the kept magnitude's application - the "
+		      "longer, weaker cast lends its clock and nothing else");
+	}
+
+	// --- A TIE GOES TO THE NEWER APPLICATION ---
+	{
+		active_status live = carried(poison_magnitude, long_seconds, slow_tick, first_application);
+		const bool changed = reapply_active_status(live, strongest_row, poison_magnitude, now + short_seconds,
+		                                           quick_tick, second_application, now);
+		check(changed && live.magnitude == poison_magnitude && same_source(live.source, second_application) &&
+		          live.tick_interval == quick_tick && live.expires_at == now + long_seconds,
+		      "strongest reapply: ON A MAGNITUDE TIE THE NEWER APPLICATION SUPPLIES THE SOURCE AND TICK INTERVAL - "
+		      "and the longer expiry is still the one kept");
+	}
+
+	// --- A RE-CAST NEVER POSTPONES A TICK ALREADY DUE (the server's reading of 4.81) ---
+	//
+	// The ruling fixes the magnitude, the expiry, the source and the interval; it does not say when the next tick
+	// falls. Restarting the clock at the arrival, as overwrite does, lets equal or stronger re-casts landing faster
+	// than the status ticks push its tick back every time - a lighter status by another road. So the arrival keeps the
+	// sooner.
+	{
+		active_status tied = carried(poison_magnitude, long_seconds, quick_tick, first_application);
+		tied.next_tick_at = now + tick_nearly_due_seconds;
+		const bool tied_changed = reapply_active_status(tied, strongest_row, poison_magnitude, now + long_seconds,
+		                                                quick_tick, second_application, now);
+		active_status overpowered = carried(poison_magnitude, long_seconds, quick_tick, first_application);
+		overpowered.next_tick_at = now + tick_nearly_due_seconds;
+		const bool overpowered_changed = reapply_active_status(overpowered, strongest_row, cloud_kill_magnitude,
+		                                                       now + long_seconds, slow_tick, second_application, now);
+		check(tied_changed && tied.next_tick_at == now + tick_nearly_due_seconds && overpowered_changed &&
+		          overpowered.next_tick_at == now + tick_nearly_due_seconds,
+		      "strongest reapply: A RE-CAST NEVER POSTPONES A TICK ALREADY DUE - an equal arrival, and a stronger "
+		      "one with a slower cadence, landing 0.25 s before the live poison ticks both leave that tick where it "
+		      "was");
+		active_status slow = carried(poison_magnitude, long_seconds, slow_tick, first_application);
+		slow.next_tick_at = now + slow_tick_far_seconds;
+		const bool quickened = reapply_active_status(slow, strongest_row, cloud_kill_magnitude, now + long_seconds,
+		                                             quick_tick, second_application, now);
+		check(quickened && slow.next_tick_at == now + quick_tick && slow.tick_interval == quick_tick,
+		      "strongest reapply: and a stronger arrival with a quicker cadence ticks on its own first interval "
+		      "rather than waiting out the slower poison's - the sooner of the two");
+	}
+
+	// --- THE PSEUDO-CURE 4.78's FLOOR COULD NOT CLOSE ---
+	{
+		const int sliver = landed_status_magnitude(poison_magnitude, graze_paid(poison_magnitude, sliver_share));
+		active_status live = carried(cloud_kill_magnitude, long_seconds, quick_tick, first_application);
+		const bool changed = reapply_active_status(live, strongest_row, sliver, now + long_seconds, quick_tick,
+		                                           second_application, now);
+		check(sliver == game::status_tick_roll_min && !changed && live.magnitude == cloud_kill_magnitude &&
+		          same_source(live.source, first_application),
+		      "strongest reapply: A GRAZING RE-CAST NO LONGER WEAKENS A LIVE POISON - the sliver lands at the floor "
+		      "of 1 and the 18 keeps ticking as an 18, where overwrite left a poison of 1");
+	}
+
+	// --- THE LONGER EXPIRY KNOWS THE INDEFINITE SENTINEL ---
+	{
+		active_status forever = fresh_active_status(poison_status_id, poison_magnitude, status_indefinite_expiry,
+		                                            quick_tick, first_application, now);
+		const bool raised = reapply_active_status(forever, strongest_row, cloud_kill_magnitude, now + long_seconds,
+		                                          quick_tick, second_application, now);
+		active_status timed = carried(cloud_kill_magnitude, short_seconds, quick_tick, first_application);
+		const bool lifted = reapply_active_status(timed, strongest_row, poison_magnitude, status_indefinite_expiry,
+		                                          quick_tick, second_application, now);
+		check(raised && forever.magnitude == cloud_kill_magnitude && forever.expires_at == status_indefinite_expiry &&
+		          lifted && timed.expires_at == status_indefinite_expiry && timed.magnitude == cloud_kill_magnitude,
+		      "strongest reapply: THE LONGER EXPIRY KNOWS THE INDEFINITE SENTINEL - a timed stronger arrival puts no "
+		      "clock on an indefinite status, and an indefinite weaker one lifts the clock off a timed one, where a "
+		      "bare max would do both backwards");
+	}
+
+	// --- STACKS ARE LEFT ALONE ---
+	{
+		active_status live = carried(poison_magnitude, short_seconds, quick_tick, first_application);
+		live.stacks = weathered_stacks;
+		const bool stronger = reapply_active_status(live, strongest_row, cloud_kill_magnitude, now + long_seconds,
+		                                            quick_tick, second_application, now);
+		const bool weaker = reapply_active_status(live, strongest_row, poison_magnitude, now + short_seconds,
+		                                          quick_tick, first_application, now);
+		check(stronger && !weaker && live.stacks == weathered_stacks,
+		      "strongest reapply: STACKS ARE UNTOUCHED - neither a stronger nor a weaker arrival adds one or resets "
+		      "them");
+	}
+
+	// --- overwrite IS EXACTLY WHAT IT WAS ---
+	{
+		active_status routed = carried(cloud_kill_magnitude, long_seconds, slow_tick, first_application);
+		routed.stacks = weathered_stacks;
+		routed.next_tick_at = now + tick_nearly_due_seconds;
+		active_status stepped = routed;
+		const bool changed = reapply_active_status(routed, overwrite_row, poison_magnitude, now + short_seconds,
+		                                           quick_tick, second_application, now);
+		overwrite_active_status(stepped, poison_magnitude, now + short_seconds, quick_tick, second_application, now);
+		check(changed && routed.magnitude == poison_magnitude && routed.expires_at == now + short_seconds &&
+		          routed.tick_interval == quick_tick && routed.next_tick_at == now + quick_tick &&
+		          same_source(routed.source, second_application) && routed.stacks == weathered_stacks,
+		      "overwrite reapply: UNCHANGED - a weaker, shorter arrival still replaces magnitude, expiry, cadence "
+		      "and source outright and restarts the tick clock at its own interval, keeping the stacks");
+		check(routed.magnitude == stepped.magnitude && routed.expires_at == stepped.expires_at &&
+		          routed.tick_interval == stepped.tick_interval && routed.next_tick_at == stepped.next_tick_at &&
+		          same_source(routed.source, stepped.source) && routed.stacks == stepped.stacks,
+		      "overwrite reapply: code 2 still routes to overwrite_active_status - the dispatch and the step leave "
+		      "the same instance");
+	}
+
+	// --- NO UNNAMED CODE RUNS AS ANY POLICY (hard rule 9) ---
+	//
+	// Each of the two calls logs an error naming 'self_test_unnamed_policy'. That is expected, and why the row is named
+	// so.
+	{
+		status_effect_definition unnamed = poison_row(wraps_onto_strongest_code, "self_test_unnamed_policy");
+		active_status live = carried(poison_magnitude, short_seconds, quick_tick, first_application);
+		const active_status before = live;
+		const bool wrapped = reapply_active_status(live, unnamed, cloud_kill_magnitude, now + long_seconds, quick_tick,
+		                                           second_application, now);
+		unnamed.reapply_policy = unnamed_policy_code;
+		const bool past_the_end = reapply_active_status(live, unnamed, cloud_kill_magnitude, now + long_seconds,
+		                                                quick_tick, second_application, now);
+		check(!wrapped && !past_the_end && live.magnitude == before.magnitude && live.expires_at == before.expires_at &&
+		          same_source(live.source, first_application),
+		      "strongest reapply: A CODE THE ENUM DOES NOT NAME ACTS AS NO POLICY - 260, which a u8 cast wraps onto "
+		      "strongest, and 5 both leave the live poison untouched and are logged, rather than running as a policy");
+	}
 
 	return check.ok();
 }

@@ -3886,9 +3886,123 @@ weakening one.
 LONGER of the two remaining times. A re-cast can only ever make the status worse for the victim, never
 lighten it.
 
-**AS DATA, NOT A SPECIAL CASE.** This is a reapply policy of its own, seeded on Poison and Burn, not a change
-to what `overwrite` means - the wards and holds that also overwrite are not part of the ruling, and
-re-meaning an existing code would change them silently. Whether the source and tick interval follow the
-stronger application or the newer one is for the server to state and the user to see.
+**AS DATA, NOT A SPECIAL CASE.** This is a reapply policy of its own, `strongest = 4`, seeded on Poison and
+Burn (world.db 0117), not a change to what `overwrite` means. **Correction (the server agent, measured at
+schema 116): only Poison and Burn ever used `overwrite`** - the wards, Berserk, Invisibility and
+Electrocuted use `refresh`, and the holds use `refuse`. This entry first said wards and holds overwrote too;
+they never did, and after 0117 NO status uses `overwrite` at all. Keeping the code unchanged still matters: an
+authored row may use it again.
 
-**Built by:** the server (the policy) and SQL (seeding it), in the wave after the 4.78-4.80 deploy.
+**WHAT THE SERVER BUILT, AND TWO CALLS IT MADE.** Magnitude is the higher of the two (after 4.78's floor);
+expiry is the later (indefinite ordering correctly); the source and tick interval come from whichever
+application supplied the KEPT magnitude, the newer one on a tie; stacks are untouched.
+
+- **A re-cast never postpones a tick already due.** `overwrite` restarted the tick clock on every arrival,
+  so a status re-applied faster than its interval never ticked - another way of lightening it.
+- **A re-cast that changes nothing is "not applied"**: it broadcasts nothing and records no 4.77
+  aggression, exactly as a refused reapply.
+- **An unknown `reapply_policy` code is now logged by name and value and its status disabled at load**
+  (hard rule 9). It used to fall out of the dispatch and act as `refuse`, and a u8 cast could wrap a large
+  value onto another policy.
+
+**Built by:** the server (the policy, 712 self-test checks) and SQL (0117, which widens the column's CHECK
+by drop-and-re-add of the column, because a table rebuild would trip `status_effects`' foreign keys or
+cascade-delete its damage-modifier rows).
+
+**4.82 SPELL SOUNDS MATCH 1999, BOUND PER SPELL.** User, 2026-09-10: *"now we need to start working on sounds.
+We need to match the original as closely as possible"* - *"Sounds for spells"*.
+
+**THE AUDIT** (`working/.claude-working/spell_sounds_audit.md`, from `reference/original/Client/Game.cpp`
+`bAddNewEffect` / `DrawEffects` / `PlaySound` and `MapData.cpp`): every 1999 spell sound is already in
+`sounds.hba`; 58 of 64 spells are bound in `sounds.hba: data/spell_sounds.json`, and the six 1999 left
+silent (Poison Cloud, Cloud Kill, Spike Field, Ice Storm, Resurrection, Scan) stay silent. A status
+landing was silent in 1999 and stays silent.
+
+**THE RULINGS, the user's answers the same day:**
+
+- **Keep the 57 bindings.** A note inside `spell_sounds.json` said spells were bound one at a time by ear
+  and that a bulk 1999 effect-id join was rejected; no design doc recorded it. The audit checked each spell
+  against what 1999 plays for THAT spell, which the user accepted.
+- **Fire Wall and Fire Field loop their crackle while they burn**, as 1999 did - one looping voice per
+  field from placement until its last tile goes out.
+- **A launch sound is heard from the caster** - volume AND pan. 1999 attenuated it by distance to the
+  TARGET while panning from the caster, which reads as a 1999 bug and is not copied.
+- **The cast wind-up voice plays at natural speed for everyone**, as 1999 did. The earlier stretch of the
+  local caster's voice to fill the wind-up is reversed.
+- **A volley's launch sound plays per shot**, as 1999 did (the per-sound cap of 2 still bounds how many
+  are audible together).
+- **The instant-effect silence is a bug, not a choice:** `spell_player::update` never sounded an effect
+  whose start delay is exactly 0, which silenced every spell without a projectile.
+
+The eleven closest-mapping judgment calls in the audit stand unless the user overturns one.
+
+**Built by:** client data (the bindings, deployed), then a client code wave for the zero-delay fix, the
+field loop, the per-shot launch, the caster-anchored launch and the natural cast voice.
+
+**4.82, THE USER'S LISTENING PASSES (2026-09-10).** By ear, after the code wave:
+
+> "Energy Bolt - wrong sound / Celebrating Light - one sound per firework explosion" ... "The impact sound on
+> Energy Bolt is correct, it just sounds different for some reason from the original to ours. Which is mostly
+> fine. However Fire Strike plays 3 of the fire ball sounds at once. Energy Strike is supposed to play multiple
+> sounds one after the other based on ground impact. Blizzard plays another sound randomly at the end"
+
+- **Energy Bolt's binding is correct**; its launch and impact are 1999's own files, one of each.
+- **Celebrating Light plays one pop per firework burst** - both fountain effects voice
+  `effect_craft_complete`, which authors `max_voices` 6. Our art has six bursts where 1999 had five.
+- **Simultaneous landings sound once.** Identical impact sounds from one cast beginning within 50 ms of each
+  other (chained) play once. The stack reproduced on Mass Fire Strike, not on Fire Strike itself; the
+  fold also removed Triple Energy Bolt's and Earth Shock Wave's doubled impacts.
+- **Energy Strike sounds each strike as it lands.** 1999 created its strikes 80 ms apart, each playing E1,
+  and never refused a third copy: its two-buffer sound pool restarted the oldest. Both carried over -
+  E1 is Energy Strike's `impact`, and a spell impact at the cap restarts its oldest copy. That also let
+  all five of Mass Lightning Arrow's landings be heard.
+- **Blizzard is silent after its storm.** The late sounds were its climax: `burst_launch` whooshes after
+  the last beat, and the comets reusing the storm's shard art hissed again. E1 is now Blizzard's
+  `launch` at the resolve, and a climax's instances are silent.
+
+**TWO MORE RULINGS, the same day.**
+
+- **A damaging spell that lands plays the target's hit sounds, as 1999 did.** Traced end to end before
+  ruling, because the user first doubted it: the server sent magic damage as the same damage motion
+  a melee hit uses with `sV2 = 0` (`Effect_Damage_Spot`), and the client's `iObjectFrameCounter`
+  played the C5 thud at frame 4 and, for a player, the C12 (male) / C13 (female) pain voice at frame 5
+  - for a monster, its own grunt - on damage above 0 when the victim survives; a kill plays the dying
+  sounds instead. Caveat: `reference/original/HGServer` is a later revision than 1999 (it carries
+  Heldenian and Crusade code).
+- **Bloody Shock Wave sounds every wave** - bound per landing the way Energy Strike is, so none of its four
+  is lost to the cap.
+
+**Built by:** client (the listening passes); the two rulings in the next client wave.
+
+**ROUND 4, BUILT THE SAME DAY.** A damaging spell that lands and is survived plays the C5 thud at the
+target's recoil frame 4 and its voice at frame 5 - 256/320 ms on a player, 440/550 ms on a creature - reusing
+the melee hit bindings. A new recoil restarts the pair, so a target struck three times by one cast hears one
+thud and one voice; a kill, a heal, a resist or an immunity plays neither. A ground field's damage tick
+carries a spell id, so a burning field sounds the recoil too - 1999 sent the damage motion for fields as
+well. Bloody Shock Wave binds its wave sound as `impact`, and all four waves are heard.
+
+**Two gaps it found, not yet ruled on:**
+
+- The town Training Dummy (creature 101, `training_dummy`) has no row in `monster_sounds.json`, so it
+  thuds and never grunts - to a sword or a spell alike.
+- A creature's MELEE blow plays the bare-hand thud. 1999's creature attack carried weapon type 1, which
+  selected the blade impact (C6).
+
+**Both ruled, 2026-09-11.** A creature's melee blow keeps the bare-hand thud (*"I think what it does now is
+fine regarding the melee hitting"*). **Dummies match 1999, action by action** - first stated as *"All dummies
+do not have a sound, and we should not invent one"*, then refined the same morning: *"dummies should have a
+being hit sound, but not a hitting sound if I am not mistaken. Basically whatever the original 1999 version
+has"* - and then *"If the 1999 version played a attack-hit sound for the attack-dummy - then that is fine for
+all dummies to have. Especially since the only dummy that does attack is the Attack-dummy"*. So every dummy
+shares one 1999 dummy sound set: the being-hit sound 1999's dummy type played, plus the attack sound if 1999
+gave the Attack Dummy one (only it ever attacks, so only it ever plays it), and nothing 1999 did not have -
+the 1999 SOURCE decides, not recollection.
+
+**What the source showed, and what shipped.** 1999's `Dummy` and `Attack-Dummy` are both NPC type 34
+(`display_id 24`). `CMapData::iObjectFrameCounter` gives type 34 exactly three sounds: being hit, M2 at frame 5
+(the same file as the slime's attack cry); attacking, C2 through the shared default case; dying, M4 at frame 5
+(the slime's dying cry). No other case names type 34. **The `dummy` and `attack_dummy` rows already matched
+that** - round 4's "invented sound" reading was wrong. The real gap was `training_dummy` (creature 101), which
+had no row at all; it now carries the same three bindings. Verified live: hitting the Training Dummy plays the
+blade thud and then its being-hit sound. That includes the Training Dummy (creature 101), a remake
+creature drawn as the 1999 dummy, which takes that dummy's 1999 sounds.

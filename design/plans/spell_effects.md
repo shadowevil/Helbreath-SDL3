@@ -576,7 +576,7 @@ status_effects
   id                INTEGER PRIMARY KEY   -- status_effect_kind enum code; stable, never renumbered
   internal_name     TEXT NOT NULL UNIQUE  -- 'poisoned', 'frozen', ...; localization 'status effect.<internal_name>.name'
   exclusive_group   INTEGER NOT NULL DEFAULT 0  -- two status_effects in one non-zero group cannot coexist
-  reapply_policy    INTEGER NOT NULL DEFAULT 0  -- 0 refuse (the 1999 default), 1 refresh, 2 overwrite (poison), 3 stack
+  reapply_policy    INTEGER NOT NULL DEFAULT 0  -- 0 refuse (the 1999 default), 1 refresh, 2 overwrite, 3 stack, 4 strongest (Poison and Burn since world.db 0117, spells.md 4.81)
   max_stacks        INTEGER NOT NULL DEFAULT 1
   default_tick_ms   INTEGER NOT NULL DEFAULT 0
   -- the GATES it imposes, as columns. A new status effect that only combines these is DATA.

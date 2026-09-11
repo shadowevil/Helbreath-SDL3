@@ -312,13 +312,29 @@ enum class outcome_target : std::uint16_t
 
 // What happens when a status is applied to something that already carries it. Per-status, because the
 // 1999 game used overwrite for poison and refuse for everything else.
+//
+// THE SET IS CLOSED AND CONTIGUOUS, refuse THROUGH strongest. A code outside it is authoring, or a schema that has
+// run ahead of this code, and never a sixth behaviour: spell_service::load disables the status that authors one
+// (hard rule 9). Ask is_known_reapply_policy of the INTEGER before casting - this enum is a u8, so a cast wraps 260
+// onto strongest and 256 onto refuse.
 enum class reapply_policy : std::uint8_t
 {
 	refuse = 0,    // the 1999 default: a second application on an already-affected target is dropped
 	refresh = 1,   // keep the magnitude, extend the expiry
-	overwrite = 2, // replace magnitude and expiry outright (poison)
+	overwrite = 2, // replace magnitude, expiry, cadence and source outright (the 1999 poison)
 	stack = 3,     // add a stack (up to max_stacks) and refresh the expiry
+	// keep the HIGHER magnitude and the LATER expiry, so a re-cast only ever worsens the status for its carrier
+	// (spells.md 4.81; Poison and Burn from world.db 0117). The source and cadence ride with the magnitude kept - the
+	// arrival's on a tie - and a tick already due is never pushed back. Stacks are untouched.
+	strongest = 4,
 };
+
+// Does this integer name a reapply_policy? See the enum: ask it BEFORE casting a column value.
+[[nodiscard]] inline constexpr bool is_known_reapply_policy(std::int64_t code)
+{
+	return code >= static_cast<std::int64_t>(reapply_policy::refuse) &&
+	       code <= static_cast<std::int64_t>(reapply_policy::strongest);
+}
 
 // Which caster stat scales an outcome's ROLL (spell_outcomes.scale_stat). MAG is the potency stat; INT
 // is access and reliability and must not be confused for a damage stat (design/plans/spells.md 4.6).

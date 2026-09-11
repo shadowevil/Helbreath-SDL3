@@ -76,7 +76,7 @@ mechanical half of spells does not exist in this project. This review specifies 
    is chosen.
 2. **The wind-up.** `begin_spell_charge()` (`src/client/in_game_screen.cpp:2963-3003`) roots the
    player, starts `entity_action::spell_charge`, plays `energy_ball_8` at the feet paced to fill the
-   charge, and plays the cast voice at a rate scaled to the charge. The charge length is the client
+   charge, and plays the cast voice at natural speed (it was scaled to the charge until spells.md 4.82 reversed that). The charge length is the client
    constant `spell_charge_seconds = 1.28` (`src/client/in_game_screen.cpp:200`).
 3. **The release.** The next world click calls `release_charged_spell()`
    (`src/client/in_game_screen.cpp:3005-3040`): it computes the facing with `direction_to`, converts

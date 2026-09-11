@@ -428,7 +428,24 @@ bool spell_service::load(hb::shared::db::database& world)
 		status.internal_name = cell_text(record, "internal_name");
 		status.positive = cell_int(record, "positive") != 0;
 		status.exclusive_group = static_cast<int>(cell_int(record, "exclusive_group"));
-		status.reapply_policy = static_cast<int>(cell_int(record, "reapply_policy"));
+		// --- reapply_policy IS CHECKED AGAINST THE ENUM, NOT COPIED THROUGH (hard rule 9; spells.md 4.81) ---
+		//
+		// It used to be copied straight into the definition and cast at apply time, where a code the switch had no case
+		// for fell out of it as a silent refusal and a u8 cast wrapped others onto named policies (260 onto strongest).
+		// A status that authors an unnamed policy is DISABLED: kept out of the catalog, so every outcome naming it is
+		// dropped by name below and nothing can put it on anybody. Guessing a policy for it would be exactly the silent
+		// acceptance the rule forbids, whichever way the guess went. Asked of the raw 64-bit cell, before any
+		// narrowing.
+		const std::int64_t authored_reapply_policy = cell_int(record, "reapply_policy");
+		if (!game::is_known_reapply_policy(authored_reapply_policy))
+		{
+			log::error("spells: status '{}' (id {}) authors reapply_policy {}, which names no policy (0 refuse, "
+			           "1 refresh, 2 overwrite, 3 stack, 4 strongest) - the status is DISABLED, and every outcome "
+			           "naming it is dropped",
+			           status.internal_name, status.id, authored_reapply_policy);
+			continue;
+		}
+		status.reapply_policy = static_cast<int>(authored_reapply_policy);
 		status.max_stacks = std::max(1, static_cast<int>(cell_int(record, "max_stacks")));
 		status.default_tick_ms = static_cast<int>(cell_int(record, "default_tick_ms"));
 		status.blocks_move = cell_int(record, "blocks_move") != 0;

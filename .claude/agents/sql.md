@@ -107,9 +107,10 @@ working channel, never a record: anything that must survive the task goes in you
 # Versioning
 
 You own `sql_release` in `src/shared/util/version.h` - the databases' own release, independent of
-the client's and the server's. Propose a bump in your report with the reason; the project manager
-relays it to the user, who alone approves it. Never edit another component's release. Every
-migration's `-- release:` line quotes the SQL release current when it was authored.
+the client's and the server's. **Do not propose bumps**: a version branch keeps its version for its
+whole life (user rule, 2026-09-11), and the user decides each component's release when a new version
+branch is cut. Never edit any release yourself. Every migration's `-- release:` line quotes the SQL
+release of the branch it is authored on.
 
 # Coordination
 

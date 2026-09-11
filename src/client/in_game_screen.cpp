@@ -229,11 +229,6 @@ constexpr double spell_cast_memory_seconds = 70.0;
 // under a casting player at all.) Every frame's pivotY moved down 10 px in effects.hba, which keeps the
 // authored per-frame track (it compensates the sheet's 35 -> 60 px growth) and only lowers it.
 constexpr std::string_view spell_charge_effect = "energy_ball_8";
-// How long the wind-up CLIP itself runs (character/spellcast.ogg). The sound is not named here: it comes
-// from the character binding table like every other player voice line (sound_bindings character_sound::
-// cast), so the manifest stays the one place a sound is chosen. This is only the clip's natural length,
-// which is what a rate scaled to the cast has to be computed against.
-constexpr double spell_charge_sound_seconds = 2.0;
 #ifdef DEF_CLAUDE_TESTING
 // The CLOSED set of reasons a world click is dropped by a cast in flight, as they appear in
 // client.warnings / cast_click_ignored. Every swallow shares one event type - the reason is what tells
@@ -512,6 +507,13 @@ constexpr double ghost_collapse_interval_seconds = 0.01;
 // the damage number lands at this fraction of the attacker's swing, so it reads as the blow connecting
 // (the strike is partway through the wind-up/recover arc) rather than popping at the swing's first frame
 constexpr double attack_impact_fraction = 0.45;
+// A SPELL HIT'S RECOIL SOUNDS land on 1999's damage-motion frames (MapData.cpp iObjectFrameCounter, the
+// DEF_OBJECTDAMAGE branch): the hand-attack thud on frame 4 and the victim's own voice on frame 5. That motion
+// drew its recoil art on frames 0-3 only (DrawObject_OnDamage tests cFrame < 4) and ran four frames past it
+// (m_sMaxFrame 3 + 4), so the thud lands as the recoil ends and the voice one frame later. Both are counted in
+// the target's own hit-action frames (restart_recoil_sounds).
+constexpr double recoil_thud_frame = 4.0;
+constexpr double recoil_voice_frame = 5.0;
 // corpse fade-out: once the server retires a slain creature (entity_vanished), its body fades over this
 // long instead of popping. The server holds the corpse for combat.corpse_linger_seconds before that.
 constexpr double corpse_fade_seconds = 0.5;
@@ -1557,6 +1559,9 @@ in_game_screen::in_game_screen(screen_context& context, std::string world_host,
 
 in_game_screen::~in_game_screen()
 {
+	// a burning ground field's crackle is a LOOP the mixer holds by handle, and the spell layer is what
+	// stops it - so clear that first, or the fire would play on under the menu
+	m_spells.clear();
 	// leaving the world: positional sounds lose their reference point, so they play flat again
 	// (menus never trigger world audio; the next in-world screen re-seats the listener)
 	m_context.audio.clear_listener();
@@ -1651,9 +1656,10 @@ void in_game_screen::apply_spawn(const hb::shared::net::world_enter_response& sp
 	m_stats.defense_cap_pct = static_cast<int>(spawn.defense_cap_pct);
 	// WARM THE WIND-UP CLIP. An ogg is decoded whole on first use, so leaving it to the first cast pays
 	// that decode exactly when the sound is supposed to start - which is the late start. Asking for its
-	// length here forces and caches the decode, and hands back the real length for the rate math.
-	m_cast_voice_seconds = m_context.audio.sound_length_seconds(
-		sound_bindings::character(sound_bindings::character_sound::cast, m_player.look().sex));
+	// length forces and caches the decode. The length itself is not needed: the clip plays at its natural
+	// speed, not stretched to the wind-up (spells.md 4.82).
+	static_cast<void>(m_context.audio.sound_length_seconds(
+		sound_bindings::character(sound_bindings::character_sound::cast, m_player.look().sex)));
 	// time the player's swing animation + pacing to the server's authoritative swing speed, so the
 	// animation lasts exactly one swing and the client never swings faster than a hit can land
 	m_player.set_attack_swing_seconds(static_cast<double>(spawn.attack_swing_ms) / 1000.0);
@@ -1722,6 +1728,7 @@ void in_game_screen::apply_warp(const hb::shared::net::world_warp& warp)
 	// across the teleport and float over the destination when it fades in - the swap must reveal a clean scene.
 	m_damage_numbers.clear();
 	m_pending_impacts.clear();
+	m_pending_hit_sounds.clear(); // the recoils they would sound belong to bodies on the map being left
 	// ...and the beat schedules they were being anchored onto: the casts they describe happened on the map
 	// being left, and a hit for one of them can no longer arrive.
 	m_resolved_casts.clear();
@@ -4177,9 +4184,24 @@ void in_game_screen::register_dialogs()
 	// (it warns for itself), which costs the icons but never the screen.
 	static_cast<void>(m_status_icons.load());
 	// a cast's sounds come back out here, at the world point that raised them, so they attenuate and pan
-	// like any other world sound. The spell layer decides WHEN; the screen owns the mixer.
-	m_spells.set_sound_sink([this](std::string_view sound_id, double world_x, double world_y)
-	                        { m_context.audio.play(sound_id, world_x, world_y); });
+	// like any other world sound. The spell layer decides WHEN; the screen owns the mixer. A ground field's
+	// loop is a voice handle the spell layer holds, moves and stops (spells.md 4.82).
+	spell_player::sound_hooks spell_sounds;
+	spell_sounds.play = [this](std::string_view sound_id, double world_x, double world_y,
+	                           spell_player::sound_overlap overlap)
+	{
+		const voice_cap_policy cap_policy = overlap == spell_player::sound_overlap::restart_oldest_at_cap
+		                                        ? voice_cap_policy::restart_oldest
+		                                        : voice_cap_policy::refuse_newest;
+		m_context.audio.play(sound_id, world_x, world_y, no_sound_source, cap_policy);
+	};
+	spell_sounds.start_loop = [this](std::string_view sound_id, double world_x, double world_y)
+	{ return static_cast<spell_player::sound_loop>(m_context.audio.play_loop(sound_id, world_x, world_y)); };
+	spell_sounds.move_loop = [this](spell_player::sound_loop loop, double world_x, double world_y)
+	{ m_context.audio.set_voice_position(static_cast<voice_handle>(loop), world_x, world_y); };
+	spell_sounds.stop_loop = [this](spell_player::sound_loop loop)
+	{ m_context.audio.stop(static_cast<voice_handle>(loop)); };
+	m_spells.set_sound_hooks(std::move(spell_sounds));
 	m_dialogs.register_dialog(dialog_id::entering, []() { return std::make_unique<entering_dialog>(); });
 	m_dialogs.register_dialog(dialog_id::drop_confirm, [this]()
 	                          { return std::make_unique<drop_confirm_dialog>(
@@ -4754,18 +4776,14 @@ void in_game_screen::begin_server_wind_up(double charge_seconds, hb::shared::gam
 	                                       m_context.archives, charge_seconds, true);
 
 	// The wind-up voice line, through the same character binding every other player sound uses (the
-	// manifest already binds `cast` -> char_spellcast for both sexes), at a rate that makes the clip fill
-	// the wind-up: a 1s cast plays the 2s clip twice as fast. It is a resample, so a faster cast is also a
-	// higher one - which is what "play it at the speed of the cast" asks for.
-	const std::string_view cast_voice =
-		sound_bindings::character(sound_bindings::character_sound::cast, m_player.look().sex);
-	// rate = clip length / wind-up length. The numerator is the clip's MEASURED length (warmed at world
-	// entry), not an assumed one, so the fit stays right if the asset is ever re-cut.
-	const double clip_seconds = m_cast_voice_seconds > 0.0 ? m_cast_voice_seconds
-	                                                       : spell_charge_sound_seconds;
-	m_charge_voice = m_context.audio.play_at_rate(
-		cast_voice, feet_x, feet_y,
-		static_cast<float>(clip_seconds / std::max(0.01, charge_seconds)));
+	// manifest binds `cast` -> char_spellcast for both sexes), at the clip's NATURAL SPEED - for our own
+	// caster exactly as for everyone else's, which is what 1999 did (spells.md 4.82). It used to be
+	// resampled to fill the wind-up, about 1.6x fast and high over a 1280 ms cast; the user reversed that.
+	// The clip can therefore outlast the wind-up, so a cast that FIRES lets it finish (see
+	// handle_spell_cast_resolved) and only an abandoned one cuts it.
+	m_charge_voice = m_context.audio.play_stoppable(
+		sound_bindings::character(sound_bindings::character_sound::cast, m_player.look().sex), feet_x,
+		feet_y, m_player.id());
 }
 
 void in_game_screen::end_local_wind_up()
@@ -5041,6 +5059,10 @@ void in_game_screen::handle_spell_cast_resolved(const hb::shared::net::spell_cas
 	// the wind-up is over the moment the cast lands, for a remote caster as much as for us
 	if (resolved.caster_id == m_player.id())
 	{
+		// THE CAST FIRED, so its cry plays out. The voice runs its natural length and can outlast the
+		// wind-up (spells.md 4.82); only an ABANDONED cast cuts it, so the handle is let go here, before
+		// end_local_wind_up stops what is left of the charge.
+		m_charge_voice = invalid_voice_handle;
 		end_local_wind_up();
 		// AND THE ARM IS SPENT. This is the one place a server cast consumes it - the aim click deliberately
 		// does not, so a refused aim can be re-clicked - and the book's row un-lights here, which is what
@@ -5120,12 +5142,13 @@ void in_game_screen::handle_spell_cast_resolved(const hb::shared::net::spell_cas
 		{
 			m_spells.cast_volley_beat(row->display_id, direction, origin_x, origin_y, to_x, to_y,
 			                          cast_launch_fraction * caster_body_height, delay, beat.variant,
-			                          !sounded, block_width, block_height);
+			                          !sounded, block_width, block_height, resolved.cast_id);
 		}
 		else
 		{
 			m_spells.cast_beat(row->display_id, direction, origin_x, origin_y, to_x, to_y,
-			                   cast_launch_fraction * caster_body_height, delay, beat.variant, !sounded);
+			                   cast_launch_fraction * caster_body_height, delay, beat.variant, !sounded,
+			                   resolved.cast_id);
 		}
 		sounded = true;
 		if (beat.target_id != 0)
@@ -5298,6 +5321,11 @@ void in_game_screen::handle_spell_hit(const hb::shared::net::spell_hit& hit)
 		// exactly what casting a protection on an ally is. Being helped is not being hit, and neither
 		// staggers now; a resist and an immunity already cleared this for the same reason.
 		impact.flinch = hit.amount > 0;
+		// AND A HIT THE TARGET SURVIVES SOUNDS ITS RECOIL - the thud, then the target's own voice. 1999 broadcast
+		// magic damage as the damage motion a blow uses (Effect_Damage_Spot, sV2 = 0) and its client voiced that
+		// motion; a kill sent the dying motion instead, which the killed branch below voices. A resist, an
+		// immunity, a heal and a status-only payload start no recoil, so none of them sounds one.
+		impact.hit_sounds = impact.from_spell && hit.amount > 0 && hit.killed == 0;
 		break;
 	}
 	m_pending_impacts.push_back(impact);
@@ -8927,10 +8955,13 @@ void in_game_screen::play_attack_sounds(const hb::shared::net::attack_event& eve
 	// AND for the `default:` creature case, then a nested switch layers the creature's grunt on top).
 	// Treating them as either/or left a struck monster grunting with no impact at all.
 	//
-	// The impact reads the ATTACKER's weapon, never the victim's gear. NOTE this is a deliberate
-	// deviation: the 1999 SERVER sent sV2 as 0 or -1 on every damage motion, so its client always
-	// resolved the hand-attack thud and the blade/arrow branches were unreachable. We have the
-	// attacker's weapon, so we play what that client was written to play.
+	// The impact reads the ATTACKER's weapon, never the victim's gear - 1999's rule for a blow. Its server
+	// put the attacker's weapon on a blow's damage motion as sV2 (iCalculateAttackEffect: a player's weapon
+	// appearance, or 1 for a creature) and its client resolved the hand, blade or arrow impact from that.
+	// Only a SPELL's damage motion carried sV2 = 0 (Effect_Damage_Spot), which always resolved the
+	// hand-attack thud - and a spell hit sounds from its recoil (restart_recoil_sounds), not from here.
+	// Not yet matched: a creature's blow resolves to weapon_class::none below, the hand thud, where
+	// 1999's 1 resolved the blade impact.
 	play_sound_at(*target, sound_bindings::weapon_hit(weapon_class_of(event.attacker_id)));
 	if (target_remote != nullptr && target_remote->is_creature)
 	{
@@ -8940,6 +8971,115 @@ void in_game_screen::play_attack_sounds(const hb::shared::net::attack_event& eve
 	{
 		play_sound_at(*target, sound_bindings::character(sound_bindings::character_sound::damage,
 		                                                target->look().sex));
+	}
+}
+
+void in_game_screen::restart_recoil_sounds(const game::entity& target, bool target_is_creature, bool with_sounds)
+{
+	const std::uint32_t target_id = target.id();
+	// A NEW RECOIL RESTARTS THE CLOCK. 1999 set a motion's frame back to 0 whenever a new motion arrived
+	// (MapData.cpp bSetOwner), so a recoil cut short by another never reached its frame 4 or 5: whatever the
+	// previous one still had to play goes, whichever kind of blow started this one. That is what keeps a
+	// strike sequence from machine-gunning a target - one thud and one voice per recoil, however many hits fed it.
+	const auto previous = std::find_if(m_pending_hit_sounds.begin(), m_pending_hit_sounds.end(),
+	                                   [target_id](const pending_hit_sounds& sounds)
+	                                   { return sounds.target_id == target_id; });
+	const bool restarted = previous != m_pending_hit_sounds.end();
+	if (restarted)
+	{
+		m_pending_hit_sounds.erase(previous);
+	}
+	if (!with_sounds && !restarted)
+	{
+		return; // a swing's recoil with nothing waiting: its own sounds played at its attack_event
+	}
+	double thud_seconds = 0.0;
+	double voice_seconds = 0.0;
+	if (with_sounds)
+	{
+		// FRAMES OF THE TARGET'S OWN HIT ACTION: its kind's nominal frame count, spread over the duration this
+		// instance plays. A creature re-keys its frames to its art but keeps that duration
+		// (creature::set_sheet_frame_counts), so a frame here is the nominal one either way.
+		const std::uint8_t hit_action = target_is_creature ? static_cast<std::uint8_t>(game::creature_action::hit)
+		                                                   : static_cast<std::uint8_t>(game::entity_action::hit);
+		const std::size_t nominal_frames =
+			target_is_creature
+				? game::creature_action_timings[static_cast<std::size_t>(game::creature_action::hit)].frames_per_direction
+				: game::timing_of(game::entity_action::hit).frames_per_direction;
+		const double frame_seconds = target.action_duration(hit_action) / static_cast<double>(nominal_frames);
+		thud_seconds = recoil_thud_frame * frame_seconds;
+		voice_seconds = recoil_voice_frame * frame_seconds;
+		m_pending_hit_sounds.push_back(pending_hit_sounds{target_id, thud_seconds, voice_seconds, false});
+	}
+#ifdef DEF_CLAUDE_TESTING
+	journal_record(journal_channel::audio_sound, "recoil_sounds", [&](journal_fields& fields)
+	{
+		fields.add("target", target_id)
+			.add("scheduled", with_sounds)
+			.add("restarted", restarted)
+			.add("thud_ms", thud_seconds * game::ms_per_second)
+			.add("voice_ms", voice_seconds * game::ms_per_second);
+	});
+#endif
+}
+
+void in_game_screen::update_recoil_sounds(double step_seconds)
+{
+	for (auto it = m_pending_hit_sounds.begin(); it != m_pending_hit_sounds.end();)
+	{
+		it->thud_seconds -= step_seconds;
+		it->voice_seconds -= step_seconds;
+		// THE TARGET AS IT STANDS NOW. A kill since the recoil began plays the dying voice instead - 1999's dying
+		// motion replaced the damage motion before it reached frame 4 - and a body gone from the stream has
+		// nothing left to sound from.
+		game::entity* target = nullptr;
+		const remote_entity* remote = nullptr;
+		bool target_dead = false;
+		if (it->target_id == m_player.id())
+		{
+			target = &m_player;
+			target_dead = m_player_dead;
+		}
+		else if (const auto found = m_remote_entities.find(it->target_id); found != m_remote_entities.end())
+		{
+			remote = &found->second;
+			target = found->second.sim.get();
+			target_dead = found->second.dead;
+		}
+		if (target == nullptr || target_dead)
+		{
+#ifdef DEF_CLAUDE_TESTING
+			journal_record(journal_channel::audio_sound, "recoil_sounds_dropped", [&](journal_fields& fields)
+			{
+				fields.add("target", it->target_id).add("thud_played", it->thud_played);
+			});
+#endif
+			it = m_pending_hit_sounds.erase(it);
+			continue;
+		}
+		if (!it->thud_played && it->thud_seconds <= 0.0)
+		{
+			// the hand-attack impact: what 1999's sV2 = 0 resolved on a magic damage motion, and the binding an
+			// unarmed blow's impact already uses
+			play_sound_at(*target, sound_bindings::weapon_hit(sound_bindings::weapon_class::none));
+			it->thud_played = true;
+		}
+		if (it->voice_seconds > 0.0)
+		{
+			++it;
+			continue;
+		}
+		// the target's own voice, exactly as a blow's impact adds it: a creature's grunt, or a player's pain voice
+		if (remote != nullptr && remote->is_creature)
+		{
+			play_creature_sound(*remote, sound_bindings::creature_sound::damage);
+		}
+		else
+		{
+			play_sound_at(*target, sound_bindings::character(sound_bindings::character_sound::damage,
+			                                                target->look().sex));
+		}
+		it = m_pending_hit_sounds.erase(it);
 	}
 }
 
@@ -9933,9 +10073,9 @@ void in_game_screen::update(double step_seconds)
 		m_server_cast_seconds = std::max(0.0, m_server_cast_seconds - step_seconds);
 		if (m_server_cast_seconds <= 0.0)
 		{
-			// dropped, not stopped: the circle and the voice were paced to this exact window and are
-			// finishing of their own accord, so cutting them here would clip the last frame off a
-			// completed wind-up
+			// dropped, not stopped: the circle was paced to this exact window and is finishing of its own
+			// accord, and the voice plays its natural length whatever the window (spells.md 4.82), so
+			// cutting either here would clip a completed wind-up
 			m_charge_effect = invalid_effect_handle;
 			m_charge_voice = invalid_voice_handle;
 			if (!m_player_dead)
@@ -10242,6 +10382,9 @@ void in_game_screen::update(double step_seconds)
 		}
 	}
 
+	// the recoil sounds already scheduled count down first, so a recoil the loop below starts begins next frame
+	update_recoil_sounds(step_seconds);
+
 	// impact-synced damage numbers: count each scheduled number down and spawn it when the swing's strike
 	// lands, anchored to the target's CURRENT head (it may have shifted a tile during the wind-up)
 	for (auto it = m_pending_impacts.begin(); it != m_pending_impacts.end();)
@@ -10334,6 +10477,9 @@ void in_game_screen::update(double step_seconds)
 					m_player_flinch_seconds = m_player.action_duration(m_player.action());
 					m_swing_busy_seconds = m_player_flinch_seconds; // also blocks attacks during the flinch
 				}
+				// ...and its sounds restart with it: a spell's recoil schedules the thud and the voice, and any recoil
+				// drops what the target's previous one had still to play (restart_recoil_sounds).
+				restart_recoil_sounds(*target, target_is_creature, it->hit_sounds);
 			}
 		}
 		it = m_pending_impacts.erase(it);

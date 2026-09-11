@@ -1804,6 +1804,12 @@ public:
 	// magnitude still lands at 0, and a sliver landing on a live magnitude-18 Poison leaves it ticking at 1 instead of
 	// zeroing it through the overwrite.
 	[[nodiscard]] static bool self_test_status_magnitude_floor();
+	// A RE-CAST KEEPS THE STRONGEST AND THE LONGEST (spells.md 4.81), through reapply_active_status: a weaker re-cast
+	// leaves magnitude and expiry; a stronger but shorter one raises the magnitude and keeps the longer expiry; a
+	// weaker but longer one keeps the magnitude and takes the longer expiry; the source and tick interval follow the
+	// kept magnitude, the newer application's on a tie; no re-cast postpones a due tick; the sentinel orders; stacks
+	// stay; overwrite is exactly what it was; and no code the enum does not name runs as any policy.
+	[[nodiscard]] static bool self_test_status_reapply_strongest();
 
 	// THE FOUR ACTION GATES' COMPOSITION (spells.md 4.50 items 15, 16, 19). Hold Person, Paralyze and
 	// Inhibition Casting are DATA on gates that already existed - the whole of their mechanics is which
@@ -2167,7 +2173,7 @@ private:
 
 	// --- statuses (design/plans/spell_effects.md sect. 7) ---
 	// Apply one status to a list, honouring its exclusive_group and its reapply_policy (refuse / refresh /
-	// overwrite / stack). Returns whether the list actually CHANGED, so the caller only broadcasts when
+	// overwrite / stack / strongest). Returns whether the list actually CHANGED, so the caller only broadcasts when
 	// something moved - a refused reapply is silent by design.
 	bool apply_status(std::vector<active_status>& statuses, const status_effect_definition& status,
 	                  int magnitude, int duration_ms, int tick_ms, const status_source& source, double now);
@@ -2201,6 +2207,19 @@ private:
 	// lands a sliver on a live poison through the step that actually does it.
 	static void overwrite_active_status(active_status& live, int magnitude, double expires_at, double tick_seconds,
 	                                    const status_source& source, double now);
+	// A STRONGEST REAPPLY (spells.md 4.81; user, 2026-09-10: "Keep the strongest and the longest"): the live instance
+	// keeps the HIGHER magnitude and the LATER expiry, each decided on its own, so a re-cast only ever worsens the
+	// status for its carrier. Whichever application supplies the magnitude kept - the arrival, on a tie - supplies the
+	// source and the tick interval with it, and an arrival never pushes back a tick the live instance already has due.
+	// Stacks stay. Returns whether anything moved. PURE and static so self_test_status_reapply_strongest drives it.
+	[[nodiscard]] static bool strongest_active_status(active_status& live, int magnitude, double expires_at,
+	                                                  double tick_seconds, const status_source& source, double now);
+	// WHAT A REAPPLY DOES TO THE INSTANCE ALREADY CARRIED, by the status's reapply_policy: apply_status's whole
+	// already-carried branch, moved out so the self-test drives the dispatch and not only its steps. A code the enum
+	// does not name is refused and logged, asked of the integer before any cast. Returns whether anything moved.
+	[[nodiscard]] static bool reapply_active_status(active_status& live, const status_effect_definition& status,
+	                                                int magnitude, double expires_at, double tick_seconds,
+	                                                const status_source& source, double now);
 	// A NEWLY LANDED STATUS, exactly as apply_status adds one: the step that copies the provenance onto the live
 	// instance. PURE and static for the chain-of-command test.
 	[[nodiscard]] static active_status fresh_active_status(int status_effect_id, int magnitude, double expires_at,

@@ -61,6 +61,12 @@ does not change the Build ID.
 So running `bin/server/worldserver.exe` by hand after a build runs the OLD binary. Note the server
 project's `<TargetName>` is `worldserver` - there is no `server.exe`, and its log is `worldserver.log`.
 
+**Never replace a `.hba` in `bin/client` under a running client.** Archives are mounted lazily: the
+directory is read at startup and each entry is read from disk on first use, so swapping the file under
+a running client can break a sound (or any entry) it has not loaded yet (a client agent's reading of the
+mount, 2026-09-10 - not yet reproduced). Check for a `client.exe` first; if one is running and you did not
+launch it, ask the user to close it rather than copying.
+
 **`stage/` -> `bin/client` can silently go stale.** The copy is the client project's post-build step, so
 if the build is skipped (VS fast up-to-date check, or nothing under `src/` changed) an edited archive
 never reaches the running game - and you then debug correct code. Force it with:
@@ -98,8 +104,13 @@ Launch from `bin/client` (not `build/`), or the asset root and HUD scale resolve
 for SDL's `gpu` backend on `vulkan` (`sdl_renderer.cpp:70,118-121`) and the offscreen video driver offers
 only the SOFTWARE renderer (`sdl_renderer.cpp:287`), so creation falls back (`sdl_renderer.cpp:166-173`)
 and the shader paths disable themselves (`sdl_renderer.cpp:1340-1347`). Nothing crashes - the client
-starts and the bridge answers, which is exactly what makes it a trap. There is no headless mode;
-minimize the window.
+starts and the bridge answers, which is exactly what makes it a trap. There is no headless mode.
+**Minimizing is safe; minimize AFTER launch.** A minimized window used to crash inside the NVIDIA driver
+(`nvoglv64.dll`, integer divide-by-zero) because the GPU swapchain was created or resized against a 0x0
+drawable. Fixed 2026-09-11: the main loop skips resize, render and present while there is no drawable
+area (the agent bridge keeps answering), and `window.cpp` forces a window that STARTS minimized back to
+shown before the renderer exists. So `-WindowStyle Minimized` no longer keeps it hidden - launch it
+normally and minimize it as a separate step once it is up.
 
 **A running `client.exe` may be the user testing.** A build that fails with `LNK1168` is telling you the
 exe is locked. Track the PIDs you launch yourself and stop only those - never a blanket

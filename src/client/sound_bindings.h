@@ -85,11 +85,26 @@ enum class weapon_class : std::uint8_t
 // ("item_drop", "daybreak"). One namespace, since the caller always knows which it wants.
 [[nodiscard]] std::string_view event(std::string_view event_name);
 
-// A SPELL's own two phases: what it sounds like leaving the caster, and what its impact sounds like.
-// The 1999 arrangement (a bolt raised one sound as it flew, another when it burst) and what most
-// spells need. Empty = that phase is silent.
+// A SPELL's own sounds, from its row in data/spell_sounds.json (keyed on the display id). Empty = that
+// one is silent. Every one is positional; a launch is heard FROM THE CASTER, volume and pan alike
+// (spells.md 4.82), never from the target the way 1999 attenuated it.
+//   launch       - ONCE per cast, at the caster, as the cast resolves (the first beat of a resolve).
+//   shot_launch  - once per SHOT, at the caster, as that shot leaves: each shot of an authored volley and
+//                  each beat of a resolve. For the spells 1999 voiced shot by shot. A row binding the
+//                  same sound as its launch too would sound the first shot twice, and the loader warns.
+//   burst_launch - once per shot of the CLIMAX (spell_player::cast_end_burst), at the caster, as that
+//                  shot leaves. Separate from shot_launch because a climax is not the storm before it:
+//                  Blizzard's eight comets are its climax, and its per-tile beats are not comets.
+//   impact       - once per shot, on the first impact layer that waits for its cause, as that begins.
+//   field_loop   - a persistent ground field's crackle: ONE looping voice per field, from the first of
+//                  its cells this client sees until the last one goes, centred on the cells still alight.
+// The 1999 arrangement most spells need is just launch + impact: a bolt raised one sound as it flew and
+// another when it burst.
 [[nodiscard]] std::string_view spell_launch(std::string_view spell_id);
+[[nodiscard]] std::string_view spell_shot_launch(std::string_view spell_id);
+[[nodiscard]] std::string_view spell_burst_launch(std::string_view spell_id);
 [[nodiscard]] std::string_view spell_impact(std::string_view spell_id);
+[[nodiscard]] std::string_view spell_field_loop(std::string_view spell_id);
 
 // A voice attached to an EFFECT, so a multi-layer projectile or impact can sound per layer. Keyed on
 // the effect id and not a layer position: the effect IS the layer's identity, whereas an index

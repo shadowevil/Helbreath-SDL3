@@ -385,6 +385,11 @@ bool run_self_test(const map_service& maps, const spell_service& spells)
 	// zeroed a poison or burn the target already carried.
 	check(world_runtime::self_test_status_magnitude_floor(), "status magnitude floor: a sliver never lands a status at 0");
 
+	// A RE-CAST KEEPS THE STRONGEST AND THE LONGEST (spells.md 4.81): a weaker or shorter re-cast of Poison or Burn no
+	// longer lightens the live one, the source and cadence follow the magnitude kept, a re-cast never postpones a due
+	// tick, overwrite is untouched, and no code the enum does not name runs as any policy.
+	check(world_runtime::self_test_status_reapply_strongest(), "strongest reapply: a re-cast keeps the strongest and the longest");
+
 	// THE FOUR ACTION GATES' COMPOSITION. Hold Person, Paralyze and Inhibition Casting (spells.md 4.50
 	// items 15, 16, 19) are entirely DATA on gates that already existed, so the only thing code can get
 	// wrong about them is the fold - and a fold that lost a gate would read in play as "paralyze lets you

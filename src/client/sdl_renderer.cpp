@@ -394,6 +394,21 @@ void sdl_renderer::apply_settings(const graphics_settings& settings)
 		log::warning("vsync requested {} but backend '{}' reports {}", wanted_vsync,
 		             SDL_GetRendererName(m_renderer), actual_vsync);
 	}
+
+	// A minimized (or otherwise zero-area) window reports a 0x0 drawable here. Recreating the GPU
+	// swapchain's present mode/composition against that size crashed inside the NVIDIA Vulkan/OpenGL
+	// driver (nvoglv64.dll, integer divide-by-zero - measured 2026-09-10 launching with
+	// `-WindowStyle Minimized`, before this guard existed). Nothing below this point needs to run while
+	// there is nothing to present to: the app loop's own output-size check re-invokes apply_settings the
+	// moment the window has a real size again (application.cpp), and this guard also covers the
+	// constructor's call (a window that starts minimized would otherwise hit this on the very first frame).
+	int probe_w = 0, probe_h = 0;
+	SDL_GetRenderOutputSize(m_renderer, &probe_w, &probe_h);
+	if (probe_w <= 0 || probe_h <= 0)
+	{
+		return;
+	}
+
 	// ...and on a GPU backend, set the swapchain PRESENT MODE ourselves, because the call above does not
 	// reach it. Measured on the D3D12 device: SDL_SetRenderVSync returns true and reads back the value it
 	// was given, while the swapchain keeps presenting on vblank - so the frame rate stays pinned to the

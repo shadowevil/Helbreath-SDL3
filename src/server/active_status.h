@@ -68,7 +68,8 @@ struct active_status
 	double tick_interval = 0.0;    // seconds between ticks (0 = not periodic)
 	// WHO AND WHAT APPLIED IT (status_source, above). An `overwrite` reapply replaces it with the arrival's,
 	// because after an overwrite the status on the victim IS the arrival; `refresh` and `stack` keep the
-	// original, exactly as they always kept its caster.
+	// original, exactly as they always kept its caster; `strongest` hands it to whichever application supplied the
+	// magnitude kept, the arrival on a tie (spells.md 4.81), so the credit follows the poison doing the damage.
 	status_source source;
 };
 

@@ -55,7 +55,9 @@ section 2a. A single-client session never has to think about any of this.
    (`sdl_renderer.cpp:287`), so renderer creation falls back (`sdl_renderer.cpp:166-173`) and every
    shader path switches itself off (`... exposes no GPU device`, `sdl_renderer.cpp:1340-1347`). It does
    not crash - **that is the trap**: the client starts, the bridge answers, screenshots come back, all
-   off a backend no player runs. Minimize the window or park it behind another; nothing hides it.
+   off a backend no player runs. Minimize the window once it is up, or park it behind another; nothing hides it. Do not rely on
+   `-WindowStyle Minimized`: a window that starts minimized is forced back to shown before the renderer
+   exists (a 0x0 start used to crash the NVIDIA driver), so minimize it as a separate step after launch.
 
    Launch from `bin/client` so the asset root + HUD scale are correct. `--start-screen <name>` boots
    straight to a screen. The set is CLOSED - `menu, loading, account, settings, exit, login, charselect,
@@ -236,6 +238,17 @@ what has actually bitten someone. All of it was measured 2026-09-03.
   a private stream. Check which world you are in before blaming the pump for missing events - an
   earlier revision of this bullet asserted the pump always runs, and that sent a tester chasing a
   red herring.
+- **A drain WITHOUT `since` right after `hb_wait_for` resumes from the WAIT's cursor** (measured
+  2026-09-10, verifying spell sounds). The events that arrived between the previous drain and the
+  wait's match were skipped until an explicit `since` was passed. When checking what an action
+  produced, note the cursor BEFORE the action and drain with that `since` after the wait.
+- **Inside `hb_batch`, a drain without `since` can return 0 events while the cursor still advances**
+  (measured 2026-09-10: the cursor moved 204 -> 271 and 401 -> 721 with nothing returned; replaying the
+  same windows with an explicit `since` recovered 27 and 96 events). In a batch, always pass `since`.
+- **Sound journal events** (`audio.sound`): `sound_play` (`id`, `source`, `looping`, `positional`,
+  `pitch`), `sound_refused` (with a reason), `sound_stop` (`source`, and `reason: restarted` when the cap
+  restarted an older copy), `impact_folded` (`id`, `cast` - a simultaneous identical impact that played
+  once) and `field_loop`. They prove a voice STARTED, never how it sounds.
 - **A large `max` blows the tool's output cap.** `max:2000` in a busy scene returned 155,616
   characters and hard-failed on the token limit, spilling to a file that then needs `grep`. A slime
   swarm generates 15-20 events/sec. Repeated identical events now collapse into one row carrying

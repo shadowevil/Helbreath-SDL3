@@ -29,7 +29,9 @@ damage, plus an index of what to read and when. Everything else lives one pointe
 - **Git: local commits are allowed; PUSHING is the user's alone** (granted 2026-09-03). Stage and
   commit locally whenever it is sensible - a coherent, verified change set, never a half-finished one
   and never while a sub-agent is still editing. **NEVER push, pull, reset --hard, force, or rewrite
-  history**, and never commit on `master`: branch first. The commit message is assembled from
+  history**, and never commit on `master`: branch first. **New branches are named `dev-##-<specific name>`**
+  (user rule, 2026-09-11) - a two-digit sequence number, NOT a version, since each component versions itself
+  (e.g. the next after the spells branch is `dev-05-<name>`). Existing branches keep their names. The commit message is assembled from
   `user-changelog.md`, which is **NOT cleared by the commit** - it keeps accumulating across the
   branch. Editing `.gitignore` is allowed.
 - **Backup before modifying**: before editing or deleting any existing file, save it into a change
@@ -91,10 +93,11 @@ Agent definitions live in `.claude/agents/{sql,server,client,test}.md`.
 - **PM-only, never delegated**: the user conversation and any blocking question, the `backup.ps1`
   change set (taken BEFORE dispatching, purged after the user confirms), the build and its honest
   result, and both changelogs.
-- **A release bump is the USER'S call, never ours** (binding user rule, 2026-09-03). An agent may
-  PROPOSE one for its own component in its report; the PM relays the proposal and applies it only
-  after the user explicitly approves. Never bump a release as part of delivering a change, and never
-  treat an agent's proposal as authorization.
+- **A release bump is the USER'S call, never ours, and a version branch KEEPS ITS VERSION** (binding
+  user rules, 2026-09-03 and 2026-09-11). Once a version branch is cut, every component stays at its
+  release for the whole life of that branch - nothing bumps on it, per change or per push. Version
+  changes are decided deliberately by the user, per component, when a NEW version branch is cut.
+  Agents do not propose bumps mid-branch, and a release never moves as part of delivering a change.
 
 Full rules - dispatch mechanics, the deadlock rule, the change-set lifecycle:
 `claude_docs/team_workflow.md`.

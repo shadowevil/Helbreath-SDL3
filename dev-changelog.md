@@ -60,6 +60,7 @@
 - world.db 0114's guard refuses the file if a rider-bearing description is missing its rider tokens or carries one that cannot bind, or if a rider does not tick at 1000 ms.
 - world.db 0115: `status_effect.poison.description` and `status_effect.burn.description` quote `{tick_min}` to `{tick_max}` per second, guarded so neither token can land where it cannot bind (spells.md 4.78; requires the status-magnitude client).
 - world.db 0116: `status_effects.persists_through_death` (`INTEGER NOT NULL DEFAULT 0`, `CHECK IN (0, 1)`), 0 on all 18 rows, so what survives a death is data rather than a list in code (spells.md 4.79).
+- world.db 0117's guard refuses the file unless Poison and Burn end at 4 and no other status policy, status cell or child row moved.
 
 **Changed**
 - Ice Strike, Mass Ice Strike and Mass Magic Missile became real multi-strike volleys (0073): every projectile the player sees is now a hit that happened, where before a shower of art applied a single roll.
@@ -105,6 +106,8 @@
 - world.db 0114 adds `{status_tick_min}`/`{status_tick_max}` and `{status_duration}` to the Poison, Mass Poison, Mass Fire Strike and Meteor Strike descriptions, replacing Mass Poison's "over the same {status_duration}" comparison with its own band (requires the tooltip-band client).
 - world.db 0114 adds `{field_status_tick_min}`/`{field_status_tick_max}` and `{field_status_duration}` to the Poison Cloud, Cloud Kill, Fire Wall and Fire Field descriptions, which become three sentences.
 - world.db 0115: Burn's status description drops "has taken hold" to match Poison's "takes X to Y a second"; its "will not stop short" sentence is unchanged, so Poison still never kills and Burn still can.
+- world.db 0117 sets `status_effects.reapply_policy` to 4 (`strongest`) on Poison (6) and Burn (7), which were 2 (`overwrite`) (spells.md 4.81).
+- world.db 0117 widens the `reapply_policy` CHECK from `BETWEEN 0 AND 3` to `BETWEEN 0 AND 4` by dropping and re-adding the column with every row's value carried across - a table rebuild would trip `status_effects`' foreign keys or cascade-delete its damage-modifier rows - so the column is now last.
 
 **Removed**
 - world.db 0108 retires two unread columns (`localization.date_updated`, `archetype_presets.lang_id`) and drops eight explicit indexes no query this project emits could choose, with every row's payload unchanged.
@@ -168,6 +171,8 @@
 - Stale comments corrected: the field tick's Poison Cloud ordinals, both "nothing seeded is periodic" notes, the tick's element note, and what `spell_cache_row.element` tints (the number uses `spell_hit.element`).
 - A status whose row authors a magnitude never lands below 1 on either resolver, so a sliver cast can no longer zero a live poison or burn.
 - A killing status tick stops the sweep on the kill itself, so a status surviving the death can never strike the corpse again.
+- A weaker or shorter re-cast of Poison or Burn no longer lightens the live status: `reapply_policy::strongest` keeps the higher magnitude and the later expiry (spells.md 4.81; requires world.db 0117).
+- An unknown `status_effects.reapply_policy` code is logged by name and value and its status disabled at load, instead of silently acting as `refuse` or wrapping through the u8 cast onto another policy.
 
 **Added**
 - Per-aspect protection and damage modifiers read from a child table, composing by multiplied remainders so two protections can never reach immunity by accident.
@@ -238,12 +243,15 @@
 - The spell cache row carries four magnitude bands - raw min/max, bonus, `scale_stat`, `scale_floor` and the exact bits of `scale_percent_per` - so the client computes every tooltip range from the viewer's own stats.
 - Rider tooltip bands and tokens: `{status_tick_min}`/`{status_tick_max}` for a spell's own ticking rider, and `{field_status_duration}` plus `{field_status_tick_min}`/`{field_status_tick_max}` for a field payload's first rider.
 - Every live status records its `status_source` (caster, spell, cast, field), printed on apply and tick log lines, so 4.74's chain of command can be walked back from the status.
-- Self-tests pinning magnitude scaling through a real serialize/parse (Great Heal 109-291 at Spirit 200), a field-applied tick naming the field's caster, a chasing mid-step creature ticking like a standing one, and a floored tick paying 0 silently; the world self-test is 693 checks, 0 FAIL, with 4.77's aggression checks and 4.78/4.79's wire and death checks.
+- Self-tests pinning magnitude scaling through a real serialize/parse (Great Heal 109-291 at Spirit 200), a field-applied tick naming the field's caster, a chasing mid-step creature ticking like a standing one, and a floored tick paying 0 silently; the world self-test is 712 checks, 0 FAIL, with 4.77's aggression checks, 4.78/4.79's wire and death checks and 4.81's reapply checks.
 - A harmful status (an affliction per `outcome_harms_subject`) landing on a player records PvP aggression exactly as a blow does, on the spell beat resolver and the ground-field tick, so the victim may retaliate against the caster without a brand; a resisted, immune or no-op application marks nothing (spells.md 4.77).
 - `self_test_status_application_aggression` pins the rule on real sessions through the resolvers' own helpers.
 - `active_status_entry` appends `int32 magnitude` and `uint32 tick_ms` (19 bytes an entry), filled by `build_status_effects` from the live status with the interval rounded to the nearest millisecond (spells.md 4.78).
 - The status loader reads `status_effects.persists_through_death`, logging an error naming the schema when it is missing (requires world.db 0116).
 - Self-tests `self_test_status_effects_wire`, `self_test_status_magnitude_floor` and `self_test_death_sheds_statuses`.
+- `reapply_policy::strongest = 4` and `is_known_reapply_policy` in `shared/game/spell.h`.
+- `world_runtime::strongest_active_status`: the source and tick interval follow the kept magnitude (the arrival's on a tie), a re-cast never postpones a tick already due, and stacks are untouched.
+- `self_test_status_reapply_strongest` (18 checks) pins each 4.81 case by name and `overwrite` unchanged.
 
 **Changed**
 - A corridor outcome honours `radius` as a per-step splash, unioned with the 1999 plus rather than added to it, since a corridor's duplicate tiles are applied rather than de-duplicated.
@@ -308,6 +316,8 @@
 - `kill_player` and `kill_creature` shed statuses through `shed_statuses_at_death`, keeping any flagged to persist and broadcasting only when the set changed (spells.md 4.79).
 - The status sweep gates ticks on `player_takes_status_ticks` / `creature_takes_status_ticks`, so a corpse's surviving statuses expire on their clocks but never tick.
 - The overwrite step and the beat's graze move into the pure statics `overwrite_active_status` and `graze_paid`, with behaviour unchanged.
+- `apply_status`'s already-carried branch moves unchanged into the pure static `reapply_active_status`, so the self-test drives the dispatch itself.
+- A `strongest` re-cast that changes nothing reports not applied, so it broadcasts nothing and records no 4.77 aggression.
 
 **Removed**
 - `spell_arm_aim_window_ms` (2000 ms) and `cast_expire_seconds`: an armed cast lasts until it is cast or cancelled rather than decaying, with a comment at the constant's old site recording that a channeled spell would bound itself by its own channel duration and that nothing is channeled today.
@@ -372,6 +382,17 @@
 - Light-layer comments in `renderer.h`, `sdl_renderer.cpp` and `in_game_screen.cpp` no longer claim that light pools screen- or max-merge; they draw additively.
 - Status tints, the invisibility veil and a status light no longer linger on a corpse through a client-side ebb; a dead body drops a layer the moment its status leaves the set (spells.md 4.79).
 - The invisible record in `statuses.json` no longer claims the status has no icon.
+- `spell_player::update` fires an instance's begin edge on `live_fx::begun`, so an effect with a zero start delay now sounds - every projectile-less spell and the Lightning landing had been silent (spells.md 4.82).
+- A shot's impact voice rides its first non-beam impact layer, so the Lightning family's landing sounds at contact rather than at strike start.
+- `sound_manager` no longer applies the cooldown or the out-of-range skip to looping voices; an out-of-range loop starts at zero gain.
+- A resolved cast no longer cuts the local wind-up voice; only an abandoned cast (cancel, refusal, death, warp) stops it.
+- A cast's identical impact sounds beginning within 50 ms of each other (chained) sound once (`spell_player::emit_impact_sound`), so Mass Fire Strike plays one explosion and Triple Energy Bolt and Earth Shock Wave stop doubling.
+- A spell impact at its per-sound cap restarts its oldest copy (`voice_cap_policy::restart_oldest`, 1999's two-buffer rule) instead of being refused, so per-landing sequences are heard strike by strike.
+- A climax burst's instances are silent at their begin edge, removing Blizzard's late ice-shard hiss.
+- The `play_attack_sounds` comment no longer claims 1999 sent `sV2` as 0 or -1 on every damage motion; only a spell's hit carried 0, and a melee or arrow hit carried the attacker's weapon.
+- A minimized client no longer crashes in the NVIDIA driver (`nvoglv64.dll`, integer divide-by-zero): `application::run` skips the resize-and-reapply, `render` and `present` while there is no drawable area, and `sdl_renderer::apply_settings` returns early on a degenerate output size instead of reaching `SDL_SetGPUSwapchainParameters` at 0x0.
+- A window that starts minimized is forced to shown in `window`'s constructor (`SDL_RestoreWindow` + `SDL_SyncWindow`) before `SDL_CreateRenderer` claims its swapchain, which a 0x0 surface crashed.
+- `training_dummy` (creature 101) had no row in `sounds.hba: data/monster_sounds.json` and never voiced a hit; it now carries the `dummy` / `attack_dummy` bindings (damage `monster_slime_attack`, dying `monster_slime_dying`, attack `char_attack_swing_heavy`), which match 1999's NPC type 34 in `CMapData::iObjectFrameCounter` (spells.md 4.82).
 
 **Added**
 - A status icon row above the action bar: one plate per active status, positives left and negatives right, each side half the bar, wrapping upward and scaling with the bar.
@@ -384,7 +405,7 @@
 - The element palette (earth / air / fire / water) in `ui_colors.h`, keyed on the shared `damage_element` and shared with the future damage-number tint.
 - A spell tooltip on a 1 s row hover reusing the item tooltip's primitives through a new shared `tooltip_style.h`, with mana / element / required INT listed and effect values woven into the description with the numbers emphasised.
 - `spell_text` for element names, lock reasons, tooltip stat lines and named-placeholder weaving that keeps a woven value's emphasis across a line break.
-- `effect_player::spawn_once` returns a handle and `effect_player::stop(handle)` retires it; `sound_manager::play_at_rate` returns a voice handle (IS-0011).
+- `effect_player::spawn_once` returns a handle and `effect_player::stop(handle)` retires it; `sound_manager::play_stoppable` returns a voice handle (IS-0011; it replaced `play_at_rate` when the cast voice stopped stretching, spells.md 4.82).
 - `dialog::page_wheel_first`, so a page whose wheel means something other than scrolling gets it before the scroll view.
 - Hand-written spell-book fixture rows under `DEF_CLAUDE_TESTING` spanning circles, elements, the longest id and the disabled state - Blizzard alone cannot fill a page, and no database carries test rows.
 - Agent-bridge widget discovery for the book, and `journal_drain` gained `types` / `exclude_types` (exact match, filtered inside the drain so `max` and the cursor still count what the caller receives).
@@ -456,6 +477,16 @@
 - `statuses.json` gains a `"ripple"` block (`pixels`, `speed`, `waves`), accepted only on a `translucent` record; invisibility authors 2.0 / 3.0 / 1.0.
 - The Graphics toggle "Invisibility ripple" (`invisibility_ripple`, on by default) beside Tree sway, gating the ripple alone.
 - `effect_player::draw_frame` takes an optional alpha, defaulting to opaque, so the veil can fade auras.
+- `sounds.hba: data/spell_sounds.json` binds 1999 spell sounds for 57 more spells (58 of 64), each derived per spell from its `bAddNewEffect` / `bEffectFrameCounter` effect case; the six spells 1999 left silent stay silent (spells.md 4.82).
+- Effect voices bind `effect_ice_shard`, so falling ice sounds per shard.
+- `spell_sounds.json` keys `shot_launch`, `burst_launch` and `field_loop`, read through `sound_bindings::spell_shot_launch` / `spell_burst_launch` / `spell_field_loop`; the loader warns when `launch` equals `shot_launch`.
+- One positional looping voice per ground field, started by the first cell seen, re-centred on the live cells, and stopped when the last cell retires, on `spell_player::clear()` and in `~in_game_screen`.
+- `spell_player::sound_hooks` (play / start_loop / move_loop / stop_loop) and `sound_manager::set_voice_position`.
+- `DEF_CLAUDE_TESTING` journal events `sound_stop` and `field_loop`, and a `pitch` field on `sound_play`.
+- `sound_manager::play` takes a `voice_cap_policy`; `spell_player::cast_beat` and `cast_volley_beat` take the resolve's `cast_id`, carried as `live_fx::cast_key`.
+- Journal: `audio.sound/impact_folded {id, cast}`, and `sound_stop` gains `source` and `reason: restarted` on a cap restart.
+- A damaging spell hit the target survives plays the hand-attack thud at recoil frame 4 and the target's own voice (a player's pain voice, a creature's grunt) at frame 5, reusing the melee hit bindings; a new recoil restarts the pair, and a kill, heal, resist or immunity plays neither (spells.md 4.82).
+- `window::is_minimized()`, tracked from `SDL_EVENT_WINDOW_MINIMIZED` / `RESTORED`; the main loop idles briefly while minimized so it does not spin a core once `present` stops blocking, and the agent bridge keeps answering.
 
 **Changed**
 - A stated footprint REPLACES the authored shape with a world-axis rectangle rather than scaling it: the disk case is elliptical (y squashed 2:1), and no such ellipse covers a square box without spilling about twice outside it - containing a 5x5 would need radius 5.59 and draw 11 tiles wide.
@@ -517,6 +548,13 @@
 - An invisible body's alpha holds steady at `body_alpha` once its fade lands; the alpha shimmer 4.76 retuned is gone (spells.md 4.80).
 - The agent bridge's `preview_status` replaces only the previewed record's own layer.
 - A retired corpse's fade scales its status light and rings through one shared `corpse_alpha_of`, which the body draw also uses.
+- The `spell_sounds.json` notes describe the per-spell role check and name the six spells 1999 left silent.
+- The local caster's wind-up voice plays at natural speed through `sound_manager::play_stoppable`, with the player as its source (spells.md 4.82).
+- `spell_sounds.json`: Triple Energy Bolt, Mass Lightning Arrow, Energy Strike and Bloody Shock Wave launch per shot (`shot_launch` E1), Lightning Strike thunders per strike (`shot_launch` E40), Blizzard launches per comet (`burst_launch` E1), and Fire Wall and Fire Field loop `effect_fire_burning` while they burn.
+- Celebrating Light plays E42 once per firework burst: `spark_fountain` and `spark_fountain_alt` gain an `effects[]` voice, the spell's per-shot `impact` is removed so the first burst does not sound twice, and `effect_craft_complete` authors `max_voices` 6.
+- `spell_sounds.json`: Energy Strike binds E1 as `impact` (per landing) instead of `shot_launch`, and Blizzard binds E1 as `launch` at the resolve instead of `burst_launch` after the storm (spells.md 4.82).
+- Bloody Shock Wave binds its wave sound as `impact` rather than `shot_launch`, so all four waves sound at the voice cap.
+- A ground field's damage tick, which carries a spell id, now also plays the recoil sounds, as 1999 sent the damage motion for fields too.
 
 **Removed**
 - `"name"` from all 66 `data/spells.json` entries and from `spell_player::spell_entry` / `spell_def`.
@@ -533,6 +571,7 @@
 - The client's reads of `tooltip_damage_min/max` and `tooltip_field_damage_min/max`.
 - The alpha shimmer (`status_shimmer_swing`, the `shimmer_*` keys and fields, the fade's phase clock); a record still authoring those keys is warned at boot and ignored.
 - The "Blended light" Graphics row: `light_screen_blend`'s field, load, save, settings row, enum value and both `lang.json` keys; an old config carrying the key loads cleanly and drops it on the next save.
+- `sound_manager::play_at_rate`, the `start_voice` rate parameter, `in_game_screen::m_cast_voice_seconds` and `spell_charge_sound_seconds`.
 
 ### Project
 
@@ -547,6 +586,10 @@
 - `.claude/agents/test.md` states `build/screenshots/` as a 20MB hard cap rather than a threshold to prune at, matching `CLAUDE.md`.
 - `claude_docs/environment.md`: building a single `.vcxproj` needs `/p:SolutionDir=<repo>\` or MSBuild fails with MSB4019; the doc showed only the `.slnx` command.
 - `design/plans/spell_effects.md` names the status message `entity_status_effects` with its real entry layout, and the lighting decision and plan docs record that the "Blended light" setting was removed while its blends stay dormant.
+- `design/decisions/sound-system.md` points at the real trigger-seam map (`reference/historical/docs/plans/sound-system.md`) and no longer repeats the reversed "no per-sound cap" deviation; `claude_docs/assets.md` lists all six `sounds.hba` data entries; `design/plans/spell_effects.md` lists `4 strongest`.
+- `design/decisions/sound-system.md` documents the `spell_sounds.json` schema; `design/plans/spell_system.md` no longer describes a charge-scaled cast voice; `claude_docs/agent_bridge_playbook.md` 3b warns that a drain without `since` after `hb_wait_for` resumes from the wait's cursor.
+- `design/decisions/sound-system.md` records the 50 ms impact fold, the restart-oldest cap policy for spell impacts and the silent climax; `claude_docs/environment.md` warns against replacing a `.hba` under a running client and suspends the minimized-launch advice after a driver crash; playbook 3b notes the `hb_batch` drain cursor and the sound journal events.
+- `claude_docs/environment.md` and `agent_bridge_playbook.md` say minimizing is safe but must be a separate step after launch, replacing the temporary launch-in-a-normal-window caveat.
 
 **Added**
 - `src/tools/scripts/mailbox.py`: a pull-based agent mailbox, with every agent definition telling its agent to poll its own inbox between tool calls. `SendMessage` is blocked in the desktop app by both a spawn flag and a `PreToolUse` hook, so a running agent was previously unreachable. It caught three things in one session, including a frozen contract whose message ids collided with live shipping messages.
@@ -558,7 +601,7 @@
 - `age_ms` selects the stage - 0 plays the opening, non-zero joins the repeating stage mid-cycle - so streaming into view of a burning field does not replay its ignition.
 - `design/plans/cleanup_backlog.md`: the 2026-09-08 whole-project review's open findings, indexed from the decisions ledger.
 - `design/plans/completed/shop-dialog.md`, recovered from a gitignored tree - eight source comments cited it and durability is documented nowhere else.
-- `design/plans/spells.md` decisions 4.64-4.81, including the damage-type model 4.73b (Physical with Melee and Arrow; Magic, Fire, Ice, Earth and Lightning under a hidden `elemental` group), with 4.73a marked superseded, and 4.74: a field is the applicator and the status the damage, poison keeps its 1-HP floor, Spirit drives healing, and tooltips show the reader's own range; 4.75 keeps resist and immunity words neutral; 4.76 lets invisibility alone blend other status visuals and requires a visible shimmer; 4.77 makes a harmful status an attack; 4.78 lets a ticking status's tooltip state its band; 4.79 clears statuses at death unless flagged to persist; 4.80 makes invisibility a steady fade with a tree-style ripple; 4.81 makes a re-cast keep the strongest and the longest.
+- `design/plans/spells.md` decisions 4.64-4.82, including the damage-type model 4.73b (Physical with Melee and Arrow; Magic, Fire, Ice, Earth and Lightning under a hidden `elemental` group), with 4.73a marked superseded, and 4.74: a field is the applicator and the status the damage, poison keeps its 1-HP floor, Spirit drives healing, and tooltips show the reader's own range; 4.75 keeps resist and immunity words neutral; 4.76 lets invisibility alone blend other status visuals and requires a visible shimmer; 4.77 makes a harmful status an attack; 4.78 lets a ticking status's tooltip state its band; 4.79 clears statuses at death unless flagged to persist; 4.80 makes invisibility a steady fade with a tree-style ripple; 4.81 makes a re-cast keep the strongest and the longest; 4.82 binds spell sounds per spell to match 1999.
 - Scratch rule (user, 2026-09-10): every agent keeps throwaway files in gitignored `working/.claude-working/<role>/` and deletes them before reporting, including the working directory of anything it launches - in all four `.claude/agents/*.md`, `claude_docs/team_workflow.md` (lifecycle steps 4 and 5) and `CLAUDE.md`.
 
 **Changed**
@@ -570,6 +613,8 @@
 - `design/plans/` vocabulary corrected across all four spell documents: `conditions` -> `status_effects`, `outcome_sets`/`outcomes` -> `spell_outcome_sets`/`spell_outcomes`, `apply_condition` -> `apply_status`.
 - Superseded-in-place banners on the three spell evidence documents, each naming what in it was overturned.
 - `spells.md` section 8 is rewritten as five phases, with four entries that had already shipped recorded as retired rather than dropped.
+- A version branch keeps every component's release for its whole life: `CLAUDE.md`, `claude_docs/team_workflow.md`, `claude_docs/versioning/release_versioning.md` and the client, server and sql agent definitions drop the per-report bump proposal, and version changes are decided per component when a new branch is cut (user rule, 2026-09-11).
+- New branches are named `dev-##-<specific name>` - a sequence number, not a version, since each component versions itself (`CLAUDE.md`, user rule, 2026-09-11); existing branches keep their names.
 
 **Removed**
 - Five stub databases tracked at the repo root (`data/gamedata.db`, `data/player.db`, `data/world.db` and `world.db`'s two sidecars, committed in 4df0a07 and 31e3270), which held only an empty `schema_migrations` table; plus a stray empty `bin/server/data/account.db`.

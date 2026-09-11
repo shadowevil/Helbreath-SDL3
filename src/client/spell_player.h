@@ -40,12 +40,35 @@ class spell_player
 public:
 	explicit spell_player(effect_player& effects) : m_effects(effects) {}
 
-	// Where a cast's sounds go. A sink rather than a sound_manager reference: the spell layer decides
-	// WHEN a sound belongs (the cast, a layer beginning) and the screen owns the mixer, so this keeps
-	// the two apart and leaves spell_player playable with no audio at all. An empty id is a no-op, so
-	// an unbound spell simply stays silent.
-	using sound_sink = std::function<void(std::string_view sound_id, double world_x, double world_y)>;
-	void set_sound_sink(sound_sink sink) { m_sound_sink = std::move(sink); }
+	// Where a cast's sounds go. Hooks rather than a sound_manager reference: the spell layer decides
+	// WHEN a sound belongs (the cast, a shot leaving, a layer beginning, a field burning) and the screen
+	// owns the mixer, so this keeps the two apart and leaves spell_player playable with no audio at all.
+	// An empty id is a no-op and an unset hook is silence, so an unbound spell simply stays quiet.
+	//
+	// A LOOP is the one sound here with a lifetime - a ground field crackles from the first of its cells
+	// this client sees until the last one goes (spells.md 4.82) - so starting one hands back a token the
+	// spell layer keeps, moves and finally stops. The token is the mixer's own voice handle passed through
+	// opaquely; no_sound_loop means nothing started.
+	using sound_loop = std::uint32_t;
+	static constexpr sound_loop no_sound_loop = 0;
+	// WHAT A ONE-SHOT DOES AT ITS SOUND'S VOICE CAP, handed to the mixer with it (sound_manager's
+	// voice_cap_policy, mirrored here so the spell layer needs none of the mixer's header). A spell's IMPACT
+	// restarts its oldest copy, as 1999 restarted a busy buffer, so landings one after another are all
+	// heard (Energy Strike, Mass Lightning Arrow); every other spell sound keeps the refusal.
+	enum class sound_overlap : std::uint8_t
+	{
+		refuse_at_cap,
+		restart_oldest_at_cap,
+	};
+	struct sound_hooks
+	{
+		std::function<void(std::string_view sound_id, double world_x, double world_y, sound_overlap overlap)>
+			play;
+		std::function<sound_loop(std::string_view sound_id, double world_x, double world_y)> start_loop;
+		std::function<void(sound_loop loop, double world_x, double world_y)> move_loop;
+		std::function<void(sound_loop loop)> stop_loop;
+	};
+	void set_sound_hooks(sound_hooks hooks) { m_sound_hooks = std::move(hooks); }
 
 	// Load data/spells.json (data-driven spell construction). False if the file is absent/empty.
 	bool load(asset_archives& archives);
@@ -115,10 +138,12 @@ public:
 	//
 	// `variant` is the beat's authored look (0 = default), applied as the layer groups' cast pick.
 	// `play_launch_sound` marks the FIRST beat of a resolve so the throw sounds once, not once per tile.
+	// `cast_id` is the resolve's own id (spell_cast_resolved.cast_id), the same on every beat of it: it is
+	// what lets that cast's identical impact sounds landing together sound once (emit_impact_sound).
 	// No-op for an unknown id.
 	void cast_beat(std::string_view spell_id, hb::shared::game::direction dir, double from_x, double from_y,
 	               double to_x, double to_y, double launch_height, double delay_seconds, int variant,
-	               bool play_launch_sound);
+	               bool play_launch_sound, std::uint32_t cast_id);
 
 	// Play a resolve that carries EXACTLY ONE BEAT as the spell's AUTHORED VOLLEY - `count` shots over the
 	// authored `spread` - around the tile that beat named, arriving `delay_seconds` from now.
@@ -147,10 +172,12 @@ public:
 	// 3.5 x 1.75 cloud inside a 5x5 the server damaged, which is precisely the "ice landing on people
 	// standing outside the visible burst" that spells.md 4.33 exists to prevent. Pass 0 for either when
 	// the server states none (a display-only cast with no world.db row) and the authored shape stands.
+	//
+	// `cast_id` is the resolve's id, exactly as on cast_beat().
 	void cast_volley_beat(std::string_view spell_id, hb::shared::game::direction dir, double from_x,
 	                      double from_y, double to_x, double to_y, double launch_height,
 	                      double delay_seconds, int variant, bool play_launch_sound,
-	                      double block_width_tiles, double block_height_tiles);
+	                      double block_width_tiles, double block_height_tiles, std::uint32_t cast_id);
 
 	// Does `spell_id` author an `end_burst`? Asked by the caller before it goes looking for the aim point
 	// a burst needs, so a spell without one costs nothing. False for an unknown id.
@@ -179,7 +206,10 @@ public:
 	[[nodiscard]] double cast_length(std::string_view spell_id) const;
 
 	void update(double step_seconds);
-	void clear() { m_live.clear(); }
+	// Drop every live instance and every launch still queued behind a stagger, and STOP every field's
+	// loop: a map change leaves those fields behind (the destination's cells stream in and start their
+	// own), and leaving the world must not leave a crackle playing under the menu.
+	void clear();
 
 	// --- PERSISTENT GROUND FIELDS (design/plans/ground_fields.md 8) ---------------------------------
 	//
@@ -655,6 +685,10 @@ private:
 		// only the layer is in hand, and a layer does not know which spell spawned it. Empty on a
 		// projectile - only the impact phase sounds - and empty when the spell binds no impact.
 		std::string impact_sound;
+		// The CAST this instance belongs to, so that cast's identical impact sounds beginning together sound
+		// once (emit_impact_sound). A wire resolve's cast_id, a local cast's own key (local_cast_key_base and
+		// up), and 0 for an instance no cast groups - a field cell, a climax shot - which is never folded.
+		std::uint64_t cast_key = 0;
 		std::uint32_t seed = 0;      // per-instance shape seed (a beam re-rolls from seed ^ flicker step)
 		int layer_order = 0;         // this layer's index in its authored group; the world pass's tie-break
 		// --- a persistent GROUND FIELD cell, and 0 on everything else ---------------------------------
@@ -677,6 +711,11 @@ private:
 		// and a cell streamed in was already burning before we could see it - replaying its ignition
 		// sound on arrival is the audible half of replaying its ignition frames.
 		bool silent = false;
+		// Whether this instance has passed its start_delay. The begin edge fires once, on this flag, and not
+		// on "was waiting before the step and is not after it": an instance spawned with NO delay is never
+		// waiting, so that edge never fired for it - which silenced every spell without a projectile
+		// (spells.md 4.82). Set whether or not the instance is silent.
+		bool begun = false;
 		// THE BOLT'S GEOMETRY, BUILT ONCE PER FRAME AND READ TWICE - by the light that runs along the
 		// channel, and by the draw. It used to be rebuilt inside the draw from a seeded RNG and kept
 		// nowhere, which meant the light declaration (which runs first) could not see it at all; that is
@@ -846,6 +885,10 @@ private:
 	// layer index the wire might carry.
 	static constexpr int volley_variant_compose = -1;
 
+	// Where LOCAL cast keys start (live_fx::cast_key): one past the largest 32-bit wire cast_id, so a dev
+	// Magic page cast can never be grouped with a server resolve that happens to share its number.
+	static constexpr std::uint64_t local_cast_key_base = std::uint64_t{1} << 32;
+
 	// The authored volley itself: `count` shots re-aimed over the authored `spread`, each handed to
 	// spawn_shot. ONE implementation behind both cast() and cast_volley_beat(), so a wire-driven volley
 	// cannot drift from the locally composed one the dev Magic page draws - which is exactly the oracle a
@@ -858,11 +901,13 @@ private:
 	// block_width_tiles / block_height_tiles are the server's damage footprint in whole tiles, or 0 when
 	// there is none. A local cast passes 0 and keeps the authored numbers outright, which is what makes
 	// the dev Magic page the oracle a wire cast is checked against (spells.md 4.33a).
+	//
+	// `cast_key` groups every shot's impact sound under the one cast (live_fx::cast_key).
 	void play_volley(const spell_def& def, const std::string& journal_id, std::string_view spell_id,
 	                 hb::shared::game::direction dir, double from_x, double from_y, double to_x,
 	                 double to_y, double launch_height, double base_delay, int variant,
 	                 bool delay_is_arrival, bool play_launch_sound, double block_width_tiles,
-	                 double block_height_tiles);
+	                 double block_height_tiles, std::uint64_t cast_key);
 
 	// Lay ONE shot of a cast: its projectile layers, then the impact layers they cause, with all the
 	// timing that sits between the two (flight, a falling layer's own clock, a beam's contact moment).
@@ -886,10 +931,17 @@ private:
 	// `server_owns_footprint` is the OTHER half of the wire path and it is a separate flag on purpose:
 	// `delay_is_arrival` is also set by cast_volley_beat, which composes a whole authored volley and must
 	// keep every emitter pattern it authored. Only cast_beat passes this one (see spawn_layer_instances).
+	//
+	// `launch_sound` is THIS SHOT's own launch (sound_bindings shot_launch / burst_launch), heard from the
+	// caster at the moment the shot leaves - `delay` on a staggered local volley, zero on a wire beat whose
+	// flight is fitted to its arrival. Empty for a spell that launches once per cast instead.
+	//
+	// `cast_key` is the cast this shot's impact sound is grouped under (live_fx::cast_key); 0 groups nothing.
 	void spawn_shot(const spell_def& def, int shot_index, hb::shared::game::direction dir, double from_x,
 	                double from_y, double shot_to_x, double shot_to_y, bool reaim, double delay,
 	                double launch_height, int proj_pick, int impact_pick, std::string_view impact_sound,
-	                bool delay_is_arrival = false, bool server_owns_footprint = false);
+	                std::string_view launch_sound, std::uint64_t cast_key, bool delay_is_arrival = false,
+	                bool server_owns_footprint = false);
 
 	// Where shot `index` of a CLUSTER spread lands, as a ground-pixel offset from the aim point: an
 	// authored tile pattern, else a width x height rectangle, else a `radius` disk - the same priority
@@ -944,17 +996,37 @@ private:
 	                           hb::shared::game::direction dir,
 	                           double from_x, double from_y, double to_x, double to_y, double flight,
 	                           double start_delay, double cast_launch_height,
-	                           std::string_view sound_on_first = {}, bool server_owns_footprint = false);
+	                           std::string_view sound_on_first = {}, bool server_owns_footprint = false,
+	                           std::uint64_t cast_key = 0);
 
 	// Hand `sound_id` to the sink at a world point, if there is a sink and an id. The one place that
-	// checks both, so no caller has to.
-	void emit_sound(std::string_view sound_id, double world_x, double world_y) const
+	// checks both, so no caller has to. `overlap` is what it does at its voice cap (sound_overlap).
+	void emit_sound(std::string_view sound_id, double world_x, double world_y,
+	                sound_overlap overlap = sound_overlap::refuse_at_cap) const
 	{
-		if (m_sound_sink && !sound_id.empty())
+		if (m_sound_hooks.play && !sound_id.empty())
 		{
-			m_sound_sink(sound_id, world_x, world_y);
+			m_sound_hooks.play(sound_id, world_x, world_y, overlap);
 		}
 	}
+
+	// A cast's IMPACT sound, raised as its impact instance begins. Identical impact sounds of ONE cast that
+	// begin within coincident_impact_window_seconds of each other are one landing to the ear and sound once
+	// (user, 2026-09-10: "Fire Strike plays 3 of the fire ball sounds at once"); the window CHAINS, so a
+	// cluster whose strikes land a distance-ramp step apart folds into its first. A landing that begins
+	// later sounds on its own and restarts the oldest copy at the cap, so strikes landing one after
+	// another are each heard (sound_overlap).
+	void emit_impact_sound(const live_fx& fx, double world_x, double world_y);
+
+	// emit_sound, `delay_seconds` from now: at once when that is not in the future, else queued and
+	// counted down by update(). What a volley shot's launch needs, since the shot leaves on its own
+	// stagger rather than when the cast that queued it resolved.
+	void emit_sound_after(std::string_view sound_id, double delay_seconds, double world_x, double world_y);
+
+	// Re-derive ground field `field_id`'s loop from the cells alive NOW: stop it when none remain, else
+	// move it to their centre. The one place a field's voice follows its cells, so a vanish, an adoption
+	// and a cell burning out on its own clock cannot disagree about whether a field is still alight.
+	void refresh_field_loop(std::uint32_t field_id);
 
 	// A DISPLAY ID THAT RESOLVES TO NOTHING IS AUTHORED-BUT-INERT, AND IT IS NOW SAID OUT LOUD (hard rule
 	// 9: invalid authored data is logged and disabled, never silently accepted). All four cast entry
@@ -969,7 +1041,34 @@ private:
 	void warn_unknown_display_id(std::string_view spell_id) const;
 
 	effect_player& m_effects;
-	sound_sink m_sound_sink;
+	sound_hooks m_sound_hooks;
+	// A one-shot due LATER than the moment it was decided (see emit_sound_after), counted down by
+	// update() and dropped by clear() with the shots it belonged to.
+	struct pending_sound
+	{
+		double seconds_left = 0.0;
+		std::string sound_id;
+		double world_x = 0.0;
+		double world_y = 0.0;
+	};
+	std::vector<pending_sound> m_pending_sounds;
+	// The impact sounds begun recently, per cast, for emit_impact_sound's coincidence window. update() prunes
+	// anything older than the window, so this only ever holds the last few landings.
+	struct recent_impact_sound
+	{
+		std::uint64_t cast_key = 0;
+		std::string sound_id;
+		double at_seconds = 0.0;
+	};
+	std::vector<recent_impact_sound> m_recent_impact_sounds;
+	// Seconds of update() since this player was built: the clock the coincidence window reads. Every
+	// instance counts its own elapsed time, so nothing else in the spell layer needs one.
+	double m_clock_seconds = 0.0;
+	// The key the next LOCAL cast (the dev Magic page) groups its impact sounds under (live_fx::cast_key).
+	std::uint64_t m_next_local_cast_key = local_cast_key_base;
+	// ONE looping voice per GROUND FIELD, keyed on its field_id - never one per cell, since a field is one
+	// fire however many tiles it covers. See refresh_field_loop.
+	std::unordered_map<std::uint32_t, sound_loop> m_field_loops;
 	// Which unresolved display ids have already been reported. `mutable` because the warning is emitted
 	// from const-ish cast paths and is a logging concern, not state a cast reads.
 	mutable std::unordered_set<std::string> m_warned_unknown_ids;

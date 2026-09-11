@@ -71,6 +71,14 @@ constexpr std::string_view manifest_path = "data/spells.json";
 constexpr double min_flight_seconds = 0.05; // a same-tile cast still shows a brief travel
 constexpr double ground_ellipse_squash = 0.5; // scatter y-range vs x-range: 2:1 so it lands on the floor
 
+// HOW CLOSE TWO LANDINGS OF ONE CAST MUST BEGIN TO SOUND AS ONE (spell_player::emit_impact_sound). 50 ms is
+// about where two onsets stop fusing into one event for the ear, and it sits between the two things it has
+// to tell apart, as world.db authors them on 2026-09-10: a strike CLUSTER spread only by the distance ramp
+// (Mass Fire Strike's strikes land 33 ms per tile of reach apart, and the window chains across those steps)
+// and a strike SEQUENCE (Energy Strike's 80 ms stagger, never closer than 68 ms after its 6 ms ramp), whose
+// landings must still be heard one at a time.
+constexpr double coincident_impact_window_seconds = 0.05;
+
 // --- procedural bolts ---
 // The path walk, the strip texture and the draw are bolt_geometry.h's, shared with the status static. What
 // is left here is a strike's own: how its forks peel off, and how its locked shape is seeded.
@@ -1335,7 +1343,7 @@ void spell_player::spawn_layer_instances(const effect_layer& layer, int layer_or
                                          hb::shared::game::direction dir, double from_x, double from_y,
                                          double to_x, double to_y, double flight, double start_delay,
                                          double cast_launch_height, std::string_view sound_on_first,
-                                         bool server_owns_footprint)
+                                         bool server_owns_footprint, std::uint64_t cast_key)
 {
 	if (!layer_spawns(layer))
 	{
@@ -1451,6 +1459,7 @@ void spell_player::spawn_layer_instances(const effect_layer& layer, int layer_or
 		{
 			fx.impact_sound = std::string{sound_on_first};
 		}
+		fx.cast_key = cast_key;
 		m_live.push_back(fx);
 	}
 }
@@ -1489,14 +1498,14 @@ void spell_player::cast(std::string_view spell_id, hb::shared::game::direction d
 	// no footprint, so the authored spread is the whole specification - the dev Magic page has no
 	// world.db row behind it and must keep playing exactly what spells.json says.
 	play_volley(it->second, it->first, spell_id, dir, from_x, from_y, to_x, to_y, launch_height, 0.0,
-	            volley_variant_compose, false, true, 0.0, 0.0);
+	            volley_variant_compose, false, true, 0.0, 0.0, m_next_local_cast_key++);
 }
 
 void spell_player::cast_volley_beat(std::string_view spell_id, hb::shared::game::direction dir,
                                     double from_x, double from_y, double to_x, double to_y,
                                     double launch_height, double delay_seconds, int variant,
                                     bool play_launch_sound, double block_width_tiles,
-                                    double block_height_tiles)
+                                    double block_height_tiles, std::uint32_t cast_id)
 {
 	const auto it = m_defs.find(std::string(spell_id));
 	if (it == m_defs.end())
@@ -1506,7 +1515,7 @@ void spell_player::cast_volley_beat(std::string_view spell_id, hb::shared::game:
 	}
 	play_volley(it->second, it->first, spell_id, dir, from_x, from_y, to_x, to_y, launch_height,
 	            std::max(0.0, delay_seconds), variant, true, play_launch_sound, block_width_tiles,
-	            block_height_tiles);
+	            block_height_tiles, cast_id);
 }
 
 void spell_player::play_volley(const spell_def& def, const std::string& journal_id,
@@ -1514,7 +1523,7 @@ void spell_player::play_volley(const spell_def& def, const std::string& journal_
                                double from_y, double to_x, double to_y, double launch_height,
                                double base_delay, int variant, bool delay_is_arrival,
                                bool play_launch_sound, double block_width_tiles,
-                               double block_height_tiles)
+                               double block_height_tiles, std::uint64_t cast_key)
 {
 	// THE FOOTPRINT IS THE SERVER'S, exactly as the climax's already is (cast_end_burst). The authored
 	// `spread` says the volley SCATTERS; the row says how far, because the row is what the damage is
@@ -1545,15 +1554,17 @@ void spell_player::play_volley(const spell_def& def, const std::string& journal_
 #else
 	(void)journal_id;
 #endif
-	// The launch sounds ONCE for the whole cast, at the caster - not per shot. A volley is one throw of
-	// several bolts, and the original raised its launch sound from the effect's creation rather than per
-	// missile. The impact is resolved here too but carried on the instances, since it must not sound
-	// until the burst it belongs to actually begins (see live_fx::impact_sound).
+	// The `launch` binding sounds ONCE for the whole cast, at the caster: for most volleys the original
+	// raised its launch sound from the effect's creation rather than per missile. The spells it voiced
+	// shot by shot bind `shot_launch` instead, which spawn_shot sounds as each shot leaves (spells.md
+	// 4.82). The impact is resolved here too but carried on the instances, since it must not sound until
+	// the burst it belongs to actually begins (see live_fx::impact_sound).
 	if (play_launch_sound)
 	{
 		emit_sound(sound_bindings::spell_launch(spell_id), from_x, from_y);
 	}
 	const std::string_view impact_sound = sound_bindings::spell_impact(spell_id);
+	const std::string_view shot_launch_sound = sound_bindings::spell_shot_launch(spell_id);
 	// resolve the once-per-cast layer pick for order / random_cast (advances the group's round-robin)
 	const auto cast_pick = [&](const layer_group& group)
 	{
@@ -1688,7 +1699,7 @@ void spell_player::play_volley(const spell_def& def, const std::string& journal_
 		// of starting at the resolve and landing a flight early (spells.md 4.44).
 		spawn_shot(def, i, dir, from_x, from_y, shot_to_x, shot_to_y, spread.enabled,
 		           base_delay + def.jitter.delay_of(i, m_rng), launch_height, proj_pick, impact_pick,
-		           impact_sound, delay_is_arrival);
+		           impact_sound, shot_launch_sound, cast_key, delay_is_arrival);
 	}
 }
 
@@ -1752,7 +1763,7 @@ std::vector<double> spell_player::beat_delays(std::string_view spell_id,
 
 void spell_player::cast_beat(std::string_view spell_id, hb::shared::game::direction dir, double from_x,
                              double from_y, double to_x, double to_y, double launch_height,
-                             double delay_seconds, int variant, bool play_launch_sound)
+                             double delay_seconds, int variant, bool play_launch_sound, std::uint32_t cast_id)
 {
 	const auto it = m_defs.find(std::string(spell_id));
 	if (it == m_defs.end())
@@ -1763,8 +1774,9 @@ void spell_player::cast_beat(std::string_view spell_id, hb::shared::game::direct
 	const spell_def& def = it->second;
 	if (play_launch_sound)
 	{
-		// ONE launch voice for the whole resolve, not one per beat: a corridor of ice is one throw, and
-		// the caller marks the first beat rather than this deciding for itself
+		// ONE `launch` voice for the whole resolve, not one per beat: a corridor of ice is one throw, and
+		// the caller marks the first beat rather than this deciding for itself. A spell voiced per strike
+		// binds `shot_launch` instead, which spawn_shot sounds for every beat (spells.md 4.82).
 		emit_sound(sound_bindings::spell_launch(spell_id), from_x, from_y);
 	}
 	// THE SERVER'S BEAT SCHEDULE OWNS THE FOOTPRINT, NOT THE LOOK. def.count and def.spread exist to
@@ -1804,7 +1816,8 @@ void spell_player::cast_beat(std::string_view spell_id, hb::shared::game::direct
 	// the beat's ARRIVAL, so the shot is fitted to it rather than started by it, and the footprint is the
 	// server's, so no emitter under this shot lays a tile pattern of its own.
 	spawn_shot(def, 0, dir, from_x, from_y, shot_to_x, shot_to_y, true, std::max(0.0, delay_seconds),
-	           launch_height, variant, variant, sound_bindings::spell_impact(spell_id), true, true);
+	           launch_height, variant, variant, sound_bindings::spell_impact(spell_id),
+	           sound_bindings::spell_shot_launch(spell_id), cast_id, true, true);
 #ifdef DEF_CLAUDE_TESTING
 	// ONE EVENT PER BEAT, AND A BEAT IS EXACTLY ONE SHOT here - so counting these counts the shots a
 	// resolved cast actually made. cast() has spell_start (the whole volley) and spell_shot (each of the
@@ -1931,16 +1944,31 @@ void spell_player::cast_end_burst(std::string_view spell_id, hb::shared::game::d
 	const spread_spec block =
 		with_stated_footprint(def.end_burst.spread, block_width_tiles, block_height_tiles);
 	const double start = std::max(0.0, delay_seconds);
+	const std::string_view burst_launch_sound = sound_bindings::spell_burst_launch(spell_id);
+	const std::size_t first_burst_instance = m_live.size();
 	for (int shot = 0; shot < def.end_burst.count; ++shot)
 	{
 		double off_x = 0.0;
 		double off_y = 0.0;
 		cluster_offset(block, shot, dir, off_x, off_y);
-		// NO IMPACT VOICE on a burst shot. Every beat of the resolve already sounds its own landing, so
-		// voicing these too would stack a dozen more copies of one sound onto the loudest moment of the
-		// cast. The burst is what the arrival LOOKS like; the arrival already has a voice.
+		// NO IMPACT VOICE on a burst shot, and no EFFECT voice either (every instance is marked silent after
+		// the loop). Every beat of the resolve already sounds its own landing, so voicing these too would
+		// stack more copies of one sound onto the end of the cast. The burst is what the arrival LOOKS like;
+		// the arrival already has a voice. The effect voice was the half that leaked: Blizzard's comets reuse
+		// the storm's ice-shard layers, and their E46 voice hissed again once the storm was over (user,
+		// 2026-09-10: "Blizzard plays another sound randomly at the end").
+		//
+		// A shot may still LAUNCH, under its own key burst_launch - its own because the per-tile storm before
+		// the climax is not comets. No spell binds it since 2026-09-10: Blizzard's comet launches sounded at
+		// the END of the cast, where 1999 raised them as the cast resolved, so Blizzard binds `launch`.
 		spawn_shot(def, shot, dir, from_x, from_y, to_x + off_x, to_y + off_y, true,
-		           start + def.end_burst.jitter.delay_of(shot, m_rng), launch_height, 0, 0, {});
+		           start + def.end_burst.jitter.delay_of(shot, m_rng), launch_height, 0, 0, {},
+		           burst_launch_sound, 0);
+	}
+	// SILENT, as the loop says: the begin-edge voices of every instance this climax laid.
+	for (std::size_t index = first_burst_instance; index < m_live.size(); ++index)
+	{
+		m_live[index].silent = true;
 	}
 }
 
@@ -2006,6 +2034,8 @@ void spell_player::place_field_cell(std::uint32_t cell_id, std::uint32_t field_i
 	// The effect the placement's VOICE comes from - the first layer that actually laid something. Empty
 	// when nothing did, which is also when nothing sounds.
 	std::string_view voice_effect;
+	// the fields whose tiles this cell took over by adoption; each is re-asked whether it still burns
+	std::vector<std::uint32_t> adopted_from;
 	for (const effect_layer& layer : def.impact.layers)
 	{
 		const int layer_order = order++;
@@ -2041,6 +2071,11 @@ void spell_player::place_field_cell(std::uint32_t cell_id, std::uint32_t field_i
 			// 10a). It keeps its own loop phase - re-igniting must stay invisible - so the hold is sized
 			// from THAT phase, not from the wire's.
 			const double resumed = adopt_instance(*burning, layer, layer_order);
+			// the tile passes to THIS field, so the field it came from may have just lost its last cell
+			if (burning->field_id != 0 && burning->field_id != field_id)
+			{
+				adopted_from.push_back(burning->field_id);
+			}
 			burning->field_cell_id = cell_id;
 			burning->field_id = field_id;
 			burning->hold_override = holds ? round_up_to_cycles(resumed + remaining, cycle) : -1.0;
@@ -2106,6 +2141,39 @@ void spell_player::place_field_cell(std::uint32_t cell_id, std::uint32_t field_i
 		emit_sound(sound_bindings::spell_impact(spell_id), world_x, world_y);
 		emit_sound(sound_bindings::effect_voice(voice_effect), world_x, world_y);
 	}
+	// AND THE FIELD'S LOOP: ONE per field, not per cell (spells.md 4.82). It starts with whichever of the
+	// field's cells this client sees FIRST, which is not necessarily the placement - a field placed out of
+	// sight joins its crackle mid-flame when it streams in, exactly as its art joins the loop mid-cycle -
+	// and every cell that arrives after it re-centres the voice.
+	if (field_id != 0)
+	{
+		if (!m_field_loops.contains(field_id) && m_sound_hooks.start_loop)
+		{
+			const std::string_view loop_sound = sound_bindings::spell_field_loop(spell_id);
+			if (!loop_sound.empty())
+			{
+				const sound_loop loop = m_sound_hooks.start_loop(loop_sound, world_x, world_y);
+				if (loop != no_sound_loop)
+				{
+					m_field_loops.emplace(field_id, loop);
+#ifdef DEF_CLAUDE_TESTING
+					journal_record(journal_channel::audio_sound, "field_loop", [&](journal_fields& fields)
+					{
+						fields.add("action", "start")
+							.add("field", field_id)
+							.add("sound", loop_sound)
+							.add("streamed_in", !placed_now);
+					});
+#endif
+				}
+			}
+		}
+		refresh_field_loop(field_id);
+	}
+	for (const std::uint32_t previous : adopted_from)
+	{
+		refresh_field_loop(previous);
+	}
 }
 
 void spell_player::retire_field_cell(std::uint32_t cell_id, bool play_outro)
@@ -2114,12 +2182,26 @@ void spell_player::retire_field_cell(std::uint32_t cell_id, bool play_outro)
 	{
 		return;
 	}
+	// WHICH FIELD THIS CELL BELONGED TO, read before the cell stops answering to its key: that field's voice
+	// is re-asked afterwards whichever way the cell goes, and a field that just lost its last cell stops
+	// crackling (spells.md 4.82). That includes a field walking OUT of view, whose loop starts again when
+	// its cells stream back in.
+	std::uint32_t field_id = 0;
+	for (const live_fx& fx : m_live)
+	{
+		if (fx.field_cell_id == cell_id)
+		{
+			field_id = fx.field_id;
+			break;
+		}
+	}
 	if (!play_outro)
 	{
 		// IT LEFT OUR INTEREST AREA, IT DID NOT DIE. Dropping it on the spot is the whole point of the
 		// vanish carrying a reason: playing the closing stage here would show a wall dying while it is
 		// still burning three tiles behind us, and the next step back would re-stream it alive again.
 		std::erase_if(m_live, [cell_id](const live_fx& fx) { return fx.field_cell_id == cell_id; });
+		refresh_field_loop(field_id);
 		return;
 	}
 	for (live_fx& fx : m_live)
@@ -2157,6 +2239,7 @@ void spell_player::retire_field_cell(std::uint32_t cell_id, bool play_outro)
 		// (a cell already PAST its repeating stage is left exactly as it is - it is dying already, and
 		// re-timing it would restart the death it is half way through)
 	}
+	refresh_field_loop(field_id);
 }
 
 #ifdef DEF_CLAUDE_TESTING
@@ -2216,8 +2299,8 @@ std::vector<spell_player::field_cell_report> spell_player::field_cells() const
 void spell_player::spawn_shot(const spell_def& def, int shot_index, hb::shared::game::direction dir,
                               double from_x, double from_y, double shot_to_x, double shot_to_y, bool reaim,
                               double delay, double launch_height, int proj_pick, int impact_pick,
-                              std::string_view impact_sound, bool delay_is_arrival,
-                              bool server_owns_footprint)
+                              std::string_view impact_sound, std::string_view launch_sound,
+                              std::uint64_t cast_key, bool delay_is_arrival, bool server_owns_footprint)
 {
 	// re-time the flight for this shot's scattered distance so the missile speed stays constant, and face
 	// each missile along its own path (a wide spread would otherwise fly some missiles sideways)
@@ -2244,6 +2327,12 @@ void spell_player::spawn_shot(const spell_def& def, int shot_index, hb::shared::
 	{
 		shot_flight = std::max(min_flight_seconds, delay);
 	}
+	// THIS SHOT'S OWN LAUNCH, for a spell 1999 voiced shot by shot (spells.md 4.82): heard FROM THE CASTER,
+	// volume and pan, at the moment this shot leaves. That moment is `launch_delay` - a local volley's
+	// stagger, a falling or striking beat's own offset, or zero on a travelling wire beat whose flight is
+	// fitted to its arrival, where every shot leaves at the resolve together and the per-sound cap folds
+	// them.
+	emit_sound_after(launch_sound, launch_delay, from_x, from_y);
 	const hb::shared::game::direction shot_dir =
 		reaim ? hb::shared::game::direction_to(static_cast<int>(from_x), static_cast<int>(from_y),
 		                                       static_cast<int>(shot_to_x), static_cast<int>(shot_to_y))
@@ -2351,8 +2440,17 @@ void spell_player::spawn_shot(const spell_def& def, int shot_index, hb::shared::
 	}
 	// the impact is held back until its cause has arrived, in its start delay (a same-tile cast still
 	// shows the brief travel, because the travel timer has a floor)
-	bool shot_impact_sounded = false;
-	for (const effect_layer* layer : active_layers(def.impact, shot_index, impact_pick))
+	// WHICH LAYER CARRIES THE IMPACT VOICE: the first that waits for its cause, not a beam. A beam starts at
+	// once because it IS the cause, and a voice riding it put a strike's landing at the moment the leader
+	// left the sky - unheard only while nothing that began at once could sound (spells.md 4.82). A group of
+	// nothing but beams still voices its first. Picked from the SAME list the loop walks: a `random` group
+	// re-rolls on every active_layers call, so a second call could name a layer this shot never lays.
+	const std::vector<const effect_layer*> impact_layers = active_layers(def.impact, shot_index, impact_pick);
+	const auto waits = std::find_if(impact_layers.begin(), impact_layers.end(), [](const effect_layer* layer)
+	                                { return !layer->beam.enabled && layer_spawns(*layer); });
+	const effect_layer* impact_voice_layer =
+		waits != impact_layers.end() ? *waits : (impact_layers.empty() ? nullptr : impact_layers.front());
+	for (const effect_layer* layer : impact_layers)
 	{
 		const int order = static_cast<int>(layer - def.impact.layers.data());
 		// THE BOLT ITSELF STARTS AT ONCE; only what it CAUSES waits for it. They share a group, so
@@ -2367,52 +2465,198 @@ void spell_player::spawn_shot(const spell_def& def, int shot_index, hb::shared::
 		// it appeared, and a burst shorter than its flight - lightning's is 8 frames at 18 ms against a
 		// travel timer several times that - never lit at all. flight_seconds now means what its name
 		// says, a projectile's travel, and only a projectile reads it.
-		// the spell's impact voice goes to the first impact LAYER of this shot: a burst built from
-		// rock plus dust plus a flash is one landing, not three. A layer wanting its own voice binds
-		// it per effect instead (sound_bindings::effect_voice).
-		const std::string_view shot_sound = shot_impact_sounded ? std::string_view{} : impact_sound;
-		shot_impact_sounded = true;
+		// the spell's impact voice goes to ONE impact layer of this shot (impact_voice_layer, above): a
+		// burst built from rock plus dust plus a flash is one landing, not three. A layer wanting its own
+		// voice binds it per effect instead (sound_bindings::effect_voice).
+		const std::string_view shot_sound = layer == impact_voice_layer ? impact_sound : std::string_view{};
 		spawn_layer_instances(*layer, order, false, shot_dir, from_x, from_y, shot_to_x, shot_to_y, 0.0,
 		                      launch_delay + layer_wait, launch_height, shot_sound,
-		                      server_owns_footprint);
+		                      server_owns_footprint, cast_key);
 	}
 }
 
 void spell_player::update(double step_seconds)
 {
+	// the coincidence window's clock, and the landings that have aged out of it (emit_impact_sound)
+	m_clock_seconds += step_seconds;
+	std::erase_if(m_recent_impact_sounds, [this](const recent_impact_sound& recent)
+	              { return m_clock_seconds - recent.at_seconds > coincident_impact_window_seconds; });
+	// the launches queued behind a volley's stagger go first, so a shot is heard leaving on the same frame
+	// its begin edge below lets it appear
+	for (pending_sound& pending : m_pending_sounds)
+	{
+		pending.seconds_left -= step_seconds;
+		if (pending.seconds_left <= 0.0)
+		{
+			emit_sound(pending.sound_id, pending.world_x, pending.world_y);
+		}
+	}
+	std::erase_if(m_pending_sounds, [](const pending_sound& pending) { return pending.seconds_left <= 0.0; });
 	for (live_fx& fx : m_live)
 	{
-		const bool was_waiting = fx.elapsed < fx.start_delay;
 		fx.elapsed += step_seconds;
 		// A layer BEGINS here, not at cast: an impact is held back by start_delay until whatever causes
 		// it has arrived, and a volley staggers its shots. Sounding it on this edge is what makes an
 		// impact land with the burst rather than with the cast that will eventually produce it.
-		if (was_waiting && fx.elapsed >= fx.start_delay && !fx.silent)
+		//
+		// ONCE, ON A FLAG (live_fx::begun). The test used to be "waiting before this step and not after
+		// it", which an instance spawned with no delay never satisfies - so nothing that began at once
+		// ever sounded, and every spell without a projectile was silent (spells.md 4.82).
+		if (!fx.begun && fx.elapsed >= fx.start_delay)
 		{
-			double ground_x = 0.0;
-			double ground_y = 0.0;
-			instance_ground(fx, 0.0, ground_x, ground_y);
-			emit_sound(sound_bindings::effect_voice(fx.layer->effect), ground_x, ground_y);
-			if (!fx.is_projectile)
+			fx.begun = true;
+			if (!fx.silent)
 			{
-				emit_sound(fx.impact_sound, ground_x, ground_y);
+				double ground_x = 0.0;
+				double ground_y = 0.0;
+				instance_ground(fx, 0.0, ground_x, ground_y);
+				emit_sound(sound_bindings::effect_voice(fx.layer->effect), ground_x, ground_y);
+				if (!fx.is_projectile)
+				{
+					emit_impact_sound(fx, ground_x, ground_y);
+				}
 			}
 		}
 		// the bolt's channel, rebuilt here so it exists before ANYTHING reads it - the light declaration
 		// runs before the draw, and used to find no geometry at all
 		rebuild_bolt_geometry(fx, fx.elapsed - fx.start_delay);
 	}
-	std::erase_if(m_live, [this](const live_fx& fx)
+	// A FIELD CELL CAN BURN OUT ON ITS OWN CLOCK - its hold was sized from the wire's remaining_ms - before
+	// any vanish names it, so whether a field still burns is re-asked whenever a cell goes this way.
+	bool field_cell_expired = false;
+	std::erase_if(m_live, [this, &field_cell_expired](const live_fx& fx)
 	{
-		if (fx.layer == nullptr)
+		bool finished = true;
+		if (fx.layer != nullptr)
 		{
-			return true;
+			const double life = fx.elapsed - fx.start_delay;
+			const double lifetime =
+				fx.is_projectile ? fx.flight_seconds : layer_total_seconds(*fx.layer, fx.hold_override);
+			finished = life >= lifetime;
 		}
-		const double life = fx.elapsed - fx.start_delay;
-		const double lifetime =
-			fx.is_projectile ? fx.flight_seconds : layer_total_seconds(*fx.layer, fx.hold_override);
-		return life >= lifetime;
+		if (finished && fx.field_cell_id != 0)
+		{
+			field_cell_expired = true;
+		}
+		return finished;
 	});
+	if (field_cell_expired)
+	{
+		std::vector<std::uint32_t> fields;
+		fields.reserve(m_field_loops.size());
+		for (const auto& entry : m_field_loops)
+		{
+			fields.push_back(entry.first);
+		}
+		for (const std::uint32_t field_id : fields)
+		{
+			refresh_field_loop(field_id);
+		}
+	}
+}
+
+void spell_player::clear()
+{
+	m_live.clear();
+	m_pending_sounds.clear();
+	m_recent_impact_sounds.clear();
+	if (m_sound_hooks.stop_loop)
+	{
+		for (const auto& entry : m_field_loops)
+		{
+			m_sound_hooks.stop_loop(entry.second);
+		}
+	}
+	m_field_loops.clear();
+}
+
+void spell_player::emit_impact_sound(const live_fx& fx, double world_x, double world_y)
+{
+	if (fx.impact_sound.empty())
+	{
+		return;
+	}
+	if (fx.cast_key != 0)
+	{
+		const auto landing = std::find_if(
+			m_recent_impact_sounds.begin(), m_recent_impact_sounds.end(), [&](const recent_impact_sound& recent)
+			{ return recent.cast_key == fx.cast_key && recent.sound_id == fx.impact_sound; });
+		if (landing != m_recent_impact_sounds.end())
+		{
+			// THE SAME LANDING TO THE EAR: fold it into the copy already sounding, and CHAIN the window from
+			// here, so a cluster whose strikes land a ramp step apart folds whole instead of re-sounding on
+			// every other step.
+			landing->at_seconds = m_clock_seconds;
+#ifdef DEF_CLAUDE_TESTING
+			journal_record(journal_channel::audio_sound, "impact_folded", [&](journal_fields& fields)
+			{
+				fields.add("id", fx.impact_sound).add("cast", fx.cast_key);
+			});
+#endif
+			return;
+		}
+		m_recent_impact_sounds.push_back(recent_impact_sound{fx.cast_key, fx.impact_sound, m_clock_seconds});
+	}
+	// A LATER LANDING SOUNDS ON ITS OWN, and restarts the oldest copy when the sound is at its cap: 1999
+	// restarted a busy buffer rather than dropping the new trigger, which is what kept every strike of a
+	// sequence audible (sound_overlap).
+	emit_sound(fx.impact_sound, world_x, world_y, sound_overlap::restart_oldest_at_cap);
+}
+
+void spell_player::emit_sound_after(std::string_view sound_id, double delay_seconds, double world_x,
+                                    double world_y)
+{
+	if (sound_id.empty())
+	{
+		return;
+	}
+	if (delay_seconds <= 0.0)
+	{
+		emit_sound(sound_id, world_x, world_y);
+		return;
+	}
+	m_pending_sounds.push_back(pending_sound{delay_seconds, std::string{sound_id}, world_x, world_y});
+}
+
+void spell_player::refresh_field_loop(std::uint32_t field_id)
+{
+	const auto found = m_field_loops.find(field_id);
+	if (found == m_field_loops.end())
+	{
+		return; // this field never started one (it binds no loop, or the mixer had nothing to give)
+	}
+	double sum_x = 0.0;
+	double sum_y = 0.0;
+	int alight = 0;
+	for (const live_fx& fx : m_live)
+	{
+		// a RETIRED cell dropped its key and is only a dying sprite now - its field no longer burns there
+		if (fx.field_id == field_id && fx.field_cell_id != 0)
+		{
+			sum_x += fx.to_x;
+			sum_y += fx.to_y;
+			++alight;
+		}
+	}
+	if (alight == 0)
+	{
+		if (m_sound_hooks.stop_loop)
+		{
+			m_sound_hooks.stop_loop(found->second);
+		}
+#ifdef DEF_CLAUDE_TESTING
+		journal_record(journal_channel::audio_sound, "field_loop", [&](journal_fields& fields)
+		{
+			fields.add("action", "stop").add("field", field_id);
+		});
+#endif
+		m_field_loops.erase(found);
+		return;
+	}
+	if (m_sound_hooks.move_loop)
+	{
+		m_sound_hooks.move_loop(found->second, sum_x / alight, sum_y / alight);
+	}
 }
 
 int spell_player::world_sprite_order(std::size_t index) const

@@ -12036,53 +12036,9 @@ bool world_runtime::apply_status(std::vector<active_status>& statuses,
 		return true;
 	}
 
-	// already carried: what happens next is the STATUS's decision, not the caster's.
-	switch (static_cast<game::reapply_policy>(status.reapply_policy))
-	{
-	case game::reapply_policy::refuse:
-		// the 1999 default, and exactly what the ICE handler does: it applies only
-		// `if (m_cMagicEffectStatus[ICE] == 0)`, so a second freeze on a frozen target is dropped. A
-		// refused reapply is SILENT - nothing changed, so nothing is broadcast.
-		return changed;
-	case game::reapply_policy::refresh:
-		// keep the magnitude that is already on them, extend the clock. Never SHORTEN it: a weak reapply
-		// must not be able to cut a strong one short - and expiry_outlasts is what makes that true across
-		// the indefinite sentinel, which sorts below every deadline while meaning later than all of them.
-		// Invisibility is a `refresh` row, so re-casting it on yourself while already concealed lands here
-		// and correctly changes nothing at all.
-		if (expiry_outlasts(expires_at, found->expires_at))
-		{
-			found->expires_at = expires_at;
-			changed = true;
-		}
-		return changed;
-	case game::reapply_policy::overwrite:
-		// OUTRIGHT, INCLUDING ACROSS THE SENTINEL IN BOTH DIRECTIONS. `overwrite` is the one policy whose
-		// stated meaning is "the arrival wins", so a timed application over an indefinite one really does
-		// put a clock on it, and an indefinite one over a timed one really does lift the clock off. That is
-		// why this branch does NOT ask expiry_outlasts: doing so would quietly turn overwrite into refresh
-		// for exactly the rows that most need the difference (poison is the overwrite row).
-		//
-		// THE STEP ITSELF IS overwrite_active_status, where the self-test can reach it. The magnitude it writes has
-		// already been through landed_status_magnitude in both resolvers, so an overwrite can weaken a live status but
-		// can no longer set one to 0 (spells.md 4.78).
-		overwrite_active_status(*found, magnitude, expires_at, status_tick_seconds, source, now);
-		return true;
-	case game::reapply_policy::stack:
-		if (found->stacks < status.max_stacks)
-		{
-			++found->stacks;
-			changed = true;
-		}
-		// the same never-shorten rule refresh states, and the same sentinel-aware comparison
-		if (expiry_outlasts(expires_at, found->expires_at))
-		{
-			found->expires_at = expires_at;
-			changed = true;
-		}
-		return changed;
-	}
-	return changed;
+	// already carried: what happens next is the STATUS's decision, not the caster's - and reapply_active_status is
+	// where that decision is made.
+	return reapply_active_status(*found, status, magnitude, expires_at, status_tick_seconds, source, now);
 }
 
 double world_runtime::status_tick_seconds_of(int tick_ms)
@@ -12157,6 +12113,130 @@ void world_runtime::overwrite_active_status(active_status& live, int magnitude, 
 	// THE ARRIVAL'S PROVENANCE WITH IT (spells.md 4.74): after an overwrite the status on the victim IS the
 	// arrival, so the chain has to name the arrival's field and spell as well as its caster.
 	live.source = source;
+}
+
+bool world_runtime::strongest_active_status(active_status& live, int magnitude, double expires_at, double tick_seconds,
+                                            const status_source& source, double now)
+{
+	// --- A RE-CAST KEEPS THE STRONGEST AND THE LONGEST (user, 2026-09-10; spells.md 4.81) ---
+	//
+	// Under overwrite a weak or grazing re-cast REPLACED a strong poison and a short one cut a long one short, so a
+	// re-cast worked as a cure cheaper than Cure; the 4.78 floor stopped a graze zeroing a status, not weakening one.
+	// Here each half takes the worse of the two for the carrier, and they are decided APART: a stronger but shorter
+	// cast raises the magnitude and keeps the longer clock.
+	const active_status before = live;
+
+	// THE MAGNITUDE, AND WHAT RIDES WITH IT. The arrival has already been through landed_status_magnitude in both
+	// resolvers, so a sliver arrives as 1 and loses to anything live. The source and the cadence belong to whichever
+	// application supplied the magnitude kept - the credit and the tick belong to the poison actually doing the damage
+	// - and on a tie that is the ARRIVAL, the newer of two equal poisons.
+	if (magnitude >= live.magnitude)
+	{
+		live.magnitude = magnitude;
+		live.source = source;
+		live.tick_interval = tick_seconds;
+		// NEVER LATER THAN A TICK ALREADY DUE. overwrite restarts the clock at now + interval, so arrivals landing
+		// faster than a status's own interval push its next tick back every time, and a poison re-applied faster than
+		// it ticks never ticks at all. That is a lighter status by another road, so a periodic arrival takes the SOONER
+		// of its own first tick and the one the live instance already has scheduled.
+		if (tick_seconds <= 0.0)
+		{
+			live.next_tick_at = 0.0; // the application kept does not tick
+		}
+		else if (before.next_tick_at > 0.0)
+		{
+			live.next_tick_at = std::min(before.next_tick_at, now + tick_seconds);
+		}
+		else
+		{
+			live.next_tick_at = now + tick_seconds;
+		}
+	}
+	// THE EXPIRY, ON ITS OWN: the later of the two, through expiry_outlasts so the indefinite sentinel orders - a timed
+	// arrival never puts a clock on an indefinite status, and an indefinite one lifts the clock off a timed one.
+	if (expiry_outlasts(expires_at, live.expires_at))
+	{
+		live.expires_at = expires_at;
+	}
+	// STACKS ARE NOT TOUCHED; Poison and Burn author max_stacks 1.
+	return live.magnitude != before.magnitude || live.expires_at != before.expires_at ||
+	       live.tick_interval != before.tick_interval || live.next_tick_at != before.next_tick_at ||
+	       live.source.caster_id != before.source.caster_id || live.source.spell_id != before.source.spell_id ||
+	       live.source.cast_id != before.source.cast_id || live.source.field_id != before.source.field_id;
+}
+
+bool world_runtime::reapply_active_status(active_status& live, const status_effect_definition& status, int magnitude,
+                                          double expires_at, double tick_seconds, const status_source& source,
+                                          double now)
+{
+	namespace game = hb::shared::game;
+
+	// APPLY_STATUS'S ALREADY-CARRIED HALF, moved here whole so the self-test drives the dispatch and not only its steps
+	// (spells.md 4.81). The four older cases are as they were in apply_status; strongest is the fifth.
+	//
+	// A CODE THE ENUM DOES NOT NAME IS REFUSED AND SAID, never run as a policy (hard rule 9). spell_service::load
+	// disables any status authoring one, so no catalog row reaches this line; it holds the rule on every other route
+	// to a definition. It is asked of the integer BEFORE the cast below, which would wrap 260 onto strongest - the enum
+	// is a u8 - and would let 5 fall out of the switch as a refusal nobody was told about.
+	if (!game::is_known_reapply_policy(status.reapply_policy))
+	{
+		log::error("statuses: '{}' (id {}) carries reapply_policy {}, which names no policy - the reapply is refused",
+		           status.internal_name, status.id, status.reapply_policy);
+		return false;
+	}
+	bool changed = false;
+	switch (static_cast<game::reapply_policy>(status.reapply_policy))
+	{
+	case game::reapply_policy::refuse:
+		// the 1999 default, and exactly what the ICE handler does: it applies only
+		// `if (m_cMagicEffectStatus[ICE] == 0)`, so a second freeze on a frozen target is dropped. A
+		// refused reapply is SILENT - nothing changed, so nothing is broadcast.
+		return changed;
+	case game::reapply_policy::refresh:
+		// keep the magnitude that is already on them, extend the clock. Never SHORTEN it: a weak reapply
+		// must not be able to cut a strong one short - and expiry_outlasts is what makes that true across
+		// the indefinite sentinel, which sorts below every deadline while meaning later than all of them.
+		// Invisibility is a `refresh` row, so re-casting it on yourself while already concealed lands here
+		// and correctly changes nothing at all.
+		if (expiry_outlasts(expires_at, live.expires_at))
+		{
+			live.expires_at = expires_at;
+			changed = true;
+		}
+		return changed;
+	case game::reapply_policy::overwrite:
+		// OUTRIGHT, INCLUDING ACROSS THE SENTINEL IN BOTH DIRECTIONS. `overwrite` is the one policy whose
+		// stated meaning is "the arrival wins", so a timed application over an indefinite one really does
+		// put a clock on it, and an indefinite one over a timed one really does lift the clock off. That is
+		// why this branch does NOT ask expiry_outlasts: doing so would quietly turn overwrite into refresh
+		// for exactly the rows that most need the difference (poison was the overwrite row until 4.81).
+		//
+		// THE STEP ITSELF IS overwrite_active_status, where the self-test can reach it. The magnitude it writes has
+		// already been through landed_status_magnitude in both resolvers, so an overwrite can weaken a live status but
+		// can no longer set one to 0 (spells.md 4.78).
+		overwrite_active_status(live, magnitude, expires_at, tick_seconds, source, now);
+		return true;
+	case game::reapply_policy::stack:
+		if (live.stacks < status.max_stacks)
+		{
+			++live.stacks;
+			changed = true;
+		}
+		// the same never-shorten rule refresh states, and the same sentinel-aware comparison
+		if (expiry_outlasts(expires_at, live.expires_at))
+		{
+			live.expires_at = expires_at;
+			changed = true;
+		}
+		return changed;
+	case game::reapply_policy::strongest:
+		// THE WORSE OF THE TWO FOR THE CARRIER, EACH HALF ON ITS OWN (spells.md 4.81): the higher magnitude and the
+		// later expiry, with the source and cadence riding on the magnitude kept. strongest_active_status says why, and
+		// answers whether anything moved - a re-cast weaker than and no longer than what is live changes nothing, so,
+		// like a refused reapply, it broadcasts nothing.
+		return strongest_active_status(live, magnitude, expires_at, tick_seconds, source, now);
+	}
+	return changed;
 }
 
 status_source world_runtime::cast_status_source(const pending_cast& pending)

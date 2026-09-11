@@ -49,9 +49,9 @@ The PM alone:
 - takes the `backup.ps1` change set BEFORE dispatching, and purges it once the user confirms;
 - runs the build and reports the result honestly, including failures, and verifies in the running
   game where the change is visible;
-- relays a release bump an agent proposed and applies it ONLY once the user has explicitly
-  approved it - a bump is the user's decision, not the PM's or the agent's
-  (`claude_docs/versioning/`).
+- applies a release change ONLY when the user decides one as a new version branch is cut - a
+  version branch keeps its version for its whole life, and the number is the user's decision, not
+  the PM's or an agent's (`claude_docs/versioning/`).
 
 ## Dispatching
 
@@ -147,16 +147,18 @@ Each component carries its own hand-assigned release, and **each agent owns its 
 `client_release`, `server_release` (world and login together) and `sql_release` are three separate
 lines in `src/shared/util/version.h`. There is no project-wide version.
 
-- An agent proposes a bump for ITS component only, in its report, with the reason
+- **A version branch keeps its version, period** (binding user rule, 2026-09-11). Every component
+  stays at its release for the whole life of the branch; agents do not propose bumps mid-branch.
+  When a NEW version branch is cut, the user decides each component's number deliberately
   (`claude_docs/versioning/release_versioning.md`: Major for overhauls, Minor for meaningful
-  additions, Patch for fixes and maintenance). **The PM relays the proposal to the user and applies
-  it only on explicit approval** (binding user rule, 2026-09-03) - a proposal is not authorization,
-  and no release moves as a side effect of shipping a change.
+  additions, Patch for fixes and maintenance), read against what that component changed - and no
+  release ever moves as a side effect of shipping a change (binding user rule, 2026-09-03).
 - Never bump another component's release, and never bump one as a side effect of a change - a
   release number moves because someone decided it should.
 - The Build ID is shared: one build, one source state, all three components report the same
   `<High>+<Low>`.
-- A cross-boundary change may bump both sides' releases, or neither. They are independent numbers,
+- When a new version branch is cut, a cross-boundary effort may move both sides' releases, or
+  neither. They are independent numbers,
   not a matched set.
 
 ## Migration authoring (SQL agent)
@@ -208,8 +210,8 @@ migrated before the table existed are backfilled from the migration files on nex
 Each agent ends its work with a report to the PM containing:
 
 1. what changed, in plain terms;
-2. any contract the other agents must match (packet layout, migration number, column names), and
-   whether its own component's release should bump, with the reason;
+2. any contract the other agents must match (packet layout, migration number, column names) - no
+   release-bump proposal, since a version branch keeps its version;
 3. **dev-changelog bullets for its own section**, terse and technical, grouped under
    Fixed / Added / Changed / Removed.
 
