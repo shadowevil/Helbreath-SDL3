@@ -85,7 +85,6 @@ constexpr std::pair<message_id, std::string_view> message_type_names[] = {
 	{message_id::revive_request, "revive_request"},
 	{message_id::allocate_stats_request, "allocate_stats_request"},
 	{message_id::stats_updated, "stats_updated"},
-	{message_id::recall_request, "recall_request"},
 	{message_id::cache_sync_request, "cache_sync_request"},
 	{message_id::cache_sync_response, "cache_sync_response"},
 	{message_id::cache_update, "cache_update"},

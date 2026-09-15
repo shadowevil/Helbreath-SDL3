@@ -158,6 +158,11 @@ Status words: **SETTLED** = decided, not necessarily coded. **BUILT** = in the g
   The journal / `wait_for` / notifications layer on top of it COMPLETED 2026-09-05 and its plan stays
   the live wire contract the client, the MCP server and the log sink must all match:
   [`plans/completed/agent_bridge_streaming.md`](plans/completed/agent_bridge_streaming.md).
+- **agent messaging** - BUILT 2026-09-11 - the PM and the specialist agents reach each other with
+  `SendMessage` (agents to `main`, the PM to an agent id, agent to agent through the PM), and the PM checks
+  `ListAgents` before dispatching a role; the pull-based mailbox it replaced is RETIRED. Read before
+  changing how agents are dispatched or reached mid-task.
+  -> [`decisions/agent-messaging.md`](decisions/agent-messaging.md)
 
 ## open questions
 

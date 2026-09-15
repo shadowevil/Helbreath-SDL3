@@ -56,24 +56,25 @@ The PM alone:
   or a Windows reboot takes it down; at the start of every session, and after any interruption, the
   PM checks and restarts `dev_servers.ps1` itself - never an OS autostart (user rule, 2026-09-11;
   `environment.md` sect. 3);
-- polls its OWN inbox (`mailbox.py check --as pm`) during every wave. Agents write to the PM
-  mid-task and nothing pushes the message; an unread one has already left a decision unmade twice.
+- answers an agent's message before starting anything new. Agents reach the PM mid-task with
+  `SendMessage` to `main` and the message arrives on its own, but a blocking question left unanswered
+  still leaves that agent's decision unmade - as unread mailbox messages did twice.
 
 ## Dispatching
 
-- **ONE AGENT PER ROLE AT A TIME** (user rule, 2026-09-06), enforced by the mailbox rather than
-  merely written here. A role is an ownership boundary - `client` owns `src/client/**` - so two
-  agents of one role are two authors of the same files. It has already cost real work: two client
-  agents were mid-edit on `in_game_screen.cpp` at once, one built the other's half-finished header
-  change as a compile error, and a `stop` message meant for one was consumed by the other.
-  - **Before dispatching, check** `python src/tools/scripts/mailbox.py claims`.
-  - An agent's FIRST tool call is `mailbox.py claim --as <role> --label "<task>"`, which mints its
-    guid and refuses (exit 3) if the role is held. A refused agent stops and reports.
-  - Mail is addressed to that guid (`send --to client --for <guid>`), so a role's inbox can no
-    longer be eaten by the wrong agent. `check` still shows another agent's mail, marked `~`,
-    without blocking on it.
-  - Polling is the heartbeat: a claim nobody has polled for 45 minutes goes stale and the next
-    `claim` takes it over loudly. The PM frees a dead one with `release --as <role> --force`.
+- **ONE AGENT PER ROLE AT A TIME** (user rule, 2026-09-06). A role is an ownership boundary -
+  `client` owns `src/client/**` - so two agents of one role are two authors of the same files. It has
+  already cost real work: two client agents were mid-edit on `in_game_screen.cpp` at once, one built the
+  other's half-finished header change as a compile error, and a message meant for one was consumed by
+  the other.
+  - **Before dispatching - or resuming a finished agent with `SendMessage` - run `ListAgents`.** Each
+    subagent row names its type (`client`, `server`, `sql`, `test`) and whether it is running. Never
+    start a second agent of a role that is running.
+  - Only the PM dispatches, so inside one session that check is the whole guard. `ListAgents` does not
+    show another session's subagents, so specialist work started from a second session is agreed with
+    this one first (peer sessions are listed too, and reachable with `SendMessage`).
+  - To follow up with an agent that has already finished, `SendMessage` its id: that resumes it with its
+    context, where a fresh `Agent` call starts from nothing.
   - Work that genuinely wants two agents of one role wants **two sequential dispatches** instead.
 - One agent per area of a change set. A change touching two areas gets two agents, dispatched in
   the order the dependency runs (schema before the code that reads it; packet agreed before
@@ -92,28 +93,27 @@ Mechanically: dispatch with the `Agent` tool and `subagent_type` set to `sql`, `
 or `test`. A fresh `Agent` call starts that agent over with nothing. Independent agents go out as
 multiple tool uses in ONE message.
 
-**`SendMessage` does not work here.** The desktop app blocks it in two places at once - the child
-spawn carries `--disallowedTools SendMessage`, and a `PreToolUse` hook denies it as
-`cli_native_send_message` - so a running agent cannot be reached that way (diagnosed 2026-09-05).
+**Reaching a running agent: `SendMessage`** (restored 2026-09-11; the pull-based mailbox it replaces is
+retired - `design/decisions/agent-messaging.md`). It PUSHES: a message is delivered at the recipient's next
+tool round, and nobody polls. It is a deferred tool, so load it with `ToolSearch` (`select:SendMessage`)
+before the first call.
 
-**Use the mailbox instead** (`src/tools/scripts/mailbox.py`). It is PULL-based: nothing pushes, and
-a message only lands because the agent polls for it. Every agent definition now tells its agent to
-**poll its own inbox between tool calls**, and each inbox holds only messages addressed to that one
-agent.
+- **PM to agent:** `to` is the agent id from the `Agent` result, which `ListAgents` also lists. Sent to an
+  agent that has already finished, it RESUMES that agent with its context - the way to follow up, never a
+  way to ask "are you done?" (the completion notification already says so).
+- **Agent to PM:** `to: "main"`. The message arrives in the PM's conversation mid-wave.
+- **Agent to agent: through the PM.** The agent messages `main`, and the PM relays it or dispatches the
+  other side. Sibling-to-sibling delivery is untested, and the PM owns every contract anyway.
 
-    python src/tools/scripts/mailbox.py send --to sql --priority stop --subject "..." --body "..."
-    python src/tools/scripts/mailbox.py check --as sql     # exit 2 when a 'stop' is waiting
-    python src/tools/scripts/mailbox.py read  --as sql
+The first word of a message says WHEN to act: **STOP** = act on it before writing anything further, and
+say so and halt if work already done is now wrong; **SOON** = apply at the next checkpoint; **FYI** = take
+it into account before reporting. The first line is the preview the recipient sees, so the point goes
+there. Messages are a working channel, never a record - anything that must survive the task goes in the
+agent's REPORT.
 
-Priorities say WHEN to act: **stop** = re-read before writing anything further, and say so and halt
-if work already done is now wrong; **soon** = apply at the next checkpoint; **fyi** = read before
-reporting. Messages live in gitignored scratch and are a working channel, never a record - anything
-that must survive the task goes in the agent's REPORT.
-
-**The one thing the mailbox cannot do** is reach an agent dispatched before its definition carried
-the polling rule, or one that simply does not poll. It narrows the window; it does not close it. A
-decision that would invalidate an agent's whole task is still a reason to let it finish and redo the
-work, not to assume the message landed.
+**A push can still arrive too late.** A message lands at the agent's next tool round, after whatever it was
+already writing. A decision that invalidates an agent's whole task is a reason to stop it (`TaskStop`) or
+to let it finish and redo the work, not to assume the message landed in time.
 
 **`test` is dispatched AFTER the change it verifies is built and deployed**, never alongside the
 agent writing it - there is nothing to verify yet, and both would be driving the same client. Give
@@ -143,9 +143,9 @@ Two pairs coordinate; the third pair does not.
 - **Client and SQL have no direct channel.** Anything data-shaped travels through Server, which
   is the authority. A client must never be taught the schema.
 
-An agent reaches another by messaging it directly when both are live; otherwise it reports the
-requirement to the PM, which dispatches the other side. Either route is fine - what is not fine
-is an agent quietly editing outside its area because coordinating looked slower.
+An agent reaches another THROUGH the PM: it messages `main` with `SendMessage`, and the PM relays it to the
+live agent or dispatches the other side. What is not fine is an agent quietly editing outside its area
+because coordinating looked slower.
 
 **Deadlock rule:** if two agents disagree on a contract, neither implements. The disagreement
 goes to the PM, which decides or asks the user. Agents do not compromise a contract between

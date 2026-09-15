@@ -61,6 +61,7 @@
     <ClCompile Include="net\tcp_socket.cpp" />
     <ClCompile Include="util\config.cpp" />
     <ClCompile Include="util\log.cpp" />
+    <ClCompile Include="util\precise_sleep.cpp" />
     <ClCompile Include="util\version.cpp" />
     <ClCompile Include="util\password.cpp">
       <!-- password hashing is deliberately slow via its iteration count, not via
@@ -122,6 +123,7 @@
     <ClInclude Include="util\hash.h" />
     <ClInclude Include="util\log.h" />
     <ClInclude Include="util\password.h" />
+    <ClInclude Include="util\precise_sleep.h" />
     <ClInclude Include="util\rng.h" />
     <ClInclude Include="util\self_test.h" />
     <ClInclude Include="util\version.h" />

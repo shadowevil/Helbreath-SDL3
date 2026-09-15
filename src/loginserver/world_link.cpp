@@ -3,9 +3,9 @@
 #include "shared/net/tcp_socket.h"
 #include "shared/net/timing.h"
 #include "shared/util/log.h"
+#include "shared/util/precise_sleep.h"
 
 #include <chrono>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -88,7 +88,7 @@ world_link::request_preload(const hb::shared::net::preload_request& request)
 			m_connection.reset();
 			return std::nullopt;
 		}
-		std::this_thread::sleep_for(poll_interval);
+		hb::shared::util::precise_sleep_until(std::chrono::steady_clock::now() + poll_interval);
 	}
 
 	log::warning("world link: preload timed out [ticket {}]", request.ticket);

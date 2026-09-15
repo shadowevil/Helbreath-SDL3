@@ -29,7 +29,10 @@
 -- covers every cell of the chat matrix from credentials the harness already has:
 --
 --   Botfighter  faction 0  Traveler   UNTOUCHED - keeps its id, position, 9-item kit and its
---                                     Escape-recall home on 'default' (where the test dummy is).
+--                                     recall home on 'default' (where the test dummy is). Escape no
+--                                     longer recalls - it only cancels (design/plans/spells.md 4.50
+--                                     item 6) - so reaching it now takes casting the Recall spell,
+--                                     which player_recall_spell_fixture.sql grants Botfighter.
 --                                     Reads both faction channels, speaks on neither, and is the
 --                                     only character that sees the [Aresden] / [Elvine] tags.
 --   Corwin      faction 4  Elvine     new
@@ -68,8 +71,12 @@
 -- read; cur_hp / cur_mp / cur_sp take the -1 "not stored yet" sentinel so the server derives full
 -- pools; and the position row is the starting map with the (-1,-1) use-initial-point sentinel and
 -- direction 4 - the identical row create-character writes. The three enter on 'default' rather than
--- beside Botfighter, and Escape (recall) then warps each to its own faction-home town, which is
--- itself worth watching: both 'aresden' and 'elvine' are active maps, so it resolves for real.
+-- beside Botfighter, and used to be moved to their own faction-home town by pressing Escape - worth
+-- watching, since both 'aresden' and 'elvine' are active maps, so it resolved for real. Escape no
+-- longer recalls (it only cancels, design/plans/spells.md 4.50 item 6); none of the three knows the
+-- Recall spell that replaced it, so re-homing them today needs either casting Recall after granting
+-- it (see player_recall_spell_fixture.sql) or a direct position UPDATE, as the sync fixture's
+-- RE-PARK block does for SyncProbe1..6.
 --
 -- COST: this takes botprobe to 4 of its 4 slots (net::character_slot_count). A further test
 -- character needs a new account, created through the client the usual way.
@@ -137,7 +144,8 @@ INSERT INTO character_position (character_id, map_name, x, y, direction)
 
 -- 5. Re-assert the three factions, so a second run repairs a hand-edited row rather than doing
 --    nothing. Botfighter is deliberately absent from this list: it stays a traveler, which is both
---    the matrix's traveler leg and what keeps its Escape-recall home on the dummy's map.
+--    the matrix's traveler leg and what keeps its recall home on the dummy's map - reachable today
+--    by casting Recall (Escape itself no longer recalls; it only cancels).
 UPDATE characters
 	SET faction = CASE name
 		WHEN 'Sigrun' THEN 3

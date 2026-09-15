@@ -1247,6 +1247,144 @@ bool world_runtime::self_test_summon_placement_search()
 	return check.ok();
 }
 
+bool world_runtime::self_test_landing_tile_search()
+{
+	hb::shared::util::self_test_checks check;
+
+	// --- TWO PLAYERS MUST NEVER OCCUPY THE SAME TILE (the user, 2026-09-15) ---
+	//
+	// Driven with synthetic predicates for the same reason self_test_summon_placement_search is: the case
+	// that matters - a fresh character's spawn tile already held by dozens of other players - needs no
+	// real map, database or session, just a predicate that says so. resolve_landing_tile is what world
+	// entry, warp/teleport/revive/recall arrival and standing up in place all now share, so pinning it
+	// here pins the rule everywhere it is used.
+	constexpr int spawn_x = 130;
+	constexpr int spawn_y = 37;
+	constexpr int radius = 30; // tile_recovery_radius_tiles - pinned to the real ceiling, not a stand-in
+	int x = 0;
+	int y = 0;
+
+	// THE COMMON CASE PAYS NO SEARCH AT ALL: an unoccupied tile is handed back exactly as given, not the
+	// first ring around it - resolve_landing_tile must not go looking when there is nothing to find.
+	const auto always_free = [](int, int) { return true; };
+	check(resolve_landing_tile(spawn_x, spawn_y, radius, always_free, x, y) && x == spawn_x && y == spawn_y,
+	      "landing tile: an unoccupied tile is used as-is, no search needed");
+
+	// OCCUPIED: only the spawn tile itself is taken. The search must step off it onto the nearest ring
+	// rather than refuse or, worse, hand the tile out anyway.
+	const auto only_spawn_taken = [](int cx, int cy) { return !(cx == spawn_x && cy == spawn_y); };
+	check(resolve_landing_tile(spawn_x, spawn_y, radius, only_spawn_taken, x, y) &&
+	          !(x == spawn_x && y == spawn_y),
+	      "landing tile: a taken tile is never handed out - the search steps off it");
+	check(std::max(std::abs(x - spawn_x), std::abs(y - spawn_y)) == 1,
+	      "landing tile: the nearest free ring is used, not a further one");
+
+	// BOXED IN: nothing anywhere is free - refuse, the same way an unresolvable spawn already does, rather
+	// than placing a second body on the one tile that IS free (there is none here).
+	const auto nothing_free = [](int, int) { return false; };
+	check(!resolve_landing_tile(spawn_x, spawn_y, radius, nothing_free, x, y),
+	      "landing tile: a fully boxed-in tile is refused rather than handed out anyway");
+
+	// REFUSAL IS BOUNDED AT EXACTLY THE CONFIGURED RADIUS, not "eventually" (the user, 2026-09-15: refusal
+	// happens only when nothing within 30 tiles is free). Free ground exists just past the radius, one
+	// ring out, and a search capped at 30 must still refuse rather than reaching past its own limit for
+	// it. This is what "refuse only after 30" actually pins - the boundary, not merely that a boxed-in
+	// tile is eventually refused.
+	const auto free_just_past_radius = [](int cx, int cy)
+	{ return std::max(std::abs(cx - spawn_x), std::abs(cy - spawn_y)) > radius; };
+	check(!resolve_landing_tile(spawn_x, spawn_y, radius, free_just_past_radius, x, y),
+	      "landing tile: free ground one ring past the radius is never found - the search does not reach "
+	      "past its own limit");
+
+	// THE OTHER HALF OF THE SAME BOUNDARY: free ground exists ONLY at the last ring (30), so finding it
+	// proves the search is not quietly capped SHORT of the configured radius either.
+	const auto free_only_at_last_ring = [](int cx, int cy)
+	{ return std::max(std::abs(cx - spawn_x), std::abs(cy - spawn_y)) == radius; };
+	check(resolve_landing_tile(spawn_x, spawn_y, radius, free_only_at_last_ring, x, y) &&
+	          std::max(std::abs(x - spawn_x), std::abs(y - spawn_y)) == radius,
+	      "landing tile: the search reaches the full 30-tile radius rather than giving up short of it");
+
+	// THE MEASURED SHAPE OF THE BUG, not a hypothetical one (2026-09-15: 1000 fresh characters landed on
+	// 26 tiles of a single row, ~38 to a tile). A several-row-thick packed band around the spawn tile - not
+	// just the one tile - must be stepped clear of; a fix that only checked the single destination tile
+	// would pass every case above and still stack players one row over.
+	constexpr int band_half_height = 3; // rows spawn_y-3..spawn_y+3 are all taken, mirroring the cluster
+	constexpr int band_x_min = 119;
+	constexpr int band_x_max = 144; // the reported column span (26 tiles)
+	const auto packed_band = [](int cx, int cy)
+	{
+		const bool in_row_band = cy >= spawn_y - band_half_height && cy <= spawn_y + band_half_height;
+		const bool in_column_span = cx >= band_x_min && cx <= band_x_max;
+		return !(in_row_band && in_column_span);
+	};
+	check(resolve_landing_tile(spawn_x, spawn_y, radius, packed_band, x, y) &&
+	          std::max(std::abs(x - spawn_x), std::abs(y - spawn_y)) == band_half_height + 1,
+	      "landing tile: a several-row packed cluster (2026-09-15's measured shape) is stepped clear of "
+	      "entirely, not just off by one tile");
+
+	// A CLUSTER WIDER THAN THE OLD RADIUS STILL LANDS EVERYONE, now that the ceiling is 30 (the user,
+	// 2026-09-15: 12 covers at most ~625 tiles before terrain and NPCs thin it out - a crowded town, or
+	// the very 1000-bot burst that found this bug, would still have had hundreds of players refused
+	// outright). Every tile within 20 rings of the spawn tile is blocked - wider than the OLD radius
+	// could ever escape, narrower than the NEW one - so this is the direct, checkable proof the widening
+	// was necessary and not merely cosmetic.
+	constexpr int wide_block_radius = 20;
+	constexpr int old_radius = 12; // tile_recovery_radius_tiles before the user widened it
+	const auto wide_block = [](int cx, int cy)
+	{ return std::max(std::abs(cx - spawn_x), std::abs(cy - spawn_y)) > wide_block_radius; };
+	check(!resolve_landing_tile(spawn_x, spawn_y, old_radius, wide_block, x, y),
+	      "landing tile: the OLD 12-tile radius could not have escaped a 20-ring-wide cluster - the "
+	      "incident this widening exists for");
+	check(resolve_landing_tile(spawn_x, spawn_y, radius, wide_block, x, y) &&
+	          std::max(std::abs(x - spawn_x), std::abs(y - spawn_y)) == wide_block_radius + 1,
+	      "landing tile: the NEW 30-tile radius clears a cluster wider than the old one could ever escape");
+
+	return check.ok();
+}
+
+bool world_runtime::self_test_pre_entry_timeout()
+{
+	hb::shared::util::self_test_checks check;
+
+	// --- A SOCKET THAT NEVER ENTERS HAS NO TIMEOUT, UNTIL NOW (2026-09-15; reworked the same day from an
+	//     idle-reset design to a FIXED deadline - the user's call: an idle reset let a trickle of traffic,
+	//     valid or malformed, hold a socket open forever, which is exactly the gap this exists to close) ---
+	//
+	// Driven entirely with doubles - no socket, no client_session - because pre_entry_timed_out is a pure
+	// predicate over (enter_request_received, accepted_at_seconds, now, timeout) by design, so this can pin
+	// the boundary exactly without standing up a connection.
+	constexpr double accepted = 100.0;
+	constexpr double timeout = 20.0;
+
+	check(!pre_entry_timed_out(false, accepted, accepted, timeout),
+	      "pre-entry timeout: the instant of accept is never timed out");
+	check(!pre_entry_timed_out(false, accepted, accepted + timeout, timeout),
+	      "pre-entry timeout: exactly at the deadline is not yet past it (strictly greater, not equal)");
+	check(pre_entry_timed_out(false, accepted, accepted + timeout + 0.001, timeout),
+	      "pre-entry timeout: one moment past the deadline is timed out");
+
+	// A SESSION WHOSE world_enter_request HAS LANDED HAS NO DEADLINE OF THIS KIND, however stale
+	// accepted_at_seconds is left - nothing reads that field again once enter_request_received is true, so
+	// the predicate must ignore it outright rather than reading a long-stale accept stamp as if it still
+	// meant something.
+	check(!pre_entry_timed_out(true, accepted, accepted + 10'000.0, timeout),
+	      "pre-entry timeout: a session whose enter request has landed is never timed out, no matter how "
+	      "stale the accept stamp is left");
+
+	// TRAFFIC BEFORE THE ENTER REQUEST DOES NOT EXTEND THE DEADLINE - the opposite of this predicate's
+	// previous idle-reset behavior, and the same numbers the old test used to prove that behavior, now
+	// proving its opposite. Under the old design, activity at accepted+50 pushed the deadline out to
+	// accepted+50+timeout, so `now` one second under THAT pushed-out deadline was not yet timed out. Under
+	// this fixed design accepted_at_seconds never moves off the original accept stamp regardless of any
+	// traffic in between, so that exact same `now` is 69s past a deadline that is still only 20s wide.
+	constexpr double late_activity = accepted + 50.0;
+	check(pre_entry_timed_out(false, accepted, late_activity + timeout - 1.0, timeout),
+	      "pre-entry timeout: traffic before the enter request does not push the deadline out - fixed from "
+	      "accept, not idle time");
+
+	return check.ok();
+}
+
 bool world_runtime::self_test_damage_output_composition(const spell_service& spells)
 {
 	namespace game = hb::shared::game;

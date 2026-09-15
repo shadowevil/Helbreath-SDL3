@@ -1608,12 +1608,28 @@ void in_game_screen::reset_session_view_state()
 void in_game_screen::mark_enter_failed()
 {
 	m_phase = phase::failed;
-	// swap the still-open "entering" popup to the failure notice; Escape (which a non-modal popup lets through)
-	// then bails back to character selection.
+	// swap the still-open "entering" popup to the failure notice; handle_event's phase::failed gate sends
+	// Escape (which a non-modal popup lets through) to switch_character() - back to character select,
+	// still logged in, so the player can retry at once.
 	if (auto* entering = m_dialogs.find_as<entering_dialog>(dialog_id::entering))
 	{
 		entering->set_message(std::string(lang::get("world.enter_failed")));
 	}
+}
+
+void in_game_screen::mark_connection_lost()
+{
+	m_phase = phase::disconnected;
+	// The same popup mark_enter_failed swaps to a notice, re-opened: it was closed on entry (apply_spawn)
+	// and there is nothing else on screen fit to announce this. open() mints a fresh instance (today's
+	// dialog_manager semantics), so it starts on the default "entering the world" text; set_message swaps
+	// it to the drop notice the same way mark_enter_failed does for a failed entry.
+	m_dialogs.open(dialog_id::entering);
+	if (auto* entering = m_dialogs.find_as<entering_dialog>(dialog_id::entering))
+	{
+		entering->set_message(std::string(lang::get("world.connection_lost")));
+	}
+	hb::log::warning("world connection dropped after entry (map '{}')", m_map_name);
 }
 
 std::string in_game_screen::localized_map_name() const
@@ -1677,6 +1693,7 @@ void in_game_screen::apply_spawn(const hb::shared::net::world_enter_response& sp
 	const std::string previous_map = m_map_name;
 #endif
 	m_map_name = spawn.map_name;
+	apply_pending_weather_for_current_map(); // the entry weather rides the same flush as this response
 	m_phase = phase::entered;
 #ifdef DEF_CLAUDE_TESTING
 	journal_record(journal_channel::state_map, "map_changed", [&](journal_fields& fields)
@@ -1779,6 +1796,7 @@ void in_game_screen::apply_warp(const hb::shared::net::world_warp& warp)
 	const std::string previous_map = m_map_name;
 #endif
 	m_map_name = warp.map_name;
+	apply_pending_weather_for_current_map(); // the destination's weather rides the same flush as this warp
 	m_map_damage_allowed = warp.damage_allowed != 0;
 #ifdef DEF_CLAUDE_TESTING
 	// recorded at the fade MIDPOINT, where the swap actually happens - the same instant the
@@ -9333,6 +9351,28 @@ bool in_game_screen::handle_hud_press(const event& incoming)
 
 void in_game_screen::handle_event(const event& incoming)
 {
+	if (m_phase == phase::failed || m_phase == phase::disconnected)
+	{
+		// Neither phase has a live world behind it (a failed ENTRY never had one; a connection lost AFTER
+		// entry can no longer be trusted), so nothing below this point assumes anything but a live one -
+		// same reasoning as update()'s early return for both. Escape is the one input the "entering" popup
+		// promises (entering_dialog.h), and the two phases differ only in where it sends the player: a
+		// failed entry returns to character select (switch_character - still logged in, so the player can
+		// retry at once), while a mid-session drop goes all the way back to the login screen (leave_to_menu)
+		// instead, since the account session itself is left suspect by a link that died out from under it.
+		if (incoming.type == event_type::key_down && incoming.key == key_code::escape)
+		{
+			if (m_phase == phase::failed)
+			{
+				switch_character();
+			}
+			else
+			{
+				leave_to_menu();
+			}
+		}
+		return;
+	}
 	// a mouse click during an Alt hold marks it as Alt+click (not a clean tap), so the ground-label toggle
 	// (toggle mode) is suppressed for that Alt - the same Alt is also the critical-attack modifier.
 	if (incoming.type == event_type::mouse_button_down && m_context.alt_down)
@@ -9365,7 +9405,8 @@ void in_game_screen::handle_event(const event& incoming)
 		return;
 	}
 	// chat comes next, BEFORE every world hotkey: an open input line owns the keyboard, so typing "map"
-	// cannot toggle the big map, and Escape puts the line away rather than recalling the player. Gated
+	// cannot toggle the big map, and Escape puts the line away instead of falling through to the world
+	// hotkeys below (Escape cancels and does nothing else - design/plans/spells.md 4.50 item 6). Gated
 	// on being in the world - there is nobody to talk to behind the "entering the world" popup.
 	if (m_phase == phase::entered && m_chat.handle_event(incoming))
 	{
@@ -9373,8 +9414,8 @@ void in_game_screen::handle_event(const event& incoming)
 	}
 	if (incoming.type == event_type::key_down && incoming.key == key_code::escape && m_npc_bar.active())
 	{
-		// an open NPC conversation owns Escape: leave it (the recall convenience below stays untouched
-		// once the bar is closed)
+		// an open NPC conversation owns Escape: leave it (nothing else is waiting to claim Escape once
+		// the bar is closed - it cancels and does nothing else, see the note below)
 		send_npc_leave_request(m_npc_bar.npc_guid());
 		m_npc_bar.close();
 		return;
@@ -9855,6 +9896,21 @@ void in_game_screen::apply_world_clock(std::uint16_t time_scaled, std::uint16_t 
 	// that one was aimed at an older truth, and this push is the newer one.
 	m_sky_time_correction = delta;
 	m_sky_correction_seconds = clock_correction_seconds;
+}
+
+void in_game_screen::apply_pending_weather_for_current_map()
+{
+	// map_weather rides the same flush as world_warp/world_enter_response (world_runtime.cpp
+	// perform_warp), so the destination's levels are usually already cached here the moment m_map_name
+	// catches up - no need to wait for the server to push again.
+	const auto it = m_pending_weather_by_map.find(m_map_name);
+	if (it == m_pending_weather_by_map.end())
+	{
+		return;
+	}
+	constexpr double level_scale_max = 255.0;
+	m_sky_clouds01 = it->second.first / level_scale_max;
+	m_sky_weather01 = it->second.second / level_scale_max;
 }
 
 void in_game_screen::update(double step_seconds)
@@ -10564,7 +10620,9 @@ void in_game_screen::update(double step_seconds)
 		m_context.game.debug_minimap_zoom = static_cast<int>(m_minimap.zoom()); // reconcile to the applied mode
 	}
 #endif
-	if (m_phase == phase::failed)
+	// Neither a pre-spawn failure nor a post-spawn drop has anything left to simulate: the world/warp/
+	// click-to-move updates below all assume a live connection and an entered player.
+	if (m_phase == phase::failed || m_phase == phase::disconnected)
 	{
 		return;
 	}
@@ -11409,9 +11467,15 @@ void in_game_screen::poll_network()
 			}
 			else if (id == hb::shared::net::message_id::map_weather)
 			{
-				// this map's sky levels; the name check drops a stale push racing a warp
+				// a map's sky levels. This push can name a map we have not switched TO yet - it rides the
+				// same flush as world_warp/world_enter_response, and m_map_name only catches up at the warp
+				// fade's midpoint (apply_warp) or after apply_spawn - so every push is cached per map name
+				// regardless of match; apply_warp/apply_spawn pull the destination's entry once the name
+				// actually changes. Applied immediately too when it already matches, for the ordinary
+				// (non-warp) case of the server changing the current map's weather live.
 				if (const auto weather = hb::shared::net::map_weather::deserialize(incoming))
 				{
+					m_pending_weather_by_map[weather->map_name] = {weather->clouds, weather->weather};
 					if (weather->map_name == m_map_name)
 					{
 						constexpr double level_scale_max = 255.0;
@@ -11723,6 +11787,14 @@ void in_game_screen::poll_network()
 	{
 		hb::log::warning("world connection dropped before entry");
 		mark_enter_failed();
+	}
+	// The entered case (mid-warp included - a warp never changes m_phase away from entered, so this
+	// catches a drop during the fade exactly like an ordinary one). Self-guarding: mark_connection_lost
+	// moves m_phase off `entered`, so a connection that stays dead (it always does; nothing reconnects)
+	// cannot re-fire this on a later frame.
+	else if (!alive && m_phase == phase::entered)
+	{
+		mark_connection_lost();
 	}
 }
 
@@ -13115,9 +13187,10 @@ void in_game_screen::render(renderer& target)
 		return;
 	}
 
-	// connecting / failed: the "entering the world" popup (a normal-tier dialog) over the dusk backdrop. It
-	// reads the entering notice, or the failure text once mark_enter_failed swapped it in; a normal-tier
-	// dialog renders here (render_over_hud is for modals, of which there are none on this screen).
+	// connecting / failed / disconnected: the "entering the world" popup (a normal-tier dialog) over the
+	// dusk backdrop. It reads the entering notice, the failure text once mark_enter_failed swapped it in,
+	// or the drop notice once mark_connection_lost did; a normal-tier dialog renders here (render_over_hud
+	// is for modals, of which there are none on this screen).
 	m_dialogs.render_under_hud(target, m_context);
 }
 

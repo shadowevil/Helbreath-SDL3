@@ -54,3 +54,72 @@ Run it from the repo root; it finds `bin/client` itself:
 .\build\bin\x64\release\map_timing.exe --repeat 4 --entry sprites/tiles1
 ```
 
+## The second instrument: server latency against player count
+
+`src/tools/load_probe` (`load_probe.exe`, Debug-only under `DEF_CLAUDE_TESTING`) driven by
+`src/tools/scripts/load_measure.ps1`. Added 2026-09-15.
+
+- **load_probe** logs N bots in through login + world (worker threads, 125 bots each, up to 8, so its own
+  polling stays well under a millisecond), then runs an IDLE phase (server clock probes) and a WALK phase
+  (east-west steps plus probes). Each phase prints a `RESULT` line: p50/p90/p99/max of the probe and step
+  round trips, lost replies, move rejects by reason, messages received per second, and the tool's own loop
+  period - its measurement floor, which belongs next to any number it reports.
+- **load_measure.ps1** runs a bot-count ladder against an isolated pair under `build/loadtest` (ports
+  18196 / 18296 / 18396, never the dev pair), records world CPU per phase and tick-hitch warnings, and writes
+  `results-<label>.txt` / `.csv`. Login always runs Release (PBKDF2 is not what is measured); the world is
+  `-WorldConfiguration Debug|Release`, or `-WorldExe <copy> -Label <name>` for a saved pre-change binary.
+  The world runs at High priority, since the bots share its machine.
+- The bots form a CROWD - the case where every step is broadcast to everyone. They spread from the spawn point
+  into a disk sized for 50% occupancy, claiming tiles on a shared occupancy grid, and walk only to free tiles.
+  load_probe logs the spread and how many bots each bot can see (`load: crowd:`), so the crowd is checked, not
+  assumed.
+
+```
+.\src\tools\scripts\load_measure.ps1 -WorldConfiguration Release -Bots 5,25,100,250,500,1000
+```
+
+Traps it has already caught:
+
+- **Jitter every interval.** A server that sleeps in OS timer quanta (15.625 ms) sampled at a fixed 0.5 s
+  cadence - exactly 32 quanta - reports ONE phase of that sleep as the whole distribution. The first run
+  read p50 11.6 ms idle against 1.8 ms walking, from alignment alone.
+- **A millisecond sleep is not a millisecond on Windows.** MSVC's `std::this_thread::sleep_until` loops on
+  a millisecond `Sleep`, which rounds to the timer quantum. Measured 2026-09-15 against a world server that
+  did not raise its timer resolution: the "2 ms" poll gave clock-probe round trips spread evenly over
+  0-16 ms (p50 7-9 ms) at both 1 and 5 bots.
+- **Start the world before the login server.** Started together, the login server died at startup with
+  `player.db: exec failed: database is locked`. `database::open` now sets a 5 s busy timeout (2026-09-15), and
+  the script still starts the world first and waits for both to listen.
+- **A walk has to be able to move.** Bots that all spawn on one tile and step east-west reject almost every
+  step (99.6% in the first walk run) and measure the reject path, not movement. A walk row is only valid with
+  `rejects` near zero; the crowd formation above is what makes it so.
+
+### Results, 2026-09-15: the world loop's timer fix, before and after
+
+"Before" is commit 6cb594a; "after" adds `precise_sleep_until`. Walking crowd; the clock-probe round trip p50 /
+p99 in ms and world CPU as a percent of one core. Full tables: `build/loadtest/results-<label>.txt` (gitignored,
+regenerable with the command above).
+
+| bots | Release before | Release after | CPU before -> after | Debug before | Debug after | CPU before -> after |
+|---|---|---|---|---|---|---|
+| 5 | 8.73 / 22.6 | 1.38 / 3.0 | 0.9 -> 2.1 | 8.22 / 23.9 | 1.73 / 8.3 | 19 -> 18 |
+| 25 | 7.55 / 15.9 | 1.43 / 3.2 | 3.1 -> 6.5 | 8.00 / 28.3 | 1.79 / 19.6 | 26 -> 36 |
+| 100 | 6.14 / 16.8 | 1.39 / 4.4 | 21 -> 36 | 33.1 / 116 | 42.6 / 130 | 96 -> 97 |
+| 250 | 2.64 / 18.5 | 2.13 / 6.5 | 76 -> 92 | saturated | saturated | 97 |
+| 500 | 57.3 / 287 | 35.1 / 454 | 99 -> 99 | saturated | saturated | 98 |
+
+Reading it:
+
+- **Below saturation the fix removes the timer quantum.** Release p50 falls from 6-9 ms to about 1.4 ms and
+  p99 from 16-23 ms to 3-6.5 ms; Debug p50 to about 1.7 ms.
+- **Saturation does not move.** One core runs out between 250 and 500 walking bots in Release and by 100 in
+  Debug, before and after alike. On a pegged core the two builds' numbers are not comparable - the after build's
+  worse 500-bot p99 says "saturated", not "regressed".
+- **The fix costs CPU when little is happening.** The 2 ms poll now really runs 500 times a second and reads
+  every socket each pass: 1000 IDLE bots took 46% of a core before and 80% after (p50 10.0 -> 2.5 ms). Queued
+  for `dev-06-network` (readiness-based reads, `design/plans/network-dual-connection.md` sect. 4).
+- **Rows not to trust:** 1000 walking in every build (the probe's own mean pass is 60-78 ms); idle rows that
+  show step times (spread moves still queued behind a saturated world - Release before at 1000, Debug from 250);
+  Debug from 500, which lost replies and logged hundreds of tick hitches; and the Release after 250-idle p99 of
+  59 ms, a possible periodic stall that is also queued.
+

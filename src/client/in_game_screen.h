@@ -317,6 +317,11 @@ private:
 		connecting,
 		entered,
 		failed,
+		// The world link died AFTER a successful entry (any time past apply_spawn, warp included - the
+		// phase does not change for a warp, so this covers mid-warp the same as ordinary play). Distinct
+		// from `failed`, which is pre-spawn only (see mark_enter_failed): the popup text and the screen
+		// this bails back to both differ, so the two are never folded into one value.
+		disconnected,
 	};
 
 	void apply_spawn(const hb::shared::net::world_enter_response& spawn);
@@ -324,9 +329,19 @@ private:
 	// internal identifier (m_map_name) until the cache delivers it. Resolved on demand so a live cache push
 	// re-localizes the HUD/character-sheet/bigmap labels on the next frame (design/plans/partial/cache-system.md).
 	[[nodiscard]] std::string localized_map_name() const;
-	// Entry could not complete (connect failed, denied, or the link dropped before spawn): mark the screen
-	// failed and switch the still-open "entering" popup to the failure notice (Escape then returns to menu).
+	// Entry could not complete (connect failed, denied, or the link dropped before spawn): marks the screen
+	// failed and swaps the still-open "entering" popup to the failure notice. handle_event's phase::failed
+	// gate sends Escape to switch_character(), returning the player to character select - still logged in,
+	// so they can retry at once.
 	void mark_enter_failed();
+	// The world link dropped AFTER a successful entry (poll_network, any time past apply_spawn - including
+	// mid-warp, since a warp never changes m_phase away from entered). There is nothing left worth showing
+	// (the world state behind it is now unreliable), so this reuses the exact same "entering" popup
+	// mark_enter_failed swaps to a notice, this time announcing the drop instead of a failed connect, and
+	// freezes the world (update()/render() both gate on phase, same as the pre-spawn failure). Escape
+	// bails out to the login screen (leave_to_menu) rather than character select - unlike a failed ENTRY,
+	// which returns to character select, a mid-session drop leaves the session itself suspect.
+	void mark_connection_lost();
 	// The server teleported the player to another map: snap the player to the destination, drop all
 	// old-map world state (remote entities, objects, teleport tiles, predicted movement), and load the
 	// new map. Mirrors the entry reset in apply_spawn; the player's object id is unchanged.
@@ -1713,6 +1728,17 @@ private:
 	double m_sky_correction_seconds = 0.0;
 	double m_sky_clouds01 = 0.0;              // the server's levels for THIS map
 	double m_sky_weather01 = 0.0;
+	// The latest map_weather PUSHED for each map name, raw wire units (0..255). A warp's destination
+	// weather rides the same flush as world_warp (world_runtime.cpp perform_warp) and can arrive while
+	// m_map_name still names the map being LEFT - it only flips at the fade midpoint (apply_warp), and a
+	// fresh spawn has the same ordering gap. The live handler alone drops anything addressed to a name
+	// that has not taken effect yet, so every push is cached here regardless of match; apply_warp and
+	// apply_spawn pull their destination's entry once the name actually changes instead of waiting for a
+	// push that may not come again soon (the server only re-pushes on entry, warp, or a change).
+	std::unordered_map<std::string, std::pair<std::uint8_t, std::uint8_t>> m_pending_weather_by_map;
+	// Applies m_pending_weather_by_map's entry for m_map_name (if any) to m_sky_clouds01/m_sky_weather01.
+	// Called after m_map_name is assigned in apply_spawn and apply_warp.
+	void apply_pending_weather_for_current_map();
 	// One frame of the local clock: t moves at the CURRENT phase's rate (day and night have separate
 	// real durations), crossing at most one boundary per step, and whatever correction is still owed
 	// from the last push is handed over across its window. Wraps at midnight in both directions.

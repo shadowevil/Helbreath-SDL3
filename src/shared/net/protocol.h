@@ -84,7 +84,12 @@ enum class message_id : std::uint16_t
 	// validates against the unspent pool + caps, recomputes vitals, persists, and re-sends the truth.
 	allocate_stats_request = 0x00B3, // client: apply this batch of per-stat point spends (from the unspent pool)
 	stats_updated = 0x00B4,          // server: authoritative stats + unspent points + recomputed vitals (allocate/level-up)
-	recall_request = 0x00B5,         // client: recall me to a random town spawn (debug convenience; live players)
+	// 0x00B5 IS PERMANENTLY DEAD. It was `recall_request` (client: recall me to a random town spawn, a
+	// debug convenience bound to Escape). Retired 2026-09-15 when the user ruled Escape should only cancel
+	// things (design/plans/spells.md 4.50 item 6): the client stopped sending it, and the Recall spell's
+	// teleport outcome now calls world_runtime::recall_player directly, server-side, with no client
+	// request at all. The id is deliberately never reused: a stale client build that still sends 0x00B5
+	// must land as an unknown message and be dropped, not be misread as something else.
 	entity_status_changed = 0x00B6,  // server: a visible entity's identity or combat stance changed
 	stance_change_request = 0x00B7,  // client: I drew or sheathed my weapon (peace/combat pose)
 	facing_change_request = 0x00B8,  // client: I turned in place to face this direction
@@ -235,8 +240,9 @@ inline constexpr std::size_t map_name_size = 32;
 // shortcode costs and the whole path stays ASCII.
 inline constexpr std::size_t chat_text_size = 192;
 // upper bound on the items carried in one inventory_update snapshot. Comfortably above the gameplay
-// inventory cap (worn items count toward it too), and far under the 16 KB payload at ~25 bytes/item. The
-// count rides the wire as a u16; both the writer and the reader clamp to this.
+// inventory cap (worn items count toward it too), and far under max_payload_size (shared/net/connection.h's
+// frame cap) at ~25 bytes/item. The count rides the wire as a u16; both the writer and the reader clamp
+// to this.
 inline constexpr std::size_t max_inventory_items = 256;
 
 // Sequential little-endian payload writer: the message id goes first, fields follow
@@ -823,17 +829,6 @@ struct revive_request
 
 	[[nodiscard]] message serialize() const;
 	[[nodiscard]] static std::optional<revive_request> deserialize(const message& received);
-};
-
-// Client -> server: recall the (live) player to a random spawn point of their faction-home town - a debug
-// convenience bound to Escape. No payload; unlike revive_request it is NOT gated on being dead and does not
-// touch HP, it only warps.
-struct recall_request
-{
-	static constexpr message_id id = message_id::recall_request;
-
-	[[nodiscard]] message serialize() const;
-	[[nodiscard]] static std::optional<recall_request> deserialize(const message& received);
 };
 
 // The client stages point spends in its Level-Up allocate dialog and submits the whole batch at once

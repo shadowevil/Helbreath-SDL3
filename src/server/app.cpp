@@ -434,6 +434,28 @@ bool run_self_test(const map_service& maps, const spell_service& spells)
 	// finds a tile, just a needlessly distant one, which reads as a quirk of the spell.
 	check(world_runtime::self_test_summon_placement_search(), "summon free-tile placement search");
 
+	// TWO PLAYERS MUST NEVER OCCUPY THE SAME TILE (the user, 2026-09-15: measured against a burst of
+	// logins - 1000 fresh characters landed on just 26 tiles of one row, ~38 to a tile, because the
+	// starting map's single initial point is shared by every fresh character and nothing checked who was
+	// already standing there). resolve_landing_tile is the rule every placement path now shares - world
+	// entry, warp/teleport/revive/recall arrival, standing up in place - so this pins the shared search
+	// rather than any one caller: land where asked if free, the nearest free tile within radius if not,
+	// refuse only if the radius has nothing free either. The packed-row case is pinned against the
+	// MEASURED shape of the incident, not a single occupied tile, because that is the case a search that
+	// only checked the one destination tile would still fail.
+	check(world_runtime::self_test_landing_tile_search(), "player landing-tile occupancy fallback search");
+
+	// A SOCKET THAT NEVER ENTERS HAD NO TIMEOUT (found 2026-09-15): the pre-entry branch of service_clients
+	// had no deadline at all, so an accepted world connection that never sent a valid world_enter_request
+	// sat in m_clients forever - invisible to population() too, since that only counts entered sessions.
+	// pre_entry_timed_out is the pure boundary check behind the fix; pinned here because it must refuse to
+	// fire before the deadline (and exactly AT it), refuse to fire once a world_enter_request has landed no
+	// matter how stale the accept stamp is left, and - reworked 2026-09-15 from an idle-reset design to this
+	// FIXED one at the user's direction - refuse to let any OTHER traffic push the deadline out at all: a
+	// socket trickling a byte every 19s stayed open forever under the idle-reset version, which is exactly
+	// the gap this fix exists to close.
+	check(world_runtime::self_test_pre_entry_timeout(), "pre-entry connection watchdog boundary");
+
 	// SAFE ATTACK MODE'S SELF-SKIP, which shipped testing the wrong question. It asked whether the SPELL
 	// was categorised offensive; the question that matters is whether the OUTCOME can hurt the caster.
 	// Cancellation is offensive (stripping an enemy's wards must go through attack_permission_of) and its

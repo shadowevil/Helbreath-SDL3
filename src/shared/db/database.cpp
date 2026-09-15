@@ -20,6 +20,13 @@ namespace hb::shared::db
 namespace
 {
 
+// How long a connection retries against SQLITE_BUSY before giving up, set on every connection
+// right after open so two processes (or two connections in one process) opening the same file at
+// once wait each other out instead of one failing immediately with "database is locked". 5 seconds
+// comfortably covers a WAL checkpoint or another connection's migration run without masking a truly
+// stuck lock.
+constexpr int busy_timeout_ms = 5000;
+
 // Binds a value to a prepared statement parameter (1-based index).
 bool bind_value(sqlite3_stmt* statement, int index, const value& bound)
 {
@@ -458,6 +465,13 @@ bool database::open(const std::filesystem::path& path, const std::filesystem::pa
 	{
 		log::error("{}: open failed: {}", m_name,
 		           (m_handle != nullptr) ? sqlite3_errmsg(m_handle) : "out of memory");
+		close();
+		return false;
+	}
+
+	if (sqlite3_busy_timeout(m_handle, busy_timeout_ms) != SQLITE_OK)
+	{
+		log::error("{}: sqlite3_busy_timeout failed: {}", m_name, sqlite3_errmsg(m_handle));
 		close();
 		return false;
 	}

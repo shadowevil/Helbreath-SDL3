@@ -37,8 +37,9 @@
       <AdditionalIncludeDirectories>$(SolutionDir)src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
-      <!-- shared/net uses winsock; link deps are declared here, never via #pragma comment. -->
-      <AdditionalDependencies>ws2_32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <!-- shared/net uses winsock, shared/util/precise_sleep's fallback path uses winmm's
+           timeBeginPeriod/timeEndPeriod; link deps are declared here, never via #pragma comment. -->
+      <AdditionalDependencies>ws2_32.lib;winmm.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>

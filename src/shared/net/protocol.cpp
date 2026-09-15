@@ -870,22 +870,6 @@ std::optional<revive_request> revive_request::deserialize(const message& receive
 	});
 }
 
-message recall_request::serialize() const
-{
-	// no payload: the identity is the connection it arrives on
-	payload_writer writer(id);
-	return writer.take();
-}
-
-std::optional<recall_request> recall_request::deserialize(const message& received)
-{
-	return read_message<recall_request>(received, [](payload_reader& reader, auto& request)
-	{
-		static_cast<void>(reader);
-		static_cast<void>(request);
-	});
-}
-
 message allocate_stats_request::serialize() const
 {
 	payload_writer writer(id);
