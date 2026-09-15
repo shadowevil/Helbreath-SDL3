@@ -1511,13 +1511,20 @@ in_game_screen::in_game_screen(screen_context& context, std::string world_host,
 	register_dialogs();        // before any open() (load_world_map opens the minimap, capture hooks open more)
 	m_dialogs.open(dialog_id::entering); // the "entering the world" popup, shown until we spawn (or entry fails)
 	m_networked = true;        // connected play: predicted steps are validated by the world server
-	// the conversation bar's buttons route straight to the wire senders; a SHOP offering opens the shop
-	// instead of entering the talk tree (the kind resolves from the dialogue cache)
+	// the conversation bar's buttons route straight to the wire senders; a SHOP offering opens the shop and a
+	// SPELL SHOP offering opens the spell book studying, instead of entering the talk tree (the kind resolves
+	// from the dialogue cache)
 	m_npc_bar.on_offering = [this](std::uint32_t guid, std::uint32_t id)
 	{
-		if (offering_kind_of(guid, id) == game::offering_kind::shop)
+		const game::offering_kind kind = offering_kind_of(guid, id);
+		if (kind == game::offering_kind::shop)
 		{
 			send_shop_open_request(guid, id);
+			return;
+		}
+		if (kind == game::offering_kind::spell_shop)
+		{
+			send_spell_shop_open_request(guid, id);
 			return;
 		}
 		send_npc_offering_request(guid, id);
@@ -4296,15 +4303,116 @@ std::unique_ptr<dialog> in_game_screen::make_stat_allocate_dialog()
 	return allocate;
 }
 
-std::vector<spell_book_entry> in_game_screen::build_spell_book_rows() const
+spell_book_entry in_game_screen::make_spell_book_entry(const hb::shared::net::spell_cache_row& row) const
 {
-	// THE PLAYER'S ROWS, and every number on them is the SERVER'S. A spell reaches the book by being
-	// learned (the spell_learned burst at world entry, plus later acquisitions); what it costs, what it
-	// requires and what its tooltip says all come from the spells cache row, which the server resolved
-	// from its own tables at cache-build time. Nothing here invents a figure.
-	std::vector<spell_book_entry> rows;
+	// ONE ROW FROM ITS CACHE ROW, and every number on it is the SERVER'S: what it costs, what it requires and
+	// what its tooltip says all come from the spells cache row, which the server resolved from its own tables
+	// at cache-build time. Nothing here invents a figure. BOTH BOOKS BUILD THROUGH HERE - the player's own rows
+	// and a studying book's unknown ones (design/plans/magic-shop.md sect. 5c.1) - so an unknown row's tooltip
+	// quotes this character's scaled figures exactly as a known row's does.
 	const int player_int = m_stats.attributes[stat_intelligence_index];
 	const int player_spirit = m_stats.attributes[stat_spirit_index];
+	spell_book_entry entry;
+	// `id` is the INTERNAL name: the loc_spell entity ('spell.<name>.name') and the raw fallback the
+	// house rule shows until that string arrives. display_id is the separate art key.
+	entry.id = row.spell_name;
+	entry.display_id = row.display_id;
+	entry.spell_id = row.id;
+	entry.circle = static_cast<int>(row.circle);
+	entry.mana = static_cast<int>(row.mana_cost);
+	entry.required_int = static_cast<int>(row.required_int);
+	entry.required_spirit = static_cast<int>(row.required_spirit);
+	entry.element = static_cast<hb::shared::game::damage_element>(row.element);
+	// CASTABILITY IS DERIVED, never stored (4.17): losing the stat greys the row and unlearns nothing,
+	// and restoring the points re-enables it with nothing to re-learn. The server enforces the same
+	// gates at cast time (int_too_low), so this is display only.
+	//
+	// TWO GATES NOW, AND A ROW CAN ONLY CARRY ONE REASON. required_spirit joined the cache row because
+	// the server has always gated on it and the book could not see it - a spirit-gated spell drew as
+	// castable and was refused at the gate. INT is checked FIRST where both are violated: INT is the
+	// stat that buys a spell in the first place, so it is the one a player is more likely to be able to
+	// act on, and a single row cannot say "and also".
+	entry.lock = spell_text::spell_lock::none;
+	if (player_int < static_cast<int>(row.required_int))
+	{
+		entry.lock = spell_text::spell_lock::insufficient_int;
+	}
+	else if (player_spirit < static_cast<int>(row.required_spirit))
+	{
+		entry.lock = spell_text::spell_lock::insufficient_spirit;
+	}
+	// The description itself is server-authored prose and resolves through loc_spell at render time;
+	// what the client supplies is the VALUES its named placeholders weave in.
+	//
+	// EVERY STAT-SCALED FIGURE IS THIS CHARACTER'S OWN (design/plans/spells.md 4.74). The cache row carries
+	// each band as the server AUTHORED it - range, bonus, stat, floor and rate, never a finished number -
+	// and the range is computed here against m_stats.attributes, the seven stats exactly as the server last
+	// sent them, by the shared functions the server's own roll calls (shared/game/spell_magnitude.h). So
+	// the tooltip and the roll cannot disagree by construction: a Spirit-200 Great Heal reads 109 to 291
+	// where the unscaled band read 12 to 32, and a character with no stat above a band's floor reads the
+	// base range, because that is what the formula pays them.
+	//
+	// RE-BOUND WHENEVER THE STATS MOVE: world entry and stats_updated mark the book dirty, so the hover
+	// after a stat point is spent quotes the new range. A band is inputs, never a cached number.
+	//
+	// EACH PAIR BINDS ONLY WHEN ITS COMPUTED MAX IS ABOVE 0, and each duration only when it is above 0 -
+	// the gate the old fields had, applied to the computed value. An unbound token prints VERBATIM and a
+	// debug build names it once in the log (spell_text::weave), which is the visible failure the house
+	// rule wants instead of a 0 that reads as content.
+	const std::span<const int, game::primary_stat_count> stats(m_stats.attributes);
+	const auto stat_for = [&stats](const game::magnitude_band& band)
+	{ return game::primary_stat_of(band.scale_stat, stats); };
+	const auto bind_range = [&entry](const char* min_token, const char* max_token, game::magnitude_range range)
+	{
+		if (range.max > 0)
+		{
+			entry.description_values.push_back({min_token, std::to_string(range.min)});
+			entry.description_values.push_back({max_token, std::to_string(range.max)});
+		}
+	};
+	const auto bind_duration = [&entry](const char* token, int milliseconds)
+	{
+		if (milliseconds > 0)
+		{
+			entry.description_values.push_back({token, spell_text::duration_text(milliseconds)});
+		}
+	};
+	// THE SPELL'S OWN SET: its headline band - per CAST, and a heal's health or a drain's pool as much as
+	// a strike's damage, still quoted as {damage_*} because the live descriptions already say so - and its
+	// first status rider, whose duration and per-TICK band always describe the same status.
+	bind_range("damage_min", "damage_max",
+	           game::scaled_band(row.tooltip_magnitude, stat_for(row.tooltip_magnitude)));
+	bind_duration("status_duration", row.tooltip_status_ms);
+	bind_range("status_tick_min", "status_tick_max",
+	           game::status_tick_range(row.tooltip_status_tick, stat_for(row.tooltip_status_tick)));
+	// THE GROUND FIELD'S, deliberately SEPARATE tokens from the set above. A field spell's own outcome set
+	// holds one `place_field` row carrying no magnitude, so its headline band is zero and {damage_min} never
+	// quietly becomes a per-tick number; what a body standing in the field takes lives on the PAYLOAD set
+	// that row names, and the server projects that set's first magnitude row and first status rider into
+	// the tooltip_field_* bands (protocol.h, spell_cache_row). Poison Cloud and Cloud Kill have carried a
+	// rider and no strike since world.db 0113 (4.74: the cloud applies, the status damages), so their
+	// {field_damage_*} does not bind; Fire Wall and Fire Field carry both.
+	//
+	// THE FIELD AND TICK BANDS ARE PER TICK, NOT PER CAST AND NOT PER SECOND. Every authored field and
+	// periodic status ticks at 1000 ms today, so per tick reads as per second, but the cadence deliberately
+	// does not ride the wire - world.db 0078 refused a {tick_interval} token as "a transform, not a
+	// column" - and a description states the cadence in its own prose. So there is no {field_tick} to
+	// bind, and neither the token names nor this comment says "per second": the day one field ticks at
+	// 500 ms the word would be a lie no data change could correct.
+	bind_duration("field_duration", static_cast<int>(row.tooltip_field_duration_ms));
+	bind_range("field_damage_min", "field_damage_max",
+	           game::scaled_band(row.tooltip_field_magnitude, stat_for(row.tooltip_field_magnitude)));
+	bind_duration("field_status_duration", row.tooltip_field_status_ms);
+	bind_range("field_status_tick_min", "field_status_tick_max",
+	           game::status_tick_range(row.tooltip_field_status_tick, stat_for(row.tooltip_field_status_tick)));
+	return entry;
+}
+
+std::vector<spell_book_entry> in_game_screen::build_spell_book_rows() const
+{
+	// THE PLAYER'S ROWS. A spell reaches the book by being learned (the spell_learned burst at world entry, plus
+	// later acquisitions); make_spell_book_entry turns each into a row from the server's own numbers.
+	std::vector<spell_book_entry> rows;
 	for (const std::uint16_t spell_id : m_learned_spells)
 	{
 		const hb::shared::net::spell_cache_row* row = m_context.content.spell_of(spell_id);
@@ -4312,100 +4420,7 @@ std::vector<spell_book_entry> in_game_screen::build_spell_book_rows() const
 		{
 			continue; // learned, but the cache has not delivered its definition - draw nothing rather than a guess
 		}
-		spell_book_entry entry;
-		// `id` is the INTERNAL name: the loc_spell entity ('spell.<name>.name') and the raw fallback the
-		// house rule shows until that string arrives. display_id is the separate art key.
-		entry.id = row->spell_name;
-		entry.display_id = row->display_id;
-		entry.spell_id = row->id;
-		entry.circle = static_cast<int>(row->circle);
-		entry.mana = static_cast<int>(row->mana_cost);
-		entry.required_int = static_cast<int>(row->required_int);
-		entry.required_spirit = static_cast<int>(row->required_spirit);
-		entry.element = static_cast<hb::shared::game::damage_element>(row->element);
-		// CASTABILITY IS DERIVED, never stored (4.17): losing the stat greys the row and unlearns nothing,
-		// and restoring the points re-enables it with nothing to re-learn. The server enforces the same
-		// gates at cast time (int_too_low), so this is display only.
-		//
-		// TWO GATES NOW, AND A ROW CAN ONLY CARRY ONE REASON. required_spirit joined the cache row because
-		// the server has always gated on it and the book could not see it - a spirit-gated spell drew as
-		// castable and was refused at the gate. INT is checked FIRST where both are violated: INT is the
-		// stat that buys a spell in the first place, so it is the one a player is more likely to be able to
-		// act on, and a single row cannot say "and also".
-		entry.lock = spell_text::spell_lock::none;
-		if (player_int < static_cast<int>(row->required_int))
-		{
-			entry.lock = spell_text::spell_lock::insufficient_int;
-		}
-		else if (player_spirit < static_cast<int>(row->required_spirit))
-		{
-			entry.lock = spell_text::spell_lock::insufficient_spirit;
-		}
-		// The description itself is server-authored prose and resolves through loc_spell at render time;
-		// what the client supplies is the VALUES its named placeholders weave in.
-		//
-		// EVERY STAT-SCALED FIGURE IS THIS CHARACTER'S OWN (design/plans/spells.md 4.74). The cache row carries
-		// each band as the server AUTHORED it - range, bonus, stat, floor and rate, never a finished number -
-		// and the range is computed here against m_stats.attributes, the seven stats exactly as the server last
-		// sent them, by the shared functions the server's own roll calls (shared/game/spell_magnitude.h). So
-		// the tooltip and the roll cannot disagree by construction: a Spirit-200 Great Heal reads 109 to 291
-		// where the unscaled band read 12 to 32, and a character with no stat above a band's floor reads the
-		// base range, because that is what the formula pays them.
-		//
-		// RE-BOUND WHENEVER THE STATS MOVE: world entry and stats_updated mark the book dirty, so the hover
-		// after a stat point is spent quotes the new range. A band is inputs, never a cached number.
-		//
-		// EACH PAIR BINDS ONLY WHEN ITS COMPUTED MAX IS ABOVE 0, and each duration only when it is above 0 -
-		// the gate the old fields had, applied to the computed value. An unbound token prints VERBATIM and a
-		// debug build names it once in the log (spell_text::weave), which is the visible failure the house
-		// rule wants instead of a 0 that reads as content.
-		const std::span<const int, game::primary_stat_count> stats(m_stats.attributes);
-		const auto stat_for = [&stats](const game::magnitude_band& band)
-		{ return game::primary_stat_of(band.scale_stat, stats); };
-		const auto bind_range = [&entry](const char* min_token, const char* max_token, game::magnitude_range range)
-		{
-			if (range.max > 0)
-			{
-				entry.description_values.push_back({min_token, std::to_string(range.min)});
-				entry.description_values.push_back({max_token, std::to_string(range.max)});
-			}
-		};
-		const auto bind_duration = [&entry](const char* token, int milliseconds)
-		{
-			if (milliseconds > 0)
-			{
-				entry.description_values.push_back({token, spell_text::duration_text(milliseconds)});
-			}
-		};
-		// THE SPELL'S OWN SET: its headline band - per CAST, and a heal's health or a drain's pool as much as
-		// a strike's damage, still quoted as {damage_*} because the live descriptions already say so - and its
-		// first status rider, whose duration and per-TICK band always describe the same status.
-		bind_range("damage_min", "damage_max",
-		           game::scaled_band(row->tooltip_magnitude, stat_for(row->tooltip_magnitude)));
-		bind_duration("status_duration", row->tooltip_status_ms);
-		bind_range("status_tick_min", "status_tick_max",
-		           game::status_tick_range(row->tooltip_status_tick, stat_for(row->tooltip_status_tick)));
-		// THE GROUND FIELD'S, deliberately SEPARATE tokens from the set above. A field spell's own outcome set
-		// holds one `place_field` row carrying no magnitude, so its headline band is zero and {damage_min} never
-		// quietly becomes a per-tick number; what a body standing in the field takes lives on the PAYLOAD set
-		// that row names, and the server projects that set's first magnitude row and first status rider into
-		// the tooltip_field_* bands (protocol.h, spell_cache_row). Poison Cloud and Cloud Kill have carried a
-		// rider and no strike since world.db 0113 (4.74: the cloud applies, the status damages), so their
-		// {field_damage_*} does not bind; Fire Wall and Fire Field carry both.
-		//
-		// THE FIELD AND TICK BANDS ARE PER TICK, NOT PER CAST AND NOT PER SECOND. Every authored field and
-		// periodic status ticks at 1000 ms today, so per tick reads as per second, but the cadence deliberately
-		// does not ride the wire - world.db 0078 refused a {tick_interval} token as "a transform, not a
-		// column" - and a description states the cadence in its own prose. So there is no {field_tick} to
-		// bind, and neither the token names nor this comment says "per second": the day one field ticks at
-		// 500 ms the word would be a lie no data change could correct.
-		bind_duration("field_duration", static_cast<int>(row->tooltip_field_duration_ms));
-		bind_range("field_damage_min", "field_damage_max",
-		           game::scaled_band(row->tooltip_field_magnitude, stat_for(row->tooltip_field_magnitude)));
-		bind_duration("field_status_duration", row->tooltip_field_status_ms);
-		bind_range("field_status_tick_min", "field_status_tick_max",
-		           game::status_tick_range(row->tooltip_field_status_tick, stat_for(row->tooltip_field_status_tick)));
-		rows.push_back(std::move(entry));
+		rows.push_back(make_spell_book_entry(*row));
 	}
 	// STABLE ORDER. The learned set is a hash set, so its iteration order is an implementation detail that
 	// may differ between runs; the book buckets rows by circle and then draws them in list order, so
@@ -4426,13 +4441,257 @@ void in_game_screen::refresh_spell_book()
 	m_spell_book_dirty = false;
 	if (dialog* book = m_dialogs.find(dialog_id::spell_book); book != nullptr)
 	{
-		static_cast<spell_book_dialog*>(book)->set_spells(build_spell_book_rows());
+		// A STUDYING book re-seats its STUDY rows: a learn flips its row to known, and a gold or stat change
+		// re-colours the figures - in place, still studying, on the same circle (magic-shop.md 5c.1).
+		auto* spell_book = static_cast<spell_book_dialog*>(book);
+		spell_book->set_spells(spell_book->studying() ? build_spell_study_rows() : build_spell_book_rows());
+	}
+}
+
+//=============================================================================
+// The magic shop - the spell book STUDYING (design/plans/magic-shop.md sect. 5c.1)
+//=============================================================================
+
+std::vector<spell_book_entry> in_game_screen::build_spell_study_rows() const
+{
+	// EVERY SPELL THE TEACHER LISTS PLUS EVERY SPELL THE PLAYER KNOWS. Known rows are the player's own rows,
+	// unchanged. An unknown row is built by the same make_spell_book_entry and then given its study state from
+	// the player's OWN INT, SPI and gold - a verdict that is DISPLAY ONLY: the server re-checks every gate on
+	// spell_learn_request and answers with the reason, so a stale figure here can mislead a colour, never a
+	// purchase.
+	std::vector<spell_book_entry> rows = build_spell_book_rows();
+	const int player_int = m_stats.attributes[stat_intelligence_index];
+	const int player_spirit = m_stats.attributes[stat_spirit_index];
+	for (const hb::shared::net::spell_shop_row& offered : m_spell_shop_rows)
+	{
+		if (m_learned_spells.contains(offered.spell_id))
+		{
+			continue; // known: already among the player's rows, drawn exactly as the book always draws it
+		}
+		const hb::shared::net::spell_cache_row* row = m_context.content.spell_of(offered.spell_id);
+		if (row == nullptr)
+		{
+			continue; // the cache has not delivered this spell - draw nothing rather than a guess, as above
+		}
+		spell_book_entry entry = make_spell_book_entry(*row);
+		// an unknown spell cannot be cast, so it carries no CAST lock; its gates are the study figures below
+		entry.lock = spell_text::spell_lock::none;
+		entry.price = offered.price;
+		// not for sale is the wire's own constant (and anything below it is malformed, so it reads the same)
+		if (offered.price <= hb::shared::net::spell_shop_price_not_for_sale)
+		{
+			entry.study = spell_study_state::not_for_sale;
+		}
+		else
+		{
+			entry.int_unmet = player_int < entry.required_int;
+			entry.spirit_unmet = player_spirit < entry.required_spirit;
+			entry.gold_unmet = m_player_gold < offered.price;
+			entry.study = (entry.int_unmet || entry.spirit_unmet || entry.gold_unmet) ? spell_study_state::short_of
+			                                                                          : spell_study_state::learnable;
+		}
+		rows.push_back(std::move(entry));
+	}
+	// THE BOOK'S ORDER, circle then id - the order build_spell_book_rows already keeps - so a learned row
+	// stays exactly where it stood as an unknown one, and learning never reshuffles the page being read.
+	std::sort(rows.begin(), rows.end(), [](const spell_book_entry& a, const spell_book_entry& b)
+	{
+		return a.circle != b.circle ? a.circle < b.circle : a.spell_id < b.spell_id;
+	});
+	return rows;
+}
+
+std::string in_game_screen::spell_study_title() const
+{
+	// The teacher's NAME is server-authored content: it resolves through the content cache and shows RAW on a
+	// miss. Only the frame of the sentence is ours, in lang.json.
+	namespace loc = hb::shared::game::localization;
+	std::string teacher;
+	if (const auto remote = m_remote_entities.find(m_spell_shop_npc_guid); remote != m_remote_entities.end())
+	{
+		if (const hb::shared::net::creature_cache_row* creature = m_context.content.creature_of(remote->second.creature_id);
+		    creature != nullptr)
+		{
+			teacher = m_context.content.localization().resolve(loc::ns_creature, creature->internal_name,
+			                                                   loc::field_name, creature->internal_name);
+		}
+	}
+	if (teacher.empty())
+	{
+		return std::string(lang::get("spellbook.title")); // no teacher to name: the book's own title
+	}
+	return std::vformat(lang::get("spellbook.study_title"), std::make_format_args(teacher));
+}
+
+void in_game_screen::begin_spell_study(const hb::shared::net::spell_shop_open& open)
+{
+	// ONE SHOP AT A TIME INSIDE AN INTERACTION: the server closed an open item shop when it opened this one, so
+	// its window goes too. The guid is cleared FIRST, so the per-frame "the player closed the shop" check does
+	// not read this close as a leave; a shop confirm still up belongs to that shop and goes with it.
+	if (m_shop_npc_guid != 0)
+	{
+		m_shop_npc_guid = 0;
+		m_shop_stock.clear();
+		m_shop_sold.clear();
+		m_dialogs.close(dialog_id::shop_confirm);
+		m_dialogs.close(dialog_id::shop);
+	}
+	const bool already_studying = m_spell_shop_npc_guid != 0;
+	m_spell_shop_npc_guid = open.npc_guid;
+	m_spell_shop_rows.assign(open.spells.begin(), open.spells.end());
+	// the study REPLACES the conversation bar, as the item shop's window does (spell_shop_open sends no
+	// npc_interact_end, so closing the bar is the client's job)
+	if (m_npc_bar.active() && m_npc_bar.npc_guid() == open.npc_guid)
+	{
+		m_npc_bar.close();
+	}
+	// STUDYING DISARMS, AND NEVER ARMS: whatever was armed goes before the book turns into a shop
+	disarm_spell();
+	// Remember what the book WAS, so ending the study can put it back. A second spell_shop_open while already
+	// studying keeps the first answer: the book the player had is the one from before the FIRST open.
+	if (!already_studying)
+	{
+		m_study_opened_book = !m_dialogs.is_open(dialog_id::spell_book);
+	}
+	// MINT THE BOOK STUDYING, whether one is open or not. open() replaces an open instance in place and keeps
+	// its position, and a freshly minted book builds no dev tabs (spell_book_dialog::begin_study). The factory
+	// reads m_spell_shop_npc_guid, which is why it is set above.
+	m_dialogs.open(dialog_id::spell_book);
+	hb::log::info("spell shop: studying with npc {} (shop {}, {} spell(s), book {})", open.npc_guid,
+	              open.spell_shop_id, open.spells.size(), m_study_opened_book ? "opened" : "switched");
+#ifdef DEF_CLAUDE_TESTING
+	journal_record(journal_channel::state_player, "spell_study_opened", [&](journal_fields& fields)
+	{
+		fields.add("npc", open.npc_guid)
+			.add("shop", open.spell_shop_id)
+			.add("spells", open.spells.size())
+			.add("opened_book", static_cast<int>(m_study_opened_book));
+	});
+#endif
+}
+
+void in_game_screen::end_spell_study(bool book_already_closed)
+{
+	if (m_spell_shop_npc_guid == 0)
+	{
+		return;
+	}
+	const std::uint32_t teacher = m_spell_shop_npc_guid;
+	// cleared FIRST: the book factory reads it, so the re-mint below comes back in NORMAL mode
+	m_spell_shop_npc_guid = 0;
+	m_spell_shop_rows.clear();
+	// m_pending_learn_spell_id is deliberately KEPT. A learn asked for out of range is answered with
+	// npc_interact_end FIRST and spell_learned(not_available) second, and that refusal still has to be spoken
+	// after the study is gone.
+	//
+	// A learn confirm still up belongs to a shop that no longer exists (its Yes would send nothing).
+	m_dialogs.close(dialog_id::shop_confirm);
+	// LEAVE THE PLAYER WITH WHAT THEY HAD: a book the study opened closes (if it is not already gone), and a
+	// book that PREDATES the study always comes back in normal mode - re-minted in place, which brings its dev
+	// tabs back and keeps its position. That holds whether the studying book is still open (npc_interact_end /
+	// a walk out of range / another shop opening) or the player just dismissed it themselves
+	// (book_already_closed): a book from before the study is never left closed just because the player closed
+	// the STUDYING view of it. One path re-mints in both cases - m_dialogs.open() replaces an open instance in
+	// place and mints a fresh one when there is none, so book_already_closed needs no separate branch here.
+	if (m_study_opened_book)
+	{
+		if (!book_already_closed && m_dialogs.is_open(dialog_id::spell_book))
+		{
+			m_dialogs.close(dialog_id::spell_book);
+		}
+	}
+	else
+	{
+		m_dialogs.open(dialog_id::spell_book);
+	}
+	m_study_opened_book = false;
+	hb::log::info("spell shop: study with npc {} ended ({})", teacher,
+	              book_already_closed ? "book closed" : "interaction ended");
+#ifdef DEF_CLAUDE_TESTING
+	journal_record(journal_channel::state_player, "spell_study_ended", [&](journal_fields& fields)
+	{
+		fields.add("npc", teacher).add("via", book_already_closed ? "book_closed" : "interaction_end");
+	});
+#endif
+}
+
+void in_game_screen::send_spell_shop_open_request(std::uint32_t npc_guid, std::uint32_t offering_id)
+{
+	if (!m_networked)
+	{
+		return; // spell shops are server-run; a local test has no server to answer
+	}
+	hb::shared::net::spell_shop_open_request request;
+	request.npc_guid = npc_guid;
+	request.offering_id = offering_id;
+	m_connection.queue(request.serialize());
+}
+
+void in_game_screen::send_spell_learn_request(std::uint16_t spell_id)
+{
+	if (!m_networked || m_spell_shop_npc_guid == 0 || spell_id == 0)
+	{
+		return; // the study ended under an open confirm (or a fixture row): nothing to ask anyone
+	}
+	hb::shared::net::spell_learn_request request;
+	request.npc_guid = m_spell_shop_npc_guid;
+	request.spell_id = spell_id;
+	m_connection.queue(request.serialize());
+	m_pending_learn_spell_id = spell_id;
+	// NO SOUND HERE ON PURPOSE. 1999's request sound is E14, the interface click, and the confirm's Yes has
+	// already played exactly that (ui_button_click, the kit click every button plays) - a second copy in the
+	// same frame would only double it.
+#ifdef DEF_CLAUDE_TESTING
+	journal_record(journal_channel::state_player, "spell_learn_requested", [&](journal_fields& fields)
+	{
+		fields.add("spell", spell_id).add("npc", request.npc_guid);
+	});
+#endif
+}
+
+void in_game_screen::announce_spell_learn_result(std::uint16_t spell_id, game::spell_learn_result result)
+{
+	// EVERY REFUSAL NAMES ITS REASON (magic-shop.md sect. 4), where 1999 printed one failure line for all of
+	// them. `refused` stays generic on purpose: the server sends it when every gate passed and the write
+	// failed, which is no fault the player can act on.
+	std::string_view line_id;
+	switch (result)
+	{
+	case game::spell_learn_result::learned: line_id = "spellbook.learn.learned"; break;
+	case game::spell_learn_result::not_enough_gold: line_id = "spellbook.learn.not_enough_gold"; break;
+	case game::spell_learn_result::int_too_low: line_id = "spellbook.learn.int_too_low"; break;
+	case game::spell_learn_result::spirit_too_low: line_id = "spellbook.learn.spirit_too_low"; break;
+	case game::spell_learn_result::already_known: line_id = "spellbook.learn.already_known"; break;
+	case game::spell_learn_result::not_for_sale: line_id = "spellbook.learn.not_for_sale"; break;
+	case game::spell_learn_result::not_available: line_id = "spellbook.learn.not_available"; break;
+	case game::spell_learn_result::level_too_low: line_id = "spellbook.learn.level_too_low"; break;
+	case game::spell_learn_result::refused:
+	default: line_id = "spellbook.learn.refused"; break;
+	}
+	// the spell's NAME resolves through the content cache (raw internal name on a miss, the raw id when the
+	// cache has not delivered the spell at all) - server content is never pre-resolved into lang.json
+	namespace loc = hb::shared::game::localization;
+	std::string name = std::to_string(spell_id);
+	if (const hb::shared::net::spell_cache_row* row = m_context.content.spell_of(spell_id); row != nullptr)
+	{
+		name = m_context.content.localization().resolve(loc::ns_spell, row->spell_name, loc::field_name,
+		                                                row->spell_name);
+	}
+	show_notice_text(std::vformat(lang::get(line_id), std::make_format_args(name)), ground_notice_seconds);
+	if (result == game::spell_learn_result::learned)
+	{
+		// 1999's E23, the success sting - bound as an event in sounds.hba, never named here
+		m_context.audio.play(sound_bindings::event("spell_learned"));
 	}
 }
 
 std::unique_ptr<dialog> in_game_screen::make_spell_book_dialog()
 {
-	std::vector<spell_book_entry> rows = build_spell_book_rows();
+	// A STUDY IN PROGRESS MINTS THE BOOK STUDYING (magic-shop.md 5c.1): begin_spell_study opens this factory
+	// with m_spell_shop_npc_guid already set, and end_spell_study clears it before re-minting, so the player's
+	// own book button - which only ever opens a book when no study is running - never enters study mode.
+	const bool studying = m_spell_shop_npc_guid != 0;
+	std::vector<spell_book_entry> rows = studying ? std::vector<spell_book_entry>{} : build_spell_book_rows();
 
 	// the dev Magic page: every data-driven display entry, armed by its display_id. Its NAMES are gone -
 	// spells.json no longer carries one - so the page lists the raw ids, which is what it always wanted to
@@ -4459,8 +4718,16 @@ std::unique_ptr<dialog> in_game_screen::make_spell_book_dialog()
 	};
 	callbacks.on_set_blend = [this](std::optional<effect_player::blend_mode> blend)
 	{ m_cast_blend_override = blend; };
-	return std::make_unique<spell_book_dialog>(std::move(rows), m_effects.ids(),
-	                                           std::move(preview_spell_ids), std::move(callbacks));
+	// Yes on a learnable row's confirm. send_spell_learn_request re-checks that the study is still open, so a
+	// confirm that outlived its book sends nothing.
+	callbacks.on_learn_spell = [this](std::uint16_t spell_id) { send_spell_learn_request(spell_id); };
+	auto book = std::make_unique<spell_book_dialog>(std::move(rows), m_effects.ids(),
+	                                                std::move(preview_spell_ids), std::move(callbacks));
+	if (studying)
+	{
+		book->begin_study(spell_study_title(), build_spell_study_rows()); // before its first draw: no dev tabs
+	}
+	return book;
 }
 
 //=============================================================================
@@ -10090,6 +10357,17 @@ void in_game_screen::update(double step_seconds)
 		m_shop_stock.clear();
 		m_shop_sold.clear();
 	}
+	// the USER closed a STUDYING book (X / Escape / right click, or the book button): that leaves the teacher,
+	// exactly as closing the shop window does (magic-shop.md 5c.1). end_spell_study still puts back a book that
+	// predated the study (book_already_closed only means there is no STUDYING instance left to close; a
+	// pre-existing one is re-minted regardless). Every other end - npc_interact_end, a walk out of range, an
+	// item shop opening - clears m_spell_shop_npc_guid before it touches the book, so this only ever fires for
+	// a local close.
+	if (m_spell_shop_npc_guid != 0 && !m_dialogs.is_open(dialog_id::spell_book))
+	{
+		send_npc_leave_request(m_spell_shop_npc_guid);
+		end_spell_study(true);
+	}
 	// reconcile the minimap's open/closed state with the Game "Show minimap" setting (only ever shown when the
 	// map actually has minimap data). This is the single place the toggle takes effect, however it was flipped
 	// (the Game tab, Ctrl+M, or a fresh map without a minimap), so all those paths stay consistent.
@@ -10775,6 +11053,16 @@ void in_game_screen::poll_network()
 						.add("known", m_learned_spells.size());
 				});
 #endif
+				// THE ANSWER TO A LEARN WE ASKED FOR is spoken - learned or the refusal's reason - and nothing else
+				// is: the entry burst and any other grant arrive with no request pending and stay silent. Matched
+				// on the pending id rather than on an open study, because a learn asked for out of range is
+				// answered npc_interact_end FIRST, so the study is already gone when its refusal lands.
+				if (m_pending_learn_spell_id != 0 && learned->spell_id == m_pending_learn_spell_id)
+				{
+					m_pending_learn_spell_id = 0;
+					announce_spell_learn_result(learned->spell_id,
+					                            static_cast<hb::shared::game::spell_learn_result>(learned->result));
+				}
 			}
 			continue;
 		}
@@ -11658,6 +11946,12 @@ void in_game_screen::poll_network()
 					{
 						shop->refresh_repair_slot();
 					}
+					// a studying book colours its prices against this wallet: a learn's debit (sent BEFORE its
+					// spell_learned) or any other gold move re-judges every unknown row on the next update
+					if (m_spell_shop_npc_guid != 0)
+					{
+						m_spell_book_dirty = true;
+					}
 				}
 			}
 			else if (id == hb::shared::net::message_id::npc_interact_open)
@@ -11703,6 +11997,21 @@ void in_game_screen::poll_network()
 						m_shop_sold.clear();
 						m_dialogs.close(dialog_id::shop);
 					}
+					// ...and so does a study (magic-shop.md 5c.1): the book returns to what it was - a walk out of
+					// range arrives here too, since the server answers it with npc_interact_end
+					if (m_spell_shop_npc_guid == end->npc_guid)
+					{
+						end_spell_study(false);
+					}
+				}
+			}
+			else if (id == hb::shared::net::message_id::spell_shop_open)
+			{
+				// the picked Spell Shop offering was honoured: the player's own book opens STUDYING with the
+				// teacher's list (design/plans/magic-shop.md sect. 5c.1)
+				if (const auto open = hb::shared::net::spell_shop_open::deserialize(incoming))
+				{
+					begin_spell_study(*open);
 				}
 			}
 			else if (id == hb::shared::net::message_id::shop_open)
@@ -11711,6 +12020,9 @@ void in_game_screen::poll_network()
 				// the character's buy-back pool (design/plans/shop-dialog.md, phase 3)
 				if (const auto open = hb::shared::net::shop_open::deserialize(incoming))
 				{
+					// ONE SHOP AT A TIME INSIDE AN INTERACTION: the server closed a running study when it opened
+					// this shop, so the book goes back to what it was before the study began
+					end_spell_study(false);
 					m_shop_npc_guid = open->npc_guid;
 					m_shop_stock.assign(open->stock.begin(), open->stock.end());
 					m_shop_sold.assign(open->sold.begin(), open->sold.end());

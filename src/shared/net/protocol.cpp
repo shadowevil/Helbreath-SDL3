@@ -1438,6 +1438,77 @@ std::optional<spell_hit> spell_hit::deserialize(const message& received)
 	});
 }
 
+//============================================================================
+// the Wizard Tower magic shop (design/plans/magic-shop.md sect. 7)
+//============================================================================
+
+message spell_shop_open_request::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(npc_guid);
+	writer.write_u32(offering_id);
+	return writer.take();
+}
+
+std::optional<spell_shop_open_request> spell_shop_open_request::deserialize(const message& received)
+{
+	return read_message<spell_shop_open_request>(received, [](payload_reader& reader, auto& request)
+	{
+		request.npc_guid = reader.read_u32();
+		request.offering_id = reader.read_u32();
+	});
+}
+
+message spell_shop_open::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(npc_guid);
+	writer.write_u32(spell_shop_id);
+	const std::size_t row_count = std::min(spells.size(), max_spell_shop_rows);
+	writer.write_u16(static_cast<std::uint16_t>(row_count));
+	for (std::size_t i = 0; i < row_count; ++i)
+	{
+		writer.write_u16(spells[i].spell_id);
+		writer.write_i32(spells[i].price);
+	}
+	return writer.take();
+}
+
+std::optional<spell_shop_open> spell_shop_open::deserialize(const message& received)
+{
+	return read_message<spell_shop_open>(received, [](payload_reader& reader, auto& open)
+	{
+		open.npc_guid = reader.read_u32();
+		open.spell_shop_id = reader.read_u32();
+		const std::size_t row_count = std::min<std::size_t>(reader.read_u16(), max_spell_shop_rows);
+		open.spells.reserve(row_count);
+		for (std::size_t i = 0; i < row_count; ++i)
+		{
+			spell_shop_row row;
+			row.spell_id = reader.read_u16();
+			row.price = reader.read_i32();
+			open.spells.push_back(row);
+		}
+	});
+}
+
+message spell_learn_request::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(npc_guid);
+	writer.write_u16(spell_id);
+	return writer.take();
+}
+
+std::optional<spell_learn_request> spell_learn_request::deserialize(const message& received)
+{
+	return read_message<spell_learn_request>(received, [](payload_reader& reader, auto& request)
+	{
+		request.npc_guid = reader.read_u32();
+		request.spell_id = reader.read_u16();
+	});
+}
+
 message spell_learned::serialize() const
 {
 	payload_writer writer(id);

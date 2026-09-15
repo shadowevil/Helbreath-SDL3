@@ -18,6 +18,9 @@ enum class offering_kind : std::uint8_t
 	shop = 2,
 	quest = 3,
 	repair = 4,
+	// the Wizard Tower magic shop (design/plans/magic-shop.md sect. 6): ref_id names world.db spell_shops.id,
+	// and the client opens it with spell_shop_open_request, never through the item shop's path
+	spell_shop = 5,
 };
 
 // What picking a talk-tree choice does: branch to next_node_id, or end the conversation.

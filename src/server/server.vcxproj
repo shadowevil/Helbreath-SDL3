@@ -59,6 +59,7 @@
     <ClCompile Include="shop_service.cpp" />
     <ClCompile Include="sky_service.cpp" />
     <ClCompile Include="spell_service.cpp" />
+    <ClCompile Include="spell_shop_service.cpp" />
     <ClCompile Include="world_runtime.cpp" />
     <ClCompile Include="world_runtime_self_test.cpp" />
   </ItemGroup>
@@ -77,6 +78,7 @@
     <ClInclude Include="shop_service.h" />
     <ClInclude Include="sky_service.h" />
     <ClInclude Include="spell_service.h" />
+    <ClInclude Include="spell_shop_service.h" />
     <ClInclude Include="world_runtime.h" />
   </ItemGroup>
   <ItemGroup>

@@ -6,6 +6,7 @@
 #include "spell_text.h"    // spell_lock + the element labels
 #include "ui_colors.h"     // ui_colors::element_color - the element palette a row draws from
 
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <string>
@@ -13,6 +14,16 @@
 
 namespace hb::client
 {
+
+// Where a row stands while the book is STUDYING at a teacher (design/plans/magic-shop.md sect. 5). A book in its
+// normal mode holds only the spells the player knows, so every row it draws is `known`.
+enum class spell_study_state : std::uint8_t
+{
+	known,        // already in the character's book: drawn exactly as a normal row, and inert while studying
+	learnable,    // for sale, and every requirement and the gold met: normal ink, a click opens the confirm
+	short_of,     // for sale, but a requirement or the gold is not met: the unmet figure red, and inert
+	not_for_sale, // listed but never sold (spells.buyable = 0): dimmed with "Not for sale", and inert
+};
 
 // ONE ROW of the player's spell book. Everything on it except the description is a number or a code the
 // client can draw on its own; the NAME and the DESCRIPTION are server-authored content and are NOT here -
@@ -53,6 +64,16 @@ struct spell_book_entry
 	// Named values the description weaves in beyond mana / element / required INT, which the book derives
 	// from the fields above. e.g. {"damage_min", "18"}. Empty for a real row until a cache row carries them.
 	std::vector<spell_text::description_value> description_values;
+
+	// --- study mode only (design/plans/magic-shop.md sect. 5c.1); a normal book leaves these at their defaults
+	spell_study_state study = spell_study_state::known;
+	int price = -1; // what the teacher charges to learn it, in gold (-1 = not for sale); unknown rows only
+	// Which figures the player falls short of, computed from their OWN INT, SPI and gold. DISPLAY ONLY - the
+	// server re-checks every one of them and stays the authority. Any one set on a for-sale row makes it
+	// short_of, and each set figure draws red on its own.
+	bool int_unmet = false;
+	bool spirit_unmet = false;
+	bool gold_unmet = false;
 };
 
 // The callbacks the spell book fires back into the in-game screen. Selecting a spell arms it (and starts
@@ -74,6 +95,10 @@ struct spell_book_callbacks
 	std::function<void(const std::string&)> on_select_effect;
 	std::function<void()> on_clear;
 	std::function<void(std::optional<effect_player::blend_mode>)> on_set_blend;
+	// STUDY MODE: Yes on a learnable row's confirm - ask the teacher to teach this spell. Copied into the
+	// confirm window rather than reached through the book, because the confirm can outlive the book (a server
+	// end closes the book under an open confirm); the screen re-checks that the study is still open.
+	std::function<void(std::uint16_t spell_id)> on_learn_spell;
 };
 
 // THE PLAYER'S SPELL BOOK (design/plans/spells.md 4.25 - 4.29). It pages by CIRCLE: a bottom strip of
@@ -94,6 +119,10 @@ struct spell_book_callbacks
 // browser (which must never ship - it is an asset list, not a player surface), and "Magic", the flat list
 // of every spells.json display entry, which is how effect authoring arms a spell that no character has
 // learned. A release build has neither and shows a single untabbed page.
+//
+// STUDY MODE (design/plans/magic-shop.md sect. 5c.1) turns the same book into the magic shop: the rows are
+// every spell the teacher lists plus every spell the player knows, known rows draw exactly as above, and an
+// unknown row shows its requirement and its price where the mana sits. Nothing arms while studying.
 class spell_book_dialog final : public dialog
 {
 public:
@@ -117,8 +146,18 @@ public:
 	// Replace the player's rows in place. The book is minted by a factory when it opens, so without this a
 	// spell_learned (or the spell cache arriving) while it is open would not show until the player closed
 	// and reopened it. The armed row is carried across by its id, not its index: the new list may order or
-	// gate the rows differently, and an index would silently arm a different spell.
+	// gate the rows differently, and an index would silently arm a different spell. The open circle is kept,
+	// in either mode - a learn refreshes a studying book in place, on the page the player was reading.
 	void set_spells(std::vector<spell_book_entry> spells);
+
+	// Enter STUDY MODE. Call it on a FRESHLY MINTED book, before its first draw: the tab strip is built once, at
+	// the first draw, and a studying book builds none - which is how the dev pages stay hidden while studying.
+	// The screen therefore mints a new book to enter study mode and mints another to leave it, and the dialog
+	// manager carries the window's position across both. `title` is the finished "studying with <teacher>" line
+	// and `rows` the study rows. Drops any armed row and opens on the lowest circle holding a spell the player
+	// can learn right now, or circle 0 when there is none.
+	void begin_study(std::string title, std::vector<spell_book_entry> rows);
+	[[nodiscard]] bool studying() const { return m_studying; }
 
 protected:
 	[[nodiscard]] std::vector<std::string> tab_labels() const override;
@@ -176,6 +215,15 @@ private:
 	void layout_circle_cells(const rect& footer);
 	void draw_row_tooltip(renderer& target, screen_context& ctx, const spell_book_entry& entry) const;
 
+	// STUDY MODE: the tail of an UNKNOWN row - the price (or "Not for sale") where the mana sits, and the
+	// requirement figures at the end of the element line, each unmet one red. `name_y` / `sub_y` are the two
+	// text lines of the row; the name and the element are drawn by the caller, as for every row.
+	void render_study_tail(renderer& target, screen_context& ctx, const spell_book_entry& entry, int right,
+	                       int name_y, int sub_y) const;
+	// STUDY MODE: a click on a learnable row opens the Yes / No confirm naming the spell and its price. Nothing
+	// is asked of the server until Yes.
+	void open_learn_confirm(const spell_book_entry& entry, screen_context& ctx);
+
 #ifdef DEF_CLAUDE_TESTING
 	[[nodiscard]] const std::vector<std::string>& dev_page_items(int page) const;
 	void layout_dev_buttons(const rect& footer);
@@ -191,6 +239,7 @@ private:
 	int m_top_y = 0; // the page's scrolled content top (row i sits at m_top_y + i * m_row_height)
 	int m_hover_row = -1;
 	int m_selected_index = -1; // the armed row, as an index into m_spells (survives a circle change)
+	bool m_studying = false;   // study mode (begin_study); never left in place - the screen re-mints the book
 
 	// measured once at open
 	int m_row_height = 0;

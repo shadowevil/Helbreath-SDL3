@@ -1671,6 +1671,37 @@ private:
 	int m_player_gold = 0;     // summed bag gold stacks (the shop wallet read-out + affordability tints)
 	int m_repair_all_cost = 0; // summed shared repair cost over every damaged owned + equipped item
 
+	// --- the magic shop: the spell book STUDYING (design/plans/magic-shop.md sect. 5c.1) -----------------
+	// It opens from a spell_shop offering exactly as a shop opens from a shop offering. spell_shop_open puts
+	// the player's own book into study mode - opening it when it was closed - and the study ends when the
+	// player closes the book (which leaves the teacher, as closing a shop does), on npc_interact_end, or on a
+	// walk out of range, which the server answers with npc_interact_end. Ending leaves the player with what
+	// they had before speaking to the teacher: a book that was open returns to normal mode, one the study
+	// opened closes. The player's own book button never enters study mode.
+	void send_spell_shop_open_request(std::uint32_t npc_guid, std::uint32_t offering_id);
+	// Yes on the learn confirm: ask the teacher for this spell. Plays the request click through its sounds.hba
+	// binding and remembers the spell, so the spell_learned answer can be spoken. A no-op once the study ended.
+	void send_spell_learn_request(std::uint16_t spell_id);
+	// spell_shop_open: close the conversation, disarm, and mint the book studying.
+	void begin_spell_study(const hb::shared::net::spell_shop_open& open);
+	// The study is over from the screen's side (npc_interact_end, or the book already closed by the player):
+	// drop the shop state and return the book to where it was. `book_already_closed` = the player closed it.
+	void end_spell_study(bool book_already_closed);
+	// The finished study title - the teacher's name resolved through the content cache (raw on a miss).
+	[[nodiscard]] std::string spell_study_title() const;
+	// The rows a studying book draws: every spell the shop lists plus every spell the player knows, in the
+	// book's order (circle, then id), each unknown row's state computed from the player's own INT, SPI and gold.
+	[[nodiscard]] std::vector<spell_book_entry> build_spell_study_rows() const;
+	// ONE BOOK ROW FROM ITS CACHE ROW - the single place a row is built, known or not, so an unknown row's
+	// tooltip quotes this character's scaled figures exactly as a known row's does.
+	[[nodiscard]] spell_book_entry make_spell_book_entry(const hb::shared::net::spell_cache_row& row) const;
+	// A learn answer, spoken: the event line from lang.json (one per result), and the learned sting on success.
+	void announce_spell_learn_result(std::uint16_t spell_id, hb::shared::game::spell_learn_result result);
+	std::uint32_t m_spell_shop_npc_guid = 0; // the teacher whose study is open (0 = not studying)
+	std::vector<hb::shared::net::spell_shop_row> m_spell_shop_rows; // the teacher's list, in its order
+	bool m_study_opened_book = false; // the book was closed when the study began, so ending it closes the book
+	std::uint16_t m_pending_learn_spell_id = 0; // the learn asked for and not yet answered (0 = none)
+
 	// Applies the server's verdict on a refused step. The REASON decides whether the journey survives:
 	// an occupancy loss (blocked_entity / blocked_terrain) is "someone got there first", so the goal is
 	// kept and re-pathed from the authoritative tile; every other reason is an authority correction the

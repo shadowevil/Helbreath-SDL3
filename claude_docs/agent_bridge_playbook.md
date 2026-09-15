@@ -58,9 +58,14 @@ section 2a. A single-client session never has to think about any of this.
    off a backend no player runs. Minimize the window once it is up, or park it behind another; nothing hides it. Do not rely on
    `-WindowStyle Minimized`: a window that starts minimized is forced back to shown before the renderer
    exists (a 0x0 start used to crash the NVIDIA driver), so minimize it as a separate step after launch.
-   **Restore it before any screenshot you mean to look at:** a minimized client skips render and present
-   (`claude_docs/environment.md` sect. 3), so `hb_screenshot` returns the last frame from BEFORE it was
-   minimized, with no error (measured 2026-09-15 - a capture of weather that had not been drawn yet).
+   **Restore it before any screenshot you mean to look at, and before any click or probe you mean to
+   trust:** a minimized client skips render and present (`claude_docs/environment.md` sect. 3), so
+   `hb_screenshot` returns the last frame from BEFORE it was minimized, with no error (measured
+   2026-09-15 - a capture of weather that had not been drawn yet). The same stall breaks the COORDINATE
+   transform, which reads the presentation rect: while minimized, `hb_probe` reported `ui_width` 640 on a
+   1920x1080 16:9 window and returned `world_tile`s that matched no real arrival, so click-to-move
+   wandered; restoring the window put `ui_width` back to 853 and made `world_tile` an exact absolute tile
+   again (measured 2026-09-15, and it cost most of a test run).
 
    Launch from `bin/client` so the asset root + HUD scale are correct. `--start-screen <name>` boots
    straight to a screen. The set is CLOSED - `menu, loading, account, settings, exit, login, charselect,
@@ -265,6 +270,11 @@ what has actually bitten someone. All of it was measured 2026-09-03.
   `reject_reason` and `repathed` (`in_game_screen.cpp`). So wait for arrival on a tile with
   `{"channel": "state.player", "type": "player_moved", "match": {"to_x": 131, "to_y": 39}}` - a
   `state.entity` condition with `tile_x` / `tile_y` never fires (measured 2026-09-15).
+- **Ground notices are not journalled.** `in_game_screen::show_notice_text` - the line over the world
+  that says "You have learned X." or why a learn was refused - records no event on any channel, and it
+  is not a `chat.message`. Prove the outcome from the packet instead (`net.packet` `spell_learned` and
+  its `result`) plus the server log's `shop audit` line; only a screenshot shows the text itself
+  (measured 2026-09-15).
 - **A large `max` blows the tool's output cap.** `max:2000` in a busy scene returned 155,616
   characters and hard-failed on the token limit, spilling to a file that then needs `grep`. A slime
   swarm generates 15-20 events/sec. Repeated identical events now collapse into one row carrying

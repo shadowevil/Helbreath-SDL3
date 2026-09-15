@@ -4,7 +4,15 @@
 sect. 5 assume the rules in sect. 4, and the contracts in sect. 6-9 assume a layout, so a split would make every
 read span files.*
 
-**Status: PLAN - no code written.** Branch `dev-05-magic-shop`. **Layout chosen: 5c, the spell book in a study
+**Status: BUILT AND VERIFIED IN GAME 2026-09-15.** The in-game run covered opening study mode, the row
+states, the tooltip, five real learns with their gold, sound and audit line, every way a study ends and the
+4:3 layout. Three things stay unverified by play and are not faults: a readied spell dropping as study opens
+(the clicks that reach the teacher clear the arm first), a red Spirit figure (only Resurrection requires
+spirit, and it is not for sale) and the server's refusal lines (the client blocks a refused row before any
+request, so the gate's order is held by `worldserver --self-test` alone). Branch `dev-05-magic-shop`: world.db
+0118 (`spell_shops`, `spell_shop_spells`, Gandalf's kind-5 offering), the server's `spell_shop_service`, the
+0x00F5-0x00F7 messages and the learn gate, and the client's spell-book study mode are written and compile in Debug
+and Release; the world self-test (learn gate order, wire sizes) and the handoff test pass. **Layout chosen: 5c, the spell book in a study
 mode** (user, 2026-09-15). **Every proposal in this plan is confirmed** (user, 2026-09-15: "Proposals look right,
 go with them") - the PM defaults in sect. 4, study mode in sect. 5c.1, the contracts in sect. 6-9 and the
 proposals in sect. 11. Sort by the code, not by this line (`claude_docs/documentation_standards.md` sect. 7).
@@ -253,7 +261,7 @@ is listed, known rows exactly as today (mana on the right) and unknown rows with
 - **Against:** it mixes a casting surface with a shop - a click on a known row must not arm a spell
   mid-purchase; the book grows a mode that depends on an open NPC interaction; it is not what 1999 did.
 
-#### 5c.1 Study mode, made concrete - PM proposals (2026-09-15, awaiting the user's confirm)
+#### 5c.1 Study mode, made concrete - PM proposals (2026-09-15, confirmed by the user the same day)
 
 Read against `spell_book_dialog.h` and `in_game_screen.cpp` on 2026-09-15. Each item answers one of 5c's
 "against" points, or a question 5c raises that the other layouts did not.

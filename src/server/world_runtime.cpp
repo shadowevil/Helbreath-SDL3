@@ -397,12 +397,13 @@ std::array<std::uint16_t, hb::shared::net::character_stat_count> to_wire_stats(c
 world_runtime::world_runtime(hb::shared::db::database& player, hb::shared::db::database& gamedata,
                              hb::shared::db::database& world, map_service& maps, creature_service& creatures,
                              item_service& items, dialogue_service& dialogue, shop_service& shops,
-                             spell_service& spells, sky_service& sky, chat_log& chat,
-                             const combat_config& combat, const leveling_config& leveling,
+                             spell_service& spells, spell_shop_service& spell_shops, sky_service& sky,
+                             chat_log& chat, const combat_config& combat, const leveling_config& leveling,
                              const ground_item_config& ground, std::uint16_t interserver_port,
                              std::uint16_t game_port, std::size_t max_players)
 	: m_player(player), m_gamedata(gamedata), m_world(world), m_maps(maps), m_creatures(creatures),
-	  m_items(items), m_dialogue(dialogue), m_shops(shops), m_spells(spells), m_sky(sky), m_chat_log(chat),
+	  m_items(items), m_dialogue(dialogue), m_shops(shops), m_spells(spells), m_spell_shops(spell_shops),
+	  m_sky(sky), m_chat_log(chat),
 	  m_combat(combat), m_leveling(leveling), m_ground(ground), m_interserver_port(interserver_port),
 	  m_game_port(game_port), m_max_players(max_players)
 {
@@ -1257,6 +1258,21 @@ void world_runtime::service_clients(double tick_now)
 						handle_shop_repair(*client, *req);
 					}
 				}
+				else if (id == hb::shared::net::message_id::spell_shop_open_request)
+				{
+					// the player picked a Spell Shop offering inside an open NPC interaction (magic-shop.md 8)
+					if (const auto req = hb::shared::net::spell_shop_open_request::deserialize(incoming))
+					{
+						handle_spell_shop_open(*client, *req);
+					}
+				}
+				else if (id == hb::shared::net::message_id::spell_learn_request)
+				{
+					if (const auto req = hb::shared::net::spell_learn_request::deserialize(incoming))
+					{
+						handle_spell_learn(*client, *req);
+					}
+				}
 				else if (id == hb::shared::net::message_id::chat_send_request)
 				{
 					// the player said something: validate + rate-limit it, then broadcast it back out to
@@ -1645,6 +1661,41 @@ std::optional<hb::shared::net::notice_code> world_runtime::stat_gate_notice(int 
 		return hb::shared::net::notice_code::spirit_too_low;
 	}
 	return std::nullopt;
+}
+
+hb::shared::game::spell_learn_result world_runtime::spell_learn_gate(const spell_learn_gate_input& input)
+{
+	using hb::shared::game::spell_learn_result;
+	// ONE RESULT FITS ON THE WIRE, so the order below is the whole content of the function
+	// (magic-shop.md sect. 8), pinned by self_test_spell_learn_gate. Availability first: nothing about a spell
+	// is worth saying to a player with no shop open that sells it.
+	if (!input.shop_open || !input.sold_here)
+	{
+		return spell_learn_result::not_available;
+	}
+	if (input.known)
+	{
+		return spell_learn_result::already_known; // 1999 stayed silent here
+	}
+	if (!input.for_sale)
+	{
+		return spell_learn_result::not_for_sale;
+	}
+	// STATS BEFORE GOLD, the reverse of 1999: a player short on both hears about the one gold cannot fix.
+	// The same `<` as stat_gate_notice, so the shop and the cast gate agree on what meeting a number means.
+	if (input.intelligence < input.required_int)
+	{
+		return spell_learn_result::int_too_low;
+	}
+	if (input.spirit < input.required_spirit)
+	{
+		return spell_learn_result::spirit_too_low;
+	}
+	if (input.gold < input.price)
+	{
+		return spell_learn_result::not_enough_gold;
+	}
+	return spell_learn_result::learned;
 }
 
 void world_runtime::spend_move_budget(client_session& session, double now, double floor_seconds)
@@ -6495,22 +6546,54 @@ bool world_runtime::knows_spell(const client_session& session, const std::string
 	       session.known_spells.end();
 }
 
-bool world_runtime::grant_spell(client_session& session, const spell_definition& spell)
+bool world_runtime::grant_spell(client_session& session, const spell_definition& spell, std::int64_t gold_cost)
 {
 	if (knows_spell(session, spell.spell_name))
 	{
 		return false; // already in the book; UNIQUE (character_id, internal_spell_name) would refuse it too
 	}
-	const std::int64_t row = m_player.insert(
-		"character_spells", {{"account_id", session.account_id},
-		                     {"character_id", session.character_id},
-		                     {"internal_spell_name", spell.spell_name}});
-	if (row < 0)
+	// THE DEBIT IS PLANNED BEFORE ANYTHING IS WRITTEN, and the session is touched only after the transaction
+	// commits (magic-shop.md sect. 8: "a failed insert must not keep the gold"). Every early return inside the
+	// block below leaves the guard uncommitted, so its destructor rolls back the gold rows already written -
+	// and memory never saw them, so the two cannot disagree.
+	const std::optional<std::vector<gold_debit_step>> debit = plan_gold_debit(session, gold_cost);
+	if (!debit.has_value())
 	{
-		log::error("spells: could not persist '{}' for character {}", spell.spell_name, session.character_id);
+		log::warning("spells: character {} cannot cover {} gold for '{}' - not granted", session.character_id,
+		             gold_cost, spell.spell_name);
 		return false;
 	}
+	{
+		hb::shared::db::database::transaction guard(m_player);
+		if (!write_gold_debit(*debit, now_epoch_ms()))
+		{
+			log::error("spells: could not debit {} gold from character {} for '{}' - rolled back",
+			           gold_cost, session.character_id, spell.spell_name);
+			return false;
+		}
+		const std::int64_t row = m_player.insert(
+			"character_spells", {{"account_id", session.account_id},
+			                     {"character_id", session.character_id},
+			                     {"internal_spell_name", spell.spell_name}});
+		if (row < 0)
+		{
+			log::error("spells: could not persist '{}' for character {} - rolled back, no gold kept",
+			           spell.spell_name, session.character_id);
+			return false;
+		}
+		if (!guard.commit())
+		{
+			log::error("spells: could not commit '{}' (and {} gold) for character {}", spell.spell_name,
+			           gold_cost, session.character_id);
+			return false;
+		}
+	}
+	apply_gold_debit(session, *debit);
 	session.known_spells.push_back(spell.spell_name);
+	if (gold_cost > 0)
+	{
+		send_inventory_snapshot(session); // the debit rides inventory_update, ahead of spell_learned
+	}
 	// ACQUISITION ONLY. This message never revokes (spells.md 4.17): castability is derived at cast time
 	// from `learned AND int >= required_int`, so a stat that drops greys the book row and refuses the cast
 	// without anything being unlearned.
@@ -13275,6 +13358,7 @@ void world_runtime::end_npc_interaction(client_session& session, bool notify)
 	session.talk_npc_guid = 0;
 	session.talk_node_id = 0;
 	session.shop_id = 0; // an open shop lives inside the interaction; ending it closes the shop too
+	session.spell_shop_id = 0; // and so does an open spell shop
 }
 
 void world_runtime::end_npc_interactions_with(std::uint32_t npc_guid)
@@ -13290,30 +13374,36 @@ void world_runtime::end_npc_interactions_with(std::uint32_t npc_guid)
 
 void world_runtime::enforce_npc_interaction_range(client_session& session)
 {
-	namespace game = hb::shared::game;
 	if (session.talk_npc_guid == 0)
 	{
 		return;
 	}
+	static_cast<void>(in_range_interaction_partner(session)); // ends the conversation when out of earshot
+}
+
+const npc* world_runtime::in_range_interaction_partner(client_session& session)
+{
+	namespace game = hb::shared::game;
 	const npc* target = find_npc(session.talk_npc_guid);
 	if (target == nullptr || target->dead || target->map_name != session.map_name)
 	{
-		end_npc_interaction(session, true);
-		return;
+		end_npc_interaction(session, true); // the partner vanished under us
+		return nullptr;
 	}
 	const int distance = game::chebyshev_distance(session.entity.tile_x(), session.entity.tile_y(),
 	                                              target->entity.tile_x(), target->entity.tile_y());
 	if (distance > game::npc_interaction_range_tiles)
 	{
 		end_npc_interaction(session, true); // walked out of earshot
+		return nullptr;
 	}
+	return target;
 }
 
 // --- shops (design/plans/shop-dialog.md) ---
 
 const shop_definition* world_runtime::validate_shop_action(client_session& session, std::uint32_t npc_guid)
 {
-	namespace game = hb::shared::game;
 	if (session.dead || session.shop_id == 0 || session.talk_npc_guid == 0 ||
 	    session.talk_npc_guid != npc_guid)
 	{
@@ -13321,18 +13411,9 @@ const shop_definition* world_runtime::validate_shop_action(client_session& sessi
 	}
 	// re-validate the player still stands within interaction range of the shop's NPC on EVERY action
 	// (the move-driven auto-end already enforces this, but a request must never trust that race)
-	const npc* target = find_npc(session.talk_npc_guid);
-	if (target == nullptr || target->dead || target->map_name != session.map_name)
+	if (in_range_interaction_partner(session) == nullptr)
 	{
-		end_npc_interaction(session, true); // the shopkeeper vanished under us
-		return nullptr;
-	}
-	const int distance = game::chebyshev_distance(session.entity.tile_x(), session.entity.tile_y(),
-	                                              target->entity.tile_x(), target->entity.tile_y());
-	if (distance > game::npc_interaction_range_tiles)
-	{
-		end_npc_interaction(session, true); // walked out of trading range
-		return nullptr;
+		return nullptr; // the shopkeeper vanished or the player walked out of trading range: ended
 	}
 	const shop_definition* shop = m_shops.shop_of(static_cast<int>(session.shop_id));
 	if (shop == nullptr)
@@ -13377,6 +13458,7 @@ void world_runtime::handle_shop_open(client_session& session,
 	}
 
 	session.shop_id = static_cast<std::uint32_t>(shop->id);
+	session.spell_shop_id = 0; // one shop at a time inside an interaction
 	session.talk_node_id = 0; // the shop replaces any talk node the conversation stood at
 
 	hb::shared::net::shop_open open;
@@ -13465,6 +13547,137 @@ void world_runtime::send_shop_state(client_session& session)
 	state.npc_guid = session.talk_npc_guid;
 	state.sold = load_buyback_rows(session);
 	session.conn.queue_message(state.serialize());
+}
+
+// --- the Wizard Tower magic shop (design/plans/magic-shop.md sect. 8) ---
+
+void world_runtime::handle_spell_shop_open(client_session& session,
+                                           const hb::shared::net::spell_shop_open_request& request)
+{
+	namespace game = hb::shared::game;
+	// mirrors handle_shop_open: a spell shop opens INSIDE an already-open interaction with that NPC
+	if (session.dead || session.talk_npc_guid == 0 || session.talk_npc_guid != request.npc_guid)
+	{
+		return;
+	}
+	const npc* target = in_range_interaction_partner(session);
+	if (target == nullptr)
+	{
+		return; // vanished, dead, another map or out of range: the interaction has been ended
+	}
+	// the offering must be one of THIS creature's rows, and must actually be a spell shop offering
+	const std::vector<npc_offering>& offerings = m_dialogue.offerings_of(target->creature_id);
+	const auto found = std::find_if(offerings.begin(), offerings.end(),
+	                                [&](const npc_offering& offering)
+	                                { return offering.id == static_cast<int>(request.offering_id); });
+	if (found == offerings.end() || found->kind != static_cast<int>(game::offering_kind::spell_shop))
+	{
+		return;
+	}
+	const spell_shop_definition* shop = m_spell_shops.shop_of(found->ref_id);
+	if (shop == nullptr)
+	{
+		log::warning("spell shop: offering {} on '{}' references unknown spell shop {} (ignored)", found->id,
+		             target->internal_name, found->ref_id);
+		return;
+	}
+
+	session.shop_id = 0; // one shop at a time inside an interaction
+	session.spell_shop_id = static_cast<std::uint32_t>(shop->id);
+	session.talk_node_id = 0; // the shop replaces any talk node the conversation stood at
+
+	hb::shared::net::spell_shop_open open;
+	open.npc_guid = request.npc_guid;
+	open.spell_shop_id = static_cast<std::uint32_t>(shop->id);
+	for (const spell_shop_listing& listing : m_spell_shops.spells_of(shop->id))
+	{
+		if (open.spells.size() >= hb::shared::net::max_spell_shop_rows)
+		{
+			break; // the load already warned about a list past the cap
+		}
+		const spell_definition* spell = m_spells.definition_of(listing.spell_id);
+		if (spell == nullptr)
+		{
+			continue; // load drops these; guarded so a row can never name a spell the gate cannot find
+		}
+		hb::shared::net::spell_shop_row row;
+		row.spell_id = static_cast<std::uint16_t>(spell->id);
+		row.price = spell->buyable ? static_cast<std::int32_t>(spell->learn_cost)
+		                           : hb::shared::net::spell_shop_price_not_for_sale;
+		open.spells.push_back(row);
+	}
+	session.conn.queue_message(open.serialize());
+	log::info("spell shop: '{}' opened '{}' (spell shop {}) at '{}' - {} spell(s)", session.name,
+	          shop->internal_name, shop->id, target->internal_name, open.spells.size());
+}
+
+const spell_shop_definition* world_runtime::validate_spell_shop_action(client_session& session,
+                                                                       std::uint32_t npc_guid)
+{
+	if (session.dead || session.spell_shop_id == 0 || session.talk_npc_guid == 0 ||
+	    session.talk_npc_guid != npc_guid)
+	{
+		return nullptr; // no spell shop open with that NPC (stale/forged request)
+	}
+	// re-validated on EVERY learn, as the item shop re-validates every action
+	if (in_range_interaction_partner(session) == nullptr)
+	{
+		return nullptr; // the teacher vanished or the player walked out of range: ended
+	}
+	const spell_shop_definition* shop = m_spell_shops.shop_of(static_cast<int>(session.spell_shop_id));
+	if (shop == nullptr)
+	{
+		end_npc_interaction(session, true); // the definition disappeared under us
+		return nullptr;
+	}
+	return shop;
+}
+
+void world_runtime::handle_spell_learn(client_session& session, const hb::shared::net::spell_learn_request& request)
+{
+	using hb::shared::game::spell_learn_result;
+	const spell_shop_definition* shop = validate_spell_shop_action(session, request.npc_guid);
+	const spell_definition* spell = m_spells.definition_of(static_cast<int>(request.spell_id));
+
+	// GATHER, THEN DECIDE. The verdict is spell_learn_gate's alone - a pure function pinned by
+	// self_test_spell_learn_gate - so the order of refusals cannot drift with the shape of this handler.
+	spell_learn_gate_input input;
+	input.shop_open = shop != nullptr;
+	input.sold_here = shop != nullptr && spell != nullptr && m_spell_shops.sells(shop->id, spell->id);
+	if (spell != nullptr)
+	{
+		input.known = knows_spell(session, spell->spell_name);
+		input.for_sale = spell->buyable;
+		input.required_int = spell->required_int;
+		input.required_spirit = spell->required_spirit;
+		input.price = spell->learn_cost;
+	}
+	input.intelligence = session.stats.intelligence; // exactly the value the cast gate reads
+	input.spirit = session.stats.spirit;
+	input.gold = player_gold(session);
+
+	spell_learn_result verdict = spell_learn_gate(input);
+	if (verdict == spell_learn_result::learned)
+	{
+		// sold_here held, so spell is not null. grant_spell debits and records in one transaction and, on
+		// success, has already sent inventory_update then spell_learned (learned).
+		if (grant_spell(session, *spell, input.price))
+		{
+			log::info("shop audit: '{}' (character {}) LEARNED '{}' for {} gold at spell shop {}", session.name,
+			          session.character_id, spell->spell_name, input.price, shop->id);
+			return;
+		}
+		// every gate passed and the write did not land: nothing was kept, and no narrower code says why
+		verdict = spell_learn_result::refused;
+	}
+	log::debug("spell shop: '{}' (character {}) refused spell {} - result {} (int {}/{} spi {}/{} gold {}/{})",
+	           session.name, session.character_id, request.spell_id, static_cast<int>(verdict),
+	           input.intelligence, input.required_int, input.spirit, input.required_spirit, input.gold,
+	           input.price);
+	hb::shared::net::spell_learned refusal;
+	refusal.spell_id = request.spell_id;
+	refusal.result = static_cast<std::uint8_t>(verdict);
+	session.conn.queue_message(refusal.serialize());
 }
 
 void world_runtime::handle_shop_buy(client_session& session,
@@ -13766,19 +13979,38 @@ std::int64_t world_runtime::player_gold(const client_session& session) const
 
 bool world_runtime::spend_gold(client_session& session, std::int64_t amount)
 {
-	namespace game = hb::shared::game;
 	if (amount <= 0)
 	{
 		return true; // nothing to charge (a free ware)
 	}
-	if (player_gold(session) < amount)
+	const std::optional<std::vector<gold_debit_step>> plan = plan_gold_debit(session, amount);
+	if (!plan.has_value())
 	{
 		return false;
 	}
-	const std::int64_t now = now_epoch_ms();
+	// NOT TRANSACTED, exactly as before the plan/write/apply split: the item shop writes every stack it can
+	// and keeps the session in step with what it meant to write. A learn that must be all-or-nothing uses
+	// the same three helpers inside a transaction instead (grant_spell).
+	static_cast<void>(write_gold_debit(*plan, now_epoch_ms()));
+	apply_gold_debit(session, *plan);
+	return true;
+}
+
+std::optional<std::vector<world_runtime::gold_debit_step>> world_runtime::plan_gold_debit(
+	const client_session& session, std::int64_t amount) const
+{
+	namespace game = hb::shared::game;
+	std::vector<gold_debit_step> plan;
+	if (amount <= 0)
+	{
+		return plan;
+	}
+	if (player_gold(session) < amount)
+	{
+		return std::nullopt;
+	}
 	std::int64_t remaining = amount;
-	std::vector<std::uint64_t> emptied;
-	for (hb::shared::net::inventory_item& item : session.inventory)
+	for (const hb::shared::net::inventory_item& item : session.inventory)
 	{
 		if (remaining <= 0)
 		{
@@ -13795,25 +14027,49 @@ bool world_runtime::spend_gold(client_session& session, std::int64_t amount)
 		}
 		const std::int64_t take = std::min<std::int64_t>(remaining, static_cast<std::int64_t>(item.quantity));
 		remaining -= take;
-		const std::int64_t left = static_cast<std::int64_t>(item.quantity) - take;
-		if (left > 0)
-		{
-			item.quantity = static_cast<std::uint32_t>(left);
-			m_player.update("player_items", {{"quantity", left}, {"last_updated", now}},
-			                {{"guid", static_cast<std::int64_t>(item.guid)}});
-		}
-		else
-		{
-			emptied.push_back(item.guid);
-			m_player.remove("player_items", {{"guid", static_cast<std::int64_t>(item.guid)}});
-		}
+		plan.push_back(gold_debit_step{.guid = item.guid, .left = static_cast<std::int64_t>(item.quantity) - take});
 	}
-	for (const std::uint64_t guid : emptied)
+	return plan; // remaining is always 0 here, after the funds pre-check above
+}
+
+bool world_runtime::write_gold_debit(const std::vector<gold_debit_step>& plan, std::int64_t now)
+{
+	bool all_written = true;
+	for (const gold_debit_step& step : plan)
 	{
-		std::erase_if(session.inventory,
-		              [&](const hb::shared::net::inventory_item& owned) { return owned.guid == guid; });
+		const hb::shared::db::where by_guid{{"guid", static_cast<std::int64_t>(step.guid)}};
+		const std::int64_t changed =
+			step.left > 0 ? m_player.update("player_items", {{"quantity", step.left}, {"last_updated", now}}, by_guid)
+			              : m_player.remove("player_items", by_guid);
+		if (changed < 1)
+		{
+			// -1 is a failed statement; 0 is a stack memory holds and the database does not - either way the
+			// debit did not land as planned
+			log::error("gold: debit of stack guid {} (left {}) touched no player_items row", step.guid, step.left);
+			all_written = false;
+		}
 	}
-	return remaining <= 0; // always true after the funds pre-check above
+	return all_written;
+}
+
+void world_runtime::apply_gold_debit(client_session& session, const std::vector<gold_debit_step>& plan)
+{
+	for (const gold_debit_step& step : plan)
+	{
+		if (step.left > 0)
+		{
+			const auto found =
+				std::find_if(session.inventory.begin(), session.inventory.end(),
+			                 [&](const hb::shared::net::inventory_item& owned) { return owned.guid == step.guid; });
+			if (found != session.inventory.end())
+			{
+				found->quantity = static_cast<std::uint32_t>(step.left);
+			}
+			continue;
+		}
+		std::erase_if(session.inventory,
+		              [&](const hb::shared::net::inventory_item& owned) { return owned.guid == step.guid; });
+	}
 }
 
 void world_runtime::grant_gold(client_session& session, std::int64_t amount)

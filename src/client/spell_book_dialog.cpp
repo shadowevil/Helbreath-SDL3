@@ -9,6 +9,8 @@
 #include "lang.h"
 #include "renderer.h"
 #include "screen.h" // screen_context
+#include "shop_confirm_dialog.h" // study mode: the Yes / No learn confirm reuses the shop's modal
+#include "shop_dialog.h"         // study mode: draw_gold_price / gold_price_width - the shop's own price read-out
 #include "sound_manager.h"
 #include "tooltip_style.h"
 #include "ui_colors.h"
@@ -18,6 +20,9 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
+#include <format>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -81,6 +86,9 @@ constexpr double tooltip_dwell_seconds = 1.0;
 
 constexpr color row_hover{255, 255, 255, 38};    // faint wash under the hovered row
 constexpr color row_selected{120, 180, 255, 74}; // the armed row stays lit
+
+// study mode: the air between an unknown row's INT and SPI requirement figures on the element line
+constexpr int requirement_gap = 6;
 
 constexpr int view_height = 480; // the in-game UI view is 480 tall; its width fills the window
 
@@ -211,9 +219,39 @@ void spell_book_dialog::set_spells(std::vector<spell_book_entry> spells)
 	rebuild_visible();
 }
 
+void spell_book_dialog::begin_study(std::string title, std::vector<spell_book_entry> rows)
+{
+	// THE BOOK BECOMES A SHOP, AND A SHOP NEVER ARMS (magic-shop.md 5c.1): whatever was lit is dropped here as
+	// the screen drops its own arm, so a purchase click can never start a wind-up.
+	m_studying = true;
+	m_title = std::move(title);
+	m_spells = std::move(rows);
+	clear_selection();
+	// OPEN WHERE THE PLAYER CAN ACT: the lowest circle holding a spell they can learn right now, so a
+	// character with every low circle known does not open on a page of rows it cannot buy. With nothing
+	// learnable anywhere, circle 0 - the start of the scale, not an arbitrary page.
+	int opening = last_circle + 1;
+	for (const spell_book_entry& entry : m_spells)
+	{
+		if (entry.study == spell_study_state::learnable)
+		{
+			opening = std::min(opening, std::clamp(entry.circle, first_circle, last_circle));
+		}
+	}
+	m_circle = opening > last_circle ? first_circle : opening;
+	rebuild_visible();
+}
+
 std::vector<std::string> spell_book_dialog::tab_labels() const
 {
 #ifdef DEF_CLAUDE_TESTING
+	// the dev pages are HIDDEN while studying (magic-shop.md 5c.1): a studying book is a shop, and an effect
+	// browser under it would arm what the study forbids. The strip is built once at the first draw, which is
+	// why begin_study runs on a freshly minted book.
+	if (m_studying)
+	{
+		return {};
+	}
 	// dev-only tabs, and deliberately literal: they name a debug harness that never reaches a player, so
 	// they are not lang.json's business (a release build has neither page and shows no tab strip at all)
 	return {"Spells", "Effects", "Magic"};
@@ -331,7 +369,12 @@ void spell_book_dialog::render_contents(renderer& target, int page, const rect& 
 			continue; // scrolled out of the viewport
 		}
 		const spell_book_entry& entry = m_spells[m_visible[i]];
-		const bool locked = entry.lock != spell_text::spell_lock::none;
+		// A STUDYING book's UNKNOWN rows (magic-shop.md sect. 5): a not-for-sale row dims exactly as a locked
+		// one does, and an unknown row's tail - its price and requirement - takes the place of the mana and
+		// the lock reason. Known rows, in either mode, draw exactly as the book always has.
+		const bool unknown = entry.study != spell_study_state::known;
+		const bool locked = unknown ? entry.study == spell_study_state::not_for_sale
+		                            : entry.lock != spell_text::spell_lock::none;
 		const rect row{area.x, row_y, area.width, m_row_height};
 		if (static_cast<int>(m_visible[i]) == m_selected_index)
 		{
@@ -351,8 +394,9 @@ void spell_book_dialog::render_contents(renderer& target, int page, const rect& 
 		name_font.draw_text(target, display_name, area.x + row_pad_x, name_y,
 		                    locked ? ui_colors::spell_disabled : ui_colors::panel_body);
 
-		// the mana cost, right-aligned on the name's own line, in the numeral face
-		if (entry.mana > 0)
+		// the mana cost, right-aligned on the name's own line, in the numeral face (an unknown row's price
+		// sits here instead - render_study_tail)
+		if (!unknown && entry.mana > 0)
 		{
 			const std::string cost = std::to_string(entry.mana);
 			const int cost_x = mana_right - mana_font.measure_text(cost);
@@ -377,7 +421,7 @@ void spell_book_dialog::render_contents(renderer& target, int page, const rect& 
 		}
 		// ...and the REASON it is locked, right-aligned on the same line. The row stays visible with its
 		// reason on it (4.17): losing the INT disables a spell, it never unlearns it.
-		if (locked)
+		if (locked && !unknown)
 		{
 			const std::string reason = spell_text::lock_reason(entry.lock);
 			if (!reason.empty())
@@ -386,7 +430,92 @@ void spell_book_dialog::render_contents(renderer& target, int page, const rect& 
 				element_font.draw_text(target, reason, reason_x, sub_y, ui_colors::spell_disabled);
 			}
 		}
+		if (unknown)
+		{
+			render_study_tail(target, ctx, entry, mana_right, name_y, sub_y);
+		}
 	}
+}
+
+void spell_book_dialog::render_study_tail(renderer& target, screen_context& ctx, const spell_book_entry& entry,
+                                          int right, int name_y, int sub_y) const
+{
+	// THE NAME LINE'S END: the price, where a known row's mana sits. It is the shop's own read-out
+	// (draw_gold_price - the coin, the grouped figure, red when the player cannot pay), so a price reads the
+	// same in the book as on Marta's counter. A spell that is listed and never sold says so in its place.
+	font& label = ctx.dialog_font_label;
+	const int label_y = name_y + std::max(0, m_name_line - label.get_line_height()) / 2; // onto the name's line
+	if (entry.study == spell_study_state::not_for_sale)
+	{
+		const std::string_view not_for_sale = lang::get("spellbook.study.not_for_sale");
+		label.draw_text(target, not_for_sale, right - label.measure_text(not_for_sale), label_y,
+		                ui_colors::spell_disabled);
+	}
+	else
+	{
+		draw_gold_price(target, ctx, right - gold_price_width(ctx, entry.price), label_y, entry.price,
+		                !entry.gold_unmet);
+	}
+
+	// THE ELEMENT LINE'S END: the requirement, INT and then SPI where the spell has one. Each figure is its own
+	// run so an unmet one draws red ON ITS OWN (magic-shop.md sect. 5) - the red is the answer to "why can I
+	// not buy this", and a row short on SPI alone must not accuse its INT. A not-for-sale row dims throughout.
+	const auto figure_ink = [&entry](bool unmet)
+	{
+		return entry.study == spell_study_state::not_for_sale ? ui_colors::spell_disabled
+		       : unmet                                         ? tooltip_style::restriction_color
+		                                                       : ui_colors::panel_body;
+	};
+	std::string spirit_text;
+	if (entry.required_spirit > 0)
+	{
+		spirit_text = std::vformat(lang::get("spellbook.study.requires_spirit"),
+		                           std::make_format_args(entry.required_spirit));
+	}
+	std::string int_text;
+	if (entry.required_int > 0)
+	{
+		int_text = std::vformat(lang::get("spellbook.study.requires_int"), std::make_format_args(entry.required_int));
+	}
+	// the element line's own face (the pinned dialog label face), right-aligned from SPI back to INT
+	int x = right;
+	if (!spirit_text.empty())
+	{
+		x -= label.measure_text(spirit_text);
+		label.draw_text(target, spirit_text, x, sub_y, figure_ink(entry.spirit_unmet));
+		x -= requirement_gap;
+	}
+	if (!int_text.empty())
+	{
+		x -= label.measure_text(int_text);
+		label.draw_text(target, int_text, x, sub_y, figure_ink(entry.int_unmet));
+	}
+}
+
+void spell_book_dialog::open_learn_confirm(const spell_book_entry& entry, screen_context& ctx)
+{
+	// THE SHOP'S OWN CONFIRM, with a spell for its subject: the title, the prompt, the spell's name where an
+	// item's would sit, and the price in the shop's price box. Nothing is asked of the server until Yes
+	// (magic-shop.md sect. 4 - a spell cannot be sold back, and prices reach 45,000).
+	namespace loc = hb::shared::game::localization;
+	shop_confirm_spec spec;
+	spec.title = std::string(lang::get("spellbook.study.confirm_title"));
+	spec.prompt = std::string(lang::get("spellbook.study.confirm_prompt"));
+	spec.subject_name = ctx.content.localization().resolve(loc::ns_spell, entry.id, loc::field_name, entry.id);
+	spec.price = entry.price;
+	spec.show_skip = false;
+	// The confirm holds a COPY of the screen's callback and the spell id - never this book - because it is a
+	// window of its own and can outlive the book (a server end closes the book under an open confirm).
+	std::function<void(std::uint16_t)> learn = m_callbacks.on_learn_spell;
+	const std::uint16_t spell_id = entry.spell_id;
+	spawn(std::make_unique<shop_confirm_dialog>(std::move(spec),
+	                                            [learn = std::move(learn), spell_id](bool confirmed, bool /*skip*/)
+	                                            {
+		                                            if (confirmed && learn)
+		                                            {
+			                                            learn(spell_id);
+		                                            }
+	                                            }));
 }
 
 bool spell_book_dialog::handle_page_event(const event& incoming, int page, screen_context& ctx)
@@ -481,6 +610,18 @@ bool spell_book_dialog::handle_page_event(const event& incoming, int page, scree
 			return false;
 		}
 		const std::size_t index = m_visible[static_cast<std::size_t>(row)];
+		if (m_studying)
+		{
+			// THE BOOK IS A SHOP UNTIL THE STUDY ENDS (magic-shop.md 5c.1): nothing arms. A learnable row opens
+			// the confirm; a known row, a short one (the red figure is the answer) and a not-for-sale one are
+			// shown and inert.
+			if (m_spells[index].study == spell_study_state::learnable)
+			{
+				ctx.audio.play_ui_click();
+				open_learn_confirm(m_spells[index], ctx);
+			}
+			return true;
+		}
 		if (m_spells[index].lock != spell_text::spell_lock::none)
 		{
 			return true; // shown, and refuses the click - the reason is already on the row
@@ -735,8 +876,12 @@ void spell_book_dialog::draw_row_tooltip(renderer& target, screen_context& ctx,
 	const std::string element_str = spell_text::element_line(entry.element);
 	const std::string int_str = spell_text::required_int_line(entry.required_int);
 	const std::string spirit_str = spell_text::required_spirit_line(entry.required_spirit);
-	const bool int_unmet = entry.lock == spell_text::spell_lock::insufficient_int;
-	const bool spirit_unmet = entry.lock == spell_text::spell_lock::insufficient_spirit;
+	// A KNOWN row reddens only the gate that locked it (below). An UNKNOWN row at a teacher reddens each figure
+	// it falls short of, because that row draws every unmet figure red and the tooltip must say the same.
+	const bool unknown = entry.study != spell_study_state::known;
+	const bool int_unmet = unknown ? entry.int_unmet : entry.lock == spell_text::spell_lock::insufficient_int;
+	const bool spirit_unmet =
+		unknown ? entry.spirit_unmet : entry.lock == spell_text::spell_lock::insufficient_spirit;
 
 	// WOVEN: the description's named placeholders, resolved against what the client actually holds. The
 	// three listed values are always available; anything else rides on the row.
@@ -967,6 +1112,50 @@ void spell_book_dialog::agent_page_widgets(std::vector<agent_widget>& out, scree
 			continue;
 		}
 		const spell_book_entry& entry = m_spells[m_visible[i]];
+		if (m_studying)
+		{
+			// STUDY ROWS (magic-shop.md 5c.1): `study_<internal name>`, every row of the page, known ones too.
+			// The value is the row's STATE - known / learnable / not_for_sale, or short_of with the figures it
+			// falls short of (short_of:int+gold) - so a script can assert the red figures without a screenshot.
+			// Enabled only where a click does something: a learnable row, which opens the confirm whose buttons
+			// report as shop_confirm.yes / shop_confirm.no.
+			std::string state;
+			switch (entry.study)
+			{
+			case spell_study_state::learnable:
+				state = "learnable";
+				break;
+			case spell_study_state::not_for_sale:
+				state = "not_for_sale";
+				break;
+			case spell_study_state::short_of:
+			{
+				std::string figures;
+				const auto note = [&figures](bool unmet, std::string_view name)
+				{
+					if (unmet)
+					{
+						figures += figures.empty() ? "" : "+";
+						figures += name;
+					}
+				};
+				note(entry.int_unmet, "int");
+				note(entry.spirit_unmet, "spirit");
+				note(entry.gold_unmet, "gold");
+				state = "short_of:" + figures;
+				break;
+			}
+			case spell_study_state::known:
+			default:
+				state = "known";
+				break;
+			}
+			add_widget_value(out, "study_" + entry.id, widget_kind::list_item,
+			                 strings.resolve(loc::ns_spell, entry.id, loc::field_name, entry.id),
+			                 rect{m_area.x, row_y, m_area.width, m_row_height}, std::move(state),
+			                 entry.study == spell_study_state::learnable);
+			continue;
+		}
 		add_widget_value(out, "spell_" + entry.id, widget_kind::list_item,
 		                 strings.resolve(loc::ns_spell, entry.id, loc::field_name, entry.id),
 		                 rect{m_area.x, row_y, m_area.width, m_row_height},

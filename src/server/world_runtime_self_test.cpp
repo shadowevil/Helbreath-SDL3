@@ -1,5 +1,6 @@
 #include "world_runtime.h"
 
+#include "shared/game/dialogue.h"
 #include "shared/game/spell.h"
 #include "shared/game/spell_magnitude.h"
 #include "shared/net/protocol.h"
@@ -2069,6 +2070,216 @@ bool world_runtime::self_test_stat_gate_notice()
 	          static_cast<int>(notice_code::level_too_low) == 22 &&
 	          static_cast<int>(notice_code::spirit_too_low) == 23,
 	      "stat gate: the three notice codes hold their frozen wire values 18 / 22 / 23");
+
+	return check.ok();
+}
+
+bool world_runtime::self_test_spell_learn_gate()
+{
+	hb::shared::util::self_test_checks check;
+
+	using hb::shared::game::spell_learn_result;
+
+	// THE PLAN'S OWN NUMBERS (design/plans/magic-shop.md sect. 5): a character with INT 90, SPI 40 and
+	// 10,000 gold, studying circle 6. Mass Chill Wind (INT 77, 9,800) is learnable; Armor Break (INT 97,
+	// 20,000) is short on INT AND gold; Resurrection (INT 100 / SPI 200) is not for sale.
+	constexpr int character_int = 90;
+	constexpr int character_spirit = 40;
+	constexpr std::int64_t character_gold = 10'000;
+	constexpr int mass_chill_wind_int = 77;
+	constexpr std::int64_t mass_chill_wind_price = 9'800;
+	constexpr int armor_break_int = 97;
+	constexpr std::int64_t armor_break_price = 20'000;
+	constexpr int resurrection_int = 100;
+	constexpr int resurrection_spirit = 200;
+
+	const auto learnable = [&]()
+	{
+		spell_learn_gate_input input;
+		input.shop_open = true;
+		input.sold_here = true;
+		input.known = false;
+		input.for_sale = true;
+		input.intelligence = character_int;
+		input.required_int = mass_chill_wind_int;
+		input.spirit = character_spirit;
+		input.required_spirit = 0;
+		input.gold = character_gold;
+		input.price = mass_chill_wind_price;
+		return input;
+	};
+
+	check(spell_learn_gate(learnable()) == spell_learn_result::learned,
+	      "learn gate: INT 90 / 10,000 gold learns Mass Chill Wind (INT 77, 9,800)");
+
+	// --- EVERY REFUSAL IN ORDER. Start with every gate failing at once, then fix exactly one gate per step:
+	//     each step must report the NEXT gate, so a reshuffle anywhere in the chain fails here by name. ---
+	spell_learn_gate_input walk;
+	walk.shop_open = false;
+	walk.sold_here = false;
+	walk.known = true;
+	walk.for_sale = false;
+	walk.intelligence = 0;
+	walk.required_int = resurrection_int;
+	walk.spirit = 0;
+	walk.required_spirit = resurrection_spirit;
+	walk.gold = 0;
+	walk.price = armor_break_price;
+	check(spell_learn_gate(walk) == spell_learn_result::not_available,
+	      "learn gate order: every gate failing reports not_available first");
+	walk.shop_open = true;
+	check(spell_learn_gate(walk) == spell_learn_result::not_available,
+	      "learn gate order: an open shop that does not list the spell is still not_available");
+	walk.sold_here = true;
+	check(spell_learn_gate(walk) == spell_learn_result::already_known,
+	      "learn gate order: available but known reports already_known");
+	walk.known = false;
+	check(spell_learn_gate(walk) == spell_learn_result::not_for_sale,
+	      "learn gate order: not for sale comes before any stat");
+	walk.for_sale = true;
+	check(spell_learn_gate(walk) == spell_learn_result::int_too_low,
+	      "learn gate order: INT comes before spirit and gold");
+	walk.intelligence = walk.required_int;
+	check(spell_learn_gate(walk) == spell_learn_result::spirit_too_low,
+	      "learn gate order: spirit comes before gold");
+	walk.spirit = walk.required_spirit;
+	check(spell_learn_gate(walk) == spell_learn_result::not_enough_gold,
+	      "learn gate order: gold is the last refusal");
+	walk.gold = walk.price;
+	check(spell_learn_gate(walk) == spell_learn_result::learned,
+	      "learn gate: meeting INT, spirit and the price EXACTLY learns - the same `<` as the cast gate");
+
+	// --- EACH AVAILABILITY HALF ALONE, so neither can be dropped from gate 1 without a failure. ---
+	spell_learn_gate_input closed = learnable();
+	closed.shop_open = false;
+	check(spell_learn_gate(closed) == spell_learn_result::not_available,
+	      "learn gate: no shop open (or out of range) alone is not_available");
+	spell_learn_gate_input unlisted = learnable();
+	unlisted.sold_here = false;
+	check(spell_learn_gate(unlisted) == spell_learn_result::not_available,
+	      "learn gate: a spell this shop does not list alone is not_available");
+
+	// --- STATS BEFORE GOLD, by the plan's own case: short on both INT and gold hears int_too_low. ---
+	spell_learn_gate_input armor_break = learnable();
+	armor_break.required_int = armor_break_int;
+	armor_break.price = armor_break_price;
+	check(spell_learn_gate(armor_break) == spell_learn_result::int_too_low,
+	      "learn gate: Armor Break (INT 97, 20,000) for INT 90 / 10,000 gold says int_too_low, not gold");
+	spell_learn_gate_input spirit_and_gold = learnable();
+	spirit_and_gold.required_spirit = resurrection_spirit;
+	spirit_and_gold.price = armor_break_price;
+	check(spell_learn_gate(spirit_and_gold) == spell_learn_result::spirit_too_low,
+	      "learn gate: short on spirit and gold says spirit_too_low, not gold");
+	spell_learn_gate_input gold_only = learnable();
+	gold_only.price = armor_break_price;
+	check(spell_learn_gate(gold_only) == spell_learn_result::not_enough_gold,
+	      "learn gate: gold alone short says not_enough_gold");
+
+	// --- RESURRECTION AS SEEDED: not for sale beats both of its stat requirements, which is why
+	//     spirit_too_low is unreachable in play today and is covered only here. ---
+	spell_learn_gate_input resurrection = learnable();
+	resurrection.for_sale = false;
+	resurrection.required_int = resurrection_int;
+	resurrection.required_spirit = resurrection_spirit;
+	check(spell_learn_gate(resurrection) == spell_learn_result::not_for_sale,
+	      "learn gate: Resurrection (not for sale, INT 100 / SPI 200) says not_for_sale");
+
+	// --- A FREE SPELL (learn_cost 0) IS LEARNABLE WITH NO GOLD, and never read as "not for sale". ---
+	spell_learn_gate_input free_spell = learnable();
+	free_spell.price = 0;
+	free_spell.gold = 0;
+	check(spell_learn_gate(free_spell) == spell_learn_result::learned,
+	      "learn gate: a price of 0 learns with no gold at all");
+
+	// --- THE WIRE VALUES the client codes against: learned and refused kept theirs, the rest are additive. ---
+	check(static_cast<int>(spell_learn_result::learned) == 0 && static_cast<int>(spell_learn_result::refused) == 1 &&
+	          static_cast<int>(spell_learn_result::not_enough_gold) == 2 &&
+	          static_cast<int>(spell_learn_result::int_too_low) == 3 &&
+	          static_cast<int>(spell_learn_result::spirit_too_low) == 4 &&
+	          static_cast<int>(spell_learn_result::already_known) == 5 &&
+	          static_cast<int>(spell_learn_result::not_for_sale) == 6 &&
+	          static_cast<int>(spell_learn_result::not_available) == 7 &&
+	          static_cast<int>(spell_learn_result::level_too_low) == 8,
+	      "learn gate: spell_learn_result holds its frozen wire values 0 through 8");
+
+	return check.ok();
+}
+
+bool world_runtime::self_test_spell_shop_wire()
+{
+	hb::shared::util::self_test_checks check;
+
+	namespace net = hb::shared::net;
+
+	// the field widths the contract names, so each expected size reads as the sum of its fields
+	constexpr std::size_t message_id_bytes = 2;
+	constexpr std::size_t u16_bytes = 2;
+	constexpr std::size_t u32_bytes = 4;
+	constexpr std::size_t i32_bytes = 4;
+	constexpr std::size_t open_request_bytes = message_id_bytes + u32_bytes + u32_bytes;          // 10
+	constexpr std::size_t open_header_bytes = message_id_bytes + u32_bytes + u32_bytes + u16_bytes; // 12
+	constexpr std::size_t row_bytes = u16_bytes + i32_bytes;                                       // 6
+	constexpr std::size_t learn_request_bytes = message_id_bytes + u32_bytes + u16_bytes;          // 8
+
+	// Gandalf's seeded offering and shop (world.db 0118), a creature guid, and the catalogue's top price
+	constexpr std::uint32_t npc_guid = 70'001;
+	constexpr std::uint32_t offering_id = 3'980;
+	constexpr std::uint32_t spell_shop_id = 1;
+	constexpr std::uint16_t for_sale_spell = 44;
+	constexpr std::uint16_t not_for_sale_spell = 47;
+	constexpr std::uint16_t free_spell = 3;
+	constexpr std::int32_t top_price = 45'000;
+	constexpr std::size_t rows_past_cap = 2;
+
+	const net::spell_shop_open_request request{.npc_guid = npc_guid, .offering_id = offering_id};
+	const net::message request_message = request.serialize();
+	check(request_message.payload.size() == open_request_bytes,
+	      "spell shop wire: spell_shop_open_request is 10 bytes (id + u32 npc_guid + u32 offering_id)");
+	const std::optional<net::spell_shop_open_request> request_back =
+		net::spell_shop_open_request::deserialize(request_message);
+	check(request_back.has_value() && request_back->npc_guid == npc_guid && request_back->offering_id == offering_id,
+	      "spell shop wire: spell_shop_open_request round-trips");
+
+	net::spell_shop_open open;
+	open.npc_guid = npc_guid;
+	open.spell_shop_id = spell_shop_id;
+	open.spells = {net::spell_shop_row{.spell_id = for_sale_spell, .price = top_price},
+	               net::spell_shop_row{.spell_id = not_for_sale_spell, .price = net::spell_shop_price_not_for_sale},
+	               net::spell_shop_row{.spell_id = free_spell, .price = 0}};
+	const net::message open_message = open.serialize();
+	check(open_message.payload.size() == open_header_bytes + open.spells.size() * row_bytes,
+	      "spell shop wire: spell_shop_open is 12 bytes + 6 per row (u16 spell_id + i32 price)");
+	const std::optional<net::spell_shop_open> open_back = net::spell_shop_open::deserialize(open_message);
+	check(open_back.has_value() && open_back->npc_guid == npc_guid && open_back->spell_shop_id == spell_shop_id &&
+	          open_back->spells.size() == open.spells.size() && open_back->spells[0].spell_id == for_sale_spell &&
+	          open_back->spells[0].price == top_price && open_back->spells[1].spell_id == not_for_sale_spell &&
+	          open_back->spells[1].price == net::spell_shop_price_not_for_sale && open_back->spells[2].price == 0,
+	      "spell shop wire: spell_shop_open round-trips in order, -1 (not for sale) and 0 (free) kept apart");
+
+	net::spell_shop_open crowded;
+	crowded.spells.resize(net::max_spell_shop_rows + rows_past_cap);
+	const net::message crowded_message = crowded.serialize();
+	const std::optional<net::spell_shop_open> crowded_back = net::spell_shop_open::deserialize(crowded_message);
+	check(crowded_message.payload.size() == open_header_bytes + net::max_spell_shop_rows * row_bytes &&
+	          crowded_back.has_value() && crowded_back->spells.size() == net::max_spell_shop_rows,
+	      "spell shop wire: spell_shop_open carries at most max_spell_shop_rows (128) rows");
+
+	const net::spell_learn_request learn{.npc_guid = npc_guid, .spell_id = for_sale_spell};
+	net::message learn_message = learn.serialize();
+	check(learn_message.payload.size() == learn_request_bytes,
+	      "spell shop wire: spell_learn_request is 8 bytes (id + u32 npc_guid + u16 spell_id)");
+	const std::optional<net::spell_learn_request> learn_back = net::spell_learn_request::deserialize(learn_message);
+	check(learn_back.has_value() && learn_back->npc_guid == npc_guid && learn_back->spell_id == for_sale_spell,
+	      "spell shop wire: spell_learn_request round-trips");
+	learn_message.payload.pop_back();
+	check(!net::spell_learn_request::deserialize(learn_message).has_value(),
+	      "spell shop wire: a truncated spell_learn_request is refused, never read as a partial spell id");
+
+	check(static_cast<int>(net::message_id::spell_shop_open_request) == 0x00F5 &&
+	          static_cast<int>(net::message_id::spell_shop_open) == 0x00F6 &&
+	          static_cast<int>(net::message_id::spell_learn_request) == 0x00F7 &&
+	          static_cast<int>(hb::shared::game::offering_kind::spell_shop) == 5,
+	      "spell shop wire: ids 0x00F5 / 0x00F6 / 0x00F7 and offering_kind::spell_shop = 5 hold their frozen values");
 
 	return check.ok();
 }
