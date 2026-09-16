@@ -58,6 +58,18 @@ section 2a. A single-client session never has to think about any of this.
    off a backend no player runs. Minimize the window once it is up, or park it behind another; nothing hides it. Do not rely on
    `-WindowStyle Minimized`: a window that starts minimized is forced back to shown before the renderer
    exists (a 0x0 start used to crash the NVIDIA driver), so minimize it as a separate step after launch.
+   **Restore it before any screenshot you mean to look at, and before any click or probe you mean to
+   trust:** a minimized client skips render and present (`claude_docs/environment.md` sect. 3), so
+   `hb_screenshot` returns the last frame from BEFORE it was minimized, with no error (measured
+   2026-09-15 - a capture of weather that had not been drawn yet). The same stall can also break the COORDINATE
+   transform, which reads the presentation rect: in one run `hb_probe` reported `ui_width` 640 on a
+   1920x1080 16:9 window while minimized and returned `world_tile`s that matched no real arrival, so
+   click-to-move wandered, and restoring put `ui_width` back to 853 and made `world_tile` exact again; a
+   second run the same day found `hb_probe` STAYING correct while minimized. So the probe is unreliable,
+   not reliably broken - do not trust a coordinate taken while minimized either way. **A plain
+   `Start-Process` launch can come up minimized on its own** (`IsIconic` true with no minimize step), and
+   the first screenshots then come back byte-identical and stale with no error, so check the window state
+   right after launch and restore before you read anything (both measured 2026-09-15).
 
    Launch from `bin/client` so the asset root + HUD scale are correct. `--start-screen <name>` boots
    straight to a screen. The set is CLOSED - `menu, loading, account, settings, exit, login, charselect,
@@ -121,6 +133,13 @@ clients driven from one MCP server.
    **With one client registered, everything behaves exactly as it always has** - same arguments, same
    reply text. Once a second exists, replies gain a `[c2]` tag and screenshots gain a `_c2` filename
    suffix.
+
+**Discovery attaches to ANY client on 8791-8798 - including the user's.** A Debug client the user is
+playing listens on 8791, so `discover` registers it as `c1` and makes it the default; on 2026-09-10 a
+sound-verification run connected to the user's running client exactly this way. **Never register, drive
+or rediscover a client you did not launch**: start your own on a distinct `--agent-bridge-port`, register
+it BY NAME, and pass that `client` on every call. Two clients also share `bin/client/client.log` - starting
+a second truncates it under the first - so do not run a test client while the user's is open.
 
 **`hb_batch` across clients is a SEQUENCE, not a simultaneous action.** The batch's own `client` is
 the default for its steps and a step may name a different one, but steps still run strictly in order,
@@ -249,6 +268,23 @@ what has actually bitten someone. All of it was measured 2026-09-03.
   `pitch`), `sound_refused` (with a reason), `sound_stop` (`source`, and `reason: restarted` when the cap
   restarted an older copy), `impact_folded` (`id`, `cast` - a simultaneous identical impact that played
   once) and `field_loop`. They prove a voice STARTED, never how it sounds.
+- **Movement journal events** are on `state.player`, NOT `state.entity`: `player_moved` with `from_x`,
+  `from_y`, `to_x`, `to_y`, `direction`, `running` and `predicted` (true for a step the client took).
+  A server reject records the same type with `predicted: false`, `reason: "move_reject"`,
+  `reject_reason` and `repathed` (`in_game_screen.cpp`). So wait for arrival on a tile with
+  `{"channel": "state.player", "type": "player_moved", "match": {"to_x": 131, "to_y": 39}}` - a
+  `state.entity` condition with `tile_x` / `tile_y` never fires (measured 2026-09-15).
+- **A widget value is not proof of what is DRAWN.** `hb_widgets` and the journal report what the client
+  BELIEVES - a row's computed state, a window's id and rect - not the pixels. A run on 2026-09-15 called
+  the magic shop's rows verified off `spell_book.study_*` values while the rows on screen drew no price,
+  no requirement and no "Known" at all, and called the layout verified while the title plaque clipped the
+  teacher's name. Anything about what a player SEES - a column's presence, a colour, text that fits its
+  chrome - is settled by reading a screenshot (restore the window first), never by a widget value alone.
+- **Ground notices are not journalled.** `in_game_screen::show_notice_text` - the line over the world
+  that says "You have learned X." or why a learn was refused - records no event on any channel, and it
+  is not a `chat.message`. Prove the outcome from the packet instead (`net.packet` `spell_learned` and
+  its `result`) plus the server log's `shop audit` line; only a screenshot shows the text itself
+  (measured 2026-09-15).
 - **A large `max` blows the tool's output cap.** `max:2000` in a busy scene returned 155,616
   characters and hard-failed on the token limit, spilling to a file that then needs `grep`. A slime
   swarm generates 15-20 events/sec. Repeated identical events now collapse into one row carrying
@@ -258,7 +294,10 @@ what has actually bitten someone. All of it was measured 2026-09-03.
   `types` / `exclude_types` by EXACT event-type match, with `types` applied first. It has no regex
   filter - unlike `hb_subscribe`, which takes
   `filter`/`exclude`. Narrowing to a couple of packet types means pulling a whole channel and
-  filtering client-side.
+  filtering client-side. **`types` matches the event's `type`, never a wire message name:** a
+  `net.packet` event's type is `packet_in` / `packet_out` and the message (`map_weather`,
+  `world_enter_response`, ...) is its nested `message` field, so `types: ["map_weather"]` returns 0 events
+  with no error (measured 2026-09-15). Drain `net.packet` and filter on `message` yourself.
 - **`hb_journal_config` with no arguments is a READ-BACK** of the resolved concrete channel map -
   the way to list the channels from the bridge. It used to error ("needs 'channels' and/or
   'capacity'"), which is why this entry used to send you to `src/client/agent_journal.h` instead;
@@ -526,6 +565,11 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
 - **The practice dummy is a RANGED spawn, not a fixed tile.** This playbook, `CLAUDE.md` and
   `.claude/agents/test.md` all say (141,35); the live instance was at (141,35) and its successors
   respawned at (141,35) then (136,38). Read it as "near (141,35)" and re-probe each time.
+- **An aim click that lands on an open dialog leaves NO trace.** The dialog consumes it before the cast
+  code sees it, so there is no `packet_out` and not even the `client.warnings` / `cast_click_ignored` a
+  genuinely ignored world click records. Measured 2026-09-15: a self-cast aimed at screen centre (427,240)
+  fell inside the still-open spell book (~(315,76)-(537,394)) and produced zero journal events. Close any
+  dialog covering the tile you aim at before the click.
 
 ## 8. Test fixtures + direct-wire check
 

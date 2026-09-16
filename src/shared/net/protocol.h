@@ -84,7 +84,12 @@ enum class message_id : std::uint16_t
 	// validates against the unspent pool + caps, recomputes vitals, persists, and re-sends the truth.
 	allocate_stats_request = 0x00B3, // client: apply this batch of per-stat point spends (from the unspent pool)
 	stats_updated = 0x00B4,          // server: authoritative stats + unspent points + recomputed vitals (allocate/level-up)
-	recall_request = 0x00B5,         // client: recall me to a random town spawn (debug convenience; live players)
+	// 0x00B5 IS PERMANENTLY DEAD. It was `recall_request` (client: recall me to a random town spawn, a
+	// debug convenience bound to Escape). Retired 2026-09-15 when the user ruled Escape should only cancel
+	// things (design/plans/spells.md 4.50 item 6): the client stopped sending it, and the Recall spell's
+	// teleport outcome now calls world_runtime::recall_player directly, server-side, with no client
+	// request at all. The id is deliberately never reused: a stale client build that still sends 0x00B5
+	// must land as an unknown message and be dropped, not be misread as something else.
 	entity_status_changed = 0x00B6,  // server: a visible entity's identity or combat stance changed
 	stance_change_request = 0x00B7,  // client: I drew or sheathed my weapon (peace/combat pose)
 	facing_change_request = 0x00B8,  // client: I turned in place to face this direction
@@ -194,6 +199,13 @@ enum class message_id : std::uint16_t
 	resurrect_offer = 0x00F2,  // server -> the DEAD player ALONE: <caster> offers to raise you; answer within
 	resurrect_answer = 0x00F3, // client: my answer to the standing offer (yes / no)
 	spell_scan_result = 0x00F4, // server -> the CASTER ALONE: this entity's hp and mp, as raw numbers
+	// THE WIZARD TOWER MAGIC SHOP (design/plans/completed/magic-shop.md sect. 7; frozen with the client 2026-09-15). Ids
+	// measured free against this enum on 2026-09-15: the assigned run stopped at 0x00F4 and 0x0100 is
+	// inter-server. The reply to a learn is the EXISTING spell_learned, and the gold debit rides the existing
+	// inventory_update, so the shop needs no message of its own for either.
+	spell_shop_open_request = 0x00F5, // client: I picked a Spell Shop offering on this NPC - open its list
+	spell_shop_open = 0x00F6,         // server: the spell shop is open - its spells and their prices
+	spell_learn_request = 0x00F7,     // client: learn this spell from the open spell shop
 	// internal login <-> world server channel (never sent by clients)
 	preload_request = 0x0100,
 	preload_response = 0x0101,
@@ -235,8 +247,9 @@ inline constexpr std::size_t map_name_size = 32;
 // shortcode costs and the whole path stays ASCII.
 inline constexpr std::size_t chat_text_size = 192;
 // upper bound on the items carried in one inventory_update snapshot. Comfortably above the gameplay
-// inventory cap (worn items count toward it too), and far under the 16 KB payload at ~25 bytes/item. The
-// count rides the wire as a u16; both the writer and the reader clamp to this.
+// inventory cap (worn items count toward it too), and far under max_payload_size (shared/net/connection.h's
+// frame cap) at ~25 bytes/item. The count rides the wire as a u16; both the writer and the reader clamp
+// to this.
 inline constexpr std::size_t max_inventory_items = 256;
 
 // Sequential little-endian payload writer: the message id goes first, fields follow
@@ -825,17 +838,6 @@ struct revive_request
 	[[nodiscard]] static std::optional<revive_request> deserialize(const message& received);
 };
 
-// Client -> server: recall the (live) player to a random spawn point of their faction-home town - a debug
-// convenience bound to Escape. No payload; unlike revive_request it is NOT gated on being dead and does not
-// touch HP, it only warps.
-struct recall_request
-{
-	static constexpr message_id id = message_id::recall_request;
-
-	[[nodiscard]] message serialize() const;
-	[[nodiscard]] static std::optional<recall_request> deserialize(const message& received);
-};
-
 // The client stages point spends in its Level-Up allocate dialog and submits the whole batch at once
 // (never per point). deltas are signed and in canonical stat order: positive spends from the unspent
 // pool onto that stat. Negative (refund/respec) is reserved for the future and rejected today. The
@@ -1093,6 +1095,72 @@ struct shop_state
 
 	[[nodiscard]] message serialize() const;
 	[[nodiscard]] static std::optional<shop_state> deserialize(const message& received);
+};
+
+//============================================================================
+// the Wizard Tower magic shop (design/plans/completed/magic-shop.md sect. 7; frozen with the client 2026-09-15)
+//============================================================================
+// A spell shop opens from an NPC's Spell Shop offering (offering_kind::spell_shop) inside the same NPC
+// interaction a talk or an item shop lives in, so the same range and auto-end rules apply and
+// npc_interact_end closes it. Ids and prices only: every other field a row draws rides the spells cache,
+// and whether a spell is known comes from the client's own book. A learn is answered by the existing
+// spell_learned, and its gold debit by the existing inventory_update.
+//
+// PAYLOAD BYTES (the u16 message id included): spell_shop_open_request 10; spell_shop_open 12 + 6 per row;
+// spell_learn_request 8. Pinned by world_runtime::self_test_spell_shop_wire.
+
+// upper bound on the rows one spell_shop_open carries (a u16 count; both sides clamp to it)
+inline constexpr std::size_t max_spell_shop_rows = 128;
+// the price a spell_shop_row carries for a spell that is not for sale (spells.buyable = 0)
+inline constexpr std::int32_t spell_shop_price_not_for_sale = -1;
+
+// Client -> server: the player picked a Spell Shop offering on this NPC - open that spell shop. Same shape
+// as shop_open_request; the server validates the offering is this NPC's, is kind spell_shop, and that the
+// interaction is open and in range.
+struct spell_shop_open_request
+{
+	static constexpr message_id id = message_id::spell_shop_open_request;
+
+	std::uint32_t npc_guid = 0;
+	std::uint32_t offering_id = 0; // npc_offerings.id (kind = spell_shop; its ref_id names the spell shop)
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<spell_shop_open_request> deserialize(const message& received);
+};
+
+// one listed spell of an open spell shop: which spell, and the authoritative price the server will charge
+// (spells.learn_cost). -1 = NOT FOR SALE (spells.buyable = 0) - the draw_gold_price convention; 0 = free.
+struct spell_shop_row
+{
+	std::uint16_t spell_id = 0;
+	std::int32_t price = 0;
+};
+
+// Server -> client: the spell shop is open - every spell it lists, in the shop's authored sort_order.
+struct spell_shop_open
+{
+	static constexpr message_id id = message_id::spell_shop_open;
+
+	std::uint32_t npc_guid = 0;
+	std::uint32_t spell_shop_id = 0;   // world.db spell_shops.id
+	std::vector<spell_shop_row> spells; // <= max_spell_shop_rows, u16 count, 6 bytes each
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<spell_shop_open> deserialize(const message& received);
+};
+
+// Client -> server: learn this spell from the spell shop open with this NPC. Carries the spell id, never a
+// list index, so a concurrent list edit can never teach the wrong spell. Answered by spell_learned: learned
+// (after an inventory_update carrying the debit) or the first refusal in spell_learn_gate's order.
+struct spell_learn_request
+{
+	static constexpr message_id id = message_id::spell_learn_request;
+
+	std::uint32_t npc_guid = 0;
+	std::uint16_t spell_id = 0;
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<spell_learn_request> deserialize(const message& received);
 };
 
 //============================================================================
@@ -1530,7 +1598,7 @@ struct npc_offering_row // one top-level button of an NPC's interaction menu
 {
 	std::uint32_t id = 0;
 	std::uint16_t creature_id = 0; // world.db creatures(id) - the template the offering belongs to
-	std::uint8_t kind = 0;         // offering_kind (1 talk, 2 shop, 3 quest, 4 repair)
+	std::uint8_t kind = 0;         // offering_kind (1 talk, 2 shop, 3 quest, 4 repair, 5 spell shop)
 	std::uint32_t ref_id = 0;      // id into the kind's data (talk -> npc_talk_nodes.id); 0 = none
 	std::uint16_t sort_order = 0;
 };
@@ -2594,7 +2662,7 @@ struct spell_learned
 	static constexpr message_id id = message_id::spell_learned;
 
 	std::uint16_t spell_id = 0;
-	std::uint8_t result = 0; // hb::shared::game::spell_learn_result (0 learned, 1 refused AT LEARN TIME)
+	std::uint8_t result = 0; // hb::shared::game::spell_learn_result (0 learned; 1-8 why a learn was refused)
 
 	[[nodiscard]] message serialize() const;
 	[[nodiscard]] static std::optional<spell_learned> deserialize(const message& received);

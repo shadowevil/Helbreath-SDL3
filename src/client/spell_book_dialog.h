@@ -5,14 +5,30 @@
 #include "effect_player.h" // blend_mode (the override the dev blend buttons pick)
 #include "spell_text.h"    // spell_lock + the element labels
 #include "ui_colors.h"     // ui_colors::element_color - the element palette a row draws from
+#include "ui_controls.h"   // toggle - the study footer's auto-advance checkbox
 
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace hb::client
 {
+
+// Where a row stands while the book is STUDYING at a teacher (design/plans/completed/magic-shop.md sect. 5). A book in its
+// normal mode holds only the spells the player knows, so every row it draws is `known` - and the normal book
+// ignores this field entirely, drawing name, element and mana as it always has. While studying, EVERY row
+// draws its state where the mana would sit, the known ones included: a studying book is a shop, and a row that
+// says nothing about itself reads as one more thing to buy.
+enum class spell_study_state : std::uint8_t
+{
+	known,        // already in the character's book: dimmed with "Known", and inert
+	learnable,    // for sale, and every requirement and the gold met: normal ink, a click opens the confirm
+	short_of,     // for sale, but a requirement or the gold is not met: the unmet figure red, and inert
+	not_for_sale, // listed but never sold (spells.buyable = 0): dimmed with "Not for sale", and inert
+};
 
 // ONE ROW of the player's spell book. Everything on it except the description is a number or a code the
 // client can draw on its own; the NAME and the DESCRIPTION are server-authored content and are NOT here -
@@ -53,6 +69,17 @@ struct spell_book_entry
 	// Named values the description weaves in beyond mana / element / required INT, which the book derives
 	// from the fields above. e.g. {"damage_min", "18"}. Empty for a real row until a cache row carries them.
 	std::vector<spell_text::description_value> description_values;
+
+	// --- study mode only (design/plans/completed/magic-shop.md sect. 5c.1); a normal book leaves these at their defaults
+	spell_study_state study = spell_study_state::known;
+	int price = -1; // what the teacher charges to learn it, in gold (-1 = not for sale); unknown rows only
+	// Which figures the player falls short of, computed from their OWN INT, SPI and gold. DISPLAY ONLY - the
+	// server re-checks every one of them and stays the authority. Any one set on a for-sale row makes it
+	// short_of, and each set figure draws red on its own - on a KNOWN row too, where it says the spell in the
+	// book can no longer be cast rather than that it cannot be bought.
+	bool int_unmet = false;
+	bool spirit_unmet = false;
+	bool gold_unmet = false;
 };
 
 // The callbacks the spell book fires back into the in-game screen. Selecting a spell arms it (and starts
@@ -74,6 +101,14 @@ struct spell_book_callbacks
 	std::function<void(const std::string&)> on_select_effect;
 	std::function<void()> on_clear;
 	std::function<void(std::optional<effect_player::blend_mode>)> on_set_blend;
+	// STUDY MODE: Yes on a learnable row's confirm - ask the teacher to teach this spell. Copied into the
+	// confirm window rather than reached through the book, because the confirm can outlive the book (a server
+	// end closes the book under an open confirm); the screen re-checks that the study is still open.
+	std::function<void(std::uint16_t spell_id)> on_learn_spell;
+	// STUDY MODE: the auto-advance toggle was clicked (magic-shop.md 5c.1, PM amendment 2026-09-15). The
+	// book holds only the SESSION control's live value; the screen persists it into game_settings so the
+	// choice survives a restart.
+	std::function<void(bool on)> on_set_study_auto_advance;
 };
 
 // THE PLAYER'S SPELL BOOK (design/plans/spells.md 4.25 - 4.29). It pages by CIRCLE: a bottom strip of
@@ -94,6 +129,10 @@ struct spell_book_callbacks
 // browser (which must never ship - it is an asset list, not a player surface), and "Magic", the flat list
 // of every spells.json display entry, which is how effect authoring arms a spell that no character has
 // learned. A release build has neither and shows a single untabbed page.
+//
+// STUDY MODE (design/plans/completed/magic-shop.md sect. 5c.1) turns the same book into the magic shop: the rows are
+// every spell the teacher lists plus every spell the player knows, and EVERY row shows its requirement and
+// its study state - the price, "Known" or "Not for sale" - where the mana sits. Nothing arms while studying.
 class spell_book_dialog final : public dialog
 {
 public:
@@ -117,8 +156,24 @@ public:
 	// Replace the player's rows in place. The book is minted by a factory when it opens, so without this a
 	// spell_learned (or the spell cache arriving) while it is open would not show until the player closed
 	// and reopened it. The armed row is carried across by its id, not its index: the new list may order or
-	// gate the rows differently, and an index would silently arm a different spell.
-	void set_spells(std::vector<spell_book_entry> spells);
+	// gate the rows differently, and an index would silently arm a different spell. The open circle is kept,
+	// in either mode - a learn refreshes a studying book in place, on the page the player was reading -
+	// UNLESS `after_learn` is set, the book is studying, and the auto-advance toggle is on: then, if the
+	// circle just re-seated no longer holds a row in spell_study_state::learnable, the book moves to the
+	// next circle that does (magic-shop.md sect. 5c.1, PM amendment 2026-09-15). `after_learn` is false for
+	// every other reason rows get rebuilt (a stat or gold change, the spell cache arriving) - those must
+	// never page the book out from under a player who is simply reading it.
+	void set_spells(std::vector<spell_book_entry> spells, bool after_learn = false);
+
+	// Enter STUDY MODE. Call it on a FRESHLY MINTED book, before its first draw: the tab strip is built once, at
+	// the first draw, and a studying book builds none - which is how the dev pages stay hidden while studying.
+	// The screen therefore mints a new book to enter study mode and mints another to leave it, and the dialog
+	// manager carries the window's position across both. `title` is the finished "studying with <teacher>" line
+	// and `rows` the study rows. Drops any armed row and opens on the lowest circle holding a spell the player
+	// can learn right now, or circle 0 when there is none. `auto_advance` seeds the footer toggle from the
+	// player's persisted game_settings choice (default on).
+	void begin_study(std::string title, std::vector<spell_book_entry> rows, bool auto_advance);
+	[[nodiscard]] bool studying() const { return m_studying; }
 
 protected:
 	[[nodiscard]] std::vector<std::string> tab_labels() const override;
@@ -174,7 +229,41 @@ private:
 	// Lays the ten numeral cells out across the footer band. Equal cells across the full width inside the
 	// side padding, each numeral centred in its own cell - so the strip never wraps and never bunches.
 	void layout_circle_cells(const rect& footer);
+	// The circle strip's OWN band within the footer: the whole footer while not studying, or the footer
+	// minus the auto-advance toggle's row on top of it while studying (layout_study_toggle lays that row
+	// out against the footer directly). Kept as one function so render, events and the agent-bridge report
+	// carve the footer the same way - three call sites that used to repeat the same `if (m_studying)` once
+	// each are exactly the kind of drift a shared helper exists to prevent.
+	[[nodiscard]] rect circle_strip_footer(const rect& footer) const;
+	// STUDY MODE: the auto-advance toggle's row, pinned to the footer's top edge (magic-shop.md 5c.1, PM
+	// amendment 2026-09-15) - the footer beside the circle strip it toggles the behaviour of.
+	void layout_study_toggle(const rect& footer);
 	void draw_row_tooltip(renderer& target, screen_context& ctx, const spell_book_entry& entry) const;
+
+	// STUDY MODE: the row's DIMMED state word - "Known" or "Not for sale" - shared by the row's own tail
+	// (render_study_tail) and its tooltip's footer (draw_row_tooltip), so the two are built from the same
+	// switch and can never disagree (magic-shop.md sect. 5). Empty for the two PRICED states (learnable,
+	// short_of), which draw the gold price instead (draw_gold_price) rather than a lang string.
+	[[nodiscard]] static std::string_view study_state_label(const spell_book_entry& entry);
+
+	// STUDY MODE: the tail of a row - its state (the price, "Known" or "Not for sale") where the mana sits,
+	// and the requirement figures at the end of the element line, each unmet one red. Drawn for EVERY row
+	// while studying, known ones included (magic-shop.md sect. 5). `name_y` / `sub_y` are the two text lines
+	// of the row; the name and the element are drawn by the caller, as for every row.
+	void render_study_tail(renderer& target, screen_context& ctx, const spell_book_entry& entry, int right,
+	                       int name_y, int sub_y) const;
+	// STUDY MODE: a click on a learnable row opens the Yes / No confirm naming the spell and its price. Nothing
+	// is asked of the server until Yes.
+	void open_learn_confirm(const spell_book_entry& entry, screen_context& ctx);
+	// STUDY MODE: the lowest circle - searching from `from + 1` upward, then WRAPPING to the lowest - that
+	// still holds a row in spell_study_state::learnable (magic-shop.md sect. 5c.1). Shared by two callers
+	// rather than duplicated: begin_study's OPENING page (`from = last_circle`, so the wrap starts the scan
+	// at circle 0 and the result is simply "the lowest circle with one anywhere") and, when the auto-advance
+	// toggle is on, set_spells after a learn empties the circle being read (`from` = that circle, which is
+	// exactly "upward, then wrap" - the same scan one step later). nullopt when nothing anywhere is
+	// learnable; a caller then leaves the circle untouched.
+	[[nodiscard]] static std::optional<int> next_learnable_circle(const std::vector<spell_book_entry>& spells,
+	                                                              int from);
 
 #ifdef DEF_CLAUDE_TESTING
 	[[nodiscard]] const std::vector<std::string>& dev_page_items(int page) const;
@@ -191,6 +280,7 @@ private:
 	int m_top_y = 0; // the page's scrolled content top (row i sits at m_top_y + i * m_row_height)
 	int m_hover_row = -1;
 	int m_selected_index = -1; // the armed row, as an index into m_spells (survives a circle change)
+	bool m_studying = false;   // study mode (begin_study); never left in place - the screen re-mints the book
 
 	// measured once at open
 	int m_row_height = 0;
@@ -202,6 +292,14 @@ private:
 	rect m_circle_cells[circle_count]{};
 	int m_hover_circle = -1;
 	int m_pressed_circle = -1;
+
+	// STUDY MODE: the auto-advance toggle (magic-shop.md 5c.1, PM amendment 2026-09-15) - drawn and hit
+	// tested only while m_studying, so a normal book never shows or reports it. Its own value IS the
+	// setting: begin_study seeds it from the player's persisted game_settings choice and every click fires
+	// on_set_study_auto_advance so the screen can persist the new one; there is no separate bool to drift
+	// out of step with it.
+	toggle m_study_toggle;
+	int m_study_toggle_row_height = 0; // measured once at open, beside the other row metrics
 
 	// The tooltip's dwell: a row's tooltip appears only once the cursor has RESTED on it, so tooltips do
 	// not strobe as the mouse crosses the list.

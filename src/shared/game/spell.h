@@ -362,10 +362,23 @@ enum class spell_hit_result : std::uint8_t
 
 // The result carried by spell_learned. Learning is PERMANENT: this message NEVER revokes
 // (design/plans/spells.md 4.17). Castability is derived as `learned AND int >= required_int`.
+//
+// GROWN ADDITIVELY for the Wizard Tower magic shop (design/plans/completed/magic-shop.md sect. 7), the way the cast
+// notices were split on 2026-09-09: `learned` and `refused` keep their values, so a reader that only knows
+// those two still reads every message truthfully. The shop's learn gate answers the FIRST failure in the
+// order world_runtime::spell_learn_gate pins, and `refused` survives as the answer to a refusal no code
+// below names - today only a server-side persistence fault after every gate passed.
 enum class spell_learn_result : std::uint8_t
 {
 	learned = 0,
-	refused = 1, // refused AT LEARN TIME (INT, level, gold, already known)
+	refused = 1,         // refused for a reason no narrower code names (a persistence fault)
+	not_enough_gold = 2, // the carried gold is below spells.learn_cost
+	int_too_low = 3,     // INT below spells.required_int, read exactly as the cast gate reads it
+	spirit_too_low = 4,  // SPI below spells.required_spirit
+	already_known = 5,   // the spell is already in the character's book
+	not_for_sale = 6,    // spells.buyable = 0 (a reward-only spell)
+	not_available = 7,   // no spell shop open with that NPC, out of range, or the shop does not list it
+	level_too_low = 8,   // RESERVED - required_level is neither shown nor gated in v1, so never sent
 };
 
 } // namespace hb::shared::game

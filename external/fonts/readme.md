@@ -22,6 +22,8 @@ step if a font is ever updated or added.
 | `MaterialIconsOutlined-Regular.ttf` | `fonts/material_icons_outlined.ttf` | Apache 2.0 |
 | `MaterialIconsOutlined-Regular.otf` | *(not shipped - see below)* | Apache 2.0 |
 | `Noto-COLRv1-noflags.ttf` | `fonts/noto_emoji_colr.ttf` | OFL 1.1 |
+| `black_chancery.ttf` | `fonts/black_chancery.ttf` | Public domain (stated in the font's own name table) |
+| `avqest.ttf` | `fonts/avqest.ttf` | Freeware - no licence text from the author exists here; accepted on the directories' freeware listing by the user, 2026-09-15 |
 
 ## The colour emoji face
 
@@ -48,7 +50,8 @@ is a shipping-format choice, not a technical necessity.
 
 ## Licences
 
-`open-sans-OFL.txt`, `material-icons-Apache-2.0.txt` and `noto-emoji-OFL.txt` are read by
+`open-sans-OFL.txt`, `material-icons-Apache-2.0.txt`, `noto-emoji-OFL.txt`,
+`black-chancery-public-domain.txt` and `avqest-freeware.txt` are read by
 `src/tools/scripts/gen_third_party_notices.py`, which compiles every vendored licence into
 `stage/client/licenses/THIRD-PARTY-NOTICES.txt`. They live here rather than under
 `stage/client/licenses/` because everything in `stage/client` DEPLOYS: these are the generator's

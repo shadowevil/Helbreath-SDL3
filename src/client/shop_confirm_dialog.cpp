@@ -42,12 +42,20 @@ shop_confirm_dialog::shop_confirm_dialog(shop_confirm_spec spec, std::function<v
 	center_in(640, 480);              // re-centred to the live window in on_open
 }
 
+bool shop_confirm_dialog::has_item_box() const
+{
+	return m_spec.subject_name.empty(); // an item-less subject (a spell) has no art to box
+}
+
 void shop_confirm_dialog::on_open(screen_context& ctx)
 {
 	const int prompt_h = ctx.dialog_font_regular.get_line_height();
 	const int label_h = ctx.dialog_font_label.get_line_height();
 	int h = pad + prompt_h + gap;      // top pad + prompt
-	h += shop_item_box + gap;          // item box
+	if (has_item_box())
+	{
+		h += shop_item_box + gap;      // item box
+	}
 	h += label_h + gap;                // item name
 	h += (label_h + 2 * price_pad) + gap; // the price box
 	if (m_spec.show_skip)
@@ -70,8 +78,15 @@ void shop_confirm_dialog::layout_page(int /*page*/, const rect& area, int /*top_
 	const int prompt_h = ctx.dialog_font_regular.get_line_height();
 	const int label_h = ctx.dialog_font_label.get_line_height();
 	int y = area.y + pad + prompt_h + gap; // below the prompt
-	m_item_box = rect{area.x + (area.width - shop_item_box) / 2, y, shop_item_box, shop_item_box};
-	y += shop_item_box + gap;                    // below the item box (name draws here)
+	if (has_item_box())
+	{
+		m_item_box = rect{area.x + (area.width - shop_item_box) / 2, y, shop_item_box, shop_item_box};
+		y += shop_item_box + gap;                // below the item box (name draws here)
+	}
+	else
+	{
+		m_item_box = rect{area.x, y, 0, 0};      // no art: the name draws straight below the prompt
+	}
 	y += label_h + gap;                          // below the name (price box draws here)
 	y += (label_h + 2 * price_pad) + gap;        // below the price box
 	if (m_spec.show_skip)
@@ -91,10 +106,18 @@ void shop_confirm_dialog::render_contents(renderer& target, int /*page*/, const 
 
 	body.draw_text_centered(target, m_spec.prompt, area.x, area.width, area.y + pad, ui_colors::panel_body);
 
-	draw_shop_item_icon(target, ctx, m_item_box, m_spec.item, m_spec.wearer_sex);
+	const bool boxed = has_item_box();
+	if (boxed)
+	{
+		draw_shop_item_icon(target, ctx, m_item_box, m_spec.item, m_spec.wearer_sex);
+	}
 
-	const int name_y = m_item_box.y + m_item_box.height + gap;
-	if (!m_spec.item.name.empty())
+	const int name_y = boxed ? m_item_box.y + m_item_box.height + gap : m_item_box.y;
+	if (!boxed)
+	{
+		label.draw_text_centered(target, m_spec.subject_name, area.x, area.width, name_y, name_color);
+	}
+	else if (!m_spec.item.name.empty())
 	{
 		label.draw_text_centered(target, item_display_name(ctx, m_spec.item), area.x, area.width, name_y,
 		                         name_color);

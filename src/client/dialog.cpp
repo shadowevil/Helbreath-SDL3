@@ -256,6 +256,20 @@ void dialog::set_content_size(int content_w, int content_h, screen_context& ctx)
 	         content_h + top_h + header_to_content_gap + bottom + content_bottom_gap);
 }
 
+int dialog::title_content_width(screen_context& ctx) const
+{
+	if (m_title.empty() || header_kind() != 2 || !draws_content_box_chrome())
+	{
+		return 0; // no header-2 plate to carry a title, so the title asks nothing of the width
+	}
+	sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
+	const int panel = content_box_title_panel_width(kit, ctx.dialog_font_title, m_title);
+	// undo set_content_size's own overhead, so the answer is directly comparable with the content widths a
+	// window measures its body from (the same `side` slice that function reads)
+	const int side = kit.get_frame(ui_widgets::cb_thick_l).logical_width();
+	return std::max(0, panel - (2 * side + content_side_pad + content_right_pad));
+}
+
 void dialog::render_background(renderer& target, screen_context& ctx)
 {
 	// the default panel: the content-box chrome (border + fill + header + title). A window with its own art
@@ -267,6 +281,13 @@ void dialog::render_background(renderer& target, screen_context& ctx)
 	style.thick_frame = true;
 	style.header = header;
 	style.show_label = header == 2; // only the bar header carries the 3-slice title plate
+	// THE PLATE STRETCHES TO THE TITLE (content_box.h). A plate at a fixed share of the panel width clipped
+	// every long title - the spell book studying at a teacher names that teacher - and clipped invisibly,
+	// because the dark title ink vanishes into the header bar the moment it leaves the parchment.
+	if (style.show_label)
+	{
+		style.label_min_width = content_box_title_plate_width(kit, ctx.dialog_font_title, m_title);
+	}
 	style.bottom_ornament = false;
 	style.close_button = shows_close_button();
 	style.close_disabled = !can_close();
@@ -495,15 +516,24 @@ bool dialog::handle_event(const event& incoming_raw, screen_context& ctx)
 	{
 		if (incoming.button == mouse_button::right)
 		{
-			if (!m_panel.contains(incoming.x, incoming.y))
+			// the title band hangs ABOVE the panel (compute_layout) and is what a player reads as the title
+			// bar - a chrome window's own panel only overlaps its bottom sliver, so testing m_panel alone
+			// silently dropped a right-press on the rest of the strip. Treat the band as part of the window
+			// here, the same as the drag-start test already does (m_title_band.contains(...) ||
+			// m_panel.contains(...) below).
+			const bool over_title_band = m_title_band.contains(incoming.x, incoming.y);
+			if (!over_title_band && !m_panel.contains(incoming.x, incoming.y))
 			{
-				return false; // a right-press outside the panel is not ours
+				return false; // outside the panel AND the title band: not ours, fall through to the world
 			}
 			// the page gets first refusal (the inventory closes + cancels its drag here) - but only over the
 			// VISIBLE scrolled content, so a right-press on the border/whitespace over a scrolled-out control
 			// closes the window (its intended behaviour) instead of reaching that hidden control; otherwise a
-			// right-press on any dismissable window's whitespace closes it, the same as its close button.
-			if (press_reaches_page(incoming))
+			// right-press on any dismissable window's whitespace closes it, the same as its close button. The
+			// title band never asks the page at all - nothing scrolled lives above the panel - so a
+			// right-press anywhere on the band is whitespace by definition and goes straight to the close
+			// check below, same as whitespace inside the panel.
+			if (!over_title_band && press_reaches_page(incoming))
 			{
 				return true;
 			}
@@ -511,7 +541,7 @@ bool dialog::handle_event(const event& incoming_raw, screen_context& ctx)
 			{
 				request_close();
 			}
-			return true; // consume the right-press inside the panel either way
+			return true; // consume the right-press inside the panel or the title band either way
 		}
 		if (incoming.button == mouse_button::middle)
 		{

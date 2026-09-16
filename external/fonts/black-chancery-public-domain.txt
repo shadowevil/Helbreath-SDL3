@@ -1,0 +1,10 @@
+Black Chancery - public domain
+
+The font carries its licence in its own name table. The copyright record of
+external/fonts/black_chancery.ttf (version "Altsys Metamorphosis:4/30/93") reads:
+
+    From Doug Miles' Black Chancery bitmap font. Outlines by Earl Allen & Doug Miles. Public domain.
+
+No separate licence file accompanies the font. Its authors placed it in the public domain, so no
+conditions attach to its use, modification or redistribution. This notice is kept so the authors
+are credited.

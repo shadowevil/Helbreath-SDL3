@@ -16,6 +16,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <string>
+#include <string_view>
 #include <utility>
 
 namespace hb::client
@@ -200,18 +202,32 @@ void npc_dialogue_bar::refresh_content()
 	{
 		for (const hb::shared::net::npc_offering_row& offering : content.offerings_of(m_creature_id))
 		{
-			// talk and shop are the functional offering kinds; the rest (quest) stay hidden until their
-			// slices land, rather than showing dead buttons. (offering_kind::repair is retired - repair is
-			// a SHOP capability flag now, design/plans/shop-dialog.md.)
+			// talk, shop and spell_shop are the functional offering kinds; the rest (quest) stay hidden
+			// until their slices land, rather than showing dead buttons. (offering_kind::repair is retired -
+			// repair is a SHOP capability flag now, design/plans/shop-dialog.md.) A spell shop opens the
+			// player's own spell book in its study mode (design/plans/completed/magic-shop.md sect. 5c.1).
 			const auto kind = static_cast<hb::shared::game::offering_kind>(offering.kind);
-			if (kind != hb::shared::game::offering_kind::talk && kind != hb::shared::game::offering_kind::shop)
+			std::string_view label_id;
+			switch (kind)
+			{
+			case hb::shared::game::offering_kind::talk:
+				label_id = "npc.action.talk";
+				break;
+			case hb::shared::game::offering_kind::shop:
+				label_id = "npc.action.shop";
+				break;
+			case hb::shared::game::offering_kind::spell_shop:
+				label_id = "npc.action.spell_shop";
+				break;
+			default:
+				break;
+			}
+			if (label_id.empty())
 			{
 				continue;
 			}
 			bar_button button;
-			button.label = std::string(lang::get(kind == hb::shared::game::offering_kind::shop
-			                                         ? "npc.action.shop"
-			                                         : "npc.action.talk"));
+			button.label = std::string(lang::get(label_id));
 			button.action = button_action::offering;
 			button.id = offering.id;
 			specs.push_back(std::move(button));

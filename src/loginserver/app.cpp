@@ -10,17 +10,19 @@
 #include "shared/net/ports.h"
 #include "shared/net/protocol.h"
 #include "shared/net/tcp_socket.h"
+#include "shared/net/timing.h"
 #include "shared/util/claude_testing.h"
 #include "shared/util/config.h"
 #include "shared/util/log.h"
 #include "shared/util/password.h"
+#include "shared/util/precise_sleep.h"
+#include "shared/util/self_test.h"
 #include "shared/util/version.h"
 
 #include <array>
 #include <chrono>
 #include <filesystem>
 #include <string>
-#include <thread>
 #include <variant>
 #include <vector>
 
@@ -132,6 +134,58 @@ hb::shared::net::enter_game_response handle_enter_game(account_service& accounts
 	return response;
 }
 
+// One login-port connection: an accepted socket that may or may not have delivered its first complete
+// request yet. accepted_at_seconds and first_request_received back the fixed accept-to-first-request
+// deadline (login_client_timed_out) - see shared/net/timing.h's login_first_request_deadline_seconds for
+// why this exists at all.
+struct login_client_session
+{
+	hb::shared::net::connection conn;
+	double accepted_at_seconds = 0.0;
+	bool first_request_received = false;
+};
+
+// Pure predicate behind the login server's fixed accept-to-first-request deadline - mirrors the world
+// server's world_runtime::pre_entry_timed_out (same shape, same reason: an accepted socket that opens and
+// sends nothing, or trickles bytes to stay open, otherwise sits in the connection list forever). True once
+// `now` is more than `timeout_seconds` past `accepted_at_seconds` for a connection that has not yet
+// delivered a complete request. Always false once first_request_received is true, no matter how much time
+// has passed - receipt alone retires the deadline; what the request turned out to contain is dispatch's
+// business, not this predicate's.
+[[nodiscard]] bool login_client_timed_out(bool first_request_received, double accepted_at_seconds, double now,
+                                          double timeout_seconds)
+{
+	return !first_request_received && (now - accepted_at_seconds) > timeout_seconds;
+}
+
+#ifdef DEF_CLAUDE_TESTING
+// Pins login_client_timed_out's boundary with plain doubles, no socket needed: not yet due at accept, not
+// yet due exactly at the deadline (strictly greater, not equal), due one moment past it, and never due once
+// a first request has landed no matter how stale the accept stamp is left. Run at every debug-build
+// startup, right after the password self-test below - both are fail-fast checks the server refuses to
+// start without.
+bool self_test_login_client_timeout()
+{
+	hb::shared::util::self_test_checks check;
+
+	constexpr double accepted = 100.0;
+	constexpr double timeout = 20.0;
+
+	check(!login_client_timed_out(false, accepted, accepted, timeout),
+	      "login pre-request timeout: the instant of accept is never timed out");
+	check(!login_client_timed_out(false, accepted, accepted + timeout, timeout),
+	      "login pre-request timeout: exactly at the deadline is not yet past it (strictly greater, not "
+	      "equal)");
+	check(login_client_timed_out(false, accepted, accepted + timeout + 0.001, timeout),
+	      "login pre-request timeout: one moment past the deadline is timed out");
+	check(!login_client_timed_out(true, accepted, accepted + 10'000.0, timeout),
+	      "login pre-request timeout: a connection whose first request has landed is never timed out, no "
+	      "matter how stale the accept stamp is left");
+
+	return check.ok();
+}
+#endif
+
 void dispatch(hb::shared::net::connection& client, const hb::shared::net::message& received,
               account_service& accounts, world_link& world, const std::string& world_host,
               std::uint16_t world_port, hb::shared::net::cache_service& cache)
@@ -222,6 +276,14 @@ int run(int argc, char** argv)
 		return 1;
 	}
 
+#ifdef DEF_CLAUDE_TESTING
+	if (!self_test_login_client_timeout())
+	{
+		log::error("login pre-request timeout self-test failed - refusing to start");
+		return 1;
+	}
+#endif
+
 	const nlohmann::json config = hb::shared::config::load_or_create("loginserver.json", default_config());
 	const auto pepper = config.at("password_pepper").get<std::string>();
 	const auto max_connections = config.at("max_connections").get<std::size_t>();
@@ -293,7 +355,7 @@ int run(int argc, char** argv)
 	// for the future listen-on-address support, but is not echoed as if honored
 	log::info("login server listening on port {}", port);
 
-	std::vector<hb::shared::net::connection> clients;
+	std::vector<login_client_session> clients;
 	std::vector<hb::shared::net::message> received;
 	const auto started = std::chrono::steady_clock::now();
 
@@ -301,6 +363,10 @@ int run(int argc, char** argv)
 	while (running)
 	{
 		const auto tick_start = std::chrono::steady_clock::now();
+		// Seconds since process start - not wall-clock, but the only thing accepted_at_seconds /
+		// login_client_timed_out ever do with it is subtract two of these, so the reference point does not
+		// matter. Mirrors run_seconds' own use of (tick_start - started) just below.
+		const double tick_now_seconds = std::chrono::duration<double>(tick_start - started).count();
 
 		for (int i = 0; i < max_accepts_per_tick; ++i)
 		{
@@ -315,21 +381,44 @@ int run(int argc, char** argv)
 				incoming.close();
 				continue;
 			}
-			clients.emplace_back(std::move(incoming));
+			clients.push_back(login_client_session{hb::shared::net::connection(std::move(incoming))});
+			// stamps the fixed accept-to-first-request deadline now, not at its 0.0 default - see
+			// login_client_session::accepted_at_seconds and login_first_request_deadline_seconds.
+			clients.back().accepted_at_seconds = tick_now_seconds;
 			log::info("client connected ({} active)", clients.size());
 		}
 
 		for (auto client = clients.begin(); client != clients.end();)
 		{
 			received.clear();
-			const bool alive = client->pump_receive(received);
+			const bool alive = client->conn.pump_receive(received);
+			if (!client->first_request_received && !received.empty())
+			{
+				// Marked the instant a complete frame arrives, before the deadline below is evaluated - so
+				// a first request landing in the same tick the fixed deadline trips still counts, the same
+				// race the world server's equivalent peek avoids (world_runtime.cpp's service_clients).
+				client->first_request_received = true;
+			}
 			for (const auto& incoming : received)
 			{
-				dispatch(*client, incoming, accounts, world, world_address, world_game_port, login_cache);
+				dispatch(client->conn, incoming, accounts, world, world_address, world_game_port, login_cache);
 			}
-			if (!alive || !client->flush())
+			bool timed_out = false;
+			if (login_client_timed_out(client->first_request_received, client->accepted_at_seconds,
+			                           tick_now_seconds, hb::shared::net::login_first_request_deadline_seconds))
 			{
-				client->close();
+				// NAMELESS ON PURPOSE FOR NOW: same limitation as the world server's equivalent warning -
+				// tcp_socket exposes no remote-address accessor today. Queued for dev-06-network
+				// (design/plans/network-dual-connection.md 3.11); the open-connection count is fine for now
+				// (PM ruling, 2026-09-15).
+				log::warning("login: closing pre-request connection - no complete request within {:.0f}s of "
+				             "connecting ({} connection(s) open)",
+				             hb::shared::net::login_first_request_deadline_seconds, clients.size());
+				timed_out = true;
+			}
+			if (!alive || !client->conn.flush() || timed_out)
+			{
+				client->conn.close();
 				client = clients.erase(client);
 				log::info("client disconnected ({} active)", clients.size());
 				continue;
@@ -337,13 +426,12 @@ int run(int argc, char** argv)
 			++client;
 		}
 
-		if (run_seconds > 0.0 &&
-		    std::chrono::duration<double>(tick_start - started).count() >= run_seconds)
+		if (run_seconds > 0.0 && tick_now_seconds >= run_seconds)
 		{
 			running = false;
 			continue;
 		}
-		std::this_thread::sleep_until(tick_start + tick_interval);
+		hb::shared::util::precise_sleep_until(tick_start + tick_interval);
 	}
 
 	log::info("login server shutting down ({} client(s) open)", clients.size());

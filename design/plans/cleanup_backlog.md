@@ -131,9 +131,11 @@ If more is wanted after the self-tests: **ground fields (1,014 lines)**, then **
 `apply_spell_beat` and `apply_field_cell_tick` share the tile/strike key packers and the whole
 diagnostic vocabulary.
 
-**Risk to state plainly:** a split is compile-checked, not behaviour-checked. The 401 self-test checks
+**Risk to state plainly:** a split is compile-checked, not behaviour-checked. The self-test checks
 cover the pure rules, not the wiring - a beat schedule assembled in a different translation unit still
-passes all 401.
+passes every one of them. (This paragraph used to quote a count of 401 as though it were a live figure;
+nothing counts checks - `world_self_test_verify.ps1` only greps for FAIL and PASSED - so the number was
+never a guard, and the file has grown well past it. Corrected 2026-09-15.)
 
 ### 3b. `in_game_screen.cpp` - start with the spell client, NOT the testing block
 
@@ -439,8 +441,9 @@ Everything below is client-side or a standing question. Nothing here blocks anyt
   just a fresh one.
 - **A round-trip self-test**: `parse_combat_config(default_config()["combat"])` must equal a
   default-constructed `combat_config` field by field. That is item 2a caught mechanically. It was
-  deliberately NOT landed in wave 1 because it moves the self-test count off 401, which is the guard on
-  the split that shipped in the same wave. Land it next, and re-baseline the count in one step.
+  deliberately NOT landed in wave 1 because it was thought to move the self-test count off the 401 that
+  guarded the split shipping in the same wave. That guard was imaginary - no script has ever counted
+  checks - so there is nothing to re-baseline: land it whenever (corrected 2026-09-15).
 - **Two `static_assert`s in `tile_geometry.h`** making the `tiles_per_sheet <= max_frames` convention
   true instead of documented. The margin is currently zero - they are equal.
 - **`spawn_npcs` should stop reading `spawned_creatures.dead`** (see section 11). One deletion, and it

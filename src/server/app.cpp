@@ -9,6 +9,7 @@
 #include "pending_entries.h"
 #include "shop_service.h"
 #include "spell_service.h"
+#include "spell_shop_service.h"
 #include "sky_service.h"
 #include "world_runtime.h"
 
@@ -434,6 +435,28 @@ bool run_self_test(const map_service& maps, const spell_service& spells)
 	// finds a tile, just a needlessly distant one, which reads as a quirk of the spell.
 	check(world_runtime::self_test_summon_placement_search(), "summon free-tile placement search");
 
+	// TWO PLAYERS MUST NEVER OCCUPY THE SAME TILE (the user, 2026-09-15: measured against a burst of
+	// logins - 1000 fresh characters landed on just 26 tiles of one row, ~38 to a tile, because the
+	// starting map's single initial point is shared by every fresh character and nothing checked who was
+	// already standing there). resolve_landing_tile is the rule every placement path now shares - world
+	// entry, warp/teleport/revive/recall arrival, standing up in place - so this pins the shared search
+	// rather than any one caller: land where asked if free, the nearest free tile within radius if not,
+	// refuse only if the radius has nothing free either. The packed-row case is pinned against the
+	// MEASURED shape of the incident, not a single occupied tile, because that is the case a search that
+	// only checked the one destination tile would still fail.
+	check(world_runtime::self_test_landing_tile_search(), "player landing-tile occupancy fallback search");
+
+	// A SOCKET THAT NEVER ENTERS HAD NO TIMEOUT (found 2026-09-15): the pre-entry branch of service_clients
+	// had no deadline at all, so an accepted world connection that never sent a valid world_enter_request
+	// sat in m_clients forever - invisible to population() too, since that only counts entered sessions.
+	// pre_entry_timed_out is the pure boundary check behind the fix; pinned here because it must refuse to
+	// fire before the deadline (and exactly AT it), refuse to fire once a world_enter_request has landed no
+	// matter how stale the accept stamp is left, and - reworked 2026-09-15 from an idle-reset design to this
+	// FIXED one at the user's direction - refuse to let any OTHER traffic push the deadline out at all: a
+	// socket trickling a byte every 19s stayed open forever under the idle-reset version, which is exactly
+	// the gap this fix exists to close.
+	check(world_runtime::self_test_pre_entry_timeout(), "pre-entry connection watchdog boundary");
+
 	// SAFE ATTACK MODE'S SELF-SKIP, which shipped testing the wrong question. It asked whether the SPELL
 	// was categorised offensive; the question that matters is whether the OUTCOME can hurt the caster.
 	// Cancellation is offensive (stripping an enemy's wards must go through attack_permission_of) and its
@@ -506,6 +529,14 @@ bool run_self_test(const map_service& maps, const spell_service& spells)
 	// told 200 INT was not enough. The ORDER is pinned as hard as the verdicts because one code fits on
 	// the wire: when a character fails two requirements, the order is the whole of what they are told.
 	check(world_runtime::self_test_stat_gate_notice(), "spell cast stat gate notices and their order");
+
+	// THE MAGIC SHOP'S LEARN GATE (design/plans/completed/magic-shop.md sect. 8). Like the cast gate above it is a
+	// self-test about which sentence a player reads: the wire carries one spell_learn_result, so when a
+	// learn fails several gates the ORDER is the message, and stats-before-gold is a decision. spirit_too_low
+	// cannot be reached with today's data at all (Resurrection, the only spirit-gated spell, is not for sale
+	// and stops at gate 3), so this is where that refusal is covered.
+	check(world_runtime::self_test_spell_learn_gate(), "magic shop learn gate refusals and their order");
+	check(world_runtime::self_test_spell_shop_wire(), "magic shop messages: sizes, round trips and the row cap");
 
 	// THE SUMMON'S HEEL AND ITS LEASH ANCHOR (user, 2026-09-08). A pet that follows *approximately* right
 	// is the worst failure mode there is: a heel off by one reads as "it follows a bit close", and a path
@@ -685,6 +716,14 @@ int run(int argc, char** argv)
 	{
 		return 1;
 	}
+
+	// Load the spell shops (world.db 0118; design/plans/completed/magic-shop.md sect. 6). AFTER the spell catalog,
+	// because a listing naming a spell the catalog lacks is dropped here rather than offered.
+	spell_shop_service spell_shops;
+	if (!spell_shops.load(world, spells))
+	{
+		return 1;
+	}
 	const auto spawn = maps.resolve_spawn(hb::shared::game::starting_map_name,
 	                                      hb::shared::game::position_use_initial_point,
 	                                      hb::shared::game::position_use_initial_point,
@@ -757,8 +796,8 @@ int run(int argc, char** argv)
 	// outlives the runtime and its destructor gets the final flush even on an early return.
 	chat_log chat(parse_chat_log_config(config.value("chat_log", nlohmann::json::object())));
 
-	world_runtime runtime(player, gamedata, world, maps, creatures, items, dialogue, shops, spells, sky,
-	                      chat, combat, leveling, ground, interserver_port, game_port, max_players);
+	world_runtime runtime(player, gamedata, world, maps, creatures, items, dialogue, shops, spells, spell_shops,
+	                      sky, chat, combat, leveling, ground, interserver_port, game_port, max_players);
 	const int code = runtime.run(run_seconds);
 
 	hb::shared::net::tcp_socket::shutdown();

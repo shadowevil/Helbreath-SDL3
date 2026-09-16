@@ -14,13 +14,18 @@ struct screen_context;
 // What a shop confirm shows: a title (header plate), a one-line prompt, the item (its box + name), the gold
 // price to charge, and whether to show the "skip this dialog" checkbox (the sell path only). The buy-back
 // path reuses the same modal with show_skip = false.
+//
+// A SUBJECT WITH NO ITEM ART - a spell at the magic shop (design/plans/completed/magic-shop.md sect. 9) - sets
+// subject_name instead: the confirm then draws that name where the item's name sits, draws no item box, and
+// ignores `item`. One modal for both, so the chrome, the price box and the Yes / No row stay one draw.
 struct shop_confirm_spec
 {
 	std::string title;
 	std::string prompt;
 	panel_item item;
+	std::string subject_name; // non-empty = an item-less subject (a spell): drawn in place of item + box
 	int wearer_sex = 0;
-	int price = 0;          // the gold amount (a sale value, or the buy-back price)
+	int price = 0;          // the gold amount (a sale value, the buy-back price, or a spell's learn cost)
 	bool show_skip = false; // draw the "skip this dialog" checkbox
 };
 
@@ -45,6 +50,9 @@ protected:
 #endif
 
 private:
+	// Whether the subject is an item with art (the item box draws) or an item-less subject (a spell).
+	[[nodiscard]] bool has_item_box() const;
+
 	shop_confirm_spec m_spec;
 	std::function<void(bool, bool)> m_on_result;
 	int m_content_h = 150; // fitted in on_open; drives page_content_height + the panel size

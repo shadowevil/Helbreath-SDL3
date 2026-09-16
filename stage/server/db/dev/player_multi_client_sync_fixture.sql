@@ -175,13 +175,18 @@
 -- position through:
 --   - REVIVE warps to the home map's initial point (both towns are active in world.db, so it
 --     resolves for real - there is no fallback to 'default' to save us).
---   - ESCAPE / RECALL warps to a RANDOM one of the home town's spawn points (5 each for aresden and
---     elvine), so it also scatters within the town.
+--   - THE RECALL SPELL warps to a RANDOM one of the home town's spawn points (5 each for aresden and
+--     elvine), so it also scatters within the town. This is recall_player(), the same function the
+--     Escape key used to call directly before Escape was retired to cancel-only this branch
+--     (design/plans/spells.md 4.50 item 6) - reaching this path now needs casting Recall, which none
+--     of the eight SyncProbes currently know (see player_recall_spell_fixture.sql for how a character
+--     is granted it).
 --   - LOGGING OUT WHILE DEAD persists the revive destination directly (save_player writes the state
 --     the character will revive INTO, never a death state).
--- Consequence for this fixture: SyncProbe1..6 leave 'default' permanently the first time they die or
--- press Escape, and re-running this file will NOT bring them back - its position insert is guarded by
--- NOT EXISTS and the row already exists. Use the RE-PARK block below between test runs.
+-- Consequence for this fixture: SyncProbe1..6 leave 'default' permanently the first time they die -
+-- currently the only one of these three paths reachable without a spell grant - and re-running this
+-- file will NOT bring them back - its position insert is guarded by NOT EXISTS and the row already
+-- exists. Use the RE-PARK block below between test runs.
 --
 -- SyncProbe7 and SyncProbe8 are the exception and that is worth exploiting: a traveler's home IS the
 -- starting map, so their death/revive cycle lands them back on 'default' at the same (134,37) this
@@ -255,7 +260,7 @@
 -- repairs a hand-edited faction on a touched one. It does NOT repair position, gear or the criminal
 -- count - see the re-park block below for those.
 --
--- TO RE-PARK THEM BETWEEN TEST RUNS - after a death, an Escape recall or a brand has scattered or
+-- TO RE-PARK THEM BETWEEN TEST RUNS - after a death, a Recall-spell cast or a brand has scattered or
 -- marked them. Run it with the eight OUT of the world, or their next save will overwrite it. (-1,-1)
 -- is the use-initial-point sentinel, the same value this file writes, so it re-resolves to 'default'
 -- (134,37) rather than pinning a hard-coded tile:

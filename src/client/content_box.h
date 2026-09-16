@@ -19,6 +19,15 @@ struct content_box_style
 	bool thick_frame = false; // false = thin border, true = thick border
 	int header = 0;           // 0 = none, 1 = header type 1 (ornate), 2 = header type 2 (bar)
 	bool show_label = false;  // header type 2's optional 3-slice label plate
+	// The narrowest header-2 label plate this box may draw, in logical px; 0 leaves the plate at its default
+	// share of the panel width. A caller that puts a TITLE on the plate passes
+	// content_box_title_plate_width(), so the plate STRETCHES to its text instead of letting the ink run off
+	// the parchment - where the dark title colour reads as a CLIPPED word against the header bar rather than
+	// as overflow. A stretched plate stops short of the header's own end caps; a title too long even for
+	// that is shrunk by draw_content_box_title, and a window that can size itself instead widens its panel
+	// (content_box_title_panel_width). The plate is 9-slice art, so stretching it is composition of the
+	// baked slices, never draw-scaling of a bitmap.
+	int label_min_width = 0;
 	bool bottom_ornament = true;
 	bool close_button = false;   // replace the top-right corner ornament with an actionable close button
 	bool close_disabled = false; // draw the close button greyed out and treat it as non-actionable
@@ -46,8 +55,19 @@ void draw_content_box_close_button(renderer& target, sprite& box, const rect& ar
                                    const content_box_style& style);
 
 // The rect of the header's label plate for a box drawn at `area` - so a caller can center a title on
-// it. Only meaningful when the box is drawn with header = 2 and show_label = true.
-[[nodiscard]] rect content_box_label_rect(sprite& box, const rect& area);
+// it. Only meaningful when the box is drawn with header = 2 and show_label = true. `label_min_width` is
+// the same floor the box was drawn with (content_box_style::label_min_width); pass 0 for the default plate.
+[[nodiscard]] rect content_box_label_rect(sprite& box, const rect& area, int label_min_width = 0);
+
+// The label plate `title` needs: the text, the plate's two decorative caps and a margin either side, all
+// measured from the baked slices. Hand it to content_box_style::label_min_width so draw_content_box
+// stretches the plate to the title it is about to carry. 0 for an empty title.
+[[nodiscard]] int content_box_title_plate_width(sprite& box, font& title_font, std::string_view title);
+
+// The PANEL width that plate needs to reach its full size - the plate plus the header's two end caps, which
+// a stretched plate stops short of. A window that sizes itself to its content asks this so its own title is
+// one of the things it fits (dialog::title_content_width). 0 for an empty title.
+[[nodiscard]] int content_box_title_panel_width(sprite& box, font& title_font, std::string_view title);
 
 // Draws just the 3-slice header label plate into `plate` (left/right blit 1:1, middle stretches) - for
 // a standalone title plate with no header bar. content_box_label_height() gives the plate's art height.
@@ -56,6 +76,12 @@ void draw_content_box_label(renderer& target, sprite& box, const rect& plate);
 
 // Draws `title` centered on the box's header-2 label plate, in the dark title ink. Convenience over
 // content_box_label_rect for the screens that put a title on a dialog header.
+//
+// It sizes the plate with content_box_title_plate_width itself, so it lands where draw_content_box put a
+// plate drawn with the SAME floor in content_box_style::label_min_width. A caller that does not set that
+// field simply keeps the narrow plate: both plate and text centre on the panel, so the title still draws
+// exactly where it always did. A title too wide even for a fully stretched plate is SHRUNK to fit, the
+// same last resort draw_content_box_header1_title takes.
 void draw_content_box_title(renderer& target, sprite& box, const rect& area, font& title_font,
                             std::string_view title);
 

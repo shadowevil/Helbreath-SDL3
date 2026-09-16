@@ -702,8 +702,11 @@ void character_select_screen::render_delete_confirm(renderer& target)
 {
 	sprite& box = m_context.ui_widgets[ui_widgets::content_box];
 	const rect area = delete_area;
+	// the plate stretches to the title it is about to carry (content_box.h), so a long one is never clipped
 	draw_content_box(target, box, area,
 	                 content_box_style{.thick_frame = true, .header = 2, .show_label = true,
+	                                   .label_min_width = content_box_title_plate_width(
+	                                       box, m_context.font_title, lang::get("charselect.delete_title")),
 	                                   .bottom_ornament = false});
 
 	// title on the header label plate
@@ -744,8 +747,11 @@ void character_select_screen::render_password_change(renderer& target)
 {
 	sprite& box = m_context.ui_widgets[ui_widgets::content_box];
 	const rect area = password_area;
+	// the plate stretches to the title it is about to carry (content_box.h), so a long one is never clipped
 	draw_content_box(target, box, area,
 	                 content_box_style{.thick_frame = true, .header = 2, .show_label = true,
+	                                   .label_min_width = content_box_title_plate_width(
+	                                       box, m_context.font_title, lang::get("charselect.password_title")),
 	                                   .bottom_ornament = false});
 
 	font& body = m_context.font_regular;

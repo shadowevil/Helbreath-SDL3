@@ -1,5 +1,6 @@
 #include "world_runtime.h"
 
+#include "shared/game/dialogue.h"
 #include "shared/game/spell.h"
 #include "shared/game/spell_magnitude.h"
 #include "shared/net/protocol.h"
@@ -34,10 +35,24 @@
 // symbols into a shared header - which is precisely the cost the other seams were rejected for. A split
 // that pays it buys nothing the four tests do not already have where they stand.
 //
-// A SPLIT IS COMPILE-CHECKED, NOT BEHAVIOUR-CHECKED, so the guard on this file is the CHECK COUNT:
-// world_self_test_verify.ps1 must report exactly the number it reported before the cut. A test that
-// stops being registered fails silently and in the direction of a pass, and the count is the only thing
-// that sees it.
+// WHAT THIS FILE COVERS, by area rather than by a running total (a total goes stale the moment a check
+// is added, and nothing here counts them - see the next paragraph): loot-table rolls and stat-weighted
+// regen; multi-strike/splash footprints and outcome magnitude scaling; the status-effect stack end to
+// end (composition, gating, ticking, immunity, reapply-strongest, what a death sheds) and its wire
+// encoding; movement (step occupancy, speed composition, landing and summon-placement search) and
+// summon behaviour (follow, target inheritance, chase-drop reasons); action gating (self-harm,
+// damage-break and other action-break rules, stat-gate notices, the death action lock and resurrect
+// eligibility); damage composition (output and damage-type models) and the no-damage-zone and
+// status-immunity gates; the magic shop's learn gate and the order it refuses in, and the shop's wire
+// messages (sizes, round trips, the row cap); chat jumble; and the pre-entry connection timeout.
+//
+// A SPLIT IS COMPILE-CHECKED, NOT BEHAVIOUR-CHECKED. That used to be guarded by an exact check count
+// this comment quoted and world_self_test_verify.ps1 was meant to reproduce - it never did (the script
+// only asserts that nothing logged "self-test FAIL" and that the run reported PASSED; see
+// src/tools/scripts/world_self_test_verify.ps1), so the count drifted out of truth the first time a
+// check was added after it was written and nothing noticed. A test that stops being registered still
+// fails silently and in the direction of a pass; catching that means reading this file and
+// app.cpp's run_self_test, not trusting a number in a comment.
 
 namespace hb::server
 {
@@ -1247,6 +1262,144 @@ bool world_runtime::self_test_summon_placement_search()
 	return check.ok();
 }
 
+bool world_runtime::self_test_landing_tile_search()
+{
+	hb::shared::util::self_test_checks check;
+
+	// --- TWO PLAYERS MUST NEVER OCCUPY THE SAME TILE (the user, 2026-09-15) ---
+	//
+	// Driven with synthetic predicates for the same reason self_test_summon_placement_search is: the case
+	// that matters - a fresh character's spawn tile already held by dozens of other players - needs no
+	// real map, database or session, just a predicate that says so. resolve_landing_tile is what world
+	// entry, warp/teleport/revive/recall arrival and standing up in place all now share, so pinning it
+	// here pins the rule everywhere it is used.
+	constexpr int spawn_x = 130;
+	constexpr int spawn_y = 37;
+	constexpr int radius = 30; // tile_recovery_radius_tiles - pinned to the real ceiling, not a stand-in
+	int x = 0;
+	int y = 0;
+
+	// THE COMMON CASE PAYS NO SEARCH AT ALL: an unoccupied tile is handed back exactly as given, not the
+	// first ring around it - resolve_landing_tile must not go looking when there is nothing to find.
+	const auto always_free = [](int, int) { return true; };
+	check(resolve_landing_tile(spawn_x, spawn_y, radius, always_free, x, y) && x == spawn_x && y == spawn_y,
+	      "landing tile: an unoccupied tile is used as-is, no search needed");
+
+	// OCCUPIED: only the spawn tile itself is taken. The search must step off it onto the nearest ring
+	// rather than refuse or, worse, hand the tile out anyway.
+	const auto only_spawn_taken = [](int cx, int cy) { return !(cx == spawn_x && cy == spawn_y); };
+	check(resolve_landing_tile(spawn_x, spawn_y, radius, only_spawn_taken, x, y) &&
+	          !(x == spawn_x && y == spawn_y),
+	      "landing tile: a taken tile is never handed out - the search steps off it");
+	check(std::max(std::abs(x - spawn_x), std::abs(y - spawn_y)) == 1,
+	      "landing tile: the nearest free ring is used, not a further one");
+
+	// BOXED IN: nothing anywhere is free - refuse, the same way an unresolvable spawn already does, rather
+	// than placing a second body on the one tile that IS free (there is none here).
+	const auto nothing_free = [](int, int) { return false; };
+	check(!resolve_landing_tile(spawn_x, spawn_y, radius, nothing_free, x, y),
+	      "landing tile: a fully boxed-in tile is refused rather than handed out anyway");
+
+	// REFUSAL IS BOUNDED AT EXACTLY THE CONFIGURED RADIUS, not "eventually" (the user, 2026-09-15: refusal
+	// happens only when nothing within 30 tiles is free). Free ground exists just past the radius, one
+	// ring out, and a search capped at 30 must still refuse rather than reaching past its own limit for
+	// it. This is what "refuse only after 30" actually pins - the boundary, not merely that a boxed-in
+	// tile is eventually refused.
+	const auto free_just_past_radius = [](int cx, int cy)
+	{ return std::max(std::abs(cx - spawn_x), std::abs(cy - spawn_y)) > radius; };
+	check(!resolve_landing_tile(spawn_x, spawn_y, radius, free_just_past_radius, x, y),
+	      "landing tile: free ground one ring past the radius is never found - the search does not reach "
+	      "past its own limit");
+
+	// THE OTHER HALF OF THE SAME BOUNDARY: free ground exists ONLY at the last ring (30), so finding it
+	// proves the search is not quietly capped SHORT of the configured radius either.
+	const auto free_only_at_last_ring = [](int cx, int cy)
+	{ return std::max(std::abs(cx - spawn_x), std::abs(cy - spawn_y)) == radius; };
+	check(resolve_landing_tile(spawn_x, spawn_y, radius, free_only_at_last_ring, x, y) &&
+	          std::max(std::abs(x - spawn_x), std::abs(y - spawn_y)) == radius,
+	      "landing tile: the search reaches the full 30-tile radius rather than giving up short of it");
+
+	// THE MEASURED SHAPE OF THE BUG, not a hypothetical one (2026-09-15: 1000 fresh characters landed on
+	// 26 tiles of a single row, ~38 to a tile). A several-row-thick packed band around the spawn tile - not
+	// just the one tile - must be stepped clear of; a fix that only checked the single destination tile
+	// would pass every case above and still stack players one row over.
+	constexpr int band_half_height = 3; // rows spawn_y-3..spawn_y+3 are all taken, mirroring the cluster
+	constexpr int band_x_min = 119;
+	constexpr int band_x_max = 144; // the reported column span (26 tiles)
+	const auto packed_band = [](int cx, int cy)
+	{
+		const bool in_row_band = cy >= spawn_y - band_half_height && cy <= spawn_y + band_half_height;
+		const bool in_column_span = cx >= band_x_min && cx <= band_x_max;
+		return !(in_row_band && in_column_span);
+	};
+	check(resolve_landing_tile(spawn_x, spawn_y, radius, packed_band, x, y) &&
+	          std::max(std::abs(x - spawn_x), std::abs(y - spawn_y)) == band_half_height + 1,
+	      "landing tile: a several-row packed cluster (2026-09-15's measured shape) is stepped clear of "
+	      "entirely, not just off by one tile");
+
+	// A CLUSTER WIDER THAN THE OLD RADIUS STILL LANDS EVERYONE, now that the ceiling is 30 (the user,
+	// 2026-09-15: 12 covers at most ~625 tiles before terrain and NPCs thin it out - a crowded town, or
+	// the very 1000-bot burst that found this bug, would still have had hundreds of players refused
+	// outright). Every tile within 20 rings of the spawn tile is blocked - wider than the OLD radius
+	// could ever escape, narrower than the NEW one - so this is the direct, checkable proof the widening
+	// was necessary and not merely cosmetic.
+	constexpr int wide_block_radius = 20;
+	constexpr int old_radius = 12; // tile_recovery_radius_tiles before the user widened it
+	const auto wide_block = [](int cx, int cy)
+	{ return std::max(std::abs(cx - spawn_x), std::abs(cy - spawn_y)) > wide_block_radius; };
+	check(!resolve_landing_tile(spawn_x, spawn_y, old_radius, wide_block, x, y),
+	      "landing tile: the OLD 12-tile radius could not have escaped a 20-ring-wide cluster - the "
+	      "incident this widening exists for");
+	check(resolve_landing_tile(spawn_x, spawn_y, radius, wide_block, x, y) &&
+	          std::max(std::abs(x - spawn_x), std::abs(y - spawn_y)) == wide_block_radius + 1,
+	      "landing tile: the NEW 30-tile radius clears a cluster wider than the old one could ever escape");
+
+	return check.ok();
+}
+
+bool world_runtime::self_test_pre_entry_timeout()
+{
+	hb::shared::util::self_test_checks check;
+
+	// --- A SOCKET THAT NEVER ENTERS HAS NO TIMEOUT, UNTIL NOW (2026-09-15; reworked the same day from an
+	//     idle-reset design to a FIXED deadline - the user's call: an idle reset let a trickle of traffic,
+	//     valid or malformed, hold a socket open forever, which is exactly the gap this exists to close) ---
+	//
+	// Driven entirely with doubles - no socket, no client_session - because pre_entry_timed_out is a pure
+	// predicate over (enter_request_received, accepted_at_seconds, now, timeout) by design, so this can pin
+	// the boundary exactly without standing up a connection.
+	constexpr double accepted = 100.0;
+	constexpr double timeout = 20.0;
+
+	check(!pre_entry_timed_out(false, accepted, accepted, timeout),
+	      "pre-entry timeout: the instant of accept is never timed out");
+	check(!pre_entry_timed_out(false, accepted, accepted + timeout, timeout),
+	      "pre-entry timeout: exactly at the deadline is not yet past it (strictly greater, not equal)");
+	check(pre_entry_timed_out(false, accepted, accepted + timeout + 0.001, timeout),
+	      "pre-entry timeout: one moment past the deadline is timed out");
+
+	// A SESSION WHOSE world_enter_request HAS LANDED HAS NO DEADLINE OF THIS KIND, however stale
+	// accepted_at_seconds is left - nothing reads that field again once enter_request_received is true, so
+	// the predicate must ignore it outright rather than reading a long-stale accept stamp as if it still
+	// meant something.
+	check(!pre_entry_timed_out(true, accepted, accepted + 10'000.0, timeout),
+	      "pre-entry timeout: a session whose enter request has landed is never timed out, no matter how "
+	      "stale the accept stamp is left");
+
+	// TRAFFIC BEFORE THE ENTER REQUEST DOES NOT EXTEND THE DEADLINE - the opposite of this predicate's
+	// previous idle-reset behavior, and the same numbers the old test used to prove that behavior, now
+	// proving its opposite. Under the old design, activity at accepted+50 pushed the deadline out to
+	// accepted+50+timeout, so `now` one second under THAT pushed-out deadline was not yet timed out. Under
+	// this fixed design accepted_at_seconds never moves off the original accept stamp regardless of any
+	// traffic in between, so that exact same `now` is 69s past a deadline that is still only 20s wide.
+	constexpr double late_activity = accepted + 50.0;
+	check(pre_entry_timed_out(false, accepted, late_activity + timeout - 1.0, timeout),
+	      "pre-entry timeout: traffic before the enter request does not push the deadline out - fixed from "
+	      "accept, not idle time");
+
+	return check.ok();
+}
+
 bool world_runtime::self_test_damage_output_composition(const spell_service& spells)
 {
 	namespace game = hb::shared::game;
@@ -1931,6 +2084,216 @@ bool world_runtime::self_test_stat_gate_notice()
 	          static_cast<int>(notice_code::level_too_low) == 22 &&
 	          static_cast<int>(notice_code::spirit_too_low) == 23,
 	      "stat gate: the three notice codes hold their frozen wire values 18 / 22 / 23");
+
+	return check.ok();
+}
+
+bool world_runtime::self_test_spell_learn_gate()
+{
+	hb::shared::util::self_test_checks check;
+
+	using hb::shared::game::spell_learn_result;
+
+	// THE PLAN'S OWN NUMBERS (design/plans/completed/magic-shop.md sect. 5): a character with INT 90, SPI 40 and
+	// 10,000 gold, studying circle 6. Mass Chill Wind (INT 77, 9,800) is learnable; Armor Break (INT 97,
+	// 20,000) is short on INT AND gold; Resurrection (INT 100 / SPI 200) is not for sale.
+	constexpr int character_int = 90;
+	constexpr int character_spirit = 40;
+	constexpr std::int64_t character_gold = 10'000;
+	constexpr int mass_chill_wind_int = 77;
+	constexpr std::int64_t mass_chill_wind_price = 9'800;
+	constexpr int armor_break_int = 97;
+	constexpr std::int64_t armor_break_price = 20'000;
+	constexpr int resurrection_int = 100;
+	constexpr int resurrection_spirit = 200;
+
+	const auto learnable = [&]()
+	{
+		spell_learn_gate_input input;
+		input.shop_open = true;
+		input.sold_here = true;
+		input.known = false;
+		input.for_sale = true;
+		input.intelligence = character_int;
+		input.required_int = mass_chill_wind_int;
+		input.spirit = character_spirit;
+		input.required_spirit = 0;
+		input.gold = character_gold;
+		input.price = mass_chill_wind_price;
+		return input;
+	};
+
+	check(spell_learn_gate(learnable()) == spell_learn_result::learned,
+	      "learn gate: INT 90 / 10,000 gold learns Mass Chill Wind (INT 77, 9,800)");
+
+	// --- EVERY REFUSAL IN ORDER. Start with every gate failing at once, then fix exactly one gate per step:
+	//     each step must report the NEXT gate, so a reshuffle anywhere in the chain fails here by name. ---
+	spell_learn_gate_input walk;
+	walk.shop_open = false;
+	walk.sold_here = false;
+	walk.known = true;
+	walk.for_sale = false;
+	walk.intelligence = 0;
+	walk.required_int = resurrection_int;
+	walk.spirit = 0;
+	walk.required_spirit = resurrection_spirit;
+	walk.gold = 0;
+	walk.price = armor_break_price;
+	check(spell_learn_gate(walk) == spell_learn_result::not_available,
+	      "learn gate order: every gate failing reports not_available first");
+	walk.shop_open = true;
+	check(spell_learn_gate(walk) == spell_learn_result::not_available,
+	      "learn gate order: an open shop that does not list the spell is still not_available");
+	walk.sold_here = true;
+	check(spell_learn_gate(walk) == spell_learn_result::already_known,
+	      "learn gate order: available but known reports already_known");
+	walk.known = false;
+	check(spell_learn_gate(walk) == spell_learn_result::not_for_sale,
+	      "learn gate order: not for sale comes before any stat");
+	walk.for_sale = true;
+	check(spell_learn_gate(walk) == spell_learn_result::int_too_low,
+	      "learn gate order: INT comes before spirit and gold");
+	walk.intelligence = walk.required_int;
+	check(spell_learn_gate(walk) == spell_learn_result::spirit_too_low,
+	      "learn gate order: spirit comes before gold");
+	walk.spirit = walk.required_spirit;
+	check(spell_learn_gate(walk) == spell_learn_result::not_enough_gold,
+	      "learn gate order: gold is the last refusal");
+	walk.gold = walk.price;
+	check(spell_learn_gate(walk) == spell_learn_result::learned,
+	      "learn gate: meeting INT, spirit and the price EXACTLY learns - the same `<` as the cast gate");
+
+	// --- EACH AVAILABILITY HALF ALONE, so neither can be dropped from gate 1 without a failure. ---
+	spell_learn_gate_input closed = learnable();
+	closed.shop_open = false;
+	check(spell_learn_gate(closed) == spell_learn_result::not_available,
+	      "learn gate: no shop open (or out of range) alone is not_available");
+	spell_learn_gate_input unlisted = learnable();
+	unlisted.sold_here = false;
+	check(spell_learn_gate(unlisted) == spell_learn_result::not_available,
+	      "learn gate: a spell this shop does not list alone is not_available");
+
+	// --- STATS BEFORE GOLD, by the plan's own case: short on both INT and gold hears int_too_low. ---
+	spell_learn_gate_input armor_break = learnable();
+	armor_break.required_int = armor_break_int;
+	armor_break.price = armor_break_price;
+	check(spell_learn_gate(armor_break) == spell_learn_result::int_too_low,
+	      "learn gate: Armor Break (INT 97, 20,000) for INT 90 / 10,000 gold says int_too_low, not gold");
+	spell_learn_gate_input spirit_and_gold = learnable();
+	spirit_and_gold.required_spirit = resurrection_spirit;
+	spirit_and_gold.price = armor_break_price;
+	check(spell_learn_gate(spirit_and_gold) == spell_learn_result::spirit_too_low,
+	      "learn gate: short on spirit and gold says spirit_too_low, not gold");
+	spell_learn_gate_input gold_only = learnable();
+	gold_only.price = armor_break_price;
+	check(spell_learn_gate(gold_only) == spell_learn_result::not_enough_gold,
+	      "learn gate: gold alone short says not_enough_gold");
+
+	// --- RESURRECTION AS SEEDED: not for sale beats both of its stat requirements, which is why
+	//     spirit_too_low is unreachable in play today and is covered only here. ---
+	spell_learn_gate_input resurrection = learnable();
+	resurrection.for_sale = false;
+	resurrection.required_int = resurrection_int;
+	resurrection.required_spirit = resurrection_spirit;
+	check(spell_learn_gate(resurrection) == spell_learn_result::not_for_sale,
+	      "learn gate: Resurrection (not for sale, INT 100 / SPI 200) says not_for_sale");
+
+	// --- A FREE SPELL (learn_cost 0) IS LEARNABLE WITH NO GOLD, and never read as "not for sale". ---
+	spell_learn_gate_input free_spell = learnable();
+	free_spell.price = 0;
+	free_spell.gold = 0;
+	check(spell_learn_gate(free_spell) == spell_learn_result::learned,
+	      "learn gate: a price of 0 learns with no gold at all");
+
+	// --- THE WIRE VALUES the client codes against: learned and refused kept theirs, the rest are additive. ---
+	check(static_cast<int>(spell_learn_result::learned) == 0 && static_cast<int>(spell_learn_result::refused) == 1 &&
+	          static_cast<int>(spell_learn_result::not_enough_gold) == 2 &&
+	          static_cast<int>(spell_learn_result::int_too_low) == 3 &&
+	          static_cast<int>(spell_learn_result::spirit_too_low) == 4 &&
+	          static_cast<int>(spell_learn_result::already_known) == 5 &&
+	          static_cast<int>(spell_learn_result::not_for_sale) == 6 &&
+	          static_cast<int>(spell_learn_result::not_available) == 7 &&
+	          static_cast<int>(spell_learn_result::level_too_low) == 8,
+	      "learn gate: spell_learn_result holds its frozen wire values 0 through 8");
+
+	return check.ok();
+}
+
+bool world_runtime::self_test_spell_shop_wire()
+{
+	hb::shared::util::self_test_checks check;
+
+	namespace net = hb::shared::net;
+
+	// the field widths the contract names, so each expected size reads as the sum of its fields
+	constexpr std::size_t message_id_bytes = 2;
+	constexpr std::size_t u16_bytes = 2;
+	constexpr std::size_t u32_bytes = 4;
+	constexpr std::size_t i32_bytes = 4;
+	constexpr std::size_t open_request_bytes = message_id_bytes + u32_bytes + u32_bytes;          // 10
+	constexpr std::size_t open_header_bytes = message_id_bytes + u32_bytes + u32_bytes + u16_bytes; // 12
+	constexpr std::size_t row_bytes = u16_bytes + i32_bytes;                                       // 6
+	constexpr std::size_t learn_request_bytes = message_id_bytes + u32_bytes + u16_bytes;          // 8
+
+	// Gandalf's seeded offering and shop (world.db 0118), a creature guid, and the catalogue's top price
+	constexpr std::uint32_t npc_guid = 70'001;
+	constexpr std::uint32_t offering_id = 3'980;
+	constexpr std::uint32_t spell_shop_id = 1;
+	constexpr std::uint16_t for_sale_spell = 44;
+	constexpr std::uint16_t not_for_sale_spell = 47;
+	constexpr std::uint16_t free_spell = 3;
+	constexpr std::int32_t top_price = 45'000;
+	constexpr std::size_t rows_past_cap = 2;
+
+	const net::spell_shop_open_request request{.npc_guid = npc_guid, .offering_id = offering_id};
+	const net::message request_message = request.serialize();
+	check(request_message.payload.size() == open_request_bytes,
+	      "spell shop wire: spell_shop_open_request is 10 bytes (id + u32 npc_guid + u32 offering_id)");
+	const std::optional<net::spell_shop_open_request> request_back =
+		net::spell_shop_open_request::deserialize(request_message);
+	check(request_back.has_value() && request_back->npc_guid == npc_guid && request_back->offering_id == offering_id,
+	      "spell shop wire: spell_shop_open_request round-trips");
+
+	net::spell_shop_open open;
+	open.npc_guid = npc_guid;
+	open.spell_shop_id = spell_shop_id;
+	open.spells = {net::spell_shop_row{.spell_id = for_sale_spell, .price = top_price},
+	               net::spell_shop_row{.spell_id = not_for_sale_spell, .price = net::spell_shop_price_not_for_sale},
+	               net::spell_shop_row{.spell_id = free_spell, .price = 0}};
+	const net::message open_message = open.serialize();
+	check(open_message.payload.size() == open_header_bytes + open.spells.size() * row_bytes,
+	      "spell shop wire: spell_shop_open is 12 bytes + 6 per row (u16 spell_id + i32 price)");
+	const std::optional<net::spell_shop_open> open_back = net::spell_shop_open::deserialize(open_message);
+	check(open_back.has_value() && open_back->npc_guid == npc_guid && open_back->spell_shop_id == spell_shop_id &&
+	          open_back->spells.size() == open.spells.size() && open_back->spells[0].spell_id == for_sale_spell &&
+	          open_back->spells[0].price == top_price && open_back->spells[1].spell_id == not_for_sale_spell &&
+	          open_back->spells[1].price == net::spell_shop_price_not_for_sale && open_back->spells[2].price == 0,
+	      "spell shop wire: spell_shop_open round-trips in order, -1 (not for sale) and 0 (free) kept apart");
+
+	net::spell_shop_open crowded;
+	crowded.spells.resize(net::max_spell_shop_rows + rows_past_cap);
+	const net::message crowded_message = crowded.serialize();
+	const std::optional<net::spell_shop_open> crowded_back = net::spell_shop_open::deserialize(crowded_message);
+	check(crowded_message.payload.size() == open_header_bytes + net::max_spell_shop_rows * row_bytes &&
+	          crowded_back.has_value() && crowded_back->spells.size() == net::max_spell_shop_rows,
+	      "spell shop wire: spell_shop_open carries at most max_spell_shop_rows (128) rows");
+
+	const net::spell_learn_request learn{.npc_guid = npc_guid, .spell_id = for_sale_spell};
+	net::message learn_message = learn.serialize();
+	check(learn_message.payload.size() == learn_request_bytes,
+	      "spell shop wire: spell_learn_request is 8 bytes (id + u32 npc_guid + u16 spell_id)");
+	const std::optional<net::spell_learn_request> learn_back = net::spell_learn_request::deserialize(learn_message);
+	check(learn_back.has_value() && learn_back->npc_guid == npc_guid && learn_back->spell_id == for_sale_spell,
+	      "spell shop wire: spell_learn_request round-trips");
+	learn_message.payload.pop_back();
+	check(!net::spell_learn_request::deserialize(learn_message).has_value(),
+	      "spell shop wire: a truncated spell_learn_request is refused, never read as a partial spell id");
+
+	check(static_cast<int>(net::message_id::spell_shop_open_request) == 0x00F5 &&
+	          static_cast<int>(net::message_id::spell_shop_open) == 0x00F6 &&
+	          static_cast<int>(net::message_id::spell_learn_request) == 0x00F7 &&
+	          static_cast<int>(hb::shared::game::offering_kind::spell_shop) == 5,
+	      "spell shop wire: ids 0x00F5 / 0x00F6 / 0x00F7 and offering_kind::spell_shop = 5 hold their frozen values");
 
 	return check.ok();
 }

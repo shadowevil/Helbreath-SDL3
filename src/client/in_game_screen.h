@@ -317,6 +317,11 @@ private:
 		connecting,
 		entered,
 		failed,
+		// The world link died AFTER a successful entry (any time past apply_spawn, warp included - the
+		// phase does not change for a warp, so this covers mid-warp the same as ordinary play). Distinct
+		// from `failed`, which is pre-spawn only (see mark_enter_failed): the popup text and the screen
+		// this bails back to both differ, so the two are never folded into one value.
+		disconnected,
 	};
 
 	void apply_spawn(const hb::shared::net::world_enter_response& spawn);
@@ -324,9 +329,19 @@ private:
 	// internal identifier (m_map_name) until the cache delivers it. Resolved on demand so a live cache push
 	// re-localizes the HUD/character-sheet/bigmap labels on the next frame (design/plans/partial/cache-system.md).
 	[[nodiscard]] std::string localized_map_name() const;
-	// Entry could not complete (connect failed, denied, or the link dropped before spawn): mark the screen
-	// failed and switch the still-open "entering" popup to the failure notice (Escape then returns to menu).
+	// Entry could not complete (connect failed, denied, or the link dropped before spawn): marks the screen
+	// failed and swaps the still-open "entering" popup to the failure notice. handle_event's phase::failed
+	// gate sends Escape to switch_character(), returning the player to character select - still logged in,
+	// so they can retry at once.
 	void mark_enter_failed();
+	// The world link dropped AFTER a successful entry (poll_network, any time past apply_spawn - including
+	// mid-warp, since a warp never changes m_phase away from entered). There is nothing left worth showing
+	// (the world state behind it is now unreliable), so this reuses the exact same "entering" popup
+	// mark_enter_failed swaps to a notice, this time announcing the drop instead of a failed connect, and
+	// freezes the world (update()/render() both gate on phase, same as the pre-spawn failure). Escape
+	// bails out to the login screen (leave_to_menu) rather than character select - unlike a failed ENTRY,
+	// which returns to character select, a mid-session drop leaves the session itself suspect.
+	void mark_connection_lost();
 	// The server teleported the player to another map: snap the player to the destination, drop all
 	// old-map world state (remote entities, objects, teleport tiles, predicted movement), and load the
 	// new map. Mirrors the entry reset in apply_spawn; the player's object id is unchanged.
@@ -1656,6 +1671,37 @@ private:
 	int m_player_gold = 0;     // summed bag gold stacks (the shop wallet read-out + affordability tints)
 	int m_repair_all_cost = 0; // summed shared repair cost over every damaged owned + equipped item
 
+	// --- the magic shop: the spell book STUDYING (design/plans/completed/magic-shop.md sect. 5c.1) -----------------
+	// It opens from a spell_shop offering exactly as a shop opens from a shop offering. spell_shop_open puts
+	// the player's own book into study mode - opening it when it was closed - and the study ends when the
+	// player closes the book (which leaves the teacher, as closing a shop does), on npc_interact_end, or on a
+	// walk out of range, which the server answers with npc_interact_end. Ending leaves the player with what
+	// they had before speaking to the teacher: a book that was open returns to normal mode, one the study
+	// opened closes. The player's own book button never enters study mode.
+	void send_spell_shop_open_request(std::uint32_t npc_guid, std::uint32_t offering_id);
+	// Yes on the learn confirm: ask the teacher for this spell. Plays the request click through its sounds.hba
+	// binding and remembers the spell, so the spell_learned answer can be spoken. A no-op once the study ended.
+	void send_spell_learn_request(std::uint16_t spell_id);
+	// spell_shop_open: close the conversation, disarm, and mint the book studying.
+	void begin_spell_study(const hb::shared::net::spell_shop_open& open);
+	// The study is over from the screen's side (npc_interact_end, or the book already closed by the player):
+	// drop the shop state and return the book to where it was. `book_already_closed` = the player closed it.
+	void end_spell_study(bool book_already_closed);
+	// The finished study title - the teacher's name resolved through the content cache (raw on a miss).
+	[[nodiscard]] std::string spell_study_title() const;
+	// The rows a studying book draws: every spell the shop lists plus every spell the player knows, in the
+	// book's order (circle, then id), each unknown row's state computed from the player's own INT, SPI and gold.
+	[[nodiscard]] std::vector<spell_book_entry> build_spell_study_rows() const;
+	// ONE BOOK ROW FROM ITS CACHE ROW - the single place a row is built, known or not, so an unknown row's
+	// tooltip quotes this character's scaled figures exactly as a known row's does.
+	[[nodiscard]] spell_book_entry make_spell_book_entry(const hb::shared::net::spell_cache_row& row) const;
+	// A learn answer, spoken: the event line from lang.json (one per result), and the learned sting on success.
+	void announce_spell_learn_result(std::uint16_t spell_id, hb::shared::game::spell_learn_result result);
+	std::uint32_t m_spell_shop_npc_guid = 0; // the teacher whose study is open (0 = not studying)
+	std::vector<hb::shared::net::spell_shop_row> m_spell_shop_rows; // the teacher's list, in its order
+	bool m_study_opened_book = false; // the book was closed when the study began, so ending it closes the book
+	std::uint16_t m_pending_learn_spell_id = 0; // the learn asked for and not yet answered (0 = none)
+
 	// Applies the server's verdict on a refused step. The REASON decides whether the journey survives:
 	// an occupancy loss (blocked_entity / blocked_terrain) is "someone got there first", so the goal is
 	// kept and re-pathed from the authoritative tile; every other reason is an authority correction the
@@ -1713,6 +1759,17 @@ private:
 	double m_sky_correction_seconds = 0.0;
 	double m_sky_clouds01 = 0.0;              // the server's levels for THIS map
 	double m_sky_weather01 = 0.0;
+	// The latest map_weather PUSHED for each map name, raw wire units (0..255). A warp's destination
+	// weather rides the same flush as world_warp (world_runtime.cpp perform_warp) and can arrive while
+	// m_map_name still names the map being LEFT - it only flips at the fade midpoint (apply_warp), and a
+	// fresh spawn has the same ordering gap. The live handler alone drops anything addressed to a name
+	// that has not taken effect yet, so every push is cached here regardless of match; apply_warp and
+	// apply_spawn pull their destination's entry once the name actually changes instead of waiting for a
+	// push that may not come again soon (the server only re-pushes on entry, warp, or a change).
+	std::unordered_map<std::string, std::pair<std::uint8_t, std::uint8_t>> m_pending_weather_by_map;
+	// Applies m_pending_weather_by_map's entry for m_map_name (if any) to m_sky_clouds01/m_sky_weather01.
+	// Called after m_map_name is assigned in apply_spawn and apply_warp.
+	void apply_pending_weather_for_current_map();
 	// One frame of the local clock: t moves at the CURRENT phase's rate (day and night have separate
 	// real durations), crossing at most one boundary per step, and whatever correction is still owed
 	// from the last push is handed over across its window. Wraps at midnight in both directions.
@@ -2148,6 +2205,14 @@ private:
 	// spell_learned arriving, or the spells cache being delivered. Set by either, consumed in update().
 	bool m_spell_book_dirty = true;
 	std::uint64_t m_spell_cache_generation = 0; // content_cache::generation last built from
+	// The refresh update() is about to run is (at least in part) because of a LEARN, not a stat or gold
+	// change or the cache arriving - those also set m_spell_book_dirty above through the same handlers, and
+	// nothing at the single refresh_spell_book() call site could otherwise tell them apart. Set alongside
+	// m_spell_book_dirty in the spell_learned(learned) branch only; consumed (and cleared) by
+	// refresh_spell_book, which threads it into set_spells as `after_learn` so a studying book's
+	// auto-advance (magic-shop.md 5c.1, PM amendment 2026-09-15) fires only for the trigger the design
+	// actually names, never for a page the player is simply reading when their gold or stats move.
+	bool m_spell_study_advance_pending = false;
 
 	// ONE resolved cast still waiting to be spoken for. spell_cast_resolved carries the whole beat
 	// schedule; the spell_hit messages that follow carry the numbers, and nothing on a hit says WHEN in

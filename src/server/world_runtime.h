@@ -12,6 +12,7 @@
 #include "shop_service.h"
 #include "sky_service.h"
 #include "spell_service.h"
+#include "spell_shop_service.h"
 
 #include "shared/db/database.h"
 #include "shared/game/damage.h"
@@ -144,7 +145,8 @@ public:
 	world_runtime(hb::shared::db::database& player, hb::shared::db::database& gamedata,
 	              hb::shared::db::database& world, map_service& maps, creature_service& creatures,
 	              item_service& items, dialogue_service& dialogue, shop_service& shops,
-	              spell_service& spells, sky_service& sky, chat_log& chat, const combat_config& combat,
+	              spell_service& spells, spell_shop_service& spell_shops, sky_service& sky, chat_log& chat,
+	              const combat_config& combat,
 	              const leveling_config& leveling, const ground_item_config& ground,
 	              std::uint16_t interserver_port, std::uint16_t game_port, std::size_t max_players);
 
@@ -185,6 +187,16 @@ private:
 		hb::shared::game::player entity;
 		double last_move_seconds = 0.0;   // monotonic time of the last accepted step (diagnostics + the
 		                                  // settle collapse a warp does; NOT the anti-speedhack test)
+		// PRE-ENTRY WATCHDOG: a FIXED deadline from accept, not an idle timer - stamped once here and never
+		// touched again by any later traffic (world_enter_deadline_seconds; pre_entry_timed_out). Only
+		// enter_request_received (below) retires it. Meaningless once entered - nothing reads it past that
+		// point.
+		double accepted_at_seconds = 0.0;
+		// True the instant a world_enter_request lands on this session (service_clients peeks the tick's
+		// batch for the id before checking the deadline, so a request that arrives in the same tick the
+		// deadline trips still counts) - retires the fixed deadline above regardless of whether the request
+		// then succeeds; handle_world_enter decides that separately. Never reset once set.
+		bool enter_request_received = false;
 		// THE ANTI-SPEEDHACK BUDGET: the earliest arrival time at which the next step may be accepted.
 		// It is a token bucket, not a minimum gap - an accepted step pushes it forward by one movement
 		// floor from wherever it already stood, but never from further back than move_burst_steps floors
@@ -293,6 +305,10 @@ private:
 		// (leave, range break, combat, warp, NPC death, disconnect) - so every shop action is implicitly
 		// range-guarded by the same rules a conversation is.
 		std::uint32_t shop_id = 0;
+		// the SPELL shop the interaction has open (design/plans/completed/magic-shop.md sect. 8; world.db spell_shops.id,
+		// 0 = none). Held exactly as shop_id is and cleared by the same interaction end; at most one of the two
+		// is ever non-zero, because opening either shop closes the other.
+		std::uint32_t spell_shop_id = 0;
 		// chat rate limiting (design/plans/completed/chat_system.md), NEVER persisted: the tokens this player holds
 		// and the monotonic time the bucket was last refilled. The bucket starts FULL so a player may speak
 		// the moment they enter, refills at one token per chat_rate_period_seconds, and is capped at
@@ -610,12 +626,29 @@ private:
 	void dispatch_peer(hb::shared::net::connection& peer, const hb::shared::net::message& received,
 	                   double now);
 
+	// Accepts up to max_accepts_per_tick new game connections and stamps each session's fixed pre-entry
+	// deadline (client_session::accepted_at_seconds) with m_now_seconds - accept_clients cannot take `now`
+	// as a parameter without disturbing every other call site of this shape, so it is one of the few paths
+	// that reads the member instead (see m_now_seconds).
 	void accept_clients();
 	// Flushes queued messages and drains + dispatches incoming client packets. tick_now is the tick's
 	// opening timestamp (used for the hitch report only); every REQUEST is handled against its own
 	// freshly-sampled arrival time, because a request serviced at the end of a slow tick did not arrive
-	// when that tick started - see the comment at the sampling site.
+	// when that tick started - see the comment at the sampling site. Also closes a not-yet-entered session
+	// whose fixed pre-entry deadline has passed with no world_enter_request received (pre_entry_timed_out)
+	// - see world_enter_deadline_seconds.
 	void service_clients(double tick_now);
+	// Pure predicate behind the fixed pre-entry deadline, so it can be pinned without a socket: true once
+	// `now` is more than `timeout_seconds` past `accepted_at_seconds` for a session that has not yet had a
+	// world_enter_request land on it. Always false once enter_request_received is true, no matter how much
+	// time has passed - receipt alone retires the deadline; whether entry then succeeds is
+	// handle_world_enter's business, not this predicate's.
+	[[nodiscard]] static bool pre_entry_timed_out(bool enter_request_received, double accepted_at_seconds,
+	                                              double now, double timeout_seconds);
+	// Claims a preload ticket and spawns the character into the world. Re-checks the reserved tile for
+	// occupancy at claim time (resolve_landing_tile) - preload only validated it against map terrain - and
+	// lands the player on the nearest free tile if it is now held, refusing (server_error) only if nothing
+	// is free within tile_recovery_radius_tiles.
 	[[nodiscard]] hb::shared::net::world_enter_response handle_world_enter(
 		client_session& session, const hb::shared::net::world_enter_request& request);
 	// Validates a client's one-tile step against the authoritative state (origin match, adjacency,
@@ -735,11 +768,14 @@ private:
 	// Whether a player may take this teleport. NO requirements yet (always true) - the single future hook
 	// for per-teleport / map entry requirements.
 	[[nodiscard]] bool teleport_allowed(const client_session& session, const map_teleport& teleport) const;
-	// Warp a player onto a teleport: resolve the destination (-1,-1 -> dest map initial point), drop the
-	// player from the old map's observers, switch map + snap, reset the interest sets, tell the client to
-	// load the new map, re-stream the new AOI, and persist. No-op (logged) if the destination is invalid.
+	// Warp a player onto a teleport: resolve the destination (-1,-1 -> dest map initial point), land it or
+	// the nearest free tile within tile_recovery_radius_tiles if it is occupied (resolve_landing_tile),
+	// drop the player from the old map's observers, switch map + snap, reset the interest sets, tell the
+	// client to load the new map, re-stream the new AOI, and persist. No-op (logged) if the destination
+	// cannot resolve OR has no free tile near it.
 	// Warp a player to a teleport destination (snap + re-stream + persist). Returns false when the destination
-	// cannot resolve (the warp is aborted and nothing changes); revive_player relies on this to stay dead.
+	// cannot resolve, or resolves but is full (the warp is aborted and nothing changes); revive_player and
+	// revive_player_in_place both rely on this to stay dead.
 	bool perform_warp(client_session& session, const map_teleport& teleport);
 	// Completes any teleport whose mover has now finished sliding fully onto the tile (now >= the session's
 	// teleport_resolve_seconds): allowed -> warp; rejected -> clear the lock and log once. Players only.
@@ -1271,8 +1307,10 @@ private:
 	// Revive a dead player: clear the dead flag, restore full hp, and warp to revive_destination (the faction-
 	// home town spawn), snapping + re-streaming there and refreshing the hp bar. Reuses the warp path.
 	void revive_player(client_session& session, double now);
-	// Recall a LIVE player to a random spawn point of their faction-home town (debug convenience, Escape). Reuses
-	// the warp path; hp/death are untouched. A no-op message for a dead player (they must revive first).
+	// Recall a player to a random spawn point of their faction-home town - the Recall spell's teleport
+	// outcome (spells.md 4.50 item 6), its only caller since the debug Escape binding this started as was
+	// retired 2026-09-15 (message_id's 0x00B5 note). Reuses the warp path; hp/death are untouched, and this
+	// does not itself gate on death - the caller decides who it targets.
 	void recall_player(client_session& session);
 #ifdef DEF_CLAUDE_TESTING
 	// DEBUG (debug_kill_request): kill the requesting player on demand, because otherwise nothing gated on
@@ -1382,8 +1420,13 @@ private:
 	[[nodiscard]] bool knows_spell(const client_session& session, const std::string& spell_name) const;
 	// Grant a spell to a character: persist the character_spells row, add it to the session's book, and
 	// push spell_learned. ACQUISITION ONLY - this path never revokes (spells.md 4.17). Returns false when
-	// the character already knows it or the row could not be written.
-	bool grant_spell(client_session& session, const spell_definition& spell);
+	// the character already knows it, cannot cover gold_cost, or a row could not be written.
+	//
+	// gold_cost > 0 CHARGES FOR IT ATOMICALLY (magic-shop.md sect. 8): the gold rows and the spell row are
+	// written in ONE player.db transaction, and the session is touched only after it commits - so a failed
+	// insert keeps neither the gold nor the spell, in the database or in memory. A charged grant sends
+	// inventory_update BEFORE spell_learned. A free grant (a quest reward, a scroll) passes 0.
+	bool grant_spell(client_session& session, const spell_definition& spell, std::int64_t gold_cost);
 
 	// STEP 1 - the ARM: run the gates that need no aim (alive / entered / not flinching / not status-gated;
 	// the spell exists AND is known; cooldown; INT + level; mana) and, on success, arm the cast and
@@ -1496,6 +1539,14 @@ private:
 	[[nodiscard]] static bool find_free_tile_near(int origin_x, int origin_y, int radius,
 	                                              const std::function<bool(int, int)>& is_free, int& out_x,
 	                                              int& out_y);
+	// THE PLACEMENT RULE ITSELF (the user: two players must never occupy the same tile), shared by every
+	// path that puts a player on a tile - world entry, warp/teleport/revive/recall arrival, standing up
+	// in place. Land on (x, y) as given if `is_free` accepts it (the common case - no search at all);
+	// otherwise fall back to find_free_tile_near. false only when neither (x, y) nor anything within
+	// radius of it is free, in which case out_x/out_y are left untouched and the caller must refuse.
+	[[nodiscard]] static bool resolve_landing_tile(int x, int y, int radius,
+	                                               const std::function<bool(int, int)>& is_free,
+	                                               int& out_x, int& out_y);
 	// THE CAST GATE for the placement, and it is a gate for the same reason 4.46's ward gate is: mana is
 	// spent a whole wind-up later, so refusing HERE costs the player nothing and holds the arm, while
 	// discovering it at resolution would spend the mana and conjure nothing - the silent nothing this
@@ -1616,7 +1667,9 @@ private:
 	// cannot LOCK it against every other caster for the length of the window.
 	void offer_resurrection(client_session& target, const client_session& caster, double now);
 	// THE ANSWER. Re-validates the standing offer (a reply naming no offer is a forged one and is dropped,
-	// exactly as 1999 treated it) and raises the player WHERE THEY LIE.
+	// exactly as 1999 treated it) and raises the player WHERE THEY LIE. Returns false (the offer is still
+	// spent, and the target stays dead) on the same rare case revive_player_in_place refuses on: the
+	// death tile and everything near it are held by someone else.
 	bool accept_resurrection(client_session& target, double now);
 	// The `resurrect_answer` arm: yes calls accept_resurrection, no clears the offer, and either answer
 	// naming NO standing offer is dropped and logged. The client sends no offer id and needs none - the
@@ -1625,8 +1678,10 @@ private:
 	                             double now);
 	// Raise a dead player at their own tile - the death location, never the recall point (the user's own
 	// wording). Deliberately NOT revive_player: that one warps home at full hp, and the whole point of
-	// this spell is that it does neither.
-	void revive_player_in_place(client_session& session, double now);
+	// this spell is that it does neither. Returns false (and leaves the player dead) when the death tile
+	// and everything within tile_recovery_radius_tiles of it is held by someone else - a corpse does not
+	// block a tile, so a live player can claim it while this one lies there.
+	[[nodiscard]] bool revive_player_in_place(client_session& session, double now);
 	// Per-tick sweep: lapse offers whose window has closed. Silent - nothing was spent by the person who
 	// did not answer.
 	void expire_resurrect_offers(double now);
@@ -1660,6 +1715,28 @@ private:
 	// spirit_too_low. Pure: six integers, no session and no world.
 	[[nodiscard]] static std::optional<hb::shared::net::notice_code> stat_gate_notice(
 		int intelligence, int level, int spirit, int required_int, int required_level, int required_spirit);
+	// Everything the magic shop's learn gate decides on, gathered by handle_spell_learn so the decision
+	// itself needs no session, no shop and no world.
+	struct spell_learn_gate_input
+	{
+		bool shop_open = false;     // a spell shop is open with the named NPC and the player is still in range
+		bool sold_here = false;     // that shop lists the spell (false for a spell id the catalog lacks)
+		bool known = false;         // the spell is already in the character's book
+		bool for_sale = false;      // spells.buyable
+		int intelligence = 0;       // session.stats.intelligence - the value the cast gate reads
+		int required_int = 0;
+		int spirit = 0;             // session.stats.spirit
+		int required_spirit = 0;
+		std::int64_t gold = 0;      // player_gold
+		std::int64_t price = 0;     // spells.learn_cost
+	};
+	// THE MAGIC SHOP'S LEARN GATE, as a pure verdict (design/plans/completed/magic-shop.md sect. 8). Checks in this
+	// order and answers the FIRST failure: not_available, already_known, not_for_sale, int_too_low,
+	// spirit_too_low, not_enough_gold - else `learned`, meaning "debit and grant". STATS BEFORE GOLD, the
+	// reverse of 1999, so a player short on both hears about the one gold cannot fix. INT and SPI compare
+	// with `<`, exactly as stat_gate_notice does, so meeting a requirement exactly passes both gates alike.
+	// Level is not an input: required_level is neither shown nor gated in v1 (level_too_low is reserved).
+	[[nodiscard]] static hb::shared::game::spell_learn_result spell_learn_gate(const spell_learn_gate_input& input);
 
 public:
 #ifdef DEF_CLAUDE_TESTING
@@ -1849,6 +1926,20 @@ public:
 	// nearest-first property is the one that would degrade quietly: a search that ran the rings in the
 	// wrong order would still find a tile, just a needlessly distant one, which reads as a quirk.
 	[[nodiscard]] static bool self_test_summon_placement_search();
+	// TWO PLAYERS MUST NEVER OCCUPY THE SAME TILE (the user, 2026-09-15), the rule resolve_landing_tile
+	// gives every player-placement path (world entry, warp/teleport/revive/recall arrival, standing up
+	// in place): land where asked if it is free, the nearest free tile within radius if not, refuse only
+	// if nothing near it is free either. Pinned against the measured shape of the bug it fixes - a whole
+	// packed row, not just one taken tile - because that is the case a smaller radius would pass while
+	// still leaving players stacked one row over.
+	[[nodiscard]] static bool self_test_landing_tile_search();
+	// A SOCKET THAT NEVER ENTERS HAD NO TIMEOUT (found 2026-09-15; reworked from an idle-reset design to a
+	// fixed deadline the same day - an idle reset let a trickle of traffic, valid or malformed, keep a
+	// socket open forever, which is exactly the gap this exists to close). Pins pre_entry_timed_out's
+	// boundary: not yet due at accept or exactly at the deadline, due one moment past it, and never due
+	// once a world_enter_request has been received no matter how stale the accept stamp is left - other
+	// traffic arriving first does NOT push the deadline out.
+	[[nodiscard]] static bool self_test_pre_entry_timeout();
 	// BERSERK'S OUTPUT FACTOR (spells.md 4.50 item 18), whose every failure mode is a number that is
 	// merely close. The identity at 1.0 is the acceptance test for the change not having moved a single
 	// live damage number - every status seeded today leaves the column at its default, so if 1.0 is not
@@ -1915,6 +2006,15 @@ public:
 	// half a future edit is most likely to reshuffle without noticing: the wire carries ONE code, so the
 	// order IS the message whenever a character fails more than one requirement at once.
 	[[nodiscard]] static bool self_test_stat_gate_notice();
+	// THE MAGIC SHOP'S LEARN GATE AND ITS ORDER (magic-shop.md sect. 8). Every refusal in order, walked by
+	// starting with every gate failing and fixing one at a time; stats before gold, pinned by the plan's own
+	// character (INT 90, 10,000 gold) asking for Armor Break (INT 97, 20,000) and hearing int_too_low; and
+	// the spell_learn_result wire values the client codes against.
+	[[nodiscard]] static bool self_test_spell_learn_gate();
+	// THE MAGIC SHOP'S THREE MESSAGES, byte for byte: the payload size of each, a round trip carrying a -1
+	// not-for-sale price, the max_spell_shop_rows cap, a truncated learn request refused rather than read as
+	// spell 0, and the frozen message ids and offering kind.
+	[[nodiscard]] static bool self_test_spell_shop_wire();
 	// CONFUSE LANGUAGE'S SCRAMBLER (spells.md 4.50 item 22). Everything pinned here is a property of the
 	// TRANSPORT, not of the gibberish: same length, spaces in place, lowercase ASCII only, and actually
 	// different from the input. The line has already passed the byte cap and the printable-ASCII gate by
@@ -2569,13 +2669,46 @@ private:
 		const client_session& session);
 	// Queue a shop_state carrying the current buy-back pool (after a sell / buy-back changed it).
 	void send_shop_state(client_session& session);
+	// The session's interaction partner, re-validated: alive, on the player's map and within
+	// npc_interaction_range_tiles. When it is not, the interaction is ENDED (npc_interact_end) and nullptr
+	// returned. The one copy of the rule the move-driven auto-end and every shop action share.
+	[[nodiscard]] const npc* in_range_interaction_partner(client_session& session);
+
+	// --- the Wizard Tower magic shop (design/plans/completed/magic-shop.md sect. 8) ---
+	// The player picked a Spell Shop offering inside an open interaction: the offering is this NPC's and of
+	// kind spell_shop, the player is in range, ref_id names a loaded spell shop -> set session.spell_shop_id
+	// (closing any item shop) and reply spell_shop_open. Invalid requests are dropped silently.
+	void handle_spell_shop_open(client_session& session,
+	                            const hb::shared::net::spell_shop_open_request& request);
+	// The player asked to learn a spell: gather spell_learn_gate_input, answer the first refusal with
+	// spell_learned, or grant the spell charging spells.learn_cost (inventory_update, then spell_learned).
+	void handle_spell_learn(client_session& session, const hb::shared::net::spell_learn_request& request);
+	// The spell shop a learn must run against: one is open with this NPC and the player is still in range
+	// (re-validated per request, ending the interaction when not). nullptr otherwise.
+	[[nodiscard]] const spell_shop_definition* validate_spell_shop_action(client_session& session,
+	                                                                      std::uint32_t npc_guid);
 
 	// --- gold + inventory mutation helpers (shared by the shop handlers) ---
 	// The gold the character carries (the summed quantity of every currency stack in the bag).
 	[[nodiscard]] std::int64_t player_gold(const client_session& session) const;
-	// Remove `amount` gold from the character's bag stacks (largest first). False (and untouched) when
-	// the character cannot cover it.
+	// Remove `amount` gold from the character's bag stacks, in bag order. False (and untouched) when the
+	// character cannot cover it. Plans, writes and applies through the three helpers below, not transacted.
 	bool spend_gold(client_session& session, std::int64_t amount);
+	// One currency stack a gold debit touches: what is LEFT of it afterwards (0 = spent, its row removed).
+	struct gold_debit_step
+	{
+		std::uint64_t guid = 0;
+		std::int64_t left = 0;
+	};
+	// Which stacks a debit of `amount` takes and what each keeps, in bag order, touching nothing. nullopt
+	// when the character cannot cover it; empty for an amount <= 0.
+	[[nodiscard]] std::optional<std::vector<gold_debit_step>> plan_gold_debit(const client_session& session,
+	                                                                          std::int64_t amount) const;
+	// Write a planned debit to player.db alone. Attempts every step; false when any write failed or touched
+	// no row, so a transacted caller can roll the whole debit back.
+	[[nodiscard]] bool write_gold_debit(const std::vector<gold_debit_step>& plan, std::int64_t now);
+	// Apply a planned debit to the session's in-memory inventory (call only once it is persisted).
+	void apply_gold_debit(client_session& session, const std::vector<gold_debit_step>& plan);
 	// Add `amount` gold to the character's bag (merged into an existing stack, or minted).
 	void grant_gold(client_session& session, std::int64_t amount);
 	// Grant `quantity` of a definition into the bag at `durability` (merge stackables, mint the rest),
@@ -2656,6 +2789,7 @@ private:
 	dialogue_service& m_dialogue;  // static NPC dialogue definitions (offerings / greetings / talk tree)
 	shop_service& m_shops;         // static shop definitions (capability flags + buyable listings)
 	spell_service& m_spells;       // static spell catalog + outcome sets + the shared status catalog
+	spell_shop_service& m_spell_shops; // static spell shop definitions + their spell listings
 	sky_service& m_sky;            // the server-owned day-night clock + per-map weather simulation
 	chat_log& m_chat_log;          // the JSONL moderation record; never read by the game, never sent to a player
 	combat_config m_combat;        // tunable HP/MP/SP pool formulas, hand damage, regen, caps

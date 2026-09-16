@@ -9,6 +9,7 @@
 #include "shared/net/ports.h"
 #include "shared/net/timing.h"
 #include "shared/util/log.h"
+#include "shared/util/precise_sleep.h"
 #include "shared/util/self_test.h"
 
 #include <algorithm>
@@ -21,7 +22,6 @@
 #include <map>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <variant>
@@ -129,6 +129,21 @@ constexpr double npc_decision_interval_seconds = 0.5;
 constexpr int npc_wander_goal_attempts = 8; // tries to find a passable random wander tile before idling
 constexpr int creature_spawn_tile_attempts = 12; // random tries to place a fresh spawn before the anchor
 constexpr int npc_spawn_search_radius = 4; // if the rect + anchor are blocked, search this far out for a tile
+
+// THE SAME RECOVERY RADIUS FOR EVERY PLAYER-PLACEMENT PATH - world entry, warp/teleport/revive/recall
+// arrival, and standing up in place - the ring search that finds a free tile near one that is already
+// held, per the user's rule that two players must never occupy the same tile. Sized past the incident
+// that surfaced the bug (2026-09-15: 1000 fresh characters landed on just 26 tiles of one row, ~38
+// players per tile, because every fresh character resolves to the same starting-map initial point).
+// A SMALLER RADIUS WAS TRIED AND REJECTED (the user, 2026-09-15): 12 covers at most ~625 tiles before
+// terrain and live NPCs thin that out, and a crowded town - or the very 1000-bot burst that found this
+// bug - would still have had hundreds of players refused entry outright rather than merely searched
+// for a moment longer. 30 is the user's chosen ceiling: refusal now means nothing is free in a 61x61
+// area around the destination, not merely nothing in the first ring or two of it. The ring search is
+// nearest-first (find_free_tile_near), so a one-tile nudge - the overwhelming majority of cases - still
+// costs one ring's worth of checking; the wider ceiling only changes what a GENUINELY packed area can
+// still resolve before giving up. See resolve_landing_tile's own comment for the per-call search cost.
+constexpr int tile_recovery_radius_tiles = 30;
 
 // wander feel: when a creature finishes a path it rests, then rolls this chance to STAY on the tile
 // (idle one more delay before re-rolling) instead of immediately wandering on - so roaming is unhurried.
@@ -382,12 +397,13 @@ std::array<std::uint16_t, hb::shared::net::character_stat_count> to_wire_stats(c
 world_runtime::world_runtime(hb::shared::db::database& player, hb::shared::db::database& gamedata,
                              hb::shared::db::database& world, map_service& maps, creature_service& creatures,
                              item_service& items, dialogue_service& dialogue, shop_service& shops,
-                             spell_service& spells, sky_service& sky, chat_log& chat,
-                             const combat_config& combat, const leveling_config& leveling,
+                             spell_service& spells, spell_shop_service& spell_shops, sky_service& sky,
+                             chat_log& chat, const combat_config& combat, const leveling_config& leveling,
                              const ground_item_config& ground, std::uint16_t interserver_port,
                              std::uint16_t game_port, std::size_t max_players)
 	: m_player(player), m_gamedata(gamedata), m_world(world), m_maps(maps), m_creatures(creatures),
-	  m_items(items), m_dialogue(dialogue), m_shops(shops), m_spells(spells), m_sky(sky), m_chat_log(chat),
+	  m_items(items), m_dialogue(dialogue), m_shops(shops), m_spells(spells), m_spell_shops(spell_shops),
+	  m_sky(sky), m_chat_log(chat),
 	  m_combat(combat), m_leveling(leveling), m_ground(ground), m_interserver_port(interserver_port),
 	  m_game_port(game_port), m_max_players(max_players)
 {
@@ -596,6 +612,9 @@ void world_runtime::accept_clients()
 		}
 		m_clients.push_back(client_session{hb::shared::net::connection(std::move(incoming)), false, 0, 0,
 		                                   std::string{}, std::string{}, hb::shared::game::player{}, 0.0});
+		// stamps the fixed pre-entry deadline now, not at its 0.0 default - see client_session::
+		// accepted_at_seconds and world_enter_deadline_seconds.
+		m_clients.back().accepted_at_seconds = m_now_seconds;
 		log::info("client connected ({} session(s))", m_clients.size());
 	}
 }
@@ -613,6 +632,50 @@ hb::shared::net::world_enter_response world_runtime::handle_world_enter(
 		             request.ticket);
 		response.result = world_enter_result::bad_ticket;
 		return response;
+	}
+
+	// TILE OCCUPANCY, CHECKED AGAIN HERE - NOT ONLY AT PRELOAD (the user's rule: two players must never
+	// occupy the same tile). handle_preload's resolve_spawn validates the stored tile against MAP TERRAIN
+	// ONLY - map_service has no notion of who is standing where - so nothing stopped two entries reserving,
+	// and then both claiming, the same tile. That is exactly the shape a burst of logins measured
+	// (2026-09-15: 1000 fresh characters landed on 26 tiles of one row, ~38 to a tile - the starting map's
+	// single initial point, shared by every fresh character). Re-checked HERE, at CLAIM time, with the
+	// same rule move validation enforces (tile_occupied): a dead player's corpse and a slain creature's
+	// corpse do not hold their tile (1999 behavior), but every live player and live NPC on the destination
+	// map does. The check and the placement below run in the same synchronous call with no yield between
+	// them, so two entries claimed in the same tick are still resolved by processing order - the first
+	// claims the tile, the second lands beside it - exactly the way a move's own tile-claim race works.
+	const std::string& enter_map_name = claimed->map_name;
+	const hb::shared::game::map_data* enter_map = m_maps.map_of(enter_map_name);
+	int land_x = claimed->spawn.x;
+	int land_y = claimed->spawn.y;
+	const bool landed =
+		enter_map != nullptr &&
+		resolve_landing_tile(
+			claimed->spawn.x, claimed->spawn.y, tile_recovery_radius_tiles,
+			[this, enter_map, &enter_map_name](int x, int y)
+			{ return enter_map->is_passable(x, y) && !tile_occupied(enter_map_name, x, y, 0); },
+			land_x, land_y);
+	if (!landed)
+	{
+		// NO EXISTING result value means "the tile is taken" (adding one is a wire change, out of scope
+		// this round), so this refuses with server_error - the value an internal fault already uses, and
+		// this genuinely is one: the world has nowhere left to put this character right now.
+		log::warning("world enter rejected: no free tile within {} of ({},{}) on '{}' for character {} "
+		             "('{}')",
+		             tile_recovery_radius_tiles, claimed->spawn.x, claimed->spawn.y, claimed->map_name,
+		             claimed->character_id, claimed->character_name);
+		response.result = world_enter_result::server_error;
+		return response;
+	}
+	if (land_x != claimed->spawn.x || land_y != claimed->spawn.y)
+	{
+		log::info("world enter: ({},{}) on '{}' was occupied - landed character {} ('{}') at ({},{}) "
+		          "instead",
+		          claimed->spawn.x, claimed->spawn.y, claimed->map_name, claimed->character_id,
+		          claimed->character_name, land_x, land_y);
+		claimed->spawn.x = land_x;
+		claimed->spawn.y = land_y;
 	}
 
 	const auto rows = m_player.select(
@@ -876,6 +939,16 @@ hb::shared::net::world_enter_response world_runtime::handle_world_enter(
 	return response;
 }
 
+bool world_runtime::pre_entry_timed_out(bool enter_request_received, double accepted_at_seconds, double now,
+                                        double timeout_seconds)
+{
+	// A WORLD_ENTER_REQUEST THAT HAS LANDED RETIRES THIS DEADLINE FOR GOOD - this predicate exists to reap
+	// a connection that never even tries to enter, never to time out one that has. It is FIXED from accept:
+	// nothing but that one message's receipt moves it, so a trickle of other traffic cannot hold a
+	// connection open past it.
+	return !enter_request_received && (now - accepted_at_seconds) > timeout_seconds;
+}
+
 void world_runtime::service_clients(double tick_now)
 {
 	// THE HITCH REPORT, and the reason this function no longer trusts the tick's timestamp at all.
@@ -910,6 +983,34 @@ void world_runtime::service_clients(double tick_now)
 		received.clear();
 		const bool alive = client->conn.pump_receive(received);
 		bool drop = false;
+		if (!client->entered && !client->enter_request_received)
+		{
+			// PEEKS THIS TICK'S BATCH FOR THE REQUEST BEFORE THE DEADLINE IS CHECKED, not after - a
+			// world_enter_request that arrived in the same tick the fixed deadline trips must still count
+			// as received; checking the deadline first and only noticing the request afterward would drop
+			// a connection whose request genuinely made it in time. No OTHER message in the batch counts
+			// (cache-sync included) - only this id retires the deadline (world_enter_deadline_seconds).
+			for (const auto& incoming : received)
+			{
+				if (hb::shared::net::peek_message_id(incoming) == hb::shared::net::message_id::world_enter_request)
+				{
+					client->enter_request_received = true;
+					break;
+				}
+			}
+		}
+		if (pre_entry_timed_out(client->enter_request_received, client->accepted_at_seconds, tick_now,
+		                        hb::shared::net::world_enter_deadline_seconds))
+		{
+			// NAMELESS ON PURPOSE FOR NOW: tcp_socket exposes no remote-address accessor today (checked -
+			// nothing in this codebase logs a peer's IP at any layer), so there is nothing truer to print
+			// than the session count. Queued for dev-06-network (design/plans/network-dual-connection.md
+			// 3.11) rather than added here - the session count is fine for now (PM ruling, 2026-09-15).
+			log::warning("world: closing pre-entry session - no world_enter_request within {:.0f}s of "
+			             "connecting ({} session(s) open)",
+			             hb::shared::net::world_enter_deadline_seconds, m_clients.size());
+			drop = true;
+		}
 		for (const auto& incoming : received)
 		{
 			// this request's ARRIVAL time - see the block comment above. One clock read per message.
@@ -1080,15 +1181,6 @@ void world_runtime::service_clients(double tick_now)
 						handle_resurrect_answer(*client, *req, now);
 					}
 				}
-				else if (id == hb::shared::net::message_id::recall_request)
-				{
-					// debug convenience (Escape): warp a LIVE player to a random town spawn. Not gated on death,
-					// hp untouched. A dead player must revive first (recall does not resurrect).
-					if (hb::shared::net::recall_request::deserialize(incoming) && !client->dead)
-					{
-						recall_player(*client);
-					}
-				}
 				else if (id == hb::shared::net::message_id::allocate_stats_request)
 				{
 					// the player applied a batch of staged stat-point spends from the Level-Up dialog
@@ -1166,6 +1258,21 @@ void world_runtime::service_clients(double tick_now)
 						handle_shop_repair(*client, *req);
 					}
 				}
+				else if (id == hb::shared::net::message_id::spell_shop_open_request)
+				{
+					// the player picked a Spell Shop offering inside an open NPC interaction (magic-shop.md 8)
+					if (const auto req = hb::shared::net::spell_shop_open_request::deserialize(incoming))
+					{
+						handle_spell_shop_open(*client, *req);
+					}
+				}
+				else if (id == hb::shared::net::message_id::spell_learn_request)
+				{
+					if (const auto req = hb::shared::net::spell_learn_request::deserialize(incoming))
+					{
+						handle_spell_learn(*client, *req);
+					}
+				}
 				else if (id == hb::shared::net::message_id::chat_send_request)
 				{
 					// the player said something: validate + rate-limit it, then broadcast it back out to
@@ -1190,7 +1297,11 @@ void world_runtime::service_clients(double tick_now)
 #endif
 				continue;
 			}
-			// pre-entry: only a valid world-enter is accepted; anything else is ignored
+			// pre-entry: only a valid world-enter is accepted; anything else is ignored. client->
+			// enter_request_received was already set by the id-peek at the top of this tick's block the
+			// moment this message was seen in the batch - a malformed body here does not un-set it; receipt
+			// alone retired the fixed deadline, and whether entry itself succeeds is handle_world_enter's
+			// business from here.
 			const auto request = hb::shared::net::world_enter_request::deserialize(incoming);
 			if (!request.has_value())
 			{
@@ -1550,6 +1661,41 @@ std::optional<hb::shared::net::notice_code> world_runtime::stat_gate_notice(int 
 		return hb::shared::net::notice_code::spirit_too_low;
 	}
 	return std::nullopt;
+}
+
+hb::shared::game::spell_learn_result world_runtime::spell_learn_gate(const spell_learn_gate_input& input)
+{
+	using hb::shared::game::spell_learn_result;
+	// ONE RESULT FITS ON THE WIRE, so the order below is the whole content of the function
+	// (magic-shop.md sect. 8), pinned by self_test_spell_learn_gate. Availability first: nothing about a spell
+	// is worth saying to a player with no shop open that sells it.
+	if (!input.shop_open || !input.sold_here)
+	{
+		return spell_learn_result::not_available;
+	}
+	if (input.known)
+	{
+		return spell_learn_result::already_known; // 1999 stayed silent here
+	}
+	if (!input.for_sale)
+	{
+		return spell_learn_result::not_for_sale;
+	}
+	// STATS BEFORE GOLD, the reverse of 1999: a player short on both hears about the one gold cannot fix.
+	// The same `<` as stat_gate_notice, so the shop and the cast gate agree on what meeting a number means.
+	if (input.intelligence < input.required_int)
+	{
+		return spell_learn_result::int_too_low;
+	}
+	if (input.spirit < input.required_spirit)
+	{
+		return spell_learn_result::spirit_too_low;
+	}
+	if (input.gold < input.price)
+	{
+		return spell_learn_result::not_enough_gold;
+	}
+	return spell_learn_result::learned;
 }
 
 void world_runtime::spend_move_budget(client_session& session, double now, double floor_seconds)
@@ -2101,6 +2247,44 @@ bool world_runtime::perform_warp(client_session& session, const map_teleport& te
 		return false;
 	}
 
+	// TILE OCCUPANCY - THE ONE CHOKEPOINT EVERY PLAYER-FACING MAP CHANGE GOES THROUGH. resolve_spawn just
+	// validated the destination against MAP TERRAIN; it has no notion of who is already standing there.
+	// This is the only function that moves a player onto a warp destination - resolve_pending_teleports
+	// (a teleport tile), revive_player (the home-town revive) and recall_player (the Recall spell's
+	// teleport outcome) all land here - so fixing occupancy once here covers all three. Same rule move
+	// validation enforces (tile_occupied), same fallback world entry uses (resolve_landing_tile): land on
+	// the resolved tile if free, the nearest free tile within radius if not, and abort - exactly as an
+	// unresolvable destination already does above - if nothing is free at all.
+	const hb::shared::game::map_data* dest_map_data = m_maps.map_of(teleport.dest_map);
+	int dest_x = spawn->x;
+	int dest_y = spawn->y;
+	const bool landed =
+		dest_map_data != nullptr &&
+		resolve_landing_tile(
+			spawn->x, spawn->y, tile_recovery_radius_tiles,
+			[this, dest_map_data, &teleport, &session](int x, int y)
+			{
+				return dest_map_data->is_passable(x, y) &&
+				       !tile_occupied(teleport.dest_map, x, y, session.entity.id());
+			},
+			dest_x, dest_y);
+	if (!landed)
+	{
+		// ABORT, THE SAME WAY AN UNRESOLVABLE DESTINATION ALREADY DOES JUST ABOVE: nothing about the
+		// session has changed yet, so every existing caller's handling (revive_player stays dead,
+		// recall_player logs and does nothing, a teleport tile simply does not fire) is exactly right
+		// with no new result value needed.
+		log::warning("teleport aborted: '{}' -> {} ({},{}) has no free tile within {} of it - every "
+		             "candidate is occupied",
+		             session.name, teleport.dest_map, spawn->x, spawn->y, tile_recovery_radius_tiles);
+		return false;
+	}
+	if (dest_x != spawn->x || dest_y != spawn->y)
+	{
+		log::info("teleport: '{}' -> {} ({},{}) was occupied - landed at ({},{}) instead", session.name,
+		          teleport.dest_map, spawn->x, spawn->y, dest_x, dest_y);
+	}
+
 	const std::string from_map = session.map_name;
 
 	// a warp is the hardest possible walk-away: end any open NPC conversation before leaving the map
@@ -2119,7 +2303,7 @@ bool world_runtime::perform_warp(client_session& session, const map_teleport& te
 
 	// Switch map and SNAP the player to the destination (no slide), standing and facing the spawn dir.
 	session.map_name = teleport.dest_map;
-	session.entity.set_tile(static_cast<std::int16_t>(spawn->x), static_cast<std::int16_t>(spawn->y));
+	session.entity.set_tile(static_cast<std::int16_t>(dest_x), static_cast<std::int16_t>(dest_y));
 	session.entity.set_direction(static_cast<std::uint8_t>(spawn->direction));
 	// start_rest, not start_action(stand_peace): the rest pose is stance-aware, so a player who warps with
 	// their weapon drawn arrives in the combat stand rather than being silently disarmed by the teleport.
@@ -2152,8 +2336,8 @@ bool world_runtime::perform_warp(client_session& session, const map_teleport& te
 	// Tell the client to load the new map and reset its world state BEFORE the new AOI streams arrive.
 	hb::shared::net::world_warp warp;
 	warp.map_name = session.map_name;
-	warp.x = static_cast<std::int16_t>(spawn->x);
-	warp.y = static_cast<std::int16_t>(spawn->y);
+	warp.x = static_cast<std::int16_t>(dest_x);
+	warp.y = static_cast<std::int16_t>(dest_y);
 	warp.direction = static_cast<std::uint8_t>(spawn->direction);
 	warp.damage_allowed = m_maps.damage_allowed(session.map_name) ? 1 : 0;
 	session.conn.queue_message(warp.serialize());
@@ -2171,8 +2355,8 @@ bool world_runtime::perform_warp(client_session& session, const map_teleport& te
 	announce_enter(session);
 	save_player(session);
 
-	log::info("teleport: '{}' warped {} -> {} ({},{})", session.name, from_map, session.map_name, spawn->x,
-	          spawn->y);
+	log::info("teleport: '{}' warped {} -> {} ({},{})", session.name, from_map, session.map_name, dest_x,
+	          dest_y);
 	return true;
 }
 
@@ -4853,10 +5037,12 @@ void world_runtime::revive_player(client_session& session, double now)
 
 void world_runtime::recall_player(client_session& session)
 {
-	// warp a LIVE player to a RANDOM spawn point of their faction-home town (a debug convenience bound to
-	// Escape). Reuses the warp path (map switch + AOI re-stream + persist); hp/death are untouched. If the town
-	// has more than one spawn point we pick one at random, else the single one (or the initial-point sentinel
-	// as a last resort when none are enumerable).
+	// warp a LIVE player to a RANDOM spawn point of their faction-home town - the Recall spell's teleport
+	// outcome (spells.md 4.50 item 6; the debug Escape binding this started as was retired 2026-09-15 once
+	// the spell shipped - see the message_id enum's 0x00B5 note). Reuses the warp path (map switch + AOI
+	// re-stream + persist); hp/death are untouched. If the town has more than one spawn point we pick one
+	// at random, else the single one (or the initial-point sentinel as a last resort when none are
+	// enumerable).
 	map_teleport dest = revive_destination(session); // the faction-home map, initial-point sentinel by default
 	const std::vector<spawn_point> points = m_maps.spawn_points_of(dest.dest_map);
 	if (!points.empty())
@@ -5237,6 +5423,35 @@ bool world_runtime::find_free_tile_near(int origin_x, int origin_y, int radius,
 	return false;
 }
 
+bool world_runtime::resolve_landing_tile(int x, int y, int radius,
+                                         const std::function<bool(int, int)>& is_free, int& out_x,
+                                         int& out_y)
+{
+	// THE ONE RULE EVERY PLAYER-PLACEMENT PATH SHARES (world entry, warp/teleport/revive/recall arrival,
+	// standing up in place): land exactly here if it is free - the overwhelmingly common case, and the
+	// only one that costs no search at all - or on the nearest free tile within `radius` if it is not.
+	// `is_free` is the caller's, same as find_free_tile_near's: it composes whatever "passable" and
+	// "occupied" mean for that caller (map terrain + tile_occupied, with whatever exclude-id fits).
+	//
+	// THE SEARCH COST, AT tile_recovery_radius_tiles == 30: find_free_tile_near walks ring by ring, and a
+	// SUCCESSFUL placement (the common case) stops at the first free ring - usually ring 1 - so this costs
+	// one call to `is_free` per candidate ring tile until one passes, typically single digits. Only a
+	// REFUSAL (every one of the 3,720 tiles in a 61x61 area around the destination is occupied or
+	// impassable - 4*radius*(radius+1) ring tiles, matching the 61x61 - 1 origin count) pays the full
+	// walk, and each `is_free` call here is one `map->is_passable` lookup (O(1)) plus one `tile_occupied`
+	// scan (O(connected sessions + live NPCs), bounded by worldserver.json's max_players - 500 today - and
+	// the world's spawn tables). That worst case is bounded in absolute terms and is NOT a per-tick cost:
+	// it runs once per world-entry, warp or in-place revive, never in the movement hot path, so even a
+	// genuinely boxed-in refusal is a one-off, not a recurring charge.
+	if (is_free(x, y))
+	{
+		out_x = x;
+		out_y = y;
+		return true;
+	}
+	return find_free_tile_near(x, y, radius, is_free, out_x, out_y);
+}
+
 bool world_runtime::summon_placement_blocked(const client_session& caster,
                                              const spell_definition& spell) const
 {
@@ -5538,7 +5753,19 @@ bool world_runtime::accept_resurrection(client_session& target, double now)
 	target.resurrect_offer_caster_id = 0;
 	target.resurrect_offer_expires_seconds = 0.0;
 	target.resurrect_offer_caster_name.clear();
-	revive_player_in_place(target, now);
+	// THE OFFER IS SPENT EITHER WAY. revive_player_in_place re-checks the one thing accept_resurrection
+	// cannot: whether the death tile (or anything near it) is still free. A caster whose target could not
+	// stand up - the death tile is occupied and nothing is free nearby, both rare - watches the body stay
+	// down, same as any resurrection nobody answered; the target's own Revive (home, full hp) remains
+	// available and lands through perform_warp's own occupancy-aware placement.
+	if (!revive_player_in_place(target, now))
+	{
+		log::info("resurrect: player {} ('{}') accepted player {} ('{}')'s resurrection but could not "
+		          "stand up - no free tile near '{}' ({},{})",
+		          target.entity.id(), target.name, by, by_name, target.map_name, target.entity.tile_x(),
+		          target.entity.tile_y());
+		return false;
+	}
 	log::info("resurrect: player {} ('{}') accepted player {} ('{}')'s resurrection and stood up at '{}' "
 	          "({},{}) with {}/{} hp",
 	          target.entity.id(), target.name, by, by_name, target.map_name, target.entity.tile_x(),
@@ -5546,7 +5773,7 @@ bool world_runtime::accept_resurrection(client_session& target, double now)
 	return true;
 }
 
-void world_runtime::revive_player_in_place(client_session& session, double now)
+bool world_runtime::revive_player_in_place(client_session& session, double now)
 {
 	// *"They revive at their death location not their recall point"* (the user). So there is NO WARP here
 	// at all, and that is the whole difference from revive_player: a dead player never moved - kill_player
@@ -5567,6 +5794,33 @@ void world_runtime::revive_player_in_place(client_session& session, double now)
 	// deliberately untouched - our own revive_player does not touch them either, and 1999's wand topping all
 	// three up is a divergence for the user to settle rather than one to smuggle in here.
 	//
+	// TILE OCCUPANCY - A CORPSE DOES NOT HOLD ITS TILE (tile_occupied, 1999 behavior), so a live player
+	// can walk onto the exact tile this one died on while the body lies there. Standing up "in place"
+	// without checking would put two live bodies on one tile, the one invariant the move validator, the
+	// spell step-occupancy rule and now every other placement path rest on. Checked HERE - not earlier -
+	// because only NOW, the moment the corpse is about to become a live body again, does the tile's
+	// occupant actually matter.
+	const int death_x = session.entity.tile_x();
+	const int death_y = session.entity.tile_y();
+	const hb::shared::game::map_data* map = m_maps.map_of(session.map_name);
+	int stand_x = death_x;
+	int stand_y = death_y;
+	const bool landed =
+		map != nullptr &&
+		resolve_landing_tile(
+			death_x, death_y, tile_recovery_radius_tiles,
+			[this, map, &session](int x, int y)
+			{ return map->is_passable(x, y) && !tile_occupied(session.map_name, x, y, session.entity.id()); },
+			stand_x, stand_y);
+	if (!landed)
+	{
+		log::warning("resurrect in place refused: no free tile within {} of the death tile ({},{}) on "
+		             "'{}' for player {} ('{}') - staying dead",
+		             tile_recovery_radius_tiles, death_x, death_y, session.map_name, session.entity.id(),
+		             session.name);
+		return false;
+	}
+
 	// FLOORED, not rounded, so the fraction reads the same way integer division did: a 0.5 of an odd max
 	// gives the lower half, never the higher.
 	session.current_hp = std::max(
@@ -5578,13 +5832,45 @@ void world_runtime::revive_player_in_place(client_session& session, double now)
 	session.move_ready_at_seconds = now + move_floor_of(session);
 	session.last_move_seconds = now;
 	session.settled_at_seconds = now;
-	session.entity.start_rest();
+	if (stand_x != death_x || stand_y != death_y)
+	{
+		// THE DEATH TILE WAS TAKEN WHILE THIS PLAYER WAS DOWN - rare (someone else had to walk onto a
+		// corpse's exact tile), but the invariant is not negotiable. perform_warp is reused rather than a
+		// bare set_tile because it is the one existing wire path that tells the OWNING client its new
+		// position unprompted (world_warp) as well as re-streaming observers - no new message needed, and
+		// the destination map is this player's own, so it is a same-map reposition, not a zone change.
+		map_teleport nudge{};
+		nudge.dest_map = session.map_name;
+		nudge.dest_x = stand_x;
+		nudge.dest_y = stand_y;
+		if (!perform_warp(session, nudge))
+		{
+			// Cannot happen from a fresh occupancy check with no yield before it (nothing else can have
+			// taken stand_x/stand_y in between on a single-threaded tick), but this guards the same
+			// impossible case revive_player already guards: undo, stay dead, and let the body be raised
+			// again on the next attempt.
+			session.dead = true;
+			session.current_hp = 0;
+			log::error("resurrect in place: nudge to ({},{}) on '{}' failed unexpectedly for player {} "
+			           "('{}') - staying dead",
+			           stand_x, stand_y, session.map_name, session.entity.id(), session.name);
+			return false;
+		}
+		log::info("resurrect in place: death tile ({},{}) on '{}' was occupied - player {} ('{}') stood "
+		          "up at ({},{}) instead",
+		          death_x, death_y, session.map_name, session.entity.id(), session.name, stand_x, stand_y);
+	}
+	else
+	{
+		session.entity.start_rest();
+	}
 	// EXACTLY THE TWO BROADCASTS revive_player SENDS, and for exactly its reasons: the hp bar on every
 	// screen watching, and the dead flag itself - without the second, a revived player stayed a corpse on
 	// every screen that had been watching the body, because entity_appeared's dead flag is only re-read on
 	// a fresh stream and there is no warp here to trigger one.
 	broadcast_entity_hp(session);
 	broadcast_status(session);
+	return true;
 }
 
 void world_runtime::expire_resurrect_offers(double now)
@@ -6260,22 +6546,54 @@ bool world_runtime::knows_spell(const client_session& session, const std::string
 	       session.known_spells.end();
 }
 
-bool world_runtime::grant_spell(client_session& session, const spell_definition& spell)
+bool world_runtime::grant_spell(client_session& session, const spell_definition& spell, std::int64_t gold_cost)
 {
 	if (knows_spell(session, spell.spell_name))
 	{
 		return false; // already in the book; UNIQUE (character_id, internal_spell_name) would refuse it too
 	}
-	const std::int64_t row = m_player.insert(
-		"character_spells", {{"account_id", session.account_id},
-		                     {"character_id", session.character_id},
-		                     {"internal_spell_name", spell.spell_name}});
-	if (row < 0)
+	// THE DEBIT IS PLANNED BEFORE ANYTHING IS WRITTEN, and the session is touched only after the transaction
+	// commits (magic-shop.md sect. 8: "a failed insert must not keep the gold"). Every early return inside the
+	// block below leaves the guard uncommitted, so its destructor rolls back the gold rows already written -
+	// and memory never saw them, so the two cannot disagree.
+	const std::optional<std::vector<gold_debit_step>> debit = plan_gold_debit(session, gold_cost);
+	if (!debit.has_value())
 	{
-		log::error("spells: could not persist '{}' for character {}", spell.spell_name, session.character_id);
+		log::warning("spells: character {} cannot cover {} gold for '{}' - not granted", session.character_id,
+		             gold_cost, spell.spell_name);
 		return false;
 	}
+	{
+		hb::shared::db::database::transaction guard(m_player);
+		if (!write_gold_debit(*debit, now_epoch_ms()))
+		{
+			log::error("spells: could not debit {} gold from character {} for '{}' - rolled back",
+			           gold_cost, session.character_id, spell.spell_name);
+			return false;
+		}
+		const std::int64_t row = m_player.insert(
+			"character_spells", {{"account_id", session.account_id},
+			                     {"character_id", session.character_id},
+			                     {"internal_spell_name", spell.spell_name}});
+		if (row < 0)
+		{
+			log::error("spells: could not persist '{}' for character {} - rolled back, no gold kept",
+			           spell.spell_name, session.character_id);
+			return false;
+		}
+		if (!guard.commit())
+		{
+			log::error("spells: could not commit '{}' (and {} gold) for character {}", spell.spell_name,
+			           gold_cost, session.character_id);
+			return false;
+		}
+	}
+	apply_gold_debit(session, *debit);
 	session.known_spells.push_back(spell.spell_name);
+	if (gold_cost > 0)
+	{
+		send_inventory_snapshot(session); // the debit rides inventory_update, ahead of spell_learned
+	}
 	// ACQUISITION ONLY. This message never revokes (spells.md 4.17): castability is derived at cast time
 	// from `learned AND int >= required_int`, so a stat that drops greys the book row and refuses the cast
 	// without anything being unlearned.
@@ -10543,16 +10861,16 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 			// --- RECALL (#12): *"similar to what escape on the client does right now, except it's an
 			//     explicit spell"* (spells.md 4.50 item 6) ---
 			//
-			// IT IS THE SAME recall_player THE ESCAPE KEY CALLS, deliberately and to the letter. Escape's
-			// teleport is a debug convenience bound to recall_request; the spell is the real feature, and
-			// making them one function is what stops "the spell" and "the key" from being two teleports
-			// that drift. It resolves the caster's faction-home town, picks a RANDOM spawn point of it, and
-			// warps through perform_warp - map switch, AOI re-stream, persist.
+			// IT IS THE SAME recall_player THE ESCAPE KEY USED TO CALL, deliberately and to the letter -
+			// reusing rather than duplicating is what stops "the spell" and "the key" from being two
+			// teleports that drift. It resolves the caster's faction-home town, picks a RANDOM spawn point
+			// of it, and warps through perform_warp - map switch, AOI re-stream, persist.
 			//
-			// THE SERVER SIDE DOES NOT DEPEND ON ESCAPE, and that is the other half of item 6: *"Once this
-			// is implemented Escape should now do nothing except cancel things."* Nothing here reads
-			// recall_request, and the handler for it is free to lose its only caller - a client that stops
-			// sending it simply stops warping, which is the intended behaviour.
+			// THE SERVER SIDE NO LONGER DEPENDS ON ESCAPE AT ALL, which is the other half of item 6: *"Once
+			// this is implemented Escape should now do nothing except cancel things."* recall_request
+			// (0x00B5) is retired (2026-09-15, this same change) rather than merely unread - the client
+			// stopped sending it once the spell shipped, and the wire id is permanently dead (see the
+			// message_id enum). This is now the ONLY caller of recall_player.
 			//
 			// A STATE CHANGE, NOT A QUANTITY - so it follows the restore's rule rather than the damage
 			// rule: no graze (you are either moved or you are not) and once only, on the LOGICAL tile, or a
@@ -13040,6 +13358,7 @@ void world_runtime::end_npc_interaction(client_session& session, bool notify)
 	session.talk_npc_guid = 0;
 	session.talk_node_id = 0;
 	session.shop_id = 0; // an open shop lives inside the interaction; ending it closes the shop too
+	session.spell_shop_id = 0; // and so does an open spell shop
 }
 
 void world_runtime::end_npc_interactions_with(std::uint32_t npc_guid)
@@ -13055,30 +13374,36 @@ void world_runtime::end_npc_interactions_with(std::uint32_t npc_guid)
 
 void world_runtime::enforce_npc_interaction_range(client_session& session)
 {
-	namespace game = hb::shared::game;
 	if (session.talk_npc_guid == 0)
 	{
 		return;
 	}
+	static_cast<void>(in_range_interaction_partner(session)); // ends the conversation when out of earshot
+}
+
+const npc* world_runtime::in_range_interaction_partner(client_session& session)
+{
+	namespace game = hb::shared::game;
 	const npc* target = find_npc(session.talk_npc_guid);
 	if (target == nullptr || target->dead || target->map_name != session.map_name)
 	{
-		end_npc_interaction(session, true);
-		return;
+		end_npc_interaction(session, true); // the partner vanished under us
+		return nullptr;
 	}
 	const int distance = game::chebyshev_distance(session.entity.tile_x(), session.entity.tile_y(),
 	                                              target->entity.tile_x(), target->entity.tile_y());
 	if (distance > game::npc_interaction_range_tiles)
 	{
 		end_npc_interaction(session, true); // walked out of earshot
+		return nullptr;
 	}
+	return target;
 }
 
 // --- shops (design/plans/shop-dialog.md) ---
 
 const shop_definition* world_runtime::validate_shop_action(client_session& session, std::uint32_t npc_guid)
 {
-	namespace game = hb::shared::game;
 	if (session.dead || session.shop_id == 0 || session.talk_npc_guid == 0 ||
 	    session.talk_npc_guid != npc_guid)
 	{
@@ -13086,18 +13411,9 @@ const shop_definition* world_runtime::validate_shop_action(client_session& sessi
 	}
 	// re-validate the player still stands within interaction range of the shop's NPC on EVERY action
 	// (the move-driven auto-end already enforces this, but a request must never trust that race)
-	const npc* target = find_npc(session.talk_npc_guid);
-	if (target == nullptr || target->dead || target->map_name != session.map_name)
+	if (in_range_interaction_partner(session) == nullptr)
 	{
-		end_npc_interaction(session, true); // the shopkeeper vanished under us
-		return nullptr;
-	}
-	const int distance = game::chebyshev_distance(session.entity.tile_x(), session.entity.tile_y(),
-	                                              target->entity.tile_x(), target->entity.tile_y());
-	if (distance > game::npc_interaction_range_tiles)
-	{
-		end_npc_interaction(session, true); // walked out of trading range
-		return nullptr;
+		return nullptr; // the shopkeeper vanished or the player walked out of trading range: ended
 	}
 	const shop_definition* shop = m_shops.shop_of(static_cast<int>(session.shop_id));
 	if (shop == nullptr)
@@ -13142,6 +13458,7 @@ void world_runtime::handle_shop_open(client_session& session,
 	}
 
 	session.shop_id = static_cast<std::uint32_t>(shop->id);
+	session.spell_shop_id = 0; // one shop at a time inside an interaction
 	session.talk_node_id = 0; // the shop replaces any talk node the conversation stood at
 
 	hb::shared::net::shop_open open;
@@ -13230,6 +13547,137 @@ void world_runtime::send_shop_state(client_session& session)
 	state.npc_guid = session.talk_npc_guid;
 	state.sold = load_buyback_rows(session);
 	session.conn.queue_message(state.serialize());
+}
+
+// --- the Wizard Tower magic shop (design/plans/completed/magic-shop.md sect. 8) ---
+
+void world_runtime::handle_spell_shop_open(client_session& session,
+                                           const hb::shared::net::spell_shop_open_request& request)
+{
+	namespace game = hb::shared::game;
+	// mirrors handle_shop_open: a spell shop opens INSIDE an already-open interaction with that NPC
+	if (session.dead || session.talk_npc_guid == 0 || session.talk_npc_guid != request.npc_guid)
+	{
+		return;
+	}
+	const npc* target = in_range_interaction_partner(session);
+	if (target == nullptr)
+	{
+		return; // vanished, dead, another map or out of range: the interaction has been ended
+	}
+	// the offering must be one of THIS creature's rows, and must actually be a spell shop offering
+	const std::vector<npc_offering>& offerings = m_dialogue.offerings_of(target->creature_id);
+	const auto found = std::find_if(offerings.begin(), offerings.end(),
+	                                [&](const npc_offering& offering)
+	                                { return offering.id == static_cast<int>(request.offering_id); });
+	if (found == offerings.end() || found->kind != static_cast<int>(game::offering_kind::spell_shop))
+	{
+		return;
+	}
+	const spell_shop_definition* shop = m_spell_shops.shop_of(found->ref_id);
+	if (shop == nullptr)
+	{
+		log::warning("spell shop: offering {} on '{}' references unknown spell shop {} (ignored)", found->id,
+		             target->internal_name, found->ref_id);
+		return;
+	}
+
+	session.shop_id = 0; // one shop at a time inside an interaction
+	session.spell_shop_id = static_cast<std::uint32_t>(shop->id);
+	session.talk_node_id = 0; // the shop replaces any talk node the conversation stood at
+
+	hb::shared::net::spell_shop_open open;
+	open.npc_guid = request.npc_guid;
+	open.spell_shop_id = static_cast<std::uint32_t>(shop->id);
+	for (const spell_shop_listing& listing : m_spell_shops.spells_of(shop->id))
+	{
+		if (open.spells.size() >= hb::shared::net::max_spell_shop_rows)
+		{
+			break; // the load already warned about a list past the cap
+		}
+		const spell_definition* spell = m_spells.definition_of(listing.spell_id);
+		if (spell == nullptr)
+		{
+			continue; // load drops these; guarded so a row can never name a spell the gate cannot find
+		}
+		hb::shared::net::spell_shop_row row;
+		row.spell_id = static_cast<std::uint16_t>(spell->id);
+		row.price = spell->buyable ? static_cast<std::int32_t>(spell->learn_cost)
+		                           : hb::shared::net::spell_shop_price_not_for_sale;
+		open.spells.push_back(row);
+	}
+	session.conn.queue_message(open.serialize());
+	log::info("spell shop: '{}' opened '{}' (spell shop {}) at '{}' - {} spell(s)", session.name,
+	          shop->internal_name, shop->id, target->internal_name, open.spells.size());
+}
+
+const spell_shop_definition* world_runtime::validate_spell_shop_action(client_session& session,
+                                                                       std::uint32_t npc_guid)
+{
+	if (session.dead || session.spell_shop_id == 0 || session.talk_npc_guid == 0 ||
+	    session.talk_npc_guid != npc_guid)
+	{
+		return nullptr; // no spell shop open with that NPC (stale/forged request)
+	}
+	// re-validated on EVERY learn, as the item shop re-validates every action
+	if (in_range_interaction_partner(session) == nullptr)
+	{
+		return nullptr; // the teacher vanished or the player walked out of range: ended
+	}
+	const spell_shop_definition* shop = m_spell_shops.shop_of(static_cast<int>(session.spell_shop_id));
+	if (shop == nullptr)
+	{
+		end_npc_interaction(session, true); // the definition disappeared under us
+		return nullptr;
+	}
+	return shop;
+}
+
+void world_runtime::handle_spell_learn(client_session& session, const hb::shared::net::spell_learn_request& request)
+{
+	using hb::shared::game::spell_learn_result;
+	const spell_shop_definition* shop = validate_spell_shop_action(session, request.npc_guid);
+	const spell_definition* spell = m_spells.definition_of(static_cast<int>(request.spell_id));
+
+	// GATHER, THEN DECIDE. The verdict is spell_learn_gate's alone - a pure function pinned by
+	// self_test_spell_learn_gate - so the order of refusals cannot drift with the shape of this handler.
+	spell_learn_gate_input input;
+	input.shop_open = shop != nullptr;
+	input.sold_here = shop != nullptr && spell != nullptr && m_spell_shops.sells(shop->id, spell->id);
+	if (spell != nullptr)
+	{
+		input.known = knows_spell(session, spell->spell_name);
+		input.for_sale = spell->buyable;
+		input.required_int = spell->required_int;
+		input.required_spirit = spell->required_spirit;
+		input.price = spell->learn_cost;
+	}
+	input.intelligence = session.stats.intelligence; // exactly the value the cast gate reads
+	input.spirit = session.stats.spirit;
+	input.gold = player_gold(session);
+
+	spell_learn_result verdict = spell_learn_gate(input);
+	if (verdict == spell_learn_result::learned)
+	{
+		// sold_here held, so spell is not null. grant_spell debits and records in one transaction and, on
+		// success, has already sent inventory_update then spell_learned (learned).
+		if (grant_spell(session, *spell, input.price))
+		{
+			log::info("shop audit: '{}' (character {}) LEARNED '{}' for {} gold at spell shop {}", session.name,
+			          session.character_id, spell->spell_name, input.price, shop->id);
+			return;
+		}
+		// every gate passed and the write did not land: nothing was kept, and no narrower code says why
+		verdict = spell_learn_result::refused;
+	}
+	log::debug("spell shop: '{}' (character {}) refused spell {} - result {} (int {}/{} spi {}/{} gold {}/{})",
+	           session.name, session.character_id, request.spell_id, static_cast<int>(verdict),
+	           input.intelligence, input.required_int, input.spirit, input.required_spirit, input.gold,
+	           input.price);
+	hb::shared::net::spell_learned refusal;
+	refusal.spell_id = request.spell_id;
+	refusal.result = static_cast<std::uint8_t>(verdict);
+	session.conn.queue_message(refusal.serialize());
 }
 
 void world_runtime::handle_shop_buy(client_session& session,
@@ -13531,19 +13979,38 @@ std::int64_t world_runtime::player_gold(const client_session& session) const
 
 bool world_runtime::spend_gold(client_session& session, std::int64_t amount)
 {
-	namespace game = hb::shared::game;
 	if (amount <= 0)
 	{
 		return true; // nothing to charge (a free ware)
 	}
-	if (player_gold(session) < amount)
+	const std::optional<std::vector<gold_debit_step>> plan = plan_gold_debit(session, amount);
+	if (!plan.has_value())
 	{
 		return false;
 	}
-	const std::int64_t now = now_epoch_ms();
+	// NOT TRANSACTED, exactly as before the plan/write/apply split: the item shop writes every stack it can
+	// and keeps the session in step with what it meant to write. A learn that must be all-or-nothing uses
+	// the same three helpers inside a transaction instead (grant_spell).
+	static_cast<void>(write_gold_debit(*plan, now_epoch_ms()));
+	apply_gold_debit(session, *plan);
+	return true;
+}
+
+std::optional<std::vector<world_runtime::gold_debit_step>> world_runtime::plan_gold_debit(
+	const client_session& session, std::int64_t amount) const
+{
+	namespace game = hb::shared::game;
+	std::vector<gold_debit_step> plan;
+	if (amount <= 0)
+	{
+		return plan;
+	}
+	if (player_gold(session) < amount)
+	{
+		return std::nullopt;
+	}
 	std::int64_t remaining = amount;
-	std::vector<std::uint64_t> emptied;
-	for (hb::shared::net::inventory_item& item : session.inventory)
+	for (const hb::shared::net::inventory_item& item : session.inventory)
 	{
 		if (remaining <= 0)
 		{
@@ -13560,25 +14027,49 @@ bool world_runtime::spend_gold(client_session& session, std::int64_t amount)
 		}
 		const std::int64_t take = std::min<std::int64_t>(remaining, static_cast<std::int64_t>(item.quantity));
 		remaining -= take;
-		const std::int64_t left = static_cast<std::int64_t>(item.quantity) - take;
-		if (left > 0)
-		{
-			item.quantity = static_cast<std::uint32_t>(left);
-			m_player.update("player_items", {{"quantity", left}, {"last_updated", now}},
-			                {{"guid", static_cast<std::int64_t>(item.guid)}});
-		}
-		else
-		{
-			emptied.push_back(item.guid);
-			m_player.remove("player_items", {{"guid", static_cast<std::int64_t>(item.guid)}});
-		}
+		plan.push_back(gold_debit_step{.guid = item.guid, .left = static_cast<std::int64_t>(item.quantity) - take});
 	}
-	for (const std::uint64_t guid : emptied)
+	return plan; // remaining is always 0 here, after the funds pre-check above
+}
+
+bool world_runtime::write_gold_debit(const std::vector<gold_debit_step>& plan, std::int64_t now)
+{
+	bool all_written = true;
+	for (const gold_debit_step& step : plan)
 	{
-		std::erase_if(session.inventory,
-		              [&](const hb::shared::net::inventory_item& owned) { return owned.guid == guid; });
+		const hb::shared::db::where by_guid{{"guid", static_cast<std::int64_t>(step.guid)}};
+		const std::int64_t changed =
+			step.left > 0 ? m_player.update("player_items", {{"quantity", step.left}, {"last_updated", now}}, by_guid)
+			              : m_player.remove("player_items", by_guid);
+		if (changed < 1)
+		{
+			// -1 is a failed statement; 0 is a stack memory holds and the database does not - either way the
+			// debit did not land as planned
+			log::error("gold: debit of stack guid {} (left {}) touched no player_items row", step.guid, step.left);
+			all_written = false;
+		}
 	}
-	return remaining <= 0; // always true after the funds pre-check above
+	return all_written;
+}
+
+void world_runtime::apply_gold_debit(client_session& session, const std::vector<gold_debit_step>& plan)
+{
+	for (const gold_debit_step& step : plan)
+	{
+		if (step.left > 0)
+		{
+			const auto found =
+				std::find_if(session.inventory.begin(), session.inventory.end(),
+			                 [&](const hb::shared::net::inventory_item& owned) { return owned.guid == step.guid; });
+			if (found != session.inventory.end())
+			{
+				found->quantity = static_cast<std::uint32_t>(step.left);
+			}
+			continue;
+		}
+		std::erase_if(session.inventory,
+		              [&](const hb::shared::net::inventory_item& owned) { return owned.guid == step.guid; });
+	}
 }
 
 void world_runtime::grant_gold(client_session& session, std::int64_t amount)
@@ -15418,7 +15909,7 @@ int world_runtime::run(double run_seconds)
 			running = false;
 			continue;
 		}
-		std::this_thread::sleep_until(tick_start + network_poll_interval);
+		hb::shared::util::precise_sleep_until(tick_start + network_poll_interval);
 	}
 
 	log::info("world: shutting down ({} player(s), {} login link(s) open)", m_clients.size(),

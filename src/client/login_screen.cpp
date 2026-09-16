@@ -408,8 +408,11 @@ void login_screen::render(renderer& target)
 
 	// the content-box panel (thick frame + header 2 + label), centered
 	sprite& box = m_context.ui_widgets[ui_widgets::content_box];
+	// the plate stretches to the title it is about to carry (content_box.h), so a long one is never clipped
 	draw_content_box(target, box, panel_area,
 	                 content_box_style{.thick_frame = true, .header = 2, .show_label = true,
+	                                   .label_min_width = content_box_title_plate_width(
+	                                       box, m_context.font_title, lang::get("login.title")),
 	                                   .bottom_ornament = true});
 
 	// the title on the header's label plate
