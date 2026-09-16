@@ -127,6 +127,18 @@ struct game_settings
 	// now reached by latching protection ON, which is the deliberate act it should follow.
 	bool safe_attack = false;
 
+	// STUDYING with a teacher (design/plans/magic-shop.md sect. 5c.1, PM amendment 2026-09-15): once the
+	// circle the player is reading no longer holds a row in spell_study_state::learnable, move to the
+	// next circle that does (searching upward, then wrapping to the lowest; staying put when nothing
+	// anywhere is learnable) - the same scan begin_study's OPENING page already runs, reused rather than
+	// duplicated. OFF leaves a studying book exactly where a learn left it, which is sect. 5c.1's
+	// original line. The toggle lives in the study dialog's own footer, beside the circle strip - it
+	// means nothing outside an open study session, unlike the confirmations the Settings screen lists,
+	// so it does not belong in that catalog (settings_catalog.h).
+	//
+	// DEFAULT ON (user, 2026-09-15: "let's go ahead and implement it... default on").
+	bool spell_study_auto_advance = true;
+
 	// --- dev-only (DEF_CLAUDE_TESTING) view-state, session-only (never persisted to client.json) ---
 	// The Settings Debug tab and the keyboard shortcuts both drive these; the in-game screen reads them
 	// each frame and applies the effects, so the tab and the keys stay a single source of truth.

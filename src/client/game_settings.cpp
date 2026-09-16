@@ -137,6 +137,8 @@ game_settings load_game_settings(const std::filesystem::path& config_path)
 		settings.chat_log_width = game.value("chat_log_width", settings.chat_log_width);
 		settings.chat_log_height = game.value("chat_log_height", settings.chat_log_height);
 		settings.safe_attack = game.value("safe_attack", settings.safe_attack);
+		settings.spell_study_auto_advance =
+			game.value("spell_study_auto_advance", settings.spell_study_auto_advance);
 	}
 	catch (const std::exception& error)
 	{
@@ -179,6 +181,7 @@ bool save_game_settings(const game_settings& settings, const std::filesystem::pa
 	game["chat_log_width"] = settings.chat_log_width;
 	game["chat_log_height"] = settings.chat_log_height;
 	game["safe_attack"] = settings.safe_attack;
+	game["spell_study_auto_advance"] = settings.spell_study_auto_advance;
 	document["game"] = std::move(game);
 
 	std::ofstream file(config_path);

@@ -202,6 +202,13 @@ protected:
 	virtual bool handle_page_footer_event(const event& /*incoming*/, int /*page*/, const rect& /*footer*/,
 	                                      screen_context& /*ctx*/) { return false; }
 
+	// The CONTENT width this window's TITLE needs: the width of the stretched header-2 title plate
+	// (content_box.h) with set_content_size's chrome overhead taken back off, so it can be compared with the
+	// content widths a window measures its body from. A window that fits itself to its content treats this as
+	// one more claimant on the width - a long title then WIDENS THE PANEL instead of being squeezed onto a
+	// plate that cannot hold it. 0 when the window draws no header-2 title.
+	[[nodiscard]] int title_content_width(screen_context& ctx) const;
+
 	[[nodiscard]] int active_page() const;
 	void request_close() { m_wants_close = true; }
 	void spawn(std::unique_ptr<dialog> child); // queue a child dialog for the manager to open

@@ -61,11 +61,15 @@ section 2a. A single-client session never has to think about any of this.
    **Restore it before any screenshot you mean to look at, and before any click or probe you mean to
    trust:** a minimized client skips render and present (`claude_docs/environment.md` sect. 3), so
    `hb_screenshot` returns the last frame from BEFORE it was minimized, with no error (measured
-   2026-09-15 - a capture of weather that had not been drawn yet). The same stall breaks the COORDINATE
-   transform, which reads the presentation rect: while minimized, `hb_probe` reported `ui_width` 640 on a
-   1920x1080 16:9 window and returned `world_tile`s that matched no real arrival, so click-to-move
-   wandered; restoring the window put `ui_width` back to 853 and made `world_tile` an exact absolute tile
-   again (measured 2026-09-15, and it cost most of a test run).
+   2026-09-15 - a capture of weather that had not been drawn yet). The same stall can also break the COORDINATE
+   transform, which reads the presentation rect: in one run `hb_probe` reported `ui_width` 640 on a
+   1920x1080 16:9 window while minimized and returned `world_tile`s that matched no real arrival, so
+   click-to-move wandered, and restoring put `ui_width` back to 853 and made `world_tile` exact again; a
+   second run the same day found `hb_probe` STAYING correct while minimized. So the probe is unreliable,
+   not reliably broken - do not trust a coordinate taken while minimized either way. **A plain
+   `Start-Process` launch can come up minimized on its own** (`IsIconic` true with no minimize step), and
+   the first screenshots then come back byte-identical and stale with no error, so check the window state
+   right after launch and restore before you read anything (both measured 2026-09-15).
 
    Launch from `bin/client` so the asset root + HUD scale are correct. `--start-screen <name>` boots
    straight to a screen. The set is CLOSED - `menu, loading, account, settings, exit, login, charselect,
@@ -270,6 +274,12 @@ what has actually bitten someone. All of it was measured 2026-09-03.
   `reject_reason` and `repathed` (`in_game_screen.cpp`). So wait for arrival on a tile with
   `{"channel": "state.player", "type": "player_moved", "match": {"to_x": 131, "to_y": 39}}` - a
   `state.entity` condition with `tile_x` / `tile_y` never fires (measured 2026-09-15).
+- **A widget value is not proof of what is DRAWN.** `hb_widgets` and the journal report what the client
+  BELIEVES - a row's computed state, a window's id and rect - not the pixels. A run on 2026-09-15 called
+  the magic shop's rows verified off `spell_book.study_*` values while the rows on screen drew no price,
+  no requirement and no "Known" at all, and called the layout verified while the title plaque clipped the
+  teacher's name. Anything about what a player SEES - a column's presence, a colour, text that fits its
+  chrome - is settled by reading a screenshot (restore the window first), never by a widget value alone.
 - **Ground notices are not journalled.** `in_game_screen::show_notice_text` - the line over the world
   that says "You have learned X." or why a learn was refused - records no event on any channel, and it
   is not a `chat.message`. Prove the outcome from the packet instead (`net.packet` `spell_learned` and

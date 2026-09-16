@@ -35,10 +35,24 @@
 // symbols into a shared header - which is precisely the cost the other seams were rejected for. A split
 // that pays it buys nothing the four tests do not already have where they stand.
 //
-// A SPLIT IS COMPILE-CHECKED, NOT BEHAVIOUR-CHECKED, so the guard on this file is the CHECK COUNT:
-// world_self_test_verify.ps1 must report exactly the number it reported before the cut. A test that
-// stops being registered fails silently and in the direction of a pass, and the count is the only thing
-// that sees it.
+// WHAT THIS FILE COVERS, by area rather than by a running total (a total goes stale the moment a check
+// is added, and nothing here counts them - see the next paragraph): loot-table rolls and stat-weighted
+// regen; multi-strike/splash footprints and outcome magnitude scaling; the status-effect stack end to
+// end (composition, gating, ticking, immunity, reapply-strongest, what a death sheds) and its wire
+// encoding; movement (step occupancy, speed composition, landing and summon-placement search) and
+// summon behaviour (follow, target inheritance, chase-drop reasons); action gating (self-harm,
+// damage-break and other action-break rules, stat-gate notices, the death action lock and resurrect
+// eligibility); damage composition (output and damage-type models) and the no-damage-zone and
+// status-immunity gates; the magic shop's learn gate and the order it refuses in, and the shop's wire
+// messages (sizes, round trips, the row cap); chat jumble; and the pre-entry connection timeout.
+//
+// A SPLIT IS COMPILE-CHECKED, NOT BEHAVIOUR-CHECKED. That used to be guarded by an exact check count
+// this comment quoted and world_self_test_verify.ps1 was meant to reproduce - it never did (the script
+// only asserts that nothing logged "self-test FAIL" and that the run reported PASSED; see
+// src/tools/scripts/world_self_test_verify.ps1), so the count drifted out of truth the first time a
+// check was added after it was written and nothing noticed. A test that stops being registered still
+// fails silently and in the direction of a pass; catching that means reading this file and
+// app.cpp's run_self_test, not trusting a number in a comment.
 
 namespace hb::server
 {

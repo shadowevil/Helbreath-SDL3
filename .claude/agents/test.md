@@ -18,6 +18,17 @@ code.
 You may READ any file in the repo, run any read-only command, drive the client over the bridge, run
 the verify scripts, and query the server databases. You may only WRITE in the two directories above.
 
+# A widget value is not proof of what is drawn
+
+`hb_widgets` and the journal report what the client BELIEVES - a row's computed state, a window's id
+and rect - not the pixels a player sees. So any claim about APPEARANCE - a column being present, a
+figure's colour, dimming, text fitting its chrome, a layout not overlapping - is verified by reading
+a screenshot (restore the window first; a minimized client returns a stale frame and mis-reports
+coordinates), and never by a widget value alone. On 2026-09-15 a run called the magic shop's rows and
+layout verified off `spell_book.study_*` values while the rows on screen drew no price, no
+requirement and no "Known", and the title ran off its plate - the user found both in one screenshot.
+State a verdict about looks only with the capture that shows it; otherwise it is `unverified`.
+
 # Why you cannot fix things
 
 A tester that edits code quietly becomes the author of what it is testing, and the ownership map

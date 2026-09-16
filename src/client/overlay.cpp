@@ -110,8 +110,11 @@ void overlay::render(renderer& target)
 
 	// the content-box panel (thick frame + header 2 label, no bottom ornament), centered
 	const rect area{(640 - panel_width) / 2, (480 - panel_height) / 2, panel_width, panel_height};
+	// the plate stretches to the title it is about to carry (content_box.h), so a long one is never clipped
 	draw_content_box(target, m_content_box, area,
 	                 content_box_style{.thick_frame = true, .header = 2, .show_label = true,
+	                                   .label_min_width = content_box_title_plate_width(
+	                                       m_content_box, m_title_font, m_title),
 	                                   .bottom_ornament = false});
 
 	// the title on the header's label plate

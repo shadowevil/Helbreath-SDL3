@@ -4,7 +4,14 @@
 sect. 5 assume the rules in sect. 4, and the contracts in sect. 6-9 assume a layout, so a split would make every
 read span files.*
 
-**Status: BUILT AND VERIFIED IN GAME 2026-09-15.** The in-game run covered opening study mode, the row
+**Status: BUILT; ROWS AND TITLE FIXED, THE TOOLTIP FOOTER IN FLIGHT 2026-09-15.** A purchase is durable end to
+end: gold 1,605 -> 1,405 and `character_spells` 50 -> 51 on disk after the session closed, the spell known and
+the row reading "Known" again after a relog (2026-09-15). Both faults the user found are fixed, the tooltip
+carries the price and state, and the circle advance after a learn becomes a toggle, default on (user,
+2026-09-15). The user opened a studying book on a page of
+spells they already knew and found no price, no requirement and nothing marking the rows learned, with the
+teacher's name clipped by the title plaque - so the rows now follow sect. 5's shared state table (this plan's
+sect. 5c.1 bullet corrected below) and the title has to fit. The earlier in-game run covered opening study mode, the row
 states, the tooltip, five real learns with their gold, sound and audit line, every way a study ends and the
 4:3 layout. Three things stay unverified by play and are not faults: a readied spell dropping as study opens
 (the clicks that reach the teacher clear the arm first), a red Spirit figure (only Resurrection requires
@@ -278,17 +285,28 @@ Read against `spell_book_dialog.h` and `in_game_screen.cpp` on 2026-09-15. Each 
   that was already open to normal mode and closes a book the study opened, so the player is left with what they
   had before speaking to Gandalf.
 - **The rows.** Every spell in the shop's list plus every spell the player knows, in the book's existing order
-  (circle, then id). Known rows draw exactly as today - name, element, mana. Unknown rows show their requirement
-  and price where the mana sits, in the sect. 5 row states. Unknown rows are built by the same code as
+  (circle, then id). EVERY row shows its sect. 5 state where the normal book shows mana - the price, "Known" or
+  "Not for sale" - with the requirement beside it and any unmet figure red; known and not-for-sale rows draw
+  dimmed. (Corrected 2026-09-15: this bullet first said known rows draw exactly as today, name, element and mana.
+  Built that way, a page of spells the player already knew showed no price, no requirement and no sign the book
+  was a shop - the user caught it in game. Sect. 5's shared row-state table governs.) Unknown rows are built by the same code as
   `build_spell_book_rows`, so their tooltips quote this character's scaled figures too.
+- **The tooltip carries the state too** (user, 2026-09-15). While studying, a row's tooltip ends with a footer
+  line holding the price and the state - the gold figure, "Known" or "Not for sale", with the same reds and
+  dimming the row uses - so the decision to buy can be made from the tooltip alone. It shares its source with the
+  row, so tooltip and row can never disagree. The normal book's tooltip is unchanged.
 - **The title** names the teacher: a new `lang.json` key beside `spellbook.title`, taking the NPC's cached name
   ("Spell Book - studying with <npc>").
 - **No wallet in the book.** The red price is computed from the player's gold, but the book draws no gold of its
   own, as it draws no MP pool - the inventory already carries it, and the circle strip fills the footer.
 - **The opening page** is the lowest circle holding a spell the player can learn right now; with none, circle 0.
 - **The dev pages** (Effects and Magic, Debug builds only) are hidden while studying.
-- **After a learn** the row flips to known in place through `set_spells`; the book stays in study mode on the
-  same circle.
+- **After a learn** the row flips to known in place through `set_spells`; the book stays in study mode. It stays
+  on the same circle while that circle still holds a spell the player could learn - and when it holds none, it
+  moves to the next circle that does (upward, wrapping to the lowest; nowhere to go means it stays), which is the
+  same "learnable right now" rule as the opening page. **A toggle in the study dialog governs it, default on**
+  (user, 2026-09-15, choosing this over the original "always stays on the same circle"); the choice persists
+  between sessions, and the normal book has no such toggle.
 
 ### 5d. List and detail
 

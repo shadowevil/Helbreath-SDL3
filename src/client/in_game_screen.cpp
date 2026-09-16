@@ -1726,6 +1726,16 @@ void in_game_screen::apply_spawn(const hb::shared::net::world_enter_response& sp
 	// not re-send it), so the bag persists across maps.
 	m_owned_items.clear();
 	m_ground_items.clear();
+	// same invariant as apply_warp's queued-intent reset just below in this file: a fresh entry cannot have a
+	// pending walk-to-talk/walk-to-attack or an in-flight path queued yet (there was no world to click on
+	// before this), so these already hold their construction defaults - set explicitly anyway so the
+	// no-stale-intent-crosses-a-map-boundary invariant holds here too, not just on a warp.
+	m_pending_interact_id = 0;
+	m_pending_attack_id = 0;
+	m_attack_target_id = 0;
+	m_path.clear();
+	m_path_index = 0;
+	m_has_move_goal = false;
 #ifdef DEF_CLAUDE_TESTING
 	m_creature_spawns.clear();
 #endif
@@ -1747,6 +1757,26 @@ void in_game_screen::apply_warp(const hb::shared::net::world_warp& warp)
 	m_teleport_tiles.clear();
 	m_remote_entities.clear();
 	m_ground_items.clear();
+	// Any QUEUED intent waiting to fire on arrival is anchored to a target guid and to the entity map just
+	// cleared above. Creature guids are global (not per-map), so leaving these set risks the per-tick pump
+	// (update()) resolving them again later against a same-guid NPC/creature met on THIS destination map,
+	// opening a conversation or swinging with no click behind it - the reported "a talk survives a warp" bug.
+	// The player did not ask for either on the map they are arriving on, so both are abandoned here, same as
+	// a plain ground click already abandons them on the CURRENT map (see the mouse-up handler).
+	m_pending_interact_id = 0;
+	m_pending_attack_id = 0;
+	m_attack_target_id = 0;
+	// ...and the queued path/move-goal with it: it was plotted over the OLD map's tile grid, so resuming it
+	// against the new map could walk the player through walls or off the edge. A warp IS the arrival - there
+	// is nothing left to walk toward here, only wherever the player clicks next on the new map.
+	m_path.clear();
+	m_path_index = 0;
+	m_has_move_goal = false;
+	// The held-BUTTON flags (m_mouse_held, m_left_held, m_right_held, m_pickup_held) are deliberately left
+	// alone: they mirror the actual physical state of the mouse, not a map-anchored target, and the per-frame
+	// handlers already re-resolve them against whatever is under the cursor once the new map's AOI streams in
+	// (the same self-healing check the hover/attack-target code already relies on) - clearing them here would
+	// fight real input state instead of stale intent.
 	// Floating combat overlays are anchored to entities/tiles that do not exist on the new map. Drop any that
 	// were in flight (a heal "+N" or a queued strike number spawned during the fade-out) so they do not bleed
 	// across the teleport and float over the destination when it fades in - the swap must reveal a clean scene.
@@ -4439,12 +4469,18 @@ std::vector<spell_book_entry> in_game_screen::build_spell_book_rows() const
 void in_game_screen::refresh_spell_book()
 {
 	m_spell_book_dirty = false;
+	// consumed here, whether or not a book is even open: a learn with no book open has nothing to advance
+	const bool after_learn = m_spell_study_advance_pending;
+	m_spell_study_advance_pending = false;
 	if (dialog* book = m_dialogs.find(dialog_id::spell_book); book != nullptr)
 	{
 		// A STUDYING book re-seats its STUDY rows: a learn flips its row to known, and a gold or stat change
-		// re-colours the figures - in place, still studying, on the same circle (magic-shop.md 5c.1).
+		// re-colours the figures - in place, still studying, on the same circle unless `after_learn` and the
+		// auto-advance toggle move it on (magic-shop.md 5c.1, PM amendment 2026-09-15). The normal book
+		// ignores `after_learn` entirely - set_spells only reads it while studying.
 		auto* spell_book = static_cast<spell_book_dialog*>(book);
-		spell_book->set_spells(spell_book->studying() ? build_spell_study_rows() : build_spell_book_rows());
+		spell_book->set_spells(spell_book->studying() ? build_spell_study_rows() : build_spell_book_rows(),
+		                       after_learn);
 	}
 }
 
@@ -4454,19 +4490,28 @@ void in_game_screen::refresh_spell_book()
 
 std::vector<spell_book_entry> in_game_screen::build_spell_study_rows() const
 {
-	// EVERY SPELL THE TEACHER LISTS PLUS EVERY SPELL THE PLAYER KNOWS. Known rows are the player's own rows,
-	// unchanged. An unknown row is built by the same make_spell_book_entry and then given its study state from
-	// the player's OWN INT, SPI and gold - a verdict that is DISPLAY ONLY: the server re-checks every gate on
-	// spell_learn_request and answers with the reason, so a stale figure here can mislead a colour, never a
-	// purchase.
+	// EVERY SPELL THE TEACHER LISTS PLUS EVERY SPELL THE PLAYER KNOWS, and every one of them carries a study
+	// state: the player's own rows are `known`, and an unknown row is built by the same make_spell_book_entry
+	// and then judged against the player's OWN INT, SPI and gold. That verdict is DISPLAY ONLY - the server
+	// re-checks every gate on spell_learn_request and answers with the reason, so a stale figure here can
+	// mislead a colour, never a purchase.
 	std::vector<spell_book_entry> rows = build_spell_book_rows();
 	const int player_int = m_stats.attributes[stat_intelligence_index];
 	const int player_spirit = m_stats.attributes[stat_spirit_index];
+	// EVERY ROW CARRIES A STUDY VERDICT, the player's own included: a studying book draws its state on every
+	// row (magic-shop.md sect. 5), so a known row needs its unmet figures computed too - the row says "Known"
+	// where a price would sit, and reddens a requirement the character no longer meets. The state itself is
+	// already `known`, which is what spell_book_entry defaults to and what the normal book leaves it at.
+	for (spell_book_entry& mine : rows)
+	{
+		mine.int_unmet = player_int < mine.required_int;
+		mine.spirit_unmet = player_spirit < mine.required_spirit;
+	}
 	for (const hb::shared::net::spell_shop_row& offered : m_spell_shop_rows)
 	{
 		if (m_learned_spells.contains(offered.spell_id))
 		{
-			continue; // known: already among the player's rows, drawn exactly as the book always draws it
+			continue; // known: already among the player's rows above, carrying the `known` state and its figures
 		}
 		const hb::shared::net::spell_cache_row* row = m_context.content.spell_of(offered.spell_id);
 		if (row == nullptr)
@@ -4721,11 +4766,24 @@ std::unique_ptr<dialog> in_game_screen::make_spell_book_dialog()
 	// Yes on a learnable row's confirm. send_spell_learn_request re-checks that the study is still open, so a
 	// confirm that outlived its book sends nothing.
 	callbacks.on_learn_spell = [this](std::uint16_t spell_id) { send_spell_learn_request(spell_id); };
+	// STUDY MODE: the footer's auto-advance toggle (magic-shop.md 5c.1, PM amendment 2026-09-15). The book
+	// holds only the session control's live value; persisting it here is what makes the choice survive a
+	// restart, the same idiom shop_skip_sell_confirm's "skip this dialog" tick already uses.
+	callbacks.on_set_study_auto_advance = [this](bool on)
+	{
+		m_context.game.spell_study_auto_advance = on;
+		if (m_context.persist_game_settings)
+		{
+			m_context.persist_game_settings();
+		}
+	};
 	auto book = std::make_unique<spell_book_dialog>(std::move(rows), m_effects.ids(),
 	                                                std::move(preview_spell_ids), std::move(callbacks));
 	if (studying)
 	{
-		book->begin_study(spell_study_title(), build_spell_study_rows()); // before its first draw: no dev tabs
+		// before its first draw: no dev tabs. The toggle seeds from the player's persisted choice - default
+		// on - so a fresh study session (a new NPC, or re-opening this one) always starts where they left it.
+		book->begin_study(spell_study_title(), build_spell_study_rows(), m_context.game.spell_study_auto_advance);
 	}
 	return book;
 }
@@ -11043,6 +11101,10 @@ void in_game_screen::poll_network()
 					if (m_learned_spells.insert(learned->spell_id).second)
 					{
 						m_spell_book_dirty = true;
+						// a studying book's auto-advance rule fires on THIS trigger only (magic-shop.md
+						// 5c.1) - never on the stats_updated / inventory_update refreshes below, which set
+						// m_spell_book_dirty through the same flag but must not page the book on their own
+						m_spell_study_advance_pending = true;
 					}
 				}
 #ifdef DEF_CLAUDE_TESTING

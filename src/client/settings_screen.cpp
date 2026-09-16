@@ -720,8 +720,13 @@ void settings_screen::render_preview(renderer& target)
 		// whole pixel rows - which is why the title uses the DIALOG-density title binding here too.
 		font& dialog_body = m_context.dialog_font_regular;
 		target.push_scale_about(s, ui_w / 2, preview_dialog_cy);
+		// the plate stretches to the title it is about to carry (content_box.h), exactly as a real dialog's
+		// does, so the preview keeps showing what a window actually looks like
 		draw_content_box(target, kit, native,
 		                 content_box_style{.thick_frame = true, .header = 2, .show_label = true,
+		                                   .label_min_width = content_box_title_plate_width(
+		                                       kit, m_context.dialog_font_title,
+		                                       lang::get("settings.preview_window_title")),
 		                                   .bottom_ornament = true});
 		draw_content_box_title(target, kit, native, m_context.dialog_font_title,
 		                       lang::get("settings.preview_window_title"));

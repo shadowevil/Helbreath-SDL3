@@ -87,8 +87,15 @@ constexpr double tooltip_dwell_seconds = 1.0;
 constexpr color row_hover{255, 255, 255, 38};    // faint wash under the hovered row
 constexpr color row_selected{120, 180, 255, 74}; // the armed row stays lit
 
-// study mode: the air between an unknown row's INT and SPI requirement figures on the element line
+// study mode: the air between a row's INT and SPI requirement figures on the element line
 constexpr int requirement_gap = 6;
+
+// study mode: the auto-advance toggle's row, pinned above the circle strip. Side padding matches the
+// strip's own (strip_pad_x) so the two bands read as one footer rather than two unrelated ones; the
+// vertical padding is its own constant because the row's height is measured from the checkbox art and
+// the label face rather than borrowed from a font metric the way the strip's is.
+constexpr int study_toggle_pad_x = strip_pad_x;
+constexpr int study_toggle_pad_y = 4;
 
 constexpr int view_height = 480; // the in-game UI view is 480 tall; its width fills the window
 
@@ -144,11 +151,23 @@ void spell_book_dialog::measure_metrics(screen_context& ctx)
 	m_circle_line = ctx.dialog_font_title.get_line_height();
 	m_row_height = row_pad_top + m_name_line + m_element_line + row_pad_bottom;
 
-	// The list wants name + gap + mana; the strip wants ten cells plus its side padding. The WIDER of the
-	// two decides the panel, which is the "never wraps - the panel widens instead" rule as arithmetic.
+	// STUDY MODE's auto-advance row: tall enough for the taller of the checkbox art and the label's own
+	// line, plus breathing room on both sides - measured once here rather than guessed as a literal, same
+	// as every other row height on this page (coding_standards.md sect. 14). Sized whether or not this book
+	// is studying: a normal book never lays the row out, but the constructor's shared spells vector means
+	// there is no separate "studying" measure pass to skip it from.
+	const auto checkbox_frame = ctx.ui_widgets[ui_widgets::content_box].get_frame(ui_widgets::checkbox_box);
+	m_study_toggle_row_height =
+		std::max(static_cast<int>(checkbox_frame.logical_height()), m_element_line) + 2 * study_toggle_pad_y;
+
+	// The list wants name + gap + mana; the strip wants ten cells plus its side padding; and the TITLE wants
+	// a plate wide enough for its own text, because the plate stretches to the title rather than clipping it
+	// (content_box.h, dialog::title_content_width). The WIDEST of the three decides the panel, which is the
+	// "never wraps - the panel widens instead" rule as arithmetic. The title only ever wins while STUDYING:
+	// "Spells" asks for nothing, "Spells - studying with <teacher>" asks for a good deal more.
 	const int list_width = row_pad_x * 2 + name_column_width + column_gap + mana_column_width;
 	const int strip_width = strip_pad_x * 2 + circle_count * strip_min_cell;
-	m_content_width = std::max(list_width, strip_width);
+	m_content_width = std::max({list_width, strip_width, title_content_width(ctx)});
 }
 
 void spell_book_dialog::on_open(screen_context& ctx)
@@ -193,7 +212,28 @@ void spell_book_dialog::clear_selection()
 	m_dev_selected_row[1] = -1;
 }
 
-void spell_book_dialog::set_spells(std::vector<spell_book_entry> spells)
+std::optional<int> spell_book_dialog::next_learnable_circle(const std::vector<spell_book_entry>& spells,
+                                                            int from)
+{
+	// searches from + 1, from + 2, ... wrapping past last_circle back to first_circle, and stopping once it
+	// has looked at every circle once (circle_count steps) - see the callers for why this one scan serves
+	// both of them.
+	for (int step = 1; step <= circle_count; ++step)
+	{
+		const int circle = first_circle + (from - first_circle + step) % circle_count;
+		for (const spell_book_entry& entry : spells)
+		{
+			if (std::clamp(entry.circle, first_circle, last_circle) == circle &&
+			    entry.study == spell_study_state::learnable)
+			{
+				return circle;
+			}
+		}
+	}
+	return std::nullopt;
+}
+
+void spell_book_dialog::set_spells(std::vector<spell_book_entry> spells, bool after_learn)
 {
 	// carry the arm across by IDENTITY: a rebuilt list may hold a new row, or re-gate one, so the index
 	// that pointed at the armed spell before is not the index that points at it now
@@ -217,9 +257,29 @@ void spell_book_dialog::set_spells(std::vector<spell_book_entry> spells)
 	m_timed_row = -1;
 	m_hover_seconds = 0.0;
 	rebuild_visible();
+
+	// AUTO-ADVANCE (magic-shop.md 5c.1, PM amendment 2026-09-15): only after a LEARN, only while studying,
+	// and only with the footer toggle on - a stat or gold refresh must never page the book out from under a
+	// player who is simply reading it. m_visible is already this circle's rows (rebuild_visible above), so
+	// the "does it still hold one" check is a scan of what is already on screen, not a second full pass.
+	if (after_learn && m_studying && m_study_toggle.value())
+	{
+		const bool still_learnable = std::any_of(m_visible.begin(), m_visible.end(), [this](std::size_t index)
+		{ return m_spells[index].study == spell_study_state::learnable; });
+		if (!still_learnable)
+		{
+			if (const std::optional<int> next = next_learnable_circle(m_spells, m_circle); next.has_value())
+			{
+				m_circle = *next;
+				rebuild_visible();
+			}
+			// nothing anywhere left to learn: stay exactly where the learn left the book (the toggle's OFF
+			// behaviour, and sect. 5c.1's original line either way).
+		}
+	}
 }
 
-void spell_book_dialog::begin_study(std::string title, std::vector<spell_book_entry> rows)
+void spell_book_dialog::begin_study(std::string title, std::vector<spell_book_entry> rows, bool auto_advance)
 {
 	// THE BOOK BECOMES A SHOP, AND A SHOP NEVER ARMS (magic-shop.md 5c.1): whatever was lit is dropped here as
 	// the screen drops its own arm, so a purchase click can never start a wind-up.
@@ -227,18 +287,14 @@ void spell_book_dialog::begin_study(std::string title, std::vector<spell_book_en
 	m_title = std::move(title);
 	m_spells = std::move(rows);
 	clear_selection();
+	m_study_toggle.set_value(auto_advance);
 	// OPEN WHERE THE PLAYER CAN ACT: the lowest circle holding a spell they can learn right now, so a
 	// character with every low circle known does not open on a page of rows it cannot buy. With nothing
-	// learnable anywhere, circle 0 - the start of the scale, not an arbitrary page.
-	int opening = last_circle + 1;
-	for (const spell_book_entry& entry : m_spells)
-	{
-		if (entry.study == spell_study_state::learnable)
-		{
-			opening = std::min(opening, std::clamp(entry.circle, first_circle, last_circle));
-		}
-	}
-	m_circle = opening > last_circle ? first_circle : opening;
+	// learnable anywhere, circle 0 - the start of the scale, not an arbitrary page. Searched from
+	// last_circle, so the wrap starts the scan at circle 0 and next_learnable_circle's "next" order (0, 1,
+	// 2, ...) is simply "the lowest circle with one anywhere" - the same helper the auto-advance toggle
+	// reuses rather than a second copy of this rule.
+	m_circle = next_learnable_circle(m_spells, last_circle).value_or(first_circle);
 	rebuild_visible();
 }
 
@@ -369,12 +425,15 @@ void spell_book_dialog::render_contents(renderer& target, int page, const rect& 
 			continue; // scrolled out of the viewport
 		}
 		const spell_book_entry& entry = m_spells[m_visible[i]];
-		// A STUDYING book's UNKNOWN rows (magic-shop.md sect. 5): a not-for-sale row dims exactly as a locked
-		// one does, and an unknown row's tail - its price and requirement - takes the place of the mana and
-		// the lock reason. Known rows, in either mode, draw exactly as the book always has.
-		const bool unknown = entry.study != spell_study_state::known;
-		const bool locked = unknown ? entry.study == spell_study_state::not_for_sale
-		                            : entry.lock != spell_text::spell_lock::none;
+		// A STUDYING BOOK DRAWS THE SHOP'S PRESENTATION ON EVERY ROW (magic-shop.md sect. 5) - the player's
+		// own known rows included. The study tail (the price, "Known" or "Not for sale", plus the
+		// requirement) takes the place of the mana and the lock reason, so a row that is already in the book
+		// says so instead of reading as one more thing to buy. A row is DIMMED when nothing can be done with
+		// it: known or not for sale while studying, locked in the normal book.
+		const bool studying = m_studying;
+		const bool dimmed = studying ? (entry.study == spell_study_state::known ||
+		                                entry.study == spell_study_state::not_for_sale)
+		                             : entry.lock != spell_text::spell_lock::none;
 		const rect row{area.x, row_y, area.width, m_row_height};
 		if (static_cast<int>(m_visible[i]) == m_selected_index)
 		{
@@ -392,11 +451,12 @@ void spell_book_dialog::render_contents(renderer& target, int page, const rect& 
 			strings.resolve(loc::ns_spell, entry.id, loc::field_name, entry.id);
 		const int name_y = row_y + row_pad_top;
 		name_font.draw_text(target, display_name, area.x + row_pad_x, name_y,
-		                    locked ? ui_colors::spell_disabled : ui_colors::panel_body);
+		                    dimmed ? ui_colors::spell_disabled : ui_colors::panel_body);
 
-		// the mana cost, right-aligned on the name's own line, in the numeral face (an unknown row's price
-		// sits here instead - render_study_tail)
-		if (!unknown && entry.mana > 0)
+		// the mana cost, right-aligned on the name's own line, in the numeral face. A STUDYING book draws its
+		// study state here instead, on every row (render_study_tail): the book is a shop, and what a spell
+		// costs to CAST is not what the player is being asked to decide.
+		if (!studying && entry.mana > 0)
 		{
 			const std::string cost = std::to_string(entry.mana);
 			const int cost_x = mana_right - mana_font.measure_text(cost);
@@ -404,7 +464,7 @@ void spell_book_dialog::render_contents(renderer& target, int page, const rect& 
 			// heights, so aligning their TOPS would leave the cost floating above the name
 			const int cost_y = name_y + std::max(0, m_name_line - mana_font.get_line_height()) / 2;
 			mana_font.draw_text(target, cost, cost_x, cost_y,
-			                    locked ? ui_colors::spell_disabled : ui_colors::gold_label);
+			                    dimmed ? ui_colors::spell_disabled : ui_colors::gold_label);
 		}
 
 		// the element, indented under the name in its own colour - dimmed toward the disabled grey rather
@@ -414,14 +474,16 @@ void spell_book_dialog::render_contents(renderer& target, int page, const rect& 
 		if (!element.empty())
 		{
 			const color base = ui_colors::element_color(entry.element);
-			const color ink = locked ? ui_colors::mix_color(base, ui_colors::spell_disabled,
+			const color ink = dimmed ? ui_colors::mix_color(base, ui_colors::spell_disabled,
 			                                                ui_colors::spell_disabled_element_mix)
 			                         : base;
 			element_font.draw_text(target, element, area.x + row_pad_x + element_indent, sub_y, ink);
 		}
 		// ...and the REASON it is locked, right-aligned on the same line. The row stays visible with its
-		// reason on it (4.17): losing the INT disables a spell, it never unlearns it.
-		if (locked && !unknown)
+		// reason on it (4.17): losing the INT disables a spell, it never unlearns it. While STUDYING the
+		// requirement FIGURES say the same thing in the same place, and say it for every row, so the word
+		// would only be repeating them.
+		if (!studying && dimmed)
 		{
 			const std::string reason = spell_text::lock_reason(entry.lock);
 			if (!reason.empty())
@@ -430,26 +492,44 @@ void spell_book_dialog::render_contents(renderer& target, int page, const rect& 
 				element_font.draw_text(target, reason, reason_x, sub_y, ui_colors::spell_disabled);
 			}
 		}
-		if (unknown)
+		if (studying)
 		{
 			render_study_tail(target, ctx, entry, mana_right, name_y, sub_y);
 		}
 	}
 }
 
+std::string_view spell_book_dialog::study_state_label(const spell_book_entry& entry)
+{
+	switch (entry.study)
+	{
+	case spell_study_state::known:
+		return lang::get("spellbook.study.known");
+	case spell_study_state::not_for_sale:
+		return lang::get("spellbook.study.not_for_sale");
+	case spell_study_state::learnable:
+	case spell_study_state::short_of:
+	default:
+		return {}; // priced states: the caller draws the gold price instead
+	}
+}
+
 void spell_book_dialog::render_study_tail(renderer& target, screen_context& ctx, const spell_book_entry& entry,
                                           int right, int name_y, int sub_y) const
 {
-	// THE NAME LINE'S END: the price, where a known row's mana sits. It is the shop's own read-out
-	// (draw_gold_price - the coin, the grouped figure, red when the player cannot pay), so a price reads the
-	// same in the book as on Marta's counter. A spell that is listed and never sold says so in its place.
+	// THE NAME LINE'S END: the row's STUDY STATE, where the normal book's mana sits. A for-sale row shows its
+	// price through the shop's own read-out (draw_gold_price - the coin, the grouped figure, red when the
+	// player cannot pay), so a price reads the same in the book as on Marta's counter. The two states that
+	// are not a purchase say so in words in the same place: a spell already in the book, and one the shop
+	// lists but never sells.
 	font& label = ctx.dialog_font_label;
 	const int label_y = name_y + std::max(0, m_name_line - label.get_line_height()) / 2; // onto the name's line
-	if (entry.study == spell_study_state::not_for_sale)
+	const bool dimmed = entry.study == spell_study_state::known ||
+	                    entry.study == spell_study_state::not_for_sale;
+	if (dimmed)
 	{
-		const std::string_view not_for_sale = lang::get("spellbook.study.not_for_sale");
-		label.draw_text(target, not_for_sale, right - label.measure_text(not_for_sale), label_y,
-		                ui_colors::spell_disabled);
+		const std::string_view state = study_state_label(entry);
+		label.draw_text(target, state, right - label.measure_text(state), label_y, ui_colors::spell_disabled);
 	}
 	else
 	{
@@ -457,14 +537,16 @@ void spell_book_dialog::render_study_tail(renderer& target, screen_context& ctx,
 		                !entry.gold_unmet);
 	}
 
-	// THE ELEMENT LINE'S END: the requirement, INT and then SPI where the spell has one. Each figure is its own
-	// run so an unmet one draws red ON ITS OWN (magic-shop.md sect. 5) - the red is the answer to "why can I
-	// not buy this", and a row short on SPI alone must not accuse its INT. A not-for-sale row dims throughout.
-	const auto figure_ink = [&entry](bool unmet)
+	// THE ELEMENT LINE'S END: the requirement, INT and then SPI where the spell has one - on EVERY row, so the
+	// page reads as one table rather than two. Each figure is its own run so an unmet one draws red ON ITS OWN
+	// (magic-shop.md sect. 5): the red is the answer to "why can I not buy this", and a row short on SPI alone
+	// must not accuse its INT. A dimmed row's met figures dim with it; an unmet one still reddens, because a
+	// spell already learned whose INT has since been spent elsewhere is exactly what a player needs told.
+	const auto figure_ink = [dimmed](bool unmet)
 	{
-		return entry.study == spell_study_state::not_for_sale ? ui_colors::spell_disabled
-		       : unmet                                         ? tooltip_style::restriction_color
-		                                                       : ui_colors::panel_body;
+		return unmet    ? tooltip_style::restriction_color
+		       : dimmed ? ui_colors::spell_disabled
+		                : ui_colors::panel_body;
 	};
 	std::string spirit_text;
 	if (entry.required_spirit > 0)
@@ -661,6 +743,24 @@ void spell_book_dialog::layout_circle_cells(const rect& footer)
 	}
 }
 
+rect spell_book_dialog::circle_strip_footer(const rect& footer) const
+{
+	if (!m_studying)
+	{
+		return footer;
+	}
+	// the toggle row sits ABOVE the strip, pinned to the footer's own top edge (layout_study_toggle) - the
+	// strip gets whatever is left below it.
+	return rect{footer.x, footer.y + m_study_toggle_row_height, footer.width,
+	           footer.height - m_study_toggle_row_height};
+}
+
+void spell_book_dialog::layout_study_toggle(const rect& footer)
+{
+	m_study_toggle.set_bounds(rect{footer.x + study_toggle_pad_x, footer.y,
+	                               footer.width - 2 * study_toggle_pad_x, m_study_toggle_row_height});
+}
+
 int spell_book_dialog::page_footer_height(int page) const
 {
 #ifdef DEF_CLAUDE_TESTING
@@ -671,7 +771,10 @@ int spell_book_dialog::page_footer_height(int page) const
 #else
 	static_cast<void>(page);
 #endif
-	return 1 + strip_pad_top + m_circle_line + strip_pad_bottom;
+	const int strip_height = 1 + strip_pad_top + m_circle_line + strip_pad_bottom;
+	// STUDY MODE grows the footer by the auto-advance row, pinned above the strip (magic-shop.md 5c.1, PM
+	// amendment 2026-09-15). The normal book never lays this row out, so its height never changes for it.
+	return m_studying ? strip_height + m_study_toggle_row_height : strip_height;
 }
 
 void spell_book_dialog::render_page_footer(renderer& target, int page, const rect& footer,
@@ -700,7 +803,15 @@ void spell_book_dialog::render_page_footer(renderer& target, int page, const rec
 	static_cast<void>(page);
 #endif
 
-	layout_circle_cells(footer);
+	if (m_studying)
+	{
+		// the auto-advance toggle draws its own label; the row needs no caller-drawn text beside it, unlike
+		// the sound page's bare ticks (settings_dialog), which sit next to a slider that already has one.
+		layout_study_toggle(footer);
+		m_study_toggle.render(target, ctx.ui_widgets[ui_widgets::content_box], ctx.dialog_font_label,
+		                      lang::get("spellbook.study.auto_advance"));
+	}
+	layout_circle_cells(circle_strip_footer(footer));
 	font& numerals = ctx.dialog_font_title; // avqest, the LINING-figure face (4.26)
 	for (int i = 0; i < circle_count; ++i)
 	{
@@ -788,7 +899,25 @@ bool spell_book_dialog::handle_page_footer_event(const event& incoming, int page
 	static_cast<void>(page);
 #endif
 
-	layout_circle_cells(footer);
+	if (m_studying)
+	{
+		layout_study_toggle(footer);
+		bool changed = false;
+		if (m_study_toggle.handle_event(incoming, changed))
+		{
+			if (changed)
+			{
+				ctx.audio.play_ui_click();
+				if (m_callbacks.on_set_study_auto_advance)
+				{
+					m_callbacks.on_set_study_auto_advance(m_study_toggle.value());
+				}
+			}
+			return true;
+		}
+	}
+
+	layout_circle_cells(circle_strip_footer(footer));
 	const auto cell_at = [this](int x, int y)
 	{
 		for (int i = 0; i < circle_count; ++i)
@@ -876,12 +1005,13 @@ void spell_book_dialog::draw_row_tooltip(renderer& target, screen_context& ctx,
 	const std::string element_str = spell_text::element_line(entry.element);
 	const std::string int_str = spell_text::required_int_line(entry.required_int);
 	const std::string spirit_str = spell_text::required_spirit_line(entry.required_spirit);
-	// A KNOWN row reddens only the gate that locked it (below). An UNKNOWN row at a teacher reddens each figure
-	// it falls short of, because that row draws every unmet figure red and the tooltip must say the same.
-	const bool unknown = entry.study != spell_study_state::known;
-	const bool int_unmet = unknown ? entry.int_unmet : entry.lock == spell_text::spell_lock::insufficient_int;
+	// A row in the NORMAL book reddens only the gate that LOCKED it (below), which is the one reason its grey
+	// states. A row at a TEACHER reddens each figure it falls short of, because that row draws every unmet
+	// figure red and the tooltip must say the same thing the row does.
+	const bool int_unmet =
+		m_studying ? entry.int_unmet : entry.lock == spell_text::spell_lock::insufficient_int;
 	const bool spirit_unmet =
-		unknown ? entry.spirit_unmet : entry.lock == spell_text::spell_lock::insufficient_spirit;
+		m_studying ? entry.spirit_unmet : entry.lock == spell_text::spell_lock::insufficient_spirit;
 
 	// WOVEN: the description's named placeholders, resolved against what the client actually holds. The
 	// three listed values are always available; anything else rides on the row.
@@ -898,14 +1028,35 @@ void spell_book_dialog::draw_row_tooltip(renderer& target, screen_context& ctx,
 		spans, desc_wrap_width,
 		[&body_font](std::string_view piece) { return body_font.measure_text(piece); });
 
+	// STUDY MODE FOOTER: a last line naming what this row costs or says - the price, or "Known" / "Not for
+	// sale" - so a player deciding what to buy sees it in the tooltip without reading the row (the user's
+	// ask). Built from study_state_label and draw_gold_price, the SAME two calls the row's own tail draws
+	// with (render_study_tail), so a tooltip and its row can never disagree. The normal book never sets
+	// m_studying, so its tooltip carries no footer and is otherwise UNCHANGED. Drawn at the row's own
+	// (unscaled) label face rather than the tooltip's post-scaled faces, because draw_gold_price always
+	// draws at that face and the two would otherwise sit at different sizes on the same line.
+	font& footer_font = ctx.dialog_font_label;
+	const std::string_view footer_label = m_studying ? study_state_label(entry) : std::string_view{};
+	const bool footer_priced = m_studying && footer_label.empty();
+	const bool has_footer = m_studying;
+	const int footer_h = has_footer ? footer_font.get_line_height() : 0;
+	int footer_w = 0;
+	if (has_footer)
+	{
+		footer_w = footer_priced ? gold_price_width(ctx, entry.price) : footer_font.measure_text(footer_label);
+	}
+
 	const bool has_name = !display_name.empty();
 	const bool has_stats =
 		!mana_str.empty() || !element_str.empty() || !int_str.empty() || !spirit_str.empty();
 	const bool has_desc = !lines.empty();
-	if (!has_name && !has_stats && !has_desc)
+	if (!has_name && !has_stats && !has_desc && !has_footer)
 	{
 		return;
 	}
+	// the footer separates from whatever is above it with the same gap-rule-gap the description uses to
+	// separate from the stats; with nothing above (a bare footer) it needs no leading rule of its own
+	const bool footer_needs_rule = has_name || has_stats || has_desc;
 
 	const int name_h = ts::scaled_height(name_font, ts::spell_name_scale);
 	const int stat_h = ts::scaled_height(stat_font, ts::spell_stat_scale);
@@ -925,6 +1076,7 @@ void spell_book_dialog::draw_row_tooltip(renderer& target, screen_context& ctx,
 		}
 		content_w = std::max(content_w, width);
 	}
+	content_w = std::max(content_w, footer_w);
 	content_w = std::min(content_w, ts::max_content_width);
 
 	int box_h = ts::pad_y;
@@ -941,6 +1093,10 @@ void spell_book_dialog::draw_row_tooltip(renderer& target, screen_context& ctx,
 	if (has_desc)
 	{
 		box_h += 2 * ts::section_gap + 1 + static_cast<int>(lines.size()) * line_h; // gap + divider + gap
+	}
+	if (has_footer)
+	{
+		box_h += (footer_needs_rule ? 2 * ts::section_gap + 1 : 0) + footer_h; // gap + divider + gap, or bare
 	}
 	box_h += ts::pad_y;
 	const int box_w = content_w + 2 * ts::pad_x;
@@ -982,9 +1138,10 @@ void spell_book_dialog::draw_row_tooltip(renderer& target, screen_context& ctx,
 		// the element row carries the element's own colour: it is the same palette the row line and the
 		// floating damage number draw from, so the tooltip cannot say a different element than the row
 		stat_row(element_str, ui_colors::element_color(entry.element));
-		// a requirement the player VIOLATES is what tooltip_style::restriction_color already means. Only the
-		// gate that actually locked the row reddens: with both unmet the lock names INT, and reddening the
-		// SPI row too would claim two reasons where the greyed row states one.
+		// a requirement the player VIOLATES is what tooltip_style::restriction_color already means. In the
+		// NORMAL book only the gate that actually locked the row reddens: with both unmet the lock names INT,
+		// and reddening the SPI row too would claim two reasons where the greyed row states one. While
+		// STUDYING both redden, because the row itself reddens both (render_study_tail).
 		stat_row(int_str, int_unmet ? ts::restriction_color : ts::stat_color);
 		stat_row(spirit_str, spirit_unmet ? ts::restriction_color : ts::stat_color);
 	}
@@ -1004,6 +1161,23 @@ void spell_book_dialog::draw_row_tooltip(renderer& target, screen_context& ctx,
 				x += static_cast<float>(ts::scaled_width(body_font, run.text, ts::spell_desc_scale));
 			}
 			y += line_h;
+		}
+	}
+	if (has_footer)
+	{
+		if (footer_needs_rule)
+		{
+			y += ts::section_gap;
+			target.fill_rect(rect{text_x, y, box_w - 2 * ts::pad_x, 1}, ts::divider_color);
+			y += 1 + ts::section_gap;
+		}
+		if (footer_priced)
+		{
+			draw_gold_price(target, ctx, text_x, y, entry.price, !entry.gold_unmet);
+		}
+		else
+		{
+			footer_font.draw_text(target, footer_label, text_x, y, ui_colors::spell_disabled);
 		}
 	}
 }
@@ -1099,7 +1273,16 @@ void spell_book_dialog::agent_page_widgets(std::vector<agent_widget>& out, scree
 	}
 
 	// The BOOK page.
-	layout_circle_cells(footer);
+	if (m_studying)
+	{
+		layout_study_toggle(footer);
+		// STUDY MODE: the auto-advance toggle, in the same "study_" widget family as the rows below - a
+		// checkbox rather than a list_item, since it is not one of the shop's spells.
+		add_widget_value(out, "study_auto_advance", widget_kind::checkbox,
+		                 lang::get("spellbook.study.auto_advance"), m_study_toggle.bounds(),
+		                 std::string(checkbox_value(m_study_toggle.value())));
+	}
+	layout_circle_cells(circle_strip_footer(footer));
 	// Rows report the name AS DRAWN - resolved through the content cache, raw fallback and
 	// all - because a report that said something the screen does not is worse than no report.
 	namespace loc = hb::shared::game::localization;

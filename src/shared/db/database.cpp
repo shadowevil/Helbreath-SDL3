@@ -799,6 +799,11 @@ database::transaction::~transaction()
 {
 	if (!m_done)
 	{
+		// exec_raw already logs why ROLLBACK failed, if it does. A destructor cannot throw and
+		// there is no caller left to hand a bool to, so that is where it ends: the connection's
+		// transaction state is whatever sqlite3 left it in, and the next statement run on this
+		// connection is the only place that will surface it - it will keep failing (including the
+		// next BEGIN) until the connection is closed and reopened.
 		static_cast<void>(m_owner.exec_raw("ROLLBACK"));
 	}
 }
@@ -809,8 +814,19 @@ bool database::transaction::commit()
 	{
 		return false;
 	}
-	m_done = true;
-	return m_owner.exec_raw("COMMIT");
+	// m_done flips to true only when COMMIT itself succeeds, not before running it. COMMIT can
+	// fail - SQLITE_BUSY under a lock, a deferred constraint, a full disk - and when it does the
+	// transaction is still open on the connection. Setting m_done first would tell the destructor
+	// there was nothing to roll back, so it would skip ROLLBACK and hand the connection back with
+	// an open transaction still on it, breaking every statement (starting with the next BEGIN)
+	// that runs on that connection afterward. Ordering it this way keeps the destructor able to
+	// clean up a failed commit exactly like it cleans up any other failure.
+	const bool committed = m_owner.exec_raw("COMMIT");
+	if (committed)
+	{
+		m_done = true;
+	}
+	return committed;
 }
 
 } // namespace hb::shared::db

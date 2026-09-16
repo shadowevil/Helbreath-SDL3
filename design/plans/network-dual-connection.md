@@ -221,6 +221,13 @@ Found by the same measurements; not decided, listed so they are not lost:
   and every pass reads every socket, so idle world CPU with 1000 connected bots rose from 46% to 80% of a core
   (Release, 2026-09-15; 100 idle bots 1.7% -> 5.1%). Readiness-based reads (one `WSAPoll` a pass) are the fix,
   and the second connection in sect. 3 doubles the cost until they land.
+- **The CLIENT reads its socket once per rendered frame, which floors the ping it shows.** `in_game_screen::
+  poll_network` queues the clock probe and pumps in the same call (`in_game_screen.cpp:10992`), so the reply can
+  only be read on the NEXT frame's pump: the Settings System tab reads about one frame plus the real latency -
+  ~16 ms with vsync at 60 Hz, which is what the user sees, while the wire itself measures 1.25 ms p50 (Release,
+  load_probe, after the timer fix) and the server answers `server_time_request` the moment it arrives
+  (`world_runtime.cpp:1103`). Taking the client's socket reads off the render loop is the fix; until then the
+  displayed ping is a frame-quantised figure, and turning vsync off should visibly drop it (user, 2026-09-15).
 - **Maps simulated on a thread pool, and only when there is something to do** (user direction, 2026-09-15).
   Today the world server runs every map and all networking on ONE thread (the only other thread compresses chat
   logs, `chat_log.cpp`), so one core is the ceiling for every player online. The decided shape:

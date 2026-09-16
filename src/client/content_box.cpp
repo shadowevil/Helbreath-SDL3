@@ -42,6 +42,7 @@ constexpr int label_lift = 11;                   // px the label plate sits abov
 constexpr float label_drop_fraction = 0.25f;     // then drop it back down this fraction of its own height
 constexpr int label_plate_height = 32;           // on-screen height of the 9-slice title plate (the 1px centre
                                                  // stretches to fill it; the decorative border rides the edges)
+constexpr int label_text_margin = 6;             // air between a title and the plate's decorative border, per side
 constexpr float close_recess_x_fraction = 24.0f / 45.0f; // recess centre as a fraction of the ornament
 constexpr float close_recess_y_fraction = 22.0f / 55.0f; // size, so it tracks any rescaling of the art
 constexpr int close_offset_x = 7;                // nudge the close button right
@@ -71,16 +72,26 @@ void tile(renderer& target, sprite& box, std::size_t frame, const rect& dest)
 	}
 }
 
-// the rect of the 3-slice label plate that rides header type 2's centre (assumes header type 2)
-void label_geometry(sprite& box, const rect& area, rect& label)
+// the rect of the 3-slice label plate that rides header type 2's centre (assumes header type 2).
+// `min_width` is the floor a title-bearing caller asks for (content_box_style::label_min_width): the plate
+// keeps its default share of the panel until a title needs more, and then STRETCHES - it is 9-slice art, so
+// a wider plate is a re-composition of the same slices, never a scaled bitmap.
+void label_geometry(sprite& box, const rect& area, int min_width, rect& label)
 {
 	const int header_h = box.get_frame(ui_widgets::cb_header2_left).logical_height();
 	const int header_y = area.y - header_h + header2_drop;
 	const int left_w = box.get_frame(ui_widgets::lbl_tl).logical_width();
 	const int right_w = box.get_frame(ui_widgets::lbl_tr).logical_width();
 	const int label_h = label_plate_height;
-	int label_w = static_cast<int>(static_cast<float>(area.width) * label_width_fraction);
-	label_w = std::max(label_w, left_w + right_w);
+	const int caps = left_w + right_w; // the two decorative ends: the narrowest plate that still has a shape
+	const int default_w = static_cast<int>(static_cast<float>(area.width) * label_width_fraction);
+	int label_w = std::max({default_w, min_width, caps});
+	// A STRETCHED plate stops short of the header's own end caps - the plate rides the header, and those ends
+	// are what make the header read as one. It never clamps BELOW the plate the box would have drawn anyway,
+	// so a box that asked for no floor is bit-for-bit unchanged however wide its header caps are.
+	const int header_caps = box.get_frame(ui_widgets::cb_header2_left).logical_width() +
+	                        box.get_frame(ui_widgets::cb_header2_right).logical_width();
+	label_w = std::min(label_w, std::max({default_w, caps, area.width - header_caps}));
 	const int label_x = area.x + (area.width - label_w) / 2;
 	const int label_y = header_y + (header_h - label_h) / 2 - label_lift
 	                    + static_cast<int>(static_cast<float>(label_h) * label_drop_fraction);
@@ -212,7 +223,7 @@ void draw_content_box(renderer& target, sprite& box, const rect& area, const con
 			if (style.header == 2 && style.show_label)
 			{
 				rect label;
-				label_geometry(box, area, label);
+				label_geometry(box, area, style.label_min_width, label);
 				draw_content_box_label(target, box, label);
 			}
 		}
@@ -257,11 +268,37 @@ rect content_box_close_rect(sprite& box, const rect& area)
 	return button;
 }
 
-rect content_box_label_rect(sprite& box, const rect& area)
+rect content_box_label_rect(sprite& box, const rect& area, int label_min_width)
 {
 	rect label;
-	label_geometry(box, area, label);
+	label_geometry(box, area, label_min_width, label);
 	return label;
+}
+
+int content_box_title_plate_width(sprite& box, font& title_font, std::string_view title)
+{
+	if (title.empty())
+	{
+		return 0;
+	}
+	// the text, the plate's two decorative caps and a margin either side. The cap widths come from the baked
+	// slices, so a re-baked plate moves this number on its own.
+	const int left_w = box.get_frame(ui_widgets::lbl_tl).logical_width();
+	const int right_w = box.get_frame(ui_widgets::lbl_tr).logical_width();
+	return title_font.measure_text(title) + left_w + right_w + 2 * label_text_margin;
+}
+
+int content_box_title_panel_width(sprite& box, font& title_font, std::string_view title)
+{
+	const int plate = content_box_title_plate_width(box, title_font, title);
+	if (plate <= 0)
+	{
+		return 0;
+	}
+	// the inverse of the plate's own clamp above: leave the header's two end caps clear, so a panel sized by
+	// this gets the whole plate AND a header that still reads as one
+	return plate + box.get_frame(ui_widgets::cb_header2_left).logical_width() +
+	       box.get_frame(ui_widgets::cb_header2_right).logical_width();
 }
 
 void draw_content_box_label(renderer& target, sprite& box, const rect& plate)
@@ -296,10 +333,33 @@ int content_box_label_height(sprite& /*box*/)
 void draw_content_box_title(renderer& target, sprite& box, const rect& area, font& title_font,
                             std::string_view title)
 {
-	const rect label = content_box_label_rect(box, area);
-	title_font.draw_text(target, title, label.x + (label.width - title_font.measure_text(title)) / 2,
-	                     label.y + (label.height - title_font.get_line_height()) / 2,
-	                     ui_colors::title_on_label);
+	// THE PLATE STRETCHES TO THE TITLE, and this recomputes the same floor the caller hands
+	// draw_content_box rather than taking it as an argument - so the two agree by construction instead of by
+	// the caller remembering to pass it twice. A caller that set no floor keeps the narrow plate, and since
+	// plate and text are both centred on the panel the title still lands exactly where it always did.
+	const rect label =
+		content_box_label_rect(box, area, content_box_title_plate_width(box, title_font, title));
+	const int left_w = box.get_frame(ui_widgets::lbl_tl).logical_width();
+	const int right_w = box.get_frame(ui_widgets::lbl_tr).logical_width();
+	const int inner = std::max(1, label.width - left_w - right_w - 2 * label_text_margin);
+	const int text_w = title_font.measure_text(title);
+	const int line_h = title_font.get_line_height();
+	if (text_w <= inner)
+	{
+		title_font.draw_text(target, title, label.x + (label.width - text_w) / 2,
+		                     label.y + (label.height - line_h) / 2, ui_colors::title_on_label);
+		return;
+	}
+	// A title too long even for a fully stretched plate SHRINKS to fit, the same last resort the ornate
+	// header takes (draw_content_box_header1_title). The alternative is ink running off the parchment, where
+	// the dark title colour disappears into the header bar and reads as a clipped word.
+	const float scale = static_cast<float>(inner) / static_cast<float>(text_w);
+	const float draw_w = static_cast<float>(text_w) * scale;
+	const float draw_h = static_cast<float>(line_h) * scale;
+	title_font.draw_text_scaled(
+		target, title, static_cast<float>(label.x) + (static_cast<float>(label.width) - draw_w) / 2.0f,
+		static_cast<float>(label.y) + (static_cast<float>(label.height) - draw_h) / 2.0f, scale,
+		ui_colors::title_on_label);
 }
 
 void draw_content_box_header1_title(renderer& target, sprite& box, const rect& area, font_cache& fonts,

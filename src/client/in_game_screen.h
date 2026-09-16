@@ -2205,6 +2205,14 @@ private:
 	// spell_learned arriving, or the spells cache being delivered. Set by either, consumed in update().
 	bool m_spell_book_dirty = true;
 	std::uint64_t m_spell_cache_generation = 0; // content_cache::generation last built from
+	// The refresh update() is about to run is (at least in part) because of a LEARN, not a stat or gold
+	// change or the cache arriving - those also set m_spell_book_dirty above through the same handlers, and
+	// nothing at the single refresh_spell_book() call site could otherwise tell them apart. Set alongside
+	// m_spell_book_dirty in the spell_learned(learned) branch only; consumed (and cleared) by
+	// refresh_spell_book, which threads it into set_spells as `after_learn` so a studying book's
+	// auto-advance (magic-shop.md 5c.1, PM amendment 2026-09-15) fires only for the trigger the design
+	// actually names, never for a page the player is simply reading when their gold or stats move.
+	bool m_spell_study_advance_pending = false;
 
 	// ONE resolved cast still waiting to be spoken for. spell_cast_resolved carries the whole beat
 	// schedule; the spell_hit messages that follow carry the numbers, and nothing on a hit says WHEN in
