@@ -117,7 +117,8 @@ Reading it:
   worse 500-bot p99 says "saturated", not "regressed".
 - **The fix costs CPU when little is happening.** The 2 ms poll now really runs 500 times a second and reads
   every socket each pass: 1000 IDLE bots took 46% of a core before and 80% after (p50 10.0 -> 2.5 ms). Queued
-  for `dev-06-network` (readiness-based reads, `design/plans/network-dual-connection.md` sect. 4).
+  for the queued networking branch (readiness-based reads, `design/plans/network-dual-connection.md` sect. 4;
+  it was to be dev-06, which is now `dev-06-database-tooling`).
 - **Rows not to trust:** 1000 walking in every build (the probe's own mean pass is 60-78 ms); idle rows that
   show step times (spread moves still queued behind a saturated world - Release before at 1000, Debug from 250);
   Debug from 500, which lost replies and logged hundreds of tick hitches; and the Release after 250-idle p99 of

@@ -1,12 +1,13 @@
-# World traffic on two connections - plan (queued for dev-06-network)
+# World traffic on two connections - plan (queued; the branch number is no longer 06)
 
-**Status: QUEUED - no code written.** The user decided the shape on 2026-09-15 and queued it as its own
-branch, `dev-06-network`, to be opened after `dev-05-magic-shop`. A draft contract is in sect. 3, not yet agreed
-with the user. Sort by the code, not by this line
+**Status: QUEUED - no code written.** The user decided the shape on 2026-09-15 and queued it as a branch of
+its own, to be opened when they call for it. It was to be `dev-06-network`; the user gave 06 to database
+tooling the same day (`dev-06-database-tooling`), so this work keeps its plan and waits for a later number.
+A draft contract is in sect. 3, not yet agreed with the user. Sort by the code, not by this line
 (`claude_docs/documentation_standards.md` sect. 7).
 
 Read this before changing how the world server and client exchange messages, or before opening
-`dev-06-network`. How the transport is measured is `claude_docs/performance_measurement.md` (the second
+that later branch. How the transport is measured is `claude_docs/performance_measurement.md` (the second
 instrument, `load_probe`).
 
 ## 1. Why, and why only this much
@@ -50,7 +51,7 @@ Measured 2026-09-15 with `load_probe` against a Release world server on the dev 
 From a planning review on 2026-09-15 (read only; nothing edited, built or run). It is agreed with the user before
 the client and server agents write anything (the packet contract rule, `claude_docs/team_workflow.md`). Line
 numbers were taken while `world_runtime.cpp` held uncommitted edits, so this section cites names, not lines;
-re-measure when dev-06 opens.
+re-measure when that branch opens.
 
 ### 3.1 Frame and channel byte
 
@@ -200,7 +201,7 @@ re-measure when dev-06 opens.
   `in_game_screen`; PM - `handoff_probe`, `load_probe`, both scripts, `agent_bridge_playbook.md`, docs.
 - PM builds, runs `handoff_verify.ps1`, dispatches test; commit only once both sides are verified.
 
-### 3.11 Found while reading (not dev-06 work unless chosen)
+### 3.11 Found while reading (not this branch's work unless chosen)
 
 - The arrival-weather bug (D4) and the missing timeout for sockets that never enter (3.5).
 - `protocol.h` says "16 KB payload" where the cap is 48 KB.
@@ -211,7 +212,7 @@ re-measure when dev-06 opens.
 - The world server's pre-entry timeout warning cannot name the peer: nothing in `tcp_socket` exposes a remote
   address, so no network log line anywhere prints one.
 
-## 4. The rest of the dev-06 queue
+## 4. The rest of the network queue
 
 Found by the same measurements; not decided, listed so they are not lost:
 
