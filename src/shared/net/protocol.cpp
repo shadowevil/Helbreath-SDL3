@@ -1439,7 +1439,7 @@ std::optional<spell_hit> spell_hit::deserialize(const message& received)
 }
 
 //============================================================================
-// the Wizard Tower magic shop (design/plans/magic-shop.md sect. 7)
+// the Wizard Tower magic shop (design/plans/completed/magic-shop.md sect. 7)
 //============================================================================
 
 message spell_shop_open_request::serialize() const

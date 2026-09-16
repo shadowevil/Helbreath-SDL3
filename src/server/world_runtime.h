@@ -305,7 +305,7 @@ private:
 		// (leave, range break, combat, warp, NPC death, disconnect) - so every shop action is implicitly
 		// range-guarded by the same rules a conversation is.
 		std::uint32_t shop_id = 0;
-		// the SPELL shop the interaction has open (design/plans/magic-shop.md sect. 8; world.db spell_shops.id,
+		// the SPELL shop the interaction has open (design/plans/completed/magic-shop.md sect. 8; world.db spell_shops.id,
 		// 0 = none). Held exactly as shop_id is and cleared by the same interaction end; at most one of the two
 		// is ever non-zero, because opening either shop closes the other.
 		std::uint32_t spell_shop_id = 0;
@@ -1730,7 +1730,7 @@ private:
 		std::int64_t gold = 0;      // player_gold
 		std::int64_t price = 0;     // spells.learn_cost
 	};
-	// THE MAGIC SHOP'S LEARN GATE, as a pure verdict (design/plans/magic-shop.md sect. 8). Checks in this
+	// THE MAGIC SHOP'S LEARN GATE, as a pure verdict (design/plans/completed/magic-shop.md sect. 8). Checks in this
 	// order and answers the FIRST failure: not_available, already_known, not_for_sale, int_too_low,
 	// spirit_too_low, not_enough_gold - else `learned`, meaning "debit and grant". STATS BEFORE GOLD, the
 	// reverse of 1999, so a player short on both hears about the one gold cannot fix. INT and SPI compare
@@ -2674,7 +2674,7 @@ private:
 	// returned. The one copy of the rule the move-driven auto-end and every shop action share.
 	[[nodiscard]] const npc* in_range_interaction_partner(client_session& session);
 
-	// --- the Wizard Tower magic shop (design/plans/magic-shop.md sect. 8) ---
+	// --- the Wizard Tower magic shop (design/plans/completed/magic-shop.md sect. 8) ---
 	// The player picked a Spell Shop offering inside an open interaction: the offering is this NPC's and of
 	// kind spell_shop, the player is in range, ref_id names a loaded spell shop -> set session.spell_shop_id
 	// (closing any item shop) and reply spell_shop_open. Invalid requests are dropped silently.

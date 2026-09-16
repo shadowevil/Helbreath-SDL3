@@ -13549,7 +13549,7 @@ void world_runtime::send_shop_state(client_session& session)
 	session.conn.queue_message(state.serialize());
 }
 
-// --- the Wizard Tower magic shop (design/plans/magic-shop.md sect. 8) ---
+// --- the Wizard Tower magic shop (design/plans/completed/magic-shop.md sect. 8) ---
 
 void world_runtime::handle_spell_shop_open(client_session& session,
                                            const hb::shared::net::spell_shop_open_request& request)

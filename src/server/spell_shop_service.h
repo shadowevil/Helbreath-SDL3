@@ -12,7 +12,7 @@ namespace hb::server
 class spell_service;
 
 // THE world.db SCHEMA THAT CARRIES spell_shops AND spell_shop_spells (0118_wizard_tower_spell_shop.sql;
-// design/plans/magic-shop.md sect. 6). Below it neither table exists, so spell_shop_service::load reads
+// design/plans/completed/magic-shop.md sect. 6). Below it neither table exists, so spell_shop_service::load reads
 // nothing and says so as an error naming both numbers - the persists_through_death_world_schema precedent.
 // Nothing breaks: without the tables there is no kind-5 offering either, so no spell shop can be opened.
 inline constexpr int spell_shop_world_schema = 118;

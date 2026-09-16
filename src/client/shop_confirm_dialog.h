@@ -15,7 +15,7 @@ struct screen_context;
 // price to charge, and whether to show the "skip this dialog" checkbox (the sell path only). The buy-back
 // path reuses the same modal with show_skip = false.
 //
-// A SUBJECT WITH NO ITEM ART - a spell at the magic shop (design/plans/magic-shop.md sect. 9) - sets
+// A SUBJECT WITH NO ITEM ART - a spell at the magic shop (design/plans/completed/magic-shop.md sect. 9) - sets
 // subject_name instead: the confirm then draws that name where the item's name sits, draws no item box, and
 // ignores `item`. One modal for both, so the chrome, the price box and the Yes / No row stay one draw.
 struct shop_confirm_spec

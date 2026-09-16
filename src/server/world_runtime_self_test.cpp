@@ -2094,7 +2094,7 @@ bool world_runtime::self_test_spell_learn_gate()
 
 	using hb::shared::game::spell_learn_result;
 
-	// THE PLAN'S OWN NUMBERS (design/plans/magic-shop.md sect. 5): a character with INT 90, SPI 40 and
+	// THE PLAN'S OWN NUMBERS (design/plans/completed/magic-shop.md sect. 5): a character with INT 90, SPI 40 and
 	// 10,000 gold, studying circle 6. Mass Chill Wind (INT 77, 9,800) is learnable; Armor Break (INT 97,
 	// 20,000) is short on INT AND gold; Resurrection (INT 100 / SPI 200) is not for sale.
 	constexpr int character_int = 90;

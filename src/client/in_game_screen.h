@@ -1671,7 +1671,7 @@ private:
 	int m_player_gold = 0;     // summed bag gold stacks (the shop wallet read-out + affordability tints)
 	int m_repair_all_cost = 0; // summed shared repair cost over every damaged owned + equipped item
 
-	// --- the magic shop: the spell book STUDYING (design/plans/magic-shop.md sect. 5c.1) -----------------
+	// --- the magic shop: the spell book STUDYING (design/plans/completed/magic-shop.md sect. 5c.1) -----------------
 	// It opens from a spell_shop offering exactly as a shop opens from a shop offering. spell_shop_open puts
 	// the player's own book into study mode - opening it when it was closed - and the study ends when the
 	// player closes the book (which leaves the teacher, as closing a shop does), on npc_interact_end, or on a

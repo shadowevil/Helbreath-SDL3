@@ -4,14 +4,14 @@
 sect. 5 assume the rules in sect. 4, and the contracts in sect. 6-9 assume a layout, so a split would make every
 read span files.*
 
-**Status: BUILT; ROWS AND TITLE FIXED, THE TOOLTIP FOOTER IN FLIGHT 2026-09-15.** A purchase is durable end to
+**Status: SHIPPED 2026-09-15** (branch `dev-05-magic-shop`; this file moved to `completed/` when the branch
+was raised). A purchase is durable end to
 end: gold 1,605 -> 1,405 and `character_spells` 50 -> 51 on disk after the session closed, the spell known and
-the row reading "Known" again after a relog (2026-09-15). Both faults the user found are fixed, the tooltip
-carries the price and state, and the circle advance after a learn becomes a toggle, default on (user,
-2026-09-15). The user opened a studying book on a page of
-spells they already knew and found no price, no requirement and nothing marking the rows learned, with the
-teacher's name clipped by the title plaque - so the rows now follow sect. 5's shared state table (this plan's
-sect. 5c.1 bullet corrected below) and the title has to fit. The earlier in-game run covered opening study mode, the row
+the row reading "Known" again after a relog (2026-09-15). Two display faults the user found in game are fixed: a page of spells they already knew showed no price, no
+requirement and nothing marking the rows learned (the rows now follow sect. 5's shared state table, and this
+plan's sect. 5c.1 bullet is corrected below), and the teacher's name overran the title plate, which now
+stretches to its title. The tooltip carries the price and state at its foot, and the circle advance after a
+learn is a toggle in the study footer, default on (both user, 2026-09-15). The earlier in-game run covered opening study mode, the row
 states, the tooltip, five real learns with their gold, sound and audit line, every way a study ends and the
 4:3 layout. Three things stay unverified by play and are not faults: a readied spell dropping as study opens
 (the clicks that reach the teacher clear the arm first), a red Spirit figure (only Resurrection requires

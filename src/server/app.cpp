@@ -530,7 +530,7 @@ bool run_self_test(const map_service& maps, const spell_service& spells)
 	// the wire: when a character fails two requirements, the order is the whole of what they are told.
 	check(world_runtime::self_test_stat_gate_notice(), "spell cast stat gate notices and their order");
 
-	// THE MAGIC SHOP'S LEARN GATE (design/plans/magic-shop.md sect. 8). Like the cast gate above it is a
+	// THE MAGIC SHOP'S LEARN GATE (design/plans/completed/magic-shop.md sect. 8). Like the cast gate above it is a
 	// self-test about which sentence a player reads: the wire carries one spell_learn_result, so when a
 	// learn fails several gates the ORDER is the message, and stats-before-gold is a decision. spirit_too_low
 	// cannot be reached with today's data at all (Resurrection, the only spirit-gated spell, is not for sale
@@ -717,7 +717,7 @@ int run(int argc, char** argv)
 		return 1;
 	}
 
-	// Load the spell shops (world.db 0118; design/plans/magic-shop.md sect. 6). AFTER the spell catalog,
+	// Load the spell shops (world.db 0118; design/plans/completed/magic-shop.md sect. 6). AFTER the spell catalog,
 	// because a listing naming a spell the catalog lacks is dropped here rather than offered.
 	spell_shop_service spell_shops;
 	if (!spell_shops.load(world, spells))

@@ -127,7 +127,7 @@ struct game_settings
 	// now reached by latching protection ON, which is the deliberate act it should follow.
 	bool safe_attack = false;
 
-	// STUDYING with a teacher (design/plans/magic-shop.md sect. 5c.1, PM amendment 2026-09-15): once the
+	// STUDYING with a teacher (design/plans/completed/magic-shop.md sect. 5c.1, PM amendment 2026-09-15): once the
 	// circle the player is reading no longer holds a row in spell_study_state::learnable, move to the
 	// next circle that does (searching upward, then wrapping to the lowest; staying put when nothing
 	// anywhere is learnable) - the same scan begin_study's OPENING page already runs, reused rather than

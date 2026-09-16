@@ -17,7 +17,7 @@
 namespace hb::client
 {
 
-// Where a row stands while the book is STUDYING at a teacher (design/plans/magic-shop.md sect. 5). A book in its
+// Where a row stands while the book is STUDYING at a teacher (design/plans/completed/magic-shop.md sect. 5). A book in its
 // normal mode holds only the spells the player knows, so every row it draws is `known` - and the normal book
 // ignores this field entirely, drawing name, element and mana as it always has. While studying, EVERY row
 // draws its state where the mana would sit, the known ones included: a studying book is a shop, and a row that
@@ -70,7 +70,7 @@ struct spell_book_entry
 	// from the fields above. e.g. {"damage_min", "18"}. Empty for a real row until a cache row carries them.
 	std::vector<spell_text::description_value> description_values;
 
-	// --- study mode only (design/plans/magic-shop.md sect. 5c.1); a normal book leaves these at their defaults
+	// --- study mode only (design/plans/completed/magic-shop.md sect. 5c.1); a normal book leaves these at their defaults
 	spell_study_state study = spell_study_state::known;
 	int price = -1; // what the teacher charges to learn it, in gold (-1 = not for sale); unknown rows only
 	// Which figures the player falls short of, computed from their OWN INT, SPI and gold. DISPLAY ONLY - the
@@ -130,7 +130,7 @@ struct spell_book_callbacks
 // of every spells.json display entry, which is how effect authoring arms a spell that no character has
 // learned. A release build has neither and shows a single untabbed page.
 //
-// STUDY MODE (design/plans/magic-shop.md sect. 5c.1) turns the same book into the magic shop: the rows are
+// STUDY MODE (design/plans/completed/magic-shop.md sect. 5c.1) turns the same book into the magic shop: the rows are
 // every spell the teacher lists plus every spell the player knows, and EVERY row shows its requirement and
 // its study state - the price, "Known" or "Not for sale" - where the mana sits. Nothing arms while studying.
 class spell_book_dialog final : public dialog

@@ -18,7 +18,7 @@ enum class offering_kind : std::uint8_t
 	shop = 2,
 	quest = 3,
 	repair = 4,
-	// the Wizard Tower magic shop (design/plans/magic-shop.md sect. 6): ref_id names world.db spell_shops.id,
+	// the Wizard Tower magic shop (design/plans/completed/magic-shop.md sect. 6): ref_id names world.db spell_shops.id,
 	// and the client opens it with spell_shop_open_request, never through the item shop's path
 	spell_shop = 5,
 };

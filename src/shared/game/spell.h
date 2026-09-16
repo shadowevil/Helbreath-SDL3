@@ -363,7 +363,7 @@ enum class spell_hit_result : std::uint8_t
 // The result carried by spell_learned. Learning is PERMANENT: this message NEVER revokes
 // (design/plans/spells.md 4.17). Castability is derived as `learned AND int >= required_int`.
 //
-// GROWN ADDITIVELY for the Wizard Tower magic shop (design/plans/magic-shop.md sect. 7), the way the cast
+// GROWN ADDITIVELY for the Wizard Tower magic shop (design/plans/completed/magic-shop.md sect. 7), the way the cast
 // notices were split on 2026-09-09: `learned` and `refused` keep their values, so a reader that only knows
 // those two still reads every message truthfully. The shop's learn gate answers the FIRST failure in the
 // order world_runtime::spell_learn_gate pins, and `refused` survives as the answer to a refusal no code

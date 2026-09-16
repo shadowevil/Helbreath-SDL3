@@ -35,7 +35,7 @@ bool spell_shop_service::load(hb::shared::db::database& world, const spell_servi
 		// the tables do not exist yet: reading them would only add prepare failures to the log. No kind-5
 		// offering exists below this schema either, so nothing can reach an empty spell shop.
 		log::error("spell shops: world.db is at schema {} and this server's spell shops need world.db {} "
-		           "(design/plans/magic-shop.md sect. 6) - no spell shop is loaded until it is migrated",
+		           "(design/plans/completed/magic-shop.md sect. 6) - no spell shop is loaded until it is migrated",
 		           schema, spell_shop_world_schema);
 		return true;
 	}

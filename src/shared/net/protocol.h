@@ -199,7 +199,7 @@ enum class message_id : std::uint16_t
 	resurrect_offer = 0x00F2,  // server -> the DEAD player ALONE: <caster> offers to raise you; answer within
 	resurrect_answer = 0x00F3, // client: my answer to the standing offer (yes / no)
 	spell_scan_result = 0x00F4, // server -> the CASTER ALONE: this entity's hp and mp, as raw numbers
-	// THE WIZARD TOWER MAGIC SHOP (design/plans/magic-shop.md sect. 7; frozen with the client 2026-09-15). Ids
+	// THE WIZARD TOWER MAGIC SHOP (design/plans/completed/magic-shop.md sect. 7; frozen with the client 2026-09-15). Ids
 	// measured free against this enum on 2026-09-15: the assigned run stopped at 0x00F4 and 0x0100 is
 	// inter-server. The reply to a learn is the EXISTING spell_learned, and the gold debit rides the existing
 	// inventory_update, so the shop needs no message of its own for either.
@@ -1098,7 +1098,7 @@ struct shop_state
 };
 
 //============================================================================
-// the Wizard Tower magic shop (design/plans/magic-shop.md sect. 7; frozen with the client 2026-09-15)
+// the Wizard Tower magic shop (design/plans/completed/magic-shop.md sect. 7; frozen with the client 2026-09-15)
 //============================================================================
 // A spell shop opens from an NPC's Spell Shop offering (offering_kind::spell_shop) inside the same NPC
 // interaction a talk or an item shop lives in, so the same range and auto-end rules apply and

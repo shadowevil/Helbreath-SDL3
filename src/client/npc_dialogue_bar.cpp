@@ -205,7 +205,7 @@ void npc_dialogue_bar::refresh_content()
 			// talk, shop and spell_shop are the functional offering kinds; the rest (quest) stay hidden
 			// until their slices land, rather than showing dead buttons. (offering_kind::repair is retired -
 			// repair is a SHOP capability flag now, design/plans/shop-dialog.md.) A spell shop opens the
-			// player's own spell book in its study mode (design/plans/magic-shop.md sect. 5c.1).
+			// player's own spell book in its study mode (design/plans/completed/magic-shop.md sect. 5c.1).
 			const auto kind = static_cast<hb::shared::game::offering_kind>(offering.kind);
 			std::string_view label_id;
 			switch (kind)

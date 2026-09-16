@@ -4338,7 +4338,7 @@ spell_book_entry in_game_screen::make_spell_book_entry(const hb::shared::net::sp
 	// ONE ROW FROM ITS CACHE ROW, and every number on it is the SERVER'S: what it costs, what it requires and
 	// what its tooltip says all come from the spells cache row, which the server resolved from its own tables
 	// at cache-build time. Nothing here invents a figure. BOTH BOOKS BUILD THROUGH HERE - the player's own rows
-	// and a studying book's unknown ones (design/plans/magic-shop.md sect. 5c.1) - so an unknown row's tooltip
+	// and a studying book's unknown ones (design/plans/completed/magic-shop.md sect. 5c.1) - so an unknown row's tooltip
 	// quotes this character's scaled figures exactly as a known row's does.
 	const int player_int = m_stats.attributes[stat_intelligence_index];
 	const int player_spirit = m_stats.attributes[stat_spirit_index];
@@ -4485,7 +4485,7 @@ void in_game_screen::refresh_spell_book()
 }
 
 //=============================================================================
-// The magic shop - the spell book STUDYING (design/plans/magic-shop.md sect. 5c.1)
+// The magic shop - the spell book STUDYING (design/plans/completed/magic-shop.md sect. 5c.1)
 //=============================================================================
 
 std::vector<spell_book_entry> in_game_screen::build_spell_study_rows() const
@@ -12070,7 +12070,7 @@ void in_game_screen::poll_network()
 			else if (id == hb::shared::net::message_id::spell_shop_open)
 			{
 				// the picked Spell Shop offering was honoured: the player's own book opens STUDYING with the
-				// teacher's list (design/plans/magic-shop.md sect. 5c.1)
+				// teacher's list (design/plans/completed/magic-shop.md sect. 5c.1)
 				if (const auto open = hb::shared::net::spell_shop_open::deserialize(incoming))
 				{
 					begin_spell_study(*open);
