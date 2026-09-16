@@ -28,6 +28,25 @@ so keep it honest - it is the difference between a complete notices file and a f
 | nlohmann_json | single header (vendored)  | MIT                      | client   | `nlohmann_json/include/nlohmann/json.hpp` |
 | hba           | prebuilt (our own lib)    | ours; links **zstd** (BSD-3-Clause) | client | `hba/include/hba/*.h`, `hba/lib/x64/<config>/hba.lib + zstd.lib` |
 | sqlite        | amalgamation (vendored)   | Public Domain            | server   | `sqlite/…` |
+| schemata      | prebuilt (our own lib)    | ours; links nothing third-party | server | `schemata/include/schemata/**`, `schemata/lib/x64/<config>/sch_core[d].lib + sch_sqlite[d].lib` |
+
+`schemata` is our own library from a separate repository, vendored prebuilt exactly as `hba` is, and
+pinned to tag `v0.1.0-rc.1`. Two things about it differ from every other row here:
+
+- **Only the SQLite backend is built.** Schemata picks its backend at LINK time, not with a
+  preprocessor switch, so the archive you link is the backend you get. `sch_mysql` and `sch_mariadb`
+  were configured OFF - nothing here reaches a MySQL-family server, and upstream refuses those two
+  in one binary anyway. Their headers still ship (upstream installs them with the core headers), so
+  including `<schemata/mysql.h>` compiles and then fails at link naming the missing factory.
+- **It does NOT bring its own SQLite.** Schemata vendors none; its build compiled *our*
+  `external/sqlite/sqlite3.c` into a separate `sqlite3_amalgamation.lib` that is deliberately not
+  vendored, because `shared.vcxproj` already compiles that same TU. So a project importing
+  `schemata.props` must also import `sqlite.props` (directly, or by linking `shared`).
+
+Its archives carry a `d` debug postfix, so `schemata.props` selects the file names per
+configuration rather than relying on the directory alone the way `hba.props` does.
+`schemata/refresh.md` records the pinned commit and the exact commands that produced the archives -
+the note `hba` never got.
 
 `colr_truetype` is an EXTENSION to stb_truetype, not a standalone library: it compiles into
 stb_truetype's own translation unit and uses its internal types. That has two consequences a
