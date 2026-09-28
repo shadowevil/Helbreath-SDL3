@@ -11,30 +11,23 @@
 namespace hb::server
 {
 
-	namespace
+	int map_service::as_int(const hb::shared::db::value& column)
 	{
+		return static_cast<int>(std::get<std::int64_t>(column));
+	}
 
-		int as_int(const hb::shared::db::value& column)
+	template <class container>
+	void map_service::within_radius(const container& entries, int cx, int cy, int radius,
+	                                std::vector<typename container::value_type>& out)
+	{
+		for (const auto& entry : entries)
 		{
-			return static_cast<int>(std::get<std::int64_t>(column));
-		}
-
-		// Chebyshev area-of-interest scan: copy every entry within `radius` tiles of (cx,cy) into `out`. The
-		// element type carries its own x/y tile, so objects and teleports share one loop.
-		template <class container>
-		void within_radius(const container& entries, int cx, int cy, int radius,
-		                   std::vector<typename container::value_type>& out)
-		{
-			for (const auto& entry : entries)
+			if (hb::shared::game::chebyshev_distance(entry.x, entry.y, cx, cy) <= radius)
 			{
-				if (hb::shared::game::chebyshev_distance(entry.x, entry.y, cx, cy) <= radius)
-				{
-					out.push_back(entry);
-				}
+				out.push_back(entry);
 			}
 		}
-
-	} // namespace
+	}
 
 	bool map_service::load(const std::filesystem::path& maps_dir, hb::shared::db::database& world)
 	{
@@ -122,14 +115,16 @@ namespace hb::server
 	const hb::shared::game::map_data* map_service::map_of(std::string_view map_name) const
 	{
 		const auto found = m_active.find(map_name);
-		if (found == m_active.end()) return nullptr;
+		if (found == m_active.end())
+			return nullptr;
 		return &found->second.data;
 	}
 
 	bool map_service::damage_allowed(std::string_view map_name) const
 	{
 		const auto found = m_active.find(map_name);
-		if (found == m_active.end()) return true; // unknown map: no special restriction
+		if (found == m_active.end())
+			return true; // unknown map: no special restriction
 		return found->second.damage_allowed;
 	}
 
@@ -179,10 +174,8 @@ namespace hb::server
 	void map_service::load_map_objects(loaded_map& entry, const std::string& name,
 	                                   hb::shared::db::database& world)
 	{
-		// Each gameobjects row is one placed object: object_id is the single stable store id (streamed
-		// verbatim as the display_id into objects.pak), x_pos/y_pos the tile. The original sprite band id +
-		// frame were resolved away when the seed was built - they never reach the server. A map with no
-		// rows simply has no objects.
+		// object_id is streamed verbatim as display_id; the original sprite band id + frame were resolved
+		// away when the seed was built and never reach the server.
 		const auto rows = world.select("gameobjects", {"object_id", "x_pos", "y_pos"}, {{"map", name}});
 		entry.objects.reserve(rows.size());
 		for (const auto& row : rows)
@@ -210,9 +203,7 @@ namespace hb::server
 	void map_service::load_map_teleports(loaded_map& entry, const std::string& name,
 	                                     hb::shared::db::database& world)
 	{
-		// Each map_teleports row links a source tile on this map to a destination map + tile. dest_x/dest_y
-		// of -1 means "use the destination map's initial spawn point" (resolved at warp time). A map with no
-		// rows simply has no teleports.
+		// dest_x/dest_y of -1 means "use the destination map's initial spawn point", resolved at warp time.
 		const auto rows = world.select("map_teleports", {"source_x", "source_y", "dest_map", "dest_x", "dest_y"},
 		                               {{"source_map", name}});
 		entry.teleports.reserve(rows.size());

@@ -207,6 +207,50 @@ namespace hb::client
 		static constexpr int last_circle = 9;
 		static constexpr int circle_count = last_circle - first_circle + 1;
 
+		// --- the book page: row + list layout ---
+		// The longest 1999 spell name plus headroom, so the row is bounded VERTICALLY instead - which is why
+		// the circle strip, not the name, is what can widen the panel.
+		static constexpr int name_column_width = 207;
+		static constexpr int mana_column_width = 34; // three digits of avqest plus air; the cost is right-aligned in it
+		static constexpr int column_gap = 8;
+		static constexpr int row_pad_x = 8;
+		static constexpr int row_pad_top = 3;
+		static constexpr int row_pad_bottom = 5;
+		static constexpr int element_indent = 12; // the element line sits in from the name, as a subordinate of it
+		// Rows shown before the page scrolls: the deepest circle the 64-spell catalogue reaches
+		// (spells.md 4.25, measured 2026-09-08) - so the common case never scrolls at all.
+		static constexpr int visible_rows = 8;
+
+		// The two faces beyond the pinned dialog label: black_chancery for names, avqest for the mana numerals
+		// - black_chancery's old-style figures wander off a shared baseline (spells.md 4.26).
+		static constexpr float name_face_height = 19.0f;
+		static constexpr float mana_face_height = 14.0f;
+
+		// --- the circle strip (footer band) ---
+		// Ten numerals equally spaced across the panel's full width; the panel widens to fit them (see
+		// on_open) rather than wrapping.
+		static constexpr int strip_pad_x = 10;
+		static constexpr int strip_pad_top = 6;
+		static constexpr int strip_pad_bottom = 8;
+		static constexpr int strip_min_cell = 18; // the narrowest a numeral cell may get before the panel has to grow
+		static constexpr color strip_separator{90, 78, 60, 180}; // the thin rule above the band
+
+		// How long the cursor must rest on a row before its tooltip appears; longer than the settings hint's
+		// 0.45s dwell (spells.md 4.28) - a full inspect panel that must not flash past as the mouse crosses.
+		static constexpr double tooltip_dwell_seconds = 1.0;
+
+		static constexpr color row_hover{255, 255, 255, 38};    // faint wash under the hovered row
+		static constexpr color row_selected{120, 180, 255, 74}; // the armed row stays lit
+
+		static constexpr int requirement_gap = 6; // study mode: air between a row's INT and SPI figures
+
+		// study mode: the auto-advance row above the strip; pad_x matches the strip's own so the two bands
+		// read as one footer.
+		static constexpr int study_toggle_pad_x = strip_pad_x;
+		static constexpr int study_toggle_pad_y = 4;
+
+		static constexpr int view_height = 480; // the in-game UI view is 480 tall; its width fills the window
+
 		// The five dev footer buttons, in draw/hit order (Clear disarms; the rest set the blend override).
 		enum class dev_button
 		{
@@ -216,6 +260,17 @@ namespace hb::client
 			blend_alpha,
 			blend_none
 		};
+
+		// dev pages only, but declared unconditionally like the dev member state below - a constant that
+		// vanished in release would drift from the members that never do.
+		static constexpr int dev_row_height = 16;
+		static constexpr int dev_text_pad_x = 6;
+		static constexpr int kit_btn_w = 44; // the kit_btn_xs baked art, measured rather than guessed
+		static constexpr int kit_btn_h = 17;
+		static constexpr int dev_btn_gap = 4;
+		static constexpr int dev_footer_pad = 3;
+		static constexpr int dev_footer_height = dev_footer_pad * 2 + kit_btn_h * 2 + dev_btn_gap;
+		static constexpr std::array<std::string_view, 5> dev_button_labels{"Clear", "Def", "Add", "Alpha", "None"};
 
 		// The rows of the circle currently open, as indices into m_spells - rebuilt when the circle changes
 		// rather than filtered per frame, because three passes a frame (content height, layout, render) plus
@@ -270,6 +325,13 @@ namespace hb::client
 		[[nodiscard]] const std::vector<std::string>& dev_page_items(int page) const;
 		void layout_dev_buttons(const rect& footer);
 		[[nodiscard]] bool dev_button_is_lit(dev_button which) const;
+		// dev_button::clear's own case body (handle_page_footer_event): drops the armed row and tells the
+		// screen, same as a live release's right-click-in-world clear.
+		void dev_clear_clicked();
+		// STUDY MODE: the agent-bridge report value for a row's state - "learnable", "not_for_sale", "known",
+		// or "short_of:<figures>" naming each unmet one (e.g. "short_of:int+gold") - so a script can assert the
+		// red figures without a screenshot (magic-shop.md 5c.1).
+		[[nodiscard]] static std::string agent_study_state(const spell_book_entry& entry);
 #endif
 
 		std::vector<spell_book_entry> m_spells;

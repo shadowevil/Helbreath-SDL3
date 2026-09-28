@@ -35,6 +35,12 @@ namespace hb::client
 #endif
 
 	private:
+		// panel geometry, shared by on_open (fitting) and layout_page (placing) so the two never drift apart
+		static constexpr int btn_w = 74; // kit_btn_l
+		static constexpr int btn_h = 17;
+		static constexpr int btn_gap = 12;
+		static constexpr int checkbox_h = 18;
+
 		std::string m_message;
 		std::function<void(bool, bool)> m_on_result;
 		int m_content_h = 100; // fitted in on_open (message + checkbox + buttons); drives page_content_height + size

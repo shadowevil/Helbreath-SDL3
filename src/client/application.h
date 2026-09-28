@@ -10,6 +10,7 @@
 
 #include "shared/util/claude_testing.h"
 
+#include <chrono>
 #include <filesystem>
 #include <string>
 
@@ -67,6 +68,13 @@ namespace hb::client
 		int run();
 
 	private:
+		// asset/config resolution
+		[[nodiscard]] static std::filesystem::path resolve_asset_root(const std::filesystem::path& override_path);
+
+		// main-loop tuning
+		static constexpr int max_updates_per_frame = 5; // cap catch-up steps after a stall; drop the rest of the lag
+		static constexpr std::chrono::milliseconds minimized_idle_sleep{15}; // idle pace while minimized (no vsync to pace the loop)
+
 		application_config m_config;
 		window m_window;
 		sdl_renderer m_renderer;

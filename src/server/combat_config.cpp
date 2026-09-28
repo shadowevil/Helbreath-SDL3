@@ -22,9 +22,8 @@ namespace hb::server
 
 		using term_map = std::unordered_map<std::string, double>;
 
-		// reads a {term: multiplier} object into a term map, skipping (with a warning) unknown stat terms,
-		// non-numeric values, and negative multipliers. Returns the fallback if the object yields no valid term.
-		// Shared by the pool formulas (max_hp/mp/sp) and the regen weight maps - one vocabulary, one parser.
+		// Reads a {term: multiplier} object, skipping (with a warning) unknown terms, non-numeric or negative
+		// values. Shared by the pool formulas and the regen weight maps - one vocabulary, one parser.
 		[[nodiscard]] term_map read_terms(const nlohmann::json& obj, const term_map& fallback)
 		{
 			if (!obj.is_object())
@@ -63,10 +62,8 @@ namespace hb::server
 			return formula;
 		}
 
-		// A regen weight map's shares are PERCENTAGES OF A CAP, so they are meant to sum to 1.0 - that is the only
-		// thing keeping amount_bonus_max / interval_cut_max honest as ceilings. Evaluation clamps the total either
-		// way, so a bad sum cannot break the cap; it just quietly stops meaning what the field says. Say so once,
-		// at boot, naming the pool and axis, rather than leaving an operator to wonder why 0.65 stopped being 65%.
+		// Shares are meant to sum to 1.0 (percentages of a cap); evaluation clamps regardless, but a bad sum is
+		// warned about once at boot rather than silently changing what the field means.
 		constexpr double regen_weight_sum_epsilon = 0.001;
 
 		[[nodiscard]] regen_weights read_regen_weights(const nlohmann::json& obj, const regen_weights& fallback,
@@ -92,14 +89,22 @@ namespace hb::server
 
 	std::optional<int> stat_term_value(std::string_view term, const stat_block& stats)
 	{
-		if (term == "str") return stats.strength;
-		if (term == "vit") return stats.vitality;
-		if (term == "dex") return stats.dexterity;
-		if (term == "int") return stats.intelligence;
-		if (term == "mag") return stats.magic;
-		if (term == "spi") return stats.spirit;
-		if (term == "agi") return stats.agility;
-		if (term == "level") return stats.level;
+		if (term == "str")
+			return stats.strength;
+		if (term == "vit")
+			return stats.vitality;
+		if (term == "dex")
+			return stats.dexterity;
+		if (term == "int")
+			return stats.intelligence;
+		if (term == "mag")
+			return stats.magic;
+		if (term == "spi")
+			return stats.spirit;
+		if (term == "agi")
+			return stats.agility;
+		if (term == "level")
+			return stats.level;
 		return std::nullopt;
 	}
 
@@ -132,24 +137,11 @@ namespace hb::server
 		config.regen_hp = {11000, 19000, 2, 5, 2.0, 0.40};
 		config.regen_mp = {15000, 25000, 1, 3, 2.0, 0.40};
 		config.regen_sp = {6000, 10000, 5, 9, 2.0, 0.20};
-		// WHO DRIVES EACH POOL'S TWO REGEN AXES (see regen_weights). Shares are percentages of that axis's cap
-		// and sum to 1.0.
-		//
-		// MP is the authored one: MAG 65% of the amount and Spirit 25%, with the remaining 10% in INT and level
-		// (the user's ruling, .claude/design/decisions/progression-and-stats.md). The INTERVAL map is that map with MAG
-		// and Spirit SWAPPED - so Spirit leads the frequency in exactly the proportion MAG leads the amount,
-		// which is the whole "Spirit controls both, but more on the frequency" rule in one readable line. INT
-		// takes slightly more of the 10% than level does because INT is SPENT from the level-up pool - a point
-		// the player chose not to put in MAG - while a level arrives on its own; a chosen stat should pay a
-		// little better than an inevitable one.
+		// Who drives each pool's two regen axes (see regen_weights); shares sum to 1.0. MP's interval map is its
+		// amount map with MAG and Spirit swapped (decisions/progression-and-stats.md on the 65/25/6/4 split).
 		config.regen_mp.amount.terms = {{"mag", 0.65}, {"spi", 0.25}, {"int", 0.06}, {"level", 0.04}};
 		config.regen_mp.interval.terms = {{"spi", 0.65}, {"mag", 0.25}, {"int", 0.06}, {"level", 0.04}};
-		// HP and SP are seeded to reproduce their PRE-MAP behaviour exactly, not rebalanced: the maps are a new
-		// vocabulary here, not a new curve. HP's old rule was "VIT alone scales the amount; VIT and Spirit each
-		// cut the interval by up to interval_cut_max", and {vit 0.5, spi 0.5} against the now-doubled 0.40 cut is
-		// that same arithmetic for every possible stat pair. SP's only regen stat is Spirit, so it is a one-entry
-		// map against an UNdoubled 0.20 cut - which is likewise exactly what it did before. A single-stat pool
-		// needs no special case: there is simply nothing else in the map to share with.
+		// HP and SP are seeded to reproduce their pre-map behaviour exactly (not rebalanced).
 		config.regen_hp.amount.terms = {{"vit", 1.0}};
 		config.regen_hp.interval.terms = {{"vit", 0.5}, {"spi", 0.5}};
 		config.regen_sp.amount.terms = {{"spi", 1.0}};
@@ -176,9 +168,12 @@ namespace hb::server
 		config.dash_flat_bonus = combat.value("dash_flat_bonus", config.dash_flat_bonus);
 		config.critical_flat_bonus = combat.value("critical_flat_bonus", config.critical_flat_bonus);
 		config.corpse_linger_seconds = combat.value("corpse_linger_seconds", config.corpse_linger_seconds);
-		if (combat.contains("max_hp")) config.max_hp = read_formula(combat["max_hp"], config.max_hp);
-		if (combat.contains("max_mp")) config.max_mp = read_formula(combat["max_mp"], config.max_mp);
-		if (combat.contains("max_sp")) config.max_sp = read_formula(combat["max_sp"], config.max_sp);
+		if (combat.contains("max_hp"))
+			config.max_hp = read_formula(combat["max_hp"], config.max_hp);
+		if (combat.contains("max_mp"))
+			config.max_mp = read_formula(combat["max_mp"], config.max_mp);
+		if (combat.contains("max_sp"))
+			config.max_sp = read_formula(combat["max_sp"], config.max_sp);
 
 		config.hunger_max = combat.value("hunger_max", config.hunger_max);
 		if (combat.contains("stamina") && combat["stamina"].is_object())
@@ -219,17 +214,9 @@ namespace hb::server
 				{
 					out.interval = read_regen_weights(pool["interval"], out.interval, name, "interval");
 				}
-				// THE ONE FIELD WHOSE MEANING MOVED. interval_cut_max used to be applied once PER regen stat, so a
-				// two-stat pool reached twice it; with the weight maps it is the TOTAL, and the seeded values for
-				// the two-stat pools doubled to match. A worldserver.json written before the maps therefore carries
-				// a number that now buys HALF what it used to, and it fails silently - as a pool that regenerates a
-				// little less often than whoever tuned it intended.
-				//
-				// The stale config cannot be spotted by a missing weight map, because config::load_or_create fills
-				// missing keys from the defaults before this ever sees the json: an old file arrives here already
-				// wearing this build's maps, with only its own interval_cut_max surviving. So the fingerprint is
-				// the VALUE - a multi-stat pool authored below what this build seeds - which is also the honest
-				// thing to say to an operator who lowered it deliberately.
+				// interval_cut_max's meaning moved (now a TOTAL across the pool's stats, not per-stat), so a config
+				// from before the weight maps carries a value worth half what it used to - detected by VALUE, since
+				// config::load_or_create already fills missing keys from the (doubled) defaults before this runs.
 				if (out.interval.terms.size() > 1 && out.interval_cut_max < seeded_interval_cut_max)
 				{
 					hb::log::warning("combat config: regen.{} authors interval_cut_max {:.2f}, below the {:.2f} "
@@ -239,9 +226,12 @@ namespace hb::server
 					                 name, out.interval_cut_max, seeded_interval_cut_max);
 				}
 			};
-			if (regen.contains("hp")) read_pool(regen["hp"], config.regen_hp, "hp");
-			if (regen.contains("mp")) read_pool(regen["mp"], config.regen_mp, "mp");
-			if (regen.contains("sp")) read_pool(regen["sp"], config.regen_sp, "sp");
+			if (regen.contains("hp"))
+				read_pool(regen["hp"], config.regen_hp, "hp");
+			if (regen.contains("mp"))
+				read_pool(regen["mp"], config.regen_mp, "mp");
+			if (regen.contains("sp"))
+				read_pool(regen["sp"], config.regen_sp, "sp");
 		}
 		if (combat.contains("stat_caps") && combat["stat_caps"].is_object())
 		{
@@ -257,10 +247,7 @@ namespace hb::server
 			config.pvp.traveler_immunity = pvp.value("traveler_immunity", config.pvp.traveler_immunity);
 			config.pvp.civilian_immunity = pvp.value("civilian_immunity", config.pvp.civilian_immunity);
 		}
-		// the criminal brand: how long an aggression mark exempts a retaliator, how far one kill moves the
-		// counter, and whether dying sheds a count. A non-positive window would make every retaliation a crime,
-		// so it is floored at zero and a negative authored value is refused with a warning rather than silently
-		// inverting the rule.
+		// A negative window/count is refused with a warning rather than silently inverting the rule.
 		if (combat.contains("criminal") && combat["criminal"].is_object())
 		{
 			const auto& criminal = combat["criminal"];
@@ -287,10 +274,8 @@ namespace hb::server
 			}
 			config.criminal.decay_on_death = criminal.value("decay_on_death", config.criminal.decay_on_death);
 		}
-		// the spell-outcome dials (see spell_tuning). Every one is RANGE-CHECKED and a bad value KEEPS THE
-		// SEEDED ONE with a warning rather than being clamped silently, for the reason the criminal block gives:
-		// a number that quietly became something else is a tuning session spent chasing the wrong dial. The
-		// bounds are not taste - each one names an outcome that would be a bug rather than a balance choice.
+		// Every spell-outcome dial (see spell_tuning) is range-checked; a bad value keeps the seeded one with a
+		// warning rather than being clamped silently.
 		if (combat.contains("spells") && combat["spells"].is_object())
 		{
 			const auto& spells = combat["spells"];

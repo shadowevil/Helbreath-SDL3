@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -69,12 +70,10 @@ namespace hb::client
 		std::unordered_map<std::string, std::string> m_text;
 	};
 
-	// The client-side, hash-validated cache of server-authored static content (.claude/design/plans/partial/cache-system.md). It
-	// persists each resource's canonical bytes under a cache directory, re-hashes the stored bytes to build the
-	// sync handshake (so disk corruption is detected as a mismatch), and applies the server's refresh (or a live
-	// push) by storing the new bytes and rebuilding the derived views: the merged localization table and the
-	// archetype presets. A missing/corrupt resource simply yields no localization (the client shows raw internal
-	// names) or no presets (the creation screen falls back to its built-ins) - the cache is purely additive.
+	// The client-side, hash-validated cache of server-authored static content (.claude/design/plans/partial/cache-system.md):
+	// persists each resource under a cache directory, re-hashes it to build the sync handshake, and applies a
+	// refresh/push by rebuilding the derived views. A missing/corrupt resource is purely additive - it yields
+	// no localization (raw internal names show) or no presets (built-ins) rather than failing.
 	class content_cache
 	{
 	public:
@@ -122,14 +121,9 @@ namespace hb::client
 		// nothing rather than guessing - the same rule spell_of follows.
 		[[nodiscard]] const hb::shared::net::status_effect_cache_row* status_effect_of(
 			std::uint16_t status_effect_id) const;
-		// HOW MANY statuses the cache holds, and whether any of them carries this internal name. They exist for
-		// the client's boot-time audit of the tables that are KEYED BY THAT NAME - data/statuses.json's body
-		// treatments and status_icon_bar's icon bindings - and that audit is the reverse of every other lookup
-		// here: everything else asks "what is status 13", where this asks "is there a status called
-		// `invisibility` at all". Nothing on the draw path can answer the second question, which is why a
-		// misspelled key was silently inert rather than an error, and why these are worth exporting for one
-		// caller. The count is the audit's readiness test - the cache is empty until the handshake lands, and
-		// an audit run against an empty cache would report every key as unmatched.
+		// The count, and a by-name existence check, back the client's boot-time audit of tables KEYED BY
+		// STATUS NAME (data/statuses.json, status_icon_bar) - the reverse of every id-based lookup above, and
+		// the only way a misspelled key is caught rather than silently inert.
 		[[nodiscard]] std::size_t status_effect_count() const { return m_status_effects.size(); }
 		[[nodiscard]] bool has_status_named(std::string_view internal_name) const;
 		// NPC dialogue views (cache_resource::npc_dialogue): a creature's menu offerings (ordered for display;
@@ -151,11 +145,35 @@ namespace hb::client
 			std::uint64_t hash = 0; // fnv1a of bytes (recomputed on every store, so it always matches the bytes)
 		};
 
+		// --- resource storage ---
 		// store one resource's bytes (memory + disk) and record their freshly computed hash
 		void store(hb::shared::net::cache_resource resource, std::vector<std::uint8_t> bytes);
 		// rebuild the merged localization table + the archetype presets from the current blobs
 		void rebuild_derived();
 		[[nodiscard]] std::filesystem::path path_of(hb::shared::net::cache_resource resource) const;
+
+		// --- resource identity + disk I/O (no instance state; private to keep them out of the public API) ---
+		// resource ids >= localized_resource_id_threshold are the per-locale localization slices (cache_resource, protocol.h)
+		[[nodiscard]] static bool is_localized(hb::shared::net::cache_resource resource);
+		// a human-readable label for a resource, used ONLY in log lines (the on-disk name is opaque, see file_id)
+		[[nodiscard]] static std::string_view resource_label(hb::shared::net::cache_resource resource);
+		// the OPAQUE on-disk file name for a resource: a GUID-formatted value derived deterministically from the
+		// resource id, so the cache folder never advertises which file holds what (the hash handshake already
+		// auto-corrects any edited file; this just makes the file non-obvious to find)
+		[[nodiscard]] static std::string file_id(hb::shared::net::cache_resource resource);
+		// read a whole binary file; nullopt when it does not exist / cannot be read
+		[[nodiscard]] static std::optional<std::vector<std::uint8_t>> read_file(const std::filesystem::path& path);
+		// write a whole binary file (overwrite); returns false on any failure (logged by the caller)
+		[[nodiscard]] static bool write_file(const std::filesystem::path& path, std::span<const std::uint8_t> bytes);
+
+		// --- shared sort predicate (offerings/choices both sort by their authored sort_order) ---
+		template <typename row_type>
+		[[nodiscard]] static bool by_sort_order(const row_type& a, const row_type& b)
+		{
+			return a.sort_order < b.sort_order;
+		}
+
+		static constexpr std::uint16_t localized_resource_id_threshold = 10;
 
 		std::filesystem::path m_directory;
 		std::map<hb::shared::net::cache_resource, blob> m_blobs;

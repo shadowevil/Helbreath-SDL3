@@ -19,32 +19,6 @@
 
 namespace hb::client
 {
-	namespace
-	{
-
-		constexpr int view_height = 480; // the UI view is 480 tall; the window centres vertically in it
-		constexpr int panel_width = 236;
-		constexpr int panel_height = 268;
-
-		constexpr int content_pad = 6;   // inner padding from the content-rect edges
-		constexpr int points_line_h = 16; // the "points to spend" header line
-		constexpr int header_gap = 6;
-		constexpr int row_h = 18;         // one stat row
-		constexpr int stepper_size = 14;  // +/- stud, scaled from the shared 30px art (like character creation)
-		constexpr int stepper_gap = 6;    // between the + and - studs
-		constexpr int btn_w = 74;         // kit_btn_l
-		constexpr int btn_h = 17;
-		constexpr int btn_gap = 8;
-		constexpr int btn_bottom_pad = 8;
-
-		// the seven primary attributes in canonical order (str, vit, dex, int, mag, spi, agi); reuse the character-
-		// creation stat names (full words - there is room here).
-		constexpr std::array<std::string_view, 7> stat_lang_ids{"charcreate.strength",     "charcreate.vitality",
-		                                                        "charcreate.dexterity",    "charcreate.intelligence",
-		                                                        "charcreate.magic",        "charcreate.spirit",
-		                                                        "charcreate.agility"};
-
-	} // namespace
 
 	stat_allocate_dialog::stat_allocate_dialog()
 		: closable_dialog(dialog_id::stat_allocate, std::string(lang::get("levelup.title")), dialog_tier::normal)
@@ -226,8 +200,10 @@ namespace hb::client
 			for (int i = 0; i < 7; ++i)
 			{
 				const auto idx = static_cast<std::size_t>(i);
-				if (m_plus_rects[idx].contains(incoming.x, incoming.y)) m_hover_plus = i;
-				if (m_minus_rects[idx].contains(incoming.x, incoming.y)) m_hover_minus = i;
+				if (m_plus_rects[idx].contains(incoming.x, incoming.y))
+					m_hover_plus = i;
+				if (m_minus_rects[idx].contains(incoming.x, incoming.y))
+					m_hover_minus = i;
 			}
 			m_apply_hover = m_apply_rect.contains(incoming.x, incoming.y);
 			m_reset_hover = m_reset_rect.contains(incoming.x, incoming.y);

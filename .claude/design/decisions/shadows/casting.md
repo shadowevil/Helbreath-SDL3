@@ -105,3 +105,14 @@ category, and the verification is what pinned both. Any real shadow question spa
   the bloom - heads sit high, acceptable v1); the object_light table is code-side, promote to data
   when more objects gain lights. **The last two are moot for now - REMOVED 2026-07-28 with the lamps
   (lighting-rework-design 1a); the sprite-occlusion one is worth re-reading before the flame core returns.**
+
+## rationale filed from code (2026-09-28)
+
+_Moved from source comments by the 2026-09-28 short-comments sweep._
+
+- **`make_cone_glow` never defaults `plateau` / `falloff_power` (`ui_effects.h`).** They belong to the
+  caller: a cone is a mask any tier can wear, and each tier has its own radial curve. A default plateau would
+  let an old five-argument call keep compiling with its power silently bound into the plateau slot. A
+  missing plateau once left the beam tier drawing through a curve that was never the beam's - and since
+  `local_shadow_claim` evaluates the same falloff to decide whose light owns a caster's shadow, the bug was a
+  disagreement about who is lit, not only a look.

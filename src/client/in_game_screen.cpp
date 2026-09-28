@@ -13246,7 +13246,7 @@ namespace hb::client
 			m_dialogs.render_under_hud(target, m_context);
 			// an item being dragged between windows floats above the dialog stack but below the HUD (where the
 			// inventory's own floating icon used to sit) - the broker draws it at the live UI scale on the cursor.
-			m_dialogs.render_drag_overlay(target, m_context);
+			m_dialogs.broker().render_overlay(target, m_context);
 
 			// in-game HUD bar across the bottom: the wooden background, the portrait + stat frame, the HP / MP /
 			// stamina / hunger fills (each EASES toward its true value via m_vital_fill so a hit/heal slides

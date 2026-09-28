@@ -10,16 +10,10 @@
 namespace hb::server
 {
 
-	namespace
-	{
-
-		// The SQLite-storage-class-tolerant column readers now live in shared/db so every server service shares one
-		// copy (this file and item_service.cpp used to declare them independently).
-		using hb::shared::db::cell_int;
-		using hb::shared::db::cell_real;
-		using hb::shared::db::cell_text;
-
-	} // namespace
+	// The SQLite-storage-class-tolerant column readers live in shared/db, shared by every server service.
+	using hb::shared::db::cell_int;
+	using hb::shared::db::cell_real;
+	using hb::shared::db::cell_text;
 
 	bool creature_service::load(hb::shared::db::database& world)
 	{

@@ -185,6 +185,7 @@
     <ClInclude Include="character_create_screen.h" />
     <ClInclude Include="character_select_screen.h" />
     <ClInclude Include="character_sheet_dialog.h" />
+    <ClInclude Include="dialogs.h" />
     <ClInclude Include="chat_overlay.h" />
     <ClInclude Include="content_cache.h" />
     <ClInclude Include="portrait.h" />

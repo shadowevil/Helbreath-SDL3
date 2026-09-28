@@ -49,3 +49,15 @@ source on its equip slots AND the doll figure (a press arms, a small move promot
 issues the unequip via the existing `unequip_request` - no new protocol). A modal appearing mid-drag cancels
 cleanly. The world ground-drop is a deliberate FUTURE seam: `in_game_screen::drop_item_on_player_tile` is the
 sole edit site for adding the `drop_item_request{guid}` protocol + server handler later.
+
+## rationale filed from code (2026-09-28)
+
+_Moved from source comments by the 2026-09-28 short-comments sweep._
+
+- **Settings rows come from one table (`settings_catalog.h`).** The in-game Settings dialog and the
+  front-end Settings screen drifted because each hand-listed its rows: the dialog had `tree_sway`,
+  `ground_names`, `dont_warn_drop`, `dont_warn_sell` and seven Debug toggles the screen never grew. The one
+  page that stayed in step was Sound - the only one both sides GENERATED from a shared loop. The catalog
+  generalises that: it declares what exists (id, control kind, label, order, category) and which field
+  each row is (a read/write pair against the live settings structs plus the side effects a change asks its
+  surface to run). A new setting is one catalog entry plus its config field, if new.

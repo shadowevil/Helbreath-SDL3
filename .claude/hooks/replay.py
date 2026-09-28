@@ -6,12 +6,32 @@ the measurement before any rule is enforced.
     python .claude/hooks/replay.py --show C17 --limit 20  # print hits for one rule
     python .claude/hooks/replay.py --show C17 --sample 20 # a random sample instead
     python .claude/hooks/replay.py --since 2026-09-28
+    python .claude/hooks/replay.py --show W1 --sample 20  # dev-server-control hits
+    python .claude/hooks/replay.py --show W2 --sample 20  # non-static-resolvable delete hits
+    python .claude/hooks/replay.py --show W3 --sample 40  # writes outside the project root
 
 Offline, so it differs from the live hook: files are not read, so an Edit is judged on
 its new_string alone (diffed against old_string) and a Write as a new file. The rules
 that need the whole file (C5p, C18w) therefore see Writes only, and C7c sees file scope
 only where the snippet shows it. Subagent transcripts are included; each tool call is
 counted once by its tool_use id. Reads transcripts only; writes nothing. Output is ASCII.
+
+W1 (Bash/PowerShell, "the dev servers are the PM's") is judged the same way the live hook
+judges it: a transcript record's own `agentId` field stands in for the live event's
+`agent_id` (present only inside a subagent transcript, absent on the main session's own
+top-level transcript - the same signal the live PreToolUse hook input carries), and the
+record's `cwd` is passed to the real is_worktree_cwd() (a live `git rev-parse` against that
+historical cwd), so a call actually made from inside a worktree replays as allowed.
+
+W2 ("delete by fully qualified path only") is judged the same way live: hb_hooks.find_delete_hits
+parses the recorded command text only, with no gating by agent or worktree - the rule applies to
+everyone. A call counts once even if it has several bad targets.
+
+W3 ("every write stays inside the project root") uses the recorded `cwd` as the root, exactly as
+the live hook falls back to the hook input's `cwd` when CLAUDE_PROJECT_DIR is unset (never hard-
+coded to Helbreath). Checked for Write/Edit/MultiEdit/NotebookEdit (hb_hooks.evaluate_write_path_event)
+and for Bash/PowerShell (hb_hooks.evaluate_write_paths_shell, which also separately counts
+W3-unresolved: a target this parser cannot statically resolve, always log-only).
 """
 import argparse
 import collections
@@ -19,6 +39,7 @@ import json
 import os
 import random
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hb_hooks  # noqa: E402
@@ -32,8 +53,14 @@ def ascii(s):
     return str(s).encode("ascii", "backslashreplace").decode("ascii")
 
 
+TOOL_NAMES = ("Write", "Edit", "MultiEdit", "NotebookEdit", "Bash", "PowerShell")
+
+
 def tool_calls(roots, since):
-    """Yield (timestamp, session, tool_use block) for every Write/Edit/MultiEdit, once each."""
+    """Yield (timestamp, session, tool_use block, agent_id, cwd) for every Write/Edit/MultiEdit/
+    Bash/PowerShell call, once each. agent_id is the transcript record's own `agentId` field -
+    present only in a subagent's transcript, the offline stand-in for the live PreToolUse event's
+    `agent_id` (also absent on the main session)."""
     seen = set()
     for root in roots:
         for dirpath, _dirs, files in os.walk(root):
@@ -54,13 +81,13 @@ def tool_calls(roots, since):
                         for block in (rec.get("message") or {}).get("content") or []:
                             if not isinstance(block, dict) or block.get("type") != "tool_use":
                                 continue
-                            if block.get("name") not in ("Write", "Edit", "MultiEdit"):
+                            if block.get("name") not in TOOL_NAMES:
                                 continue
                             bid = block.get("id")
                             if bid in seen:
                                 continue
                             seen.add(bid)
-                            yield ts, rec.get("sessionId") or name, block
+                            yield ts, rec.get("sessionId") or name, block, rec.get("agentId"), rec.get("cwd")
 
 
 def main():
@@ -81,30 +108,100 @@ def main():
     judged = 0
     by_rule = collections.defaultdict(lambda: {"calls": 0, "lines": 0, "files": set()})
     shown = []
-    for ts, session, block in tool_calls(roots, args.since):
+    shell_calls = 0
+    w1_calls = 0
+    w1_shown = []
+    w2_calls = 0
+    w2_hits = 0
+    w2_shown = []
+    w3_tool_calls = 0
+    w3_shell_calls = 0
+    w3_shell_hits = 0
+    w3_unresolved_calls = 0
+    w3_shown = []
+    timings = []
+    for ts, session, block, agent_id, cwd in tool_calls(roots, args.since):
         calls += 1
-        event = {"tool_name": block.get("name"), "tool_input": block.get("input") or {}}
-        src, hits = hb_hooks.evaluate_event(event, offline=True)
-        if src is None:
-            continue
-        judged += 1
-        for rid, found in hits:
-            agg = by_rule[rid]
-            agg["calls"] += 1
-            agg["lines"] += len(found)
-            agg["files"].add(src.rel)
-            if args.show == rid:
-                for ln, text in found:
-                    shown.append((ts, src.rel, event["tool_name"], ln + 1, text))
+        name = block.get("name")
+        cmd = (block.get("input") or {}).get("command") or ""
+        if name in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
+            if name != "NotebookEdit":
+                event = {"tool_name": name, "tool_input": block.get("input") or {}}
+                src, hits = hb_hooks.evaluate_event(event, offline=True)
+                if src is not None:
+                    judged += 1
+                    for rid, found in hits:
+                        agg = by_rule[rid]
+                        agg["calls"] += 1
+                        agg["lines"] += len(found)
+                        agg["files"].add(src.rel)
+                        if args.show == rid:
+                            for ln, text in found:
+                                shown.append((ts, src.rel, name, ln + 1, text))
+            w3ev = {"tool_name": name, "cwd": cwd, "tool_input": block.get("input") or {}}
+            t0 = time.perf_counter()
+            w3_hits = hb_hooks.evaluate_write_path_event(w3ev)
+            timings.append(time.perf_counter() - t0)
+            if w3_hits:
+                w3_tool_calls += 1
+                if args.show == "W3":
+                    for raw, bad in w3_hits:
+                        w3_shown.append((ts, session, name, "(tool)", raw, bad))
+        else:  # Bash or PowerShell: W1, W2 and W3
+            shell_calls += 1
+            event = {"tool_name": name, "agent_id": agent_id, "cwd": cwd, "tool_input": {"command": cmd}}
+            hit = hb_hooks.evaluate_dev_server_event(event)
+            if hit is not None:
+                action, _agent_id = hit
+                w1_calls += 1
+                if args.show == "W1":
+                    w1_shown.append((ts, session, name, action, cmd))
+            if cmd:
+                found = hb_hooks.find_delete_hits(cmd)
+                if found:
+                    w2_calls += 1
+                    w2_hits += len(found)
+                    if args.show == "W2":
+                        for seg, verb, target, reason in found:
+                            w2_shown.append((ts, session, name, verb, target, reason, cmd))
+                t0 = time.perf_counter()
+                w3s_hits = hb_hooks.evaluate_write_paths_shell(event)
+                timings.append(time.perf_counter() - t0)
+                if any(r == "W3" for r, _ in w3s_hits):
+                    w3_shell_calls += 1
+                if any(r == "W3-unresolved" for r, _ in w3s_hits):
+                    w3_unresolved_calls += 1
+                for rid, detail in w3s_hits:
+                    if rid != "W3":
+                        continue
+                    w3_shell_hits += 1
+                    if args.show == "W3":
+                        seg, verb, raw, bad = detail
+                        w3_shown.append((ts, session, name, verb, raw, bad))
 
     print("roots: %s" % ", ".join(ascii(os.path.basename(r)) for r in roots))
-    print("write/edit calls: %d, C++ under src/ judged: %d" % (calls, judged))
+    print("write/edit calls: %d, C++ under src/ judged: %d" % (calls - shell_calls, judged))
     print("%-5s %6s %6s %6s  %s" % ("rule", "calls", "lines", "files", "message"))
     for rid, _fn, _needs in hb_hooks.RULES:
         agg = by_rule.get(rid, {"calls": 0, "lines": 0, "files": set()})
         print("%-5s %6d %6d %6d  %s" % (rid, agg["calls"], agg["lines"], len(agg["files"]),
                                          ascii(hb_hooks.MSG[rid][:70])))
-    if args.show:
+    print("\nbash/powershell calls: %d, W1 hits: %d  %s"
+          % (shell_calls, w1_calls, ascii(hb_hooks.MSG["W1"][:70])))
+    print("bash/powershell calls: %d, W2 calls flagged: %d, W2 target hits: %d  %s"
+          % (shell_calls, w2_calls, w2_hits, ascii(hb_hooks.MSG["W2"][:70])))
+    print("write/edit/notebook calls: %d, W3 (tool) flagged: %d  %s"
+          % (calls - shell_calls, w3_tool_calls, ascii(hb_hooks.MSG["W3"][:70])))
+    print("bash/powershell calls: %d, W3 (shell) calls flagged: %d, target hits: %d, "
+          "W3-unresolved calls: %d"
+          % (shell_calls, w3_shell_calls, w3_shell_hits, w3_unresolved_calls))
+    if timings:
+        st = sorted(timings)
+        n = len(st)
+        print("W3 per-call timing (parse+resolve only, no interpreter start-up): min %.3fms  "
+              "median %.3fms  p95 %.3fms  max %.3fms  (n=%d)"
+              % (st[0] * 1000, st[n // 2] * 1000, st[int(n * 0.95)] * 1000, st[-1] * 1000, n))
+    if args.show and args.show not in ("W1", "W2", "W3"):
         rows = shown
         if args.sample:
             random.Random(args.seed).shuffle(rows)
@@ -114,6 +211,39 @@ def main():
         print("\n%s: %d hit line(s), showing %d" % (args.show, len(shown), len(rows)))
         for ts, rel, tool, ln, text in rows:
             print("  %s %-5s %s:%d  %s" % (ts[:10], tool, ascii(rel), ln, ascii(text)))
+    if args.show == "W1":
+        rows = w1_shown
+        if args.sample:
+            random.Random(args.seed).shuffle(rows)
+            rows = rows[:args.sample]
+        else:
+            rows = rows[:args.limit]
+        print("\nW1: %d hit call(s), showing %d" % (len(w1_shown), len(rows)))
+        for ts, session, tool, action, cmd in rows:
+            print("  %s %-10s %-12s %-20s %s" % (ts[:10], ascii(session)[:12], tool, action, ascii(cmd)[:120]))
+    if args.show == "W2":
+        rows = w2_shown
+        if args.sample:
+            random.Random(args.seed).shuffle(rows)
+            rows = rows[:args.sample]
+        else:
+            rows = rows[:args.limit]
+        print("\nW2: %d target hit(s), showing %d" % (len(w2_shown), len(rows)))
+        for ts, session, tool, verb, target, reason, cmd in rows:
+            print("  %s %-10s %-12s %-8s %-30s %s" % (ts[:10], ascii(session)[:12], tool, verb,
+                                                        ascii(target or "(none)")[:30], ascii(reason)))
+            print("      cmd: %s" % ascii(cmd)[:160])
+    if args.show == "W3":
+        rows = w3_shown
+        if args.sample:
+            random.Random(args.seed).shuffle(rows)
+            rows = rows[:args.sample]
+        else:
+            rows = rows[:args.limit]
+        print("\nW3: %d hit(s), showing %d" % (len(w3_shown), len(rows)))
+        for ts, session, tool, verb, raw, bad in rows:
+            print("  %s %-10s %-12s %-14s %-40s -> %s" % (ts[:10], ascii(session)[:12], tool, verb,
+                                                            ascii(raw)[:40], ascii(bad)))
 
 
 if __name__ == "__main__":

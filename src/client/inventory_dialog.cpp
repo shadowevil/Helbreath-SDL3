@@ -23,32 +23,6 @@
 
 namespace hb::client
 {
-	namespace
-	{
-
-		constexpr int view_height = 480; // the in-game UI view is 480 tall; its width fills the window
-
-		// placeholder for an item whose display_id the catalog cannot resolve: a small magenta square in its place.
-		constexpr int missing_icon_size = 8;
-		constexpr color missing_icon_color{255, 0, 255, 255};
-
-		// hover/grab detection extends this many pixels (Chebyshev) past the icon's silhouette, so small items are
-		// easier to grab (the broad-phase rect gate and the pixel mask both honour it).
-		constexpr int item_hit_margin = 4;
-
-		// the raise-to-front ceiling: pos_z rides the wire as a u8, so a grab's bump caps here.
-		constexpr int item_pos_z_max = 255;
-
-		// the stack-count badge sits JUST BELOW the icon art, right-aligned to this fraction of the art's width so
-		// it tucks under the item and any longer count flows leftward. gap is the px between the art bottom and the
-		// count's top.
-		constexpr float stack_count_width_fraction = 0.8f;
-		constexpr int stack_count_below_gap = 1;
-		// the badge uses the 11px label font scaled up ~2px (to ~13px) for readability on the icon.
-		constexpr float stack_count_font_scale = 13.0f / 11.0f;
-
-	} // namespace
-
 	inventory_dialog::inventory_dialog()
 		: dialog(dialog_id::inventory, std::string{}, dialog_tier::normal)
 	{

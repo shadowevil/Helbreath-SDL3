@@ -16,29 +16,12 @@
 namespace hb::server
 {
 
-	// The server-owned sky: one GLOBAL day-night clock plus an independent weather simulation PER MAP.
-	// The server decides WHAT the sky does; clients only render it (their cloud positions, drop timing,
-	// and lightning moments stay client randomness). State survives restarts - and crashes, via the
-	// periodic checkpoint - in gamedata.db (sky_state + world_clock_state, migration 0005).
-	//
-	// The clock: one full day lasts day_cycle_seconds of real time, split day/night by the configured
-	// percentages (normalized: if they sum past 100 the higher wins and the lower is culled to fit; on
-	// a tie day is favored; a shortfall scales both up). The wire time t in [0,1) uses the SHARED
-	// day-night parameterization (shared/game/day_cycle.h, which both this and the client's light model
-	// read) - day is the middle half (0.25 sunrise, 0.5 noon, 0.75 sunset), night the outer quarters -
-	// so the server paces t NONLINEARLY: the day span crosses 0.25->0.75 over the day seconds, the night
-	// span 0.75->1.25 (wrapping) over the night seconds. world_clock carries BOTH real durations so the
-	// client can advance t at the right rate between pushes instead of snapping on each one.
-	//
-	// The weather: each map runs two 0..1 levels (clouds, precipitation). For each level the sim rolls
-	// a GOAL from weighted bands (the worldserver.json weights - more thunderstorm weight = stormier
-	// goals), then every sim tick nudges the level a random step toward it - gradual, never instant.
-	// On arrival the level DWELLS (a rolled hold, weather settles like a real front) before re-rolling.
+	// The server-owned sky: one global day-night clock plus an independent weather sim per map. The server
+	// decides, clients only render; state survives restarts and crashes via a periodic checkpoint to
+	// gamedata.db (decisions/shadows/sky-and-weather.md).
 
-	// HOW MANY BANDS EACH SKY AXIS ROLLS ITS GOAL FROM. The weight array below, the band table in
-	// sky_service.cpp and every roll take the count separately, so it is named once - the three used to
-	// carry a bare 4 and a bare 5 in five places between them, and any one of them disagreeing would read
-	// past the end of the weights the config had just filled.
+	// Named once so the weight array, the band table in sky_service.cpp and every roll agree - they used to
+	// carry a bare 4 and 5 in five places, any one of which disagreeing would read out of bounds.
 	inline constexpr std::size_t cloud_band_count = 4;   // clear / light / cloudy / dense
 	inline constexpr std::size_t weather_band_count = 5; // none / drizzle / rainy / heavy / thunderstorm
 
@@ -67,11 +50,8 @@ namespace hb::server
 	public:
 		sky_service(const sky_config& config, hb::shared::db::database& gamedata);
 
-		// Resumes the clock + every map's weather from gamedata.db (fresh defaults for new maps) and
-		// seeds a row per map. Call once at boot with the loaded map names. `references` maps a building
-		// (indoor map with a single door out) to its outdoor reference map; the reported levels_of walks
-		// that chain so buildings inherit their town's weather (their own seeded row simply is not read).
-		// The default-empty arg keeps existing callers/tests compiling.
+		// `references` maps a building (single door out) to its outdoor reference map; levels_of walks that
+		// chain so buildings inherit their town's weather.
 		void load(const std::vector<std::string>& map_names,
 		          const std::unordered_map<std::string, std::string>& references = {});
 
@@ -85,10 +65,8 @@ namespace hb::server
 		// How often the runtime should re-send the clock to every client.
 		[[nodiscard]] double clock_push_seconds() const { return m_config.clock_push_seconds; }
 
-		// How long each phase lasts in REAL seconds, in the world_clock packet's u16 form (clamped at
-		// construction, which is also where an overflowing config is warned about - once). The client
-		// paces its own advance between pushes off these, so EVERY world_clock the runtime builds must
-		// carry them; take them from here rather than recomputing day_cycle_seconds * the day share.
+		// Real seconds per phase in the world_clock packet's u16 form (clamped at construction). The client
+		// paces its own advance off these, so take them from here rather than recomputing.
 		struct phase_durations
 		{
 			std::uint16_t day_seconds = 0;
@@ -126,9 +104,29 @@ namespace hb::server
 		};
 
 		void step_level(level_state& level, const double* weights, std::size_t weight_count,
-		                const double (*bands)[2], double now_seconds, bool& moved);
+		                const std::array<double, 2>* bands, double now_seconds, bool& moved);
 		[[nodiscard]] double roll_goal(const double* weights, std::size_t weight_count,
-		                               const double (*bands)[2]);
+		                               const std::array<double, 2>* bands);
+
+		// Rounds a phase duration onto the wire, clamping (loudly, once - this runs at construction) rather
+		// than letting a user-configured day_cycle_seconds wrap silently into a nonsense pace.
+		[[nodiscard]] static std::uint16_t to_wire_phase_seconds(double seconds, std::string_view phase);
+
+		// The goal-roll bands: a weighted pick chooses a band, then a uniform roll inside it. Ranges are
+		// fixed (the weights in worldserver.json are the tuning surface); they cover [0,1] contiguously.
+		static constexpr std::array<std::array<double, 2>, cloud_band_count> cloud_bands = {{
+			{0.00, 0.15}, // clear
+			{0.15, 0.45}, // light
+			{0.45, 0.75}, // cloudy
+			{0.75, 1.00}, // dense
+		}};
+		static constexpr std::array<std::array<double, 2>, weather_band_count> weather_bands = {{
+			{0.00, 0.15}, // none
+			{0.15, 0.40}, // drizzle
+			{0.40, 0.65}, // rainy
+			{0.65, 0.85}, // heavy rain
+			{0.85, 1.00}, // thunderstorm
+		}};
 
 		sky_config m_config;
 		double m_day_fraction = 0.5; // normalized day share of the cycle (the culling rule applied)

@@ -10,18 +10,6 @@
 
 namespace hb::client
 {
-	namespace
-	{
-
-		constexpr int view_height = 480;  // the in-game UI view is 480 tall; its width fills the window
-		constexpr int frame_size = 168;   // the framed minimap widget (ui_widgets::minimap_frame art)
-		constexpr int border = 13;        // the frame's border thickness; the map shows in the inner hole
-		constexpr int overlap = 2;        // grow the map under the frame's inner edge so there is no seam
-		constexpr int content_inset = border - overlap;              // 11
-		constexpr int content_size = frame_size - 2 * content_inset; // 146
-		constexpr int corner_margin = 0;  // flush to the corner (the classic minimap seats flush)
-
-	} // namespace
 
 	minimap_dialog::minimap_dialog()
 		: dialog(dialog_id::minimap, std::string{}, dialog_tier::normal)
@@ -47,12 +35,9 @@ namespace hb::client
 		m_scale = effective_ui_scale(ctx.graphics.ui_scale);
 		m_panel.width = frame_size;
 		m_panel.height = frame_size;
-		// Re-seat the docked corner against the LIVE window metrics every frame (except mid-drag, so a drag can
-		// carry the widget freely). A teleport, a resolution switch, or a fullscreen toggle changes ui_width and
-		// moves the window's edge; an absolute position saved against the OLD width would leave the minimap floating
-		// inward, off its corner. Re-resolving which corner the panel currently occupies and re-flushing it there
-		// keeps it hugging the edge across all of those. It is idempotent at a standstill - after a snap the panel
-		// centre sits firmly in one half of the window - so the widget holds its corner without drift.
+		// re-seat against the LIVE window metrics every frame except mid-drag: re-resolving the occupied corner
+		// and re-flushing it keeps the dock hugging its edge across a teleport, resolution switch, or fullscreen
+		// toggle instead of drifting inward on the old width.
 		if (!is_capturing())
 		{
 			reseat_in_corner();
@@ -71,7 +56,7 @@ namespace hb::client
 		// player marker is the facing arrow (0 deg = north; directions are 0-7 clockwise, 45 deg per step).
 		const rect content{m_panel.x + content_inset, m_panel.y + content_inset, content_size, content_size};
 		m_minimap->draw(target, content, m_player_x, m_player_y, &ctx.ui_widgets[ui_widgets::player_marker],
-		                static_cast<double>(m_facing) * 45.0, ui_widgets::hud_player_marker);
+		                static_cast<double>(m_facing) * degrees_per_facing_step, ui_widgets::hud_player_marker);
 		if (!m_minimap->is_empty())
 		{
 			ctx.ui_widgets[ui_widgets::minimap_frame].draw(target, ui_widgets::hud_minimap_frame, m_panel.x,
@@ -98,11 +83,8 @@ namespace hb::client
 
 	void minimap_dialog::snap_to_corner(bool to_right, bool to_bottom)
 	{
-		// The base renders the window scaled about its centre by m_scale, so the on-screen footprint is
-		// frame_size*m_scale centred on the logical panel centre - the logical edge is NOT the rendered edge. To
-		// seat a SCALED edge flush against the window we offset the logical position: a near (left/top) edge sits
-		// at half*(scale-1), a far (right/bottom) edge at extent - half*(1+scale). At scale 1 these collapse to
-		// the plain 0 / extent-frame_size corners.
+		// the base renders the window scaled about its centre by m_scale, so the logical edge is not the rendered
+		// edge: a near (left/top) edge is offset by half*(scale-1), a far edge by extent - half*(1+scale)
 		const float half = static_cast<float>(frame_size) / 2.0f;
 		const int near_off = static_cast<int>(std::lround(half * (m_scale - 1.0f)));
 		const int far_x = m_ui_width - static_cast<int>(std::lround(half * (1.0f + m_scale)));

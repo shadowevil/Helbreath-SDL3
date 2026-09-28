@@ -68,6 +68,8 @@ namespace hb::client
 		// it); route the event to the open dropdown EXCLUSIVELY so a control it overlaps can never steal the click.
 		// Returns true when a dropdown was open (the popup owns the event); false when none is open.
 		bool route_open_dropdown(const event& incoming, screen_context& ctx);
+		// Feeds an event to whichever control a row carries. Returns consumed; sets `changed` when the value moved.
+		[[nodiscard]] static bool handle_row_event(const bound_setting& row, const event& incoming, bool& changed);
 
 		// --- catalog binding -------------------------------------------------------------------------
 		// The controls come from the shared bank (settings_controls.h): one per catalog row, seeded and
@@ -95,6 +97,31 @@ namespace hb::client
 		// Record the staged dropdowns' current picks as the committed ones (Apply stops pending).
 		void capture_committed();
 
+		// --- row layout metrics (layout_rows / render_rows / page_content_height / layout_sound) -------
+		static constexpr int row_h = 28;
+		static constexpr int control_h = 20;
+		static constexpr int label_col = 128;   // left column for a dropdown's label
+		static constexpr int control_max_w = 176;
+		static constexpr int row_pad = 6;       // top padding before the first row
+		// This window's section bands (the shared walk in settings_controls.h draws them). The front-end
+		// Settings page's are LOOSER - its rows are taller, so its headings were given more air - and matching
+		// the two would move every row on one page or the other, so each surface keeps its own numbers.
+		static constexpr section_metrics dialog_sections{.heading_h = 24, .gap_above = 16, .rule_gap = 3, .indent = 12};
+
+		// --- footer metrics (page_footer_height / render_page_footer / handle_page_footer_event) -------
+		static constexpr int apply_w = 53;      // kit_btn_m width
+		static constexpr int apply_h = 18;
+		static constexpr int footer_pad = 6;    // padding around the Apply button in the fixed footer band
+		// the System-tab session buttons: Switch Character (kit_btn_xl, wide enough for the long label) then Logout
+		// (kit_btn_l), anchored bottom-LEFT of the footer
+		static constexpr int switch_btn_w = 118; // kit_btn_xl width
+		static constexpr int switch_btn_h = 18;
+		static constexpr int logout_btn_w = 74;  // kit_btn_l width
+		static constexpr int logout_btn_h = 17;
+		static constexpr int session_btn_gap = 8; // gap between the two System buttons
+
+		static constexpr int ui_view_height = 480; // the UI view is always 480 tall (renderer: ui_width() x 480)
+
 		// The Graphics rows this window STAGES behind its Apply button instead of applying them where they
 		// are picked: a display change is disruptive, so these five commit together and land behind a
 		// keep-or-revert confirm. Staging is THIS surface's policy, not the setting's - the front-end
@@ -106,6 +133,9 @@ namespace hb::client
 		[[nodiscard]] static bool is_staged(settings_catalog::setting_id which);
 
 		void layout_sound(const rect& area, int top_y, screen_context& ctx);
+		// the width of the sound rows' leading mute-checkbox column: box art + gap. Every sound-row label
+		// (master included, though it has no checkbox) indents past it so the column reads as a grid.
+		[[nodiscard]] static int mute_column_width(screen_context& ctx);
 		// push the live mixer values into the sound engine + persist them. The Sound page is generated per
 		// channel rather than catalog-declared, so it names its own applies instead of reading them off a row.
 		void apply_sound_live(screen_context& ctx);

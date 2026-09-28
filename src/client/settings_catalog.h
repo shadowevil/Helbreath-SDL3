@@ -7,23 +7,11 @@
 #include <utility>
 #include <vector>
 
-// The SHARED declaration of what settings exist AND how each one reaches the live config, so the
-// in-game Settings dialog and the front-end Settings screen cannot drift apart again.
-//
-// They drifted because each hand-listed its own rows: the dialog had tree_sway, ground_names,
-// dont_warn_drop, dont_warn_sell and seven Debug toggles that the front-end screen simply never
-// grew. The one page that stayed in step was Sound - the only one both sides GENERATE from a shared
-// loop instead of listing by hand. This table generalises that.
-//
-// It declares WHAT exists (id, control kind, label, order, category) and, since the binding landed,
-// WHICH FIELD each row is: a read/write pair against the live settings structs plus the side effects a
-// change asks its surface to run. Nothing about placement. Each surface still owns its own control
-// instances and its own layout - the dialog stacks a narrow tabbed page, the screen fills a wide
-// category panel. Adding a setting means ONE entry here (plus the config field, if it is new).
-//
-// SOUND is deliberately absent: its rows are per-channel and their labels come from lang.json at
-// runtime, so they cannot sit in a constexpr table. Both sides already build them from the same
-// sound_channel_count loop, which is why Sound never drifted.
+// The shared declaration of what settings exist and how each one reaches the live config (id, control
+// kind, label, order, category, and the read/write binding plus its apply side effects), so the in-game
+// Settings dialog and the front-end Settings screen cannot drift apart again (see decisions/
+// ui-window-system.md for the drift history). Sound is deliberately absent: its rows are generated per
+// channel from lang.json at runtime, so they cannot sit in a constexpr table.
 namespace hb::client
 {
 
@@ -54,13 +42,9 @@ namespace hb::client::settings_catalog
 		info,
 	};
 
-	// A named SECTION within a category - an explicit heading drawn above its rows, so a long page reads
-	// as a few labelled groups instead of one undifferentiated list. Entries are stored grouped and in
-	// order, so a surface simply draws a heading whenever the section changes from the previous entry
-	// and never needs to know which settings belong where.
-	//
-	// This is a plain label rather than an enum on purpose: sections are presentation, a category may
-	// have as many as it needs, and adding one should not mean touching a type.
+	// A named section within a category - an explicit heading drawn above its rows, so a surface draws a
+	// heading whenever the section changes from the previous entry. A plain label rather than an enum,
+	// since sections are presentation and adding one should not mean touching a type.
 
 	// Stable identity for one setting. The VALUE is never persisted - settings serialise by their own
 	// names in client.json - so these may be reordered freely; they exist to bind a row to a control.
@@ -123,17 +107,15 @@ namespace hb::client::settings_catalog
 		count,
 	};
 
-	// The window_mode dropdown's option indices, named because two OTHER rows' availability depends on the
-	// pick (the resolution does not apply borderless; the aspect does not apply windowed) and a surface must
-	// be able to ask that question without re-deriving the order from the option list.
+	// The window_mode dropdown's option indices, named because two other rows' availability (resolution,
+	// aspect) depends on the pick and a surface must be able to ask without re-deriving the option order.
 	constexpr int window_mode_option_windowed = 0;
 	constexpr int window_mode_option_borderless = 1;
 	constexpr int window_mode_option_exclusive = 2;
 
 	// The live display lists the two runtime-option rows are built from. The catalog never sees a renderer
-	// (see apply_flags): the SURFACE queries the display and hands the raw values in here, so the option
-	// wording and the index->value mapping still live beside the rest of the table. Empty spans are legal -
-	// a surface with no display rows in play simply leaves them unset.
+	// (see apply_flags): the surface queries the display and hands the raw values in here. Empty spans are
+	// legal - a surface with no display rows in play simply leaves them unset.
 	struct runtime_options
 	{
 		// (width, height) pairs, in the order the resolution dropdown lists them
@@ -153,13 +135,10 @@ namespace hb::client::settings_catalog
 		runtime_options display{};
 	};
 
-	// The value of ONE setting in the single shape every control speaks: a toggle is a bool, a dropdown is
-	// the INDEX of its option, a slider is a float. A tagged struct rather than std::variant so it stays
-	// trivially copyable and usable from the constexpr binding table.
-	//
-	// `none` means "no value to show": a read that cannot resolve one (a stored resolution the display no
-	// longer lists) leaves the control where it is, which is exactly what the hand-written scans it
-	// replaces did.
+	// The value of one setting in the single shape every control speaks: a toggle is a bool, a dropdown is
+	// the index of its option, a slider is a float. A tagged struct rather than std::variant so it stays
+	// trivially copyable and usable from the constexpr binding table. `none` means "no value to show": a
+	// read that cannot resolve one leaves the control where it is.
 	class setting_value
 	{
 	public:
@@ -209,11 +188,9 @@ namespace hb::client::settings_catalog
 		float m_number = 0.0f;
 	};
 
-	// The SIDE EFFECTS a change asks its surface to run, once the write itself has landed. The write is
-	// always a plain field assignment; everything that needs a renderer, the window, the font bake or the
-	// config file is declared here and performed by the surface - which is why this table needs none of
-	// them. A surface runs them in one fixed order (see run_applies): window, fonts, display, audio, then
-	// the persists, so "apply then save" holds however many flags a row carries.
+	// The side effects a change asks its surface to run once the write itself has landed (the write is
+	// always a plain field assignment). A surface runs them in one fixed order (see run_applies): window,
+	// fonts, display, audio, then the persists.
 	enum class apply_flags : std::uint8_t
 	{
 		none = 0,
@@ -248,12 +225,9 @@ namespace hb::client::settings_catalog
 	{
 		setting_id id;
 		kind control;
-		// lang.json ID, not text - resolve with lang::get. Both surfaces used to hand-list literals,
-		// which is how the same setting ended up reading "UI Scale" in one and "UI scale" in the other.
+		// lang.json id, not text - resolve with lang::get, so both surfaces show the same wording.
 		std::string_view label;
-		// lang.json id for the one-line explanation shown when the cursor rests on the row's label. Also an
-		// id rather than text, for the same reason - and declared HERE so both surfaces show the same
-		// wording. EMPTY suppresses the hint (the System read-outs, which explain themselves).
+		// lang.json id for the hover hint; empty suppresses it (the System read-outs, which explain themselves).
 		std::string_view hint;
 		// lang.json id for the heading this row sits under; EMPTY means no heading (a category whose
 		// rows are all one unnamed group, like System's read-outs)
@@ -280,13 +254,10 @@ namespace hb::client::settings_catalog
 	// DEF_CLAUDE_TESTING).
 	[[nodiscard]] const entry* entry_of(setting_id which);
 
-	// The lang.json ids of a dropdown's options, in the order the control lists them - so the option TEXT
-	// is declared once for both surfaces, exactly like the labels. Both used to hand-list the same option
-	// strings as literals; nothing kept the two copies in step, and the strings could not be translated.
-	// The INDEX is the value: option i maps to the i-th enum value / preset, so these may never be
-	// reordered without moving the matching preset table (which now lives beside them - see the .cpp).
-	// Empty for a non-dropdown or a list built at runtime (the resolution and refresh-rate lists, which
-	// come from the display and are reached through the entry's own `options` instead).
+	// The lang.json ids of a dropdown's options, in the order the control lists them. The index is the
+	// value: option i maps to the i-th enum value/preset, so these may never be reordered without moving
+	// the matching preset table (see the .cpp). Empty for a non-dropdown or a runtime-built list (the
+	// resolution and refresh-rate lists, reached through the entry's own `options` instead).
 	[[nodiscard]] std::span<const std::string_view> options_for(setting_id which);
 
 	// A dropdown's option TEXT, ready for the control: the row's runtime list when it has one, otherwise

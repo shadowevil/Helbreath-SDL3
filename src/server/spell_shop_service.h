@@ -11,9 +11,8 @@ namespace hb::server
 
 	class spell_service;
 
-	// spell_shops / spell_shop_spells arrived as world.db 0118 (.claude/design/plans/completed/magic-shop.md sect. 6) and are
-	// now carried by the code-first world schema. There is deliberately no schema-number constant here any more:
-	// under Schemata the migration history numbers DATA, not structure, so load() probes for the table itself.
+	// spell_shops / spell_shop_spells arrived as world.db 0118 (plans/completed/magic-shop.md sect. 6). No
+	// schema-number constant here - under Schemata the migration history numbers data, not structure.
 
 	// One spell shop (world.db spell_shops). An NPC links to it through an npc_offerings row with
 	// kind = offering_kind::spell_shop and spell_shop_id = this id.
@@ -33,16 +32,13 @@ namespace hb::server
 		int sort_order = 0;
 	};
 
-	// Loads the spell shop authoring tables from world.db and answers the spell shop handlers' lookups. The
-	// read-only definition layer, shaped like shop_service; which spell shop a session has open lives on the
-	// world_runtime session.
+	// Loads the spell shop authoring tables from world.db and answers lookups. Read-only, shaped like
+	// shop_service; which spell shop a session has open lives on the world_runtime session.
 	class spell_shop_service
 	{
 	public:
-		// Loads both tables whole and buckets the listings under their shop ids, dropping (with a warning) any
-		// listing whose shop or spell is unknown - so a listing that survives load always names a real spell.
-		// Needs the spell catalog loaded first. Returns false only on a hard failure; empty tables are fine, and
-		// a world.db whose spell_shops table cannot be read at all loads nothing and logs an error.
+		// Drops (with a warning) any listing whose shop or spell is unknown. Needs the spell catalog loaded
+		// first. Returns false only on a hard failure; empty tables are fine.
 		[[nodiscard]] bool load(hb::shared::db::database& world, const spell_service& spells);
 
 		[[nodiscard]] const spell_shop_definition* shop_of(int spell_shop_id) const;

@@ -10,10 +10,8 @@
 namespace hb::server
 {
 
-	// A creature gameplay TEMPLATE (world.db creatures), addressed by its own id. display_id is the
-	// entity_registry art handle (never the PK), so several templates may reuse one art. Stat ranges are
-	// rolled per spawned INSTANCE (hp/mp/defense), per ATTACK (damage/crit) or at death (experience); the
-	// world server reads these at boot and the live population (world_runtime) is built from them.
+	// A creature gameplay template (world.db creatures). display_id is the entity_registry art handle
+	// (never the PK), so several templates may reuse one art; stats are rolled per spawned instance.
 	struct creature_template
 	{
 		int id = 0;
@@ -42,9 +40,8 @@ namespace hb::server
 		int regen_tick = 1000;
 	};
 
-	// Where a creature spawns (world.db creature_spawns): a home anchor (point_x/y, for leashing) plus a
-	// spawn/roam rectangle, a population cap and a respawn delay. map_id is resolved to the map's
-	// internal_name at load (live instances reference the map by name, since SQLite cannot FK across files).
+	// Where a creature spawns (world.db creature_spawns): a home anchor, a spawn/roam rectangle, a
+	// population cap and a respawn delay. map_id is resolved to the map's internal_name at load.
 	struct creature_spawn_def
 	{
 		int id = 0;
@@ -66,10 +63,8 @@ namespace hb::server
 		int weight = 1;
 	};
 
-	// Loads the creature templates and their map spawns from world.db (the static authoring layer) and
-	// answers template lookups. The live, rolled population lives in world_runtime; this is the read-only
-	// definition layer - the creature analog of map_service. (Live-instance persistence to gamedata.db is
-	// driven by world_runtime, which owns the population.)
+	// Loads creature templates and their map spawns from world.db and answers template lookups; the read-only
+	// definition layer, the creature analog of map_service. The live population lives in world_runtime.
 	class creature_service
 	{
 	public:

@@ -30,9 +30,8 @@ namespace hb::server
 		int sort_order = 0;
 	};
 
-	// Loads the shop authoring tables from world.db and answers the shop handlers' lookups (does this shop
-	// exist? what does it stock?). The read-only definition layer, mirroring dialogue_service; per-player
-	// shop STATE (which shop a session has open) lives on the world_runtime session.
+	// Loads the shop authoring tables from world.db and answers lookups. Read-only, mirroring
+	// dialogue_service; per-player shop state lives on the world_runtime session.
 	class shop_service
 	{
 	public:

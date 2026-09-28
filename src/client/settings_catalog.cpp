@@ -21,14 +21,10 @@ namespace hb::client::settings_catalog
 {
 	namespace
 	{
+		// file-local binding table and its lang.json section/option ids; no class in this file to own them
 
-		// Labels are lang.json IDS, not text. Both surfaces used to hand-list their own literals, which is
-		// how they drifted apart in wording as well as content - the same setting read "UI Scale" in-game
-		// and "UI scale" in the front end, "Show values" versus "Show stat values", "FPS" versus "FPS
-		// read-out". One id per setting removes the possibility.
-		// Entries are stored GROUPED BY SECTION and in display order - a surface draws a heading whenever
-		// the section changes. Sections read as the question a player is answering: how the window is set
-		// up, how big they read it at, how pretty it is.
+		// Labels are lang.json ids, not text, so both surfaces show the same wording. Entries are stored
+		// grouped by section and in display order - a surface draws a heading whenever the section changes.
 		constexpr std::string_view section_display = "settings.section_display";
 		constexpr std::string_view section_interface = "settings.section_interface";
 		constexpr std::string_view section_quality = "settings.section_quality";
@@ -51,15 +47,11 @@ namespace hb::client::settings_catalog
 		constexpr apply_flags session_only = apply_flags::none;
 
 		// --- index <-> value tables -----------------------------------------------------------------------
-		// These sit BESIDE the option-id lists they decode on purpose: option i means the i-th entry here, and
-		// the two lived in separate files (once per surface) where nothing stopped them drifting into two
-		// different values for the same visible label.
+		// These sit beside the option-id lists they decode: option i means the i-th entry here.
 
 		// the UI-scale dropdown presets (the action-bar and cursor scales use sliders instead); 100% = native.
-		// The list STOPS AT 150% (max_ui_scale, graphics_settings.h): 175% and 200% were dropped because the
-		// chat block overflowed the 480-tall view at 200% with the emoji picker open. A stored value from an
-		// older config is clamped to max_ui_scale on load and then lands on the nearest entry below, so a stale
-		// 1.75 / 2.0 resolves to this list's last option rather than falling off it.
+		// Stops at 150% - max_ui_scale's ceiling (graphics_settings.h) - so a stale 1.75/2.0 from an older
+		// config clamps down and lands on this list's last option.
 		constexpr std::array<float, 5> ui_scale_presets = {0.5f, 0.75f, 1.0f, 1.25f, 1.5f};
 
 		// the stored refresh rate meaning "leave the display at whatever rate it is running" (option 0)
@@ -94,9 +86,8 @@ namespace hb::client::settings_catalog
 		}
 
 		// --- runtime option lists -------------------------------------------------------------------------
-		// Two rows do not have a static option list: the resolution and refresh-rate choices come from the
-		// DISPLAY. The surface hands the raw values in (runtime_options) and these turn them into option text,
-		// so the wording still lives here with the rest of the labels rather than once per surface.
+		// Resolution and refresh-rate have no static option list: the surface hands the raw display values
+		// in (runtime_options) and these turn them into option text.
 
 		// a human label for a resolution, e.g. "1920 x 1080 (16:9)" - the aspect tag names the common ratios and
 		// falls back to the reduced w:h for anything unusual.
@@ -106,13 +97,20 @@ namespace hb::client::settings_catalog
 			const int ratio_w = width / divisor;
 			const int ratio_h = height / divisor;
 			std::string tag;
-			if (ratio_w == 4 && ratio_h == 3) tag = "4:3";
-			else if (ratio_w == 16 && ratio_h == 9) tag = "16:9";
-			else if (ratio_w == 16 && ratio_h == 10) tag = "16:10";
-			else if (ratio_w == 5 && ratio_h == 4) tag = "5:4";
-			else if (ratio_w == 3 && ratio_h == 2) tag = "3:2";
-			else if (ratio_w == 21 && ratio_h == 9) tag = "21:9";
-			else tag = std::to_string(ratio_w) + ":" + std::to_string(ratio_h);
+			if (ratio_w == 4 && ratio_h == 3)
+				tag = "4:3";
+			else if (ratio_w == 16 && ratio_h == 9)
+				tag = "16:9";
+			else if (ratio_w == 16 && ratio_h == 10)
+				tag = "16:10";
+			else if (ratio_w == 5 && ratio_h == 4)
+				tag = "5:4";
+			else if (ratio_w == 3 && ratio_h == 2)
+				tag = "3:2";
+			else if (ratio_w == 21 && ratio_h == 9)
+				tag = "21:9";
+			else
+				tag = std::to_string(ratio_w) + ":" + std::to_string(ratio_h);
 			return std::to_string(width) + " x " + std::to_string(height) + " (" + tag + ")";
 		}
 
@@ -285,10 +283,8 @@ namespace hb::client::settings_catalog
 			 [](settings_bundle& values, setting_value chosen) { values.graphics.invisibility_ripple = chosen.as_bool(); },
 			 live_graphics},
 
-			// The floating damage numbers' face: ticked = the decorative script (the 1999 look), unticked = the
-			// plain bold UI font. Same shape again - the damage draw picks the face every frame. This row REPLACED
-			// an undocumented 'u' hotkey that silently persisted the same field, which is how a config ended up
-			// with the decorative face off and nobody could say why.
+			// The floating damage numbers' face: ticked = the decorative script (the 1999 look), unticked =
+			// the plain bold UI font. Replaces an undocumented 'u' hotkey that silently persisted this field.
 			{setting_id::ornate_damage_numbers, kind::toggle, "settings.row_ornate_damage_numbers",
 			 "settings.hint_ornate_damage_numbers", section_quality,
 			 [](const settings_bundle& values) {
@@ -375,10 +371,8 @@ namespace hb::client::settings_catalog
 			 save_game},
 		}};
 
-		// System is all read-outs of one kind, so it carries no headings - there is nothing to separate - and no
-		// hints: each row's own label already names exactly what the value beside it is. They carry no binding
-		// either: a read-out is not a setting, and what it shows comes from the session and the renderer rather
-		// than from the config (see each surface's System page).
+		// System is all read-outs of one kind: no headings, no hints, no binding - a read-out is not a
+		// setting, and what it shows comes from the session and the renderer, not the config.
 		constexpr std::array<entry, 6> system_entries{{
 			{setting_id::info_local_time, kind::info, "settings.info_local_time"},
 			{setting_id::info_server_time, kind::info, "settings.info_server_time"},

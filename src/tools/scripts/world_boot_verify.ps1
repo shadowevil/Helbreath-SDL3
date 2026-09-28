@@ -120,14 +120,15 @@ if ($log -notmatch "active map 'default' loaded") { Fail "active map 'default' n
 if ($log -notmatch 'initial spawn \(134,37\) dir 4 is valid') { Fail 'starting spawn did not validate at (134,37)' }
 if (-not (Test-Path (Join-Path $testDir 'data\world.db'))) { Fail 'world.db was not created' }
 
-Write-Output '[4/4] checking world + gamedata migration history'
-# Both databases must reach the version their migration files describe and record every one of
-# them. Expected values are derived from the files, never hardcoded.
+Write-Output '[4/4] checking world + gamedata + player schema baseline and data migrations'
+# Schema is code-first (Schemata): a fresh database is built from the C++ model, records ONE backfilled
+# legacy-history row at the baseline (the last legacy .sql number), and then runs its data migrations from
+# the newest `-- baseline` file onward. Expected values are derived from the files, never hardcoded.
 $checkScript = Join-Path $testDir 'check_history.py'
 Set-Content -Path $checkScript -Encoding utf8 -Value @'
 import sqlite3, sys
 
-db_path, expected_version, expected_count = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+db_path, expected_version = sys.argv[1], int(sys.argv[2])
 connection = sqlite3.connect(db_path)
 
 version = connection.execute("PRAGMA user_version").fetchone()[0]
@@ -137,47 +138,72 @@ if version != expected_version:
 rows = connection.execute(
     "SELECT version, release_version, description, checksum, applied_at, applied_by_build,"
     " backfilled FROM schema_migrations ORDER BY version").fetchall()
-if len(rows) != expected_count:
-    sys.exit("expected {} history rows, found {}".format(expected_count, len(rows)))
-for index, row in enumerate(rows, start=1):
-    number, release, description, checksum, applied_at, build, backfilled = row
-    if number != index:
-        sys.exit("row {} has version {}".format(index, number))
-    if not release or release == "unspecified":
-        sys.exit("migration {} recorded release '{}'".format(number, release))
-    if not description or len(checksum) != 16 or not applied_at or not build:
-        sys.exit("migration {} has an incomplete row".format(number))
-    if backfilled:
-        sys.exit("migration {} is marked backfilled on a fresh database".format(number))
+if len(rows) != 1:
+    sys.exit("expected 1 baseline history row on a fresh database, found {}".format(len(rows)))
+number, release, description, checksum, applied_at, build, backfilled = rows[0]
+if number != expected_version:
+    sys.exit("baseline row has version {}, expected {}".format(number, expected_version))
+if not release or release == "unspecified":
+    sys.exit("baseline recorded release '{}'".format(release))
+if not description or len(checksum) != 16 or not applied_at or not build:
+    sys.exit("baseline row is incomplete")
+if backfilled != 1:
+    sys.exit("baseline row is not marked backfilled")
 print("ok")
 '@
 
-foreach ($name in @('world', 'gamedata', 'player')) {
-	$files = Get-ChildItem (Join-Path $repoRoot "stage\server\db\$name") -Filter '*.sql' | Sort-Object Name
-	if ($files.Count -eq 0) { Fail "no $name migrations found under stage/server/db/$name" }
-	$expectedVersion = [int]($files[-1].Name.Substring(0, 4))
-	foreach ($step in $files) {
-		# Anchored to the LEADING comment block, exactly as parse_release_declaration anchors it. A
-		# bare file-wide match is weaker than the runner: a header below the first statement would
-		# pass this lint and be recorded 'unspecified'.
-		$leading = @()
-		foreach ($line in ((Get-Content $step.FullName -Raw) -split "`r?`n")) {
-			$trimmed = $line.Trim()
-			if ($trimmed -eq '') { continue }
-			if ($trimmed.StartsWith('--')) { $leading += $trimmed; continue }
-			break
-		}
-		if (($leading -join "`n") -notmatch '(?m)^\s*--\s*release:\s*\S') {
+# The leading comment block of a migration file, exactly as parse_release_declaration anchors it.
+function Get-LeadingComments([string]$path)
+{
+	$leading = @()
+	foreach ($line in ((Get-Content $path -Raw) -split "`r?`n"))
+	{
+		$trimmed = $line.Trim()
+		if ($trimmed -eq '') { continue }
+		if ($trimmed.StartsWith('--')) { $leading += $trimmed; continue }
+		break
+	}
+	return ($leading -join "`n")
+}
+
+foreach ($name in @('world', 'gamedata', 'player'))
+{
+	$legacy = Get-ChildItem (Join-Path $repoRoot "stage\server\db\$name") -Filter '*.sql' | Sort-Object Name
+	if ($legacy.Count -eq 0) { Fail "no $name legacy migrations found under stage/server/db/$name" }
+	$expectedVersion = [int]($legacy[-1].Name.Substring(0, 4))
+
+	$dataDir = Join-Path $repoRoot "stage\server\db\$name\data"
+	$data = @()
+	if (Test-Path $dataDir) { $data = @(Get-ChildItem $dataDir -Filter '*.sql' | Sort-Object Name) }
+
+	foreach ($step in @($legacy) + @($data))
+	{
+		if ((Get-LeadingComments $step.FullName) -notmatch '(?m)^\s*--\s*release:\s*\S')
+		{
 			Fail "$name/$($step.Name) has no '-- release:' header in its LEADING comment block"
 		}
 	}
-	if ($log -notmatch "$name.db: open \(schema $expectedVersion, $($files.Count) migrations recorded\)") {
-		Fail "$name.db did not reach schema $expectedVersion with $($files.Count) recorded migrations"
+
+	# A baseline supersedes every data migration before it (collect_data_migrations).
+	$firstRun = 0
+	for ($index = 0; $index -lt $data.Count; $index++)
+	{
+		if ((Get-LeadingComments $data[$index].FullName) -match '(?m)^\s*--\s*baseline\s*$') { $firstRun = $index }
 	}
-	$result = & python $checkScript (Join-Path $testDir "data\$name.db") $expectedVersion $files.Count
+	$expectedData = $data.Count - $firstRun
+
+	if ($log -notmatch [regex]::Escape("$name.db: built from the model - recorded legacy schema baseline $expectedVersion"))
+	{
+		Fail "$name.db was not built from the model at legacy baseline $expectedVersion"
+	}
+	if ($log -notmatch [regex]::Escape("$name.db: open (model schema, legacy history 1 row(s), $expectedData data migration(s) recorded)"))
+	{
+		Fail "$name.db did not open with 1 baseline row and $expectedData data migration(s) recorded"
+	}
+	$result = & python $checkScript (Join-Path $testDir "data\$name.db") $expectedVersion
 	if ($LASTEXITCODE -ne 0) { Fail "$name.db schema_migrations: $result" }
 }
 if ($log -match 'declares no') { Fail 'a migration was applied without a release declaration' }
 
-Write-Output "PASS: world server REACHED A SERVING STATE with no errors, registry seeded, 'default' active and loaded, initial spawn (134,37) valid, world/gamedata/player migration history recorded"
+Write-Output "PASS: world server REACHED A SERVING STATE with no errors, registry seeded, 'default' active and loaded, initial spawn (134,37) valid, world/gamedata/player built from the model at their baselines with their data migrations recorded"
 exit 0

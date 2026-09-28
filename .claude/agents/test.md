@@ -65,9 +65,15 @@ Messages are a working channel, never a record: anything that must survive the t
 - **Never blanket-kill `client.exe` or the servers.** A running client may be the user mid-test.
   Track the PIDs you launch and stop only those. If a client you did not launch is in the way, say
   so and stop - do not kill it.
-- **Check whether the dev servers are already up before starting any** - `bin/server/supervisor.pid`
-  plus a liveness check. `dev_servers.ps1` force-kills rival supervisors and any running server,
-  including the session the user is testing on. If they are up, use them.
+- **The dev servers are the PM's** (user rule, 2026-09-28): "They should request a restart - unless
+  it's because they are in their own worktree to which fair." Never start, stop or restart the dev
+  pair or `dev_servers.ps1` (18100 / 18201 / 18301, `bin/server/`): when you need them restarted, up or on
+  a new build, `SendMessage` `main` and wait. In your OWN worktree you may run your own servers, on
+  ports that miss the dev pair. The `*_verify.ps1` scripts' throwaway instances (isolated DBs under
+  `build/`, non-dev ports, exit on their own) are not the dev servers and stay allowed.
+  Check they are up (`bin/server/supervisor.pid` plus a liveness check) before you test, and if they
+  are down, report that to `main` rather than starting them: `dev_servers.ps1` force-kills rival
+  supervisors and every running server, including the session the user is testing on.
 - Run every `.ps1` and every build through PowerShell, never the Bash tool. Python is `python`.
 - **20MB is a hard cap on `build/screenshots/`** (user rule), not a threshold to prune at: check the
   size when you add captures and get back under it before you report. **Only prune your own

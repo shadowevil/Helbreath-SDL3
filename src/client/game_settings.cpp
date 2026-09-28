@@ -11,12 +11,16 @@ namespace hb::client
 {
 	namespace
 	{
+		// file-local JSON <-> enum name mappings; no class in this file to own them as methods
 
 		stat_value_format parse_stat_format(const std::string& text, stat_value_format fallback)
 		{
-			if (text == "numeric") return stat_value_format::numeric;
-			if (text == "current_max") return stat_value_format::current_max;
-			if (text == "percentage") return stat_value_format::percentage;
+			if (text == "numeric")
+				return stat_value_format::numeric;
+			if (text == "current_max")
+				return stat_value_format::current_max;
+			if (text == "percentage")
+				return stat_value_format::percentage;
 			log::warning("client.json: unknown stat_format '{}', using default", text);
 			return fallback;
 		}
@@ -34,9 +38,12 @@ namespace hb::client
 
 		exp_value_format parse_exp_format(const std::string& text, exp_value_format fallback)
 		{
-			if (text == "percentage") return exp_value_format::percentage;
-			if (text == "next_level") return exp_value_format::next_level;
-			if (text == "current_next") return exp_value_format::current_next;
+			if (text == "percentage")
+				return exp_value_format::percentage;
+			if (text == "next_level")
+				return exp_value_format::next_level;
+			if (text == "current_next")
+				return exp_value_format::current_next;
 			log::warning("client.json: unknown exp_format '{}', using default", text);
 			return fallback;
 		}
@@ -54,14 +61,22 @@ namespace hb::client
 
 		fps_display parse_fps_display(const std::string& text, fps_display fallback)
 		{
-			if (text == "none") return fps_display::none;
-			if (text == "fps") return fps_display::fps;
-			if (text == "fps_average") return fps_display::fps_average;
-			if (text == "fps_average_low") return fps_display::fps_average_low;
-			if (text == "fps_low") return fps_display::fps_low;
-			if (text == "average_low") return fps_display::average_low;
-			if (text == "average") return fps_display::average;
-			if (text == "low") return fps_display::low;
+			if (text == "none")
+				return fps_display::none;
+			if (text == "fps")
+				return fps_display::fps;
+			if (text == "fps_average")
+				return fps_display::fps_average;
+			if (text == "fps_average_low")
+				return fps_display::fps_average_low;
+			if (text == "fps_low")
+				return fps_display::fps_low;
+			if (text == "average_low")
+				return fps_display::average_low;
+			if (text == "average")
+				return fps_display::average;
+			if (text == "low")
+				return fps_display::low;
 			log::warning("client.json: unknown fps display '{}', using default", text);
 			return fallback;
 		}
@@ -84,8 +99,10 @@ namespace hb::client
 
 		ground_names_mode parse_ground_names_mode(const std::string& text, ground_names_mode fallback)
 		{
-			if (text == "hold") return ground_names_mode::hold;
-			if (text == "toggle") return ground_names_mode::toggle;
+			if (text == "hold")
+				return ground_names_mode::hold;
+			if (text == "toggle")
+				return ground_names_mode::toggle;
 			log::warning("client.json: unknown ground_names mode '{}', using default", text);
 			return fallback;
 		}

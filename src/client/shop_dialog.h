@@ -8,17 +8,20 @@
 #include "shared/game/shop.h" // the shared economy rules (buy-back markup, repair formula, pool cap)
 #include "shared/util/claude_testing.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace hb::client
 {
 
 	struct screen_context;
+	class font;
 	class text_box;
 
 	// Gold is a plain currency item (server item id 12, display_id 32); it has no dedicated HUD icon - its coin
@@ -185,6 +188,46 @@ namespace hb::client
 		}
 
 	private:
+		// --- layout: the entry card, and the row pitch it repeats at ---
+		static constexpr int view_height = 480; // the in-game UI view is 480 tall; its width fills the window
+		static constexpr int row_h = 64;        // one entry card's row pitch
+		static constexpr int card_gap = 4; // an even gap above + between cards (each card is row_h - card_gap tall)
+		static constexpr int card_pad = 6; // padding inside a card
+		static constexpr int icon_dim = 40;
+		static constexpr int btn_w = 53; // kit_btn_m
+		static constexpr int btn_h = 18;
+		static constexpr int step_size = 15; // +/- stepper footprint
+		static constexpr int qty_box_w = 26; // the numeric quantity box between the steppers
+		static constexpr int qty_box_h = 16;
+		static constexpr int footer_extra = 12;  // separator + padding around the buy-back slot band
+		static constexpr int scroll_gutter = 10; // mirror the scroll_view rail reserve so the price clears the scrollbar
+		static constexpr int repair_footer_h = 34; // the Repair All / Repair Item button band
+
+		// header (Buy tab): one compact row - the search field on the left, the Type + Sub-type dropdowns on the right
+		static constexpr int header_pad = 6;
+		static constexpr int header_ctrl_h = 18;
+		static constexpr int header_gap = 6;
+		static constexpr int buy_header_h = header_pad + header_ctrl_h + header_pad;
+		static constexpr int sell_header_h = 24; // one instruction line
+
+		static constexpr color card_fill{38, 35, 30, 215};
+		static constexpr color card_border{92, 82, 66, 255};
+		static constexpr color card_border_hover{210, 180, 120, 255};
+		static constexpr color name_color{238, 228, 205, 255};
+		static constexpr color subtitle_color{152, 144, 128, 255};
+		static constexpr color heading_color{206, 190, 150, 255};
+		static constexpr color hint_color{150, 142, 124, 255};
+		static constexpr color separator_color{90, 78, 60, 180};
+		static constexpr color qty_box_fill{22, 20, 18, 235};
+		static constexpr color qty_box_border{110, 100, 84, 255};
+		static constexpr color qty_text_color{232, 224, 206, 255};
+		static constexpr color drag_veil{6, 6, 8, 165};             // darken the Sell content while an item is dragged over
+		static constexpr color drag_text_color{212, 200, 180, 205}; // dim "Sell Item" overlay
+		// the drop cue reads as a banner over the darkened list, so it is drawn at twice the body-bold size
+		static constexpr float sell_overlay_text_scale = 2.0f;
+		static constexpr color search_hint_color{120, 114, 100, 255};
+		static constexpr color durability_ok_color{176, 198, 150, 255}; // the durability read-out when not broken (broken = red)
+
 		// One entry card's action controls: the +/- quantity stepper (Buy wares only) + the action button.
 		struct card_controls
 		{
@@ -201,12 +244,18 @@ namespace hb::client
 		void render_card(renderer& target, screen_context& ctx, const rect& card, const panel_item& item,
 		                 int unit_price, int quantity, bool with_stepper, bool affordable, std::string_view button_label,
 		                 bool card_hovered);
+		// truncates `text` with a trailing "..." so it fits within max_width; returns it whole when it already fits
+		[[nodiscard]] static std::string truncate_ellipsis(font& f, std::string_view text, int max_width);
+		// "Weapon - Dagger" (type + sub-type), or just the type when there is no sub-type
+		[[nodiscard]] static std::string entry_subtitle(const panel_item& item);
 
 		void ensure_controls(screen_context& ctx); // build the search field once
 		void layout_header_controls(const rect& header); // place the search field + dropdowns (render + event share)
 		void rebuild_filter_options();                   // set the Type/Sub-type dropdowns from the stock's contents
 		void apply_filter();                             // rebuild m_filtered_stock from the search + dropdowns
 		[[nodiscard]] bool passes_filter(const panel_item& item) const;
+		// case-insensitive substring test for the live name search
+		[[nodiscard]] static bool contains_ci(std::string_view haystack, std::string_view needle);
 
 		void open_sell_confirm(const panel_item& item, int sale_value, std::uint64_t guid);
 		void open_buyback_confirm(int sold_index);
@@ -222,6 +271,15 @@ namespace hb::client
 			rect one;
 		};
 		[[nodiscard]] repair_buttons layout_repair_buttons(const rect& footer) const;
+
+#ifdef DEF_CLAUDE_TESTING
+		// The id suffix that names ONE ware / sold row for the agent-bridge report: the item's raw internal
+		// name where it has one (survives a re-filtered or re-ordered list, unlike a row index), with
+		// `fallback_index` covering a cache-miss item that arrived nameless and a genuine duplicate (the
+		// buy-back pool can hold two of the same thing) so an id is never silently ambiguous in one report.
+		[[nodiscard]] static std::string shop_row_key(const panel_item& item, std::size_t fallback_index,
+		                                              std::vector<std::string>& used);
+#endif
 
 		int m_wearer_sex = 0;
 		int m_gold = 0;

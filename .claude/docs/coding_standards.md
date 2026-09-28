@@ -52,7 +52,8 @@ rule to its hook id (C1n ... C18w), or says why it needs a build-time checker in
 |---------|-----------|---------|
 | Encoding | ASCII only | no unicode in code/comments/literals |
 | Indentation | Tabs | `\t` |
-| Braces | Allman | `{\n\t...\n}` |
+| Braces | Allman house style; placement not a rule | `{\n\t...\n}` |
+| Control bodies | True path on its own line, never after the condition | `if (x)\n\treturn;` |
 | Classes/Structs | `snake_case` | `weather_manager` |
 | Interfaces | `snake_case` (no prefix) | `renderer`, `game_screen` |
 | Methods | `snake_case` | `get_map_index()` |

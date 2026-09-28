@@ -4,6 +4,7 @@
 
 #include <array>
 #include <functional>
+#include <string_view>
 
 namespace hb::client
 {
@@ -57,9 +58,31 @@ namespace hb::client
 		void stage_plus(int stat_index, int amount);  // stage up to `amount` points onto a stat (clamped to pool + cap)
 		void stage_minus(int stat_index, int amount); // refund up to `amount` staged points from a stat
 
+		static constexpr int view_height = 480; // the UI view is 480 tall; the window centres vertically in it
+		static constexpr int panel_width = 236;
+		static constexpr int panel_height = 268;
+
+		static constexpr int content_pad = 6;   // inner padding from the content-rect edges
+		static constexpr int points_line_h = 16; // the "points to spend" header line
+		static constexpr int header_gap = 6;
+		static constexpr int row_h = 18;         // one stat row
+		static constexpr int stepper_size = 14;  // +/- stud, scaled from the shared 30px art (like character creation)
+		static constexpr int stepper_gap = 6;    // between the + and - studs
+		static constexpr int btn_w = 74;         // kit_btn_l
+		static constexpr int btn_h = 17;
+		static constexpr int btn_gap = 8;
+		static constexpr int btn_bottom_pad = 8;
+		static constexpr int default_cap = 200; // the per-stat cap before the first authoritative set_state
+
+		// the seven primary attributes in canonical order (str, vit, dex, int, mag, spi, agi); reuse the
+		// character-creation stat names (full words - there is room here).
+		static constexpr std::array<std::string_view, 7> stat_lang_ids{
+			"charcreate.strength", "charcreate.vitality",    "charcreate.dexterity", "charcreate.intelligence",
+			"charcreate.magic",    "charcreate.spirit",      "charcreate.agility"};
+
 		std::array<int, 7> m_attributes{};
 		int m_unspent = 0;
-		int m_cap = 200;
+		int m_cap = default_cap;
 		std::array<int, 7> m_staged{}; // per-stat points staged this session (not yet submitted)
 
 		std::function<void(const std::array<int, 7>&)> m_on_apply;

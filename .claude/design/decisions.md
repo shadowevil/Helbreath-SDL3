@@ -120,6 +120,24 @@ Status words: **SETTLED** = decided, not necessarily coded. **BUILT** = in the g
     deletion remap, wearer-driven gender views, the on-character 24-sprite convention, and
     icon-only shared-model variants.
     -> [`decisions/item-art-and-atlases.md`](decisions/item-art-and-atlases.md)
+- **art derivations** - BUILT - the measurements behind baked art and placement values the code names
+  in one line: the status icon bake (bounds, recipe, cost), the mailbox pivots, the 1999 hair tint shifts.
+  -> [`decisions/art-derivations.md`](decisions/art-derivations.md)
+- **server tuning values** - BUILT - the incidents and rulings behind the world server's named tuning
+  constants: the movement token bucket, the crowd-entry search radius, the spell aim tolerance.
+  -> [`decisions/server-tuning.md`](decisions/server-tuning.md)
+- **the UI palette** - BUILT - why each `ui_colors.h` ink is its colour: chat channels and faction red,
+  the scrollbars and the pill's states, the measured violet for Magic, the disabled-spell mix, the countdown veil.
+  -> [`decisions/ui-palette.md`](decisions/ui-palette.md)
+- **status display** - BUILT - the status icon bar's layout and deadline countdowns, why each status maps to
+  its symbol, and the body tints' 1999 mechanisms and our magnitudes.
+  -> [`decisions/status-display.md`](decisions/status-display.md)
+- **world self-test** - BUILT - why each spawn/reservation/spell/summon/death self-test check exists: the incident or
+  user report behind it.
+  -> [`decisions/world-self-test.md`](decisions/world-self-test.md)
+- **the boot reference sweep** - BUILT - the one pass per boot that checks references crossing the three SQLite files,
+  and the single-file rules a column type cannot state; its policy table.
+  -> [`decisions/reference-sweep.md`](decisions/reference-sweep.md)
   - BUILT 2026-06-28 - the data model (definitions in world.db, instances in player.db, cross-db
     `item_id`) plus boot cache, login load and the full-snapshot inventory push.
     -> [`decisions/item-data-model.md`](decisions/item-data-model.md)

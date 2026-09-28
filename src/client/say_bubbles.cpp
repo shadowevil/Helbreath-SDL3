@@ -20,120 +20,103 @@
 
 namespace hb::client
 {
-	namespace
-	{
 
-		// The joined text of a message, for the agent journal only - a message is drawn row by row, so the
-		// line it came from exists nowhere else once the wrap has run.
+	// The joined text of a message, for the agent journal only - a message is drawn row by row, so the
+	// line it came from exists nowhere else once the wrap has run.
 #ifdef DEF_CLAUDE_TESTING
-		[[nodiscard]] std::string message_text(const std::vector<say_row>& rows)
+	std::string say_bubbles::message_text(const std::vector<say_row>& rows)
+	{
+		std::string joined;
+		for (const say_row& row : rows)
 		{
-			std::string joined;
-			for (const say_row& row : rows)
+			if (!joined.empty())
 			{
-				if (!joined.empty())
-				{
-					joined += ' ';
-				}
-				joined += row.text;
+				joined += ' ';
 			}
-			return joined;
+			joined += row.text;
 		}
+		return joined;
+	}
 #endif
 
-		// THE BUBBLE'S PLATE: the shared TOOLTIP look (tooltip_style.h - every colour, the padding and the
-		// radius), sized from the MEASURED wrapped rows rather than from an assumed row count, with a tail
-		// descending from the bottom edge to point at the speaker. Drawn with the kit's own primitives; the only
-		// new geometry is the tail and the mouth its border opens (content_box.h).
-		//
-		// `scale` is the bubble's density - the world scale times say_bubble_text_scale - so the plate, its
-		// padding, its corners and its tail all grow and shrink with the text they wrap.
-		//
-		// CRISPNESS, and the one thing that is deliberately NOT world-scaled: the plate's SIZE and POSITION are
-		// world measurements, but its EDGES are rounded to whole logical pixels here and its border stays exactly
-		// 1 logical px, never a fractional 0.8 of one. The renderer presents the logical view to the window at a
-		// uniform scale (2x at the default 1280x960), so a whole-logical edge is a whole OUTPUT pixel and the
-		// border, the corner steps and the tail's steps stay pixel-sharp; a fractional rect or a fractional
-		// stroke would put the same chrome half on two pixels and smear exactly the pixel-art edge the look
-		// depends on. The TEXT is untouched by this - it keeps its float positions and its density-matched atlas.
-		void draw_bubble_chrome(renderer& target, const std::vector<say_row>& rows, float speaker_center_x,
-		                        float text_top, float last_row_top, int line_height, float scale)
+	// See the declaration (say_bubbles.h) for the crispness rationale.
+	void say_bubbles::draw_bubble_chrome(renderer& target, const std::vector<say_row>& rows,
+	                                     float speaker_center_x, float text_top, float last_row_top,
+	                                     int line_height, float scale)
+	{
+		int widest = 0;
+		for (const say_row& row : rows)
 		{
-			int widest = 0;
-			for (const say_row& row : rows)
-			{
-				widest = std::max(widest, row.width);
-			}
-			if (widest <= 0)
-			{
-				return; // nothing measurable to wrap a plate around
-			}
-			const float half_text = static_cast<float>(widest) * scale / 2.0f;
-			const float pad_x = static_cast<float>(tooltip_style::pad_x) * scale;
-			const float pad_y = static_cast<float>(tooltip_style::pad_y) * scale;
-			// both edges are rounded independently and the extents derived FROM them, so a plate cannot gain or
-			// lose a pixel of width as its speaker slides across the view
-			const int left = static_cast<int>(std::lround(speaker_center_x - half_text - pad_x));
-			const int right = static_cast<int>(std::lround(speaker_center_x + half_text + pad_x));
-			const int top = static_cast<int>(std::lround(text_top - pad_y));
-			// the last row's whole LINE BOX, not the row pitch: a descender hangs below the pitch and would
-			// otherwise sit on the border
-			const int bottom = static_cast<int>(
-				std::lround(last_row_top + static_cast<float>(line_height) * scale + pad_y));
-			const rect plate{left, top, right - left, bottom - top};
-			if (plate.width <= 0 || plate.height <= 0)
-			{
-				return;
-			}
-			const auto scaled_metric = [scale](int base)
-			{
-				return std::max(1, static_cast<int>(std::lround(static_cast<float>(base) * scale)));
-			};
-			const int radius = scaled_metric(tooltip_style::corner_radius);
-			const int tail_half = scaled_metric(say_bubble_tail_half_width);
-			const int tail_height = scaled_metric(say_bubble_tail_height);
-			// THE TAIL TRACKS THE SPEAKER, not the plate's centre. The two coincide today - nothing shifts the
-			// block sideways - and writing it this way is what keeps the tail pointing at the character rather
-			// than at the middle of the text if an edge clamp is ever added. Clamped inside the STRAIGHT part of
-			// the bottom edge so the mouth never opens into a rounded corner.
-			const int mouth_low = plate.x + radius + tail_half;
-			const int mouth_high = plate.x + plate.width - 1 - radius - tail_half;
-			const bool has_tail = mouth_low <= mouth_high;
-
-			fill_rounded_rect(target, plate, radius, tooltip_style::fill_color);
-			if (!has_tail)
-			{
-				// a plate too narrow to carry a mouth keeps its outline whole rather than losing its bottom edge
-				stroke_rounded_rect(target, plate, radius, tooltip_style::border_color);
-				return;
-			}
-			const int tail_x =
-				std::clamp(static_cast<int>(std::lround(speaker_center_x)), mouth_low, mouth_high);
-			// the tail's INTERIOR and its two edges, as horizontal runs BELOW the plate - it never overlaps the
-			// body, so the translucent fill blends once rather than twice and the tail cannot read as a darker
-			// patch hanging off a lighter box
-			const int tail_top = plate.y + plate.height;
-			for (int row = 0; row < tail_height; ++row)
-			{
-				const float remaining = 1.0f - static_cast<float>(row + 1) / static_cast<float>(tail_height);
-				const int half = static_cast<int>(std::lround(static_cast<float>(tail_half) * remaining));
-				const int y = tail_top + row;
-				if (half <= 0)
-				{
-					target.fill_rect(rect{tail_x, y, 1, 1}, tooltip_style::border_color); // the apex
-					continue;
-				}
-				target.fill_rect(rect{tail_x - half + 1, y, half * 2 - 1, 1}, tooltip_style::fill_color);
-				target.fill_rect(rect{tail_x - half, y, 1, 1}, tooltip_style::border_color);
-				target.fill_rect(rect{tail_x + half, y, 1, 1}, tooltip_style::border_color);
-			}
-			// ...and the body's outline LAST, OPENED at the mouth so no line is drawn across where the tail joins
-			// it. That is the detail that makes the two read as one shape instead of a triangle stuck on a box.
-			stroke_rounded_rect_open_bottom(target, plate, radius, tail_x - tail_half, tail_x + tail_half,
-			                                tooltip_style::border_color);
+			widest = std::max(widest, row.width);
 		}
+		if (widest <= 0)
+		{
+			return; // nothing measurable to wrap a plate around
+		}
+		const float half_text = static_cast<float>(widest) * scale / 2.0f;
+		const float pad_x = static_cast<float>(tooltip_style::pad_x) * scale;
+		const float pad_y = static_cast<float>(tooltip_style::pad_y) * scale;
+		// both edges are rounded independently and the extents derived FROM them, so a plate cannot gain or
+		// lose a pixel of width as its speaker slides across the view
+		const int left = static_cast<int>(std::lround(speaker_center_x - half_text - pad_x));
+		const int right = static_cast<int>(std::lround(speaker_center_x + half_text + pad_x));
+		const int top = static_cast<int>(std::lround(text_top - pad_y));
+		// the last row's whole LINE BOX, not the row pitch: a descender hangs below the pitch and would
+		// otherwise sit on the border
+		const int bottom = static_cast<int>(
+			std::lround(last_row_top + static_cast<float>(line_height) * scale + pad_y));
+		const rect plate{left, top, right - left, bottom - top};
+		if (plate.width <= 0 || plate.height <= 0)
+		{
+			return;
+		}
+		const auto scaled_metric = [scale](int base)
+		{
+			return std::max(1, static_cast<int>(std::lround(static_cast<float>(base) * scale)));
+		};
+		const int radius = scaled_metric(tooltip_style::corner_radius);
+		const int tail_half = scaled_metric(say_bubble_tail_half_width);
+		const int tail_height = scaled_metric(say_bubble_tail_height);
+		// THE TAIL TRACKS THE SPEAKER, not the plate's centre. The two coincide today - nothing shifts the
+		// block sideways - and writing it this way is what keeps the tail pointing at the character rather
+		// than at the middle of the text if an edge clamp is ever added. Clamped inside the STRAIGHT part of
+		// the bottom edge so the mouth never opens into a rounded corner.
+		const int mouth_low = plate.x + radius + tail_half;
+		const int mouth_high = plate.x + plate.width - 1 - radius - tail_half;
+		const bool has_tail = mouth_low <= mouth_high;
 
-	} // namespace
+		fill_rounded_rect(target, plate, radius, tooltip_style::fill_color);
+		if (!has_tail)
+		{
+			// a plate too narrow to carry a mouth keeps its outline whole rather than losing its bottom edge
+			stroke_rounded_rect(target, plate, radius, tooltip_style::border_color);
+			return;
+		}
+		const int tail_x =
+			std::clamp(static_cast<int>(std::lround(speaker_center_x)), mouth_low, mouth_high);
+		// the tail's INTERIOR and its two edges, as horizontal runs BELOW the plate - it never overlaps the
+		// body, so the translucent fill blends once rather than twice and the tail cannot read as a darker
+		// patch hanging off a lighter box
+		const int tail_top = plate.y + plate.height;
+		for (int row = 0; row < tail_height; ++row)
+		{
+			const float remaining = 1.0f - static_cast<float>(row + 1) / static_cast<float>(tail_height);
+			const int half = static_cast<int>(std::lround(static_cast<float>(tail_half) * remaining));
+			const int y = tail_top + row;
+			if (half <= 0)
+			{
+				target.fill_rect(rect{tail_x, y, 1, 1}, tooltip_style::border_color); // the apex
+				continue;
+			}
+			target.fill_rect(rect{tail_x - half + 1, y, half * 2 - 1, 1}, tooltip_style::fill_color);
+			target.fill_rect(rect{tail_x - half, y, 1, 1}, tooltip_style::border_color);
+			target.fill_rect(rect{tail_x + half, y, 1, 1}, tooltip_style::border_color);
+		}
+		// ...and the body's outline LAST, OPENED at the mouth so no line is drawn across where the tail joins
+		// it. That is the detail that makes the two read as one shape instead of a triangle stuck on a box.
+		stroke_rounded_rect_open_bottom(target, plate, radius, tail_x - tail_half, tail_x + tail_half,
+		                                tooltip_style::border_color);
+	}
 
 	say_bubbles::say_bubbles(screen_context& context)
 		: m_context(context)

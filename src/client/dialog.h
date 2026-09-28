@@ -412,9 +412,6 @@ namespace hb::client
 		void update(double step_seconds, screen_context& ctx);
 
 		void render_under_hud(renderer& target, screen_context& ctx); // normal-tier dialogs
-		// The floating dragged icon, drawn at the live UI scale about the cursor, AFTER the under-hud stack and
-		// BELOW the HUD (where the inventory's floating icon used to sit). The screen calls this between the passes.
-		void render_drag_overlay(renderer& target, screen_context& ctx);
 		void render_over_hud(renderer& target, screen_context& ctx);   // modal veil + modal-tier dialogs
 		// cursor-anchored item tooltips, drawn LAST (after the HUD) so they sit above the action bar
 		void render_tooltip_overlay(renderer& target, screen_context& ctx);

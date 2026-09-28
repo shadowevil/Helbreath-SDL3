@@ -39,3 +39,21 @@ _Split out of `.claude/design/decisions.md` to keep the ledger lean; this is sti
   back to the window through the normal presentation (PIXELART-filtered, so the upscale stays crisp). Decision:
   do round-avatar clipping with this reusable capture-and-mask scope, NOT per-call hacks, so party frames reuse
   it unchanged.
+
+## the paper doll: draw order, hit test, and the Level-Up signal (BUILT)
+
+_Moved from `character_sheet_dialog.cpp` comments by the 2026-09-28 short-comments sweep._
+
+- **Draw order, back to front** (`equip_layer_order`): leggings, shirt, feet, chest armor, helm, then the
+  cape OVER the armor, then the hands. The cape art bakes a body-shaped hole, so the figure and armor show
+  through the cutout: drawing the whole cape over the armor reads correctly - the clasps land on top while
+  the drape frames the figure. Pieces with no doll overlay (rings, amulet) take a middle value; they never
+  draw, so it is moot. (The world renderer's corpse-cape layering is a separate system: `bugs/0014`.)
+- **The doll's hit test is pixel-perfect** (`doll_item_at`), with a small margin like the inventory, against
+  each equip frame's opaque silhouette. A bounding-box test let a piece with a large transparent frame - the
+  cape, with its body-shaped hole - swallow clicks meant for the armor showing through; testing the real
+  silhouette passes those to the piece underneath. The front-most (highest layer order) opaque hit wins.
+- **Unspent points are signalled by the Level-Up button itself.** The numeric unspent-points count was
+  removed; the button pulses instead - a gentle additive breathe that redraws the button's OWN art
+  additively (not a flat rect), so the glow is exactly its shape and size. `m_points_pulse` is a 0..1
+  triangle driven in `update()`.

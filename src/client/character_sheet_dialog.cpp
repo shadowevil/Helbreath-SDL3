@@ -29,247 +29,190 @@
 
 namespace hb::client
 {
-	namespace
+	namespace game = hb::shared::game;
+
+	// the on-doll equip overlay anchor table + doll reference point live in item_ui_constants.h (doll_anchors,
+	// doll_anchor_offset), shared with the portrait and dev doll views.
+
+	int character_sheet_dialog::equip_layer_order(int equip_position)
 	{
+		// a lower number draws first (further back); the cape's cutout lets the figure + armor show through it,
+		// so drawing it OVER the armor is what makes the clasps land on top while the drape frames the figure.
+		using ep = game::equip_position;
+		switch (static_cast<ep>(equip_position))
+		{
+		case ep::pants: return 1;      // leggings
+		case ep::arms: return 2;       // shirt
+		case ep::leggings: return 3;   // feet / boots
+		case ep::body: return 4;       // chest armor
+		case ep::head: return 5;       // helm
+		case ep::back: return 6;       // cape - over the body + armor (its body cutout shows the figure through)
+		case ep::right_hand:
+		case ep::two_hand: return 7;   // main hand
+		case ep::left_hand: return 8;  // off hand
+		default: return 4;             // accessories with no doll overlay (order is moot - they do not draw)
+		}
+	}
 
-		namespace game = hb::shared::game;
+	character_sheet_dialog::combat_derived character_sheet_dialog::compute_combat(const sheet_stats& s,
+	                                                                              std::span<const panel_item> items)
+	{
+		combat_derived out;
+		int base_min = s.hand_damage_min;
+		int base_max = s.hand_damage_max;
+		bool weapon_worn = false;
+		for (const panel_item& item : items)
+		{
+			if (item.location != static_cast<int>(game::item_location::equipped))
+			{
+				continue;
+			}
+			out.defense += item.defense; // non-armor items carry 0, so summing every worn piece is safe
+			// the equipped WEAPON replaces the bare-hand range (the first worn weapon with a real range wins, as on
+			// the server); anything else worn is armor/accessory and does not change the roll range.
+			if (!weapon_worn && item.item_type == static_cast<int>(game::item_type::weapon) && item.damage_max > 0)
+			{
+				base_min = item.damage_min;
+				base_max = item.damage_max;
+				weapon_worn = true;
+			}
+		}
+		// active statuses move defence too (.claude/design/plans/spells.md 4.41): a Defense Shield adds a flat
+		// bonus in the same unit as items.defense, and the worn total is kept beside it so the buff can be shown
+		// as its own term rather than vanishing into one number.
+		out.worn_defense = out.defense;
+		out.defense = std::max(0, out.defense + s.status_defense_bonus);
+		const int strength = s.attributes[0];
+		const double span = static_cast<double>(std::max(1, s.stat_cap - s.stat_base));
+		const double str_frac =
+			std::clamp(static_cast<double>(strength - s.stat_base) / span, 0.0, 1.0) * (s.str_damage_bonus_bp / 1000.0);
+		out.damage_min = static_cast<int>(std::lround(base_min * (1.0 + str_frac)));
+		out.damage_max = static_cast<int>(std::lround(base_max * (1.0 + str_frac)));
+		// percentage-defense mitigation, exactly as the server rolls it: reduction = min(cap, defense/(defense + k))
+		const double k = static_cast<double>(std::max(1, s.defense_k));
+		const double raw_reduction = static_cast<double>(out.defense) / (static_cast<double>(out.defense) + k);
+		out.damage_reduction_pct = std::min(s.defense_cap_pct, static_cast<int>(std::lround(raw_reduction * 100.0)));
+		// attack speed (full swings per second) + DPS (average damage across that cadence)
+		out.attack_speed = s.attack_swing_ms > 0 ? 1000.0 / static_cast<double>(s.attack_swing_ms) : 0.0;
+		const double avg_damage = (static_cast<double>(out.damage_min) + static_cast<double>(out.damage_max)) / 2.0;
+		out.dps = avg_damage * out.attack_speed;
+		return out;
+	}
 
-		constexpr int slot_size = 28; // square equip slot (uniform, no caption)
-		constexpr int box_inset = 5;  // inner padding inside a bordered box (tightened so the stats box gets more room)
+	std::vector<character_sheet_dialog::stat_category> character_sheet_dialog::all_categories(
+		const sheet_stats& s, std::span<const panel_item> items)
+	{
+		const auto over = [](std::uint64_t a, std::uint64_t b) { return std::format("{} / {}", a, b); };
+		// the seven primary attributes in canonical order (str, vit, dex, int, mag, spi, agi), shown with their FULL
+		// names in standard casing (reusing the character-creation labels) - there is room in the wider dialog.
+		constexpr std::array<std::string_view, 7> attribute_ids{"charcreate.strength",     "charcreate.vitality",
+		                                                       "charcreate.dexterity",    "charcreate.intelligence",
+		                                                       "charcreate.magic",        "charcreate.spirit",
+		                                                       "charcreate.agility"};
+		std::vector<stat_row> attribute_rows;
+		for (std::size_t i = 0; i < std::size(attribute_ids); ++i)
+		{
+			attribute_rows.push_back({lang::get(attribute_ids[i]), std::format("{}", s.attributes[i])});
+		}
+		const combat_derived combat = compute_combat(s, items);
+		return {
+			{lang::get("charsheet.attributes"), std::move(attribute_rows)},
+			{lang::get("charsheet.combat"),
+			 {{lang::get("charsheet.damage"), std::format("{}-{}", combat.damage_min, combat.damage_max)},
+			  {lang::get("charsheet.attack_speed"), std::format("{:.2f}/s", combat.attack_speed)},
+			  {lang::get("charsheet.dps"), std::format("{:.1f}", combat.dps)},
+			  // Defense reads "65 (+15)" while a status is adding to it: the total the server actually mitigates
+			  // with, and the buffed term spelled out beside it so a player can see it arrive and see it lapse.
+			  // The signed format also covers a SUBTRACTING affliction ("(-5)" not "(+-5)").
+			  {lang::get("charsheet.defense"),
+			   combat.defense == combat.worn_defense
+			       ? std::format("{}", combat.defense)
+			       : std::format("{} ({:+})", combat.defense, combat.defense - combat.worn_defense)},
+			  {lang::get("charsheet.damage_reduction"), std::format("{}%", combat.damage_reduction_pct)}}},
+			{lang::get("charsheet.general"),
+			 {{lang::get("charsheet.level"), std::format("{}", s.level)},
+			  {lang::get("charsheet.exp"),
+			   s.exp_next > 0 ? over(s.exp, s.exp_next) : std::format("{}", s.exp)}}},
+			{lang::get("charsheet.vitals"),
+			 {{lang::get("charsheet.hp"), over(static_cast<std::uint64_t>(s.hp), static_cast<std::uint64_t>(s.max_hp))},
+			  {lang::get("charsheet.mp"), over(static_cast<std::uint64_t>(s.mp), static_cast<std::uint64_t>(s.max_mp))},
+			  {lang::get("charsheet.sp"), over(static_cast<std::uint64_t>(s.sp), static_cast<std::uint64_t>(s.max_sp))}}},
+		};
+	}
 
-		constexpr color slot_fill{24, 22, 20, 235};
-		constexpr color slot_border{116, 106, 88, 255};
-		constexpr color weapon_slot_border{150, 120, 84, 255};
-		constexpr color slot_hover_overlay{255, 240, 210, 55}; // a faint warm wash over the hovered slot
-		constexpr color box_border{96, 88, 74, 255};
-		constexpr color box_fill{18, 17, 15, 90};
-		constexpr color stat_box_fill{28, 26, 23, 235};
+	int character_sheet_dialog::category_content_height(const stat_category& cat)
+	{
+		return static_cast<int>(cat.rows.size()) * stat_row_h + 8;
+	}
 
-		constexpr color subtitle_color{176, 166, 146, 255};
-		constexpr color location_color{158, 168, 150, 255};
-		constexpr color name_color{238, 224, 188, 255};
-		constexpr color status_shadow{16, 16, 18, 255};
+	void character_sheet_dialog::draw_stat_line(renderer& target, font& f, int left_x, int right_x, int y,
+	                                            std::string_view label, std::string_view value)
+	{
 		constexpr color stat_label_color{188, 180, 160, 255};
 		constexpr color stat_value_color{238, 234, 224, 255};
+		f.draw_text_shadowed(target, label, left_x, y, stat_label_color, status_shadow);
+		f.draw_text_shadowed(target, value, right_x - f.measure_text(value), y, stat_value_color, status_shadow);
+	}
 
-		constexpr int stat_row_h = 15;
-
-		// the on-doll equip overlay anchor table + doll reference point now live in item_ui_constants.h (doll_anchors,
-		// doll_anchor_offset), shared with the portrait and dev doll views.
-
-		// back-to-front draw order for the equipped overlays on the doll: leggings, shirt, feet, chest armor, helm,
-		// then the cape OVER the armor, then the hands. A lower number draws first (further back). The cape art bakes
-		// a body-shaped hole (the figure + armor show through the cutout), so drawing the whole cape over the armor
-		// reads correctly - the clasps land on top while the drape frames the figure. Pieces with no doll overlay
-		// (rings, amulet) get a middle value - they never draw, so it is moot.
-		int equip_layer_order(int equip_position)
+	std::string_view character_sheet_dialog::slot_lang_id(int equip_position)
+	{
+		using ep = game::equip_position;
+		switch (static_cast<ep>(equip_position))
 		{
-			using ep = game::equip_position;
-			switch (static_cast<ep>(equip_position))
-			{
-			case ep::pants: return 1;      // leggings
-			case ep::arms: return 2;       // shirt
-			case ep::leggings: return 3;   // feet / boots
-			case ep::body: return 4;       // chest armor
-			case ep::head: return 5;       // helm
-			case ep::back: return 6;       // cape - over the body + armor (its body cutout shows the figure through)
-			case ep::right_hand:
-			case ep::two_hand: return 7;   // main hand
-			case ep::left_hand: return 8;  // off hand
-			default: return 4;             // accessories with no doll overlay (order is moot - they do not draw)
-			}
+		case ep::head: return "item.equip.head";
+		case ep::body: return "item.equip.body";
+		case ep::arms: return "item.equip.arms";
+		case ep::pants: return "item.equip.pants";
+		case ep::leggings: return "item.equip.leggings";
+		case ep::neck: return "item.equip.neck";
+		case ep::back: return "item.equip.back";
+		case ep::right_hand: return "item.equip.right_hand";
+		case ep::two_hand: return "item.equip.two_hand";
+		case ep::left_hand: return "item.equip.left_hand";
+		case ep::right_finger: return "item.equip.right_finger";
+		case ep::left_finger: return "item.equip.left_finger";
+		default: return "item.equip.head";
 		}
+	}
 
-		struct stat_row
-		{
-			std::string_view label;
-			std::string value;
-		};
-		struct stat_category
-		{
-			std::string_view label;
-			std::vector<stat_row> rows;
-		};
-
-		// the player's derived combat numbers, computed from the equipped items + the streamed scaling config, so the
-		// Combat column mirrors what the server would roll. Total defense is the sum of every worn armor piece's
-		// defense (non-armor items carry 0 from the server). The Damage range is the equipped weapon's range - or the
-		// bare-hand range when no weapon is worn - scaled by the STR bonus exactly as handle_attack does:
-		// total = round(roll * (1 + str_frac)), str_frac ramping 0..(bonus_bp/1000) linearly across stat_base..stat_cap.
-		struct combat_derived
-		{
-			int defense = 0;      // worn armour + every active status's flat bonus (what the server mitigates with)
-			int worn_defense = 0; // the worn half alone, so the buff can be shown as the difference it makes
-			int damage_min = 0;
-			int damage_max = 0;
-			int damage_reduction_pct = 0; // min(cap, defense/(defense+k)) * 100 - mirrors the server's mitigation
-			double attack_speed = 0.0;    // full swings per second (1000 / attack_swing_ms)
-			double dps = 0.0;             // average damage x attack_speed
-		};
-
-		combat_derived compute_combat(const character_sheet_dialog::sheet_stats& s, std::span<const panel_item> items)
-		{
-			combat_derived out;
-			int base_min = s.hand_damage_min;
-			int base_max = s.hand_damage_max;
-			bool weapon_worn = false;
-			for (const panel_item& item : items)
-			{
-				if (item.location != static_cast<int>(game::item_location::equipped))
-				{
-					continue;
-				}
-				out.defense += item.defense; // non-armor items carry 0, so summing every worn piece is safe
-				// the equipped WEAPON replaces the bare-hand range (the first worn weapon with a real range wins, as on
-				// the server); anything else worn is armor/accessory and does not change the roll range.
-				if (!weapon_worn && item.item_type == static_cast<int>(game::item_type::weapon) && item.damage_max > 0)
-				{
-					base_min = item.damage_min;
-					base_max = item.damage_max;
-					weapon_worn = true;
-				}
-			}
-			// ACTIVE STATUSES MOVE DEFENCE TOO, and the sheet has to say so. A Defense Shield adds a flat bonus in
-			// the same unit as items.defense (.claude/design/plans/spells.md 4.41), the server mitigates with the sum, and a
-			// sheet that showed only the worn half would quietly under-report the Damage Reduction for the whole 60
-			// seconds the buff is up. The worn total is kept beside it so the buff can be displayed as its own term
-			// rather than vanishing into one number.
-			out.worn_defense = out.defense;
-			out.defense = std::max(0, out.defense + s.status_defense_bonus);
-			const int strength = s.attributes[0];
-			const double span = static_cast<double>(std::max(1, s.stat_cap - s.stat_base));
-			const double str_frac =
-				std::clamp(static_cast<double>(strength - s.stat_base) / span, 0.0, 1.0) * (s.str_damage_bonus_bp / 1000.0);
-			out.damage_min = static_cast<int>(std::lround(base_min * (1.0 + str_frac)));
-			out.damage_max = static_cast<int>(std::lround(base_max * (1.0 + str_frac)));
-			// percentage-defense mitigation, exactly as the server rolls it: reduction = min(cap, defense/(defense + k))
-			const double k = static_cast<double>(std::max(1, s.defense_k));
-			const double raw_reduction = static_cast<double>(out.defense) / (static_cast<double>(out.defense) + k);
-			out.damage_reduction_pct = std::min(s.defense_cap_pct, static_cast<int>(std::lround(raw_reduction * 100.0)));
-			// attack speed (full swings per second) + DPS (average damage across that cadence)
-			out.attack_speed = s.attack_swing_ms > 0 ? 1000.0 / static_cast<double>(s.attack_swing_ms) : 0.0;
-			const double avg_damage = (static_cast<double>(out.damage_min) + static_cast<double>(out.damage_max)) / 2.0;
-			out.dps = avg_damage * out.attack_speed;
-			return out;
-		}
-
-		// the selectable stat categories, built from the live values the client has. Either column's dropdown picks a
-		// category (two visible at a time). The Combat category derives Defense + potential Damage from the worn items
-		// (see compute_combat); the rest are read straight off the streamed stats.
-		std::vector<stat_category> all_categories(const character_sheet_dialog::sheet_stats& s,
-		                                          std::span<const panel_item> items)
-		{
-			const auto over = [](std::uint64_t a, std::uint64_t b) { return std::format("{} / {}", a, b); };
-			// the seven primary attributes in canonical order (str, vit, dex, int, mag, spi, agi), shown with their FULL
-			// names in standard casing (reusing the character-creation labels) - there is room in the wider dialog.
-			constexpr std::array<std::string_view, 7> attribute_ids{"charcreate.strength",     "charcreate.vitality",
-			                                                       "charcreate.dexterity",    "charcreate.intelligence",
-			                                                       "charcreate.magic",        "charcreate.spirit",
-			                                                       "charcreate.agility"};
-			std::vector<stat_row> attribute_rows;
-			for (std::size_t i = 0; i < std::size(attribute_ids); ++i)
-			{
-				attribute_rows.push_back({lang::get(attribute_ids[i]), std::format("{}", s.attributes[i])});
-			}
-			const combat_derived combat = compute_combat(s, items);
-			return {
-				{lang::get("charsheet.attributes"), std::move(attribute_rows)},
-				{lang::get("charsheet.combat"),
-				 {{lang::get("charsheet.damage"), std::format("{}-{}", combat.damage_min, combat.damage_max)},
-				  {lang::get("charsheet.attack_speed"), std::format("{:.2f}/s", combat.attack_speed)},
-				  {lang::get("charsheet.dps"), std::format("{:.1f}", combat.dps)},
-				  // Defense reads "65 (+15)" while a status is adding to it: the total the server actually mitigates
-				  // with, and the buffed term spelled out beside it so a player can see it arrive and see it lapse.
-				  // The signed format covers an affliction that SUBTRACTS - "(-5)" rather than "(+-5)" - because
-				  // nothing here decides that a status is a boon.
-				  {lang::get("charsheet.defense"),
-				   combat.defense == combat.worn_defense
-				       ? std::format("{}", combat.defense)
-				       : std::format("{} ({:+})", combat.defense, combat.defense - combat.worn_defense)},
-				  {lang::get("charsheet.damage_reduction"), std::format("{}%", combat.damage_reduction_pct)}}},
-				{lang::get("charsheet.general"),
-				 {{lang::get("charsheet.level"), std::format("{}", s.level)},
-				  {lang::get("charsheet.exp"),
-				   s.exp_next > 0 ? over(s.exp, s.exp_next) : std::format("{}", s.exp)}}},
-				{lang::get("charsheet.vitals"),
-				 {{lang::get("charsheet.hp"), over(static_cast<std::uint64_t>(s.hp), static_cast<std::uint64_t>(s.max_hp))},
-				  {lang::get("charsheet.mp"), over(static_cast<std::uint64_t>(s.mp), static_cast<std::uint64_t>(s.max_mp))},
-				  {lang::get("charsheet.sp"), over(static_cast<std::uint64_t>(s.sp), static_cast<std::uint64_t>(s.max_sp))}}},
-			};
-		}
-
-		int category_content_height(const stat_category& cat)
-		{
-			return static_cast<int>(cat.rows.size()) * stat_row_h + 8;
-		}
-
-		void draw_stat_line(renderer& target, font& f, int left_x, int right_x, int y, std::string_view label,
-		                    std::string_view value)
-		{
-			f.draw_text_shadowed(target, label, left_x, y, stat_label_color, status_shadow);
-			f.draw_text_shadowed(target, value, right_x - f.measure_text(value), y, stat_value_color, status_shadow);
-		}
-
-		// the display name of an EMPTY equip slot (what goes there), shown as a hover tooltip. Keyed by equip_position;
-		// the strings are the shared item.equip.* labels (Head, Body, Cape, One-Handed, ...).
-		std::string_view slot_lang_id(int equip_position)
-		{
-			using ep = game::equip_position;
-			switch (static_cast<ep>(equip_position))
-			{
-			case ep::head: return "item.equip.head";
-			case ep::body: return "item.equip.body";
-			case ep::arms: return "item.equip.arms";
-			case ep::pants: return "item.equip.pants";
-			case ep::leggings: return "item.equip.leggings";
-			case ep::neck: return "item.equip.neck";
-			case ep::back: return "item.equip.back";
-			case ep::right_hand: return "item.equip.right_hand";
-			case ep::two_hand: return "item.equip.two_hand";
-			case ep::left_hand: return "item.equip.left_hand";
-			case ep::right_finger: return "item.equip.right_finger";
-			case ep::left_finger: return "item.equip.left_finger";
-			default: return "item.equip.head";
-			}
-		}
-
+	void character_sheet_dialog::draw_label_tooltip(renderer& target, screen_context& ctx, std::string_view text)
+	{
 		constexpr color tooltip_fill{18, 16, 15, 235};
 		constexpr color tooltip_border{120, 108, 88, 255};
 		constexpr color tooltip_text{206, 198, 180, 255};
-		constexpr int label_tooltip_pad = 5;         // inner padding around the single text line
-		constexpr int label_tooltip_offset_x = 14;   // offset from the cursor so the pointer never covers the text
+		constexpr int label_tooltip_pad = 5;       // inner padding around the single text line
+		constexpr int label_tooltip_offset_x = 14; // offset from the cursor so the pointer never covers the text
 		constexpr int label_tooltip_offset_y = 18;
-		constexpr int label_tooltip_flip_gap = 6;    // the gap kept when the box flips to the other side of the cursor
+		constexpr int label_tooltip_flip_gap = 6;  // the gap kept when the box flips to the other side of the cursor
+		constexpr int ui_view_height = 480;        // the UI view is always 480 tall (renderer: ui_width() x 480)
 
-		// a small one-line tooltip box at the cursor (empty-slot label), like the item tooltip. Drawn inside the
-		// manager's scale-about-cursor scope, so the dialog-density face it uses is finally drawn at the density it
-		// is baked at; kept on-screen by flipping to the other side of the cursor near the right/bottom edges.
-		void draw_label_tooltip(renderer& target, screen_context& ctx, std::string_view text)
+		font& f = ctx.dialog_font_label;
+		const int tw = f.measure_text(text);
+		const int th = f.get_line_height();
+		const int bw = tw + 2 * label_tooltip_pad;
+		const int bh = th + 2 * label_tooltip_pad;
+		// the room the box has in the scope's own logical space - see cursor_overlay_bounds
+		const float overlay_scale = target.active_ui_scale();
+		const overlay_bounds x_range = cursor_overlay_bounds(overlay_scale, ctx.mouse_x, bw, target.ui_width());
+		const overlay_bounds y_range = cursor_overlay_bounds(overlay_scale, ctx.mouse_y, bh, ui_view_height);
+		int x = ctx.mouse_x + label_tooltip_offset_x;
+		int y = ctx.mouse_y + label_tooltip_offset_y;
+		if (x > x_range.high)
 		{
-			font& f = ctx.dialog_font_label;
-			const int tw = f.measure_text(text);
-			const int th = f.get_line_height();
-			const int bw = tw + 2 * label_tooltip_pad;
-			const int bh = th + 2 * label_tooltip_pad;
-			constexpr int ui_view_height = 480; // the UI view is always 480 tall (renderer: ui_width() x 480)
-			// the room the box has in the scope's own logical space - see cursor_overlay_bounds
-			const float overlay_scale = target.active_ui_scale();
-			const overlay_bounds x_range = cursor_overlay_bounds(overlay_scale, ctx.mouse_x, bw, target.ui_width());
-			const overlay_bounds y_range = cursor_overlay_bounds(overlay_scale, ctx.mouse_y, bh, ui_view_height);
-			int x = ctx.mouse_x + label_tooltip_offset_x;
-			int y = ctx.mouse_y + label_tooltip_offset_y;
-			if (x > x_range.high) x = ctx.mouse_x - bw - label_tooltip_flip_gap;
-			if (y > y_range.high) y = ctx.mouse_y - bh - label_tooltip_flip_gap;
-			x = std::clamp(x, x_range.low, x_range.high);
-			y = std::clamp(y, y_range.low, y_range.high);
-			const rect box{x, y, bw, bh};
-			target.fill_rect(box, tooltip_fill);
-			draw_outline(target, box, tooltip_border);
-			f.draw_text_shadowed(target, text, box.x + label_tooltip_pad, box.y + label_tooltip_pad, tooltip_text,
-			                     status_shadow);
+			x = ctx.mouse_x - bw - label_tooltip_flip_gap;
 		}
-
-	} // namespace
+		if (y > y_range.high)
+		{
+			y = ctx.mouse_y - bh - label_tooltip_flip_gap;
+		}
+		x = std::clamp(x, x_range.low, x_range.high);
+		y = std::clamp(y, y_range.low, y_range.high);
+		const rect box{x, y, bw, bh};
+		target.fill_rect(box, tooltip_fill);
+		draw_outline(target, box, tooltip_border);
+		f.draw_text_shadowed(target, text, box.x + label_tooltip_pad, box.y + label_tooltip_pad, tooltip_text,
+		                     status_shadow);
+	}
 
 	character_sheet_dialog::character_sheet_dialog()
 		: closable_dialog(dialog_id::character_sheet, std::string(lang::get("charsheet.title")), dialog_tier::normal),
@@ -360,11 +303,9 @@ namespace hb::client
 
 	std::uint64_t character_sheet_dialog::doll_item_at(int local_x, int local_y, screen_context& ctx) const
 	{
-		// the worn item whose on-doll art the point actually lands ON, tested PIXEL-PERFECT (with a small margin,
-		// like the inventory) against each equip frame's opaque silhouette. A bounding-box test let a piece with a
-		// large transparent frame - the cape, whose art bakes a body-shaped HOLE - swallow clicks meant for the
-		// armor showing through that hole; testing the real silhouette lets those pass to the piece underneath.
-		// The front-most (highest layer_order) OPAQUE hit wins.
+		// the worn item whose on-doll art the point lands ON, tested pixel-perfect (a bounding-box test let the
+		// cape's transparent body-cutout swallow clicks meant for the armor showing through it). The front-most
+		// (highest layer_order) opaque hit wins.
 		constexpr int doll_hit_margin = 2; // matches the inventory's slight grab margin
 		m_equip_masks.ensure_loaded(ctx.archives, "sprites/item_atlases", item_catalog::equip_atlas_sprite);
 		const int sex = m_look.sex % game::appearance_sex_count;
@@ -482,17 +423,7 @@ namespace hb::client
 		m_doll[1].draw_tinted(target, 0, anchor_x, anchor_y, tints.underwear);
 		m_doll[2].draw_tinted(target, static_cast<std::size_t>(hair), anchor_x, anchor_y, tints.hair);
 
-		// collect the drawable equipped overlays, then draw them in the layer order (so a shirt sits over leggings,
-		// a helm over hair, the cape over the armor, etc.) regardless of the order the items arrived in. The cape's
-		// body cutout shows the figure through, so drawing it over the armor reads correctly.
-		struct doll_overlay
-		{
-			int frame;
-			int draw_x;
-			int draw_y;
-			int order;
-			std::uint64_t guid;
-		};
+		// collect the drawable equipped overlays, then draw them in layer order (see equip_layer_order)
 		std::vector<doll_overlay> overlays;
 		for (const panel_item& item : m_items)
 		{
@@ -540,23 +471,25 @@ namespace hb::client
 		const int right_x = box.x + box.width - box_inset - slot_size;
 		const int col_top = box.y + box_inset;
 
-		const std::array<ep, 5> left_col{ep::head, ep::body /*chest*/, ep::arms /*shirt*/, ep::pants /*leggings*/,
-		                                 ep::leggings /*boots*/};
-		const std::array<ep, 4> right_col{ep::neck /*necklace*/, ep::back /*cape*/, ep::right_finger, ep::left_finger};
+		const std::array<ep, equip_left_col_count> left_col{ep::head, ep::body /*chest*/, ep::arms /*shirt*/,
+		                                                    ep::pants /*leggings*/, ep::leggings /*boots*/};
+		const std::array<ep, equip_right_col_count> right_col{ep::neck /*necklace*/, ep::back /*cape*/,
+		                                                      ep::right_finger, ep::left_finger};
 
 		int n = 0;
-		for (int i = 0; i < 5; ++i)
+		for (int i = 0; i < equip_left_col_count; ++i)
 		{
 			m_slot_rects[static_cast<std::size_t>(n++)] = {
 				rect{left_x, col_top + i * row_step, slot_size, slot_size}, static_cast<int>(left_col[i]), false};
 		}
-		for (int i = 0; i < 4; ++i)
+		for (int i = 0; i < equip_right_col_count; ++i)
 		{
 			m_slot_rects[static_cast<std::size_t>(n++)] = {
 				rect{right_x, col_top + i * row_step, slot_size, slot_size}, static_cast<int>(right_col[i]), false};
 		}
 
-		const int weapon_y = std::max(dm.top + dm.height, col_top + 5 * row_step) + 3;
+		constexpr int weapon_row_gap = 3; // px between the doll's feet (or the accessory column) and the weapon row
+		const int weapon_y = std::max(dm.top + dm.height, col_top + equip_left_col_count * row_step) + weapon_row_gap;
 		const int center_x = box.x + box.width / 2;
 		constexpr int gap = 8;
 		const int total = 2 * slot_size + gap;
@@ -570,6 +503,9 @@ namespace hb::client
 	void character_sheet_dialog::draw_banner(renderer& target, screen_context& ctx, const rect& area,
 	                                         int& content_top)
 	{
+		constexpr color name_color{238, 224, 188, 255};
+		constexpr color subtitle_color{176, 166, 146, 255};
+		constexpr color location_color{158, 168, 150, 255};
 		font& name_font = ctx.dialog_font_bold;
 		font& small = ctx.dialog_font_label;
 		const int text_left = area.x + 8;
@@ -599,6 +535,9 @@ namespace hb::client
 	void character_sheet_dialog::draw_slot(renderer& target, screen_context& ctx, const rect& cell,
 	                                       int equip_position, bool weapon)
 	{
+		constexpr color slot_fill{24, 22, 20, 235};
+		constexpr color slot_border{116, 106, 88, 255};
+		constexpr color weapon_slot_border{150, 120, 84, 255};
 		target.fill_rect(cell, slot_fill);
 		draw_outline(target, cell, weapon ? weapon_slot_border : slot_border);
 		const panel_item* worn = equipped_in(equip_position);
@@ -632,9 +571,8 @@ namespace hb::client
 			}
 			return;
 		}
-		// too big for the slot: downscale slightly toward the slot (never below half) and scissor-clip to the cell
-		// so the edges do not bleed past the slot border. Aims a touch larger than the slot (fit_factor) so only a
-		// thin margin is trimmed rather than shrinking the whole icon. The hover feedback rides the slot wash.
+		// too big for the slot: downscale toward it (never below half) and scissor-clip so it never bleeds past the
+		// slot border. fit_factor aims a touch larger than the slot so only a thin margin is trimmed.
 		constexpr double fit_factor = 1.15;
 		const double scale =
 			std::clamp(static_cast<double>(slot_dim) * fit_factor / std::max(icon_w, icon_h), 0.5, 1.0);
@@ -651,6 +589,7 @@ namespace hb::client
 	void character_sheet_dialog::draw_stat_column(renderer& target, screen_context& ctx, scroll_view& scroll,
 	                                              const rect& content_box, int category_index)
 	{
+		constexpr color stat_box_fill{28, 26, 23, 235};
 		const std::vector<stat_category> cats = all_categories(m_stats, m_items);
 		target.fill_rect(content_box, stat_box_fill);
 		draw_outline(target, content_box, box_border);
@@ -677,19 +616,11 @@ namespace hb::client
 		return 0; // the page never scrolls; only the two stat columns (nested scroll regions) do
 	}
 
-	namespace
+	rect character_sheet_dialog::level_up_button_rect(const rect& footer)
 	{
-		constexpr int level_up_btn_w = 73; // kit_btn_l baked size (was a stale 74x17; the current bake is 73x19)
-		constexpr int level_up_btn_h = 19;
-		constexpr int footer_pad = 3; // tightened band around the Level-Up button
-
-		// the Level-Up button, anchored bottom-right of the footer band
-		[[nodiscard]] rect level_up_button_rect(const rect& footer)
-		{
-			return rect{footer.x + footer.width - level_up_btn_w - footer_pad,
-			            footer.y + (footer.height - level_up_btn_h) / 2, level_up_btn_w, level_up_btn_h};
-		}
-	} // namespace
+		return rect{footer.x + footer.width - level_up_btn_w - footer_pad,
+		            footer.y + (footer.height - level_up_btn_h) / 2, level_up_btn_w, level_up_btn_h};
+	}
 
 	int character_sheet_dialog::page_footer_height(int /*page*/) const
 	{
@@ -699,15 +630,14 @@ namespace hb::client
 	void character_sheet_dialog::render_page_footer(renderer& target, int /*page*/, const rect& footer,
 	                                                screen_context& ctx)
 	{
-		// a subtle separator above the band, then the Level-Up button (the unspent-points count was removed - the
-		// pulsing Level-Up button IS the "you have points" signal now, see the brightness pulse below).
+		// a subtle separator above the band, then the Level-Up button (its pulsing glow below is the
+		// only "you have points" signal - there is no separate badge).
 		target.fill_rect(rect{footer.x, footer.y, footer.width, 1}, color{90, 78, 60, 180});
 		const rect button = level_up_button_rect(footer);
 		draw_kit_button(target, ctx.ui_widgets[ui_widgets::buttons], ctx.dialog_font_label, button,
 		                lang::get("charsheet.level_up"), ui_widgets::kit_btn_l_normal, m_level_up_hover, false);
-		// when points are waiting to spend, pulse the button brightness (a gentle additive breathe) so it draws the
-		// eye without a separate badge. Re-draw the button's OWN art additively (not a flat rect) so the glow is
-		// exactly the button's shape + size. m_points_pulse is a 0..1 triangle driven in update().
+		// pulse the button's OWN art additively (not a flat rect) so the glow matches its exact shape + size;
+		// m_points_pulse is a 0..1 triangle driven in update().
 		if (m_stats.unspent_points > 0)
 		{
 			const auto glow = static_cast<std::uint8_t>(std::lround(130.0 * m_points_pulse));
@@ -757,7 +687,8 @@ namespace hb::client
 		                    m_doll_anchor_y + body.pivot_y, body.logical_width(), body.logical_height()};
 
 		place_slots(m_equip_box, m_dm);
-		const int weapon_bottom = m_slot_rects[9].area.y + slot_size;
+		// the first weapon slot (place_slots appends the two weapon slots after the accessory columns)
+		const int weapon_bottom = m_slot_rects[equip_left_col_count + equip_right_col_count].area.y + slot_size;
 		m_equip_box.height = (weapon_bottom + box_inset) - m_equip_box.y;
 
 		// the stats box fills the rest: two columns, each a category dropdown over a scrolling content area
@@ -793,6 +724,9 @@ namespace hb::client
 
 	void character_sheet_dialog::render_contents(renderer& target, int /*page*/, const rect& area, screen_context& ctx)
 	{
+		constexpr color box_fill{18, 17, 15, 90};
+		constexpr color slot_hover_overlay{255, 240, 210, 55}; // a faint warm wash over the hovered slot
+
 		int content_top = area.y;
 		draw_banner(target, ctx, area, content_top);
 

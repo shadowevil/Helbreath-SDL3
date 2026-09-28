@@ -43,9 +43,13 @@ namespace hb::client::item_catalog
 		gendered_view male;
 		gendered_view female;
 
-		// the view to draw for a character of the given sex (0 = male, 1 = female), falling back to the
-		// other sex's view for a gender-locked piece. nullptr only when the display has neither view.
+		// the view to draw for a character of the given sex, falling back to the other sex's view for a
+		// gender-locked piece. nullptr only when the display has neither view.
 		[[nodiscard]] const gendered_view* view_for(int sex) const;
+
+	private:
+		static constexpr int male_sex_index = 0;
+		static constexpr int female_sex_index = 1;
 	};
 
 	// Parse the display catalog from items.json into the process-wide store. Returns false only when the

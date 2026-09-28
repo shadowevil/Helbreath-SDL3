@@ -11,9 +11,8 @@
 namespace hb::server
 {
 
-	// One reserved-but-not-yet-claimed world entry: the login server preloaded this character
-	// with a single-use ticket; the world server holds the validated spawn and a slot until
-	// the client connects and claims it, or the claim deadline passes.
+	// One reserved-but-not-yet-claimed world entry: the world server holds the validated spawn and a slot
+	// until the client claims it or the deadline passes.
 	struct pending_entry
 	{
 		std::string ticket; // single-use, lowercase hex
@@ -25,9 +24,8 @@ namespace hb::server
 		double deadline_seconds = 0.0; // absolute monotonic deadline (loop clock)
 	};
 
-	// The world server's reservation table. Small N (bounded by max_players), so a flat
-	// vector with linear scans is the right shape. All state is in-memory and transient -
-	// nothing here is persisted. Deliberately networking-free so it can be unit-tested.
+	// The world server's reservation table. Small N (bounded by max_players), so a flat vector with linear
+	// scans is the right shape; networking-free so it can be unit-tested.
 	class pending_entries
 	{
 	public:

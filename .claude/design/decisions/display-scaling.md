@@ -85,3 +85,49 @@ logical (letterbox) state at conversion time or mouse mapping breaks; glyph-atla
 full-screen UI fills re-expressed in native units; reconciling the DEF_CLAUDE_TESTING
 `set_render_scale` debug overview so two scale mechanisms never compound; future additive blends onto
 the world target (use premultiplied alpha); and a 4K performance measurement on target hardware.
+
+## rationale filed from code (2026-09-28)
+
+_Moved from source comments by the 2026-09-28 short-comments sweep._
+
+- **No presentation work while minimized (`application.cpp`, measured 2026-09-10).** A minimized
+  window's drawable collapses to 0x0 (`m_window.is_minimized()` from the SDL event, the output-size check
+  as backup where that lags a frame). Rebuilding the presentation against 0x0 crashed inside the NVIDIA
+  driver (`nvoglv64.dll`, integer divide-by-zero, launched with `-WindowStyle Minimized`), so neither the
+  reapply nor render/present runs without real area. `last_output_w/h` keep their last valid values while
+  minimized, so restoring to the same size correctly reports no change. The fullscreen flag is watched
+  beside the output size because leaving borderless fullscreen onto a windowed size that happens to match
+  leaves the output identical while the presentation still needs rebuilding (it kept its letterbox bars);
+  it also covers a backend reporting a stale output size for a frame after the swapchain changes.
+- **"Windowed implies stretch" is enforced where it is consumed, not at load (`graphics_settings.cpp`).**
+  A window is exactly its chosen resolution, so there is nothing to letterbox - but rewriting the stored
+  aspect value at load destroyed the player's fullscreen letterbox pick the moment they ran windowed once.
+  `sdl_renderer::apply_settings` applies the rule, so the preference survives a windowed session.
+- **World text scale is relative to the DEFAULT zoom, not 1.0 (`graphics_settings.h`
+  `world_text_scale`).** User, 2026-09-06: "What we had before we moved it to world zoom space was perfect.
+  But what I did not like was that it stayed the same scale when I zoomed out." The ratio 1/zoom is 0.8 at
+  the locked default of 1.25, so the day world text became world-scaled every label silently lost 20% of
+  its size. Dividing the default zoom by the live one puts the 1.0x point on the zoom actually played at:
+  the default renders at the pre-world-scaling size, zooming in enlarges, zooming out shrinks.
+- **Action-bar scale is capped at 150% (`graphics_settings.h`, user's call 2026-09-08).** The bar is
+  authored 640 logical px wide and scales about the window's bottom-centre, so above ~133% it is wider than
+  the UI view at 16:9 (853/640 = 1.333) and everything anchored to its outer edges walks off screen -
+  measured at 200%, the status-icon row's first slot laid out at logical x=-180, entirely outside the
+  window. 150% keeps the overflow to what the edges can absorb. A stored 1.75/2.0 from an older
+  `client.json` is clamped on load onto the 150% step. (Bug record: `.claude/design/bugs/0006`.)
+
+## say bubbles and the world text scale (2026-09-28)
+
+_Moved from source comments by the 2026-09-28 short-comments sweep._
+
+- **`say_bubble_text_scale` is 1.0 and does nothing, deliberately.** It was briefly 1.25 for "The chat
+  bubble text needs to also increase by 25%" (user, 2026-09-06), but that 25% was never about the bubble:
+  `world_text_scale` returned 1/zoom = 0.8 at the default, so every world label drew 20% under its authored
+  size, and 1/0.8 = 1.25 exactly. Moving the reference point to the default zoom handed the 25% back to all
+  of them at once.
+- **`say_bubble_foot_offset` is the original's 65.** It went 65 -> 81 (x1.25) on 2026-09-06 for "the Y
+  offset of the chat bubble needs to decrease by 25% (moving up)"; the bubble sat low for the same 0.8 reason,
+  which pulled a 65 px lift down to 52 on screen. Fixed at the boundary, 65 world px draws as 65 at default.
+- **`say_bubble_cast_yield_gap` replaced a separate cast foot offset** that was guessed three times in one
+  day (95, then 48, then 60) and wrong each time, because the requirement was never a POSITION - it is a
+  RELATIONSHIP to the cast name above the head.

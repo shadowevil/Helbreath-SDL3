@@ -55,11 +55,21 @@ namespace hb::client
 		// and on drag release so the drop snaps to the nearest corner.
 		void reseat_in_corner();
 
+		static constexpr int view_height = 480;  // the in-game UI view is 480 tall; its width fills the window
+		static constexpr int frame_size = 168;   // the framed minimap widget (ui_widgets::minimap_frame art)
+		static constexpr int border = 13;        // the frame's border thickness; the map shows in the inner hole
+		static constexpr int overlap = 2;        // grow the map under the frame's inner edge so there is no seam
+		static constexpr int content_inset = border - overlap;              // 11
+		static constexpr int content_size = frame_size - 2 * content_inset; // 146
+		static constexpr int corner_margin = 0;  // flush to the corner (the classic minimap seats flush)
+		static constexpr int default_ui_width = 640; // pre-first-frame default, before on_open reads the real width
+		static constexpr double degrees_per_facing_step = 45.0; // 8 facings, 45 deg each
+
 		minimap* m_minimap = nullptr; // non-owning; the screen owns it (it loads the per-map LOD pyramid)
 		int m_player_x = 0;
 		int m_player_y = 0;
 		int m_facing = 0;
-		int m_ui_width = 640; // last seen UI width (for corner snapping; refreshed each frame)
+		int m_ui_width = default_ui_width; // last seen UI width (for corner snapping; refreshed each frame)
 		float m_scale = 1.0f; // last seen dialog UI scale (the window renders scaled about its centre by this)
 		std::function<void()> m_on_zoom_changed;
 	};

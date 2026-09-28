@@ -52,6 +52,15 @@ damage, plus an index of what to read and when. Everything else lives one pointe
   test is therefore the FILE, not the tree: empty file -> fresh entry; non-empty file -> merge into
   it, never stack a second. Terse one-sentence bullets. `changelog.md` is retired. The exact section
   names and rules are `.claude/docs/changelog_format.md` - read it when writing them.
+- **Writes stay inside the repo** (user rule, 2026-09-28): "any write outside of the
+  `C:\Users\ShadowEvil\source\Helbreath-SDL\Helbreath` is rejected" - "or in our case, the working
+  directory claude has referenced": the root is the session's project directory (`$CLAUDE_PROJECT_DIR`),
+  enforced by hook. Scratch goes in `working/.claude-working/<role>/` (the PM's in `.../pm/`), never the
+  system temp scratchpad. Allowed besides the root: all of `C:\Users\ShadowEvil\.claude` ("this entire
+  folder should be allowed" - memory folders included by default). Detail: `.claude/docs/environment.md` sect. 1.
+- **Delete by fully qualified path only** (user rule, 2026-09-28) - every `rm` / `Remove-Item` / `del`
+  target you type is a literal absolute path: no relative paths, `$variables`, `~` or substitutions; a
+  wildcard only in the final file-name segment, never recursive. Detail: `.claude/docs/environment.md` sect. 1.
 - **Never blanket-kill `client.exe`** - a running one may be the user testing. Track the PIDs you
   launch and stop only those; a build failing with `LNK1168` means the exe is locked, so ask the user
   to close it.
@@ -134,7 +143,9 @@ Format, per-environment rules, the generator and the `schema_migrations` history
   PascalCase, no Hungarian, no `k` prefixes. Exceptions: template params (`T`), macros
   (`SCREAMING_CASE`), and packed wire-protocol structs, which keep Hungarian field names
   (`iBodyType`) to mirror the 1999 byte layout - **only** there.
-- **Tabs** for indentation, **Allman** braces. Members are `m_` + snake_case; plain data structs use
+- **Tabs** for indentation, **Allman** braces (house style; placement is not a rule). **The true path
+  goes on its own line** (user rule, 2026-09-28) - never `if (x) return;`, so a breakpoint can sit on
+  the true path alone; the same for `else`/`for`/`while`. Members are `m_` + snake_case; plain data structs use
   bare snake_case fields. Files and directories are lowercase snake_case; `#pragma once`; namespaces
   `hb::shared|client|server|tools::`. **Indentation means scope**: namespace bodies are indented like
   any other scope, one tab per scope, never double-indented.

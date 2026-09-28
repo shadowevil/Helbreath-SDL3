@@ -95,48 +95,22 @@ namespace hb::client
 		// whether the shop's sell confirmation is skipped ("Skip this dialog" ticked on a sell confirm);
 		// persisted like the drop warning so the choice survives the session.
 		bool shop_skip_sell_confirm = false;
-		// whether the chat log offers its bottom-right RESIZE GRIP. Default on. Turning it off hides the grip
-		// and LOCKS the log at whatever size it currently has - it deliberately does NOT snap back to the
-		// default, because losing a size someone set on purpose is worse than keeping one they cannot change
-		// (.claude/design/plans/completed/chat_system.md).
+		// whether the chat log offers its bottom-right resize grip; off locks the log at its current size
+		// rather than snapping back to default (.claude/design/plans/completed/chat_system.md).
 		bool chat_resizable = true;
-		// The chat log's SIZE in LOGICAL px, as the grip left it. 0 means "never set" and the overlay uses its
-		// own default (375 x 104) - which is why the numbers are not repeated here: chat_overlay.h owns the
-		// default and the 200-512 x 39-260 bounds, and clamps whatever it reads back out of this on LOAD, so
-		// a hand-edited or stale value can never produce a box the grip could not have made.
-		//
-		// Written when a resize drag ENDS and on the double-click reset, never per frame while dragging.
-		// Independent of chat_resizable above: turning resizing off locks the size, and the stored size still
-		// applies at boot, so "off" preserves the player's choice instead of reverting it.
+		// The chat log's size in logical px, as the grip left it. 0 = never set (chat_overlay.h owns the
+		// default and bounds, and clamps this on load). Written when a resize drag ends, independent of
+		// chat_resizable above (turning resizing off still keeps the stored size at boot).
 		int chat_log_width = 0;
 		int chat_log_height = 0;
-		// SAFE ATTACK MODE, the Ctrl+A latch: true PROTECTS allies and the caster from your own swings and
-		// area spells. It lives here rather than in in_game_screen because it has to SURVIVE A LOGIN - it was
-		// a bare member re-seeded from a literal at every construction, so a player who turned it off got it
-		// back on their next character select and read that (correctly) as the setting not being retained
-		// (user, 2026-09-08). It is a combat preference, not a graphics one, which is why it is in this
-		// section beside warn_before_dropping and the shop confirm rather than in "graphics".
-		//
-		// It is a bool, so it has no third state to range-check into: a JSON value of any other type throws
-		// inside load_game_settings' try and takes the whole section back to these defaults with a warning,
-		// which is the same protection the other flags here get.
-		//
-		// DEFAULT FALSE (user, 2026-09-08). It shipped true and that made notice_code::safe_mode_forbids the
-		// first thing a new player met - every field spell refused on the first cast until they found Ctrl+A -
-		// rather than the explanation for an unusual refusal it is meant to be. The notice is unchanged; it is
-		// now reached by latching protection ON, which is the deliberate act it should follow.
+		// Safe attack mode, the Ctrl+A latch: true protects allies and the caster from your own area spells
+		// (.claude/design/plans/spells.md 4.58). Lives here (not in in_game_screen) so it survives a login;
+		// default false (see decisions/creatures-and-npcs/combat-ui-and-controls.md for the persistence history).
 		bool safe_attack = false;
 
-		// STUDYING with a teacher (.claude/design/plans/completed/magic-shop.md sect. 5c.1, PM amendment 2026-09-15): once the
-		// circle the player is reading no longer holds a row in spell_study_state::learnable, move to the
-		// next circle that does (searching upward, then wrapping to the lowest; staying put when nothing
-		// anywhere is learnable) - the same scan begin_study's OPENING page already runs, reused rather than
-		// duplicated. OFF leaves a studying book exactly where a learn left it, which is sect. 5c.1's
-		// original line. The toggle lives in the study dialog's own footer, beside the circle strip - it
-		// means nothing outside an open study session, unlike the confirmations the Settings screen lists,
-		// so it does not belong in that catalog (settings_catalog.h).
-		//
-		// DEFAULT ON (user, 2026-09-15: "let's go ahead and implement it... default on").
+		// Studying with a teacher (.claude/design/plans/completed/magic-shop.md sect. 5c.1, PM amendment
+		// 2026-09-15): auto-advance to the next learnable circle when the current one runs out, reusing
+		// begin_study's opening scan. Session toggle in the study dialog's footer; default on.
 		bool spell_study_auto_advance = true;
 
 		// --- dev-only (DEF_CLAUDE_TESTING) view-state, session-only (never persisted to client.json) ---
@@ -151,63 +125,24 @@ namespace hb::client
 		bool debug_free_cam = false; // detach the camera and pan it with the arrow keys (key c)
 		float debug_camera_zoom = default_camera_zoom; // the camera zoom-out factor (key z)
 		int debug_minimap_zoom = default_minimap_zoom; // minimap LOD mode (keys +/- and the wheel)
-		// the in-world light diagnostics: the ray toward the sun, its ground marker, and the text read-out.
-		// The sky itself is SERVER-owned - the client steering fields that once sat here (time, wobble,
-		// cloud density, weather) went with the Debug-tab sliders and dropdowns that drove them.
+		// the in-world light diagnostics: the ray toward the sun, its ground marker, and the text read-out
 		bool debug_light_overlay = false;
-		// Shows the DEPTH STAMP over the world: red is the tile row, green the column, and anywhere the world
-		// shows through is ground nothing stamped. It exists because the stamp is a buffer nobody ever sees -
-		// the compare shader reads it - so without a way to look at it a wrong row is invisible until the
-		// lighting built on top of it looks subtly wrong for reasons that do not point back here.
+		// shows the depth stamp over the world (red = tile row, green = column) so a wrong row is visible
+		// directly instead of only as lighting that looks subtly wrong
 		bool debug_depth_overlay = false;
-		// The A/B gate for depth-aware light, ON by default because that is the shipping behaviour. Turning it
-		// off makes every light wash the frame the way it did before the depth compare existed, IN THE SAME
-		// FRAME - which is the only honest comparison available, since the world clock is server-driven and
-		// never stops, so the same night moment cannot be captured twice across two builds.
-		// ON IS A REQUEST, NOT A GUARANTEE: in_game_screen ands this with renderer::depth_lit_available(), so
-		// on a backend that cannot attach a fragment shader every light washes the frame with this left on.
+		// A/B gate for depth-aware light (default on, the shipping behaviour); off washes every light the
+		// pre-depth-compare way in the same frame. A request, not a guarantee: in_game_screen ands this with
+		// renderer::depth_lit_available() (see decisions/shadows/world-light.md for why an in-frame flip).
 		bool debug_depth_lit = true;
-		// A/B for the OVER-EXPOSE LAYER, on by default because it is the shipping behaviour.
-		//
-		// IT GATES THREE FEATURES, NOT JUST THE LAYER, which is what anyone reading a frame time off it has to
-		// know. Everything in_game_screen draws between begin_overexpose_layer and its matching end sits in the
-		// same `if`: the sun and moon LIGHT SHAFTS, every effect's and spell's CORE tier, and every path
-		// emitter's CHANNEL CORE (the lightning bolt's). Off, all three are skipped outright rather than
-		// redirected anywhere; the one pass that draws either way is the lamp halo/core loop below that block,
-		// which then lands straight on the composited world - arithmetically where the layer put it anyway,
-		// since saturating addition is associative. So the switch measures three features plus one full-screen
-		// clear+composite against none of them, not the buffer on its own. Separating the gate from the
-		// features is a change in in_game_screen, not a wording problem here.
-		//
-		// It exists to make the layer's COST measurable. Each lit effect now runs its lightmap twice - spill
-		// into the multiply layer, core into this one - and each spends its amount as whole additive passes,
-		// so a screen full of bright effects multiplies the light draws rather than adding to them. Whether
-		// that is what costs frames is a measurement, not a guess.
+		// A/B for the over-expose layer (default on). Gates three features together (light shafts, every
+		// effect/spell core tier, channel cores), not just the buffer (see decisions/shadows/world-light.md).
 		bool debug_overexpose = true;
-		// A/B for cloud OCCLUSION. It compares the two OPERATORS, and only those: the same puffs land in the
-		// same places at the same alpha either way. On, they go into a shadow mask and multiply, so coverage a
-		// leaves S * (1 - a) of the sky's light. Off, they alpha-blend a coloured shade over the light buffer,
-		// which is S * (1 - a) + T * a - the identical fraction removed, plus a floor of the shade's authored
-		// colour. That floor is the whole difference, and losing it is the thing worth judging side by side:
-		// what remains under a cloud with this on is whatever the moon and the skyglow give.
-		//
-		// OFF IS NOT THE OLD FRAME, and the two claims that used to stand here were both false. That frame also
-		// carried a flat per-cover ambient dimming (weather's cloud_tuning::gloom, 0.03 / 0.08 / 0.14 across
-		// light / cloudy / dense) which is now gone from BOTH branches - see the note in draw_cloud_shadows for
-		// why it cannot be restored from that side. And neither branch dims a lamp: in_game_screen runs both at
-		// the same point, after the celestial fills and before the first local pool, so no local light is on
-		// the buffer for either operator to touch. Lamps punching through an overcast is that ordering's doing,
-		// not this setting's.
+		// A/B for cloud occlusion (default on): compares the shadow-mask multiply operator against the old
+		// alpha-blended shade (see decisions/shadows/sky-and-weather.md for what each leaves under a cloud).
 		bool debug_cloud_occlusion = true;
-		// A/B gate for the lighting rework: when the light layer stops being CLEARED to one blended ambient
-		// and starts BLACK with the sun and the moon adding into it, this flips a frame back to the old
-		// model so the two can be judged side by side without a rebuild. The world clock is server-driven
-		// and never stops, so the same dawn moment cannot be captured twice across two builds - a flip
-		// inside one session is the only comparison the clock cannot confound.
-		// NOTHING READS THIS YET. The branch it gates arrives with the inversion itself; it lands ahead of
-		// that change so the instrument is never behind the thing it measures.
-		// It is compiled into release builds like the rest of this block (the dev-only heading above is a
-		// convention, not an #ifdef) - only the Debug-tab row and the render branch are gated.
+		// A/B gate for the lighting rework's ambient model (.claude/design/decisions/shadows/ambient-layer.md);
+		// compiled into release builds like the rest of this block, only the Debug-tab row and render branch
+		// are gated. Nothing reads this yet - it lands ahead of the change it will flip.
 		bool debug_legacy_ambient = false;
 
 		// the run latch (Ctrl+R): walk vs run when no shift is held. Gameplay state, session-only.

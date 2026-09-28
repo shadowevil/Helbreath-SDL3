@@ -28,117 +28,8 @@ namespace hb::client
 	namespace
 	{
 
-		constexpr int view_height = 480; // the in-game UI view is 480 tall; its width fills the window
-
-		constexpr int row_h = 64;   // one entry card's row pitch
-		constexpr int card_gap = 4; // an even gap above + between cards (each card is row_h - card_gap tall)
-		constexpr int card_pad = 6; // padding inside a card
-		constexpr int icon_dim = 40;
-		constexpr int btn_w = 53;   // kit_btn_m
-		constexpr int btn_h = 18;
-		constexpr int step_size = 15;  // +/- stepper footprint
-		constexpr int qty_box_w = 26;  // the numeric quantity box between the steppers
-		constexpr int qty_box_h = 16;
-		constexpr int footer_extra = 12; // separator + padding around the buy-back slot band
-		constexpr int scroll_gutter = 10; // mirror the scroll_view rail reserve so the price clears the scrollbar
-
-		// header (Buy tab): one compact row - the search field on the left, the Type + Sub-type dropdowns on the right
-		constexpr int header_pad = 6;
-		constexpr int header_ctrl_h = 18;
-		constexpr int header_gap = 6;
-		constexpr int buy_header_h = header_pad + header_ctrl_h + header_pad;
-		constexpr int sell_header_h = 24; // one instruction line
-
-		constexpr color card_fill{38, 35, 30, 215};
-		constexpr color card_border{92, 82, 66, 255};
-		constexpr color card_border_hover{210, 180, 120, 255};
-		constexpr color name_color{238, 228, 205, 255};
-		constexpr color subtitle_color{152, 144, 128, 255};
-		constexpr color heading_color{206, 190, 150, 255};
-		constexpr color hint_color{150, 142, 124, 255};
-		constexpr color separator_color{90, 78, 60, 180};
-		constexpr color qty_box_fill{22, 20, 18, 235};
-		constexpr color qty_box_border{110, 100, 84, 255};
-		constexpr color qty_text_color{232, 224, 206, 255};
-		constexpr color insufficient_color{226, 96, 84, 255}; // red price when the player cannot afford it
-		constexpr color drag_veil{6, 6, 8, 165};              // darken the Sell content while an item is dragged over
-		constexpr color drag_text_color{212, 200, 180, 205};  // dim "Sell Item" overlay
-		// the drop cue reads as a banner over the darkened list, so it is drawn at twice the body-bold size
-		constexpr float sell_overlay_text_scale = 2.0f;
-		constexpr color search_hint_color{120, 114, 100, 255};
-		constexpr color durability_ok_color{176, 198, 150, 255}; // the durability read-out when not broken (broken = red)
-		constexpr int repair_footer_h = 34;                      // the Repair All / Repair Item button band
-
-		// case-insensitive substring test for the live name search
-		bool contains_ci(std::string_view hay, std::string_view need)
-		{
-			if (need.empty())
-			{
-				return true;
-			}
-			if (need.size() > hay.size())
-			{
-				return false;
-			}
-			const auto low = [](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); };
-			for (std::size_t i = 0; i + need.size() <= hay.size(); ++i)
-			{
-				bool match = true;
-				for (std::size_t j = 0; j < need.size(); ++j)
-				{
-					if (low(hay[i + j]) != low(need[j]))
-					{
-						match = false;
-						break;
-					}
-				}
-				if (match)
-				{
-					return true;
-				}
-			}
-			return false;
-		}
-
-		// truncates `text` with a trailing "..." so it fits within max_width; returns it whole when it already fits
-		std::string truncate_ellipsis(font& f, std::string_view text, int max_width)
-		{
-			if (max_width <= 0 || f.measure_text(text) <= max_width)
-			{
-				return std::string(text);
-			}
-			constexpr std::string_view ell = "...";
-			const int ell_w = f.measure_text(ell);
-			std::string out;
-			for (const char c : text)
-			{
-				std::string trial = out;
-				trial.push_back(c);
-				if (f.measure_text(trial) + ell_w > max_width)
-				{
-					break;
-				}
-				out = std::move(trial);
-			}
-			out += ell;
-			return out;
-		}
-
-		// "Weapon - Dagger" (type + sub-type), or just the type when there is no sub-type
-		std::string entry_subtitle(const panel_item& item)
-		{
-			std::string type = item_text::type_name(item.item_type);
-			std::string sub = item_text::sub_type_name(item.item_sub_type);
-			if (type.empty())
-			{
-				return sub;
-			}
-			if (sub.empty())
-			{
-				return type;
-			}
-			return type + " - " + sub;
-		}
+		// Helpers behind the free price/name functions declared in shop_dialog.h (draw_gold_price,
+		// gold_price_width, item_display_name, draw_shop_item_icon) - no class owns them.
 
 		// The gold coin's live display id from the items cache (the currency is a plain item and its icon is
 		// authored data); the phase-1 constant stays as the fallback for a cache-less run.
@@ -206,7 +97,7 @@ namespace hb::client
 				target, static_cast<std::size_t>(frame), rect{cursor_x, y + (line - ch) / 2, cw, ch});
 			cursor_x += cw + 3;
 		}
-		const color amount = affordable ? ui_colors::gold_label : insufficient_color;
+		const color amount = affordable ? ui_colors::gold_label : ui_colors::requirement_unmet;
 		f.draw_text_shadowed(target, item_text::grouped_number(price), cursor_x, y, amount, ui_colors::text_shadow);
 	}
 
@@ -378,6 +269,39 @@ namespace hb::client
 		m_search->set_bounds(rect{inner_x, y, search_w, header_ctrl_h});
 		m_type_filter.set_bounds(rect{type_x, y, dd_w, header_ctrl_h});
 		m_subtype_filter.set_bounds(rect{subtype_x, y, inner_x + inner_w - subtype_x, header_ctrl_h});
+	}
+
+	bool shop_dialog::contains_ci(std::string_view haystack, std::string_view needle)
+	{
+		if (needle.empty())
+		{
+			return true;
+		}
+		if (needle.size() > haystack.size())
+		{
+			return false;
+		}
+		const auto low = [](char c)
+		{
+			return static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+		};
+		for (std::size_t i = 0; i + needle.size() <= haystack.size(); ++i)
+		{
+			bool match = true;
+			for (std::size_t j = 0; j < needle.size(); ++j)
+			{
+				if (low(haystack[i + j]) != low(needle[j]))
+				{
+					match = false;
+					break;
+				}
+			}
+			if (match)
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 
 	bool shop_dialog::passes_filter(const panel_item& item) const
@@ -652,6 +576,44 @@ namespace hb::client
 		return c;
 	}
 
+	std::string shop_dialog::truncate_ellipsis(font& f, std::string_view text, int max_width)
+	{
+		if (max_width <= 0 || f.measure_text(text) <= max_width)
+		{
+			return std::string(text);
+		}
+		constexpr std::string_view ell = "...";
+		const int ell_w = f.measure_text(ell);
+		std::string out;
+		for (const char c : text)
+		{
+			std::string trial = out;
+			trial.push_back(c);
+			if (f.measure_text(trial) + ell_w > max_width)
+			{
+				break;
+			}
+			out = std::move(trial);
+		}
+		out += ell;
+		return out;
+	}
+
+	std::string shop_dialog::entry_subtitle(const panel_item& item)
+	{
+		std::string type = item_text::type_name(item.item_type);
+		std::string sub = item_text::sub_type_name(item.item_sub_type);
+		if (type.empty())
+		{
+			return sub;
+		}
+		if (sub.empty())
+		{
+			return type;
+		}
+		return type + " - " + sub;
+	}
+
 	void shop_dialog::render_card(renderer& target, screen_context& ctx, const rect& card, const panel_item& item,
 	                              int unit_price, int quantity, bool with_stepper, bool affordable,
 	                              std::string_view button_label, bool card_hovered)
@@ -842,7 +804,7 @@ namespace hb::client
 			// durability, red when broken (0)
 			const std::string dur = std::to_string(m_repair_cur) + " / " + std::to_string(m_repair_max);
 			small_font.draw_text_centered(target, dur, area.x, area.width, y,
-			                              m_repair_cur == 0 ? insufficient_color : durability_ok_color);
+			                              m_repair_cur == 0 ? ui_colors::requirement_unmet : durability_ok_color);
 			y += small_font.get_line_height() + 6;
 			// the repair cost, red when the player can't afford it
 			const int cost = repair_cost();
@@ -1141,27 +1103,17 @@ namespace hb::client
 		m_repair_max = 1000;
 	}
 
-	namespace
+	std::string shop_dialog::shop_row_key(const panel_item& item, std::size_t fallback_index,
+	                                      std::vector<std::string>& used)
 	{
-
-		// The id suffix that names ONE ware / sold row. The item's raw INTERNAL name is used wherever it has
-		// one, because that is what survives a re-filtered or re-ordered list - a row index survives neither,
-		// and the Buy list is filtered by a live search field. `fallback_index` covers the two cases a name
-		// cannot: a cache-miss item that arrived nameless, and a duplicate (the buy-back pool can genuinely
-		// hold two of the same thing), so an id is never silently ambiguous inside one report.
-		[[nodiscard]] std::string shop_row_key(const panel_item& item, std::size_t fallback_index,
-		                                       std::vector<std::string>& used)
+		std::string key = item.name.empty() ? std::to_string(fallback_index) : item.name;
+		if (std::ranges::find(used, key) != used.end())
 		{
-			std::string key = item.name.empty() ? std::to_string(fallback_index) : item.name;
-			if (std::ranges::find(used, key) != used.end())
-			{
-				key += "_" + std::to_string(fallback_index);
-			}
-			used.push_back(key);
-			return key;
+			key += "_" + std::to_string(fallback_index);
 		}
-
-	} // namespace
+		used.push_back(key);
+		return key;
+	}
 
 	void shop_dialog::agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx)
 	{

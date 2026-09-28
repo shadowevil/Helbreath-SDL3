@@ -58,6 +58,12 @@ Messages are a working channel, never a record: anything that must survive the t
 - User-facing content names travel as the INTERNAL name on the wire; the client resolves them
   through its content cache. Never pre-resolve a localized string server-side.
 - Test hooks stay wrapped in `DEF_CLAUDE_TESTING`.
+- **The dev servers are the PM's** (user rule, 2026-09-28): "They should request a restart - unless
+  it's because they are in their own worktree to which fair." Never start, stop or restart the dev
+  pair or `dev_servers.ps1` (18100 / 18201 / 18301, `bin/server/`): when you need them restarted, up or on
+  a new build, `SendMessage` `main` and wait. In your OWN worktree you may run your own servers, on
+  ports that miss the dev pair. The `*_verify.ps1` scripts' throwaway instances (isolated DBs under
+  `build/`, non-dev ports, exit on their own) are not the dev servers and stay allowed.
 - **Scratch lives in `working/.claude-working/server/` and is gone before you report** (user
   rule, 2026-09-10). Probe scripts, throwaway databases, fixture copies, logs and extracted files go
   there - it is gitignored - and never at the repo root or in a tracked path. That includes the

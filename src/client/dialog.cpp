@@ -25,6 +25,8 @@
 
 namespace hb::client
 {
+	// The pivot/mapping helpers below are shared by BOTH dialog and dialog_manager (neither owns them alone),
+	// so they stay free functions in one file-local namespace rather than a member of either class.
 	namespace
 	{
 
@@ -1303,11 +1305,6 @@ namespace hb::client
 		}
 	}
 
-	void dialog_manager::render_drag_overlay(renderer& target, screen_context& ctx)
-	{
-		m_broker.render_overlay(target, ctx);
-	}
-
 	void dialog_manager::render_tooltip_overlay(renderer& target, screen_context& ctx)
 	{
 		m_ctx = &ctx;
@@ -1387,8 +1384,12 @@ namespace hb::client
 		: notification_dialog(id, std::move(title)), m_message(std::move(message)),
 		  m_remaining(revert_seconds), m_on_keep(std::move(on_keep)), m_on_revert(std::move(on_revert))
 	{
-		set_size(300, 150);
-		center_in(640, 480);
+		constexpr int panel_width = 300;
+		constexpr int panel_height = 150;
+		constexpr int reference_view_width = 640; // the 640x480 logical dialog space (dialog.h)
+		constexpr int reference_view_height = 480;
+		set_size(panel_width, panel_height);
+		center_in(reference_view_width, reference_view_height);
 	}
 
 	void confirm_dialog::update(double step_seconds)
@@ -1412,28 +1413,33 @@ namespace hb::client
 
 	int confirm_dialog::page_content_height(int /*page*/) const
 	{
-		return 100; // small fixed content (message + countdown + buttons), never scrolls
+		constexpr int content_height = 100; // small fixed content (message + countdown + buttons), never scrolls
+		return content_height;
 	}
 
 	void confirm_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& /*ctx*/)
 	{
 		constexpr int btn_w = 74; // kit_btn_l
 		constexpr int btn_h = 17;
-		constexpr int gap = 12;
-		const int by = area.y + area.height - btn_h - 4;
-		const int bx = area.x + (area.width - (btn_w * 2 + gap)) / 2;
+		constexpr int btn_gap = 12;
+		constexpr int btn_bottom_margin = 4;
+		const int by = area.y + area.height - btn_h - btn_bottom_margin;
+		const int bx = area.x + (area.width - (btn_w * 2 + btn_gap)) / 2;
 		m_keep_rect = rect{bx, by, btn_w, btn_h};
-		m_revert_rect = rect{bx + btn_w + gap, by, btn_w, btn_h};
+		m_revert_rect = rect{bx + btn_w + btn_gap, by, btn_w, btn_h};
 	}
 
 	void confirm_dialog::render_contents(renderer& target, int /*page*/, const rect& area, screen_context& ctx)
 	{
+		constexpr int content_top_margin = 4;
+		constexpr int line_row_gap = 2;      // extra spacing between wrapped message lines
+		constexpr int countdown_top_gap = 4; // gap between the message block and the countdown line
 		font& body = ctx.dialog_font_regular;
-		int y = area.y + 4;
+		int y = area.y + content_top_margin;
 		for (const std::string& line : body.wrap_text(m_message, area.width))
 		{
 			body.draw_text_centered(target, line, area.x, area.width, y, ui_colors::panel_body);
-			y += body.get_line_height() + 2;
+			y += body.get_line_height() + line_row_gap;
 		}
 		const int seconds = static_cast<int>(std::ceil(m_remaining));
 		// the countdown is a SUBSTITUTED entry, not a concatenation: the whole sentence is one authored string
@@ -1441,7 +1447,7 @@ namespace hb::client
 		body.draw_text_centered(target,
 		                        std::vformat(lang::get("settings.confirm_revert_countdown"),
 		                                     std::make_format_args(seconds)),
-		                        area.x, area.width, y + 4, ui_colors::gold_label);
+		                        area.x, area.width, y + countdown_top_gap, ui_colors::gold_label);
 
 		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
 		draw_kit_button(target, buttons, ctx.dialog_font_label, m_keep_rect, lang::get("settings.confirm_keep"),

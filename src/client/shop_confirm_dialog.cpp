@@ -16,23 +16,6 @@
 
 namespace hb::client
 {
-	namespace
-	{
-
-		constexpr int pad = 6;
-		constexpr int gap = 6;
-		constexpr int price_pad = 4;
-		constexpr int checkbox_h = 18;
-		constexpr int btn_w = 74; // kit_btn_l baked width
-		constexpr int btn_h = 17;
-		constexpr int btn_gap = 12;
-		constexpr int content_w = 210;
-
-		constexpr color price_box_fill{24, 22, 20, 235};
-		constexpr color price_box_border{116, 106, 88, 255};
-		constexpr color name_color{224, 214, 190, 255};
-
-	} // namespace
 
 	shop_confirm_dialog::shop_confirm_dialog(shop_confirm_spec spec, std::function<void(bool, bool)> on_result)
 		: notification_dialog(dialog_id::shop_confirm, spec.title), m_spec(std::move(spec)),

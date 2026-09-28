@@ -83,3 +83,66 @@ surfaced on the in-world screen - the test screen validates general player rende
 save-on-logout position writeback - DONE (see `world-objects/movement-and-pathfinding.md`);
 duplicate-login
 enforcement - still open; (4) login<->world channel auth hardening (shared secret) - still open.
+
+## login -> world link: asynchronous, coarse reconnect (2026-09-17, recorded 2026-09-28)
+
+The login server never blocks its serve loop on the world server: presence and enter-game preload
+are asynchronous request/reply pairs correlated by the `query_id`/`ticket` the wire already echoes,
+and the connect is non-blocking. A failed connect is retried no sooner than every 2 s
+(`world_link::reconnect_interval_seconds`), deliberately coarse: the link is only dialled because a
+client request needs it, so one request's reply window buys two or three attempts rather than one per
+50 ms tick - which, against a refused port, would print a winsock error line twenty times a second for
+as long as the request waited. Measurements and the stalls this replaced: `dev-changelog.md`, branch
+`dev-06-database-tooling`.
+
+## the world server's message router (BUILT; restructured 2026-09-28)
+
+`world_runtime::service_clients` routes each inbound game message in four ordered steps, and the order is
+the design. Moved from source comments by the 2026-09-28 short-comments sweep, which turned the in-world
+branches into a `switch` on `message_id` (`dispatch_entered_message`).
+
+1. **The inter-server block never arrives on a game socket.** A client sending a preload or a presence
+   query is forging the login server's half of the protocol: it is refused before any branch can interpret
+   it, and never answered. The connection stays open - dropping it would be a new behaviour for a message
+   that simply has no meaning here.
+2. **`cache_sync_request` is answered in either state.** It is the world-enter cache phase - the client's
+   hash validation for the in-world resources (loc_item / effect / map / creature). It is stateless, so it
+   is allowed before OR after entry: the client primes its cache during the loading screen, before the
+   first inventory snapshot.
+3. **Entered sessions** reach the per-message handlers. Two of them record incidents:
+   - `stance_change_request`: until it existed the pose was client-local and the server could only infer it
+     from a swing, so a player who drew and then stood still stayed in a peace pose on every other screen.
+   - `facing_change_request`: facing only ever reached observers as a field on `entity_moved`, so a turn in
+     place (right-hold to face the cursor) went nowhere and other clients kept drawing the player facing the
+     way they last walked.
+   - `resurrect_answer` is NOT gated on `dead` in the router: the handler re-checks everything, because a
+     player who revived by their own hand while the prompt was up gave an answer that stopped applying,
+     not a forged one, and the two need different treatment.
+   - `debug_kill_request` (debug builds only, both sides) exists so anything gated on death can be reached;
+     only an entered, living session may ask - a corpse asking to die again is ignored.
+4. **Pre-entry accepts only a valid world-enter**; anything else is ignored. `enter_request_received` is set
+   by the id-peek the moment the message is seen in the batch, and a malformed body does not un-set it:
+   receipt alone retires the fixed deadline, and whether entry succeeds is `handle_world_enter`'s business.
+   On success the entry snapshot follows (`send_entry_snapshot`):
+   - **the spell book**, as one `spell_learned` per known spell. This closes a hole in the frozen contract
+     (`plans/spells.md` 4.32), which had no "here is your book" message: the spells cache says what spells
+     EXIST, and nothing said which ones this character knows, so the book could not gate a row and the
+     client could not arm a cast. Reusing `spell_learned` keeps the contract frozen - each line still means
+     "you have this spell". It does not break 4.17 (never revokes): a spell whose `required_int` is no longer
+     met is still sent and greyed by the client from its own INT; castability stays derived, never stored or
+     transmitted.
+   - **the sky as it stands**: the world clock plus this map's weather, so the newcomer's first frame is
+     already under the right light and rain; the phase durations ride along so the client paces its own
+     advance from the first frame instead of waiting for the first periodic push.
+
+## rationale filed from server code (2026-09-28)
+
+_Moved verbatim from source comments by the 2026-09-28 short-comments sweep (server batch G1); the code keeps a one-line summary._
+
+### self_test_async_world_requests intro (`src/loginserver/app.cpp`)
+
+The races the asynchronous world link has to survive, driven with no socket and no world server: the
+correlation store (world_link.h's pending_replies) plus the two pure rules the pending service leans on -
+the reply deadline's boundary, and 'which client asked for this'. None of these races existed under the
+old blocking round-trip (exactly one request outstanding, matched exactly one reply); they are new state
+that only exists because the loop no longer waits, so the assertion has to be made here.

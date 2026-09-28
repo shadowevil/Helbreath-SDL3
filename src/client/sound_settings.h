@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 
 namespace hb::client
@@ -10,7 +11,7 @@ namespace hb::client
 
 	// The four mixer channels every sound declares (.claude/design/decisions/sound-system.md). Master sits above them
 	// as a fifth gain stage, not a channel a sound can pick.
-	enum class sound_channel : int
+	enum class sound_channel : std::uint8_t
 	{
 		ambiance = 0, // looping world beds (menu ambiance, rain, waterfalls)
 		effect = 1,   // one-shot world sounds (combat, footsteps, magic)

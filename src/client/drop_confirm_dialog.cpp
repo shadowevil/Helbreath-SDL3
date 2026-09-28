@@ -28,9 +28,6 @@ namespace hb::client
 	{
 		// fit the panel to the content: room for up to a two-line message, the checkbox row, and the button row
 		// (the button row is the widest fixed element). The message is set after open, so size for the worst case.
-		constexpr int btn_w = 74;
-		constexpr int btn_gap = 12;
-		constexpr int checkbox_h = 18;
 		const int line = ctx.dialog_font_regular.get_line_height();
 		m_content_h = 6 + 2 * line + 8 + checkbox_h + 6 + 17 + 4; // pad + 2 msg lines + gap + checkbox + gap + button
 		set_content_size(btn_w * 2 + btn_gap, m_content_h, ctx);
@@ -44,14 +41,10 @@ namespace hb::client
 
 	void drop_confirm_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& /*ctx*/)
 	{
-		constexpr int btn_w = 74; // kit_btn_l
-		constexpr int btn_h = 17;
-		constexpr int gap = 12;
-		constexpr int checkbox_h = 18;
 		const int by = area.y + area.height - btn_h - 4;
-		const int bx = area.x + (area.width - (btn_w * 2 + gap)) / 2;
+		const int bx = area.x + (area.width - (btn_w * 2 + btn_gap)) / 2;
 		m_drop_rect = rect{bx, by, btn_w, btn_h};
-		m_cancel_rect = rect{bx + btn_w + gap, by, btn_w, btn_h};
+		m_cancel_rect = rect{bx + btn_w + btn_gap, by, btn_w, btn_h};
 		// the "Don't ask again" checkbox row sits just above the buttons, left-aligned in the content
 		m_checkbox_rect = rect{area.x + 8, by - checkbox_h - 6, area.width - 16, checkbox_h};
 	}

@@ -4,10 +4,11 @@ Every hit is appended to build/hooks/hits.jsonl. A hit whose id is in ENFORCE al
 denies the call: decide() prints a PreToolUse permissionDecision "deny" (ASCII JSON)
 naming the rule, line and fix. Every other id is log-only and prints nothing. ENFORCE
 is empty, so today nothing is denied; moving an id into it is the user's call
-(.claude/skills/rule-hook-agent/SKILL.md Step 3).
+(~/.claude/skills/rule-hook-agent/SKILL.md Step 3).
 
-    std_guard.py   PreToolUse  Write|Edit|MultiEdit   (entry point, calls main())
-    replay.py      offline: the same rules over recorded session transcripts
+    std_guard.py    PreToolUse  Write|Edit|MultiEdit|NotebookEdit  (entry point, calls main())
+    shell_guard.py  PreToolUse  Bash|PowerShell                   (entry point, calls main_shell())
+    replay.py       offline: the same rules over recorded session transcripts
 
     python .claude/hooks/hb_hooks.py --self-test
 
@@ -18,16 +19,36 @@ When the file cannot be read (replay, or an Edit whose old_string is not found) 
 new text alone is judged, diffed against old_string, and rules that need the whole
 file (C5p, C18w, file-scope half of C7c) stay quiet.
 
+W1, W2 and W3 are a different shape: they judge one Bash/PowerShell command string (or,
+for W3, a Write/Edit/MultiEdit/NotebookEdit file path) rather than a C++ file diff, so
+they have their own evaluate/log/decide functions (evaluate_shell_event, log_shell_hits,
+decide_shell, main_shell for the shell side; evaluate_write_path_event, log_write_path_
+hits, decide_write_path for W3's tool side, combined with the C++ rules' own verdict by
+combine_deny() inside main()) instead of going through Source/RULES.
+W1 (dev_server_action, is_worktree_cwd, evaluate_dev_server_event) is always log-only.
+W2 (split_top_level, shell_tokens, delete_verb_targets, find_delete_hits) and W3
+(w3_root, w3_allowed_roots, w3_resolve, w3_violation, find_write_targets,
+evaluate_write_paths_shell) are written enforce-ready - decide_shell/decide_write_path
+already deny an id once it is in ENFORCE - but this file never adds one there; that
+move is the PM's. W3-unresolved (an unresolvable $var/substitution write target) is
+the one exception: it is EXCLUDED from denial unconditionally in decide_shell,
+regardless of ENFORCE's contents, since W3 must never block on a target it could not
+actually check.
+
 Design rules: stdlib only, run as `python -I -S`; fail open (every exception is
 swallowed, and an error means allow); fast (one file read, one difflib pass, line
 regexes); ASCII only, and the only thing ever printed is an enforced id's deny.
 """
+import ctypes
 import difflib
 import json
 import os
 import re
+import shlex
+import subprocess
 import sys
 import time
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -38,8 +59,8 @@ SAMPLE_MAX = 3
 EXCERPT_MAX = 160
 MODE = "log-only"
 
-# Rule ids that deny (see decide()). Empty: enforcing is the user's call, never an agent's.
-ENFORCE = frozenset()
+# Rule ids that deny (see decide()). Enforcing is the user's call: W2 and W3 by the user, 2026-09-28.
+ENFORCE = frozenset({"W2", "W3"})
 
 HEADER_EXT = (".h", ".hpp", ".hh", ".inl")
 SOURCE_EXT = (".cpp", ".cc", ".cxx")
@@ -84,6 +105,30 @@ MSG = {
             "where a size is meant (user rule 2026-09-28, sect. 8).",
     "C18w": "Win32 integer type outside Win32 code. DWORD / WORD / BYTE and friends only in code that "
             "talks to the Windows API; elsewhere std::uint32_t / std::uint16_t / std::uint8_t (sect. 8).",
+    "C21": "Control body on the header's line. The true path goes on its own line so a breakpoint can sit "
+           "on it alone (user rule 2026-09-28, formatting-and-naming.md sect. 2): move the body of this "
+           "if / else if / else / for / while to the next line. A braced one-liner `if (x) { y; }` counts "
+           "too - its body still shares the condition's line. Braces stay optional; placement is free.",
+    "W1": "Sub-agent controlling the dev servers. The PM is the only one who starts, stops or restarts "
+          "them (user rule 2026-09-28, team_workflow.md: \"They should request a restart - unless it's "
+          "because they are in their own worktree to which fair\"): send main a request instead of "
+          "running dev_servers.ps1, stopping/starting worldserver or loginserver, or launching "
+          "bin/server/*.exe yourself. An agent working in its own git worktree may run its own servers.",
+    "W2": "Delete with a non-static-resolvable target (user rule 2026-09-28, environment.md sect. 1: "
+          "\"fully qualified paths not static-unresolvable targets\"). Rewrite the target as a literal "
+          "absolute path (C:\\... , \\\\server\\... , or /c/...) naming every directory - never a "
+          "relative path, $variable, ${...}, $env:, %VAR%, ~, $(...) or backtick substitution, a delete "
+          "fed by a pipe, or a delete with no path at all. A wildcard (* ? [...]) is fine only in the "
+          "final file-name segment of an otherwise literal path, and never together with a recursive "
+          "flag (-r, -rf, -Recurse, /s) or on rmdir/rd, which always resolve to directories.",
+    "W3": "Write outside the project root (user rule 2026-09-28, environment.md sect. 1: \"any write "
+          "outside of the [project directory] is rejected\", \"Or in our case, the working directory "
+          "claude has referenced\"). Rewrite the target as a path under the project root, e.g. "
+          "working/.claude-working/<role>/... - or under C:\\Users\\<you>\\.claude\\ (memory, "
+          "config), the one exempt location outside the root.",
+    "W3-unresolved": "Write target not statically resolvable ($variable, a substitution) - W3 cannot "
+          "prove it is inside or outside the project root, so it is logged, never rejected here "
+          "(user rule 2026-09-28, environment.md sect. 1). Prefer a literal path when you can.",
 }
 
 # ------------------------------------------------------------------ paths
@@ -630,6 +675,82 @@ def r_win32_types(src):
     return [(i, src.raw[i]) for i, c in enumerate(src.code)
             if src.is_changed(i) and not src.pre[i] and WIN32_TYPES.search(c)]
 
+
+CONTROL_KW = re.compile(r"(?<![\w#])(if|for|while|else)\b")
+IF_CONSTEXPR = re.compile(r"^\s*constexpr\b")
+LEADING_ATTR = re.compile(r"^(?:\[\[[^\]]*\]\]\s*)+")
+HEADER_SCAN_MAX = 24  # lines a multi-line condition may span before the scan gives up
+
+
+def pre_continued(src):
+    """src.pre plus the backslash-continued lines of a multi-line directive (macro bodies)."""
+    out = list(src.pre)
+    for i in range(1, len(out)):
+        if out[i - 1] and src.raw[i - 1].rstrip().endswith("\\"):
+            out[i] = True
+    return out
+
+
+def close_paren(src, ln, col, pre):
+    """(line, column after it) of the ')' matching the '(' at src.code[ln][col], or None."""
+    depth = 0
+    for j in range(ln, min(len(src.code), ln + HEADER_SCAN_MAX)):
+        if j != ln and pre[j]:
+            continue
+        line = src.code[j]
+        for k in range(col if j == ln else 0, len(line)):
+            if line[k] == "(":
+                depth += 1
+            elif line[k] == ")":
+                depth -= 1
+                if depth == 0:
+                    return j, k + 1
+    return None
+
+
+def body_on_line(rest):
+    """Whether `rest`, the code after a control header on its line, holds the body."""
+    rest = LEADING_ATTR.sub("", rest.strip()).strip()
+    if not rest or rest == ";":
+        return False  # body below, or an empty statement (a do/while tail, a spin loop)
+    if rest.startswith("{"):
+        inner = rest[1:].strip()
+        return bool(inner) and not inner.startswith("}")  # `{` alone or `{}` is fine
+    return True
+
+
+@rule("C21")
+def r_true_path_line(src):
+    out = []
+    pre = pre_continued(src)
+    for i, c in enumerate(src.code):
+        if pre[i]:
+            continue
+        for m in CONTROL_KW.finditer(c):
+            kw = m.group(1)
+            if kw == "else":
+                rest = c[m.end():]
+                if re.match(r"\s*if\b", rest) or not body_on_line(rest):
+                    continue
+                end = i
+            else:
+                col = m.end()
+                if kw == "if":
+                    cm = IF_CONSTEXPR.match(c[col:])
+                    col += cm.end() if cm else 0
+                col += len(c[col:]) - len(c[col:].lstrip())
+                if c[col:col + 1] != "(":
+                    continue
+                found = close_paren(src, i, col, pre)
+                if found is None:
+                    continue
+                end, after = found
+                if not body_on_line(src.code[end][after:]):
+                    continue
+            if any(src.is_changed(j) for j in range(i, end + 1)):
+                out.append((end, src.raw[end]))
+    return out
+
 # ------------------------------------------------------------------ events
 
 def changed_lines(old_text, new_text):
@@ -766,19 +887,770 @@ def decide(src, hits, enforce=None):
                                    "permissionDecisionReason": " | ".join(reasons)}}
 
 
+def combine_deny(*verdicts):
+    """One PreToolUse deny combining every non-None verdict's reason, or None if none denied. A
+    PreToolUse hook returns a single decision, so std_guard's C++-standards deny and W3's
+    write-outside-root deny (independent checks on the same Write/Edit/MultiEdit/NotebookEdit call)
+    are merged here rather than one silently overwriting the other."""
+    reasons = [v["hookSpecificOutput"]["permissionDecisionReason"] for v in verdicts if v]
+    if not reasons:
+        return None
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                   "permissionDecisionReason": " | ".join(reasons)}}
+
+
 def main():
     """Hook entry: read the event, log hits, and deny only for an id in ENFORCE (empty today).
-    Fails open: any error allows the call and prints nothing."""
+    Runs the C++ coding-standard rules (Write/Edit/MultiEdit under src/) and W3 (every write stays
+    inside the project root; Write/Edit/MultiEdit/NotebookEdit, any path) side by side and combines
+    their verdicts. Fails open: any error allows the call and prints nothing."""
     try:
         started = time.time()
         event = json.loads(sys.stdin.read() or "{}")
         src, hits = evaluate_event(event)
+        w3_hits = evaluate_write_path_event(event)
+        ms = int((time.time() - started) * 1000)
         if hits:
             try:
-                log_hits(event, src, hits, int((time.time() - started) * 1000))
+                log_hits(event, src, hits, ms)
             except Exception:
                 pass
-            verdict = decide(src, hits)
+        if w3_hits:
+            try:
+                log_write_path_hits(event, w3_hits, ms)
+            except Exception:
+                pass
+        verdict = combine_deny(decide(src, hits) if hits else None,
+                                decide_write_path(event, w3_hits) if w3_hits else None)
+        if verdict is not None:
+            sys.stdout.write(json.dumps(verdict, ensure_ascii=True))
+            sys.stdout.flush()
+    except Exception:
+        pass
+    sys.exit(0)
+
+# ------------------------------------------------------------------ W1: dev servers are the PM's
+
+# a run of dev_servers.ps1: the script path plus something that actually executes it, not a
+# read (grep/cat/Select-String/sed/awk/head/tail/wc/Get-FileHash/Get-Item/...) that merely
+# mentions the filename (audit finding, 2026-09-28)
+DEV_SERVERS_SCRIPT = re.compile(r"dev_servers\.ps1", re.I)
+READ_VERB = re.compile(r"\b(?:grep|rg|ag|select-string|sls|findstr|cat|type|head|tail|less|more|"
+                        r"get-content|gc|sed|awk|wc|get-filehash|get-item|md5sum|ls|dir)\b", re.I)
+EXEC_MARKER = re.compile(r"\b(?:powershell(?:\.exe)?|pwsh(?:\.exe)?|start-process|invoke-expression|iex)\b"
+                          r"|(?:^|[;&|]\s*)\.[\\/]"
+                          r"|&\s*['\"]", re.I)
+STOP_PROC = re.compile(r"\bstop-process\b[^\n]{0,80}?\b(worldserver|loginserver)\b", re.I)
+TASKKILL = re.compile(r"\btaskkill\b[^\n]{0,80}?\b(worldserver|loginserver)(?:\.exe)?\b", re.I)
+EXE_NAMES = ("worldserver.exe", "loginserver.exe")
+
+
+def exe_launch(toks):
+    """The exe name if this segment's tokens actually LAUNCH worldserver.exe/loginserver.exe -
+    the exe is the segment's own command, or Start-Process's target (positional or -FilePath) -
+    not merely read, hashed, copied or grepped (audit finding, 2026-09-28: `Get-Item`, `ls`,
+    `md5sum`, `Get-FileHash`, `cp`, `sed` over the path are not launches)."""
+    if not toks:
+        return None
+    head_l = toks[0].lower()
+    if head_l.endswith(EXE_NAMES):
+        return toks[0]
+    if head_l != "start-process":
+        return None
+    i = 1
+    while i < len(toks):
+        t = toks[i]
+        tl = t.lower()
+        if tl == "-filepath" and i + 1 < len(toks):
+            if toks[i + 1].lower().endswith(EXE_NAMES):
+                return toks[i + 1]
+            i += 2
+            continue
+        if not t.startswith("-") and tl.endswith(EXE_NAMES):
+            return t
+        i += 1
+    return None
+
+
+def dev_server_action(cmd):
+    """What dev-server control this command string performs ('dev_servers.ps1', 'stop worldserver',
+    'taskkill loginserver', 'start worldserver', ...), or None. Judges the command text only - it
+    never runs anything itself."""
+    if DEV_SERVERS_SCRIPT.search(cmd) and not (READ_VERB.search(cmd) and not EXEC_MARKER.search(cmd)):
+        return "dev_servers.ps1"
+    m = STOP_PROC.search(cmd)
+    if m:
+        return "stop " + m.group(1).lower()
+    m = TASKKILL.search(cmd)
+    if m:
+        return "taskkill " + m.group(1).lower()
+    for seg in split_top_level(cmd):
+        exe = exe_launch(shell_tokens(seg) or [])
+        if exe:
+            return "start " + exe.lower()
+    return None
+
+
+def is_worktree_cwd(cwd):
+    """Whether cwd sits in a linked git worktree rather than the main checkout: --git-common-dir
+    (shared, points at the main repo's .git) differs from --git-dir (this checkout's own, under
+    .git/worktrees/<name> for a linked one). False (assume main checkout) on any doubt - a sub-agent
+    that is not provably in its own worktree stays subject to W1."""
+    if not cwd or not os.path.isdir(cwd):
+        return False
+    try:
+        def git(arg):
+            out = subprocess.run(["git", "rev-parse", arg], cwd=cwd, capture_output=True,
+                                  text=True, timeout=3, check=False)
+            return out.stdout.strip() if out.returncode == 0 else ""
+        common = git("--git-common-dir")
+        gitdir = git("--git-dir")
+        if not common or not gitdir:
+            return False
+        return os.path.normcase(os.path.abspath(os.path.join(cwd, common))) != \
+            os.path.normcase(os.path.abspath(os.path.join(cwd, gitdir)))
+    except Exception:
+        return False
+
+
+def evaluate_dev_server_event(event, worktree_check=is_worktree_cwd):
+    """(action, agent_id) when a sub-agent, outside its own worktree, is controlling the dev
+    servers - else None. The PM (no agent_id on the event) may always control them."""
+    if (event.get("tool_name") or "") not in ("Bash", "PowerShell"):
+        return None
+    agent_id = event.get("agent_id")
+    if not agent_id:
+        return None
+    cmd = (event.get("tool_input") or {}).get("command") or ""
+    if not cmd:
+        return None
+    action = dev_server_action(cmd)
+    if action is None:
+        return None
+    if worktree_check(event.get("cwd") or ""):
+        return None
+    return action, agent_id
+
+
+# ------------------------------------------------------------------ W2: delete by fully qualified path
+
+# "wildcards are allowed, but only for files. Directories and paths up to the file need to be fully
+# qualified" (user, 2026-09-28, environment.md sect. 1). A wildcard is fine ONLY in the final,
+# file-name segment of an otherwise literal absolute path - never in a directory segment, and never
+# together with a recursive flag or on rmdir/rd (either could sweep whole directories).
+ENV_ASSIGN = re.compile(r"^\s*(?:[A-Za-z_]\w*=\S*\s+)+")
+DELETE_VERBS = {"rm", "rmdir", "remove-item", "ri", "del", "erase", "rd"}
+RMDIR_VERBS = {"rmdir", "rd"}
+# PowerShell flags that take a following value which is not itself a delete target
+VALUE_FLAGS = {"-erroraction", "-filter", "-include", "-exclude", "-credential", "-stream"}
+CMD_FLAG = re.compile(r"^/[A-Za-z](?::\S*)?$")  # a cmd.exe-style /s /q /f switch, not a posix path
+TILDE_HOME = re.compile(r"^~[A-Za-z0-9_.\-]*([\\/].*)?$")  # a LEADING ~ only, not e.g. SHADOW~1
+VAR_OR_SUBST = re.compile(r"\$\{|\$env:|\$\(|`|\$[A-Za-z_]", re.I)
+PERCENT_VAR = re.compile(r"%[A-Za-z_]\w*%")
+WILDCARD = re.compile(r"[*?\[\]]")
+WIN_ABS = re.compile(r"^[A-Za-z]:[\\/]")
+# recursive flags: a single-dash cluster built only from r/f/v/i and containing r (-r, -rf, -fr, -Rf...);
+# a PowerShell -Recurse or an accepted abbreviation (-Rec, -Recu, ...); --recursive; cmd.exe /s
+BASH_RECURSIVE = re.compile(r"^-[rfvi]*r[rfvi]*$", re.I)
+PS_RECURSIVE = re.compile(r"^-rec(u(r(s(e)?)?)?)?$", re.I)
+LONG_RECURSIVE = re.compile(r"^--recursive$", re.I)
+CMD_RECURSIVE = re.compile(r"^/s$", re.I)
+REDIRECT_TOKEN = re.compile(r"^\d*(>>?|<)")  # 2>nul, 2>&1, >>out.log, <in.txt, ... - never a target
+HEREDOC_START = re.compile(r"<<-?\s*(['\"]?)(\w+)\1")
+
+
+def split_top_level(cmd):
+    """cmd split into segments at an unquoted ; && || | & { } or a bare newline (a doubled ;/&/|
+    counts as one boundary). `{`/`}` are split too (audit finding, 2026-09-28) so a delete nested in
+    a PowerShell `if (...) { ... }`/`foreach (...) { ... }`/scriptblock, or a bash `{ ...; }` group
+    or function body, is not hidden - this is a flat cut, not real brace-depth parsing, so it can
+    over-split (e.g. a literal `{`/`}` inside an unquoted argument), which only ever means an
+    argument gets checked as its own segment, never that a real write/delete goes unseen. A segment
+    that opens a heredoc (`<<EOF`, `<<-'EOF'`, ...) suspends splitting - the body up to and including
+    its terminator line is swallowed whole, not scanned as commands, so text inside one (Python, a
+    file's contents, ...) is never mistaken for a typed delete or write."""
+    segments = []
+    buf = []
+    i = 0
+    n = len(cmd)
+    quote = None
+    heredoc_end = None
+    while i < n:
+        if heredoc_end is not None:
+            eol = cmd.find("\n", i)
+            line = cmd[i:eol if eol >= 0 else n]
+            if line.strip() == heredoc_end:
+                heredoc_end = None
+            i = (eol + 1) if eol >= 0 else n
+            continue
+        c = cmd[i]
+        if quote:
+            buf.append(c)
+            if c == quote:
+                quote = None
+            elif c == "\\" and quote == '"' and i + 1 < n:
+                buf.append(cmd[i + 1])
+                i += 1
+            i += 1
+            continue
+        if c in ("'", '"'):
+            quote = c
+            buf.append(c)
+            i += 1
+            continue
+        if c in (";", "&", "|", "\n", "{", "}"):
+            j = i + 1
+            if c != "\n" and j < n and cmd[j] == c:
+                j += 1
+            seg = "".join(buf)
+            segments.append(seg)
+            m = HEREDOC_START.search(seg)
+            if m:
+                heredoc_end = m.group(2)
+            buf = []
+            i = j
+            continue
+        buf.append(c)
+        i += 1
+    segments.append("".join(buf))
+    return [s for s in segments if s.strip()]
+
+
+def shell_tokens(segment):
+    """segment's words with quotes stripped, redirections (2>nul, >>out.log, ...) dropped, or None
+    if it does not tokenize (unbalanced quotes - fails open: the segment is skipped rather than
+    guessed at)."""
+    s = ENV_ASSIGN.sub("", segment, count=1).strip()
+    s = re.sub(r"^&\s*", "", s)  # a leading PowerShell call operator
+    try:
+        toks = shlex.split(s, posix=False)  # posix=False: never eats backslashes in C:\... paths
+    except ValueError:
+        return None
+    out = []
+    for t in toks:
+        if REDIRECT_TOKEN.match(t):
+            continue
+        if len(t) >= 2 and t[0] == t[-1] and t[0] in ("'", '"'):
+            t = t[1:-1]
+        out.append(t)
+    return out
+
+
+def bad_delete_target(verb, is_recursive, path):
+    """Why `path` is not a safe, fully-qualified delete target for this `verb`, or None if it is fine."""
+    if not path:
+        return "an empty target"
+    if VAR_OR_SUBST.search(path):
+        return "a variable or command substitution"
+    if PERCENT_VAR.search(path):
+        return "a %VAR% reference"
+    if TILDE_HOME.match(path):
+        return "a ~ home-dir reference"
+    if WILDCARD.search(path):
+        if verb in RMDIR_VERBS:
+            return "a wildcard on rmdir/rd (always resolves to directories)"
+        if is_recursive:
+            return "a wildcard combined with a recursive flag (could sweep directories)"
+        sep = max(path.rfind("\\"), path.rfind("/"))
+        dir_part = path[:sep + 1] if sep >= 0 else path
+        if WILDCARD.search(dir_part):
+            return "a wildcard in a directory segment"
+        # else: confined to the final file-name segment, non-recursive, not rmdir/rd - allowed
+    if WIN_ABS.match(path) or path.startswith("\\\\") or path.startswith("//") or path.startswith("/"):
+        return None
+    return "a relative path"
+
+
+def delete_verb_targets(seg):
+    """(verb, targets, is_recursive) for an rm/rmdir/Remove-Item/del/erase/rd segment - targets is
+    the RAW list (possibly empty for a pipe-fed/no-arg delete), unfiltered by W2's rules, so W3 can
+    see every delete target regardless of whether it is a W2 violation. None if this segment is not
+    a delete verb at all (git rm is exempt - see find_delete_hits, which also handles `find -delete`/
+    `find -exec rm`, neither of which has one static path for this to return)."""
+    toks = shell_tokens(seg)
+    if not toks or toks[0].lower() not in DELETE_VERBS:
+        return None
+    head_l = toks[0].lower()
+    flags = []
+    targets = []
+    i = 1
+    while i < len(toks):
+        t = toks[i]
+        tl = t.lower()
+        if tl == "--":
+            i += 1
+            continue
+        if t.startswith("-") or CMD_FLAG.match(t):
+            flags.append(t)
+            i += 2 if tl in VALUE_FLAGS else 1
+            continue
+        targets.append(t)
+        i += 1
+    is_recursive = any(BASH_RECURSIVE.match(f) or PS_RECURSIVE.match(f) or LONG_RECURSIVE.match(f)
+                        or CMD_RECURSIVE.match(f) for f in flags)
+    return toks[0], targets, is_recursive
+
+
+def find_delete_hits(cmd):
+    """[(segment, verb, target, reason), ...] for every unsafe (W2) delete in this command string.
+    target is None for a `find -delete` / `find -exec rm`, or a delete with no explicit path
+    (pipe-fed, or none given at all)."""
+    out = []
+    for seg in split_top_level(cmd):
+        toks = shell_tokens(seg)
+        if not toks:
+            continue
+        head_l = toks[0].lower()
+        if head_l == "git":
+            continue  # git rm is git's own history, not an arbitrary filesystem delete by path
+        if head_l == "find":
+            if any(t.lower() == "-delete" for t in toks):
+                out.append((seg.strip(), "find", None, "a find -delete (target is not a static path)"))
+            for i in range(len(toks) - 1):
+                if toks[i].lower() == "-exec" and toks[i + 1].lower() == "rm":
+                    out.append((seg.strip(), "find", None, "a find -exec rm (target is not a static path)"))
+            continue
+        d = delete_verb_targets(seg)
+        if d is None:
+            continue
+        verb, targets, is_recursive = d
+        if not targets:
+            out.append((seg.strip(), verb, None, "no explicit path (possibly pipe-fed)"))
+            continue
+        for t in targets:
+            why = bad_delete_target(head_l, is_recursive, t)
+            if why:
+                out.append((seg.strip(), verb, t, why))
+    return out
+
+
+def evaluate_shell_event(event, worktree_check=is_worktree_cwd):
+    """[(rule_id, detail), ...] for a Bash/PowerShell PreToolUse event: W1 (detail is the action
+    string) and W2 (detail is (segment, verb, target, reason)). split_top_level splits on a bare
+    newline too and swallows heredoc bodies whole, so a delete on its own line, or one glommed onto
+    a following command by an editor's line breaks, is still seen on its own; a heredoc body's text
+    is never scanned as commands. Not covered: a delete verb that is not the first word of its own
+    segment even so - `bash -c "... ; rm ..."`'s inner `rm` is one more token of the outer `bash`
+    segment, not a segment of its own - or a delete inside `python -c "..."` (os.remove,
+    shutil.rmtree), since neither is a shell command this parser can see; see RULES.md."""
+    hits = []
+    hit = evaluate_dev_server_event(event, worktree_check=worktree_check)
+    if hit is not None:
+        action, _agent_id = hit
+        hits.append(("W1", action))
+    if (event.get("tool_name") or "") in ("Bash", "PowerShell"):
+        cmd = (event.get("tool_input") or {}).get("command") or ""
+        if cmd:
+            for seg, verb, target, reason in find_delete_hits(cmd):
+                hits.append(("W2", (seg, verb, target, reason)))
+    hits.extend(evaluate_write_paths_shell(event))
+    return hits
+
+
+def log_shell_hits(event, hits, ms):
+    os.makedirs(os.path.dirname(HITS_PATH), exist_ok=True)
+    try:
+        if os.path.getsize(HITS_PATH) > LOG_MAX_BYTES:
+            os.replace(HITS_PATH, HITS_PATH + ".1")
+    except OSError:
+        pass
+    ts = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    with open(HITS_PATH, "a", encoding="ascii", newline="\n") as fh:
+        for rid, detail in hits:
+            if rid == "W1":
+                sample = [detail]
+            elif rid == "W2":
+                seg, verb, target, reason = detail
+                sample = [excerpt("%s -> %s: %s" % (verb, target or "(no path)", reason))]
+            elif rid == "W3":
+                seg, verb, raw, bad = detail
+                sample = [excerpt("%s -> %s (resolves outside root: %s)" % (verb, raw, bad))]
+            else:  # W3-unresolved
+                seg, verb, raw = detail
+                sample = [excerpt("%s -> %s (unresolvable, not judged)" % (verb, raw))]
+            fh.write(json.dumps({
+                "ts": ts, "mode": "enforce" if rid in ENFORCE else MODE, "rule": rid,
+                "tool": event.get("tool_name"), "file": None, "whole": None, "n": 1,
+                "lines": [], "sample": sample,
+                "session": event.get("session_id"), "agent": event.get("agent_id"),
+                "ms": ms, "msg": MSG.get(rid, ""),
+            }, ensure_ascii=True) + "\n")
+
+
+def decide_shell(event, hits, enforce=None):
+    """The PreToolUse deny for the hits whose id is enforced, or None. W1 never denies (never in
+    ENFORCE); W2/W3 deny once the PM moves their id into ENFORCE - not done by this hook.
+    W3-unresolved NEVER denies, even if ENFORCE somehow contained that exact string - it is
+    excluded unconditionally, not just by ENFORCE's current (empty) contents."""
+    enforce = ENFORCE if enforce is None else enforce
+    denied = [(rid, detail) for rid, detail in hits if rid in enforce and rid != "W3-unresolved"]
+    if not denied:
+        return None
+    reasons = []
+    for rid, detail in denied:
+        if rid == "W1":
+            reasons.append("W1: %s - %s" % (detail, MSG.get(rid, "")))
+        elif rid == "W2":
+            seg, _verb, target, reason = detail
+            where = target or "(no explicit path)"
+            reasons.append("W2: `%s` -> %s: %s - %s" % (excerpt(seg), where, reason, MSG.get(rid, "")))
+        else:  # W3
+            seg, _verb, raw, bad = detail
+            reasons.append("W3: `%s` -> %s (resolves to %s, outside the allowed roots) - %s"
+                            % (excerpt(seg), raw, bad, MSG.get(rid, "")))
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                   "permissionDecisionReason": " | ".join(reasons)}}
+
+
+# ------------------------------------------------------------------ W3: writes stay inside the root
+
+# "any write outside of the C:\...\Helbreath is rejected" ... "Or in our case, the working directory
+# claude has referenced" (user, 2026-09-28, environment.md sect. 1 / CLAUDE.md). Generalized so it is
+# a straight copy, not a rewrite, if this ever becomes a global hook (see RULES.md sect. 25): the
+# root is read from the environment/hook input, never hard-coded to Helbreath, and the allow-list
+# (user, same day: "Memory folders should be allowed by default", "C:\Users\ShadowEvil\.claude this
+# entire folder should be allowed") is derived from Path.home(), not spelled out either.
+MSYS_DRIVE = re.compile(r"^/([A-Za-z])(/.*)?$")
+SHORT83_SEG = re.compile(r"^[^\\/]{1,8}~\d[^\\/]*$")
+WRITE_VERBS_ALL_POS = {"mkdir", "touch"}
+WRITE_VERBS_LAST_POS = {"cp", "mv", "install", "ln"}
+PS_WRITE_CMDLETS = {
+    "new-item": {"dest_flags": ("-path",), "pos_index": 0},
+    "set-content": {"dest_flags": ("-path", "-filepath"), "pos_index": 0},
+    "add-content": {"dest_flags": ("-path", "-filepath"), "pos_index": 0},
+    "out-file": {"dest_flags": ("-filepath", "-path"), "pos_index": 0},
+    "copy-item": {"dest_flags": ("-destination",), "pos_index": 1},
+    "move-item": {"dest_flags": ("-destination",), "pos_index": 1},
+    "rename-item": {"dest_flags": ("-newname",), "pos_index": 1},
+    "expand-archive": {"dest_flags": ("-destinationpath",), "pos_index": 1},
+}
+REDIRECT_RE = re.compile(r"(\d*)(>>|>)\s*('[^']*'|\"[^\"]*\"|\S+)")
+NULL_TARGETS = {"/dev/null", "nul", "$null"}
+
+
+def w3_root(event):
+    """The project root: CLAUDE_PROJECT_DIR from the hook environment, else the hook input's own
+    `cwd`. Never hard-coded - this is what makes W3 a copy-paste, not a rewrite, for another project
+    or a global hook."""
+    root = os.environ.get("CLAUDE_PROJECT_DIR") or event.get("cwd") or ""
+    return os.path.normpath(root) if root else None
+
+
+def msys_to_windows(p):
+    """An MSYS/Git-Bash path (`/c/Users/...`) as `C:\\Users\\...`; any other path just gets its
+    slashes normalized to backslashes."""
+    if not p:
+        return p
+    p = p.strip()
+    m = MSYS_DRIVE.match(p)
+    if m:
+        rest = (m.group(2) or "").lstrip("/")
+        return m.group(1).upper() + ":\\" + rest.replace("/", "\\")
+    return p.replace("/", "\\")
+
+
+def expand_short_names(path):
+    """path with any existing-ancestor Windows 8.3 short-name segment (SHADOW~1, ...) expanded to
+    its long form via the OS. Only queries the filesystem when a segment looks 8.3-shaped, and only
+    down to the first ancestor that does not exist - nothing not yet on disk can have a short-name
+    alias, so a freshly-typed new file/dir tail is left exactly as written. Fails open per segment:
+    any OS error just keeps that segment as typed."""
+    if not re.match(r"^[A-Za-z]:\\", path):
+        return path
+    parts = [p for p in path[3:].split("\\") if p]
+    if not any(SHORT83_SEG.match(p) for p in parts):
+        return path
+    drive = path[:3]
+    resolved = drive
+    out = []
+    existing = True
+    for part in parts:
+        candidate = resolved + part
+        if existing and os.path.exists(candidate):
+            try:
+                buf = ctypes.create_unicode_buffer(4096)
+                n = ctypes.windll.kernel32.GetLongPathNameW(candidate, buf, 4096)
+                if n and n < 4096:
+                    candidate = buf.value
+                    part = candidate.rsplit("\\", 1)[-1]
+            except Exception:
+                pass
+            resolved = candidate + "\\"
+        else:
+            existing = False
+            resolved = candidate + "\\"
+        out.append(part)
+    return drive + "\\".join(out)
+
+
+def w3_allowed_roots(event):
+    """[project root, home()/.claude] - the two directories a write may land under. Either may be
+    None/unavailable; callers only need at least one to check against."""
+    roots = []
+    root = w3_root(event)
+    if root:
+        roots.append(os.path.normpath(msys_to_windows(root)))
+    try:
+        home_claude = str(Path.home() / ".claude")
+        roots.append(os.path.normpath(home_claude))
+    except Exception:
+        pass
+    return roots
+
+
+def w3_is_inside(root, target):
+    root_n = os.path.normcase(root.rstrip("\\")) + "\\"
+    target_n = os.path.normcase(target.rstrip("\\")) + "\\"
+    return target_n.startswith(root_n)
+
+
+def w3_resolve(raw_target, event):
+    """raw_target resolved to an absolute, short-name-expanded Windows path: MSYS-mapped, joined
+    against the hook input's cwd if relative (also MSYS-mapped), `..` collapsed lexically by
+    os.path.normpath (never touching the filesystem), then short names expanded."""
+    target = msys_to_windows(raw_target.strip().strip('"').strip("'"))
+    if not re.match(r"^[A-Za-z]:\\", target) and not target.startswith("\\\\"):
+        base = msys_to_windows(event.get("cwd") or "")
+        target = os.path.normpath(os.path.join(base, target)) if base else os.path.normpath(target)
+    else:
+        target = os.path.normpath(target)
+    return expand_short_names(target)
+
+
+def w3_violation(raw_target, event):
+    """The resolved path if `raw_target` (as typed) falls outside every allowed root, else None.
+    Purely lexical - no write, no network access."""
+    if not raw_target:
+        return None
+    roots = w3_allowed_roots(event)
+    if not roots:
+        return None
+    target = w3_resolve(raw_target, event)
+    if any(w3_is_inside(r, target) or os.path.normcase(target) == os.path.normcase(r) for r in roots):
+        return None
+    return target
+
+
+def w3_tool_targets(tool, ti):
+    if tool == "NotebookEdit":
+        p = ti.get("notebook_path")
+        return [p] if p else []
+    if tool in ("Write", "Edit", "MultiEdit"):
+        p = ti.get("file_path")
+        return [p] if p else []
+    return []
+
+
+def evaluate_write_path_event(event):
+    """[(raw_target, resolved_bad_path), ...] - W3 over a Write/Edit/MultiEdit/NotebookEdit event."""
+    tool = event.get("tool_name") or ""
+    out = []
+    for t in w3_tool_targets(tool, event.get("tool_input") or {}):
+        bad = w3_violation(t, event)
+        if bad is not None:
+            out.append((t, bad))
+    return out
+
+
+def log_write_path_hits(event, hits, ms):
+    os.makedirs(os.path.dirname(HITS_PATH), exist_ok=True)
+    try:
+        if os.path.getsize(HITS_PATH) > LOG_MAX_BYTES:
+            os.replace(HITS_PATH, HITS_PATH + ".1")
+    except OSError:
+        pass
+    ts = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    with open(HITS_PATH, "a", encoding="ascii", newline="\n") as fh:
+        for raw, bad in hits:
+            fh.write(json.dumps({
+                "ts": ts, "mode": "enforce" if "W3" in ENFORCE else MODE, "rule": "W3",
+                "tool": event.get("tool_name"), "file": None, "whole": None, "n": 1,
+                "lines": [], "sample": [excerpt("%s -> %s" % (raw, bad))],
+                "session": event.get("session_id"), "agent": event.get("agent_id"),
+                "ms": ms, "msg": MSG.get("W3", ""),
+            }, ensure_ascii=True) + "\n")
+
+
+def decide_write_path(event, hits, enforce=None):
+    enforce = ENFORCE if enforce is None else enforce
+    if "W3" not in enforce or not hits:
+        return None
+    reasons = ["W3: `%s` -> %s - %s" % (excerpt(raw), bad, MSG.get("W3", "")) for raw, bad in hits]
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                   "permissionDecisionReason": " | ".join(reasons)}}
+
+
+# PowerShell switch parameters (take no value) seen on the cmdlets in PS_WRITE_CMDLETS. Any OTHER
+# "-Flag" is assumed to consume the next token as ITS value (the common case for a PS parameter,
+# e.g. `-ItemType Directory`) so that value is never mistaken for a positional destination.
+PS_SWITCH_FLAGS = {"-force", "-recurse", "-whatif", "-confirm", "-verbose", "-passthru",
+                    "-noclobber", "-append", "-nonewline", "-directory", "-file"}
+
+
+def ps_write_target(toks):
+    """(dest_token) for a PowerShell write cmdlet invocation, or None. Named -Path/-Destination/...
+    wins; else the cmdlet's own positional destination slot (see PS_WRITE_CMDLETS)."""
+    spec = PS_WRITE_CMDLETS.get(toks[0].lower())
+    if spec is None:
+        return None
+    named = None
+    positionals = []
+    i = 1
+    while i < len(toks):
+        t = toks[i]
+        tl = t.lower()
+        m = re.match(r"^(-[a-z]+):(.+)$", t, re.I)
+        base_flag = (m.group(1).lower() if m else (tl if tl.startswith("-") else None))
+        if base_flag:
+            if base_flag in spec["dest_flags"]:
+                if m:
+                    named = m.group(2)
+                elif i + 1 < len(toks):
+                    named = toks[i + 1]
+                    i += 1
+            elif not m and base_flag not in PS_SWITCH_FLAGS and i + 1 < len(toks) \
+                    and not toks[i + 1].startswith("-"):
+                i += 1  # an unrecognized flag's own value - skip it too, not a positional
+            i += 1
+            continue
+        positionals.append(t)
+        i += 1
+    if named is not None:
+        return named
+    idx = spec["pos_index"]
+    return positionals[idx] if idx < len(positionals) else None
+
+
+def mask_quotes(s):
+    """s with every quoted character (including the quote marks) replaced by 'x', same length -
+    so a regex can be run against it to find only UNQUOTED matches, then re-sliced out of the
+    original s by span (masking never changes any character's position)."""
+    out = list(s)
+    quote = None
+    for i, c in enumerate(s):
+        if quote:
+            if c == quote:
+                quote = None
+            else:
+                out[i] = "x"
+            continue
+        if c in ("'", '"'):
+            quote = c
+            out[i] = "x"
+    return "".join(out)
+
+
+def find_redirects(seg):
+    """[(op, target), ...] for every real, UNQUOTED file redirect in `seg` - `2>&1` fd dups, null
+    targets (/dev/null, NUL, $null), and a `>` that only appears inside a quoted string (an argument
+    to `echo`, say) are all excluded."""
+    out = []
+    masked = mask_quotes(seg)
+    for m in REDIRECT_RE.finditer(masked):
+        op = (m.group(1) or "") + m.group(2)
+        raw = seg[m.start(3):m.end(3)]  # the REAL text at this span, not the masked placeholder
+        if re.match(r"^&\d+$", raw):
+            continue
+        quoted = len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in ("'", '"')
+        t = raw[1:-1] if quoted else raw.rstrip(")]};,")  # an unquoted target's trailing shell
+        # punctuation - `2>/dev/null)` closing a subshell - is never part of the actual filename
+        if t.lower() in NULL_TARGETS:
+            continue
+        out.append((op, t))
+    return out
+
+
+def verb_write_targets(seg):
+    """[(verb, target), ...] for mkdir/touch/cp/mv/install/ln/tee, git worktree add, git clone with
+    an explicit destination, and the PowerShell write cmdlets - every OTHER statically-visible write
+    destination besides a redirect or a delete (find_delete_hits already covers those)."""
+    toks = shell_tokens(seg)
+    if not toks:
+        return []
+    head_l = toks[0].lower()
+    positionals = [t for t in toks[1:] if not t.startswith("-") and not CMD_FLAG.match(t)]
+    out = []
+    if head_l in WRITE_VERBS_ALL_POS:
+        out.extend((toks[0], p) for p in positionals)
+    elif head_l in WRITE_VERBS_LAST_POS:
+        if positionals:
+            out.append((toks[0], positionals[-1]))
+    elif head_l == "tee":
+        out.extend((toks[0], p) for p in positionals)
+    elif head_l == "git":
+        if len(toks) >= 3 and toks[1].lower() == "worktree" and toks[2].lower() == "add":
+            args = [t for t in toks[3:] if not t.startswith("-")]
+            if args:
+                out.append(("git worktree add", args[0]))
+        elif len(toks) >= 2 and toks[1].lower() == "clone":
+            args = [t for t in toks[2:] if not t.startswith("-")]
+            if len(args) >= 2:
+                out.append(("git clone", args[1]))
+    elif head_l in PS_WRITE_CMDLETS:
+        t = ps_write_target(toks)
+        if t is not None:
+            out.append((toks[0], t))
+    return out
+
+
+def find_write_targets(cmd):
+    """[(segment, verb, raw_target), ...] for every statically-visible write destination in `cmd`:
+    redirects, tee, cp/mv/install/ln/mkdir/touch, the PowerShell write cmdlets, `git worktree add`,
+    `git clone` with an explicit destination, and every delete target - ALL of them, via
+    delete_verb_targets, not just find_delete_hits' W2 VIOLATIONS, since a delete W2 considers fully
+    qualified can still resolve outside the project root (a delete is a write too - W2 covers HOW it
+    must be written; W3 covers WHERE). Not covered: files a program writes on its own (MSBuild temp
+    files, pip, git internals) and a write inside `python -c "..."` - see RULES.md."""
+    out = []
+    for seg in split_top_level(cmd):
+        d = delete_verb_targets(seg)
+        if d is not None:
+            verb, targets, _is_recursive = d
+            for t in targets:
+                out.append((seg.strip(), verb, t))
+        for op, tgt in find_redirects(seg):
+            out.append((seg.strip(), op, tgt))
+        for verb, tgt in verb_write_targets(seg):
+            out.append((seg.strip(), verb, tgt))
+    return out
+
+
+def evaluate_write_paths_shell(event):
+    """[(rule_id, detail), ...]: 'W3' (detail is (segment, verb, raw_target, resolved_bad_path)) for
+    a statically-resolvable target outside every allowed root, 'W3-unresolved' (detail is (segment,
+    verb, raw_target), always log-only, NEVER a candidate for ENFORCE regardless of its contents) for
+    a target this parser cannot resolve ($var, a substitution) - W2 already handles an unresolvable
+    delete target, and blocking every $var redirect would be worse than missing some."""
+    hits = []
+    if (event.get("tool_name") or "") not in ("Bash", "PowerShell"):
+        return hits
+    cmd = (event.get("tool_input") or {}).get("command") or ""
+    if not cmd:
+        return hits
+    for seg, verb, raw in find_write_targets(cmd):
+        if VAR_OR_SUBST.search(raw):
+            hits.append(("W3-unresolved", (seg, verb, raw)))
+            continue
+        bad = w3_violation(raw, event)
+        if bad is not None:
+            hits.append(("W3", (seg, verb, raw, bad)))
+    return hits
+
+
+def main_shell():
+    """Hook entry for PreToolUse Bash|PowerShell: W1 (dev servers), W2 (delete paths) and W3 (write
+    paths). W1 is always log-only; W2 and W3 deny when their ids are in ENFORCE.
+    Fails open: any error allows the call and prints nothing."""
+    try:
+        started = time.time()
+        event = json.loads(sys.stdin.read() or "{}")
+        hits = evaluate_shell_event(event)
+        if hits:
+            try:
+                log_shell_hits(event, hits, int((time.time() - started) * 1000))
+            except Exception:
+                pass
+            verdict = decide_shell(event, hits)
             if verdict is not None:
                 sys.stdout.write(json.dumps(verdict, ensure_ascii=True))
                 sys.stdout.flush()
@@ -874,6 +1746,170 @@ CASES = [
     ("C18w", C, "DWORD last_time = 0;\n", True),
     ("C18w", C, "#include <windows.h>\n\nDWORD last_time = 0;\n", False),
     ("C18w", C, "std::uint32_t last_time = 0;\n", False),
+    # C21 must fire: a body sharing its control header's line
+    ("C21", C, "bool f()\n{\n\tif (ptr == nullptr) return false;\n}\n", True),
+    ("C21", C, "void f()\n{\n\tif (x) { y(); }\n}\n", True),
+    ("C21", C, "void f()\n{\n\tif (a)\n\t\tg();\n\telse return;\n}\n", True),
+    ("C21", C, "void f()\n{\n\tif (a) {\n\t\tg();\n\t} else h();\n}\n", True),
+    ("C21", C, "void f()\n{\n\tif (a)\n\t\tg();\n\telse if (b) h();\n}\n", True),
+    ("C21", C, "void f()\n{\n\tfor (auto& e : v) g(e);\n}\n", True),
+    ("C21", C, "void f()\n{\n\twhile (running) tick();\n}\n", True),
+    ("C21", C, "void f()\n{\n\tfor (;;) tick();\n}\n", True),
+    ("C21", C, "void f()\n{\n\tif (a &&\n\t\tb) return;\n}\n", True),
+    ("C21", C, "void f()\n{\n\tif constexpr (k) g();\n}\n", True),
+    ("C21", C, "auto f = [&](int x) { if (x) return 1; return 0; };\n", True),
+    # C21 must not fire
+    ("C21", C, "void f()\n{\n\t// if (x) return; while (y) z();\n\tg();\n}\n", False),
+    ("C21", C, "void f()\n{\n\tlog::info(\"if (x) return; else y(); for (;;) z();\");\n}\n", False),
+    ("C21", C, "#if DEF_X\n#define GUARD(x) if (!(x)) return false;\n#endif\n", False),
+    ("C21", C, "#define GUARD(x) \\\n\tif (!(x)) return false;\n", False),
+    ("C21", C, "void f()\n{\n\tfor (;\n\t\t;\n\t\t)\n\t\ttick();\n}\n", False),
+    ("C21", C, "void f()\n{\n\tfor (int i = 0;\n\t\ti < n;\n\t\t++i)\n\t{\n\t\tg(i);\n\t}\n}\n", False),
+    ("C21", C, "auto f = [&](int x) { return x; };\n", False),
+    ("C21", C, "void f()\n{\n\tdo\n\t{\n\t\tg();\n\t} while (x);\n}\n", False),
+    ("C21", C, "void f()\n{\n\tif (a)\n\t\tg();\n\telse if (b)\n\t\th();\n\telse\n\t\tk();\n}\n", False),
+    ("C21", C, "void f()\n{\n\tif (x) {\n\t\ty();\n\t} else {\n\t\tz();\n\t}\n}\n", False),
+    ("C21", C, "void f()\n{\n\twhile (poll());\n\tfor (;;) {}\n}\n", False),
+    ("C21", C, "void f()\n{\n\tif (std::any_of(v.begin(), v.end(), [](int e) { return e > 0; }))\n\t\tg();\n}\n",
+     False),
+    ("C21", C, "void f()\n{\n\tif (x) [[likely]]\n\t\tg();\n\tstd::enable_if_t<b> m_while = e_for(a);\n}\n", False),
+]
+
+# W1 cases: (tool, agent_id, cwd is a worktree, command, must fire)
+DEV_SERVER_CASES = [
+    ("Bash", "a1", False, "powershell -File src/tools/scripts/dev_servers.ps1", True),
+    ("PowerShell", "a1", False, "Stop-Process -Name worldserver -Force", True),
+    ("Bash", "a1", False, "taskkill /F /IM loginserver.exe", True),
+    ("PowerShell", "a1", False, "Start-Process bin\\server\\worldserver.exe", True),
+    ("Bash", "a1", False, "& 'bin/server/loginserver.exe'", True),
+    ("Bash", None, False, "powershell -File src/tools/scripts/dev_servers.ps1", False),  # the PM may
+    ("PowerShell", "a1", True, "Stop-Process -Name worldserver -Force", False),  # its own worktree
+    ("Bash", "a1", False, "pwsh src/tools/scripts/world_boot_verify.ps1", False),
+    ("Bash", "a1", False, "pwsh src/tools/scripts/world_self_test_verify.ps1", False),
+    ("Bash", "a1", False, "pwsh src/tools/scripts/handoff_verify.ps1", False),
+    ("Bash", "a1", False, "cat bin/server/supervisor.log", False),
+    ("Bash", "a1", False, "cat bin/server/supervisor.pid", False),
+    ("PowerShell", "a1", False, "Get-Process worldserver", False),
+    ("Bash", "a1", False, 'grep -rn "worldserver" src/tools/scripts/dev_servers.ps1', False),
+    ("Write", "a1", False, "Stop-Process -Name worldserver", False),  # not a shell tool at all
+    ("Bash", "a1", False, "", False),  # no command
+    # audit fix, 2026-09-28: reading/hashing/copying the exe is not launching it
+    ("Bash", "a1", False, "Get-Item bin/server/worldserver.exe", False),
+    ("Bash", "a1", False, "ls bin/server/worldserver.exe", False),
+    ("Bash", "a1", False, "md5sum bin/server/worldserver.exe", False),
+    ("PowerShell", "a1", False, "Get-FileHash bin/server/worldserver.exe", False),
+    ("Bash", "a1", False, "cp bin/server/worldserver.exe D:\\backup\\", False),
+    ("Bash", "a1", False, "sed -n '1p' bin/server/worldserver.exe", False),
+    ("PowerShell", "a1", False, "Start-Process -FilePath bin\\server\\worldserver.exe", True),
+]
+
+FQP = "/c/Users/ShadowEvil/source/Helbreath-SDL/Helbreath"
+FQW = "C:\\Users\\ShadowEvil\\source\\Helbreath-SDL\\Helbreath"
+
+# W2 cases: (command, must fire)
+DELETE_CASES = [
+    ("rm -rf build", True),                                             # relative
+    ("rm -rf $HOME/tmp", True),                                         # bare $VAR
+    ("rm -rf ${TMPDIR}/x", True),                                       # ${...}
+    ("Remove-Item $env:TEMP\\foo", True),                               # $env:
+    ("del %TEMP%\\foo.txt", True),                                      # %VAR%
+    ("rm -rf ~/cache", True),                                           # ~
+    ("rm -rf $(pwd)/build", True),                                      # $(...)
+    ("rm -rf `pwd`/build", True),                                       # backtick
+    ("Remove-Item 'C:\\Users\\Shadow*\\data\\x.db'", True),             # wildcard in a directory segment
+    ("rm -f " + FQP + "/probe*/x", True),                               # wildcard in a directory segment
+    ("Get-ChildItem C:\\temp | Remove-Item", True),                     # pipe-fed, no explicit path
+    ("find /tmp -name '*.bak' -delete", True),                          # find -delete
+    ("find /tmp -name '*.bak' -exec rm {} \\;", True),                  # find -exec rm
+    ("rm -rf " + FQP + "/build ./stray", True),                         # multi-target, one relative
+    ("Remove-Item .\\build -Recurse -Force", True),                     # relative (PowerShell)
+    ("rmdir build/tmp", True),                                          # relative (bash rmdir)
+    ("del build\\output.log", True),                                    # relative (PowerShell alias)
+    ("rm -rf " + FQP + "/probe/*.db", True),                            # wildcard + recursive
+    ("Remove-Item -Recurse '" + FQW + "\\probe\\*.log'", True),         # wildcard + -Recurse
+    ("del /s " + FQW + "\\probe\\*.log", True),                         # wildcard + /s
+    ("rd /s " + FQW + "\\probe\\*", True),                              # wildcard on rd (recursive too)
+    ("rd " + FQW + "\\build\\*", True),                                 # wildcard on rd, not even recursive
+    ("git rm -f " + FQP + "/foo.txt", False),                           # git rm is exempt
+    ("git rm --cached foo.txt", False),                                 # git rm is exempt
+    ('echo "rm -rf /tmp"', False),                                      # rm only inside a quoted string
+    ('grep -n "rm -rf" src/foo.cpp', False),                            # rm only inside a quoted string
+    ("sed -n '/rm -rf/p' file.txt", False),                             # rm only inside a quoted string
+    ("Remove-ItemProperty -Path HKCU:\\Software\\Foo -Name Bar", False),  # a different cmdlet
+    ("Remove-Variable -Name tempVar", False),                           # a different cmdlet
+    ("custom-rmdir-wrapper.sh /tmp/x", False),                          # rmdir is part of a longer word
+    ("rm -rf " + FQP + "/build/tmp", False),                            # fully qualified (posix)
+    ("Remove-Item -Recurse -Force " + FQW + "\\build\\tmp", False),     # fully qualified, recursive but no wildcard
+    ("powershell -File src/tools/scripts/backup.ps1 purge -Set all", False),  # no delete verb typed
+    ("pwsh src/tools/scripts/world_boot_verify.ps1", False),            # no delete verb typed
+    ("Remove-Item '\\\\server\\share\\build' -Recurse", False),         # fully qualified UNC path
+    ("rm -f " + FQP + "/working/.claude-working/probe/*.db", False),    # wildcard confined to the file name
+    ("Remove-Item '" + FQW + "\\working\\.claude-working\\probe\\*.log'", False),  # wildcard, file name only
+    ("", False),                                                        # no command
+    # newline-separated commands: a following line must not be swept in as a fake target
+    ('rm -rf "' + FQP + '/working/.claude-working/server/selftest"\nls "' + FQP + '/working"', False),
+    ("rm -rf build\nls .", True),                                       # still catches the relative rm
+    ('cd "' + FQW + '" && rmdir /s /q "working\\.claude-working\\client" 2>nul; '
+     'rm -rf "working/.claude-working/client" 2>/dev/null', True),      # relative targets on both halves
+    # redirections are not delete targets
+    ("rm -rf " + FQP + "/build/tmp 2>/dev/null", False),
+    ("rmdir /s /q " + FQW + "\\build\\tmp 2>nul", False),
+    # a heredoc body is data, never scanned as commands
+    ("cat <<'EOF'\nrm -rf /tmp\nEOF", False),
+    ("python - <<'EOF'\nimport os\nos.remove('x')\nEOF\nrm -rf build", True),  # but the trailing rm still fires
+    # audit fix, 2026-09-28: a LEADING ~ is a home reference; SHADOW~1 (an 8.3 short name) is not
+    ('rm -f "/c/Users/SHADOW~1/AppData/Local/Temp/x.txt"', False),
+    ("rm -rf ~", True),
+    ("rm -rf ~root/data", True),
+    # audit fix, 2026-09-28: a delete nested in a PowerShell block or scriptblock must still be seen
+    ("if ($true) { Remove-Item build\\x -Recurse -Force }", True),
+    ("foreach ($f in $files) { Remove-Item $f }", True),
+    ("Move-Item a b; if ((Get-ChildItem .backups -Force | Measure-Object).Count -eq 0) "
+     "{ Remove-Item .backups }", True),
+    ("if ($true) { Write-Host 'no delete here' }", False),  # a block with no delete stays quiet
+]
+
+W3_ROOT = FQW  # C:\Users\ShadowEvil\source\Helbreath-SDL\Helbreath
+
+# W3 tool cases: (tool, tool_input, must fire)
+W3_TOOL_CASES = [
+    ("Write", {"file_path": W3_ROOT + "\\working\\.claude-working\\pm\\x.md"}, False),
+    ("Edit", {"file_path": W3_ROOT + "\\CLAUDE.md"}, False),
+    ("Write", {"file_path": "C:\\snap-f1\\x.md"}, True),
+    ("Write", {"file_path": "C:\\Users\\SHADOW~1\\AppData\\Local\\Temp\\x.md"}, True),
+    ("NotebookEdit", {"notebook_path": "C:\\Users\\ShadowEvil\\.claude\\projects\\foo\\memory\\x.ipynb"}, False),
+    ("NotebookEdit", {"notebook_path": "C:\\Users\\ShadowEvil\\.claude\\hooks\\x.ipynb"}, False),  # whole .claude/
+    ("MultiEdit", {"file_path": W3_ROOT + "\\src\\shared\\x.h"}, False),
+    ("Write", {"file_path": "src\\client\\x.cpp"}, False),  # relative, resolves under cwd==root
+]
+
+# W3 shell cases: (command, must fire)
+W3_SHELL_CASES = [
+    ("mkdir " + W3_ROOT + "\\working\\newdir", False),          # under working/, absolute
+    ("mkdir working\\newdir", False),                            # under working/, relative to cwd==root
+    ("mkdir /c/SHADOW~1", True),
+    ("echo x > C:\\x.txt", True),
+    ("echo x > /dev/null", False),
+    ("echo x 2>$null", False),
+    ("echo x 2>&1", False),
+    ("(echo x) 2>/dev/null)", False),  # audit finding, 2026-09-28: a subshell's trailing ) is not part of the target
+    ('echo "> C:\\x" > ' + W3_ROOT + '\\working\\.claude-working\\pm\\safe.txt', False),
+    ("cp " + W3_ROOT + "\\working\\a C:\\tmp\\b", True),
+    ("cp C:\\tmp\\a " + W3_ROOT + "\\working\\.claude-working\\pm\\b", False),  # INTO the root
+    ("New-Item -ItemType Directory C:\\foo", True),
+    ("Copy-Item x -Destination D:\\y", True),
+    ("Out-File -FilePath ..\\..\\x.txt", True),                  # climbs above the root
+    ("git worktree add .claude/worktrees/x", False),
+    ("git worktree add ../outside", True),
+    ("rm -rf /c/snap-f1", True),                                 # a fully-qualified (W2-clean) delete, outside root
+    ("rm -rf " + W3_ROOT.replace("C:\\", "/c/").replace("\\", "/") + "/working/.claude-working/pm/x", False),
+    ("cat C:\\x", False),
+    ("Get-Content C:\\x", False),
+    ("powershell -File src/tools/scripts/backup.ps1 purge -Set all", False),
+    ("& \"C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\MSBuild\\Current\\Bin\\MSBuild.exe\" "
+     "helbreath.slnx /p:Configuration=Debug", False),
+    ("Write-Host \"writing to $env:TEMP\\x.txt now\" > " + W3_ROOT + "\\working\\.claude-working\\pm\\log.txt",
+     False),  # the redirect target is fine; the $env: text is just an echoed string, not a redirect
 ]
 
 
@@ -902,6 +1938,15 @@ def self_test():
     _src, hits = evaluate_event(ev, offline=True)
     if not any(r == "C18s" and f[0][0] == 1 for r, f in hits):
         failures.append("snippet edit missed an added line")
+    # C21: a kept one-line if is not the edit's; an added one is
+    ev["tool_input"].update(old_string="if (a) return;\nint b = 0;", new_string="if (a) return;\nint b = 1;")
+    _src, hits = evaluate_event(ev, offline=True)
+    if any(r == "C21" for r, _ in hits):
+        failures.append("C21: snippet edit flagged a kept line")
+    ev["tool_input"]["new_string"] = "if (a) return;\nif (b) return;"
+    _src, hits = evaluate_event(ev, offline=True)
+    if not any(r == "C21" and [ln for ln, _ in f] == [1] for r, f in hits):
+        failures.append("C21: snippet edit missed an added line, or flagged the kept one")
     # paths: vendored, scratch and non-C++ files are not ours
     for p in ("C:/r/Helbreath/external/hba/include/a.h", "C:/r/Helbreath/working/.claude-working/x.cpp",
               "C:/r/Helbreath/src/tools/scripts/a.py", "C:/r/Helbreath/reference/original/src/client/a.cpp"):
@@ -928,11 +1973,97 @@ def self_test():
             json.dumps(verdict, ensure_ascii=True).encode("ascii")
         except UnicodeEncodeError:
             failures.append("deny output is not ASCII")
-    if decide(src, hits, enforce=frozenset({"C2"})) is not None or decide(src, hits) is not None:
+    if decide(src, hits, enforce=frozenset({"C2"})) is not None or \
+            decide(src, hits, enforce=frozenset()) is not None:
         failures.append("a log-only id denied")
-    if ENFORCE:
-        failures.append("ENFORCE is not empty; enforcing is the user's call")
-    print("self-test: %d cases, %d rules, %d failure(s)" % (len(CASES), len(ids), len(failures)))
+    # only the ids the USER chose to enforce (W2 and W3, 2026-09-28); an agent never widens this
+    if not ENFORCE <= frozenset({"W2", "W3"}):
+        failures.append("ENFORCE holds an id the user did not choose to enforce")
+    # W1: a sub-agent (agent_id set) outside its own worktree, controlling the dev servers
+    if "W1" not in MSG:
+        failures.append("W1 has no message")
+    for tool, agent_id, in_worktree, cmd, want in DEV_SERVER_CASES:
+        ev2 = {"tool_name": tool, "agent_id": agent_id, "cwd": "C:/repo", "tool_input": {"command": cmd}}
+        got = evaluate_dev_server_event(ev2, worktree_check=lambda c, w=in_worktree: w) is not None
+        if got != want:
+            failures.append("W1 must %s: tool=%s agent=%r wt=%s cmd=%r"
+                             % ("fire" if want else "not fire", tool, agent_id, in_worktree, cmd[:70]))
+    if not any(c[4] for c in DEV_SERVER_CASES) or not any(not c[4] for c in DEV_SERVER_CASES):
+        failures.append("W1 lacks a must-fire or must-not-fire case")
+    # W2: delete by fully qualified path only
+    if "W2" not in MSG:
+        failures.append("W2 has no message")
+    for cmd, want in DELETE_CASES:
+        got = bool(find_delete_hits(cmd))
+        if got != want:
+            failures.append("W2 must %s: %r" % ("fire" if want else "not fire", cmd[:90]))
+    if not any(c[1] for c in DELETE_CASES) or not any(not c[1] for c in DELETE_CASES):
+        failures.append("W2 lacks a must-fire or must-not-fire case")
+    # W2 is structured to be enforce-ready: decide_shell denies once its id is passed in enforce,
+    # without this file ever adding it to the real ENFORCE set
+    ev3 = {"tool_name": "Bash", "session_id": "s1", "tool_input": {"command": "rm -rf build"}}
+    hits3 = evaluate_shell_event(ev3)
+    verdict3 = decide_shell(ev3, hits3, enforce=frozenset({"W2"}))
+    out3 = (verdict3 or {}).get("hookSpecificOutput", {})
+    if out3.get("permissionDecision") != "deny" or "W2" not in out3.get("permissionDecisionReason", ""):
+        failures.append("W2 did not deny when enforced")
+    else:
+        try:
+            json.dumps(verdict3, ensure_ascii=True).encode("ascii")
+        except UnicodeEncodeError:
+            failures.append("W2 deny output is not ASCII")
+    if decide_shell(ev3, hits3, enforce=frozenset()) is not None:
+        failures.append("W2 denied while log-only (not in ENFORCE)")
+    # W3: writes/deletes stay inside the project root (cwd stands in for CLAUDE_PROJECT_DIR here)
+    if "W3" not in MSG or "W3-unresolved" not in MSG:
+        failures.append("W3 missing a message")
+    for tool, ti, want in W3_TOOL_CASES:
+        ev4 = {"tool_name": tool, "cwd": W3_ROOT, "tool_input": ti}
+        got = bool(evaluate_write_path_event(ev4))
+        if got != want:
+            failures.append("W3 (tool) must %s: %s %r" % ("fire" if want else "not fire", tool, ti))
+    if not any(c[2] for c in W3_TOOL_CASES) or not any(not c[2] for c in W3_TOOL_CASES):
+        failures.append("W3 (tool) lacks a must-fire or must-not-fire case")
+    for cmd, want in W3_SHELL_CASES:
+        ev5 = {"tool_name": "Bash", "cwd": W3_ROOT, "tool_input": {"command": cmd}}
+        got = any(r == "W3" for r, _ in evaluate_write_paths_shell(ev5))
+        if got != want:
+            failures.append("W3 (shell) must %s: %r" % ("fire" if want else "not fire", cmd[:90]))
+    if not any(c[1] for c in W3_SHELL_CASES) or not any(not c[1] for c in W3_SHELL_CASES):
+        failures.append("W3 (shell) lacks a must-fire or must-not-fire case")
+    # a $variable target is logged as W3-unresolved, never as a W3 violation, never enforceable
+    ev6 = {"tool_name": "Bash", "cwd": W3_ROOT, "tool_input": {"command": "echo x > $DEST/out.txt"}}
+    hits6 = evaluate_write_paths_shell(ev6)
+    if not any(r == "W3-unresolved" for r, _ in hits6) or any(r == "W3" for r, _ in hits6):
+        failures.append("W3: a $variable target was not logged as W3-unresolved")
+    if decide_shell(ev6, hits6, enforce=frozenset({"W3-unresolved", "W3"})) is not None:
+        failures.append("W3-unresolved denied even though it must never be enforceable")
+    # W3 (shell) is structured to be enforce-ready
+    ev7 = {"tool_name": "Bash", "cwd": W3_ROOT, "tool_input": {"command": "echo x > C:\\x.txt"}}
+    hits7 = evaluate_write_paths_shell(ev7)
+    verdict7 = decide_shell(ev7, hits7, enforce=frozenset({"W3"}))
+    out7 = (verdict7 or {}).get("hookSpecificOutput", {})
+    if out7.get("permissionDecision") != "deny" or "W3" not in out7.get("permissionDecisionReason", ""):
+        failures.append("W3 (shell) did not deny when enforced")
+    if decide_shell(ev7, hits7, enforce=frozenset()) is not None:
+        failures.append("W3 (shell) denied while log-only (not in ENFORCE)")
+    # W3 (tool) is structured to be enforce-ready, and combine_deny merges it with a std-rules deny
+    # on the SAME Write/Edit/MultiEdit/NotebookEdit call rather than one silently overwriting the other
+    ev8 = {"tool_name": "Write", "cwd": W3_ROOT, "tool_input": {"file_path": "C:\\snap-f1\\x.md"}}
+    w3_hits8 = evaluate_write_path_event(ev8)
+    verdict8 = decide_write_path(ev8, w3_hits8, enforce=frozenset({"W3"}))
+    out8 = (verdict8 or {}).get("hookSpecificOutput", {})
+    if out8.get("permissionDecision") != "deny" or "W3" not in out8.get("permissionDecisionReason", ""):
+        failures.append("W3 (tool) did not deny when enforced")
+    src9 = Source("short a = 0;\n", C, None, True, "Write")
+    verdict9 = decide(src9, [("C18s", [(0, "short a = 0;")])], enforce=frozenset({"C18s"}))
+    combined = combine_deny(verdict9, verdict8)
+    combo_reason = (combined or {}).get("hookSpecificOutput", {}).get("permissionDecisionReason", "")
+    if "C18s" not in combo_reason or "W3" not in combo_reason:
+        failures.append("combine_deny did not merge a std-rules deny with a W3 (tool) deny")
+    print("self-test: %d cases, %d rules, %d failure(s)"
+          % (len(CASES) + len(DEV_SERVER_CASES) + len(DELETE_CASES) + len(W3_TOOL_CASES) + len(W3_SHELL_CASES),
+             len(ids) + 3, len(failures)))
     for f in failures:
         print("  FAIL " + f.encode("ascii", "backslashreplace").decode("ascii"))
     return 0 if not failures else 1

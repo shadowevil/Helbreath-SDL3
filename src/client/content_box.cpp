@@ -18,6 +18,8 @@
 
 namespace hb::client
 {
+	// This file implements free functions only (no class owns content-box drawing), so its file-local
+	// constants and helpers share ONE anonymous namespace rather than one per section.
 	namespace
 	{
 
@@ -113,6 +115,33 @@ namespace hb::client
 			button = rect{ornament.x + recess_x - button_w / 2, ornament.y + recess_y - button_h / 2, button_w,
 			              button_h};
 		}
+
+		// Horizontal inset of a `radius`-px rounded corner at `row` rows in from the top/bottom edge (a quarter
+		// circle): 0 along the straight edges, growing to `radius` at the very corner.
+		int rounded_corner_inset(int row, int radius)
+		{
+			const int up = radius - row; // vertical distance from the arc centre (1..radius)
+			const double chord = std::sqrt(static_cast<double>(radius * radius - up * up));
+			return radius - static_cast<int>(std::lround(chord));
+		}
+
+		// the hint tooltip's chrome, matching the item tooltip's (inventory_panel draws the same backing/border)
+		constexpr int hint_pad_x = 8;
+		constexpr int hint_pad_y = 6;
+		constexpr int hint_wrap_width = 210;   // wrap column: wide enough for a sentence, narrow enough to scan
+		constexpr int hint_cursor_offset = 16; // offset from the cursor so the pointer never covers the text
+		constexpr int hint_corner_radius = 4;
+		constexpr color hint_fill_color{18, 16, 15, 230};
+		constexpr color hint_border_color{150, 138, 116, 245};
+		constexpr color hint_text_color{206, 202, 196, 255};
+
+		// gap between a label's text and the marker flagging it as having a hover hint - tight, so the marker
+		// reads as attached to the word rather than as a separate item in the row
+		constexpr int hint_marker_gap = 2;
+
+		// Anything at or below this is not a scale anything can be drawn through; treat it as a caller error and
+		// map through 1.0 rather than dividing by it.
+		constexpr float min_overlay_scale = 0.001f;
 
 	} // namespace
 
@@ -378,10 +407,8 @@ namespace hb::client
 		constexpr int text_margin = 6; // breathing room inside the parchment band
 		const int avail = std::max(1, area.width - 2 * cap_inset - text_margin);
 
-		// The scale scope this is drawn inside, read off the renderer (as draw_hint_tooltip does) rather than
-		// recomputed from the settings, so a window that opts OUT of the UI scale resolves to 1.0 instead of a
-		// scale it never applied. At scope_scale the lookup below lands on the SAME pinned entry
-		// screen_context hands out, so the common case bakes nothing.
+		// Read off the renderer's active scope rather than recomputed from settings, so a window opted OUT of
+		// the UI scale resolves to 1.0 instead of a scale it never applied.
 		const float scope_scale = target.active_ui_scale();
 		int text_w = 0;
 		int line_height = 0;
@@ -396,11 +423,8 @@ namespace hb::client
 		const float line_h = static_cast<float>(line_height) * scale;
 		const float tx = static_cast<float>(area.x) + (static_cast<float>(area.width) - draw_w) / 2.0f;
 		const float ty = static_cast<float>(band_cy) - line_h / 2.0f;
-		// A shrunk title is POST-SCALED, so it lands at the scope's density TIMES the shrink - a density no
-		// pinned face is baked at, and a NEAREST-sampled atlas resamples the whole difference. Both factors
-		// belong in the chain, which is why the draw resolves its own atlas. Unshrunk (scale 1) this is the
-		// same lookup the measure just made. font_cache reports LOGICAL metrics, so the shrink ratio and the
-		// centring above hold whichever atlas backs the glyphs.
+		// A shrunk title is post-scaled (density * shrink), a density no pinned face is baked at - resolve the
+		// draw atlas here rather than reuse the measure atlas, so a shrunk title is not nearest-sampled.
 		font& draw_font = fonts.at(font_face::title, title_height, scope_scale * scale);
 		if (scale < 0.999f)
 		{
@@ -484,11 +508,8 @@ namespace hb::client
 		const int mid_w = dest.width - lw - rw;
 		const int mid_h = dest.height - th - bh;
 
-		// Draw OUTWARD-IN, each band extended one px under the piece that covers it, exactly as
-		// draw_three_slice_h does: centre first (tucked under all four edges), then the edges (tucked under
-		// the corners), then the corners on top. Without it a sub-pixel rounding at any join lets the
-		// backdrop show through as a hairline, and unlike the 3-slice this had NO margin at all - so it
-		// seamed even at window scales where the tabs looked clean.
+		// Draw outward-in (centre, then edges, then corners on top), each band extended one px under the piece
+		// that covers it, as draw_three_slice_h does - otherwise sub-pixel rounding at a join shows a hairline.
 		constexpr int slice_underlap = 1;
 		constexpr int slice_underlap_both = slice_underlap * 2; // one px at each end of a tiled band
 		if (mid_w > 0 && mid_h > 0)
@@ -517,38 +538,6 @@ namespace hb::client
 	//-----------------------------------------------------------------------------
 	// rounded chrome + the shared hover hint
 	//-----------------------------------------------------------------------------
-
-	namespace
-	{
-
-		// Horizontal inset of a `radius`-px rounded corner at `row` rows in from the top/bottom edge (a quarter
-		// circle): 0 along the straight edges, growing to `radius` at the very corner.
-		int rounded_corner_inset(int row, int radius)
-		{
-			const int up = radius - row; // vertical distance from the arc centre (1..radius)
-			const double chord = std::sqrt(static_cast<double>(radius * radius - up * up));
-			return radius - static_cast<int>(std::lround(chord));
-		}
-
-		// the hint tooltip's chrome, matching the item tooltip's (inventory_panel draws the same backing/border)
-		constexpr int hint_pad_x = 8;
-		constexpr int hint_pad_y = 6;
-		constexpr int hint_wrap_width = 210;   // wrap column: wide enough for a sentence, narrow enough to scan
-		constexpr int hint_cursor_offset = 16; // offset from the cursor so the pointer never covers the text
-		constexpr int hint_corner_radius = 4;
-		constexpr color hint_fill_color{18, 16, 15, 230};
-		constexpr color hint_border_color{150, 138, 116, 245};
-		constexpr color hint_text_color{206, 202, 196, 255};
-
-		// gap between a label's text and the marker flagging it as having a hover hint - tight, so the marker
-		// reads as attached to the word rather than as a separate item in the row
-		constexpr int hint_marker_gap = 2;
-
-		// Anything at or below this is not a scale anything can be drawn through; treat it as a caller error and
-		// map through 1.0 rather than dividing by it.
-		constexpr float min_overlay_scale = 0.001f;
-
-	} // namespace
 
 	void fill_rounded_rect(renderer& target, const rect& area, int radius, const color& fill)
 	{
@@ -636,13 +625,10 @@ namespace hb::client
 			return;
 		}
 
-		// THE TWO BOUNDING RAYS, and a half-plane test instead of an atan2 per pixel. Screen space has y
-		// growing DOWNWARD, so cross(u, v) = u.x*v.y - u.y*v.x is positive exactly when v is CLOCKWISE of u -
-		// which is the direction a clock hand turns on screen, so the test needs no sign flip.
-		//
-		// The start ray is straight up, (0, -1), and its cross against a point collapses to the point's own x.
-		// The end ray is the hand's current heading. Up to a half turn the wedge is the INTERSECTION of the
-		// two half planes; past it the wedge is reflex and becomes their UNION - one bool, not a second path.
+		// A half-plane test against the two bounding rays instead of an atan2 per pixel: cross(u, v) > 0 means v
+		// is clockwise of u in screen space (y down), matching hand direction with no sign flip. Up to a half
+		// turn the wedge is the intersection of the start-ray and hand-ray half-planes; past it (reflex) it is
+		// their union.
 		const double angle = swept * two_pi;
 		const double hand_x = std::sin(angle);
 		const double hand_y = -std::cos(angle);

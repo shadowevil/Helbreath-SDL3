@@ -9,12 +9,9 @@ namespace hb::client
 
 	struct screen_context;
 
-	// The "You have died" window, shown the moment the local player is killed. It is a NORMAL-tier (not modal)
-	// window on purpose: the player can still open Settings to switch character / log out while dead, so this must
-	// not swallow the rest of the UI. It is movable (the base handles dragging) but has NO close button and ignores
-	// Escape / right-click, so the only ways to clear it are the Revive button or leaving the world (which
-	// auto-revives at the next login). The Revive action is a caller-supplied callback - the in-game screen sends
-	// the revive request; the server's warp home closes this window.
+	// The "You have died" window, shown the moment the local player is killed. NORMAL-tier (not modal) so
+	// Settings stays reachable while dead; movable but has no close button and ignores Escape / right-click, so
+	// only the Revive button or leaving the world clears it.
 	class revive_dialog : public dialog
 	{
 	public:
@@ -36,6 +33,18 @@ namespace hb::client
 #endif
 
 	private:
+		static constexpr int view_height = 480; // the UI view is 480 tall; the window centres vertically in it
+		static constexpr int panel_width = 240;
+		static constexpr int panel_height = 120;
+		// the scroll content height: kept comfortably UNDER the panel's interior viewport so the scroll_view
+		// never reports overflow (no scrollbar). content_rect is always the viewport, so the button bottom-anchors.
+		static constexpr int content_region_height = panel_height - 44;
+		static constexpr int line_gap = 2;       // extra px between wrapped message lines
+		static constexpr int message_top_pad = 8;
+		static constexpr int revive_btn_w = 74;  // kit_btn_l
+		static constexpr int revive_btn_h = 17;
+		static constexpr int btn_bottom_pad = 8;
+
 		std::function<void()> m_on_revive;
 		rect m_revive_rect{};
 		bool m_revive_hover = false;

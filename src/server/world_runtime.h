@@ -2,20 +2,14 @@
 
 #include "chat_log.h"
 #include "combat_config.h"
-#include "creature_service.h"
-#include "dialogue_service.h"
-#include "item_service.h"
 #include "leveling.h"
-#include "map_service.h"
 #include "npc.h"
 #include "pending_entries.h"
-#include "shop_service.h"
-#include "sky_service.h"
-#include "spell_service.h"
-#include "spell_shop_service.h"
+#include "server_services.h"
 
 #include "shared/db/database.h"
 #include "shared/game/damage.h"
+#include "shared/game/item.h"
 #include "shared/game/player.h"
 #include "shared/game/relationship.h"
 #include "shared/game/spell.h"
@@ -27,11 +21,14 @@
 #include "shared/util/rng.h"
 #include "shared/util/unix_time.h"
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -162,6 +159,145 @@ namespace hb::server
 			const hb::shared::net::preload_request& request, double now);
 
 	private:
+		// --- tick / loop timing tunables (relocated from file scope in world_runtime.cpp) ---
+		static constexpr std::chrono::milliseconds tick_interval{50};        // simulation cadence (~20 TPS; scaffolding)
+		static constexpr std::chrono::milliseconds network_poll_interval{2}; // IO polled far faster than the sim ticks
+		static constexpr int max_accepts_per_tick = 8;           // new game connections accepted per tick
+		static constexpr double max_advance_step_seconds = 1.0;  // clamp on one sim step's delta after a stall/break
+		static constexpr double world_save_interval_seconds = 240.0; // periodic full-world flush to the database
+		static constexpr double loop_hitch_warn_seconds = 0.05;  // a tick running this far behind its own clock logs a hitch (see decisions/server-tuning.md)
+
+		// --- movement anti-speedhack budget ---
+		static constexpr double min_move_interval_seconds = 0.18; // sustained-rate floor between two accepted steps
+		// Token-bucket allowance ahead of real time: banked step floors a bunched arrival (server hitch,
+		// network stall) may spend instead of being refused (see decisions/server-tuning.md).
+		static constexpr double move_burst_steps = 2.0;
+
+		// --- area of interest / npc activation ---
+		static constexpr double hunger_percent_divisor = 100.0; // percent-of-max-hunger -> hunger points
+		static constexpr double regen_interval_cut_limit = 0.90; // hard ceiling on a passive-regen interval cut
+		static constexpr int aoi_radius_tiles = 20;        // entity streaming radius, Chebyshev tiles
+		static constexpr int object_aoi_radius_tiles = 30; // static-object streaming radius (client overhang margin)
+		static constexpr int npc_activation_radius_tiles = aoi_radius_tiles + 4; // npcs only think this close to a player
+		static constexpr double npc_decision_interval_seconds = 0.5;
+		static constexpr int npc_wander_goal_attempts = 8;      // tries to find a passable wander tile before idling
+		static constexpr int creature_spawn_tile_attempts = 12; // tries to place a fresh spawn before the anchor
+		static constexpr int npc_spawn_search_radius = 4;       // search radius if the anchor rect is blocked
+		// Ring-search radius shared by every player-placement path (world entry, warp, teleport, revive,
+		// recall) (see decisions/server-tuning.md).
+		static constexpr int tile_recovery_radius_tiles = 30;
+
+		// --- creature wander / respawn / ground-item sweep cadence ---
+		static constexpr double creature_wander_stay_chance = 0.25;
+		static constexpr double respawn_check_interval_seconds = 0.5;
+		static constexpr int respawn_jitter_ms = 3000;
+		static constexpr double ground_despawn_check_interval_seconds = 1.0;
+
+		// --- inventory panel layout (wire-facing pickup placement) ---
+		static constexpr int inventory_center_x = 157; // approx. centre of the client inventory panel, logical px
+		static constexpr int inventory_center_y = 125;
+		static constexpr int pickup_fan_step = 16;   // spacing of the fan-out grid around the centre
+		static constexpr int pickup_fan_columns = 5; // the fan wraps every this many slots
+		static constexpr int inventory_pos_z_max = std::numeric_limits<std::uint8_t>::max(); // wire bound (u8)
+		static constexpr auto location_equipped = static_cast<std::uint8_t>(hb::shared::game::item_location::equipped);
+		static constexpr auto location_inventory = static_cast<std::uint8_t>(hb::shared::game::item_location::inventory);
+		static constexpr double min_step_pause_seconds = 0.05; // floor on a creature's on-tile rest (one server tick)
+
+		// --- melee / attack / stance / facing timing ---
+		static constexpr int hand_melee_reach_tiles = 1;
+		static constexpr int dash_distance_tiles = 2;
+		static constexpr double attack_swing_grace_seconds = 0.15; // absorbs tick quantization + client frame jitter
+		static constexpr double player_stop_grace_seconds = 0.15; // delay before entity_stopped; avoids per-step flicker
+		static constexpr double creature_attack_min_seconds = 0.6;
+		static constexpr int creature_attack_variance_ms = 700;
+		static constexpr std::uint8_t attack_type_basic = 0; // attack_request.attack_type values
+		static constexpr std::uint8_t attack_type_dash = 1;
+		static constexpr std::uint8_t attack_type_critical = 2;
+		static constexpr std::uint8_t stance_peace = 0; // attack_request.stance: a swing in peace stance is animation-only
+		static constexpr double stance_change_min_interval_seconds = 0.25; // floor between accepted stance changes (ours)
+		static constexpr double facing_change_min_interval_seconds = 0.05; // floor between accepted turns (ours)
+
+		// --- combat / durability ---
+		static constexpr double creature_defense_softness = 50.0; // effective-hp shaping for experience reward
+		static constexpr int weapon_wear_per_hit = 1; // durability shaved off the attacker's weapon per landed hit
+		static constexpr int armor_wear_per_hit = 1;  // durability shaved off one worn piece per hit taken
+
+		// --- spell resolution ---
+		static constexpr double milliseconds_per_second = 1000.0;
+		static constexpr int max_wire_stacks = 255;   // entity_status_effects.stacks is a u8
+		static constexpr double percent_full = 100.0; // magic_protection_pct divisor
+		static constexpr int spell_mastery_default = 100; // no skill system yet; mastery 100 means nothing fizzles
+		static constexpr int spell_int_roll_floor = 50;
+		static constexpr int spell_int_roll_divisor = 2;
+		static constexpr int spell_success_min_pct = 5;   // never certain failure
+		static constexpr int spell_success_max_pct = 100; // the roll is dice(1, 100)
+		static constexpr int spell_debug_max_victim_notes = 24;         // diagnostics only: resolution record cap
+		static constexpr std::size_t spell_debug_max_strike_notes = 12; // diagnostics only: strike-list cap
+		static constexpr std::size_t determinate_footprint_tiles = 1; // footprint size the exclusive-ward gate judges
+		// How far (Chebyshev tiles) a named target may have drifted and still pull the aim onto its new tile
+		// (spells.md 4.56) (see decisions/server-tuning.md).
+		static constexpr int spell_target_tolerance_tiles = 1;
+
+		// --- spell diagnostics: tile/strike/field hashable keys ---
+		static constexpr int tile_key_shift = 16; // pack_tile_key: x in the high half, y in the low
+		static constexpr std::uint32_t tile_key_low_mask = 0xffffu;
+		static constexpr int strike_key_roll_shift = 32; // pack_strike_key: victim | roll | outcome
+		static constexpr int strike_key_outcome_shift = 48;
+		static constexpr std::uint64_t strike_key_field_mask = 0xffffu;
+		static constexpr int field_hit_key_field_shift = 32; // pack_field_hit_key: victim | field
+
+		// --- chat ---
+		static constexpr std::string_view chat_trim_bytes = " \t\r\n\v\f";
+		static constexpr std::uint8_t chat_printable_min = 0x20; // space; the printable ASCII window a chat line may carry
+		static constexpr std::uint8_t chat_printable_max = 0x7E; // '~'
+
+		// --- file-local helpers relocated from anonymous namespaces in world_runtime.cpp (private: only this
+		// class's own methods call them; see world_runtime.cpp for bodies and per-function rationale) ---
+		[[nodiscard]] static double monotonic_seconds();
+		[[nodiscard]] static std::string_view trim_chat_text(std::string_view text);
+		[[nodiscard]] static bool known_contains(const std::vector<std::uint32_t>& ids, std::uint32_t id);
+		static void queue_entity_moved(hb::shared::net::connection& conn, std::uint32_t id,
+		                               const hb::shared::game::entity& subject);
+		[[nodiscard]] static std::int64_t as_int64(const hb::shared::db::value& column);
+		[[nodiscard]] static std::optional<std::int64_t> as_nullable_int64(const hb::shared::db::value& column);
+		[[nodiscard]] static hb::shared::db::value nullable_cell(const std::optional<std::int64_t>& stored);
+		[[nodiscard]] static std::array<std::uint16_t, hb::shared::net::character_stat_count> to_wire_stats(
+			const stat_block& s);
+
+		// --- spell diagnostics: enum -> short name, for log/resolution-record lines only (never the wire) ---
+		[[nodiscard]] static std::string_view outcome_kind_name(int kind);
+		[[nodiscard]] static std::string_view stat_pool_name(int pool);
+		[[nodiscard]] static std::string_view outcome_target_name(int target);
+		[[nodiscard]] static std::string_view beat_mode_note(int mode);
+		[[nodiscard]] static std::string strike_list_note(const std::vector<strike_point>& strikes,
+		                                                  int strike_step_ms);
+		[[nodiscard]] static std::string_view attack_permission_name(hb::shared::game::attack_permission permission);
+		[[nodiscard]] static constexpr std::uint32_t pack_tile_key(int tile_x, int tile_y);
+		[[nodiscard]] static constexpr std::uint64_t pack_strike_key(std::size_t outcome_index, int roll_index,
+		                                                             std::uint32_t victim_id);
+		[[nodiscard]] static constexpr std::uint64_t pack_field_hit_key(std::uint32_t field_id,
+		                                                                std::uint32_t victim_id);
+		[[nodiscard]] static constexpr bool same_field_slot(int group_a, int x_a, int y_a, int group_b, int x_b,
+		                                                    int y_b);
+		[[nodiscard]] static constexpr hb::shared::game::tile_delta perpendicular_of(
+			hb::shared::game::direction facing);
+		[[nodiscard]] static bool npc_interaction_allowed(const hb::shared::game::player& player,
+		                                                  const hb::shared::game::entity& npc_entity);
+
+		// Walkability oracle over a loaded map for the server-side pathfinder (NPCs). Same rule as the client
+		// (in-bounds AND not blocked AND not water) via the shared map_data::is_passable. Private: only
+		// decide_npc/plan_wander_path build one, each locally, to hand to game::find_path.
+		class map_passability final : public hb::shared::game::passability
+		{
+		public:
+			explicit map_passability(const hb::shared::game::map_data& map) : m_map(map) {}
+
+			[[nodiscard]] bool is_walkable(int x, int y) const override { return m_map.is_passable(x, y); }
+
+		private:
+			const hb::shared::game::map_data& m_map;
+		};
+
 		// One live PvP aggression mark: "<aggressor_id> struck me first, and until <expires_at_seconds> I may
 		// strike back - up to and including killing them - with no criminal brand." Held on the player who was
 		// STRUCK and keyed by the striker, because the exemption has to be earned against a specific person:
@@ -205,7 +341,7 @@ namespace hb::server
 			// behind real time. So a player who has been walking normally carries a small banked allowance
 			// and a burst of steps arriving together (a server hitch, a network stall) spends it instead of
 			// being refused, while the sustained rate stays bounded at one step per floor exactly as before.
-			// See move_burst_steps in world_runtime.cpp for the report this came out of.
+			// See move_burst_steps above and decisions/server-tuning.md for the report this came out of.
 			double move_ready_at_seconds = 0.0;
 			double settled_at_seconds = 0.0;  // time the player's current step finishes sliding onto its tile;
 			                                  // creatures only strike a target that is fully settled (not gliding)
@@ -695,6 +831,28 @@ namespace hb::server
 		// is free within tile_recovery_radius_tiles.
 		[[nodiscard]] hb::shared::net::world_enter_response handle_world_enter(
 			client_session& session, const hb::shared::net::world_enter_request& request);
+		// A pre-entry session's message: only a well-formed world_enter_request acts, anything else is ignored.
+		// Returns false for a refused enter (its reason is queued); the caller drops the session after the flush.
+		[[nodiscard]] bool admit_to_world(client_session& session, const hb::shared::net::message& incoming);
+		// Everything a newly entered player gets on the enter response's flush: inventory, spell book, sky.
+		void send_entry_snapshot(client_session& session);
+		// Routes one message from an ENTERED session to its handler by id. service_clients has already refused
+		// the inter-server range and answered cache_sync_request; an id with no case is ignored.
+		void dispatch_entered_message(client_session& session, hb::shared::net::message_id id,
+		                              const hb::shared::net::message& incoming, double now);
+		// Deserializes one request and hands it to `handler`; a malformed body is dropped without a reply.
+		template <typename request_type, void (world_runtime::*handler)(client_session&, const request_type&)>
+		void route_request(client_session& session, const hb::shared::net::message& incoming);
+		// route_request for a handler that also takes the request's arrival time.
+		template <typename request_type,
+		          void (world_runtime::*handler)(client_session&, const request_type&, double)>
+		void route_timed_request(client_session& session, const hb::shared::net::message& incoming, double now);
+		// Answers the client's cache hash-validation (loc_item/effect/map/creature). Stateless, so it is served
+		// before OR after world entry.
+		void handle_cache_sync(client_session& session, const hb::shared::net::cache_sync_request& request);
+		// Clock sync + latency probe: replies with the server's unix time, echoing the client's token so the client
+		// can match the reply and measure the round-trip.
+		void handle_server_time(client_session& session, const hb::shared::net::server_time_request& request);
 		// Validates a client's one-tile step against the authoritative state (origin match, adjacency,
 		// standable destination, not occupied by another entity, the anti-speedhack budget) and queues a
 		// confirm or a snap-back reject. now is when the request ARRIVED, not when its tick opened.
@@ -1041,6 +1199,39 @@ namespace hb::server
 		// divergence from the beat resolver's graze (see the comment on the function for why 4.4b does not
 		// apply to a hazard that samples you thirty times).
 		void apply_field_cell_tick(const ground_field& field, const ground_field_cell& cell, double now);
+		// --- apply_field_cell_tick's outcome-kind resolvers, one per switch case - the field-tick mirror of
+		// apply_spell_beat's resolvers above, taking the caster as a nullable pointer (a field outlives its
+		// cast) and the tick's own victim-note trio in place of a pending_cast. ---
+		void resolve_field_damage_outcome(const ground_field& field, client_session* caster,
+		                                  client_session* victim_player, npc* victim_npc,
+		                                  std::uint32_t victim_id, bool direct, const std::string& label,
+		                                  const spell_outcome_def& outcome, bool resisted, double now,
+		                                  std::string& victim_notes, int& notes_kept, int& notes_dropped);
+		void resolve_field_heal_outcome(const ground_field& field, client_session* caster,
+		                                client_session* victim_player, npc* victim_npc,
+		                                std::uint32_t victim_id, bool direct, const std::string& label,
+		                                const spell_outcome_def& outcome, bool resisted, double now,
+		                                std::string& victim_notes, int& notes_kept, int& notes_dropped);
+		void resolve_field_apply_status_outcome(const ground_field& field, client_session* caster,
+		                                        client_session* victim_player, npc* victim_npc,
+		                                        std::uint32_t victim_id, bool direct, const std::string& label,
+		                                        const spell_outcome_def& outcome, bool resisted, double now,
+		                                        std::string& victim_notes, int& notes_kept, int& notes_dropped);
+		void resolve_field_remove_status_outcome(const ground_field& field, client_session* victim_player,
+		                                         npc* victim_npc, std::uint32_t victim_id, bool direct,
+		                                         const std::string& label, const spell_outcome_def& outcome,
+		                                         bool resisted, double now, std::string& victim_notes,
+		                                         int& notes_kept, int& notes_dropped);
+		void resolve_field_restore_pool_outcome(const ground_field& field, client_session* caster,
+		                                        client_session* victim_player, npc* victim_npc,
+		                                        std::uint32_t victim_id, bool direct, const std::string& label,
+		                                        const spell_outcome_def& outcome, bool resisted, double now,
+		                                        std::string& victim_notes, int& notes_kept, int& notes_dropped);
+		void resolve_field_drain_pool_outcome(const ground_field& field, client_session* victim_player,
+		                                      npc* victim_npc, std::uint32_t victim_id, bool direct,
+		                                      const std::string& label, const spell_outcome_def& outcome,
+		                                      bool resisted, std::string& victim_notes, int& notes_kept,
+		                                      int& notes_dropped);
 		// Reconcile one observer's field-cell interest set against the cells now in its AOI: appeared for
 		// cells newly in range, vanished(left_area) for cells that left. The exact shape of
 		// stream_ground_items, called at the same three kinds of moment - after an accepted step, on
@@ -1358,6 +1549,8 @@ namespace hb::server
 		// Revive a dead player: clear the dead flag, restore full hp, and warp to revive_destination (the faction-
 		// home town spawn), snapping + re-streaming there and refreshing the hp bar. Reuses the warp path.
 		void revive_player(client_session& session, double now);
+		// The dead player chose to revive (revive_request): revive_player, ignored unless actually dead.
+		void handle_revive(client_session& session, const hb::shared::net::revive_request& request, double now);
 		// Recall a player to a random spawn point of their faction-home town - the Recall spell's teleport
 		// outcome (spells.md 4.50 item 6), its only caller since the debug Escape binding this started as was
 		// retired 2026-09-15 (message_id's 0x00B5 note). Reuses the warp path; hp/death are untouched, and this
@@ -1369,9 +1562,10 @@ namespace hb::server
 		// observers and the death UI all need a corpse, and the only way to make one is a creature's lethal blow
 		// several maps from the town spawn. This is NOT a second death routine: it hands the whole remaining hp
 		// pool to apply_health_delta as one blow with no attacker, so it takes the exact route a creature's
-		// lethal blow takes and the resulting state is indistinguishable from a real death. Caller
-		// gates it: entered sessions only, and never one already dead. Debug builds only.
-		void handle_debug_kill(client_session& session, double now);
+		// lethal blow takes and the resulting state is indistinguishable from a real death. Entered sessions
+		// only (dispatch_entered_message), and a corpse asking to die again is ignored. Debug builds only.
+		void handle_debug_kill(client_session& session, const hb::shared::net::debug_kill_request& request,
+		                       double now);
 #endif
 		// Retire creatures whose dying linger has elapsed: tell every observer that knows them they vanished and
 		// erase them from the live population. (Respawn on the spawn timer is a later slice.)
@@ -1513,6 +1707,9 @@ namespace hb::server
 		// A no-op for a session with nothing armed, so every caller can call it unconditionally - which the
 		// move and arm paths deliberately do.
 		void cancel_cast(client_session& session, std::optional<hb::shared::net::notice_code> reason);
+		// The player let go of the aim (spell_cancel_request): cancels whatever THIS caster has armed, as a player
+		// route (no notice). Nothing armed is a no-op, not an error - a right-click racing the resolution is innocent.
+		void handle_spell_cancel(client_session& session, const hb::shared::net::spell_cancel_request& request);
 		// The resolution itself: walk the spell's outcome set in ordinal order, build each outcome's tile set,
 		// and turn the whole footprint into a SCHEDULE of per-tile applications timed by the same beat offsets
 		// the wire carries. Broadcasts ONE spell_cast_resolved with the beat schedule. Mana and the cooldown are
@@ -1530,6 +1727,64 @@ namespace hb::server
 		// pending cast. `caster` is looked up fresh by the caller for exactly this call - never stored.
 		void apply_spell_beat(pending_cast& pending, const scheduled_application& application,
 		                      client_session& caster, double now);
+		// Append one line to the cast's resolution record, capped at spell_debug_max_victim_notes - the
+		// shared body behind apply_spell_beat's local note_victim lambda and every outcome resolver below it.
+		void note_victim(pending_cast& pending, const std::string& note);
+		// The shared body behind both note_victim overloads - the cast path's is pending_cast's own three
+		// fields, the field-tick path's (below) are apply_field_cell_tick's locals of the same shape.
+		void note_victim(std::string& victim_notes, int& notes_kept, int& notes_dropped, const std::string& note);
+		// --- apply_spell_beat's outcome-kind resolvers, one per switch case - each takes exactly the state its
+		// own kind reads, in the same names apply_spell_beat holds them under. ---
+		void resolve_damage_outcome(pending_cast& pending, const scheduled_application& application,
+		                            client_session& caster, const spell_definition& spell,
+		                            const spell_outcome_def& outcome, client_session* victim_player,
+		                            npc* victim_npc, std::uint32_t victim_id, std::uint32_t caster_id,
+		                            const std::string& label, bool resisted, double occupancy_share, double now);
+		void resolve_heal_outcome(pending_cast& pending, const scheduled_application& application,
+		                         client_session& caster, const spell_definition& spell,
+		                         const spell_outcome_def& outcome, client_session* victim_player,
+		                         npc* victim_npc, std::uint32_t victim_id, std::uint32_t caster_id,
+		                         const std::string& label, bool resisted, double occupancy_share, double now);
+		void resolve_apply_status_outcome(pending_cast& pending, const scheduled_application& application,
+		                                  client_session& caster, const spell_definition& spell,
+		                                  const spell_outcome_def& outcome, client_session* victim_player,
+		                                  npc* victim_npc, std::uint32_t victim_id, std::uint32_t caster_id,
+		                                  const std::string& label, bool resisted, double occupancy_share,
+		                                  double now);
+		void resolve_remove_status_outcome(pending_cast& pending, const scheduled_application& application,
+		                                   const spell_definition& spell, const spell_outcome_def& outcome,
+		                                   client_session* victim_player, npc* victim_npc,
+		                                   std::uint32_t victim_id, std::uint32_t caster_id,
+		                                   const std::string& label, bool resisted, double now);
+		void resolve_restore_pool_outcome(pending_cast& pending, const scheduled_application& application,
+		                                  client_session& caster, const spell_definition& spell,
+		                                  const spell_outcome_def& outcome, client_session* victim_player,
+		                                  npc* victim_npc, std::uint32_t victim_id, std::uint32_t caster_id,
+		                                  const std::string& label, bool resisted, bool on_logical_tile,
+		                                  double now);
+		void resolve_drain_pool_outcome(pending_cast& pending, const scheduled_application& application,
+		                                const spell_definition& spell, const spell_outcome_def& outcome,
+		                                client_session* victim_player, npc* victim_npc,
+		                                std::uint32_t victim_id, std::uint32_t caster_id,
+		                                const std::string& label, bool resisted, double occupancy_share);
+		void resolve_teleport_outcome(pending_cast& pending, const scheduled_application& application,
+		                              const spell_definition& spell, client_session* victim_player,
+		                              std::uint32_t victim_id, std::uint32_t caster_id, const std::string& label,
+		                              bool resisted, bool on_logical_tile);
+		void resolve_scan_vitals_outcome(pending_cast& pending, const scheduled_application& application,
+		                                 client_session& caster, const spell_definition& spell,
+		                                 client_session* victim_player, npc* victim_npc, std::uint32_t victim_id,
+		                                 std::uint32_t caster_id, const std::string& label, bool resisted);
+		void resolve_damage_durability_outcome(pending_cast& pending, const scheduled_application& application,
+		                                       const spell_definition& spell, const spell_outcome_def& outcome,
+		                                       client_session* victim_player, std::uint32_t victim_id,
+		                                       std::uint32_t caster_id, const std::string& label, bool resisted,
+		                                       bool on_logical_tile);
+		void resolve_create_item_grant_outcome(pending_cast& pending, const scheduled_application& application,
+		                                       const spell_definition& spell, const spell_outcome_def& outcome,
+		                                       client_session* victim_player, std::uint32_t victim_id,
+		                                       std::uint32_t caster_id, const std::string& label, bool resisted,
+		                                       bool on_logical_tile);
 		// Everyone standing on (x, y) right now, each with the share of themselves that is actually there.
 		// Appends nothing with a share of 0, so a settled entity contributes exactly one candidate at 1.0 and
 		// the stationary case is identical to the single-occupant lookup this replaced.
@@ -1724,7 +1979,8 @@ namespace hb::server
 		bool accept_resurrection(client_session& target, double now);
 		// The `resurrect_answer` arm: yes calls accept_resurrection, no clears the offer, and either answer
 		// naming NO standing offer is dropped and logged. The client sends no offer id and needs none - the
-		// session says who is answering and a dead player holds exactly one offer.
+		// session says who is answering and a dead player holds exactly one offer. Not gated on `dead` by the
+		// router: an answer from a player who revived while the prompt was up is stale, not forged.
 		void handle_resurrect_answer(client_session& target, const hb::shared::net::resurrect_answer& answer,
 		                             double now);
 		// Raise a dead player at their own tile - the death location, never the recall point (the user's own
@@ -2701,6 +2957,9 @@ namespace hb::server
 		// End the session's conversation (if any): clear the state - an open shop included - and, when notify
 		// is true, tell the client (npc_interact_end). notify=false only when the client is already gone.
 		void end_npc_interaction(client_session& session, bool notify);
+		// The player pressed Leave/Escape (npc_leave_request): ends the conversation, telling the client, only
+		// when the request names the NPC this session is talking to; anything else is ignored.
+		void handle_npc_leave(client_session& session, const hb::shared::net::npc_leave_request& request);
 		// Force-end every session's conversation with this creature (it died/despawned).
 		void end_npc_interactions_with(std::uint32_t npc_guid);
 		// Whether the session still stands within conversation range of its NPC; called after each accepted
@@ -2843,6 +3102,7 @@ namespace hb::server
 		// headless under the supervisor (no interactive console).
 		void recheck_cache(double now);
 
+		// --- injected databases + services (owned by app.cpp; outlive this runtime) ---
 		hb::shared::db::database& m_player;
 		hb::shared::db::database& m_gamedata; // live runtime state: the persisted creature population
 		hb::shared::db::database& m_world;    // static authoring db (map/creature/item defs + the localization cache)
@@ -2856,22 +3116,32 @@ namespace hb::server
 		spell_shop_service& m_spell_shops; // static spell shop definitions + their spell listings
 		sky_service& m_sky;            // the server-owned day-night clock + per-map weather simulation
 		chat_log& m_chat_log;          // the JSONL moderation record; never read by the game, never sent to a player
+
+		// --- tunable config, snapshotted at construction (worldserver.json) ---
 		combat_config m_combat;        // tunable HP/MP/SP pool formulas, hand damage, regen, caps
 		leveling_config m_leveling;    // the exp-curve shape + the curve/reward multipliers
 		ground_item_config m_ground;   // ground-item + inventory tunables (per-tile cap, lifetime, owner window, cap)
 		level_table m_levels;          // the per-level requirement table, built from m_leveling at construction
+
+		// --- construction parameters kept for reference, and the preload -> enter-game handoff ---
 		pending_entries m_pending;
-		std::uint16_t m_interserver_port;
-		std::uint16_t m_game_port;
-		std::size_t m_max_players;
+		std::uint16_t m_interserver_port = 0;
+		std::uint16_t m_game_port = 0;
+		std::size_t m_max_players = 0;
+
+		// --- durable id allocators (each has its own non-overlapping range; see the base constants above) ---
 		std::uint32_t m_next_object_id = 1; // 0 = no object (players count up from 1)
 		std::uint32_t m_next_creature_guid = creature_guid_base; // durable creature ids (own range)
 		std::uint32_t m_next_ground_item_id = ground_item_id_base; // durable ground-item ids (own range)
 		std::uint32_t m_next_cast_id = 1; // per-cast id tying a resolve and its hits together (0 = no cast)
+
+		// --- the spell beat schedule in flight ---
 		// casts that have fired and whose beats are still arriving (spells.md 4.4a). Short-lived - a schedule
 		// spans at most the footprint's depth times the spell's own beat_step_ms - and self-retiring, so nothing
 		// outside advance_pending_casts ever has to prune it.
 		std::vector<pending_cast> m_pending_casts;
+
+		// --- tick clock + the hitch report's per-phase timing ---
 		// THE CURRENT TICK'S TIME, stamped once at the top of every loop iteration. Every simulation path takes
 		// `now` as a parameter and that stays the rule - passing it is what makes a beat's time explicit and
 		// testable. This exists for the one shape that cannot: stream_to, which is reached from a dozen
@@ -2895,16 +3165,21 @@ namespace hb::server
 		double m_phase_cache_seconds = 0.0;
 		double m_phase_sky_seconds = 0.0;
 		double m_phase_resolver_seconds = 0.0;
+
+		// --- creature respawn + rng bookkeeping ---
 		// per-spawn respawn countdown: spawn_id -> earliest time its next instance may roll (set when the spawn
 		// is first noticed under its limit; absent = at limit / not counting down).
 		std::unordered_map<int, double> m_spawn_respawn_time;
 		hb::shared::util::rng m_roll; // the one creature rng: stat rolls, spawn tiles, wander goals + stays
 
+		// --- network listeners + live entity populations ---
 		hb::shared::net::tcp_listener m_interserver_listener;
 		std::vector<hb::shared::net::connection> m_peers;
 		hb::shared::net::tcp_listener m_game_listener;
 		std::vector<client_session> m_clients;
 		std::vector<npc> m_npcs;
+
+		// --- ground items + ground fields (gamedata.ground_items; fields are in-memory only) ---
 		std::vector<ground_item> m_ground_items; // live items lying on the world's tiles (gamedata.ground_items)
 		// --- PERSISTENT GROUND FIELDS (ground_fields.md 3). Purely in memory - no gamedata table. ---
 		std::vector<ground_field> m_ground_fields;

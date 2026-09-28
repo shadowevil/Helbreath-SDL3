@@ -386,6 +386,15 @@ indented and smaller, and the mana cost on the right; there is no MP pool in the
 cannot be cast still shows, greyed, with its reason. **Right-click in the WORLD clears the arm** -
 there is no Clear button. The old Effects tab survives wrapped in `DEF_CLAUDE_TESTING`.
 
+  *Measured, as built (moved from `spell_book_dialog.cpp` by the 2026-09-28 short-comments sweep).* The
+  name column (`name_column_width` = 207) is the constraint the design measured: the longest 1999 spell name
+  sets at 133 logical px in black_chancery, so 207 leaves it a third of the column spare and the row is
+  bounded VERTICALLY - the circle strip, not the name, is what can widen the panel. The eighth row could not
+  be bought by condensing the row: a row is row_pad_top 3 + name 19 + element 11 + row_pad_bottom 5 = 38
+  logical px, the two text lines sit flush, so the only slack is the 8 px of padding. Eight rows in the old
+  266 px list need a 33 px row, leaving 3 px between one row's element line and the next row's name - the
+  two faces' ink boxes touching - so the panel grew by one row (38 px) instead.
+
 **4.26 Two faces, and the split is measured.** Spell names and the overhead cast name take
 `black_chancery.ttf`; **the panel TITLE stays on the kit face** (`font_title`) - an earlier draft of
 this decision put the title on Black Chancery too, and `coding_standards/ui-kit.md` says dialog

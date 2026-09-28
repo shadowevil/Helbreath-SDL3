@@ -13,6 +13,8 @@
 
 namespace hb::client::emoji_store
 {
+	// A free-function API (emoji_store.h), not a class, so this storage and these helpers have no class to
+	// be private members/methods of; the anonymous namespace is their only encapsulation.
 	namespace
 	{
 

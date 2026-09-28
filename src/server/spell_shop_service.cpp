@@ -12,36 +12,15 @@
 namespace hb::server
 {
 
-	namespace
-	{
-
-		using hb::shared::db::cell_int;
-		using hb::shared::db::cell_text;
-
-	} // namespace
+	using hb::shared::db::cell_int;
+	using hb::shared::db::cell_text;
 
 	bool spell_shop_service::load(hb::shared::db::database& world, const spell_service& spells)
 	{
 		m_shops.clear();
 		m_listings.clear();
 
-		// --- THE GATE ASKS THE TABLE, NOT THE MIGRATION NUMBER (Schemata) ---
-		//
-		// This used to be `max(migration_history().version) < 118`: the highest .sql migration applied. Schema is
-		// now code-first - ensure_schema builds these tables from C++ models compiled into THIS binary, and the
-		// .sql files that remain carry data only - so the migration history no longer numbers the structure, and a
-		// database created under the new path records none of the legacy 144. Left as it was, the gate would have
-		// read 0 on a fresh world.db and refused to load the whole magic shop with the tables sitting right there.
-		//
-		// What the gate always meant is "can these tables be read", so that is what it asks. count() returns -1
-		// when the statement will not prepare, at the cost of the one prepare failure the gate exists to keep out
-		// of the log rather than the two the reads below would produce.
-		//
-		// THE MESSAGE REPORTS THE OBSERVATION, NOT A VERDICT, and that is deliberate: -1 conflates "no such table"
-		// with any other reason the statement would not prepare, so claiming a specific schema state here would be
-		// the same overreach as the migration number it replaced. The gate is KEPT even though the world server -
-		// always world.db's authority today - should no longer be able to reach it: nothing structurally enforces
-		// that invariant, and a guard is not dead just because today's call graph makes it unreachable.
+		// Gate on readability, not a migration number - count() returns -1 on any prepare failure (see decisions/server-data.md).
 		if (world.count("spell_shops", {}) < 0)
 		{
 			// No kind-5 offering can exist without the tables either, so nothing can reach an empty spell shop.

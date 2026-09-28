@@ -73,6 +73,14 @@ namespace hb::client
 		// held_guid is 0 / not present. The shared "what is on the cursor" tooltip every drag SOURCE shows.
 		static void render_held_tooltip(renderer& target, screen_context& ctx, std::span<const panel_item> items,
 		                                std::uint64_t held_guid);
+
+	private:
+		// Draws the held item's tooltip - a minimal rounded strip (90% backing + 1px border, no panel chrome) - at
+		// the cursor, clamped to the UI view. The manager draws this pass inside the owning window's UI scale about
+		// the cursor, so the tooltip matches the window it came from. The layout, top to bottom: the white name; a
+		// stats row with the type-subtype on the left and the material on the right; the equip slot; a thin divider;
+		// then the smaller, greyed description. Empty fields are skipped. Shared by both entry points above.
+		static void draw_item_tooltip(renderer& target, screen_context& ctx, const panel_item& item);
 	};
 
 } // namespace hb::client

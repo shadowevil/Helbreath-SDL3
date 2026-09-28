@@ -13,88 +13,77 @@
 
 namespace hb::server::login
 {
-	namespace
+	using hb::shared::net::account_create_result;
+
+	bool account_service::is_valid_name(const std::string& name)
 	{
-
-		using hb::shared::net::account_create_result;
-
-		bool is_valid_name(const std::string& name)
+		if (name.size() < hb::shared::net::account_name_min_size ||
+		    name.size() > hb::shared::net::account_name_size)
 		{
-			if (name.size() < hb::shared::net::account_name_min_size ||
-			    name.size() > hb::shared::net::account_name_size)
-			{
-				return false;
-			}
-			return std::all_of(name.begin(), name.end(), [](char character)
-			                   { return (character >= 'a' && character <= 'z') ||
-			                            (character >= 'A' && character <= 'Z') ||
-			                            (character >= '0' && character <= '9'); });
+			return false;
 		}
+		return std::all_of(name.begin(), name.end(), [](char character)
+		                   { return (character >= 'a' && character <= 'z') ||
+		                            (character >= 'A' && character <= 'Z') ||
+		                            (character >= '0' && character <= '9'); });
+	}
 
-		// The printable ASCII window a password may be written in, byte for byte. The whole account path is ASCII
-		// by design, so a byte outside this is a malformed or hostile client rather than an exotic password - the
-		// same reading (and the same two bounds) the chat path states in world_runtime.cpp.
+	bool account_service::is_valid_password(const std::string& password)
+	{
+		if (password.size() < hb::shared::net::account_password_min_size ||
+		    password.size() > hb::shared::net::account_password_size)
+		{
+			return false;
+		}
+		// The printable ASCII window a password may be written in, byte for byte - the same reading (and
+		// the same two bounds) the chat path states in world_runtime.cpp.
 		constexpr char password_printable_min = 32;  // space
 		constexpr char password_printable_max = 126; // '~'
+		return std::all_of(password.begin(), password.end(),
+		                   [](char character)
+		                   { return character >= password_printable_min && character <= password_printable_max; });
+	}
 
-		bool is_valid_password(const std::string& password)
+	bool account_service::is_valid_email(const std::string& email)
+	{
+		if (email.empty())
 		{
-			if (password.size() < hb::shared::net::account_password_min_size ||
-			    password.size() > hb::shared::net::account_password_size)
-			{
-				return false;
-			}
-			return std::all_of(password.begin(), password.end(),
-			                   [](char character)
-			                   { return character >= password_printable_min && character <= password_printable_max; });
+			return true; // optional
 		}
-
-		bool is_valid_email(const std::string& email)
+		if (email.size() > hb::shared::net::account_email_size)
 		{
-			if (email.empty())
-			{
-				return true; // optional
-			}
-			if (email.size() > hb::shared::net::account_email_size)
-			{
-				return false;
-			}
-			return email.find('@') != std::string::npos && email.find('.') != std::string::npos;
+			return false;
 		}
+		return email.find('@') != std::string::npos && email.find('.') != std::string::npos;
+	}
 
-		// accounts.created_at / last_login_at and characters.created_at: whole Unix seconds, like every stored
-		// timestamp (shared/util/unix_time.h)
-		std::int64_t now_seconds()
+	std::int64_t account_service::now_seconds()
+	{
+		return hb::shared::util::to_db(hb::shared::util::now_unix_seconds());
+	}
+
+	hb::shared::password::sha256_digest account_service::session_proof(const std::string& password,
+	                                                                   const std::string& salt,
+	                                                                   const std::string& pepper)
+	{
+		std::vector<std::uint8_t> bytes;
+		bytes.reserve(password.size() + salt.size() + pepper.size());
+		bytes.insert(bytes.end(), password.begin(), password.end());
+		bytes.insert(bytes.end(), salt.begin(), salt.end());
+		bytes.insert(bytes.end(), pepper.begin(), pepper.end());
+		return hb::shared::password::sha256(bytes);
+	}
+
+	bool account_service::proofs_equal(const hb::shared::password::sha256_digest& first,
+	                                   const hb::shared::password::sha256_digest& second)
+	{
+		std::uint8_t difference = 0;
+		for (std::size_t i = 0; i < first.size(); ++i)
 		{
-			return hb::shared::util::to_db(hb::shared::util::now_unix_seconds());
+			difference |= static_cast<std::uint8_t>(first[i] ^ second[i]);
 		}
-
-		// cheap per-session proof of a password the slow hash already verified once;
-		// salt and pepper are fixed-length, so the concatenation cannot be ambiguous
-		hb::shared::password::sha256_digest session_proof(const std::string& password, const std::string& salt,
-		                                           const std::string& pepper)
-		{
-			std::vector<std::uint8_t> bytes;
-			bytes.reserve(password.size() + salt.size() + pepper.size());
-			bytes.insert(bytes.end(), password.begin(), password.end());
-			bytes.insert(bytes.end(), salt.begin(), salt.end());
-			bytes.insert(bytes.end(), pepper.begin(), pepper.end());
-			return hb::shared::password::sha256(bytes);
-		}
-
-		bool proofs_equal(const hb::shared::password::sha256_digest& first,
-		                  const hb::shared::password::sha256_digest& second)
-		{
-			// constant-time comparison
-			std::uint8_t difference = 0;
-			for (std::size_t i = 0; i < first.size(); ++i)
-			{
-				difference |= static_cast<std::uint8_t>(first[i] ^ second[i]);
-			}
-			return difference == 0;
-		}
-
-	} // namespace
+		return difference == 0;
+	}
 
 	account_service::account_service(hb::shared::db::database& player_db, hb::shared::db::database& world_db,
 	                                 hb::shared::db::database& gamedata_db, std::string pepper)
@@ -200,9 +189,8 @@ namespace hb::server::login
 				entry.map_name = std::get<std::string>(pos.at("map_name"));
 			}
 
-			// equipped gear -> visual worn list for the dressed doll: player.db player_items (equipped) gives the
-			// item ids; world.db items resolves each to its display_id + equip_position (the client draws the model
-			// from the display id). Skipped when world.db is unavailable (dolls then simply carry no gear).
+			// Dressed-doll gear: player_items (equipped) gives item ids, world.db items resolves each to a display_id.
+			// Skipped when world.db is unavailable (dolls then carry no gear).
 			if (m_world_db.is_open())
 			{
 				const auto equipped = m_player_db.select(
@@ -272,10 +260,8 @@ namespace hb::server::login
 	{
 		using result = hb::shared::net::character_create_result;
 
-		// the client sent optimistically; everything is re-validated here. The creation rules: every stat starts
-		// at the base floor and the player distributes a fixed pool of creation points, so each stat is within
-		// [base, base + creation_points] and the seven sum to base*count + creation_points. Validated by RULE,
-		// never against an archetype preset (a preset is only a client-side starting fill the player may edit).
+		// Re-validated here against the creation rule (each stat in [base, base+creation_points], summing to
+		// base*count+creation_points), never against an archetype preset - a preset is only a client-side starting fill.
 		int stat_sum = 0;
 		bool stats_in_range = true;
 		for (const std::uint8_t stat : request.stats)
@@ -469,12 +455,8 @@ namespace hb::server::login
 	{
 		using result = hb::shared::net::delete_character_result;
 
-		// GAMEDATA.DB FIRST, IN ONE TRANSACTION (standards wave, 2026-09-16). The two databases are separate files,
-		// so no single transaction spans the delete; the order is chosen so the failure left behind is the
-		// harmless one. If this commits and the player.db delete below then fails, the character survives having
-		// lost only its buy-back list and its claim on items it dropped. The reverse order could leave rows
-		// naming a character that no longer exists - which the world's boot sweep would clean, but only at the
-		// next boot. A gamedata.db that is not open refuses the whole delete.
+		// gamedata.db first: the two databases can't share a transaction, and this order leaves the
+		// harmless failure behind if the player.db delete below fails.
 		if (!m_gamedata_db.is_open())
 		{
 			log::warning("character delete refused: '{}' (id {}) - gamedata.db is not open, so its buy-back rows and "

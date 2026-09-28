@@ -9,11 +9,9 @@ namespace hb::client
 
 	struct screen_context;
 
-	// The "entering the world" popup shown while the client waits for the world server's spawn response, and
-	// switched to an error notice if entry is refused or the link drops. It is a NORMAL-tier (not modal) dialog
-	// on purpose: a modal would swallow Escape, and the connecting / failed screen relies on Escape to bail back
-	// to character selection (a modal-blocked Escape would strand the player on a dead screen). It carries no
-	// controls - the screen owns its lifetime (open on connect, close on entered, set the failure text on fail).
+	// The "entering the world" popup, switched to an error notice on a refused entry or a dropped link.
+	// NORMAL-tier (not modal) so Escape still reaches the connecting/failed screen to bail to character select.
+	// It carries no controls - the screen owns its lifetime.
 	class entering_dialog : public dialog
 	{
 	public:
@@ -33,6 +31,13 @@ namespace hb::client
 		bool handle_page_event(const event& /*incoming*/, int /*page*/, screen_context& /*ctx*/) override { return false; }
 
 	private:
+		static constexpr int connecting_view_height = 480; // the UI view is 480 tall; the popup centres in it
+		static constexpr int popup_width = 380;            // wide enough for the failure notice to wrap to a few lines
+		static constexpr int popup_height = 128;
+		// the body region the message centres within - kept below the chrome-inset viewport so it never scrolls
+		static constexpr int content_region_height = 72;
+		static constexpr int line_gap = 2; // extra px between wrapped message lines
+
 		std::string m_message;
 	};
 

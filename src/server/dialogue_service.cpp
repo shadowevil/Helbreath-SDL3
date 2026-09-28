@@ -11,13 +11,8 @@
 namespace hb::server
 {
 
-	namespace
-	{
-
-		using hb::shared::db::cell_int;
-		using hb::shared::db::cell_text;
-
-	} // namespace
+	using hb::shared::db::cell_int;
+	using hb::shared::db::cell_text;
 
 	std::string_view offering_reference_column(int kind)
 	{

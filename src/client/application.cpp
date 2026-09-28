@@ -17,59 +17,41 @@
 
 namespace hb::client
 {
-	namespace
+
+	// Asset root resolution (decisions.md: runtime variable, never compile-time): explicit override ->
+	// the working directory when it holds asset content -> walk upward to the repo root's bin/client deploy.
+	std::filesystem::path application::resolve_asset_root(const std::filesystem::path& override_path)
 	{
-
-		// After a stall (debugger break, window drag), cap how many catch-up steps run in one
-		// frame and drop the rest of the lag instead of spiraling.
-		constexpr int max_updates_per_frame = 5;
-
-		// How long to idle each iteration while the window is minimized (or otherwise has no drawable area) and
-		// rendering is skipped. Without this the loop has nothing left to pace it - present() is the only
-		// blocking point when vsync is on (sdl_renderer::apply_settings), and skipping it would spin a core at
-		// 100% for the whole time the window sits minimized.
-		constexpr std::chrono::milliseconds minimized_idle_sleep{15};
-
-		// Asset root resolution (decisions.md: runtime variable, never compile-time):
-		// explicit override -> the working directory itself when it holds asset content
-		// (bin/client and shipped installs carry fonts/, sprites/, ... directly) -> walk upward to
-		// the repo root and use its bin/client deploy. The client/server split keeps the client's
-		// assets (and its own copy of the shared maps) in bin/client, never in the source stage/
-		// tree - so a dev run from anywhere resolves to the deployed client root, not stage/.
-		std::filesystem::path resolve_asset_root(const std::filesystem::path& override_path)
+		namespace fs = std::filesystem;
+		if (!override_path.empty())
 		{
-			namespace fs = std::filesystem;
-			if (!override_path.empty())
-			{
-				return override_path;
-			}
-			// data/ (the .hba archive set) is the bootstrap-critical marker of an asset root - the client
-			// reads everything from data/*.hba now, so a deployed bin/client no longer has a loose fonts/ tree
-			if (fs::exists(fs::current_path() / "data"))
-			{
-				return fs::current_path();
-			}
-			fs::path probe = fs::current_path();
-			while (true)
-			{
-				// the repo root holds the source stage/ tree; the client runs from its deploy, bin/client
-				if (fs::exists(probe / "stage"))
-				{
-					return probe / "bin" / "client";
-				}
-				const fs::path parent = probe.parent_path();
-				if (parent == probe)
-				{
-					break;
-				}
-				probe = parent;
-			}
-			// pre-asset-load fatal: one of the few sanctioned baked-in strings
-			throw std::runtime_error("assets directory not found (searched upward from the working directory; "
-			                         "pass --asset-root)");
+			return override_path;
 		}
-
-	} // namespace
+		// data/ (the .hba archive set) is the bootstrap-critical marker of an asset root - the client
+		// reads everything from data/*.hba now, so a deployed bin/client no longer has a loose fonts/ tree
+		if (fs::exists(fs::current_path() / "data"))
+		{
+			return fs::current_path();
+		}
+		fs::path probe = fs::current_path();
+		while (true)
+		{
+			// the repo root holds the source stage/ tree; the client runs from its deploy, bin/client
+			if (fs::exists(probe / "stage"))
+			{
+				return probe / "bin" / "client";
+			}
+			const fs::path parent = probe.parent_path();
+			if (parent == probe)
+			{
+				break;
+			}
+			probe = parent;
+		}
+		// pre-asset-load fatal: one of the few sanctioned baked-in strings
+		throw std::runtime_error("assets directory not found (searched upward from the working directory; "
+		                         "pass --asset-root)");
+	}
 
 	application_config parse_arguments(int argc, char** argv)
 	{
@@ -111,9 +93,10 @@ namespace hb::client
 				if (const char* raw = next_value())
 				{
 					const std::string_view value{raw};
+					constexpr int max_tcp_port = 65535;
 					int parsed = 0;
 					const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), parsed);
-					if (error == std::errc{} && end == value.data() + value.size() && parsed > 0 && parsed <= 65535)
+					if (error == std::errc{} && end == value.data() + value.size() && parsed > 0 && parsed <= max_tcp_port)
 					{
 						config.agent_bridge_port = parsed;
 					}
@@ -164,7 +147,7 @@ namespace hb::client
 			return 1;
 		}
 
-		const std::filesystem::path asset_root = resolve_asset_root(m_config.asset_root);
+		const std::filesystem::path asset_root = application::resolve_asset_root(m_config.asset_root);
 		log::info("asset root: {}", asset_root.string());
 #ifdef DEF_CLAUDE_TESTING
 		const std::string_view boot_screen = m_config.start_screen;
@@ -206,15 +189,13 @@ namespace hb::client
 		m_renderer.get_output_size(last_output_w, last_output_h);
 		bool last_fullscreen = m_window.is_fullscreen();
 
-		// absolute pacing grid for the FPS cap: advancing a fixed deadline (instead of sleeping a relative
-		// remainder each frame) keeps the average frame interval exactly 1/cap. A relative sleep re-adds the OS
-		// timer's oversleep every frame, which dragged the real rate a few FPS under the requested cap.
+		// absolute pacing grid for the FPS cap: advancing a fixed deadline keeps the average frame interval
+		// exactly 1/cap (see decisions/rendering.md for why a relative sleep does not).
 		auto next_frame_deadline = std::chrono::steady_clock::now();
 
 		bool running = true;
 		while (running)
 		{
-			const auto frame_start = std::chrono::steady_clock::now();
 #ifdef DEF_CLAUDE_TESTING
 			// stamp the journal's frame counter before the frame's work, so every event appended during
 			// this frame carries this frame's number and correlates with a screenshot taken from it
@@ -242,23 +223,9 @@ namespace hb::client
 				}
 			}
 
-			// a fullscreen toggle (Alt+Enter) or resolution change alters the presentation: re-apply it and
-			// tell the game to re-bake fonts crisp at the new scale.
-			//
-			// The FULLSCREEN FLAG is watched alongside the output size because the size alone misses a real
-			// change: leaving borderless fullscreen onto a windowed size that happens to match leaves the
-			// output identical while the presentation still has to be rebuilt - which showed up as a window
-			// keeping its letterbox bars after returning from fullscreen. It also covers a batching backend
-			// reporting a stale output size for a frame after the swapchain changes.
-			//
-			// A minimized window's drawable collapses to 0x0 (`m_window.is_minimized()` catches this from the
-			// SDL window event; the output-size check backs it up for the platforms/backends where that lags
-			// a frame). Recreating the swapchain's presentation against a 0x0 output crashed inside the NVIDIA
-			// Vulkan/OpenGL driver (nvoglv64.dll, integer divide-by-zero - measured 2026-09-10 launching with
-			// `-WindowStyle Minimized`), so neither the reapply below nor render/present run without real area.
-			// `last_output_w/h` are deliberately left at their last valid values while minimized: restoring to
-			// that same size then reports no change, which is correct - nothing was invalidated, since nothing
-			// touched the presentation while there was no area to present to.
+			// A fullscreen toggle or resolution change re-applies the presentation and re-bakes fonts at the
+			// new scale; the fullscreen flag is watched alongside the output size since a same-size toggle
+			// still needs the rebuild (see decisions/display-scaling.md for the minimized-crash history).
 			int output_w = 0, output_h = 0;
 			m_renderer.get_output_size(output_w, output_h);
 			const bool fullscreen_now = m_window.is_fullscreen();
@@ -293,14 +260,12 @@ namespace hb::client
 				accumulator_seconds = 0.0;
 			}
 
-			// pump the network once per rendered frame, AFTER the fixed sim step(s) - so socket reads/sends
-			// run at the full (uncapped) frame rate instead of the 60Hz update cadence. This is what keeps the
-			// measured round-trip near the true wire latency rather than pegged at one ~16ms sim tick.
+			// pump the network once per rendered frame, after the fixed sim step(s), so sends/reads run at the
+			// full frame rate instead of the fixed update cadence
 			m_game.poll_network();
 
-			// Skip rendering (and therefore presenting) entirely without a real drawable area - see the note
-			// above has_drawable_area. m_game.render() would otherwise size world/light/depth targets and the
-			// UI presentation off a 0x0 output, and present() would submit that same 0x0 surface to the GPU.
+			// skip rendering (and presenting) without a real drawable area, or the game would size its
+			// targets off a 0x0 output
 			if (has_drawable_area)
 			{
 				const double interpolation_alpha = accumulator_seconds / simulation_step_seconds;
@@ -308,13 +273,8 @@ namespace hb::client
 				++frames_rendered;
 			}
 #ifdef DEF_CLAUDE_TESTING
-			// Pump the external-agent bridge here regardless of has_drawable_area - after render, before
-			// present - so a screenshot command captures the frame just drawn, and any synthetic input it
-			// injects applies now (visible next frame). Keeping this unconditional is what makes "minimize the
-			// window and drive it via the bridge" (agent_bridge_playbook.md) work: ping/get_state/widgets/input
-			// keep answering even while there is nothing to draw; only a screenshot taken during that window
-			// would read back a stale (or absent) frame, which the existing readback-failure path already
-			// reports as an error rather than crashing.
+			// Pump the bridge unconditionally (after render, before present) so it keeps answering even while
+			// minimized (agent_bridge_playbook.md); only a screenshot taken then reads back a stale frame.
 			if (m_bridge.is_listening())
 			{
 				m_bridge.poll(m_game, m_renderer);
@@ -325,21 +285,17 @@ namespace hb::client
 				m_renderer.present();
 			}
 
-			// When vsync is on it paces the loop; when off, honour the refresh rate (uncapped if 0).
-			// "Refresh rate" here is how often the GAME renders - the monitor's own rate belongs to the OS
-			// and we never set it. It is the single frame-rate control; the old fps_cap was the same knob
-			// under a second name and is migrated into this one on load.
+			// When vsync is on it paces the loop; when off, honour the game's own refresh_rate (uncapped if
+			// 0), which is what the retired fps_cap setting migrates into on load.
 			if (!has_drawable_area)
 			{
-				// present() is normally the loop's only blocking point when vsync is on (sdl_renderer::
-				// apply_settings); with it skipped there is nothing left to pace a minimized window, so it
-				// would otherwise spin a core at 100% for as long as the window stays minimized.
+				// nothing else paces a minimized window once present() is skipped
 				std::this_thread::sleep_for(minimized_idle_sleep);
 			}
 			else if (!m_config.graphics.vsync && m_config.graphics.refresh_rate > 0)
 			{
-				// advance the absolute grid by one frame and sleep to it; if we fell behind (a slow frame
-				// or a just-changed cap) resync to now so we never burst to catch up.
+				// advance the absolute grid by one frame and sleep to it; resync to now if we fell behind,
+				// so a slow frame or a just-changed cap never bursts to catch up
 				const auto target = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
 					std::chrono::duration<double>(1.0 / m_config.graphics.refresh_rate));
 				next_frame_deadline += target;

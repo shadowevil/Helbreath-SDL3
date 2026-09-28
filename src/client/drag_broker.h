@@ -49,8 +49,8 @@ namespace hb::client
 			m_world_drop = std::move(handler);
 		}
 
-		// Drawn by dialog_manager::render_drag_overlay, after the under-hud stack and before the HUD (where the
-		// inventory's floating icon used to sit). The held-item TOOLTIP stays with the source dialog.
+		// Drawn by the caller via dialog_manager::broker(), after the under-hud stack and before the HUD (where
+		// the inventory's floating icon used to sit). The held-item TOOLTIP stays with the source dialog.
 		void render_overlay(renderer& target, screen_context& ctx) const;
 
 	private:

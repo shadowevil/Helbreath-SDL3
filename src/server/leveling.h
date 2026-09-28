@@ -8,14 +8,9 @@
 namespace hb::server
 {
 
-	// Tunable leveling settings from the worldserver.json "experience" block. The per-level requirement is a
-	// smooth power curve, replacing the original's stepped curve: bracket(L) = round(base * L^exponent *
-	// curve_factor). gained_factor multiplies the experience GRANTED per kill (applied at the grant site, not
-	// the curve). At base + all factors 1.0 this is the designed curve. Full design: .claude/design/plans/
-	// leveling-and-experience.md.
-	//
-	// NOTE: `base` is a placeholder design scale pending calibration against real spawns; tune the grind with
-	// curve_factor (the limit) and gained_factor (the reward) without a rebuild.
+	// Tunable leveling settings (worldserver.json "experience" block): a smooth power curve, bracket(L) =
+	// round(base * L^exponent * curve_factor), with gained_factor scaling the reward per kill separately.
+	// `base` is a placeholder pending calibration; see working/reference/historical/docs/plans/leveling-and-experience.md.
 	struct leveling_config
 	{
 		int max_level = 160;
@@ -28,9 +23,8 @@ namespace hb::server
 
 	[[nodiscard]] leveling_config parse_leveling_config(const nlohmann::json& experience);
 
-	// The per-level requirement table, precomputed once at boot from a leveling_config. bracket(L) is the
-	// experience needed to advance FROM level L to L+1; it is 0 at or above max_level (no further leveling).
-	// 64-bit because the high-level brackets exceed 32 bits once a factor is applied.
+	// bracket(L) is the experience needed to advance from level L to L+1, 0 at or above max_level.
+	// 64-bit: high-level brackets exceed 32 bits once a factor is applied.
 	class level_table
 	{
 	public:

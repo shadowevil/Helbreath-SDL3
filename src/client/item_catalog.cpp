@@ -15,14 +15,14 @@
 
 namespace hb::client::item_catalog
 {
+	// Storage + parsing for the module: a free-function API (item_catalog.h) rather than a class, so this
+	// state has no class to be a private member of - the anonymous namespace is its only encapsulation and
+	// nothing outside this file ever needs to name it.
 	namespace
 	{
 
 		// the atlas sprite-slot order (ground=0, pack=1, equip=2) and slot count are the public contract in
 		// item_catalog.h, shared with the renderer; this file uses those constants directly.
-
-		constexpr int male_sex = 0;
-		constexpr int female_sex = 1;
 
 		struct catalog_store
 		{
@@ -45,7 +45,7 @@ namespace hb::client::item_catalog
 				return view; // present stays false: gender-locked the other way
 			}
 			view.present = true;
-			const auto take = [&node](const char* key, int& out)
+			const auto take = [&node](std::string_view key, int& out)
 			{
 				if (node.contains(key) && !node.at(key).is_null())
 				{
@@ -57,26 +57,6 @@ namespace hb::client::item_catalog
 			take("equip_frame", view.equip_frame);
 			return view;
 		}
-
-	} // namespace
-
-	const gendered_view* item_display::view_for(int sex) const
-	{
-		const gendered_view& primary = (sex == female_sex) ? female : male;
-		const gendered_view& fallback = (sex == female_sex) ? male : female;
-		if (primary.present)
-		{
-			return &primary;
-		}
-		if (fallback.present)
-		{
-			return &fallback;
-		}
-		return nullptr;
-	}
-
-	namespace
-	{
 
 		// Populates the store from an already-parsed document. source_label is only for the summary log line.
 		bool populate(const nlohmann::json& document, std::string_view source_label)
@@ -116,6 +96,21 @@ namespace hb::client::item_catalog
 		}
 
 	} // namespace
+
+	const gendered_view* item_display::view_for(int sex) const
+	{
+		const gendered_view& primary = (sex == female_sex_index) ? female : male;
+		const gendered_view& fallback = (sex == female_sex_index) ? male : female;
+		if (primary.present)
+		{
+			return &primary;
+		}
+		if (fallback.present)
+		{
+			return &fallback;
+		}
+		return nullptr;
+	}
 
 	bool load(const std::filesystem::path& items_file)
 	{
@@ -178,13 +173,13 @@ namespace hb::client::item_catalog
 		std::unordered_set<std::string> checked_models;
 		std::unordered_set<std::string> missing_models;
 
-		const auto check_view = [&](const item_display& display, const char* sex, const gendered_view& view)
+		const auto check_view = [&](const item_display& display, std::string_view sex, const gendered_view& view)
 		{
 			if (!view.present)
 			{
 				return;
 			}
-			const auto in_range = [&](const char* role, int frame, int frame_count)
+			const auto in_range = [&](std::string_view role, int frame, int frame_count)
 			{
 				if (frame < 0)
 				{

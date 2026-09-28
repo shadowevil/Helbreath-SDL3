@@ -2,8 +2,10 @@
 
 #include "shared/net/connection.h"
 #include "shared/net/protocol.h"
+#include "shared/net/timing.h"
 #include "shared/util/unix_time.h"
 
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -14,19 +16,9 @@
 namespace hb::server::login
 {
 
-	// OUTSTANDING INTER-SERVER REQUESTS AND THE REPLIES THAT HAVE COME BACK FOR THEM - the whole of the login
-	// server's reply correlation, and SOCKET FREE on purpose so the self-test can drive every race it has to
-	// survive (app.cpp's self_test_async_world_requests).
-	//
-	// A request is REGISTERED under the key the wire echoes back: a presence query_id (0x0104), a preload
-	// ticket (0x0102). A reply is ACCEPTED only while that key is still registered, so a reply for a request
-	// that has already been answered, abandoned at its deadline, or never made can never be applied to a
-	// different request - accept_reply refuses it and the caller logs and drops it. take() is single use: the
-	// reply leaves the store with the request that was waiting for it.
-	//
-	// TWO VECTORS RATHER THAN A MAP because both are tiny by construction - one entry per client request in
-	// flight, and a client request in flight is a login or a delete that has not been answered yet. A linear
-	// scan over a handful of keys costs less than a node allocation.
+	// Outstanding inter-server requests and their replies, keyed by whatever the wire echoes back. Socket-free
+	// so the self-test can drive every race (app.cpp's self_test_async_world_requests); accept_reply only
+	// applies to a still-registered key and take() is single-use, so a stale or duplicate reply cannot match.
 	template <typename key_type, typename value_type>
 	class pending_replies
 	{
@@ -43,9 +35,7 @@ namespace hb::server::login
 			return true;
 		}
 
-		// false when `key` is not outstanding - an unknown, stale, duplicate or post-deadline reply. The value
-		// is dropped. On success the key stops being outstanding, so a second copy of the same reply is refused
-		// by this same test.
+		// false (value dropped) when `key` is not outstanding - unknown, stale, duplicate or post-deadline.
 		[[nodiscard]] bool accept_reply(const key_type& key, value_type value)
 		{
 			const auto found = find_outstanding(key);
@@ -74,9 +64,8 @@ namespace hb::server::login
 			return std::nullopt;
 		}
 
-		// Gives up on `key`: it stops being outstanding and any reply already sitting in the store for it is
-		// discarded. Called when a request hits its deadline or its client disconnects, so a later reply for
-		// it is treated exactly like an unknown one.
+		// Stops `key` being outstanding and discards any reply already stored for it, so a later reply for it
+		// is treated as unknown.
 		void abandon(const key_type& key)
 		{
 			const auto found = find_outstanding(key);
@@ -127,39 +116,24 @@ namespace hb::server::login
 		std::vector<std::pair<key_type, value_type>> m_replies;
 	};
 
-	// The login server's link to the world server's internal channel.
-	//
-	// ASYNCHRONOUS, AND THAT IS THE WHOLE POINT OF THIS CLASS. It used to block the login loop on every
-	// round trip: send, then spin on the socket until the reply came back or interserver_request_timeout_seconds
-	// expired. Measured (tester, 2026-09-17) against a world server that accepts the link and never answers, a
-	// SECOND client's login waited 4.03 s behind one character delete; against a world server that was not
-	// running at all, the BLOCKING connect alone cost ~2 s per delete. Both stalls were paid by the accept/serve
-	// loop, so every other client waited too.
-	//
-	// Now nothing here waits. poll() advances a background connect and receives whatever has arrived; a send
-	// queues a message and registers its correlation key; the caller holds its own deadline and asks for the
-	// reply on later ticks (app.cpp's service_enter_game_requests / service_delete_requests). The connect is
-	// non-blocking too, so an unreachable world server costs the loop nothing and is simply retried while the
-	// caller's deadline runs.
-	//
-	// NO WIRE CHANGE. The reply-correlating fields this needs - preload_response.ticket and
-	// character_presence_response.query_id - were already on the wire for exactly this reason.
+	// The login server's link to the world server's internal channel. Asynchronous - it used to block the
+	// login loop for a 4.03s stall behind one character delete (dev-changelog.md); poll() now advances a
+	// background connect and routes replies, while callers hold their own deadlines (app.cpp's
+	// service_enter_game_requests / service_delete_requests).
 	class world_link
 	{
 	public:
 		world_link(std::string host, std::uint16_t port);
 
-		// ONCE PER TICK, BEFORE the pending requests are serviced: settles a background connect, drains the
-		// socket and routes every reply to its outstanding request. Never blocks and never initiates a connect
-		// (the senders below do that, so a world server nobody is talking to is not retried on a timer).
+		// ONCE PER TICK, BEFORE the pending requests are serviced. Never blocks and never initiates a connect -
+		// the senders below do that, so a world server nobody is talking to is not retried on a timer.
 		void poll(hb::shared::util::unix_millis now);
 
 		// ONCE PER TICK, AFTER dispatch and the pending service have queued their requests: one coalesced send,
 		// the same one-flush-per-tick shape the rest of the net layer follows.
 		void flush(hb::shared::util::unix_millis now);
 
-		// Bumped every time the link is lost or replaced. A request recorded against an older generation was
-		// sent on a connection that no longer exists, so its reply is never coming and the caller can refuse
+		// Bumped every time the link is lost or replaced, so a request on an older generation can be refused
 		// immediately instead of sitting out its whole deadline.
 		[[nodiscard]] std::uint32_t generation() const
 		{
@@ -186,15 +160,19 @@ namespace hb::server::login
 		void cancel(hb::shared::util::unix_millis now, const std::string& ticket);
 
 	private:
-		// Starts a background connect when there is no connection and the retry window has elapsed. Returns
-		// true when there is a connection object to queue on - which includes one that is still connecting,
-		// because connection::queue_message buffers until the handshake settles.
+		// True when there is a connection object to queue on - including one still connecting, since
+		// connection::queue_message buffers until the handshake settles.
 		[[nodiscard]] bool ensure_link(hb::shared::util::unix_millis now);
 		void route(const hb::shared::net::message& incoming);
 		void drop_link(hb::shared::util::unix_millis now, std::string_view why);
+		[[nodiscard]] static std::chrono::milliseconds to_milliseconds(double seconds);
+
+		// Deliberately coarse: the link is only dialled because a client request needs it, so one request's
+		// window buys a couple of attempts rather than one every tick.
+		static constexpr double reconnect_interval_seconds = 2.0;
 
 		std::string m_host;
-		std::uint16_t m_port;
+		std::uint16_t m_port = 0;
 		std::optional<hb::shared::net::connection> m_connection;
 		// true once this connection's handshake settled, so "connected" is logged once per link rather than
 		// once per tick.

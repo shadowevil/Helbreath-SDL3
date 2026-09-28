@@ -13,15 +13,9 @@
 namespace hb::server
 {
 
-	namespace
-	{
-
-		// The SQLite-storage-class-tolerant column readers now live in shared/db so every server service shares one
-		// copy (this file and creature_service.cpp used to declare them independently).
-		using hb::shared::db::cell_int;
-		using hb::shared::db::cell_text;
-
-	} // namespace
+	// The SQLite-storage-class-tolerant column readers live in shared/db, shared by every server service.
+	using hb::shared::db::cell_int;
+	using hb::shared::db::cell_text;
 
 	bool item_service::load(hb::shared::db::database& world)
 	{
@@ -81,11 +75,8 @@ namespace hb::server
 			m_effects.emplace(eff.id, std::move(eff));
 		}
 
-		// attach the localized text from the UNIFIED localization table. Every row is keyed
-		// '<identifier>.<entity>.<field>' (see shared/game/localization.h); route 'item' + 'effect' rows to their
-		// definitions by the entity (internal) name and skip any other identifier ('archetype', 'map', ... -
-		// authored here for the future cache, not this loader's concern). Internal names have no dots, so the key
-		// splits at its first + last dot.
+		// Routes 'item' + 'effect' rows from the unified localization table (shared/game/localization.h) to
+		// their definitions by entity name; other identifiers are skipped.
 		namespace loc = game::localization;
 		std::size_t item_strings = 0;
 		std::size_t effect_strings = 0;

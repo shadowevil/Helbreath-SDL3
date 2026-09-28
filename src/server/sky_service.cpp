@@ -12,68 +12,29 @@
 
 namespace hb::server
 {
-	namespace
+	// The day-night parameterization is the SHARED contract (shared/game/day_cycle.h): the client paces
+	// its local advance against the same boundaries, so neither side may declare its own.
+	using hb::shared::game::clock_time_scale_max;
+	using hb::shared::game::day_phase_end;
+	using hb::shared::game::day_phase_span;
+	using hb::shared::game::day_phase_start;
+	using hb::shared::game::is_day_phase;
+	using hb::shared::game::night_phase_span;
+
+	std::uint16_t sky_service::to_wire_phase_seconds(double seconds, std::string_view phase)
 	{
-
-		// The goal-roll bands: a weighted pick chooses a band, then a uniform roll inside it. Ranges are
-		// fixed (the weights in worldserver.json are the tuning surface); they cover [0,1] contiguously.
-		constexpr double cloud_bands[cloud_band_count][2] = {
-			{0.00, 0.15}, // clear
-			{0.15, 0.45}, // light
-			{0.45, 0.75}, // cloudy
-			{0.75, 1.00}, // dense
-		};
-		constexpr double weather_bands[weather_band_count][2] = {
-			{0.00, 0.15}, // none
-			{0.15, 0.40}, // drizzle
-			{0.40, 0.65}, // rainy
-			{0.65, 0.85}, // heavy rain
-			{0.85, 1.00}, // thunderstorm
-		};
-
-		// The day-night parameterization is the SHARED contract (shared/game/day_cycle.h): the client paces
-		// its local advance against the same boundaries, so neither side may declare its own.
-		using hb::shared::game::clock_time_scale_max;
-		using hb::shared::game::day_phase_end;
-		using hb::shared::game::day_phase_span;
-		using hb::shared::game::day_phase_start;
-		using hb::shared::game::is_day_phase;
-		using hb::shared::game::night_phase_span;
-
-		// The u16 ceiling on a phase duration carried by world_clock (~18.2 hours per phase).
-		constexpr double phase_seconds_wire_max =
-			static_cast<double>(std::numeric_limits<std::uint16_t>::max());
-
-		// a level counts as arrived at its goal within this much (of the 0..1 range)
-		constexpr double goal_epsilon = 0.002;
-
-		// Rounds a phase duration onto the wire, clamping (loudly, once - this runs at construction) rather
-		// than letting a user-configured day_cycle_seconds wrap silently into a nonsense pace.
-		[[nodiscard]] std::uint16_t to_wire_phase_seconds(double seconds, std::string_view phase)
+		// the u16 ceiling on a phase duration carried by world_clock (~18.2 hours per phase)
+		constexpr double phase_seconds_wire_max = static_cast<double>(std::numeric_limits<std::uint16_t>::max());
+		const double rounded = std::round(std::max(0.0, seconds));
+		if (rounded > phase_seconds_wire_max)
 		{
-			const double rounded = std::round(std::max(0.0, seconds));
-			if (rounded > phase_seconds_wire_max)
-			{
-				log::warning("sky config: the {} phase lasts {:.0f}s, past the {:.0f}s world_clock can carry; "
-				             "clients will pace it as {:.0f}s",
-				             phase, rounded, phase_seconds_wire_max, phase_seconds_wire_max);
-				return std::numeric_limits<std::uint16_t>::max();
-			}
-			return static_cast<std::uint16_t>(rounded);
+			log::warning("sky config: the {} phase lasts {:.0f}s, past the {:.0f}s world_clock can carry; "
+			             "clients will pace it as {:.0f}s",
+			             phase, rounded, phase_seconds_wire_max, phase_seconds_wire_max);
+			return std::numeric_limits<std::uint16_t>::max();
 		}
-
-		[[nodiscard]] double read_positive(const nlohmann::json& block, std::string_view key, double fallback)
-		{
-			const double value = block.value(key, fallback);
-			if (!(value > 0.0))
-			{
-				log::warning("sky config: '{}' must be positive; keeping {}", key, fallback);
-				return fallback;
-			}
-			return value;
-		}
-
-	} // namespace
+		return static_cast<std::uint16_t>(rounded);
+	}
 
 	sky_config parse_sky_config(const nlohmann::json& sky)
 	{
@@ -82,16 +43,26 @@ namespace hb::server
 		{
 			return config;
 		}
-		config.day_cycle_seconds = read_positive(sky, "day_cycle_seconds", config.day_cycle_seconds);
+		const auto read_positive = [&](std::string_view key, double fallback)
+		{
+			const double value = sky.value(key, fallback);
+			if (!(value > 0.0))
+			{
+				log::warning("sky config: '{}' must be positive; keeping {}", key, fallback);
+				return fallback;
+			}
+			return value;
+		};
+		config.day_cycle_seconds = read_positive("day_cycle_seconds", config.day_cycle_seconds);
 		config.day_percent = std::max(0.0, sky.value("day_percent", config.day_percent));
 		config.night_percent = std::max(0.0, sky.value("night_percent", config.night_percent));
-		config.sim_tick_seconds = read_positive(sky, "sim_tick_seconds", config.sim_tick_seconds);
-		config.max_step_percent = read_positive(sky, "max_step_percent", config.max_step_percent);
+		config.sim_tick_seconds = read_positive("sim_tick_seconds", config.sim_tick_seconds);
+		config.max_step_percent = read_positive("max_step_percent", config.max_step_percent);
 		config.dwell_min_seconds = std::max(0.0, sky.value("dwell_min_seconds", config.dwell_min_seconds));
 		config.dwell_max_seconds =
 			std::max(config.dwell_min_seconds, sky.value("dwell_max_seconds", config.dwell_max_seconds));
-		config.clock_push_seconds = read_positive(sky, "clock_push_seconds", config.clock_push_seconds);
-		config.checkpoint_seconds = read_positive(sky, "checkpoint_seconds", config.checkpoint_seconds);
+		config.clock_push_seconds = read_positive("clock_push_seconds", config.clock_push_seconds);
+		config.checkpoint_seconds = read_positive("checkpoint_seconds", config.checkpoint_seconds);
 		const auto read_weights = [&](std::string_view key, double* weights, std::size_t count)
 		{
 			if (!sky.contains(key))
@@ -153,9 +124,7 @@ namespace hb::server
 			log::info("sky config: day/night percents under 100; scaled to {:.1f}/{:.1f}", day, night);
 		}
 		m_day_fraction = day / 100.0;
-		// the two phase durations are fixed for the server's lifetime (nothing re-reads the config), so
-		// derive them once here: the clock's own pacing, the wire form and the overflow warning all come
-		// off these instead of being recomputed - and re-warned - at each call site
+		// Fixed for the server's lifetime, derived once so nothing recomputes (and re-warns) per call site.
 		m_day_phase_seconds = m_config.day_cycle_seconds * m_day_fraction;
 		m_night_phase_seconds = m_config.day_cycle_seconds * (1.0 - m_day_fraction);
 		m_wire_phase_durations.day_seconds = to_wire_phase_seconds(m_day_phase_seconds, "day");
@@ -208,8 +177,9 @@ namespace hb::server
 			}
 			else
 			{
-				sky.clouds.goal = roll_goal(m_config.cloud_weights.data(), cloud_band_count, cloud_bands);
-				sky.weather.goal = roll_goal(m_config.weather_weights.data(), weather_band_count, weather_bands);
+				sky.clouds.goal = roll_goal(m_config.cloud_weights.data(), cloud_band_count, cloud_bands.data());
+				sky.weather.goal =
+					roll_goal(m_config.weather_weights.data(), weather_band_count, weather_bands.data());
 				static_cast<void>(m_gamedata.insert("sky_state", {{"map", name},
 				                                                  {"clouds", sky.clouds.value},
 				                                                  {"weather", sky.weather.value},
@@ -257,9 +227,8 @@ namespace hb::server
 				m_time01 = phase_end;
 				elapsed -= distance / rate;
 			}
-			// wrap EVERY step, not only on a phase crossing: the night segment runs 0.75 -> 1.25
-			// internally, and an unwrapped mid-segment t past 1.0 would clamp on the wire (a client
-			// frozen at midnight for up to a quarter cycle) and persist out of range
+			// Wrap every step, not only on a phase crossing: the night segment runs 0.75->1.25 internally, and
+			// an unwrapped mid-segment t past 1.0 would clamp on the wire.
 			if (m_time01 >= 1.0)
 			{
 				m_time01 -= 1.0;
@@ -279,9 +248,10 @@ namespace hb::server
 		for (auto& [name, sky] : m_maps)
 		{
 			bool moved = false;
-			step_level(sky.clouds, m_config.cloud_weights.data(), cloud_band_count, cloud_bands, now_seconds, moved);
-			step_level(sky.weather, m_config.weather_weights.data(), weather_band_count, weather_bands, now_seconds,
+			step_level(sky.clouds, m_config.cloud_weights.data(), cloud_band_count, cloud_bands.data(), now_seconds,
 			           moved);
+			step_level(sky.weather, m_config.weather_weights.data(), weather_band_count, weather_bands.data(),
+			           now_seconds, moved);
 			if (moved)
 			{
 				sky.dirty = true;
@@ -290,8 +260,10 @@ namespace hb::server
 	}
 
 	void sky_service::step_level(level_state& level, const double* weights, std::size_t weight_count,
-	                             const double (*bands)[2], double now_seconds, bool& moved)
+	                             const std::array<double, 2>* bands, double now_seconds, bool& moved)
 	{
+		// a level counts as arrived at its goal within this much (of the 0..1 range)
+		constexpr double goal_epsilon = 0.002;
 		if (std::abs(level.value - level.goal) <= goal_epsilon)
 		{
 			// arrived: rest here for the rolled dwell, then pick the next front
@@ -318,7 +290,7 @@ namespace hb::server
 	}
 
 	double sky_service::roll_goal(const double* weights, std::size_t weight_count,
-	                              const double (*bands)[2])
+	                              const std::array<double, 2>* bands)
 	{
 		double total = 0.0;
 		for (std::size_t i = 0; i < weight_count; ++i)
@@ -349,10 +321,8 @@ namespace hb::server
 
 	sky_service::sky_levels sky_service::levels_of(std::string_view map_name) const
 	{
-		// Resolve the reference chain OUTWARD: a building inherits the weather of the first ancestor with no
-		// reference (a real outdoor map). Only the reported levels resolve - the weather SIM still runs on each
-		// map's own row (a building's row simply is not read here). Hop cap + visited guard stop any cycle; a
-		// map must never resolve to itself, so a cycle rests on the last valid hop.
+		// A building inherits the weather of the first ancestor with no reference; the sim still runs on
+		// each map's own row. The hop cap stops any cycle.
 		constexpr int max_hops = 8;
 		std::string resolved(map_name);
 		for (int hop = 0; hop < max_hops; ++hop)

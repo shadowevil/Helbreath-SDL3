@@ -3,6 +3,7 @@
 #include "dialog.h"
 #include "text_box.h"
 
+#include <cstddef>
 #include <functional>
 #include <string>
 
@@ -46,6 +47,21 @@ namespace hb::client
 	private:
 		[[nodiscard]] int current_value() const; // the field parsed + clamped to [1, m_max]
 		void set_value(int value);                // clamp to [1, m_max] + write it back into the field
+
+		// panel geometry, shared by on_open (fitting) and layout_page (placing) so the two never drift apart
+		static constexpr std::size_t field_max_digits = 6; // field capacity; the VALUE is clamped to [1, max]
+		static constexpr int field_w = 60;
+		static constexpr int field_h = 20;
+		static constexpr int stepper_size = 16; // the -/+ button footprint (drawn from the ui_kit stepper frames)
+		static constexpr int stepper_gap = 8;   // gap between a stepper and the field
+		static constexpr int btn_w = 74;        // kit_btn_l
+		static constexpr int btn_h = 17;
+		static constexpr int btn_gap = 12;
+		// vertical rhythm - the rows stack top to bottom with these gaps; the sum is the content height
+		static constexpr int pad_y = 6;
+		static constexpr int gap_prompt_field = 6;
+		static constexpr int gap_field_hint = 3;
+		static constexpr int gap_hint_buttons = 10;
 
 		std::function<void(bool, int)> m_on_result;
 		std::string m_prompt;

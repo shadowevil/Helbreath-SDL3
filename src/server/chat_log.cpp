@@ -36,11 +36,8 @@ namespace hb::server
 
 		// --- JSON escaping -------------------------------------------------------------------------
 
-		// The record is pure ASCII on the way out: anything outside this window becomes a \u escape.
-		// ACCEPTED text is already guaranteed printable ASCII by the server's own input validation, so it
-		// can carry neither a tab nor a newline and cannot forge a record boundary. REJECTED text is
-		// whatever the client sent - which is exactly where a hostile newline would appear - so the
-		// escaping below, not the validation, is what keeps one line one record.
+		// Anything outside this window becomes a \u escape. Accepted text is already validated printable
+		// ASCII; rejected text is whatever the client sent, so this escaping is what keeps one line one record.
 		constexpr std::uint8_t json_printable_min = 0x20;
 		constexpr std::uint8_t json_printable_max = 0x7E;
 
@@ -86,9 +83,7 @@ namespace hb::server
 			}
 		}
 
-		// --- field vocabularies --------------------------------------------------------------------
-		// These strings ARE the moderation contract - whatever reads these files keys off them, so they
-		// are never renamed silently.
+		// --- field vocabularies (the moderation contract - never rename one silently) ---------------
 
 		std::string_view reason_name(chat_reject_reason reason)
 		{
@@ -218,11 +213,8 @@ namespace hb::server
 			return std::chrono::sys_days{parsed};
 		}
 
-		// --- gzip ----------------------------------------------------------------------------------
-		// A .gz member is a 10-byte header, a RAW DEFLATE stream, then CRC-32 and the uncompressed size.
-		// hb::shared::util::deflate hands back a ZLIB stream, which is the same deflate body wrapped in a
-		// 2-byte header and a 4-byte Adler-32 trailer - so the body is lifted out of the middle and re-framed
-		// here. That reuses the codec the project already vendors rather than adding a compression dependency.
+		// --- gzip: re-frames hb::shared::util::deflate's ZLIB stream (2-byte header, 4-byte Adler-32 trailer)
+		// as a .gz member (10-byte header, CRC-32, uncompressed size), reusing the vendored codec -----------
 
 		constexpr std::uint8_t gzip_magic_first = 0x1F;
 		constexpr std::uint8_t gzip_magic_second = 0x8B;
@@ -275,9 +267,8 @@ namespace hb::server
 			}
 		}
 
-		// Compresses one finished day file to <name>.gz and deletes the source. Returns false and leaves
-		// the plain file exactly as it was on any failure - a moderation record is never destroyed for the
-		// sake of saving space.
+		// Compresses one finished day file to <name>.gz and deletes the source. Returns false and leaves the
+		// plain file untouched on any failure.
 		bool compress_day_file(const std::filesystem::path& source)
 		{
 			std::error_code code;
@@ -425,9 +416,8 @@ namespace hb::server
 		// Sweep FIRST, so a file that is already past the window is deleted rather than queued for a
 		// compression it does not need (and never raced against by the worker).
 		sweep_retention();
-		// Then retire what an earlier run left behind: any day file that is not today's is finished,
-		// whether the previous process shut down cleanly or crashed at 23:59. Compression runs on the
-		// worker so boot is never held up by it.
+		// Then retire what an earlier run left behind: any day file that is not today's is finished.
+		// Compression runs on the worker so boot is never held up by it.
 		if (m_config.compress_rotated)
 		{
 			std::vector<std::filesystem::path> stale;

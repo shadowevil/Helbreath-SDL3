@@ -97,11 +97,9 @@ namespace hb::server
 			return std::move(*value);
 		}
 
-		// A WHOLE-TABLE READ THAT CANNOT MISTAKE A FAILURE FOR AN EMPTY TABLE. database::select answers both with
-		// no rows, and the sweep must never confuse them: an items read that failed would otherwise empty the
-		// catalog, and every ground item and buy-back row would then be "dangling" and deleted. So an empty answer
-		// is double-checked with COUNT(*) - a real empty table counts 0; a failed read (a missing column, a missing
-		// table) either counts rows the select did not return or cannot count at all, and both refuse the boot.
+		// database::select answers both a failed read and a real empty table with no rows, so an empty answer is
+		// double-checked with COUNT(*) - otherwise a failed items read would empty the catalog and delete every
+		// ground item and buy-back row as "dangling".
 		[[nodiscard]] std::vector<hb::shared::db::row> read_table(hb::shared::db::database& db, std::string_view db_name,
 		                                                          const std::string& table,
 		                                                          const std::vector<std::string>& columns)

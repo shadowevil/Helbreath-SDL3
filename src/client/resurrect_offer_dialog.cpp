@@ -19,21 +19,6 @@
 namespace hb::client
 {
 
-	namespace
-	{
-		// The button row is the widest fixed element, exactly as it is on the drop confirmation - the two kit
-		// buttons plus the gap between them set the panel's minimum width, and the message wraps inside it.
-		constexpr int button_w = 74; // kit_btn_l
-		constexpr int button_h = 17;
-		constexpr int button_gap = 12;
-		// How many wrapped lines the panel is sized for. Two is what the question needs with a name of any
-		// reasonable length; a third would leave a blank band under every ordinary offer.
-		constexpr int message_lines = 2;
-		constexpr int content_pad = 6;
-		constexpr int countdown_gap = 4;
-		constexpr double milliseconds_per_second = 1000.0;
-	} // namespace
-
 	resurrect_offer_dialog::resurrect_offer_dialog(std::function<void(bool)> on_answer)
 		: notification_dialog(dialog_id::resurrect_offer,
 		                      std::string(lang::get("world.resurrect_offer_title"))),
@@ -62,15 +47,11 @@ namespace hb::client
 	void resurrect_offer_dialog::set_offer(std::string caster_name, std::uint32_t caster_id,
 	                                       std::uint32_t expires_ms, screen_context& ctx)
 	{
-		// THE NAME IS SUBSTITUTED RAW. A character name is server-authored content: it travels as the internal
-		// name and is shown as it arrived, never localized and never prettified. The SENTENCE around it is
-		// client UI text and comes from lang.json, which is the localization split working in one line.
+		// the caster name is substituted raw (server-authored content); the sentence around it is lang.json text
 		m_message = std::vformat(lang::get("world.resurrect_offer_body"), std::make_format_args(caster_name));
 		m_caster_id = caster_id;
 		m_remaining = static_cast<double>(expires_ms) / milliseconds_per_second;
-		// A REPLACEMENT IS A FRESH PROMPT. Clearing m_answered matters: without it a player who answered one
-		// offer (and whose dialog is briefly still up) would have the next offer's buttons dead on arrival.
-		m_answered = false;
+		m_answered = false; // a fresh prompt: without this, a still-open reply to a prior offer would arrive dead
 		m_yes_hover = false;
 		m_no_hover = false;
 		fit(ctx); // the new name may wrap differently, and the panel is sized to its content
@@ -86,10 +67,7 @@ namespace hb::client
 		m_remaining -= step_seconds;
 		if (m_remaining <= 0.0)
 		{
-			// THE LAPSE, AND IT ANSWERS NOTHING. The server told us how long the offer stands and will say
-			// nothing when it runs out, so closing ourselves is the only thing that takes this off a dead
-			// player's screen. m_on_answer is deliberately NOT called: a timeout is the absence of an answer,
-			// and sending a "no" for it would be the client inventing an intent the player never expressed.
+			// the lapse: m_on_answer is deliberately not called, since a timeout is not a "no" (class comment)
 			m_remaining = 0.0;
 			request_close();
 		}
@@ -120,9 +98,8 @@ namespace hb::client
 			y += body.get_line_height() + 2;
 		}
 
-		// THE COUNTDOWN, as one substituted sentence rather than a number glued to a label - the same rule the
-		// settings revert countdown follows, so a translation can put the figure wherever its grammar wants it.
-		// Ceil, so the last whole second is shown as "1" and not as "0" for its whole duration.
+		// the countdown as one substituted sentence, not a number glued to a label (lets translation reorder it);
+		// ceil so the last whole second reads "1", not "0", for its whole duration
 		const int seconds = std::max(0, static_cast<int>(std::ceil(m_remaining)));
 		body.draw_text_centered(target,
 		                        std::vformat(lang::get("world.resurrect_offer_countdown"),

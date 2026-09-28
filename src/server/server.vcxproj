@@ -78,6 +78,7 @@
     <ClInclude Include="npc.h" />
     <ClInclude Include="pending_entries.h" />
     <ClInclude Include="reference_sweep.h" />
+    <ClInclude Include="server_services.h" />
     <ClInclude Include="shop_service.h" />
     <ClInclude Include="sky_service.h" />
     <ClInclude Include="spell_service.h" />

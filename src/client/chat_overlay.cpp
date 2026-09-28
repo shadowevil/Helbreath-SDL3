@@ -25,142 +25,91 @@
 
 namespace hb::client
 {
-	namespace
+	using hb::shared::game::faction;
+	using hb::shared::net::chat_channel;
+
+	// The lang.json line for one refusal reason. The switch has NO default that swallows an unknown value:
+	// every named reason is listed, so adding one to the protocol makes this fail to compile rather than
+	// quietly render nothing, and a byte outside the enum still lands on the unknown line below.
+	[[nodiscard]] std::string_view chat_overlay::reject_word(hb::shared::net::chat_reject reason)
 	{
-
-		using hb::shared::game::faction;
-		using hb::shared::net::chat_channel;
-
-		// lang.json ids. The bracket punctuation and the side words are CLIENT-authored UI strings; the
-		// player name and the message text inside them are server-authored content and stay raw.
-		constexpr std::string_view id_tag_side = "chat.tag.side";
-		constexpr std::string_view id_tag_speaker = "chat.tag.speaker";
-		// The side words are the EXISTING world.faction ids, the shared enum-code labels the hover nameplate's
-		// faction line is built from (in_game_screen.cpp, faction_label). Chat mints no chat.side.* pair of its
-		// own: they are the same two words, and two keys for one label is two places to translate and one more
-		// thing that can drift - a "[Aresden]" tag disagreeing with the nameplate over the same character's side.
-		constexpr std::string_view id_side_aresden = "world.faction.aresden";
-		constexpr std::string_view id_side_elvine = "world.faction.elvine";
-		constexpr std::string_view id_chip_say = "chat.chip.say";
-		constexpr std::string_view id_chip_faction = "chat.chip.faction";
-		constexpr std::string_view id_chip_blocked = "chat.chip.faction_blocked";
-		constexpr std::string_view id_chip_dead = "chat.chip.dead";
-		constexpr std::string_view id_clear_hint = "chat.input.clear_channel";
-		constexpr std::string_view id_return_pill = "chat.log.return";
-
-		// One line per chat_reject reason. EVERY reason gets one, including the ones the client already refuses
-		// locally: those are precisely the arrivals that mean the two sides have drifted, and a reason with no
-		// string would be the silent failure this notice exists to end. An unrecognised byte falls to
-		// id_reject_unknown, which is what a reason added on the server before the client knows about it looks
-		// like on screen.
-		constexpr std::string_view id_reject_rate_limited = "chat.rejected.rate_limited";
-		constexpr std::string_view id_reject_dead = "chat.rejected.dead";
-		constexpr std::string_view id_reject_no_faction = "chat.rejected.no_faction";
-		constexpr std::string_view id_reject_too_long = "chat.rejected.too_long";
-		constexpr std::string_view id_reject_empty = "chat.rejected.empty";
-		constexpr std::string_view id_reject_not_printable = "chat.rejected.not_printable";
-		constexpr std::string_view id_reject_bad_channel = "chat.rejected.bad_channel";
-		constexpr std::string_view id_reject_unknown = "chat.rejected.unknown";
-		// Appended to a notice once a SECOND refusal with the same reason has folded into it, so a throttled
-		// burst reads as one line that says how many were dropped rather than three identical ones.
-		constexpr std::string_view id_reject_repeat = "chat.rejected.repeat";
-		// ...and the count at which that suffix starts being drawn: one refusal is just the notice.
-		constexpr int chat_notice_first_repeat = 2;
-
-		// The placeholder a lang.json line substitutes a value into. The pill splits its pattern here so the
-		// COUNT can be drawn in its own colour without the client deciding where in the sentence it goes.
-		constexpr std::string_view lang_placeholder = "{}";
-
-		// Below this the scale scope is not pushed at all, so the default 100% frame is exactly the frame
-		// phases 3-5 produced - no pivot, no rounding, nothing to regress.
-		constexpr float chat_scale_epsilon = 0.001f;
-		// Guards the divisions that pull a pointer position back through the scale scope.
-		constexpr float chat_min_scale = 0.01f;
-
-		// The lang.json line for one refusal reason. The switch has NO default that swallows an unknown value:
-		// every named reason is listed, so adding one to the protocol makes this fail to compile rather than
-		// quietly render nothing, and a byte outside the enum still lands on the unknown line below.
-		[[nodiscard]] std::string_view reject_word(hb::shared::net::chat_reject reason)
+		using hb::shared::net::chat_reject;
+		switch (reason)
 		{
-			using hb::shared::net::chat_reject;
-			switch (reason)
-			{
-			case chat_reject::rate_limited:
-				return lang::get(id_reject_rate_limited);
-			case chat_reject::dead:
-				return lang::get(id_reject_dead);
-			case chat_reject::no_faction:
-				return lang::get(id_reject_no_faction);
-			case chat_reject::too_long:
-				return lang::get(id_reject_too_long);
-			case chat_reject::empty:
-				return lang::get(id_reject_empty);
-			case chat_reject::not_printable:
-				return lang::get(id_reject_not_printable);
-			case chat_reject::bad_channel:
-				return lang::get(id_reject_bad_channel);
-			}
-			return lang::get(id_reject_unknown);
+		case chat_reject::rate_limited:
+			return lang::get(id_reject_rate_limited);
+		case chat_reject::dead:
+			return lang::get(id_reject_dead);
+		case chat_reject::no_faction:
+			return lang::get(id_reject_no_faction);
+		case chat_reject::too_long:
+			return lang::get(id_reject_too_long);
+		case chat_reject::empty:
+			return lang::get(id_reject_empty);
+		case chat_reject::not_printable:
+			return lang::get(id_reject_not_printable);
+		case chat_reject::bad_channel:
+			return lang::get(id_reject_bad_channel);
 		}
+		return lang::get(id_reject_unknown);
+	}
 
-		// The bracket tag for a speaker's side. Empty for anything that is not one of the two towns - a
-		// traveler cannot speak on a faction channel, so a line tagged with one is not a case that exists.
-		[[nodiscard]] std::string_view side_word(faction side)
+	// The bracket tag for a speaker's side. Empty for anything that is not one of the two towns - a
+	// traveler cannot speak on a faction channel, so a line tagged with one is not a case that exists.
+	[[nodiscard]] std::string_view chat_overlay::side_word(hb::shared::game::faction side)
+	{
+		switch (side)
 		{
-			switch (side)
-			{
-			case faction::aresden:
-				return lang::get(id_side_aresden);
-			case faction::elvine:
-				return lang::get(id_side_elvine);
-			default:
-				return {};
-			}
+		case faction::aresden:
+			return lang::get(id_side_aresden);
+		case faction::elvine:
+			return lang::get(id_side_elvine);
+		default:
+			return {};
 		}
+	}
 
-		// One lang.json format line with a single substitution. Kept in one place so every tag goes through
-		// the same path, and guarded: a malformed pattern in a data file would otherwise throw out of the
-		// packet handler. Falls back to the raw pattern, which is visible and harmless.
-		[[nodiscard]] std::string format_one(std::string_view id, std::string_view value)
+	// One lang.json format line with a single substitution. Kept in one place so every tag goes through
+	// the same path, and guarded: a malformed pattern in a data file would otherwise throw out of the
+	// packet handler. Falls back to the raw pattern, which is visible and harmless.
+	[[nodiscard]] std::string chat_overlay::format_one(std::string_view id, std::string_view value)
+	{
+		const std::string pattern(lang::get(id));
+		try
 		{
-			const std::string pattern(lang::get(id));
-			try
-			{
-				const std::string_view argument = value;
-				return std::vformat(pattern, std::make_format_args(argument));
-			}
-			catch (const std::format_error& failure)
-			{
-				hb::log::warning("chat: lang id '{}' is not a valid format string ({})", id, failure.what());
-				return pattern;
-			}
+			const std::string_view argument = value;
+			return std::vformat(pattern, std::make_format_args(argument));
 		}
-
-		// alpha, scaled by a 0..1 strength
-		[[nodiscard]] std::uint8_t scaled_alpha(std::uint8_t base, double strength)
+		catch (const std::format_error& failure)
 		{
-			return static_cast<std::uint8_t>(
-				std::lround(std::clamp(strength, 0.0, 1.0) * static_cast<double>(base)));
+			hb::log::warning("chat: lang id '{}' is not a valid format string ({})", id, failure.what());
+			return pattern;
 		}
+	}
 
-		[[nodiscard]] color with_alpha(const color& base, std::uint8_t alpha)
-		{
-			return color{base.r, base.g, base.b, alpha};
-		}
+	// alpha, scaled by a 0..1 strength
+	[[nodiscard]] std::uint8_t chat_overlay::scaled_alpha(std::uint8_t base, double strength)
+	{
+		return static_cast<std::uint8_t>(
+			std::lround(std::clamp(strength, 0.0, 1.0) * static_cast<double>(base)));
+	}
 
-		// ":shortcode:" - what the picker inserts and what travels on the wire. Built here rather than
-		// concatenated at three call sites, so the delimiters come from one place.
-		[[nodiscard]] std::string wrap_shortcode(std::string_view shortcode)
-		{
-			std::string token;
-			token.reserve(shortcode.size() + 2);
-			token += emoji_text::shortcode_delimiter;
-			token += shortcode;
-			token += emoji_text::shortcode_delimiter;
-			return token;
-		}
+	[[nodiscard]] color chat_overlay::with_alpha(const color& base, std::uint8_t alpha)
+	{
+		return color{base.r, base.g, base.b, alpha};
+	}
 
-	} // namespace
+	// ":shortcode:" - what the picker inserts and what travels on the wire. Built here rather than
+	// concatenated at three call sites, so the delimiters come from one place.
+	[[nodiscard]] std::string chat_overlay::wrap_shortcode(std::string_view shortcode)
+	{
+		std::string token;
+		token.reserve(shortcode.size() + 2);
+		token += emoji_text::shortcode_delimiter;
+		token += shortcode;
+		token += emoji_text::shortcode_delimiter;
+		return token;
+	}
 
 	chat_overlay::chat_overlay(screen_context& context)
 		: m_context(context)

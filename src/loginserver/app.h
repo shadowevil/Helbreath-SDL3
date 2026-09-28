@@ -1,9 +1,107 @@
 #pragma once
 
+#include "accounts.h"
+#include "world_link.h"
+
+#include "shared/net/cache_service.h"
+#include "shared/net/connection.h"
+#include "shared/net/protocol.h"
+#include "shared/net/timing.h"
+#include "shared/util/unix_time.h"
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
 namespace hb::server::login
 {
 
-	// Login server entry: config, databases, then (soon) the accept/tick loop.
+	// Login server entry: config, databases, then the accept/tick loop.
 	int run(int argc, char** argv);
+
+	// Given to every inter-server round trip before the login server answers a waiting client on its own.
+	constexpr double milliseconds_per_second = 1000.0;
+	constexpr auto interserver_reply_window = std::chrono::milliseconds(
+		static_cast<std::int64_t>(hb::shared::net::interserver_request_timeout_seconds * milliseconds_per_second));
+
+	// Below this, a char-select cache could not have come from a seeded world.db (measured: 5 bytes
+	// unseeded vs. 2829 seeded, dev-changelog.md) - reported rather than served silently.
+	constexpr std::size_t cache_suspiciously_small_bytes = 64;
+
+	// One login-port connection. `id` is the only safe way to name a client across ticks - the session
+	// vector reallocates and disconnects erase, so a pointer or iterator does not survive a tick.
+	struct login_client_session
+	{
+		hb::shared::net::connection conn;
+		std::uint64_t id = 0;
+		double accepted_at_seconds = 0.0;
+		bool first_request_received = false;
+	};
+
+	// The login server's per-process services, assembled once in run(). Passed as one reference
+	// because the two asynchronous paths need more than a per-call parameter list carries legibly.
+	struct login_services
+	{
+		account_service& accounts;
+		world_link& world;
+		hb::shared::net::cache_service& cache;
+		std::string world_host;            // the address an admitted client is told to connect to
+		std::uint16_t world_game_port = 0; // and the client-facing port there
+	};
+
+	// An enter-game awaiting the world server's preload verdict. The whole preload_request is kept
+	// (not just its parts) so it can be re-sent on a later tick while the link is down.
+	struct pending_enter_game
+	{
+		std::uint64_t client_id = 0;
+		hb::shared::net::preload_request preload;
+		bool sent = false;
+		// the link generation the preload went out on; a newer one means that connection is gone and
+		// the reply with it. 0 while unsent, which never matches a live link.
+		std::uint32_t link_generation = 0;
+		hb::shared::util::unix_seconds deadline{};
+	};
+
+	// A character delete waiting on the world server's presence answer, same shape and reasons.
+	struct pending_delete_character
+	{
+		std::uint64_t client_id = 0;
+		delete_character_prep prep;
+		std::string name;
+		bool sent = false;
+		std::uint32_t query_id = 0; // 0 until the query is actually on the wire
+		std::uint32_t link_generation = 0;
+		hb::shared::util::unix_seconds deadline{};
+	};
+
+	// Every client request that is currently waiting on the world server.
+	struct login_world_work
+	{
+		std::vector<pending_enter_game> enter_game;
+		std::vector<pending_delete_character> delete_character;
+
+		// At most one world request per character may be in flight; a second is refused outright
+		// (dev-changelog.md's "per-character in-flight guard").
+		[[nodiscard]] bool character_busy(std::int64_t character_id) const
+		{
+			for (const pending_enter_game& entry : enter_game)
+			{
+				if (entry.preload.character_id == static_cast<std::uint64_t>(character_id))
+				{
+					return true;
+				}
+			}
+			for (const pending_delete_character& entry : delete_character)
+			{
+				if (entry.prep.character_id == character_id)
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+	};
 
 } // namespace hb::server::login

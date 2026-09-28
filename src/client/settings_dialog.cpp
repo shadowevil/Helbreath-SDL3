@@ -25,76 +25,30 @@
 
 namespace hb::client
 {
-	namespace
+	bool settings_dialog::handle_row_event(const bound_setting& row, const event& incoming, bool& changed)
 	{
-
-		constexpr int row_h = 28;
-		constexpr int control_h = 20;
-		constexpr int label_col = 128;   // left column for a dropdown's label
-		constexpr int control_max_w = 176;
-		constexpr int row_pad = 6;       // top padding before the first row
-		// This window's section bands (the shared walk in settings_controls.h draws them). The front-end
-		// Settings page's are LOOSER - its rows are taller, so its headings were given more air - and matching
-		// the two would move every row on one page or the other, so each surface keeps its own numbers.
-		constexpr section_metrics dialog_sections{.heading_h = 24, .gap_above = 16, .rule_gap = 3, .indent = 12};
-		constexpr int apply_w = 53;      // kit_btn_m width
-		constexpr int apply_h = 18;
-		constexpr int footer_pad = 6;    // padding around the Apply button in the fixed footer band
-		// the System-tab session buttons: Switch Character (kit_btn_xl, wide enough for the long label) then Logout
-		// (kit_btn_l), anchored bottom-LEFT of the footer
-		constexpr int switch_btn_w = 118; // kit_btn_xl width
-		constexpr int switch_btn_h = 18;
-		constexpr int logout_btn_w = 74;  // kit_btn_l width
-		constexpr int logout_btn_h = 17;
-		constexpr int session_btn_gap = 8; // gap between the two System buttons
-		constexpr int ui_view_height = 480; // the UI view is always 480 tall (renderer: ui_width() x 480)
-
-
-		// The Game rows re-synced from the live config every frame: these three fields are ALSO flipped from
-		// outside this window (Ctrl+M, the drop-confirm modal, the sell "Skip" tick), so the tab would otherwise
-		// disagree with the game. Every other row on that page is only ever changed here.
-		constexpr std::array<settings_catalog::setting_id, 3> live_game_ids = {
-			settings_catalog::setting_id::show_minimap, settings_catalog::setting_id::dont_warn_drop,
-			settings_catalog::setting_id::dont_warn_sell};
-
-		// Feeds an event to whichever control a row carries. Returns consumed; sets `changed` when the value moved.
-		bool handle_row_event(const bound_setting& row, const event& incoming, bool& changed)
+		if (row.tog != nullptr)
 		{
-			if (row.tog != nullptr)
-			{
-				return row.tog->handle_event(incoming, changed);
-			}
-			if (row.drop != nullptr)
-			{
-				return row.drop->handle_event(incoming, changed);
-			}
-			if (row.sld != nullptr)
-			{
-				return row.sld->handle_event(incoming, changed);
-			}
-			return false;
+			return row.tog->handle_event(incoming, changed);
 		}
+		if (row.drop != nullptr)
+		{
+			return row.drop->handle_event(incoming, changed);
+		}
+		if (row.sld != nullptr)
+		{
+			return row.sld->handle_event(incoming, changed);
+		}
+		return false;
+	}
 
-		// the volume sliders run the full 0..100% in 5% steps (the slider widget's readout shows value*100;
-		// the volume_fraction / volume_percent mapping lives in sound_settings.h)
-		constexpr float volume_slider_min = 0.0f;
-		constexpr float volume_slider_max = 1.0f;
-		constexpr float volume_slider_step = 0.05f;
-		// per-channel label ids (lang.json), indexed by sound_channel
-		constexpr std::array<std::string_view, sound_channel_count> channel_label_ids = {
-			"settings.sound_ambiance", "settings.sound_effect", "settings.sound_music", "settings.sound_ui"};
+	int settings_dialog::mute_column_width(screen_context& ctx)
+	{
 		// gap between the inline mute checkbox and the channel label (matches the toggle's own label gap)
 		constexpr int checkbox_label_gap = 8;
-
-		// the width of the sound rows' leading mute-checkbox column: box art + gap. Every sound-row label
-		// (master included, though it has no checkbox) indents past it so the column reads as a grid.
-		[[nodiscard]] int mute_column_width(screen_context& ctx)
-		{
-			const auto box_frame = ctx.ui_widgets[ui_widgets::content_box].get_frame(ui_widgets::checkbox_box);
-			return box_frame.logical_width() + checkbox_label_gap;
-		}
-
-	} // namespace
+		const auto box_frame = ctx.ui_widgets[ui_widgets::content_box].get_frame(ui_widgets::checkbox_box);
+		return box_frame.logical_width() + checkbox_label_gap;
+	}
 
 	settings_dialog::settings_dialog(screen_context& ctx)
 		// The title resolves HERE, in the constructor, and that is safe: this window is minted lazily by the
@@ -142,7 +96,11 @@ namespace hb::client
 
 		// sound: a volume slider + mute checkbox per row (master's mute is the global gate), seeded from
 		// the live mixer settings. The Sound page is generated per channel rather than catalog-declared,
-		// so these controls stay ours.
+		// so these controls stay ours. The sliders run the full 0..100% in 5% steps (the slider widget's
+		// readout shows value*100; the volume_fraction / volume_percent mapping lives in sound_settings.h).
+		constexpr float volume_slider_min = 0.0f;
+		constexpr float volume_slider_max = 1.0f;
+		constexpr float volume_slider_step = 0.05f;
 		m_master_volume.set_range(volume_slider_min, volume_slider_max, volume_slider_step);
 		m_master_volume.set_value(volume_fraction(ctx.sound.master_volume));
 		m_master_enabled.set_value(!ctx.sound.master_muted); // checked = plays
@@ -319,9 +277,10 @@ namespace hb::client
 		run_applies(ctx, staged_applies);
 		capture_committed();
 
-		// gate it behind a blocking confirm that auto-reverts after 15s if the user does nothing (so a broken
-		// resolution can never lock them out). ctx is the session-lived screen_context; `this` stays alive
-		// because the modal blocks closing the Settings window beneath it.
+		// gate it behind a blocking confirm that auto-reverts if the user does nothing (so a broken resolution
+		// can never lock them out). ctx is the session-lived screen_context; `this` stays alive because the
+		// modal blocks closing the Settings window beneath it.
+		constexpr double resolution_confirm_timeout_seconds = 15.0;
 		auto on_keep = []() {}; // the applied settings stay (already persisted)
 		auto on_revert = [this, &ctx, previous, staged_applies]() {
 			ctx.graphics.output_width = previous.output_width;
@@ -335,8 +294,8 @@ namespace hb::client
 		};
 		auto confirm = std::make_unique<confirm_dialog>(
 			dialog_id::settings_confirm, std::string(lang::get("settings.confirm_display_title")),
-			std::string(lang::get("settings.confirm_display_body")), 15.0, std::move(on_keep),
-			std::move(on_revert));
+			std::string(lang::get("settings.confirm_display_body")), resolution_confirm_timeout_seconds,
+			std::move(on_keep), std::move(on_revert));
 		confirm->center_in(ctx.target.ui_width(), 480); // centre on the whole window (its ctor centred in 640)
 		spawn(std::move(confirm));
 	}
@@ -587,8 +546,12 @@ namespace hb::client
 		}
 		else if (page == page_game)
 		{
-			// mirror live state into the controls: these fields are also flipped from outside this dialog
-			// (Ctrl+M, the drop-confirm modal, the sell "Skip" tick), so the tab must not disagree
+			// mirror live state into the controls: these three fields are ALSO flipped from outside this
+			// dialog (Ctrl+M, the drop-confirm modal, the sell "Skip" tick), so the tab must not disagree.
+			// Every other row on this page is only ever changed here.
+			constexpr std::array<settings_catalog::setting_id, 3> live_game_ids = {
+				settings_catalog::setting_id::show_minimap, settings_catalog::setting_id::dont_warn_drop,
+				settings_catalog::setting_id::dont_warn_sell};
 			mirror_live(ctx, live_game_ids);
 			render_rows(target, area, rows_for(page), ctx);
 		}
@@ -596,6 +559,9 @@ namespace hb::client
 		{
 			// [mute checkbox] [label] [slider] rows; every row carries a mute box (master's is the global
 			// gate), and the labels indent past the checkbox column so they + the sliders read as a grid
+			// per-channel label ids (lang.json), indexed by sound_channel
+			constexpr std::array<std::string_view, sound_channel_count> channel_label_ids = {
+				"settings.sound_ambiance", "settings.sound_effect", "settings.sound_music", "settings.sound_ui"};
 			const auto volume_row = [&](slider& control, toggle& box, std::string_view label) {
 				const rect bounds = control.bounds();
 				const int label_y = bounds.y + (control_h - body.get_line_height()) / 2;

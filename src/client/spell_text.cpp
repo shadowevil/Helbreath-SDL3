@@ -1,5 +1,6 @@
 #include "spell_text.h"
 
+#include "font.h" // font::measure_text - measure_with's adapted call
 #include "lang.h"
 
 #include "shared/util/claude_testing.h"
@@ -16,6 +17,8 @@
 
 namespace hb::client::spell_text
 {
+	// A free-function API (spell_text.h), not a class, so these TU-private helpers have no class to be
+	// private methods of; the anonymous namespace is their only encapsulation.
 	namespace
 	{
 
@@ -39,29 +42,10 @@ namespace hb::client::spell_text
 			return c == ' ' || c == '\t' || c == '\n' || c == '\r';
 		}
 
-		// Every duration on the wire and in the spell cache is milliseconds; every duration a tooltip shows is
-		// seconds. One named divisor rather than a literal at each of the three sites below.
-		constexpr int milliseconds_per_second = 1000;
-
 #ifdef DEF_CLAUDE_TESTING
 
-		// AN UNBINDABLE TOKEN IS NOW LOUD IN DEBUG, because it was silent for months and a player saw it.
-		// `status_effect.arrow_protection.description` asked for {arrow_protection_pct}, which the status bar's
-		// value list does not bind and deliberately never will, and the braces printed verbatim under a live
-		// icon until somebody happened to hover it. Nothing anywhere reported it.
-		//
-		// WHY THIS AND NOT ONE SHARED TOKEN LIST. There are three vocabularies, not one - the spell book's, the
-		// status bar's and item_text's {v1}/{v2} - and they are separate ON PURPOSE: {status_duration} means the
-		// AUTHORED full duration in a spell description and the status bar refuses to bind it because it only
-		// holds the REMAINING time. Merging the lists would make that collision easier to write, not harder. So
-		// the check goes where every vocabulary already funnels through - the substitution itself - and asks the
-		// only question that holds for all of them: did this text name something the caller could not answer.
-		//
-		// It does NOT change what is drawn. The placeholder still renders verbatim (4.29), which is the whole
-		// house rule for un-delivered content; this only makes sure the gap is also written down.
-		//
-		// ONCE PER NAME, mirroring lang.cpp's missing-id report: weave runs every frame a tooltip is up, so a
-		// per-frame warning would bury the log it is meant to make readable.
+		// An unbound description token still renders verbatim (4.29); in debug it is also reported once per
+		// name, so a missing binding is written down instead of only visible to whoever hovers it.
 		std::unordered_set<std::string>& reported_unbound_tokens()
 		{
 			static std::unordered_set<std::string> reported;
@@ -181,9 +165,9 @@ namespace hb::client::spell_text
 		{
 			return {};
 		}
-		// WHOLE SECONDS where they divide, one decimal otherwise. A status is authored in whole seconds today
-		// (Blizzard's freeze is 2000 ms), and "2 seconds" is what a player reads; a future 1500 ms rider must
-		// not silently round to "1 second" or grow a bogus "1.0".
+		// every duration on the wire/cache is milliseconds; the tooltip shows seconds, whole where they
+		// divide and one decimal otherwise (a future 1500 ms rider must not round to "1 second")
+		constexpr int milliseconds_per_second = 1000;
 		const int whole = milliseconds / milliseconds_per_second;
 		const int remainder = milliseconds % milliseconds_per_second;
 		std::string value;
@@ -347,6 +331,14 @@ namespace hb::client::spell_text
 			lines.push_back(current);
 		}
 		return lines;
+	}
+
+	std::function<int(std::string_view)> measure_with(font& f)
+	{
+		return [&f](std::string_view piece)
+		{
+			return f.measure_text(piece);
+		};
 	}
 
 } // namespace hb::client::spell_text

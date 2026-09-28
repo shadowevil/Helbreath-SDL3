@@ -11,13 +11,9 @@ namespace hb::client
 
 	struct screen_context;
 
-	// What a shop confirm shows: a title (header plate), a one-line prompt, the item (its box + name), the gold
-	// price to charge, and whether to show the "skip this dialog" checkbox (the sell path only). The buy-back
-	// path reuses the same modal with show_skip = false.
-	//
-	// A SUBJECT WITH NO ITEM ART - a spell at the magic shop (.claude/design/plans/completed/magic-shop.md sect. 9) - sets
-	// subject_name instead: the confirm then draws that name where the item's name sits, draws no item box, and
-	// ignores `item`. One modal for both, so the chrome, the price box and the Yes / No row stay one draw.
+	// What a shop confirm shows: a title, a prompt, the item (box + name) or a subject_name in its place for an
+	// item-less subject (a spell - see .claude/design/plans/completed/magic-shop.md sect. 9), a gold price, and
+	// an optional "skip this dialog" checkbox (the sell path only; the buy-back path sets show_skip = false).
 	struct shop_confirm_spec
 	{
 		std::string title;
@@ -52,6 +48,19 @@ namespace hb::client
 	private:
 		// Whether the subject is an item with art (the item box draws) or an item-less subject (a spell).
 		[[nodiscard]] bool has_item_box() const;
+
+		static constexpr int pad = 6;
+		static constexpr int gap = 6;
+		static constexpr int price_pad = 4;
+		static constexpr int checkbox_h = 18;
+		static constexpr int btn_w = 74; // kit_btn_l baked width
+		static constexpr int btn_h = 17;
+		static constexpr int btn_gap = 12;
+		static constexpr int content_w = 210;
+
+		static constexpr color price_box_fill{24, 22, 20, 235};
+		static constexpr color price_box_border{116, 106, 88, 255};
+		static constexpr color name_color{224, 214, 190, 255};
 
 		shop_confirm_spec m_spec;
 		std::function<void(bool, bool)> m_on_result;

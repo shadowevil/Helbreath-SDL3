@@ -59,3 +59,15 @@ suppresses the attack sword when the map forbids combat OR the player's/target's
 pad (m_map.is_nodamage). Cursor-only - the server still no-ops the damage as the authority. With Phase 4a's
 items all now implemented (some inert pending items/PvP/map-authoring), the combat slice is complete; what
 remains is the deferred PvP slice + the post-4a depth list (combat_design.md sec.9 Deferred).
+
+## rationale filed from code (2026-09-28)
+
+_Moved from source comments by the 2026-09-28 short-comments sweep._
+
+- **Safe attack mode persists, and defaults OFF (`game_settings.h` `safe_attack`, user 2026-09-08).** It
+  lives in `game_settings` because it must survive a login: as a bare `in_game_screen` member it was
+  re-seeded from a literal on every construction, so a player who turned it off got it back at their next
+  character select (read, correctly, as the setting not being kept). It shipped default TRUE, which made
+  `notice_code::safe_mode_forbids` the first thing a new player met - every field spell refused on the
+  first cast until they found Ctrl+A. Default FALSE since; the notice now follows turning protection ON,
+  the deliberate act it should explain.

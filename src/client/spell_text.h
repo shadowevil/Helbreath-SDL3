@@ -10,27 +10,27 @@
 #include <utility>
 #include <vector>
 
+namespace hb::client
+{
+	class font;
+}
+
 namespace hb::client::spell_text
 {
 
-	// Client-authored TEXT for the spell book, the twin of item_text (shared/game enum codes -> lang.json
-	// labels, plus the tooltip's own label rows). The split is the localization rule: an ELEMENT name and a
-	// "why you cannot cast this" reason are client UI chrome and live in lang.json, while a spell's NAME and
-	// DESCRIPTION are server-authored content and resolve through the content cache
-	// ('spell.<internal>.name' / '.description' - .claude/design/plans/spells.md 4.2). Nothing here ever names a
-	// spell.
+	// Client-authored TEXT for the spell book, the twin of item_text: an ELEMENT name and a "why you cannot
+	// cast this" reason are client UI chrome (lang.json), while a spell's NAME and DESCRIPTION are
+	// server-authored and resolve through the content cache (.claude/design/plans/spells.md 4.2). Nothing
+	// here ever names a spell.
 
-	// Why a spell the player OWNS cannot currently be cast. It is shown greyed with its reason rather than
-	// hidden, because losing the INT that bought it disables the spell and never unlearns it (4.17) - a row
-	// that vanished would read as a purchase that vanished.
+	// Why a spell the player OWNS cannot currently be cast, shown greyed with its reason rather than hidden
+	// (4.17 - losing the INT that bought it disables but never unlearns it).
 	enum class spell_lock : std::uint8_t
 	{
 		none = 0,          // castable
 		insufficient_int,  // the INT requirement is no longer met
-		// THE SPI REQUIREMENT IS NOT MET. A separate value and not a shared "a stat is too low", because the
-		// row's whole job is to say WHICH point to put back: a reason that named no stat would leave the
-		// player re-reading the tooltip to find out what disabled the spell they own. Ranked BELOW
-		// insufficient_int where both are violated - see the derivation in in_game_screen's book build.
+		// A separate value from insufficient_int, not a shared "a stat is too low", so the row can say WHICH
+		// point to put back. Ranked below insufficient_int where both are violated (see in_game_screen's book build).
 		insufficient_spirit,
 	};
 
@@ -87,5 +87,10 @@ namespace hb::client::spell_text
 	[[nodiscard]] std::vector<std::vector<description_span>> wrap_spans(
 		std::span<const description_span> spans, int wrap_width,
 		const std::function<int(std::string_view)>& measure);
+
+	// Adapts a font into the measure callback wrap_spans wants. Both of its callers (the spell book row
+	// tooltip, the status icon bar's buff tooltip) built the same lambda independently; this is the one
+	// copy. `f` must outlive the returned callback.
+	[[nodiscard]] std::function<int(std::string_view)> measure_with(font& f);
 
 } // namespace hb::client::spell_text

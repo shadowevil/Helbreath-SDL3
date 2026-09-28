@@ -43,7 +43,8 @@ New-Item -ItemType Directory -Force $testDir | Out-Null
 
 $config = [ordered]@{
 	bind_address = '127.0.0.1'
-	port         = 18201
+	# a port that misses the dev pair (18201): the self-test binds nothing today, but a copy of this config must not collide
+	port         = 18293
 	max_players  = 50
 	databases    = [ordered]@{
 		player   = 'data/player.db'

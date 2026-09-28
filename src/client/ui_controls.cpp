@@ -22,7 +22,6 @@ namespace hb::client
 		// than a state change, since the box already uses brightness to mean checked
 		constexpr color checkbox_hover_lift{58, 52, 40, 255};
 
-
 		// scrollbar geometry: a thin rail + thumb hugging the viewport's right edge.
 		constexpr int scrollbar_width = 8;         // rail / thumb width
 		constexpr int scrollbar_content_gap = 2;   // gap between the content and the rail

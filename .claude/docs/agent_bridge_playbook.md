@@ -245,6 +245,10 @@ what has actually bitten someone. All of it was measured 2026-09-03.
   **The consequence that bites:** after a filtered drain you cannot go back and drain a DIFFERENT
   channel for that same window - its events are behind the cursor. Decide the channel set for a
   window before you drain it, or drain unfiltered and filter client-side.
+  **Hunting one packet:** drain `since:0` with `channels:["net.packet"]` only (never a `types`
+  filter) and grep the saved output. Twelve minutes of play is 900-1400+ events of clock heartbeats,
+  so the reply lands in a file anyway. Two incremental type-filtered drains produced a false
+  "`shop_open_request` never fires" on 2026-09-28.
   Note `dropped` will not flag this: `dropped` counts EVICTIONS. The truncation signal is the
   separate `truncated` field, which the bridge does return.
 - **ONCE STREAMING IS ON, the MCP server drains behind your back on the same cursor.**
@@ -472,7 +476,8 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   - **Release what you latch, in the same batch.** A forgotten alt makes every later attack critical
     and the next test inherits a client that is lying to it. Bare `hb_modifiers` reads the latch back,
     and `hb_get_state` carries it as `latch_shift` / `latch_ctrl` / `latch_alt` - FLAT keys, so
-    `hb_wait_for {"state":"latch_alt","equals":true}` resolves (a nested object would not).
+    the condition `{"state":"latch_alt","equals":true}` resolves (a nested object would not). Every
+    `hb_wait_for` takes `{"conditions": [ ...conditions ], "timeout_ms": N}`; a bare condition is refused.
   - A key chord still works and is still preferable where it fits: `hb_key {name:"a", ctrl:true}` is
     delivered, which is why force attack is a latched Ctrl+A.
 - **A spell cast is TWO clicks, and the wind-up sits between them.** Rewritten 2026-09-06; every
@@ -570,9 +575,24 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   genuinely ignored world click records. Measured 2026-09-15: a self-cast aimed at screen centre (427,240)
   fell inside the still-open spell book (~(315,76)-(537,394)) and produced zero journal events. Close any
   dialog covering the tile you aim at before the click.
+- **Turning in place (`facing_change_request`) is a right-button HOLD, not a click.** `hb_mouse_down`
+  with `right:true` on a tile other than your own, wait at least 0.1 s (`facing_throttle_seconds` in
+  `in_game_screen.cpp`, which fires `face_cursor`), then `hb_mouse_up`. The journal shows
+  `state.player/facing_requested`. Measured 2026-09-28. A click target north of the player is also
+  swallowed by `self_hides_pick` at 2 tiles, not just 1.
 
 ## 8. Test fixtures + direct-wire check
 
+- **The `botprobe` fixtures below are GONE** (measured 2026-09-28): the database rebuild on
+  `dev-06-database-tooling` left `player.db` holding only the user's own `ShadowEvil` and a stray
+  `testrefac1`. The current test login is account `wave2test`, character `Wave2Test` (Warrior preset,
+  created through New Account -> New Character): **no items, 0 gold, no spells, 0 unspent points**.
+  There is no test-only grant path either, so item, equip, spell and stat checks are unverifiable on
+  it until a kitted fixture is restored. Never touch `ShadowEvil` - it is the user's.
+- **Shops are a walk away.** Every interactable NPC (`tom`, `gandalf`, `shopkeeper_weapon`, `marta`)
+  lives on an interior; the town map's spawns are all `interactable=0`. Route from the spawn:
+  `default` -> `arefarm` via tiles (80-82,75-76), then `arefarm` -> `bsmith_1f` via (73-75,86-87)
+  (`world.db.map_teleports`, which also keys maps by NAME - see the Server DBs bullet).
 - **Login (created via the bridge, persists in `bin/server/data/player.db`):** account `botprobe` /
   password `botpass1`, characters `Botfighter` (warrior, **traveler**, the kitted one), `Corwin`
   (**Elvine**), `Isolde` (**Elvine**) and `Sigrun` (**Aresden**). The account is now 4/4 slots - a
@@ -589,7 +609,8 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   character shipped empty and that made every item-facing check unverifiable: no shop NPC is
   reachable from the town spawn either (`tom`, the only interactable shop keeper, spawns on the
   `bsmith_*` interiors), so an empty inventory means no way to raise an item tooltip at all.
-- **Attack target:** the `dummy` at tile (141,35) near the town spawn.
+- **Attack target:** the `training_dummy` near the town spawn - measured at (141,35) on 2026-09-03 and
+  near (138,37) on 2026-09-28. It is the wooden post, not the pale figure beside it (that is you).
 - **A first-character-sensitive behaviour needs that character in its OWN `hb_text` call.** A
   multi-character `hb_text` arrives as ONE text-input event, so per-keystroke logic never runs on the
   head of the string: `hb_text "!hello"` leaves a literal bang in the chat field on the SAY channel,
@@ -627,8 +648,9 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
 - **Server DBs:** `bin/server/data/{player,world,gamedata}.db` (SQLite; read with Python `sqlite3`).
   **Open them WITH their `-wal`/`-shm` sidecars** - `player.db`'s main file is months stale and all recent
   state lives in the WAL, so a copied file or an `immutable=1` open silently returns old data (this has
-  already produced one confident, wrong conclusion). Also `gamedata.db.spawned_creatures.map` holds the
-  map's internal NAME (`'default'`), not its id - `where map = 1` returns nothing and reads as "empty".
+  already produced one confident, wrong conclusion). Also `gamedata.db.spawned_creatures.map` and
+  `world.db.map_teleports.source_map` / `dest_map` hold the map's internal NAME (`'default'`), not its
+  id - `where map = 1` returns nothing and reads as "empty".
 
 Drive the bridge directly (no MCP host), e.g. to smoke-test after a change. **Each client accepts ONE
 connection at a time** - if the `helbreath-client` MCP server has that client registered it holds that

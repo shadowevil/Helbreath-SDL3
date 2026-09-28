@@ -11,16 +11,11 @@ namespace hb::client
 	class font;
 	struct screen_context;
 
-	// THE ONE TOOLTIP LOOK, shared by every surface that hangs a cursor-anchored strip off the mouse - the
-	// item tooltip (inventory bag, Character doll, shop repair) and the spell book's row tooltip. It was the
-	// item tooltip's private anonymous namespace until the spell book needed the SAME primitives at the SAME
-	// numbers (.claude/design/plans/spells.md 4.28: "the ITEM tooltip's design, not a lookalike"), which is exactly
-	// the fourth-caller signal coding_standards.md sect. 14 names: shared helper, not a fourth copy.
-	//
-	// A tooltip is deliberately minimal: a thin-bordered dark strip (no full panel chrome) with compact text.
-	// Sizes are LOGICAL pixels; text is drawn at a post-scale off faces baked at exactly that density
-	// (tooltip_style::bind_fonts), so a post-scale above or below 1.0 is equally crisp - it is the atlas density
-	// that decides sharpness here, not the direction of the scale.
+	// THE ONE TOOLTIP LOOK, shared by every cursor-anchored strip off the mouse - the item tooltip (inventory bag,
+	// Character doll, shop repair) and the spell book's row tooltip (moved out of the item tooltip's private
+	// namespace once the spell book needed the same primitives at the same numbers, design/plans/spells.md 4.28).
+	// A tooltip is a thin-bordered dark strip (no full panel chrome); sizes are logical px and text draws at a
+	// post-scale off faces baked at exactly that density (bind_fonts), so it is equally crisp at any post-scale.
 	namespace tooltip_style
 	{
 
@@ -58,7 +53,7 @@ namespace hb::client
 		inline constexpr color name_color{245, 245, 245, 255};     // white name
 		inline constexpr color stat_color{200, 200, 205, 255};     // light grey stat rows
 		inline constexpr color effect_color{150, 210, 150, 255};   // soft green use-effect line (reads as beneficial)
-		inline constexpr color restriction_color{224, 96, 84, 255}; // red: a restriction the current player VIOLATES
+		// a restriction the current player VIOLATES draws ui_colors::requirement_unmet instead (the one shared red)
 		inline constexpr color desc_color{162, 162, 165, 255};     // readable grey description (dark but legible)
 		// The emphasis a value woven INTO the description prose carries (.claude/design/plans/spells.md 4.29): the
 		// sentence is server-authored text and its numbers are data, so the numbers are lifted out of the body
@@ -88,23 +83,13 @@ namespace hb::client
 			font& desc;
 		};
 
-		// Binds the three, each at the dialog UI scale times that block's own post-scale. A glyph atlas is
-		// NEAREST-sampled, so text is only crisp where the bake density equals the draw density: these rows are
-		// drawn inside the UI-scale scope AND then post-scaled by draw_text_scaled, so their true draw density is
-		// the product - a density no pinned binding covers.
+		// Binds the three, each at the dialog UI scale times that block's own post-scale - the true draw density
+		// (a glyph atlas is nearest-sampled, so crispness needs bake density == draw density, and these rows are
+		// post-scaled by draw_text_scaled on top of the UI-scale scope). `name_face` is the one binding that
+		// differs between the two tooltips (item: body_bold; spell: damage/black_chancery, 4.28).
 		//
-		// The logical HEIGHT stays whatever the pinned faces use (asked of them rather than restated), and the
-		// post-scales stay on the draw calls, so every measurement is unchanged: font_cache reports metrics in
-		// LOGICAL units and a TrueType advance is exactly linear in the bake size, so the same face at the same
-		// logical height measures the same at any density. Only sharpness moves.
-		//
-		// `name_face` is the ONE binding that differs between the two tooltips: the item's name is body_bold, the
-		// spell's is `damage` (black_chancery), per 4.28. Everything else is identical by construction rather
-		// than by two files agreeing.
-		//
-		// Bound in TWO passes deliberately. font_cache::at hands back a reference that only a LATER lookup which
-		// MISSES (and evicts) could invalidate; the first pass bakes anything missing, so the second pass is all
-		// hits, and a hit never inserts. Nothing here outlives the draw, per font_cache.h.
+		// Bound in TWO passes: the first bakes anything missing, so the second pass is all hits and no lookup can
+		// evict a reference already handed out (font_cache.h).
 		[[nodiscard]] fonts bind_fonts(screen_context& ctx, float ui_scale, font_face name_face, float name_scale,
 		                               float stat_scale, float desc_scale);
 

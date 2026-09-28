@@ -57,6 +57,31 @@ namespace hb::client
 		[[nodiscard]] double clamp_zoom(const rect& open_area, double zoom) const; // into [fit .. min(max, finest LOD)]
 		void zoom_about(const rect& open_area, int cursor_x, int cursor_y, double factor); // zoom toward the cursor
 
+		// the in-game UI view + action bar (mirrors in_game_screen): the big map fills the area ABOVE the bar
+		static constexpr int ui_view_height = 480;
+		static constexpr int action_bar_height = 82;
+
+		// the bigmap.png open area (the transparent interior where the map renders), in SOURCE pixels of the
+		// 516x516 frame (center flood-fill verified); scaled to logical at runtime by panel.logical_width() / 516
+		static constexpr int source_panel_width = 516;
+		static constexpr int open_area_source_x = 40;
+		static constexpr int open_area_source_y = 40;
+		static constexpr int open_area_source_w = 438;
+		static constexpr int open_area_source_h = 438;
+
+		static constexpr int banner_text_pad = 14;  // horizontal padding around the map name inside the 3-slice banner
+		static constexpr int banner_top_offset = 2; // px the banner sits below the panel's top edge (straddles the band)
+		static constexpr int close_right_inset = 2; // px the close button pulls in from the open area's right edge
+
+		// the feather overlay grows this many logical px past the open area on every side (from the centre), so its
+		// torn-parchment fringe bleeds over the frame's inner lip and hides the sub-pixel AA seam left where the
+		// scaled map meets the frame's hole
+		static constexpr int overlay_bleed = 1;
+
+		static constexpr double zoom_step = 1.2;                // wheel notch zoom factor
+		static constexpr double max_zoom_px_per_tile = 6.0;    // close-in ceiling (clamped against blur vs LOD0)
+		static constexpr double degrees_per_facing_step = 45.0; // 8 facings, 45 deg each (matches the minimap marker)
+
 		minimap* m_minimap = nullptr; // non-owning; the screen owns the LOD pyramid
 		std::string m_map_name;
 		int m_player_x = 0;

@@ -11,37 +11,19 @@ namespace hb::client
 
 	struct screen_context;
 
-	// THE RESURRECTION QUESTION (.claude/design/plans/spells.md 4.50 item 8), shown on the DEAD player's screen and
-	// nobody else's. Resurrection is "a request revive not a forced revive" (the user), so the cast puts a
-	// question on the target's screen and the answer is theirs: Yes raises them where they lie, No clears the
-	// offer and nothing happens. The caster is told neither outcome - they watch the body stand up or they do
-	// not - so this dialog reports to the server and to no one else.
-	//
-	// A notification_dialog, so it is modal, dims the screen and has no close (X): the two buttons and the
-	// lapse are the only ways out. That is deliberate for a prompt with a deadline - an X would be a third,
-	// silent answer that looks like "not now" and is really "no".
-	//
-	// THE LAPSE IS NEVER ANNOUNCED, which is the one thing this dialog must do for itself. The server sweeps
-	// its own offers and sends nothing when one runs out (an answer to a lapsed offer is simply dropped), so
-	// a dialog waiting to be told would stand on a dead player's screen forever. It therefore runs its own
-	// countdown off the offer's expires_ms and closes itself at zero, WITHOUT answering - a timeout is not a
-	// "no", it is the absence of an answer, and the two must not be conflated on the wire.
-	//
-	// expires_ms IS A DISPLAY HINT, NOT THE AUTHORITY. The server decides whether an offer is still live; this
-	// countdown only decides when to stop showing it. The two can disagree by a round trip and it does not
-	// matter, because pressing Yes a moment late is answered by the server dropping it, not by this dialog
-	// guessing.
+	// THE RESURRECTION QUESTION (.claude/design/plans/spells.md 4.50 item 8), shown only on the DEAD player's
+	// screen. A notification_dialog (modal, no close X): the two buttons and the lapse are the only ways out.
+	// The lapse is a client-owned display countdown off expires_ms (a hint, not the authority); it closes the
+	// dialog without answering, since a timeout is the absence of an answer, not a "no"
+	// (see decisions/creatures-and-npcs/combat-identity-and-zones.md).
 	class resurrect_offer_dialog : public notification_dialog
 	{
 	public:
 		// `on_answer(true)` = raise me, `on_answer(false)` = no. NEVER called for a lapse.
 		explicit resurrect_offer_dialog(std::function<void(bool accept)> on_answer);
 
-		// Show (or REPLACE) the standing offer. A second offer replaces the first server-side, so the dialog
-		// replaces its message and RESTARTS its countdown rather than queueing: the newest offer's caster is
-		// the one most likely still standing over the body, and refusing a second offer would turn one cast on
-		// a corpse into a lock on it. `caster_name` is substituted RAW - a character name is server-authored
-		// content and is never localized.
+		// Show (or REPLACE) the standing offer: a second offer replaces the message and RESTARTS the countdown
+		// rather than queueing. `caster_name` is substituted RAW (server-authored content, never localized).
 		void set_offer(std::string caster_name, std::uint32_t caster_id, std::uint32_t expires_ms,
 		               screen_context& ctx);
 
@@ -66,6 +48,17 @@ namespace hb::client
 		// Re-fits the panel to the current message. Called from on_open and from every set_offer, because the
 		// message only exists after the offer arrives and a longer caster name wraps to another line.
 		void fit(screen_context& ctx);
+
+		// The button row is the widest fixed element, exactly as on the drop confirmation. message_lines is how
+		// many wrapped lines the panel is sized for: two is what the question needs with a name of any
+		// reasonable length; a third would leave a blank band under every ordinary offer.
+		static constexpr int button_w = 74; // kit_btn_l
+		static constexpr int button_h = 17;
+		static constexpr int button_gap = 12;
+		static constexpr int message_lines = 2;
+		static constexpr int content_pad = 6;
+		static constexpr int countdown_gap = 4;
+		static constexpr double milliseconds_per_second = 1000.0;
 
 		std::string m_message;                // the composed question (caster name already woven in)
 		std::function<void(bool)> m_on_answer;

@@ -13,48 +13,11 @@
 namespace hb::server
 {
 
-	// THE BOOT REFERENCE SWEEP (standards wave, user decisions 2026-09-16).
-	//
-	// SQLite enforces a foreign key only inside one file, and this server keeps three: player.db (accounts,
-	// characters, their belongings), gamedata.db (the running world's state) and world.db (authored content).
-	// They reference each other by id and by name - an owned item names a world.db item, a ground item names a
-	// player.db character - and a reference that crosses a file is checked by nothing unless something checks
-	// it. This is that something: ONE pass per boot, after the schema is brought into line and the content
-	// services have loaded, and BEFORE any socket opens, the creature population is resumed or a ground item
-	// is loaded - so nothing downstream ever meets a dangling row it has to decide about on its own.
-	//
-	// It also checks the world.db rules a column type cannot state (the kind -> typed key rule of
-	// npc_offerings, the NULL-never-empty rule of status_effects.display_id, the 0-or-a-row rule of
-	// items.effect_id), which are single-file but are not constraints SQLite holds for us.
-	//
-	// THE POLICY FOLLOWS WHAT THE TABLE HOLDS, and it is the whole design:
-	//
-	//   reference                                         resolves against                 when it does not
-	//   ------------------------------------------------  -------------------------------  ----------------------
-	//   player.player_items.item_id                       world.items.id                   REPORT
-	//   player.character_position.map_name                world.maps.internal_name         REPORT
-	//   player.character_spells.internal_spell_name       world.spells.spell_name          REPORT
-	//   gamedata.buyback_history.item_id                  world.items.id                   DELETE the row
-	//   gamedata.buyback_history.(character_id, account)  player.characters (id, account)  DELETE the row
-	//   gamedata.ground_items.item_id / .map              world.items / world.maps         DELETE the row
-	//   gamedata.ground_items.owner_character_id          player.characters.id             CLEAR owner + window
-	//   gamedata.spawned_creatures.spawn_id / creature_id world.creature_spawns / creatures DELETE the row
-	//   gamedata.sky_state.map                            world.maps.internal_name         DELETE the row
-	//   world.npc_offerings typed keys                    the row's own kind               REPORT
-	//   world.status_effects.display_id                   NULL or a non-empty key          REPORT
-	//   world.items.effect_id                             0 or world.item_effects.id       REPORT
-	//
-	// PLAYER.DB IS NEVER WRITTEN BY THE SWEEP. It is the one database nothing can rebuild, and a world.db row
-	// that vanished may be coming back (a bad deploy, an authoring mistake being reverted): a character's
-	// property is reported and left alone. World entry keeps its own narrower rules - an unknown owned item is
-	// not served, and a book row naming a spell that no longer exists is deleted (spells.md 4.14).
-	// GAMEDATA.DB IS REGENERABLE RUNTIME STATE, so a row that references nothing is removed - except a ground
-	// item whose only fault is an owner who no longer exists, which loses the owner and keeps the item.
-	// WORLD.DB IS AUTHORED CONTENT whose fixes belong to a migration, so its rules are reported, never healed.
-	//
-	// A REPORT IS NOT A FAILURE: the boot continues. The sweep refuses the boot only when a table does not
-	// have the shape this code reads (a missing column, a cell of the wrong type) - the rest of the server
-	// would meet the same mismatch a moment later, with a worse message.
+	// The boot reference sweep (standards wave, 2026-09-16): one pass per boot resolving every cross-database
+	// reference among player.db/gamedata.db/world.db (SQLite FKs don't cross files). player.db rows are only
+	// ever REPORTed (never rebuildable); gamedata.db rows are regenerable so a dangling one is DELETEd or, for
+	// a ground item's missing owner, CLEARed; world.db faults are REPORTed for a migration to fix. A report is
+	// not a boot failure - only a wrong table shape refuses the boot.
 
 	// What the sweep does with one row.
 	enum class sweep_verdict : std::uint8_t
@@ -65,9 +28,7 @@ namespace hb::server
 		clear_owner, // a ground item whose owner is gone - owner and protect window set to NULL, item kept
 	};
 
-	// apply = do what the verdicts say. dry_run = classify, count, time and log, and write nothing: the
-	// `--self-test` boot runs this, so a self-test proves the sweep reads the real schema without ever
-	// mutating the database it was pointed at.
+	// dry_run classifies, counts and logs but writes nothing; the `--self-test` boot runs this mode.
 	enum class sweep_mode : std::uint8_t
 	{
 		apply,
@@ -118,18 +79,13 @@ namespace hb::server
 	// 0 means "no effect"; anything else must name a world.item_effects row (whose ids start at 1).
 	[[nodiscard]] sweep_verdict classify_item_effect(const sweep_catalog& catalog, std::int64_t effect_id);
 
-	// Runs every check above against the three open databases. Logs one line per finding (capped per check)
-	// and one summary line carrying the sweep's wall time. Returns false only when a table's shape does not
-	// match what the sweep reads - the caller refuses to boot. A failed WRITE is logged, rolled back and
-	// survived: every consumer downstream already tolerates the dangling rows the sweep would have removed.
+	// Returns false only when a table's shape does not match what the sweep reads - the caller refuses to
+	// boot. A failed write is logged, rolled back and survived.
 	[[nodiscard]] bool run_reference_sweep(hb::shared::db::database& player, hb::shared::db::database& gamedata,
 	                                       hb::shared::db::database& world, sweep_mode mode);
 
 #ifdef DEF_CLAUDE_TESTING
-	// THE CLASSIFIER TABLE. Every verdict the policy above names is reached here with a synthetic catalog and
-	// no database. The rows that matter most are the ones that fail toward a PASS in a running game: a report
-	// on player.db that quietly became a delete (a character loses property and nothing says so), a ground item
-	// with a dead owner removed instead of freed, and an item-or-map fault losing to the owner fault.
+	// Every verdict the policy above names, reached with a synthetic catalog and no database.
 	[[nodiscard]] bool self_test_reference_sweep_classifier();
 #endif
 

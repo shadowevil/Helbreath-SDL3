@@ -101,9 +101,9 @@ namespace hb::client
 	// The one part of the band both surfaces already agree on. A heading is drawn in the PALE parchment ink
 	// and its rows in gold: two different hues, not two weights of the same one, so the grouping reads at a
 	// glance instead of on inspection.
-	constexpr color section_heading_color = ui_colors::panel_body;
-	constexpr color section_rule_color{86, 74, 58, 200}; // a dim warm rule, the heading's underline
-	constexpr int section_rule_thickness = 1;
+	inline constexpr color section_heading_color = ui_colors::panel_body;
+	inline constexpr color section_rule_color{86, 74, 58, 200}; // a dim warm rule, the heading's underline
+	inline constexpr int section_rule_thickness = 1;
 
 	// The walk both Settings surfaces lay a category's rows out with: a plain stack, with a heading band
 	// inserted wherever the section changes.
@@ -149,7 +149,7 @@ namespace hb::client
 
 	// How long the cursor must rest on a label before its hint appears. Shared because a hint that appeared
 	// after a different pause on each surface would read as a bug rather than as a delay.
-	constexpr double hint_dwell_seconds = 0.45;
+	inline constexpr double hint_dwell_seconds = 0.45;
 
 	// The dwell clock behind a row's hover hint: a hint shows only once the cursor has RESTED on the same
 	// label, so hints do not strobe as the mouse crosses a page. Both surfaces carried the same three

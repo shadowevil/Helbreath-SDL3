@@ -375,6 +375,9 @@
     <ClInclude Include="character_sheet_dialog.h">
       <Filter>helbreath\dialogs</Filter>
     </ClInclude>
+    <ClInclude Include="dialogs.h">
+      <Filter>helbreath\dialogs</Filter>
+    </ClInclude>
     <ClInclude Include="chat_overlay.h">
       <Filter>helbreath\hud</Filter>
     </ClInclude>

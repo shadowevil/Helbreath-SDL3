@@ -46,3 +46,64 @@ responsibilities:
 - Server tick architecture + GM/admin design: discussed soon, not yet decided. Direction
   (user): stay close to the original's cadence but fix its "time-steppy" feel; ~20 TPS
   (Minecraft-like) is the working reference point.
+
+## a service's schema gate asks the table, not a migration number (2026-09-16, recorded 2026-09-28)
+
+Under code-first schema (Schemata, `dev-06-database-tooling`) the migration history no longer numbers
+the structure - a database built from the models records none of the legacy migrations - so a gate like
+`spell_shop_service::load`'s old `max(migration_history().version) < 118` would read 0 on a fresh
+world.db and refuse to load tables that exist. A gate asks what it always meant: can the table be read
+(`count()` returns -1 when the statement will not prepare). Its log line reports that observation, not
+a schema verdict, because -1 conflates "no such table" with any other prepare failure. The gate stays
+even though the world server, world.db's authority, should never reach it: nothing structurally
+enforces that invariant, and a guard is not dead because today's call graph makes it unreachable.
+
+## rationale filed from server code (2026-09-28)
+
+_Moved verbatim from source comments by the 2026-09-28 short-comments sweep (server batch G1); the code keeps a one-line summary._
+
+### delete_character, gamedata.db first (`src/loginserver/accounts.cpp`)
+
+GAMEDATA.DB FIRST, IN ONE TRANSACTION (standards wave, 2026-09-16). The two databases are separate files,
+so no single transaction spans the delete; the order is chosen so the failure left behind is the
+harmless one. If this commits and the player.db delete below then fails, the character survives having
+lost only its buy-back list and its claim on items it dropped. The reverse order could leave rows
+naming a character that no longer exists - which the world's boot sweep would clean, but only at the
+next boot. A gamedata.db that is not open refuses the whole delete.
+
+### player.db authority / Schemata locking (`src/loginserver/app.cpp`)
+
+player.db is the login server's OWN database - accounts and characters are created here - so it is
+opened as an authority: schema_kind::player names the C++ models ensure_schema applies, and the
+non-empty directory names the data migrations that follow.
+
+The world server is an authority for this same file, and Schemata makes that safe rather than us: on
+SQLite ensure_schema opens a BEGIN IMMEDIATE before it reads anything and re-checks the fingerprint
+inside that lock, so a cold start of both processes at once cannot have the two of them computing the
+same CREATE TABLE. The loser of the lock waits up to the Schemata busy timeout (5000 ms by default)
+before raising lock_timeout, which player.db stays well inside because it is small and unseeded - the
+seeded database, world.db, deliberately has only one authority (server/app.cpp says so at its opens).
+
+### world server migration authority / Schemata, expanded (`src/server/app.cpp`)
+
+THE WORLD SERVER IS THE MIGRATION AUTHORITY FOR ALL THREE DATABASES: every open below names a
+schema_kind AND a non-empty data migrations directory, which together say 'apply this kind's
+ensure_schema, then run the data migrations in here'. The C++ schema models are compiled into this
+binary, so structure and server can no longer drift apart; the .sql files left are data only.
+
+TWO AUTHORITIES FOR player.db, AND THE COLD-START RACE IS SCHEMATA'S TO LOSE, NOT OURS. The login
+server opens player.db as an authority too (loginserver/app.cpp), so a cold start of the pair has both
+processes creating one schema at once. schemata handles it: on SQLite ensure_schema opens a BEGIN
+IMMEDIATE BEFORE it reads anything and re-checks the fingerprint inside that lock, so the second
+process reads a schema that already exists rather than computing a duplicate CREATE TABLE; migrate()
+takes the same one-transaction-is-also-the-mutual-exclusion route. This supersedes the old
+'warm up single-threaded before starting the pair' workaround for schema creation.
+
+WHAT IS LOAD-BEARING HERE IS THE WORK DISTRIBUTION, so do not change it casually: the loser of the
+lock waits up to the schemata busy timeout (5000 ms by default) and then raises lock_timeout. That is
+safe for player.db because player.db is the SMALL one - a handful of tables, no seed - and finishes far
+inside the budget. world.db, which carries the 53k-row seed that could plausibly exceed it, has exactly
+ONE authority: this process. Giving world.db a second authority means re-checking that timeout first.
+
+THE DESTRUCTIVE OPT-IN APPLIES TO ALL THREE OPENS, because all three are databases this process is the
+authority for. It is still only a request: the facade refuses it outside DEV.

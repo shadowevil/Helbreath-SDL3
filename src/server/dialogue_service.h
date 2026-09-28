@@ -10,10 +10,8 @@
 namespace hb::server
 {
 
-	// One top-level button of an NPC's interaction menu (world.db npc_offerings). kind/action values are
-	// the shared/game/dialogue.h enums. Each functional kind has its OWN typed key (standards wave,
-	// 2026-09-16) and the loader copies all three as stored: exactly the one matching `kind` is meant to be
-	// set, and the boot reference sweep reports any row where that does not hold.
+	// One top-level button of an NPC's interaction menu (world.db npc_offerings). kind/action values are the
+	// shared/game/dialogue.h enums; each functional kind has its own typed key, checked by the boot reference sweep.
 	struct npc_offering
 	{
 		int id = 0;
@@ -25,10 +23,9 @@ namespace hb::server
 		int sort_order = 0;
 	};
 
-	// The world.db column that holds `kind`'s typed key, or an empty view for a kind that has none (quest,
-	// repair, unknown). THE ONE SERVER-SIDE STATEMENT OF THE RULE: the boot reference sweep checks rows
-	// against it. shared/net/cache_service.cpp carries the same three cases for the cache blob and cannot
-	// include this header, so a new kind is added in both places.
+	// The world.db column holding `kind`'s typed key (empty for quest/repair/unknown). The one server-side
+	// statement of the rule - shared/net/cache_service.cpp duplicates it and cannot include this header, so
+	// a new kind is added in both places.
 	[[nodiscard]] std::string_view offering_reference_column(int kind);
 
 	// One rollable opener (world.db npc_greetings); the server picks one id when an interaction opens.
@@ -57,11 +54,8 @@ namespace hb::server
 		int sort_order = 0;
 	};
 
-	// Loads the NPC dialogue authoring tables from world.db and answers the conversation handlers'
-	// lookups (does this offering belong to that NPC? which node does this choice branch to?). The
-	// read-only definition layer, like creature_service; per-player conversation STATE lives on the
-	// world_runtime session. The client receives the same data through the content cache
-	// (cache_resource::npc_dialogue) - this instance is the server's validation copy.
+	// Loads the NPC dialogue authoring tables from world.db and answers the conversation handlers' lookups.
+	// Read-only, like creature_service; per-player conversation state lives on the world_runtime session.
 	class dialogue_service
 	{
 	public:

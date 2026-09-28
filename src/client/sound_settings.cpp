@@ -13,6 +13,7 @@ namespace hb::client
 {
 	namespace
 	{
+		// file-local JSON key table and volume clamp; no class in this file to own them
 
 		// the per-channel key stems in client.json's "audio" section, indexed by sound_channel
 		constexpr std::array<std::string_view, sound_channel_count> channel_key_stem{"ambiance", "effect", "music", "ui"};

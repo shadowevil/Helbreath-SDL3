@@ -81,3 +81,36 @@ _Split out of `.claude/design/decisions/shadows.md` to keep lookups cheap; this 
   size + shadow depth together) and dissolves them in place - never a relayout (reseeding on tier
   changes visibly jumped the sky - user feedback; verified: the light sky's shadows are a 99.9%
   positional subset of the dense sky's). Only clouds past half presence can collide for lightning.
+
+## rationale filed from code (2026-09-28)
+
+_Moved from source comments by the 2026-09-28 short-comments sweep._
+
+- **Light shafts fade at BOTH ends (`ui_effects.h` `make_shaft`, user spec).** A shaft already at full
+  strength where it enters the picture reads as a beam with a top edge; only the scattering should show.
+  Ramping in over the first stretch leaves a streak with no findable start or finish - just the ray.
+- **The cloud puff profile is shared, and is not a plateau glow (`ui_effects.h` `cloud_puff_core` /
+  `make_cloud_puff`).** Two systems need it: the baker paints the puff, and the weather's coverage sampler
+  measures the same clouds analytically to find holes for a light shaft. The sampler once re-typed the
+  numbers and drifted at once - it dropped the core entirely and under-read coverage by 27% everywhere
+  outside it, under a comment claiming it used "the SAME profile". Both now call `glow_falloff` with the
+  shared constants. The puff used to borrow a plateau glow holding full alpha across 62% of the radius,
+  which gave every puff a hard circular edge (user: "more circles in the sky"); a long gradual falloff
+  makes overlapping puffs vary in DENSITY instead, so round parts build an irregular mass. The plateau is
+  not zero: a little solid core keeps heavy overcast from washing out into shapeless haze.
+- **What `debug_cloud_occlusion` compares (`game_settings.h`).** On, puffs go into a shadow mask and
+  multiply, so coverage `a` leaves `S*(1-a)` of the sky's light. Off, they alpha-blend a coloured shade over
+  the light buffer: `S*(1-a) + T*a` - the same fraction removed plus a floor of the shade's authored colour;
+  that floor is the whole difference. Off is NOT the old frame: that also carried a flat per-cover ambient
+  dimming (`cloud_tuning::gloom`, 0.03/0.08/0.14 across light/cloudy/dense), now gone from both branches.
+  Neither branch dims a lamp - both run after the celestial fills and before the first local pool.
+
+## rationale filed from server code (2026-09-28)
+
+_Moved verbatim from source comments by the 2026-09-28 short-comments sweep (server batch G1); the code keeps a one-line summary._
+
+### clock advance, why every step wraps not just phase crossings (`src/server/sky_service.cpp`)
+
+wrap EVERY step, not only on a phase crossing: the night segment runs 0.75 -> 1.25
+internally, and an unwrapped mid-segment t past 1.0 would clamp on the wire (a client
+frozen at midnight for up to a quarter cycle) and persist out of range

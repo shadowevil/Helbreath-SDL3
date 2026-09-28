@@ -9,18 +9,6 @@
 
 namespace hb::client
 {
-	namespace
-	{
-
-		constexpr int connecting_view_height = 480; // the UI view is 480 tall; the popup centres vertically in it
-		constexpr int popup_width = 380;            // wide enough for the failure notice to wrap to a few lines
-		constexpr int popup_height = 128;
-		// the body region the message centres within - kept below the chrome-inset viewport so it never scrolls
-		// (the panel is tall enough that this clears the header + borders, like confirm_dialog's fixed content).
-		constexpr int content_region_height = 72;
-		constexpr int line_gap = 2; // extra px between wrapped message lines
-
-	} // namespace
 
 	entering_dialog::entering_dialog()
 		: dialog(dialog_id::entering, std::string(lang::get("world.title")), dialog_tier::normal),

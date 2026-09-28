@@ -5,16 +5,15 @@
 #include "shared/game/appearance.h"
 
 #include <array>
+#include <cstdint>
 
 namespace hb::client::appearance
 {
 
-	// Character appearance colors - all measured from the original stage/source and
-	// applied DYNAMICALLY at render time (.claude/design/decisions.md: appearance is data, never
-	// baked). This header is a forerunner of the gamedata "game colors" cache table.
-	// Array sizes are tied to the shared appearance counts: adding a value in
-	// shared/game/appearance.h without a tint here is a compile error, not an
-	// out-of-bounds read.
+	// Character appearance colors - all measured from the original stage/source and applied DYNAMICALLY at
+	// render time (.claude/design/decisions.md: appearance is data, never baked). Array sizes are tied to the
+	// shared appearance counts: adding a value in shared/game/appearance.h without a tint here is a compile
+	// error, not an out-of-bounds read.
 
 	// Skin: multiply tints over the white-skin body paks. Measured per-channel ratios
 	// between Wm/Ym/Bm (frame-identical recolors; June 2026 analysis).
@@ -51,15 +50,9 @@ namespace hb::client::appearance
 		{215, 188, 212, 255}, // lavender
 	}};
 
-	// Hair: multiply tints over the grayscale hair masks - the SAME mechanism as skin
-	// and underwear (user ruling: one uniform dynamic system). REMAKE-designed palette:
-	// the original tinted a green-toned base with signed additive shifts
-	// (_GetHairColorRGB: 0 dark red (14,-5,-5), 1 orange (20,0,0), 2 light brown
-	// (22,13,-10), 3 green (0,10,0), 4 bright blue (0,0,22), 5 dark blue (-5,-5,15),
-	// 6 mauve (15,-5,16), 7 black (-6,-6,-6), 8 (10,3,10), 9 (10,3,-10), 10 (-10,3,10),
-	// 11 (10,3,20), 12 (21,3,3), 13 (3,3,25), 14 (3,11,3), 15 (6,8,0) in 5-bit add
-	// units) - additive brightening does not map onto multiply, so these values are
-	// designed to match each entry's INTENT. Pure data: tune freely.
+	// Hair: multiply tints over the grayscale hair masks - the same mechanism as skin and underwear (one
+	// uniform dynamic system). REMAKE-designed palette matching the original's additive _GetHairColorRGB
+	// shifts by INTENT rather than by formula (additive does not map onto multiply). Pure data: tune freely.
 	inline constexpr std::array<color, hb::shared::game::appearance_hair_color_count> hair_tints = {{
 		{140, 45, 38, 255},   // 0 dark red
 		{220, 125, 45, 255},  // 1 orange
@@ -92,7 +85,8 @@ namespace hb::client::appearance
 	[[nodiscard]] constexpr appearance_tints tints_for(const hb::shared::game::appearance& look)
 	{
 		namespace game = hb::shared::game;
-		const bool female = (look.sex % game::appearance_sex_count) == 1;
+		constexpr std::uint8_t female_sex_value = 1; // shared/game/appearance.h: sex 0 = male, 1 = female
+		const bool female = (look.sex % game::appearance_sex_count) == female_sex_value;
 		const std::size_t underwear_index = look.underwear_color % game::appearance_underwear_color_count;
 		return {
 			skin_tints[look.skin % game::appearance_skin_count],

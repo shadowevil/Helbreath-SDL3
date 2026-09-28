@@ -86,22 +86,9 @@ namespace hb::client
 	inline constexpr int chat_scrim_steps = 24;
 	inline constexpr float chat_scrim_hold_fraction = 0.5f;
 
-	// THE SCRIM IS THE LOG BOX'S BACKGROUND, so it covers the WHOLE box at whatever size the grip left it,
-	// not just the rows that happen to carry text. The box is bottom-anchored, so a scrim measured from the
-	// rows put a thin floating band ~180 logical px below the anchor corner after a single line and left
-	// the corner empty when the log was idle - which reads as "the chat has no background". Only the
-	// STRENGTH moves now, and the text's own age fade is independent of it.
-	//
-	// Dimmed - not gone - when there is neither hover nor anything current: the box has to stay findable so
-	// a player knows where chat lives and why the newest line sits at the bottom, while not competing with
-	// the world it sits over.
-	//
-	// 0.40 was MEASURED, not guessed. This world is dark end to end - lit Elvine grass solves to luma 35 and
-	// night cobble to luma 34 - so even the FULL scrim only steps the box edge by ~17 luma, and the dim state
-	// has to be a real fraction of that rather than a real fraction of 255. Re-composited off one live frame
-	// at 0.20 / 0.25 / 0.32 / 0.40 / 0.50, the box edge steps 3.4 / 4.2 / 5.4 / 6.7 / 8.4 luma over lit grass
-	// and 3.3 / 4.1 / 5.3 / 6.6 / 8.2 over night cobble. Below ~5 the edge is not findable at 1:1; 0.40 is the
-	// first value that reads on both grounds, and at 40% of full the hover/live change is still unmistakable.
+	// THE SCRIM IS THE LOG BOX'S BACKGROUND - covers the WHOLE box at whatever size the grip left it, not
+	// just the rows carrying text, and stays DIMMED rather than gone when idle so the box is still findable.
+	// 0.40 was MEASURED against this world's dark palette, not guessed - see RATIONALE TO FILE.
 	inline constexpr double chat_scrim_dim_fraction = 0.40;
 
 	// The "return to current" pill and the input line stack UNDER the log, in that order: typing grows
@@ -470,6 +457,56 @@ namespace hb::client
 		void draw_pill(renderer& target, const chat_faces& face_set);
 		void draw_input(renderer& target, const chat_faces& faces);
 		void draw_picker(renderer& target, const chat_faces& faces);
+
+		// --- lang.json ids. Bracket punctuation and side words are CLIENT-authored UI strings; the player
+		// name and message text inside them are server-authored content and stay raw. ---
+		static constexpr std::string_view id_tag_side = "chat.tag.side";
+		static constexpr std::string_view id_tag_speaker = "chat.tag.speaker";
+		// the side words are the EXISTING world.faction ids (in_game_screen.cpp, faction_label) - chat mints
+		// no chat.side.* pair of its own, so a "[Aresden]" tag cannot drift from the hover nameplate's
+		static constexpr std::string_view id_side_aresden = "world.faction.aresden";
+		static constexpr std::string_view id_side_elvine = "world.faction.elvine";
+		static constexpr std::string_view id_chip_say = "chat.chip.say";
+		static constexpr std::string_view id_chip_faction = "chat.chip.faction";
+		static constexpr std::string_view id_chip_blocked = "chat.chip.faction_blocked";
+		static constexpr std::string_view id_chip_dead = "chat.chip.dead";
+		static constexpr std::string_view id_clear_hint = "chat.input.clear_channel";
+		static constexpr std::string_view id_return_pill = "chat.log.return";
+		// one line per chat_reject reason, INCLUDING the ones the client already refuses locally - those are
+		// exactly the arrivals that mean client and server have drifted, and a silent one would hide it. An
+		// unrecognised byte falls to id_reject_unknown.
+		static constexpr std::string_view id_reject_rate_limited = "chat.rejected.rate_limited";
+		static constexpr std::string_view id_reject_dead = "chat.rejected.dead";
+		static constexpr std::string_view id_reject_no_faction = "chat.rejected.no_faction";
+		static constexpr std::string_view id_reject_too_long = "chat.rejected.too_long";
+		static constexpr std::string_view id_reject_empty = "chat.rejected.empty";
+		static constexpr std::string_view id_reject_not_printable = "chat.rejected.not_printable";
+		static constexpr std::string_view id_reject_bad_channel = "chat.rejected.bad_channel";
+		static constexpr std::string_view id_reject_unknown = "chat.rejected.unknown";
+		// appended once a SECOND refusal with the same reason folds into one notice, at this repeat count
+		static constexpr std::string_view id_reject_repeat = "chat.rejected.repeat";
+		static constexpr int chat_notice_first_repeat = 2;
+		// the placeholder a lang.json line substitutes a value into; the pill splits on this so the COUNT can
+		// draw in its own colour without deciding where in the sentence it goes
+		static constexpr std::string_view lang_placeholder = "{}";
+		// below this the scale scope is not pushed at all, so the default 100% frame regresses nothing
+		static constexpr float chat_scale_epsilon = 0.001f;
+		static constexpr float chat_min_scale = 0.01f; // guards the divisions pulling a pointer back through scale
+
+		// The lang.json line for one refusal reason. No default case swallowing an unknown value: every named
+		// reason is listed, so a protocol addition fails to compile here rather than quietly rendering nothing.
+		[[nodiscard]] static std::string_view reject_word(hb::shared::net::chat_reject reason);
+		// The bracket tag for a speaker's side; empty for anything that is not one of the two towns (a
+		// traveler cannot speak on a faction channel, so a line tagged with one is not a case that exists).
+		[[nodiscard]] static std::string_view side_word(hb::shared::game::faction side);
+		// One lang.json format line with a single substitution, guarded against a malformed pattern (falls
+		// back to the raw pattern, which is visible and harmless rather than throwing out of the packet handler).
+		[[nodiscard]] static std::string format_one(std::string_view id, std::string_view value);
+		[[nodiscard]] static std::uint8_t scaled_alpha(std::uint8_t base, double strength);
+		[[nodiscard]] static color with_alpha(const color& base, std::uint8_t alpha);
+		// ":shortcode:" - what the picker inserts and what travels on the wire, built here rather than
+		// concatenated at three call sites so the delimiters come from one place.
+		[[nodiscard]] static std::string wrap_shortcode(std::string_view shortcode);
 
 		screen_context& m_context;
 

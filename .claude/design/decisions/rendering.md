@@ -32,3 +32,15 @@ _Split out of `.claude/design/decisions.md` to keep the ledger lean; this is sti
   (`_CalcMinValue`: `dst - src` floored at 0). These will map to SDL3 blend modes
   (ADD + alpha-mod 64/128/179 reproduces 25/50/70 exactly; custom compose for subtract) â€” the
   renderer currently exposes only alpha blend; additive draws are not yet implemented.
+
+## rationale filed from code (2026-09-28)
+
+_Moved from source comments by the 2026-09-28 short-comments sweep._
+
+- **Frame pacing uses an absolute deadline grid (`application.cpp`).** Advancing a fixed deadline keeps the
+  average frame interval exactly 1/cap. A relative sleep of the remainder re-adds the OS timer's oversleep
+  every frame, which dragged the real rate a few FPS under the requested cap.
+- **One render-rate setting: `refresh_rate` (`graphics_settings.cpp`).** The FPS cap and the refresh rate
+  were the same knob under two names. The retired `fps_cap` key is a one-way load-time fallback, read only
+  when `refresh_rate` is absent and never written back. Keeping it as a stored member re-saved a legacy cap
+  on every write and re-applied it on every load, so "Unlimited" could never stick.

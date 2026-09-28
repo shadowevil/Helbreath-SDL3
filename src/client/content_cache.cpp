@@ -13,82 +13,7 @@
 
 namespace hb::client
 {
-
-	namespace
-	{
-
-		namespace net = hb::shared::net;
-
-		// resource ids >= 10 are the per-locale localization slices (see the cache_resource enum, protocol.h)
-		[[nodiscard]] bool is_localized(net::cache_resource resource)
-		{
-			return static_cast<std::uint16_t>(resource) >= 10;
-		}
-
-		// a human-readable label for a resource, used ONLY in log lines (the on-disk name is opaque, see file_id)
-		[[nodiscard]] std::string_view resource_label(net::cache_resource resource)
-		{
-			switch (resource)
-			{
-			case net::cache_resource::archetype_presets: return "archetype_presets";
-			case net::cache_resource::items: return "items";
-			case net::cache_resource::creatures: return "creatures";
-			case net::cache_resource::npc_dialogue: return "npc_dialogue";
-			case net::cache_resource::spells: return "spells";
-			case net::cache_resource::status_effects: return "status_effects";
-			case net::cache_resource::loc_archetype: return "loc_archetype";
-			case net::cache_resource::loc_item: return "loc_item";
-			case net::cache_resource::loc_effect: return "loc_effect";
-			case net::cache_resource::loc_map: return "loc_map";
-			case net::cache_resource::loc_creature: return "loc_creature";
-			case net::cache_resource::loc_dialogue: return "loc_dialogue";
-			case net::cache_resource::loc_spell: return "loc_spell";
-			case net::cache_resource::loc_status: return "loc_status";
-			default: return "unknown";
-			}
-		}
-
-		// the OPAQUE on-disk file name for a resource: a GUID-formatted value derived deterministically from the
-		// resource id, so the cache folder never advertises which file holds what. Light tamper-resistance - the
-		// hash handshake already auto-corrects any edited file, this just makes the file non-obvious to find. Pure
-		// function of the id + a fixed salt, so it is stable across sessions and machines.
-		[[nodiscard]] std::string file_id(net::cache_resource resource)
-		{
-			const std::string seed = "hb.cache.resource.v1." + std::to_string(static_cast<std::uint16_t>(resource));
-			const std::uint64_t a = hb::shared::util::fnv1a_64(seed);
-			const std::uint64_t b = hb::shared::util::fnv1a_64(seed + ".salt");
-			return std::format("{:08x}-{:04x}-{:04x}-{:04x}-{:012x}", static_cast<std::uint32_t>(a >> 32),
-			                   static_cast<std::uint16_t>(a >> 16), static_cast<std::uint16_t>(a),
-			                   static_cast<std::uint16_t>(b >> 48), b & 0xffffffffffffULL);
-		}
-
-		// read a whole binary file; nullopt when it does not exist / cannot be read
-		[[nodiscard]] std::optional<std::vector<std::uint8_t>> read_file(const std::filesystem::path& path)
-		{
-			std::ifstream stream(path, std::ios::binary);
-			if (!stream)
-			{
-				return std::nullopt;
-			}
-			return std::vector<std::uint8_t>((std::istreambuf_iterator<char>(stream)),
-			                                 std::istreambuf_iterator<char>());
-		}
-
-		// write a whole binary file (overwrite); returns false on any failure (logged by the caller)
-		[[nodiscard]] bool write_file(const std::filesystem::path& path, std::span<const std::uint8_t> bytes)
-		{
-			std::ofstream stream(path, std::ios::binary | std::ios::trunc);
-			if (!stream)
-			{
-				return false;
-			}
-			stream.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-			stream.flush(); // force the close-time flush NOW, so a disk-full/quota failure is observed here (good()
-			                // below) rather than masked in the destructor after we have already returned success
-			return stream.good();
-		}
-
-	} // namespace
+	namespace net = hb::shared::net;
 
 	void content_localization::reset(std::vector<hb::shared::net::localization_row> rows)
 	{
@@ -126,6 +51,67 @@ namespace hb::client
 	std::filesystem::path content_cache::path_of(net::cache_resource resource) const
 	{
 		return m_directory / (file_id(resource) + ".bin");
+	}
+
+	bool content_cache::is_localized(net::cache_resource resource)
+	{
+		return static_cast<std::uint16_t>(resource) >= localized_resource_id_threshold;
+	}
+
+	std::string_view content_cache::resource_label(net::cache_resource resource)
+	{
+		switch (resource)
+		{
+		case net::cache_resource::archetype_presets: return "archetype_presets";
+		case net::cache_resource::items: return "items";
+		case net::cache_resource::creatures: return "creatures";
+		case net::cache_resource::npc_dialogue: return "npc_dialogue";
+		case net::cache_resource::spells: return "spells";
+		case net::cache_resource::status_effects: return "status_effects";
+		case net::cache_resource::loc_archetype: return "loc_archetype";
+		case net::cache_resource::loc_item: return "loc_item";
+		case net::cache_resource::loc_effect: return "loc_effect";
+		case net::cache_resource::loc_map: return "loc_map";
+		case net::cache_resource::loc_creature: return "loc_creature";
+		case net::cache_resource::loc_dialogue: return "loc_dialogue";
+		case net::cache_resource::loc_spell: return "loc_spell";
+		case net::cache_resource::loc_status: return "loc_status";
+		default: return "unknown";
+		}
+	}
+
+	std::string content_cache::file_id(net::cache_resource resource)
+	{
+		const std::string seed = "hb.cache.resource.v1." + std::to_string(static_cast<std::uint16_t>(resource));
+		const std::uint64_t a = hb::shared::util::fnv1a_64(seed);
+		const std::uint64_t b = hb::shared::util::fnv1a_64(seed + ".salt");
+		return std::format("{:08x}-{:04x}-{:04x}-{:04x}-{:012x}", static_cast<std::uint32_t>(a >> 32),
+		                   static_cast<std::uint16_t>(a >> 16), static_cast<std::uint16_t>(a),
+		                   static_cast<std::uint16_t>(b >> 48), b & 0xffffffffffffULL);
+	}
+
+	std::optional<std::vector<std::uint8_t>> content_cache::read_file(const std::filesystem::path& path)
+	{
+		std::ifstream stream(path, std::ios::binary);
+		if (!stream)
+		{
+			return std::nullopt;
+		}
+		return std::vector<std::uint8_t>((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+	}
+
+	bool content_cache::write_file(const std::filesystem::path& path, std::span<const std::uint8_t> bytes)
+	{
+		std::ofstream stream(path, std::ios::binary | std::ios::trunc);
+		if (!stream)
+		{
+			return false;
+		}
+		stream.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+		// force the close-time flush NOW, so a disk-full/quota failure is observed here (good() below) rather
+		// than masked in the destructor after we have already returned success
+		stream.flush();
+		return stream.good();
 	}
 
 	void content_cache::store(net::cache_resource resource, std::vector<std::uint8_t> bytes)
@@ -300,9 +286,7 @@ namespace hb::client
 			}
 			for (auto& [creature_id, offerings] : m_npc_offerings)
 			{
-				std::sort(offerings.begin(), offerings.end(),
-				          [](const net::npc_offering_row& a, const net::npc_offering_row& b)
-				          { return a.sort_order < b.sort_order; });
+				std::sort(offerings.begin(), offerings.end(), by_sort_order<net::npc_offering_row>);
 			}
 			for (net::npc_greeting_row& row : parsed.greetings)
 			{
@@ -319,9 +303,7 @@ namespace hb::client
 			}
 			for (auto& [node_id, choices] : m_talk_choices)
 			{
-				std::sort(choices.begin(), choices.end(),
-				          [](const net::npc_talk_choice_row& a, const net::npc_talk_choice_row& b)
-				          { return a.sort_order < b.sort_order; });
+				std::sort(choices.begin(), choices.end(), by_sort_order<net::npc_talk_choice_row>);
 			}
 			// the phase-verification breadcrumb: confirms the client PARSED the dialogue structure (not just
 			// stored its bytes) every time the derived views rebuild (startup load, handshake refresh, push).

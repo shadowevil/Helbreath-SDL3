@@ -58,19 +58,28 @@ namespace hb::client::combat
 **Indent namespace bodies** (user rule, 2026-09-28): "Rule of thumb, indentation means scope. While
 the `{}` indicates scope as well, we want to make sure we indent when we first enter the scope." Every
 body is indented one tab inside its braces, namespaces included (named and anonymous alike), exactly as
-a class or function body is. This replaces the earlier unindented-namespace convention. Braces stay
-Allman; the user's sketch put a class brace on its line, which is read as shorthand, not a brace rule.
+a class or function body is. This replaces the earlier unindented-namespace convention.
+
+**Brace placement is not a rule** (user, 2026-09-28): "I don't mind either way whichever is fine." Allman
+stays the house style so new code matches its neighbours, but a same-line opening brace is not a violation
+and is never churned for its own sake.
 
 **No over-indentation** (user rule, 2026-09-28): "Avoid double indenting. As stated in the prior
 message, indentation denotes scope." One tab per scope entered, never two for a single scope.
 
-Single-statement bodies **may** omit braces only if both the condition and body fit on one line:
+**The true path goes on its own line** (user rule, 2026-09-28): "for one-line if statements, the true path
+should be on it's own line. Makes it easier to put a breakpoint for only the true path instead of checking
+it over and over again." It applies to every control statement with a body - `if`, `else`, `else if`,
+`for`, `while` - since a breakpoint on a loop body has the same problem. This replaces the earlier
+permission to write `if (ptr == nullptr) return false;` on one line.
 
 ```cpp
-if (ptr == nullptr) return false;
+if (ptr == nullptr)
+	return false;
 ```
 
-Multi-line conditions or bodies always use braces.
+A single-statement body on its own line may omit its braces (PM reading - the rule is about the line, not
+the braces). Multi-line conditions or bodies always use braces. Hook: `C21` (log-only, `.claude/hooks/RULES.md`).
 
 ---
 

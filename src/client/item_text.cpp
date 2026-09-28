@@ -10,6 +10,8 @@
 
 namespace hb::client::item_text
 {
+	// A free-function API (item_text.h), not a class, so these TU-private helpers have no class to be
+	// private methods of; the anonymous namespace is their only encapsulation.
 	namespace
 	{
 

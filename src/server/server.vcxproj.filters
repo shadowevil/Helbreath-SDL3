@@ -105,6 +105,9 @@
     <ClInclude Include="spell_service.h">
       <Filter>helbreath</Filter>
     </ClInclude>
+    <ClInclude Include="server_services.h">
+      <Filter>helbreath</Filter>
+    </ClInclude>
     <ClInclude Include="spell_shop_service.h">
       <Filter>helbreath</Filter>
     </ClInclude>

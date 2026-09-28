@@ -12,16 +12,6 @@
 
 namespace hb::client
 {
-	namespace
-	{
-
-		constexpr color frame_background{0, 0, 0, 255};
-		constexpr color player_marker{255, 80, 80, 255};
-		constexpr int player_marker_half = 2;
-		constexpr int player_marker_size = player_marker_half * 2 + 1;
-
-	} // namespace
-
 	bool minimap::load(renderer& target, const asset_archives& archives, std::string_view prefix,
 	                   const hb::shared::game::map_data& map)
 	{
@@ -220,7 +210,7 @@ namespace hb::client
 				// fallback dot when no marker sprite is supplied
 				target.fill_rect(rect{marker_x - player_marker_half, marker_y - player_marker_half,
 				                      player_marker_size, player_marker_size},
-				                 player_marker);
+				                 player_marker_color);
 			}
 			target.pop_clip();
 		}

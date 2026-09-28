@@ -20,6 +20,9 @@ namespace hb::client
 {
 	namespace
 	{
+		// Every helper here takes nlohmann::json, which the header must not pull in (no other client header
+		// does), so this stays the anonymous namespace rather than private status_overlays members - the
+		// same reason item_catalog.cpp and sound_catalog.cpp keep their JSON loaders out of their headers.
 
 		// The manifest packed inside effects.hba - one record per status that authors any presentation. It
 		// rides in effects.hba rather than general.hba because it is presentation for a status, alongside

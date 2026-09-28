@@ -52,3 +52,21 @@ _Split out of `.claude/design/decisions/shadows.md` to keep lookups cheap; this 
   Verified by screenshot across the cycle: morning (sun far east, long west-pointing x1.29 shadows),
   noon (sun over map center, x0.17 nubs pointing radially away), evening (east-pointing x2.92 at 5%
   strength - dusk dissolving), night (sun sunk, no shadows), wobble live in the readout.
+
+## rationale filed from code (2026-09-28)
+
+_Moved from source comments by the 2026-09-28 short-comments sweep._
+
+- **Why `debug_depth_lit` is an in-session A/B flip (`game_settings.h`).** Off, every light washes the
+  frame as it did before the depth compare existed, IN THE SAME FRAME - the only honest comparison, since
+  the world clock is server-driven and the same night moment cannot be captured twice across two builds.
+  On is a request, not a guarantee: `in_game_screen` ands it with `renderer::depth_lit_available()`, so a
+  backend that cannot attach a fragment shader washes the frame with it left on.
+- **What `debug_overexpose` gates (`game_settings.h`).** Three features, not just the buffer: everything
+  drawn between `begin_overexpose_layer` and its end sits in the same `if` - the sun/moon light shafts,
+  every effect's and spell's core tier, and every path emitter's channel core (the lightning bolt's). Off,
+  all three are skipped; the lamp halo/core loop draws either way, straight onto the composited world
+  (where the layer would have put it anyway - saturating addition is associative). It exists to make the
+  layer's cost measurable: each lit effect runs its lightmap twice (spill into the multiply layer, core into
+  this one), so a screen of bright effects multiplies the light draws; whether that costs frames is a
+  measurement, not a guess.

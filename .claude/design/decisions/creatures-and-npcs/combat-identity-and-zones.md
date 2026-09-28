@@ -69,4 +69,16 @@ remote whose `dead` flag is set, so a dead creature gets no hover nameplate, no 
 to-attack (the server already rejects attacks on a dead target - this is the matching client gate). PLAYER
 corpses are deliberately left targetable for future resurrection spells; player death/corpse + the resurrect
 targeting come with the PvP/death slice, so there is nothing to gate yet (player entities are a separate kind
-that `creature_at_cursor` does not consider).
+that `creature_at_cursor` does not consider).
+
+**The resurrection offer dialog runs its own clock (`resurrect_offer_dialog`, BUILT; spec: `plans/spells.md`
+sect. 8).** The lapse is never announced: the server sweeps its own offers and sends nothing when one runs
+out (an answer to a lapsed offer is dropped), so a dialog waiting to be told would stand on a dead player's
+screen forever. It counts down from the offer's `expires_ms` and closes itself at zero WITHOUT answering - a
+timeout is the absence of an answer, not a "no", and the two must not be conflated on the wire.
+`expires_ms` is a display hint, not the authority: the server decides whether an offer is live, and a late
+Yes is simply dropped by it. A second offer REPLACES the first server-side, so the dialog replaces its
+message and restarts its countdown rather than queueing - the newest caster is the one most likely still
+standing over the body, and refusing a second offer would turn one cast on a corpse into a lock on it.
+`m_answered` is cleared on a replacement, or the next offer's buttons would be dead on arrival.
+_(Moved from source comments by the 2026-09-28 short-comments sweep.)_

@@ -87,6 +87,11 @@ namespace hb::client
 		// back() is the coarsest (the whole map at widget size).
 		[[nodiscard]] std::size_t level_for(minimap_zoom mode) const;
 
+		static constexpr color frame_background{0, 0, 0, 255};
+		static constexpr color player_marker_color{255, 80, 80, 255};
+		static constexpr int player_marker_half = 2;                          // fallback dot radius, logical px
+		static constexpr int player_marker_size = player_marker_half * 2 + 1; // fallback dot side, logical px
+
 		const hb::shared::game::map_data* m_map = nullptr; // non-owning; the in-world screen owns it
 		std::vector<lod_level> m_levels;                   // finest -> coarsest (index 0 = the full-view level)
 		// the m_levels index of the finest level the CORNER widget uses; the full-view level 0 (loaded for the big

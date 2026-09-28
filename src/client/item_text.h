@@ -16,12 +16,9 @@ namespace hb::client::item_text
 	[[nodiscard]] std::string equip_position_name(int equip_position);
 
 	// The use-effect line for an item's tooltip: "<trigger>: <description>", e.g. "On use: Heals the user for
-	// 5-35 health." The TRIGGER ("On use", "On hit", ...) is a client-authored label for the shared effect_trigger
-	// enum code (effect_type), like the item.type.* / item.material.* codes. The DESCRIPTION is server-authored
-	// (the unified localization table, key 'effect.<name>.description', a {v1}/{v2} template): when the cache has
-	// delivered it, `localized_description` is that template and this injects value1/value2 into it; when it has
-	// not (empty template), it falls back to the effect's RAW internal name (effect_name). An empty effect name
-	// returns "", which the tooltip omits.
+	// 5-35 health." The TRIGGER is client-authored (a label for the shared effect_trigger enum); the
+	// DESCRIPTION is server-authored (localized_description, a {v1}/{v2} template), falling back to the raw
+	// effect_name until the cache delivers it. An empty effect name returns "", which the tooltip omits.
 	[[nodiscard]] std::string effect_use_line(int effect_type, std::string_view effect_name,
 	                                          std::string_view localized_description, int value1, int value2);
 

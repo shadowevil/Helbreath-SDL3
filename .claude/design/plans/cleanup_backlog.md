@@ -184,7 +184,7 @@ rule above they are findings, not deletions.
 |---|---|---|
 | `test.*` | 24 | the retired dev test screens |
 | `charsheet.*` | 19 | an earlier character-window design |
-| `settings.opt_fps_cap_*` + 2 rows | 19 | FPS cap replaced by `refresh_rate`; retirement is documented in `graphics_settings.h:214`, the strings were never swept |
+| `settings.opt_fps_cap_*` + 2 rows | 19 | FPS cap replaced by `refresh_rate`; retirement is documented in `.claude/design/decisions/rendering.md` (one render-rate setting), the strings were never swept |
 | `settings.opt_scale_175/200` | 2 | the UI-scale ceiling dropped to 150% on 2026-09-08 |
 | misc | 8 | `npc.action.buy/chat/sell`, `shop.cost`, `shop.durability`, `shop.sold_full`, `charselect.empty`, `charselect.deferred`, `login.connected`, `world.exit_hint` |
 

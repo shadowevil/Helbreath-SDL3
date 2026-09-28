@@ -131,6 +131,65 @@ namespace hb::client
 		void cancel_drag() override; // a modal stole focus / the sheet closed mid-drag: just drop the grab
 
 	private:
+		// --- doll draw order + combat math (compute_combat / all_categories / draw_doll) ------------------
+		// back-to-front draw order for an equipped overlay on the doll: leggings, shirt, feet, chest armor,
+		// helm, then the cape OVER the armor (its body-shaped cutout lets the armor show through), then the
+		// hands. Accessories with no doll overlay never draw, so their order is moot.
+		[[nodiscard]] static int equip_layer_order(int equip_position);
+
+		struct stat_row
+		{
+			std::string_view label;
+			std::string value;
+		};
+		struct stat_category
+		{
+			std::string_view label;
+			std::vector<stat_row> rows;
+		};
+
+		// the player's derived combat numbers, computed from the equipped items + the streamed scaling config, so
+		// the Combat column mirrors what the server would roll (compute_combat).
+		struct combat_derived
+		{
+			int defense = 0;      // worn armour + every active status's flat bonus (what the server mitigates with)
+			int worn_defense = 0; // the worn half alone, so a buff can be shown as the difference it makes
+			int damage_min = 0;
+			int damage_max = 0;
+			int damage_reduction_pct = 0; // min(cap, defense/(defense+k)) * 100 - mirrors the server's mitigation
+			double attack_speed = 0.0;    // full swings per second (1000 / attack_swing_ms)
+			double dps = 0.0;             // average damage x attack_speed
+		};
+		// mirrors handle_attack's roll: total = round(roll * (1 + str_frac)), str_frac ramping 0..(bonus_bp/1000)
+		// linearly across stat_base..stat_cap; defense reduction mirrors the same percentage-defense formula.
+		[[nodiscard]] static combat_derived compute_combat(const sheet_stats& s, std::span<const panel_item> items);
+		// the selectable stat categories, built from the live values the client has: Attributes and Vitals read
+		// straight off the streamed stats; Combat derives Defense + potential Damage from the worn items.
+		[[nodiscard]] static std::vector<stat_category> all_categories(const sheet_stats& s,
+		                                                               std::span<const panel_item> items);
+		[[nodiscard]] static int category_content_height(const stat_category& cat);
+		static void draw_stat_line(renderer& target, font& f, int left_x, int right_x, int y, std::string_view label,
+		                           std::string_view value);
+		// the display name of an EMPTY equip slot (what goes there), shown as a hover tooltip - the shared
+		// item.equip.* labels (Head, Body, Cape, One-Handed, ...), keyed by equip_position.
+		[[nodiscard]] static std::string_view slot_lang_id(int equip_position);
+		// a small one-line tooltip box at the cursor (an empty-slot label), like the item tooltip. Kept on-screen
+		// by flipping to the other side of the cursor near the right/bottom edges.
+		static void draw_label_tooltip(renderer& target, screen_context& ctx, std::string_view text);
+		// the Level-Up button rect, anchored bottom-right of the footer band
+		[[nodiscard]] static rect level_up_button_rect(const rect& footer);
+
+		// --- shared layout/color constants (used across draw_banner / draw_slot / place_slots / layout_page /
+		// draw_stat_column / render_contents / the footer) ------------------------------------------------
+		static constexpr int slot_size = 28; // square equip slot (uniform, no caption)
+		static constexpr int box_inset = 5;  // inner padding inside a bordered box
+		static constexpr color box_border{96, 88, 74, 255};
+		static constexpr color status_shadow{16, 16, 18, 255};
+		static constexpr int stat_row_h = 15;
+		static constexpr int level_up_btn_w = 73; // kit_btn_l baked size (was a stale 74x17; the current bake is 73x19)
+		static constexpr int level_up_btn_h = 19;
+		static constexpr int footer_pad = 3; // tightened band around the Level-Up button
+
 		void ensure_doll(screen_context& ctx);
 		// item drag SOURCE: a worn item grabbed off an equip slot or the paper-doll figure starts a brokered drag;
 		// dropped on the bag the item unequips. The sheet never mutates m_items during the drag (the server is
@@ -148,8 +207,22 @@ namespace hb::client
 		{
 			int base_x = 0, base_y = 0, left = 0, top = 0, width = 0, height = 0;
 		};
+		// one drawable equipped overlay, collected then sorted by layer order so a shirt sits over leggings, a
+		// helm over hair, the cape over the armor, etc. regardless of the order the items arrived in.
+		struct doll_overlay
+		{
+			int frame = 0;
+			int draw_x = 0;
+			int draw_y = 0;
+			int order = 0;
+			std::uint64_t guid = 0;
+		};
 		doll_metrics draw_doll(renderer& target, screen_context& ctx, int anchor_x, int anchor_y);
 		[[nodiscard]] const panel_item* equipped_in(int equip_position) const;
+		// the equip slots' left/right column counts (place_slots lays them out; layout_page uses the total to
+		// find where the two weapon slots start in m_slot_rects).
+		static constexpr int equip_left_col_count = 5;
+		static constexpr int equip_right_col_count = 4;
 		void place_slots(const rect& box, const doll_metrics& dm);
 
 		void draw_banner(renderer& target, screen_context& ctx, const rect& area, int& content_top);

@@ -3,12 +3,15 @@
 #include "agent_widget.h" // gated internally by DEF_CLAUDE_TESTING (agent_widgets below)
 #include "screen.h"       // screen_context (fonts, ui kit, content cache) + events
 #include "sprite_collection.h"
+#include "ui_colors.h" // role_color, frame_bronze, frame_dark
 #include "ui_typewriter.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace hb::client
@@ -119,6 +122,56 @@ namespace hb::client
 		void draw_portrait_frame(renderer& target, const rect& inner) const;
 		// lazy-loads npc_portraits.pak on the first open (not every player meets an NPC every session)
 		void ensure_portraits();
+
+		// The face medallion art slots inside npc_portraits.pak, keyed by the creature template's INTERNAL
+		// name (body at slot*2, face at slot*2+1 - the pak's baked cast order). A pure client art mapping:
+		// which creature IS interactable comes from the server's dialogue cache, this only picks its picture.
+		struct portrait_entry
+		{
+			std::string_view internal_name;
+			int slot;
+		};
+		static constexpr std::array<portrait_entry, 7> portrait_slots = {{
+			{"gail", 0},
+			{"gandalf", 1},
+			{"howard", 2},
+			{"kennedy", 3},
+			{"shopkeeper_weapon", 4}, // Marta
+			{"tom", 5},
+			{"william", 6},
+		}};
+
+		// the portraits pak is baked HD (npc_portraits.json "bake_density"); load_pak must be told the same
+		// density so each frame's on-screen footprint is recovered as atlas / density
+		static constexpr float portrait_bake_density = 2.0f;
+		// extra breathing room past the content_box frame's own border slice (ported from the dialog test
+		// screen's polished bar treatment; see .claude/design/decisions/npc-dialogue.md section 2a)
+		static constexpr int content_pad = 5;
+		static constexpr int portrait_frame_px = 2; // the bronze portrait frame's line thickness
+
+		// bar geometry (the test screen's polished values, unchanged)
+		static constexpr int bar_edge_margin = 14;         // gap from the window's left/right edges
+		static constexpr float bar_width_fraction = 0.75f; // 25% narrower than the full view width, then centred
+		static constexpr int bar_medallion_h = 84;         // fixed headshot height; the WIDTH follows the face aspect
+		static constexpr int bar_name_gap = 6;             // name/role line -> first dialogue line
+		static constexpr int bar_text_button_gap = 10;     // last dialogue line -> button row
+		static constexpr int bar_btn_gap = 7;              // gap between the buttons (their size comes from the kit)
+		static constexpr int bar_role_gap = 10;            // gap between the name and the role text on the shared line
+		static constexpr int bar_role_baseline_nudge = 4;  // the smaller role font sits this far below the name's top
+
+		// typewriter beat (.claude/design/decisions/npc-dialogue.md section 9b): a silent hold, then a quick
+		// reveal; the caret blinks SLOWLY (1000ms on / 1000ms off - deliberately calmer than the test screen's 560)
+		static constexpr double typewriter_hold_seconds = 0.5;
+		static constexpr double typewriter_chars_per_second = 60.0;
+		static constexpr int caret_blink_ms = 1000;
+		static constexpr int caret_width = 6;
+		static constexpr int caret_height_inset = 2; // the caret block is the line height minus this
+
+		static constexpr int button_label_pad = 8; // a kit button label keeps at least this much air per side
+
+		static constexpr color role_color = ui_colors::gold_label;
+		static constexpr color frame_bronze{125, 92, 52, 255};
+		static constexpr color frame_dark{34, 24, 14, 255};
 
 		screen_context& m_context;
 		sprite_collection m_portraits{"npc_portraits"};

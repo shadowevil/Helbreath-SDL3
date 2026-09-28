@@ -16,29 +16,11 @@
 
 namespace hb::client
 {
-	namespace
-	{
-
-		constexpr std::size_t quantity_field_max_digits = 6; // field capacity; the VALUE is clamped to [1, max]
-		constexpr int field_w = 60;
-		constexpr int field_h = 20;
-		constexpr int stepper_size = 16;   // the -/+ button footprint (drawn from the ui_kit stepper frames)
-		constexpr int stepper_gap = 8;     // gap between a stepper and the field
-		constexpr int btn_w = 74;          // kit_btn_l
-		constexpr int btn_h = 17;
-		constexpr int btn_gap = 12;
-		// vertical rhythm - the rows stack top to bottom with these gaps; the sum is the content height
-		constexpr int pad_y = 6;
-		constexpr int gap_prompt_field = 6;
-		constexpr int gap_field_hint = 3;
-		constexpr int gap_hint_buttons = 10;
-
-	} // namespace
 
 	quantity_dialog::quantity_dialog(font& field_font)
 		: notification_dialog(dialog_id::quantity, std::string(lang::get("world.quantity_title"))),
 		  m_confirm_label(std::string(lang::get("world.drop_confirm_yes"))),
-		  m_field(rect{}, field_font, false, quantity_field_max_digits)
+		  m_field(rect{}, field_font, false, field_max_digits)
 	{
 		m_field.set_digits_only(true);
 		m_boxes.add(m_field);

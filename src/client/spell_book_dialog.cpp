@@ -3,14 +3,15 @@
 #include "asset_ids.h"   // ui_widgets frames (the dev kit buttons)
 #include "content_box.h" // draw_kit_button + the shared rounded tooltip chrome
 #include "content_cache.h"
+// study mode reuses the shop's own modal (Yes/No learn confirm) and price read-out (draw_gold_price /
+// gold_price_width); pulling both siblings in through the aggregate rather than listing them individually.
+#include "dialogs.h"
 #include "font.h"
 #include "font_cache.h"
 #include "graphics_settings.h" // effective_ui_scale - the density a dialog actually draws at
 #include "lang.h"
 #include "renderer.h"
 #include "screen.h" // screen_context
-#include "shop_confirm_dialog.h" // study mode: the Yes / No learn confirm reuses the shop's modal
-#include "shop_dialog.h"         // study mode: draw_gold_price / gold_price_width - the shop's own price read-out
 #include "sound_manager.h"
 #include "tooltip_style.h"
 #include "ui_colors.h"
@@ -30,87 +31,6 @@
 
 namespace hb::client
 {
-	namespace
-	{
-
-		// --- the book page -----------------------------------------------------------------------------------
-		// The name column is the constraint the design measured (spells.md 4.25): the longest 1999 spell name
-		// sets at 133 logical px in black_chancery at the size below, so 207 leaves the longest name a third of
-		// the column spare and the row is bounded VERTICALLY instead - which is why the circle strip, not the
-		// name, is what can widen the panel.
-		constexpr int name_column_width = 207;
-		constexpr int mana_column_width = 34; // three digits of avqest plus air; the cost is right-aligned in it
-		constexpr int column_gap = 8;
-		constexpr int row_pad_x = 8;
-		constexpr int row_pad_top = 3;
-		constexpr int row_pad_bottom = 5;
-		constexpr int element_indent = 12; // the element line sits in from the name, as a subordinate of it
-		// Rows shown before the page scrolls. EIGHT, because the full 1999 catalogue's deepest circle holds
-		// exactly eight: 64 spells over ten circles, five of which (2, 3, 5, 6, 7) land on 8 and none of which
-		// exceeds it. A page of 8 therefore shows every circle whole and the common case never scrolls - the
-		// wheel over the list only becomes a scroll gesture if a circle ever grows past this (see
-		// handle_page_event's wheel).
-		//
-		// The row could NOT be condensed to buy the eighth inside the old panel, and the numbers say why: a row
-		// is row_pad_top(3) + name(19) + element(11) + row_pad_bottom(5) = 38 logical px, the two text lines sit
-		// flush (sub_y = name_y + m_name_line, zero leading), so the only slack in it is the 8 px of padding.
-		// Eight rows in the old 266 px list needs a 33 px row - 5 of those 8 px gone, leaving 3 px between one
-		// row's element line and the next row's name. That is the two faces' ink boxes touching, so the panel
-		// grows by one row (38 px) instead.
-		constexpr int visible_rows = 8;
-
-		// The three faces a row draws with. Heights are LOGICAL px, asked of the cache rather than resampled off
-		// a pinned binding at another size (coding_standards.md sect. 14).
-		//   name    - black_chancery (font_face::damage), the calligraphic face 4.26 puts every spell name in
-		//   element - the pinned dialog label face (body at 11), reused rather than baked again
-		//   mana    - avqest (font_face::title): the numerals, whose whole reason for being a second face is that
-		//             black_chancery's old-style figures wander 254/1000 em off the baseline and a column of them
-		//             reads as broken
-		constexpr float name_face_height = 19.0f;
-		constexpr float mana_face_height = 14.0f;
-
-		// --- the circle strip --------------------------------------------------------------------------------
-		// Plain text, not buttons: ten numerals equally spaced across the FULL panel width, with real padding at
-		// the sides and below so the strip reads as the foot of the panel rather than as a row jammed against its
-		// border. The panel WIDENS to fit them (see on_open) - the strip never wraps.
-		constexpr int strip_pad_x = 10;
-		constexpr int strip_pad_top = 6;
-		constexpr int strip_pad_bottom = 8;
-		constexpr int strip_min_cell = 18; // the narrowest a numeral cell may get before the panel has to grow
-		constexpr color strip_separator{90, 78, 60, 180}; // the thin rule above the band
-
-		// How long the cursor must REST on a row before its tooltip appears (spells.md 4.28). Deliberately
-		// longer than the settings hint's 0.45 s dwell: a hint annotates the row the cursor is already reading,
-		// while this is a full inspect panel that must not flash past as the mouse crosses the list.
-		constexpr double tooltip_dwell_seconds = 1.0;
-
-		constexpr color row_hover{255, 255, 255, 38};    // faint wash under the hovered row
-		constexpr color row_selected{120, 180, 255, 74}; // the armed row stays lit
-
-		// study mode: the air between a row's INT and SPI requirement figures on the element line
-		constexpr int requirement_gap = 6;
-
-		// study mode: the auto-advance toggle's row, pinned above the circle strip. Side padding matches the
-		// strip's own (strip_pad_x) so the two bands read as one footer rather than two unrelated ones; the
-		// vertical padding is its own constant because the row's height is measured from the checkbox art and
-		// the label face rather than borrowed from a font metric the way the strip's is.
-		constexpr int study_toggle_pad_x = strip_pad_x;
-		constexpr int study_toggle_pad_y = 4;
-
-		constexpr int view_height = 480; // the in-game UI view is 480 tall; its width fills the window
-
-		// --- the dev pages (DEF_CLAUDE_TESTING) ---------------------------------------------------------------
-		constexpr int dev_row_height = 16;
-		constexpr int dev_text_pad_x = 6;
-		constexpr int kit_btn_w = 44; // the kit_btn_xs baked art, measured rather than guessed
-		constexpr int kit_btn_h = 17;
-		constexpr int dev_btn_gap = 4;
-		constexpr int dev_footer_pad = 3;
-		constexpr int dev_footer_height = dev_footer_pad * 2 + kit_btn_h * 2 + dev_btn_gap;
-		constexpr std::array<std::string_view, 5> dev_button_labels{"Clear", "Def", "Add", "Alpha", "None"};
-
-	} // namespace
-
 	spell_book_dialog::spell_book_dialog(std::vector<spell_book_entry> spells,
 	                                     std::vector<std::string> effect_ids,
 	                                     std::vector<std::string> preview_spell_ids,
@@ -544,7 +464,7 @@ namespace hb::client
 		// spell already learned whose INT has since been spent elsewhere is exactly what a player needs told.
 		const auto figure_ink = [dimmed](bool unmet)
 		{
-			return unmet    ? tooltip_style::restriction_color
+			return unmet    ? ui_colors::requirement_unmet
 			       : dimmed ? ui_colors::spell_disabled
 			                : ui_colors::panel_body;
 		};
@@ -866,11 +786,7 @@ namespace hb::client
 				switch (which)
 				{
 				case dev_button::clear:
-					clear_selection();
-					if (m_callbacks.on_clear)
-					{
-						m_callbacks.on_clear();
-					}
+					dev_clear_clicked();
 					break;
 				case dev_button::blend_default:
 					m_blend = std::nullopt;
@@ -1024,9 +940,8 @@ namespace hb::client
 		values.insert(values.end(), entry.description_values.begin(), entry.description_values.end());
 		const std::vector<spell_text::description_span> spans = spell_text::weave(display_desc, values);
 		const int desc_wrap_width = static_cast<int>(static_cast<float>(ts::desc_wrap) / ts::spell_desc_scale);
-		const std::vector<std::vector<spell_text::description_span>> lines = spell_text::wrap_spans(
-			spans, desc_wrap_width,
-			[&body_font](std::string_view piece) { return body_font.measure_text(piece); });
+		const std::vector<std::vector<spell_text::description_span>> lines =
+			spell_text::wrap_spans(spans, desc_wrap_width, spell_text::measure_with(body_font));
 
 		// STUDY MODE FOOTER: a last line naming what this row costs or says - the price, or "Known" / "Not for
 		// sale" - so a player deciding what to buy sees it in the tooltip without reading the row (the user's
@@ -1138,12 +1053,12 @@ namespace hb::client
 			// the element row carries the element's own colour: it is the same palette the row line and the
 			// floating damage number draw from, so the tooltip cannot say a different element than the row
 			stat_row(element_str, ui_colors::element_color(entry.element));
-			// a requirement the player VIOLATES is what tooltip_style::restriction_color already means. In the
+			// a requirement the player VIOLATES is what ui_colors::requirement_unmet already means. In the
 			// NORMAL book only the gate that actually locked the row reddens: with both unmet the lock names INT,
 			// and reddening the SPI row too would claim two reasons where the greyed row states one. While
 			// STUDYING both redden, because the row itself reddens both (render_study_tail).
-			stat_row(int_str, int_unmet ? ts::restriction_color : ts::stat_color);
-			stat_row(spirit_str, spirit_unmet ? ts::restriction_color : ts::stat_color);
+			stat_row(int_str, int_unmet ? ui_colors::requirement_unmet : ts::stat_color);
+			stat_row(spirit_str, spirit_unmet ? ui_colors::requirement_unmet : ts::stat_color);
 		}
 		if (has_desc)
 		{
@@ -1231,6 +1146,45 @@ namespace hb::client
 		}
 	}
 
+	void spell_book_dialog::dev_clear_clicked()
+	{
+		clear_selection();
+		if (m_callbacks.on_clear)
+		{
+			m_callbacks.on_clear();
+		}
+	}
+
+	std::string spell_book_dialog::agent_study_state(const spell_book_entry& entry)
+	{
+		switch (entry.study)
+		{
+		case spell_study_state::learnable:
+			return "learnable";
+		case spell_study_state::not_for_sale:
+			return "not_for_sale";
+		case spell_study_state::short_of:
+		{
+			std::string figures;
+			const auto note = [&figures](bool unmet, std::string_view name)
+			{
+				if (unmet)
+				{
+					figures += figures.empty() ? "" : "+";
+					figures += name;
+				}
+			};
+			note(entry.int_unmet, "int");
+			note(entry.spirit_unmet, "spirit");
+			note(entry.gold_unmet, "gold");
+			return "short_of:" + figures;
+		}
+		case spell_study_state::known:
+		default:
+			return "known";
+		}
+	}
+
 	void spell_book_dialog::agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx)
 	{
 		const int page = active_page();
@@ -1302,37 +1256,7 @@ namespace hb::client
 				// falls short of (short_of:int+gold) - so a script can assert the red figures without a screenshot.
 				// Enabled only where a click does something: a learnable row, which opens the confirm whose buttons
 				// report as shop_confirm.yes / shop_confirm.no.
-				std::string state;
-				switch (entry.study)
-				{
-				case spell_study_state::learnable:
-					state = "learnable";
-					break;
-				case spell_study_state::not_for_sale:
-					state = "not_for_sale";
-					break;
-				case spell_study_state::short_of:
-				{
-					std::string figures;
-					const auto note = [&figures](bool unmet, std::string_view name)
-					{
-						if (unmet)
-						{
-							figures += figures.empty() ? "" : "+";
-							figures += name;
-						}
-					};
-					note(entry.int_unmet, "int");
-					note(entry.spirit_unmet, "spirit");
-					note(entry.gold_unmet, "gold");
-					state = "short_of:" + figures;
-					break;
-				}
-				case spell_study_state::known:
-				default:
-					state = "known";
-					break;
-				}
+				std::string state = agent_study_state(entry);
 				add_widget_value(out, "study_" + entry.id, widget_kind::list_item,
 				                 strings.resolve(loc::ns_spell, entry.id, loc::field_name, entry.id),
 				                 rect{m_area.x, row_y, m_area.width, m_row_height}, std::move(state),

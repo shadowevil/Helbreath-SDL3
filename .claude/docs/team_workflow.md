@@ -56,6 +56,11 @@ The PM alone:
   or a Windows reboot takes it down; at the start of every session, and after any interruption, the
   PM checks and restarts `dev_servers.ps1` itself - never an OS autostart (user rule, 2026-09-11;
   `environment.md` sect. 3);
+- **is the only one who starts, stops or restarts the dev servers** (user rule, 2026-09-28: "They should
+  request a restart - unless it's because they are in their own worktree to which fair"). An agent that
+  needs them restarted or on a new build sends `main` a request; the PM restarts once, after the builds in
+  flight have landed. An agent in its own worktree may run its own servers on non-dev ports, and the
+  `*_verify.ps1` throwaway instances (isolated DBs, non-dev ports, self-terminating) are not the dev servers;
 - answers an agent's message before starting anything new. Agents reach the PM mid-task with
   `SendMessage` to `main` and the message arrives on its own, but a blocking question left unanswered
   still leaves that agent's decision unmade - as unread mailbox messages did twice.
@@ -88,6 +93,19 @@ The PM alone:
   Sonnet 5 for contained, well-scoped work with a concrete lead and a narrow write set; Opus 5 where
   the reasoning is genuinely hard - a vague lead, an earlier attempt that failed, or a contract change
   across areas. Set the `Agent` tool's `model`, and state the choice and its reason when dispatching.
+- **Bulk changes: try a script first, never skip the checks** (user rule, 2026-09-28): "the agents
+  should be testing if it is possible to save usage by using python scripts to make bulk changes. But
+  dryruns and reviews and tests are a must." When a change repeats one pattern across many sites, the
+  agent first checks whether a Python script (stdlib, bare `python`, kept in
+  `working/.claude-working/<role>/`) can do it more cheaply than hand edits. The script is used only if
+  all three hold:
+  1. **Dry run** - it prints every site and the before/after, and writes nothing.
+  2. **Review** - the agent reads the whole dry run, and any edge cases, before applying.
+  3. **Test** - after applying: the build, the self-test or verify scripts, and a diff check that
+     nothing outside the pattern changed.
+
+  The report states whether a script was tried, the site count, and what the checks showed. A pattern
+  the script cannot decide safely is edited by hand, never guessed at.
 
 Mechanically: dispatch with the `Agent` tool and `subagent_type` set to `sql`, `server`, `client`
 or `test`. A fresh `Agent` call starts that agent over with nothing. Independent agents go out as

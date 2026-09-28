@@ -13,8 +13,30 @@ Two shells are available and they are not interchangeable.
 - **Bash** for POSIX text work - `grep`, `find`, quick `python` one-liners.
 - **Python is `python`, never `python3`.** `python3` resolves to a non-functional Windows Store alias
   that just prints the install prompt.
-- Write temp scripts to the session scratchpad, not the repo. PowerShell quoting mangles inline Python
+- **Every write stays inside the repo** (user rule, 2026-09-28): "any write outside of the
+  `C:\Users\ShadowEvil\source\Helbreath-SDL\Helbreath` is rejected" - "or in our case, the working
+  directory claude has referenced". The root is the session's project directory (`$CLAUDE_PROJECT_DIR`),
+  not a hard-coded path. A hook rejects a Write/Edit, and a shell command whose write target (redirect,
+  copy/move/mkdir destination, `Set-Content`/`Out-File`, ...) resolves outside it. Stray folders at `C:\`
+  from other sessions (2026-09-18, 2026-09-26) are what it guards against. Also allowed: the whole of
+  `C:\Users\ShadowEvil\.claude` (user: "Memory folders should be allowed by default" and "this entire
+  folder should be allowed"). Programs a command runs (MSBuild's temp files, git's own internals) are
+  not typed writes and are out of scope. Hook: `W3`, enforced (`.claude/hooks/RULES.md`).
+- Write temp scripts to `working/.claude-working/<role>/` (the PM's: `working/.claude-working/pm/`), never
+  the system temp scratchpad. PowerShell quoting mangles inline Python
   with braces or quotes - put it in a file and run the file.
+- **Delete by fully qualified path only** (user rule, 2026-09-28): "when we do `rm` commands we do fully
+  qualified paths not static-unresolvable targets." Every target of a delete command you type - `rm`,
+  `rmdir`, `del`, `rd`, `Remove-Item`, `rm -rf` - is a literal absolute path, readable as-is from the
+  command: `rm -rf /c/Users/ShadowEvil/source/Helbreath-SDL/Helbreath/working/.claude-working/server/probe`,
+  `Remove-Item -Recurse -Force 'C:\Users\ShadowEvil\...\probe'`. Never a relative path, a `$variable`,
+  `~`, or `$(...)` or backtick substitution. **Wildcards only for files** (user, 2026-09-28: "wildcards
+  are allowed, but only for files. Directories and paths up to the file need to be fully qualified"): a
+  wildcard may appear in the FINAL, file-name segment only (`C:\...\probe\*.db`), never in a directory
+  segment, and never with a recursive flag (`-r`, `-rf`, `-Recurse`, `/s`) or on `rmdir`/`rd`, since those
+  would sweep directories too (PM reading). Hook: `W2`, enforced. To delete several directories, name each path. Scripts that delete computed paths
+  internally (`backup.ps1 purge`, the verify scripts' throwaway directories) are unchanged; the rule is
+  about the command line.
 
 ## 2. Build and deploy
 
@@ -160,8 +182,9 @@ sidecars present.** The main `player.db` file is months stale; all recent state 
 a copied file, or with `immutable=1`, silently returns the old data - this has already produced one
 confident, wrong conclusion.
 
-Second trap: `gamedata.db.spawned_creatures.map` stores the map's **internal name** (`'default'`), not its
-numeric id. `where map = 1` returns zero rows and reads as "nothing spawned here".
+Second trap: `gamedata.db.spawned_creatures.map` and `world.db.map_teleports.source_map` / `dest_map`
+store the map's **internal name** (`'default'`), not its numeric id. `where map = 1` returns zero rows
+and reads as "nothing spawned here".
 
 Editing a spawn definition in `world.db` does not touch already-spawned instances persisted in
 `gamedata.db` - stop the server, delete the stale `spawned_creatures` rows, restart.

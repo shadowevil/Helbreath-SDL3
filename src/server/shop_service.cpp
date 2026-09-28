@@ -10,13 +10,8 @@
 namespace hb::server
 {
 
-	namespace
-	{
-
-		using hb::shared::db::cell_int;
-		using hb::shared::db::cell_text;
-
-	} // namespace
+	using hb::shared::db::cell_int;
+	using hb::shared::db::cell_text;
 
 	bool shop_service::load(hb::shared::db::database& world)
 	{
