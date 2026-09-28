@@ -100,14 +100,19 @@ This is the whole job, so it is spelled out.
   pass. The bridge has real blind spots and they are not your fault:
   - **Alt cannot be injected at all** - the bridge carries shift and ctrl only, so Alt-gated
     behaviour (critical attacks, Alt-held ground labels) is unreachable. Hand it to the user.
-  - **Casting a spell over the bridge does not render the effect** - arming works, the ground click
-    never fires the cast. You can verify the LOAD path (the `loaded N spell(s)` line and any
-    warnings) and nothing about the visual. Hand moving-visual checks to the user.
-  - **No sustained mouse-down, so no drag.** `click` injects move + button-down + button-up
-    atomically and there is no separate down/up command, so anything that renders only while a
-    button is held is unreachable - including the BAG window's item tooltip, which is drawn only
-    mid-drag (plain hover just lights a highlight). The reachable item tooltip is the CHARACTER
-    window's: double-click a bag item to equip it, then hover the slot.
+  - **Casting:** a SELF-target cast from the spell book (double-click the list item) completes over
+    the bridge - `spell_release_request`, `spell_cast_resolved`, `vitals_update` (measured
+    2026-09-28). An armed spell's GROUND click is still undiagnosed
+    (`plans/completed/agent_bridge_streaming.md`). Moving visuals stay the user's to judge.
+  - **Drag works** through `hb_mouse_down` / `hb_mouse_move` / `hb_mouse_up`, which hold the button,
+    so the BAG window's mid-drag item tooltip is reachable (measured 2026-09-28). A plain `click` is
+    still atomic.
+  - **A truncated drain is HISTORY, not now.** A drain without `since` that says MORE PENDING moves
+    the cursor only to its last returned event (`agent_journal.cpp:295`). World heartbeats arrive
+    about once a second, so repeated `max:10-20` drains fall minutes behind live. On 2026-09-28 that
+    produced a false "clicks land 2-7 minutes late". Real click-to-packet latency measured ~0.02 s.
+    Judge an action only with `hb_wait_for` on its `packet_out`, or by draining with the `since`
+    noted before the action (playbook sect. 3b).
   - Anything audible cannot be heard. You can verify the trigger path in the log; the user judges
     how it sounds.
 - **Measure before concluding.** Timestamps, pixel positions, row counts, byte sizes. A number in a

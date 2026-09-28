@@ -25,7 +25,10 @@ historical cwd), so a call actually made from inside a worktree replays as allow
 
 W2 ("delete by fully qualified path only") is judged the same way live: hb_hooks.find_delete_hits
 parses the recorded command text only, with no gating by agent or worktree - the rule applies to
-everyone. A call counts once even if it has several bad targets.
+everyone. A call counts once even if it has several bad targets. `powershell` (whether the tool
+was PowerShell, not Bash) is passed through so a PowerShell comma-array delete target is split the
+same way the live hook splits it; passing it wrong would either miss a real violation (Bash target
+misread as an array) or invent one (PowerShell array misread as one literal path).
 
 W3 ("every write stays inside the project root") uses the recorded `cwd` as the root, exactly as
 the live hook falls back to the hook input's `cwd` when CLAUDE_PROJECT_DIR is unset (never hard-
@@ -157,7 +160,7 @@ def main():
                 if args.show == "W1":
                     w1_shown.append((ts, session, name, action, cmd))
             if cmd:
-                found = hb_hooks.find_delete_hits(cmd)
+                found = hb_hooks.find_delete_hits(cmd, name == "PowerShell")
                 if found:
                     w2_calls += 1
                     w2_hits += len(found)

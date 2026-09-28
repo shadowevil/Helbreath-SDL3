@@ -245,6 +245,13 @@ what has actually bitten someone. All of it was measured 2026-09-03.
   **The consequence that bites:** after a filtered drain you cannot go back and drain a DIFFERENT
   channel for that same window - its events are behind the cursor. Decide the channel set for a
   window before you drain it, or drain unfiltered and filter client-side.
+- **A TRUNCATED drain without `since` is history, never "now".** It moves the cursor only to
+  `last_returned + 1` (`agent_journal.cpp:295`), and world heartbeats (`server_time_*`,
+  `world_clock`) arrive about once a second. So repeated `max:10-20` drains taken 8-30 s apart fall
+  steadily behind. On 2026-09-28 they were 349 s behind, and that produced a false "input lands
+  minutes late". The real click-to-`packet_out` time was 0.01-0.28 s. To judge an action, either
+  `hb_wait_for {channel:"net.packet", type:"packet_out", match:{message:"<name>"}}` for its
+  `packet_out`, or note the cursor before the action and drain with that `since`.
   **Hunting one packet:** drain `since:0` with `channels:["net.packet"]` only (never a `types`
   filter) and grep the saved output. Twelve minutes of play is 900-1400+ events of clock heartbeats,
   so the reply lands in a file anyway. Two incremental type-filtered drains produced a false
@@ -580,15 +587,29 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   `in_game_screen.cpp`, which fires `face_cursor`), then `hb_mouse_up`. The journal shows
   `state.player/facing_requested`. Measured 2026-09-28. A click target north of the player is also
   swallowed by `self_hides_pick` at 2 tiles, not just 1.
+- **Picking up is a click on your OWN sprite, standing still ON the item's tile.** For example,
+  `hb_click {960,500, space:"window"}` at 1920x1080. `begin_pickup` silently does nothing while you
+  are moving or busy (`in_game_screen.cpp:7892-7896`), or when your tile holds no item (`:7919`).
+  Walk onto the tile, wait for `move_confirm`, then click. Measured 2026-09-28: `pickup_request`
+  17 ms after the click.
 
 ## 8. Test fixtures + direct-wire check
 
 - **The `botprobe` fixtures below are GONE** (measured 2026-09-28): the database rebuild on
   `dev-06-database-tooling` left `player.db` holding only the user's own `ShadowEvil` and a stray
-  `testrefac1`. The current test login is account `wave2test`, character `Wave2Test` (Warrior preset,
-  created through New Account -> New Character): **no items, 0 gold, no spells, 0 unspent points**.
-  There is no test-only grant path either, so item, equip, spell and stat checks are unverifiable on
-  it until a kitted fixture is restored. Never touch `ShadowEvil` - it is the user's.
+  `testrefac1`. The current test login is account `wave2test` / password `wavetest1`, character
+  `Wave2Test` (Warrior preset,
+  created through New Account -> New Character), kitted by the hand-run, re-runnable
+  `stage/server/db/dev/player_test_kit_fixture.sql` (its header has the command; run it only while
+  Wave2Test is OUT of the world, or the next save overwrites it). The kit is:
+  - level 8, int 26, 5 unspent points
+  - dagger, wooden_shield at 350/1000 and longboots worn; wizard_hat, 5 small_health_potion, 5 meat and
+    10 slime_jelly in the bag
+  - 10000 gold
+  - `heal`, `stamina_recovery` and `defense_shield` (a 60 s status icon)
+
+  Re-running it resets any drift, so bought, sold or learned items are gone after the next run.
+  There is no test-only grant path. Never touch `ShadowEvil` - it is the user's.
 - **Shops are a walk away.** Every interactable NPC (`tom`, `gandalf`, `shopkeeper_weapon`, `marta`)
   lives on an interior; the town map's spawns are all `interactable=0`. Route from the spawn:
   `default` -> `arefarm` via tiles (80-82,75-76), then `arefarm` -> `bsmith_1f` via (73-75,86-87)

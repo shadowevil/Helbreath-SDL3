@@ -3,7 +3,8 @@
 Every hit is appended to build/hooks/hits.jsonl. A hit whose id is in ENFORCE also
 denies the call: decide() prints a PreToolUse permissionDecision "deny" (ASCII JSON)
 naming the rule, line and fix. Every other id is log-only and prints nothing. ENFORCE
-is empty, so today nothing is denied; moving an id into it is the user's call
+is {"W2", "W3"} (the user's call, 2026-09-28) - a real W2 or W3 violation denies right
+now; moving a further id into it is the user's call, made the same way
 (~/.claude/skills/rule-hook-agent/SKILL.md Step 3).
 
     std_guard.py    PreToolUse  Write|Edit|MultiEdit|NotebookEdit  (entry point, calls main())
@@ -900,10 +901,10 @@ def combine_deny(*verdicts):
 
 
 def main():
-    """Hook entry: read the event, log hits, and deny only for an id in ENFORCE (empty today).
-    Runs the C++ coding-standard rules (Write/Edit/MultiEdit under src/) and W3 (every write stays
-    inside the project root; Write/Edit/MultiEdit/NotebookEdit, any path) side by side and combines
-    their verdicts. Fails open: any error allows the call and prints nothing."""
+    """Hook entry: read the event, log hits, and deny only for an id in ENFORCE ({"W2", "W3"}
+    today). Runs the C++ coding-standard rules (Write/Edit/MultiEdit under src/) and W3 (every
+    write stays inside the project root; Write/Edit/MultiEdit/NotebookEdit, any path) side by side
+    and combines their verdicts. Fails open: any error allows the call and prints nothing."""
     try:
         started = time.time()
         event = json.loads(sys.stdin.read() or "{}")
@@ -985,7 +986,9 @@ def dev_server_action(cmd):
     if m:
         return "taskkill " + m.group(1).lower()
     for seg in split_top_level(cmd):
-        exe = exe_launch(shell_tokens(seg) or [])
+        # powershell=False: comma-splitting is irrelevant to exe-launch detection (only the
+        # segment's own head token / Start-Process's target matter, never a comma-array argument)
+        exe = exe_launch(shell_tokens(seg, powershell=False) or [])
         if exe:
             return "start " + exe.lower()
     return None
@@ -1044,6 +1047,12 @@ RMDIR_VERBS = {"rmdir", "rd"}
 # PowerShell flags that take a following value which is not itself a delete target
 VALUE_FLAGS = {"-erroraction", "-filter", "-include", "-exclude", "-credential", "-stream"}
 CMD_FLAG = re.compile(r"^/[A-Za-z](?::\S*)?$")  # a cmd.exe-style /s /q /f switch, not a posix path
+# a PowerShell `-Flag:value` colon-attached form (`-LiteralPath:'C:\x'`) - shlex/expand_ps_commas
+# glue the flag NAME and its FIRST array element into one token, so this has to be split back apart
+# before the usual "starts with -" flag test ever sees it, or the whole thing (flag AND value) gets
+# misread as an opaque flag and the value is silently lost (security fix, 2026-09-28 review).
+COLON_FLAG_VALUE = re.compile(r"^(-[a-z]+):(.+)$", re.I)
+PS_BOOL_LITERAL = re.compile(r"^\$(true|false)$", re.I)  # `-Force:$true` - a switch, never a target
 TILDE_HOME = re.compile(r"^~[A-Za-z0-9_.\-]*([\\/].*)?$")  # a LEADING ~ only, not e.g. SHADOW~1
 VAR_OR_SUBST = re.compile(r"\$\{|\$env:|\$\(|`|\$[A-Za-z_]", re.I)
 PERCENT_VAR = re.compile(r"%[A-Za-z_]\w*%")
@@ -1116,12 +1125,62 @@ def split_top_level(cmd):
     return [s for s in segments if s.strip()]
 
 
-def shell_tokens(segment):
+def expand_ps_commas(s):
+    """s with every UNQUOTED comma - and an @( ... ) array-literal wrapper around them, if present -
+    replaced by a space, so a PowerShell comma-separated argument list ('a','b' / "a", "b" / a,b /
+    @('a','b')) tokenizes into one element per token. Without this, shlex glues the next element's
+    leading comma onto it (live false positive, 2026-09-28: `Remove-Item -LiteralPath
+    'C:\\a\\x.png','C:\\a\\y.png'` read its second path as `,'C:\\a\\y.png'`, comma still attached,
+    and flagged it as a relative path). A comma INSIDE a quoted argument is left alone - only
+    quote-tracking (the same state machine as mask_quotes/split_top_level) decides "unquoted"."""
+    out = []
+    quote = None
+    at_depth = 0
+    i = 0
+    n = len(s)
+    while i < n:
+        c = s[i]
+        if quote:
+            out.append(c)
+            if c == quote:
+                quote = None
+            i += 1
+            continue
+        if c in ("'", '"'):
+            quote = c
+            out.append(c)
+            i += 1
+            continue
+        if c == "@" and i + 1 < n and s[i + 1] == "(":
+            at_depth += 1
+            out.append("  ")
+            i += 2
+            continue
+        if c == ")" and at_depth > 0:
+            at_depth -= 1
+            out.append(" ")
+            i += 1
+            continue
+        if c == ",":
+            out.append(" ")
+            i += 1
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def shell_tokens(segment, powershell=False):
     """segment's words with quotes stripped, redirections (2>nul, >>out.log, ...) dropped, or None
     if it does not tokenize (unbalanced quotes - fails open: the segment is skipped rather than
-    guessed at)."""
+    guessed at). `powershell` gates expand_ps_commas: a Bash filename may legitimately contain a
+    literal comma (`rm x,y` is ONE target named "x,y"), so comma-splitting only runs for a segment
+    that is actually PowerShell - callers pass this from the event's own tool_name (bug found in
+    review, 2026-09-28: `rm C:\\...\\x,y` was misread as two targets and `y` flagged as relative)."""
     s = ENV_ASSIGN.sub("", segment, count=1).strip()
     s = re.sub(r"^&\s*", "", s)  # a leading PowerShell call operator
+    if powershell:
+        s = expand_ps_commas(s)
     try:
         toks = shlex.split(s, posix=False)  # posix=False: never eats backslashes in C:\... paths
     except ValueError:
@@ -1161,13 +1220,23 @@ def bad_delete_target(verb, is_recursive, path):
     return "a relative path"
 
 
-def delete_verb_targets(seg):
+def delete_verb_targets(seg, powershell=False):
     """(verb, targets, is_recursive) for an rm/rmdir/Remove-Item/del/erase/rd segment - targets is
     the RAW list (possibly empty for a pipe-fed/no-arg delete), unfiltered by W2's rules, so W3 can
     see every delete target regardless of whether it is a W2 violation. None if this segment is not
     a delete verb at all (git rm is exempt - see find_delete_hits, which also handles `find -delete`/
-    `find -exec rm`, neither of which has one static path for this to return)."""
-    toks = shell_tokens(seg)
+    `find -exec rm`, neither of which has one static path for this to return). `powershell` passes
+    straight through to shell_tokens - see its docstring; it also gates the colon-form fix below
+    (bash has no `-flag:value` syntax).
+
+    Security fix, 2026-09-28 review: `-LiteralPath:'C:\\a','C:\\b'` (colon, not space, before the
+    first value) used to be swallowed whole as an opaque flag token - `t.startswith("-")` matched
+    the ENTIRE `-LiteralPath:C:\\a` string, so it went straight into `flags` and its value never
+    reached `targets` at all, regardless of array position. Fixed by splitting a colon-attached
+    flag+value apart FIRST: a value-consuming flag (VALUE_FLAGS) or a boolean literal
+    (`-Force:$true`) is still discarded, but any other colon value is a real target, and - matching
+    the space form - every comma-split element that follows it, up to the next flag, is one too."""
+    toks = shell_tokens(seg, powershell)
     if not toks or toks[0].lower() not in DELETE_VERBS:
         return None
     head_l = toks[0].lower()
@@ -1180,6 +1249,23 @@ def delete_verb_targets(seg):
         if tl == "--":
             i += 1
             continue
+        m = COLON_FLAG_VALUE.match(t) if powershell else None
+        if m:
+            base_flag = m.group(1)
+            value = m.group(2)
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+                value = value[1:-1]
+            flags.append(base_flag)
+            if base_flag.lower() in VALUE_FLAGS or PS_BOOL_LITERAL.match(value):
+                i += 1
+                continue
+            targets.append(value)
+            j = i + 1
+            while j < len(toks) and not toks[j].startswith("-") and not CMD_FLAG.match(toks[j]):
+                targets.append(toks[j])
+                j += 1
+            i = j
+            continue
         if t.startswith("-") or CMD_FLAG.match(t):
             flags.append(t)
             i += 2 if tl in VALUE_FLAGS else 1
@@ -1191,13 +1277,14 @@ def delete_verb_targets(seg):
     return toks[0], targets, is_recursive
 
 
-def find_delete_hits(cmd):
+def find_delete_hits(cmd, powershell=False):
     """[(segment, verb, target, reason), ...] for every unsafe (W2) delete in this command string.
     target is None for a `find -delete` / `find -exec rm`, or a delete with no explicit path
-    (pipe-fed, or none given at all)."""
+    (pipe-fed, or none given at all). `powershell` (from the event's own tool_name) gates whether a
+    comma in a target is a PowerShell array separator or a literal Bash filename character."""
     out = []
     for seg in split_top_level(cmd):
-        toks = shell_tokens(seg)
+        toks = shell_tokens(seg, powershell)
         if not toks:
             continue
         head_l = toks[0].lower()
@@ -1210,7 +1297,7 @@ def find_delete_hits(cmd):
                 if toks[i].lower() == "-exec" and toks[i + 1].lower() == "rm":
                     out.append((seg.strip(), "find", None, "a find -exec rm (target is not a static path)"))
             continue
-        d = delete_verb_targets(seg)
+        d = delete_verb_targets(seg, powershell)
         if d is None:
             continue
         verb, targets, is_recursive = d
@@ -1241,7 +1328,8 @@ def evaluate_shell_event(event, worktree_check=is_worktree_cwd):
     if (event.get("tool_name") or "") in ("Bash", "PowerShell"):
         cmd = (event.get("tool_input") or {}).get("command") or ""
         if cmd:
-            for seg, verb, target, reason in find_delete_hits(cmd):
+            powershell = (event.get("tool_name") or "") == "PowerShell"
+            for seg, verb, target, reason in find_delete_hits(cmd, powershell):
                 hits.append(("W2", (seg, verb, target, reason)))
     hits.extend(evaluate_write_paths_shell(event))
     return hits
@@ -1279,9 +1367,10 @@ def log_shell_hits(event, hits, ms):
 
 def decide_shell(event, hits, enforce=None):
     """The PreToolUse deny for the hits whose id is enforced, or None. W1 never denies (never in
-    ENFORCE); W2/W3 deny once the PM moves their id into ENFORCE - not done by this hook.
-    W3-unresolved NEVER denies, even if ENFORCE somehow contained that exact string - it is
-    excluded unconditionally, not just by ENFORCE's current (empty) contents."""
+    ENFORCE); W2 and W3 are BOTH in the real ENFORCE ({"W2", "W3"}, the user's call, 2026-09-28), so
+    a genuine hit of either denies right now, live. W3-unresolved NEVER denies, even if ENFORCE
+    somehow contained that exact string - it is excluded unconditionally, not just by ENFORCE's
+    current contents."""
     enforce = ENFORCE if enforce is None else enforce
     denied = [(rid, detail) for rid, detail in hits if rid in enforce and rid != "W3-unresolved"]
     if not denied:
@@ -1314,15 +1403,23 @@ MSYS_DRIVE = re.compile(r"^/([A-Za-z])(/.*)?$")
 SHORT83_SEG = re.compile(r"^[^\\/]{1,8}~\d[^\\/]*$")
 WRITE_VERBS_ALL_POS = {"mkdir", "touch"}
 WRITE_VERBS_LAST_POS = {"cp", "mv", "install", "ln"}
+# pos_greedy: whether every positional from pos_index to the end belongs to the destination
+# (True), or only the single token at pos_index (False). Set-Content/Add-Content's positional
+# after the path is -Value (content, not a second destination) and Out-File's is an encoding name
+# - collecting "idx to end" for those three treats content that looks like a path as an extra
+# write target (2026-09-28 review: `Set-Content notes.txt 'C:\...\other-repo\notes.txt'` gave a
+# false-positive hit, 1 staged vs 0 live). Accepted narrower coverage: a positional comma-array AT
+# the destination slot itself is read as only its first element for these three - named
+# -Path/-FilePath still gets full array coverage via the "named" branch.
 PS_WRITE_CMDLETS = {
-    "new-item": {"dest_flags": ("-path",), "pos_index": 0},
-    "set-content": {"dest_flags": ("-path", "-filepath"), "pos_index": 0},
-    "add-content": {"dest_flags": ("-path", "-filepath"), "pos_index": 0},
-    "out-file": {"dest_flags": ("-filepath", "-path"), "pos_index": 0},
-    "copy-item": {"dest_flags": ("-destination",), "pos_index": 1},
-    "move-item": {"dest_flags": ("-destination",), "pos_index": 1},
-    "rename-item": {"dest_flags": ("-newname",), "pos_index": 1},
-    "expand-archive": {"dest_flags": ("-destinationpath",), "pos_index": 1},
+    "new-item": {"dest_flags": ("-path",), "pos_index": 0, "pos_greedy": True},
+    "set-content": {"dest_flags": ("-path", "-filepath"), "pos_index": 0, "pos_greedy": False},
+    "add-content": {"dest_flags": ("-path", "-filepath"), "pos_index": 0, "pos_greedy": False},
+    "out-file": {"dest_flags": ("-filepath", "-path"), "pos_index": 0, "pos_greedy": False},
+    "copy-item": {"dest_flags": ("-destination",), "pos_index": 1, "pos_greedy": True},
+    "move-item": {"dest_flags": ("-destination",), "pos_index": 1, "pos_greedy": True},
+    "rename-item": {"dest_flags": ("-newname",), "pos_index": 1, "pos_greedy": True},
+    "expand-archive": {"dest_flags": ("-destinationpath",), "pos_index": 1, "pos_greedy": True},
 }
 REDIRECT_RE = re.compile(r"(\d*)(>>|>)\s*('[^']*'|\"[^\"]*\"|\S+)")
 NULL_TARGETS = {"/dev/null", "nul", "$null"}
@@ -1487,27 +1584,55 @@ PS_SWITCH_FLAGS = {"-force", "-recurse", "-whatif", "-confirm", "-verbose", "-pa
                     "-noclobber", "-append", "-nonewline", "-directory", "-file"}
 
 
-def ps_write_target(toks):
-    """(dest_token) for a PowerShell write cmdlet invocation, or None. Named -Path/-Destination/...
-    wins; else the cmdlet's own positional destination slot (see PS_WRITE_CMDLETS)."""
+def ps_write_targets(toks):
+    """[dest_token, ...] for a PowerShell write cmdlet invocation - possibly several: a dest flag's
+    value is PowerShell array-typed (`-Path 'a','b'`), so once shell_tokens has comma-split it into
+    consecutive tokens, EVERY one up to the next flag belongs to it, not just the first (security
+    fix, 2026-09-28 review: returning only the first silently dropped later array elements from
+    W3's own root check - `New-Item -Path '<in-root>\\a','C:\\x\\b'` gave 0 hits). Named
+    -Path/-Destination/... wins; else the cmdlet's own positional destination slot (see
+    PS_WRITE_CMDLETS).
+
+    Second security fix, 2026-09-28 re-review: the COLON form (`-Path:'a','b'`, no space before the
+    first value) only ever added that one `m.group(2)` value and never ran the "collect every
+    following non-flag token" loop the space form uses - so `New-Item -Path:'<in-root>\\a',
+    'C:\\x\\evil.txt'` still gave 0 hits even after the first fix above. Fixed by running the SAME
+    collect-loop after a colon match too, seeded with its captured (quote-stripped) value first.
+
+    Third security fix, 2026-09-28 re-review (hotfix2 review): `-Path:@(...)`, an @()-wrapped array
+    attached directly to the colon, evades both fixes above. expand_ps_commas turns "@(" into spaces
+    before tokenizing, so the token that reaches here is a BARE `-Path:` with nothing after the
+    colon - matching neither the colon-value regex nor a plain "-path", so it fell into the
+    "unrecognized flag, discard its value" branch, silently eating the first array element.  Fixed
+    by also recognizing a bare trailing-colon token and mapping it to the same flag name; once
+    `base_flag` reads "-path" either way, the existing dest_flags branch and its collect-loop
+    (already fixed above) handle it identically to every other form."""
     spec = PS_WRITE_CMDLETS.get(toks[0].lower())
     if spec is None:
-        return None
-    named = None
+        return []
+    named = []
     positionals = []
     i = 1
     while i < len(toks):
         t = toks[i]
         tl = t.lower()
         m = re.match(r"^(-[a-z]+):(.+)$", t, re.I)
-        base_flag = (m.group(1).lower() if m else (tl if tl.startswith("-") else None))
+        bare_colon = re.match(r"^(-[a-z]+):$", t, re.I)
+        base_flag = (m.group(1).lower() if m else
+                     (bare_colon.group(1).lower() if bare_colon else
+                      (tl if tl.startswith("-") else None)))
         if base_flag:
             if base_flag in spec["dest_flags"]:
                 if m:
-                    named = m.group(2)
-                elif i + 1 < len(toks):
-                    named = toks[i + 1]
-                    i += 1
+                    value = m.group(2)
+                    if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+                        value = value[1:-1]
+                    named.append(value)
+                j = i + 1
+                while j < len(toks) and not toks[j].startswith("-"):
+                    named.append(toks[j])
+                    j += 1
+                i = j - 1
             elif not m and base_flag not in PS_SWITCH_FLAGS and i + 1 < len(toks) \
                     and not toks[i + 1].startswith("-"):
                 i += 1  # an unrecognized flag's own value - skip it too, not a positional
@@ -1515,10 +1640,30 @@ def ps_write_target(toks):
             continue
         positionals.append(t)
         i += 1
-    if named is not None:
+    if named:
         return named
     idx = spec["pos_index"]
-    return positionals[idx] if idx < len(positionals) else None
+    # Fourth security fix (hotfix2's final review, 2026-09-28, pre-existing - identical in the live
+    # hook this was copied from): a POSITIONAL comma-array (no flag at all), e.g.
+    # `New-Item 'C:\a','C:\x\evil'` or `Copy-Item x 'C:\a','C:\x\evil'`, checked only
+    # positionals[idx] - the single element AT the destination's slot - never the rest of the array
+    # sitting right after it in the SAME positionals list (every comma-split element that is not
+    # itself a flag's value already lands in `positionals`, in order). Fixed by returning every
+    # positional from `idx` to the end - but ONLY for cmdlets where nothing else ever follows the
+    # destination positionally (see pos_greedy below).
+    #
+    # Fifth security fix, correcting the fourth (2026-09-28 re-review, false positive): Set-Content
+    # and Add-Content DO place something after their destination positional - -Value, arbitrary
+    # content, not a second destination - and Out-File's is an encoding name. The fourth fix's
+    # blanket "idx to end" wrongly treated that content as an extra destination, e.g.
+    # `Set-Content notes.txt 'C:\...\other-repo\notes.txt'` fired a hit with nothing live. Fixed
+    # with the pos_greedy flag on PS_WRITE_CMDLETS: greedy (idx-to-end) only where nothing follows
+    # the destination positionally; the other three read just the single token at idx.
+    if idx >= len(positionals):
+        return []
+    if spec.get("pos_greedy", True):
+        return positionals[idx:]
+    return [positionals[idx]]
 
 
 def mask_quotes(s):
@@ -1560,11 +1705,14 @@ def find_redirects(seg):
     return out
 
 
-def verb_write_targets(seg):
+def verb_write_targets(seg, powershell=False):
     """[(verb, target), ...] for mkdir/touch/cp/mv/install/ln/tee, git worktree add, git clone with
     an explicit destination, and the PowerShell write cmdlets - every OTHER statically-visible write
-    destination besides a redirect or a delete (find_delete_hits already covers those)."""
-    toks = shell_tokens(seg)
+    destination besides a redirect or a delete (find_delete_hits already covers those). `powershell`
+    passes straight through to shell_tokens - see its docstring. Security note, 2026-09-28 review: a
+    PowerShell comma-array write target (e.g. `New-Item -Path 'a','b'`) MUST be split here too, or
+    its second element bypasses W3's root check entirely - this was live for one review cycle."""
+    toks = shell_tokens(seg, powershell)
     if not toks:
         return []
     head_l = toks[0].lower()
@@ -1587,30 +1735,34 @@ def verb_write_targets(seg):
             if len(args) >= 2:
                 out.append(("git clone", args[1]))
     elif head_l in PS_WRITE_CMDLETS:
-        t = ps_write_target(toks)
-        if t is not None:
+        for t in ps_write_targets(toks):
             out.append((toks[0], t))
     return out
 
 
-def find_write_targets(cmd):
+def find_write_targets(cmd, powershell=False):
     """[(segment, verb, raw_target), ...] for every statically-visible write destination in `cmd`:
     redirects, tee, cp/mv/install/ln/mkdir/touch, the PowerShell write cmdlets, `git worktree add`,
     `git clone` with an explicit destination, and every delete target - ALL of them, via
     delete_verb_targets, not just find_delete_hits' W2 VIOLATIONS, since a delete W2 considers fully
     qualified can still resolve outside the project root (a delete is a write too - W2 covers HOW it
     must be written; W3 covers WHERE). Not covered: files a program writes on its own (MSBuild temp
-    files, pip, git internals) and a write inside `python -c "..."` - see RULES.md."""
+    files, pip, git internals) and a write inside `python -c "..."` - see RULES.md. `powershell`
+    (from the event's own tool_name) is passed to BOTH delete_verb_targets and verb_write_targets -
+    a live W3 bypass, 2026-09-28 review: a comma-array's later elements (`Remove-Item -LiteralPath
+    'in-root\\a','C:\\Windows\\System32\\evil.dll'`, `New-Item -Path 'in-root\\a','C:\\x\\b'`) went
+    unchecked when only find_delete_hits (W2) had powershell threaded through, since W3 walks the
+    SAME command through its own, separate calls to these two functions."""
     out = []
     for seg in split_top_level(cmd):
-        d = delete_verb_targets(seg)
+        d = delete_verb_targets(seg, powershell)
         if d is not None:
             verb, targets, _is_recursive = d
             for t in targets:
                 out.append((seg.strip(), verb, t))
         for op, tgt in find_redirects(seg):
             out.append((seg.strip(), op, tgt))
-        for verb, tgt in verb_write_targets(seg):
+        for verb, tgt in verb_write_targets(seg, powershell):
             out.append((seg.strip(), verb, tgt))
     return out
 
@@ -1622,12 +1774,14 @@ def evaluate_write_paths_shell(event):
     a target this parser cannot resolve ($var, a substitution) - W2 already handles an unresolvable
     delete target, and blocking every $var redirect would be worse than missing some."""
     hits = []
-    if (event.get("tool_name") or "") not in ("Bash", "PowerShell"):
+    tool = event.get("tool_name") or ""
+    if tool not in ("Bash", "PowerShell"):
         return hits
     cmd = (event.get("tool_input") or {}).get("command") or ""
     if not cmd:
         return hits
-    for seg, verb, raw in find_write_targets(cmd):
+    powershell = tool == "PowerShell"
+    for seg, verb, raw in find_write_targets(cmd, powershell):
         if VAR_OR_SUBST.search(raw):
             hits.append(("W3-unresolved", (seg, verb, raw)))
             continue
@@ -1867,6 +2021,35 @@ DELETE_CASES = [
     ("Move-Item a b; if ((Get-ChildItem .backups -Force | Measure-Object).Count -eq 0) "
      "{ Remove-Item .backups }", True),
     ("if ($true) { Write-Host 'no delete here' }", False),  # a block with no delete stays quiet
+    # bug found in review, 2026-09-28: comma-splitting must NOT run for Bash - a Bash filename may
+    # legitimately contain a literal comma, and splitting on it turned one absolute target into two,
+    # flagging the (fake) second half as relative. Tested with powershell=False (the default) below.
+    ("rm " + FQP + "/x,y", False),                          # one literal target, comma in the name
+    ("rm a,b", True),                                       # one RELATIVE literal target "a,b"
+]
+
+# PowerShell comma-separated array of delete targets - each element checked on its own, not glued
+# to its neighbour's leading/trailing comma (live false positive, 2026-09-28). Tested with
+# powershell=True: comma-splitting is a PowerShell-only behaviour (see DELETE_CASES above).
+PS_COMMA_CASES = [
+    ("Remove-Item -LiteralPath '" + FQW + "\\a\\x.png','" + FQW + "\\a\\y.png'", False),  # 'a','b'
+    ("Remove-Item -LiteralPath '" + FQW + "\\a\\x.png',y.png", True),                     # 'a',b (b relative)
+    ('Remove-Item -LiteralPath "' + FQW + '\\a\\x.png", "' + FQW + '\\a\\y.png"', False),  # "a", "b"
+    ('Remove-Item -LiteralPath "' + FQW + '\\a\\x.png", "y.png"', True),                  # "a", "b" (b relative)
+    ("Remove-Item -LiteralPath " + FQW + "\\a\\x.png," + FQW + "\\a\\y.png", False),       # a,b unquoted
+    ("Remove-Item -LiteralPath " + FQW + "\\a\\x.png,y.png", True),                        # a,b unquoted (b relative)
+    ("Remove-Item -LiteralPath @('" + FQW + "\\a\\x.png','" + FQW + "\\a\\y.png')", False),  # @('a','b')
+    ("Remove-Item -LiteralPath @('" + FQW + "\\a\\x.png','y.png')", True),                 # @('a','b') (b relative)
+    # colon form (`-LiteralPath:'a','b'`, no space before the first value) - second security fix,
+    # 2026-09-28 re-review: the colon-attached flag+value used to be swallowed whole as one opaque
+    # "-flag" token, discarding that element from `targets` entirely regardless of array position.
+    # One relative element per case, at each array position, plus an all-absolute control and a
+    # `-Force:$true` sanity check (a colon-attached boolean switch value is never a target).
+    ("Remove-Item -LiteralPath:'y.png','" + FQW + "\\a','" + FQW + "\\b'", True),   # relative FIRST
+    ("Remove-Item -LiteralPath:'" + FQW + "\\a','y.png','" + FQW + "\\b'", True),   # relative MIDDLE
+    ("Remove-Item -LiteralPath:'" + FQW + "\\a','" + FQW + "\\b','y.png'", True),   # relative LAST
+    ("Remove-Item -LiteralPath:'" + FQW + "\\a','" + FQW + "\\b','" + FQW + "\\c'", False),  # all absolute
+    ("Remove-Item -Force:$true -LiteralPath '" + FQW + "\\a'", False),  # -Force:$true not a target
 ]
 
 W3_ROOT = FQW  # C:\Users\ShadowEvil\source\Helbreath-SDL\Helbreath
@@ -1911,6 +2094,79 @@ W3_SHELL_CASES = [
     ("Write-Host \"writing to $env:TEMP\\x.txt now\" > " + W3_ROOT + "\\working\\.claude-working\\pm\\log.txt",
      False),  # the redirect target is fine; the $env: text is just an echoed string, not a redirect
 ]
+
+# PowerShell comma-array destinations, tested with tool_name=PowerShell. A MODULE-LEVEL counted
+# list, not an inline tuple in self_test() - review finding, 2026-09-28: an inline case is invisible
+# to this function's own printed self-test count. Covers both security fixes: the SPACE form
+# regression pair, and the COLON form (`-Path:'a','b'`, no space before the first value) with the
+# out-of-root element in first/middle/last array position, plus the must-NOT-fire controls (every
+# element in-root; a `-Force:$true` boolean switch must never be mistaken for a target).
+W3_PS_COMMA_CASES = [
+    # space form (first fix, 2026-09-28 review)
+    ("Remove-Item -LiteralPath '" + W3_ROOT + "\\working\\a.png','C:\\Windows\\System32\\evil.dll'", True),
+    ("New-Item -Path '" + W3_ROOT + "\\working\\a','C:\\x\\b'", True),
+    # colon form (second fix, 2026-09-28 re-review) - Remove-Item (shared delete_verb_targets)
+    ("Remove-Item -LiteralPath:'C:\\x\\evil.txt','" + W3_ROOT + "\\a','" + W3_ROOT + "\\b'", True),  # evil FIRST
+    ("Remove-Item -LiteralPath:'" + W3_ROOT + "\\a','C:\\x\\evil.txt','" + W3_ROOT + "\\b'", True),  # evil MIDDLE
+    ("Remove-Item -LiteralPath:'" + W3_ROOT + "\\a','" + W3_ROOT + "\\b','C:\\x\\evil.txt'", True),  # evil LAST
+    ("Remove-Item -LiteralPath:'" + W3_ROOT + "\\a','" + W3_ROOT + "\\b','" + W3_ROOT + "\\c'", False),  # all in-root
+    ("Remove-Item -Force:$true -LiteralPath 'C:\\x\\evil.txt'", True),  # -Force:$true must not eat the real target
+    # colon form - New-Item (ps_write_targets)
+    ("New-Item -Path:'C:\\x\\evil.txt','" + W3_ROOT + "\\a','" + W3_ROOT + "\\b'", True),  # evil FIRST
+    ("New-Item -Path:'" + W3_ROOT + "\\a','C:\\x\\evil.txt','" + W3_ROOT + "\\b'", True),  # evil MIDDLE
+    ("New-Item -Path:'" + W3_ROOT + "\\a','" + W3_ROOT + "\\b','C:\\x\\evil.txt'", True),  # evil LAST
+    ("New-Item -Path:'" + W3_ROOT + "\\a','" + W3_ROOT + "\\b','" + W3_ROOT + "\\c'", False),  # all in-root
+    ("New-Item -Path 'C:\\x\\evil.txt' -Force:$true", True),  # trailing -Force:$true, still caught
+    # @()-wrapped colon form (third fix, 2026-09-28 hotfix2 review): "@(" is stripped to spaces by
+    # expand_ps_commas BEFORE tokenizing, so `-Path:@(...)` reaches this function as a bare `-Path:`
+    # token with nothing after the colon.
+    ("New-Item -Path:@('C:\\x\\evil.txt','" + W3_ROOT + "\\a')", True),                # evil FIRST, @(...)
+    ("New-Item -Path:@('" + W3_ROOT + "\\a','C:\\x\\evil.txt')", True),                # evil LAST, @(...)
+    ("New-Item -Path:@('" + W3_ROOT + "\\a','" + W3_ROOT + "\\b')", False),            # all in-root, @(...)
+    ("Copy-Item x -Destination:@('C:\\x\\evil.txt','" + W3_ROOT + "\\a')", True),       # -Destination:@(...)
+    ("Set-Content -FilePath:@('C:\\x\\evil.txt','" + W3_ROOT + "\\a')", True),          # -FilePath:@(...)
+    ("New-Item -Path: 'C:\\x\\evil.txt','" + W3_ROOT + "\\a'", True),                  # colon, THEN a space
+]
+
+# Fourth fix's cases (hotfix2's final review, pre-existing bug, identical in the live hook): a
+# POSITIONAL comma-array (no flag at all) checked only positionals[idx], the FIRST element, never
+# the rest of the array. Generated for every pos_greedy=True PS_WRITE_CMDLETS entry - evil element
+# first/middle/last in a 3-element array, plus an all-in-root control - appended onto
+# W3_PS_COMMA_CASES.
+_EVIL = "C:\\x\\evil.txt"
+for _cmdlet in sorted(PS_WRITE_CMDLETS):
+    if not PS_WRITE_CMDLETS[_cmdlet].get("pos_greedy", True):
+        continue  # Set-Content/Add-Content/Out-File: see the pos_greedy=False cases below instead
+    _prefix = "x " if PS_WRITE_CMDLETS[_cmdlet]["pos_index"] == 1 else ""
+    for _evil_pos in (0, 1, 2):
+        _elems = [W3_ROOT + "\\a", W3_ROOT + "\\b", W3_ROOT + "\\c"]
+        _elems[_evil_pos] = _EVIL
+        _arr = ",".join("'" + _e + "'" for _e in _elems)
+        W3_PS_COMMA_CASES.append((_cmdlet + " " + _prefix + _arr, True))
+    _elems_ok = [W3_ROOT + "\\a", W3_ROOT + "\\b", W3_ROOT + "\\c"]
+    _arr_ok = ",".join("'" + _e + "'" for _e in _elems_ok)
+    W3_PS_COMMA_CASES.append((_cmdlet + " " + _prefix + _arr_ok, False))  # all in-root, must not fire
+
+# Fifth fix's cases (2026-09-28 re-review, false positive in the fourth fix): Set-Content,
+# Add-Content and Out-File place something other than a destination right after their positional
+# path - -Value content, or an encoding name - so a token there must NEVER be read as an extra
+# write target even when it looks like an out-of-root path. Exact reported repro plus the
+# coordinator's required permanent must-not-fire shapes.
+W3_PS_COMMA_CASES.append(
+    ("Set-Content notes.txt 'C:\\Users\\ShadowEvil\\other-repo\\notes.txt'", False)
+)
+W3_PS_COMMA_CASES.append(
+    ("Set-Content " + W3_ROOT + "\\a.txt 'C:\\x\\outside-looking.txt'", False)
+)
+W3_PS_COMMA_CASES.append(
+    ("Add-Content " + W3_ROOT + "\\a.txt 'C:\\x\\outside-looking.txt'", False)
+)
+W3_PS_COMMA_CASES.append(
+    ("Out-File " + W3_ROOT + "\\a.txt utf8", False)
+)
+# sanity: the destination slot itself is still read for these three, single value (not an array)
+W3_PS_COMMA_CASES.append(("Set-Content 'C:\\x\\evil.txt'", True))
+W3_PS_COMMA_CASES.append(("Set-Content '" + W3_ROOT + "\\a.txt'", False))
 
 
 def self_test():
@@ -1994,13 +2250,28 @@ def self_test():
     if "W2" not in MSG:
         failures.append("W2 has no message")
     for cmd, want in DELETE_CASES:
-        got = bool(find_delete_hits(cmd))
+        got = bool(find_delete_hits(cmd))  # powershell=False (default) - Bash-or-unknown cases
         if got != want:
             failures.append("W2 must %s: %r" % ("fire" if want else "not fire", cmd[:90]))
     if not any(c[1] for c in DELETE_CASES) or not any(not c[1] for c in DELETE_CASES):
         failures.append("W2 lacks a must-fire or must-not-fire case")
-    # W2 is structured to be enforce-ready: decide_shell denies once its id is passed in enforce,
-    # without this file ever adding it to the real ENFORCE set
+    for cmd, want in PS_COMMA_CASES:
+        got = bool(find_delete_hits(cmd, powershell=True))
+        if got != want:
+            failures.append("W2 (powershell=True) must %s: %r" % ("fire" if want else "not fire", cmd[:90]))
+    if not any(c[1] for c in PS_COMMA_CASES) or not any(not c[1] for c in PS_COMMA_CASES):
+        failures.append("W2 PS_COMMA_CASES lacks a must-fire or must-not-fire case")
+    # evaluate_shell_event itself gates powershell off event["tool_name"], not a caller-supplied flag
+    ev_bash_comma = {"tool_name": "Bash", "tool_input": {"command": "rm " + FQP + "/x,y"}}
+    if any(r == "W2" for r, _ in evaluate_shell_event(ev_bash_comma)):
+        failures.append("W2: evaluate_shell_event comma-split a literal Bash filename (tool_name=Bash)")
+    ev_ps_comma = {"tool_name": "PowerShell",
+                   "tool_input": {"command": "Remove-Item -LiteralPath '" + FQW + "\\a\\x.png',y.png"}}
+    if not any(r == "W2" for r, _ in evaluate_shell_event(ev_ps_comma)):
+        failures.append("W2: evaluate_shell_event did not comma-split a PowerShell array (tool_name=PowerShell)")
+    # W2's structure: decide_shell denies once its id is PASSED in enforce (an explicit override
+    # here), and does not when it is not - the mechanism is generic, independent of the real
+    # ENFORCE set's current contents.
     ev3 = {"tool_name": "Bash", "session_id": "s1", "tool_input": {"command": "rm -rf build"}}
     hits3 = evaluate_shell_event(ev3)
     verdict3 = decide_shell(ev3, hits3, enforce=frozenset({"W2"}))
@@ -2014,6 +2285,12 @@ def self_test():
             failures.append("W2 deny output is not ASCII")
     if decide_shell(ev3, hits3, enforce=frozenset()) is not None:
         failures.append("W2 denied while log-only (not in ENFORCE)")
+    # W2 END TO END: the REAL ENFORCE (no override passed) is {"W2", "W3"} today, so a genuine W2
+    # violation must actually deny right now, live - not just when the test forces it in
+    verdict3_live = decide_shell(ev3, hits3)
+    out3_live = (verdict3_live or {}).get("hookSpecificOutput", {})
+    if out3_live.get("permissionDecision") != "deny" or "W2" not in out3_live.get("permissionDecisionReason", ""):
+        failures.append("W2 did not deny end-to-end under the REAL ENFORCE (expected {W2, W3})")
     # W3: writes/deletes stay inside the project root (cwd stands in for CLAUDE_PROJECT_DIR here)
     if "W3" not in MSG or "W3-unresolved" not in MSG:
         failures.append("W3 missing a message")
@@ -2031,6 +2308,27 @@ def self_test():
             failures.append("W3 (shell) must %s: %r" % ("fire" if want else "not fire", cmd[:90]))
     if not any(c[1] for c in W3_SHELL_CASES) or not any(not c[1] for c in W3_SHELL_CASES):
         failures.append("W3 (shell) lacks a must-fire or must-not-fire case")
+    # security fix, 2026-09-28 review (+ colon-form re-review, same date): a PowerShell comma-array's
+    # OTHER elements must not bypass W3's root check, in either the space form or the colon form.
+    # Cases live in the counted W3_PS_COMMA_CASES list above. tool_name=PowerShell is what actually
+    # gates the split.
+    for cmd, want in W3_PS_COMMA_CASES:
+        ev_bypass = {"tool_name": "PowerShell", "cwd": W3_ROOT, "tool_input": {"command": cmd}}
+        hits_bypass = evaluate_write_paths_shell(ev_bypass)
+        got = any(r == "W3" for r, _ in hits_bypass)
+        if got != want:
+            failures.append("W3 (PS array bypass) must %s: %r" % ("fire" if want else "not fire", cmd[:90]))
+        # END TO END: the REAL ENFORCE (no override passed) is {"W2", "W3"} live, so this
+        # genuine bypass case must actually deny right now, not just register a hit
+        if want:
+            verdict_bypass_live = decide_shell(ev_bypass, hits_bypass)
+            out_bypass_live = (verdict_bypass_live or {}).get("hookSpecificOutput", {})
+            if out_bypass_live.get("permissionDecision") != "deny" \
+                    or "W3" not in out_bypass_live.get("permissionDecisionReason", ""):
+                failures.append(
+                    "W3 (PS array bypass) did not deny end-to-end under the REAL ENFORCE: %r" % cmd[:90])
+    if not any(c[1] for c in W3_PS_COMMA_CASES) or not any(not c[1] for c in W3_PS_COMMA_CASES):
+        failures.append("W3_PS_COMMA_CASES lacks a must-fire or must-not-fire case")
     # a $variable target is logged as W3-unresolved, never as a W3 violation, never enforceable
     ev6 = {"tool_name": "Bash", "cwd": W3_ROOT, "tool_input": {"command": "echo x > $DEST/out.txt"}}
     hits6 = evaluate_write_paths_shell(ev6)
@@ -2038,7 +2336,7 @@ def self_test():
         failures.append("W3: a $variable target was not logged as W3-unresolved")
     if decide_shell(ev6, hits6, enforce=frozenset({"W3-unresolved", "W3"})) is not None:
         failures.append("W3-unresolved denied even though it must never be enforceable")
-    # W3 (shell) is structured to be enforce-ready
+    # W3 (shell)'s structure: same generic pass/no-pass mechanism as W2 above
     ev7 = {"tool_name": "Bash", "cwd": W3_ROOT, "tool_input": {"command": "echo x > C:\\x.txt"}}
     hits7 = evaluate_write_paths_shell(ev7)
     verdict7 = decide_shell(ev7, hits7, enforce=frozenset({"W3"}))
@@ -2047,14 +2345,24 @@ def self_test():
         failures.append("W3 (shell) did not deny when enforced")
     if decide_shell(ev7, hits7, enforce=frozenset()) is not None:
         failures.append("W3 (shell) denied while log-only (not in ENFORCE)")
-    # W3 (tool) is structured to be enforce-ready, and combine_deny merges it with a std-rules deny
-    # on the SAME Write/Edit/MultiEdit/NotebookEdit call rather than one silently overwriting the other
+    # W3 (shell) END TO END: the REAL ENFORCE denies a genuine violation right now, live
+    verdict7_live = decide_shell(ev7, hits7)
+    out7_live = (verdict7_live or {}).get("hookSpecificOutput", {})
+    if out7_live.get("permissionDecision") != "deny" or "W3" not in out7_live.get("permissionDecisionReason", ""):
+        failures.append("W3 (shell) did not deny end-to-end under the REAL ENFORCE (expected {W2, W3})")
+    # W3 (tool)'s structure, and combine_deny merges it with a std-rules deny on the SAME
+    # Write/Edit/MultiEdit/NotebookEdit call rather than one silently overwriting the other
     ev8 = {"tool_name": "Write", "cwd": W3_ROOT, "tool_input": {"file_path": "C:\\snap-f1\\x.md"}}
     w3_hits8 = evaluate_write_path_event(ev8)
     verdict8 = decide_write_path(ev8, w3_hits8, enforce=frozenset({"W3"}))
     out8 = (verdict8 or {}).get("hookSpecificOutput", {})
     if out8.get("permissionDecision") != "deny" or "W3" not in out8.get("permissionDecisionReason", ""):
         failures.append("W3 (tool) did not deny when enforced")
+    # W3 (tool) END TO END: the REAL ENFORCE denies a genuine violation right now, live
+    verdict8_live = decide_write_path(ev8, w3_hits8)
+    out8_live = (verdict8_live or {}).get("hookSpecificOutput", {})
+    if out8_live.get("permissionDecision") != "deny" or "W3" not in out8_live.get("permissionDecisionReason", ""):
+        failures.append("W3 (tool) did not deny end-to-end under the REAL ENFORCE (expected {W2, W3})")
     src9 = Source("short a = 0;\n", C, None, True, "Write")
     verdict9 = decide(src9, [("C18s", [(0, "short a = 0;")])], enforce=frozenset({"C18s"}))
     combined = combine_deny(verdict9, verdict8)
@@ -2062,7 +2370,8 @@ def self_test():
     if "C18s" not in combo_reason or "W3" not in combo_reason:
         failures.append("combine_deny did not merge a std-rules deny with a W3 (tool) deny")
     print("self-test: %d cases, %d rules, %d failure(s)"
-          % (len(CASES) + len(DEV_SERVER_CASES) + len(DELETE_CASES) + len(W3_TOOL_CASES) + len(W3_SHELL_CASES),
+          % (len(CASES) + len(DEV_SERVER_CASES) + len(DELETE_CASES) + len(PS_COMMA_CASES) +
+             len(W3_TOOL_CASES) + len(W3_SHELL_CASES) + len(W3_PS_COMMA_CASES),
              len(ids) + 3, len(failures)))
     for f in failures:
         print("  FAIL " + f.encode("ascii", "backslashreplace").decode("ascii"))
