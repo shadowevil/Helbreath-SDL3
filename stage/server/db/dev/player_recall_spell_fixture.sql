@@ -9,7 +9,7 @@
 --
 -- WHY IT EXISTS
 -- recall_request (the old Escape-key recall) was retired this branch - Escape now only cancels
--- (design/plans/spells.md 4.50 item 6). The Recall spell (`recall`, world.db spells, migration
+-- (.claude/design/plans/spells.md 4.50 item 6). The Recall spell (`recall`, world.db spells, migration
 -- 0102, circle 1, ReqInt 20) is now the ONLY way to recall, and it calls the exact same
 -- recall_player() the Escape key used to call (server/world_runtime.cpp:10763-10807) - a random spawn
 -- point of the caster's faction-home town - so it needs verifying in game. 0012_character_spells.sql
@@ -65,7 +65,7 @@
 -- RE-RUNNABLE. The insert is guarded by NOT EXISTS on (character_id, internal_spell_name) - the same
 -- pair character_spells' own UNIQUE constraint protects - so a second run changes nothing. It is a
 -- no-op if 'botprobe' or 'Botfighter' is absent: create the account and character through the client
--- first (claude_docs/agent_bridge_playbook.md), then run this.
+-- first (.claude/docs/agent_bridge_playbook.md), then run this.
 --
 -- TO REVOKE IT AGAIN (leaves every other spell and the character otherwise untouched):
 --   DELETE FROM character_spells

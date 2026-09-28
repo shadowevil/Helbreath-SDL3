@@ -1,4 +1,4 @@
-## Database tooling branch opened, the networking split renumbered, and the game databases rebuilt on stricter rules
+## Database tooling branch opened, the game databases rebuilt on stricter rules, and the project reorganized under new coding standards
 
 **Fixed**
 - Deleting a character no longer leaves its shop buy-back list behind for a character made afterwards.

@@ -59,8 +59,8 @@ Messages are a working channel, never a record: anything that must survive the t
 
 # Binding rules
 
-- Read `claude_docs/environment.md` sect. 4 (verifying a change) and
-  `claude_docs/agent_bridge_playbook.md` before your first command. The bridge argument names are
+- Read `.claude/docs/environment.md` sect. 4 (verifying a change) and
+  `.claude/docs/agent_bridge_playbook.md` before your first command. The bridge argument names are
   not guessable and the coordinate model has three spaces - the playbook is not optional reading.
 - **Never blanket-kill `client.exe` or the servers.** A running client may be the user mid-test.
   Track the PIDs you launch and stop only those. If a client you did not launch is in the way, say
@@ -154,7 +154,7 @@ This is the whole job, so it is spelled out.
   That deploy deleted `player.db` and `gamedata.db` and rebuilt them from the code-first models, so
   `bin/server/data/player.db` holds 0 accounts and 0 characters. This was intended - user-space data
   is disposable, and only world.db's rows must survive - but it means the account below does not
-  exist until someone makes it. **Restoring an old `player.db` from `.backups/` does not work**: the
+  exist until someone makes it. **Restoring an old `player.db` from `.claude/.backups/` does not work**: the
   current model wants 6 destructive rebuilds on it and the login server refuses to open it. Create
   what you need over the wire (`account_create_request` / `character_create_request`) or through the
   client's New Account page, and say in your report that you did.

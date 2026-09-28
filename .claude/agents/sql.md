@@ -42,13 +42,13 @@ Messages are a working channel, never a record: anything that must survive the t
 
 # Binding rules
 
-- Read `claude_docs/team_workflow.md` before your first change, and
-  `claude_docs/versioning/` before touching migration versioning.
+- Read `.claude/docs/team_workflow.md` before your first change, and
+  `.claude/docs/versioning/` before touching migration versioning.
 - **Migrations are append-only.** Never edit, renumber, or delete a migration that already
   exists - it may have been applied to a live database. Correct a mistake with a NEW migration.
 - Every new migration is `NNNN_<snake_case_description>.sql` with the next unused number for
   that database, and its header block MUST carry a `-- release: <Major.Minor.Patch[-stage]>`
-  line naming the release it ships in (see `claude_docs/team_workflow.md`, migration authoring).
+  line naming the release it ships in (see `.claude/docs/team_workflow.md`, migration authoring).
 - Keep the header comment explaining WHY the change exists, in the style of the existing files.
 - The three databases are separate. A migration in one may not assume a table in another;
   cross-database consistency is enforced in server code, not by foreign keys.

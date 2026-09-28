@@ -30,7 +30,7 @@ default output file, and this script REFUSES to overwrite an existing one unless
                     previous seed has shipped.
   * --replace       overwrite --out. Correct ONLY while it has not been applied anywhere yet - which,
                     in practice, means while you are still iterating before the change is committed
-                    (claude_docs/team_workflow.md: tune on the live rows, write ONE migration at
+                    (.claude/docs/team_workflow.md: tune on the live rows, write ONE migration at
                     the end).
 
   * --hash          write nothing; print the CONTENT HASH of --db and exit. The hash is taken after
@@ -66,7 +66,7 @@ FIVE PROPERTIES THE OUTPUT HAS TO HAVE, and each one is a bug if it lapses:
     while this runs.
 
 READING THE DATABASE. Opened read-only through a file: URI so the -wal and -shm sidecars are
-honoured. A copied FILE, or immutable=1, silently returns stale data (claude_docs/environment.md
+honoured. A copied FILE, or immutable=1, silently returns stale data (.claude/docs/environment.md
 sect. 5); the backup API reads through the WAL like any other connection, which is why it is the
 copy this script takes.
 

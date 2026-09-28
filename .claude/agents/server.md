@@ -44,8 +44,8 @@ Messages are a working channel, never a record: anything that must survive the t
 
 # Binding rules
 
-- Read `claude_docs/team_workflow.md` before your first change, and
-  `claude_docs/environment.md` before building or running anything.
+- Read `.claude/docs/team_workflow.md` before your first change, and
+  `.claude/docs/environment.md` before building or running anything.
 - **Never write raw SQL.** Persist through `hb::shared::db::database` field maps. If the shape
   you need is not expressible, ask the SQL agent to extend the layer.
 - **Never invent a column.** If a value has nowhere to live, request a migration from the SQL

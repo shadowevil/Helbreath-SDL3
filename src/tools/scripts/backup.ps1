@@ -1,13 +1,14 @@
-# backup.ps1 - pre-change backup system for Claude's modifications (design/decisions.md:
-# Claude may not use write-git commands; change sets cover the gap until changes are
-# verified working and committed by the user).
+# backup.ps1 - pre-change backup system for Claude's modifications (.claude/design/decisions.md:
+# change sets are the rollback for a change until it builds, the user confirms it works, and it
+# is committed).
 #
 #   backup.ps1 save    -Label <name> -Files <paths...> [-NewFiles <paths...>]
 #   backup.ps1 restore -Set <set-name>
 #   backup.ps1 list
 #   backup.ps1 purge   -Set <set-name | all>
 #
-# Sets live in <repo>\.backups\<timestamp>-<label>\ with repo-relative paths preserved.
+# Sets live in <repo>\.claude\.backups\<timestamp>-<label>\ with repo-relative paths preserved
+# (moved from <repo>\.backups\ in the 2026-09-28 layout change; gitignored either way).
 # manifest.txt lines: "REL|<path>" = pre-change copy saved, "NEW|<path>" = created file
 # (restore deletes it).
 
@@ -22,7 +23,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
-$backupRoot = Join-Path $repoRoot '.backups'
+$backupRoot = Join-Path $repoRoot '.claude\.backups'
 
 function Get-RelativePath([string]$path) {
 	$full = (Resolve-Path $path).Path

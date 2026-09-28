@@ -17,7 +17,7 @@ file against that model before it looks in here.
 
 A migration here is `NNNN_<snake_case_description>.sql` with the next unused number and a
 `-- release:` header line, and is never edited or deleted once it has shipped
-(`claude_docs/team_workflow.md`, migration authoring). Read `claude_docs/environment.md` section 5
+(`.claude/docs/team_workflow.md`, migration authoring). Read `.claude/docs/environment.md` section 5
 first: a live session overwrites what you write to `player.db` about once a minute, so a migration
 is the only safe way to change a character row and even that wants the servers stopped.
 

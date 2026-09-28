@@ -49,7 +49,7 @@ overwrite an existing one: pass `--replace` only while that file has not been ap
 
 A migration here is `NNNN_<snake_case_description>.sql` with the next unused number and a
 `-- release:` header line, and is never edited or deleted once it has shipped
-(`claude_docs/team_workflow.md`, migration authoring).
+(`.claude/docs/team_workflow.md`, migration authoring).
 
 ## Changing the shape of a seeded table
 

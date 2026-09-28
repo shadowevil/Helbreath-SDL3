@@ -62,7 +62,7 @@
 -- rows, whose definition has max_durability 0), usage_count is 0 on all 32 rows, and three separate
 -- characters carry a dagger at pos (173,109) - which is the fan formula's slot 8 exactly, i.e. a row
 -- the real mint path wrote. Note that the two 9-item "kits" in that database (probehero's and the
--- copy made of it for Botfighter on 2026-09-03, see claude_docs/agent_bridge_playbook.md) were
+-- copy made of it for Botfighter on 2026-09-03, see .claude/docs/agent_bridge_playbook.md) were
 -- HAND-SEEDED and are NOT evidence of anything - their (40,40)+34 grid matches no formula in the
 -- server. They were excluded from the comparison.
 --

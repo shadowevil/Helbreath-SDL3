@@ -35,150 +35,150 @@
 namespace
 {
 
-// Enough repeats to separate a cold first read from the warm steady state, without making a run
-// tedious. The first sample is reported separately for exactly that reason.
-constexpr int default_repeats = 5;
+	// Enough repeats to separate a cold first read from the warm steady state, without making a run
+	// tedious. The first sample is reported separately for exactly that reason.
+	constexpr int default_repeats = 5;
 
-// The map the town spawn uses - the one every login pays for.
-constexpr const char* default_map = "default";
+	// The map the town spawn uses - the one every login pays for.
+	constexpr const char* default_map = "default";
 
-// The tile sheets a map load decodes, and the archive holding them.
-constexpr const char* default_archive = "tiles.hba";
-constexpr const char* default_entry = "sprites/tiles";
+	// The tile sheets a map load decodes, and the archive holding them.
+	constexpr const char* default_archive = "tiles.hba";
+	constexpr const char* default_entry = "sprites/tiles";
 
-// How many entry paths to list when a prefix matches nothing - enough to spot the right one.
-constexpr int max_listed_entries = 40;
+	// How many entry paths to list when a prefix matches nothing - enough to spot the right one.
+	constexpr int max_listed_entries = 40;
 
-struct sample_set
-{
-	std::vector<double> samples_ms;
-
-	void add(double value)
+	struct sample_set
 	{
-		samples_ms.push_back(value);
-	}
+		std::vector<double> samples_ms;
 
-	[[nodiscard]] double first() const
-	{
-		return samples_ms.empty() ? 0.0 : samples_ms.front();
-	}
-
-	// The warm figure: everything after the first sample, which paid for the cold file cache.
-	[[nodiscard]] double warm_median() const
-	{
-		if (samples_ms.size() < 2)
+		void add(double value)
 		{
-			return first();
+			samples_ms.push_back(value);
 		}
-		std::vector<double> warm(samples_ms.begin() + 1, samples_ms.end());
-		std::ranges::sort(warm);
-		return warm[warm.size() / 2];
-	}
 
-	[[nodiscard]] double warm_min() const
-	{
-		if (samples_ms.size() < 2)
+		[[nodiscard]] double first() const
 		{
-			return first();
+			return samples_ms.empty() ? 0.0 : samples_ms.front();
 		}
-		const std::vector<double> warm(samples_ms.begin() + 1, samples_ms.end());
-		return *std::ranges::min_element(warm);
+
+		// The warm figure: everything after the first sample, which paid for the cold file cache.
+		[[nodiscard]] double warm_median() const
+		{
+			if (samples_ms.size() < 2)
+			{
+				return first();
+			}
+			std::vector<double> warm(samples_ms.begin() + 1, samples_ms.end());
+			std::ranges::sort(warm);
+			return warm[warm.size() / 2];
+		}
+
+		[[nodiscard]] double warm_min() const
+		{
+			if (samples_ms.size() < 2)
+			{
+				return first();
+			}
+			const std::vector<double> warm(samples_ms.begin() + 1, samples_ms.end());
+			return *std::ranges::min_element(warm);
+		}
+	};
+
+	using clock_type = std::chrono::steady_clock;
+
+	[[nodiscard]] double elapsed_ms(clock_type::time_point from, clock_type::time_point to)
+	{
+		return std::chrono::duration<double, std::milli>(to - from).count();
 	}
-};
 
-using clock_type = std::chrono::steady_clock;
-
-[[nodiscard]] double elapsed_ms(clock_type::time_point from, clock_type::time_point to)
-{
-	return std::chrono::duration<double, std::milli>(to - from).count();
-}
-
-// The configuration this binary was compiled as. The whole point of the tool is that this matters,
-// so it is printed rather than left for the reader to assume.
-[[nodiscard]] const char* build_configuration()
-{
+	// The configuration this binary was compiled as. The whole point of the tool is that this matters,
+	// so it is printed rather than left for the reader to assume.
+	[[nodiscard]] const char* build_configuration()
+	{
 #ifdef _DEBUG
-	return "Debug";
+		return "Debug";
 #else
-	return "Release";
+		return "Release";
 #endif
-}
-
-struct options
-{
-	std::filesystem::path asset_root;
-	std::string map_name = default_map;
-	std::string archive_name = default_archive;
-	std::string entry_path = default_entry;
-	int repeats = default_repeats;
-};
-
-// bin/client is where the deployed runtime lives, and the tool is built into build/bin/x64/<config>,
-// so walk up to the repo root and across. An explicit --asset-root overrides this entirely.
-[[nodiscard]] std::filesystem::path default_asset_root()
-{
-	std::filesystem::path here = std::filesystem::current_path();
-	for (int depth = 0; depth < 6; ++depth)
-	{
-		if (std::filesystem::exists(here / "bin" / "client" / "data"))
-		{
-			return here / "bin" / "client";
-		}
-		if (!here.has_parent_path() || here.parent_path() == here)
-		{
-			break;
-		}
-		here = here.parent_path();
 	}
-	return std::filesystem::current_path();
-}
 
-[[nodiscard]] bool parse_options(int argc, char** argv, options& out)
-{
-	for (int i = 1; i < argc; ++i)
+	struct options
 	{
-		const std::string arg = argv[i];
-		const bool has_value = (i + 1) < argc;
-		if (arg == "--asset-root" && has_value)
-		{
-			out.asset_root = argv[++i];
-		}
-		else if (arg == "--map" && has_value)
-		{
-			out.map_name = argv[++i];
-		}
-		else if (arg == "--archive" && has_value)
-		{
-			out.archive_name = argv[++i];
-		}
-		else if (arg == "--entry" && has_value)
-		{
-			out.entry_path = argv[++i];
-		}
-		else if (arg == "--repeat" && has_value)
-		{
-			out.repeats = std::max(1, std::atoi(argv[++i]));
-		}
-		else
-		{
-			hb::log::error("unknown argument: {}", arg);
-			return false;
-		}
-	}
-	if (out.asset_root.empty())
-	{
-		out.asset_root = default_asset_root();
-	}
-	return true;
-}
+		std::filesystem::path asset_root;
+		std::string map_name = default_map;
+		std::string archive_name = default_archive;
+		std::string entry_path = default_entry;
+		int repeats = default_repeats;
+	};
 
-void report(const char* label, const sample_set& set, double total_warm)
-{
-	const double warm = set.warm_median();
-	const double share = total_warm > 0.0 ? (warm / total_warm) * 100.0 : 0.0;
-	hb::log::info("  {:<26} first {:8.1f} ms   warm median {:8.1f} ms   warm min {:8.1f} ms   {:5.1f}% of warm total",
-	              label, set.first(), warm, set.warm_min(), share);
-}
+	// bin/client is where the deployed runtime lives, and the tool is built into build/bin/x64/<config>,
+	// so walk up to the repo root and across. An explicit --asset-root overrides this entirely.
+	[[nodiscard]] std::filesystem::path default_asset_root()
+	{
+		std::filesystem::path here = std::filesystem::current_path();
+		for (int depth = 0; depth < 6; ++depth)
+		{
+			if (std::filesystem::exists(here / "bin" / "client" / "data"))
+			{
+				return here / "bin" / "client";
+			}
+			if (!here.has_parent_path() || here.parent_path() == here)
+			{
+				break;
+			}
+			here = here.parent_path();
+		}
+		return std::filesystem::current_path();
+	}
+
+	[[nodiscard]] bool parse_options(int argc, char** argv, options& out)
+	{
+		for (int i = 1; i < argc; ++i)
+		{
+			const std::string arg = argv[i];
+			const bool has_value = (i + 1) < argc;
+			if (arg == "--asset-root" && has_value)
+			{
+				out.asset_root = argv[++i];
+			}
+			else if (arg == "--map" && has_value)
+			{
+				out.map_name = argv[++i];
+			}
+			else if (arg == "--archive" && has_value)
+			{
+				out.archive_name = argv[++i];
+			}
+			else if (arg == "--entry" && has_value)
+			{
+				out.entry_path = argv[++i];
+			}
+			else if (arg == "--repeat" && has_value)
+			{
+				out.repeats = std::max(1, std::atoi(argv[++i]));
+			}
+			else
+			{
+				hb::log::error("unknown argument: {}", arg);
+				return false;
+			}
+		}
+		if (out.asset_root.empty())
+		{
+			out.asset_root = default_asset_root();
+		}
+		return true;
+	}
+
+	void report(const char* label, const sample_set& set, double total_warm)
+	{
+		const double warm = set.warm_median();
+		const double share = total_warm > 0.0 ? (warm / total_warm) * 100.0 : 0.0;
+		hb::log::info("  {:<26} first {:8.1f} ms   warm median {:8.1f} ms   warm min {:8.1f} ms   {:5.1f}% of warm total",
+		              label, set.first(), warm, set.warm_min(), share);
+	}
 
 } // namespace
 

@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -I -S \"$CLAUDE_PROJECT_DIR/.claude/hooks/std_guard.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

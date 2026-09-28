@@ -4,7 +4,7 @@ full journal_drain / wait_for round trip against a FAKE bridge standing in for t
 The point of the fake bridge is that this runs with NO game running and no dev servers, so the
 server's own plumbing - capabilities, tool schemas, reply demultiplexing, rendering, the dropped
 event warning - is checked without standing up a client. It does NOT verify the client side of the
-contract; only a real debug client does that (claude_docs/agent_bridge_playbook.md).
+contract; only a real debug client does that (.claude/docs/agent_bridge_playbook.md).
 
 It binds port 8799 rather than the real 8791 deliberately, so running it can never steal the socket
 from a debug client the user is testing on.

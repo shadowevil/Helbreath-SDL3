@@ -1,4 +1,4 @@
-## Database tooling branch opened, the networking split renumbered, and the game databases rebuilt on stricter rules
+## Database tooling branch opened, the game databases rebuilt on stricter rules, and the project reorganized under new coding standards
 
 ### SQL
 
@@ -31,6 +31,8 @@
 - Dev fixtures in `stage/server/db/dev/` use `criminal_count`, NULL pools and durability and Unix seconds, and the multi-client sync fixture writes `engagement = 1` itself.
 - `database::open` decides which data migrations must run from the recorded history and the recorded file bytes before splitting any file, and calls `schemata::migrate` only when something is pending; a file whose bytes differ is still split and still refused when its statements changed.
 - The `<file> is a baseline - N older data migration(s) superseded and not run` line dropped from INFO to DEBUG, so a boot with nothing to apply is quiet; every migration actually applied still logs one INFO line.
+- Doc-path comments in `src/shared/db/**`, the dev fixtures and the `data/README.md` files follow the 2026-09-28 layout (`.claude/docs/`, `.claude/design/`), and the chat fixture cites `plans/completed/chat_system.md`; the append-only migrations keep their old paths.
+- `src/shared/db` follows the 2026-09-28 standards' mechanical rules: namespace bodies indented, and `join_names` takes `std::string_view`; the sqlite `const char*` boundary and the `<cctype>` casts stay as accepted exceptions.
 
 **Fixed**
 - A boot that applies nothing no longer re-reads and re-splits both 2 MB world seed files: the whole data-migration phase on the live world.db is 7 ms against the 354-367 ms measured in Debug, and the read-and-split pair alone went from 162 ms to ~5 ms (36 ms to ~4.5 ms in Release).
@@ -67,6 +69,8 @@
 - Login client sessions carry a monotonic, never-reused id, so a request waiting on the world names its client by id rather than by a pointer into a vector that reallocates.
 - `cache_recheck_interval_seconds` moved from `world_runtime.cpp` into `shared/net/cache_service.h` so both servers derive their sliced recheck cadence from one constant; the world server's cadence is unchanged.
 - The three "the world did not answer" delete refusals - unreachable, link dropped, no reply in time - are distinct log lines instead of one.
+- Doc-path comments and the doc paths quoted in log and exception text across `src/server/**`, `src/loginserver/**` and `src/shared/{game,net,util}/**` follow the 2026-09-28 layout, and citations of moved or retired plans (`shop-dialog`, `chat_system`, `npc-dialogue`, `leveling-and-experience`, `progression-and-stats`) point at where those files now live; no behaviour change.
+- `src/server`, `src/loginserver` and `src/shared/{game,net,util}` follow the 2026-09-28 standards' mechanical rules: namespace bodies indented (102 files, whitespace only); `short`/`long`/`unsigned` replaced by `std::` fixed-width types; `sky_service`'s weight tables, `pathfinding`'s neighbour offsets, the spell-arm tile set, `map_file`'s magic bytes and `password`'s hex table are `std::array`; and text parameters that were `const char*` (the self-test `check()` reporter, spell/sky/combat-config/cache column names, the world-link reason, login request labels) take `std::string_view`; byte buffers, stb/Win32/`std::chrono` signatures and `main` stay as they are; no packet, schema or behaviour change, 805 self-test checks pass.
 
 **Fixed**
 - A deleted character's buyback rows no longer outlive it, where the next character of the same account could have inherited them.
@@ -74,16 +78,25 @@
 - The login server recovers a char-select cache built from an unseeded world.db: it reruns the sliced `cache_service` recheck instead of trusting one read at startup, so a cold start no longer serves near-empty blobs for the life of the process.
 - A malformed or short inter-server reply on the login link is logged rather than silently skipped.
 - Stale comments about offering references, ground-item ownership and stored time units now match the code, and the two that still called the queued networking split `dev-06-network` name it by its plan instead.
+- `pathfinding`'s A* node no longer leaves its fields uninitialized.
 
 **Removed**
 - `now_epoch_ms()`, the `durability_uninitialized` placeholder, and `spell_shop_world_schema`.
 - `world_link::request_preload` / `request_presence`, the blocking round-trips, and their `precise_sleep` poll loops.
+
+### Client
+
+**Changed**
+- Doc-path comments across `src/client/**` follow the 2026-09-28 layout (`.claude/docs/`, `.claude/design/`, `working/reference/`), and citations of `plans/shop-dialog.md` and the retired assetc recipes point at `plans/completed/` and `working/reference/historical/projects/assetc/`; comments only.
+- `src/client` follows the 2026-09-28 standards' mechanical rules: namespace bodies indented (210 files, whitespace only); ~92 raw arrays and ~two dozen `const char*` id tables are `std::array` / `std::array<std::string_view, N>` (`hover_hint_id()` returns an empty `string_view` for no hint); 31 `short`/`long`/`unsigned` sites use `std::` fixed-width types; `item_display`, `panel_item` and `drag_payload` carry `display_id`/`item_type`/`item_sub_type` as `std::uint16_t` like the wire; and `spell_player.cpp`'s includes are one block at the top.
+- Left for the judgment waves: the `const float (&)[4]` quad interface on the per-frame draw path, the nlohmann `const char*` key parameters, generated/baked tables (`light_shaders.h`, `object_shadow_table.h`, `object_tree_table.h` - fixed in their generators), and the stb/SDL signatures.
 
 ### Project
 
 **Added**
 - `external/schemata/` vendors our own Schemata library prebuilt at tag `v0.1.0-rc.5` (commit `3419710`), SQLite backend only, as `sch_core[d].lib` + `sch_sqlite[d].lib` under `lib/x64/<config>/` with the public headers under `include/schemata/`.
 - `external/schemata/schemata.props` is the opt-in import; unlike `hba.props` it selects library names per `Configuration` because Schemata carries a `d` debug postfix.
+- `.claude/skills/pattern-skill-agent` and `.claude/skills/rule-hook-agent`, adapted from helbreath_war: a repeating procedure is logged in `.claude/skills/CANDIDATES.md` and drafted as a skill after three instances, and every new user standard is recorded and checked for a log-only Claude Code hook, whose framework the first run creates under `.claude/hooks/`; drafts are staged outside the repo, reviewed by a read-only agent and installed by the PM, and enforcement stays the user's call.
 - `external/schemata/refresh.md` records the pinned tag and commit, the CMake commands from a `git archive` export of the tag, what is copied in and what is not, the short-build-directory rule that avoids `FTK1011`, and the `HAVE_USLEEP=1` define our `sqlite3.c` would need off Windows.
 
 **Changed**
@@ -93,8 +106,16 @@
 - `.claude/agents/sql.md` carries the user's 2026-09-16 schema standards: a key on every table, no NULL key column, NULL only for unset with 0 kept for real states, Unix-second timestamps, flag CHECKs, indexed foreign keys, database-enforced redundant relationships, guarded cross-database references, and world.db as the only data that must survive a change.
 - `src/tools/scripts/extract_world_seed.py` excludes `data_migration_checksums` alongside `schema_migrations`: both are a record of one database, never content.
 - `src/tools/scripts/db_nudge_reset.ps1` is retired: it prints why and exits 1, because winding `user_version` back no longer re-arms anything and deleting a `schema_migrations` row would damage the preserved history.
-- `.claude/agents/test.md` records that the `botprobe` fixture account was wiped by the 2026-09-16 rebuild, that an old `player.db` from `.backups/` cannot be restored over it, and how to recreate fixtures over the wire or the New Account page.
-- `claude_docs/environment.md` (single-project `SolutionDir`) and `claude_docs/hba-workbench-mcp.md` (Workbench exe) point at the repo's new home under `source\Helbreath-SDL\` instead of the retired `source\repos4\`.
+- `.claude/agents/test.md` records that the `botprobe` fixture account was wiped by the 2026-09-16 rebuild, that an old `player.db` from `.claude/.backups/` cannot be restored over it, and how to recreate fixtures over the wire or the New Account page.
+- `.claude/docs/environment.md` (single-project `SolutionDir`) and `.claude/docs/hba-workbench-mcp.md` (Workbench exe) point at the repo's new home under `source\Helbreath-SDL\` instead of the retired `source\repos4\`.
+- The repo layout changed on 2026-09-28 (user-directed): `claude_docs/` is `.claude/docs/`, `design/` is `.claude/design/`, `reference/` is `working/reference/` and `.backups/` is `.claude/.backups/`; `CLAUDE.md` (where things live, the root rule), the `foundations.md` layout table and `.gitignore` (the dead root `reference/` rule replaced by a pointer, since `working/` already ignores it) say so.
+- Every doc path in `.claude/**`, `CLAUDE.md`, `external/fonts/readme.md`, `src/tools/**`, `shared.vcxproj` and `src/props/common.props` was rewritten to the new layout (884 lines in 256 files across all areas, by one scripted rewrite with a residue pass reviewed by hand); append-only migrations and `initial_prompt.txt` keep the old paths.
+- `src/tools/scripts/backup.ps1` writes change sets to `.claude/.backups/`, where the user moved the existing 28 sets, and its header no longer claims Claude may not commit.
+- Doc references to plans moved into `plans/completed/` or retired to `working/reference/historical/docs/plans/` before the move now point at those files.
+- The coding standards carry the user's 2026-09-28 rules, quoted where each lives: indentation means scope (indented namespace bodies, replacing the unindented convention, and no double indent; sect. 2); constant placement, the no-magic-values restatement and initialized-no-unused (sect. 3); includes at the top, types and state in headers, aggregate parent headers, `using namespace` only inside a `.cpp` function, and header layout by use (sect. 4); short comments (sect. 7); `std::string`/`string_view`, no C strings, no raw arrays, fixed-width `std::` integers, one function instead of duplicated lambdas, no anonymous C-style structs, anonymous namespaces sparingly (sect. 8); no large switch cases (sect. 9); no pass-through functions (sect. 10); and a new sect. 16, `project-organization.md`, for the `helbreath`/`engine`/`window`/`application` Visual Studio filters.
+- `CLAUDE.md` carries a binding summary of those rules, `hard-rules.md` and `CLAUDE.md` add "strings have one owner" (server via cache, client via localization), the wire-struct section says `std::array` fields keep the packet layout, and the doc examples use `std::`-qualified fixed-width integers; existing code is not yet swept to any of it.
+- `.claude/hooks/` (`hb_hooks.py`, `std_guard.py`, `replay.py`, `RULES.md`) and `.claude/settings.json`: a log-only PreToolUse hook on Write/Edit/MultiEdit that checks 13 of the 20 new rules (19 ids) on the lines a write changes only, logs to `build/hooks/hits.jsonl`, fails open, and denies only for ids in an `ENFORCE` set that is empty; 78 self-test cases pass, it was measured on 3,289 past C++ writes, and a read-only review passed it after two fixes (`$CLAUDE_PROJECT_DIR` wiring, a real deny path).
+- The 4 main projects carry a `.vcxproj.filters` (client 16 filters, server, loginserver and shared by `helbreath`/`engine`/`application`), with only `main.cpp` unfiltered; the 3 tool probes are `main.cpp` alone. The coding-standards examples use `std::array` and `std::` fixed-width types, and sect. 8 lists the accepted C-API, `<cctype>`, Win32 and stb exceptions.
 
 Notes
 - `sqlite3_amalgamation.lib` is deliberately NOT vendored: `sch_sqlite.lib` holds only `sqlite_driver.obj`, and `shared.vcxproj` already compiles `external/sqlite/sqlite3.c`, so vendoring Schemata's copy would put a second SQLite in `server.exe`.
@@ -108,6 +129,6 @@ Notes
 - The four follow-up fixes were verified after deployment: a second client's login behind an outstanding delete went from 4.03 s to 0.051 s (median of 5) against a silent world server and 0.035 s against a dead one, with the delete's own refusal landing at 5.6-6.0 s and paid only by that client; the per-character guard refuses a second request for the SAME character in 2-4 ms while leaving a different character's request outstanding; all 15 cache hashes and the five inter-server message sizes (0x0100-0x0104, presence 22 and 7 bytes) are unchanged; a cold start now warns and recovers in 5.1 s; an abandoned preload reservation is cancelled after 5.65 s instead of its 30 s TTL; and `worldserver --self-test` still passes 805 checks.
 - A comment-only edit to a recorded data migration is still accepted, but costs one extra split, because the skip gate is the file's byte checksum; the boot after it is quiet again. In Release the skip is only visible as the absence of the applied line, since the new lines are DEBUG.
 - Schemata's own `__schemata_migrations.applied_at` is library-owned text and stays outside the Unix-seconds rule; range CHECKs on enum codes and facing directions were left out as a standard the user has not set.
-- `design/plans/network-dual-connection.md` and `claude_docs/performance_measurement.md` no longer call the queued two-connection work `dev-06-network`: the user gave 06 to database tooling on 2026-09-15, so the plan waits for a later number.
+- `.claude/design/plans/network-dual-connection.md` and `.claude/docs/performance_measurement.md` no longer call the queued two-connection work `dev-06-network`: the user gave 06 to database tooling on 2026-09-15, so the plan waits for a later number.
 
-Summary: the branch was cut for database tooling and the networking split gave up the 06 number; Schemata was vendored prebuilt at `v0.1.0-rc.5`, all three databases take their schema from STRICT C++ models under the user's new key, NULL, time and relationship standards, world content ships as a baseline seed, and the servers gained a boot reference sweep and guarded character deletion. (2026-09-16)
+Summary: the branch was cut for database tooling and the networking split gave up the 06 number; Schemata was vendored prebuilt at `v0.1.0-rc.5`, all three databases take their schema from STRICT C++ models under the user's new key, NULL, time and relationship standards, world content ships as a baseline seed, and the servers gained a boot reference sweep and guarded character deletion; then the docs moved under `.claude/`, the user's 2026-09-28 coding standards were recorded with a log-only hook, and the first mechanical wave of them landed across client, server and shared code. (2026-09-28)

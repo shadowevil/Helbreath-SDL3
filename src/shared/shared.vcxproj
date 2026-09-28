@@ -34,7 +34,7 @@
   <ItemDefinitionGroup>
     <ClCompile>
       <!-- build\generated holds build_id_generated.h, written by the GenerateBuildId target below
-           and never tracked (claude_docs/versioning/build_id.md) -->
+           and never tracked (.claude/docs/versioning/build_id.md) -->
       <AdditionalIncludeDirectories>$(SolutionDir)src;$(SolutionDir)build\generated;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
   </ItemDefinitionGroup>
@@ -135,7 +135,7 @@
     <ClInclude Include="util\version.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
-  <!-- Build ID injection (claude_docs/versioning/build_id.md). The generator derives the id from the
+  <!-- Build ID injection (.claude/docs/versioning/build_id.md). The generator derives the id from the
        current source state and writes build/generated/build_id_generated.h before anything compiles;
        build/ is gitignored, so a generated id never reaches tracked source. It rewrites the header
        only when the id actually changes, so an unchanged source state does not force a recompile and

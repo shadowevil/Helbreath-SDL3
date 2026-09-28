@@ -1,5 +1,5 @@
 # gen_creature_spawns_seed.ps1 - translates the original per-map spawn directives from
-# reference/original/Files/MAPDATA/*.txt into world.db creature_spawns (+ creature_spawn_members) ->
+# working/reference/original/Files/MAPDATA/*.txt into world.db creature_spawns (+ creature_spawn_members) ->
 # stage/server/db/world/0010_seed_creature_spawns.sql. Two directives are handled:
 #
 #   spot-mob-generator = <idx> <type> <x1> <y1> <x2> <y2> <MobType> <MaxMobs>   (Type 1 = rect roam zone)

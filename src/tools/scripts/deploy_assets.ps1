@@ -3,7 +3,7 @@
 # Client and server are 100% separate: each run dir receives ONLY its own side's assets plus
 # its OWN copy of the shared maps (the .map tile files). Server-owned data (db migrations) and
 # pipeline/analysis data (the *.mapobj.json/*.maptele.json sidecars and the registries, which
-# live under reference/analysis/map_data and are NOT under stage/) never reach a deploy, and the
+# live under working/reference/analysis/map_data and are NOT under stage/) never reach a deploy, and the
 # client never receives the server's db. This is the single source of truth for "what a run
 # folder contains", used by the MSBuild deploy targets and by the test/verify scripts.
 #

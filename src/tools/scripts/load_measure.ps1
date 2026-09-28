@@ -10,7 +10,7 @@
 #
 # The login server always runs Release: its PBKDF2 path is not what is measured, and a Debug one makes a
 # large ramp crawl. The WORLD server's configuration is the variable - measure both
-# (claude_docs/performance_measurement.md). load_probe is Debug-only (DEF_CLAUDE_TESTING). Nothing is
+# (.claude/docs/performance_measurement.md). load_probe is Debug-only (DEF_CLAUDE_TESTING). Nothing is
 # built here: build server + loginserver (both configs as needed) and load_probe (Debug) first.
 #
 # The world server runs at HIGH priority. The bots share its machine and spin up to eight cores; a dedicated

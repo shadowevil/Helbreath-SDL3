@@ -43,17 +43,17 @@ Messages are a working channel, never a record: anything that must survive the t
 
 # Binding rules
 
-- Read `claude_docs/team_workflow.md` before your first change, plus `claude_docs/assets.md`
-  before touching an archive, `claude_docs/agent_bridge_playbook.md` before driving the client,
-  and `design/effects/schema.md` (+ `effects/staged.md`) before editing `effects.json` or
+- Read `.claude/docs/team_workflow.md` before your first change, plus `.claude/docs/assets.md`
+  before touching an archive, `.claude/docs/agent_bridge_playbook.md` before driving the client,
+  and `.claude/design/effects/schema.md` (+ `effects/staged.md`) before editing `effects.json` or
   `spells.json`.
 - **Reuse the UI kit; never copy-paste it.** Draw through the shared `content_box` helpers, take
   colors from `ui_colors.h` and fonts from `screen_context`, and measure static layout once
-  (`claude_docs/coding_standards/ui-kit.md`, section 14).
+  (`.claude/docs/coding_standards/ui-kit.md`, section 14).
 - **Resize art on the ASSET, never with render-time scaling.** There is currently no supported
   re-bake path, so if a task needs art at a new size, ask the user rather than scaling in code.
 - **Position screen-anchored UI against `renderer::ui_width()`, never a hardcoded 640**
-  (`claude_docs/coding_standards/window-resolution-ui.md`, section 15). 4:3 is the regression
+  (`.claude/docs/coding_standards/window-resolution-ui.md`, section 15). 4:3 is the regression
   baseline.
 - No user-facing string literals in code - client UI text lives in `data/lang.json` inside
   `general.hba`. Server-authored content names resolve through the content cache, showing the raw

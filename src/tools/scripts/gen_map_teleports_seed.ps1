@@ -1,7 +1,7 @@
 # gen_map_teleports_seed.ps1 - generate the world.db map_teleports seed migration
 # (stage/server/db/world/0007_seed_map_teleports.sql) from the ORIGINAL per-map server config.
 #
-# The teleport LINKS live in reference/original/Files/MAPDATA/<map>.txt as lines:
+# The teleport LINKS live in working/reference/original/Files/MAPDATA/<map>.txt as lines:
 #   teleport-loc = <sx> <sy> <DestMapName> <dx> <dy> <dir>
 # i.e. a source tile (sx,sy) on this map -> a destination map at (dx,dy). dx/dy of -1 means "use the
 # destination map's initial spawn point" (stored verbatim as -1; the server resolves it at warp time,
@@ -38,7 +38,7 @@ function Sql-Escape([string]$s) { return $s.Replace("'", "''") }
 
 $sb = [System.Text.StringBuilder]::new()
 [void]$sb.AppendLine('-- world.db schema v7: seed map_teleports from the original per-map server config')
-[void]$sb.AppendLine('-- (reference/original/Files/MAPDATA/<map>.txt "teleport-loc = sx sy DestMap dx dy dir"). dx/dy = -1')
+[void]$sb.AppendLine('-- (working/reference/original/Files/MAPDATA/<map>.txt "teleport-loc = sx sy DestMap dx dy dir"). dx/dy = -1')
 [void]$sb.AppendLine('-- means "use the destination map''s initial spawn point" (resolved at warp time). Generated')
 [void]$sb.AppendLine('-- by src/tools/scripts/gen_map_teleports_seed.ps1 - do not hand-edit.')
 [void]$sb.AppendLine('')

@@ -9,7 +9,7 @@
 //
 // This mirrors the "one implementation TU" convention of tools/assetc/stb_implementation.cpp.
 // Warnings for this file are relaxed per-file in client.vcxproj, never with in-source
-// pragmas (claude_docs/coding_standards.md).
+// pragmas (.claude/docs/coding_standards.md).
 
 #define MINIAUDIO_IMPLEMENTATION
 #include <miniaudio.h>

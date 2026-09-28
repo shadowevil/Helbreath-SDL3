@@ -5,21 +5,21 @@
 namespace hb::client::clipboard
 {
 
-std::string get_text()
-{
-	char* native = SDL_GetClipboardText();
-	if (native == nullptr)
+	std::string get_text()
 	{
-		return {};
+		char* native = SDL_GetClipboardText();
+		if (native == nullptr)
+		{
+			return {};
+		}
+		std::string text(native);
+		SDL_free(native);
+		return text;
 	}
-	std::string text(native);
-	SDL_free(native);
-	return text;
-}
 
-void set_text(const std::string& text)
-{
-	SDL_SetClipboardText(text.c_str());
-}
+	void set_text(const std::string& text)
+	{
+		SDL_SetClipboardText(text.c_str());
+	}
 
 } // namespace hb::client::clipboard

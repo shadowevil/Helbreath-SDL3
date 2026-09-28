@@ -11,272 +11,272 @@
 namespace hb::server
 {
 
-namespace
-{
-
-int as_int(const hb::shared::db::value& column)
-{
-	return static_cast<int>(std::get<std::int64_t>(column));
-}
-
-// Chebyshev area-of-interest scan: copy every entry within `radius` tiles of (cx,cy) into `out`. The
-// element type carries its own x/y tile, so objects and teleports share one loop.
-template <class container>
-void within_radius(const container& entries, int cx, int cy, int radius,
-                   std::vector<typename container::value_type>& out)
-{
-	for (const auto& entry : entries)
+	namespace
 	{
-		if (hb::shared::game::chebyshev_distance(entry.x, entry.y, cx, cy) <= radius)
+
+		int as_int(const hb::shared::db::value& column)
 		{
-			out.push_back(entry);
-		}
-	}
-}
-
-} // namespace
-
-bool map_service::load(const std::filesystem::path& maps_dir, hb::shared::db::database& world)
-{
-	m_active.clear();
-
-	hb::shared::game::map_repository repository;
-	try
-	{
-		repository.scan(maps_dir);
-	}
-	catch (const std::exception& error)
-	{
-		log::error("map service: {}", error.what());
-		return false;
-	}
-
-	const auto map_rows = world.select("maps", {"id", "internal_name", "active", "damage_allowed"},
-	                                   {{"active", std::int64_t{1}}});
-	for (const auto& map_row : map_rows)
-	{
-		const auto map_id = std::get<std::int64_t>(map_row.at("id"));
-		const auto name = std::get<std::string>(map_row.at("internal_name"));
-
-		if (!repository.contains(name))
-		{
-			log::error("map service: active map '{}' has no .map file in {}", name, maps_dir.string());
-			return false;
+			return static_cast<int>(std::get<std::int64_t>(column));
 		}
 
-		loaded_map entry;
+		// Chebyshev area-of-interest scan: copy every entry within `radius` tiles of (cx,cy) into `out`. The
+		// element type carries its own x/y tile, so objects and teleports share one loop.
+		template <class container>
+		void within_radius(const container& entries, int cx, int cy, int radius,
+		                   std::vector<typename container::value_type>& out)
+		{
+			for (const auto& entry : entries)
+			{
+				if (hb::shared::game::chebyshev_distance(entry.x, entry.y, cx, cy) <= radius)
+				{
+					out.push_back(entry);
+				}
+			}
+		}
+
+	} // namespace
+
+	bool map_service::load(const std::filesystem::path& maps_dir, hb::shared::db::database& world)
+	{
+		m_active.clear();
+
+		hb::shared::game::map_repository repository;
 		try
 		{
-			entry.data = repository.load(name);
+			repository.scan(maps_dir);
 		}
 		catch (const std::exception& error)
 		{
-			log::error("map service: failed to load '{}': {}", name, error.what());
+			log::error("map service: {}", error.what());
 			return false;
 		}
 
-		// Spawn points, ordered by point_index (the access layer has no ORDER BY, so sort here).
-		struct ordered_point
+		const auto map_rows = world.select("maps", {"id", "internal_name", "active", "damage_allowed"},
+		                                   {{"active", std::int64_t{1}}});
+		for (const auto& map_row : map_rows)
 		{
-			int index = 0;
-			spawn_point point;
-		};
-		std::vector<ordered_point> points;
-		const auto point_rows =
-			world.select("map_spawn_points", {"point_index", "x", "y", "direction"}, {{"map_id", map_id}});
-		for (const auto& point_row : point_rows)
-		{
-			ordered_point entry_point;
-			entry_point.index = as_int(point_row.at("point_index"));
-			entry_point.point.x = as_int(point_row.at("x"));
-			entry_point.point.y = as_int(point_row.at("y"));
-			entry_point.point.direction = as_int(point_row.at("direction"));
-			points.push_back(entry_point);
+			const auto map_id = std::get<std::int64_t>(map_row.at("id"));
+			const auto name = std::get<std::string>(map_row.at("internal_name"));
+
+			if (!repository.contains(name))
+			{
+				log::error("map service: active map '{}' has no .map file in {}", name, maps_dir.string());
+				return false;
+			}
+
+			loaded_map entry;
+			try
+			{
+				entry.data = repository.load(name);
+			}
+			catch (const std::exception& error)
+			{
+				log::error("map service: failed to load '{}': {}", name, error.what());
+				return false;
+			}
+
+			// Spawn points, ordered by point_index (the access layer has no ORDER BY, so sort here).
+			struct ordered_point
+			{
+				int index = 0;
+				spawn_point point;
+			};
+			std::vector<ordered_point> points;
+			const auto point_rows =
+				world.select("map_spawn_points", {"point_index", "x", "y", "direction"}, {{"map_id", map_id}});
+			for (const auto& point_row : point_rows)
+			{
+				ordered_point entry_point;
+				entry_point.index = as_int(point_row.at("point_index"));
+				entry_point.point.x = as_int(point_row.at("x"));
+				entry_point.point.y = as_int(point_row.at("y"));
+				entry_point.point.direction = as_int(point_row.at("direction"));
+				points.push_back(entry_point);
+			}
+			std::ranges::sort(points, {}, &ordered_point::index);
+			for (const ordered_point& ordered : points)
+			{
+				entry.initial_points.push_back(ordered.point);
+			}
+
+			entry.damage_allowed = as_int(map_row.at("damage_allowed")) != 0;
+
+			load_map_objects(entry, name, world);
+			load_map_teleports(entry, name, world);
+
+			log::info("map service: active map '{}' loaded ({}x{}, {} spawn point(s), {} object(s), {} teleport(s))",
+			          name, entry.data.width, entry.data.height, entry.initial_points.size(), entry.objects.size(),
+			          entry.teleports.size());
+			m_active.emplace(name, std::move(entry));
 		}
-		std::ranges::sort(points, {}, &ordered_point::index);
-		for (const ordered_point& ordered : points)
-		{
-			entry.initial_points.push_back(ordered.point);
-		}
 
-		entry.damage_allowed = as_int(map_row.at("damage_allowed")) != 0;
-
-		load_map_objects(entry, name, world);
-		load_map_teleports(entry, name, world);
-
-		log::info("map service: active map '{}' loaded ({}x{}, {} spawn point(s), {} object(s), {} teleport(s))",
-		          name, entry.data.width, entry.data.height, entry.initial_points.size(), entry.objects.size(),
-		          entry.teleports.size());
-		m_active.emplace(name, std::move(entry));
+		log::info("map service: {} active map(s)", m_active.size());
+		return true;
 	}
 
-	log::info("map service: {} active map(s)", m_active.size());
-	return true;
-}
-
-bool map_service::is_active(std::string_view map_name) const
-{
-	return m_active.find(map_name) != m_active.end();
-}
-
-const hb::shared::game::map_data* map_service::map_of(std::string_view map_name) const
-{
-	const auto found = m_active.find(map_name);
-	if (found == m_active.end()) return nullptr;
-	return &found->second.data;
-}
-
-bool map_service::damage_allowed(std::string_view map_name) const
-{
-	const auto found = m_active.find(map_name);
-	if (found == m_active.end()) return true; // unknown map: no special restriction
-	return found->second.damage_allowed;
-}
-
-std::optional<spawn_point> map_service::resolve_spawn(std::string_view map_name, int x, int y,
-                                                      int direction) const
-{
-	const auto found = m_active.find(map_name);
-	if (found == m_active.end())
+	bool map_service::is_active(std::string_view map_name) const
 	{
-		log::warning("spawn rejected: map '{}' is not active/loaded", map_name);
-		return std::nullopt;
+		return m_active.find(map_name) != m_active.end();
 	}
-	const loaded_map& entry = found->second;
 
-	spawn_point result;
-	const bool use_initial = x == hb::shared::game::position_use_initial_point ||
-	                         y == hb::shared::game::position_use_initial_point;
-	if (use_initial)
+	const hb::shared::game::map_data* map_service::map_of(std::string_view map_name) const
 	{
-		if (entry.initial_points.empty())
+		const auto found = m_active.find(map_name);
+		if (found == m_active.end()) return nullptr;
+		return &found->second.data;
+	}
+
+	bool map_service::damage_allowed(std::string_view map_name) const
+	{
+		const auto found = m_active.find(map_name);
+		if (found == m_active.end()) return true; // unknown map: no special restriction
+		return found->second.damage_allowed;
+	}
+
+	std::optional<spawn_point> map_service::resolve_spawn(std::string_view map_name, int x, int y,
+	                                                      int direction) const
+	{
+		const auto found = m_active.find(map_name);
+		if (found == m_active.end())
 		{
-			log::warning("spawn rejected: map '{}' has no initial point", map_name);
+			log::warning("spawn rejected: map '{}' is not active/loaded", map_name);
 			return std::nullopt;
 		}
-		result = entry.initial_points.front();
-	}
-	else
-	{
-		result = {x, y, direction};
-	}
+		const loaded_map& entry = found->second;
 
-	if (!entry.data.is_walkable(result.x, result.y))
-	{
-		log::warning("spawn rejected: ({},{}) on '{}' is out of bounds or blocked", result.x, result.y,
-		             map_name);
-		return std::nullopt;
-	}
-	return result;
-}
-
-std::vector<spawn_point> map_service::spawn_points_of(std::string_view map_name) const
-{
-	const auto found = m_active.find(map_name);
-	return found == m_active.end() ? std::vector<spawn_point>{} : found->second.initial_points;
-}
-
-void map_service::load_map_objects(loaded_map& entry, const std::string& name,
-                                   hb::shared::db::database& world)
-{
-	// Each gameobjects row is one placed object: object_id is the single stable store id (streamed
-	// verbatim as the display_id into objects.pak), x_pos/y_pos the tile. The original sprite band id +
-	// frame were resolved away when the seed was built - they never reach the server. A map with no
-	// rows simply has no objects.
-	const auto rows = world.select("gameobjects", {"object_id", "x_pos", "y_pos"}, {{"map", name}});
-	entry.objects.reserve(rows.size());
-	for (const auto& row : rows)
-	{
-		map_object_instance object;
-		object.object_id = m_next_object_id++;
-		object.display_id = static_cast<std::uint16_t>(as_int(row.at("object_id")));
-		object.x = as_int(row.at("x_pos"));
-		object.y = as_int(row.at("y_pos"));
-		entry.objects.push_back(object);
-	}
-}
-
-void map_service::objects_in_interest(std::string_view map_name, int cx, int cy, int radius,
-                                      std::vector<map_object_instance>& out) const
-{
-	const auto found = m_active.find(map_name);
-	if (found == m_active.end())
-	{
-		return;
-	}
-	within_radius(found->second.objects, cx, cy, radius, out);
-}
-
-void map_service::load_map_teleports(loaded_map& entry, const std::string& name,
-                                     hb::shared::db::database& world)
-{
-	// Each map_teleports row links a source tile on this map to a destination map + tile. dest_x/dest_y
-	// of -1 means "use the destination map's initial spawn point" (resolved at warp time). A map with no
-	// rows simply has no teleports.
-	const auto rows = world.select("map_teleports", {"source_x", "source_y", "dest_map", "dest_x", "dest_y"},
-	                               {{"source_map", name}});
-	entry.teleports.reserve(rows.size());
-	for (const auto& row : rows)
-	{
-		map_teleport teleport;
-		teleport.x = as_int(row.at("source_x"));
-		teleport.y = as_int(row.at("source_y"));
-		teleport.dest_map = std::get<std::string>(row.at("dest_map"));
-		teleport.dest_x = as_int(row.at("dest_x"));
-		teleport.dest_y = as_int(row.at("dest_y"));
-		entry.teleports.push_back(std::move(teleport));
-	}
-}
-
-std::optional<map_teleport> map_service::teleport_at(std::string_view map_name, int x, int y) const
-{
-	const auto found = m_active.find(map_name);
-	if (found == m_active.end())
-	{
-		return std::nullopt;
-	}
-	for (const map_teleport& teleport : found->second.teleports)
-	{
-		if (teleport.x == x && teleport.y == y)
+		spawn_point result;
+		const bool use_initial = x == hb::shared::game::position_use_initial_point ||
+		                         y == hb::shared::game::position_use_initial_point;
+		if (use_initial)
 		{
-			return teleport;
+			if (entry.initial_points.empty())
+			{
+				log::warning("spawn rejected: map '{}' has no initial point", map_name);
+				return std::nullopt;
+			}
+			result = entry.initial_points.front();
+		}
+		else
+		{
+			result = {x, y, direction};
+		}
+
+		if (!entry.data.is_walkable(result.x, result.y))
+		{
+			log::warning("spawn rejected: ({},{}) on '{}' is out of bounds or blocked", result.x, result.y,
+			             map_name);
+			return std::nullopt;
+		}
+		return result;
+	}
+
+	std::vector<spawn_point> map_service::spawn_points_of(std::string_view map_name) const
+	{
+		const auto found = m_active.find(map_name);
+		return found == m_active.end() ? std::vector<spawn_point>{} : found->second.initial_points;
+	}
+
+	void map_service::load_map_objects(loaded_map& entry, const std::string& name,
+	                                   hb::shared::db::database& world)
+	{
+		// Each gameobjects row is one placed object: object_id is the single stable store id (streamed
+		// verbatim as the display_id into objects.pak), x_pos/y_pos the tile. The original sprite band id +
+		// frame were resolved away when the seed was built - they never reach the server. A map with no
+		// rows simply has no objects.
+		const auto rows = world.select("gameobjects", {"object_id", "x_pos", "y_pos"}, {{"map", name}});
+		entry.objects.reserve(rows.size());
+		for (const auto& row : rows)
+		{
+			map_object_instance object;
+			object.object_id = m_next_object_id++;
+			object.display_id = static_cast<std::uint16_t>(as_int(row.at("object_id")));
+			object.x = as_int(row.at("x_pos"));
+			object.y = as_int(row.at("y_pos"));
+			entry.objects.push_back(object);
 		}
 	}
-	return std::nullopt;
-}
 
-std::vector<std::string> map_service::dest_maps_of(std::string_view map_name) const
-{
-	std::vector<std::string> dests;
-	const auto found = m_active.find(map_name);
-	if (found == m_active.end())
+	void map_service::objects_in_interest(std::string_view map_name, int cx, int cy, int radius,
+	                                      std::vector<map_object_instance>& out) const
 	{
+		const auto found = m_active.find(map_name);
+		if (found == m_active.end())
+		{
+			return;
+		}
+		within_radius(found->second.objects, cx, cy, radius, out);
+	}
+
+	void map_service::load_map_teleports(loaded_map& entry, const std::string& name,
+	                                     hb::shared::db::database& world)
+	{
+		// Each map_teleports row links a source tile on this map to a destination map + tile. dest_x/dest_y
+		// of -1 means "use the destination map's initial spawn point" (resolved at warp time). A map with no
+		// rows simply has no teleports.
+		const auto rows = world.select("map_teleports", {"source_x", "source_y", "dest_map", "dest_x", "dest_y"},
+		                               {{"source_map", name}});
+		entry.teleports.reserve(rows.size());
+		for (const auto& row : rows)
+		{
+			map_teleport teleport;
+			teleport.x = as_int(row.at("source_x"));
+			teleport.y = as_int(row.at("source_y"));
+			teleport.dest_map = std::get<std::string>(row.at("dest_map"));
+			teleport.dest_x = as_int(row.at("dest_x"));
+			teleport.dest_y = as_int(row.at("dest_y"));
+			entry.teleports.push_back(std::move(teleport));
+		}
+	}
+
+	std::optional<map_teleport> map_service::teleport_at(std::string_view map_name, int x, int y) const
+	{
+		const auto found = m_active.find(map_name);
+		if (found == m_active.end())
+		{
+			return std::nullopt;
+		}
+		for (const map_teleport& teleport : found->second.teleports)
+		{
+			if (teleport.x == x && teleport.y == y)
+			{
+				return teleport;
+			}
+		}
+		return std::nullopt;
+	}
+
+	std::vector<std::string> map_service::dest_maps_of(std::string_view map_name) const
+	{
+		std::vector<std::string> dests;
+		const auto found = m_active.find(map_name);
+		if (found == m_active.end())
+		{
+			return dests;
+		}
+		for (const map_teleport& teleport : found->second.teleports)
+		{
+			// skip intra-map warps (dest == this map) - only exits to other maps count
+			if (teleport.dest_map == found->first)
+			{
+				continue;
+			}
+			if (std::find(dests.begin(), dests.end(), teleport.dest_map) == dests.end())
+			{
+				dests.push_back(teleport.dest_map);
+			}
+		}
 		return dests;
 	}
-	for (const map_teleport& teleport : found->second.teleports)
-	{
-		// skip intra-map warps (dest == this map) - only exits to other maps count
-		if (teleport.dest_map == found->first)
-		{
-			continue;
-		}
-		if (std::find(dests.begin(), dests.end(), teleport.dest_map) == dests.end())
-		{
-			dests.push_back(teleport.dest_map);
-		}
-	}
-	return dests;
-}
 
-void map_service::teleports_in_interest(std::string_view map_name, int cx, int cy, int radius,
-                                        std::vector<map_teleport>& out) const
-{
-	const auto found = m_active.find(map_name);
-	if (found == m_active.end())
+	void map_service::teleports_in_interest(std::string_view map_name, int cx, int cy, int radius,
+	                                        std::vector<map_teleport>& out) const
 	{
-		return;
+		const auto found = m_active.find(map_name);
+		if (found == m_active.end())
+		{
+			return;
+		}
+		within_radius(found->second.teleports, cx, cy, radius, out);
 	}
-	within_radius(found->second.teleports, cx, cy, radius, out);
-}
 
 } // namespace hb::server

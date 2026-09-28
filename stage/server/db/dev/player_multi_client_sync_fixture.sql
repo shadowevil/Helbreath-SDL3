@@ -20,7 +20,7 @@
 --
 -- WHY EIGHT ACCOUNTS AND NOT ONE ACCOUNT WITH EIGHT CHARACTERS
 -- Two reasons. An account holds at most net::character_slot_count (4) characters, so eight will not
--- fit on one. And bug 0004 (design/bugs/0004-same-character-can-enter-the-world-twice.md) is about a
+-- fit on one. And bug 0004 (.claude/design/bugs/0004-same-character-can-enter-the-world-twice.md) is about a
 -- single character entering the world twice: a shared account puts a second variable into a test
 -- that is supposed to be about many DIFFERENT players, so each character gets its own account and
 -- the two faults stay separable.
@@ -183,7 +183,7 @@
 --   - THE RECALL SPELL warps to a RANDOM one of the home town's spawn points (5 each for aresden and
 --     elvine), so it also scatters within the town. This is recall_player(), the same function the
 --     Escape key used to call directly before Escape was retired to cancel-only this branch
---     (design/plans/spells.md 4.50 item 6) - reaching this path now needs casting Recall, which none
+--     (.claude/design/plans/spells.md 4.50 item 6) - reaching this path now needs casting Recall, which none
 --     of the eight SyncProbes currently know (see player_recall_spell_fixture.sql for how a character
 --     is granted it).
 --   - LOGGING OUT WHILE DEAD persists the revive destination directly (save_player writes the state
@@ -231,7 +231,7 @@
 -- must not reimplement that, and a hard-coded digest would be silently wrong on any machine whose
 -- pepper differs. So each of the eight copies password_hash and password_salt verbatim from the
 -- existing 'botprobe' account, whose password is the documented dev one
--- (claude_docs/agent_bridge_playbook.md). The eight are therefore exactly as loginable as botprobe
+-- (.claude/docs/agent_bridge_playbook.md). The eight are therefore exactly as loginable as botprobe
 -- is - never more, never less - under whatever pepper minted it.
 --
 --   ACCOUNTS  syncacc01 .. syncacc08      PASSWORD  botpass1 (all eight; botprobe's)
@@ -245,7 +245,7 @@
 -- REQUIRES the 'botprobe' account to exist (it is the password source). If it is absent this file
 -- inserts NOTHING AT ALL - the accounts insert finds no source row, and the character and position
 -- inserts then find no account to hang off. On a database without it, create account botprobe /
--- botpass1 through the client first (claude_docs/agent_bridge_playbook.md), then run this.
+-- botpass1 through the client first (.claude/docs/agent_bridge_playbook.md), then run this.
 --
 -- SAFE TO RUN WITH THE SERVERS UP, AND NO RESTART IS NEEDED. It only inserts new rows and sets
 -- faction on rows it owns: the login server reads accounts and the character list fresh per request

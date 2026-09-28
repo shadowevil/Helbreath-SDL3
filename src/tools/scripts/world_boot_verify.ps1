@@ -6,7 +6,7 @@
 # map registry seeds, the active map ('default') loads from its compiled .map, the starting
 # map's initial spawn point resolves to a valid (walkable, in-bounds) tile, and that world.db
 # and gamedata.db both record every migration they applied
-# (claude_docs/versioning/database_versioning.md). Reads the server's log file rather than
+# (.claude/docs/versioning/database_versioning.md). Reads the server's log file rather than
 # stdout. Exits non-zero on failure.
 #
 # The server MUST be given --run-seconds: world_runtime::run(0) never returns, so a bare launch

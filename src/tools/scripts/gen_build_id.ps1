@@ -1,6 +1,6 @@
 # gen_build_id.ps1 - derives the Build ID for this build and writes it into a generated header.
 #
-# Implements claude_docs/versioning/build_id.md. The Build ID identifies the SOURCE STATE a
+# Implements .claude/docs/versioning/build_id.md. The Build ID identifies the SOURCE STATE a
 # build was produced from; it is never a hand-incremented counter and is never written into
 # tracked source. This script runs as a pre-compile step of shared.vcxproj and emits
 # build/generated/build_id_generated.h, which build/ already keeps out of Git.
@@ -24,7 +24,7 @@
 #   TEST - whole tree must be clean; release configuration; source freshly obtained from Git.
 #   PROD - same as TEST, and the exact approved release commit must be checked out.
 # TEST and PROD are defined but not stood up in this repo yet - see
-# claude_docs/versioning/implementation.md.
+# .claude/docs/versioning/implementation.md.
 
 param(
 	[ValidateSet('DEV', 'TEST', 'PROD')][string]$Environment = 'DEV',
@@ -137,7 +137,7 @@ if ($Environment -ne 'DEV')
 {
 	if (-not $FreshSource)
 	{
-		throw "$Environment builds must come from source freshly obtained from Git, never from a developer working directory. Re-run with -FreshSource once that is true (claude_docs/versioning/environment_$($Environment.ToLower()).md)."
+		throw "$Environment builds must come from source freshly obtained from Git, never from a developer working directory. Re-run with -FreshSource once that is true (.claude/docs/versioning/environment_$($Environment.ToLower()).md)."
 	}
 	if ($entries.Count -ne 0)
 	{
@@ -178,7 +178,7 @@ $header = @"
 //
 // Written by src/tools/scripts/gen_build_id.ps1 before every compile and consumed only by
 // shared/util/version.cpp. It lives under build/, which is gitignored and fully regenerable,
-// because claude_docs/versioning/build_id.md forbids writing a generated Build ID into tracked
+// because .claude/docs/versioning/build_id.md forbids writing a generated Build ID into tracked
 // source.
 
 #pragma once

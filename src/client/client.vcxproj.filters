@@ -1,0 +1,700 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="application">
+      <UniqueIdentifier>{ff7dccc1-3adc-57b3-9cfe-935ad35124cb}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="application\testing">
+      <UniqueIdentifier>{c837feaf-3c1d-5676-b677-a3611eeae678}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="engine">
+      <UniqueIdentifier>{05286492-d7b0-5207-8f78-4628ba28d923}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="engine\assets">
+      <UniqueIdentifier>{77e2ea07-7a53-5cdc-8167-57f1c6c76b18}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="engine\audio">
+      <UniqueIdentifier>{9fa9731f-2047-54ab-91e5-1fcc3b4957b8}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="engine\ui">
+      <UniqueIdentifier>{ed85fa94-dccc-53d8-a377-e1834e917b88}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath">
+      <UniqueIdentifier>{8076060c-eec7-5d34-9e9e-a650979839a9}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\content">
+      <UniqueIdentifier>{b36ca93e-bed8-5e0b-8960-0b03c172d862}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\dialogs">
+      <UniqueIdentifier>{3c2c6226-171c-5a8d-be8a-67cd218afd3a}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\entities">
+      <UniqueIdentifier>{acaa6657-d9a5-5fd8-8a1e-05bb33a8cac9}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\hud">
+      <UniqueIdentifier>{074fe6a7-54bc-5d6c-802e-5b5f51cdddd7}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\net">
+      <UniqueIdentifier>{fbaeb7f1-c6d6-5382-9b24-6adcb5e64b67}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\screens">
+      <UniqueIdentifier>{a69b83f9-00f4-5d37-96d5-e3d441b739b5}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\spells">
+      <UniqueIdentifier>{aef380ba-d785-5bb2-bacc-d31553b5f3a8}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\world">
+      <UniqueIdentifier>{7bfd9dda-05a6-5864-9ebe-685a15090df9}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="window">
+      <UniqueIdentifier>{80e1930e-590c-5b3c-a5d5-a174fbf700b1}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="account_create_screen.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="agent_bridge.cpp">
+      <Filter>application\testing</Filter>
+    </ClCompile>
+    <ClCompile Include="agent_journal.cpp">
+      <Filter>application\testing</Filter>
+    </ClCompile>
+    <ClCompile Include="ambient_director.cpp">
+      <Filter>helbreath\world</Filter>
+    </ClCompile>
+    <ClCompile Include="application.cpp">
+      <Filter>application</Filter>
+    </ClCompile>
+    <ClCompile Include="asset_archives.cpp">
+      <Filter>engine\assets</Filter>
+    </ClCompile>
+    <ClCompile Include="audio_impl.cpp">
+      <Filter>engine\audio</Filter>
+    </ClCompile>
+    <ClCompile Include="$(SolutionDir)external\stb\include\stb\stb_vorbis.c">
+      <Filter>engine</Filter>
+    </ClCompile>
+    <ClCompile Include="camera.cpp">
+      <Filter>engine</Filter>
+    </ClCompile>
+    <ClCompile Include="character_create_screen.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="character_select_screen.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="character_sheet_dialog.cpp">
+      <Filter>helbreath\dialogs</Filter>
+    </ClCompile>
+    <ClCompile Include="chat_overlay.cpp">
+      <Filter>helbreath\hud</Filter>
+    </ClCompile>
+    <ClCompile Include="content_cache.cpp">
+      <Filter>helbreath\content</Filter>
+    </ClCompile>
+    <ClCompile Include="portrait.cpp">
+      <Filter>helbreath\entities</Filter>
+    </ClCompile>
+    <ClCompile Include="bigmap_dialog.cpp">
+      <Filter>helbreath\dialogs</Filter>
+    </ClCompile>
+    <ClCompile Include="entering_dialog.cpp">
+      <Filter>helbreath\dialogs</Filter>
+    </ClCompile>
+    <ClCompile Include="content_box.cpp">
+      <Filter>engine\ui</Filter>
+    </ClCompile>
+    <ClCompile Include="dialog.cpp">
+      <Filter>engine\ui</Filter>
+    </ClCompile>
+    <ClCompile Include="drag_broker.cpp">
+      <Filter>engine\ui</Filter>
+    </ClCompile>
+    <ClCompile Include="drop_confirm_dialog.cpp">
+      <Filter>helbreath\dialogs</Filter>
+    </ClCompile>
+    <ClCompile Include="quantity_dialog.cpp">
+      <Filter>helbreath\dialogs</Filter>
+    </ClCompile>
+    <ClCompile Include="npc_dialogue_bar.cpp">
+      <Filter>helbreath\hud</Filter>
+    </ClCompile>
+    <ClCompile Include="clipboard.cpp">
+      <Filter>window</Filter>
+    </ClCompile>
+    <ClCompile Include="exit_screen.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="entity_hitmask.cpp">
+      <Filter>helbreath\entities</Filter>
+    </ClCompile>
+    <ClCompile Include="creature_renderer.cpp">
+      <Filter>helbreath\entities</Filter>
+    </ClCompile>
+    <ClCompile Include="player_renderer.cpp">
+      <Filter>helbreath\entities</Filter>
+    </ClCompile>
+    <ClCompile Include="font.cpp">
+      <Filter>engine\assets</Filter>
+    </ClCompile>
+    <ClCompile Include="font_cache.cpp">
+      <Filter>engine\assets</Filter>
+    </ClCompile>
+    <ClCompile Include="game_settings.cpp">
+      <Filter>application</Filter>
+    </ClCompile>
+    <ClCompile Include="graphics_settings.cpp">
+      <Filter>application</Filter>
+    </ClCompile>
+    <ClCompile Include="inventory_panel.cpp">
+      <Filter>helbreath\hud</Filter>
+    </ClCompile>
+    <ClCompile Include="inventory_dialog.cpp">
+      <Filter>helbreath\dialogs</Filter>
+    </ClCompile>
+    <ClCompile Include="item_catalog.cpp">
+      <Filter>helbreath\content</Filter>
+    </ClCompile>
+    <ClCompile Include="item_hitmask.cpp">
+      <Filter>helbreath\entities</Filter>
+    </ClCompile>
+    <ClCompile Include="emoji_store.cpp">
+      <Filter>helbreath\content</Filter>
+    </ClCompile>
+    <ClCompile Include="emoji_text.cpp">
+      <Filter>helbreath\content</Filter>
+    </ClCompile>
+    <ClCompile Include="item_text.cpp">
+      <Filter>helbreath\content</Filter>
+    </ClCompile>
+    <ClCompile Include="lang.cpp">
+      <Filter>engine\assets</Filter>
+    </ClCompile>
+    <ClCompile Include="map_environment.cpp">
+      <Filter>helbreath\world</Filter>
+    </ClCompile>
+    <ClCompile Include="weather.cpp">
+      <Filter>helbreath\world</Filter>
+    </ClCompile>
+    <ClCompile Include="effect_player.cpp">
+      <Filter>helbreath\spells</Filter>
+    </ClCompile>
+    <ClCompile Include="spell_player.cpp">
+      <Filter>helbreath\spells</Filter>
+    </ClCompile>
+    <ClCompile Include="bolt_geometry.cpp">
+      <Filter>helbreath\spells</Filter>
+    </ClCompile>
+    <ClCompile Include="static_electricity.cpp">
+      <Filter>helbreath\spells</Filter>
+    </ClCompile>
+    <ClCompile Include="spell_book_dialog.cpp">
+      <Filter>helbreath\dialogs</Filter>
+    </ClCompile>
+    <ClCompile Include="spell_text.cpp">
+      <Filter>helbreath\content</Filter>
+    </ClCompile>
+    <ClCompile Include="tooltip_style.cpp">
+      <Filter>engine\ui</Filter>
+    </ClCompile>
+    <ClCompile Include="panel.cpp">
+      <Filter>engine\ui</Filter>
+    </ClCompile>
+    <ClCompile Include="fog_field.cpp">
+      <Filter>helbreath\world</Filter>
+    </ClCompile>
+    <ClCompile Include="particle_system.cpp">
+      <Filter>engine</Filter>
+    </ClCompile>
+    <ClCompile Include="pivot_reload.cpp">
+      <Filter>application\testing</Filter>
+    </ClCompile>
+    <ClCompile Include="text_box.cpp">
+      <Filter>engine\ui</Filter>
+    </ClCompile>
+    <ClCompile Include="helbreath_game.cpp">
+      <Filter>helbreath</Filter>
+    </ClCompile>
+    <ClCompile Include="light_emitters.cpp">
+      <Filter>helbreath\world</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="loading_screen.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="login_screen.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="main.cpp" />
+    <ClCompile Include="main_menu_screen.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="minimap.cpp">
+      <Filter>helbreath\hud</Filter>
+    </ClCompile>
+    <ClCompile Include="minimap_dialog.cpp">
+      <Filter>helbreath\dialogs</Filter>
+    </ClCompile>
+    <ClCompile Include="ogg_decode.cpp">
+      <Filter>engine\audio</Filter>
+    </ClCompile>
+    <ClCompile Include="overlay.cpp">
+      <Filter>engine</Filter>
+    </ClCompile>
+    <ClCompile Include="screen_manager.cpp">
+      <Filter>engine</Filter>
+    </ClCompile>
+    <ClCompile Include="say_bubbles.cpp">
+      <Filter>helbreath\hud</Filter>
+    </ClCompile>
+    <ClCompile Include="sdl_renderer.cpp">
+      <Filter>engine</Filter>
+    </ClCompile>
+    <ClCompile Include="server_request.cpp">
+      <Filter>helbreath\net</Filter>
+    </ClCompile>
+    <ClCompile Include="shadow.cpp">
+      <Filter>helbreath\entities</Filter>
+    </ClCompile>
+    <ClCompile Include="status_icon_bar.cpp">
+      <Filter>helbreath\hud</Filter>
+    </ClCompile>
+    <ClCompile Include="status_overlays.cpp">
+      <Filter>helbreath\hud</Filter>
+    </ClCompile>
+    <ClCompile Include="splash_screen.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="sprite.cpp">
+      <Filter>engine</Filter>
+    </ClCompile>
+    <ClCompile Include="resurrect_offer_dialog.cpp">
+      <Filter>helbreath\dialogs</Filter>
+    </ClCompile>
+    <ClCompile Include="revive_dialog.cpp">
+      <Filter>helbreath\dialogs</Filter>
+    </ClCompile>
+    <ClCompile Include="settings_dialog.cpp">
+      <Filter>helbreath\dialogs</Filter>
+    </ClCompile>
+    <ClCompile Include="shop_dialog.cpp">
+      <Filter>helbreath\dialogs</Filter>
+    </ClCompile>
+    <ClCompile Include="shop_confirm_dialog.cpp">
+      <Filter>helbreath\dialogs</Filter>
+    </ClCompile>
+    <ClCompile Include="settings_catalog.cpp">
+      <Filter>application</Filter>
+    </ClCompile>
+    <ClCompile Include="settings_controls.cpp">
+      <Filter>engine\ui</Filter>
+    </ClCompile>
+    <ClCompile Include="sound_bindings.cpp">
+      <Filter>engine\audio</Filter>
+    </ClCompile>
+    <ClCompile Include="sound_catalog.cpp">
+      <Filter>engine\audio</Filter>
+    </ClCompile>
+    <ClCompile Include="sound_manager.cpp">
+      <Filter>engine\audio</Filter>
+    </ClCompile>
+    <ClCompile Include="sound_settings.cpp">
+      <Filter>application</Filter>
+    </ClCompile>
+    <ClCompile Include="stat_allocate_dialog.cpp">
+      <Filter>helbreath\dialogs</Filter>
+    </ClCompile>
+    <ClCompile Include="settings_screen.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="sprite_collection.cpp">
+      <Filter>engine</Filter>
+    </ClCompile>
+    <ClCompile Include="tile_atlas.cpp">
+      <Filter>engine</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_controls.cpp">
+      <Filter>engine\ui</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_icons.cpp">
+      <Filter>engine\ui</Filter>
+    </ClCompile>
+    <ClCompile Include="tile_sheet_set.cpp">
+      <Filter>engine</Filter>
+    </ClCompile>
+    <ClCompile Include="tile_variant.cpp">
+      <Filter>engine</Filter>
+    </ClCompile>
+    <ClCompile Include="world_connection.cpp">
+      <Filter>helbreath\net</Filter>
+    </ClCompile>
+    <ClCompile Include="stb_implementation.cpp">
+      <Filter>engine\assets</Filter>
+    </ClCompile>
+    <ClCompile Include="truetype_implementation.c">
+      <Filter>engine\assets</Filter>
+    </ClCompile>
+    <ClCompile Include="window.cpp">
+      <Filter>window</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="account_create_screen.h">
+      <Filter>helbreath\screens</Filter>
+    </ClInclude>
+    <ClInclude Include="agent_bridge.h">
+      <Filter>application\testing</Filter>
+    </ClInclude>
+    <ClInclude Include="agent_journal.h">
+      <Filter>application\testing</Filter>
+    </ClInclude>
+    <ClInclude Include="agent_widget.h">
+      <Filter>application\testing</Filter>
+    </ClInclude>
+    <ClInclude Include="ambient_director.h">
+      <Filter>helbreath\world</Filter>
+    </ClInclude>
+    <ClInclude Include="application.h">
+      <Filter>application</Filter>
+    </ClInclude>
+    <ClInclude Include="asset_archives.h">
+      <Filter>engine\assets</Filter>
+    </ClInclude>
+    <ClInclude Include="camera.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="character_create_screen.h">
+      <Filter>helbreath\screens</Filter>
+    </ClInclude>
+    <ClInclude Include="character_select_screen.h">
+      <Filter>helbreath\screens</Filter>
+    </ClInclude>
+    <ClInclude Include="character_sheet_dialog.h">
+      <Filter>helbreath\dialogs</Filter>
+    </ClInclude>
+    <ClInclude Include="chat_overlay.h">
+      <Filter>helbreath\hud</Filter>
+    </ClInclude>
+    <ClInclude Include="content_cache.h">
+      <Filter>helbreath\content</Filter>
+    </ClInclude>
+    <ClInclude Include="portrait.h">
+      <Filter>helbreath\entities</Filter>
+    </ClInclude>
+    <ClInclude Include="bigmap_dialog.h">
+      <Filter>helbreath\dialogs</Filter>
+    </ClInclude>
+    <ClInclude Include="entering_dialog.h">
+      <Filter>helbreath\dialogs</Filter>
+    </ClInclude>
+    <ClInclude Include="content_box.h">
+      <Filter>engine\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="dialog.h">
+      <Filter>engine\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="drop_confirm_dialog.h">
+      <Filter>helbreath\dialogs</Filter>
+    </ClInclude>
+    <ClInclude Include="quantity_dialog.h">
+      <Filter>helbreath\dialogs</Filter>
+    </ClInclude>
+    <ClInclude Include="dialog_id.h">
+      <Filter>helbreath\dialogs</Filter>
+    </ClInclude>
+    <ClInclude Include="drag_broker.h">
+      <Filter>engine\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="drag_payload.h">
+      <Filter>helbreath\dialogs</Filter>
+    </ClInclude>
+    <ClInclude Include="item_drop_target.h">
+      <Filter>helbreath\dialogs</Filter>
+    </ClInclude>
+    <ClInclude Include="npc_dialogue_bar.h">
+      <Filter>helbreath\hud</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_typewriter.h">
+      <Filter>engine\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="appearance_colors.h">
+      <Filter>helbreath\content</Filter>
+    </ClInclude>
+    <ClInclude Include="asset_ids.h">
+      <Filter>helbreath\content</Filter>
+    </ClInclude>
+    <ClInclude Include="clipboard.h">
+      <Filter>window</Filter>
+    </ClInclude>
+    <ClInclude Include="events.h">
+      <Filter>window</Filter>
+    </ClInclude>
+    <ClInclude Include="exit_screen.h">
+      <Filter>helbreath\screens</Filter>
+    </ClInclude>
+    <ClInclude Include="inventory_panel.h">
+      <Filter>helbreath\hud</Filter>
+    </ClInclude>
+    <ClInclude Include="inventory_dialog.h">
+      <Filter>helbreath\dialogs</Filter>
+    </ClInclude>
+    <ClInclude Include="item_catalog.h">
+      <Filter>helbreath\content</Filter>
+    </ClInclude>
+    <ClInclude Include="item_hitmask.h">
+      <Filter>helbreath\entities</Filter>
+    </ClInclude>
+    <ClInclude Include="item_text.h">
+      <Filter>helbreath\content</Filter>
+    </ClInclude>
+    <ClInclude Include="item_ui_constants.h">
+      <Filter>helbreath\content</Filter>
+    </ClInclude>
+    <ClInclude Include="fireflies.h">
+      <Filter>helbreath\world</Filter>
+    </ClInclude>
+    <ClInclude Include="emoji_store.h">
+      <Filter>helbreath\content</Filter>
+    </ClInclude>
+    <ClInclude Include="emoji_text.h">
+      <Filter>helbreath\content</Filter>
+    </ClInclude>
+    <ClInclude Include="lang.h">
+      <Filter>engine\assets</Filter>
+    </ClInclude>
+    <ClInclude Include="map_environment.h">
+      <Filter>helbreath\world</Filter>
+    </ClInclude>
+    <ClInclude Include="object_display_ids.h">
+      <Filter>helbreath\content</Filter>
+    </ClInclude>
+    <ClInclude Include="object_tree_table.h">
+      <Filter>helbreath\content</Filter>
+    </ClInclude>
+    <ClInclude Include="weather.h">
+      <Filter>helbreath\world</Filter>
+    </ClInclude>
+    <ClInclude Include="effect_player.h">
+      <Filter>helbreath\spells</Filter>
+    </ClInclude>
+    <ClInclude Include="spell_player.h">
+      <Filter>helbreath\spells</Filter>
+    </ClInclude>
+    <ClInclude Include="bolt_geometry.h">
+      <Filter>helbreath\spells</Filter>
+    </ClInclude>
+    <ClInclude Include="static_electricity.h">
+      <Filter>helbreath\spells</Filter>
+    </ClInclude>
+    <ClInclude Include="spell_book_dialog.h">
+      <Filter>helbreath\dialogs</Filter>
+    </ClInclude>
+    <ClInclude Include="spell_text.h">
+      <Filter>helbreath\content</Filter>
+    </ClInclude>
+    <ClInclude Include="tooltip_style.h">
+      <Filter>engine\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="panel.h">
+      <Filter>engine\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="fog_field.h">
+      <Filter>helbreath\world</Filter>
+    </ClInclude>
+    <ClInclude Include="particle_system.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="pivot_reload.h">
+      <Filter>application\testing</Filter>
+    </ClInclude>
+    <ClInclude Include="text_box.h">
+      <Filter>engine\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="resurrect_offer_dialog.h">
+      <Filter>helbreath\dialogs</Filter>
+    </ClInclude>
+    <ClInclude Include="revive_dialog.h">
+      <Filter>helbreath\dialogs</Filter>
+    </ClInclude>
+    <ClInclude Include="settings_dialog.h">
+      <Filter>helbreath\dialogs</Filter>
+    </ClInclude>
+    <ClInclude Include="shop_dialog.h">
+      <Filter>helbreath\dialogs</Filter>
+    </ClInclude>
+    <ClInclude Include="shop_confirm_dialog.h">
+      <Filter>helbreath\dialogs</Filter>
+    </ClInclude>
+    <ClInclude Include="stat_allocate_dialog.h">
+      <Filter>helbreath\dialogs</Filter>
+    </ClInclude>
+    <ClInclude Include="settings_screen.h">
+      <Filter>helbreath\screens</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_colors.h">
+      <Filter>engine\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_controls.h">
+      <Filter>engine\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_icons.h">
+      <Filter>engine\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_effects.h">
+      <Filter>engine\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="client_session.h">
+      <Filter>helbreath\net</Filter>
+    </ClInclude>
+    <ClInclude Include="doll.h">
+      <Filter>helbreath\entities</Filter>
+    </ClInclude>
+    <ClInclude Include="entity_hitmask.h">
+      <Filter>helbreath\entities</Filter>
+    </ClInclude>
+    <ClInclude Include="creature_renderer.h">
+      <Filter>helbreath\entities</Filter>
+    </ClInclude>
+    <ClInclude Include="entity_renderer.h">
+      <Filter>helbreath\entities</Filter>
+    </ClInclude>
+    <ClInclude Include="player_renderer.h">
+      <Filter>helbreath\entities</Filter>
+    </ClInclude>
+    <ClInclude Include="font.h">
+      <Filter>engine\assets</Filter>
+    </ClInclude>
+    <ClInclude Include="font_cache.h">
+      <Filter>engine\assets</Filter>
+    </ClInclude>
+    <ClInclude Include="game.h">
+      <Filter>application</Filter>
+    </ClInclude>
+    <ClInclude Include="game_settings.h">
+      <Filter>application</Filter>
+    </ClInclude>
+    <ClInclude Include="graphics_settings.h">
+      <Filter>application</Filter>
+    </ClInclude>
+    <ClInclude Include="helbreath_game.h">
+      <Filter>helbreath</Filter>
+    </ClInclude>
+    <ClInclude Include="in_game_screen.h">
+      <Filter>helbreath\screens</Filter>
+    </ClInclude>
+    <ClInclude Include="light_controller.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="light_emitters.h">
+      <Filter>helbreath\world</Filter>
+    </ClInclude>
+    <ClInclude Include="light_field.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="light_shaders.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="light_source.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="loading_screen.h">
+      <Filter>helbreath\screens</Filter>
+    </ClInclude>
+    <ClInclude Include="login_screen.h">
+      <Filter>helbreath\screens</Filter>
+    </ClInclude>
+    <ClInclude Include="main_menu_screen.h">
+      <Filter>helbreath\screens</Filter>
+    </ClInclude>
+    <ClInclude Include="minimap.h">
+      <Filter>helbreath\hud</Filter>
+    </ClInclude>
+    <ClInclude Include="minimap_dialog.h">
+      <Filter>helbreath\dialogs</Filter>
+    </ClInclude>
+    <ClInclude Include="object_shadow_table.h">
+      <Filter>helbreath\entities</Filter>
+    </ClInclude>
+    <ClInclude Include="ogg_decode.h">
+      <Filter>engine\audio</Filter>
+    </ClInclude>
+    <ClInclude Include="overlay.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="renderer.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="screen.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="screen_manager.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="say_bubbles.h">
+      <Filter>helbreath\hud</Filter>
+    </ClInclude>
+    <ClInclude Include="sdl_renderer.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="server_request.h">
+      <Filter>helbreath\net</Filter>
+    </ClInclude>
+    <ClInclude Include="shadow.h">
+      <Filter>helbreath\entities</Filter>
+    </ClInclude>
+    <ClInclude Include="status_icon_bar.h">
+      <Filter>helbreath\hud</Filter>
+    </ClInclude>
+    <ClInclude Include="status_overlays.h">
+      <Filter>helbreath\hud</Filter>
+    </ClInclude>
+    <ClInclude Include="settings_catalog.h">
+      <Filter>application</Filter>
+    </ClInclude>
+    <ClInclude Include="settings_controls.h">
+      <Filter>engine\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="sound_bindings.h">
+      <Filter>engine\audio</Filter>
+    </ClInclude>
+    <ClInclude Include="sound_catalog.h">
+      <Filter>engine\audio</Filter>
+    </ClInclude>
+    <ClInclude Include="sound_manager.h">
+      <Filter>engine\audio</Filter>
+    </ClInclude>
+    <ClInclude Include="sound_settings.h">
+      <Filter>application</Filter>
+    </ClInclude>
+    <ClInclude Include="splash_screen.h">
+      <Filter>helbreath\screens</Filter>
+    </ClInclude>
+    <ClInclude Include="sprite.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="sprite_collection.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="stb_config.h">
+      <Filter>engine\assets</Filter>
+    </ClInclude>
+    <ClInclude Include="tile_atlas.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="tile_sheet_set.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="tile_variant.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="window.h">
+      <Filter>window</Filter>
+    </ClInclude>
+    <ClInclude Include="world_connection.h">
+      <Filter>helbreath\net</Filter>
+    </ClInclude>
+  </ItemGroup>
+</Project>

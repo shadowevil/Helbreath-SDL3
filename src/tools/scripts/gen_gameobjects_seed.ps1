@@ -16,7 +16,7 @@
 
 param(
 	# The placement sidecars + object registry are pipeline/analysis data (NOT deployed): they
-	# live under reference/analysis/map_data. The seed is server data: it lands in stage/server/db.
+	# live under working/reference/analysis/map_data. The seed is server data: it lands in stage/server/db.
 	[string]$DataDir,
 	[string]$OutFile
 )

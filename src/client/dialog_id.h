@@ -6,74 +6,74 @@
 namespace hb::client
 {
 
-// Every dialog the game can show, named once. The dialog_manager registry is keyed on this, so this closed
-// list IS the set of registerable windows (a new window adds a value here, and must be registered before it
-// can be opened). Each dialog carries its value as its identity; the manager opens / finds / closes by it -
-// no magic id strings, no drift between a registry key and a dialog's own id. `settings_confirm` is the
-// spawned confirm-revert modal: never registry-opened, but it still needs an identity for find / close.
-enum class dialog_id : std::uint8_t
-{
-	inventory,
-	character_sheet,
-	minimap,
-	big_map,
-	settings,
-	settings_confirm,
-	entering,       // the connecting/entering-world popup (spawned modal, not registry-opened)
-	drop_confirm,   // "drop this item?" confirmation modal (Yes/No + don't-ask-again)
-	quantity,       // "how many?" amount picker modal (numeric field + -/+ steppers): drop / sell / transfer
-	revive,         // "You have died" window: a movable, non-closable prompt with the single Revive action
-	resurrect_offer, // "<caster> offers to raise you": the dead player's Yes/No, with its own lapse countdown
-	stat_allocate,  // the Level-Up window: stage stat-point spends from the unspent pool, then submit the batch
-	shop,           // the in-game Shop window (opened by the server's shop_open; tabs from the shop's capabilities)
-	shop_buy,       // dev harness: the shop window opened on its Buy tab (scrollable wares + the buy-back slot)
-	shop_sell,      // dev harness: the shop window opened on its Sell tab (drag a bag item in to sell)
-	shop_confirm,   // the shop's Yes/No confirm modal (sell / buy-back), spawned - never registry-opened
-	spell_book,     // dev preview: a scrollable list of the baked effects; click one to arm + cast it (design/effects.md)
-};
-
-// A short stable name for logs / diagnostics only - NOT user-facing text (that lives in lang.json).
-[[nodiscard]] constexpr std::string_view dialog_id_name(dialog_id id)
-{
-	switch (id)
+	// Every dialog the game can show, named once. The dialog_manager registry is keyed on this, so this closed
+	// list IS the set of registerable windows (a new window adds a value here, and must be registered before it
+	// can be opened). Each dialog carries its value as its identity; the manager opens / finds / closes by it -
+	// no magic id strings, no drift between a registry key and a dialog's own id. `settings_confirm` is the
+	// spawned confirm-revert modal: never registry-opened, but it still needs an identity for find / close.
+	enum class dialog_id : std::uint8_t
 	{
-	case dialog_id::inventory:
-		return "inventory";
-	case dialog_id::character_sheet:
-		return "character_sheet";
-	case dialog_id::minimap:
-		return "minimap";
-	case dialog_id::big_map:
-		return "big_map";
-	case dialog_id::settings:
-		return "settings";
-	case dialog_id::settings_confirm:
-		return "settings_confirm";
-	case dialog_id::entering:
-		return "entering";
-	case dialog_id::drop_confirm:
-		return "drop_confirm";
-	case dialog_id::quantity:
-		return "quantity";
-	case dialog_id::revive:
-		return "revive";
-	case dialog_id::resurrect_offer:
-		return "resurrect_offer";
-	case dialog_id::stat_allocate:
-		return "stat_allocate";
-	case dialog_id::shop:
-		return "shop";
-	case dialog_id::shop_buy:
-		return "shop_buy";
-	case dialog_id::shop_sell:
-		return "shop_sell";
-	case dialog_id::shop_confirm:
-		return "shop_confirm";
-	case dialog_id::spell_book:
-		return "spell_book";
-	default:
-		return "unknown";
+		inventory,
+		character_sheet,
+		minimap,
+		big_map,
+		settings,
+		settings_confirm,
+		entering,       // the connecting/entering-world popup (spawned modal, not registry-opened)
+		drop_confirm,   // "drop this item?" confirmation modal (Yes/No + don't-ask-again)
+		quantity,       // "how many?" amount picker modal (numeric field + -/+ steppers): drop / sell / transfer
+		revive,         // "You have died" window: a movable, non-closable prompt with the single Revive action
+		resurrect_offer, // "<caster> offers to raise you": the dead player's Yes/No, with its own lapse countdown
+		stat_allocate,  // the Level-Up window: stage stat-point spends from the unspent pool, then submit the batch
+		shop,           // the in-game Shop window (opened by the server's shop_open; tabs from the shop's capabilities)
+		shop_buy,       // dev harness: the shop window opened on its Buy tab (scrollable wares + the buy-back slot)
+		shop_sell,      // dev harness: the shop window opened on its Sell tab (drag a bag item in to sell)
+		shop_confirm,   // the shop's Yes/No confirm modal (sell / buy-back), spawned - never registry-opened
+		spell_book,     // dev preview: a scrollable list of the baked effects; click one to arm + cast it (.claude/design/effects.md)
+	};
+
+	// A short stable name for logs / diagnostics only - NOT user-facing text (that lives in lang.json).
+	[[nodiscard]] constexpr std::string_view dialog_id_name(dialog_id id)
+	{
+		switch (id)
+		{
+		case dialog_id::inventory:
+			return "inventory";
+		case dialog_id::character_sheet:
+			return "character_sheet";
+		case dialog_id::minimap:
+			return "minimap";
+		case dialog_id::big_map:
+			return "big_map";
+		case dialog_id::settings:
+			return "settings";
+		case dialog_id::settings_confirm:
+			return "settings_confirm";
+		case dialog_id::entering:
+			return "entering";
+		case dialog_id::drop_confirm:
+			return "drop_confirm";
+		case dialog_id::quantity:
+			return "quantity";
+		case dialog_id::revive:
+			return "revive";
+		case dialog_id::resurrect_offer:
+			return "resurrect_offer";
+		case dialog_id::stat_allocate:
+			return "stat_allocate";
+		case dialog_id::shop:
+			return "shop";
+		case dialog_id::shop_buy:
+			return "shop_buy";
+		case dialog_id::shop_sell:
+			return "shop_sell";
+		case dialog_id::shop_confirm:
+			return "shop_confirm";
+		case dialog_id::spell_book:
+			return "spell_book";
+		default:
+			return "unknown";
+		}
 	}
-}
 
 } // namespace hb::client

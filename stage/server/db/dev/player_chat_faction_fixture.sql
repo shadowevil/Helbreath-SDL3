@@ -32,7 +32,7 @@
 --
 --   Botfighter  faction 0  Traveler   UNTOUCHED - keeps its id, position, 9-item kit and its
 --                                     recall home on 'default' (where the test dummy is). Escape no
---                                     longer recalls - it only cancels (design/plans/spells.md 4.50
+--                                     longer recalls - it only cancels (.claude/design/plans/spells.md 4.50
 --                                     item 6) - so reaching it now takes casting the Recall spell,
 --                                     which player_recall_spell_fixture.sql grants Botfighter.
 --                                     Reads both faction channels, speaks on neither, and is the
@@ -45,7 +45,7 @@
 --   Sigrun      faction 3  Aresden    new - the cross-faction filter (must see neither Elvine) and
 --                                     the [Aresden] tag on the traveler's side.
 --
--- Corwin and Sigrun are the names design/plans/chat_system.md already uses in its "who sees what"
+-- Corwin and Sigrun are the names .claude/design/plans/completed/chat_system.md already uses in its "who sees what"
 -- table. Isolde is new; the plan's other example name (Halvard, a traveler) is not used, because
 -- Botfighter already fills that role and re-using the name for an Elvine would contradict the plan.
 -- Every other character in the database stays at faction 0, so travelers are not in short supply.
@@ -63,7 +63,7 @@
 -- re-asserted on each run, so a second run changes nothing and a run after a hand-edited row
 -- repairs the drift. It is a no-op if the 'botprobe' account is absent: on a fresh database, create
 -- account botprobe / botpass1 and character Botfighter through the client first
--- (claude_docs/agent_bridge_playbook.md), then run this.
+-- (.claude/docs/agent_bridge_playbook.md), then run this.
 --
 -- New characters are minted exactly as the login server mints them (accounts.cpp): the stat block
 -- sums to character_stat_creation_sum (seven stats at base 10 plus the 10 creation points, spent
@@ -75,7 +75,7 @@
 -- direction 4 - the identical row create-character writes. The three enter on 'default' rather than
 -- beside Botfighter, and used to be moved to their own faction-home town by pressing Escape - worth
 -- watching, since both 'aresden' and 'elvine' are active maps, so it resolved for real. Escape no
--- longer recalls (it only cancels, design/plans/spells.md 4.50 item 6); none of the three knows the
+-- longer recalls (it only cancels, .claude/design/plans/spells.md 4.50 item 6); none of the three knows the
 -- Recall spell that replaced it, so re-homing them today needs either casting Recall after granting
 -- it (see player_recall_spell_fixture.sql) or a direct position UPDATE, as the sync fixture's
 -- RE-PARK block does for SyncProbe1..6.

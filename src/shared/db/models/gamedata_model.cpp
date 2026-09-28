@@ -17,102 +17,102 @@
 namespace hb::shared::db::models
 {
 
-namespace
-{
-
-schemata::Model build()
-{
-	schemata::Model model;
-	declare_collations(model);
-
+	namespace
 	{
-		table_builder t("buyback_history");
-		t.integer("id").key().rowid();
-		t.integer("account_id");
-		t.integer("character_id");
-		t.integer("item_id");
-		t.integer("quantity").defaults("1");
-		t.integer("sale_value");
-		// NULL = never initialised, which reads as full. Was -1 standing in for that.
-		t.integer("current_durability").null();
-		// Unix seconds.
-		t.integer("sold_at");
-		t.index("idx_buyback_history_character", {"account_id", "character_id"});
-		model.add_table(t.take());
-	}
 
+		schemata::Model build()
+		{
+			schemata::Model model;
+			declare_collations(model);
+
+			{
+				table_builder t("buyback_history");
+				t.integer("id").key().rowid();
+				t.integer("account_id");
+				t.integer("character_id");
+				t.integer("item_id");
+				t.integer("quantity").defaults("1");
+				t.integer("sale_value");
+				// NULL = never initialised, which reads as full. Was -1 standing in for that.
+				t.integer("current_durability").null();
+				// Unix seconds.
+				t.integer("sold_at");
+				t.index("idx_buyback_history_character", {"account_id", "character_id"});
+				model.add_table(t.take());
+			}
+
+			{
+				table_builder t("ground_items");
+				t.integer("ground_instance_id").key().rowid();
+				t.integer("item_id");
+				t.text("map").nocase();
+				t.integer("x");
+				t.integer("y");
+				t.integer("z").defaults("0");
+				t.integer("quantity").defaults("1");
+				// The character whose drop this is and who alone may pick it up until owner_protect_until, or
+				// NULL for an item anyone may take. Replaces owner_id, where 0 stood in for "nobody".
+				t.integer("owner_character_id").null();
+				// Unix seconds, all three. owner_protect_until is NULL exactly when there is no owner.
+				t.integer("dropped_at");
+				t.integer("despawn_at");
+				t.integer("owner_protect_until").null();
+				t.integer("usage_count").defaults("0");
+				// NULL = never initialised, which reads as full. Was -1 standing in for that.
+				t.integer("current_durability").null();
+				t.table_check("ck_ground_items_owner_has_protection",
+				              "(owner_character_id IS NULL) = (owner_protect_until IS NULL)");
+				model.add_table(t.take());
+			}
+
+			model.add_table(schema_migrations_table());
+			model.add_table(data_migration_checksums_table());
+
+			{
+				table_builder t("sky_state");
+				t.text("map").key().nocase();
+				t.real("clouds");
+				t.real("weather");
+				t.real("clouds_goal");
+				t.real("weather_goal");
+				model.add_table(t.take());
+			}
+
+			{
+				table_builder t("spawned_creatures");
+				t.integer("guid").key().rowid();
+				t.integer("spawn_id");
+				t.integer("creature_id");
+				t.text("map").nocase();
+				t.integer("x");
+				t.integer("y");
+				t.integer("direction");
+				t.integer("max_hp");
+				t.integer("current_hp");
+				t.integer("max_mp").defaults("0");
+				t.integer("current_mp").defaults("0");
+				t.integer("defense").defaults("0");
+				t.integer("dead").defaults("0").flag();
+				model.add_table(t.take());
+			}
+
+			{
+				table_builder t("world_clock_state");
+				// One row, ever: the world has one clock.
+				t.integer("id").key().rowid().check("id = 1");
+				t.real("time01");
+				model.add_table(t.take());
+			}
+
+			return model;
+		}
+
+	} // namespace
+
+	const schemata::Model& gamedata_model()
 	{
-		table_builder t("ground_items");
-		t.integer("ground_instance_id").key().rowid();
-		t.integer("item_id");
-		t.text("map").nocase();
-		t.integer("x");
-		t.integer("y");
-		t.integer("z").defaults("0");
-		t.integer("quantity").defaults("1");
-		// The character whose drop this is and who alone may pick it up until owner_protect_until, or
-		// NULL for an item anyone may take. Replaces owner_id, where 0 stood in for "nobody".
-		t.integer("owner_character_id").null();
-		// Unix seconds, all three. owner_protect_until is NULL exactly when there is no owner.
-		t.integer("dropped_at");
-		t.integer("despawn_at");
-		t.integer("owner_protect_until").null();
-		t.integer("usage_count").defaults("0");
-		// NULL = never initialised, which reads as full. Was -1 standing in for that.
-		t.integer("current_durability").null();
-		t.table_check("ck_ground_items_owner_has_protection",
-		              "(owner_character_id IS NULL) = (owner_protect_until IS NULL)");
-		model.add_table(t.take());
+		static const schemata::Model model = build();
+		return model;
 	}
-
-	model.add_table(schema_migrations_table());
-	model.add_table(data_migration_checksums_table());
-
-	{
-		table_builder t("sky_state");
-		t.text("map").key().nocase();
-		t.real("clouds");
-		t.real("weather");
-		t.real("clouds_goal");
-		t.real("weather_goal");
-		model.add_table(t.take());
-	}
-
-	{
-		table_builder t("spawned_creatures");
-		t.integer("guid").key().rowid();
-		t.integer("spawn_id");
-		t.integer("creature_id");
-		t.text("map").nocase();
-		t.integer("x");
-		t.integer("y");
-		t.integer("direction");
-		t.integer("max_hp");
-		t.integer("current_hp");
-		t.integer("max_mp").defaults("0");
-		t.integer("current_mp").defaults("0");
-		t.integer("defense").defaults("0");
-		t.integer("dead").defaults("0").flag();
-		model.add_table(t.take());
-	}
-
-	{
-		table_builder t("world_clock_state");
-		// One row, ever: the world has one clock.
-		t.integer("id").key().rowid().check("id = 1");
-		t.real("time01");
-		model.add_table(t.take());
-	}
-
-	return model;
-}
-
-} // namespace
-
-const schemata::Model& gamedata_model()
-{
-	static const schemata::Model model = build();
-	return model;
-}
 
 } // namespace hb::shared::db::models

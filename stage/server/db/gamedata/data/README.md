@@ -15,7 +15,7 @@ keep old values under new meanings.
 What WOULD go in here is a migration a schema differ cannot work out on its own - a backfill after a
 column changes meaning, a rename, a one-off correction to existing rows. Name it
 `NNNN_<snake_case_description>.sql` with the next unused number, give it a `-- release:` header line,
-and never edit or delete it once it has shipped (`claude_docs/team_workflow.md`, migration
+and never edit or delete it once it has shipped (`.claude/docs/team_workflow.md`, migration
 authoring).
 
 The `.sql` files in the directory ABOVE this one are the retired legacy chain. They are history:
