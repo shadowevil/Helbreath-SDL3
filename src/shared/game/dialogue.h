@@ -10,16 +10,21 @@ namespace hb::shared::game
 // are authored in world.db (npc_offerings.kind / npc_talk_choices.action) and ride the cache blob, so
 // they are STABLE - never renumber.
 
-// What an NPC's top-level offering button does. Only `talk` is functional in this slice; the other
-// kinds are reserved rows the later shop/quest/repair slices will light up (new kinds = new values).
+// What an NPC's top-level offering button does. talk, shop and spell_shop are functional; quest and
+// repair are reserved rows a later slice will light up (new kinds = new values).
+//
+// EACH FUNCTIONAL KIND HAS ITS OWN TYPED KEY in world.db npc_offerings (standards wave, 2026-09-16):
+// talk -> talk_node_id (npc_talk_nodes.id), shop -> shop_id (shops.id), spell_shop -> spell_shop_id
+// (spell_shops.id). Exactly the column matching `kind` may be set and the other two are NULL; quest and
+// repair set none. The cache wire still carries ONE ref_id, derived from the matching column.
 enum class offering_kind : std::uint8_t
 {
 	talk = 1,
 	shop = 2,
 	quest = 3,
 	repair = 4,
-	// the Wizard Tower magic shop (design/plans/completed/magic-shop.md sect. 6): ref_id names world.db spell_shops.id,
-	// and the client opens it with spell_shop_open_request, never through the item shop's path
+	// the Wizard Tower magic shop (design/plans/completed/magic-shop.md sect. 6): spell_shop_id names world.db
+	// spell_shops.id, and the client opens it with spell_shop_open_request, never through the item shop's path
 	spell_shop = 5,
 };
 

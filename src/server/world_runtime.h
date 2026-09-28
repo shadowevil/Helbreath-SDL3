@@ -25,7 +25,9 @@
 #include "shared/net/tcp_socket.h"
 #include "shared/util/claude_testing.h"
 #include "shared/util/rng.h"
+#include "shared/util/unix_time.h"
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -291,9 +293,11 @@ private:
 		// its vanish carries a REASON, so a stale id from the old map would eventually be reported to the
 		// client as `expired` and play a death animation for a fire on a map the player has left.
 		std::vector<std::uint32_t> known_field_cell_ids;
-		// per-effect use cooldown: effect_id -> the earliest UTC epoch ms it may fire again. The cooldown is a
-		// property of the EFFECT (item_effects.cooldown_ms), so all items running the same effect share one gate.
-		std::unordered_map<int, std::int64_t> effect_cooldown_until;
+		// per-effect use cooldown: effect_id -> the earliest wall-clock millisecond it may fire again. The
+		// cooldown is a property of the EFFECT (item_effects.cooldown_ms), so all items running the same effect
+		// share one gate. IN MEMORY ONLY - the one place a millisecond wall clock survives the standards wave
+		// (shared/util/unix_time.h); nothing here is ever persisted.
+		std::unordered_map<int, hb::shared::util::unix_millis> effect_cooldown_until_ms;
 		// live NPC conversation (design/plans/npc-dialogue.md) - transient, NEVER persisted: the creature guid
 		// the player is talking to (0 = none) and where the conversation stands (0 = the offering menu, else
 		// the current talk node id). One conversation at a time; auto-ended by movement out of range, combat,
@@ -392,8 +396,13 @@ private:
 	};
 
 	// A live item lying on a world tile (gamedata.db ground_items). A tile holds a stack ordered by z; the
-	// top (highest z) is the only one rendered and the only one a pickup takes. owner_id is the owning
-	// character id (0 = free-for-all); before owner_protect_until only the owner may pick it up.
+	// top (highest z) is the only one rendered and the only one a pickup takes.
+	//
+	// OWNERSHIP IS A CHARACTER, NOT AN OBJECT (standards wave, 2026-09-16). It used to be the dropper's
+	// runtime OBJECT id - persisted as such, so after a restart it named whoever happened to receive that
+	// object id next. It is now the owning CHARACTER id, which survives a restart and a relog; the wire's
+	// owner_id (an object id) is resolved from it at send time. owner_character_id and owner_protect_until
+	// are set together or not at all, exactly as the gamedata.db row enforces: no owner means free for all.
 	struct ground_item
 	{
 		std::uint32_t instance_id = 0; // ground_instance_id (durable + wire id)
@@ -405,12 +414,42 @@ private:
 		int y = 0;
 		int z = 0;
 		int quantity = 1;
-		int current_durability = -1;   // the dropped instance's wear, restored on pickup (-1 = full/unknown)
-		std::int64_t owner_id = 0;            // owning character id (0 = free-for-all)
-		std::int64_t dropped_at = 0;          // UTC epoch ms
-		std::int64_t despawn_at = 0;          // UTC epoch ms (dropped_at + lifetime)
-		std::int64_t owner_protect_until = 0; // UTC epoch ms; before it, only owner_id may pick up
+		// the dropped instance's wear, restored on pickup; nullopt (NULL) = never initialised, enters at full
+		std::optional<int> current_durability;
+		std::optional<std::int64_t> owner_character_id;                   // player.db characters(id); nullopt = free
+		hb::shared::util::unix_seconds dropped_at{};                       // floored
+		hb::shared::util::unix_seconds despawn_at{};                       // dropped + lifetime, ceiled
+		std::optional<hb::shared::util::unix_seconds> owner_protect_until; // dropped + owner window, ceiled;
+		                                                                  // set exactly when there is an owner
 	};
+
+	// The three stored instants of a fresh drop, from one wall-clock reading. dropped_at floors; both
+	// deadlines ceil (unix_time.h deadline_after), so neither window is ever shorter than configured.
+	// `owned` = false yields no protect deadline at all. PURE and static for self_test_ground_item_windows.
+	struct ground_item_windows
+	{
+		hb::shared::util::unix_seconds dropped_at{};
+		hb::shared::util::unix_seconds despawn_at{};
+		std::optional<hb::shared::util::unix_seconds> owner_protect_until;
+	};
+	[[nodiscard]] static ground_item_windows ground_windows_for(hb::shared::util::unix_millis now,
+	                                                            std::chrono::milliseconds lifetime,
+	                                                            std::chrono::milliseconds owner_protect,
+	                                                            bool owned);
+	// THE LOAD-TIME CLAMP: a resumed item's deadlines are pulled back to no later than "now plus the
+	// configured window", so a config that shrank a window, or a system clock that moved backwards while the
+	// server was down, cannot leave an item unpickable or undespawnable for longer than one fresh drop would
+	// be. Deadlines already inside the window are left exactly as stored. Returns whether anything moved.
+	// PURE and static for self_test_ground_item_windows.
+	[[nodiscard]] static bool clamp_ground_windows(ground_item& item, hb::shared::util::unix_millis now,
+	                                               std::chrono::milliseconds lifetime,
+	                                               std::chrono::milliseconds owner_protect);
+	// WHAT THE WORLD TELLS THE LOGIN SERVER about one character (character_presence_request). An entered
+	// session wins over a reservation: both can hold for the instant between a claim and the erase of the
+	// pending entry, and "in the world" is the stronger refusal. PURE and static for
+	// self_test_character_presence.
+	[[nodiscard]] static hb::shared::net::character_presence presence_verdict(bool entered_session,
+	                                                                          bool pending_reservation);
 
 	// --- A PLACED GROUND FIELD (design/plans/ground_fields.md 3) ---
 	//
@@ -625,6 +664,11 @@ private:
 	void service_peers(double now);
 	void dispatch_peer(hb::shared::net::connection& peer, const hb::shared::net::message& received,
 	                   double now);
+	// Answers the login server's delete guard from memory: is this character entered, or reserved and not
+	// yet claimed? Never reads a database. The account id is logged, not matched - a character is present
+	// or not whoever asks, and the login server has already proved ownership before it asks.
+	[[nodiscard]] hb::shared::net::character_presence_response handle_character_presence(
+		const hb::shared::net::character_presence_request& request) const;
 
 	// Accepts up to max_accepts_per_tick new game connections and stamps each session's fixed pre-entry
 	// deadline (client_session::accepted_at_seconds) with m_now_seconds - accept_clients cannot take `now`
@@ -801,7 +845,7 @@ private:
 	// decrements the stack and updates the row. Shared by the drop + sell handlers (each clamps its own take).
 	void keep_or_remove_owned_stack(client_session& session,
 	                                std::vector<hb::shared::net::inventory_item>::iterator found, int remaining,
-	                                std::int64_t now);
+	                                hb::shared::util::unix_seconds now);
 	// Persist a dragged item's new inventory-panel position: validate the guid is one this character owns
 	// (it must be in the session's loaded inventory), update its session copy + the player_items row. The
 	// position is free-floating layout, so the server stores it as given (the client keeps it in-bounds).
@@ -817,7 +861,7 @@ private:
 	void handle_unequip(client_session& session, const hb::shared::net::unequip_request& request);
 	// Use a consumable (double-clicked): validate it has an on_use effect, check the effect cooldown, run the
 	// effect, consume one usage, and re-send the inventory. `now` is the monotonic loop time (the effect
-	// runs through apply_health_delta, which is paced in it); the cooldown's own clock is UTC epoch ms.
+	// runs through apply_health_delta, which is paced in it); the cooldown's own clock is wall-clock ms, in memory.
 	void handle_use_item(client_session& session, const hb::shared::net::use_item_request& request,
 	                     double now);
 	// Run one item's use-effect on the user (dispatch on effect_id): heal rolls [value1, value2] and hands it
@@ -831,7 +875,7 @@ private:
 	// Spend one activation of an owned item: bump the per-instance usage_count and, once it reaches max_usage,
 	// destroy one unit (a stack loses one; the last unit's row + inventory entry are removed). Persists to db.
 	void consume_item_usage(client_session& session, hb::shared::net::inventory_item& item,
-	                        const item_definition& def, std::int64_t now);
+	                        const item_definition& def, hb::shared::util::unix_seconds now);
 	// Re-send the character's full owned-item snapshot (after an equip/unequip changes locations).
 	void send_inventory_snapshot(client_session& session);
 	// The player's VISIBLE worn set (display_id + slot for every equipped item) - what observers need to draw
@@ -959,8 +1003,12 @@ private:
 	// Returns the placed ground_instance_id, or 0 when the tile is already at per_tile_max - the caller
 	// decides what to say about that. It does NOT touch anyone's inventory: taking the item out of a bag
 	// (and the snapshots that follow) belongs to the caller, because a conjured item was never in one.
+	//
+	// `owner_character_id` is the dropper's CHARACTER id (nullopt = free for all, no protect window);
+	// `durability` nullopt stores NULL, meaning "enters at full" on pickup.
 	std::uint32_t spawn_ground_item(const std::string& map_name, int x, int y, const item_definition& def,
-	                                int quantity, int durability, std::uint32_t owner_object_id);
+	                                int quantity, std::optional<int> durability,
+	                                std::optional<std::int64_t> owner_character_id);
 	// Tell every observer that already knows this item that it vanished, and forget it from their sets.
 	void broadcast_ground_item_vanished(std::uint32_t instance_id);
 
@@ -1185,6 +1233,9 @@ private:
 	[[nodiscard]] npc* nearest_hostile_npc(const npc& subject, int radius);
 	// The entered session with this object id, or nullptr.
 	[[nodiscard]] client_session* find_session(std::uint32_t object_id);
+	// The entered session playing this CHARACTER, or nullptr (the character is offline). The bridge from a
+	// persisted character id to a runtime object id - a ground item's owner goes through it on every send.
+	[[nodiscard]] const client_session* find_session_by_character(std::int64_t character_id) const;
 	// The live creature with this object id (== its guid), or nullptr.
 	[[nodiscard]] npc* find_npc(std::uint32_t object_id);
 
@@ -2062,6 +2113,19 @@ public:
 	// for a spell that did nothing. Only the DECISION is driven here; what the creature does next
 	// (`returning` for a monster, `follow` for a pet) needs a world and is checked in play.
 	[[nodiscard]] static bool self_test_chase_drop_reasons();
+	// THE DELETE GUARD'S TWO WIRE MESSAGES AND ITS VERDICT (standards wave, 2026-09-16): the payload size of
+	// character_presence_request / _response, a round trip of each, a truncated message refused, the frozen
+	// ids 0x0103 / 0x0104 inside the inter-server block, the block's edges as is_interserver_message reads
+	// them, and presence_verdict's table - where the one row that matters is that an entered session wins
+	// over a reservation, because both can hold at once for the moment a claim is in flight.
+	[[nodiscard]] static bool self_test_character_presence();
+	// THE WHOLE-SECOND GROUND WINDOWS (standards wave, 2026-09-16). Every failure here is an item that
+	// despawns or unlocks a moment EARLY - the one direction a player can see - or a boot that trusts a
+	// deadline a smaller config or a moved clock has made absurd. Pinned: dropped_at floors, both deadlines
+	// ceil and so never undercut the configured length, an exact second is not pushed a second late, an
+	// unowned item carries no protect deadline at all, and the load-time clamp pulls a far deadline back to
+	// "now plus the configured window" while leaving an honest one untouched.
+	[[nodiscard]] static bool self_test_ground_item_windows();
 #endif
 
 private:
@@ -2627,7 +2691,7 @@ private:
 	// not enemy, within npc_interaction_range_tiles), roll a greeting, set the session's conversation to
 	// the offering menu, and reply npc_interact_open. Invalid requests are dropped silently (like combat).
 	void handle_npc_interact(client_session& session, const hb::shared::net::npc_interact_request& request);
-	// The player picked an offering button: only `talk` acts this slice (enter the tree at ref_id and
+	// The player picked an offering button: only `talk` acts this slice (enter the tree at talk_node_id and
 	// reply npc_talk_state); shop offerings arrive as shop_open_request instead (the client routes by
 	// kind); quest rows are accepted-but-inert until their slices land.
 	void handle_npc_offering(client_session& session, const hb::shared::net::npc_offering_request& request);
@@ -2645,7 +2709,7 @@ private:
 
 	// --- shops (design/plans/shop-dialog.md) ---
 	// The player picked a Shop offering inside an open interaction: validate exactly like a talk offering
-	// (same NPC, offering owned by it, kind shop), resolve ref_id -> the shop, and reply shop_open with
+	// (same NPC, offering owned by it, kind shop), resolve shop_id -> the shop, and reply shop_open with
 	// the capability flags + buyable stock + the character's buy-back pool. Sets session.shop_id.
 	void handle_shop_open(client_session& session, const hb::shared::net::shop_open_request& request);
 	// Buy N of a ware: the shop stocks it, it is buyable, the gold covers it, and the bag has room ->
@@ -2676,7 +2740,7 @@ private:
 
 	// --- the Wizard Tower magic shop (design/plans/completed/magic-shop.md sect. 8) ---
 	// The player picked a Spell Shop offering inside an open interaction: the offering is this NPC's and of
-	// kind spell_shop, the player is in range, ref_id names a loaded spell shop -> set session.spell_shop_id
+	// kind spell_shop, the player is in range, spell_shop_id names a loaded spell shop -> set session.spell_shop_id
 	// (closing any item shop) and reply spell_shop_open. Invalid requests are dropped silently.
 	void handle_spell_shop_open(client_session& session,
 	                            const hb::shared::net::spell_shop_open_request& request);
@@ -2706,7 +2770,7 @@ private:
 	                                                                          std::int64_t amount) const;
 	// Write a planned debit to player.db alone. Attempts every step; false when any write failed or touched
 	// no row, so a transacted caller can roll the whole debit back.
-	[[nodiscard]] bool write_gold_debit(const std::vector<gold_debit_step>& plan, std::int64_t now);
+	[[nodiscard]] bool write_gold_debit(const std::vector<gold_debit_step>& plan, hb::shared::util::unix_seconds now);
 	// Apply a planned debit to the session's in-memory inventory (call only once it is persisted).
 	void apply_gold_debit(client_session& session, const std::vector<gold_debit_step>& plan);
 	// Add `amount` gold to the character's bag (merged into an existing stack, or minted).

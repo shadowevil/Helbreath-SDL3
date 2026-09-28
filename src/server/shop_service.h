@@ -10,7 +10,7 @@ namespace hb::server
 {
 
 // One shop's capability set (world.db shops): which of the Buy / Sell / Repair tabs it offers. An NPC
-// links to a shop through an npc_offerings row with kind = offering_kind::shop and ref_id = this id.
+// links to a shop through an npc_offerings row with kind = offering_kind::shop and shop_id = this id.
 struct shop_definition
 {
 	int id = 0;

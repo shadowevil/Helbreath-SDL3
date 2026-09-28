@@ -29,6 +29,7 @@
   <Import Project="$(SolutionDir)src\props\common.props" />
   <Import Project="$(SolutionDir)external\nlohmann_json\nlohmann_json.props" />
   <Import Project="$(SolutionDir)external\sqlite\sqlite.props" />
+  <Import Project="$(SolutionDir)external\schemata\schemata.props" />
   <Import Project="$(SolutionDir)external\stb\stb.props" />
   <ItemDefinitionGroup>
     <ClCompile>
@@ -39,6 +40,9 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="db\database.cpp" />
+    <ClCompile Include="db\models\gamedata_model.cpp" />
+    <ClCompile Include="db\models\player_model.cpp" />
+    <ClCompile Include="db\models\world_model.cpp" />
     <ClCompile Include="db\schemas.cpp" />
     <ClCompile Include="game\entity.cpp" />
     <ClCompile Include="game\entity_registry.cpp" />
@@ -85,6 +89,7 @@
   <ItemGroup>
     <ClInclude Include="db\cell_readers.h" />
     <ClInclude Include="db\database.h" />
+    <ClInclude Include="db\models\models.h" />
     <ClInclude Include="db\schemas.h" />
     <ClInclude Include="game\amphis.h" />
     <ClInclude Include="game\animation.h" />
@@ -126,6 +131,7 @@
     <ClInclude Include="util\precise_sleep.h" />
     <ClInclude Include="util\rng.h" />
     <ClInclude Include="util\self_test.h" />
+    <ClInclude Include="util\unix_time.h" />
     <ClInclude Include="util\version.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

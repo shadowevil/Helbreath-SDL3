@@ -1,11 +1,10 @@
 -- player.db DEV FIXTURE - grants the Recall spell to one botprobe test character. NOT A MIGRATION.
 --
--- This file lives in stage/server/db/dev/, which is not one of the three migration directories
--- (player/, world/, gamedata/). database::apply_migrations (shared/db/database.cpp) is handed ONE
--- named directory, <assets_dir>/db/<database>/, and iterates only that; the only names ever passed
--- are "player", "gamedata" and "world" (server/app.cpp:263, loginserver/app.cpp:232). db/dev/ is
--- therefore never scanned, never checksummed and never reaches schema_migrations. It has no NNNN
--- number and takes no `-- release:` header for the same reason. Authored against sql_release
+-- This file lives in stage/server/db/dev/, which is not a data-migration directory. database::open
+-- (shared/db/database.cpp) runs only <assets_dir>/db/<database>/data/ (db::migrations_dir), and
+-- only for the three databases the servers name, so db/dev/ is never scanned, never checksummed and
+-- never recorded. It has no NNNN number and takes no
+-- `-- release:` header for the same reason. Authored against sql_release
 -- 0.1.2-alpha. It is run BY HAND; the command is at the bottom of this header.
 --
 -- WHY IT EXISTS
@@ -81,7 +80,8 @@
 --     c.execute('PRAGMA busy_timeout = 30000'); c.execute('PRAGMA foreign_keys = ON'); \
 --     c.executescript('BEGIN IMMEDIATE;'+s+';COMMIT;'); c.close()"
 -- The runner supplies the transaction, the busy timeout (the servers hold the database open in WAL
--- mode) and foreign_keys = ON, which character_spells' account_id / character_id references rely on.
+-- mode) and foreign_keys = ON, which character_spells' account_id reference and its
+-- (character_id, account_id) key into characters rely on.
 --
 -- AND VERIFY IT - one line, works in either shell. Expect exactly one row, Botfighter/recall:
 --   python -c "import sqlite3; c=sqlite3.connect('bin/server/data/player.db'); print(*c.execute('''SELECT ch.name, cs.internal_spell_name, ch.intelligence FROM character_spells cs JOIN characters ch ON ch.id = cs.character_id WHERE cs.internal_spell_name = 'recall' AND ch.name = 'Botfighter'''), sep=chr(10))"

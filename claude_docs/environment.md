@@ -29,7 +29,7 @@ props through `$(SolutionDir)`, which only the `.slnx` supplies, so a bare `clie
 with MSB4019. Pass it explicitly, trailing backslash included:
 
 ```
-& "C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe" src\client\client.vcxproj /p:Configuration=Debug /p:Platform=x64 /p:SolutionDir=C:\Users\ShadowEvil\source\repos4\Helbreath\ /m /v:minimal /nologo
+& "C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe" src\client\client.vcxproj /p:Configuration=Debug /p:Platform=x64 /p:SolutionDir=C:\Users\ShadowEvil\source\Helbreath-SDL\Helbreath\ /m /v:minimal /nologo
 ```
 
 **Every build stamps itself.** `shared.vcxproj`'s `GenerateBuildId` target runs

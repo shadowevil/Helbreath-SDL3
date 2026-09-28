@@ -7,6 +7,7 @@
 #include "leveling.h"
 #include "map_service.h"
 #include "pending_entries.h"
+#include "reference_sweep.h"
 #include "shop_service.h"
 #include "spell_service.h"
 #include "spell_shop_service.h"
@@ -27,6 +28,7 @@
 
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -613,6 +615,19 @@ bool run_self_test(const map_service& maps, const spell_service& spells)
 	check(hb::shared::net::cache_service::self_test_spell_tooltip_projection(),
 	      "spell tooltip projection, the field payload hop and the blob round trip");
 
+	// THE BOOT REFERENCE SWEEP'S POLICY TABLE (standards wave, 2026-09-16). The sweep itself ran just before
+	// this, in dry-run, against the real databases - that proves it reads the schema. This proves it DECIDES
+	// right, and its worst failures are silent: a player.db report that became a delete loses a character's
+	// property with nothing on screen to say so.
+	check(self_test_reference_sweep_classifier(), "boot reference sweep classifier table");
+
+	// THE DELETE GUARD (standards wave): the two inter-server messages, the block a client may never send
+	// into, and the in-world / entering / absent verdict.
+	check(world_runtime::self_test_character_presence(), "character presence query: wire, id block and verdict");
+
+	// THE WHOLE-SECOND GROUND WINDOWS (standards wave): floors, ceilings and the load-time clamp.
+	check(world_runtime::self_test_ground_item_windows(), "ground item whole-second windows and load clamp");
+
 	log::info("world self-test {}", check.ok() ? "PASSED" : "FAILED");
 	return check.ok();
 }
@@ -628,6 +643,22 @@ int run(int argc, char** argv)
 	// The databases are versioned apart from the servers (claude_docs/versioning/release_versioning.md),
 	// so the release the shipped migrations belong to is worth stating alongside.
 	log::info("database release {}", hb::shared::release_version(hb::shared::component::sql));
+
+	// "--allow-destructive-schema": let THIS boot apply a schema change that can lose data, to the three
+	// databases this process owns (standards wave, 2026-09-16). An OPERATOR flag, not a test hook, so it is
+	// parsed in every build - and it is not a bypass: the facade honours it in the DEV environment only and
+	// takes its own backup of each file before it applies anything (shared/db/database.h,
+	// schema_change_policy). It combines with --self-test, which opens all three databases and exits, so the
+	// one-time migration run is `worldserver.exe --allow-destructive-schema --self-test`. The login server
+	// has no such flag and the dev supervisor never passes this one.
+	bool allow_destructive_schema = false;
+	for (int i = 1; i < argc; ++i)
+	{
+		if (std::string_view(argv[i]) == "--allow-destructive-schema")
+		{
+			allow_destructive_schema = true;
+		}
+	}
 
 	// "--run-seconds <n>": exit after n seconds. "--self-test": run the in-process spawn /
 	// reservation checks and exit. Both are test/automation only.
@@ -647,8 +678,6 @@ int run(int argc, char** argv)
 		}
 	}
 #else
-	static_cast<void>(argc);
-	static_cast<void>(argv);
 	static_cast<void>(self_test);
 #endif
 
@@ -656,15 +685,44 @@ int run(int argc, char** argv)
 	const nlohmann::json& databases = config.at("databases");
 	const std::filesystem::path assets_dir = config.value("assets_dir", std::string("."));
 
+	// THE WORLD SERVER IS THE MIGRATION AUTHORITY FOR ALL THREE DATABASES: every open below names a
+	// schema_kind AND a non-empty data migrations directory, which together say "apply this kind's
+	// ensure_schema, then run the data migrations in here". The C++ schema models are compiled into this
+	// binary, so structure and server can no longer drift apart; the .sql files left are data only.
+	//
+	// TWO AUTHORITIES FOR player.db, AND THE COLD-START RACE IS SCHEMATA'S TO LOSE, NOT OURS. The login
+	// server opens player.db as an authority too (loginserver/app.cpp), so a cold start of the pair has both
+	// processes creating one schema at once. schemata handles it: on SQLite ensure_schema opens a BEGIN
+	// IMMEDIATE BEFORE it reads anything and re-checks the fingerprint inside that lock, so the second
+	// process reads a schema that already exists rather than computing a duplicate CREATE TABLE; migrate()
+	// takes the same one-transaction-is-also-the-mutual-exclusion route. This supersedes the old
+	// "warm up single-threaded before starting the pair" workaround for schema creation.
+	//
+	// WHAT IS LOAD-BEARING HERE IS THE WORK DISTRIBUTION, so do not change it casually: the loser of the
+	// lock waits up to the schemata busy timeout (5000 ms by default) and then raises lock_timeout. That is
+	// safe for player.db because player.db is the SMALL one - a handful of tables, no seed - and finishes far
+	// inside the budget. world.db, which carries the 53k-row seed that could plausibly exceed it, has exactly
+	// ONE authority: this process. Giving world.db a second authority means re-checking that timeout first.
+	//
+	// THE DESTRUCTIVE OPT-IN APPLIES TO ALL THREE OPENS, because all three are databases this process is the
+	// authority for. It is still only a request: the facade refuses it outside DEV.
+	const hb::shared::db::schema_change_policy schema_policy =
+		allow_destructive_schema ? hb::shared::db::schema_change_policy::allow_destructive_dev_only
+		                         : hb::shared::db::schema_change_policy::refuse_destructive;
+	if (allow_destructive_schema)
+	{
+		log::warning("--allow-destructive-schema: this boot may apply schema changes that lose data "
+		             "(DEV only; each database is backed up before any is applied)");
+	}
 	hb::shared::db::database player;
 	hb::shared::db::database gamedata;
 	hb::shared::db::database world;
-	if (!player.open(databases.at("player").get<std::string>(),
-	                 hb::shared::db::migrations_dir(assets_dir, "player")) ||
-	    !gamedata.open(databases.at("gamedata").get<std::string>(),
-	                   hb::shared::db::migrations_dir(assets_dir, "gamedata")) ||
-	    !world.open(databases.at("world").get<std::string>(),
-	                hb::shared::db::migrations_dir(assets_dir, "world")))
+	if (!player.open(databases.at("player").get<std::string>(), hb::shared::db::schema_kind::player,
+	                 hb::shared::db::migrations_dir(assets_dir, "player"), schema_policy) ||
+	    !gamedata.open(databases.at("gamedata").get<std::string>(), hb::shared::db::schema_kind::gamedata,
+	                   hb::shared::db::migrations_dir(assets_dir, "gamedata"), schema_policy) ||
+	    !world.open(databases.at("world").get<std::string>(), hb::shared::db::schema_kind::world,
+	                hb::shared::db::migrations_dir(assets_dir, "world"), schema_policy))
 	{
 		return 1;
 	}
@@ -738,12 +796,22 @@ int run(int argc, char** argv)
 		log::warning("starting map '{}' has no valid initial spawn", hb::shared::game::starting_map_name);
 	}
 
+	// THE BOOT REFERENCE SWEEP (reference_sweep.h): every cross-database reference, resolved once, AFTER the
+	// content services have loaded and BEFORE a socket opens, a creature is resumed or a ground item is
+	// loaded - so nothing downstream meets a dangling row. A self-test boot runs it as a DRY RUN: it reads the
+	// real schema and logs its cost, and writes nothing to the databases the self-test was pointed at.
 #ifdef DEF_CLAUDE_TESTING
 	if (self_test)
 	{
-		return run_self_test(maps, spells) ? 0 : 1;
+		const bool swept = run_reference_sweep(player, gamedata, world, sweep_mode::dry_run);
+		const bool passed = run_self_test(maps, spells);
+		return swept && passed ? 0 : 1;
 	}
 #endif
+	if (!run_reference_sweep(player, gamedata, world, sweep_mode::apply))
+	{
+		return 1;
+	}
 
 	if (!hb::shared::net::tcp_socket::startup())
 	{

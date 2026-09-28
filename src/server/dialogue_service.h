@@ -3,6 +3,7 @@
 #include "shared/db/database.h"
 
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -10,15 +11,25 @@ namespace hb::server
 {
 
 // One top-level button of an NPC's interaction menu (world.db npc_offerings). kind/action values are
-// the shared/game/dialogue.h enums; ref_id points into the kind's data (talk -> npc_talk_nodes.id).
+// the shared/game/dialogue.h enums. Each functional kind has its OWN typed key (standards wave,
+// 2026-09-16) and the loader copies all three as stored: exactly the one matching `kind` is meant to be
+// set, and the boot reference sweep reports any row where that does not hold.
 struct npc_offering
 {
 	int id = 0;
 	int creature_id = 0;
 	int kind = 0;
-	int ref_id = 0; // 0 = none (NULL)
+	int talk_node_id = 0;  // kind talk: npc_talk_nodes.id (0 = NULL)
+	int shop_id = 0;       // kind shop: shops.id (0 = NULL)
+	int spell_shop_id = 0; // kind spell_shop: spell_shops.id (0 = NULL)
 	int sort_order = 0;
 };
+
+// The world.db column that holds `kind`'s typed key, or an empty view for a kind that has none (quest,
+// repair, unknown). THE ONE SERVER-SIDE STATEMENT OF THE RULE: the boot reference sweep checks rows
+// against it. shared/net/cache_service.cpp carries the same three cases for the cache blob and cannot
+// include this header, so a new kind is added in both places.
+[[nodiscard]] std::string_view offering_reference_column(int kind);
 
 // One rollable opener (world.db npc_greetings); the server picks one id when an interaction opens.
 struct npc_greeting

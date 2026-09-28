@@ -44,6 +44,13 @@ bool pending_entries::has_account(std::int64_t account_id) const
 	                           { return entry.account_id == account_id; });
 }
 
+bool pending_entries::has_character(std::int64_t character_id) const
+{
+	return std::ranges::any_of(m_entries,
+	                           [character_id](const pending_entry& entry)
+	                           { return entry.character_id == character_id; });
+}
+
 std::size_t pending_entries::sweep(double now_seconds)
 {
 	return std::erase_if(m_entries, [now_seconds](const pending_entry& entry)

@@ -11,14 +11,12 @@ namespace hb::server
 
 class spell_service;
 
-// THE world.db SCHEMA THAT CARRIES spell_shops AND spell_shop_spells (0118_wizard_tower_spell_shop.sql;
-// design/plans/completed/magic-shop.md sect. 6). Below it neither table exists, so spell_shop_service::load reads
-// nothing and says so as an error naming both numbers - the persists_through_death_world_schema precedent.
-// Nothing breaks: without the tables there is no kind-5 offering either, so no spell shop can be opened.
-inline constexpr int spell_shop_world_schema = 118;
+// spell_shops / spell_shop_spells arrived as world.db 0118 (design/plans/completed/magic-shop.md sect. 6) and are
+// now carried by the code-first world schema. There is deliberately no schema-number constant here any more:
+// under Schemata the migration history numbers DATA, not structure, so load() probes for the table itself.
 
 // One spell shop (world.db spell_shops). An NPC links to it through an npc_offerings row with
-// kind = offering_kind::spell_shop and ref_id = this id.
+// kind = offering_kind::spell_shop and spell_shop_id = this id.
 struct spell_shop_definition
 {
 	int id = 0;
@@ -44,7 +42,7 @@ public:
 	// Loads both tables whole and buckets the listings under their shop ids, dropping (with a warning) any
 	// listing whose shop or spell is unknown - so a listing that survives load always names a real spell.
 	// Needs the spell catalog loaded first. Returns false only on a hard failure; empty tables are fine, and
-	// a world.db below spell_shop_world_schema loads nothing and logs an error.
+	// a world.db whose spell_shops table cannot be read at all loads nothing and logs an error.
 	[[nodiscard]] bool load(hb::shared::db::database& world, const spell_service& spells);
 
 	[[nodiscard]] const spell_shop_definition* shop_of(int spell_shop_id) const;

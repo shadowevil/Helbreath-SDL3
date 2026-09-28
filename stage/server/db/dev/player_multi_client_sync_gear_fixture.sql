@@ -3,13 +3,13 @@
 -- their factions (SyncProbe1..3 Aresden, 4..6 Elvine, 7..8 traveler); this arms them. RUN IT SECOND,
 -- and have all eight OUT of the world when it runs.
 --
--- This file lives in stage/server/db/dev/, which is not one of the three migration directories
--- (player/, world/, gamedata/). database::apply_migrations (shared/db/database.cpp) is handed ONE
--- named directory, <assets_dir>/db/<database>/, and iterates only that; the only names ever passed
--- are "player", "gamedata" and "world" (server/app.cpp:263, loginserver/app.cpp:232). db/dev/ is
--- therefore never scanned, never checksummed and never reaches schema_migrations. It has no NNNN
--- number and takes no `-- release:` header for the same reason. Authored against sql_release
--- 0.0.2-alpha. It is run BY HAND; the command is at the bottom of this header.
+-- This file lives in stage/server/db/dev/, which is not a data-migration directory. database::open
+-- (shared/db/database.cpp) runs only <assets_dir>/db/<database>/data/ (db::migrations_dir), and
+-- only for the three databases the servers name, so db/dev/ is never scanned, never checksummed and
+-- never recorded. It has no NNNN number and takes no
+-- `-- release:` header for the same reason. Authored against sql_release 0.0.2-alpha, and brought up
+-- to the 2026-09-16 schema standards (STRICT tables, Unix-second timestamps, NULL for an
+-- uninitialised durability). It is run BY HAND; the command is at the bottom of this header.
 --
 -- WHY IT EXISTS
 -- The real creation path grants NOTHING: loginserver/accounts.cpp writes no player_items row, so the
@@ -43,9 +43,10 @@
 --   pos_x               157 + ((slot % 5) - 2) * 16                    same, for slots 0..5
 --   pos_y               125 + ((slot / 5) - 2) * 16                    same, for slots 0..5
 --   pos_z               max(bag pos_z) + 1, floor 1, capped at 255     1..6, the same sequence
---   current_durability  the definition's max_durability, fresh         1000 (gear) / 0 (the jelly)
---   obtained_when       now_epoch_ms()                                 now, in ms (see below)
---   last_updated        now_epoch_ms()                                 same
+--   current_durability  fresh: full                                    NULL - "never initialised",
+--                                                                      which reads as full (see below)
+--   obtained_when       now, Unix seconds                              now, Unix seconds
+--   last_updated        now, Unix seconds                              same
 --   usage_count         NOT WRITTEN - takes migration 0009's DEFAULT 0 same, not written
 --
 -- inventory_center_x/y (157,125) and pickup_fan_step (16) are the constants at the top of
@@ -54,8 +55,9 @@
 -- with pos_z 1..6. That is exactly the sequence below - the state this file writes is a state the
 -- real path could have produced, by picking six things up and then wearing four of them.
 --
--- CHECKED AGAINST REAL ROWS, not just against the code. The dev database's existing player_items
--- rows confirm every value that matters: freshly acquired gear sits at current_durability 1000
+-- CHECKED AGAINST REAL ROWS, not just against the code - at authoring, before the 2026-09-16
+-- standards replaced a stored full durability with NULL and milliseconds with seconds. The dev
+-- database's player_items rows then confirmed every value that mattered: fresh gear sat at 1000
 -- (shoes, wooden_shield, skirt, cape, wizard_hat, shirt rows), a non-wearable sits at 0 (slime_jelly
 -- rows, whose definition has max_durability 0), usage_count is 0 on all 32 rows, and three separate
 -- characters carry a dagger at pos (173,109) - which is the fan formula's slot 8 exactly, i.e. a row
@@ -64,10 +66,9 @@
 -- HAND-SEEDED and are NOT evidence of anything - their (40,40)+34 grid matches no formula in the
 -- server. They were excluded from the comparison.
 --
--- THE ONE DELIBERATE DIVERGENCE is timestamp precision: the real path stamps now_epoch_ms() with
--- millisecond resolution, this file rounds to the second (strftime('%s') * 1000). Both columns are
--- WRITE-ONLY in the current server - obtained_when is never read anywhere, and last_updated is only
--- ever overwritten - so the rounding cannot be observed. It is called out rather than hidden.
+-- TIMESTAMPS ARE UNIX SECONDS (schema standard, 2026-09-16), CAST(strftime('%s', 'now') AS
+-- INTEGER). Both columns were milliseconds until then, and this file wrote whole seconds times 1000;
+-- the schema moved both to seconds, and this file with it.
 --
 -- WHICH ITEMS, AND WHY THESE
 -- Every item used here is one a REAL character in the dev database already has EQUIPPED, which is
@@ -142,14 +143,12 @@
 -- behind a faction grouping, and a faction mix-up cannot hide behind a loadout grouping - each axis
 -- is a separate, independent way to name which of the eight a given doll is.
 --
--- DURABILITY IS HARD-CODED, AND SAFELY SO. current_durability must equal the definition's
--- max_durability from world.db items - a CROSS-DATABASE value this connection cannot join to. All
--- seven equippables above carry max_durability 1000 and slime_jelly carries 0 (world.db items,
--- migrations 0023 / 0024 / 0032-0036, re-confirmed at authoring), and both numbers are corroborated
--- by real rows in player.db. Drift is survivable in both directions: the world server CLAMPS the
--- loaded value into [0, max_durability] at world-enter, so a value that grew too large is corrected
--- silently, and one that is too small merely means slightly worn gear. Neither can produce a sync
--- fault. The verify command at the bottom re-checks the numbers against world.db anyway.
+-- DURABILITY IS NULL, AND THAT IS NOT A SHORTCUT. current_durability NULL means "never
+-- initialised", which the server reads as full: the definition's max_durability in world.db items, a
+-- CROSS-DATABASE value this connection cannot join to. This file used to hard-code that number -
+-- 1000 for the seven equippables, 0 for slime_jelly - which stayed right only while world.db agreed.
+-- NULL says "fresh" without repeating a number another database owns. The verify command at the
+-- bottom prints each definition's max_durability beside the row anyway.
 --
 -- RUN IT AFTER player_multi_client_sync_fixture.sql - it grants to characters, so the characters
 -- must exist. If they do not, it inserts nothing at all and reports nothing; that is not an error,
@@ -171,10 +170,10 @@
 -- TO REMOVE THE GEAR AGAIN (leaves the characters and accounts in place):
 --   DELETE FROM player_items WHERE character_id IN (SELECT id FROM characters WHERE name LIKE 'SyncProbe%');
 -- To remove the characters entirely, use the sync fixture's teardown instead - CHARACTERS FIRST,
--- THEN ACCOUNTS. characters.account_id REFERENCES accounts(id) with NO cascade
--- (0002_characters.sql), so deleting an account that still owns a character FAILS with a foreign-key
--- error; deleting the characters first is safe, because player_items and character_position both
--- hang off characters ON DELETE CASCADE and go with them - including every row this file wrote.
+-- THEN ACCOUNTS. characters.account_id REFERENCES accounts(id) with NO cascade (player_model.cpp), so
+-- deleting an account that still owns a character FAILS with a foreign-key error; deleting the
+-- characters first is safe, because player_items and character_position both hang off characters
+-- ON DELETE CASCADE and go with them - including every row this file wrote.
 --
 -- HOW TO RUN IT (from the repo root, in Git Bash; bare `python`, and the servers may stay up). The
 -- trailing backslashes are Bash line continuations - in PowerShell, paste it as ONE line instead:
@@ -185,11 +184,11 @@
 --     c.executescript('BEGIN IMMEDIATE;'+s+';COMMIT;'); c.close()"
 -- The runner supplies the transaction (a character's kit lands whole or not at all), the busy
 -- timeout (the servers hold the database open in WAL mode) and foreign_keys = ON, which the
--- account_id and character_id references rely on.
+-- account_id reference and the (character_id, account_id) key into characters rely on.
 --
 -- AND VERIFY IT - one line, works in either shell. Expect 48 rows, SIX per character: four at
--- location 1 and two at location 0, with every current_durability equal to the max_durability the
--- world.db definition carries:
+-- location 1 and two at location 0, every current_durability None (full), printed beside the
+-- max_durability the world.db definition carries:
 --   python -c "import sqlite3; c=sqlite3.connect('bin/server/data/player.db'); c.execute('ATTACH ? AS w', ('bin/server/data/world.db',)); print(*c.execute('''SELECT ch.name, pi.item_id, i.item_name, pi.quantity, pi.location, pi.pos_x, pi.pos_y, pi.pos_z, pi.current_durability, i.max_durability, pi.usage_count FROM player_items pi JOIN characters ch ON ch.id = pi.character_id JOIN w.items i ON i.id = pi.item_id WHERE ch.name LIKE 'SyncProbe%' ORDER BY ch.name, pi.pos_z'''), sep=chr(10))"
 
 -- 0. The roster: who gets what. A TEMP table lives in the connection's temp database, so it touches
@@ -224,9 +223,9 @@ WHERE NOT EXISTS (
 INSERT INTO player_items
 	(account_id, character_id, item_id, quantity, location, pos_x, pos_y, pos_z,
 	 current_durability, obtained_when, last_updated)
-	SELECT c.account_id, c.id, 1, 1, 1, 125, 93, 1, 1000,
-	       CAST(strftime('%s', 'now') AS INTEGER) * 1000,
-	       CAST(strftime('%s', 'now') AS INTEGER) * 1000
+	SELECT c.account_id, c.id, 1, 1, 1, 125, 93, 1, NULL,
+	       CAST(strftime('%s', 'now') AS INTEGER),
+	       CAST(strftime('%s', 'now') AS INTEGER)
 	FROM sync_gear g
 	JOIN characters c ON c.name = g.character_name;
 
@@ -234,9 +233,9 @@ INSERT INTO player_items
 INSERT INTO player_items
 	(account_id, character_id, item_id, quantity, location, pos_x, pos_y, pos_z,
 	 current_durability, obtained_when, last_updated)
-	SELECT c.account_id, c.id, 6, 1, 1, 141, 93, 2, 1000,
-	       CAST(strftime('%s', 'now') AS INTEGER) * 1000,
-	       CAST(strftime('%s', 'now') AS INTEGER) * 1000
+	SELECT c.account_id, c.id, 6, 1, 1, 141, 93, 2, NULL,
+	       CAST(strftime('%s', 'now') AS INTEGER),
+	       CAST(strftime('%s', 'now') AS INTEGER)
 	FROM sync_gear g
 	JOIN characters c ON c.name = g.character_name;
 
@@ -244,20 +243,20 @@ INSERT INTO player_items
 INSERT INTO player_items
 	(account_id, character_id, item_id, quantity, location, pos_x, pos_y, pos_z,
 	 current_durability, obtained_when, last_updated)
-	SELECT c.account_id, c.id, 7, 1, 1, 157, 93, 3, 1000,
-	       CAST(strftime('%s', 'now') AS INTEGER) * 1000,
-	       CAST(strftime('%s', 'now') AS INTEGER) * 1000
+	SELECT c.account_id, c.id, 7, 1, 1, 157, 93, 3, NULL,
+	       CAST(strftime('%s', 'now') AS INTEGER),
+	       CAST(strftime('%s', 'now') AS INTEGER)
 	FROM sync_gear g
 	JOIN characters c ON c.name = g.character_name;
 
 -- 5. Kit slot 3 - the VARIED worn piece, so no two neighbours look alike and a wrongly attributed
---    equipment broadcast is visible. All four candidates carry max_durability 1000.
+--    equipment broadcast is visible.
 INSERT INTO player_items
 	(account_id, character_id, item_id, quantity, location, pos_x, pos_y, pos_z,
 	 current_durability, obtained_when, last_updated)
-	SELECT c.account_id, c.id, g.worn_item_id, 1, 1, 173, 93, 4, 1000,
-	       CAST(strftime('%s', 'now') AS INTEGER) * 1000,
-	       CAST(strftime('%s', 'now') AS INTEGER) * 1000
+	SELECT c.account_id, c.id, g.worn_item_id, 1, 1, 173, 93, 4, NULL,
+	       CAST(strftime('%s', 'now') AS INTEGER),
+	       CAST(strftime('%s', 'now') AS INTEGER)
 	FROM sync_gear g
 	JOIN characters c ON c.name = g.character_name;
 
@@ -266,22 +265,22 @@ INSERT INTO player_items
 INSERT INTO player_items
 	(account_id, character_id, item_id, quantity, location, pos_x, pos_y, pos_z,
 	 current_durability, obtained_when, last_updated)
-	SELECT c.account_id, c.id, g.bag_item_id, 1, 0, 189, 93, 5, 1000,
-	       CAST(strftime('%s', 'now') AS INTEGER) * 1000,
-	       CAST(strftime('%s', 'now') AS INTEGER) * 1000
+	SELECT c.account_id, c.id, g.bag_item_id, 1, 0, 189, 93, 5, NULL,
+	       CAST(strftime('%s', 'now') AS INTEGER),
+	       CAST(strftime('%s', 'now') AS INTEGER)
 	FROM sync_gear g
 	JOIN characters c ON c.name = g.character_name;
 
 -- 7. Kit slot 5 - the droppable stack. 20, not 50: bag_item_load counts a stack's whole quantity
 --    against inventory_item_max (50), and 1 + 50 would reject the first pickup of the test.
---    slime_jelly's definition is indestructible (max_durability 0), so its durability is 0, exactly
---    as the real slime_jelly rows in this database carry.
+--    Its durability is NULL like every row here; slime_jelly's definition is indestructible
+--    (max_durability 0), so "full" is 0 for it.
 INSERT INTO player_items
 	(account_id, character_id, item_id, quantity, location, pos_x, pos_y, pos_z,
 	 current_durability, obtained_when, last_updated)
-	SELECT c.account_id, c.id, 10, 20, 0, 125, 109, 6, 0,
-	       CAST(strftime('%s', 'now') AS INTEGER) * 1000,
-	       CAST(strftime('%s', 'now') AS INTEGER) * 1000
+	SELECT c.account_id, c.id, 10, 20, 0, 125, 109, 6, NULL,
+	       CAST(strftime('%s', 'now') AS INTEGER),
+	       CAST(strftime('%s', 'now') AS INTEGER)
 	FROM sync_gear g
 	JOIN characters c ON c.name = g.character_name;
 

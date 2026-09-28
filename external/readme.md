@@ -31,7 +31,7 @@ so keep it honest - it is the difference between a complete notices file and a f
 | schemata      | prebuilt (our own lib)    | ours; links nothing third-party | server | `schemata/include/schemata/**`, `schemata/lib/x64/<config>/sch_core[d].lib + sch_sqlite[d].lib` |
 
 `schemata` is our own library from a separate repository, vendored prebuilt exactly as `hba` is, and
-pinned to tag `v0.1.0-rc.1`. Two things about it differ from every other row here:
+pinned to tag `v0.1.0-rc.5`. Two things about it differ from every other row here:
 
 - **Only the SQLite backend is built.** Schemata picks its backend at LINK time, not with a
   preprocessor switch, so the archive you link is the backend you get. `sch_mysql` and `sch_mariadb`

@@ -46,6 +46,10 @@ public:
 
 	[[nodiscard]] bool has_account(std::int64_t account_id) const;
 
+	// Whether an unclaimed, unexpired-or-not-yet-swept reservation names this character. The login server's
+	// delete guard reads it: a character being entered is not a character that may be deleted.
+	[[nodiscard]] bool has_character(std::int64_t character_id) const;
+
 	// Removes every entry whose deadline is at or before now; returns how many were dropped.
 	std::size_t sweep(double now_seconds);
 

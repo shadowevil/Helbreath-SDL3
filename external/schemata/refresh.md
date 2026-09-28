@@ -13,22 +13,32 @@ refresh these archives, update the pinned commit below in the same change set.
 | | |
 |---|---|
 | Source | `https://github.com/shadowevil/schemata` (locally `source/entityframeworkcpp`) |
-| Tag | `v0.1.0-rc.1` |
-| Commit | `09900071920c3879583d1eb4c6b0c976cd21c61d` |
-| Version | Schemata 0.1.0 |
+| Tag | `v0.1.0-rc.5` |
+| Commit | `3419710f3c66748d688f3759b76d578c226eeea2` |
+| Version | Schemata 0.1.0 (CMake reports the release without its `-rc` suffix) |
 | Built with | MSVC 19.51.36257.0, Windows SDK 10.0.26100.0, x64 |
+| Previously | `v0.1.0-rc.4` (`a0c07d0`) and `v0.1.0-rc.3` (`fbbbb1a`), 2026-09-16; `v0.1.0-rc.1` (`09900071`), 2026-09-15 |
 
-The tag and the commit are the same object here - `v0.1.0-rc.1` peels to that commit, and it is
-what `main` pointed at when this was vendored. Pin the TAG when re-fetching, never a branch.
-Confirm what you actually have before building, because the annotated tag's own SHA
-(`83731f18...`) is not the commit's:
+`v0.1.0-rc.5` is an annotated tag, so the tag object's own SHA (`d742ad1f...`) is not the
+commit's. Pin the TAG when re-fetching, never a branch, and confirm what it peels to before
+building:
 
 ```bash
-git -C <schemata> rev-parse "v0.1.0-rc.1^{commit}"   # expect 09900071920c3879583d1eb4c6b0c976cd21c61d
+git -C <schemata> rev-parse "v0.1.0-rc.5^{commit}"   # expect 3419710f3c66748d688f3759b76d578c226eeea2
 ```
 
 Run that in Git Bash, not PowerShell - PowerShell mangles `^{commit}` and will hand you the
 WRONG commit without erroring.
+
+Build from an export of the tag, not from the checkout, so a checkout that has moved on cannot
+leak into the archives:
+
+```bash
+mkdir -p "$TEMP/schemata-vendor/src"
+git -C <schemata> archive "v0.1.0-rc.5" | tar -x -C "$TEMP/schemata-vendor/src"
+```
+
+and pass that `src` directory as `<schemata>` below.
 
 ## how these archives were built
 
@@ -51,6 +61,12 @@ cmake -S <schemata> -B "$stage\build" -G "Visual Studio 18 2026" -A x64 `
 cmake --build "$stage\build" --config Debug   --target sch_sqlite
 cmake --build "$stage\build" --config Release --target sch_sqlite
 ```
+
+**Keep the build directory short.** MSBuild's FileTracker expands 8.3 short names back to their full
+length before writing its `.tlog` files, so a build directory nested deep under a long temp path
+runs past 260 characters inside CMake's own compiler probe and configure fails with
+`error FTK1011: could not create the new file tracking log file`. `$env:TEMP\schemata-vendor` is
+short enough; a session scratch directory was not (2026-09-16).
 
 Configure must print these three lines. Read them rather than assuming - a `skipped` line means
 the archive was never built and the link failure later will not say so:
@@ -82,6 +98,12 @@ holding only our own `sqlite3.c` compiled again; `sch_sqlite.lib` contains just
 instead - which works because the driver uses only stock APIs (no `SQLITE_ENABLE_COLUMN_METADATA`,
 no FTS5, no JSON1), and its newest call, `sqlite3_changes64`, needs SQLite 3.37 against the
 3.53.2 vendored here.
+
+**Outside Windows, `sqlite3.c` needs `HAVE_USLEEP=1`** (upstream note since rc.4). Without it SQLite's
+busy handler sleeps a whole second per retry, so `SqliteOptions::busy_timeout` under a second never
+retries and the 5000 ms default is five tries. Schemata's own amalgamation build sets it off Windows;
+ours is compiled by `shared.vcxproj`, which builds only for Windows today, so nothing is set. Add the
+define to that `sqlite3.c` entry the day this solution builds anywhere else.
 
 The upgrade trap to watch: if a future schemata driver starts calling a build-flag-gated SQLite
 API, it will link against our amalgamation with an undefined symbol. The fix is a define added to

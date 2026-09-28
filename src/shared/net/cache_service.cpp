@@ -2,6 +2,7 @@
 
 #include "shared/db/cell_readers.h"
 #include "shared/game/damage.h"
+#include "shared/game/dialogue.h"
 #include "shared/game/item.h"
 #include "shared/game/spell.h"
 #include "shared/game/spell_magnitude.h"
@@ -219,13 +220,34 @@ using hb::shared::db::cell_text;
 {
 	npc_dialogue_cache data;
 	for (const hb::shared::db::row& record :
-	     world.select("npc_offerings", {"id", "creature_id", "kind", "ref_id", "sort_order"}, {}))
+	     world.select("npc_offerings",
+	                  {"id", "creature_id", "kind", "talk_node_id", "shop_id", "spell_shop_id", "sort_order"}, {}))
 	{
 		npc_offering_row row;
 		row.id = static_cast<std::uint32_t>(cell_int(record, "id"));
 		row.creature_id = static_cast<std::uint16_t>(cell_int(record, "creature_id"));
 		row.kind = static_cast<std::uint8_t>(cell_int(record, "kind"));
-		row.ref_id = static_cast<std::uint32_t>(cell_int(record, "ref_id")); // NULL reads as 0 = none
+		// THE WIRE'S ref_id IS THE ONE TYPED KEY THAT MATCHES `kind` (world.db split the single ref_id
+		// column into talk_node_id / shop_id / spell_shop_id, standards wave 2026-09-16). Copying only
+		// the matching column keeps the blob - and therefore the cache hash - byte-identical to what the
+		// old column produced. The same kind -> column rule lives in server/dialogue_service.cpp
+		// (offering_reference_column); shared/ cannot reach it, so the two are kept in step by hand.
+		std::string_view column;
+		switch (static_cast<hb::shared::game::offering_kind>(row.kind))
+		{
+		case hb::shared::game::offering_kind::talk:
+			column = "talk_node_id";
+			break;
+		case hb::shared::game::offering_kind::shop:
+			column = "shop_id";
+			break;
+		case hb::shared::game::offering_kind::spell_shop:
+			column = "spell_shop_id";
+			break;
+		default:
+			break; // quest / repair / unknown: no typed key, so the wire says 0 = none
+		}
+		row.ref_id = column.empty() ? 0 : static_cast<std::uint32_t>(cell_int(record, column)); // NULL -> 0
 		row.sort_order = static_cast<std::uint16_t>(cell_int(record, "sort_order"));
 		data.offerings.push_back(row);
 	}
@@ -814,14 +836,19 @@ bool cache_service::load(hb::shared::db::database& world, std::span<const cache_
 	m_entries = build(world);
 	m_recheck_cursor = 0; // everything is fresh as of now, so the sweep starts from the top
 
-	std::size_t bytes_total = 0;
+	log::info("cache: serving {} resource(s) across {} locale(s) - {} entr(y/ies), {} byte(s)",
+	          m_owned.size(), m_locales.size(), m_entries.size(), total_bytes());
+	return true;
+}
+
+std::size_t cache_service::total_bytes() const
+{
+	std::size_t bytes = 0;
 	for (const auto& [key, entry] : m_entries)
 	{
-		bytes_total += entry.bytes.size();
+		bytes += entry.bytes.size();
 	}
-	log::info("cache: serving {} resource(s) across {} locale(s) - {} entr(y/ies), {} byte(s)",
-	          m_owned.size(), m_locales.size(), m_entries.size(), bytes_total);
-	return true;
+	return bytes;
 }
 
 cache_sync_response cache_service::handle(const cache_sync_request& request) const

@@ -14,6 +14,15 @@ namespace hb::shared::db
 // as double, but a value authored as a whole number in a REAL column (or vice versa) can land in the other
 // variant, so each reader accepts both. A missing column yields the type's zero.
 //
+// HALF OF THAT IS NOW HISTORY, AND THE READERS ARE KEPT ANYWAY. Since the layer moved onto schemata,
+// `database::select` no longer asks SQLite what storage class a VALUE happens to have - it dispatches on what
+// the MODEL says the COLUMN is (shared/db/models/), because schemata's Statement exposes no way to ask. So a
+// column declared INTEGER now always arrives as int64 even where a row holds 1.0, and a REAL always as
+// double: the cross-variant case these readers were written for cannot occur on a modelled column any more.
+// What remains, and is the reason they stay, is the OTHER tolerance - a column simply ABSENT from the row,
+// which is what a running binary sees when it is newer than the database it opened. That case is unchanged
+// and still yields the type's zero.
+//
 // WHO USES THESE, AND WHO DELIBERATELY DOES NOT. The tolerance is right for AUTHORED CONTENT - the world.db
 // tables a migration seeds, where a column the running binary predates is simply absent from a SELECT * and
 // must read as its default rather than throw. Every content loader takes that route: creature_service,

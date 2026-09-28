@@ -52,14 +52,6 @@ constexpr double max_advance_step_seconds = 1.0;
 // the write load trivial while bounding how much progress a hard kill could lose.
 constexpr double world_save_interval_seconds = 240.0;
 
-// How long a live world.db edit may take to reach connected clients (design/plans/partial/cache-system.md,
-// force-push). It is the period of a FULL sweep, not the period of a call: the sweep is sliced one resource
-// per pass, so the loop calls the recheck this often divided by the resource count and no single tick pays
-// for the whole set. Measured before slicing, a whole-set recheck cost 110-260 ms on the loop thread in a
-// Debug build with no clients and no NPC load - a stall every five seconds, big enough to bunch a walking
-// player's steps into a burst the movement gate then refused.
-constexpr double cache_recheck_interval_seconds = 5.0;
-
 // Anti-speedhack floor: the minimum real time between two accepted steps. Below the run cadence
 // (0.304 s/tile) with margin for network jitter, so legitimate walking/running passes and a client
 // stepping faster than humanly possible is rejected. (The original used a ~200 ms floor.)
@@ -303,9 +295,10 @@ constexpr int spell_target_tolerance_tiles = 1;
 // constant here, and never by a window measured off the wind-up. NO SPELL IS CHANNELED TODAY, so nothing
 // implements it; this note exists so the aim window is not reintroduced as the place to hang it.
 
-// a stored current_durability below zero (the migration default -1) means "not yet initialized": the
-// instance predates the durability column and enters play at its definition's full durability.
-constexpr int durability_uninitialized = -1;
+// A NULL current_durability (player_items, ground_items, buyback_history) means "never initialised": the
+// instance enters play at its definition's full durability. It replaced a -1 sentinel in the same columns
+// (standards wave, 2026-09-16), so there is no negative value to test for any more - a stored number is a
+// real wear state, clamped into [0, max] on the way in.
 // chat (design/plans/completed/chat_system.md). Bytes stripped from BOTH ends of a line before it is judged
 // empty, so a wall of spaces is not a message.
 constexpr std::string_view chat_trim_bytes = " \t\r\n\v\f";
@@ -364,13 +357,35 @@ std::int64_t as_int64(const hb::shared::db::value& column)
 	return std::get<std::int64_t>(column);
 }
 
-// current wall-clock time in UTC epoch milliseconds (item timestamps; player.db stores ms).
-std::int64_t now_epoch_ms()
+// A NULLABLE INTEGER COLUMN, READ AS STRICTLY AS as_int64 READS A PLAIN ONE: NULL is the one non-number
+// allowed through (as nullopt); a missing column or a cell of any other type still throws. Every nullable
+// player.db / gamedata.db integer goes through this - as_int64 on a NULL cell is a bad_variant_access that
+// takes the whole server down, which is exactly what a fresh character's NULL cur_hp would do at entry.
+std::optional<std::int64_t> as_nullable_int64(const hb::shared::db::value& column)
 {
-	return std::chrono::duration_cast<std::chrono::milliseconds>(
-	           std::chrono::system_clock::now().time_since_epoch())
-	    .count();
+	if (std::holds_alternative<std::nullptr_t>(column))
+	{
+		return std::nullopt;
+	}
+	return std::get<std::int64_t>(column);
 }
+
+// The value a nullable column is written with: the number, or NULL.
+hb::shared::db::value nullable_cell(const std::optional<std::int64_t>& stored)
+{
+	if (stored.has_value())
+	{
+		return *stored;
+	}
+	return nullptr;
+}
+
+// WALL-CLOCK TIME (shared/util/unix_time.h). Every timestamp this file PERSISTS is whole Unix seconds; the
+// only millisecond wall clock left is the in-memory item-effect cooldown, and the monotonic loop clock
+// (monotonic_seconds, `now` in every handler) is a different clock altogether that is never persisted.
+// There used to be a now_epoch_ms() here whose comment said "player.db stores ms" - true of some columns
+// and not others, which is the ambiguity the standards wave removed.
+namespace unix_time = hb::shared::util;
 
 // THE WIRE HAS SEVEN STATS AND SO DOES THE SHARED FORMULA, and the two counts are one fact: a client computes its
 // tooltip bands by indexing the array this sends with hb::shared::game::primary_stat_of (spells.md 4.74).
@@ -573,10 +588,48 @@ void world_runtime::dispatch_peer(hb::shared::net::connection& peer,
 		log::info("preload cancelled [ticket {}]", request->ticket);
 		break;
 	}
+	case message_id::character_presence_request:
+	{
+		const auto request = character_presence_request::deserialize(received);
+		if (!request.has_value())
+		{
+			// no reply: the login server times out and refuses the delete, which is the safe answer
+			log::warning("malformed character_presence_request - ignored");
+			return;
+		}
+		peer.queue_message(handle_character_presence(*request).serialize());
+		break;
+	}
 	default:
 		log::warning("unhandled inter-server message id 0x{:04x}", static_cast<std::uint16_t>(*id));
 		break;
 	}
+}
+
+hb::shared::net::character_presence world_runtime::presence_verdict(bool entered_session, bool pending_reservation)
+{
+	using hb::shared::net::character_presence;
+	if (entered_session)
+	{
+		return character_presence::in_world;
+	}
+	return pending_reservation ? character_presence::entering : character_presence::absent;
+}
+
+hb::shared::net::character_presence_response world_runtime::handle_character_presence(
+	const hb::shared::net::character_presence_request& request) const
+{
+	const auto character_id = static_cast<std::int64_t>(request.character_id);
+	hb::shared::net::character_presence_response response;
+	response.query_id = request.query_id;
+	response.presence = presence_verdict(find_session_by_character(character_id) != nullptr,
+	                                     m_pending.has_character(character_id));
+	log::info("presence: character {} (account {}) is {} [query {}]", request.character_id, request.account_id,
+	          response.presence == hb::shared::net::character_presence::in_world   ? "in the world"
+	          : response.presence == hb::shared::net::character_presence::entering ? "entering (reserved)"
+	                                                                                : "absent",
+	          request.query_id);
+	return response;
 }
 
 void world_runtime::service_peers(double now)
@@ -682,7 +735,7 @@ hb::shared::net::world_enter_response world_runtime::handle_world_enter(
 		"characters",
 		{"name", "sex", "skin", "hair_style", "hair_color", "underwear_color", "strength", "vitality",
 		 "dexterity", "intelligence", "magic", "spirit", "agility", "unspent_stat_points", "level", "hunger",
-		 "faction", "engagement", "is_criminal", "cur_hp", "cur_mp", "cur_sp", "experience"},
+		 "faction", "engagement", "criminal_count", "cur_hp", "cur_mp", "cur_sp", "experience"},
 		{{"id", claimed->character_id}}, 1);
 	if (rows.empty())
 	{
@@ -774,21 +827,24 @@ hb::shared::net::world_enter_response world_runtime::handle_world_enter(
 	session.entity.set_faction(player_faction);
 	session.entity.set_engagement(
 		static_cast<hb::shared::game::engagement>(static_cast<std::uint8_t>(as_int64(row.at("engagement")))));
-	session.entity.set_criminal_count(static_cast<int>(as_int64(row.at("is_criminal"))));
+	// criminal_count (was is_criminal until the standards wave - it always held a COUNT, never a flag; the
+	// column refuses a negative, and set_criminal_count floors at 0 as well)
+	session.entity.set_criminal_count(static_cast<int>(as_int64(row.at("criminal_count"))));
 	session.stats = stats; // kept for the vitals formulas + the HP-regen dice roll
 	session.unspent_stat_points = unspent_points;
-	// restore the persisted current pools (clamped to the freshly-derived max); the -1 sentinel (a fresh
-	// character, or one created before vitals persistence) means "start at full".
-	const auto restore_pool = [](std::int64_t stored, int maximum)
+	// restore the persisted current pools (clamped to the freshly-derived max). NULL - a fresh character, whose
+	// pools have never been saved - means "start at full". It replaced a -1 sentinel; the columns now refuse a
+	// negative, and the floor at 0 below only guards a value this code did not write.
+	const auto restore_pool = [](const std::optional<std::int64_t>& stored, int maximum)
 	{
-		return stored < 0 ? maximum : std::min(static_cast<int>(stored), maximum);
+		return stored.has_value() ? std::clamp(static_cast<int>(*stored), 0, maximum) : maximum;
 	};
 	// session.stats was assigned above, so this derives the same maxes as the max_hp/mp/sp locals do; the
 	// locals stay the clamp ceiling for restore_pool just below.
 	recompute_max_pools(session);
-	session.current_hp = restore_pool(as_int64(row.at("cur_hp")), max_hp);
-	session.current_mp = restore_pool(as_int64(row.at("cur_mp")), max_mp);
-	session.current_sp = restore_pool(as_int64(row.at("cur_sp")), max_sp);
+	session.current_hp = restore_pool(as_nullable_int64(row.at("cur_hp")), max_hp);
+	session.current_mp = restore_pool(as_nullable_int64(row.at("cur_mp")), max_mp);
+	session.current_sp = restore_pool(as_nullable_int64(row.at("cur_sp")), max_sp);
 	// no character ever enters the world dead: a death state is never persisted (save_player writes the
 	// revived state), but as insurance against a crash between death and save, a loaded hp of 0 auto-revives
 	// to full - so a player who died and dropped is always alive again at their next login.
@@ -832,13 +888,17 @@ hb::shared::net::world_enter_response world_runtime::handle_world_enter(
 		item.pos_x = static_cast<std::int16_t>(as_int64(item_row.at("pos_x")));
 		item.pos_y = static_cast<std::int16_t>(as_int64(item_row.at("pos_y")));
 		item.pos_z = static_cast<std::uint8_t>(as_int64(item_row.at("pos_z")));
-		// durability: an uninitialized row (the migration default, pre-durability items) heals to the
-		// definition's max ONCE and is written back; anything else is clamped into [0, max]. Indestructible
-		// definitions (max 0) stay 0/0 - the client shows no durability for those.
-		int durability = static_cast<int>(as_int64(item_row.at("current_durability")));
-		if (durability <= durability_uninitialized)
+		// durability: an uninitialised row (NULL, the column default) takes the definition's max ONCE and is
+		// written back, so later wear counts down from a concrete number; anything else is clamped into
+		// [0, max]. Indestructible definitions (max 0) stay 0/0 - the client shows no durability for those.
+		const std::optional<std::int64_t> stored_durability = as_nullable_int64(item_row.at("current_durability"));
+		int durability = def->max_durability;
+		if (stored_durability.has_value())
 		{
-			durability = def->max_durability;
+			durability = static_cast<int>(*stored_durability);
+		}
+		else
+		{
 			m_player.update("player_items", {{"current_durability", static_cast<std::int64_t>(durability)}},
 			                {{"guid", static_cast<std::int64_t>(item.guid)}});
 		}
@@ -863,7 +923,7 @@ hb::shared::net::world_enter_response world_runtime::handle_world_enter(
 			item.location = location_inventory;
 			m_player.update("player_items",
 			                {{"location", static_cast<std::int64_t>(location_inventory)},
-			                 {"last_updated", now_epoch_ms()}},
+			                 {"last_updated", unix_time::to_db(unix_time::now_unix_seconds())}},
 			                {{"guid", static_cast<std::int64_t>(item.guid)}});
 			log::info("durability: character {} entered wearing BROKEN item guid {} - auto-unequipped on "
 			          "load (a broken item is never worn)",
@@ -1004,7 +1064,7 @@ void world_runtime::service_clients(double tick_now)
 		{
 			// NAMELESS ON PURPOSE FOR NOW: tcp_socket exposes no remote-address accessor today (checked -
 			// nothing in this codebase logs a peer's IP at any layer), so there is nothing truer to print
-			// than the session count. Queued for dev-06-network (design/plans/network-dual-connection.md
+			// than the session count. Queued for the networking split (design/plans/network-dual-connection.md
 			// 3.11) rather than added here - the session count is fine for now (PM ruling, 2026-09-15).
 			log::warning("world: closing pre-entry session - no world_enter_request within {:.0f}s of "
 			             "connecting ({} session(s) open)",
@@ -1016,6 +1076,16 @@ void world_runtime::service_clients(double tick_now)
 			// this request's ARRIVAL time - see the block comment above. One clock read per message.
 			const double now = monotonic_seconds();
 			const auto id = hb::shared::net::peek_message_id(incoming);
+			if (id.has_value() && hb::shared::net::is_interserver_message(*id))
+			{
+				// THE INTER-SERVER BLOCK NEVER ARRIVES ON A GAME SOCKET. A client that sends a preload or a
+				// presence query is forging the login server's half of the protocol; it is refused here,
+				// before any branch below can interpret it, and never answered. The connection is left open
+				// - dropping it would be a new behaviour for a message that simply has no meaning here.
+				log::warning("world: refused inter-server message 0x{:04x} on a client connection (character {})",
+				             static_cast<std::uint16_t>(*id), client->character_id);
+				continue;
+			}
 			if (id == hb::shared::net::message_id::cache_sync_request)
 			{
 				// world-enter cache phase: answer the client's hash-validation for the in-world resources
@@ -2456,9 +2526,10 @@ void world_runtime::save_player(const client_session& session)
 	// persist the current vital pools too (loaded back at the next world-enter). Position is the primary
 	// record, so its result drives the log below.
 	// the PvP identity is written back alongside them. handle_world_enter has always LOADED engagement +
-	// is_criminal and put them on the wire, but nothing ever wrote them, so a change made in-world lived
-	// only until the session ended. The columns have existed since player.db migration 0005 - no schema
-	// change is needed for this.
+	// the criminal count and put them on the wire, but nothing ever wrote them, so a change made in-world
+	// lived only until the session ended. (The count's column was is_criminal until the standards wave
+	// renamed it criminal_count, 2026-09-16 - it always held a count.) The pools are always written as
+	// numbers: NULL is only ever the fresh-character state, and a saved session is never fresh.
 	m_player.update("characters",
 	                {{"cur_hp", static_cast<std::int64_t>(save_hp)},
 	                 {"cur_mp", static_cast<std::int64_t>(session.current_mp)},
@@ -2467,7 +2538,7 @@ void world_runtime::save_player(const client_session& session)
 	                 {"level", static_cast<std::int64_t>(session.stats.level)},
 	                 {"experience", static_cast<std::int64_t>(session.experience)},
 	                 {"engagement", static_cast<std::int64_t>(session.entity.get_engagement())},
-	                 {"is_criminal", static_cast<std::int64_t>(session.entity.get_criminal_count())}},
+	                 {"criminal_count", static_cast<std::int64_t>(session.entity.get_criminal_count())}},
 	                {{"id", session.character_id}});
 	// persist the stat block + unspent pool alongside (banks the world-enter reconciliation + any allocation).
 	persist_stats(session);
@@ -2542,7 +2613,7 @@ void world_runtime::handle_inventory_move(client_session& session,
 	found->pos_x = request.pos_x;
 	found->pos_y = request.pos_y;
 	found->pos_z = request.pos_z;
-	const std::int64_t now = now_epoch_ms();
+	const std::int64_t now = unix_time::to_db(unix_time::now_unix_seconds()); // row stamp, whole Unix seconds
 	m_player.update("player_items",
 	                {{"pos_x", static_cast<std::int64_t>(request.pos_x)},
 	                 {"pos_y", static_cast<std::int64_t>(request.pos_y)},
@@ -2806,7 +2877,7 @@ void world_runtime::handle_equip(client_session& session, const hb::shared::net:
 		return;
 	}
 
-	const std::int64_t now = now_epoch_ms();
+	const std::int64_t now = unix_time::to_db(unix_time::now_unix_seconds()); // row stamp, whole Unix seconds
 	// a displaced piece returns to the bag at its PRESERVED slot: equipping only ever flips `location`, so the
 	// item's pos_x/pos_y/pos_z still hold the bag coordinates it had before it was worn. Flip location only -
 	// rewriting the coords here is what used to dump it to the top-left.
@@ -2864,7 +2935,7 @@ void world_runtime::handle_unequip(client_session& session, const hb::shared::ne
 	// flip location back to the bag ONLY: pos_x/pos_y/pos_z were preserved through the equip (equip writes
 	// only `location`), so the item returns to the exact slot it left from. Do not touch the coords here.
 	found->location = location_inventory;
-	const std::int64_t now = now_epoch_ms();
+	const std::int64_t now = unix_time::to_db(unix_time::now_unix_seconds()); // row stamp, whole Unix seconds
 	m_player.update("player_items",
 	                {{"location", static_cast<std::int64_t>(location_inventory)}, {"last_updated", now}},
 	                {{"guid", static_cast<std::int64_t>(request.guid)}});
@@ -2906,12 +2977,13 @@ void world_runtime::handle_use_item(client_session& session, const hb::shared::n
 	}
 
 	// per-EFFECT cooldown (the cooldown lives on the effect, so every item running it shares one): reject
-	// while it is still cooling down, with a brief notice to the player. Its clock is UTC epoch ms, which is
-	// NOT the monotonic loop `now` the effect itself runs on - hence the two names.
-	const std::int64_t now_ms = now_epoch_ms();
+	// while it is still cooling down, with a brief notice to the player. Its clock is the wall clock in
+	// milliseconds - the one millisecond wall clock left, and in memory only - which is NOT the monotonic
+	// loop `now` the effect itself runs on, hence the two names.
+	const unix_time::unix_millis now_ms = unix_time::now_unix_millis();
 	const effect_definition* eff = m_items.effect_of(def->effect_id);
 	const int cooldown_ms = eff != nullptr ? eff->cooldown_ms : 0;
-	std::int64_t& ready_at = session.effect_cooldown_until[def->effect_id];
+	unix_time::unix_millis& ready_at = session.effect_cooldown_until_ms[def->effect_id];
 	if (now_ms < ready_at)
 	{
 		send_action_notice(session, hb::shared::net::notice_code::on_cooldown);
@@ -2920,8 +2992,8 @@ void world_runtime::handle_use_item(client_session& session, const hb::shared::n
 
 	// run the effect, arm the cooldown, then consume one usage of the unit and re-send the inventory
 	apply_item_effect(session, *def, now);
-	ready_at = now_ms + cooldown_ms;
-	consume_item_usage(session, *found, *def, now_ms);
+	ready_at = now_ms + std::chrono::milliseconds(cooldown_ms);
+	consume_item_usage(session, *found, *def, std::chrono::floor<std::chrono::seconds>(now_ms));
 	send_inventory_snapshot(session);
 	log::info("inventory: character {} used item guid {} (effect {})", session.character_id, request.guid,
 	          def->effect_id);
@@ -2976,7 +3048,7 @@ void world_runtime::send_player_vitals(client_session& session)
 }
 
 void world_runtime::consume_item_usage(client_session& session, hb::shared::net::inventory_item& item,
-                                       const item_definition& def, std::int64_t now)
+                                       const item_definition& def, unix_time::unix_seconds now)
 {
 	// max_usage is how many activations one unit survives. The per-instance usage_count lives in player_items
 	// (server-only, never on the wire): read it, count this activation, and when it reaches max_usage destroy
@@ -2993,7 +3065,8 @@ void world_runtime::consume_item_usage(client_session& session, hb::shared::net:
 	if (!unit_spent)
 	{
 		m_player.update("player_items",
-		                {{"usage_count", static_cast<std::int64_t>(usage_count)}, {"last_updated", now}},
+		                {{"usage_count", static_cast<std::int64_t>(usage_count)},
+		                 {"last_updated", unix_time::to_db(now)}},
 		                {{"guid", guid}});
 		return;
 	}
@@ -3003,7 +3076,7 @@ void world_runtime::consume_item_usage(client_session& session, hb::shared::net:
 		m_player.update("player_items",
 		                {{"quantity", static_cast<std::int64_t>(item.quantity)},
 		                 {"usage_count", static_cast<std::int64_t>(0)},
-		                 {"last_updated", now}},
+		                 {"last_updated", unix_time::to_db(now)}},
 		                {{"guid", guid}});
 		return;
 	}
@@ -3091,11 +3164,62 @@ hb::shared::net::ground_item_appeared world_runtime::make_ground_item_appeared(c
 	message.y = static_cast<std::int16_t>(item.y);
 	message.z = static_cast<std::uint16_t>(item.z);
 	message.item_id = static_cast<std::uint32_t>(item.item_id);
-	message.owner_id = static_cast<std::uint32_t>(item.owner_id);
-	message.owner_protect_until = static_cast<std::uint64_t>(item.owner_protect_until);
+	// THE WIRE STILL SPEAKS OBJECT IDS AND MILLISECONDS (protocol.h, ground_item_appeared): the stored owner is
+	// a CHARACTER, so it is sent as that character's live object id - or 0 while they are offline, which is
+	// the accepted at-most-one-window mismatch the protocol comment describes. The deadline is sent whether or
+	// not the owner is online, since it is the same instant either way.
+	if (item.owner_character_id.has_value())
+	{
+		if (const client_session* owner = find_session_by_character(*item.owner_character_id))
+		{
+			message.owner_id = owner->entity.id();
+		}
+	}
+	if (item.owner_protect_until.has_value())
+	{
+		message.owner_protect_until = unix_time::to_wire_millis(*item.owner_protect_until);
+	}
 	message.quantity = static_cast<std::uint32_t>(item.quantity);
 	// display_id + internal name are DEFINITIONAL - the client resolves them from the items cache by item_id
 	return message;
+}
+
+world_runtime::ground_item_windows world_runtime::ground_windows_for(unix_time::unix_millis now,
+                                                                     std::chrono::milliseconds lifetime,
+                                                                     std::chrono::milliseconds owner_protect,
+                                                                     bool owned)
+{
+	ground_item_windows windows;
+	windows.dropped_at = std::chrono::floor<std::chrono::seconds>(now);
+	windows.despawn_at = unix_time::deadline_after(now, lifetime);
+	if (owned)
+	{
+		windows.owner_protect_until = unix_time::deadline_after(now, owner_protect);
+	}
+	return windows;
+}
+
+bool world_runtime::clamp_ground_windows(ground_item& item, unix_time::unix_millis now,
+                                         std::chrono::milliseconds lifetime,
+                                         std::chrono::milliseconds owner_protect)
+{
+	bool clamped = false;
+	const unix_time::unix_seconds latest_despawn = unix_time::deadline_after(now, lifetime);
+	if (item.despawn_at > latest_despawn)
+	{
+		item.despawn_at = latest_despawn;
+		clamped = true;
+	}
+	if (item.owner_protect_until.has_value())
+	{
+		const unix_time::unix_seconds latest_protect = unix_time::deadline_after(now, owner_protect);
+		if (*item.owner_protect_until > latest_protect)
+		{
+			item.owner_protect_until = latest_protect;
+			clamped = true;
+		}
+	}
+	return clamped;
 }
 
 void world_runtime::load_ground_items()
@@ -3103,6 +3227,10 @@ void world_runtime::load_ground_items()
 	m_ground_items.clear();
 	std::size_t resumed = 0;
 	std::size_t removed = 0;
+	std::size_t clamped = 0;
+	const unix_time::unix_millis now = unix_time::now_unix_millis();
+	const std::chrono::milliseconds lifetime{m_ground.lifetime_ms};
+	const std::chrono::milliseconds owner_protect{m_ground.owner_protect_ms};
 	for (const hb::shared::db::row& row : m_gamedata.select("ground_items", {}, {}))
 	{
 		ground_item item;
@@ -3113,12 +3241,20 @@ void world_runtime::load_ground_items()
 		item.y = static_cast<int>(as_int64(row.at("y")));
 		item.z = static_cast<int>(as_int64(row.at("z")));
 		item.quantity = static_cast<int>(as_int64(row.at("quantity")));
-		item.current_durability = static_cast<int>(as_int64(row.at("current_durability")));
-		item.owner_id = as_int64(row.at("owner_id"));
-		item.dropped_at = as_int64(row.at("dropped_at"));
-		item.despawn_at = as_int64(row.at("despawn_at"));
-		item.owner_protect_until = as_int64(row.at("owner_protect_until"));
-		// resolve the definition (cross-db, validated here like player_items): an unknown id is removed
+		if (const std::optional<std::int64_t> durability = as_nullable_int64(row.at("current_durability")))
+		{
+			item.current_durability = static_cast<int>(*durability);
+		}
+		item.owner_character_id = as_nullable_int64(row.at("owner_character_id"));
+		item.dropped_at = unix_time::unix_seconds_from_db(as_int64(row.at("dropped_at")));
+		item.despawn_at = unix_time::unix_seconds_from_db(as_int64(row.at("despawn_at")));
+		if (const std::optional<std::int64_t> protect = as_nullable_int64(row.at("owner_protect_until")))
+		{
+			item.owner_protect_until = unix_time::unix_seconds_from_db(*protect);
+		}
+		// resolve the definition (cross-db, validated here like player_items): an unknown id is removed. The
+		// boot reference sweep (reference_sweep.cpp) has already deleted such rows before this runs, so this
+		// is the backstop for a definition that failed item_service's own load rather than a missing row.
 		const item_definition* def = m_items.definition_of(item.item_id);
 		if (def == nullptr)
 		{
@@ -3130,6 +3266,20 @@ void world_runtime::load_ground_items()
 		}
 		item.display_id = def->display_id;
 		item.item_name = def->item_name;
+		if (clamp_ground_windows(item, now, lifetime, owner_protect))
+		{
+			// persisted too, so the clamp is made once rather than re-made (and re-logged) at every boot
+			std::optional<std::int64_t> protect;
+			if (item.owner_protect_until.has_value())
+			{
+				protect = unix_time::to_db(*item.owner_protect_until);
+			}
+			m_gamedata.update("ground_items",
+			                  {{"despawn_at", unix_time::to_db(item.despawn_at)},
+			                   {"owner_protect_until", nullable_cell(protect)}},
+			                  {{"ground_instance_id", static_cast<std::int64_t>(item.instance_id)}});
+			++clamped;
+		}
 		if (item.instance_id >= m_next_ground_item_id)
 		{
 			m_next_ground_item_id = item.instance_id + 1; // keep the allocator past every persisted id
@@ -3137,7 +3287,9 @@ void world_runtime::load_ground_items()
 		m_ground_items.push_back(std::move(item));
 		++resumed;
 	}
-	log::info("ground items: resumed {} item(s), removed {} with unknown definitions", resumed, removed);
+	log::info("ground items: resumed {} item(s), removed {} with unknown definitions, clamped {} deadline(s) "
+	          "past the configured window",
+	          resumed, removed, clamped);
 }
 
 void world_runtime::stream_ground_items(client_session& observer)
@@ -3202,7 +3354,7 @@ void world_runtime::broadcast_ground_item_vanished(std::uint32_t instance_id)
 
 void world_runtime::keep_or_remove_owned_stack(client_session& session,
                                                std::vector<hb::shared::net::inventory_item>::iterator found,
-                                               int remaining, std::int64_t now)
+                                               int remaining, unix_time::unix_seconds now)
 {
 	const std::int64_t guid = static_cast<std::int64_t>(found->guid);
 	if (remaining <= 0)
@@ -3213,14 +3365,16 @@ void world_runtime::keep_or_remove_owned_stack(client_session& session,
 	else
 	{
 		found->quantity = static_cast<std::uint32_t>(remaining);
-		m_player.update("player_items", {{"quantity", static_cast<std::int64_t>(remaining)}, {"last_updated", now}},
+		m_player.update("player_items",
+		                {{"quantity", static_cast<std::int64_t>(remaining)}, {"last_updated", unix_time::to_db(now)}},
 		                {{"guid", guid}});
 	}
 }
 
 std::uint32_t world_runtime::spawn_ground_item(const std::string& map_name, int x, int y,
-                                               const item_definition& def, int quantity, int durability,
-                                               std::uint32_t owner_object_id)
+                                               const item_definition& def, int quantity,
+                                               std::optional<int> durability,
+                                               std::optional<std::int64_t> owner_character_id)
 {
 	// THE ONE WAY AN ITEM REACHES THE GROUND. It was inlined in handle_drop and is now shared, because a
 	// spell that places an item on a tile (the 1999 Create Food) is the second caller and two of these would
@@ -3246,7 +3400,11 @@ std::uint32_t world_runtime::spawn_ground_item(const std::string& map_name, int 
 		return 0;
 	}
 
-	const std::int64_t now = now_epoch_ms();
+	// WHOLE-SECOND WINDOWS from one wall-clock reading (ground_windows_for): the deadlines ceil, so neither
+	// the despawn nor the owner window is ever shorter than worldserver.json asks for.
+	const ground_item_windows windows =
+		ground_windows_for(unix_time::now_unix_millis(), std::chrono::milliseconds{m_ground.lifetime_ms},
+		                   std::chrono::milliseconds{m_ground.owner_protect_ms}, owner_character_id.has_value());
 	ground_item item;
 	item.instance_id = m_next_ground_item_id++;
 	item.item_id = def.id;
@@ -3260,11 +3418,21 @@ std::uint32_t world_runtime::spawn_ground_item(const std::string& map_name, int 
 	item.z = top_z + 1; // the new top of the tile's stack
 	item.quantity = quantity;
 	item.current_durability = durability;
-	item.owner_id = static_cast<std::int64_t>(owner_object_id); // owning OBJECT id; 0 = free-for-all
-	item.dropped_at = now;
-	item.despawn_at = now + m_ground.lifetime_ms;
-	item.owner_protect_until = now + m_ground.owner_protect_ms;
+	item.owner_character_id = owner_character_id; // the owning CHARACTER; nullopt = free for all
+	item.dropped_at = windows.dropped_at;
+	item.despawn_at = windows.despawn_at;
+	item.owner_protect_until = windows.owner_protect_until; // set exactly when there is an owner
 
+	std::optional<std::int64_t> stored_durability;
+	if (item.current_durability.has_value())
+	{
+		stored_durability = static_cast<std::int64_t>(*item.current_durability);
+	}
+	std::optional<std::int64_t> stored_protect;
+	if (item.owner_protect_until.has_value())
+	{
+		stored_protect = unix_time::to_db(*item.owner_protect_until);
+	}
 	m_gamedata.insert("ground_items",
 	                  {{"ground_instance_id", static_cast<std::int64_t>(item.instance_id)},
 	                   {"item_id", static_cast<std::int64_t>(item.item_id)},
@@ -3273,11 +3441,11 @@ std::uint32_t world_runtime::spawn_ground_item(const std::string& map_name, int 
 	                   {"y", static_cast<std::int64_t>(item.y)},
 	                   {"z", static_cast<std::int64_t>(item.z)},
 	                   {"quantity", static_cast<std::int64_t>(item.quantity)},
-	                   {"current_durability", static_cast<std::int64_t>(item.current_durability)},
-	                   {"owner_id", item.owner_id},
-	                   {"dropped_at", item.dropped_at},
-	                   {"despawn_at", item.despawn_at},
-	                   {"owner_protect_until", item.owner_protect_until}});
+	                   {"current_durability", nullable_cell(stored_durability)},
+	                   {"owner_character_id", nullable_cell(item.owner_character_id)},
+	                   {"dropped_at", unix_time::to_db(item.dropped_at)},
+	                   {"despawn_at", unix_time::to_db(item.despawn_at)},
+	                   {"owner_protect_until", nullable_cell(stored_protect)}});
 	const std::uint32_t placed_id = item.instance_id;
 	m_ground_items.push_back(std::move(item));
 
@@ -3336,17 +3504,19 @@ void world_runtime::handle_drop(client_session& session, const hb::shared::net::
 	// refuses the placement, and the item must still be in the player's hands when it does - taking it away
 	// first and then failing would destroy it. wear travels with the dropped instance, so a broken item
 	// cannot be laundered back to full through the ground (a partial drop's remainder keeps the same wear -
-	// stacked items never wear anyway); the owner is the OBJECT id, which the client fades for non-owners.
+	// stacked items never wear anyway); the owner is the dropper's CHARACTER, sent to clients as its live
+	// object id, which the client fades for non-owners.
 	const std::uint32_t placed = spawn_ground_item(session.map_name, dx, dy, *def, drop_qty,
 	                                               static_cast<int>(found->current_durability),
-	                                               session.entity.id());
+	                                               session.character_id);
 	if (placed == 0)
 	{
 		send_action_notice(session, hb::shared::net::notice_code::ground_tile_full);
 		return;
 	}
 	// split the source: a full drop removes the row + inventory entry; a partial drop keeps the remainder
-	keep_or_remove_owned_stack(session, found, drop_all ? 0 : quantity_local - drop_qty, now_epoch_ms());
+	keep_or_remove_owned_stack(session, found, drop_all ? 0 : quantity_local - drop_qty,
+	                           unix_time::now_unix_seconds());
 	send_inventory_snapshot(session); // the bag (and, if it was worn, the equipped set) lost the item
 	if (was_equipped)
 	{
@@ -3412,8 +3582,10 @@ bool world_runtime::take_top_ground_item(client_session& session, const std::str
 		return false;
 	}
 
-	const std::int64_t now = now_epoch_ms();
-	// owner window: before owner_protect_until, only the owner (by object id) may take it.
+	const unix_time::unix_millis now_ms = unix_time::now_unix_millis();
+	const std::int64_t now = unix_time::to_db(std::chrono::floor<std::chrono::seconds>(now_ms)); // row stamps
+	// owner window: before owner_protect_until, only the owning CHARACTER may take it. Compared by character
+	// id, so a relogged owner keeps their claim - which an object-id comparison could not honour.
 	//
 	// POSSESSION RESPECTS IT TOO (enforce_owner_window is true at both call sites today, and the parameter
 	// exists so that decision is visible rather than assumed). "It's like a thief spell" is about reaching
@@ -3421,9 +3593,9 @@ bool world_runtime::take_top_ground_item(client_session& session, const std::str
 	// own drops belong to the killer. Letting a spell bypass it would make the window meaningless, since
 	// the spell is cheaper than walking there. If the user wants the theft to be total, this is the one
 	// argument to flip and it needs no other change.
-	if (enforce_owner_window && top->owner_id != 0 &&
-	    top->owner_id != static_cast<std::int64_t>(session.entity.id()) &&
-	    now < top->owner_protect_until)
+	if (enforce_owner_window && top->owner_character_id.has_value() &&
+	    *top->owner_character_id != session.character_id && top->owner_protect_until.has_value() &&
+	    now_ms < *top->owner_protect_until)
 	{
 		detail = "still inside the owner's protection window";
 		send_action_notice(session, hb::shared::net::notice_code::not_owner_yet);
@@ -3482,11 +3654,11 @@ bool world_runtime::take_top_ground_item(client_session& session, const std::str
 		}
 	}
 
-	// the picked instance's durability: unknown/legacy (-1) enters at the definition's full durability,
+	// the picked instance's durability: uninitialised (NULL) enters at the definition's full durability,
 	// anything else is restored exactly as it was dropped (a broken item stays broken)
-	const int pickup_durability = top->current_durability <= durability_uninitialized
-	                                  ? def->max_durability
-	                                  : std::clamp(top->current_durability, 0, def->max_durability);
+	const int pickup_durability = top->current_durability.has_value()
+	                                  ? std::clamp(*top->current_durability, 0, def->max_durability)
+	                                  : def->max_durability;
 
 	// mint the leftover FIRST (the failure-prone op). land it in the MIDDLE of the bag, fanning successive
 	// pickups out in a small grid about the centre so they do not perfectly overlap (next_bag_slot - the
@@ -3577,7 +3749,7 @@ void world_runtime::despawn_ground_items()
 	{
 		return;
 	}
-	const std::int64_t now = now_epoch_ms();
+	const unix_time::unix_millis now = unix_time::now_unix_millis();
 	for (std::size_t i = 0; i < m_ground_items.size();)
 	{
 		if (now < m_ground_items[i].despawn_at)
@@ -3599,6 +3771,18 @@ world_runtime::client_session* world_runtime::find_session(std::uint32_t object_
 	for (client_session& client : m_clients)
 	{
 		if (client.entered && client.entity.id() == object_id)
+		{
+			return &client;
+		}
+	}
+	return nullptr;
+}
+
+const world_runtime::client_session* world_runtime::find_session_by_character(std::int64_t character_id) const
+{
+	for (const client_session& client : m_clients)
+	{
+		if (client.entered && client.character_id == character_id)
 		{
 			return &client;
 		}
@@ -6565,7 +6749,7 @@ bool world_runtime::grant_spell(client_session& session, const spell_definition&
 	}
 	{
 		hb::shared::db::database::transaction guard(m_player);
-		if (!write_gold_debit(*debit, now_epoch_ms()))
+		if (!write_gold_debit(*debit, unix_time::now_unix_seconds()))
 		{
 			log::error("spells: could not debit {} gold from character {} for '{}' - rolled back",
 			           gold_cost, session.character_id, spell.spell_name);
@@ -9958,11 +10142,14 @@ void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_appl
 		}
 		else
 		{
-			// owner 0 = free-for-all. A conjured item has no owner-protect window: nobody lost it, so
-			// nobody has a prior claim on it the way a dropped item's owner does.
+			// NO OWNER, AND THEREFORE NO OWNER WINDOW: a conjured item is free for all from the moment it
+			// lands, because nobody lost it and nobody has a prior claim on it the way a dropped item's
+			// owner does. (This comment used to say the same while the call still stamped a protect
+			// deadline beside the empty owner - harmless, since the gate needs an owner, but not what the
+			// row now allows: gamedata.db sets owner_protect_until exactly when there is an owner.)
 			const std::uint32_t placed =
 				spawn_ground_item(pending.map_name, application.tile_x, application.tile_y, *def,
-				                  outcome.quantity, def->max_durability, 0);
+				                  outcome.quantity, def->max_durability, std::nullopt);
 			note_victim(placed != 0 ? std::format("{} create_item '{}' x{} on the ground (instance {})",
 			                                      tile_label, def->item_name, outcome.quantity, placed)
 			                        : std::format("{} skip create_item '{}' - tile stack is full",
@@ -13285,16 +13472,16 @@ void world_runtime::handle_npc_offering(client_session& session,
 	{
 		return; // shop/quest/repair are later slices: accepted-but-inert rows
 	}
-	if (found->ref_id == 0 || m_dialogue.node_of(found->ref_id) == nullptr)
+	if (found->talk_node_id == 0 || m_dialogue.node_of(found->talk_node_id) == nullptr)
 	{
 		return; // a talk offering with no (valid) entry node: nothing to enter
 	}
-	session.talk_node_id = static_cast<std::uint32_t>(found->ref_id);
+	session.talk_node_id = static_cast<std::uint32_t>(found->talk_node_id);
 	hb::shared::net::npc_talk_state state;
 	state.npc_guid = request.npc_guid;
 	state.node_id = session.talk_node_id;
 	session.conn.queue_message(state.serialize());
-	log::info("npc talk: '{}' entered talk node {} on '{}'", session.name, found->ref_id,
+	log::info("npc talk: '{}' entered talk node {} on '{}'", session.name, found->talk_node_id,
 	          target->internal_name);
 }
 
@@ -13449,11 +13636,11 @@ void world_runtime::handle_shop_open(client_session& session,
 	{
 		return;
 	}
-	const shop_definition* shop = m_shops.shop_of(found->ref_id);
+	const shop_definition* shop = m_shops.shop_of(found->shop_id);
 	if (shop == nullptr)
 	{
 		log::warning("shop: offering {} on '{}' references unknown shop {} (ignored)", found->id,
-		             target->internal_name, found->ref_id);
+		             target->internal_name, found->shop_id);
 		return;
 	}
 
@@ -13574,11 +13761,11 @@ void world_runtime::handle_spell_shop_open(client_session& session,
 	{
 		return;
 	}
-	const spell_shop_definition* shop = m_spell_shops.shop_of(found->ref_id);
+	const spell_shop_definition* shop = m_spell_shops.shop_of(found->spell_shop_id);
 	if (shop == nullptr)
 	{
 		log::warning("spell shop: offering {} on '{}' references unknown spell shop {} (ignored)", found->id,
-		             target->internal_name, found->ref_id);
+		             target->internal_name, found->spell_shop_id);
 		return;
 	}
 
@@ -13768,7 +13955,7 @@ void world_runtime::handle_shop_sell(client_session& session,
 	}
 	const bool sell_all = quantity >= stack;
 	const std::int64_t credit = static_cast<std::int64_t>(def->sell_price) * quantity;
-	const std::int64_t now = now_epoch_ms();
+	const unix_time::unix_seconds now = unix_time::now_unix_seconds();
 	keep_or_remove_owned_stack(session, found, sell_all ? 0 : stack - quantity, now);
 
 	// track the sale for buy-back while the pool has room; a sale past the cap still sells, it is just
@@ -13787,7 +13974,7 @@ void world_runtime::handle_shop_sell(client_session& session,
 		                                      {"quantity", static_cast<std::int64_t>(quantity)},
 		                                      {"sale_value", credit},
 		                                      {"current_durability", static_cast<std::int64_t>(durability)},
-		                                      {"sold_at", now}});
+		                                      {"sold_at", unix_time::to_db(now)}});
 	}
 	grant_gold(session, credit);
 	send_inventory_snapshot(session);
@@ -13823,11 +14010,15 @@ void world_runtime::handle_shop_buyback(client_session& session,
 	const int item_id = static_cast<int>(as_int64(row.at("item_id")));
 	const int quantity = std::max(1, static_cast<int>(as_int64(row.at("quantity"))));
 	const int sale_value = static_cast<int>(as_int64(row.at("sale_value")));
-	const int durability = static_cast<int>(as_int64(row.at("current_durability")));
+	const std::optional<std::int64_t> durability = as_nullable_int64(row.at("current_durability"));
 	const item_definition* def = m_items.definition_of(item_id);
 	if (def == nullptr)
 	{
-		return; // the definition vanished (authoring edit); the row stays until it does not
+		// the definition is not loaded. Refused and left for the BOOT REFERENCE SWEEP, which deletes a
+		// buy-back row whose item no longer exists in world.db (reference_sweep.cpp - the standards wave
+		// reversed the old "the row stays" choice). Not deleted here: a definition item_service dropped at
+		// load while its world.db row still exists is an authoring fault to fix, not a sale to destroy.
+		return;
 	}
 	const std::int64_t price = hb::shared::game::shop_buyback_price(sale_value);
 	if (player_gold(session) < price)
@@ -13840,9 +14031,9 @@ void world_runtime::handle_shop_buyback(client_session& session,
 		send_action_notice(session, hb::shared::net::notice_code::inventory_full);
 		return;
 	}
-	const int restore_durability = durability <= durability_uninitialized
-	                                   ? def->max_durability
-	                                   : std::clamp(durability, 0, def->max_durability);
+	const int restore_durability = durability.has_value()
+	                                   ? std::clamp(static_cast<int>(*durability), 0, def->max_durability)
+	                                   : def->max_durability;
 	const int granted = grant_item(session, *def, quantity, restore_durability);
 	if (granted <= 0)
 	{
@@ -13874,7 +14065,7 @@ void world_runtime::handle_shop_repair(client_session& session,
 	{
 		return; // only the blacksmith repairs (the client hides the tab elsewhere)
 	}
-	const std::int64_t now = now_epoch_ms();
+	const std::int64_t now = unix_time::to_db(unix_time::now_unix_seconds()); // row stamp, whole Unix seconds
 
 	// restore one item's durability in memory + player.db (the caller has validated + charged)
 	const auto restore = [&](hb::shared::net::inventory_item& item)
@@ -13991,7 +14182,7 @@ bool world_runtime::spend_gold(client_session& session, std::int64_t amount)
 	// NOT TRANSACTED, exactly as before the plan/write/apply split: the item shop writes every stack it can
 	// and keeps the session in step with what it meant to write. A learn that must be all-or-nothing uses
 	// the same three helpers inside a transaction instead (grant_spell).
-	static_cast<void>(write_gold_debit(*plan, now_epoch_ms()));
+	static_cast<void>(write_gold_debit(*plan, unix_time::now_unix_seconds()));
 	apply_gold_debit(session, *plan);
 	return true;
 }
@@ -14032,14 +14223,15 @@ std::optional<std::vector<world_runtime::gold_debit_step>> world_runtime::plan_g
 	return plan; // remaining is always 0 here, after the funds pre-check above
 }
 
-bool world_runtime::write_gold_debit(const std::vector<gold_debit_step>& plan, std::int64_t now)
+bool world_runtime::write_gold_debit(const std::vector<gold_debit_step>& plan, unix_time::unix_seconds now)
 {
 	bool all_written = true;
 	for (const gold_debit_step& step : plan)
 	{
 		const hb::shared::db::where by_guid{{"guid", static_cast<std::int64_t>(step.guid)}};
 		const std::int64_t changed =
-			step.left > 0 ? m_player.update("player_items", {{"quantity", step.left}, {"last_updated", now}}, by_guid)
+			step.left > 0 ? m_player.update("player_items",
+			                                {{"quantity", step.left}, {"last_updated", unix_time::to_db(now)}}, by_guid)
 			              : m_player.remove("player_items", by_guid);
 		if (changed < 1)
 		{
@@ -14097,7 +14289,7 @@ int world_runtime::grant_item(client_session& session, const item_definition& de
 	{
 		return 0;
 	}
-	const std::int64_t now = now_epoch_ms();
+	const std::int64_t now = unix_time::to_db(unix_time::now_unix_seconds()); // row stamp, whole Unix seconds
 	// the same sane merge ceiling the pickup path uses for "unlimited" (max_stack < 0) items like gold
 	constexpr int unlimited_stack_cap = 1'000'000'000;
 	int remaining = quantity;
@@ -14229,7 +14421,7 @@ void world_runtime::wear_item(client_session& session, hb::shared::net::inventor
 	}
 	const int worn_to = std::max(0, static_cast<int>(item.current_durability) - amount);
 	item.current_durability = static_cast<std::uint16_t>(worn_to);
-	const std::int64_t now = now_epoch_ms();
+	const std::int64_t now = unix_time::to_db(unix_time::now_unix_seconds()); // row stamp, whole Unix seconds
 	m_player.update("player_items",
 	                {{"current_durability", static_cast<std::int64_t>(worn_to)}, {"last_updated", now}},
 	                {{"guid", static_cast<std::int64_t>(item.guid)}});
@@ -14632,7 +14824,10 @@ void world_runtime::spawn_npcs()
 		const auto spawn_found = spawn_by_id.find(spawn_id);
 		if (tmpl == nullptr || spawn_found == spawn_by_id.end())
 		{
-			continue; // its template or spawn was removed/deactivated: drop it from the live set
+			// a DEACTIVATED spawn (or a template creature_service refused): drop it from the live set but keep
+			// the row, so reactivating the spawn resumes it. A spawn or template REMOVED from world.db never
+			// reaches here - the boot reference sweep has already deleted that row (reference_sweep.cpp).
+			continue;
 		}
 
 		npc instance;
@@ -15813,7 +16008,8 @@ int world_runtime::run(double run_seconds)
 		// promise above is the thing that is configured and adding a cache resource cannot quietly stretch
 		// it. (max(1) guards a service with nothing loaded; the recheck is then a no-op anyway.)
 		const double cache_slice_interval_seconds =
-			cache_recheck_interval_seconds / static_cast<double>(std::max<std::size_t>(1, m_cache.recheck_resource_count()));
+			hb::shared::net::cache_recheck_interval_seconds /
+			static_cast<double>(std::max<std::size_t>(1, m_cache.recheck_resource_count()));
 		if (now - m_last_cache_recheck_seconds >= cache_slice_interval_seconds)
 		{
 			const double cache_started = monotonic_seconds();

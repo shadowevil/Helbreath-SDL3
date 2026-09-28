@@ -14,6 +14,18 @@
 namespace hb::shared::net
 {
 
+// HOW LONG A LIVE world.db EDIT MAY TAKE TO REACH A CLIENT (design/plans/partial/cache-system.md,
+// force-push). It is the period of a FULL sweep, not the period of a call: the sweep is sliced one resource
+// per pass (recheck_next below), so a server calls the recheck this often divided by its resource count and
+// no single tick pays for the whole set. Measured before slicing, a whole-set recheck cost 110-260 ms on
+// the world loop thread in a Debug build with no clients and no NPC load - a stall every five seconds, big
+// enough to bunch a walking player's steps into a burst the movement gate then refused.
+//
+// SHARED BY BOTH SERVERS because both now sweep: the world server for the in-world resources, and the login
+// server for the char-select resources it derives from the same world.db (a cold start could otherwise read
+// an unseeded world.db once and serve near-empty blobs for the life of the process).
+inline constexpr double cache_recheck_interval_seconds = 5.0;
+
 // Server-side authority for the client cache (design/plans/partial/cache-system.md). At load it reads each resource
 // it OWNS from world.db, serializes it to canonical bytes, and hashes them (shared/util/hash.h); it answers
 // a client's cache_sync_request with UNCHANGED or the fresh bytes, and a periodic recheck() re-reads the
@@ -56,6 +68,12 @@ public:
 
 	// How many calls to recheck_next() cover the whole owned set once.
 	[[nodiscard]] std::size_t recheck_resource_count() const { return m_owned.size(); }
+
+	// What the loaded entries add up to. DIAGNOSTICS ONLY: a caller weighs them against what a seeded
+	// database should produce, so a server that read world.db before it was seeded can say so instead of
+	// serving near-empty blobs in silence (loginserver/app.cpp's cold-start check).
+	[[nodiscard]] std::size_t total_bytes() const;
+	[[nodiscard]] std::size_t entry_count() const { return m_entries.size(); }
 
 #ifdef DEF_CLAUDE_TESTING
 	// DOES A SEEDED COLUMN ACTUALLY REACH THE CLIENT? Driven with synthetic world.db records and no

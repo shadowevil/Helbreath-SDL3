@@ -71,7 +71,7 @@ window instead of spawning a duplicate.
 (alongside the client bridge `helbreath-client`) with the real token, so nothing more to configure. On
 this machine:
 - Exe (its OWN repo, not Helbreath):
-  `C:\Users\ShadowEvil\source\repos4\hba-workshop\src\Hba.Workbench\bin\publish\helbreath_archive_workbench.exe`
+  `C:\Users\ShadowEvil\source\Helbreath-SDL\hba-workshop\src\Hba.Workbench\bin\publish\helbreath_archive_workbench.exe`
 - Endpoint `http://127.0.0.1:4000/mcp`; port + token live in `bin/publish/settings.json`
   (`IntegrationPort` / `IntegrationToken`) and are re-printed on every `--mcp` launch.
 - **The server only listens while the app is running, launched PROPERLY.** `settings.json` persists

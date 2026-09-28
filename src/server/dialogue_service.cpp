@@ -3,6 +3,7 @@
 #include "service_util.h"
 
 #include "shared/db/cell_readers.h"
+#include "shared/game/dialogue.h"
 #include "shared/util/log.h"
 
 #include <algorithm>
@@ -18,6 +19,21 @@ using hb::shared::db::cell_text;
 
 } // namespace
 
+std::string_view offering_reference_column(int kind)
+{
+	switch (static_cast<hb::shared::game::offering_kind>(kind))
+	{
+	case hb::shared::game::offering_kind::talk:
+		return "talk_node_id";
+	case hb::shared::game::offering_kind::shop:
+		return "shop_id";
+	case hb::shared::game::offering_kind::spell_shop:
+		return "spell_shop_id";
+	default:
+		return {};
+	}
+}
+
 bool dialogue_service::load(hb::shared::db::database& world)
 {
 	m_offerings.clear();
@@ -27,13 +43,17 @@ bool dialogue_service::load(hb::shared::db::database& world)
 
 	std::size_t offering_count = 0;
 	for (const hb::shared::db::row& row :
-	     world.select("npc_offerings", {"id", "creature_id", "kind", "ref_id", "sort_order"}, {}))
+	     world.select("npc_offerings",
+	                  {"id", "creature_id", "kind", "talk_node_id", "shop_id", "spell_shop_id", "sort_order"}, {}))
 	{
 		npc_offering offering;
 		offering.id = static_cast<int>(cell_int(row, "id"));
 		offering.creature_id = static_cast<int>(cell_int(row, "creature_id"));
 		offering.kind = static_cast<int>(cell_int(row, "kind"));
-		offering.ref_id = static_cast<int>(cell_int(row, "ref_id")); // NULL reads as 0 = none
+		// the three typed keys, NULL reading as 0 = none. Each handler reads only the one its kind names.
+		offering.talk_node_id = static_cast<int>(cell_int(row, "talk_node_id"));
+		offering.shop_id = static_cast<int>(cell_int(row, "shop_id"));
+		offering.spell_shop_id = static_cast<int>(cell_int(row, "spell_shop_id"));
 		offering.sort_order = static_cast<int>(cell_int(row, "sort_order"));
 		m_offerings[offering.creature_id].push_back(offering);
 		++offering_count;

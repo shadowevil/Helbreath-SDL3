@@ -1,13 +1,15 @@
 -- player.db DEV FIXTURE - eight brand-new characters for the multi-client player-sync + PvP test.
 -- NOT A MIGRATION. DEV ONLY - these credentials must never exist in TEST or PROD.
 --
--- This file lives in stage/server/db/dev/, which is not one of the three migration directories
--- (player/, world/, gamedata/). The migration runner is pointed at exactly one named directory,
--- <assets_dir>/db/<database>/ (shared/db/database.cpp::apply_migrations, via db::migrations_dir),
--- so db/dev/ is never scanned, never checksummed and never reaches schema_migrations - the deploy
--- copies it to bin/server/db/dev/ purely so it sits beside the databases it is run against. It has
--- no NNNN number and takes no `-- release:` header for the same reason. Authored against
--- sql_release 0.0.2-alpha. It is run BY HAND; the command is at the bottom of this header.
+-- This file lives in stage/server/db/dev/, which is not a data-migration directory. database::open
+-- (shared/db/database.cpp) runs only <assets_dir>/db/<database>/data/ (db::migrations_dir), and
+-- only for the three databases the servers name, so db/dev/ is never scanned, never checksummed and
+-- never recorded. The deploy copies it to
+-- bin/server/db/dev/ purely so it sits beside the databases it is run against. It has no NNNN
+-- number and takes no `-- release:` header for the same reason. Authored against sql_release
+-- 0.0.2-alpha, and brought up to the 2026-09-16 schema standards (STRICT tables, NULL for unset,
+-- criminal_count, engagement written here). It is run BY HAND; the command is at the bottom of this
+-- header.
 --
 -- WHAT IT IS FOR
 -- Verifying that player state - movement, animation, attack swings, peace/combat stance, death,
@@ -46,7 +48,7 @@
 --
 -- WHAT THAT SPLIT BUYS, CELL BY CELL. The rule is attack_permission_of (the server's authority; the
 -- client's cursor is only an affordance drawn from the same shared function), with both characters
--- combatant (the companion engagement script, below) and 'default' carrying damage_allowed = 1:
+-- combatant (this file writes engagement = 1, below) and 'default' carrying damage_allowed = 1:
 --
 --   ENEMY FACTION      Aresden vs Elvine, both combatant  -> allowed        plain PvP, no modifier
 --   SAME FACTION       Aresden vs Aresden                 -> needs_force    the Ctrl force-attack,
@@ -61,7 +63,7 @@
 --                                                                          civilian gate
 --
 -- THREE PER SIDE, NOT TWO, and the reason is the brand's persistence. judge_player_kill increments
--- is_criminal and calls save_player immediately ("a brand is rare, consequential and earned"), so a
+-- criminal_count and calls save_player immediately ("a brand is rare, consequential and earned"), so a
 -- branded character stays branded across logins, and compute_relationship's rule 0 gives a criminal
 -- VIEWER no friends at all - every cursor, nameplate and keeper flips for the rest of the test. Two
 -- per side would mean the criminal leg consumes half a faction and the retaliation leg then has no
@@ -75,41 +77,44 @@
 -- must come away UNBRANDED where an unprovoked same-faction kill would have branded it.
 --
 -- WHAT THE SPLIT DOES NOT COVER: civilian immunity. That gate needs an enemy-faction pair with one
--- side at engagement 0, and the companion engagement script's UPDATE ("SET engagement = 1 WHERE
--- engagement <> 1") plus its AFTER INSERT trigger force every character in the database to
--- combatant. A civilian SyncProbe would survive exactly until the next run of that script. It is
--- deliberately out of scope here rather than half-supported.
+-- side at engagement 0, and this file writes all eight as combatants and re-asserts it on every run
+-- (steps 2 and 4). A civilian SyncProbe would last exactly until the next run. It is deliberately
+-- out of scope here rather than half-supported.
 --
--- IT MATCHES THE REAL CREATION PATH, COLUMN FOR COLUMN
+-- IT MATCHES THE REAL CREATION PATH, COLUMN FOR COLUMN - BUT ONE
 -- Everything in step 2 below reproduces what the login server writes (src/loginserver/accounts.cpp:
--- account_service::create for the account, create_character_verdict:301-337 for the character and
--- its position), in the same order, with the same columns set and - just as important - the same
--- columns deliberately LEFT TO THEIR DEFAULT:
+-- account_service::create for the account, create_character_verdict for the character and its
+-- position), in the same order, with the same columns set and - just as important - the same
+-- columns deliberately LEFT TO THEIR DEFAULT. The one exception is engagement, below:
 --
 --   accounts            SET  name, password_hash, password_salt, email, created_at
---                       DEFAULTED  id (rowid), last_login_at (0)
+--                       DEFAULTED  id (AUTOINCREMENT), last_login_at (NULL - never logged in)
 --   characters          SET  account_id, name, sex, skin, hair_style, hair_color, underwear_color,
 --                            strength, vitality, dexterity, intelligence, magic, spirit, agility,
 --                            unspent_stat_points, charisma, created_at
---                       DEFAULTED  level (1), hunger (100), faction (0 traveler), engagement,
---                            is_criminal (0), cur_hp / cur_mp / cur_sp (-1 "derive full pools"),
---                            experience (0)
+--                            + engagement (1) - the one column the login server does not write
+--                       DEFAULTED  id (AUTOINCREMENT), level (1), hunger (100),
+--                            faction (0 traveler), criminal_count (0),
+--                            cur_hp / cur_mp / cur_sp (NULL "not stored yet" - the server derives
+--                            full pools), experience (0)
 --   character_position  SET  character_id, map_name, x, y, direction
 --
 -- faction stays absent from the INSERT and is assigned by a SEPARATE UPDATE in step 4, exactly as
 -- player_chat_faction_fixture.sql does it. That is not squeamishness about a column: keeping the
--- insert byte-identical to the login server's is what lets this file double as evidence about the
--- creation path, and a re-asserting UPDATE additionally REPAIRS DRIFT, so a hand-edited faction is
+-- insert as close to the login server's as the test allows is what lets this file double as
+-- evidence about the creation path, and a re-asserting UPDATE additionally REPAIRS DRIFT, so a hand-edited faction is
 -- corrected by a second run where a guarded insert would silently leave it wrong.
 --
--- engagement is left to its default ON PURPOSE. The companion dev script
--- player_force_combatant_engagement.sql installs the trigger characters_force_combatant, which flips
--- every newly inserted character to 1 (combatant); letting it fire here rather than writing 1 by
--- hand keeps this insert identical to the login server's, which also omits the column. Order between
--- the two files does not matter: run it first and the trigger sets the eight as they are inserted,
--- run it after and its UPDATE catches them. If a run of this fixture produces engagement = 0, that
--- script has simply not been run against this database yet - run it, and re-read.
---   (This posture used to be player.db migration 0012. It is NOT a migration any more and never
+-- engagement IS WRITTEN HERE, the one departure from the login server's insert. It is the PvP
+-- opt-in (0 civilian, 1 combatant; hb::shared::game::engagement), there is no UI for it yet, so the
+-- real path leaves every character a civilian - and civilians cannot fight, which would leave every
+-- combat leg of this test unreachable. It used to be forced by a companion dev script,
+-- player_force_combatant_engagement.sql, whose AFTER INSERT trigger flipped EVERY character in the
+-- database to combatant, real-path ones included. That script was deleted on 2026-09-16: a trigger
+-- rewriting the whole table was a posture on the database, not a fixture, and a player.db built
+-- fresh from the model never carries it. This file now asks for exactly what the test needs, for
+-- exactly its own eight characters.
+--   (The posture used to be player.db migration 0012. It is NOT a migration any more and never
 --    should have been: a development-stage PvP posture must not enter append-only history that TEST
 --    and PROD replay. 0012 was deleted before it was ever applied anywhere, and the number is free.)
 --
@@ -247,17 +252,18 @@
 -- rather than caching them, and the world server never sees a character until a client enters with
 -- it. faction in particular can never be clobbered from under this file - the world server SELECTs it
 -- at world-enter and its save path writes cur_hp/cur_mp/cur_sp/hunger/level/experience/engagement/
--- is_criminal and never faction, so a periodic save cannot undo step 4. A character that is ALREADY
+-- criminal_count and never faction, so a periodic save cannot undo step 4. (engagement it writes back
+-- as the session loaded it, which is the 1 this file wrote.) A character that is ALREADY
 -- in the world keeps the faction its session loaded; log it out and back in to pick up a new value.
 --
 -- DO NOT LOG THE EIGHT IN UNTIL THE GEAR FIXTURE HAS RUN. The world server loads the whole inventory
 -- into the session at world-enter and mutates it from memory afterwards, so a character already in
 -- the world will not see items added underneath it and its next save can write over them. The full
--- order is: engagement script, this file, gear fixture, THEN log in.
+-- order is: this file, the gear fixture, THEN log in.
 --
 -- RE-RUNNABLE. Every insert is guarded by NOT EXISTS on the row it would create, and step 4
--- re-asserts the eight factions, so a second run changes nothing on an untouched database and
--- repairs a hand-edited faction on a touched one. It does NOT repair position, gear or the criminal
+-- re-asserts the eight factions and their engagement, so a second run changes nothing on an
+-- untouched database and repairs a hand-edited faction or engagement on a touched one. It does NOT repair position, gear or the criminal
 -- count - see the re-park block below for those.
 --
 -- TO RE-PARK THEM BETWEEN TEST RUNS - after a death, a Recall-spell cast or a brand has scattered or
@@ -266,7 +272,7 @@
 -- (134,37) rather than pinning a hard-coded tile:
 --   UPDATE character_position SET map_name = 'default', x = -1, y = -1, direction = 4
 --     WHERE character_id IN (SELECT id FROM characters WHERE name LIKE 'SyncProbe%');
---   UPDATE characters SET is_criminal = 0 WHERE name LIKE 'SyncProbe%' AND is_criminal <> 0;
+--   UPDATE characters SET criminal_count = 0 WHERE name LIKE 'SyncProbe%' AND criminal_count <> 0;
 -- Neither statement is in the body of this file on purpose: both MOVE or UNMARK a character, which is
 -- a test-operations act, not part of reproducing the creation path, and both would fight a live
 -- session if run at the wrong moment.
@@ -274,10 +280,10 @@
 -- TO REMOVE THEM AGAIN, CHARACTERS FIRST, THEN ACCOUNTS - in that order and no other:
 --   DELETE FROM characters WHERE name LIKE 'SyncProbe%';
 --   DELETE FROM accounts   WHERE name LIKE 'syncacc%';
--- characters.account_id REFERENCES accounts(id) with NO cascade (0002_characters.sql), so deleting
--- an account that still owns a character FAILS with a foreign-key error (verified). Deleting the
--- characters first is safe: character_position and player_items both hang off characters ON DELETE
--- CASCADE and go with them - including every row the gear fixture wrote.
+-- characters.account_id REFERENCES accounts(id) with NO cascade (player_model.cpp), so deleting an
+-- account that still owns a character FAILS with a foreign-key error (verified). Deleting the
+-- characters first is safe: character_position, character_spells and player_items all hang off
+-- characters ON DELETE CASCADE and go with them - including every row the gear fixture wrote.
 --
 -- HOW TO RUN IT (from the repo root, in Git Bash; bare `python`, and the servers may stay up). The
 -- trailing backslashes are Bash line continuations - in PowerShell, paste it as ONE line instead:
@@ -291,10 +297,9 @@
 -- mode), and foreign_keys = ON, which the position row's reference relies on.
 --
 -- AND VERIFY IT - one line, works in either shell. Expect faction 3,3,3,4,4,4,0,0 in name order;
--- engagement 1 on all eight (that is player_force_combatant_engagement.sql's trigger having fired; a
--- 0 just means that script has not been run against this database yet); map/x/y default/-1/-1, the
--- sentinel; is_criminal 0; and 6 items each once the gear fixture has run:
---   python -c "import sqlite3; c=sqlite3.connect('bin/server/data/player.db'); print(*c.execute('''SELECT c.name, c.faction, c.engagement, c.is_criminal, p.map_name, p.x, p.y, (SELECT count(*) FROM player_items pi WHERE pi.character_id = c.id) FROM characters c JOIN character_position p ON p.character_id = c.id WHERE c.name LIKE 'SyncProbe%' ORDER BY c.name'''), sep=chr(10))"
+-- engagement 1 on all eight; criminal_count 0; cur_hp None (not stored yet) until the character's
+-- first save; map/x/y default/-1/-1, the sentinel; and 6 items each once the gear fixture has run:
+--   python -c "import sqlite3; c=sqlite3.connect('bin/server/data/player.db'); print(*c.execute('''SELECT c.name, c.faction, c.engagement, c.criminal_count, c.cur_hp, p.map_name, p.x, p.y, (SELECT count(*) FROM player_items pi WHERE pi.character_id = c.id) FROM characters c JOIN character_position p ON p.character_id = c.id WHERE c.name LIKE 'SyncProbe%' ORDER BY c.name'''), sep=chr(10))"
 
 -- 0. The roster, named once. A TEMP table lives in the connection's temp database, so it touches
 --    neither player.db's schema nor its migration history, and it dies with the connection.
@@ -327,20 +332,19 @@ INSERT INTO accounts (name, password_hash, password_salt, email, created_at)
 	WHERE src.name = 'botprobe'
 	  AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.name = r.account_name);
 
--- 2. One character per account, in create_character_verdict's exact column order. Everything the
---    login server leaves to a DEFAULT is left to a DEFAULT here - level, hunger, faction,
---    engagement, is_criminal, cur_hp/cur_mp/cur_sp and experience are all absent on purpose.
---    engagement is left for the characters_force_combatant trigger installed by
---    player_force_combatant_engagement.sql, exactly as it does for a character minted over the wire;
---    faction is left for step 4, which assigns it as its own act rather than smuggling it into a row
---    that is otherwise byte-identical to the login server's.
+-- 2. One character per account, in create_character_verdict's exact column order, plus engagement.
+--    Everything else the login server leaves to a DEFAULT is left to a DEFAULT here - level, hunger,
+--    faction, criminal_count, cur_hp/cur_mp/cur_sp and experience are all absent on purpose.
+--    engagement = 1 (combatant) is the one addition, because the test cannot fight without it (see
+--    the header). faction is left for step 4, which assigns it as its own act rather than smuggling
+--    it into a row that otherwise matches the login server's.
 INSERT INTO characters
 	(account_id, name, sex, skin, hair_style, hair_color, underwear_color,
 	 strength, vitality, dexterity, intelligence, magic, spirit, agility,
-	 unspent_stat_points, charisma, created_at)
+	 unspent_stat_points, charisma, created_at, engagement)
 	SELECT a.id, r.character_name, 0, 0, 0, r.hair_color, 0,
 	       16, 12, 12, 10, 10, 10, 10,
-	       0, 10, CAST(strftime('%s', 'now') AS INTEGER)
+	       0, 10, CAST(strftime('%s', 'now') AS INTEGER), 1
 	FROM sync_roster r
 	JOIN accounts a ON a.name = r.account_name
 	WHERE NOT EXISTS (SELECT 1 FROM characters c WHERE c.name = r.character_name);
@@ -357,7 +361,9 @@ INSERT INTO character_position (character_id, map_name, x, y, direction)
 	JOIN accounts a ON a.id = c.account_id AND a.name = r.account_name
 	WHERE NOT EXISTS (SELECT 1 FROM character_position p WHERE p.character_id = c.id);
 
--- 4. Assign - and on a re-run RE-ASSERT - the eight factions. Unguarded on purpose: a second run
+-- 4. Assign - and on a re-run RE-ASSERT - the eight factions, and their engagement = 1 with them
+--    (the world server writes engagement back on save, so a hand edit could have moved it; nothing
+--    in the game moves it today, there being no opt-in UI). Unguarded on purpose: a second run
 --    repairs a hand-edited row rather than doing nothing, which a NOT EXISTS guard could not. Scoped
 --    through the account so it can only ever touch characters this file owns, never a SyncProbe-named
 --    character that belongs to somebody else. Safe against a live server: nothing writes
@@ -373,7 +379,8 @@ INSERT INTO character_position (character_id, map_name, x, y, direction)
 --    transaction back. Forcing NOCASE here makes both halves agree.
 UPDATE characters
 	SET faction = (SELECT r.faction FROM sync_roster r
-	               WHERE r.character_name = characters.name COLLATE NOCASE)
+	               WHERE r.character_name = characters.name COLLATE NOCASE),
+	    engagement = 1
 	WHERE name IN (SELECT character_name FROM sync_roster)
 	  AND account_id IN (SELECT a.id FROM accounts a JOIN sync_roster r ON r.account_name = a.name);
 

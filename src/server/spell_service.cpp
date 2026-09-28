@@ -505,6 +505,8 @@ bool spell_service::load(hb::shared::db::database& world)
 		// this table into status_effect_damage_modifiers, which is read once after this loop closes.
 		status.damage_floor_hp = static_cast<int>(cell_int(record, "damage_floor_hp"));
 		status.defense_bonus = static_cast<int>(cell_int(record, "defense_bonus"));
+		// NULL is "no aura" since the standards wave (it was ''), and cell_text reads NULL as "" - so memory keeps
+		// its one spelling of "none" while the column keeps its own. The boot reference sweep reports a stored ''.
 		status.display_id = cell_text(record, "display_id");
 		m_statuses.emplace(status.id, std::move(status));
 	}

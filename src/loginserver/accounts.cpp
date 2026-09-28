@@ -3,10 +3,10 @@
 #include "shared/game/spawn.h"
 #include "shared/util/log.h"
 #include "shared/util/password.h"
+#include "shared/util/unix_time.h"
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -62,11 +62,11 @@ bool is_valid_email(const std::string& email)
 	return email.find('@') != std::string::npos && email.find('.') != std::string::npos;
 }
 
+// accounts.created_at / last_login_at and characters.created_at: whole Unix seconds, like every stored
+// timestamp (shared/util/unix_time.h)
 std::int64_t now_seconds()
 {
-	return std::chrono::duration_cast<std::chrono::seconds>(
-	           std::chrono::system_clock::now().time_since_epoch())
-	    .count();
+	return hb::shared::util::to_db(hb::shared::util::now_unix_seconds());
 }
 
 // cheap per-session proof of a password the slow hash already verified once;
@@ -97,8 +97,8 @@ bool proofs_equal(const hb::shared::password::sha256_digest& first,
 } // namespace
 
 account_service::account_service(hb::shared::db::database& player_db, hb::shared::db::database& world_db,
-                                 std::string pepper)
-	: m_player_db(player_db), m_world_db(world_db), m_pepper(std::move(pepper))
+                                 hb::shared::db::database& gamedata_db, std::string pepper)
+	: m_player_db(player_db), m_world_db(world_db), m_gamedata_db(gamedata_db), m_pepper(std::move(pepper))
 {
 }
 
@@ -238,6 +238,7 @@ hb::shared::net::login_response account_service::login(const hb::shared::net::lo
 		response.result = hb::shared::net::login_result::bad_credentials;
 		return response;
 	}
+	// last_login_at is NULL until this first succeeds (a created-but-never-used account says so)
 	static_cast<void>(m_player_db.update("accounts", {{"last_login_at", now_seconds()}},
 	                                     {{"id", account_id}}));
 	response.result = hb::shared::net::login_result::ok;
@@ -421,35 +422,104 @@ account_service::change_password(const hb::shared::net::change_password_request&
 	return response;
 }
 
-hb::shared::net::delete_character_response
-account_service::delete_character(const hb::shared::net::delete_character_request& request)
+delete_character_prep
+account_service::resolve_delete_character(const hb::shared::net::delete_character_request& request)
 {
 	using result = hb::shared::net::delete_character_result;
-	hb::shared::net::delete_character_response response;
+	delete_character_prep prep;
 
 	const std::int64_t account_id = verify_credentials(request.account, request.password);
 	if (account_id < 0)
 	{
 		log::info("character delete rejected (bad credentials) for '{}'", request.account);
-		response.result = result::bad_credentials;
-		return response;
+		prep.result = result::bad_credentials;
+		return prep;
+	}
+	prep.account_id = account_id;
+
+	// scoped to the owning account so nobody deletes someone else's character
+	const auto rows =
+		m_player_db.select("characters", {"id"}, {{"account_id", account_id}, {"name", request.name}}, 1);
+	if (rows.empty())
+	{
+		log::info("character delete rejected (not found): '{}' on account '{}'", request.name,
+		          request.account);
+		prep.result = result::not_found;
+		return prep;
+	}
+	prep.character_id = std::get<std::int64_t>(rows.front().at("id"));
+	prep.result = result::ok;
+	return prep;
+}
+
+hb::shared::net::delete_character_response
+account_service::answer_delete(const delete_character_prep& prep, hb::shared::net::delete_character_result result)
+{
+	hb::shared::net::delete_character_response response;
+	response.result = result;
+	if (prep.account_id >= 0)
+	{
+		response.characters = characters_of(prep.account_id);
+	}
+	return response;
+}
+
+hb::shared::net::delete_character_response
+account_service::delete_character(const delete_character_prep& prep, const std::string& name)
+{
+	using result = hb::shared::net::delete_character_result;
+
+	// GAMEDATA.DB FIRST, IN ONE TRANSACTION (standards wave, 2026-09-16). The two databases are separate files,
+	// so no single transaction spans the delete; the order is chosen so the failure left behind is the
+	// harmless one. If this commits and the player.db delete below then fails, the character survives having
+	// lost only its buy-back list and its claim on items it dropped. The reverse order could leave rows
+	// naming a character that no longer exists - which the world's boot sweep would clean, but only at the
+	// next boot. A gamedata.db that is not open refuses the whole delete.
+	if (!m_gamedata_db.is_open())
+	{
+		log::warning("character delete refused: '{}' (id {}) - gamedata.db is not open, so its buy-back rows and "
+		             "ground-item ownership could not be cleared",
+		             name, prep.character_id);
+		return answer_delete(prep, result::server_error);
+	}
+	{
+		hb::shared::db::database::transaction guard(m_gamedata_db);
+		const std::int64_t buybacks = m_gamedata_db.remove(
+			"buyback_history", {{"character_id", prep.character_id}, {"account_id", prep.account_id}});
+		// owner and window together: a ground item row allows one only with the other
+		const std::int64_t freed =
+			m_gamedata_db.update("ground_items", {{"owner_character_id", nullptr}, {"owner_protect_until", nullptr}},
+			                     {{"owner_character_id", prep.character_id}});
+		if (buybacks < 0 || freed < 0 || !guard.commit())
+		{
+			log::error("character delete refused: '{}' (id {}) - its gamedata.db rows could not be cleared "
+			           "(rolled back, nothing deleted)",
+			           name, prep.character_id);
+			return answer_delete(prep, result::server_error);
+		}
+		log::info("character delete: '{}' (id {}) - {} buy-back row(s) deleted, {} ground item(s) freed", name,
+		          prep.character_id, buybacks, freed);
 	}
 
-	// scoped to the owning account so nobody deletes someone else's character;
-	// child rows cascade via their foreign keys
+	// player.db: matched on (id, account_id), so a character id alone can never delete another account's row.
+	// Child rows (position, items, spell book) cascade via their foreign keys.
 	const std::int64_t removed =
-		m_player_db.remove("characters", {{"account_id", account_id}, {"name", request.name}});
-	if (removed > 0)
+		m_player_db.remove("characters", {{"id", prep.character_id}, {"account_id", prep.account_id}});
+	if (removed < 0)
 	{
-		log::info("character deleted: '{}' (account {})", request.name, account_id);
-		response.result = result::ok;
+		log::error("character delete FAILED after gamedata cleanup: '{}' (id {}) - the character remains, without "
+		           "its buy-back list or its ground-item claims",
+		           name, prep.character_id);
+		return answer_delete(prep, result::server_error);
 	}
-	else
+	if (removed == 0)
 	{
-		response.result = (removed < 0) ? result::server_error : result::not_found;
+		// deleted between resolve and now - by another request on this same single-threaded loop, which cannot
+		// happen today; answered honestly rather than assumed
+		return answer_delete(prep, result::not_found);
 	}
-	response.characters = characters_of(account_id);
-	return response;
+	log::info("character deleted: '{}' (id {}, account {})", name, prep.character_id, prep.account_id);
+	return answer_delete(prep, result::ok);
 }
 
 } // namespace hb::server::login

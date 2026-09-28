@@ -2921,4 +2921,40 @@ std::optional<preload_cancel> preload_cancel::deserialize(const message& receive
 	});
 }
 
+message character_presence_request::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(query_id);
+	writer.write_u64(account_id);
+	writer.write_u64(character_id);
+	return writer.take();
+}
+
+std::optional<character_presence_request> character_presence_request::deserialize(const message& received)
+{
+	return read_message<character_presence_request>(received, [](payload_reader& reader, auto& request)
+	{
+		request.query_id = reader.read_u32();
+		request.account_id = reader.read_u64();
+		request.character_id = reader.read_u64();
+	});
+}
+
+message character_presence_response::serialize() const
+{
+	payload_writer writer(id);
+	writer.write_u32(query_id);
+	writer.write_u8(static_cast<std::uint8_t>(presence));
+	return writer.take();
+}
+
+std::optional<character_presence_response> character_presence_response::deserialize(const message& received)
+{
+	return read_message<character_presence_response>(received, [](payload_reader& reader, auto& response)
+	{
+		response.query_id = reader.read_u32();
+		response.presence = static_cast<character_presence>(reader.read_u8());
+	});
+}
+
 } // namespace hb::shared::net

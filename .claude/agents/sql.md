@@ -52,6 +52,38 @@ Messages are a working channel, never a record: anything that must survive the t
 - Keep the header comment explaining WHY the change exists, in the style of the existing files.
 - The three databases are separate. A migration in one may not assume a table in another;
   cross-database consistency is enforced in server code, not by foreign keys.
+- **Every table has a primary key** (user rule, 2026-09-16). Schemata's `validate()` refuses a
+  model table without one, so a keyless table cannot reach a database.
+- **No key column is ever NULL, whatever SQLite allows** (user rule, 2026-09-16). That covers every
+  primary-key column and every column of a unique key (`.unique()`, `unique_index`). SQLite implies
+  NOT NULL only for the `INTEGER PRIMARY KEY` rowid alias, and a UNIQUE column accepts any number
+  of NULLs, so the constraint is always stated, never assumed. Schemata's `validate()` refuses a
+  nullable primary-key column; `table_builder` refuses a nullable unique-key column.
+- **NULL means unset; 0 is only ever a real state** (user rule, 2026-09-16). A value that is
+  genuinely absent is NULL, never `0` or `''` standing in for it; a `0` that names an actual state
+  (`items.effect_id = 0`, "no effect") stays, and the table it would otherwise point at starts its
+  ids at 1.
+- **Every stored timestamp is a Unix timestamp**: INTEGER seconds since 1970-01-01 UTC (user rule,
+  2026-09-16). A duration is not a timestamp; it carries its unit in its name (`_ms`).
+- **Every on/off flag carries `CHECK (<column> IN (0, 1))`**, and **every foreign-key column is
+  indexed** (the leftmost column of some index or of the key) (user rules, 2026-09-16).
+- **A redundant copy of a relationship is tied by the database, not by code**: where a table
+  carries both `character_id` and `account_id`, a composite foreign key to `characters(id,
+  account_id)` makes them agree (user rule, 2026-09-16).
+- **The three databases stay separate; a reference across them is guarded, not trusted** (user
+  decision, 2026-09-16). SQLite cannot enforce a foreign key between files, so: an id another
+  database points at is never reused (AUTOINCREMENT) and a cross-database name (a map's
+  `internal_name`) is never renamed; deleting an owner removes its rows in the other databases in
+  the same request; and the world server sweeps every cross-database reference at boot.
+- **Only world.db's data must survive a change** (user rule, 2026-09-16): "anything in the
+  user-space is temporary, so can be lost". player.db and gamedata.db hold disposable data and may be
+  deleted and rebuilt from the models instead of migrated; every world.db change needs a path that
+  keeps every row, proven on a copy before it touches the real file.
+- **A database that breaks these rules is brought to the model; the model is never loosened to
+  match it**, and the gap is never handed to Schemata to accommodate. The one legacy case is
+  `sky_state.map` in gamedata.db (`0005_sky_state.sql`, `TEXT PRIMARY KEY` without NOT NULL), which
+  an existing database corrects with one `ensure_schema` run under `DiffOptions::allow_destructive`
+  after confirming the key holds no NULL.
 - Call sites never write SQL - they use `database::insert/update/remove/select/count` with field
   maps. If a call site needs a query shape the layer cannot express, extend the LAYER; do not
   leak raw SQL outward.

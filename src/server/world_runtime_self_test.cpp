@@ -3644,6 +3644,185 @@ bool world_runtime::self_test_death_sheds_statuses()
 
 	return check.ok();
 }
+
+bool world_runtime::self_test_character_presence()
+{
+	hb::shared::util::self_test_checks check;
+
+	namespace net = hb::shared::net;
+	using net::character_presence;
+
+	// the field widths the contract names, so each expected size reads as the sum of its fields
+	constexpr std::size_t message_id_bytes = 2;
+	constexpr std::size_t u8_bytes = 1;
+	constexpr std::size_t u32_bytes = 4;
+	constexpr std::size_t u64_bytes = 8;
+	constexpr std::size_t request_bytes = message_id_bytes + u32_bytes + u64_bytes + u64_bytes; // 22
+	constexpr std::size_t response_bytes = message_id_bytes + u32_bytes + u8_bytes;             // 7
+
+	// values wide enough that a field read at the wrong width, or in the wrong order, cannot round-trip
+	constexpr std::uint32_t query_id = 0xA1B2'C3D4;
+	constexpr std::uint64_t account_id = 0x0102'0304'0506'0708;
+	constexpr std::uint64_t character_id = 0x1112'1314'1516'1718;
+
+	const net::character_presence_request request{
+		.query_id = query_id, .account_id = account_id, .character_id = character_id};
+	net::message request_message = request.serialize();
+	check(request_message.payload.size() == request_bytes,
+	      "presence wire: character_presence_request is 22 bytes (id + u32 query_id + u64 account + u64 character)");
+	const std::optional<net::character_presence_request> request_back =
+		net::character_presence_request::deserialize(request_message);
+	check(request_back.has_value() && request_back->query_id == query_id && request_back->account_id == account_id &&
+	          request_back->character_id == character_id,
+	      "presence wire: character_presence_request round-trips every field in order");
+	request_message.payload.pop_back();
+	check(!net::character_presence_request::deserialize(request_message).has_value(),
+	      "presence wire: a truncated request is refused, never read as a partial character id");
+
+	for (const character_presence presence :
+	     {character_presence::absent, character_presence::in_world, character_presence::entering})
+	{
+		const net::character_presence_response response{.query_id = query_id, .presence = presence};
+		net::message response_message = response.serialize();
+		const std::optional<net::character_presence_response> response_back =
+			net::character_presence_response::deserialize(response_message);
+		check(response_message.payload.size() == response_bytes && response_back.has_value() &&
+		          response_back->query_id == query_id && response_back->presence == presence,
+		      "presence wire: character_presence_response is 7 bytes and round-trips query id and presence");
+		response_message.payload.pop_back();
+		check(!net::character_presence_response::deserialize(response_message).has_value(),
+		      "presence wire: a truncated response is refused - the login server then refuses the delete");
+	}
+	check(net::character_presence_response{}.presence == character_presence::in_world,
+	      "presence wire: a default response says in_world - the value that refuses a delete");
+
+	// THE IDS AND THE BLOCK. A preload is not a game message and neither are these; a client that sends one is
+	// refused by is_interserver_message before any handler sees it, so the block's edges are what is pinned.
+	constexpr std::uint16_t first_game_id_after_block = 0x0200;
+	check(static_cast<int>(net::message_id::character_presence_request) == 0x0103 &&
+	          static_cast<int>(net::message_id::character_presence_response) == 0x0104,
+	      "presence wire: ids 0x0103 / 0x0104 hold their frozen values");
+	check(net::is_interserver_message(net::message_id::preload_request) &&
+	          net::is_interserver_message(net::message_id::preload_cancel) &&
+	          net::is_interserver_message(net::message_id::character_presence_request) &&
+	          net::is_interserver_message(net::message_id::character_presence_response),
+	      "presence wire: every login <-> world message is inside the inter-server block");
+	check(!net::is_interserver_message(net::message_id::spell_learn_request) &&
+	          !net::is_interserver_message(net::message_id::delete_character_request) &&
+	          !net::is_interserver_message(static_cast<net::message_id>(net::interserver_message_id_first - 1)) &&
+	          !net::is_interserver_message(static_cast<net::message_id>(first_game_id_after_block)),
+	      "presence wire: the block's edges are exclusive - 0x00FF and 0x0200 are not inter-server, and no client "
+	      "message is");
+
+	// THE VERDICT. Four rows, and the one that matters is the first: a session and a reservation can both hold
+	// for the instant between a claim and the erase of its pending entry, and "in the world" must win.
+	check(presence_verdict(true, true) == character_presence::in_world,
+	      "presence verdict: an entered session wins over a reservation");
+	check(presence_verdict(true, false) == character_presence::in_world, "presence verdict: entered -> in_world");
+	check(presence_verdict(false, true) == character_presence::entering, "presence verdict: reserved -> entering");
+	check(presence_verdict(false, false) == character_presence::absent,
+	      "presence verdict: neither -> absent, the only answer that lets a delete through");
+
+	// the reservation table's half of the question, on the real pending_entries
+	constexpr std::int64_t reserved_character = 41;
+	constexpr std::int64_t other_character = 42;
+	pending_entries pending;
+	pending_entry entry;
+	entry.ticket = "presence";
+	entry.account_id = 1;
+	entry.character_id = reserved_character;
+	entry.deadline_seconds = 100.0;
+	pending.reserve(entry);
+	check(pending.has_character(reserved_character) && !pending.has_character(other_character),
+	      "presence verdict: pending_entries answers by character id, and only for the reserved one");
+	pending.cancel("presence");
+	check(!pending.has_character(reserved_character), "presence verdict: a cancelled reservation no longer counts");
+
+	return check.ok();
+}
+
+bool world_runtime::self_test_ground_item_windows()
+{
+	hb::shared::util::self_test_checks check;
+
+	namespace unix_time = hb::shared::util;
+	using std::chrono::milliseconds;
+	using std::chrono::seconds;
+
+	constexpr std::int64_t drop_second = 1'700'000'000;           // an arbitrary whole second, UTC
+	constexpr milliseconds lifetime{300'000};                     // worldserver.json's 5 minutes
+	constexpr milliseconds owner_protect{15'000};                 // and its 15 seconds
+	constexpr milliseconds mid_second{250};                       // a drop that lands part-way through a second
+	constexpr std::int64_t lifetime_seconds = 300;
+	constexpr std::int64_t owner_protect_seconds = 15;
+	constexpr std::int64_t stale_future_seconds = 86'400;         // a deadline a day out: config shrank / clock moved
+	constexpr std::int64_t honest_remaining_seconds = 5;          // a deadline comfortably inside its window
+	constexpr std::uint64_t wire_millis_per_second = 1000;
+	constexpr seconds ceil_step{1}; // the most a ceil to whole seconds can ever add
+
+	const unix_time::unix_seconds second{seconds{drop_second}};
+	const unix_time::unix_millis exact = second;
+	const unix_time::unix_millis inside = exact + mid_second;
+
+	// EXACTLY ON A SECOND: nothing moves. A ceil that pushed an exact deadline a second late would be harmless,
+	// but it would also say the rounding was not understood, so the identity is pinned.
+	const ground_item_windows on_second = ground_windows_for(exact, lifetime, owner_protect, true);
+	check(on_second.dropped_at == second && on_second.despawn_at == second + seconds{lifetime_seconds} &&
+	          on_second.owner_protect_until == second + seconds{owner_protect_seconds},
+	      "ground windows: a drop exactly on a second stores that second and deadlines exactly one window later");
+
+	// PART-WAY THROUGH A SECOND: dropped_at floors, both deadlines ceil - so neither window is shorter than
+	// configured when measured from the real drop instant.
+	const ground_item_windows mid = ground_windows_for(inside, lifetime, owner_protect, true);
+	check(mid.dropped_at == second, "ground windows: dropped_at FLOORS - a row never claims a second not yet begun");
+	check(mid.despawn_at == second + seconds{lifetime_seconds} + ceil_step && mid.despawn_at >= inside + lifetime,
+	      "ground windows: despawn_at CEILS - the item never despawns before its configured lifetime");
+	check(mid.owner_protect_until.has_value() &&
+	          *mid.owner_protect_until == second + seconds{owner_protect_seconds} + ceil_step &&
+	          *mid.owner_protect_until >= inside + owner_protect,
+	      "ground windows: owner_protect_until CEILS - the owner never loses the claim early");
+	check(mid.owner_protect_until.has_value() && *mid.owner_protect_until - (inside + owner_protect) < ceil_step,
+	      "ground windows: the ceil costs under one second, never a whole extra second");
+
+	// AN UNOWNED ITEM HAS NO PROTECT DEADLINE AT ALL - the row's rule (NULL exactly when there is no owner)
+	const ground_item_windows unowned = ground_windows_for(inside, lifetime, owner_protect, false);
+	check(!unowned.owner_protect_until.has_value() && unowned.despawn_at == mid.despawn_at,
+	      "ground windows: a free-for-all item stores no protect deadline, and despawns on the same clock");
+
+	// THE LOAD-TIME CLAMP
+	ground_item far;
+	far.owner_character_id = 7;
+	far.despawn_at = second + seconds{stale_future_seconds};
+	far.owner_protect_until = second + seconds{stale_future_seconds};
+	check(clamp_ground_windows(far, exact, lifetime, owner_protect) &&
+	          far.despawn_at == second + seconds{lifetime_seconds} &&
+	          far.owner_protect_until == second + seconds{owner_protect_seconds},
+	      "ground windows: the load clamp pulls a far deadline back to now plus the configured window");
+
+	ground_item honest;
+	honest.owner_character_id = 7;
+	honest.despawn_at = second + seconds{honest_remaining_seconds};
+	honest.owner_protect_until = second + seconds{honest_remaining_seconds};
+	check(!clamp_ground_windows(honest, exact, lifetime, owner_protect) &&
+	          honest.despawn_at == second + seconds{honest_remaining_seconds} &&
+	          honest.owner_protect_until == second + seconds{honest_remaining_seconds},
+	      "ground windows: the load clamp leaves a deadline inside its window exactly as stored");
+
+	ground_item expired;
+	expired.despawn_at = second - seconds{honest_remaining_seconds};
+	check(!clamp_ground_windows(expired, exact, lifetime, owner_protect) && !expired.owner_protect_until.has_value(),
+	      "ground windows: the clamp never EXTENDS a deadline (an already-past despawn stays past) and never invents "
+	      "a protect deadline for an unowned item");
+
+	// THE WIRE EDGE
+	check(unix_time::to_wire_millis(second) == static_cast<std::uint64_t>(drop_second) * wire_millis_per_second &&
+	          unix_time::to_wire_millis(unix_time::unix_seconds_from_db(-1)) == 0u &&
+	          unix_time::to_db(unix_time::unix_seconds_from_db(drop_second)) == drop_second,
+	      "ground windows: seconds reach the wire as epoch ms, a pre-epoch value clamps to 0, and the column "
+	      "round-trips");
+
+	return check.ok();
+}
 #endif
 
 } // namespace hb::server

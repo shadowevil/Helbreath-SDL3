@@ -206,11 +206,30 @@ enum class message_id : std::uint16_t
 	spell_shop_open_request = 0x00F5, // client: I picked a Spell Shop offering on this NPC - open its list
 	spell_shop_open = 0x00F6,         // server: the spell shop is open - its spells and their prices
 	spell_learn_request = 0x00F7,     // client: learn this spell from the open spell shop
-	// internal login <-> world server channel (never sent by clients)
+	// internal login <-> world server channel (never sent by clients). THE WHOLE 0x0100 BLOCK IS
+	// INTER-SERVER: is_interserver_message() below answers by range, and both servers refuse any id in it
+	// that arrives on a client-facing socket.
 	preload_request = 0x0100,
 	preload_response = 0x0101,
 	preload_cancel = 0x0102,
+	// the login server asks whether a character is in the world before deleting it (standards wave,
+	// 2026-09-16). Ids MEASURED free on 2026-09-16: 95 assigned ids, no duplicates, and 0x0100-0x0102 the
+	// only ones in this block; nothing in client/ names a raw 0x01xx id.
+	character_presence_request = 0x0103,
+	character_presence_response = 0x0104,
 };
+
+// The inter-server block: [0x0100, 0x0200). Every id in it travels ONLY on the login <-> world link.
+inline constexpr std::uint16_t interserver_message_id_first = 0x0100;
+inline constexpr std::uint16_t interserver_message_id_end = 0x0200;
+
+// True for an id in the inter-server block. A client-facing dispatcher refuses such a message outright
+// (logged, never handled), whatever the id's own handler would have done with it.
+[[nodiscard]] constexpr bool is_interserver_message(message_id id)
+{
+	const auto raw = static_cast<std::uint16_t>(id);
+	return raw >= interserver_message_id_first && raw < interserver_message_id_end;
+}
 
 // fixed wire widths (also the gameplay caps; the client's textboxes match)
 inline constexpr std::size_t account_name_size = 10;
@@ -1007,7 +1026,7 @@ struct shop_open_request
 	static constexpr message_id id = message_id::shop_open_request;
 
 	std::uint32_t npc_guid = 0;
-	std::uint32_t offering_id = 0; // npc_offerings.id (kind = shop; its ref_id names the shop)
+	std::uint32_t offering_id = 0; // npc_offerings.id (kind = shop; its shop_id names the shop)
 
 	[[nodiscard]] message serialize() const;
 	[[nodiscard]] static std::optional<shop_open_request> deserialize(const message& received);
@@ -1122,7 +1141,7 @@ struct spell_shop_open_request
 	static constexpr message_id id = message_id::spell_shop_open_request;
 
 	std::uint32_t npc_guid = 0;
-	std::uint32_t offering_id = 0; // npc_offerings.id (kind = spell_shop; its ref_id names the spell shop)
+	std::uint32_t offering_id = 0; // npc_offerings.id (kind = spell_shop; its spell_shop_id names the spell shop)
 
 	[[nodiscard]] message serialize() const;
 	[[nodiscard]] static std::optional<spell_shop_open_request> deserialize(const message& received);
@@ -1599,7 +1618,11 @@ struct npc_offering_row // one top-level button of an NPC's interaction menu
 	std::uint32_t id = 0;
 	std::uint16_t creature_id = 0; // world.db creatures(id) - the template the offering belongs to
 	std::uint8_t kind = 0;         // offering_kind (1 talk, 2 shop, 3 quest, 4 repair, 5 spell shop)
-	std::uint32_t ref_id = 0;      // id into the kind's data (talk -> npc_talk_nodes.id); 0 = none
+	// id into the kind's data; 0 = none. DERIVED, not a column: world.db stores one typed nullable key per
+	// kind (talk -> npc_talk_nodes.id in talk_node_id, shop -> shops.id in shop_id, spell shop ->
+	// spell_shops.id in spell_shop_id) and the cache loader copies the one matching `kind` here, so the
+	// blob bytes did not change when the single ref_id column was split (standards wave, 2026-09-16).
+	std::uint32_t ref_id = 0;
 	std::uint16_t sort_order = 0;
 };
 
@@ -1610,7 +1633,7 @@ struct npc_greeting_row // one rollable opener (the server picks one id per inte
 	std::string internal_name; // keys 'dialogue.<internal_name>.body'
 };
 
-struct npc_talk_node_row // one conversation node (an offering's ref_id names the entry node)
+struct npc_talk_node_row // one conversation node (a talk offering's ref_id names the entry node)
 {
 	std::uint32_t id = 0;
 	std::string internal_name; // keys 'dialogue.<internal_name>.body'
@@ -2032,6 +2055,13 @@ struct vitals_update
 // non-owners until then. The definition (display_id / internal name) no longer rides the wire - the client
 // resolves it from the items cache by item_id (content_cache::item_of) and localizes the Alt label through
 // loc_item (design/plans/partial/cache-system.md, items structure cache).
+//
+// THE WIRE AND THE DATABASE SAY OWNER DIFFERENTLY, deliberately (standards wave, 2026-09-16). gamedata.db
+// stores the owning CHARACTER id (ground_items.owner_character_id, NULL = free) and whole Unix SECONDS; the
+// server translates at send time - the owner's live object id, and the deadline times 1000. An owner who
+// is OFFLINE has no object id, so the item is sent with owner_id 0 while the server still refuses other
+// takers until the window closes: a mismatch of at most the owner window (15 s by default), ACCEPTED by
+// the user rather than paid for with a wire change.
 struct ground_item_appeared
 {
 	static constexpr message_id id = message_id::ground_item_appeared;
@@ -2041,7 +2071,7 @@ struct ground_item_appeared
 	std::int16_t y = 0;
 	std::uint16_t z = 0;                    // per-tile stack layer; top (highest z) is the rendered/pickable one
 	std::uint32_t item_id = 0;             // world.db items(id) - the definition the client resolves from the cache
-	std::uint32_t owner_id = 0;            // owning character id (0 = nobody / free-for-all)
+	std::uint32_t owner_id = 0;            // owning OBJECT id while the owner is online (0 = nobody / free / offline)
 	std::uint64_t owner_protect_until = 0; // UTC epoch ms; before it, only owner_id may pick up (fade + gate)
 	std::uint32_t quantity = 1;            // stack quantity of this single instance (u32 so gold reaches millions)
 
@@ -2921,6 +2951,42 @@ struct preload_cancel
 
 	[[nodiscard]] message serialize() const;
 	[[nodiscard]] static std::optional<preload_cancel> deserialize(const message& received);
+};
+
+// IS THIS CHARACTER IN THE WORLD? Asked by the login server before it deletes a character (standards
+// wave, 2026-09-16): a delete that races a live session leaves the world saving a character whose rows
+// are gone, and a reservation that is claimed after the delete enters a character that no longer exists.
+// The world answers from its own memory - entered sessions and unclaimed preload reservations - and never
+// from the database. 22 bytes: id + u32 query_id + u64 account_id + u64 character_id.
+struct character_presence_request
+{
+	static constexpr message_id id = message_id::character_presence_request;
+
+	std::uint32_t query_id = 0; // chosen by the login server; echoed so a stale reply is never matched
+	std::uint64_t account_id = 0;
+	std::uint64_t character_id = 0;
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<character_presence_request> deserialize(const message& received);
+};
+
+enum class character_presence : std::uint8_t
+{
+	absent = 0,   // neither entered nor reserved - safe to delete
+	in_world = 1, // an entered session holds this character
+	entering = 2, // a preload reservation for this character has not been claimed or expired yet
+};
+
+// 7 bytes: id + u32 query_id + u8 presence.
+struct character_presence_response
+{
+	static constexpr message_id id = message_id::character_presence_response;
+
+	std::uint32_t query_id = 0; // echoes the request
+	character_presence presence = character_presence::in_world; // the refusing value unless set
+
+	[[nodiscard]] message serialize() const;
+	[[nodiscard]] static std::optional<character_presence_response> deserialize(const message& received);
 };
 
 } // namespace hb::shared::net

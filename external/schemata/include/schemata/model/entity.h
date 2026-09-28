@@ -9,6 +9,7 @@
 #include <vector>
 
 #include <schemata/core/converter.h>
+#include <schemata/core/identifier.h>
 #include <schemata/model/model.h>
 
 namespace schemata {
@@ -223,6 +224,15 @@ public:
         return *this;
     }
 
+    /// SQLite only: write this identity key as `INTEGER PRIMARY KEY
+    /// AUTOINCREMENT`, so a key is never reused after the highest row is
+    /// deleted. Off by default -- see `Column::autoincrement`.
+    ColumnBuilder& autoincrement() {
+        col().identity      = true;
+        col().autoincrement = true;
+        return *this;
+    }
+
     /// Raw SQL for the column default, emitted verbatim into DDL.
     ///
     /// Part of the schema rather than a value, so it comes from the model
@@ -241,10 +251,30 @@ public:
         return *this;
     }
 
+    /// Constrain what this column may hold, as raw SQL.
+    ///
+    /// The expression alone, without the keyword or its parentheses, and
+    /// naming the column unquoted so that it reads the same on all three
+    /// engines:
+    ///
+    ///     b.property(&Character::level, "level").check("level >= 1");
+    ///
+    /// One per column. Anything needing two is one expression with `AND`,
+    /// and anything naming a second column is `EntityBuilder::check`.
+    ///
+    /// Not a substitute for `one_of`, which says the same thing about a
+    /// string column and says it as an `ENUM` where an engine has one. This
+    /// is for what no other clause here can express.
+    ColumnBuilder& check(std::string expression) {
+        col().check = std::move(expression);
+        return *this;
+    }
+
     /// Create a non-unique index over this column alone.
     ColumnBuilder& indexed(std::string name = {}) {
         if (name.empty()) {
-            name = std::format("IX_{}_{}", table_->name, col().name);
+            name = generated_identifier(std::format("IX_{}_{}", table_->name, col().name),
+                                        Dialect::mysql);
         }
         table_->indexes.push_back(Index{std::move(name), {col().name}, false});
         return *this;
@@ -297,6 +327,14 @@ public:
 
     /// Set the table name. Defaults to the entity's type name when unset.
     void table(std::string name) { table_->name = std::move(name); }
+
+    /// Make the table `STRICT` on SQLite, so a value of the wrong type is
+    /// refused rather than stored. See `Table::strict`.
+    ///
+    /// A STRICT column may only be declared INTEGER, REAL, TEXT, BLOB or ANY,
+    /// so a length or a DECIMAL's digits are not written into the table:
+    /// SQLite enforced neither anyway, and the model still carries both.
+    void strict() { table_->strict = true; }
 
     /// Map a member to a column.
     template <typename M>
@@ -415,6 +453,20 @@ public:
         add_navigation(std::move(nav));
     }
 
+    /// Constrain the row rather than one column, as raw SQL.
+    ///
+    /// For what a column's own `check` cannot say, which is anything naming
+    /// a second column:
+    ///
+    ///     b.check("ck_booking_span", "ends_at IS NULL OR ends_at >= starts_at");
+    ///
+    /// The name is emitted so a server can report the constraint back under
+    /// it. It is not how the constraint is recognised -- see `Column::check`
+    /// -- so renaming one does not rebuild the table.
+    void check(std::string name, std::string expression) {
+        table_->checks.push_back(TableCheck{std::move(name), std::move(expression)});
+    }
+
     /// Create an index over one or more columns, named automatically when no
     /// name is given.
     void index(std::vector<std::string> columns, bool unique = false,
@@ -426,6 +478,7 @@ public:
                 name += "_";
                 name += c;
             }
+            name = generated_identifier(std::move(name), Dialect::mysql);
         }
         table_->indexes.push_back(Index{std::move(name), std::move(columns), unique});
     }

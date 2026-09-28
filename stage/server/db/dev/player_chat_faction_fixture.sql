@@ -1,10 +1,11 @@
 -- player.db DEV FIXTURE - chat faction matrix. NOT A MIGRATION.
 --
--- This file lives in stage/server/db/dev/, which is not one of the three migration directories
--- (player/, world/, gamedata/). The migration runner iterates a single named directory and only
--- picks up regular files in it (database.cpp::apply_migrations), so nothing here is ever applied
--- automatically, is never checksummed, and never reaches schema_migrations. It is run BY HAND, with
--- the command recorded at the bottom of this header.
+-- This file lives in stage/server/db/dev/, which is not a data-migration directory. database::open
+-- (shared/db/database.cpp) runs only <assets_dir>/db/<database>/data/ (db::migrations_dir), and
+-- only for the three databases the servers name, so db/dev/ is never scanned, never checksummed and
+-- never recorded. Nothing here is ever applied
+-- automatically. It is run BY HAND, with the command recorded at the bottom of this header. Brought
+-- up to the 2026-09-16 schema standards (STRICT tables, NULL for unset, criminal_count).
 --
 -- WHY IT IS NOT A MIGRATION
 -- Faction selection is not implemented: nothing in either server ever WRITES characters.faction, so
@@ -17,8 +18,9 @@
 -- over. Migrations are append-only and ship to every environment: one that hard-coded these names
 -- would do nothing at all on a fresh database - so it would not even deliver the fixture on another
 -- machine, which is the entire point - and in a real environment it would silently faction any
--- player who happened to claim one of the names. player.db also has no seed path to extend: it
--- carries schema ALTERs only, and every account and character in it was minted by the login server,
+-- player who happened to claim one of the names. player.db also has no seed path to extend: its
+-- schema is code (player_model.cpp) and it ships no rows, and every account and character in it was
+-- minted by the login server,
 -- whose password hashing (a per-account salt plus a server-side pepper from config - see
 -- 0001_accounts.sql) a fixture must not reimplement. So: a documented, repeatable, hand-run one-off.
 --
@@ -68,8 +70,8 @@
 -- here as Botfighter's warrior build) at level 1 with an empty point pool, so the world-enter
 -- stat-cap check and the point reconcile both pass without correcting anything; charisma is the
 -- orphaned column from migration 0010, still NOT NULL, so it takes the base floor and is never
--- read; cur_hp / cur_mp / cur_sp take the -1 "not stored yet" sentinel so the server derives full
--- pools; and the position row is the starting map with the (-1,-1) use-initial-point sentinel and
+-- read; cur_hp / cur_mp / cur_sp are NULL, "not stored yet", so the server derives full pools
+-- (they were -1 standing in for that until the 2026-09-16 standards); and the position row is the starting map with the (-1,-1) use-initial-point sentinel and
 -- direction 4 - the identical row create-character writes. The three enter on 'default' rather than
 -- beside Botfighter, and used to be moved to their own faction-home town by pressing Escape - worth
 -- watching, since both 'aresden' and 'elvine' are active maps, so it resolved for real. Escape no
@@ -95,12 +97,12 @@
 INSERT INTO characters
 	(account_id, name, sex, skin, hair_style, hair_color, underwear_color,
 	 strength, vitality, dexterity, intelligence, magic, spirit, agility, charisma,
-	 level, unspent_stat_points, hunger, faction, engagement, is_criminal,
+	 level, unspent_stat_points, hunger, faction, engagement, criminal_count,
 	 cur_hp, cur_mp, cur_sp, experience, created_at)
 	SELECT a.id, 'Corwin', 0, 0, 0, 0, 0,
 	       16, 12, 12, 10, 10, 10, 10, 10,
 	       1, 0, 100, 4, 0, 0,
-	       -1, -1, -1, 0, CAST(strftime('%s', 'now') AS INTEGER)
+	       NULL, NULL, NULL, 0, CAST(strftime('%s', 'now') AS INTEGER)
 	FROM accounts a
 	WHERE a.name = 'botprobe'
 	  AND NOT EXISTS (SELECT 1 FROM characters c WHERE c.name = 'Corwin');
@@ -109,12 +111,12 @@ INSERT INTO characters
 INSERT INTO characters
 	(account_id, name, sex, skin, hair_style, hair_color, underwear_color,
 	 strength, vitality, dexterity, intelligence, magic, spirit, agility, charisma,
-	 level, unspent_stat_points, hunger, faction, engagement, is_criminal,
+	 level, unspent_stat_points, hunger, faction, engagement, criminal_count,
 	 cur_hp, cur_mp, cur_sp, experience, created_at)
 	SELECT a.id, 'Isolde', 0, 0, 0, 0, 0,
 	       16, 12, 12, 10, 10, 10, 10, 10,
 	       1, 0, 100, 4, 0, 0,
-	       -1, -1, -1, 0, CAST(strftime('%s', 'now') AS INTEGER)
+	       NULL, NULL, NULL, 0, CAST(strftime('%s', 'now') AS INTEGER)
 	FROM accounts a
 	WHERE a.name = 'botprobe'
 	  AND NOT EXISTS (SELECT 1 FROM characters c WHERE c.name = 'Isolde');
@@ -123,12 +125,12 @@ INSERT INTO characters
 INSERT INTO characters
 	(account_id, name, sex, skin, hair_style, hair_color, underwear_color,
 	 strength, vitality, dexterity, intelligence, magic, spirit, agility, charisma,
-	 level, unspent_stat_points, hunger, faction, engagement, is_criminal,
+	 level, unspent_stat_points, hunger, faction, engagement, criminal_count,
 	 cur_hp, cur_mp, cur_sp, experience, created_at)
 	SELECT a.id, 'Sigrun', 0, 0, 0, 0, 0,
 	       16, 12, 12, 10, 10, 10, 10, 10,
 	       1, 0, 100, 3, 0, 0,
-	       -1, -1, -1, 0, CAST(strftime('%s', 'now') AS INTEGER)
+	       NULL, NULL, NULL, 0, CAST(strftime('%s', 'now') AS INTEGER)
 	FROM accounts a
 	WHERE a.name = 'botprobe'
 	  AND NOT EXISTS (SELECT 1 FROM characters c WHERE c.name = 'Sigrun');
