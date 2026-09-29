@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -69,6 +70,29 @@ namespace hb::shared::net
 		// How many calls to recheck_next() cover the whole owned set once.
 		[[nodiscard]] std::size_t recheck_resource_count() const { return m_owned.size(); }
 
+		// recheck_next IN TWO HALVES, for a server that reads on another thread (the world server's persistence
+		// worker, db_off_tick P2): next_recheck_resource() and locales() are taken on the owning thread, rebuild()
+		// runs wherever `world` belongs and touches nothing of this service, and apply_rebuild() swaps the result
+		// in on the owning thread, returning the update to push when the resource's hash moved.
+		struct resource_entry
+		{
+			std::vector<std::uint8_t> bytes;
+			std::uint64_t hash = 0;
+		};
+		struct rebuilt_resource
+		{
+			cache_resource resource{};
+			// (locale, entry); a structure resource has one, under the empty locale
+			std::vector<std::pair<std::string, resource_entry>> entries;
+		};
+		// The resource the next slice covers; advances the round-robin cursor. nullopt when nothing is owned.
+		[[nodiscard]] std::optional<cache_resource> next_recheck_resource();
+		[[nodiscard]] const std::vector<std::string>& locales() const { return m_locales; }
+		[[nodiscard]] static rebuilt_resource rebuild(hb::shared::db::database& world, cache_resource resource,
+		                                              std::span<const std::string> locales);
+		[[nodiscard]] std::optional<cache_update> apply_rebuild(rebuilt_resource rebuilt,
+		                                                        const std::string& push_locale);
+
 		// What the loaded entries add up to. DIAGNOSTICS ONLY: a caller weighs them against what a seeded
 		// database should produce, so a server that read world.db before it was seeded can say so instead of
 		// serving near-empty blobs in silence (loginserver/app.cpp's cold-start check).
@@ -106,11 +130,6 @@ namespace hb::shared::net
 #endif
 
 	private:
-		struct resource_entry
-		{
-			std::vector<std::uint8_t> bytes;
-			std::uint64_t hash = 0;
-		};
 		// entries keyed by (resource, locale); structure resources are stored under the empty locale.
 		using entry_map = std::map<std::pair<cache_resource, std::string>, resource_entry>;
 

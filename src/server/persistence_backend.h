@@ -1,0 +1,141 @@
+#pragma once
+
+#include "persistence_unit.h"
+
+#include "shared/db/connection.h"
+#include "shared/db/database.h"
+#include "shared/util/claude_testing.h"
+
+#include <cstddef>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace hb::server
+{
+
+	// WHAT THE PERSISTENCE WORKER DOES TO THE DATABASE, behind an interface so the self-test drives the queue,
+	// the batching and the failure policy with a scripted fake and no MySQL. Every call runs on the worker
+	// thread; the worker owns the policy, a backend only reports.
+	class persistence_backend
+	{
+	public:
+		virtual ~persistence_backend() = default;
+
+		// First call on the worker thread. False after logging = the worker cannot start.
+		[[nodiscard]] virtual bool open() = 0;
+		// Last call on the worker thread, so the connection ends on the thread that used it.
+		virtual void close() = 0;
+
+		// One transaction: begin, one statement at a time, then commit or roll back. A false return leaves
+		// why in last_failure(), read before the next call.
+		[[nodiscard]] virtual bool begin() = 0;
+		// On a replay an insert whose key already holds a row counts as landed.
+		[[nodiscard]] virtual bool execute(const write_op& op, bool replay) = 0;
+		[[nodiscard]] virtual bool commit() = 0;
+		virtual void rollback() = 0;
+		[[nodiscard]] virtual hb::shared::db::failure last_failure() const = 0;
+
+		// Runs a read job on this backend's connection (the fake hands it an unopened one).
+		[[nodiscard]] virtual persistence_completion run_read(const read_work& work) = 0;
+	};
+
+	// The real backend: its own MySQL connection, opened on the worker thread and attached to the three
+	// schemas the main connection already ensured (hb_schema attach_ensured, db_off_tick C1).
+	class mysql_persistence_backend final : public persistence_backend
+	{
+	public:
+		explicit mysql_persistence_backend(const hb::shared::db::database_config& config);
+		~mysql_persistence_backend() override;
+
+		[[nodiscard]] bool open() override;
+		void close() override;
+		[[nodiscard]] bool begin() override;
+		[[nodiscard]] bool execute(const write_op& op, bool replay) override;
+		[[nodiscard]] bool commit() override;
+		void rollback() override;
+		[[nodiscard]] hb::shared::db::failure last_failure() const override;
+		[[nodiscard]] persistence_completion run_read(const read_work& work) override;
+
+	private:
+		// The connection's name in its log lines ("database (persistence)").
+		static constexpr std::string_view connection_name = "persistence";
+		// MySQL's ER_DUP_ENTRY: a replayed insert that meets its own landed row.
+		static constexpr int duplicate_key_error = 1062;
+
+		[[nodiscard]] bool execute_insert(hb::shared::db::database& view, const write_op& op, bool replay);
+
+		hb::shared::db::database_config m_config;
+		hb::shared::db::connection m_connection;
+		// The open transaction; the guard spans every schema of the connection (C7).
+		std::unique_ptr<hb::shared::db::database::transaction> m_transaction;
+		// A failure the backend decided itself (no transaction to commit), else the connection's.
+		hb::shared::db::failure m_own_failure;
+	};
+
+#ifdef DEF_CLAUDE_TESTING
+	// The self-test's backend: records what landed, and fails the calls its script names.
+	class scripted_persistence_backend final : public persistence_backend
+	{
+	public:
+		// One scripted failure: the Nth call of a kind (1-based, counted over the backend's life) fails so.
+		enum class call
+		{
+			begin,
+			execute,
+			commit,
+		};
+		struct scripted_failure
+		{
+			call at = call::execute;
+			std::size_t nth = 0;
+			hb::shared::db::failure_kind kind = hb::shared::db::failure_kind::refused;
+			int native_code = 0;
+		};
+
+		explicit scripted_persistence_backend(std::vector<scripted_failure> script);
+
+		[[nodiscard]] bool open() override;
+		void close() override;
+		[[nodiscard]] bool begin() override;
+		[[nodiscard]] bool execute(const write_op& op, bool replay) override;
+		[[nodiscard]] bool commit() override;
+		void rollback() override;
+		[[nodiscard]] hb::shared::db::failure last_failure() const override;
+		[[nodiscard]] persistence_completion run_read(const read_work& work) override;
+
+		// Every statement that landed, in commit order: its table and the value of its first condition column.
+		[[nodiscard]] const std::vector<std::string>& landed() const
+		{
+			return m_landed;
+		}
+		[[nodiscard]] std::size_t commits() const
+		{
+			return m_commits;
+		}
+		[[nodiscard]] std::size_t replayed_executes() const
+		{
+			return m_replayed_executes;
+		}
+
+	private:
+		// True when the script fails this call; records the failure.
+		[[nodiscard]] bool scripted_to_fail(call kind, std::size_t count);
+		// The landed-log entry for one statement.
+		[[nodiscard]] static std::string describe(const write_op& op);
+
+		std::vector<scripted_failure> m_script;
+		std::size_t m_begins = 0;
+		std::size_t m_executes = 0;
+		std::size_t m_commit_calls = 0;
+		std::size_t m_commits = 0;
+		std::size_t m_replayed_executes = 0;
+		std::vector<std::string> m_pending;
+		std::vector<std::string> m_landed;
+		hb::shared::db::failure m_failure;
+		hb::shared::db::connection m_unopened;
+	};
+#endif
+
+} // namespace hb::server

@@ -882,9 +882,24 @@ namespace hb::shared::net
 	                                                      const std::string& push_locale)
 	{
 		std::vector<cache_update> updates;
-		if (m_owned.empty())
+		const std::optional<cache_resource> resource = next_recheck_resource();
+		if (!resource.has_value())
 		{
 			return updates;
+		}
+		std::optional<cache_update> update = apply_rebuild(rebuild(world, *resource, m_locales), push_locale);
+		if (update.has_value())
+		{
+			updates.push_back(std::move(*update));
+		}
+		return updates;
+	}
+
+	std::optional<cache_resource> cache_service::next_recheck_resource()
+	{
+		if (m_owned.empty())
+		{
+			return std::nullopt;
 		}
 		if (m_recheck_cursor >= m_owned.size())
 		{
@@ -892,54 +907,62 @@ namespace hb::shared::net
 		}
 		const cache_resource resource = m_owned[m_recheck_cursor];
 		m_recheck_cursor = (m_recheck_cursor + 1) % m_owned.size();
+		return resource;
+	}
 
+	cache_service::rebuilt_resource cache_service::rebuild(hb::shared::db::database& world, cache_resource resource,
+	                                                       std::span<const std::string> locales)
+	{
 		// ALL OF THE RESOURCE'S LOCALES ARE REBUILT TOGETHER, even though only push_locale's bytes are ever
 		// sent. That is not tidiness: `changed` has to mean "this resource's data moved", and a sweep that
 		// rebuilt one locale at a time could find a non-pushed locale changed and then push the OTHER locale's
 		// stale bytes - the whole-set recheck this replaces could not, because it rebuilt everything before it
 		// pushed anything. The slice is a resource, so that property survives.
-		bool changed = false;
+		rebuilt_resource rebuilt;
+		rebuilt.resource = resource;
 		if (!is_localized(resource))
 		{
-			resource_entry entry = make_entry(serialize_structure(world, resource));
-			const auto key = std::make_pair(resource, std::string());
-			const auto previous = m_entries.find(key);
-			changed = previous == m_entries.end() || previous->second.hash != entry.hash;
-			m_entries[key] = std::move(entry);
+			rebuilt.entries.emplace_back(std::string(), make_entry(serialize_structure(world, resource)));
+			return rebuilt;
 		}
-		else
+		const std::string_view name_space = namespace_of(resource);
+		for (const std::string& locale : locales)
 		{
-			const std::string_view name_space = namespace_of(resource);
-			for (const std::string& locale : m_locales)
+			const std::vector<localization_row> rows = load_localization_rows(world, name_space, locale);
+			rebuilt.entries.emplace_back(locale, make_entry(serialize_localization_blob(rows)));
+		}
+		return rebuilt;
+	}
+
+	std::optional<cache_update> cache_service::apply_rebuild(rebuilt_resource rebuilt, const std::string& push_locale)
+	{
+		bool changed = false;
+		for (auto& [locale, entry] : rebuilt.entries)
+		{
+			const auto key = std::make_pair(rebuilt.resource, locale);
+			const auto previous = m_entries.find(key);
+			if (previous == m_entries.end() || previous->second.hash != entry.hash)
 			{
-				const std::vector<localization_row> rows = load_localization_rows(world, name_space, locale);
-				resource_entry entry = make_entry(serialize_localization_blob(rows));
-				const auto key = std::make_pair(resource, locale);
-				const auto previous = m_entries.find(key);
-				if (previous == m_entries.end() || previous->second.hash != entry.hash)
-				{
-					changed = true;
-				}
-				m_entries[key] = std::move(entry);
+				changed = true;
 			}
+			m_entries[key] = std::move(entry);
 		}
 		if (!changed)
 		{
-			return updates; // the common case: no data edit since this resource's last pass
+			return std::nullopt; // the common case: no data edit since this resource's last pass
 		}
 
-		const std::string locale = is_localized(resource) ? push_locale : std::string();
-		const auto found = m_entries.find({resource, locale});
+		const std::string locale = is_localized(rebuilt.resource) ? push_locale : std::string();
+		const auto found = m_entries.find({rebuilt.resource, locale});
 		if (found == m_entries.end())
 		{
-			return updates; // the pushed locale is not one this service loaded; nothing to send
+			return std::nullopt; // the pushed locale is not one this service loaded; nothing to send
 		}
 		cache_update update;
-		update.resource = static_cast<std::uint16_t>(resource);
+		update.resource = static_cast<std::uint16_t>(rebuilt.resource);
 		update.server_hash = found->second.hash;
 		update.bytes = found->second.bytes;
-		updates.push_back(std::move(update));
-		return updates;
+		return update;
 	}
 
 #ifdef DEF_CLAUDE_TESTING

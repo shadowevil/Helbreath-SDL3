@@ -1,0 +1,210 @@
+#pragma once
+
+#include "persistence_backend.h"
+#include "persistence_unit.h"
+
+#include "shared/db/database.h"
+#include "shared/util/claude_testing.h"
+
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <vector>
+
+namespace hb::server
+{
+
+	// The worker's tunables (db_off_tick sect. 4.2-4.4). Named for what they bound.
+	struct persistence_settings
+	{
+		// How long the worker gathers after the first enqueue before it commits (sect. 4.2).
+		std::chrono::milliseconds flush_linger{20};
+		// Statements per transaction; an atomic unit larger than this still lands whole.
+		std::size_t max_ops_per_transaction = 500;
+		// The wait before a batch that lost its connection is retried - the facade's own reopen spacing.
+		std::chrono::milliseconds connection_retry{5000};
+		// The wait before a deadlocked or lock-timed-out batch is retried.
+		std::chrono::milliseconds retryable_retry{50};
+		// Past either soft limit the world refuses NEW logins (sect. 4.3); the queue still never drops a write.
+		std::chrono::milliseconds soft_limit_age{5000};
+		std::size_t soft_limit_ops = 50000;
+		// How often a non-empty queue is reported (sect. 4.3).
+		std::chrono::seconds metrics_period{60};
+		// The whole shutdown drain's bound (sect. 4.8).
+		std::chrono::seconds drain_bound{60};
+	};
+
+	// What the queue looks like, as of the tick's last pump.
+	struct persistence_stats
+	{
+		// Enqueued and not yet landed or dropped (the tick's own unhanded list included).
+		std::size_t pending_ops = 0;
+		std::size_t pending_items = 0;
+		// The oldest pending item's age, 0 when none.
+		double oldest_pending_seconds = 0.0;
+		// The last attempt to reach MySQL failed on the connection; cleared by the next commit.
+		bool unreachable = false;
+		std::uint64_t committed_ops = 0;
+		std::uint64_t dropped_ops = 0;
+		std::uint64_t transactions = 0;
+		std::uint64_t read_jobs = 0;
+	};
+
+	// THE WORLD SERVER'S PERSISTENCE WORKER (.claude/design/plans/db_off_tick.md sect. 4): one thread, one
+	// connection, one FIFO queue. The tick enqueues write units and read jobs by value and never waits; the
+	// worker commits them in order, gathering consecutive writes into one transaction, and hands read results
+	// back as completions the tick applies once per loop pass.
+	//
+	// Ordering is total: everything lands in the order the tick enqueued it, a read job sees every write
+	// enqueued before it, and a batch that failed on the connection stays at the head and is retried whole, so
+	// nothing behind it overtakes it. The queue never drops a write while running; only a refused statement
+	// (a bug path) or a shutdown with MySQL unreachable (user decision Q3/Q4) loses one, and both are logged.
+	class persistence_worker
+	{
+	public:
+		persistence_worker(std::unique_ptr<persistence_backend> backend, const persistence_settings& settings);
+		~persistence_worker();
+
+		persistence_worker(const persistence_worker&) = delete;
+		persistence_worker& operator=(const persistence_worker&) = delete;
+
+		// Starts the thread and waits for its backend to open. False after logging.
+		[[nodiscard]] bool start();
+
+		// --- tick thread only ---
+		// Appended to the tick's own list; handed over at the next pump. No lock.
+		void enqueue(write_unit unit);
+		void enqueue(read_job job);
+		// Once per loop pass: hands the tick's list to the worker (one lock), then applies every completion
+		// that came back and logs the queue on its period.
+		void pump();
+		[[nodiscard]] const persistence_stats& stats() const
+		{
+			return m_stats;
+		}
+		// MySQL answered the last attempt and the queue is under both soft limits (sect. 4.3, user Q3).
+		[[nodiscard]] bool admits_new_logins() const;
+		// Hands over what is left, lets the worker drain it under drain_bound, joins, and applies the last
+		// completions. What cannot land (MySQL unreachable) is logged and dropped. Idempotent.
+		void stop_and_drain();
+
+#ifdef DEF_CLAUDE_TESTING
+		// Ordering, batching, splitting, replay, refusal and drain, driven through a scripted backend.
+		[[nodiscard]] static bool self_test_queue();
+#endif
+
+	private:
+		// A slice of the head of the worker's list that goes into one transaction.
+		struct batch_segment
+		{
+			std::size_t item = 0;
+			std::size_t first_op = 0;
+			std::size_t op_count = 0;
+		};
+
+		// How one transaction attempt ended.
+		enum class attempt_result
+		{
+			committed,
+			// An atomic unit was refused and dropped; the rest is retried at once.
+			retry_now,
+			// The connection or a lock failed it; the same batch is retried after a wait.
+			retry_later,
+		};
+
+		// What the worker last published for the tick: its own list, its state and its totals.
+		struct worker_report
+		{
+			std::size_t local_ops = 0;
+			std::size_t local_items = 0;
+			std::optional<std::chrono::steady_clock::time_point> local_oldest;
+			bool unreachable = false;
+			std::uint64_t committed_ops = 0;
+			std::uint64_t dropped_ops = 0;
+			std::uint64_t transactions = 0;
+			std::uint64_t read_jobs = 0;
+		};
+
+		// A drain gives a connection failure this many attempts before it drops the rest (user Q3/Q4).
+		static constexpr std::size_t drain_connection_attempts = 2;
+
+		// --- worker thread ---
+		void thread_main();
+		// Waits for work (lingering after the first item), then moves the shared queue onto m_local.
+		// False when stopping with nothing left.
+		[[nodiscard]] bool take_work();
+		// Processes m_local until it is empty or a batch must wait; returns the wait (zero = none).
+		[[nodiscard]] std::chrono::milliseconds process_local();
+		void run_read_job(read_job& job);
+		[[nodiscard]] std::vector<batch_segment> plan_batch() const;
+		[[nodiscard]] attempt_result attempt_batch(const std::vector<batch_segment>& batch);
+		// Drops the atomic unit a refused statement belongs to, rolled back whole.
+		void drop_refused_unit(std::size_t item, const hb::shared::db::failure& failure);
+		// Consumes the committed segments from the head of m_local.
+		void retire_batch(const std::vector<batch_segment>& batch);
+		// The wait before a failed batch is retried; during a drain, dropping everything instead.
+		[[nodiscard]] std::chrono::milliseconds on_transient_failure(hb::shared::db::failure_kind kind);
+		// Logs every item left, by label, and removes it (shutdown with MySQL unreachable, or the drain bound).
+		void drop_local(std::string_view reason);
+		// Refreshes the report under the lock and posts completions.
+		void publish(std::vector<persistence_completion> completions);
+		[[nodiscard]] static bool is_transient(hb::shared::db::failure_kind kind);
+		[[nodiscard]] static std::string describe(const write_op& op);
+
+		// --- tick thread ---
+		// Moves the tick's list onto the shared queue; the caller holds m_mutex.
+		void hand_over_locked(std::chrono::steady_clock::time_point now);
+		void log_admission_and_metrics(std::chrono::steady_clock::time_point now);
+
+		std::unique_ptr<persistence_backend> m_backend;
+		persistence_settings m_settings;
+		std::thread m_thread;
+
+		// --- shared, under m_mutex (m_stopping is also read bare by the worker between batches) ---
+		std::mutex m_mutex;
+		std::condition_variable m_wake;
+		std::deque<queued_item> m_queue;
+		std::size_t m_queued_ops = 0;
+		std::vector<persistence_completion> m_completions;
+		worker_report m_report;
+		std::atomic<bool> m_stopping = false;
+		std::chrono::steady_clock::time_point m_drain_deadline{};
+		bool m_started = false;
+		bool m_open_failed = false;
+
+		// --- worker thread only ---
+		std::deque<queued_item> m_local;
+		// Statements of the head unit already landed (a non-atomic unit split across transactions).
+		std::size_t m_head_offset = 0;
+		// The head batch may already have landed (its COMMIT went unanswered): inserts check before writing.
+		bool m_replay = false;
+		bool m_unreachable = false;
+		// Refused statements of the batch in flight, counted as dropped only once that batch commits.
+		std::size_t m_refused_in_batch = 0;
+		hb::shared::db::failure_kind m_failed_kind = hb::shared::db::failure_kind::none;
+		std::size_t m_drain_failures = 0;
+		// The retry wait was chosen during the drain, so a stop must not cut it short (it is the drain's own).
+		bool m_wait_is_drain_retry = false;
+		std::uint64_t m_committed_ops = 0;
+		std::uint64_t m_dropped_ops = 0;
+		std::uint64_t m_transactions = 0;
+		std::uint64_t m_read_jobs = 0;
+
+		// --- tick thread only ---
+		std::vector<queued_item> m_outgoing;
+		persistence_stats m_stats;
+		bool m_was_admitting = true;
+		bool m_drained = false;
+		std::chrono::steady_clock::time_point m_last_metrics{};
+	};
+
+} // namespace hb::server

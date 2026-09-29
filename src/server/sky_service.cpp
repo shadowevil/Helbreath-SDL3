@@ -377,25 +377,30 @@ namespace hb::server
 		    && now_seconds - m_last_checkpoint_seconds >= m_config.checkpoint_seconds;
 	}
 
-	void sky_service::save()
+	write_unit sky_service::checkpoint_unit()
 	{
 		// the periodic checkpoint IS the crash tolerance (the server has no shutdown signal handler):
-		// a kill loses at most checkpoint_seconds of sky drift
+		// a kill loses at most checkpoint_seconds of sky drift, plus the worker's linger
 		if (m_last_update_seconds >= 0.0)
 		{
 			m_last_checkpoint_seconds = m_last_update_seconds;
 		}
-		static_cast<void>(
-			m_gamedata.update("world_clock_state", {{"time01", m_time01}}, {{"id", std::int64_t{1}}}));
+		write_unit unit;
+		unit.label = "sky checkpoint";
+		unit.atomic = true; // the clock and the weather land together
+		unit.ops.reserve(m_maps.size() + 1);
+		unit.ops.push_back(write_op{write_kind::update, hb::shared::db::schema_kind::gamedata, "world_clock_state",
+		                            {{"time01", m_time01}}, {{"id", std::int64_t{1}}}});
 		for (const auto& [name, sky] : m_maps)
 		{
-			static_cast<void>(m_gamedata.update("sky_state",
-			                                    {{"clouds", sky.clouds.value},
-			                                     {"weather", sky.weather.value},
-			                                     {"clouds_goal", sky.clouds.goal},
-			                                     {"weather_goal", sky.weather.goal}},
-			                                    {{"map_id", sky.map_id}}));
+			unit.ops.push_back(write_op{write_kind::update, hb::shared::db::schema_kind::gamedata, "sky_state",
+			                            {{"clouds", sky.clouds.value},
+			                             {"weather", sky.weather.value},
+			                             {"clouds_goal", sky.clouds.goal},
+			                             {"weather_goal", sky.weather.goal}},
+			                            {{"map_id", sky.map_id}}});
 		}
+		return unit;
 	}
 
 } // namespace hb::server

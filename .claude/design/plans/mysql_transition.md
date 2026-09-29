@@ -579,9 +579,18 @@ always lean on Schemata to fill gaps, not fill gaps ourselves").
 `external/sqlite/`, `sch_sqlite*`, the SQLite includes and props; remove the SQLite reader from
 `extract_world_seed.py`; sql rewrites the four dev fixtures; (the `gen_*_seed.ps1` scripts were already retired 2026-09-29); rewrite
 `environment.md` sect. 5, `database_versioning.md` (already stale, sect. 10), `.claude/agents/sql.md`'s
-"three databases stay separate ... guarded" rule; delete `bin/server/data/*.db*` and the `.bak` files there
-(literal absolute paths, one by one) and the tracked 0-byte `bin/server/data$d.db`. Verify: a clean build
+"three databases stay separate ... guarded" rule; ARCHIVE `bin/server/data/*.db*` and the `.bak` files there
+into a verified zip under `working/reference/historical/databases/` (user, 2026-09-29: "archive them instead of
+delete"; the P3-rc10 snapshots went to `sqlite_snapshots_2026-09-29.zip` the same way), then remove the originals
+(literal absolute paths) and the tracked 0-byte `bin/server/data$d.db`. Gate (user, 2026-09-29): only "once we
+confirmed every test passes for MySQL migration" - every verify script, load_measure Debug + Release, and a test
+agent session including items, spells and the delete cascade. Verify: a clean build
 with no SQLite symbol in either exe (`dumpbin /symbols` or a link without the lib); all verify scripts. Size M.
+Deferred (user, 2026-09-29, "whatever the most optimized path is"): making the `hb_schema` hash independent of the
+checkout path - 6 absolute librarian member names remain after `/experimental:deterministic`; when worktree-parallel
+work starts, pick the cheapest QUALITY fix (user: "It needs to be performant and reliable") - relative object paths
+to lib.exe, or hashing member contents - judged by: identical hash for identical source in any checkout, a changed
+hash for any code change, no measurable build-time cost, and no new moving part that can silently drift.
 
 ## 9. Risks and open questions
 

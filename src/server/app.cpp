@@ -4,6 +4,7 @@
 #include "combat_config.h"
 #include "leveling.h"
 #include "pending_entries.h"
+#include "persistence.h"
 #include "reference_sweep.h"
 #include "schema_identity.h"
 #include "server_services.h"
@@ -25,6 +26,7 @@
 #include "shared/util/version.h"
 
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -331,6 +333,8 @@ namespace hb::server
 			check(world_runtime::self_test_interserver_hello(), "inter-server hb_schema hello: wire, ids and both verdicts");
 			check(hb::shared::config::self_test_database_config(), "database config: channel and credential rules");
 			check(world_runtime::self_test_ground_item_windows(), "ground item whole-second windows and load clamp");
+			// db_off_tick P2: the write-behind worker's ordering, batching, replay, refusal and drain rules.
+			check(persistence_worker::self_test_queue(), "persistence worker queue, batching and failure policy");
 
 			// The three models must stay MySQL-ready (plan P3): each message is one reason validate(mysql) refused.
 			const std::vector<std::string> mysql_problems = hb::shared::schema::mysql_model_problems();
@@ -503,6 +507,15 @@ namespace hb::server
 			return 1;
 		}
 
+		// The write-behind worker (db_off_tick P2): its own connection, opened on its own thread once the main
+		// connection has ensured all three schemas. Declared before the runtime so it outlives it.
+		persistence_worker persistence(std::make_unique<mysql_persistence_backend>(*database_settings),
+		                               persistence_settings{});
+		if (!persistence.start())
+		{
+			return 1;
+		}
+
 		if (!hb::shared::net::tcp_socket::startup())
 		{
 			log::error("socket startup failed");
@@ -553,7 +566,8 @@ namespace hb::server
 		chat_log chat(parse_chat_log_config(config.value("chat_log", nlohmann::json::object())));
 
 		world_runtime runtime(player, gamedata, world, maps, creatures, items, dialogue, shops, spells, spell_shops,
-		                      sky, chat, combat, leveling, ground, interserver_port, game_port, max_players);
+		                      sky, chat, persistence, combat, leveling, ground, interserver_port, game_port,
+		                      max_players);
 		const int code = runtime.run(run_seconds);
 
 		hb::shared::net::tcp_socket::shutdown();

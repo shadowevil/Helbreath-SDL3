@@ -120,12 +120,12 @@ namespace hb::server
 	                             hb::shared::db::database& world, map_service& maps, creature_service& creatures,
 	                             item_service& items, dialogue_service& dialogue, shop_service& shops,
 	                             spell_service& spells, spell_shop_service& spell_shops, sky_service& sky,
-	                             chat_log& chat, const combat_config& combat, const leveling_config& leveling,
-	                             const ground_item_config& ground, std::uint16_t interserver_port,
-	                             std::uint16_t game_port, std::size_t max_players)
+	                             chat_log& chat, persistence_worker& persistence, const combat_config& combat,
+	                             const leveling_config& leveling, const ground_item_config& ground,
+	                             std::uint16_t interserver_port, std::uint16_t game_port, std::size_t max_players)
 		: m_player(player), m_gamedata(gamedata), m_world(world), m_maps(maps), m_creatures(creatures),
 		  m_items(items), m_dialogue(dialogue), m_shops(shops), m_spells(spells), m_spell_shops(spell_shops),
-		  m_sky(sky), m_chat_log(chat),
+		  m_sky(sky), m_chat_log(chat), m_persistence(persistence),
 		  m_combat(combat), m_leveling(leveling), m_ground(ground), m_interserver_port(interserver_port),
 		  m_game_port(game_port), m_max_players(max_players)
 	{
@@ -179,10 +179,30 @@ namespace hb::server
 		hb::shared::net::preload_response response;
 		response.ticket = request.ticket;
 
+		// No NEW player joins a world that cannot save him (user decision Q3): MySQL unreachable, or the save
+		// queue past its soft limit. Everyone already in plays on in memory.
+		if (!m_persistence.admits_new_logins())
+		{
+			log::warning("preload refused for character {}: the world cannot save right now ({} statement(s) "
+			             "pending{})",
+			             request.character_id, m_persistence.stats().pending_ops,
+			             m_persistence.stats().unreachable ? ", MySQL unreachable" : "");
+			response.result = preload_result::server_error;
+			return response;
+		}
+
 		// Confirm the character exists and belongs to the claimed account. The login server
 		// already authenticated, but the world server never trusts that blindly.
 		const auto character_rows = m_player.select(
 			"characters", {"account_id"}, {{"id", static_cast<std::int64_t>(request.character_id)}}, 1);
+		if (character_rows.empty() && m_player.last_failure().kind != hb::shared::db::failure_kind::none)
+		{
+			// A failed read is not a missing character.
+			log::warning("preload refused for character {}: the character read failed ({})", request.character_id,
+			             hb::shared::db::failure_kind_name(m_player.last_failure().kind));
+			response.result = preload_result::server_error;
+			return response;
+		}
 		if (character_rows.empty())
 		{
 			log::warning("preload rejected: no character id {}", request.character_id);
@@ -737,11 +757,12 @@ namespace hb::server
 		if (service_lag >= loop_hitch_warn_seconds)
 		{
 			log::warning("world: tick hitch - {:.0f} ms of work before servicing clients (sim {:.0f} ms, "
-			             "cache recheck {:.0f} ms, sky {:.0f} ms, resolvers {:.0f} ms)",
+			             "cache recheck {:.0f} ms, sky {:.0f} ms, resolvers {:.0f} ms, persistence {:.0f} ms)",
 			             service_lag * milliseconds_per_second, m_phase_sim_seconds * milliseconds_per_second,
 			             m_phase_cache_seconds * milliseconds_per_second,
 			             m_phase_sky_seconds * milliseconds_per_second,
-			             m_phase_resolver_seconds * milliseconds_per_second);
+			             m_phase_resolver_seconds * milliseconds_per_second,
+			             m_phase_persistence_seconds * milliseconds_per_second);
 		}
 
 		std::vector<hb::shared::net::message> received;
@@ -1987,6 +2008,8 @@ namespace hb::server
 	void world_runtime::save_world(std::string_view trigger)
 	{
 		// Runs after service_clients in the loop, so the tick hitch warning never sees it: timed and reported here.
+		// Players still write on the tick (db_off_tick P3); creatures are only queued for the persistence worker,
+		// whose own line says when they landed.
 		const double started = monotonic_seconds();
 		const std::size_t players = save_all_players();
 		const double players_done = monotonic_seconds();
@@ -1996,7 +2019,8 @@ namespace hb::server
 		const std::size_t statements = players * player_save_statement_count + creatures;
 		const bool hitch = total_seconds >= loop_hitch_warn_seconds;
 		const std::string line = std::format(
-			"world save ({}): {:.0f} ms for {} statement(s) - {} player(s) in {:.0f} ms, {} creature(s) in {:.0f} ms{}",
+			"world save ({}): {:.0f} ms on the tick for {} statement(s) - {} player(s) written in {:.0f} ms, {} moved "
+			"creature(s) queued in {:.0f} ms{}",
 			trigger, total_seconds * milliseconds_per_second, statements, players,
 			(players_done - started) * milliseconds_per_second, creatures,
 			(finished - players_done) * milliseconds_per_second, hitch ? " - HITCH" : "");
@@ -3088,7 +3112,10 @@ namespace hb::server
 				continue;
 			}
 			const std::uint32_t id = m_ground_items[i].instance_id;
-			m_gamedata.remove("ground_items", {{"ground_instance_id", static_cast<std::int64_t>(id)}});
+			// Write-behind: the row was inserted long ago on the tick's own connection, so nothing races it.
+			m_persistence.enqueue(single_statement_unit(
+				unit_ground_despawn, write_op{write_kind::remove, hb::shared::db::schema_kind::gamedata, "ground_items",
+				                              {}, {{"ground_instance_id", static_cast<std::int64_t>(id)}}}));
 			broadcast_ground_item_vanished(id); // observers drop it; does not touch m_ground_items
 			m_ground_items[i] = std::move(m_ground_items.back());
 			m_ground_items.pop_back();
@@ -4828,7 +4855,9 @@ namespace hb::server
 			// A summon was never persisted, so there is no row to remove.
 			if (!it->is_summon())
 			{
-				m_gamedata.remove("spawned_creatures", {{"guid", static_cast<std::int64_t>(id)}});
+				m_persistence.enqueue(single_statement_unit(
+					unit_creature_reap, write_op{write_kind::remove, hb::shared::db::schema_kind::gamedata,
+					                             "spawned_creatures", {}, {{"guid", static_cast<std::int64_t>(id)}}}));
 			}
 			it = m_npcs.erase(it);
 		}
@@ -10558,12 +10587,18 @@ namespace hb::server
 			                         static_cast<std::int16_t>(as_int64(row.at("y"))));
 			instance.entity.set_direction(static_cast<std::uint8_t>(as_int64(row.at("direction"))));
 			instance.entity.start_action(game::creature_action::stand);
+			instance.saved = save_image_of(instance); // the row as read: unchanged until it moves
 			m_npcs.push_back(std::move(instance));
 			++alive_per_spawn[spawn_id];
 			++resumed;
 		}
 
-		// --- top each active spawn up to its limit with fresh, persisted rolls ---
+		// --- top each active spawn up to its limit with fresh rolls, persisted as ONE unit on the worker ---
+		// The rows land after the world already serves (db_off_tick 4.8); a crash before they do only means the
+		// next boot rolls those creatures fresh.
+		write_unit fresh_rows;
+		fresh_rows.label = std::string(unit_boot_population);
+		fresh_rows.report = true;
 		std::size_t fresh = 0;
 		for (const creature_spawn_def& spawn : m_creatures.spawns())
 		{
@@ -10587,15 +10622,19 @@ namespace hb::server
 					break; // nowhere usable in this spawn's rectangle
 				}
 				npc instance = roll_creature(spawn, *tmpl, tile->x, tile->y);
-				persist_new_creature(instance);
+				fresh_rows.ops.push_back(take_creature_insert(instance));
 				m_npcs.push_back(std::move(instance));
 				++alive;
 				++fresh;
 			}
 		}
+		if (!fresh_rows.ops.empty())
+		{
+			m_persistence.enqueue(std::move(fresh_rows));
+		}
 
-		log::info("world: creature population = {} ({} resumed, {} freshly spawned)", m_npcs.size(), resumed,
-		          fresh);
+		log::info("world: creature population = {} ({} resumed, {} freshly spawned, their rows queued)",
+		          m_npcs.size(), resumed, fresh);
 	}
 
 	int world_runtime::pick_spawn_creature(const creature_spawn_def& spawn)
@@ -10702,7 +10741,7 @@ namespace hb::server
 			return nullptr; // nowhere passable in the spawn's rectangle/ring
 		}
 		npc instance = roll_creature(spawn, *tmpl, tile->x, tile->y);
-		persist_new_creature(instance);
+		m_persistence.enqueue(single_statement_unit(unit_creature_respawn, take_creature_insert(instance)));
 		m_npcs.push_back(std::move(instance));
 		return &m_npcs.back();
 	}
@@ -10813,42 +10852,70 @@ namespace hb::server
 		return std::nullopt;
 	}
 
-	void world_runtime::persist_new_creature(const npc& instance)
+	creature_save_image world_runtime::save_image_of(const npc& instance)
 	{
-		m_gamedata.insert("spawned_creatures",
-		                  {{"guid", static_cast<std::int64_t>(instance.entity.id())},
-		                   {"spawn_id", static_cast<std::int64_t>(instance.spawn_id)},
-		                   {"creature_id", static_cast<std::int64_t>(instance.creature_id)},
-		                   {"x", static_cast<std::int64_t>(instance.entity.tile_x())},
-		                   {"y", static_cast<std::int64_t>(instance.entity.tile_y())},
-		                   {"direction", static_cast<std::int64_t>(instance.entity.facing())},
-		                   {"max_hp", static_cast<std::int64_t>(instance.max_hp)},
-		                   {"current_hp", static_cast<std::int64_t>(instance.current_hp)},
-		                   {"max_mp", static_cast<std::int64_t>(instance.max_mp)},
-		                   {"current_mp", static_cast<std::int64_t>(instance.current_mp)},
-		                   {"defense", static_cast<std::int64_t>(instance.defense)}});
+		return creature_save_image{.x = instance.entity.tile_x(),
+		                           .y = instance.entity.tile_y(),
+		                           .direction = static_cast<int>(instance.entity.facing()),
+		                           .current_hp = instance.current_hp,
+		                           .current_mp = instance.current_mp};
+	}
+
+	write_op world_runtime::take_creature_insert(npc& instance)
+	{
+		instance.saved = save_image_of(instance);
+		const auto guid = static_cast<std::int64_t>(instance.entity.id());
+		return write_op{write_kind::insert,
+		                hb::shared::db::schema_kind::gamedata,
+		                "spawned_creatures",
+		                {{"guid", guid},
+		                 {"spawn_id", static_cast<std::int64_t>(instance.spawn_id)},
+		                 {"creature_id", static_cast<std::int64_t>(instance.creature_id)},
+		                 {"x", static_cast<std::int64_t>(instance.saved.x)},
+		                 {"y", static_cast<std::int64_t>(instance.saved.y)},
+		                 {"direction", static_cast<std::int64_t>(instance.saved.direction)},
+		                 {"max_hp", static_cast<std::int64_t>(instance.max_hp)},
+		                 {"current_hp", static_cast<std::int64_t>(instance.saved.current_hp)},
+		                 {"max_mp", static_cast<std::int64_t>(instance.max_mp)},
+		                 {"current_mp", static_cast<std::int64_t>(instance.saved.current_mp)},
+		                 {"defense", static_cast<std::int64_t>(instance.defense)}},
+		                {{"guid", guid}}};
 	}
 
 	std::size_t world_runtime::save_all_creatures()
 	{
-		// Flush each live instance's mutable state; a dirty flag is the future tuning.
-		std::size_t written = 0;
-		for (const npc& instance : m_npcs)
+		// Only what moved since its row was written, as one unit behind every insert queued before it.
+		write_unit moved;
+		moved.label = std::string(unit_creature_save);
+		moved.report = true;
+		for (npc& instance : m_npcs)
 		{
-			if (instance.dead)
+			if (instance.dead || instance.is_summon())
 			{
-				continue; // a corpse is about to be reaped (its row removed) - never persist hp 0
+				continue; // a corpse is about to be reaped (its row removed); a summon has no row
 			}
-			++written;
-			m_gamedata.update("spawned_creatures",
-			                  {{"x", static_cast<std::int64_t>(instance.entity.tile_x())},
-			                   {"y", static_cast<std::int64_t>(instance.entity.tile_y())},
-			                   {"direction", static_cast<std::int64_t>(instance.entity.facing())},
-			                   {"current_hp", static_cast<std::int64_t>(instance.current_hp)},
-			                   {"current_mp", static_cast<std::int64_t>(instance.current_mp)}},
-			                  {{"guid", static_cast<std::int64_t>(instance.entity.id())}});
+			const creature_save_image now = save_image_of(instance);
+			if (now == instance.saved)
+			{
+				continue;
+			}
+			instance.saved = now;
+			moved.ops.push_back(write_op{write_kind::update,
+			                             hb::shared::db::schema_kind::gamedata,
+			                             "spawned_creatures",
+			                             {{"x", static_cast<std::int64_t>(now.x)},
+			                              {"y", static_cast<std::int64_t>(now.y)},
+			                              {"direction", static_cast<std::int64_t>(now.direction)},
+			                              {"current_hp", static_cast<std::int64_t>(now.current_hp)},
+			                              {"current_mp", static_cast<std::int64_t>(now.current_mp)}},
+			                             {{"guid", static_cast<std::int64_t>(instance.entity.id())}}});
 		}
-		return written;
+		const std::size_t queued = moved.ops.size();
+		if (queued != 0)
+		{
+			m_persistence.enqueue(std::move(moved));
+		}
+		return queued;
 	}
 
 	void world_runtime::decide_npc(npc& subject, const hb::shared::game::map_data& map, double now)
@@ -11416,24 +11483,64 @@ namespace hb::server
 	void world_runtime::recheck_cache(double now)
 	{
 		static_cast<void>(now);
-		// One resource per call (cache_service::recheck_next), cadenced to cover the set per interval.
-		const std::vector<hb::shared::net::cache_update> updates =
-			m_cache.recheck_next(m_world, std::string(hb::shared::net::cache_default_locale));
-		if (updates.empty())
+		if (m_cache_recheck_in_flight)
+		{
+			return; // one rebuild at a time: a backed-up worker never gathers a pile of them
+		}
+		const std::optional<hb::shared::net::cache_resource> resource = m_cache.next_recheck_resource();
+		if (!resource.has_value())
+		{
+			return;
+		}
+		// One resource per slice, read and hashed on the worker (the Debug build spent 50-110 ms of the tick
+		// materialising rows, db_off_tick 1.4). The read uses values only; its completion runs here.
+		const std::vector<std::string> locales = m_cache.locales();
+		const hb::shared::net::cache_resource wanted = *resource;
+		m_cache_recheck_in_flight = true;
+		m_persistence.enqueue(read_job{
+			std::string(job_cache_recheck),
+			[this, wanted, locales](hb::shared::db::connection& connection) -> persistence_completion
+			{
+				// `this` rides along for the completion, which runs on the tick; the worker never dereferences it.
+				using hb::shared::net::cache_service;
+				cache_service::rebuilt_resource rebuilt;
+				bool trusted = false;
+				try
+				{
+					rebuilt = cache_service::rebuild(connection.view(hb::shared::db::schema_kind::world), wanted,
+					                                 locales);
+					// A read that failed built an empty blob, which must not be pushed as the new truth.
+					trusted = connection.last_failure().kind == hb::shared::db::failure_kind::none;
+				}
+				catch (const std::exception& failure)
+				{
+					log::error("cache: rebuilding resource {} failed: {}", static_cast<int>(wanted), failure.what());
+				}
+				if (!trusted)
+				{
+					return [this] { m_cache_recheck_in_flight = false; };
+				}
+				return [this, rebuilt = std::move(rebuilt)]() mutable { apply_cache_rebuild(std::move(rebuilt)); };
+			}});
+	}
+
+	void world_runtime::apply_cache_rebuild(hb::shared::net::cache_service::rebuilt_resource rebuilt)
+	{
+		m_cache_recheck_in_flight = false;
+		const std::optional<hb::shared::net::cache_update> update =
+			m_cache.apply_rebuild(std::move(rebuilt), std::string(hb::shared::net::cache_default_locale));
+		if (!update.has_value())
 		{
 			return; // the common case: no data edit since the last pass, nothing to push
 		}
-		// push each changed resource to every connected client, which re-parses it like a cache_sync refresh
-		for (const hb::shared::net::cache_update& update : updates)
+		// push the changed resource to every connected client, which re-parses it like a cache_sync refresh
+		const hb::shared::net::message serialized = update->serialize();
+		for (client_session& client : m_clients)
 		{
-			const hb::shared::net::message serialized = update.serialize();
-			for (client_session& client : m_clients)
-			{
-				client.conn.queue_message(serialized);
-			}
-			log::info("cache: pushed resource {} (hash {:016x}) to {} client(s)", update.resource,
-			          update.server_hash, m_clients.size());
+			client.conn.queue_message(serialized);
 		}
+		log::info("cache: pushed resource {} (hash {:016x}) to {} client(s)", update->resource, update->server_hash,
+		          m_clients.size());
 	}
 
 	int world_runtime::run(double run_seconds)
@@ -11474,6 +11581,7 @@ namespace hb::server
 			m_phase_cache_seconds = 0.0;
 			m_phase_sky_seconds = 0.0;
 			m_phase_resolver_seconds = 0.0;
+			m_phase_persistence_seconds = 0.0;
 
 			// Network every iteration: accept and dispatch; service_clients flushes below.
 			accept_peers(now);
@@ -11564,7 +11672,8 @@ namespace hb::server
 			}
 			if (m_sky.checkpoint_due(now))
 			{
-				m_sky.save(); // the periodic checkpoint IS the crash tolerance (no shutdown signal)
+				// the periodic checkpoint IS the crash tolerance (no shutdown signal); the worker writes it
+				m_persistence.enqueue(m_sky.checkpoint_unit());
 			}
 			m_phase_sky_seconds = monotonic_seconds() - sky_started;
 
@@ -11581,6 +11690,12 @@ namespace hb::server
 			// Casts resolve on the 2 ms poll, so the spell lands as the wind-up animation ends.
 			resolve_pending_casts(now);
 			m_phase_resolver_seconds = monotonic_seconds() - resolvers_started;
+
+			// The one hand-over per pass: the writes and read jobs queued since the last pass go to the worker,
+			// and its finished jobs' completions (cache swaps) apply here, before the clients are serviced.
+			const double persistence_started = monotonic_seconds();
+			m_persistence.pump();
+			m_phase_persistence_seconds = monotonic_seconds() - persistence_started;
 
 			service_clients(now); // flush queued messages + read/dispatch incoming client packets, every iteration
 			if (now - m_last_world_save_seconds >= world_save_interval_seconds)
@@ -11606,7 +11721,9 @@ namespace hb::server
 		log::info("world: shutting down ({} player(s), {} login link(s) open)", m_clients.size(),
 		          m_peers.size());
 		save_world(save_trigger_shutdown); // every live player position and the creature population, on a clean shutdown
-		m_sky.save();         // and the clock + per-map weather, so the sky resumes where it left off
+		m_persistence.enqueue(m_sky.checkpoint_unit()); // and the clock + per-map weather, so the sky resumes
+		// Everything queued lands before the process ends, or is logged as lost when MySQL is gone (user Q3/Q4).
+		m_persistence.stop_and_drain();
 		m_chat_log.flush();   // and every buffered moderation record (the destructor flushes too, belt and braces)
 		m_clients.clear();
 		m_peers.clear();

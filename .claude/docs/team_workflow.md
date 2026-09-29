@@ -68,7 +68,10 @@ The PM alone:
   library, we should build a report to send to the agent"): the R-number in
   `plans/mysql_transition/schemata_requirements.md`, and a self-contained report (the ask, the measurement, the
   verbatim errors, the version, whether source had to be read) in `plans/mysql_transition/schemata_reports/`,
-  handed to the user as a copiable block to send. Gaps are never filled on our side (`sql.md`);
+  handed to the user as a copiable block to send. Gaps are never filled on our side (`sql.md`). The hook rules
+  `S1q`/`S1n` stay LOG-ONLY for good (user, 2026-09-29: "leave it as log only and we can periodically check the log
+  for things we will want to pass to the Schemata agent"): at each checkpoint the PM reads their hits in
+  `build/hooks/hits.jsonl` and turns any real gap into a report;
 - answers an agent's message before starting anything new. Agents reach the PM mid-task with
   `SendMessage` to `main` and the message arrives on its own, but a blocking question left unanswered
   still leaves that agent's decision unmade - as unread mailbox messages did twice.

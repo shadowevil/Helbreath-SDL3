@@ -1,6 +1,7 @@
 #pragma once
 
 #include "map_service.h"
+#include "persistence_unit.h"
 
 #include "shared/db/database.h"
 #include "shared/util/rng.h"
@@ -87,9 +88,10 @@ namespace hb::server
 		// The maps whose weather moved since the last call (the runtime pushes those to their players).
 		[[nodiscard]] std::vector<std::string> consume_dirty();
 
-		// Whether the periodic checkpoint is due; save() writes everything and restamps the timer.
+		// Whether the periodic checkpoint is due. checkpoint_unit() is the clock and every map's weather as ONE
+		// atomic write unit for the persistence worker, and restamps the timer.
 		[[nodiscard]] bool checkpoint_due(double now_seconds) const;
-		void save();
+		[[nodiscard]] write_unit checkpoint_unit();
 
 	private:
 		struct level_state
@@ -142,6 +144,7 @@ namespace hb::server
 		double m_day_phase_seconds = 0.0;
 		double m_night_phase_seconds = 0.0;
 		phase_durations m_wire_phase_durations;
+		// Read at load only; the checkpoints go through the persistence worker.
 		hb::shared::db::database& m_gamedata;
 		std::unordered_map<std::string, map_sky> m_maps;
 		// building map -> its outdoor reference map (see load); levels_of resolves this chain outward

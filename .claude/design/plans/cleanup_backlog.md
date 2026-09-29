@@ -270,6 +270,10 @@ that does not exist.**
   and the member functions `item_catalog::get_by_model`, `map_environment::listed_count`,
   `dialog_manager::is_registered`, `light_emitters::find_tile`, `light_emitters::any_tile_lights`,
   `sound_manager::device_ready`, `sound_bindings::creature_count`/`event_count`.
+- **Character select with no character: `Start` and `Delete Character` still report enabled** (test agent,
+  2026-09-29, P4 session). Deferred by the user, with the fix decided: "darkening the sprite would make it look
+  disabled and not take any action when clicked" - both buttons draw darkened and ignore clicks while the selected
+  slot is empty. Client work.
 
 ---
 
@@ -326,6 +330,22 @@ dirs, and a leading-block `-- release:`. All three are clean today.
 `hb::shared::net::login_server_port` (18100). The live login server holds 18100, so a parallel stack on
 another port is **unreachable by any client**, and the only stack a client can reach is the live pair.
 This is why the invisibility chase-break shipped `unverified` at the behavioural level.
+
+### 5f. `dev_servers.ps1` kills every world/login server by name (2026-09-29)
+
+`src/tools/scripts/dev_servers.ps1:125-127` stops ALL `worldserver`/`loginserver` processes at startup, so a
+restart kills an agent's throwaway `*_verify.ps1` instances on other ports mid-run (the PM held a restart for
+this during db_off_tick P2). Fix: stop only processes whose `Path` is under `bin/server`. PM tooling.
+
+### 5g. Agent-bridge gaps seen by the test agent (2026-09-29, db_off_tick P2 verification)
+
+- A minimized client window makes `hb_screenshot` return stale frames with no error; `hb_get_state` or the
+  screenshot reply should carry the window state.
+- `hb_clients discover` kept a stale, unreachable `t1` (port 8795) that became the default client.
+- `hb_batch` returns only a `saved:` path, never the screenshot inline - one extra call per look.
+- In a monster field `entity_moved`/`entity_stopped` overflow the journal (487 rows / 70 s, 15,916 evicted);
+  a per-object last-position read would make client-vs-DB position checks cheap.
+- The town map's 120 aggressive slimes kill a level 1 warrior in ~50 s - matters for combat test setups.
 
 ---
 

@@ -5,6 +5,7 @@
 #include "leveling.h"
 #include "npc.h"
 #include "pending_entries.h"
+#include "persistence.h"
 #include "server_services.h"
 
 #include "shared/db/database.h"
@@ -97,7 +98,7 @@ namespace hb::server
 		              hb::shared::db::database& world, map_service& maps, creature_service& creatures,
 		              item_service& items, dialogue_service& dialogue, shop_service& shops,
 		              spell_service& spells, spell_shop_service& spell_shops, sky_service& sky, chat_log& chat,
-		              const combat_config& combat,
+		              persistence_worker& persistence, const combat_config& combat,
 		              const leveling_config& leveling, const ground_item_config& ground,
 		              std::uint16_t interserver_port, std::uint16_t game_port, std::size_t max_players);
 
@@ -123,6 +124,13 @@ namespace hb::server
 		static constexpr double loop_hitch_warn_seconds = hb::shared::net::loop_hitch_warn_seconds;
 		// save_player writes character_position + two characters rows; the world-save line counts statements with it.
 		static constexpr std::size_t player_save_statement_count = 3;
+		// What the persistence worker's log lines call this runtime's write units.
+		static constexpr std::string_view unit_boot_population = "boot creature population";
+		static constexpr std::string_view unit_creature_save = "world save creatures";
+		static constexpr std::string_view unit_creature_respawn = "creature respawn";
+		static constexpr std::string_view unit_creature_reap = "creature reap";
+		static constexpr std::string_view unit_ground_despawn = "ground item despawn";
+		static constexpr std::string_view job_cache_recheck = "cache recheck";
 		// What a world-save log line names as its cause.
 		static constexpr std::string_view save_trigger_periodic = "periodic";
 		static constexpr std::string_view save_trigger_shutdown = "shutdown";
@@ -1016,16 +1024,19 @@ namespace hb::server
 		// fallback). nullopt only if even the anchor is unusable.
 		[[nodiscard]] std::optional<hb::shared::game::tile_coord> pick_spawn_tile(
 			const creature_spawn_def& spawn, const hb::shared::game::map_data& map);
-		// Inserts a freshly rolled instance into gamedata.spawned_creatures (persistence on spawn).
-		void persist_new_creature(const npc& instance);
-		// Rolls + persists + enlists one fresh instance for a spawn at a picked tile (the shared body of the
-		// boot top-up and respawn). Returns a pointer to the new live npc, or nullptr if none could be placed.
+		// The columns of its row the world save keeps current.
+		[[nodiscard]] static creature_save_image save_image_of(const npc& instance);
+		// A freshly rolled instance's gamedata.spawned_creatures insert, keyed by its guid so a replay is safe;
+		// records the image as saved. The caller enqueues it (the boot bulk unit, or a respawn's own).
+		[[nodiscard]] static write_op take_creature_insert(npc& instance);
+		// Rolls + persists + enlists one fresh instance for a spawn at a picked tile (the respawn body).
+		// Returns a pointer to the new live npc, or nullptr if none could be placed.
 		[[nodiscard]] npc* spawn_one(const creature_spawn_def& spawn, const hb::shared::game::map_data& map);
 		// Refills each spawn under its cap: a per-spawn timer counts down its jittered respawn delay, then one fresh
 		// instance is rolled and streamed.
 		void respawn_creatures(double now);
-		// Writes every live creature's current position + hp back to gamedata (periodic save / shutdown).
-		// Returns the number of rows written.
+		// Enqueues one unit updating every live persisted creature whose position, facing or pools moved since
+		// its row was last written (periodic save / shutdown). Returns the number of rows queued.
 		[[nodiscard]] std::size_t save_all_creatures();
 		// Passive regen for every entered player: HP (living only), MP, and SP outside the post-run pause, each
 		// through regen_pool; a gain streams its bar and costs hunger.
@@ -1979,9 +1990,12 @@ namespace hb::server
 
 		[[nodiscard]] std::size_t population() const;
 
-		// Force-push driver (cache-system.md phase 4): re-reads the world-enter cache resources and pushes any
-		// changed hash to every client (cache_update), paced by cache_recheck_interval_seconds.
+		// Force-push driver (cache-system.md phase 4): enqueues the next resource's rebuild as a read job on the
+		// persistence worker (db_off_tick P2), one in flight at a time, paced by cache_recheck_interval_seconds.
 		void recheck_cache(double now);
+		// The job's completion, on the tick: swaps the rebuilt resource in and pushes it to every client if its
+		// hash moved.
+		void apply_cache_rebuild(hb::shared::net::cache_service::rebuilt_resource rebuilt);
 
 		// --- injected databases + services (owned by app.cpp; outlive this runtime) ---
 		hb::shared::db::database& m_player;
@@ -1997,6 +2011,7 @@ namespace hb::server
 		spell_shop_service& m_spell_shops; // static spell shop definitions + their spell listings
 		sky_service& m_sky;            // the server-owned day-night clock + per-map weather simulation
 		chat_log& m_chat_log;          // the JSONL moderation record; never read by the game, never sent to a player
+		persistence_worker& m_persistence; // the write-behind worker: sky, creatures, ground despawns, cache reads
 
 		// --- tunable config, snapshotted at construction (worldserver.json) ---
 		combat_config m_combat;        // tunable HP/MP/SP pool formulas, hand damage, regen, caps
@@ -2030,12 +2045,14 @@ namespace hb::server
 		double m_last_cache_recheck_seconds = 0.0; // monotonic time of the last cache SLICE (one resource of the
 		                                           // force-push sweep; see cache_service::recheck_next)
 		double m_last_clock_push_seconds = 0.0;    // monotonic time of the last world_clock broadcast
+		bool m_cache_recheck_in_flight = false;    // a rebuild job is queued; the next slice waits for it
 		// What the last tick spent per phase before servicing clients, in seconds, for the hitch warning in
 		// service_clients; 0 for a phase that did not run.
 		double m_phase_sim_seconds = 0.0;
 		double m_phase_cache_seconds = 0.0;
 		double m_phase_sky_seconds = 0.0;
 		double m_phase_resolver_seconds = 0.0;
+		double m_phase_persistence_seconds = 0.0;
 
 		// --- creature respawn + rng bookkeeping ---
 		// Per-spawn respawn countdown: spawn_id -> earliest time its next instance may roll (absent = at limit).

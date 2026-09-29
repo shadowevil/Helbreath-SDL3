@@ -310,7 +310,10 @@
   <Target Name="DeployClientAssets" AfterTargets="Build">
     <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(SolutionDir)src\tools\scripts\deploy_assets.ps1&quot; -Side client -Dest &quot;$(SolutionDir)bin\client&quot;" />
     <ItemGroup>
-      <ClientRuntimeDll Include="$(OutDir)*.dll" />
+      <!-- The client's own non-system run-time DLLs, named explicitly: $(OutDir) is shared with the
+           servers, so a glob would ship any server-side DLL that lands there. Add a DLL here only
+           when client.exe imports it (dumpbin /dependents). -->
+      <ClientRuntimeDll Include="$(OutDir)SDL3.dll" />
     </ItemGroup>
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(SolutionDir)bin\client" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(ClientRuntimeDll)" DestinationFolder="$(SolutionDir)bin\client" SkipUnchangedFiles="true" />

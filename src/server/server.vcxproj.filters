@@ -4,6 +4,9 @@
     <Filter Include="application">
       <UniqueIdentifier>{b6de2a61-ddca-5048-9f51-3ac713b5f594}</UniqueIdentifier>
     </Filter>
+    <Filter Include="engine">
+      <UniqueIdentifier>{4f0b6f3e-2c1d-5a7e-9b8c-6d2e1f3a4b5c}</UniqueIdentifier>
+    </Filter>
     <Filter Include="helbreath">
       <UniqueIdentifier>{e28d8e00-f1de-5cde-a9a6-9ecdc90d684c}</UniqueIdentifier>
     </Filter>
@@ -36,6 +39,12 @@
     </ClCompile>
     <ClCompile Include="pending_entries.cpp">
       <Filter>helbreath</Filter>
+    </ClCompile>
+    <ClCompile Include="persistence_backend.cpp">
+      <Filter>engine</Filter>
+    </ClCompile>
+    <ClCompile Include="persistence_worker.cpp">
+      <Filter>engine</Filter>
     </ClCompile>
     <ClCompile Include="reference_sweep.cpp">
       <Filter>helbreath</Filter>
@@ -95,6 +104,18 @@
     </ClInclude>
     <ClInclude Include="pending_entries.h">
       <Filter>helbreath</Filter>
+    </ClInclude>
+    <ClInclude Include="persistence.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="persistence_backend.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="persistence_unit.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="persistence_worker.h">
+      <Filter>engine</Filter>
     </ClInclude>
     <ClInclude Include="reference_sweep.h">
       <Filter>helbreath</Filter>

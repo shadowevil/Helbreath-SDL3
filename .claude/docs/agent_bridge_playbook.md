@@ -370,8 +370,10 @@ The verified sequence (menu-screen coords are logical; in-world uses `space:"win
    log in with those creds.
 3. **Character create**: on char-select click **New Character** (196,447) -> `character_create_screen`.
    Click the name field (245,117), `hb_text "<name>"` (3-10 letters/numbers). You MUST spend all stat
-   points - click an **archetype preset** (bottom band; Warrior is ~(85,417) - (205,438) is BATTLEMAGE,
-   which yields a silently wrong-statted character) to auto-fill them (the
+   points - click an **archetype preset** (bottom band) to auto-fill them. The pixel positions drift
+   (2026-09-29: `char_create.preset4` was at (168,430), not the old ~(85,417)), so find the preset by
+   its `hb_widgets` id and `hb_click_widget` it - the wrong preset yields a silently wrong-statted
+   character (the
    hint turns green "Everything is set"). Click **Create** (434,438). A "character created" dialog
    appears - click it (e.g. 320,240) to return to char-select.
 4. **Enter world**: click the character slot (slot 0 = 136,142) then **Start** (72,447). Wait ~5 s for

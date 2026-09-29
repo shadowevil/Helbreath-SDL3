@@ -16,6 +16,19 @@ namespace hb::server
 	// (map_object_id_base). Durable across reboots (gamedata.spawned_creatures) and doubles as the wire id.
 	inline constexpr std::uint32_t creature_guid_base = 0x20000000;
 
+	// The mutable columns of a creature's gamedata.spawned_creatures row. The world save writes a creature only
+	// when its image differs from the one last written (user decision Q6: dirty creatures only).
+	struct creature_save_image
+	{
+		int x = 0;
+		int y = 0;
+		int direction = 0;
+		int current_hp = 0;
+		int current_mp = 0;
+
+		[[nodiscard]] bool operator==(const creature_save_image&) const = default;
+	};
+
 	// A server-driven NPC: runs the same shared move-state machine as a player plus a behaviour state
 	// machine the world tick advances - pathfinds with the shared A*, wanders, chases, and leashes home.
 	struct npc
@@ -58,6 +71,8 @@ namespace hb::server
 		int max_mp = 0;
 		int current_mp = 0;
 		int defense = 0;
+		// What its row holds (or will, once the persistence worker lands it); never set on a summon.
+		creature_save_image saved;
 
 		// spawn anchor and behaviour ranges, in tiles
 		int spawn_x = 0;

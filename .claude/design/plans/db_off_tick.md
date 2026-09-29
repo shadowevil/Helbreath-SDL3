@@ -1,6 +1,6 @@
 # Moving the world server's database work off the game loop - design
 
-Status: DESIGNED 2026-09-29, user decisions in sect. 7; phases P0-P2 dispatched. Follows the MySQL switch
+Status: P0-P2 BUILT 2026-09-29 (P2 result under its phase); P3 next. User decisions in sect. 7. Follows the MySQL switch
 (`mysql_transition.md` P4); the user, on the P4 perf gate: "Then we should probably move it off of the game loop".
 
 Server agent, 2026-09-29. Design only: nothing in the tree was changed. Line numbers are from the working
@@ -444,6 +444,16 @@ no consistency coupling (spawned_creatures is only read at boot). Verify:
 - load_measure Debug + Release: Release hitches back to 0 (the p3 figure); 100 walking CPU back toward 44%;
   250 walking p99 back toward 9.8 ms;
 - kill -9 the pair mid-run, restart: creatures resume; at most the last linger's respawns re-roll.
+
+P2 result (2026-09-29): built; flat `src/server/persistence_*` files, not a folder (the physical-folder rule is
+undecided). Met: 0 Release hitches at 5-500 bots, 0 Debug hitches at 5-100; no hitch lines on the dev pair; 100
+walking CPU 33.6% (p4 51.8%); kill -9 resumes 4,690 of 4,709; the test agent saw 40/40/39 moved creatures queued
+and the rows match the client's last positions. Missed or partial: Debug cold boot 0.62-0.74 s (Release 51 ms);
+250 walking p99 20.6 ms on the first run, 7.4 / 8.7 on reruns (noisy at ~95% CPU); 500 walking Release worse than
+p4 (91.8 / 301 ms vs 71.1 / 182, core saturated, probe floor 11.2 vs 6.9 ms) - rerun; the save line is 8-25 ms on
+the tick, all player writes (P3). Deviations: replay safety is key check + 1062 (no upsert until R28); a refused
+statement is acted on directly, not bisected; the cache job captures `this` for its tick completion only - review
+against R5; a failed preload read answers `server_error`. HP-only creature changes are unverified live.
 
 **P3 - player writes write-behind (server; sql C4, C6).** save_player/persist_stats as one unit; inventory
 move/equip/unequip; durability as a dirty-item snapshot; drops, pickups and grants with server-allocated

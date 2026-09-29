@@ -1,0 +1,769 @@
+#include "persistence_worker.h"
+
+#include "shared/util/log.h"
+#include "shared/util/self_test.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <initializer_list>
+#include <map>
+#include <string>
+#include <thread>
+#include <utility>
+#include <variant>
+
+namespace hb::server
+{
+
+	std::size_t op_count(const queued_item& item)
+	{
+		if (const write_unit* unit = std::get_if<write_unit>(&item.body))
+		{
+			return unit->ops.size();
+		}
+		return 0;
+	}
+
+	write_unit single_statement_unit(std::string_view label, write_op op)
+	{
+		write_unit unit;
+		unit.label = std::string(label);
+		unit.ops.push_back(std::move(op));
+		return unit;
+	}
+
+	persistence_worker::persistence_worker(std::unique_ptr<persistence_backend> backend,
+	                                       const persistence_settings& settings)
+		: m_backend(std::move(backend)), m_settings(settings)
+	{
+	}
+
+	persistence_worker::~persistence_worker()
+	{
+		stop_and_drain();
+	}
+
+	bool persistence_worker::start()
+	{
+		m_thread = std::thread(&persistence_worker::thread_main, this);
+		bool opened = false;
+		{
+			std::unique_lock lock(m_mutex);
+			m_wake.wait(lock, [this] { return m_started || m_open_failed; });
+			opened = m_started;
+		}
+		if (!opened)
+		{
+			m_thread.join();
+			m_drained = true;
+			log::error("persistence: the worker's database connection did not open - the world cannot save");
+			return false;
+		}
+		m_last_metrics = std::chrono::steady_clock::now();
+		log::info("persistence: worker started (linger {} ms, up to {} statement(s) per transaction)",
+		          m_settings.flush_linger.count(), m_settings.max_ops_per_transaction);
+		return true;
+	}
+
+	// --- tick thread ---
+
+	void persistence_worker::enqueue(write_unit unit)
+	{
+		m_outgoing.push_back(queued_item{std::move(unit), std::chrono::steady_clock::now()});
+	}
+
+	void persistence_worker::enqueue(read_job job)
+	{
+		m_outgoing.push_back(queued_item{std::move(job), std::chrono::steady_clock::now()});
+	}
+
+	void persistence_worker::hand_over_locked(std::chrono::steady_clock::time_point now)
+	{
+		for (queued_item& item : m_outgoing)
+		{
+			m_queued_ops += op_count(item);
+			m_queue.push_back(std::move(item));
+		}
+		m_outgoing.clear();
+
+		// The tick's view of the queue: what it handed over plus what the worker last said it holds.
+		std::optional<std::chrono::steady_clock::time_point> oldest = m_report.local_oldest;
+		if (!m_queue.empty() && (!oldest.has_value() || m_queue.front().enqueued_at < *oldest))
+		{
+			oldest = m_queue.front().enqueued_at;
+		}
+		m_stats.pending_ops = m_queued_ops + m_report.local_ops;
+		m_stats.pending_items = m_queue.size() + m_report.local_items;
+		m_stats.oldest_pending_seconds =
+			oldest.has_value() ? std::chrono::duration<double>(now - *oldest).count() : 0.0;
+		m_stats.unreachable = m_report.unreachable;
+		m_stats.committed_ops = m_report.committed_ops;
+		m_stats.dropped_ops = m_report.dropped_ops;
+		m_stats.transactions = m_report.transactions;
+		m_stats.read_jobs = m_report.read_jobs;
+	}
+
+	void persistence_worker::pump()
+	{
+		const auto now = std::chrono::steady_clock::now();
+		const bool handing = !m_outgoing.empty();
+		std::vector<persistence_completion> completions;
+		{
+			const std::scoped_lock lock(m_mutex);
+			hand_over_locked(now);
+			completions.swap(m_completions);
+		}
+		if (handing)
+		{
+			m_wake.notify_all();
+		}
+		for (persistence_completion& completion : completions)
+		{
+			completion();
+		}
+		log_admission_and_metrics(now);
+	}
+
+	bool persistence_worker::admits_new_logins() const
+	{
+		return !m_stats.unreachable &&
+		       m_stats.oldest_pending_seconds <
+		           std::chrono::duration<double>(m_settings.soft_limit_age).count() &&
+		       m_stats.pending_ops < m_settings.soft_limit_ops;
+	}
+
+	void persistence_worker::log_admission_and_metrics(std::chrono::steady_clock::time_point now)
+	{
+		const bool admitting = admits_new_logins();
+		if (admitting != m_was_admitting)
+		{
+			m_was_admitting = admitting;
+			if (admitting)
+			{
+				log::info("persistence: new logins admitted again ({} statement(s) pending)", m_stats.pending_ops);
+			}
+			else
+			{
+				log::warning("persistence: new logins refused - {}; {} statement(s) in {} item(s) held in memory, the "
+				             "oldest {:.1f} s old",
+				             m_stats.unreachable ? "MySQL is unreachable" : "the save queue is past its soft limit",
+				             m_stats.pending_ops, m_stats.pending_items, m_stats.oldest_pending_seconds);
+			}
+		}
+		if (now - m_last_metrics < m_settings.metrics_period)
+		{
+			return;
+		}
+		m_last_metrics = now;
+		if (m_stats.pending_ops == 0)
+		{
+			return;
+		}
+		log::info("persistence: {} statement(s) in {} item(s) pending, the oldest {:.1f} s old; {} committed in {} "
+		          "transaction(s), {} dropped, {} read job(s) so far",
+		          m_stats.pending_ops, m_stats.pending_items, m_stats.oldest_pending_seconds, m_stats.committed_ops,
+		          m_stats.transactions, m_stats.dropped_ops, m_stats.read_jobs);
+	}
+
+	void persistence_worker::stop_and_drain()
+	{
+		if (m_drained)
+		{
+			return;
+		}
+		m_drained = true;
+		if (!m_thread.joinable())
+		{
+			const std::size_t never_ran = m_outgoing.size() + m_queue.size();
+			if (never_ran != 0)
+			{
+				log::error("persistence: {} item(s) were queued for a worker that never ran - dropped unsaved",
+				           never_ran);
+			}
+			return;
+		}
+		const auto started = std::chrono::steady_clock::now();
+		{
+			const std::scoped_lock lock(m_mutex);
+			hand_over_locked(started);
+			m_drain_deadline = started + m_settings.drain_bound;
+			m_stopping = true;
+		}
+		m_wake.notify_all();
+		log::info("persistence: draining {} statement(s) in {} item(s) before shutdown", m_stats.pending_ops,
+		          m_stats.pending_items);
+		m_thread.join();
+
+		std::vector<persistence_completion> completions;
+		{
+			const std::scoped_lock lock(m_mutex);
+			completions.swap(m_completions);
+			hand_over_locked(std::chrono::steady_clock::now());
+		}
+		for (persistence_completion& completion : completions)
+		{
+			completion();
+		}
+		const double drain_ms =
+			std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+		log::info("persistence: worker stopped after a {:.0f} ms drain - {} statement(s) committed in {} "
+		          "transaction(s), {} dropped, {} read job(s) over its life",
+		          drain_ms, m_stats.committed_ops, m_stats.transactions, m_stats.dropped_ops, m_stats.read_jobs);
+	}
+
+	// --- worker thread ---
+
+	void persistence_worker::thread_main()
+	{
+		if (!m_backend->open())
+		{
+			{
+				const std::scoped_lock lock(m_mutex);
+				m_open_failed = true;
+			}
+			m_wake.notify_all();
+			return;
+		}
+		{
+			const std::scoped_lock lock(m_mutex);
+			m_started = true;
+		}
+		m_wake.notify_all();
+
+		while (take_work())
+		{
+			const std::chrono::milliseconds wait = process_local();
+			if (wait.count() <= 0)
+			{
+				continue;
+			}
+			// A stop cuts a running-time wait short: the drain gets its own attempt at once.
+			std::unique_lock lock(m_mutex);
+			m_wake.wait_for(lock, wait, [this] { return m_stopping && !m_wait_is_drain_retry; });
+		}
+		m_backend->close();
+	}
+
+	bool persistence_worker::take_work()
+	{
+		std::unique_lock lock(m_mutex);
+		if (m_local.empty())
+		{
+			m_wake.wait(lock, [this] { return !m_queue.empty() || m_stopping; });
+			if (m_queue.empty())
+			{
+				return false;
+			}
+			// Linger: gather more of the tick's work into this transaction, unless it is already full.
+			const auto linger_end = std::chrono::steady_clock::now() + m_settings.flush_linger;
+			m_wake.wait_until(lock, linger_end,
+			                  [this] { return m_queued_ops >= m_settings.max_ops_per_transaction || m_stopping; });
+		}
+		// What moves to the worker's list stays counted for the tick until the next publish says otherwise.
+		if (!m_report.local_oldest.has_value() && !m_queue.empty())
+		{
+			m_report.local_oldest = m_queue.front().enqueued_at;
+		}
+		m_report.local_ops += m_queued_ops;
+		m_report.local_items += m_queue.size();
+		while (!m_queue.empty())
+		{
+			m_local.push_back(std::move(m_queue.front()));
+			m_queue.pop_front();
+		}
+		m_queued_ops = 0;
+		return true;
+	}
+
+	std::chrono::milliseconds persistence_worker::process_local()
+	{
+		while (!m_local.empty())
+		{
+			if (m_stopping && std::chrono::steady_clock::now() >= m_drain_deadline)
+			{
+				drop_local("the shutdown drain passed its bound");
+				break;
+			}
+			if (read_job* job = std::get_if<read_job>(&m_local.front().body))
+			{
+				run_read_job(*job);
+				continue;
+			}
+			const std::vector<batch_segment> batch = plan_batch();
+			const attempt_result result = attempt_batch(batch);
+			if (result == attempt_result::committed)
+			{
+				retire_batch(batch);
+				continue;
+			}
+			if (result == attempt_result::retry_later)
+			{
+				const std::chrono::milliseconds wait = on_transient_failure(m_failed_kind);
+				if (wait.count() > 0)
+				{
+					return wait;
+				}
+			}
+		}
+		return std::chrono::milliseconds{0};
+	}
+
+	void persistence_worker::run_read_job(read_job& job)
+	{
+		persistence_completion completion;
+		try
+		{
+			completion = m_backend->run_read(job.work);
+		}
+		catch (const std::exception& failure)
+		{
+			log::error("persistence: read job '{}' failed: {}", job.label, failure.what());
+		}
+		m_local.pop_front();
+		++m_read_jobs;
+		std::vector<persistence_completion> completions;
+		if (completion)
+		{
+			completions.push_back(std::move(completion));
+		}
+		publish(std::move(completions));
+	}
+
+	std::vector<persistence_worker::batch_segment> persistence_worker::plan_batch() const
+	{
+		std::vector<batch_segment> batch;
+		std::size_t ops = 0;
+		const std::size_t budget = m_settings.max_ops_per_transaction;
+		for (std::size_t index = 0; index < m_local.size() && ops < budget; ++index)
+		{
+			const write_unit* unit = std::get_if<write_unit>(&m_local[index].body);
+			if (unit == nullptr)
+			{
+				break; // a read job ends the batch: it must see the writes before it
+			}
+			const std::size_t first = (index == 0) ? m_head_offset : 0;
+			const std::size_t remaining = unit->ops.size() - first;
+			if (unit->atomic)
+			{
+				// Whole or not at all; an atomic unit alone may exceed the budget.
+				if (!batch.empty() && ops + remaining > budget)
+				{
+					break;
+				}
+				batch.push_back({index, first, remaining});
+				ops += remaining;
+				continue;
+			}
+			const std::size_t take = std::min(budget - ops, remaining);
+			batch.push_back({index, first, take});
+			ops += take;
+		}
+		return batch;
+	}
+
+	bool persistence_worker::is_transient(hb::shared::db::failure_kind kind)
+	{
+		return kind == hb::shared::db::failure_kind::connection_lost ||
+		       kind == hb::shared::db::failure_kind::commit_unknown ||
+		       kind == hb::shared::db::failure_kind::retryable;
+	}
+
+	persistence_worker::attempt_result persistence_worker::attempt_batch(const std::vector<batch_segment>& batch)
+	{
+		m_failed_kind = hb::shared::db::failure_kind::none;
+		m_refused_in_batch = 0;
+		if (!m_backend->begin())
+		{
+			const hb::shared::db::failure_kind kind = m_backend->last_failure().kind;
+			// A begin that failed for no stated reason is treated as the connection: retried, never dropped.
+			m_failed_kind = is_transient(kind) ? kind : hb::shared::db::failure_kind::connection_lost;
+			return attempt_result::retry_later;
+		}
+		for (const batch_segment& segment : batch)
+		{
+			const write_unit& unit = std::get<write_unit>(m_local[segment.item].body);
+			for (std::size_t op = segment.first_op; op < segment.first_op + segment.op_count; ++op)
+			{
+				if (m_backend->execute(unit.ops[op], m_replay))
+				{
+					continue;
+				}
+				const hb::shared::db::failure failure = m_backend->last_failure();
+				if (is_transient(failure.kind))
+				{
+					m_backend->rollback();
+					m_failed_kind = failure.kind;
+					return attempt_result::retry_later;
+				}
+				if (unit.atomic)
+				{
+					m_backend->rollback();
+					drop_refused_unit(segment.item, failure);
+					return attempt_result::retry_now;
+				}
+				// MySQL undid only this statement; the rest of the transaction stands (sect. 4.4).
+				log::error("persistence: '{}' statement refused ({} {}): {} - dropped: {}", unit.label,
+				           hb::shared::db::failure_kind_name(failure.kind), failure.native_code, failure.message,
+				           describe(unit.ops[op]));
+				++m_refused_in_batch;
+			}
+		}
+		if (!m_backend->commit())
+		{
+			const hb::shared::db::failure_kind kind = m_backend->last_failure().kind;
+			m_backend->rollback();
+			m_failed_kind = is_transient(kind) ? kind : hb::shared::db::failure_kind::commit_unknown;
+			return attempt_result::retry_later;
+		}
+		return attempt_result::committed;
+	}
+
+	void persistence_worker::drop_refused_unit(std::size_t item, const hb::shared::db::failure& failure)
+	{
+		const write_unit& unit = std::get<write_unit>(m_local[item].body);
+		std::string statements;
+		for (const write_op& op : unit.ops)
+		{
+			statements += std::format("{}{}", statements.empty() ? "" : "; ", describe(op));
+		}
+		log::error("persistence: atomic '{}' refused ({} {}): {} - the whole unit is dropped: {}", unit.label,
+		           hb::shared::db::failure_kind_name(failure.kind), failure.native_code, failure.message, statements);
+		m_dropped_ops += unit.ops.size();
+		m_local.erase(m_local.begin() + static_cast<std::ptrdiff_t>(item));
+		publish({});
+	}
+
+	void persistence_worker::retire_batch(const std::vector<batch_segment>& batch)
+	{
+		std::size_t landed = 0;
+		for (const batch_segment& segment : batch)
+		{
+			landed += segment.op_count;
+		}
+		m_committed_ops += landed - m_refused_in_batch;
+		m_dropped_ops += m_refused_in_batch;
+		++m_transactions;
+		m_replay = false;
+		m_drain_failures = 0;
+		if (m_unreachable)
+		{
+			m_unreachable = false;
+			log::warning("persistence: MySQL answered again - the held statements are landing in order");
+		}
+
+		const batch_segment& last = batch.back();
+		const std::size_t last_size = std::get<write_unit>(m_local[last.item].body).ops.size();
+		const bool last_complete = last.first_op + last.op_count >= last_size;
+		const std::size_t complete_items = last.item + (last_complete ? 1 : 0);
+		const auto now = std::chrono::steady_clock::now();
+		for (std::size_t done = 0; done < complete_items; ++done)
+		{
+			const queued_item& item = m_local.front();
+			const write_unit& unit = std::get<write_unit>(item.body);
+			if (unit.report)
+			{
+				log::info("persistence: '{}' landed - {} statement(s), {:.0f} ms after it was queued", unit.label,
+				          unit.ops.size(), std::chrono::duration<double, std::milli>(now - item.enqueued_at).count());
+			}
+			m_local.pop_front();
+		}
+		m_head_offset = last_complete ? 0 : last.first_op + last.op_count;
+		publish({});
+	}
+
+	std::chrono::milliseconds persistence_worker::on_transient_failure(hb::shared::db::failure_kind kind)
+	{
+		const bool connection_failure = kind != hb::shared::db::failure_kind::retryable;
+		if (kind == hb::shared::db::failure_kind::commit_unknown)
+		{
+			m_replay = true; // sticky until this batch commits: the first COMMIT may have landed
+		}
+		if (connection_failure && !m_unreachable)
+		{
+			m_unreachable = true;
+			log::warning("persistence: MySQL did not take a batch ({}) - the world keeps running in memory and "
+			             "retries in order every {} ms",
+			             hb::shared::db::failure_kind_name(kind), m_settings.connection_retry.count());
+		}
+		publish({});
+		m_wait_is_drain_retry = m_stopping;
+		if (!m_wait_is_drain_retry)
+		{
+			return connection_failure ? m_settings.connection_retry : m_settings.retryable_retry;
+		}
+		++m_drain_failures;
+		if (connection_failure && m_drain_failures >= drain_connection_attempts)
+		{
+			drop_local("MySQL is unreachable at shutdown");
+			return std::chrono::milliseconds{0};
+		}
+		return connection_failure ? std::chrono::milliseconds{0} : m_settings.retryable_retry;
+	}
+
+	void persistence_worker::drop_local(std::string_view reason)
+	{
+		std::map<std::string, std::size_t> ops_by_label;
+		std::size_t dropped = 0;
+		std::size_t read_jobs = 0;
+		bool head = true;
+		for (const queued_item& item : m_local)
+		{
+			if (const write_unit* unit = std::get_if<write_unit>(&item.body))
+			{
+				const std::size_t ops = unit->ops.size() - (head ? m_head_offset : 0);
+				ops_by_label[unit->label] += ops;
+				dropped += ops;
+			}
+			else
+			{
+				++read_jobs;
+			}
+			head = false;
+		}
+		std::string labels;
+		for (const auto& [label, ops] : ops_by_label)
+		{
+			labels += std::format("{}{} x{}", labels.empty() ? "" : ", ", label, ops);
+		}
+		log::error("persistence: {} - {} statement(s) dropped unsaved ({}), {} read job(s) abandoned", reason,
+		           dropped, labels.empty() ? "none" : labels, read_jobs);
+		m_dropped_ops += dropped;
+		m_local.clear();
+		m_head_offset = 0;
+		m_replay = false;
+		publish({});
+	}
+
+	void persistence_worker::publish(std::vector<persistence_completion> completions)
+	{
+		std::size_t local_ops = 0;
+		bool head = true;
+		for (const queued_item& item : m_local)
+		{
+			local_ops += op_count(item) - (head ? m_head_offset : 0);
+			head = false;
+		}
+		const std::scoped_lock lock(m_mutex);
+		m_report.local_ops = local_ops;
+		m_report.local_items = m_local.size();
+		m_report.local_oldest = m_local.empty()
+		                            ? std::nullopt
+		                            : std::optional<std::chrono::steady_clock::time_point>(m_local.front().enqueued_at);
+		m_report.unreachable = m_unreachable;
+		m_report.committed_ops = m_committed_ops;
+		m_report.dropped_ops = m_dropped_ops;
+		m_report.transactions = m_transactions;
+		m_report.read_jobs = m_read_jobs;
+		for (persistence_completion& completion : completions)
+		{
+			m_completions.push_back(std::move(completion));
+		}
+	}
+
+	std::string persistence_worker::describe(const write_op& op)
+	{
+		const auto render = [](const hb::shared::db::value& cell) -> std::string
+		{
+			if (const auto* number = std::get_if<std::int64_t>(&cell))
+			{
+				return std::to_string(*number);
+			}
+			if (const auto* real = std::get_if<double>(&cell))
+			{
+				return std::format("{}", *real);
+			}
+			if (const auto* text = std::get_if<std::string>(&cell))
+			{
+				return std::format("'{}'", *text);
+			}
+			if (std::holds_alternative<std::nullptr_t>(cell))
+			{
+				return "NULL";
+			}
+			return "<blob>";
+		};
+		const auto render_map = [&render](const std::map<std::string, hb::shared::db::value>& cells)
+		{
+			std::string out;
+			for (const auto& [name, cell] : cells)
+			{
+				out += std::format("{}{}={}", out.empty() ? "" : " ", name, render(cell));
+			}
+			return out;
+		};
+		const std::string_view verb = op.kind == write_kind::insert   ? "insert"
+		                              : op.kind == write_kind::update ? "update"
+		                                                              : "remove";
+		return std::format("{} {}.{} [{}] where [{}]", verb, hb::shared::db::database_key(op.schema), op.table,
+		                   render_map(op.values), render_map(op.condition));
+	}
+
+#ifdef DEF_CLAUDE_TESTING
+	bool persistence_worker::self_test_queue()
+	{
+		using hb::shared::db::failure_kind;
+		using call = scripted_persistence_backend::call;
+		using script = std::vector<scripted_persistence_backend::scripted_failure>;
+		hb::shared::util::self_test_checks check;
+
+		persistence_settings fast;
+		fast.flush_linger = std::chrono::milliseconds{1};
+		fast.max_ops_per_transaction = 3;
+		fast.connection_retry = std::chrono::milliseconds{10};
+		fast.retryable_retry = std::chrono::milliseconds{1};
+
+		// `count` inserts into table t keyed first, first + 1, ...
+		const auto unit_of = [](std::string label, std::int64_t first, std::int64_t count, bool atomic)
+		{
+			write_unit unit;
+			unit.label = std::move(label);
+			unit.atomic = atomic;
+			for (std::int64_t key = first; key < first + count; ++key)
+			{
+				unit.ops.push_back(write_op{write_kind::insert, hb::shared::db::schema_kind::gamedata, "t",
+				                            {{"id", key}}, {{"id", key}}});
+			}
+			return unit;
+		};
+		// What the fake records for those keys, in order.
+		const auto keys = [](std::initializer_list<int> ids)
+		{
+			std::vector<std::string> out;
+			for (const int id : ids)
+			{
+				out.push_back(std::format("t:{}", id));
+			}
+			return out;
+		};
+
+		// Order, the statement budget, and a read job between writes.
+		{
+			auto backend = std::make_unique<scripted_persistence_backend>(script{});
+			const scripted_persistence_backend& fake = *backend;
+			persistence_worker worker(std::move(backend), fast);
+			check(worker.start(), "persistence queue: the worker starts on its backend");
+			std::size_t seen_by_read = 0;
+			bool completion_ran = false;
+			worker.enqueue(unit_of("a", 1, 5, false));
+			// The test reads the fake's own log from the worker thread; a real job captures values only.
+			worker.enqueue(read_job{"probe", [&fake, &seen_by_read, &completion_ran](hb::shared::db::connection&)
+			                        {
+				                        const std::size_t landed = fake.landed().size();
+				                        return persistence_completion([landed, &seen_by_read, &completion_ran]
+				                                                      {
+					                                                      seen_by_read = landed;
+					                                                      completion_ran = true;
+				                                                      });
+			                        }});
+			worker.enqueue(unit_of("b", 6, 2, true));
+			worker.enqueue(unit_of("c", 8, 1, false));
+			worker.pump();
+			worker.stop_and_drain();
+			check(fake.landed() == keys({1, 2, 3, 4, 5, 6, 7, 8}),
+			      "persistence queue: every statement lands once, in the order it was enqueued");
+			check(completion_ran && seen_by_read == 5,
+			      "persistence queue: a read job sees every write enqueued before it; its completion runs on the tick");
+			check(fake.commits() == 3,
+			      "persistence queue: a unit splits at the statement budget, a read job ends a batch, units share one");
+			check(worker.stats().committed_ops == 8 && worker.stats().pending_ops == 0,
+			      "persistence queue: the stats count every committed statement and nothing pending");
+		}
+
+		// A COMMIT whose reply was lost: the batch is replayed and nothing lands twice.
+		{
+			auto backend = std::make_unique<scripted_persistence_backend>(
+				script{{call::commit, 1, failure_kind::commit_unknown, 0}});
+			const scripted_persistence_backend& fake = *backend;
+			persistence_worker worker(std::move(backend), fast);
+			check(worker.start(), "persistence replay: the worker starts");
+			worker.enqueue(unit_of("r", 1, 2, false));
+			worker.pump();
+			worker.stop_and_drain();
+			check(fake.landed() == keys({1, 2}) && fake.replayed_executes() == 2 && fake.commits() == 1,
+			      "persistence replay: an unanswered COMMIT is retried as a replay, and nothing lands twice");
+		}
+
+		// A refused statement in a plain unit costs only that statement.
+		{
+			auto backend = std::make_unique<scripted_persistence_backend>(
+				script{{call::execute, 2, failure_kind::refused, 0}});
+			const scripted_persistence_backend& fake = *backend;
+			persistence_worker worker(std::move(backend), fast);
+			check(worker.start(), "persistence refusal: the worker starts");
+			worker.enqueue(unit_of("p", 1, 3, false));
+			worker.pump();
+			worker.stop_and_drain();
+			check(fake.landed() == keys({1, 3}) && worker.stats().dropped_ops == 1 &&
+			          worker.stats().committed_ops == 2,
+			      "persistence refusal: a refused statement of a plain unit is dropped alone");
+		}
+
+		// A refused statement in an atomic unit drops that whole unit and nothing else.
+		{
+			persistence_settings roomy = fast;
+			roomy.max_ops_per_transaction = 10;
+			auto backend = std::make_unique<scripted_persistence_backend>(
+				script{{call::execute, 3, failure_kind::refused, 0}});
+			const scripted_persistence_backend& fake = *backend;
+			persistence_worker worker(std::move(backend), roomy);
+			check(worker.start(), "persistence atomic refusal: the worker starts");
+			worker.enqueue(unit_of("x", 1, 1, false));
+			worker.enqueue(unit_of("y", 2, 2, true));
+			worker.enqueue(unit_of("z", 4, 1, false));
+			worker.pump();
+			worker.stop_and_drain();
+			check(fake.landed() == keys({1, 4}) && worker.stats().dropped_ops == 2 && fake.commits() == 1,
+			      "persistence atomic refusal: the atomic unit is dropped whole, the batch around it lands");
+		}
+
+		// MySQL unreachable: new logins are refused, and a shutdown drops the queue instead of hanging.
+		{
+			persistence_settings patient = fast;
+			patient.connection_retry = std::chrono::milliseconds{60000};
+			script down;
+			constexpr std::size_t failed_begins = 8;
+			for (std::size_t nth = 1; nth <= failed_begins; ++nth)
+			{
+				down.push_back({call::begin, nth, failure_kind::connection_lost, 0});
+			}
+			auto backend = std::make_unique<scripted_persistence_backend>(down);
+			const scripted_persistence_backend& fake = *backend;
+			persistence_worker worker(std::move(backend), patient);
+			check(worker.start(), "persistence outage: the worker starts");
+			worker.enqueue(unit_of("o", 1, 2, false));
+			worker.pump();
+			constexpr std::chrono::seconds report_wait{5};
+			const auto give_up = std::chrono::steady_clock::now() + report_wait;
+			while (!worker.stats().unreachable && std::chrono::steady_clock::now() < give_up)
+			{
+				std::this_thread::sleep_for(std::chrono::milliseconds{1});
+				worker.pump();
+			}
+			check(worker.stats().unreachable && !worker.admits_new_logins(),
+			      "persistence outage: a lost connection is reported and new logins are refused");
+			const auto drain_started = std::chrono::steady_clock::now();
+			worker.stop_and_drain();
+			const bool prompt = std::chrono::steady_clock::now() - drain_started < report_wait;
+			check(prompt && fake.landed().empty() && worker.stats().dropped_ops == 2,
+			      "persistence outage: the shutdown drain cuts the retry wait short and drops what cannot land");
+		}
+
+		// Back-pressure: past the soft limit the world refuses new logins, with no thread involved.
+		{
+			persistence_settings tight = fast;
+			tight.soft_limit_ops = 2;
+			persistence_worker worker(std::make_unique<scripted_persistence_backend>(script{}), tight);
+			check(worker.admits_new_logins(), "persistence back-pressure: an empty queue admits logins");
+			worker.enqueue(unit_of("s", 1, 3, false));
+			worker.pump();
+			check(!worker.admits_new_logins() && worker.stats().pending_ops == 3,
+			      "persistence back-pressure: a queue past its soft limit refuses new logins");
+		}
+
+		return check.ok();
+	}
+#endif
+
+} // namespace hb::server

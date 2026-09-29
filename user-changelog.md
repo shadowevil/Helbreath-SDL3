@@ -4,10 +4,13 @@
 - Deleting a character no longer leaves its shop buy-back list behind for a character made afterwards.
 - Logging in and reaching the character list are no longer held up while someone else deletes a character, or while the game world is unreachable.
 - The character list no longer stays empty when the game's content is set up from scratch.
+- The game no longer stutters every 30 seconds, or every 4 minutes when the world saves, because saving now happens in the background.
+- The server is ready for players almost immediately after it starts, instead of pausing several seconds to set up the world's monsters.
 
 **Changed**
 - A character can no longer be deleted while it is still in the game world, or while the game world cannot be reached.
 - The game now keeps its data on a MySQL database server instead of files next to the server.
+- While the database server is unreachable, new logins are turned away but players already in the game keep playing.
 - All accounts, characters and items were reset by the database rebuild, reset again when the game's maps and spells were renumbered, and once more by the move to the new database server; the game world itself carried over unchanged.
 - The red that marks something you cannot use or afford is now the same shade in item tooltips, the spell book and the shop.
 

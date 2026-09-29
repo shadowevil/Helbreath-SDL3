@@ -1,0 +1,7 @@
+#pragma once
+
+// The persistence family (.claude/design/plans/db_off_tick.md sect. 4): what the tick enqueues, the backend
+// that writes it, and the worker thread that orders and commits it. Consumers include this one header.
+#include "persistence_backend.h"
+#include "persistence_unit.h"
+#include "persistence_worker.h"
