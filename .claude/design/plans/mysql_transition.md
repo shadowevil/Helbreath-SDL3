@@ -148,10 +148,11 @@ Each fails at CREATE TABLE time on MySQL; none is caught by rc.6's `validate()` 
 Build and ensure order is fixed by the references: **world, then player, then gamedata**. Drop order is the
 reverse (a parent table referenced from another schema cannot be dropped while the key stands, ER 3730).
 
-**This needs a Schemata feature that rc.6 does not have** - a foreign key into another schema (gap G1). If
-the user declines G1, the fallback is ONE schema per environment holding all three models' tables (every
-table name is already unique except the two bookkeeping tables, which would merge). That works on rc.6
-today; it gives up per-schema lifetimes and privileges. Decision: Q1.
+**This needs a Schemata feature that rc.6 does not have** - a foreign key into another schema (gap G1).
+Decided 2026-09-29 (Q1): three schemas, G1 added upstream to the spec in
+[`mysql_transition/schemata_requirements.md`](mysql_transition/schemata_requirements.md). The fallback, only
+if G1 stalls, is ONE schema per environment holding all three models' tables (every table name is already
+unique except the two bookkeeping tables, which would merge).
 
 ### 2.5 The int-key conversions (user rule 2026-09-28)
 
@@ -568,9 +569,11 @@ with no SQLite symbol in either exe (`dumpbin /symbols` or a link without the li
 
 ### 9.2 Open questions for the user
 
-- **Q1** Three schemas need a foreign key into another schema, which Schemata rc.6 cannot declare (G1). Add
-  it to Schemata (your repo), or go to ONE schema per environment now? Recommended: add G1, keep three
-  schemas. P1-P3 proceed either way.
+- **Q1 - ANSWERED 2026-09-29:** keep three schemas; G1 goes into Schemata. The user: "Please continue as if
+  Schemata has foreign keys, but present me with the requirements you need for it. I will pass it along to
+  the Schemata agent". The requirements (G1 as R1-R9, G2-G6 as R10-R14):
+  [`mysql_transition/schemata_requirements.md`](mysql_transition/schemata_requirements.md). The one-schema
+  fallback is retired unless G1 stalls.
 - **Q2** Should Schemata run a DML-only migration inside one transaction on MySQL (G2)? Until it does, world
   seeds are written idempotent instead.
 - **Q3** ON DELETE, the three judgement calls: (a) an item or map a player holds can no longer be removed
