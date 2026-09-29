@@ -6,7 +6,10 @@
 #include "shared/util/version.h"
 
 #include <schemata/core/error.h>
+#include <schemata/core/value.h>
 #include <schemata/driver/driver.h>
+#include <schemata/query/materialise.h>
+#include <schemata/query/query.h>
 #include <schemata/schema/manage.h>
 #include <schemata/schema/migrate.h>
 #include <schemata/sqlite.h>
@@ -21,10 +24,12 @@
 #include <chrono>
 #include <format>
 #include <fstream>
+#include <iterator>
 #include <map>
-#include <span>
+#include <type_traits>
 #include <unordered_set>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace hb::shared::db
@@ -57,89 +62,77 @@ namespace hb::shared::db
 			"AND applied_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9][0-9]:[0-9][0-9]:[0-9][0-9]*' "
 			"AND unixepoch(applied_at) IS NOT NULL";
 
-		// Binds one value at a ZERO-BASED parameter index. Schemata normalises SQLite's one-based
-		// parameters away at the driver boundary - this is not the raw API's numbering, and using the raw
-		// one silently shifts every parameter by one.
-		void bind_one(schemata::driver::Statement& statement, int index, const value& bound)
+		// The facade's value as schemata's, which is what schemata::bind_params takes.
+		schemata::Value to_schemata_value(const value& bound)
 		{
-			if (std::holds_alternative<std::nullptr_t>(bound))
+			return std::visit(
+				[](const auto& held) -> schemata::Value
+				{
+					using held_type = std::decay_t<decltype(held)>;
+					if constexpr (std::is_same_v<held_type, std::vector<std::uint8_t>>)
+					{
+						const auto* first = reinterpret_cast<const std::byte*>(held.data());
+						return schemata::Value(schemata::Blob(first, first + held.size()));
+					}
+					else
+					{
+						return schemata::Value(held);
+					}
+				},
+				bound);
+		}
+
+		// Binds every field of the maps, in order and in one call, to one statement: an update passes its
+		// SET fields, then its WHERE fields. schemata::bind_params does the binding, and refuses a NaN.
+		template <class... maps>
+		bool bind_fields(schemata::driver::Statement& statement, const std::string& database_name,
+		                 const std::string& table, const maps&... values)
+		{
+			std::vector<schemata::Value> params;
+			(params.reserve(params.size() + values.size()), ...);
+			(std::ranges::transform(values, std::back_inserter(params),
+			                        [](const auto& entry) { return to_schemata_value(entry.second); }),
+			 ...);
+			try
 			{
-				statement.bind_null(index);
+				schemata::bind_params(statement, params);
+				return true;
 			}
-			else if (std::holds_alternative<std::int64_t>(bound))
+			catch (const schemata::error& failure)
 			{
-				statement.bind(index, std::get<std::int64_t>(bound));
-			}
-			else if (std::holds_alternative<double>(bound))
-			{
-				statement.bind(index, std::get<double>(bound));
-			}
-			else if (std::holds_alternative<std::string>(bound))
-			{
-				statement.bind(index, std::string_view(std::get<std::string>(bound)));
-			}
-			else
-			{
-				const std::vector<std::uint8_t>& blob = std::get<std::vector<std::uint8_t>>(bound);
-				statement.bind(index, std::span<const std::byte>(
-				                          reinterpret_cast<const std::byte*>(blob.data()), blob.size()));
+				log::error("{}: bind failed for {}: {}", database_name, table, failure.what());
+				return false;
 			}
 		}
 
-		// Binds every field of a map in iteration order, advancing the shared ZERO-based index across
-		// calls (update binds its SET fields, then its WHERE fields).
-		bool bind_fields(schemata::driver::Statement& statement, const fields& values, int& index,
-		                 const std::string& database_name, const std::string& table)
+		// A cell as schemata::read_column returns it, in the facade's value. read_column takes the type
+		// from the MODEL's column rather than from what SQLite stored, so an INTEGER column is always int64.
+		value to_facade_value(const schemata::Value& cell)
 		{
-			for (const auto& [name, bound] : values)
-			{
-				try
+			return std::visit(
+				[](const auto& held) -> value
 				{
-					bind_one(statement, index++, bound);
-				}
-				catch (const schemata::error& failure)
-				{
-					log::error("{}: bind failed for {}.{}: {}", database_name, table, name, failure.what());
-					return false;
-				}
-			}
-			return true;
-		}
-
-		// Reads one cell AS THE MODEL SAYS THE COLUMN IS TYPED.
-		//
-		// This is the one place the code-first move actually changes a read. SQLite stores a storage class
-		// per VALUE rather than a type per column, and schemata's Statement exposes no way to ask which
-		// class a cell holds - so the old switch on sqlite3_column_type has nowhere to go, and the model
-		// answers instead. That is stricter and more consistent than what it replaces: an INTEGER column
-		// now always comes back as int64 even where a row happens to hold 1.0, which is exactly what the
-		// strict player and runtime readers (std::get<std::int64_t>) were always assuming.
-		value read_cell(const schemata::driver::Statement& statement, int index, schemata::ColumnType type)
-		{
-			if (statement.is_null(index))
-			{
-				return nullptr;
-			}
-			switch (type)
-			{
-			case schemata::ColumnType::real32:
-			case schemata::ColumnType::real:
-			case schemata::ColumnType::decimal:
-				return statement.get_double(index);
-			case schemata::ColumnType::text:
-			case schemata::ColumnType::timestamp:
-			case schemata::ColumnType::date:
-				return statement.get_string(index);
-			case schemata::ColumnType::blob:
-			{
-				const std::vector<std::byte> bytes = statement.get_blob(index);
-				const auto* first = reinterpret_cast<const std::uint8_t*>(bytes.data());
-				return std::vector<std::uint8_t>(first, first + bytes.size());
-			}
-			default:
-				// Every integer width, and boolean, which SQLite stores as one.
-				return statement.get_int64(index);
-			}
+					using held_type = std::decay_t<decltype(held)>;
+					if constexpr (std::is_same_v<held_type, std::monostate>)
+					{
+						return nullptr;
+					}
+					else if constexpr (std::is_same_v<held_type, bool> ||
+					                   std::is_same_v<held_type, std::uint64_t>)
+					{
+						return static_cast<std::int64_t>(held);
+					}
+					else if constexpr (std::is_same_v<held_type, schemata::Blob>)
+					{
+						const auto* first = reinterpret_cast<const std::uint8_t*>(held.data());
+						return std::vector<std::uint8_t>(first, first + held.size());
+					}
+					else
+					{
+						return held;
+					}
+				},
+				cell.storage());
 		}
 
 		// The column name of one entry, whether it came from a field map (a pair) or a bare column list.
@@ -934,12 +927,10 @@ namespace hb::shared::db
 		// Both answers are two small queries: which ids schemata has recorded as fully applied, and
 		// which files' BYTES were the ones it accepted (models.h, data_migration_checksums_table).
 		std::unordered_set<std::string> complete;
-		std::map<std::string, std::string> recorded_checksums;
 		try
 		{
 			for (const schemata::AppliedMigration& recorded : schemata::applied_migrations(*m_connection))
 			{
-				recorded_checksums.emplace(recorded.id, recorded.checksum);
 				if (recorded.complete)
 				{
 					complete.insert(recorded.id);
@@ -960,7 +951,6 @@ namespace hb::shared::db
 
 		std::vector<schemata::Migration> migrations;
 		std::map<std::string, std::string> to_record;
-		bool edited = false;
 		for (const migration_file& step : sources)
 		{
 			const std::string checksum = content_checksum(step.content);
@@ -977,38 +967,17 @@ namespace hb::shared::db
 			}
 
 			// Either pending, or recorded with different bytes. A changed file IS STILL REFUSED: it is
-			// split, and the checksum of its statements is compared against the one schemata recorded,
-			// below. Bytes decide only whether to ask, so a comment-only edit still passes.
+			// split and handed to schemata::migrate, which compares its statements' checksum with the
+			// recorded one and refuses an edit. Bytes decide only whether to ask, so a comment-only edit
+			// still passes.
 			schemata::Migration migration;
 			if (!build_migration(step, m_name, migration))
 			{
 				continue;
 			}
 
-			// The same comparison schemata makes, made here first so the refusal can name the FILE and
-			// the way out - schemata's own message names only the id. Still fatal: nothing is applied.
-			const auto recorded = recorded_checksums.find(step.id);
-			if (recorded != recorded_checksums.end() &&
-			    recorded->second != schemata::migration_checksum(migration))
-			{
-				std::error_code ignored;
-				const std::filesystem::path shown = std::filesystem::absolute(step.path, ignored);
-				log::error("{}: data migration {} was edited after it was applied - its statements no "
-				           "longer match what this database recorded. Restore it from git, or put the "
-				           "change in a new migration. File: {}",
-				           m_name, step.id, shown.empty() ? step.path.string() : shown.string());
-				edited = true;
-				continue;
-			}
 			migrations.push_back(std::move(migration));
 			to_record.emplace(step.id, checksum);
-		}
-
-		if (edited)
-		{
-			// Every edited file has been named above; append-only authoring means none of them may run.
-			log::error("{}: data migrations refused - an applied migration was edited", m_name);
-			return false;
 		}
 
 		if (migrations.empty())
@@ -1036,7 +1005,11 @@ namespace hb::shared::db
 		{
 			// A migration that changed after it ran, one that sorts before an applied one, a statement
 			// the engine refused. On SQLite the whole run is one transaction, so nothing is half-done.
-			log::error("{}: data migrations refused: {}", m_name, failure.what());
+			// The id in schemata's message is the file's stem under this directory.
+			std::error_code ignored;
+			const std::filesystem::path shown = std::filesystem::absolute(data_migrations_dir, ignored);
+			log::error("{}: data migrations refused: {} (migration files: {})", m_name, failure.what(),
+			           shown.empty() ? data_migrations_dir.string() : shown.string());
 			return false;
 		}
 
@@ -1153,8 +1126,7 @@ namespace hb::shared::db
 		{
 			return -1;
 		}
-		int index = 0;
-		if (!bind_fields(*statement.get(), values, index, m_name, table))
+		if (!bind_fields(*statement.get(), m_name, table, values))
 		{
 			return -1;
 		}
@@ -1186,9 +1158,7 @@ namespace hb::shared::db
 		{
 			return -1;
 		}
-		int index = 0;
-		if (!bind_fields(*statement.get(), values, index, m_name, table) ||
-		    !bind_fields(*statement.get(), condition, index, m_name, table))
+		if (!bind_fields(*statement.get(), m_name, table, values, condition))
 		{
 			return -1;
 		}
@@ -1219,8 +1189,7 @@ namespace hb::shared::db
 		{
 			return -1;
 		}
-		int index = 0;
-		if (!bind_fields(*statement.get(), condition, index, m_name, table))
+		if (!bind_fields(*statement.get(), m_name, table, condition))
 		{
 			return -1;
 		}
@@ -1259,15 +1228,14 @@ namespace hb::shared::db
 		{
 			return results;
 		}
-		int index = 0;
-		if (!bind_fields(*statement.get(), condition, index, m_name, table))
+		if (!bind_fields(*statement.get(), m_name, table, condition))
 		{
 			return results;
 		}
 
 		// Names and types are resolved ONCE, not per row: column_name is a virtual call returning a
-		// fresh std::string, and the model lookup is a linear scan. See read_cell for why the model is
-		// what decides a column's type at all.
+		// fresh std::string, and the model lookup is a linear scan. schemata::read_column
+		// takes each column's type from the model.
 		const schemata::Table* modelled = models::model_for(m_kind).find_table(table);
 		const int column_count = statement.get()->column_count();
 		std::vector<std::string> names;
@@ -1301,7 +1269,8 @@ namespace hb::shared::db
 				for (int column = 0; column < column_count; ++column)
 				{
 					current[names[static_cast<std::size_t>(column)]] =
-						read_cell(*statement.get(), column, types[static_cast<std::size_t>(column)]);
+						to_facade_value(schemata::read_column(
+							*statement.get(), column, types[static_cast<std::size_t>(column)]));
 				}
 				results.push_back(std::move(current));
 			}
@@ -1325,8 +1294,7 @@ namespace hb::shared::db
 		{
 			return -1;
 		}
-		int index = 0;
-		if (!bind_fields(*statement.get(), condition, index, m_name, table))
+		if (!bind_fields(*statement.get(), m_name, table, condition))
 		{
 			return -1;
 		}

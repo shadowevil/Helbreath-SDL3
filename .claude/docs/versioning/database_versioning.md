@@ -126,8 +126,9 @@ UPDATE creatures SET ...;
   a `--` comment ends the search (`parse_header`, database.cpp:258 as of 2026-09-29).
 - A missing or empty declaration is a **warning** (`declares no "-- release:" header`), and the
   migration is recorded as `unspecified`. It is not fatal: a comment line is not a reason to refuse
-  to start a server. The release is carried in the description Schemata records
-  (`"<description> (release <r>)"`, `build_migration`).
+  to start a server. `build_migration` puts the release into `Migration::description`, but Schemata does
+  NOT record that field (its ledger holds `id, applied_at, checksum, steps, complete`; checked on the live
+  world.db 2026-09-29), so the release is currently not recorded anywhere - upstream requirement R20.
 - A file whose stem has no four-digit `NNNN_` prefix is skipped with a warning. A file with no
   statements is skipped with a warning.
 - A line reading exactly `-- baseline` in the leading block makes the file a **baseline**: it carries
@@ -146,8 +147,9 @@ advisory:
 
 - **An edited, already-applied data migration is REFUSED - fatal.** Schemata compares the checksum
   of a migration's **statements** against what it recorded and throws when they differ;
-  `apply_data_migrations` logs `data migrations refused: ...` naming the file, `open` returns
-  `false`, and the server does not boot (database.cpp:1013 as of 2026-09-29). The run is one
+  `apply_data_migrations` logs Schemata's own error - `data migrations refused: ...` naming the
+  migration id (the file stem) plus the migration directory - `open` returns `false`, and the server
+  does not boot (`database::apply_data_migrations`, 2026-09-29). Naming the file path itself is upstream R17. The run is one
   transaction on SQLite, so a refusal changes nothing, and restoring the original bytes lets the
   database open again. An edit that changes only comments or whitespace does not change the
   statements and is accepted, at the cost of one split.

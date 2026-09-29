@@ -180,3 +180,10 @@ offline script, and a fresh database builds the new shape with the migration rec
 **Addendum to R14.** The login server's cold-start wait (plan sect. 5.2) must ask whether a schema exists and is
 ensured. Ask for `schema_exists(conn, name)` beside the creation call; `recorded_fingerprint()` +
 `Model::fingerprint()` already cover the rest.
+
+**R22 - A cheap "does this table exist" (low).** Measured 2026-09-29 (Debug, populated files): the only rc.5 way to
+ask is `read_schema(conn).find(name)`, a full introspection - 15 ms player, 9 ms gamedata, 67 ms world, ~92 ms per
+boot - which undoes the fingerprint fast path's point of not reading the live schema on an ordinary boot. We keep a
+one-query `sqlite_master` probe until this ships. Ask: `table_exists(connection, name)` (and the schema-qualified
+form under R19) answered from the engine catalog in one query. Acceptance: one catalog query on SQLite and MySQL; a
+view or a table in another schema is not reported as the table.

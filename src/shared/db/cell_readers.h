@@ -15,10 +15,10 @@ namespace hb::shared::db
 	// variant, so each reader accepts both. A missing column yields the type's zero.
 	//
 	// HALF OF THAT IS NOW HISTORY, AND THE READERS ARE KEPT ANYWAY. Since the layer moved onto schemata,
-	// `database::select` no longer asks SQLite what storage class a VALUE happens to have - it dispatches on what
-	// the MODEL says the COLUMN is (shared/db/models/), because schemata's Statement exposes no way to ask. So a
-	// column declared INTEGER now always arrives as int64 even where a row holds 1.0, and a REAL always as
-	// double: the cross-variant case these readers were written for cannot occur on a modelled column any more.
+	// `database::select` reads through schemata::read_column, which returns what the MODEL says the COLUMN is
+	// (shared/db/models/), not what SQLite stored for the value. So a column declared INTEGER now always arrives
+	// as int64 even where a row holds 1.0, and a REAL always as double: the cross-variant case these readers were
+	// written for cannot occur on a modelled column any more.
 	// What remains, and is the reason they stay, is the OTHER tolerance - a column simply ABSENT from the row,
 	// which is what a running binary sees when it is newer than the database it opened. That case is unchanged
 	// and still yields the type's zero.

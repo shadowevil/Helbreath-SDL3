@@ -26,11 +26,10 @@ namespace hb::shared::db::models
 	// the source of truth and is edited by hand; the .sql files stay in the tree as history and are
 	// never replayed.
 	//
-	// A COLUMN'S TYPE IS ALSO READ BACK THROUGH THIS. SQLite hands a driver a storage class rather
-	// than a declared type, and schemata's Statement exposes no way to ask which one a cell holds, so
-	// `database::select` dispatches on what the MODEL says the column is. A column missing from the
-	// model is therefore a column that cannot be read correctly - which is the right pressure, since
-	// the model is meant to BE the schema.
+	// A COLUMN'S TYPE IS ALSO READ BACK THROUGH THIS. `database::select` reads each cell with
+	// schemata::read_column, which takes the type the MODEL declares rather than the storage class
+	// SQLite happens to hold. A column missing from the model is therefore a column that cannot be
+	// read correctly - which is the right pressure, since the model is meant to BE the schema.
 
 	// The one collation these schemas name. Declared as an alias because collation names do not
 	// correspond across engines; `NOCASE` is what SQLite calls it.
