@@ -47,6 +47,17 @@ responsibilities:
   (user): stay close to the original's cadence but fix its "time-steppy" feel; ~20 TPS
   (Minecraft-like) is the working reference point.
 
+## the gen_*_seed.ps1 generators - RETIRED (2026-09-29)
+
+`gen_map_seed`, `gen_gameobjects_seed`, `gen_map_teleports_seed`, `gen_creatures_seed` and
+`gen_creature_spawns_seed` (`src/tools/scripts/`, last at `ef5b0d1`) translated the 1999 configs into world
+chain files `0003`, `0005`, `0007`, `0009` and `0010` by OVERWRITING them - which the append-only rule forbids
+once a file is frozen. The chain is frozen (code-first, sect. above), world content now changes through
+`world/data/` migrations and baselines written by `extract_world_seed.py`, so they had no safe use left. The
+user left the call to the PM (2026-09-29: "Your choice"); copies are in
+`working/reference/historical/scripts/`. Their translation rules (e.g. keeper facing, spot-mob display
+remaps) stay recorded in the creatures-and-npcs, world-objects and tile-registry decisions that cite them.
+
 ## a service's schema gate asks the table, not a migration number (2026-09-16, recorded 2026-09-28)
 
 Under code-first schema (Schemata, `dev-06-database-tooling`) the migration history no longer numbers

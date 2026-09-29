@@ -43,7 +43,8 @@ damage, plus an index of what to read and when. Everything else lives one pointe
   set via `src/tools/scripts/backup.ps1 save -Label <task> -Files <paths...>` (track created files
   with `-NewFiles`). Sets live in `.claude/.backups/` (gitignored). Keep the set until the change builds and
   the user confirms it works, then `purge -Set <name|all>` (bare `purge` throws; `list` shows the set
-  names). `restore -Set <name>` rolls back.
+  names). `restore -Set <name>` rolls back. **Sets older than 48 hours are purged without asking** (user
+  rule, confirmed 2026-09-29: "48 hours") - at checkpoints, `list` and purge each one by name.
 - **Maintain the two changelogs** (repo root) for every completed change, as two steps:
   `dev-changelog.md` (technical, split by area) first, then generalize it into `user-changelog.md`
   (what a player would notice, no jargon or paths). Both hold exactly **one living entry**, share a
@@ -194,7 +195,9 @@ Format, per-environment rules, the generator and the `schema_migrations` history
 - **Resize art ON THE ASSET, not in code** - never add render-time draw-scaling to resize a
   sprite/panel/widget unless explicitly asked (binding user rule). There is currently **no supported
   way to re-bake art at a new size** (the baker is retired and the Workbench cannot resize), so if a
-  task needs one, ask the user rather than falling back to code scaling.
+  task needs one, ask the user rather than falling back to code scaling. **Exception** (user, 2026-09-07):
+  art whose draw size scales with a bar, a panel or the window resolution keeps a high-resolution source
+  (e.g. 75% of the original) and is scaled in-game - `coding_standards/ui-kit.md` sect. 14.
 - **Slicing art is baked too - never slice client-side** (binding user rule). If a sheet needs
   splitting into parts, that happens in the asset, not at draw time.
 - **A derived bake MUST report its cost** (binding user rule, 2026-07-28) - anything generated from

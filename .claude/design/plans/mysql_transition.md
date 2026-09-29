@@ -541,7 +541,7 @@ step); kill the server mid-sale and confirm nothing half-written. PM updates `de
 
 **P6 - discard SQLite (PM, sql).** Once merged and verified, and after the user confirms: remove
 `external/sqlite/`, `sch_sqlite*`, the SQLite includes and props; remove the SQLite reader from
-`extract_world_seed.py`; sql rewrites the four dev fixtures; retire the `gen_*_seed.ps1` scripts; rewrite
+`extract_world_seed.py`; sql rewrites the four dev fixtures; (the `gen_*_seed.ps1` scripts were already retired 2026-09-29); rewrite
 `environment.md` sect. 5, `database_versioning.md` (already stale, sect. 10), `.claude/agents/sql.md`'s
 "three databases stay separate ... guarded" rule; delete `bin/server/data/*.db*` and the `.bak` files there
 (literal absolute paths, one by one) and the tracked 0-byte `bin/server/data$d.db`. Verify: a clean build
