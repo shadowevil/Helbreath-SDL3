@@ -19,6 +19,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <format>
 #include <initializer_list>
 #include <limits>
 #include <map>
@@ -1969,7 +1970,7 @@ namespace hb::server
 		                {{"id", session.character_id}});
 	}
 
-	void world_runtime::save_all_players()
+	std::size_t world_runtime::save_all_players()
 	{
 		std::size_t saved = 0;
 		for (const client_session& session : m_clients)
@@ -1980,9 +1981,32 @@ namespace hb::server
 				++saved;
 			}
 		}
-		if (saved != 0)
+		return saved;
+	}
+
+	void world_runtime::save_world(std::string_view trigger)
+	{
+		// Runs after service_clients in the loop, so the tick hitch warning never sees it: timed and reported here.
+		const double started = monotonic_seconds();
+		const std::size_t players = save_all_players();
+		const double players_done = monotonic_seconds();
+		const std::size_t creatures = save_all_creatures();
+		const double finished = monotonic_seconds();
+		const double total_seconds = finished - started;
+		const std::size_t statements = players * player_save_statement_count + creatures;
+		const bool hitch = total_seconds >= loop_hitch_warn_seconds;
+		const std::string line = std::format(
+			"world save ({}): {:.0f} ms for {} statement(s) - {} player(s) in {:.0f} ms, {} creature(s) in {:.0f} ms{}",
+			trigger, total_seconds * milliseconds_per_second, statements, players,
+			(players_done - started) * milliseconds_per_second, creatures,
+			(finished - players_done) * milliseconds_per_second, hitch ? " - HITCH" : "");
+		if (hitch)
 		{
-			log::info("world save: persisted {} player position(s)", saved);
+			log::warning("{}", line);
+		}
+		else
+		{
+			log::info("{}", line);
 		}
 	}
 
@@ -10805,15 +10829,17 @@ namespace hb::server
 		                   {"defense", static_cast<std::int64_t>(instance.defense)}});
 	}
 
-	void world_runtime::save_all_creatures()
+	std::size_t world_runtime::save_all_creatures()
 	{
 		// Flush each live instance's mutable state; a dirty flag is the future tuning.
+		std::size_t written = 0;
 		for (const npc& instance : m_npcs)
 		{
 			if (instance.dead)
 			{
 				continue; // a corpse is about to be reaped (its row removed) - never persist hp 0
 			}
+			++written;
 			m_gamedata.update("spawned_creatures",
 			                  {{"x", static_cast<std::int64_t>(instance.entity.tile_x())},
 			                   {"y", static_cast<std::int64_t>(instance.entity.tile_y())},
@@ -10822,6 +10848,7 @@ namespace hb::server
 			                   {"current_mp", static_cast<std::int64_t>(instance.current_mp)}},
 			                  {{"guid", static_cast<std::int64_t>(instance.entity.id())}});
 		}
+		return written;
 	}
 
 	void world_runtime::decide_npc(npc& subject, const hb::shared::game::map_data& map, double now)
@@ -11558,8 +11585,7 @@ namespace hb::server
 			service_clients(now); // flush queued messages + read/dispatch incoming client packets, every iteration
 			if (now - m_last_world_save_seconds >= world_save_interval_seconds)
 			{
-				save_all_players();   // periodic safety-net flush of every live player position
-				save_all_creatures(); // and the live creature population
+				save_world(save_trigger_periodic); // safety-net flush of every live player and creature
 				m_last_world_save_seconds = now;
 			}
 			const std::size_t expired = m_pending.sweep(now);
@@ -11579,8 +11605,7 @@ namespace hb::server
 
 		log::info("world: shutting down ({} player(s), {} login link(s) open)", m_clients.size(),
 		          m_peers.size());
-		save_all_players();   // flush every live player position on a clean shutdown
-		save_all_creatures(); // and the live creature population
+		save_world(save_trigger_shutdown); // every live player position and the creature population, on a clean shutdown
 		m_sky.save();         // and the clock + per-map weather, so the sky resumes where it left off
 		m_chat_log.flush();   // and every buffered moderation record (the destructor flushes too, belt and braces)
 		m_clients.clear();

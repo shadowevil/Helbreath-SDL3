@@ -28,6 +28,11 @@ namespace hb::shared::schema
 	[[nodiscard]] bool wait_for(hb::shared::db::connection& shared, hb::shared::db::schema_kind kind,
 	                            const std::filesystem::path& assets_root, std::string_view owner);
 
+	// Attaches the view of a schema ANOTHER connection of this process already ensured (db_off_tick C1),
+	// after a read-only check: it exists, is stamped for this channel, and records this build's model
+	// fingerprint. Nothing is created, migrated or written. False after logging.
+	[[nodiscard]] bool attach_checked(hb::shared::db::connection& secondary, hb::shared::db::schema_kind kind);
+
 	// One consistent look at a schema. Never throws.
 	[[nodiscard]] probe_result look_at(hb::shared::db::connection& shared, hb::shared::db::schema_kind kind,
 	                                   const std::filesystem::path& assets_root);

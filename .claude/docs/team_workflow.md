@@ -64,6 +64,11 @@ The PM alone:
   needs them restarted or on a new build sends `main` a request; the PM restarts once, after the builds in
   flight have landed. An agent in its own worktree may run its own servers on non-dev ports, and the
   `*_verify.ps1` throwaway instances (isolated DBs, non-dev ports, self-terminating) are not the dev servers;
+- **writes a Schemata report for every gap hit** (user rule, 2026-09-29: "Whenever we hit a gap with the Schemata
+  library, we should build a report to send to the agent"): the R-number in
+  `plans/mysql_transition/schemata_requirements.md`, and a self-contained report (the ask, the measurement, the
+  verbatim errors, the version, whether source had to be read) in `plans/mysql_transition/schemata_reports/`,
+  handed to the user as a copiable block to send. Gaps are never filled on our side (`sql.md`);
 - answers an agent's message before starting anything new. Agents reach the PM mid-task with
   `SendMessage` to `main` and the message arrives on its own, but a blocking question left unanswered
   still leaves that agent's decision unmade - as unread mailbox messages did twice.

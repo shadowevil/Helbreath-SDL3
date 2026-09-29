@@ -233,3 +233,44 @@ table whose default collation differs from the model's. Also say whether Schemat
 `__schemata_migrations` are meant to stay at the server default (they are `ai_ci` in every schema today).
 Acceptance: case (C) creates `COLLATE=utf8mb4_0900_bin`; a table created without it is reported by `verify_schema`.
 Our side once it ships: player and gamedata are disposable, so they are dropped and rebuilt, no carry.
+
+## Added 2026-09-29, from the db-off-tick work (plans/db_off_tick.md, P1)
+
+**R26 - re-running a prepared statement on MySQL costs a `COM_STMT_RESET` round trip (medium, performance; not
+blocking).** `Statement::reset()` calls `mysql_stmt_reset`, which waits for a reply, and `step()` without `reset()`
+does not re-execute (it returns false). So a reused statement is Execute + Reset = 2 round trips, the same count as
+a fresh one (Prepare + Execute + a no-reply Close); reuse saves only the server-side prepare. Measured (rc.10,
+Release, MySQL 8.4.8 on 127.0.0.1, 1,000 ops, two rounds, performance_schema per-thread counters, redo only):
+insert in one transaction 0.179/0.195 -> 0.167/0.159 ms per op; select by key 0.205/0.202 -> 0.175/0.144 ms;
+autocommit update unchanged (the fsync dominates). Found by reading the driver source; not stated in the headers.
+Ask: re-run a prepared statement without `COM_STMT_RESET` when nothing needs it - e.g. `reset()` skips the server
+call when no long data was sent and no result is pending (libmysqlclient re-executes a stored-result statement
+without a server reset), or a client-only rebind/re-execute.
+Acceptance: one Execute per re-run in the performance_schema counters, with no `Reset stmt`.
+Our side once it ships: nothing - the facade's statement cache (P1) uses `reset()` and picks it up.
+**R27 - a prepared-statement cache in Schemata (medium, performance; the db-off-tick work waits on it rather
+than building its own).** Every call prepares, executes and closes a statement (3 wire commands; the dev world
+thread ran 31,652 prepares for 31,648 executes). A cache belongs in the library, not in each application: only
+Schemata knows when statements die (a reconnect; a `ConnectionPool` return's session reset), and
+`max_prepared_stmt_count` is a server-wide limit across every connection a process opens.
+Ask: an opt-in per-connection cache keyed by SQL text - bounded by count (least recently used evicted) and by
+idle time (a statement unused for N seconds is closed) - emptied on reconnect and on a session reset, and
+pool-aware (a `PoolOptions` switch to keep prepared statements across a return, skipping the reset's statement
+drop, so pooling and reuse stop being mutually exclusive). With R26, a cached re-run is one round trip.
+Acceptance: repeated calls with the same SQL show one Prepare in the performance_schema counters, then only
+Executes (plus Reset stmt until R26); entries beyond the bound or idle past N seconds are closed on the server;
+a reopened connection re-prepares instead of failing.
+Our side once it ships: the facade turns it on; nothing else.
+**R28 - multi-row INSERT and upsert statement generation (medium, performance; the db-off-tick work waits on it
+rather than building its own).** Schemata's DML (`sql/dml.h` `insert_statement` / `update_statement`) is
+entity-typed and single-row; there is no multi-row `VALUES`, no upsert (`INSERT ... AS new ON DUPLICATE KEY
+UPDATE` on MySQL, `ON CONFLICT ... DO UPDATE` on SQLite), and no column-list form. Measured (redo only, one
+transaction): 1,000 single-row inserts 0.10 ms/row against 25 ms for all 1,000 as multi-row statements; a
+4,710-row world-save shape 1,627 ms single-row against 89 ms multi-row upsert.
+Ask: (1) multi-row insert and (2) upsert, single-row and multi-row, generated per dialect - for entities and for a
+column list plus rows - with the statement split so it stays under 65,535 placeholders and `max_allowed_packet`;
+upsert naming the key columns and the columns to update.
+Acceptance: N rows go in ceil(N / chunk) statements, each within both limits; an upsert of an existing key updates
+the named columns and leaves the others; both dialects produce equivalent results.
+Our side once it ships: the facade exposes `insert_many` / `upsert_many` / `upsert` over it (C3/C4 of
+`plans/db_off_tick.md`); until then the writer batches single-row statements inside one transaction.

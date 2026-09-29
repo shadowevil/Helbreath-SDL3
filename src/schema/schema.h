@@ -62,6 +62,13 @@ namespace hb::shared::schema
 	// views. False after logging on any failure; nothing throws out of it.
 	[[nodiscard]] bool ensure_login_side(hb::shared::db::connection& shared, const side_options& options);
 
+	// A SECOND connection of a process whose first connection already ran its side's ensure (the world
+	// server's persistence worker, db_off_tick C1): attaches world, player and gamedata WITHOUT ensuring or
+	// migrating anything. Each must exist, be stamped for this channel and record this build's model
+	// fingerprint - read-only checks, nothing written. The name guard and credentials were checked by
+	// connection::open. Call it on the thread that owns `secondary`. False after logging.
+	[[nodiscard]] bool attach_ensured(hb::shared::db::connection& secondary);
+
 	// One non-blocking look at a schema (consistent reads only). For tests and the verify self-tests.
 	// `assets_dir` is the assets root, as side_options.
 	[[nodiscard]] readiness probe(hb::shared::db::connection& shared, hb::shared::db::schema_kind kind,

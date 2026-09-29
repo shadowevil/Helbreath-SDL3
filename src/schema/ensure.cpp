@@ -544,6 +544,47 @@ namespace hb::shared::schema
 		}
 	}
 
+	bool attach_checked(hb::shared::db::connection& secondary, schema_kind kind)
+	{
+		const std::string& name = secondary.schema_name(kind);
+		const std::string_view channel = hb::shared::channel_name();
+		try
+		{
+			schemata::driver::Connection& native = secondary.native();
+			if (!schemata::schema_exists(native, name) ||
+			    !schemata::table_exists(native, models::environment_table, name))
+			{
+				log::error("{}: not ensured yet (no schema or no environment stamp) - a second connection only "
+				           "attaches a schema the first one ensured",
+				           name);
+				return false;
+			}
+			const std::optional<std::string> stamped = read_channel(native, name);
+			if (!stamped.has_value() || *stamped != channel)
+			{
+				log::error("{}: stamped for '{}', this is a {} build - refused, nothing attached", name,
+				           stamped.value_or(std::string("nothing")), channel);
+				return false;
+			}
+			const std::string recorded = schemata::recorded_fingerprint(native, name);
+			const std::string expected = model_for(kind).fingerprint();
+			if (recorded != expected)
+			{
+				log::error("{}: records model {}, this build is {} - refused, nothing attached", name,
+				           recorded.empty() ? std::string("(none)") : recorded, expected);
+				return false;
+			}
+		}
+		catch (const std::exception& failure)
+		{
+			log::error("{}: cannot check the schema before attaching it: {}", name, failure.what());
+			return false;
+		}
+		secondary.attach(kind, model_for(kind));
+		log::info("{}: attached on the '{}' connection (checked, not ensured)", name, secondary.name());
+		return true;
+	}
+
 	probe_result look_at(hb::shared::db::connection& shared, schema_kind kind, const std::filesystem::path& assets_root)
 	{
 		std::vector<schemata::Migration> migrations;

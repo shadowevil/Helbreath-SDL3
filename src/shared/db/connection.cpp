@@ -11,6 +11,7 @@
 #include <format>
 #include <stdexcept>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -64,6 +65,61 @@ namespace hb::shared::db
 		constexpr std::string_view root_user = "root";
 
 		constexpr std::size_t kind_count = 3;
+
+		// The log prefix of the primary connection; any other is "database (<name>)".
+		constexpr std::string_view log_prefix_base = "database";
+
+		// ER_LOCK_DEADLOCK. Schemata raises a deadlock as a plain query_error (core/error.h, lock_timeout),
+		// so the engine's own number is what tells it apart; the transaction is gone and may be retried.
+		constexpr int deadlock_error_code = 1213;
+
+		using transaction_loss = schemata::driver::Connection::TransactionLoss;
+
+		// What a thrown failure means for the work that raised it (C5). The transaction's fate is schemata's
+		// own verdict (transaction_loss), never guessed here.
+		failure_kind classify(const std::exception& thrown, bool writing_outside_guard, bool committing,
+		                      const schemata::driver::Connection* native)
+		{
+			const transaction_loss loss = (native != nullptr) ? native->transaction_loss() : transaction_loss::none;
+			const bool in_doubt = committing && loss == transaction_loss::outcome_unknown;
+			if (dynamic_cast<const schemata::connection_error*>(&thrown) != nullptr)
+			{
+				// A COMMIT, or an autocommit write, whose reply died with the connection may have landed.
+				if (in_doubt || writing_outside_guard)
+				{
+					return failure_kind::commit_unknown;
+				}
+				return failure_kind::connection_lost;
+			}
+			if (dynamic_cast<const schemata::lock_timeout*>(&thrown) != nullptr)
+			{
+				return failure_kind::retryable;
+			}
+			const auto* engine = dynamic_cast<const schemata::database_error*>(&thrown);
+			if (engine != nullptr && engine->native_code() == deadlock_error_code)
+			{
+				return failure_kind::retryable;
+			}
+			if (dynamic_cast<const schemata::query_build_error*>(&thrown) != nullptr)
+			{
+				// Schemata refused before sending: inside a transaction the server had already ended, or a
+				// misuse. Which it was is the transaction's recorded loss.
+				if (loss == transaction_loss::rolled_back)
+				{
+					return failure_kind::retryable;
+				}
+				if (loss == transaction_loss::outcome_unknown)
+				{
+					return failure_kind::commit_unknown;
+				}
+				return failure_kind::invalid;
+			}
+			if (in_doubt)
+			{
+				return failure_kind::commit_unknown;
+			}
+			return failure_kind::refused;
+		}
 
 		std::size_t slot(schema_kind kind)
 		{
@@ -223,6 +279,26 @@ namespace hb::shared::db
 		return {};
 	}
 
+	std::string_view failure_kind_name(failure_kind kind)
+	{
+		switch (kind)
+		{
+		case failure_kind::none:
+			return "none";
+		case failure_kind::connection_lost:
+			return "connection_lost";
+		case failure_kind::commit_unknown:
+			return "commit_unknown";
+		case failure_kind::refused:
+			return "refused";
+		case failure_kind::retryable:
+			return "retryable";
+		case failure_kind::invalid:
+			return "invalid";
+		}
+		return "unknown";
+	}
+
 	connection::connection() = default;
 
 	connection::~connection()
@@ -230,20 +306,28 @@ namespace hb::shared::db
 		close();
 	}
 
-	bool connection::open(const database_config& config)
+	bool connection::open(const database_config& config, std::string_view name)
 	{
 		close();
+
+		m_name = std::string(name);
+		m_log_prefix = (name == primary_connection_name) ? std::string(log_prefix_base)
+		                                                 : std::format("{} ({})", log_prefix_base, name);
+		m_owner_thread = std::this_thread::get_id();
+		m_failure = {};
 
 		const std::string names = schema_names_problem(config.schemas);
 		if (!names.empty())
 		{
-			log::error("database: refused before connecting - {}", names);
+			log::error("{}: refused before connecting - {}", log_prefix(), names);
+			note_failure(failure_kind::invalid, names);
 			return false;
 		}
 		const std::string credentials = credential_problem(config.server);
 		if (!credentials.empty())
 		{
-			log::error("database: refused before connecting - {}", credentials);
+			log::error("{}: refused before connecting - {}", log_prefix(), credentials);
+			note_failure(failure_kind::invalid, credentials);
 			return false;
 		}
 
@@ -254,7 +338,7 @@ namespace hb::shared::db
 			return false;
 		}
 		m_open = true;
-		log::info("database: connected to {}@{}:{} (MySQL {}) - schemas {}, {}, {}", m_config.server.user,
+		log::info("{}: connected to {}@{}:{} (MySQL {}) - schemas {}, {}, {}", log_prefix(), m_config.server.user,
 		          m_config.server.host, m_config.server.port, m_native->server_version(), m_config.schemas.world,
 		          m_config.schemas.player, m_config.schemas.gamedata);
 		return true;
@@ -268,8 +352,9 @@ namespace hb::shared::db
 		}
 		catch (const schemata::error& failure)
 		{
-			log::error("database: cannot connect to {}@{}:{}: {}", m_config.server.user, m_config.server.host,
-			           m_config.server.port, failure.what());
+			log::error("{}: cannot connect to {}@{}:{}: {}", log_prefix(), m_config.server.user,
+			           m_config.server.host, m_config.server.port, failure.what());
+			note_failure(failure_kind::connection_lost, failure.what());
 			m_native.reset();
 			m_next_reopen = std::chrono::steady_clock::now() + reopen_interval;
 			return false;
@@ -299,6 +384,34 @@ namespace hb::shared::db
 	const database_config& connection::config() const
 	{
 		return m_config;
+	}
+
+	const std::string& connection::name() const
+	{
+		return m_name;
+	}
+
+	const failure& connection::last_failure() const
+	{
+		return m_failure;
+	}
+
+	const std::string& connection::log_prefix() const
+	{
+		return m_log_prefix;
+	}
+
+	void connection::begin_call()
+	{
+#ifdef _DEBUG
+		if (m_open && std::this_thread::get_id() != m_owner_thread)
+		{
+			throw std::logic_error(std::format("{}: used from a thread that does not own it - a connection "
+			                                   "belongs to the thread that opened it",
+			                                   log_prefix()));
+		}
+#endif
+		m_failure = {};
 	}
 
 	const std::string& connection::schema_name(schema_kind kind) const
@@ -333,11 +446,13 @@ namespace hb::shared::db
 
 	void connection::attach(schema_kind kind, const schemata::Model& model)
 	{
+		begin_call();
 		m_views[slot(kind)] = std::make_unique<database>(database::attach_key{}, *this, kind, model);
 	}
 
 	schemata::driver::Connection& connection::native()
 	{
+		begin_call();
 		schemata::driver::Connection* live = usable();
 		if (live == nullptr)
 		{
@@ -350,7 +465,8 @@ namespace hb::shared::db
 	{
 		if (!m_open)
 		{
-			log::error("database: used while closed");
+			log::error("{}: used while closed", log_prefix());
+			note_failure(failure_kind::invalid, "used while closed");
 			return nullptr;
 		}
 
@@ -381,16 +497,18 @@ namespace hb::shared::db
 		// Dead. Inside a guard the transaction is already lost: fail it, and reopen after it ends.
 		if (m_guard_open)
 		{
-			log::error("database: the connection was lost inside a transaction - it fails");
+			log::error("{}: the connection was lost inside a transaction - it fails", log_prefix());
+			note_failure(failure_kind::connection_lost, "the connection was lost inside a transaction");
 			return nullptr;
 		}
 		if (now < m_next_reopen)
 		{
+			note_failure(failure_kind::connection_lost, "the MySQL server is unreachable - waiting to reopen");
 			return nullptr;
 		}
 		if (!m_reported_down)
 		{
-			log::warning("database: the connection to {}:{} was lost - reopening", m_config.server.host,
+			log::warning("{}: the connection to {}:{} was lost - reopening", log_prefix(), m_config.server.host,
 			             m_config.server.port);
 		}
 		if (!connect())
@@ -398,7 +516,7 @@ namespace hb::shared::db
 			m_reported_down = true;
 			return nullptr;
 		}
-		log::warning("database: reconnected to {}@{}:{}", m_config.server.user, m_config.server.host,
+		log::warning("{}: reconnected to {}@{}:{}", log_prefix(), m_config.server.user, m_config.server.host,
 		             m_config.server.port);
 		m_reported_down = false;
 		return m_native.get();
@@ -406,10 +524,12 @@ namespace hb::shared::db
 
 	bool connection::begin_transaction(const std::string& context)
 	{
+		begin_call();
 		if (m_guard_open)
 		{
 			// Schemata refuses to nest too; refused here first so the open guard is left alone.
 			log::error("{}: cannot begin a transaction: one is already open on this connection", context);
+			note_failure(failure_kind::invalid, "a transaction is already open on this connection");
 			return false;
 		}
 		schemata::driver::Connection* live = usable();
@@ -424,7 +544,7 @@ namespace hb::shared::db
 		}
 		catch (const schemata::error& failure)
 		{
-			note_failure(failure);
+			note_failure(failure, failure_point::reading);
 			log::error("{}: cannot begin a transaction: {}", context, failure.what());
 			return false;
 		}
@@ -434,9 +554,12 @@ namespace hb::shared::db
 
 	bool connection::commit_transaction(const std::string& context)
 	{
+		begin_call();
 		if (m_native == nullptr || m_dead)
 		{
+			// Lost before the COMMIT was sent: the session, and the transaction with it, is gone.
 			log::error("{}: commit failed: the connection was lost inside the transaction", context);
+			note_failure(failure_kind::connection_lost, "the connection was lost inside the transaction");
 			return false;
 		}
 		try
@@ -447,7 +570,7 @@ namespace hb::shared::db
 		{
 			// The guard stays open so end_transaction still rolls back. On MySQL a commit that failed because
 			// the connection died may or may not have landed; schemata's message says what it could tell.
-			note_failure(failure);
+			note_failure(failure, failure_point::committing);
 			log::error("{}: commit failed: {}", context, failure.what());
 			return false;
 		}
@@ -472,18 +595,36 @@ namespace hb::shared::db
 		catch (const schemata::error& failure)
 		{
 			// A destructor's path: no caller to hand a bool to. A lost connection is reopened by the next
-			// call now the guard is closed.
-			note_failure(failure);
+			// call now the guard is closed. What already failed (a commit in doubt) stays the recorded
+			// failure; this one is recorded only when nothing else was.
+			const hb::shared::db::failure earlier = m_failure;
+			note_failure(failure, failure_point::reading);
+			if (earlier.kind != failure_kind::none)
+			{
+				m_failure = earlier;
+			}
 			log::error("{}: rollback failed: {}", context, failure.what());
 		}
 	}
 
-	void connection::note_failure(const std::exception& failure)
+	void connection::note_failure(const std::exception& failure, failure_point point)
 	{
+		const bool writing_outside_guard = point == failure_point::writing && !m_guard_open;
+		const auto* engine = dynamic_cast<const schemata::database_error*>(&failure);
+		m_failure.kind = classify(failure, writing_outside_guard, point == failure_point::committing, m_native.get());
+		m_failure.native_code = (engine != nullptr) ? engine->native_code() : 0;
+		m_failure.message = failure.what();
 		if (dynamic_cast<const schemata::connection_error*>(&failure) != nullptr)
 		{
 			m_dead = true;
 		}
+	}
+
+	void connection::note_failure(failure_kind kind, std::string message)
+	{
+		m_failure.kind = kind;
+		m_failure.native_code = 0;
+		m_failure.message = std::move(message);
 	}
 
 	void connection::touch()

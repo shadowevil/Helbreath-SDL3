@@ -47,7 +47,9 @@ Messages are a working channel, never a record: anything that must survive the t
 - Read `.claude/docs/team_workflow.md` before your first change, and
   `.claude/docs/environment.md` before building or running anything.
 - **Never write raw SQL.** Persist through `hb::shared::db::database` field maps. If the shape
-  you need is not expressible, ask the SQL agent to extend the layer.
+  you need is not expressible, ask the SQL agent - who files it as a Schemata requirement rather than
+  building it (user rule, 2026-09-29: "We should always lean on Schemata to fill gaps, not fill gaps
+  ourselves"; `sql.md`), so plan around what the layer offers today.
 - **Never invent a column.** If a value has nowhere to live, request a migration from the SQL
   agent; do not write to a table that does not have the column yet.
 - **The databases are MySQL 8.4 schemas since 2026-09-29** (`hb_world`, `hb_player`, `hb_gamedata`; the

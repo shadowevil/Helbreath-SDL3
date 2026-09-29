@@ -117,6 +117,16 @@ Messages are a working channel, never a record: anything that must survive the t
   `.claude/design/plans/mysql_transition/schemata_requirements.md`, and stop that part until the release ships
   it - never re-implement Schemata logic in `src/shared/db` or a script to get past it. Models conforming to a
   real engine rule are not workarounds.
+- **Lean on Schemata to fill every gap** (user rule, 2026-09-29: "We should always lean on Schemata to fill gaps, not
+  fill gaps ourselves. This makes the schemata library more robust"). This covers NEW capabilities too, not only
+  workarounds: a database feature Schemata does not have yet (a statement cache, multi-row or upsert DML, ...) is a
+  requirement, never something our facade builds for itself, however small. Our layer composes what Schemata
+  ships; when in doubt, ask the PM before building. (Applied the same day: R27 statement cache, R28 bulk/upsert DML.)
+- **Every Schemata gap gets a report for the Schemata agent** (user rule, 2026-09-29: "Whenever we hit a gap with the
+  Schemata library, we should build a report to send to the agent"). Report the gap to the PM with the measured
+  failure, the verbatim error, the version, and what you read (docs, or SOURCE - reading source is itself a
+  finding); the PM files the R-number and writes the report in
+  `.claude/design/plans/mysql_transition/schemata_reports/` for the user to send.
 - Call sites never write SQL - they use `database::insert/update/remove/select/count` with field
   maps. If a call site needs a query shape the layer cannot express, extend the LAYER; do not
   leak raw SQL outward.

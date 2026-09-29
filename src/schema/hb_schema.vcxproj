@@ -8,7 +8,7 @@
   the .lib into build\generated\hb_schema\hb_schema_hash.h, which both servers compile in and compare
   over the inter-server link. So: /Brepro on the compiler and the librarian (no timestamps), /Z7 rather
   than /Zi (a /Zi object names a PDB whose GUID changes per build), /pathmap so no absolute source path
-  reaches an object, no Just My Code, no whole-program optimisation, and shared.lib is referenced but
+  reaches an object (MSVC ignores /pathmap without /experimental:deterministic - warning D9007), no Just My Code, no whole-program optimisation, and shared.lib is referenced but
   never merged in (LinkLibraryDependencies false) - the hash moves with the schema, not with shared.
   Debug and Release hash differently, which is intended.
 -->
@@ -48,7 +48,7 @@
       <DebugInformationFormat>OldStyle</DebugInformationFormat>
       <SupportJustMyCode>false</SupportJustMyCode>
       <WholeProgramOptimization>false</WholeProgramOptimization>
-      <AdditionalOptions>/Brepro /pathmap:$(SolutionDir)=\hb\ %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions>/Brepro /experimental:deterministic /pathmap:$(SolutionDir)=\hb\ %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <Lib>
       <AdditionalOptions>/Brepro %(AdditionalOptions)</AdditionalOptions>

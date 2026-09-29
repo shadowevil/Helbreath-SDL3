@@ -74,6 +74,17 @@ namespace hb::shared::schema
 		       wait_for(shared, schema_kind::gamedata, options.assets_dir, world_server);
 	}
 
+	bool attach_ensured(hb::shared::db::connection& secondary)
+	{
+		if (!connection_ready(secondary))
+		{
+			return false;
+		}
+		// The keys' order, as the ensure: world, then player, then gamedata.
+		return attach_checked(secondary, schema_kind::world) && attach_checked(secondary, schema_kind::player) &&
+		       attach_checked(secondary, schema_kind::gamedata);
+	}
+
 	readiness probe(hb::shared::db::connection& shared, schema_kind kind, const std::filesystem::path& assets_dir)
 	{
 		return look_at(shared, kind, assets_dir).state;

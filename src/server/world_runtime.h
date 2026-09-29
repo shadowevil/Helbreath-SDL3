@@ -24,6 +24,7 @@
 
 #include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <limits>
@@ -119,7 +120,12 @@ namespace hb::server
 		static constexpr double max_advance_step_seconds = 1.0;  // clamp on one sim step's delta after a stall/break
 		static constexpr double world_save_interval_seconds = 240.0; // periodic full-world flush to the database
 		// A tick this far behind its own clock logs a hitch (see decisions/server-tuning.md).
-		static constexpr double loop_hitch_warn_seconds = 0.05;
+		static constexpr double loop_hitch_warn_seconds = hb::shared::net::loop_hitch_warn_seconds;
+		// save_player writes character_position + two characters rows; the world-save line counts statements with it.
+		static constexpr std::size_t player_save_statement_count = 3;
+		// What a world-save log line names as its cause.
+		static constexpr std::string_view save_trigger_periodic = "periodic";
+		static constexpr std::string_view save_trigger_shutdown = "shutdown";
 
 		// --- movement anti-speedhack budget ---
 		static constexpr double min_move_interval_seconds = 0.18; // sustained-rate floor between two accepted steps
@@ -753,8 +759,11 @@ namespace hb::server
 		// Writes an entered session's primary stats and unspent points: after a spend, and in the periodic save
 		// so the world-enter reconciliation is banked.
 		void persist_stats(const client_session& session);
-		// Saves every entered session's position (the periodic world save / shutdown flush).
-		void save_all_players();
+		// Saves every entered session's position (the periodic world save / shutdown flush). Returns the count saved.
+		[[nodiscard]] std::size_t save_all_players();
+		// The whole world save (players, then creatures), timed: one log line per save, a warning past the hitch
+		// threshold. `trigger` names why it ran ("periodic", "shutdown").
+		void save_world(std::string_view trigger);
 		// Locate an owned inventory item by its wire guid; returns session.inventory.end() when the character does
 		// not own it. The single lookup every inventory handler (move / equip / unequip / use / drop) shares.
 		[[nodiscard]] std::vector<hb::shared::net::inventory_item>::iterator
@@ -1016,7 +1025,8 @@ namespace hb::server
 		// instance is rolled and streamed.
 		void respawn_creatures(double now);
 		// Writes every live creature's current position + hp back to gamedata (periodic save / shutdown).
-		void save_all_creatures();
+		// Returns the number of rows written.
+		[[nodiscard]] std::size_t save_all_creatures();
 		// Passive regen for every entered player: HP (living only), MP, and SP outside the post-run pause, each
 		// through regen_pool; a gain streams its bar and costs hunger.
 		void regen_players(double now);

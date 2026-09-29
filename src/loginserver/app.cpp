@@ -137,6 +137,23 @@ namespace hb::server::login
 			       static_cast<double>(std::max<std::size_t>(1, resource_count));
 		}
 
+		// One warning when a pass spent hitch-threshold time on work: every client waits behind it, and the
+		// per-phase split says whether it was a login, the world link or the cache recheck.
+		void warn_if_loop_hitch(const loop_phase_seconds& phases)
+		{
+			const double total_seconds = phases.total();
+			if (total_seconds < hb::shared::net::loop_hitch_warn_seconds)
+			{
+				return;
+			}
+			log::warning("login: tick hitch - {:.0f} ms of work in one pass (world poll {:.0f} ms, clients {:.0f} ms, "
+			             "world work {:.0f} ms, cache recheck {:.0f} ms, world flush {:.0f} ms)",
+			             total_seconds * milliseconds_per_second, phases.world_poll * milliseconds_per_second,
+			             phases.clients * milliseconds_per_second, phases.world_work * milliseconds_per_second,
+			             phases.cache_recheck * milliseconds_per_second,
+			             phases.world_flush * milliseconds_per_second);
+		}
+
 		// Authorizes the request and mints a single-use ticket for the world preload; answers nothing here -
 		// service_enter_game_requests queues the client's answer once the world replies or the deadline passes.
 		void begin_enter_game(std::uint64_t client_id, hb::shared::net::connection& client, login_services& services,
@@ -810,10 +827,13 @@ namespace hb::server::login
 			// Wall clock, sampled once: the deadlines a request waiting on the world server is measured against
 			// are Unix instants (unix_time.h), not offsets from this process's start.
 			const unix_time::unix_millis now = unix_time::now_unix_millis();
+			loop_phase_seconds phases;
+			lap_timer lap;
 
 			// BEFORE anything else reads a reply: settle the link's background connect and route whatever the
 			// world server has answered to the request that is waiting for it. Never blocks.
 			world.poll(now);
+			phases.world_poll = lap.take();
 
 			for (int i = 0; i < max_accepts_per_tick; ++i)
 			{
@@ -871,10 +891,13 @@ namespace hb::server::login
 				++client;
 			}
 
+			phases.clients = lap.take();
+
 			// After the client pass (a request arriving this tick is sent this tick) and before the link's
 			// flush below (so it leaves in the same coalesced send).
 			service_enter_game_requests(clients, services, world_work, now);
 			service_delete_requests(clients, services, world_work, now);
+			phases.world_work = lap.take();
 
 			// Cold-start recovery: re-reads and re-hashes one resource per pass. Nothing is pushed - char-select
 			// screens don't handle cache_update, so a refresh reaches the client via its next cache_sync_request.
@@ -899,8 +922,12 @@ namespace hb::server::login
 				}
 			}
 
+			phases.cache_recheck = lap.take();
+
 			// ONE COALESCED SEND for everything this tick queued on the inter-server link.
 			world.flush(now);
+			phases.world_flush = lap.take();
+			warn_if_loop_hitch(phases);
 
 			if (run_seconds > 0.0 && tick_now_seconds >= run_seconds)
 			{

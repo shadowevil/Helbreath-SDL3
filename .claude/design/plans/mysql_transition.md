@@ -568,6 +568,12 @@ C3: the transaction scope of each handler in sect. 3, agreed before server write
 scripts; test agent: delete a character that has buy-backs and an owned ground item (both go / free in one
 step); kill the server mid-sale and confirm nothing half-written. PM updates `decisions/reference-sweep.md`
 (RETIRED) and `decisions/server-data.md`. Size M (about -900 lines).
+Also in P5 (user, 2026-09-29): **the facade audit** - a read-only pass over `src/shared/db/**`, `src/schema/**`
+and the db tooling for every place our layer does something Schemata could own (known: the field-map
+INSERT/UPDATE/DELETE/SELECT builder, by-name row decoding, the data-migration directory resolution, plus the open
+items of the 2026-09-29 33-finding audit). Each finding becomes an R-number and a Schemata report
+(`mysql_transition/schemata_reports/`), or is deleted; nothing is kept as our own gap-filler (user rule: "We should
+always lean on Schemata to fill gaps, not fill gaps ourselves").
 
 **P6 - discard SQLite (PM, sql).** Once merged and verified, and after the user confirms: remove
 `external/sqlite/`, `sch_sqlite*`, the SQLite includes and props; remove the SQLite reader from

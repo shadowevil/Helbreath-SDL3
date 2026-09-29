@@ -52,9 +52,9 @@ namespace hb::shared::db
 
 		// Binds every field of the maps, in order and in one call, to one statement: an update passes its
 		// SET fields, then its WHERE fields. schemata::bind_params does the binding, and refuses a NaN.
+		// Empty on success, else why (nothing was sent).
 		template <class... maps>
-		bool bind_fields(schemata::driver::Statement& statement, const std::string& schema, const std::string& table,
-		                 const maps&... values)
+		std::string bind_fields(schemata::driver::Statement& statement, const maps&... values)
 		{
 			std::vector<schemata::Value> params;
 			(params.reserve(params.size() + values.size()), ...);
@@ -64,12 +64,11 @@ namespace hb::shared::db
 			try
 			{
 				schemata::bind_params(statement, params);
-				return true;
+				return {};
 			}
 			catch (const schemata::error& failure)
 			{
-				log::error("{}: bind failed for {}: {}", schema, table, failure.what());
-				return false;
+				return failure.what();
 			}
 		}
 
@@ -159,9 +158,27 @@ namespace hb::shared::db
 		return m_owner.is_open() && m_owner.attached(m_kind);
 	}
 
+	const failure& database::last_failure() const
+	{
+		return m_owner.last_failure();
+	}
+
 	std::string database::qualified(const std::string& table) const
 	{
 		return std::format("{}.{}", quote_name(schema_name()), quote_name(table));
+	}
+
+	template <class... maps>
+	bool database::bind(schemata::driver::Statement& statement, const std::string& table, const maps&... values)
+	{
+		const std::string problem = bind_fields(statement, values...);
+		if (problem.empty())
+		{
+			return true;
+		}
+		log::error("{}: bind failed for {}: {}", schema_name(), table, problem);
+		m_owner.note_failure(failure_kind::invalid, problem);
+		return false;
 	}
 
 	std::unique_ptr<schemata::driver::Statement> database::prepare(const std::string& sql)
@@ -178,7 +195,7 @@ namespace hb::shared::db
 		}
 		catch (const schemata::error& failure)
 		{
-			m_owner.note_failure(failure);
+			m_owner.note_failure(failure, connection::failure_point::reading);
 			log::error("{}: prepare failed: {}", schema_name(), failure.what());
 			return nullptr;
 		}
@@ -186,6 +203,7 @@ namespace hb::shared::db
 
 	std::int64_t database::insert(const std::string& table, const fields& values)
 	{
+		m_owner.begin_call();
 		std::string marks;
 		for (std::size_t i = 0; i < values.size(); ++i)
 		{
@@ -195,7 +213,7 @@ namespace hb::shared::db
 			std::format("INSERT INTO {} ({}) VALUES ({})", qualified(table), join_names(values, ", ", ""), marks);
 
 		const std::unique_ptr<schemata::driver::Statement> statement = prepare(sql);
-		if (statement == nullptr || !bind_fields(*statement, schema_name(), table, values))
+		if (statement == nullptr || !bind(*statement, table, values))
 		{
 			return -1;
 		}
@@ -205,11 +223,11 @@ namespace hb::shared::db
 			{
 				// An INSERT yields no rows; stepping to exhaustion is what runs it.
 			}
-			return m_owner.native().last_insert_id();
+			return m_owner.m_native->last_insert_id();
 		}
 		catch (const std::exception& failure)
 		{
-			m_owner.note_failure(failure);
+			m_owner.note_failure(failure, connection::failure_point::writing);
 			log::error("{}: insert into {} failed: {}", schema_name(), table, failure.what());
 			return -1;
 		}
@@ -217,6 +235,7 @@ namespace hb::shared::db
 
 	std::int64_t database::update(const std::string& table, const fields& values, const where& condition)
 	{
+		m_owner.begin_call();
 		std::string sql = std::format("UPDATE {} SET {}", qualified(table), join_names(values, ", ", " = ?"));
 		if (!condition.empty())
 		{
@@ -224,7 +243,7 @@ namespace hb::shared::db
 		}
 
 		const std::unique_ptr<schemata::driver::Statement> statement = prepare(sql);
-		if (statement == nullptr || !bind_fields(*statement, schema_name(), table, values, condition))
+		if (statement == nullptr || !bind(*statement, table, values, condition))
 		{
 			return -1;
 		}
@@ -233,11 +252,11 @@ namespace hb::shared::db
 			while (statement->step())
 			{
 			}
-			return m_owner.native().affected_rows();
+			return m_owner.m_native->affected_rows();
 		}
 		catch (const std::exception& failure)
 		{
-			m_owner.note_failure(failure);
+			m_owner.note_failure(failure, connection::failure_point::writing);
 			log::error("{}: update {} failed: {}", schema_name(), table, failure.what());
 			return -1;
 		}
@@ -245,6 +264,7 @@ namespace hb::shared::db
 
 	std::int64_t database::remove(const std::string& table, const where& condition)
 	{
+		m_owner.begin_call();
 		std::string sql = std::format("DELETE FROM {}", qualified(table));
 		if (!condition.empty())
 		{
@@ -252,7 +272,7 @@ namespace hb::shared::db
 		}
 
 		const std::unique_ptr<schemata::driver::Statement> statement = prepare(sql);
-		if (statement == nullptr || !bind_fields(*statement, schema_name(), table, condition))
+		if (statement == nullptr || !bind(*statement, table, condition))
 		{
 			return -1;
 		}
@@ -261,11 +281,11 @@ namespace hb::shared::db
 			while (statement->step())
 			{
 			}
-			return m_owner.native().affected_rows();
+			return m_owner.m_native->affected_rows();
 		}
 		catch (const std::exception& failure)
 		{
-			m_owner.note_failure(failure);
+			m_owner.note_failure(failure, connection::failure_point::writing);
 			log::error("{}: delete from {} failed: {}", schema_name(), table, failure.what());
 			return -1;
 		}
@@ -274,6 +294,7 @@ namespace hb::shared::db
 	std::vector<row> database::select(const std::string& table, const std::vector<std::string>& columns,
 	                                  const where& condition, int limit)
 	{
+		m_owner.begin_call();
 		const schemata::Table* modelled = m_model.find_table(table);
 
 		const std::string column_list = columns.empty() ? "*" : join_names(columns, ", ", "");
@@ -301,7 +322,7 @@ namespace hb::shared::db
 
 		std::vector<row> results;
 		const std::unique_ptr<schemata::driver::Statement> statement = prepare(sql);
-		if (statement == nullptr || !bind_fields(*statement, schema_name(), table, condition))
+		if (statement == nullptr || !bind(*statement, table, condition))
 		{
 			return results;
 		}
@@ -345,7 +366,7 @@ namespace hb::shared::db
 		}
 		catch (const std::exception& failure)
 		{
-			m_owner.note_failure(failure);
+			m_owner.note_failure(failure, connection::failure_point::reading);
 			log::error("{}: select from {} failed: {}", schema_name(), table, failure.what());
 			results.clear();
 		}
@@ -354,13 +375,14 @@ namespace hb::shared::db
 
 	std::int64_t database::count(const std::string& table, const where& condition)
 	{
+		m_owner.begin_call();
 		std::string sql = std::format("SELECT COUNT(*) FROM {}", qualified(table));
 		if (!condition.empty())
 		{
 			sql += std::format(" WHERE {}", join_names(condition, " AND ", " = ?"));
 		}
 		const std::unique_ptr<schemata::driver::Statement> statement = prepare(sql);
-		if (statement == nullptr || !bind_fields(*statement, schema_name(), table, condition))
+		if (statement == nullptr || !bind(*statement, table, condition))
 		{
 			return -1;
 		}
@@ -368,14 +390,46 @@ namespace hb::shared::db
 		{
 			if (!statement->step())
 			{
+				m_owner.note_failure(failure_kind::refused, "COUNT(*) returned no row");
 				return -1;
 			}
 			return statement->get_int64(0);
 		}
 		catch (const std::exception& failure)
 		{
-			m_owner.note_failure(failure);
+			m_owner.note_failure(failure, connection::failure_point::reading);
 			log::error("{}: count of {} failed: {}", schema_name(), table, failure.what());
+			return -1;
+		}
+	}
+
+	std::int64_t database::max_of(const std::string& table, const std::string& column)
+	{
+		m_owner.begin_call();
+		const std::string sql = std::format("SELECT MAX({}) FROM {}", quote_name(column), qualified(table));
+		const std::unique_ptr<schemata::driver::Statement> statement = prepare(sql);
+		if (statement == nullptr)
+		{
+			return -1;
+		}
+		try
+		{
+			if (!statement->step())
+			{
+				m_owner.note_failure(failure_kind::refused, "MAX() returned no row");
+				return -1;
+			}
+			// MAX over no row is NULL: nothing is numbered yet.
+			if (statement->is_null(0))
+			{
+				return 0;
+			}
+			return statement->get_int64(0);
+		}
+		catch (const std::exception& failure)
+		{
+			m_owner.note_failure(failure, connection::failure_point::reading);
+			log::error("{}: max of {}.{} failed: {}", schema_name(), table, column, failure.what());
 			return -1;
 		}
 	}
@@ -423,7 +477,7 @@ namespace hb::shared::db
 		}
 		catch (const std::exception& failure)
 		{
-			m_owner.note_failure(failure);
+			m_owner.note_failure(failure, connection::failure_point::reading);
 			log::error("{}: cannot read the data migration history: {}", schema_name(), failure.what());
 			ids.clear();
 		}

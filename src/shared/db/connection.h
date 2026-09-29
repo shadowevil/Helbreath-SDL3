@@ -9,6 +9,8 @@
 #include <exception>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <thread>
 
 namespace schemata
 {
@@ -60,18 +62,28 @@ namespace hb::shared::db
 	// schema's database_environment stamp (hb_schema), not by its name.
 	[[nodiscard]] std::string schema_names_problem(const schema_names& names);
 
-	// THE PROCESS'S ONE CONNECTION TO MYSQL, and the views of the schemas on it.
+	// What a connection is called in its log lines. The first one a server opens is the primary; a second
+	// one (the world server's persistence worker) passes its own name to open().
+	inline constexpr std::string_view primary_connection_name = "main";
+
+	// ONE THREAD'S CONNECTION TO MYSQL, and the views of the schemas on it.
 	//
-	// One connection, not a pool: every server does its database work on one thread, and a pool's
-	// per-call reset would cost round trips on every facade call. Its session defaults to
-	// information_schema - read-only, and there before any schema of ours - so every statement names its
-	// schema and nothing unqualified can land anywhere.
+	// A process may hold several (db_off_tick C1, user decision 2026-09-29: owned connections, no pool),
+	// each OWNED BY ONE THREAD: the thread that opened it is the only one that may use it or its views, and
+	// a Debug build throws std::logic_error on any other (schemata's Connection is not thread-safe either).
+	// Each connection has its own session, its own transaction guard and its own views; nothing is shared
+	// between two of them. Its session defaults to information_schema - read-only, and there before any
+	// schema of ours - so every statement names its schema and nothing unqualified can land anywhere.
 	//
-	// LIVENESS IS HANDLED HERE; a server adds nothing. Before a statement, a connection idle for a minute
-	// is pinged; one that failed with a connection error, or does not answer, is reopened with the same
-	// options (the init statements run again on the new session) - but never inside an open transaction,
-	// which fails instead. While the server is down every call returns -1 / empty and logs, and a reopen
-	// is tried at most every few seconds. The facade never exits the process.
+	// LIVENESS IS HANDLED HERE, by schemata's documented single-connection pattern (mysql.h: is_alive(),
+	// then schemata::mysql() to replace); a server adds nothing. Before a statement, a connection idle for
+	// a minute is pinged; one that failed with a connection error, or does not answer, is reopened with the
+	// same options (the init statements run again on the new session) - but never inside an open
+	// transaction, which fails instead. While the server is down every call returns -1 / empty and logs,
+	// and a reopen is tried at most every few seconds. The facade never exits the process.
+	//
+	// WHY A CALL FAILED is last_failure(), set by every call that returns -1 / empty / false and cleared by
+	// the next call on this connection (C5). The -1 / empty contract is unchanged.
 	class connection
 	{
 	public:
@@ -82,12 +94,20 @@ namespace hb::shared::db
 		connection(const connection&) = delete;
 		connection& operator=(const connection&) = delete;
 
-		// Guard -> connect. Logs user@host:port, never the password. False after logging.
-		[[nodiscard]] bool open(const database_config& config);
+		// Guard -> connect. Logs user@host:port, never the password. False after logging. The calling
+		// thread becomes the connection's owner. `name` tells two connections of one process apart in the
+		// log; a second connection attaches its views with hb_schema's attach_ensured, never by ensuring.
+		[[nodiscard]] bool open(const database_config& config,
+		                        std::string_view name = primary_connection_name);
 		void close();
 		[[nodiscard]] bool is_open() const;
 		[[nodiscard]] const database_config& config() const;
+		[[nodiscard]] const std::string& name() const;
 		[[nodiscard]] const std::string& schema_name(schema_kind kind) const;
+
+		// Why the most recent call on this connection (or any of its views) failed; kind none after a call
+		// that succeeded.
+		[[nodiscard]] const failure& last_failure() const;
 
 		// The view of one schema once hb_schema attached it; std::logic_error before (a programming error).
 		[[nodiscard]] database& view(schema_kind kind);
@@ -111,21 +131,47 @@ namespace hb::shared::db
 		[[nodiscard]] bool commit_transaction(const std::string& context);
 		void end_transaction(const std::string& context);
 
-		// The live native connection, or nullptr after logging. What every view call goes through.
+		// The start of every call: the owning-thread check (Debug) and a cleared last_failure().
+		void begin_call();
+
+		// The live native connection, or nullptr after logging and recording why. What every view call
+		// goes through.
 		[[nodiscard]] schemata::driver::Connection* usable();
 
-		// Marks the native connection dead when `failure` was a lost connection, so the next call reopens.
-		void note_failure(const std::exception& failure);
+		// Where a failure happened, which decides what a lost connection means for the work (C5).
+		enum class failure_point
+		{
+			// Before anything was sent, or a read: a lost connection lost nothing.
+			reading,
+			// A data statement: outside a guard it autocommits, so a lost reply leaves it in doubt.
+			writing,
+			// The COMMIT itself.
+			committing,
+		};
+
+		// Records `failure` as last_failure(), classified (C5), and marks the native connection dead when
+		// it was a lost connection, so the next call reopens.
+		void note_failure(const std::exception& failure, failure_point point);
+
+		// Records a failure the facade decided on itself, with nothing thrown.
+		void note_failure(failure_kind kind, std::string message);
 
 		// Stamps the connection as just used.
 		void touch();
 
 		[[nodiscard]] bool connect();
 
+		// "database", or "database (<name>)" for a connection that is not the primary.
+		[[nodiscard]] const std::string& log_prefix() const;
+
 		// A transaction guard is open on this connection (database::transaction keeps it).
 		bool m_guard_open = false;
 
 		database_config m_config;
+		std::string m_name;
+		std::string m_log_prefix;
+		std::thread::id m_owner_thread{};
+		failure m_failure;
 		bool m_open = false;
 		bool m_dead = false;
 		bool m_reported_down = false;

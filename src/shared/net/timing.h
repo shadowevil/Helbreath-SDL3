@@ -52,4 +52,8 @@ namespace hb::shared::net
 	// settles (src/client/server_request.cpp), so no legitimate client is close to this deadline.
 	inline constexpr double login_first_request_deadline_seconds = 20.0;
 
+	// Both servers' loops warn when one pass (or one world save) spends this long on work: three ticks of a
+	// 20 Hz loop is well past what a player feels as steady (decisions/server-tuning.md).
+	inline constexpr double loop_hitch_warn_seconds = 0.05;
+
 } // namespace hb::shared::net

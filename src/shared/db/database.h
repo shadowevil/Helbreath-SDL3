@@ -36,6 +36,46 @@ namespace hb::shared::db
 	// (Richer comparisons arrive when a system needs them.)
 	using where = std::map<std::string, value>;
 
+	// WHY A CALL FAILED (db_off_tick C5), for a caller with a retry policy - the persistence worker. Additive:
+	// every call still returns -1 / empty / false exactly as before, and this says which failure it was.
+	enum class failure_kind
+	{
+		// The call succeeded.
+		none,
+
+		// There was no live connection, or it was lost before the work was committed: nothing of it
+		// landed (a transaction dies with its session). Retry once the connection is back.
+		connection_lost,
+
+		// A COMMIT whose reply never came, or a transaction the server ended in a way nobody can tell:
+		// the work may or may not have landed. Retry only work that is safe to apply twice.
+		commit_unknown,
+
+		// The server refused a statement for a reason that retrying cannot cure: a constraint or foreign
+		// key, a statement it will not run, a value it cannot convert. On a guard, roll back.
+		refused,
+
+		// A deadlock or a lock-wait timeout: the statement - under a guard, the whole transaction - did
+		// not happen and may be retried unchanged.
+		retryable,
+
+		// The facade refused before anything was sent: closed, a nested transaction, a value it cannot
+		// bind (NaN). A bug in the caller, not a database state.
+		invalid,
+	};
+
+	// The most recent failure on a connection (connection::last_failure). native_code is the engine's error
+	// number when there was one, else 0; message is what the log line said.
+	struct failure
+	{
+		failure_kind kind = failure_kind::none;
+		int native_code = 0;
+		std::string message;
+	};
+
+	// The kind's name for a log line: "connection_lost", ...
+	[[nodiscard]] std::string_view failure_kind_name(failure_kind kind);
+
 	// The legacy chain's history table, in every schema. WRITTEN ONLY BY hb_schema - call sites read it,
 	// never write it (.claude/docs/versioning/database_versioning.md).
 	//
@@ -79,7 +119,7 @@ namespace hb::shared::db
 		bool backfilled = false;
 	};
 
-	// A VIEW OF ONE SCHEMA on the process's one MySQL connection (shared/db/connection.h), with the
+	// A VIEW OF ONE SCHEMA on one thread's MySQL connection (shared/db/connection.h), with the
 	// structured access layer every call site speaks (.claude/design/decisions.md, server data
 	// architecture): call sites never write SQL - they use insert / update / remove / select / count
 	// with field maps and conditions, and every statement is built here with bound parameters. Every
@@ -123,6 +163,11 @@ namespace hb::shared::db
 
 		[[nodiscard]] std::int64_t count(const std::string& table, const where& condition);
 
+		// The largest value of integer `column` over the whole table (SELECT MAX), for a server that
+		// numbers new rows itself from MAX + 1 at boot (db_off_tick C6, user decision Q5: one writer per
+		// table). 0 when the table has no row - every key it is meant for starts at 1 - and -1 on failure.
+		[[nodiscard]] std::int64_t max_of(const std::string& table, const std::string& column);
+
 		// The legacy .sql chain as this schema records it, oldest first: on a schema built from the model,
 		// the one synthetic baseline row (see migration_table). The wrong thing to gate new behaviour on.
 		[[nodiscard]] std::vector<applied_migration> migration_history();
@@ -143,9 +188,13 @@ namespace hb::shared::db
 
 		[[nodiscard]] const std::string& schema_name() const;
 
-		// RAII transaction on the SHARED connection: one guard spans all three schemas, and there is one
-		// guard per process at a time - a second guard, on any view, is a nested begin, refused and logged.
-		// commit() or destruction rolls back.
+		// Why the most recent call on this view's connection failed (connection::last_failure).
+		[[nodiscard]] const failure& last_failure() const;
+
+		// RAII transaction on this view's CONNECTION: one guard spans all three schemas of that connection
+		// (C7: player + gamedata in one transaction), and there is one guard per connection at a time - a
+		// second guard, on any view of the same connection, is a nested begin, refused and logged. Another
+		// connection's guard is independent. commit() or destruction rolls back.
 		class transaction
 		{
 		public:
@@ -168,6 +217,12 @@ namespace hb::shared::db
 
 		// A statement prepared on the live connection, or nullptr after logging why not.
 		[[nodiscard]] std::unique_ptr<schemata::driver::Statement> prepare(const std::string& sql);
+
+		// Binds every field of the maps to `statement`, in order; false after logging and recording the
+		// failure (invalid: nothing was sent). Defined in database.cpp, its only user.
+		template <class... maps>
+		[[nodiscard]] bool bind(schemata::driver::Statement& statement, const std::string& table,
+		                        const maps&... values);
 
 		connection& m_owner;
 		schema_kind m_kind = schema_kind::world;

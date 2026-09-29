@@ -30,6 +30,38 @@ namespace hb::server::login
 	// unseeded vs. 2829 seeded, dev-changelog.md) - reported rather than served silently.
 	constexpr std::size_t cache_suspiciously_small_bytes = 64;
 
+	// What one pass of the login loop spent per phase, in seconds, for the loop hitch warning.
+	struct loop_phase_seconds
+	{
+		double world_poll = 0.0;     // settling the world link and routing its replies
+		double clients = 0.0;        // accepts, reads, request handling (accounts, PBKDF2), flushes
+		double world_work = 0.0;     // enter-game and delete requests waiting on the world server
+		double cache_recheck = 0.0;  // the char-select cache's sliced recheck (database reads, hashing)
+		double world_flush = 0.0;    // the link's one coalesced send
+
+		[[nodiscard]] double total() const
+		{
+			return world_poll + clients + world_work + cache_recheck + world_flush;
+		}
+	};
+
+	// Reads the time since its last take() (or construction) and restarts, so consecutive phases of one pass
+	// are timed with one call each.
+	class lap_timer
+	{
+	public:
+		[[nodiscard]] double take()
+		{
+			const auto now = std::chrono::steady_clock::now();
+			const double elapsed = std::chrono::duration<double>(now - m_last).count();
+			m_last = now;
+			return elapsed;
+		}
+
+	private:
+		std::chrono::steady_clock::time_point m_last = std::chrono::steady_clock::now();
+	};
+
 	// One login-port connection. `id` is the only safe way to name a client across ticks - the session
 	// vector reallocates and disconnects erase, so a pointer or iterator does not survive a tick.
 	struct login_client_session
