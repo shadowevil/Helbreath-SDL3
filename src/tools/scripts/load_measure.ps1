@@ -6,7 +6,8 @@
 # start point, so the bots stand together - the crowded case, where every step is broadcast to everyone.
 # load_probe logs the spawn spread so that is checked, not assumed. Per run this records the probe and
 # step round trips, the messages the bots received per second, the world server's CPU over each phase and
-# its tick-hitch warnings; the ladder is written to build/loadtest/results-<config>.txt (+ .csv).
+# its tick-hitch warnings; the ladder is written to build/loadtest_results/results-[<label>-]<config>.txt
+# (+ .csv), outside build/loadtest so -Fresh keeps earlier runs.
 #
 # The login server always runs Release: its PBKDF2 path is not what is measured, and a Debug one makes a
 # large ramp crawl. The WORLD server's configuration is the variable - measure both
@@ -36,11 +37,15 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 $buildBin = Join-Path $repoRoot 'build\bin\x64'
 $world = if ($WorldExe) { (Resolve-Path $WorldExe).Path } else { Join-Path $buildBin ('{0}\worldserver.exe' -f $WorldConfiguration.ToLower()) }
-$runLabel = if ($Label) { $Label } else { $WorldConfiguration }
+$runLabel = if ($Label) { "$Label ($WorldConfiguration)" } else { $WorldConfiguration }
+# the configuration is always in the file name, so a Release and a Debug run under one label never collide
+$resultsStem = if ($Label) { "$Label-$WorldConfiguration" } else { $WorldConfiguration }
 $login = Join-Path $buildBin 'release\loginserver.exe'
 $probe = Join-Path $buildBin 'debug\load_probe.exe'
 $migrator = Join-Path $buildBin 'debug\worldserver.exe'
 $testDir = Join-Path $repoRoot 'build\loadtest'
+# outside $testDir, so -Fresh never wipes an earlier run's results
+$resultsDir = Join-Path $repoRoot 'build\loadtest_results'
 
 # PORTS THAT MISS THE DEV PAIR (18100 / 18201 / 18301) AND handoff_verify (18194 / 18294 / 18394), so this
 # runs beside either. A test that silently retargets the live servers is worse than one that fails (bug 0011).
@@ -266,8 +271,9 @@ foreach ($row in $rows) {
 }
 $lines = @("world server: $runLabel (ms round trips; world_cpu = percent of one core; loop_mean = the probe's own worst mean pass, its measurement floor)") + $lines
 $lines | ForEach-Object { Write-Output $_ }
-$config = $runLabel.ToLower()
-Set-Content (Join-Path $testDir "results-$config.txt") $lines -Encoding utf8
-$rows | Export-Csv (Join-Path $testDir "results-$config.csv") -NoTypeInformation -Encoding utf8
-Write-Output "results: $(Join-Path $testDir "results-$config.txt")"
+New-Item -ItemType Directory -Force $resultsDir | Out-Null
+$resultsName = $resultsStem.ToLower()
+Set-Content (Join-Path $resultsDir "results-$resultsName.txt") $lines -Encoding utf8
+$rows | Export-Csv (Join-Path $resultsDir "results-$resultsName.csv") -NoTypeInformation -Encoding utf8
+Write-Output "results: $(Join-Path $resultsDir "results-$resultsName.txt")"
 exit 0

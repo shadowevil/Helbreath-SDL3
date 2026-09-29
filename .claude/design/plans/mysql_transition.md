@@ -538,7 +538,7 @@ _DONE 2026-09-29: `max_length` on every key text column (sizes per C2a; the fixe
 name 10 / email 50, so no packet change), `nocase` -> `utf8mb4_0900_as_ci`, the identity CHECKs dropped,
 `character_position` / `world_clock_state` plain keys, the buyback index reordered. `mysql_model_problems()`
 runs in the world self-test. Applied live: world.db 0 statements (hash `43078150...` unchanged), gamedata the
-one index rebuilt. SQLite load baseline for the P4 gate: `build/loadtest/results-*.txt`, label `p3_sqlite`._
+one index rebuilt. SQLite load baseline for the P4 gate: `build/loadtest_results/results-p3_sqlite-{release,debug}.txt`._
 
 **P4 - the switch (sql, server, PM).**
 - C2 (both contracts at once): X1-X13 with their ON DELETE; the facade API (`connection`, `attach`, schema

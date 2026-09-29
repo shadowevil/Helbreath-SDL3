@@ -139,7 +139,7 @@ Traps it has already caught:
 ### Results, 2026-09-15: the world loop's timer fix, before and after
 
 "Before" is commit 6cb594a; "after" adds `precise_sleep_until`. Walking crowd; the clock-probe round trip p50 /
-p99 in ms and world CPU as a percent of one core. Full tables: `build/loadtest/results-<label>.txt` (gitignored,
+p99 in ms and world CPU as a percent of one core. Full tables: `build/loadtest_results/results-<label>-<config>.txt` (gitignored,
 regenerable with the command above).
 
 | bots | Release before | Release after | CPU before -> after | Debug before | Debug after | CPU before -> after |
