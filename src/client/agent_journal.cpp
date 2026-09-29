@@ -213,6 +213,13 @@ namespace hb::client
 		m_frame.fetch_add(1, std::memory_order_relaxed);
 	}
 
+	std::uint64_t agent_journal::elapsed_ms() const
+	{
+		const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+			std::chrono::steady_clock::now() - m_started_at);
+		return static_cast<std::uint64_t>(elapsed.count());
+	}
+
 	void agent_journal::note_evicted(const journal_event& evicted)
 	{
 		if (evicted.seq >= m_read_cursor)
@@ -227,8 +234,7 @@ namespace hb::client
 		{
 			return;  // re-checked under no lock: journal_record already tested it, direct callers may not have
 		}
-		const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-			std::chrono::steady_clock::now() - m_started_at);
+		const std::uint64_t elapsed = elapsed_ms();
 		const auto frame_now = m_frame.load(std::memory_order_relaxed);
 		try
 		{
@@ -248,7 +254,7 @@ namespace hb::client
 			const std::size_t slot = (m_head + m_size) % capacity;
 			journal_event& target = m_ring[slot];
 			target.seq = m_next_seq++;
-			target.t_ms = static_cast<std::uint64_t>(elapsed.count());
+			target.t_ms = elapsed;
 			target.frame = frame_now;
 			target.channel = channel;
 			target.type.assign(type);
@@ -329,6 +335,42 @@ namespace hb::client
 			last_copied = candidate.seq;
 		}
 		return m_next_seq;
+	}
+
+	agent_journal::query_result agent_journal::query(const journal_window& window, std::size_t max_events,
+	                                                 const journal_selector& selector,
+	                                                 std::vector<journal_event>& out) const
+	{
+		query_result result;
+		result.now_ms = elapsed_ms();
+		const std::lock_guard<std::mutex> guard(m_mutex);
+		const std::size_t capacity = m_ring.size();
+		result.newest_seq = m_next_seq - 1;
+		result.oldest_seq_retained = m_size > 0 ? m_ring[m_head].seq : m_next_seq;
+		result.oldest_t_ms_retained = m_size > 0 ? m_ring[m_head].t_ms : result.now_ms;
+		// newest -> oldest, so the first max_events admitted ARE the newest ones
+		for (std::size_t back = 0; back < m_size; ++back)
+		{
+			const journal_event& candidate = m_ring[(m_head + m_size - 1 - back) % capacity];
+			if (window.after_seq && candidate.seq <= *window.after_seq)
+			{
+				break;  // seq only falls from here, so nothing further can be admitted
+			}
+			// t_ms is only NEARLY monotonic (an append reads the clock before taking the lock), so the time
+			// bounds skip rather than stop the walk
+			if (!window.admits(candidate) || !selector.matches(candidate.channel, candidate.type))
+			{
+				continue;
+			}
+			if (out.size() >= max_events)
+			{
+				result.more_older = true;
+				result.older_before_seq = out.back().seq;
+				break;
+			}
+			out.push_back(candidate);
+		}
+		return result;
 	}
 
 	std::uint64_t agent_journal::next_seq() const

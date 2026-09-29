@@ -54,7 +54,7 @@ batch/injection harnesses; any new testing capability hangs off the bridge rathe
 | `hb_wait` `{ms}` | let an animation/transition settle (server-side sleep) |
 | `hb_batch` `{steps:[{tool,arguments}]}` | run a SEQUENCE in one call; stops at the first failure |
 | `hb_wait_for` `{conditions,timeout_ms,since?}` | block until the game says it is ready, instead of guessing a sleep |
-| `hb_journal_drain` `{since?,max?,channels?}` | read recorded events since a cursor |
+| `hb_journal_drain` `{channels?,types?,exclude_types?,max?,from_ms?,to_ms?,after_seq?,before_seq?}` | read the event log newest-first: live with no window, history with one; consumes nothing |
 | `hb_journal_config` `{channels?,capacity?}` | enable/disable event classes, resize the ring |
 | `hb_subscribe` `{enabled,channels?,filter?,exclude?}` | choose what reaches you while streaming |
 | `hb_stream` `{enabled}` | live event notifications on/off |
@@ -151,7 +151,7 @@ without screenshotting and guessing.
 matches by **dotted-segment prefix**, so `net` takes `net.packet` and both `net` diagnostics, while
 `stat` matches nothing (it is not a whole segment of `state.player`).
 `['client.errors','net.errors']` is a standing watch on everything that goes wrong.
-`chat.message` and `net.warnings` are declared but silent - there is no chat system yet - and packet
+`net.warnings` is declared but silent, and packet
 events cover the WORLD socket only, so login and character-select traffic never appears.
 
 **The row shape.** `{seq, t_ms, frame, channel, type, data}`. A run of CONSECUTIVE events with
@@ -164,25 +164,25 @@ drain of a repetitive scene measured 17,195 -> 296 characters once collapsed.
 sequence, so a run's seqs are not contiguous: a 104-event footstep run spanned seq 751..1263.
 `seq_last - seq + 1` would say 513. Always read `count`.
 
-Three things that have cost real time:
+**Reading is live-first and consumes nothing** (user design, 2026-09-28: "we want to always see
+the newest event, specifying a time frame would scope us to the history, removing the specified
+timeframe would return us back to the live"). `hb_journal_drain` sends the client's `journal_query`:
 
-- **`max` counts RAW events, not rows**, so paging and the cursor mean exactly what they did before
-  coalescing existed. A `max:5` page returns 5 raw events however few rows that is.
-- **A FILTERED drain consumes the cursor for the channels it excluded** - deliberately, since "it
-  asked not to see them". So you cannot come back for a different channel over the same window.
-  Decide the channel set before you drain, or drain unfiltered and filter your side. Note `dropped`
-  will not flag this: `dropped` counts EVICTIONS from the ring. Truncation has its own `truncated`
-  field.
-- **Once streaming is on, this server drains in the background on the SAME cursor.** The pump polls
-  every `JOURNAL_POLL_SECONDS` (0.25s) and folds manual drains in via `note_external_drain`; without
-  that fold the two "fight over the same cursor and each sees half the events". **The pump only
-  starts once a host subscribes** (`hb_subscribe` / `hb_stream`, or setting a log level) - a session
-  that never enables streaming has no pump at all and its manual drains are a private stream. Know
-  which case you are in before attributing missing events to the pump.
+- **No window = live.** The newest `max` matching events (client default 200), NEWEST FIRST, headed
+  `live (newest first), now t=...ms - newest_seq N`.
+- **A window = history.** `from_ms` / `to_ms` (journal ms) and/or `after_seq` / `before_seq`, newest
+  first within it, headed `history window ... - omit from/to to return to live`. Page older with the
+  reply's `older_before_seq` as `before_seq`.
+- **What did my action produce:** note the header's `newest_seq`, act, then read with `after_seq` set
+  to it - or `hb_wait_for` the event itself.
+- `max` counts RAW events, not rows. A read never moves a cursor or clears the eviction count, so any
+  number of reads, filtered any way, cannot hide an event from the next one.
 
-**`hb_journal_config` cannot be used as a pure read** - called with no arguments it errors rather
-than returning the current config, so there is no way to list channels from the bridge. The channel
-list lives in `src/client/agent_journal.h`.
+The consuming `journal_drain` wire command survives for ONE caller: the streaming pump
+(`hb_stream` / `hb_subscribe`, polling every `JOURNAL_POLL_SECONDS`), which owns a private cursor.
+Nothing folds into it any more.
+
+**`hb_journal_config` with no arguments is a read-back** of the resolved channel map.
 
 ## Known limitations (and how to work around them)
 

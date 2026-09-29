@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -149,6 +150,10 @@ namespace hb::client
 	// unchanged - only the text handed back is denser.
 	constexpr std::size_t journal_default_drain_max = 1000;
 
+	// How many RAW events one QUERY returns when the caller names no limit. The live view is a screenful
+	// of the newest events, not a transcript; older history is paged with more_older / older_before_seq.
+	constexpr std::size_t journal_default_query_max = 200;
+
 	// Does a drain OWN the read accounting it touches, or is it only looking?
 	//
 	// The dropped counter is a ONE-SHOT warning: whoever reads it clears it, and the next reader is told
@@ -225,6 +230,41 @@ namespace hb::client
 		}
 	};
 
+	// The slice of history ONE query reads. Every bound is optional and independent; with none of them the
+	// query is the LIVE view (the newest events). The time bounds are journal ms (an event's t_ms) and
+	// inclusive; the seq bounds are exclusive, so the newest_seq noted before an action is the after_seq
+	// that returns exactly what the action produced, and the older_before_seq of one page is the
+	// before_seq of the next.
+	struct journal_window
+	{
+		std::optional<std::uint64_t> from_ms;
+		std::optional<std::uint64_t> to_ms;
+		std::optional<std::uint64_t> after_seq;
+		std::optional<std::uint64_t> before_seq;
+
+		[[nodiscard]] bool is_live() const
+		{
+			return !from_ms && !to_ms && !after_seq && !before_seq;
+		}
+
+		[[nodiscard]] bool admits(const journal_event& candidate) const
+		{
+			if (after_seq && candidate.seq <= *after_seq)
+			{
+				return false;
+			}
+			if (before_seq && candidate.seq >= *before_seq)
+			{
+				return false;
+			}
+			if (from_ms && candidate.t_ms < *from_ms)
+			{
+				return false;
+			}
+			return !to_ms || candidate.t_ms <= *to_ms;
+		}
+	};
+
 	// A minimal JSON-object builder for an event's `data`. Escapes what JSON requires, so a log line
 	// carrying quotes or backslashes cannot corrupt a drain reply.
 	class journal_fields
@@ -273,6 +313,18 @@ namespace hb::client
 			bool truncated = false;     // the max was hit: more events are already waiting
 		};
 
+		// What a query reports alongside the events themselves. Nothing here is accounting: a query
+		// owns no cursor, so it has nothing to move and nothing to clear.
+		struct query_result
+		{
+			std::uint64_t now_ms = 0;                // the journal clock when the query ran
+			std::uint64_t newest_seq = 0;            // the newest seq ever recorded (0 before the first event)
+			std::uint64_t oldest_seq_retained = 0;   // the oldest seq still in the ring (next_seq when empty)
+			std::uint64_t oldest_t_ms_retained = 0;  // its t_ms, so a window reaching past the ring is visible
+			bool more_older = false;                 // matching events older than the last one returned exist
+			std::uint64_t older_before_seq = 0;      // pass as before_seq to page older (set when more_older)
+		};
+
 		static agent_journal& get();
 
 		agent_journal(const agent_journal&) = delete;
@@ -313,6 +365,12 @@ namespace hb::client
 		// long-pending wait to a bounded amount of work per frame.
 		std::uint64_t peek(std::uint64_t since, std::size_t max_events, std::vector<journal_event>& out) const;
 
+		// The event-log read: copies the NEWEST max_events retained events that `window` and `selector`
+		// admit into `out`, NEWEST FIRST. Const on purpose - a query never moves the read cursor or clears
+		// the dropped counter, so any number of readers can look without stealing from the drain's pager.
+		query_result query(const journal_window& window, std::size_t max_events, const journal_selector& selector,
+		                   std::vector<journal_event>& out) const;
+
 		// The seq the NEXT appended event will carry - a wait registers this as its scan start, so it
 		// matches only events that arrive after it was registered.
 		[[nodiscard]] std::uint64_t next_seq() const;
@@ -339,6 +397,9 @@ namespace hb::client
 		{
 			return 1u << static_cast<std::uint32_t>(channel);
 		}
+
+		// Milliseconds since the journal came up: the clock every event's t_ms is read from.
+		[[nodiscard]] std::uint64_t elapsed_ms() const;
 
 		// Records the eviction of one event, counting it as dropped when nobody had read it yet.
 		// Caller holds m_mutex.

@@ -387,6 +387,69 @@ namespace hb::client
 			return true;
 		}
 
+		// Reads one OPTIONAL journal-window bound (a t_ms or a seq). Absent or null leaves it unset. Read
+		// signed and floored at zero for the same reason as journal_drain's `since`: a negative read as
+		// unsigned would wrap far past the ring and silently answer "nothing happened".
+		[[nodiscard]] bool read_optional_bound(const json& args, const char* key, std::optional<std::uint64_t>& out,
+		                                       std::string& error)
+		{
+			out.reset();
+			const auto found = args.find(key);
+			if (found == args.end() || found->is_null())
+			{
+				return true;
+			}
+			if (!found->is_number())
+			{
+				error = std::string(key) + " must be a number";
+				return false;
+			}
+			out = static_cast<std::uint64_t>(std::max<std::int64_t>(0, found->get<std::int64_t>()));
+			return true;
+		}
+
+		// The window of a journal_query, read and checked. A bound pair that cannot hold anything is refused
+		// rather than answered with an empty page, which would read as "nothing happened".
+		[[nodiscard]] bool read_journal_window(const json& args, journal_window& out, std::string& error)
+		{
+			if (!read_optional_bound(args, "from_ms", out.from_ms, error) ||
+			    !read_optional_bound(args, "to_ms", out.to_ms, error) ||
+			    !read_optional_bound(args, "after_seq", out.after_seq, error) ||
+			    !read_optional_bound(args, "before_seq", out.before_seq, error))
+			{
+				return false;
+			}
+			if (out.from_ms && out.to_ms && *out.from_ms > *out.to_ms)
+			{
+				error = "from_ms must not be later than to_ms";
+				return false;
+			}
+			if (out.after_seq && out.before_seq && *out.after_seq >= *out.before_seq)
+			{
+				error = "after_seq must be below before_seq";
+				return false;
+			}
+			return true;
+		}
+
+		// Echoes the bounds a query actually applied, so a reply always says which slice it is.
+		[[nodiscard]] json journal_window_json(const journal_window& window)
+		{
+			json echoed = json::object();
+			const auto echo = [&echoed](const char* key, const std::optional<std::uint64_t>& bound)
+			{
+				if (bound)
+				{
+					echoed[key] = *bound;
+				}
+			};
+			echo("from_ms", window.from_ms);
+			echo("to_ms", window.to_ms);
+			echo("after_seq", window.after_seq);
+			echo("before_seq", window.before_seq);
+			return echoed;
+		}
+
 		// Resolves a request's (x,y). "space":"window"/"output"/"screenshot" means the coords are OUTPUT-PIXEL
 		// positions read off a screenshot; they go through output_to_logical (NOT window_to_logical) so they map
 		// correctly even when output pixels != window points - the norm under high-DPI (the window is created
@@ -966,6 +1029,10 @@ namespace hb::client
 		{
 			run_journal_drain(args, result, error);
 		}
+		else if (cmd == "journal_query")
+		{
+			run_journal_query(args, result, error);
+		}
 		else if (cmd == "journal_config")
 		{
 			run_journal_config(args, result, error);
@@ -1022,6 +1089,44 @@ namespace hb::client
 		// concludes the events never happened - which is exactly how a working coalescer reads as a
 		// missing one. Stating both numbers makes the collapse impossible to miss.
 		result["raw"] = drained.size();
+		result["events"] = std::move(events);
+	}
+
+	void agent_bridge::run_journal_query(const json& args, json& result, std::string& error)
+	{
+		journal_selector selector;
+		journal_window window;
+		std::int64_t requested_max = static_cast<std::int64_t>(journal_default_query_max);
+		if (!read_journal_selector(args, selector, error) || !read_journal_window(args, window, error) ||
+		    !read_arg(args, "max", static_cast<std::int64_t>(journal_default_query_max), requested_max, error))
+		{
+			return;
+		}
+		const auto max_events = static_cast<std::size_t>(
+			std::clamp<std::int64_t>(requested_max, 1, static_cast<std::int64_t>(journal_max_capacity)));
+
+		std::vector<journal_event> newest_first;
+		const agent_journal::query_result query =
+			agent_journal::get().query(window, max_events, selector, newest_first);
+
+		// Runs collapse exactly as a drain's do, and a collapsed row keeps the drain meaning (seq is the
+		// run's OLDEST event, seq_last its newest), so the rows are built oldest-first and then flipped.
+		std::ranges::reverse(newest_first);
+		json events = journal_events_json(newest_first);
+		std::reverse(events.begin(), events.end());
+
+		result["live"] = window.is_live();
+		result["window"] = journal_window_json(window);
+		result["now_ms"] = query.now_ms;
+		result["newest_seq"] = query.newest_seq;
+		result["oldest_seq_retained"] = query.oldest_seq_retained;
+		result["oldest_t_ms_retained"] = query.oldest_t_ms_retained;
+		result["more_older"] = query.more_older;
+		if (query.more_older)
+		{
+			result["older_before_seq"] = query.older_before_seq;
+		}
+		result["raw"] = newest_first.size();
 		result["events"] = std::move(events);
 	}
 

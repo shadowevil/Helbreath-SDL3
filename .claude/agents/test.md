@@ -107,12 +107,10 @@ This is the whole job, so it is spelled out.
   - **Drag works** through `hb_mouse_down` / `hb_mouse_move` / `hb_mouse_up`, which hold the button,
     so the BAG window's mid-drag item tooltip is reachable (measured 2026-09-28). A plain `click` is
     still atomic.
-  - **A truncated drain is HISTORY, not now.** A drain without `since` that says MORE PENDING moves
-    the cursor only to its last returned event (`agent_journal.cpp:295`). World heartbeats arrive
-    about once a second, so repeated `max:10-20` drains fall minutes behind live. On 2026-09-28 that
-    produced a false "clicks land 2-7 minutes late". Real click-to-packet latency measured ~0.02 s.
-    Judge an action only with `hb_wait_for` on its `packet_out`, or by draining with the `since`
-    noted before the action (playbook sect. 3b).
+  - **The journal reads LIVE, newest first** (`hb_journal_drain` with no window), and a read consumes
+    nothing. Judge an action by noting the header's `newest_seq` before it and reading `after_seq`
+    after, or with `hb_wait_for` on its `packet_out` (playbook sect. 3b). The old cursor drain once
+    produced a false "clicks land 2-7 minutes late"; real click-to-packet latency is ~0.02 s.
   - Anything audible cannot be heard. You can verify the trigger path in the log; the user judges
     how it sounds.
 - **Measure before concluding.** Timestamps, pixel positions, row counts, byte sizes. A number in a

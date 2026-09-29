@@ -98,8 +98,11 @@ namespace hb::client
 		bool run_command(const std::string& cmd, const nlohmann::json& request, const nlohmann::json& args,
 		                 game& active_game, renderer& target, nlohmann::json& result, std::string& error);
 
-		// journal_drain / journal_config: fill `result`, or set `error` on a bad request.
+		// journal_drain / journal_query / journal_config: fill `result`, or set `error` on a bad request.
+		// journal_drain is the CONSUMING pager the MCP streaming pump runs on; journal_query is the
+		// non-consuming event-log read (newest first, live unless a window is given) everything else uses.
 		void run_journal_drain(const nlohmann::json& args, nlohmann::json& result, std::string& error);
+		void run_journal_query(const nlohmann::json& args, nlohmann::json& result, std::string& error);
 		void run_journal_config(const nlohmann::json& args, nlohmann::json& result, std::string& error);
 		// wait_for: true when the wait was registered and no reply is owed yet; false when the request was
 		// rejected outright (`error` says why) and the caller must answer now.

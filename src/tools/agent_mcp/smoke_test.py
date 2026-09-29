@@ -1,5 +1,5 @@
 """Smoke test for agent_mcp.py: the MCP handshake, the channel matcher, the grep filter, and a
-full journal_drain / wait_for round trip against a FAKE bridge standing in for the client.
+full journal_query / wait_for round trip against a FAKE bridge standing in for the client.
 
 The point of the fake bridge is that this runs with NO game running and no dev servers, so the
 server's own plumbing - capabilities, tool schemas, reply demultiplexing, rendering, the dropped
@@ -75,7 +75,8 @@ check("an observational channel maps to info",
       agent_mcp.journal_pump._level_for({"channel": "audio.sound"}) == "info")
 
 print("subscription filtering")
-pump = agent_mcp.journal_pump()
+# No bridge: set_subscription and _passes never touch it, and the thread only starts on subscribe.
+pump = agent_mcp.journal_pump(None, "smoke")
 pump.set_subscription(["client"], None, None)
 check("channel selection keeps client.warnings", pump._passes(event))
 check("channel selection drops ui.window",
@@ -128,14 +129,16 @@ class fake_bridge(threading.Thread):
         rid = request.get("id")
         if cmd == "ping":
             return {"id": rid, "ok": True, "result": {"build": "0.0.1-alpha:TEST"}}
-        if cmd == "journal_drain":
+        if cmd == "journal_query":
             return {"id": rid, "ok": True, "result": {
-                "cursor": 42, "dropped": 3, "events": [
-                    {"seq": 40, "t_ms": 1000, "frame": 10, "channel": "audio.sound",
-                     "type": "sound_play", "data": {"id": "char_footstep_run", "source": 8}},
+                "live": True, "window": {}, "now_ms": 1200, "newest_seq": 41,
+                "oldest_seq_retained": 1, "oldest_t_ms_retained": 0,
+                "more_older": True, "older_before_seq": 40, "raw": 2, "events": [
                     {"seq": 41, "t_ms": 1150, "frame": 19, "channel": "client.warnings",
                      "type": "sound_refused",
                      "data": {"id": "char_footstep_run", "source": 8, "reason": "per_source_cap"}},
+                    {"seq": 40, "t_ms": 1000, "frame": 10, "channel": "audio.sound",
+                     "type": "sound_play", "data": {"id": "char_footstep_run", "source": 8}},
                 ]}}
         if cmd == "wait_for":
             conditions = (request.get("args") or {}).get("conditions") or []
@@ -220,8 +223,12 @@ drain = rpc("tools/call", {"name": "hb_journal_drain", "arguments": {}})
 text = drain["result"]["content"][0]["text"]
 check("drain renders one line per event", "client.warnings/sound_refused" in text, text)
 check("drain shows the real inter-event interval", "1000ms" in text and "1150ms" in text, text)
-check("drain WARNS loudly about dropped events",
-      "WARNING" in text and "INCOMPLETE" in text, text)
+check("drain is headed as the live view", "live (newest first), now t=1200ms" in text, text)
+check("drain puts the NEWEST event at the top",
+      text.index("sound_refused") < text.index("sound_play"), text)
+check("drain says how to page older", "before_seq=40" in text, text)
+sent = [r for r in bridge.seen if r["cmd"] == "journal_query"]
+check("drain sends the non-consuming journal_query", bool(sent), [r["cmd"] for r in bridge.seen])
 
 wait = rpc("tools/call", {"name": "hb_wait_for",
                           "arguments": {"conditions": [{"channel": "client.errors"}],

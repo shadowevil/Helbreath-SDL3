@@ -234,47 +234,24 @@ Using it:
 The event ring. The design record is `.claude/design/plans/completed/agent_bridge_streaming.md`; what follows is only
 what has actually bitten someone. All of it was measured 2026-09-03.
 
-- **A FILTERED drain consumes the cursor for the channels it filtered OUT.** This is the one that
-  looks like data loss and is not. `drain` walks oldest -> newest and returns the OLDEST `max`
-  matching events; when it truncates it sets `truncated: true` and rewinds the cursor to
-  `last_returned + 1`, so nothing matching your selector is ever skipped
-  (`agent_journal.cpp:289-300`). But an UNtruncated drain sets `cursor = m_next_seq` - deliberately
-  consuming the events your channel filter excluded, because "it asked not to see them". Measured:
-  `since:6422, max:5` returned 5 events and advanced the cursor by 381; the other 376 were on
-  channels the caller had filtered out, not events it lost.
-  **The consequence that bites:** after a filtered drain you cannot go back and drain a DIFFERENT
-  channel for that same window - its events are behind the cursor. Decide the channel set for a
-  window before you drain it, or drain unfiltered and filter client-side.
-- **A TRUNCATED drain without `since` is history, never "now".** It moves the cursor only to
-  `last_returned + 1` (`agent_journal.cpp:295`), and world heartbeats (`server_time_*`,
-  `world_clock`) arrive about once a second. So repeated `max:10-20` drains taken 8-30 s apart fall
-  steadily behind. On 2026-09-28 they were 349 s behind, and that produced a false "input lands
-  minutes late". The real click-to-`packet_out` time was 0.01-0.28 s. To judge an action, either
-  `hb_wait_for {channel:"net.packet", type:"packet_out", match:{message:"<name>"}}` for its
-  `packet_out`, or note the cursor before the action and drain with that `since`.
-  **Hunting one packet:** drain `since:0` with `channels:["net.packet"]` only (never a `types`
-  filter) and grep the saved output. Twelve minutes of play is 900-1400+ events of clock heartbeats,
-  so the reply lands in a file anyway. Two incremental type-filtered drains produced a false
-  "`shop_open_request` never fires" on 2026-09-28.
-  Note `dropped` will not flag this: `dropped` counts EVICTIONS. The truncation signal is the
-  separate `truncated` field, which the bridge does return.
-- **ONCE STREAMING IS ON, the MCP server drains behind your back on the same cursor.**
-  `src/tools/agent_mcp/agent_mcp.py` runs a background pump that calls `journal_drain` every
-  `JOURNAL_POLL_SECONDS` (0.25s) and folds any manual drain into its own cursor via
-  `note_external_drain`; without that fold "the pump and an explicit drain fight over the same
-  cursor and each sees half the events". **But the pump only starts once a host has subscribed** -
-  `hb_subscribe` or `hb_stream`, or setting a log level (`agent_mcp.py:272`, thread started in
-  `set_subscription`). A session that never enables streaming has NO pump, and its manual drains are
-  a private stream. Check which world you are in before blaming the pump for missing events - an
-  earlier revision of this bullet asserted the pump always runs, and that sent a tester chasing a
-  red herring.
-- **A drain WITHOUT `since` right after `hb_wait_for` resumes from the WAIT's cursor** (measured
-  2026-09-10, verifying spell sounds). The events that arrived between the previous drain and the
-  wait's match were skipped until an explicit `since` was passed. When checking what an action
-  produced, note the cursor BEFORE the action and drain with that `since` after the wait.
-- **Inside `hb_batch`, a drain without `since` can return 0 events while the cursor still advances**
-  (measured 2026-09-10: the cursor moved 204 -> 271 and 401 -> 721 with nothing returned; replaying the
-  same windows with an explicit `since` recovered 27 and 96 events). In a batch, always pass `since`.
+- **Reading is live-first and consumes nothing** (since 2026-09-28; user design: "we want to always
+  see the newest event, specifying a time frame would scope us to the history, removing the
+  specified timeframe would return us back to the live"). `hb_journal_drain` with no window returns
+  the NEWEST events, newest at the top, headed `live (newest first), now t=...`; `from_ms`/`to_ms` or
+  `after_seq`/`before_seq` scope it to history; omit them to return to live. Nothing is consumed, so
+  filtered reads, reads after `hb_wait_for` and reads inside `hb_batch` can no longer skip anything.
+  That removed five pitfalls this section used to carry, one of which produced a false "input lands
+  2-7 minutes late" on 2026-09-28 (the real click-to-`packet_out` time was 0.01-0.28 s).
+- **To judge an action:** note the header's `newest_seq`, act, then read `after_seq` = that seq
+  (measured: a ground click's `move_request` 31 ms after the noted `now_ms`), or
+  `hb_wait_for {channel:"net.packet", type:"packet_out", match:{message:"<name>"}}`.
+- **Hunting one packet:** read `channels:["net.packet"]` over the window (`from_ms`/`to_ms`) and filter
+  on the nested `message` yourself - `types` matches `packet_in`/`packet_out`, never a message name.
+  World heartbeats (`server_time_*`, `world_clock`) arrive about once a second, so page older with
+  `before_seq` rather than raising `max` past the output cap.
+- **The streaming pump** (`hb_stream` / `hb_subscribe`) still drains with its own private cursor; it
+  starts only once a host subscribes, and manual reads no longer touch it.
+
 - **Sound journal events** (`audio.sound`): `sound_play` (`id`, `source`, `looping`, `positional`,
   `pitch`), `sound_refused` (with a reason), `sound_stop` (`source`, and `reason: restarted` when the cap
   restarted an older copy), `impact_folded` (`id`, `cast` - a simultaneous identical impact that played
@@ -595,7 +572,7 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
 
 ## 8. Test fixtures + direct-wire check
 
-- **The `botprobe` fixtures below are GONE** (measured 2026-09-28): the database rebuild on
+- **The old `botprobe` fixtures are GONE** (measured 2026-09-28): the database rebuild on
   `dev-06-database-tooling` left `player.db` holding only the user's own `ShadowEvil` and a stray
   `testrefac1`. The current test login is account `wave2test` / password `wavetest1`, character
   `Wave2Test` (Warrior preset,
@@ -614,22 +591,13 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   lives on an interior; the town map's spawns are all `interactable=0`. Route from the spawn:
   `default` -> `arefarm` via tiles (80-82,75-76), then `arefarm` -> `bsmith_1f` via (73-75,86-87)
   (`world.db.map_teleports`, which also keys maps by NAME - see the Server DBs bullet).
-- **Login (created via the bridge, persists in `bin/server/data/player.db`):** account `botprobe` /
-  password `botpass1`, characters `Botfighter` (warrior, **traveler**, the kitted one), `Corwin`
-  (**Elvine**), `Isolde` (**Elvine**) and `Sigrun` (**Aresden**). The account is now 4/4 slots - a
-  further test character needs a new account. The three factioned ones were minted by hand
-  (`stage/server/db/dev/player_chat_faction_fixture.sql`) because faction selection is unbuilt and
-  `characters.faction` has no writer in the codebase; two Elvine on purpose, since a lone member of a
-  side can only ever see its own echo, which tests nothing. `Botfighter` is deliberately LEFT a
-  traveler: a factioned character's Escape-recall goes to its home town, which would move it off the
-  `default` map where the practice dummy lives.
-- **Items:** `Botfighter` carries a 9-item inventory kit covering every optional tooltip row -
-  `dagger` x2 (damage + durability), `cape` / `wizard_hat` / `shirt` (defense + equip slot +
-  durability), `meat` x20 and `bread` x20 (use-effect line), `gold` x99605 and `slime_jelly` x50
-  (quantity line). Seeded 2026-09-03 into `player_items` by copying the `probehero` kit, because the
-  character shipped empty and that made every item-facing check unverifiable: no shop NPC is
-  reachable from the town spawn either (`tom`, the only interactable shop keeper, spawns on the
-  `bsmith_*` interiors), so an empty inventory means no way to raise an item tooltip at all.
+- **Faction tests need their own characters, and none exist now.** The pre-rebuild `botprobe`
+  account carried `Corwin` and `Isolde` (Elvine) and `Sigrun` (Aresden), minted by
+  `stage/server/db/dev/player_chat_faction_fixture.sql` because faction selection is unbuilt and
+  `characters.faction` has no writer. That fixture keys on `botprobe` and does nothing today. Two
+  members of one side are needed on purpose - a lone member only ever sees its own echo - and the
+  kitted character stays a traveler, because a factioned Escape-recall leaves the `default` map where
+  the dummy lives.
 - **Attack target:** the `training_dummy` near the town spawn - measured at (141,35) on 2026-09-03 and
   near (138,37) on 2026-09-28. It is the wooden post, not the pale figure beside it (that is you).
 - **A first-character-sensitive behaviour needs that character in its OWN `hb_text` call.** A
@@ -645,10 +613,11 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   `working/.claude-working/raw_wire_client.py` is one, built by reverse-engineering the login ->
   enter_game -> world_enter handshake and the `fixed_string` vs length-prefixed `string` framing out
   of `protocol.cpp`.
-- **Character-select slot order is NOT the order anyone lists the characters in.** It is
-  `Botfighter` slot0 (136,142), `Corwin` slot1 (319,142), `Sigrun` slot2 (502,142), `Isolde` slot3
-  (136,222) - note Sigrun and Isolde are the other way round from every prose list of them. Selecting
-  the wrong character silently gives you the wrong faction, which invalidates a whole routing test.
+- **Character-select slot order is NOT the order anyone lists the characters in.** Read it from
+  `character_select_screen.cpp::entry_rect()` - slot0 (136,142), slot1 (319,142), slot2 (502,142),
+  slot3 (136,222) - and confirm the name on screen before entering: on the old four-character
+  account the third and fourth were the other way round from every prose list, and a wrong pick
+  silently changes the faction, which invalidates a whole routing test.
 - **An extra client is addressed through the MCP tools now, not a hand-rolled socket.** Launch it on
   its own `--agent-bridge-port`, `hb_clients {action:'discover'}`, then pass `client:'c2'` (section
   2a). The MCP server holds one long-lived connection per client. This supersedes the old advice to
