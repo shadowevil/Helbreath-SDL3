@@ -101,3 +101,22 @@ tokenizer (`src/sql/tokens.cpp`): quotes, backticks, `--` / `#` / `/* */` commen
 **R14 - Schema creation with a default collation (plan G6, low).** A way to create the schema if absent and
 state its default collation (ours: `utf8mb4_0900_bin`), or a model-level schema default collation. [Our facade
 runs `CREATE DATABASE IF NOT EXISTS ... COLLATE utf8mb4_0900_bin` before `ensure_schema`.]
+
+## Added 2026-09-29, after the first contract draft (P1)
+
+**R15 - Adding a NOT NULL column to an existing table (medium).** For a NOT NULL column with no default added
+to an existing table, the differ emits `ALTER TABLE ... ADD COLUMN ... NOT NULL` (measured on rc.5 SQLite:
+"Cannot add a NOT NULL column with default value NULL", refused whether or not the table has rows). It
+surfaces mid-`ensure_schema` at execute time, not at diff time. Ask: report it at diff time as "needs a
+DEFAULT or a backfill", or take the table-rebuild path where that works (an empty table). [We add such
+columns offline, nullable, fill them, then let the rebuild tighten them.]
+
+**R16 - Reshaping a table whose rows must survive (medium, needed before MySQL).** Replacing a column by a
+new one computed from existing rows (our case: `map_name` TEXT -> `map_id` INTEGER NOT NULL, filled by a join
+to another table) has no supported path: the schema pass either refuses it as destructive or fails on R15,
+and our data migrations run after the schema pass. On SQLite we carry the rows offline with a script before
+boot; on MySQL there is no offline file to carry. Ask: a documented expand-backfill-contract step inside
+`ensure_schema` - add the new column nullable, run a model-declared backfill statement, then apply NOT NULL /
+the key and drop the old column - atomic where the engine allows, refused by name if the backfill leaves a
+NULL. If the intended answer is instead "run a pre-schema data migration", say so and we will change our
+open order to match.
