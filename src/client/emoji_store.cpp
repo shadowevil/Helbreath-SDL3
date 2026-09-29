@@ -78,10 +78,22 @@ namespace hb::client::emoji_store
 			for (const char character : text)
 			{
 				int digit = 0;
-				if (character >= '0' && character <= '9') { digit = character - '0'; }
-				else if (character >= 'A' && character <= 'F') { digit = character - 'A' + 10; }
-				else if (character >= 'a' && character <= 'f') { digit = character - 'a' + 10; }
-				else { return false; }
+				if (character >= '0' && character <= '9')
+				{
+					digit = character - '0';
+				}
+				else if (character >= 'A' && character <= 'F')
+				{
+					digit = character - 'A' + 10;
+				}
+				else if (character >= 'a' && character <= 'f')
+				{
+					digit = character - 'a' + 10;
+				}
+				else
+				{
+					return false;
+				}
 				value = value * 16 + digit;
 			}
 			if (value <= 0 || value > max_codepoint)

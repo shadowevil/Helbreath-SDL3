@@ -50,11 +50,16 @@ namespace hb::shared::game
 	// unrecognized. Used by the debug selector and by anything that reads a holiday from text/config.
 	constexpr holiday holiday_from_tag(std::string_view tag)
 	{
-		if (tag == "christmas") return holiday::christmas;
-		if (tag == "easter") return holiday::easter;
-		if (tag == "halloween") return holiday::halloween;
-		if (tag == "carnival") return holiday::carnival;
-		if (tag == "day_of_dead") return holiday::day_of_dead;
+		if (tag == "christmas")
+			return holiday::christmas;
+		if (tag == "easter")
+			return holiday::easter;
+		if (tag == "halloween")
+			return holiday::halloween;
+		if (tag == "carnival")
+			return holiday::carnival;
+		if (tag == "day_of_dead")
+			return holiday::day_of_dead;
 		return holiday::none;
 	}
 

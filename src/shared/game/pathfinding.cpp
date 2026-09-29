@@ -56,7 +56,8 @@ namespace hb::shared::game
 		{
 			[[nodiscard]] bool operator()(const open_node& a, const open_node& b) const
 			{
-				if (a.f != b.f) return a.f > b.f;
+				if (a.f != b.f)
+					return a.f > b.f;
 				return a.g < b.g;
 			}
 		};

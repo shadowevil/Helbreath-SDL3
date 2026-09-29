@@ -101,13 +101,15 @@ namespace hb::shared::game
 
 		[[nodiscard]] bool is_blocked(int x, int y) const
 		{
-			if (!in_bounds(x, y)) return true;
+			if (!in_bounds(x, y))
+				return true;
 			return (attributes[index(x, y)] & map_flags::blocked) != 0;
 		}
 
 		[[nodiscard]] bool is_water(int x, int y) const
 		{
-			if (!in_bounds(x, y)) return false;
+			if (!in_bounds(x, y))
+				return false;
 			return (attributes[index(x, y)] & map_flags::water) != 0;
 		}
 
@@ -116,7 +118,8 @@ namespace hb::shared::game
 		// is no-damage as a zero-damage swing (the animation still plays).
 		[[nodiscard]] bool is_nodamage(int x, int y) const
 		{
-			if (!in_bounds(x, y)) return false;
+			if (!in_bounds(x, y))
+				return false;
 			return (attributes[index(x, y)] & map_flags::nodamage) != 0;
 		}
 

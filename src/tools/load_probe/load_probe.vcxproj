@@ -44,6 +44,10 @@
     <ClCompile Include="main.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="load_probe.h" />
+    <ClInclude Include="occupancy_grid.h" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="$(SolutionDir)src\shared\shared.vcxproj">
       <Project>{F47D4391-11D8-4A45-A270-10C1DF3E503C}</Project>
     </ProjectReference>

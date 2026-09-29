@@ -734,8 +734,14 @@ namespace hb::client
 		// on the bottom or right row is still fully readable rather than clipped
 		int box_x = mouse_x + hint_cursor_offset;
 		int box_y = mouse_y + hint_cursor_offset;
-		if (box_x > x_range.high) box_x = mouse_x - box_w - hint_cursor_offset / 2;
-		if (box_y > y_range.high) box_y = mouse_y - box_h - hint_cursor_offset / 2;
+		if (box_x > x_range.high)
+		{
+			box_x = mouse_x - box_w - hint_cursor_offset / 2;
+		}
+		if (box_y > y_range.high)
+		{
+			box_y = mouse_y - box_h - hint_cursor_offset / 2;
+		}
 		box_x = std::clamp(box_x, x_range.low, x_range.high);
 		box_y = std::clamp(box_y, y_range.low, y_range.high);
 

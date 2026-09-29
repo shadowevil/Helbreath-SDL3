@@ -1,46 +1,12 @@
-// load_probe - N headless protocol clients against running login + world servers, measuring what a
-// player feels as the population grows: the round trip of the server clock probe (the one the Settings
-// System tab shows as ping) and of a movement step. The entire body is gated behind DEF_CLAUDE_TESTING
-// (binding rule: no test/automation capability in release builds); the SERVERS it measures may be
-// either configuration.
-//
-// Flow:
-//   1. LOGIN - every bot logs in through the login server (account + character are created on first use and
-//      reused after) and claims its world ticket.
-//   2. SPREAD - the bots wander into a CROWD: a disk around their mean spawn position sized so about half its
-//      tiles hold a bot. Every step goes only to a tile the tool knows is free, claimed first in a shared
-//      occupancy grid, so no two bots ever head for the same tile; a bot outside the disk prefers steps back
-//      toward the centre. It ends once no tile holds two bots and the crowd has had time to settle.
-//   3. SETTLE - a short pause with nothing sent, so the last in-flight steps are answered.
-//   4. IDLE - clock probes only.
-//   5. WALK - the same free-tile wander, plus probes. Steps are accepted and every one is broadcast to every
-//      bot in view.
-// Why no simpler walk: the first ladder stepped each bot east and west from a spawn where the server had
-// stacked them 38 to a tile, and 99.6% of 1000 bots' steps were refused - it timed the refusal path, not a
-// crowd. The second gave every bot a fixed home tile to walk to; crossing a crowd to a PARTICULAR tile
-// gridlocks, and only 148 of 500 got there in three minutes. A bot that only ever needs SOME free tile
-// cannot gridlock.
-// Each measured phase logs one RESULT line; the spread logs how many bots each bot can see, so "near each
-// other" is measured, not assumed.
-//
-//   load_probe --login-port <p> [--bots <n>] [--idle-seconds <s>] [--walk-seconds <s>]
-//              [--spread-seconds <s>] [--map-dir <dir>] [--prefix <ab>]
-//
-// The login port has NO default on purpose: a probe that quietly falls back to the dev pair's port walks
-// into the live world (.claude/design/bugs/0011, the same lesson handoff_probe learned).
-//
-// The measuring loop never sleeps. A sleep on Windows is only as fine as the timer resolution (about
-// 15.6 ms unless raised), which would bury the milliseconds this tool exists to measure; it yields
-// instead, and reports its own loop period so the measurement floor is on the record.
-//
-// Bots are served by WORKER THREADS, one per bots_per_thread up to max_worker_threads, each owning its
-// slice from login to the end. One thread polling a thousand sockets takes milliseconds per pass - the
-// size of the thing being measured. Every worker runs the timed phases against the same absolute clock.
+// load_probe - N headless clients against running login + world servers, timing what a player feels as the
+// population grows. The measuring loop never sleeps: a Windows sleep (~15.6 ms) would bury what it measures.
+
+#include "load_probe.h"
+
+#include "occupancy_grid.h"
 
 #include "shared/util/claude_testing.h"
 #include "shared/util/log.h"
-
-#ifdef DEF_CLAUDE_TESTING
 
 #include "shared/game/direction.h"
 #include "shared/game/map_file.h"
@@ -51,275 +17,62 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
-#include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <format>
-#include <latch>
 #include <limits>
 #include <memory>
 #include <numbers>
 #include <optional>
 #include <random>
 #include <string>
+#include <string_view>
+#include <system_error>
 #include <thread>
+#include <utility>
 #include <vector>
 
-namespace
+#ifdef DEF_CLAUDE_TESTING
+
+namespace hb::tools
 {
-
-	using namespace hb::shared::net;
-	using clock_type = std::chrono::steady_clock;
-	using hb::shared::game::direction;
-	using hb::shared::game::map_data;
-
-	constexpr const char* loopback_host = "127.0.0.1";
-	constexpr const char* default_prefix = "lp";
-	constexpr const char* default_map_dir = "maps";
-	constexpr const char* map_extension = ".map";
-	constexpr const char* bot_password = "loadpass";
-	constexpr const char* bot_email = "load@example.test";
-
-	constexpr int default_bot_count = 1;
-	constexpr int max_bot_count = 9999;          // a bot's name carries four digits
-	constexpr std::size_t max_prefix_length = 5; // prefix + 'a' + four digits must fit account_name_size (10)
-	constexpr int max_port = 65535;
-	constexpr double default_idle_seconds = 20.0;
-	constexpr double default_walk_seconds = 20.0;
-	constexpr double default_spread_seconds = 120.0;
-	constexpr int bots_per_thread = 125;
-	constexpr int max_worker_threads = 8;
-
-	constexpr double request_timeout_seconds = 30.0; // a login is a PBKDF2 verify; generous under load
-	constexpr double probe_interval_seconds = 0.5;   // each bot probes the server clock this often
-	constexpr double step_interval_seconds = 0.6;    // each bot steps this often while measured - clear of the cooldown
-	constexpr double spread_step_interval_seconds = 0.4; // forming the crowd is not measured, so it goes a little faster
-	constexpr double reply_timeout_seconds = 5.0;    // a probe or step unanswered by then is counted lost
-	constexpr double settle_seconds = 1.0;           // quiet time between the spread and the first measured phase
-	constexpr double min_spread_seconds = 15.0;      // the crowd keeps relaxing this long even once nothing is stacked
-	constexpr auto spread_poll_interval = std::chrono::milliseconds(500); // the main thread's check on the spread
-
-	// THE CROWD: a disk sized so this fraction of its tiles holds a bot - dense enough that most bots see most
-	// others, loose enough that nearly every bot has a free tile to step to
-	constexpr double crowd_occupancy = 0.5;
-	// the world server's entity interest radius (world_runtime.cpp aoi_radius_tiles, Chebyshev) - mirrored here
-	// only to REPORT how many bots each bot can see; nothing is decided from it
-	constexpr int aoi_radius_tiles = 20;
-	constexpr int direction_count = 8;
-
-	// EVERY INTERVAL IS JITTERED, and the measurement is wrong without it. The server waits between passes in
-	// OS timer quanta (15.625 ms by default on Windows), and 0.5 s is exactly 32 of them - so a fixed cadence
-	// lands every probe at the same point of the server's sleep and reports that one phase as the whole
-	// distribution (first run: p50 11.6 ms idle vs 1.8 ms walking, from alignment alone). Each wait is drawn
-	// from [0.5, 1.5) of its interval instead, so the average rate is unchanged and the phase is sampled evenly.
-	constexpr double jitter_low = 0.5;
-	constexpr double jitter_high = 1.5;
-	constexpr std::uint32_t jitter_seed = 1999;
-
-	// a valid new character: seven stats, each at least the base, summing to character_stat_creation_sum (80)
-	constexpr int stat_major = 12;
-	constexpr int stat_minor = 11;
-
-	constexpr std::size_t reject_reason_count = 10; // move_reject_reason spans 0..9
-	constexpr double fraction_p50 = 0.50;
-	constexpr double fraction_p90 = 0.90;
-	constexpr double fraction_p99 = 0.99;
-	constexpr double fraction_max = 1.0;
-	constexpr double rounding_half = 0.5;
-	constexpr int decimal_base = 10;
-
-	struct settings
+	int load_probe::run(const std::vector<std::string>& arguments)
 	{
-		std::uint16_t login_port = 0;
-		int bot_count = default_bot_count;
-		double idle_seconds = default_idle_seconds;
-		double walk_seconds = default_walk_seconds;
-		double spread_seconds = default_spread_seconds;
-		std::string map_dir = default_map_dir;
-		std::string prefix = default_prefix;
-	};
-
-	// What a bot does on each pass.
-	enum class bot_mode : std::uint8_t
-	{
-		park,   // read and track replies, send nothing
-		spread, // free-tile wander, no probes
-		idle,   // clock probes
-		walk,   // clock probes + free-tile wander
-	};
-
-	// Where the whole run is. Workers poll it; the main thread advances it.
-	enum class run_stage : std::uint8_t
-	{
-		logging_in,
-		spread,
-		settle,
-		measure,
-		abort,
-	};
-
-	// How many bots the tool believes stand on each tile, shared by every worker without a lock. A step is only
-	// sent after try_claim takes its destination from 0 to 1, so two bots can never be sent at one tile.
-	class occupancy_grid
-	{
-	public:
-		explicit occupancy_grid(const map_data& map)
-			: m_map(map),
-			  m_cells(std::make_unique<std::atomic<std::uint16_t>[]>(static_cast<std::size_t>(map.width) *
-			                                                         static_cast<std::size_t>(map.height)))
+		const auto parsed = parse_arguments(arguments);
+		if (!parsed.has_value())
 		{
+			return 1;
 		}
-
-		[[nodiscard]] const map_data& map() const
+		if (!hb::shared::net::tcp_socket::startup())
 		{
-			return m_map;
+			hb::log::error("load: socket startup failed");
+			return 1;
 		}
+		const int code = run_load(*parsed);
+		hb::shared::net::tcp_socket::shutdown();
+		return code;
+	}
 
-		// Takes a passable, empty tile. False when the map blocks it or a bot holds it.
-		bool try_claim(int x, int y)
-		{
-			if (!m_map.is_passable(x, y))
-			{
-				return false;
-			}
-			std::uint16_t expected = 0;
-			return m_cells[m_map.index(x, y)].compare_exchange_strong(expected, 1);
-		}
-
-		void add(int x, int y)
-		{
-			if (m_map.in_bounds(x, y))
-			{
-				m_cells[m_map.index(x, y)].fetch_add(1);
-			}
-		}
-
-		// Removes one bot from a tile, never below zero.
-		void release(int x, int y)
-		{
-			if (!m_map.in_bounds(x, y))
-			{
-				return;
-			}
-			auto& cell = m_cells[m_map.index(x, y)];
-			std::uint16_t current = cell.load();
-			while (current != 0 && !cell.compare_exchange_weak(current, static_cast<std::uint16_t>(current - 1)))
-			{
-			}
-		}
-
-		[[nodiscard]] int count(int x, int y) const
-		{
-			return m_map.in_bounds(x, y) ? static_cast<int>(m_cells[m_map.index(x, y)].load()) : 0;
-		}
-
-	private:
-		const map_data& m_map;
-		std::unique_ptr<std::atomic<std::uint16_t>[]> m_cells;
-	};
-
-	// One request awaiting its answer: a clock probe (token) or a step (sequence).
-	struct pending_reply
-	{
-		bool active = false;
-		std::uint32_t token = 0;
-		clock_type::time_point sent{};
-	};
-
-	struct bot
-	{
-		connection conn;
-		bool alive = true;
-		std::string map_name;
-		int x = 0;
-		int y = 0;
-		int step_x = 0; // destination of the in-flight step (claimed in the grid), adopted on its confirm
-		int step_y = 0;
-		std::uint16_t next_sequence = 0;
-		std::uint32_t next_token = 0;
-		pending_reply probe;
-		pending_reply step;
-		clock_type::time_point next_probe_at{};
-		clock_type::time_point next_step_at{};
-		std::mt19937 jitter{jitter_seed}; // reseeded per bot at each phase, so no two bots share a sequence
-	};
-
-	struct phase_stats
-	{
-		std::vector<double> probe_ms;
-		std::vector<double> step_ms;
-		std::size_t probes_lost = 0;
-		std::size_t steps_lost = 0;
-		std::array<std::size_t, reject_reason_count> rejects{};
-		std::size_t messages_in = 0;
-		double loop_mean_ms = 0.0; // merged: the WORST worker's mean pass
-		double loop_max_ms = 0.0;
-	};
-
-	// Where the timed phases start and end, shared by every worker.
-	struct phase_schedule
-	{
-		clock_type::time_point idle_start{};
-		clock_type::time_point walk_start{};
-		clock_type::time_point end{};
-	};
-
-	// Everything the main thread shares with the workers. Every field a worker reads after a stage change is
-	// written BEFORE `stage` is stored, and a worker only reads it after loading the new stage - so no worker
-	// ever sees one half-written. The grid itself is lock-free and shared from the spread on.
-	struct run_control
-	{
-		explicit run_control(int threads)
-			: logged_in(threads)
-		{
-		}
-
-		std::latch logged_in;
-		std::atomic<run_stage> stage{run_stage::logging_in};
-		occupancy_grid* grid = nullptr;
-		int center_x = 0;
-		int center_y = 0;
-		double crowd_radius = 0.0;
-		clock_type::time_point spread_start{};
-		phase_schedule schedule;
-	};
-
-	struct worker_slice
-	{
-		int first_index = 0;
-		int count = 0;
-		std::vector<bot> bots;
-		phase_stats spread;
-		phase_stats idle;
-		phase_stats walk;
-		long long sum_x = 0;
-		long long sum_y = 0;
-		int min_x = std::numeric_limits<int>::max();
-		int max_x = std::numeric_limits<int>::min();
-		int min_y = std::numeric_limits<int>::max();
-		int max_y = std::numeric_limits<int>::min();
-		bool single_map = true;
-	};
-
-	clock_type::duration seconds_to_duration(double seconds)
+	load_probe::clock_type::duration load_probe::seconds_to_duration(double seconds)
 	{
 		return std::chrono::duration_cast<clock_type::duration>(std::chrono::duration<double>(seconds));
 	}
 
-	double milliseconds_between(clock_type::time_point from, clock_type::time_point to)
+	double load_probe::milliseconds_between(clock_type::time_point from, clock_type::time_point to)
 	{
 		return std::chrono::duration<double, std::milli>(to - from).count();
 	}
 
-	double seconds_between(clock_type::time_point from, clock_type::time_point to)
+	double load_probe::seconds_between(clock_type::time_point from, clock_type::time_point to)
 	{
 		return milliseconds_between(from, to) / std::milli::den;
 	}
 
-	double percentile(std::vector<double> samples, double fraction)
+	double load_probe::percentile(std::vector<double> samples, double fraction)
 	{
 		if (samples.empty())
 		{
@@ -331,9 +84,9 @@ namespace
 		return samples[std::min(index, samples.size() - 1)];
 	}
 
-	std::optional<connection> connect_to(const std::string& host, std::uint16_t port)
+	std::optional<load_probe::connection> load_probe::connect_to(const std::string& host, std::uint16_t port)
 	{
-		tcp_socket socket;
+		hb::shared::net::tcp_socket socket;
 		if (!socket.connect(host, port))
 		{
 			return std::nullopt;
@@ -342,9 +95,8 @@ namespace
 	}
 
 	// Keeps a worker's already-entered bots drained while it logs in more, so a long ramp cannot fill a receive
-	// window and back the server's sends up behind it. Nothing is measured or tracked here - no bot has a step
-	// in flight yet.
-	void drain(std::vector<bot>& bots, std::vector<message>& scratch)
+	// window and back the server's sends up behind it. Nothing is measured here - no step is in flight yet.
+	void load_probe::drain(std::vector<bot>& bots, std::vector<message>& scratch)
 	{
 		for (bot& entered : bots)
 		{
@@ -362,8 +114,8 @@ namespace
 
 	// Sends a request and waits for its typed response, draining the entered bots while it waits.
 	template <typename response_type, typename request_type>
-	std::optional<response_type> request(connection& conn, const request_type& outgoing, std::vector<bot>& entered,
-	                                     std::vector<message>& scratch)
+	std::optional<response_type> load_probe::request(connection& conn, const request_type& outgoing,
+	                                                 std::vector<bot>& entered, std::vector<message>& scratch)
 	{
 		conn.queue_message(outgoing.serialize());
 		const auto deadline = clock_type::now() + seconds_to_duration(request_timeout_seconds);
@@ -393,14 +145,16 @@ namespace
 		return std::nullopt;
 	}
 
-	std::optional<bot> log_in_bot(const settings& run, int index, std::vector<bot>& entered,
-	                              std::vector<message>& scratch)
+	std::optional<load_probe::bot> load_probe::log_in_bot(const settings& run, int index, std::vector<bot>& entered,
+	                                                      std::vector<message>& scratch)
 	{
+		using namespace hb::shared::net;
+
 		const std::string number = std::format("{:04}", index + 1);
 		const std::string account = run.prefix + "a" + number;
 		const std::string character = run.prefix + "c" + number;
 
-		auto login = connect_to(loopback_host, run.login_port);
+		auto login = connect_to(std::string{loopback_host}, run.login_port);
 		if (!login.has_value())
 		{
 			hb::log::error("load: cannot connect to login server at {}:{}", loopback_host, run.login_port);
@@ -421,7 +175,7 @@ namespace
 		}
 
 		const auto login_reply =
-			request<login_response>(*login, login_request{account, bot_password}, entered, scratch);
+			request<login_response>(*login, login_request{account, std::string{bot_password}}, entered, scratch);
 		if (!login_reply.has_value() || login_reply->result != login_result::ok)
 		{
 			hb::log::error("load: login failed for '{}'", account);
@@ -437,7 +191,7 @@ namespace
 			create.password = bot_password;
 			create.name = character;
 			create.look = {}; // all-zero appearance is valid
-			create.stats = {stat_major, stat_major, stat_major, stat_minor, stat_minor, stat_minor, stat_minor};
+			create.stats = new_character_stats;
 			const auto create_reply = request<character_create_response>(*login, create, entered, scratch);
 			if (!create_reply.has_value() || create_reply->result != character_create_result::ok)
 			{
@@ -448,7 +202,7 @@ namespace
 		}
 
 		const auto enter = request<enter_game_response>(
-			*login, enter_game_request{account, bot_password, character}, entered, scratch);
+			*login, enter_game_request{account, std::string{bot_password}, character}, entered, scratch);
 		if (!enter.has_value() || enter->result != enter_game_result::ok)
 		{
 			hb::log::error("load: enter-game denied for '{}' (result {})", character,
@@ -480,9 +234,9 @@ namespace
 		return joined;
 	}
 
-	void queue_step(bot& player, int dx, int dy)
+	void load_probe::queue_step(bot& player, int dx, int dy)
 	{
-		move_request move;
+		hb::shared::net::move_request move;
 		move.sequence = ++player.next_sequence;
 		move.from_x = static_cast<std::int16_t>(player.x);
 		move.from_y = static_cast<std::int16_t>(player.y);
@@ -496,10 +250,9 @@ namespace
 		player.step.token = move.sequence;
 	}
 
-	// Claims a free neighbouring tile for the bot's next step. Inside the crowd's disk the direction is random;
-	// outside it the steps that end nearest the centre are tried first. False when every neighbour is blocked
-	// or taken - the bot simply waits for the next pass.
-	bool claim_free_step(bot& player, run_control& control, int& out_dx, int& out_dy)
+	// Claims a free neighbouring tile for the next step: random inside the crowd's disk, nearest the centre first
+	// outside it. False when every neighbour is blocked or taken - the bot waits for the next pass.
+	bool load_probe::claim_free_step(bot& player, run_control& control, int& out_dx, int& out_dy)
 	{
 		std::array<int, direction_count> order{};
 		for (int facing = 0; facing < direction_count; ++facing)
@@ -517,8 +270,8 @@ namespace
 			std::sort(order.begin(), order.end(),
 			          [&](int a, int b)
 			          {
-				          const auto da = hb::shared::game::direction_delta(static_cast<direction>(a));
-				          const auto db = hb::shared::game::direction_delta(static_cast<direction>(b));
+				          const auto da = hb::shared::game::direction_delta(static_cast<hb::shared::game::direction>(a));
+				          const auto db = hb::shared::game::direction_delta(static_cast<hb::shared::game::direction>(b));
 				          return distance_squared(player.x + da.dx, player.y + da.dy) <
 				                 distance_squared(player.x + db.dx, player.y + db.dy);
 			          });
@@ -529,7 +282,7 @@ namespace
 		}
 		for (int facing : order)
 		{
-			const auto delta = hb::shared::game::direction_delta(static_cast<direction>(facing));
+			const auto delta = hb::shared::game::direction_delta(static_cast<hb::shared::game::direction>(facing));
 			if (control.grid->try_claim(player.x + delta.dx, player.y + delta.dy))
 			{
 				out_dx = delta.dx;
@@ -542,8 +295,11 @@ namespace
 
 	// One pass over one bot: read and time its replies, expire what went unanswered, then send whatever its mode
 	// has due. The send is timestamped immediately before the flush that puts it on the wire.
-	void service_bot(bot& player, bot_mode mode, phase_stats& stats, std::vector<message>& received, run_control& control)
+	void load_probe::service_bot(bot& player, bot_mode mode, phase_stats& stats, std::vector<message>& received,
+	                             run_control& control)
 	{
+		using namespace hb::shared::net;
+
 		received.clear();
 		if (!player.conn.pump_receive(received))
 		{
@@ -670,11 +426,10 @@ namespace
 		}
 	}
 
-	// Readies a worker's bots for a phase starting at `start`. Offsets use each bot's GLOBAL index, so the whole
-	// population spreads its probes and steps evenly across one interval instead of every worker bunching. A step
-	// still in flight is left alone - its reply still has to square the grid.
-	void prepare_phase(std::vector<bot>& bots, int first_index, int total_bots, clock_type::time_point start,
-	                   double step_interval)
+	// Readies a worker's bots for a phase. Offsets use each bot's GLOBAL index so the whole population spreads
+	// evenly across one interval; a step still in flight is left alone, since its reply still squares the grid.
+	void load_probe::prepare_phase(std::vector<bot>& bots, int first_index, int total_bots, clock_type::time_point start,
+	                               double step_interval)
 	{
 		const double population = static_cast<double>(std::max(1, total_bots));
 		for (std::size_t index = 0; index < bots.size(); ++index)
@@ -688,9 +443,11 @@ namespace
 		}
 	}
 
-	// Serves a worker's bots in one mode until `keep_going` says stop, timing its own passes.
+	// Serves a worker's bots in one mode until `keep_going` says stop, timing its own passes. It yields and never
+	// sleeps: a Windows sleep is only as fine as the timer (about 15.6 ms), which would bury what is measured.
 	template <typename keep_going_type>
-	phase_stats serve(std::vector<bot>& bots, bot_mode mode, run_control& control, keep_going_type keep_going)
+	load_probe::phase_stats load_probe::serve(std::vector<bot>& bots, bot_mode mode, run_control& control,
+	                                          keep_going_type keep_going)
 	{
 		phase_stats stats;
 		std::vector<message> received;
@@ -721,7 +478,7 @@ namespace
 		return stats;
 	}
 
-	void run_worker(const settings& run, worker_slice& slice, run_control& control)
+	void load_probe::run_worker(const settings& run, worker_slice& slice, run_control& control)
 	{
 		std::vector<message> scratch;
 		slice.bots.reserve(static_cast<std::size_t>(slice.count));
@@ -748,6 +505,8 @@ namespace
 
 		const auto while_stage = [&control](run_stage expected)
 		{ return [&control, expected](clock_type::time_point) { return control.stage.load() == expected; }; };
+		const auto until = [](clock_type::time_point deadline)
+		{ return [deadline](clock_type::time_point now) { return now < deadline; }; };
 
 		static_cast<void>(serve(slice.bots, bot_mode::park, control, while_stage(run_stage::logging_in)));
 		if (control.stage.load() != run_stage::spread)
@@ -770,15 +529,13 @@ namespace
 
 		const phase_schedule& schedule = control.schedule;
 		prepare_phase(slice.bots, slice.first_index, run.bot_count, schedule.idle_start, step_interval_seconds);
-		slice.idle = serve(slice.bots, bot_mode::idle, control,
-		                   [&schedule](clock_type::time_point now) { return now < schedule.walk_start; });
+		slice.idle = serve(slice.bots, bot_mode::idle, control, until(schedule.walk_start));
 		prepare_phase(slice.bots, slice.first_index, run.bot_count, schedule.walk_start, step_interval_seconds);
-		slice.walk = serve(slice.bots, bot_mode::walk, control,
-		                   [&schedule](clock_type::time_point now) { return now < schedule.end; });
+		slice.walk = serve(slice.bots, bot_mode::walk, control, until(schedule.end));
 	}
 
 	// How many tiles the grid believes hold two or more bots.
-	int count_stacked_tiles(const occupancy_grid& grid)
+	int load_probe::count_stacked_tiles(const occupancy_grid& grid)
 	{
 		int stacked = 0;
 		for (int y = 0; y < grid.map().height; ++y)
@@ -796,12 +553,13 @@ namespace
 
 	// Logs how packed the crowd really is, from the grid: its extent, and how many of the other bots each bot has
 	// inside the world server's interest radius (a summed-area table makes each window count constant-time).
-	void log_crowd(const occupancy_grid& grid, const run_control& control, std::size_t entered)
+	void load_probe::log_crowd(const occupancy_grid& grid, const run_control& control, std::size_t entered)
 	{
 		const int width = grid.map().width;
 		const int height = grid.map().height;
-		std::vector<long long> summed(static_cast<std::size_t>(width + 1) * static_cast<std::size_t>(height + 1), 0);
-		const auto at = [width](int x, int y) { return static_cast<std::size_t>(y) * static_cast<std::size_t>(width + 1) + static_cast<std::size_t>(x); };
+		std::vector<std::int64_t> summed(static_cast<std::size_t>(width + 1) * static_cast<std::size_t>(height + 1), 0);
+		const auto at = [width](int x, int y)
+		{ return static_cast<std::size_t>(y) * static_cast<std::size_t>(width + 1) + static_cast<std::size_t>(x); };
 		int min_x = std::numeric_limits<int>::max();
 		int max_x = std::numeric_limits<int>::min();
 		int min_y = std::numeric_limits<int>::max();
@@ -821,9 +579,9 @@ namespace
 				}
 			}
 		}
-		long long bots_counted = 0;
-		long long seen_total = 0;
-		long long seen_least = std::numeric_limits<long long>::max();
+		std::int64_t bots_counted = 0;
+		std::int64_t seen_total = 0;
+		std::int64_t seen_least = std::numeric_limits<std::int64_t>::max();
 		for (int y = 0; y < height; ++y)
 		{
 			for (int x = 0; x < width; ++x)
@@ -837,8 +595,8 @@ namespace
 				const int top = std::max(0, y - aoi_radius_tiles);
 				const int right = std::min(width, x + aoi_radius_tiles + 1);
 				const int bottom = std::min(height, y + aoi_radius_tiles + 1);
-				const long long in_window = summed[at(right, bottom)] - summed[at(left, bottom)] - summed[at(right, top)] + summed[at(left, top)];
-				const long long others = in_window - 1;
+				const std::int64_t in_window = summed[at(right, bottom)] - summed[at(left, bottom)] - summed[at(right, top)] + summed[at(left, top)];
+				const std::int64_t others = in_window - 1;
 				bots_counted += here;
 				seen_total += others * here;
 				seen_least = std::min(seen_least, others);
@@ -856,7 +614,7 @@ namespace
 		              entered == 0 ? 0 : entered - 1, aoi_radius_tiles);
 	}
 
-	void merge_into(phase_stats& total, const phase_stats& part)
+	void load_probe::merge_into(phase_stats& total, const phase_stats& part)
 	{
 		total.probe_ms.insert(total.probe_ms.end(), part.probe_ms.begin(), part.probe_ms.end());
 		total.step_ms.insert(total.step_ms.end(), part.step_ms.begin(), part.step_ms.end());
@@ -871,7 +629,7 @@ namespace
 		total.loop_max_ms = std::max(total.loop_max_ms, part.loop_max_ms);
 	}
 
-	std::string format_rejects(const phase_stats& stats)
+	std::string load_probe::format_rejects(const phase_stats& stats)
 	{
 		std::string rejects;
 		for (std::size_t reason = 0; reason < reject_reason_count; ++reason)
@@ -884,7 +642,8 @@ namespace
 		return rejects.empty() ? "none" : rejects;
 	}
 
-	void report(const char* phase, int bots, std::size_t alive, int threads, double seconds, const phase_stats& stats)
+	void load_probe::report(std::string_view phase, int bots, std::size_t alive, int threads, double seconds,
+	                        const phase_stats& stats)
 	{
 		const double messages_per_second = seconds > 0.0 ? static_cast<double>(stats.messages_in) / seconds : 0.0;
 		hb::log::info("RESULT phase={} bots={} alive={} threads={} probe_n={} probe_p50={:.2f} probe_p90={:.2f} "
@@ -899,11 +658,12 @@ namespace
 		              format_rejects(stats), messages_per_second, stats.loop_mean_ms, stats.loop_max_ms);
 	}
 
-	bool parse_number(const char* text, double& out)
+	// The whole text must be a number, and not a negative one.
+	bool load_probe::parse_number(std::string_view text, double& out)
 	{
-		char* end = nullptr;
-		const double value = std::strtod(text, &end);
-		if (end == text || *end != '\0' || value < 0.0)
+		double value = 0.0;
+		const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+		if (error != std::errc{} || end != text.data() + text.size() || value < 0.0)
 		{
 			return false;
 		}
@@ -911,11 +671,12 @@ namespace
 		return true;
 	}
 
-	bool parse_integer(const char* text, long minimum, long maximum, long& out)
+	// The whole text must be a decimal integer within [minimum, maximum].
+	bool load_probe::parse_integer(std::string_view text, std::int64_t minimum, std::int64_t maximum, std::int64_t& out)
 	{
-		char* end = nullptr;
-		const long value = std::strtol(text, &end, decimal_base);
-		if (end == text || *end != '\0' || value < minimum || value > maximum)
+		std::int64_t value = 0;
+		const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+		if (error != std::errc{} || end != text.data() + text.size() || value < minimum || value > maximum)
 		{
 			return false;
 		}
@@ -923,14 +684,14 @@ namespace
 		return true;
 	}
 
-	std::optional<settings> parse_arguments(int argc, char** argv)
+	std::optional<load_probe::settings> load_probe::parse_arguments(const std::vector<std::string>& arguments)
 	{
 		settings run;
-		for (int index = 1; index + 1 < argc; index += 2)
+		for (std::size_t index = 0; index + 1 < arguments.size(); index += flag_and_value)
 		{
-			const std::string flag = argv[index];
-			const char* value = argv[index + 1];
-			long integer = 0;
+			const std::string& flag = arguments[index];
+			const std::string& value = arguments[index + 1];
+			std::int64_t integer = 0;
 			if (flag == "--login-port" && parse_integer(value, 1, max_port, integer))
 			{
 				run.login_port = static_cast<std::uint16_t>(integer);
@@ -979,7 +740,7 @@ namespace
 		return run;
 	}
 
-	int run_load(const settings& run)
+	int load_probe::run_load(const settings& run)
 	{
 		const auto tool_started = clock_type::now();
 		const int threads =
@@ -995,7 +756,7 @@ namespace
 		}
 
 		run_control control(threads);
-		std::optional<map_data> map;
+		std::optional<hb::shared::game::map_data> map;
 		std::unique_ptr<occupancy_grid> grid;
 		bool ok = true;
 		hb::log::info("PHASE login begin ({} worker thread(s))", threads);
@@ -1010,8 +771,8 @@ namespace
 
 			// --- LOGIN done: where did everyone land? ---
 			std::size_t entered = 0;
-			long long sum_x = 0;
-			long long sum_y = 0;
+			std::int64_t sum_x = 0;
+			std::int64_t sum_y = 0;
 			int min_x = std::numeric_limits<int>::max();
 			int max_x = std::numeric_limits<int>::min();
 			int min_y = std::numeric_limits<int>::max();
@@ -1049,7 +810,7 @@ namespace
 				              max_x - min_x + 1, max_y - min_y + 1, single_map ? first_map : "SEVERAL maps");
 			}
 
-			const std::filesystem::path map_path = std::filesystem::path(run.map_dir) / (first_map + map_extension);
+			const std::filesystem::path map_path = std::filesystem::path(run.map_dir) / (first_map + std::string{map_extension});
 			if (entered == 0 || !single_map)
 			{
 				hb::log::error("load: cannot spread - {}", entered == 0 ? "no bot entered" : "the bots are on several maps");
@@ -1138,8 +899,7 @@ namespace
 		report("walk", run.bot_count, alive, threads, run.walk_seconds, walk);
 		return (entered == static_cast<std::size_t>(run.bot_count) && alive == entered) ? 0 : 1;
 	}
-
-} // namespace
+} // namespace hb::tools
 
 #endif // DEF_CLAUDE_TESTING
 
@@ -1153,19 +913,12 @@ int main(int argc, char** argv)
 	hb::log::initialize("load_probe", hb::shared::component::server);
 	try
 	{
-		const auto run = parse_arguments(argc, argv);
-		if (!run.has_value())
+		std::vector<std::string> arguments;
+		for (int index = 1; index < argc; ++index)
 		{
-			return 1;
+			arguments.emplace_back(argv[index]);
 		}
-		if (!hb::shared::net::tcp_socket::startup())
-		{
-			hb::log::error("load: socket startup failed");
-			return 1;
-		}
-		const int code = run_load(*run);
-		hb::shared::net::tcp_socket::shutdown();
-		return code;
+		return hb::tools::load_probe::run(arguments);
 	}
 	catch (const std::exception& failure)
 	{

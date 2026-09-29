@@ -63,8 +63,10 @@ namespace hb::shared::game
 			case faction::elvine:
 				// a town guard: hostile to the opposing faction (player or guard) and to enemy monsters; a
 				// traveler / neutral / wildlife viewer sees it as neutral (no auto-hostility).
-				if (viewer.team == faction::aresden || viewer.team == faction::elvine) return relationship::enemy;
-				if (viewer.team == faction::enemy) return relationship::enemy;
+				if (viewer.team == faction::aresden || viewer.team == faction::elvine)
+					return relationship::enemy;
+				if (viewer.team == faction::enemy)
+					return relationship::enemy;
 				return relationship::neutral;
 			case faction::traveler:
 			default:
@@ -82,9 +84,12 @@ namespace hb::shared::game
 			if (viewer.team == faction::aresden || viewer.team == faction::elvine)
 			{
 				// a guard: travelers are immune, criminals are open, otherwise friend-or-foe by faction
-				if (target.team == faction::traveler) return relationship::neutral;
-				if (target.criminal_count > 0) return relationship::enemy;
-				if (viewer.team == target.team) return relationship::friendly;
+				if (target.team == faction::traveler)
+					return relationship::neutral;
+				if (target.criminal_count > 0)
+					return relationship::enemy;
+				if (viewer.team == target.team)
+					return relationship::friendly;
 				return relationship::enemy;
 			}
 			return relationship::neutral; // passive wildlife: never initiates on a player

@@ -72,3 +72,12 @@ likely to run it, with the dev servers up.
 
 - Whether anything runs these scripts unattended today. If something does, it has been capable of
   reporting a false pass for as long as the dev servers have been left running.
+
+## Filed 2026-09-29: the probe half of the same defect, from the `handoff_probe` code comment
+
+THE LOGIN PORT IS AN ARGUMENT, NOT A CONSTANT, and that is the whole point of the parameter. It defaulted to
+`hb::shared::net::login_server_port` (18100) - the port the DEV PAIR holds - so this probe could not be pointed
+anywhere else, and `handoff_verify.ps1` could not run beside the running dev servers. It did not fail cleanly
+either: on 2026-09-09 its own servers died with winsock 10048 and the probe then walked into the LIVE world,
+creating 'probehero' and entering the real map (worldserver.log, 23:58:51). A test that silently retargets
+production is worse than one that refuses to start. This is the same defect, now fixed in all three scripts.

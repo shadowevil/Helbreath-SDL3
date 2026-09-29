@@ -61,14 +61,22 @@ namespace hb::shared::game
 	{
 		const int sx = (dx > 0) - (dx < 0);
 		const int sy = (dy > 0) - (dy < 0);
-		if (sx > 0 && sy < 0) return direction::north_east;
-		if (sx > 0 && sy == 0) return direction::east;
-		if (sx > 0 && sy > 0) return direction::south_east;
-		if (sx == 0 && sy > 0) return direction::south;
-		if (sx < 0 && sy > 0) return direction::south_west;
-		if (sx < 0 && sy == 0) return direction::west;
-		if (sx < 0 && sy < 0) return direction::north_west;
-		if (sx == 0 && sy < 0) return direction::north;
+		if (sx > 0 && sy < 0)
+			return direction::north_east;
+		if (sx > 0 && sy == 0)
+			return direction::east;
+		if (sx > 0 && sy > 0)
+			return direction::south_east;
+		if (sx == 0 && sy > 0)
+			return direction::south;
+		if (sx < 0 && sy > 0)
+			return direction::south_west;
+		if (sx < 0 && sy == 0)
+			return direction::west;
+		if (sx < 0 && sy < 0)
+			return direction::north_west;
+		if (sx == 0 && sy < 0)
+			return direction::north;
 		return direction::south; // dx == dy == 0 (degenerate)
 	}
 
@@ -90,25 +98,33 @@ namespace hb::shared::game
 			// horizontal dominant
 			if (dx > 0)
 			{
-				if (dy > abs_dx / 2) return direction::south_east;
-				if (dy < -abs_dx / 2) return direction::north_east;
+				if (dy > abs_dx / 2)
+					return direction::south_east;
+				if (dy < -abs_dx / 2)
+					return direction::north_east;
 				return direction::east;
 			}
-			if (dy > abs_dx / 2) return direction::south_west;
-			if (dy < -abs_dx / 2) return direction::north_west;
+			if (dy > abs_dx / 2)
+				return direction::south_west;
+			if (dy < -abs_dx / 2)
+				return direction::north_west;
 			return direction::west;
 		}
 		// vertical dominant (or zero)
 		if (dy > 0)
 		{
-			if (dx > abs_dy / 2) return direction::south_east;
-			if (dx < -abs_dy / 2) return direction::south_west;
+			if (dx > abs_dy / 2)
+				return direction::south_east;
+			if (dx < -abs_dy / 2)
+				return direction::south_west;
 			return direction::south;
 		}
 		if (dy < 0)
 		{
-			if (dx > abs_dy / 2) return direction::north_east;
-			if (dx < -abs_dy / 2) return direction::north_west;
+			if (dx > abs_dy / 2)
+				return direction::north_east;
+			if (dx < -abs_dy / 2)
+				return direction::north_west;
 			return direction::north;
 		}
 		return direction::south; // from == to (degenerate)

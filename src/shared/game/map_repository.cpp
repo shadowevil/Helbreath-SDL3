@@ -38,8 +38,10 @@ namespace hb::shared::game
 
 		for (const auto& dir_entry : std::filesystem::directory_iterator(directory))
 		{
-			if (!dir_entry.is_regular_file()) continue;
-			if (lowercase_extension(dir_entry.path()) != ".map") continue;
+			if (!dir_entry.is_regular_file())
+				continue;
+			if (lowercase_extension(dir_entry.path()) != ".map")
+				continue;
 
 			map_header_info header;
 			try
@@ -81,7 +83,8 @@ namespace hb::shared::game
 	const std::filesystem::path* map_repository::path_of(std::string_view internal_name) const
 	{
 		const auto found = m_by_name.find(internal_name);
-		if (found == m_by_name.end()) return nullptr;
+		if (found == m_by_name.end())
+			return nullptr;
 		return &found->second.path;
 	}
 

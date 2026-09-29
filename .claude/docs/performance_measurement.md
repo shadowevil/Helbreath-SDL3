@@ -44,7 +44,14 @@ Release**, which is the only build whose numbers rank anything.
 - Prints which configuration it was compiled as - the whole point is that this matters.
 - When a prefix matches nothing it LISTS what the archive holds. (Worth keeping: the first run
   probed `sprites/tiles`, which is a virtual folder, got 0 bytes, and read as "decode is free". The
-  sheets are actually at `sprites/tiles1/00..05`.)
+  sheets are actually at `sprites/tiles1/00..05`.) Filed from the code comment, 2026-09-29: the phase
+  materializes EVERY entry under the prefix (disk read + zstd decompress for the whole group), which is what
+  `tile_sheet_set` costs and the phase a Debug build misreports most badly, "because decompression is all
+  optimizer". A prefix, not one path: "sprites/tiles" is a virtual FOLDER holding the split sheets, so
+  materializing the prefix itself returns nothing - "which is exactly the mistake that made this measurement
+  read as free the first time".
+- What it cannot cover: `tile_sheet_set` and the GPU atlas build are client types, and a tools project links
+  shared, not client. So it measures the two archive/file phases; the client's own split timing covers the rest.
 - It is a separate tools exe with **no post-build step**, so it never reaches `bin/client` and never
   ships. It uses no testing macro.
 
@@ -82,7 +89,8 @@ Traps it has already caught:
 
 - **Jitter every interval.** A server that sleeps in OS timer quanta (15.625 ms) sampled at a fixed 0.5 s
   cadence - exactly 32 quanta - reports ONE phase of that sleep as the whole distribution. The first run
-  read p50 11.6 ms idle against 1.8 ms walking, from alignment alone.
+  read p50 11.6 ms idle against 1.8 ms walking, from alignment alone. Each wait is drawn from [0.5, 1.5) of its
+  interval instead, so the average rate is unchanged and the phase is sampled evenly.
 - **A millisecond sleep is not a millisecond on Windows.** MSVC's `std::this_thread::sleep_until` loops on
   a millisecond `Sleep`, which rounds to the timer quantum. Measured 2026-09-15 against a world server that
   did not raise its timer resolution: the "2 ms" poll gave clock-probe round trips spread evenly over
@@ -93,6 +101,33 @@ Traps it has already caught:
 - **A walk has to be able to move.** Bots that all spawn on one tile and step east-west reject almost every
   step (99.6% in the first walk run) and measure the reject path, not movement. A walk row is only valid with
   `rejects` near zero; the crowd formation above is what makes it so.
+
+### Why load_probe is built the way it is (filed 2026-09-29 from its code comments)
+
+- **Why no simpler walk.** The first ladder stepped each bot east and west from a spawn where the server had
+  stacked them 38 to a tile, and 99.6% of 1000 bots' steps were refused - it timed the refusal path, not a
+  crowd. The second gave every bot a fixed home tile to walk to; crossing a crowd to a PARTICULAR tile
+  gridlocks, and only 148 of 500 got there in three minutes. A bot that only ever needs SOME free tile cannot
+  gridlock. Every step goes only to a tile the tool knows is free, claimed first in the shared occupancy grid,
+  so no two bots ever head for the same tile.
+- **Phases.** LOGIN (account + character created on first use, world ticket claimed), SPREAD (wander into the
+  crowd disk, about half its tiles holding a bot, ends once no tile holds two bots and the crowd has settled),
+  SETTLE (a short pause with nothing sent, so the last in-flight steps are answered), IDLE (clock probes only),
+  WALK (the same free-tile wander plus probes; steps are accepted and every one is broadcast to every bot in
+  view). Each measured phase logs one RESULT line; the spread logs how many bots each bot can see, so "near
+  each other" is measured, not assumed.
+- **Why worker threads.** Bots are served by worker threads, one per `bots_per_thread` up to
+  `max_worker_threads`, each owning its slice from login to the end. One thread polling a thousand sockets takes
+  milliseconds per pass - the size of the thing being measured. Every worker runs the timed phases against the
+  same absolute clock.
+- **The measuring loop never sleeps.** A sleep on Windows is only as fine as the timer resolution (about 15.6 ms
+  unless raised), which would bury the milliseconds this tool exists to measure; it yields instead, and reports
+  its own loop period so the measurement floor is on the record.
+- **The login port has NO default on purpose.** A probe that quietly falls back to the dev pair's port walks
+  into the live world (`.claude/design/bugs/0011`, the same lesson `handoff_probe` learned; see
+  `.claude/design/decisions/verification-probes.md`).
+- Internals (shared-state ordering, receive draining, phase offsets):
+  `.claude/design/decisions/verification-probes.md`.
 
 ### Results, 2026-09-15: the world loop's timer fix, before and after
 

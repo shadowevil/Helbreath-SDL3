@@ -232,6 +232,9 @@ Status words: **SETTLED** = decided, not necessarily coded. **BUILT** = in the g
   `ListAgents` before dispatching a role; the pull-based mailbox it replaced is RETIRED. Read before
   changing how agents are dispatched or reached mid-task.
   -> [`decisions/agent-messaging.md`](decisions/agent-messaging.md)
+- **verification probes** - BUILT - why `handoff_probe` takes its login port as an argument and
+  `load_probe`'s worker/shared-state/drain design; read before changing either probe.
+  -> [`decisions/verification-probes.md`](decisions/verification-probes.md)
 
 ## open questions
 
