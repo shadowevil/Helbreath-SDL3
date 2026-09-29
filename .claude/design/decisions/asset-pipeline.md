@@ -6,31 +6,31 @@ _Split out of `.claude/design/decisions.md` to keep the ledger lean; this is sti
 - **Runtime image format: PNG** (lossless, alpha baked in). PNG decode dependency: stb_image
   (header-only external; finalized and in use across the client and tool loaders).
 - Pixel source of truth: `PNG_SPRITES.7z` (1:1 paks with PNG payloads; extracted working copy
-  at `build/png_sprites/`). Structure source of truth: original pak frame rects/pivots â€”
+  at `build/png_sprites/`). Structure source of truth: original pak frame rects/pivots —
   **sprite order, rects, pivots are scaffolding and stay 1:1**; never trimmed or reordered - except
   the item atlases (see `item-art-and-atlases.md`), which trim each baked frame to content and may
   drop orphan source frames.
 - Processing classes (per sprite, not per pak):
-  1. **keyed** (characters/items/UI): bake binary colorkeyâ†’alpha0; RGB preserved under
+  1. **keyed** (characters/items/UI): bake binary colorkey→alpha0; RGB preserved under
      transparent pixels; frame tables byte-verified after processing.
   2. **opaque** (tiles): untouched.
-  3. **additive effects** (fire/smoke/spells): **no pixel bake** â€” manifest tags
+  3. **additive effects** (fire/smoke/spells): **no pixel bake** — manifest tags
      `"blend": "add"`; runtime ADD blend is exact. (Hand-baked gradient alpha was tried in
-     prior work â€” never 1:1, mathematically can't be; runtime ADD chosen. Both variants will
+     prior work — never 1:1, mathematically can't be; runtime ADD chosen. Both variants will
      be generated for A/B in the SDL3 viewer.)
 - **Confidence & review**: every processed sheet gets automated checks (border-ring key
-  uniformity, every frame keeps â‰¥1 opaque pixel, RGB565-vs-888 key-collision check). Score
-  <90% â†’ review queue with before/after composites. Contact sheets generated for everything.
+  uniformity, every frame keeps ≥1 opaque pixel, RGB565-vs-888 key-collision check). Score
+  <90% → review queue with before/after composites. Contact sheets generated for everything.
 - Classification ground truth = engine call sites (which `Put*` routine draws which pak)
-  cross-validated against the human labels in the prior ConvertPAK2 settings (agree â†’ auto;
-  disagree â†’ review).
+  cross-validated against the human labels in the prior ConvertPAK2 settings (agree → auto;
+  disagree → review).
 - Known gaps to fill: `GameDialog2` + `PartySprite` (BMP-only, need conversion), `Wyvern`
   (PNG set has 192 of 256 frames), `Scarecrow` (PNG-only, no original), and `Gate`
-  (original = 24 sprites with 18 empty slots; PNG set dropped the empty slots â†’ only
-  6 sprites, **sprite indices shifted** â€” the asset compiler must rebuild Gate's PNG
+  (original = 24 sprites with 18 empty slots; PNG set dropped the empty slots → only
+  6 sprites, **sprite indices shifted** — the asset compiler must rebuild Gate's PNG
   output on the original's 24-slot structure, since sprite indices are scaffolding).
 - **Empty-sprite tolerance** (done 2026-06-10): frameCount=0 sprite slots are legitimate
-  (found in original `Gate.pak` AND prior-work assets) â€” paktool tolerates them; all loaders
+  (found in original `Gate.pak` AND prior-work assets) — paktool tolerates them; all loaders
   must. The 5 once-quarantined paks were restored to `working/reference/original/` (quarantine log:
   `build/pakverify/pakerrors.log`); the 4 invalid-signature paks (`MHelm3`, `NWHelm2`,
   `NWHelm4`, `WFireBow`) remain genuine anomalies awaiting diagnosis, in place.

@@ -4,7 +4,7 @@ _Split out of `.claude/docs/coding_standards.md` to keep lookups cheap. Section 
 
 ## 1. Encoding, Indentation & Whitespace
 
-- **ASCII only** in all source files â€” code, comments, and string literals. No unicode
+- **ASCII only** in all source files — code, comments, and string literals. No unicode
   characters, ever (em dashes, curly quotes, accented letters, emoji). Console/log output is
   therefore ASCII by construction; user-facing text is data in `data/lang.json` (an entry inside
   `stage/client/data/general.hba` - see `.claude/docs/assets.md`), not
@@ -23,7 +23,7 @@ _Split out of `.claude/docs/coding_standards.md` to keep lookups cheap. Section 
 
 ## 2. Braces
 
-**Allman style** for all bodies â€” classes, functions, namespaces, control flow:
+**Allman style** for all bodies — classes, functions, namespaces, control flow:
 
 ```cpp
 class weather_manager
@@ -262,7 +262,7 @@ enum class screen_type : std::uint8_t
 	login,
 	on_game,
 };
-// Requires static_cast for conversion â€” intentional.
+// Requires static_cast for conversion — intentional.
 ```
 
 ### Namespaces
@@ -279,10 +279,10 @@ namespace hb::tools::pak       { }  // Tooling (asset pipeline, paktool, gamedri
 ```
 
 Scopes:
-- `hb::shared::` â€” code used by both client and server (lives in `shared/`)
-- `hb::client::` â€” client-only code
-- `hb::server::` â€” server-only code (game server and login server)
-- `hb::tools::` â€” offline tooling under `tools/`
+- `hb::shared::` — code used by both client and server (lives in `shared/`)
+- `hb::client::` — client-only code
+- `hb::server::` — server-only code (game server and login server)
+- `hb::tools::` — offline tooling under `tools/`
 
 ### Files
 

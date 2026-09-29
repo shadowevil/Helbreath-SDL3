@@ -4,9 +4,9 @@ _Split out of `.claude/design/decisions.md` to keep the ledger lean; this is sti
 
 
 Prior remake's design (reference only) proved out: per-item paks with genders merged
-(sprites 0â€“11 male / 12â€“23 female), semantic names, an atlas for equip/ground/pack views,
+(sprites 0–11 male / 12–23 female), semantic names, an atlas for equip/ground/pack views,
 and a preloaded metadata file binding via display id. The remake improves on it:
-- one unified entry schema (optional `on_body` section; one name for the inventory index â€”
+- one unified entry schema (optional `on_body` section; one name for the inventory index —
   prior version had `pack_frame_index` vs `inventory_frame_index` inconsistency);
 - stable **symbolic ids** (`"full_helm"`), numeric ids assigned at compile time;
 - atlas **generated** by the asset compiler (tight packing, bleed padding, computed rects);

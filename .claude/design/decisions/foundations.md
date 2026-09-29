@@ -4,7 +4,7 @@ _Split out of `.claude/design/decisions.md` to keep the ledger lean; this is sti
 
 ## mission
 
-Modernize the 1999 Helbreath MMORPG (`working/reference/original/` â€” untouched reference; two god files:
+Modernize the 1999 Helbreath MMORPG (`working/reference/original/` — untouched reference; two god files:
 `working/reference/original/Client/Game.cpp` ~44k lines, `working/reference/original/HGServer/Game.cpp` ~58k lines) into a new
 cross-platform C++20 codebase. **From the ground up**: prior remake artifacts are reference
 material only (see `prior-work.md`). Analysis first: no real system code before the
@@ -37,10 +37,10 @@ lands at repo root. Layout last changed 2026-09-28 (user-directed): `claude_docs
 
 - **C++20** (`std::format`, `std::string_view`, ranges; no raw pointer arithmetic/legacy idioms).
 - **MSBuild / .slnx**, VS 2026 Community, toolset v145, **x64 only**.
-- **SDL3** â€” window/render/input (chosen over SFML; past SFML vsync-blocking pain).
-- **miniaudio** â€” all original audio is plain WAV, even music.
-- **nlohmann/json** â€” settings, game data tables, asset manifests. **Never** network packets.
-- **sqlite** â€” vendored amalgamation (`external/sqlite/sqlite3.c`); the persistence layer behind
+- **SDL3** — window/render/input (chosen over SFML; past SFML vsync-blocking pain).
+- **miniaudio** — all original audio is plain WAV, even music.
+- **nlohmann/json** — settings, game data tables, asset manifests. **Never** network packets.
+- **sqlite** — vendored amalgamation (`external/sqlite/sqlite3.c`); the persistence layer behind
   `shared/db`, linked into the shared static lib.
 - **stb_image** - PNG decode (header-only; client + tools), vendored under `external/`.
 - Networking: own thin wrapper in `shared/net` over non-blocking TCP. No external net lib.

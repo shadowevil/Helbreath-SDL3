@@ -5,12 +5,12 @@ _Split out of `.claude/design/decisions.md` to keep the ledger lean; this is sti
 
 1. **No magic numbers.** Every constant is named and labeled.
 2. **Client+server shared logic lives in `shared/`.** Never duplicated.
-3. **Localization splits by ORIGIN** (refined 2026-06-30, the client-localization audit) â€” **client-
+3. **Localization splits by ORIGIN** (refined 2026-06-30, the client-localization audit) — **client-
    authored** UI strings and shared **enum-code labels** (item.type.*, faction.*, ...) live in
    `stage/client/data/lang.json` (one universal file: string-ID map, per-locale variants inline
    `"enUS"`/`"enGB"`/...; `enUS` = default/fallback, only locale for now; baked-in literals only for
    pre-asset-load fatals). **Server-authored content** (item / map / NPC names + descriptions,
-   authored in the server DBs) is a **client-cache deliverable** â€” never in lang.json, never
+   authored in the server DBs) is a **client-cache deliverable** — never in lang.json, never
    pre-resolved on the wire. Interim until the cache lands: the wire carries the INTERNAL name and the
    client shows it RAW (no display transform) - a deliberate choice so un-localized server content stays
    visibly obvious (snake_case on screen) instead of being cosmetically hidden. See *item systems
@@ -44,12 +44,12 @@ _Split out of `.claude/design/decisions.md` to keep the ledger lean; this is sti
 5. **Asset paths resolve from a runtime variable**, default = executing directory + relative
    path. No compile-time absolute roots. Solution-relative pathing in all build files.
 6. **Dependencies are opt-in per project** via explicit props import; nothing globally visible.
-7. **All runtime output via the shared logger `hb::log`** (`src/shared/util/log.*`) â€”
+7. **All runtime output via the shared logger `hb::log`** (`src/shared/util/log.*`) —
    deliberately the **first shared client/server component**. Console sink: short timestamp +
    color-coded level; file sink: `<app>.log` with full date+time in the working directory;
    crashes always forced to `runtime_error.log` (entry-point catch + terminate handler).
-   `log::initialize("<app>")` opens every `main()`. Full spec: `coding_standards.md` Â§13.
-8. **Coding standards: `.claude/docs/coding_standards.md`** (summary in `CLAUDE.md`) â€” snake_case for all identifiers (no Hungarian/PascalCase/`k` prefixes), tabs + Allman braces, `m_` members, `hb::shared|client|server|tools::` namespaces, `unique_ptr`-only ownership, exceptions-for-fatal / bool-for-recoverable, `//` comments only. Sole exception: packed wire-protocol structs keep Hungarian field names to mirror the 1999 byte layout. JSON keys we author are snake_case.
+   `log::initialize("<app>")` opens every `main()`. Full spec: `coding_standards.md` §13.
+8. **Coding standards: `.claude/docs/coding_standards.md`** (summary in `CLAUDE.md`) — snake_case for all identifiers (no Hungarian/PascalCase/`k` prefixes), tabs + Allman braces, `m_` members, `hb::shared|client|server|tools::` namespaces, `unique_ptr`-only ownership, exceptions-for-fatal / bool-for-recoverable, `//` comments only. Sole exception: packed wire-protocol structs keep Hungarian field names to mirror the 1999 byte layout. JSON keys we author are snake_case.
 9. **INVALID AUTHORED DATA IS LOGGED AND DISABLED, NEVER SILENTLY ACCEPTED** (user, 2026-09-07) -
    *"The C++ should log any SQL discrepancies not just allow it. Invalid configuration is real and
    should be logged as an error or warning, effectively disabling that specific thing."* A row the

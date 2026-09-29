@@ -4,7 +4,7 @@ _Split out of `.claude/docs/coding_standards.md` to keep lookups cheap. Section 
 
 ## 11. Wire Protocol / Network Structs
 
-Network-serialized structs are an **intentional exception** to member naming rules. They use Hungarian notation without `m_` prefix to mirror the original 1999 binary protocol layout â€” this is load-bearing for the wire-compatibility mandate (`.claude/design/decisions.md`): a struct that *is* a packet should read like the packet documentation in `working/reference/analysis/networking-protocol.md`.
+Network-serialized structs are an **intentional exception** to member naming rules. They use Hungarian notation without `m_` prefix to mirror the original 1999 binary protocol layout — this is load-bearing for the wire-compatibility mandate (`.claude/design/decisions.md`): a struct that *is* a packet should read like the packet documentation in `working/reference/analysis/networking-protocol.md`.
 
 ```cpp
 #pragma pack(push, 1)
@@ -55,7 +55,7 @@ the same enum value? If yes it is shared; if it is this screen's phrasing, it is
 ## 13. Logging
 
 The shared logger `hb::log` (`src/shared/util/log.h`) is the **only sanctioned output
-channel** â€” and deliberately the first piece of code shared between client and server.
+channel** — and deliberately the first piece of code shared between client and server.
 
 - **Log everything worth logging.** All warnings and all errors MUST be logged.
 - Call style mirrors `std::format`, no formatting at the call site:
@@ -76,7 +76,7 @@ log::error("connection lost: {}", reason);
   installs a `std::terminate` handler that captures crashes which never reach that catch.
 - Direct `std::cout` / `printf` is **highly unadvisable**; permitted only when genuinely
   necessary. Sanctioned exception: a CLI tool's *primary data output* (e.g. paktool's
-  results on stdout, which exist to be piped) â€” its diagnostics still go through `log`.
+  results on stdout, which exist to be piped) — its diagnostics still go through `log`.
 - No per-frame logging in hot paths (game loop, rendering) outside `log::debug`.
 
 ---

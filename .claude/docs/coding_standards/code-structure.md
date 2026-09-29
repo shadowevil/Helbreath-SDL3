@@ -4,8 +4,8 @@ _Split out of `.claude/docs/coding_standards.md` to keep lookups cheap. Section 
 
 ## 4. Header Files
 
-- **`#pragma once`** â€” universal, no exceptions.
-- **No `using namespace` in headers** â€” ever. This pollutes all includers. **In a `.cpp`, slim to
+- **`#pragma once`** — universal, no exceptions.
+- **No `using namespace` in headers** — ever. This pollutes all includers. **In a `.cpp`, slim to
   none** (user rule, 2026-09-28): "using namespaces should be slim to none. Occasionally they are ok to
   use, but only in CPP files and ideally only inside the function that uses them." Qualify names, or
   put the `using` inside the one function that needs it - not at file scope.
@@ -34,7 +34,7 @@ _Split out of `.claude/docs/coding_standards.md` to keep lookups cheap. Section 
 #include <vector>
 ```
 
-(Third-party library headers keep their upstream casing â€” `<SDL3/SDL.h>` is correct.)
+(Third-party library headers keep their upstream casing — `<SDL3/SDL.h>` is correct.)
 
 **Includes at the top** (user rule, 2026-09-28): "All includes should be at the top pragma's come
 first." `#pragma once` is the first line of a header; every `#include` follows it in one block before
@@ -135,8 +135,8 @@ bool equip_item(int slot_id);                // Item might not be equippable
 
 ### Prohibited
 
-- **No `goto`** â€” ever. Use RAII, early returns, or scope guards for cleanup.
-- **No error codes as integers** â€” use `bool` or exceptions only.
+- **No `goto`** — ever. Use RAII, early returns, or scope guards for cleanup.
+- **No error codes as integers** — use `bool` or exceptions only.
 
 ---
 
@@ -164,7 +164,7 @@ the changelog, not in the source; if code needs a paragraph to be understood, re
 - Do not add comments to self-explanatory code.
 - Do not add doc comments or comment headers to methods unless the behavior is non-obvious.
 - When ported logic preserves an original quirk on purpose, reference the quirks ledger
-  (`working/reference/analysis/bugs-and-quirks.md`) at the site â€” that is a "why" comment.
+  (`working/reference/analysis/bugs-and-quirks.md`) at the site — that is a "why" comment.
 
 ---
 
@@ -205,14 +205,14 @@ the changelog, not in the source; if code needs a paragraph to be understood, re
 
 ### Avoid
 
-- **`#pragma comment(lib, ...)` and any MSVC-only pragma** â€” link dependencies belong in
+- **`#pragma comment(lib, ...)` and any MSVC-only pragma** — link dependencies belong in
   build files (vcxproj `<AdditionalDependencies>`), never in source; GCC/Clang ignore the
   pragma silently. `#pragma once` is the sanctioned exception (universally supported).
 - `auto` for primitive types or when the type isn't obvious from context
 - `std::shared_ptr` (use `std::unique_ptr` + raw non-owning pointers)
 - Multiple inheritance (single inheritance + interfaces is fine)
 - Exceptions in hot paths (game loop, rendering, per-frame logic)
-- Templates for the sake of templates â€” use only when they eliminate real duplication
+- Templates for the sake of templates — use only when they eliminate real duplication
 - **Anonymous namespaces** (user rule, 2026-09-28): "If we are using these, it just looks like lazy
   code. This should be used VERY sparingly." File-local helpers usually belong to a class (a private
   method) and file-local constants to a header (sect. 3); an anonymous namespace needs a reason.

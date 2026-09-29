@@ -1,8 +1,8 @@
-# helbreath remake â€” coding standards
+# helbreath remake — coding standards
 
-**Convention: `snake_case` throughout**, matching the C++ standard library. All identifiers â€” types, functions, variables, constants, enum values â€” use `snake_case`. The only exceptions are template parameters (`T`, `U`), macros (`SCREAMING_CASE`), and wire-protocol structs (Â§11).
+**Convention: `snake_case` throughout**, matching the C++ standard library. All identifiers — types, functions, variables, constants, enum values — use `snake_case`. The only exceptions are template parameters (`T`, `U`), macros (`SCREAMING_CASE`), and wire-protocol structs (§11).
 
-These standards apply to **all code in this repository**. This is a ground-up remake: there is no legacy code to grandfather in. The 1999 source under `working/reference/original/` is read-only reference material â€” it is never edited, restyled, or compiled, so no rule here applies to it. When porting logic *out* of `working/reference/original/`, the ported code is new code and follows these standards fully (Hungarian prefixes dropped, `DEF_` macros become named `constexpr`, magic numbers get names).
+These standards apply to **all code in this repository**. This is a ground-up remake: there is no legacy code to grandfather in. The 1999 source under `working/reference/original/` is read-only reference material — it is never edited, restyled, or compiled, so no rule here applies to it. When porting logic *out* of `working/reference/original/`, the ported code is new code and follows these standards fully (Hungarian prefixes dropped, `DEF_` macros become named `constexpr`, magic numbers get names).
 
 Companion docs: `.claude/design/decisions.md` (the decisions index) - the naming rules here implement its
 lowercase-filenames and no-magic-numbers rules, which live in `.claude/design/decisions/hard-rules.md`.
@@ -66,25 +66,25 @@ rule to its hook id (C1n ... C18w), or says why it needs a build-time checker in
 | Namespaces | `hb::<scope>::snake_case` | `hb::client::combat` |
 | Files | lowercase `snake_case` | `screen_login.cpp` |
 | Header guards | `#pragma once` | universal |
-| Namespace bodies | indented one tab | indentation means scope (Â§2) |
-| Includes | top of file, `#pragma once` first | never mid-file (Â§4) |
-| Types and state | in the header, in namespace + class | not private to a `.cpp` (Â§4) |
-| Families of classes | one aggregate parent header | `dialogs.h` includes every dialog (Â§4) |
-| Constant placement | class-only -> `private static constexpr` in its header; shared -> top of the owning header | never scattered (Â§3) |
-| Comments | `//` only, short | a line or two; no paragraphs in code (Â§7) |
-| Indentation depth | one tab per scope | never double-indent (Â§2) |
-| `using namespace` | never in headers; in a `.cpp` only inside the function | slim to none (Â§4) |
-| Header grouping | methods and members grouped by use | blank line between groups (Â§4, Â§10) |
-| Variables | initialized at declaration; unused ones deleted | `int count = 0;` (Â§3) |
-| Text | `std::string` / `std::string_view` | no `char*`, no `char[N]` (Â§8) |
-| Arrays | `std::array` / `std::vector` / maps | no raw `[]` (Â§8) |
-| Integers with a size | `std::int16_t`, `std::uint32_t`... | no `short`/`long`; `DWORD` only in Win32 code (Â§8) |
-| Structs | always named | no anonymous C-style structs (Â§8) |
-| Anonymous namespaces | very sparingly | needs a reason (Â§8) |
-| Lambdas | a second copy becomes a named function | (Â§8) |
-| Switches | a case calls a named function; switch on an enum | no large case bodies (Â§9) |
-| Pass-through functions | avoid | `const` getters excepted (Â§10) |
-| VS filters | `helbreath` / `engine` / `window` / `application` | only `main.cpp` unfiltered (Â§16) |
+| Namespace bodies | indented one tab | indentation means scope (§2) |
+| Includes | top of file, `#pragma once` first | never mid-file (§4) |
+| Types and state | in the header, in namespace + class | not private to a `.cpp` (§4) |
+| Families of classes | one aggregate parent header | `dialogs.h` includes every dialog (§4) |
+| Constant placement | class-only -> `private static constexpr` in its header; shared -> top of the owning header | never scattered (§3) |
+| Comments | `//` only, short | a line or two; no paragraphs in code (§7) |
+| Indentation depth | one tab per scope | never double-indent (§2) |
+| `using namespace` | never in headers; in a `.cpp` only inside the function | slim to none (§4) |
+| Header grouping | methods and members grouped by use | blank line between groups (§4, §10) |
+| Variables | initialized at declaration; unused ones deleted | `int count = 0;` (§3) |
+| Text | `std::string` / `std::string_view` | no `char*`, no `char[N]` (§8) |
+| Arrays | `std::array` / `std::vector` / maps | no raw `[]` (§8) |
+| Integers with a size | `std::int16_t`, `std::uint32_t`... | no `short`/`long`; `DWORD` only in Win32 code (§8) |
+| Structs | always named | no anonymous C-style structs (§8) |
+| Anonymous namespaces | very sparingly | needs a reason (§8) |
+| Lambdas | a second copy becomes a named function | (§8) |
+| Switches | a case calls a named function; switch on an enum | no large case bodies (§9) |
+| Pass-through functions | avoid | `const` getters excepted (§10) |
+| VS filters | `helbreath` / `engine` / `window` / `application` | only `main.cpp` unfiltered (§16) |
 | Strings | one owner: server via cache, client via localization | never duplicated across both (CLAUDE.md) |
 | Null | `nullptr` | never `NULL` or `0` |
 | Ownership | `std::unique_ptr` | `std::make_unique<T>()` |
@@ -95,4 +95,4 @@ rule to its hook id (C1n ... C18w), or says why it needs a build-time checker in
 | Crashes | `runtime_error.log` | `log::initialize` first in `main`, `report_crash` in catch |
 | JSON keys | `snake_case` | `"pivot_x": 3` |
 | UI draw | shared kit helpers | `draw_kit_button`, colors from `ui_colors.h`, fonts from `screen_context` |
-| Reuse | no copy-paste boilerplate | 4th copy of a draw -> extract a shared helper (Â§14) |
+| Reuse | no copy-paste boilerplate | 4th copy of a draw -> extract a shared helper (§14) |
