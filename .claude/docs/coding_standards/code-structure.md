@@ -199,7 +199,8 @@ the changelog, not in the source; if code needs a paragraph to be understood, re
   function to use in both places. Avoids drift. Cleaner code." The second copy of a lambda becomes a
   named function.
 - **Accepted exceptions to the type rules** (found in the 2026-09-28 analysis): a `const char*` or
-  byte pointer only at the boundary of a C API that demands one (sqlite, SDL, sockets);
+  byte pointer only at the boundary of a C API that demands one (SDL, sockets, and sqlite until P6 of the MySQL plan
+  removes it; the servers stopped using it 2026-09-29);
   `static_cast<unsigned char>(c)` before a `<cctype>` function, which the C library requires;
   `DWORD`/`WORD`/`BYTE` in Win32 code; third-party interop structs such as `stb_config.h`'s.
 

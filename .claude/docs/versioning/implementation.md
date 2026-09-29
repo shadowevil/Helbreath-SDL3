@@ -89,7 +89,7 @@ demands, and is checked separately.
 | loading screen footer | the same line |
 | `client.log` | the CLIENT version, then the commit sha and clean/dirty |
 | `worldserver.log` / `loginserver.log` | the SERVER version, the commit sha and clean/dirty, then the SQL release |
-| `<db>.db` open line | `open (model schema, legacy history N row(s), M data migration(s) recorded)` - the legacy-chain rows in `schema_migrations` and the data migrations Schemata has recorded ([`database_versioning.md`](database_versioning.md)) |
+| `worldserver.log` / `loginserver.log`, per schema | `hb_<kind>: ready (DEV, model <fingerprint>, N data migration(s) recorded)` - the channel the schema is stamped for, the model's fingerprint and the data migrations Schemata has recorded; and `hb_schema <hash>` once at startup ([`database_versioning.md`](database_versioning.md)) |
 | `runtime_error.log` (crashes) | version, commit, clean/dirty, then the fault |
 | agent bridge `ping` | `build`, `release`, `channel`, `build_id`, `source_clean`, `commit` |
 
@@ -114,6 +114,27 @@ pillar the capture drops. The footer is on screen; the screenshot just cannot se
 (`Version 0.0.1-alpha` / `Build 36941+45247`) for a Settings or About surface. Nothing calls them
 yet - there is no About panel.
 
+## How The Databases Carry It
+
+Updated 2026-09-29 for the MySQL switch; the full mechanism is [`database_versioning.md`](database_versioning.md).
+The three databases are MySQL 8.4 schemas (`hb_world`, `hb_player`, `hb_gamedata`), and three identities
+sit beside the release and the Build ID:
+
+| Identity | Where it lives | What it answers |
+|---|---|---|
+| **Model fingerprint** | `__schemata_meta` in each schema; computed from `src/schema/models/` | which model the schema was last aligned to |
+| **Migration `content_hash`** | `__schemata_migrations`, per data migration: a hash of the file's raw bytes (`content_checksum`, `src/schema/data_migrations.cpp`) | whether an applied migration was edited - it is refused, fatally |
+| **`hb_schema` library hash** | `build/generated/hb_schema/hb_schema_hash.h`, from `hash_library.py` in `hb_schema.vcxproj`'s post-build step | whether the login and world servers were built from the same schema code |
+
+- The library hash is compiled into both servers (`schema_identity.cpp`) and compared over the
+  inter-server link (messages `0x0105` / `0x0106`); a mismatch is refused. The generated header is
+  untracked, like the Build ID's, and is rewritten only when the hash changes. Debug and Release hash
+  differently, so a server pair is one configuration.
+- The channel (`DEV`, `TEST`, `PROD`) is stamped into each schema's `database_environment` table, and the
+  servers check it before any write. Schema names are `hb_<kind>` in every channel; the channels are
+  separate MySQL servers. TEST and PROD take credentials from `HB_DB_USER` / `HB_DB_PASSWORD` only and
+  refuse `root`; DEV names `root` / `root` in the tracked json.
+
 ## Changing A Release Version
 
 The three components are versioned separately
@@ -132,8 +153,10 @@ bumping one does not touch the others.
 Every accessor that returns a release takes the component it means -
 `release_version(component::client)`, `version_string(component::server)`. There is no no-argument
 form, deliberately: shared code that reports a version has to say whose. `log::initialize()` takes
-the component its executable is, so a crash report quotes the right release; `database::record_baseline`
-records the SQL release in the one `schema_migrations` baseline row of a database built from the model.
+the component its executable is, so a crash report quotes the right release; `record_baseline`
+(`src/schema/ensure.cpp`) records the SQL release in the one `schema_migrations` baseline row of a schema
+built from the model, and every data migration Schemata applies records the SQL release as its note and the
+SQL component's version string (release plus Build ID) as `applied_by` in `__schemata_migrations`.
 
 The Build ID half is not per-component - see [`build_id.md`](build_id.md).
 

@@ -76,10 +76,23 @@ section 2a. A single-client session never has to think about any of this.
    charcreate` - and there is no value that boots into the world; reaching it always means login ->
    char-select -> Start with the servers up. An unknown name silently falls back to the splash.
    The bridge is compiled ONLY into DEBUG builds, so the DEBUG client must be what's deployed.
+   **Fallback when `bin/client/client.exe` is the Release build** (found 2026-09-29): it has no bridge and
+   answers `--agent-bridge-port` with `unknown argument`. Run the Debug exe where it was built and point it
+   at the deployed assets, keeping the working directory at `bin/client`:
+   ```powershell
+   $root = Resolve-Path '.\bin\client'
+   Start-Process -FilePath (Resolve-Path '.\build\bin\x64\debug\client.exe') `
+     -ArgumentList '--asset-root',"$root",'--start-screen','login' `
+     -WorkingDirectory $root -PassThru
+   ```
+   This leaves `bin/client/client.exe` alone. The same launch works per port in sect. 2a.
 3. **Rebuilding while a client runs fails** the deploy copy (the exe is locked). Stop the client first.
    Also: BOTH Debug and Release deploy to `bin/client` (last build wins), and Release has NO bridge - so
-   if you build Release, build Debug again afterward or `bin/client` will hold a bridgeless exe.
-4. Login / gameplay needs the **dev servers up** (`src/tools/scripts/dev_servers.ps1`). It is a blocking
+   if you build Release, build Debug again afterward or `bin/client` will hold a bridgeless exe (or use the
+   fallback above).
+4. Login / gameplay needs the **dev servers up** (`src/tools/scripts/dev_servers.ps1`), and those need
+   **MySQL** running (2026-09-29, MySQL switch: the supervisor refuses to start without it and without the
+   three MySQL DLLs in `bin/server` - `environment.md` sect. 3). It is a blocking
    supervisor, not a launcher: it loops forever (background it, or a foreground call hangs to timeout),
    prints nothing to stdout (see `bin/server/supervisor.log`), and on startup force-kills any rival
    supervisor AND any running `worldserver`/`loginserver` - including the session the user is testing on.
@@ -430,7 +443,7 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
 - **Camera-locked coordinates.** See section 4 - re-probe between moves; do not reuse a screen pixel.
 - **Town vs monster maps.** The starting spawn (map 1, "Traveler Zone") is a safe town with NPCs and a
   practice `dummy` at tile **(141,35)** (attackable, great for combat tests). Real monsters
-  (slime/orc/skeleton/...) spawn on OTHER maps (see `bin/server/data/world.db` `creature_spawns`).
+  (slime/orc/skeleton/...) spawn on OTHER maps (see `hb_world.creature_spawns`).
 - **Prefilled login field** -> `hb_set_text` (not `hb_text`, which appends and a full field ignores).
 - **`hb_get_state` is shallow** (screen id, cursor, mouse). For world position / creatures / tiles use
   `hb_probe`. Note `hb_probe` only returns anything IN THE WORLD - the in-game screen is the only one
@@ -493,7 +506,7 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   swallowed during it; now the aim is expected during the wind-up, so a model round trip between the
   row click and the target click is harmless. What still must be batched is anything measuring the
   wind-up's own timing.
-- **Passwords are hashed** in `player.db` - you cannot recover an existing account's password. Make a
+- **Passwords are hashed** in `hb_player` - you cannot recover an existing account's password. Make a
   fresh account via the New Account page when you need known credentials.
 - **A drag is `hb_mouse_down` -> `hb_mouse_move` -> `hb_mouse_up`, in ONE `hb_batch`.** `click` still
   injects move + button-down + button-up atomically, so it can never express a drag; the two halves
@@ -572,30 +585,25 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
 
 ## 8. Test fixtures + direct-wire check
 
-- **Test logins** (the pre-rebuild `botprobe` account is gone; all fixtures below were applied to the dev
-  `player.db` on 2026-09-28 and are hand-run, re-runnable files in `stage/server/db/dev/`, each with its
-  command in the header). Never touch `ShadowEvil` - it is the user's.
-  - **`wave2test` / `wavetest1`**, four characters. Slot order is `characters.id` ascending: 0 `Wave2Test`
-    (traveler), 1 `Corwin` (Elvine), 2 `Isolde` (Elvine), 3 `Sigrun` (Aresden).
-  - **`Wave2Test`** is kitted by `player_test_kit_fixture.sql` - run it only while Wave2Test is OUT of the
-    world, or the next save overwrites it. Level 8, int 26, 5 unspent points; dagger, wooden_shield at
-    350/1000 and longboots worn; wizard_hat, 5 small_health_potion, 5 meat, 10 slime_jelly in the bag;
-    10000 gold; `heal`, `stamina_recovery`, `defense_shield` (a 60 s status icon) and `recall` (a
-    traveler's Recall lands on `default` (134,37), beside the dummy). Re-running resets any drift, so
-    bought, sold or learned things are gone after the next run.
-  - **`syncacc01`..`syncacc08` / `wavetest1`**, one character each, `SyncProbe1`..`8` (1-3 Aresden, 4-6
-    Elvine, 7-8 traveler), from `player_multi_client_sync_fixture.sql` then `..._gear_fixture.sql` (the gear
-    run needs all eight out of the world). For multi-client tests.
-  - Every fixture refuses to run, before any write, with a named CHECK error when its target account or
-    characters are missing. There is no test-only grant path.
+- **Test logins: there are none.** The MySQL switch (2026-09-29) built `hb_player` empty, so the old test
+  accounts - `wave2test` with `Wave2Test` / `Corwin` / `Isolde` / `Sigrun`, and `syncacc01`..`08` with
+  `SyncProbe1`..`8` - no longer exist, and `botprobe` went before them. Create what you need through the
+  client's **New Account page** (or over the wire: `account_create_request` / `character_create_request`)
+  and say in your report that you did. Passwords are hashed, so an existing account's cannot be recovered.
+  Never touch `ShadowEvil` if it exists - it is the user's. The hand-run fixtures in
+  `stage/server/db/dev/` (`player_test_kit_fixture.sql`, `player_chat_faction_fixture.sql`,
+  `player_multi_client_sync_fixture.sql`, `..._gear_fixture.sql`) are still SQLite syntax and do not run
+  on MySQL until P5 converts them, so their kits (Wave2Test's level, gear and gold; the Corwin / Isolde /
+  Sigrun factions; the SyncProbe characters) are not available yet either. A new character has no faction
+  (faction selection is unbuilt and `characters.faction` has no writer), so a test that needs one has to
+  wait for the converted fixtures.
 - **Shops are a walk away.** Every interactable NPC (`tom`, `gandalf`, `shopkeeper_weapon`, `marta`)
   lives on an interior; the town map's spawns are all `interactable=0`. Route from the spawn:
   `default` -> `arefarm` via tiles (80-82,75-76), then `arefarm` -> `bsmith_1f` via (73-75,86-87)
-  (`world.db.map_teleports`, which also keys maps by NAME - see the Server DBs bullet).
-- **Faction tests:** `player_chat_faction_fixture.sql` puts `Corwin`, `Isolde` (Elvine) and `Sigrun`
-  (Aresden) on `wave2test`, because faction selection is unbuilt and `characters.faction` has no writer.
-  Two members of one side on purpose - a lone member only ever sees its own echo - and Wave2Test stays a
-  traveler so its Recall lands beside the dummy on `default`.
+  (`hb_world.map_teleports`, which references maps by id - see the Server DBs bullet).
+- **Faction tests:** faction was a hand-placed fixture (`player_chat_faction_fixture.sql`: two Elvine and
+  one Aresden character on one account, two of a side on purpose - a lone member only ever sees its own
+  echo). That fixture is SQLite-era and not converted (P5), so a faction test is `unverified` until it is.
 - **Attack target:** the `training_dummy` near the town spawn - measured at (141,35) on 2026-09-03 and
   near (138,37) on 2026-09-28. It is the wooden post, not the pale figure beside it (that is you).
 - **A first-character-sensitive behaviour needs that character in its OWN `hb_text` call.** A
@@ -633,12 +641,12 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   slot0 (136,142), slot1 (319,142), slot2 (502,142), slot3 (136,222). The same trap makes
   `hb_parallel`'s `clients` + shared `steps` shorthand wrong for anything with a coordinate in it -
   use the `groups` form and give each client its own measured point.
-- **Server DBs:** `bin/server/data/{player,world,gamedata}.db` (SQLite; read with Python `sqlite3`).
-  **Open them WITH their `-wal`/`-shm` sidecars** - `player.db`'s main file is months stale and all recent
-  state lives in the WAL, so a copied file or an `immutable=1` open silently returns old data (this has
-  already produced one confident, wrong conclusion). Also `gamedata.db.spawned_creatures.map` and
-  `world.db.map_teleports.source_map` / `dest_map` hold the map's internal NAME (`'default'`), not its
-  id - `where map = 1` returns nothing and reads as "empty".
+- **Server DBs:** MySQL schemas `hb_world`, `hb_player`, `hb_gamedata` (2026-09-29; the old
+  `bin/server/data/*.db` SQLite files are unused). Read them with `Invoke-HbMysql` from
+  `src/tools/scripts/db_schemas.ps1`, SELECT only - `environment.md` sect. 5. There is no WAL trap any
+  more. Every map and spell reference is an INTEGER id (`gamedata` `spawned_creatures` stores no map;
+  `map_teleports` uses `source_map_id` / `dest_map_id`), so `where map = 'default'` finds no such column -
+  join `hb_world.maps` for the name.
 
 Drive the bridge directly (no MCP host), e.g. to smoke-test after a change. **Each client accepts ONE
 connection at a time** - if the `helbreath-client` MCP server has that client registered it holds that

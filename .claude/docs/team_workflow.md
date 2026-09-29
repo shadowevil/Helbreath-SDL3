@@ -8,7 +8,7 @@ may change what, how the specialists coordinate, and how a change set reaches th
 | Role | Agent id | Owns |
 | --- | --- | --- |
 | Project manager | the main session (no agent file) | Routing, scope, the changelogs, the user conversation |
-| SQL | `sql` | `stage/server/db/**`, `src/shared/db/**`, schema, migrations, seed data |
+| SQL | `sql` | `stage/server/db/**`, `src/shared/db/**`, `src/schema/**` (`hb_schema`), schema, migrations, seed data |
 | Server | `server` | `src/server/**`, `src/loginserver/**`, server-side shared code and wire protocol |
 | Client | `client` | `src/client/**`, `stage/client/data/*.hba`, client-side shared code and wire protocol |
 | Test | `test` | Nothing in `src/`, `stage/` or `bin/` - it verifies and reports. Writes only `build/screenshots/` and `working/.claude-working/test/` |
@@ -26,12 +26,15 @@ that area.
 change needs to cross a boundary, it is coordinated (below), never reached across.
 
 **Scratch is not an area, and it does not outlive the task** (user rule, 2026-09-10). Each agent's
-throwaway files - probe scripts, databases, fixture copies, logs - live in
+throwaway files - probe scripts, fixture copies, logs - live in
 `working/.claude-working/<role>/`, which is gitignored, and are deleted before the report. The
 same holds for the working directory of anything an agent launches: a server or runner started from
-the repo root can create `data/*.db` there, and stub databases made that way were committed at the
-root twice. The PM checks `git status --short` after every wave, before building or committing,
-for anything left outside the deliverables.
+the repo root can leave files there (under SQLite it created `data/*.db` stubs that were committed at
+the root twice; since the MySQL switch, 2026-09-29, the servers hold no local database file). A
+throwaway database is a MySQL schema named `hb_verify_*`, created and dropped by a verify script or the
+`db_schemas.ps1` helpers and swept after 24 hours; no agent creates, alters or drops `hb_world`,
+`hb_player` or `hb_gamedata`. The PM checks `git status --short` after every wave, before building or
+committing, for anything left outside the deliverables.
 
 Work that belongs to no specialist - documentation, build scripts, versioning, tooling, repo
 layout - is **project** work and is done by the project manager directly.
@@ -210,9 +213,13 @@ lines in `src/shared/util/version.h`. There is no project-wide version.
 Migrations are **append-only**. An existing file is never edited, renumbered or deleted - it may
 already be applied to a live database. Mistakes are corrected by a new migration.
 
-Each file is `stage/server/db/<database>/NNNN_<snake_case_description>.sql`, where `NNNN` is the
-next unused number for THAT database. `NNNN` is the schema version: it orders application and is
-stamped into `PRAGMA user_version`.
+The SCHEMA is code: the models (`src/schema/models/` from P4 of the MySQL plan, `src/shared/db/models/` before
+it) and Schemata build and heal it. The 139 legacy files `stage/server/db/<database>/NNNN_*.sql` are frozen and
+never run. What is authored now is a DATA migration: `stage/server/db/<database>/data/NNNN_<snake_case_description>.sql`,
+`NNNN` the next unused number in that directory, run from the newest `-- baseline` file onward and recorded in
+Schemata's history table (`.claude/docs/versioning/database_versioning.md`). A file runs AFTER the schema pass
+unless its header says `-- phase: before_schema` - the form for carrying an existing database's rows into the shape
+the model is about to take. A seed holds data statements only, so MySQL runs it as one transaction.
 
 **Tune on the live rows; write ONE migration at the end.** Append-only does NOT mean a migration per
 tweak. While a number is still being decided - a mana cost, a radius, a range - change it directly in
@@ -233,8 +240,8 @@ Every migration header must carry a release declaration naming the release it sh
 
 ```sql
 -- release: 0.0.1-alpha
--- world.db schema v33: <why this change exists>
-ALTER TABLE ...
+-- <why this change exists>
+UPDATE creatures SET ...;
 ```
 
 The release string is the hand-assigned `Major.Minor.Patch[-alpha|-beta]` from
@@ -242,12 +249,13 @@ The release string is the hand-assigned `Major.Minor.Patch[-alpha|-beta]` from
 identifies a source state rather than a release (`.claude/docs/versioning/`). A migration with no
 declaration still applies, but is recorded as `unspecified` and logged as a warning.
 
-Every applied migration is recorded in the `schema_migrations` table, which exists in all three
-databases and is created by the migration runner itself. Columns: `version`, `release_version`,
-`description`, `checksum`, `applied_at`, `applied_by_build`, `backfilled`. Databases that were
-migrated before the table existed are backfilled from the migration files on next open, with
-`backfilled = 1` marking the rows whose timestamps are not real. See
-`.claude/docs/versioning/implementation.md`.
+Every applied data migration is recorded by Schemata in the schema's own history table,
+`__schemata_migrations`: the migration's id (the file stem), the release as its note, the Build ID as
+`applied_by`, and a `content_hash` of the file's bytes - an applied file whose bytes later change is
+refused, fatally. The `schema_migrations` table that exists in all three schemas is only the frozen
+legacy chain's record: one synthetic baseline row on a schema built from the models (columns `version`,
+`release_version`, `description`, `checksum`, `applied_at`, `applied_by_build`, `backfilled`), written
+by `hb_schema`, never appended to by a migration. See `.claude/docs/versioning/database_versioning.md`.
 
 ## Reporting and the changelogs
 

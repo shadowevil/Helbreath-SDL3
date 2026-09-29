@@ -1,5 +1,7 @@
 #include "world_link.h"
 
+#include "schema_identity.h"
+
 #include "shared/net/tcp_socket.h"
 #include "shared/net/timing.h"
 #include "shared/util/log.h"
@@ -46,6 +48,11 @@ namespace hb::server::login
 		}
 		m_connection.emplace(std::move(socket));
 		m_settled = false;
+		m_verified = false;
+		// FIRST on every link: connection::queue_message buffers until the connect settles, and any request queued
+		// behind it is handled by the world only after the hello agreed.
+		m_connection->queue_message(hb::shared::net::interserver_hello{.schema_hash = std::string(schema_library_hash())}
+		                                .serialize());
 		// The same ceiling a reply gets: a handshake that has not completed within the window a whole
 		// request is allowed is not one the request can wait for.
 		constexpr double connect_settle_timeout_seconds = hb::shared::net::interserver_request_timeout_seconds;
@@ -57,6 +64,7 @@ namespace hb::server::login
 	{
 		m_connection.reset();
 		m_settled = false;
+		m_verified = false;
 		m_retry_at = unix_time::deadline_after(now, to_milliseconds(reconnect_interval_seconds));
 		// Nothing outstanding can be answered on a connection that no longer exists, and a reply still sitting
 		// in a store came from one. The generation bump is what lets a waiting request notice.
@@ -67,11 +75,20 @@ namespace hb::server::login
 		{
 			m_generation = 1; // wrapped: 0 stays reserved as "never sent on any link"
 		}
-		log::warning("world link: {} ({}:{})", why, m_host, m_port);
+		if (m_verdict_seen || !m_boot_dial_logged)
+		{
+			log::warning("world link: {} ({}:{})", why, m_host, m_port);
+		}
+		m_boot_dial_logged = !m_verdict_seen;
 	}
 
 	void world_link::poll(unix_time::unix_millis now)
 	{
+		if (!m_connection.has_value() && !m_verdict_seen)
+		{
+			// the boot dial: retried on the backoff until the world has answered one hello, whatever it said
+			static_cast<void>(ensure_link(now));
+		}
 		if (!m_connection.has_value())
 		{
 			return;
@@ -83,7 +100,11 @@ namespace hb::server::login
 		// pump, and the answer it did send is still the answer to a waiting request.
 		for (const hb::shared::net::message& incoming : received)
 		{
-			route(incoming);
+			if (!route(incoming))
+			{
+				drop_link(now, "dropped - the hb_schema check failed");
+				return;
+			}
 		}
 		if (!alive)
 		{
@@ -98,16 +119,22 @@ namespace hb::server::login
 			if (m_connection->is_established())
 			{
 				m_settled = true;
-				log::info("world link: connected to {}:{}", m_host, m_port);
+				// the hello's answer gets the same window the connect had
+				m_connect_deadline = unix_time::deadline_after(now, to_milliseconds(hello_answer_timeout_seconds));
+				log::info("world link: connected to {}:{}, checking hb_schema", m_host, m_port);
 			}
 			else if (now >= m_connect_deadline)
 			{
 				drop_link(now, "the connect did not settle in time - the world server is not reachable");
 			}
 		}
+		else if (!m_verified && now >= m_connect_deadline)
+		{
+			drop_link(now, "the world server did not answer the hb_schema hello in time (an older build?)");
+		}
 	}
 
-	void world_link::route(const hb::shared::net::message& incoming)
+	bool world_link::route(const hb::shared::net::message& incoming)
 	{
 		using namespace hb::shared::net;
 
@@ -115,7 +142,17 @@ namespace hb::server::login
 		if (!id.has_value())
 		{
 			log::warning("world link: unreadable message on the inter-server link - ignored");
-			return;
+			return true;
+		}
+		if (*id == message_id::interserver_hello_response)
+		{
+			return route_hello_response(incoming);
+		}
+		if (!m_verified)
+		{
+			log::warning("world link: message id 0x{:04x} arrived before the hb_schema verdict",
+			             static_cast<std::uint16_t>(*id));
+			return false;
 		}
 		switch (*id)
 		{
@@ -130,6 +167,30 @@ namespace hb::server::login
 			             static_cast<std::uint16_t>(*id));
 			break;
 		}
+		return true;
+	}
+
+	bool world_link::route_hello_response(const hb::shared::net::message& incoming)
+	{
+		using namespace hb::shared::net;
+
+		const auto response = interserver_hello_response::deserialize(incoming);
+		if (!response.has_value())
+		{
+			log::warning("world link: malformed interserver_hello_response");
+			return false;
+		}
+		m_verdict_seen = true;
+		if (!interserver_hello_accepted(*response, schema_library_hash()))
+		{
+			log::error("world link refused: hb_schema mismatch - login {}, world {}; rebuild both servers from one "
+			           "source state",
+			           schema_library_hash(), printable_schema_hash(response->schema_hash));
+			return false;
+		}
+		m_verified = true;
+		log::info("world link: hb_schema {} agreed with the world server", schema_library_hash());
+		return true;
 	}
 
 	void world_link::route_preload_response(const hb::shared::net::message& incoming)

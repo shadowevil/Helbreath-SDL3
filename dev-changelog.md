@@ -6,18 +6,23 @@
 - `table_builder::max_length(n)` (VARCHAR(n) on MySQL, TEXT on STRICT SQLite); every key, unique and indexed text column carries one - names 10, email 50, `maps.internal_name` 31, `localization.key`/`.locale` 128/16, authored internal names 64, `data_migration_checksums.migration_id` 128.
 - `nocase` collation mapped to `utf8mb4_0900_as_ci` for `Dialect::mysql` beside SQLite's `NOCASE`.
 - `hb::shared::db::mysql_model_problems()` (`DEF_CLAUDE_TESTING`) returns every `validate(Dialect::mysql)` message across the three models, prefixed with the database.
-- Code-first schema models for all three databases under `src/shared/db/models/` (`world_model.cpp`, `player_model.cpp`, `gamedata_model.cpp`, with the `table_builder` DSL in `models.h`), which `schemata::ensure_schema` builds from an empty file and heals on open.
+- Code-first schema models for all three databases under `src/schema/models/` (`world_model.cpp`, `player_model.cpp`, `gamedata_model.cpp`, with the `table_builder` DSL in `models.h`, namespace `hb::shared::schema::models`), which `schemata::ensure_schema` builds from an empty schema and heals on start-up.
 - `table_builder` declares uniqueness, CHECKs (`check()`, `table_check()`, `flag()`), `autoincrement()` and `references_composite()`, is STRICT by default, and `take()` refuses a nullable `unique()`/`unique_index()` column or a foreign key whose leading column leads no index; Schemata's `validate()` already refuses a keyless table and a nullable primary-key column.
-- `schema_change_policy` on `database::open`: `allow_destructive_dev_only` is honoured only on the DEV channel, runs `verify_schema` first, logs every destructive operation and takes a `VACUUM INTO "<file>.pre_destructive_<UTC>.bak"` backup before applying; the default still refuses.
+- `schema_change_policy` on `database::open`: `allow_destructive_dev_only` is honoured only on the DEV channel, runs `verify_schema` first, logs every destructive operation and copies the schema to `<schema>__pd_<UTC>z` before applying; the default still refuses.
 - Baseline data migrations: a `-- baseline` header makes `open` skip every older data file (left on disk, never edited), which is how a seeded table changes shape without breaking a fresh build.
 - world.db `stage/server/db/world/data/0002_seed_world_content.sql`, a delete-first baseline of all 26 content tables (53,243 rows, content sha256 `32aa5631...`) that supersedes `0001_seed_world_content.sql`.
 - `src/tools/scripts/extract_world_seed.py` extracts that seed from a backup-API snapshot of the live world.db, with per-table shape adapters, a required `--out`, `npc_offerings` ordered after `spell_shops`, and a `--hash` mode for the content hash.
 - `schema_kind` on `database::open`, replacing the directory name as the statement of which database is being opened.
-- `data_migration_checksums` in all three models, recording the FNV-1a of each data migration's file bytes as last accepted, so a recorded file that has not changed is never split into statements; a missing or stale row costs exactly one split and is rewritten.
 - A frozen `code_first_baseline` row in `schema_migrations` on a database with no legacy history, so `migration_history()` answers the same schema version (world 118, player 13, gamedata 8) either way.
 - `data/` migration directories under `stage/server/db/<database>/`, each with a README; world's states the baseline rule for shape changes to seeded tables, player's and gamedata's that those databases are rebuilt fresh.
 - `stage/server/db/dev/player_test_kit_fixture.sql`: a hand-run, re-runnable fixture that kits the existing `wave2test`/`Wave2Test` character - dagger, wooden_shield (350/1000), longboots, wizard_hat, 5 potions, 5 meat, 10 slime_jelly, 10000 gold, spells `heal`/`stamina_recovery`/`defense_shield`, level 8 with int 26 and 5 unspent points (consistent with the login point check); it resets drift, leaves a kitted character untouched and fails on a named CHECK when the character is missing. Applied to the dev player.db 2026-09-28 with Wave2Test offline.
 - The chat, sync and gear fixtures refuse to run with a named CHECK error, before any write, when their target account or characters are missing, a name is on another account, or slots would pass 4; their temp tables have primary keys, are STRICT and compare names NOCASE.
+
+- `hb_schema` static library (`src/schema/`) holding the three models, cross-schema bindings, the per-side ensure order (world -> player -> gamedata), bounded readiness waits, data-migration loading and the DEV destructive opt-in; the login server ensures player, the world server world and gamedata.
+- Real cross-schema foreign keys X1-X11 and X13 (player -> world; gamedata -> world and player) with their new leading indexes; X12 is retired with `spawned_creatures.map`.
+- A `database_environment` channel stamp in every schema, written when the schema is created and compared before any write, migrate or wait; a mismatch is refused naming both channels, and a schema with tables but no stamp is refused, never adopted.
+- The connection guard admits the live schemas `hb_world`, `hb_player` and `hb_gamedata` in every channel, plus, on a DEV build only, an `hb_verify_<tag>_<kind>` set with one shared tag and at most 43 bytes per name so its `__pd_` copy fits MySQL's 64; a mixed set is refused, and verify sessions run with `sql_log_bin = 0`.
+- MySQL world baseline `world/data/0004_seed_world_content.sql` (merge form, 261 statements); the live `hb_world` content hash equals the SQLite world.db's (`430781503fee...`, 26 tables, 53,243 rows).
 
 **Changed**
 - `character_position.character_id` and `world_clock_state.id` are plain keys without identity (always written explicitly); `idx_buyback_history_character` is `(character_id, account_id)` to back the composite foreign key to `characters(id, account_id)`.
@@ -32,7 +37,6 @@
 - player.db `character_spells` and `player_items` reference `characters(id, account_id)` through a composite key backed by `UX_characters_id_account_id`, replacing the single-column character keys.
 - gamedata.db `ground_items.owner_id` is replaced by nullable `owner_character_id`, NULL together with `owner_protect_until`; `current_durability` is nullable throughout.
 - `database::select` types a column from the model rather than from SQLite's per-value storage class, and `migrations_dir()` resolves to `<assets>/db/<key>/data`.
-- Data migration files are split into statements with `sqlite3_complete()` rather than on `;`, which a semicolon inside a localization string used to break.
 - Foreign-key names come from `schemata::generated_identifier()`, so the one 65-character key is `FK_status_effect_damage_modifiers_status_effects_status_b8afeeaa`.
 - The `table_builder::check()` comment records how CHECKs are matched (two stored clauses and one AND compare equal; BETWEEN, OR and NOT are not split) and that every stored column-level `>= 0` CHECK must be declared, because an undeclared one is dropped as a widening change.
 - Dev fixtures in `stage/server/db/dev/` use `criminal_count`, NULL pools and durability and Unix seconds, and the multi-client sync fixture writes `engagement = 1` itself.
@@ -41,6 +45,11 @@
 - Doc-path comments in `src/shared/db/**`, the dev fixtures and the `data/README.md` files follow the 2026-09-28 layout (`.claude/docs/`, `.claude/design/`), and the chat fixture cites `plans/completed/chat_system.md`; the append-only migrations keep their old paths.
 - `src/shared/db` follows the 2026-09-28 standards' mechanical rules: namespace bodies indented, and `join_names` takes `std::string_view`; the sqlite `const char*` boundary and the `<cctype>` casts stay as accepted exceptions.
 - `player_test_kit_fixture.sql` grants `recall` in Wave2Test's kit (int 26 meets required_int 20); all four fixtures were applied to the dev player.db on 2026-09-28 with every target offline and no foreign-key violations.
+
+- The three databases are MySQL 8.4 schemas `hb_world`, `hb_player` and `hb_gamedata` on one server (user decision 2026-09-29: `<server>.hb_<kind>.<table>`); the channel is no longer part of a name, DEV, TEST and PROD being kept apart by separate MySQL servers and the stamp.
+- Every model maps a `bin` collation to `utf8mb4_0900_bin` and sets it as the table default (dropped by Schemata on models with cross-schema keys, requirement R25); `item_effects.id` is `key()` + `CHECK (id >= 1)` with no rowid.
+- Data migrations use Schemata's `content_hash` + `load_statements` (file bytes, split only when run) with a `-- phase: before_schema` header line, `note` = the release and `applied_by` = the Build ID.
+- `database` is a view of one schema on one shared MySQL connection (`src/shared/db/connection.*`): qualified identifiers, results ordered by primary key, matched-row counts on update, one transaction across all schemas, a ping after 60 s idle and a rate-limited reopen.
 
 **Fixed**
 - A boot that applies nothing no longer re-reads and re-splits both 2 MB world seed files: the whole data-migration phase on the live world.db is 7 ms against the 354-367 ms measured in Debug, and the read-and-split pair alone went from 162 ms to ~5 ms (36 ms to ~4.5 ms in Release).
@@ -56,12 +65,14 @@
 - World data migration `0003_seed_world_content.sql` (release 0.1.2-alpha) is the id-form baseline superseding 0001/0002; the live world.db was carried to it with its content proven identical (name-form hash `32aa5631...` before and after, id-form `43078150...` equal to the baseline header); player.db and gamedata.db were deleted and rebuilt empty (user: "everything player wise is throw away").
 - `database::applied_data_migrations() const` returns the completed data-migration ids; an edited applied data migration is still refused, now naming the file and "restore it from git, or put the change in a new migration"; the test-kit, chat-faction and multi-client-sync dev fixtures attach world.db read-only and look ids up by name.
 
+- `data_migration_checksums`, the `sqlite3_complete` splitter, `VACUUM INTO` backups, `PRAGMA user_version`, the text-timestamp conversion and `database::open`/`close` (P4).
+
 ### Server (login/world)
 
 **Added**
 - The world self-test runs `mysql_model_problems()` and fails on any message; account/character name and email lengths audited against the new column sizes - the fixed 10/10/50 wire fields and `is_valid_name`/`is_valid_email` already keep an over-length value out, so no code change.
-- A boot reference sweep (`src/server/reference_sweep.*`) runs before sockets and spawns: dangling gamedata rows are deleted or their owner cleared, player.db and world.db findings are reported, and a column mismatch refuses the boot; `--self-test` runs it dry.
-- `worldserver --allow-destructive-schema` passes `allow_destructive_dev_only` for player, gamedata and world and works with `--self-test`; the login server and the supervisor never pass it.
+- A boot reference sweep (`src/server/reference_sweep.*`) runs before sockets and spawns: dangling gamedata rows are deleted or their owner cleared, player.db and world.db findings are reported, and a column mismatch refuses the boot.
+- `--allow-destructive-schema` (DEV only) on each server covers the schemas that server ensures - world and gamedata on the world server, player on the login server; the supervisor never passes it.
 - Interserver `character_presence_request` / `character_presence_response` (0x0103 / 0x0104): the login server asks the world server whether a character is in play before deleting it; interserver ids are bounded to [0x0100, 0x0200) and dropped when they arrive on a client connection.
 - `shared/util/unix_time.h`: strong Unix-seconds and milliseconds types, a rounded-up `deadline_after`, and database and wire conversions.
 - Self-tests for the sweep classifiers, character presence and ground-item windows.
@@ -71,14 +82,18 @@
 - `cache_service::total_bytes()` / `entry_count()`, and a login-server WARNING when its char-select cache is under 64 bytes (measured: 5 unseeded, 2829 seeded).
 - Login-server self-tests for the async request flow (duplicate, unknown, late and second replies, a lost link, the deadline boundary, a disconnected client) and the cold-start cache threshold and recheck cadence: 30 checks at debug startup.
 
+- `src/shared/util/database_config.{h,cpp}` parses the json `database` block (host, port, the three schema names, `ready_wait_seconds` default 300); DEV takes credentials from the file, TEST and PROD only from `HB_DB_USER` / `HB_DB_PASSWORD`, refusing file keys and `root`; the password is never logged, and a leftover `databases` key is ignored with one warning.
+- Inter-server `interserver_hello` / `interserver_hello_response` (0x0105 / 0x0106, 66 / 67 bytes) compare `hb::shared::schema::library_hash` both ways; a mismatch refuses the login<->world link, logs both hashes at ERROR and keeps both servers up, and the world handles nothing on a login link until its hello agrees.
+- Each server compiles the generated `hb_schema_hash.h` into one `schema_identity` unit and logs `hb_schema <hash>` at boot; the world self-test gains 16 hello checks and 30 database-config checks.
+
 **Changed**
 - Character delete is refused with `server_error` when the character is in the world, being entered, or the world server is unreachable or silent for 5 s, and each refusal logs its reason.
-- Character delete removes the character's buyback rows and clears its ground-item ownership in one gamedata transaction, then deletes the character by `(id, account_id)`; the login server opens gamedata.db as a data consumer and refuses deletes if it cannot.
+- Character delete removes the character's buyback rows and clears its ground-item ownership in one gamedata transaction, then deletes the character by `(id, account_id)`.
 - Every stored timestamp is written and read as Unix seconds, while the wire keeps epoch milliseconds and the use-item cooldown stays in milliseconds in memory.
 - Ground items record their owner as `owner_character_id`, round their windows up to whole seconds, clamp them at load, and resolve the owner's live object id when streamed.
 - NPC offerings use the typed keys, and the cache derives the wire `ref_id` from them with unchanged bytes.
 - `criminal_count` replaces `is_criminal`; a NULL pool restores full and a NULL durability means the definition's maximum.
-- World server opens player.db, gamedata.db and world.db through `database::open` with their `schema_kind` and data-migrations directory; the login server opens player.db as a schema authority and world.db as a read-only consumer.
+- The world server boots through `connection::open` then `ensure_world_side` (ensure world, wait for player, ensure gamedata); the login server through `ensure_login_side` (wait for world, ensure player, wait for gamedata), so it listens only once every schema it reads is ready; a world `--self-test` ensures world only.
 - `spell_shop_service::load` gates on whether `spell_shops` can be read rather than on a migration number.
 - Login client sessions carry a monotonic, never-reused id, so a request waiting on the world names its client by id rather than by a pointer into a vector that reallocates.
 - `cache_recheck_interval_seconds` moved from `world_runtime.cpp` into `shared/net/cache_service.h` so both servers derive their sliced recheck cadence from one constant; the world server's cadence is unchanged.
@@ -100,7 +115,7 @@
 **Fixed**
 - A deleted character's buyback rows no longer outlive it, where the next character of the same account could have inherited them.
 - The login server no longer blocks its accept/serve loop on the world server: a character delete used to stall every other client for up to 4.03 s waiting on `character_presence_response`, and about 2 s per delete on a blocking connect to a world server that was down. Both inter-server round-trips (presence and enter-game preload) are asynchronous, and the connect is non-blocking with a 2 s retry, all on the existing packets.
-- The login server recovers a char-select cache built from an unseeded world.db: it reruns the sliced `cache_service` recheck instead of trusting one read at startup, so a cold start no longer serves near-empty blobs for the life of the process.
+- The login server recovers a char-select cache built from an unseeded world schema: it reruns the sliced `cache_service` recheck instead of trusting one read at startup, so a cold start no longer serves near-empty blobs for the life of the process.
 - A malformed or short inter-server reply on the login link is logged rather than silently skipped.
 - Stale comments about offering references, ground-item ownership and stored time units now match the code, and the two that still called the queued networking split `dev-06-network` name it by its plan instead.
 - `pathfinding`'s A* node no longer leaves its fields uninitialized.
@@ -109,10 +124,11 @@
 - `spell_shop_service.cpp`'s "See RATIONALE TO FILE" placeholder cites `decisions/server-data.md`, and `leveling.h`'s dead plan path points at `working/reference/historical/docs/plans/leveling-and-experience.md`.
 
 **Removed**
+- The per-file SQLite `database::open` calls and `databases` path reads in both servers, and the login server's "world.db/gamedata.db unavailable" start-up warnings (it now waits, then refuses to start).
 - `now_epoch_ms()`, the `durability_uninitialized` placeholder, and `spell_shop_world_schema`.
 - `world_link::request_preload` / `request_presence`, the blocking round-trips, and their `precise_sleep` poll loops.
 - P1 server side: `map_service` holds an id<->name catalog of every map (active or not) and loads objects/teleports by id; character position, ground items, sky state and the spell book are read and written by id (the runtime stays keyed by name, converting only at load/save - no per-tick cost, no packet change); resumed creatures take their map from their spawn; the reference sweep checks by integer id and still guards the cross-database references until P5.
-- The world server logs an error naming `0003_seed_world_content` and serves no map objects or teleports without it; the login server reads map names for the character list from world.db and the starting map's id at character creation, refusing with `server_error` when world.db or the map is missing.
+- The world server logs an error naming `0003_seed_world_content` and serves no map objects or teleports without it; the login server reads map names for the character list from world.db and the starting map's id at character creation, refusing with `server_error` when the map is missing.
 
 ### Client
 
@@ -150,7 +166,7 @@
 
 **Added**
 - `external/schemata/` vendors our own Schemata library prebuilt at tag `v0.1.0-rc.10` (commit `1da362e`), SQLite and MySQL backends, as `sch_core[d].lib` + `sch_sqlite[d].lib` + `sch_mysql[d].lib` under `lib/x64/<config>/` with the public headers under `include/schemata/`.
-- `external/mysql/` vendors Oracle's MySQL 8.4.8 C client (headers, `libmysql.lib`, `libmysql.dll` and the OpenSSL 3 `libssl-3-x64.dll` / `libcrypto-3-x64.dll` pair, with its `LICENSE`) and `mysql.props`, imported by `server.vcxproj` and `loginserver.vcxproj`; nothing calls it yet, so neither exe imports the DLL.
+- `external/mysql/` vendors Oracle's MySQL 8.4.8 C client (headers, `libmysql.lib`, `libmysql.dll` and the OpenSSL 3 `libssl-3-x64.dll` / `libcrypto-3-x64.dll` pair, with its `LICENSE`) and `mysql.props`, imported by `server.vcxproj` and `loginserver.vcxproj`, which talk to MySQL through it.
 - `deploy_assets.ps1 -Side server` copies the three MySQL runtime DLLs into the server run folder and throws when one is missing; `-Side client` removes them from a client run folder, because the client deploy copies every DLL in the shared build output.
 - `external/schemata/schemata.props` is the opt-in import; unlike `hba.props` it selects library names per `Configuration` because Schemata carries a `d` debug postfix.
 - The `pattern-skill-agent` and `rule-hook-agent` skills, adapted from helbreath_war and then made GLOBAL (user, 2026-09-28: moved to `~/.claude/skills/`, generalized so each project's `CLAUDE.md` governs backups, changelogs, models and scratch; the project copies are gone): a repeating procedure is logged in `.claude/skills/CANDIDATES.md` and drafted as a skill after three instances, and every new user standard is recorded and checked for a log-only Claude Code hook, whose framework the first run creates under `.claude/hooks/`; drafts are staged outside the repo, reviewed by a read-only agent and installed by the PM, and enforcement stays the user's call.
@@ -159,6 +175,15 @@
 - `decisions/ui-palette.md`: the reasoning behind `ui_colors.h`'s inks (chat, scrollbars, the pill, the 2026-09-10 Magic-violet contrast measurement, the disabled-spell mix), recovered from the pre-sweep backup after the settings batch cut the comments without handing the text over.
 - Hooks `W1`-`W3` installed after two read-only audits (self-test 208/208, verified live): `W2` (delete by literal absolute path) and `W3` (no write outside the project root or `~/.claude`) ENFORCED by the user's decision, `W1` (only the PM controls the dev servers, sub-agents detected by `agent_id`) log-only; a new `shell_guard.py` checks every Bash/PowerShell call, `std_guard.py` now covers NotebookEdit, and the audits fixed a `SHADOW~1` false positive, PowerShell `{ }` blocks hiding deletes, and W1 firing on mere mentions of the server exe. W2 and W3 are generalized and suggested to the user as global hooks.
 - The server comment sweep's 35 rationale notes filed verbatim: new `decisions/world-self-test.md` (why each self-test check exists) and `decisions/reference-sweep.md` (the boot cross-database sweep and its policy table), plus sections in `server-tuning.md` (combat, regen, summon and spell-cap tuning), `server-data.md` (database authority and delete order), `enter-game-handoff.md` and `shadows/sky-and-weather.md`.
+
+- `src/schema/hb_schema.vcxproj` in `helbreath.slnx`, built reproducibly (`/Brepro`, `/Z7`, no JMC or LTCG), with a post-build `src/tools/scripts/hash_library.py` writing `build/generated/hb_schema/hb_schema_hash.h`; two clean builds from one checkout hash the same, a different checkout path does not (`/pathmap` leaves absolute paths in the debug info).
+- `shared.vcxproj` compiles `db\connection.cpp` to `db_connection.obj` so it no longer overwrites `net\connection.obj`.
+- `src/tools/scripts/db_schemas.ps1` (verify-schema names, drops, the stale sweep, `Invoke-HbMysql`) and `db_snapshot.ps1` (mysqldump sets under `.claude/.backups/`); `extract_world_seed.py` reads a MySQL schema (`--mysql`, `--config`) and writes the MySQL merge-form baseline (`--dialect mysql`).
+- The five verify scripts run on isolated per-run schemas `hb_verify_<tag>_<UTC stamp>_<kind>`, sweep stale ones at the start and drop their own at the end, also on failure; one strict name shape governs every drop, and the self-test proves the live schemas can never match.
+- `verify_servers.ps1` writes the servers' `database` config, starts the pair together and stops only the processes a run started; `db_migrate_verify` proves the 12 cross-schema keys and their ON DELETE rules, orphan refusal, the delete cascade, destructive-drift refusal and the `__pd_` copy, and the name guard; `world_boot_verify` proves the seed hash, `handoff_verify` both halves of the hb_schema handshake.
+- `load_measure` drops the one-shot migrate and the `database is locked` workaround, its login runs the world's configuration (the link refuses mixed Debug/Release), and `dev_servers` refuses to start without the MySQL DLLs or a reachable MySQL server.
+- `.gitattributes` pins `stage/server/db/**/*.sql` to LF: Schemata hashes a migration's file bytes, and with `core.autocrlf=true` a fresh clone or worktree would have checked `0004` out as CRLF and been refused at boot.
+- The working docs, the four agent briefs and the versioning pages describe the MySQL switch: `hb_*` schemas read through `Invoke-HbMysql`, throwaway `hb_verify_*` schemas, real cross-schema keys, `hb_schema` with `content_hash`, and the Debug-client bridge fallback (the `bin/client` exe is Release and has no bridge); `CLAUDE.md` and `team_workflow.md` give `src/schema/**` to sql.
 
 **Changed**
 - Schemata re-pinned from `v0.1.0-rc.1` (`09900071`) through `v0.1.0-rc.3` (`fbbbb1a`) and `v0.1.0-rc.4` (`a0c07d0`) to `v0.1.0-rc.5` then `v0.1.0-rc.7` (`2f62d20`, cross-schema foreign keys) and `v0.1.0-rc.8` (`8f169a9`: one-transaction data migrations, `MySqlOptions` timeouts/TLS/`init_statements`, `validate()` refusing MySQL ER 3818/3823, `split_script`, `default_collation` + `ensure_database`), `v0.1.0-rc.9` (migration phases, `migration_history_error`, schema-targeted calls) and `v0.1.0-rc.10` (`content_hash`/`load_statements`, ledger `note`/`applied_by`, `table_exists`/`schema_exists`, `retire_check`, NOT NULL columns settled before anything runs), picking up inline UNIQUE matching, CHECK declarations and AND-splitting, truthful nullable SQLite keys, unique-index collation, shortened generated names, no-op runs that write nothing, and STRICT tables.

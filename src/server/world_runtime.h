@@ -17,6 +17,7 @@
 #include "shared/net/connection.h"
 #include "shared/net/protocol.h"
 #include "shared/net/tcp_socket.h"
+#include "shared/net/timing.h"
 #include "shared/util/claude_testing.h"
 #include "shared/util/rng.h"
 #include "shared/util/unix_time.h"
@@ -113,6 +114,8 @@ namespace hb::server
 		static constexpr std::chrono::milliseconds tick_interval{50};        // simulation cadence (~20 TPS)
 		static constexpr std::chrono::milliseconds network_poll_interval{2}; // IO polled far faster than the sim ticks
 		static constexpr int max_accepts_per_tick = 8;           // new game connections accepted per tick
+		// A login link must say interserver_hello within the window a whole inter-server request gets.
+		static constexpr double peer_hello_deadline_seconds = hb::shared::net::interserver_request_timeout_seconds;
 		static constexpr double max_advance_step_seconds = 1.0;  // clamp on one sim step's delta after a stall/break
 		static constexpr double world_save_interval_seconds = 240.0; // periodic full-world flush to the database
 		// A tick this far behind its own clock logs a hitch (see decisions/server-tuning.md).
@@ -293,6 +296,14 @@ namespace hb::server
 		{
 			std::uint32_t aggressor_id = 0;
 			double expires_at_seconds = 0.0;
+		};
+
+		// One login server link. Nothing but interserver_hello is handled until its hb_schema hash agreed (P4).
+		struct peer_session
+		{
+			hb::shared::net::connection conn;
+			bool verified = false;
+			double accepted_at_seconds = 0.0; // the hello deadline counts from here
 		};
 
 		// One game-port connection: a client that has connected and may or may not have claimed
@@ -599,8 +610,10 @@ namespace hb::server
 			std::unordered_set<std::uint32_t> announced_immune;
 		};
 
-		void accept_peers();
+		void accept_peers(double now);
 		void service_peers(double now);
+		// An unverified link's message: false closes the link (not a hello, malformed, or an hb_schema mismatch).
+		[[nodiscard]] bool verify_peer(peer_session& peer, const hb::shared::net::message& received);
 		void dispatch_peer(hb::shared::net::connection& peer, const hb::shared::net::message& received,
 		                   double now);
 		// dispatch_peer's cases: each deserializes one inter-server request and drops a malformed one, logged.
@@ -1543,6 +1556,9 @@ namespace hb::server
 		// The delete guard's messages (2026-09-16): sizes, round trips, truncation refused, the frozen ids 0x0103 /
 		// 0x0104 in the inter-server block, and presence_verdict, where an entered session wins.
 		[[nodiscard]] static bool self_test_character_presence();
+		// The link's hb_schema check (P4): sizes, round trips, truncation refused, ids 0x0105 / 0x0106 in the
+		// block, and both directions' verdicts - a mismatch, a malformed hash and an accept with a wrong echo.
+		[[nodiscard]] static bool self_test_interserver_hello();
 		// The whole-second ground windows (2026-09-16): dropped_at floors, both deadlines ceil, an exact second
 		// stays put, an unowned item has no protect deadline, and the load-time clamp.
 		[[nodiscard]] static bool self_test_ground_item_windows();
@@ -2018,7 +2034,7 @@ namespace hb::server
 
 		// --- network listeners + live entity populations ---
 		hb::shared::net::tcp_listener m_interserver_listener;
-		std::vector<hb::shared::net::connection> m_peers;
+		std::vector<peer_session> m_peers;
 		hb::shared::net::tcp_listener m_game_listener;
 		std::vector<client_session> m_clients;
 		std::vector<npc> m_npcs;

@@ -14,6 +14,33 @@ the live database and re-extract, not to hand-edit an INSERT.
     python src/tools/scripts/extract_world_seed.py --hash
     python src/tools/scripts/extract_world_seed.py --hash-names
     python src/tools/scripts/extract_world_seed.py --db <path> --out <path> --release 0.2.0-alpha
+    python src/tools/scripts/extract_world_seed.py --dialect mysql --out stage/server/db/world/data/NNNN_<name>.sql
+    python src/tools/scripts/extract_world_seed.py --hash --mysql <schema>
+
+MYSQL (plan .claude/design/plans/mysql_transition.md sect. 5.3 and 5.7). Two additions, and the
+defaults are unchanged, so nothing that ran before behaves differently:
+
+  * --mysql <schema>  read the content from a MySQL schema instead of --db: one pymysql session,
+                      START TRANSACTION WITH CONSISTENT SNAPSHOT, the SAME literal() and
+                      content_hash(). Rows are sorted here by primary key (text by its UTF-8 bytes,
+                      which is SQLite's BINARY order), never by the server's collation, so a MySQL
+                      copy of the content prints exactly the SQLite file's --hash. Credentials:
+                      --mysql-user/--mysql-password, else HB_DB_USER/HB_DB_PASSWORD, else the
+                      "database" block of --config. An hb_verify_ schema's session runs sql_log_bin = 0.
+  * --dialect mysql   write the MERGE form rather than delete-first, because a MySQL world is
+                      pointed at by real keys from player and gamedata (X1-X13), so emptying items
+                      or maps would fail or cascade: (1) gameobjects, referenced by nothing, is
+                      emptied; (2) every table is merged parents first with INSERT ... AS new ON
+                      DUPLICATE KEY UPDATE, a self-referencing table (aspects) in topological
+                      order; (3) the rows the seed no longer states are deleted children first
+                      (NOT IN the stated keys). Backtick identifiers; a backslash in a value is
+                      REFUSED rather than escaped, so the seed never depends on
+                      NO_BACKSLASH_ESCAPES; statements split under schemata's split_script(text,
+                      Dialect::mysql) rules (no DELIMITER, every ';' outside a literal ends one).
+                      The update list includes the primary key: a stated row that misses on its
+                      id but hits another row's unique name MOVES that row to the stated id (ON
+                      UPDATE NO ACTION makes it fail loudly if anything points at it) rather than
+                      silently overwriting it under its old id.
 
 THE OUTPUT IS A BASELINE (stage/server/db/world/data/README.md). It carries a `-- baseline` header
 line and is written DELETE-FIRST: every content table is emptied, children first, and then refilled,
@@ -91,6 +118,8 @@ plain ASCII, not the rows it copies.
 
 import argparse
 import hashlib
+import io
+import json
 import os
 import re
 import sqlite3
@@ -98,6 +127,36 @@ import sys
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 DEFAULT_DB = os.path.join(REPO, "bin", "server", "data", "world.db")
+DEFAULT_CONFIG = os.path.join(REPO, "bin", "server", "worldserver.json")
+
+DIALECT_SQLITE = "sqlite"
+DIALECT_MYSQL = "mysql"
+
+# The verify prefix (plan sect. 7): a session on one of these runs with sql_log_bin = 0 (user Q7).
+VERIFY_SCHEMA_PREFIX = "hb_verify_"
+
+# Schemata's own bookkeeping tables, whatever the engine.
+SCHEMATA_TABLE_PREFIX = "__schemata_"
+
+# MySQL column types read back as each Python type; anything else stops the MySQL reader, because
+# literal() would render it differently from the SQLite value it stands for.
+MYSQL_INTEGER_TYPES = {"tinyint", "smallint", "mediumint", "int", "bigint"}
+# DOUBLE only: a single-precision FLOAT reads back as a different number than SQLite's binary64 REAL.
+MYSQL_REAL_TYPES = {"double"}
+
+# The DEV server (plan sect. 6) when neither a flag nor --config names one.
+DEFAULT_MYSQL_HOST = "127.0.0.1"
+DEFAULT_MYSQL_PORT = 3306
+
+# Merge form, step 1: tables that nothing references are emptied and refilled whole rather than
+# merged (plan 5.3 item 3) - 50,794 gameobjects rows would otherwise need a 50,794-id NOT IN list.
+# The writer refuses one that something (in any schema, when reading MySQL) does point at.
+MERGE_DELETE_FIRST = ["gameobjects"]
+
+# Values per line of a NOT IN list, so a changed id shows as a readable diff.
+KEYS_PER_LINE = 20
+MYSQL_TEXT_TYPES = {"char", "varchar", "tinytext", "text", "mediumtext", "longtext"}
+MYSQL_BLOB_TYPES = {"binary", "varbinary", "tinyblob", "blob", "mediumblob", "longblob"}
 
 # Rows per INSERT statement. High enough that fifty thousand rows are a few hundred statements
 # rather than fifty thousand, low enough that no single statement is megabytes of text and that
@@ -144,7 +203,7 @@ TABLE_ORDER = [
 # Bookkeeping about THIS DATABASE, never content: the migration history, and the cache of migration
 # file bytes database::open last accepted. Seeding either into another database would claim
 # migrations that never ran there.
-EXCLUDED = {"schema_migrations", "data_migration_checksums", "sqlite_sequence"}
+EXCLUDED = {"schema_migrations", "data_migration_checksums", "sqlite_sequence", "database_environment"}
 
 # The header line database::open recognises (src/shared/db/database.h, baseline_marker).
 BASELINE_MARKER = "-- baseline"
@@ -214,19 +273,44 @@ def literal(value):
     return "'" + str(value).replace("'", "''") + "'"
 
 
+def mysql_identifier(name):
+    if "`" in name:
+        sys.exit("identifier %r holds a backtick - refused rather than escaped" % name)
+    return "`" + name + "`"
+
+
+def mysql_literal(value, table, row_key, column):
+    """literal() for the MySQL merge form. A backslash is REFUSED: MySQL reads it as an escape
+    unless NO_BACKSLASH_ESCAPES is set, and a seed must not depend on the session's sql_mode."""
+    if isinstance(value, str) and "\\" in value:
+        sys.exit("%s row %r: %s holds a backslash - refused rather than escaped, so the seed never "
+                 "depends on NO_BACKSLASH_ESCAPES" % (table, row_key, column))
+    if isinstance(value, str) and "\x00" in value:
+        sys.exit("%s row %r: %s holds a NUL character - refused" % (table, row_key, column))
+    if isinstance(value, float):
+        if value != value or value in (float("inf"), float("-inf")):
+            sys.exit("%s row %r: %s is %r, which MySQL cannot store" % (table, row_key, column, value))
+        # With an exponent the literal is a DOUBLE, parsed straight to the nearest binary64, rather
+        # than a DECIMAL converted afterwards.
+        text = repr(value)
+        return text if "e" in text else text + "e0"
+    return literal(value)
+
+
 class shape_source:
-    """What an adapter may consult: the snapshot's connection, the form it is reading in, and the
+    """What an adapter may consult: the snapshot's map query, the form it is reading in, and the
     map catalog of that SAME snapshot (read once, on first use)."""
 
-    def __init__(self, connection, form):
-        self.connection = connection
+    def __init__(self, fetch_maps, form, connection=None):
+        self.fetch_maps = fetch_maps
         self.form = form
+        self.connection = connection
         self.id_by_name = None
         self.name_by_id = None
 
     def maps(self):
         if self.id_by_name is None:
-            rows = self.connection.execute("SELECT id, internal_name FROM maps").fetchall()
+            rows = self.fetch_maps()
             self.id_by_name = {row[1]: row[0] for row in rows}
             self.name_by_id = {row[0]: row[1] for row in rows}
         return self.id_by_name, self.name_by_id
@@ -370,13 +454,6 @@ def primary_key_columns(connection, table):
     return [r["name"] for r in rows]
 
 
-def references_itself(connection, table):
-    for key in connection.execute('PRAGMA foreign_key_list("%s")' % table).fetchall():
-        if key["table"] == table:
-            return True
-    return False
-
-
 def read_table(source, table):
     """(columns, rows) in source.form's shape, ordered by primary key."""
     connection = source.connection
@@ -388,17 +465,170 @@ def read_table(source, table):
         % (", ".join(quote_identifier(c) for c in columns), table, order)
     ).fetchall()
     rows = [tuple(r) for r in rows]
+    return adapt(source, table, columns, rows)
+
+
+def adapt(source, table, columns, rows):
     adapter = ADAPTERS.get(table)
     if adapter:
         columns, rows = adapter(source, table, columns, rows)
     return columns, rows
 
 
+def sqlite_maps(connection):
+    return lambda: connection.execute("SELECT id, internal_name FROM maps").fetchall()
+
+
 def collect_tables(connection, form):
     """[(table, columns, rows)] in fill order, read in `form`. The connection needs
     row_factory = sqlite3.Row; it may be a snapshot or a connection inside a transaction."""
-    source = shape_source(connection, form)
+    source = shape_source(sqlite_maps(connection), form, connection)
     return [(table,) + read_table(source, table) for table in ordered_tables(connection)]
+
+
+def sqlite_self_references(connection, table):
+    """[(column, referenced column)] for every key the table points at itself with."""
+    return [(key["from"], key["to"])
+            for key in connection.execute('PRAGMA foreign_key_list("%s")' % table).fetchall()
+            if key["table"] == table]
+
+
+def sqlite_primary_keys(connection, tables):
+    return {table: primary_key_columns(connection, table) for table, _c, _r in tables}
+
+
+def sqlite_inbound_references(connection, table):
+    """Every table of this database with a key that points at `table` (itself excluded)."""
+    return sorted({other for other in ordered_tables(connection, quiet=True) if other != table and any(
+        key["table"] == table
+        for key in connection.execute('PRAGMA foreign_key_list("%s")' % other).fetchall())})
+
+
+def mysql_credentials(args):
+    """(host, port, user, password): the flags, else HB_DB_USER / HB_DB_PASSWORD, else the
+    "database" block of --config. The password is never printed."""
+    block = {}
+    if args.config and os.path.exists(args.config):
+        with open(args.config, encoding="utf-8-sig") as handle:
+            block = json.load(handle).get("database") or {}
+    host = args.mysql_host or block.get("host") or DEFAULT_MYSQL_HOST
+    port = int(args.mysql_port or block.get("port") or DEFAULT_MYSQL_PORT)
+    user = args.mysql_user or os.environ.get("HB_DB_USER") or block.get("user")
+    password = args.mysql_password
+    if password is None:
+        password = os.environ.get("HB_DB_PASSWORD", block.get("password"))
+    if not user or password is None:
+        sys.exit("--mysql needs credentials: --mysql-user/--mysql-password, HB_DB_USER/HB_DB_PASSWORD, "
+                 "or a \"database\" block in %s" % args.config)
+    return host, port, user, password
+
+
+def mysql_value(value, data_type, table, column):
+    """A MySQL value as the Python value SQLite returns for the same content, or a refusal."""
+    if value is None:
+        return None
+    if data_type in MYSQL_INTEGER_TYPES and isinstance(value, int):
+        return value
+    if data_type in MYSQL_REAL_TYPES:
+        return float(value)
+    if data_type in MYSQL_TEXT_TYPES:
+        return value.decode("utf-8") if isinstance(value, (bytes, bytearray)) else value
+    if data_type in MYSQL_BLOB_TYPES:
+        return bytes(value)
+    sys.exit("%s.%s is MySQL %s (%s) - no SQLite counterpart this reader can hash the same"
+             % (table, column, data_type, type(value).__name__))
+
+
+def binary_order_key(value):
+    """SQLite's BINARY order: text compares by its UTF-8 bytes, numbers by value."""
+    return value.encode("utf-8") if isinstance(value, str) else value
+
+
+class mysql_source:
+    """One consistent read of a MySQL schema: a single session inside START TRANSACTION WITH
+    CONSISTENT SNAPSHOT, READ ONLY, so every table is the same moment."""
+
+    def __init__(self, credentials, schema):
+        try:
+            import pymysql
+        except ImportError:
+            sys.exit("--mysql needs pymysql: python -m pip install pymysql")
+        host, port, user, password = credentials
+        self.schema = schema
+        try:
+            self.connection = pymysql.connect(host=host, port=port, user=user, password=password,
+                                              database=schema, charset="utf8mb4", autocommit=True)
+        except pymysql.err.MySQLError as error:
+            sys.exit("could not open MySQL schema %s on %s:%d as %s: %s"
+                     % (schema, host, port, user, error.args[-1]))
+        self.cursor = self.connection.cursor()
+        if schema.startswith(VERIFY_SCHEMA_PREFIX):
+            self.cursor.execute("SET SESSION sql_log_bin = 0")
+        self.cursor.execute("SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        self.cursor.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
+        self.read_catalog()
+
+    def query(self, sql, parameters=None):
+        self.cursor.execute(sql, parameters)
+        return [tuple(v.decode("utf-8") if isinstance(v, (bytes, bytearray)) else v for v in row)
+                for row in self.cursor.fetchall()]
+
+    def read_catalog(self):
+        # The name as the server stores it: a Windows server (lower_case_table_names = 1) lowercases
+        # it, and information_schema reports that form, so every comparison below uses it.
+        self.schema = self.query("SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = %s",
+                                 (self.schema,))[0][0]
+        self.present = [r[0] for r in self.query(
+            "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = %s "
+            "AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME", (self.schema,))]
+        self.columns = {}
+        for table, column, data_type in self.query(
+                "SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE FROM information_schema.COLUMNS "
+                "WHERE TABLE_SCHEMA = %s ORDER BY TABLE_NAME, ORDINAL_POSITION", (self.schema,)):
+            self.columns.setdefault(table, []).append((column, data_type.lower()))
+        self.keys = {}
+        for table, column in self.query(
+                "SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.STATISTICS "
+                "WHERE TABLE_SCHEMA = %s AND INDEX_NAME = 'PRIMARY' ORDER BY TABLE_NAME, SEQ_IN_INDEX",
+                (self.schema,)):
+            self.keys.setdefault(table, []).append(column)
+        # Every key INTO this schema, from any schema: the cross-schema ones count for delete-first.
+        self.references = self.query(
+            "SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME "
+            "FROM information_schema.KEY_COLUMN_USAGE WHERE REFERENCED_TABLE_SCHEMA = %s", (self.schema,))
+
+    def read_table(self, source, table):
+        columns = [c for c, _t in self.columns[table]]
+        types = [t for _c, t in self.columns[table]]
+        keys = self.keys.get(table) or columns
+        raw = self.query("SELECT %s FROM %s" % (", ".join(mysql_identifier(c) for c in columns),
+                                                mysql_identifier(table)))
+        rows = [tuple(mysql_value(v, types[i], table, columns[i]) for i, v in enumerate(row)) for row in raw]
+        positions = [columns.index(k) for k in keys]
+        rows.sort(key=lambda row: tuple(binary_order_key(row[i]) for i in positions))
+        return adapt(source, table, columns, rows)
+
+    def collect(self, form):
+        source = shape_source(lambda: self.query("SELECT id, internal_name FROM maps"), form)
+        tables = order_present([t for t in self.present
+                                if t not in EXCLUDED and not t.startswith(SCHEMATA_TABLE_PREFIX)])
+        return [(table,) + self.read_table(source, table) for table in tables]
+
+    def primary_keys(self, tables):
+        return {table: self.keys.get(table) or [c for c, _t in self.columns[table]] for table, _c, _r in tables}
+
+    def self_references(self, table):
+        return [(column, referenced) for schema, source_table, column, target, referenced in self.references
+                if schema == self.schema and source_table == table and target == table]
+
+    def inbound_references(self, table):
+        return sorted({"%s.%s" % (schema, source_table)
+                       for schema, source_table, _c, target, _r in self.references
+                       if target == table and not (schema == self.schema and source_table == table)})
+
+    def close(self):
+        self.cursor.execute("COMMIT")
+        self.connection.close()
 
 
 def content_hash(tables):
@@ -424,7 +654,7 @@ def snapshot(path):
     return memory
 
 
-def ordered_tables(connection):
+def ordered_tables(connection, quiet=False):
     present = [
         r[0]
         for r in connection.execute(
@@ -432,16 +662,20 @@ def ordered_tables(connection):
             "AND name NOT LIKE '__schemata_%' ORDER BY name"
         ).fetchall()
     ]
-    present = [t for t in present if t not in EXCLUDED]
+    return order_present([t for t in present if t not in EXCLUDED], quiet)
 
+
+def order_present(present, quiet=False):
+    """The content tables present, in TABLE_ORDER (fill order), unknown ones appended with a warning."""
     ordered = [t for t in TABLE_ORDER if t in present]
-    for table in TABLE_ORDER:
-        if table not in present:
-            print("WARNING: %s is in TABLE_ORDER but not in the database" % table)
     missing = [t for t in present if t not in TABLE_ORDER]
-    for table in missing:
-        print("WARNING: %s is not in TABLE_ORDER - appended last, which may break a foreign key"
-              % table)
+    if not quiet:
+        for table in TABLE_ORDER:
+            if table not in present:
+                print("WARNING: %s is in TABLE_ORDER but not in the database" % table)
+        for table in missing:
+            print("WARNING: %s is not in TABLE_ORDER - appended last, which may break a foreign key"
+                  % table)
     ordered.extend(missing)
     return ordered
 
@@ -491,9 +725,158 @@ def write_seed(out_path, release, digest, name_digest, tables, self_referencing)
             out.write("\n")
 
 
+def row_key(row, key_positions):
+    values = tuple(row[i] for i in key_positions)
+    return values[0] if len(values) == 1 else values
+
+
+def parents_first(table, columns, rows, keys, references):
+    """`rows` reordered so every row follows the row of its own table it points at (topological,
+    primary-key order otherwise). InnoDB checks a key per ROW, so this is what lets a
+    self-referencing table be inserted in any number of statements."""
+    if len(keys) != 1:
+        sys.exit("%s references itself through a composite primary key - not supported" % table)
+    key_at = columns.index(keys[0])
+    links = []
+    for column, referenced in references:
+        if referenced != keys[0]:
+            sys.exit("%s.%s references %s.%s, not its primary key - not supported"
+                     % (table, column, table, referenced))
+        links.append((column, columns.index(column)))
+    by_key = {row[key_at]: row for row in rows}
+    ordered = []
+    placed = set()
+    visiting = set()
+
+    def place(row):
+        key = row[key_at]
+        if key in placed:
+            return
+        if key in visiting:
+            sys.exit("%s row %r: its references loop back to itself - no parents-first order exists"
+                     % (table, key))
+        visiting.add(key)
+        for column, at in links:
+            parent = row[at]
+            if parent is None or parent == key:
+                continue
+            if parent not in by_key:
+                sys.exit("%s row %r: %s %r is not a row this seed states" % (table, key, column, parent))
+            place(by_key[parent])
+        visiting.discard(key)
+        placed.add(key)
+        ordered.append(row)
+
+    for row in rows:
+        place(row)
+    return ordered
+
+
+def not_stated_predicate(table, keys, columns, rows):
+    """`WHERE <key> NOT IN (<every stated key>)`, or '' when the seed states no row at all."""
+    if not rows:
+        return ""
+    positions = [columns.index(k) for k in keys]
+    items = []
+    for row in rows:
+        values = [mysql_literal(row[i], table, row_key(row, positions), columns[i]) for i in positions]
+        items.append(values[0] if len(values) == 1 else "(%s)" % ", ".join(values))
+    lines = [", ".join(items[i:i + KEYS_PER_LINE]) for i in range(0, len(items), KEYS_PER_LINE)]
+    target = mysql_identifier(keys[0]) if len(keys) == 1 else "(%s)" % ", ".join(mysql_identifier(k) for k in keys)
+    return " WHERE %s NOT IN (\n\t%s)" % (target, ",\n\t".join(lines))
+
+
+def write_merge_seed(out_path, release, digest, name_digest, tables, primary_keys, self_references):
+    """The MySQL MERGE form (plan 5.3). Returns the number of statements written."""
+    statements = 0
+    delete_first = [t for t in MERGE_DELETE_FIRST if t in {table for table, _c, _r in tables}]
+    # Rendered in memory and written only once complete: a refusal part-way (a backslash, a loop)
+    # must never leave a half-written seed where a migration is expected.
+    out = io.StringIO()
+    out.write("-- release: %s\n" % release)
+    out.write("%s\n" % BASELINE_MARKER)
+    out.write("-- content sha256: %s\n" % digest)
+    out.write("-- content sha256 (name form): %s\n" % name_digest)
+    out.write("-- world seed, MySQL: every row of the authored content, extracted by\n")
+    out.write("-- src/tools/scripts/extract_world_seed.py --dialect mysql. DO NOT HAND-EDIT - change\n")
+    out.write("-- the live database and re-extract into a NEW file, or the next extraction\n")
+    out.write("-- reverts the edit.\n")
+    out.write("--\n")
+    out.write("-- A BASELINE in the MERGE form: it states the whole of the content, and the rows it\n")
+    out.write("-- does not state are removed. Not delete-first, because player and gamedata point\n")
+    out.write("-- at this content through real keys: emptying items or maps would fail or cascade.\n")
+    out.write("-- (1) the tables nothing points at are emptied; (2) every row is merged, parents\n")
+    out.write("-- first, by INSERT ... AS new ON DUPLICATE KEY UPDATE; (3) the rows no longer\n")
+    out.write("-- stated are deleted, children first. Every statement is idempotent. A delete a\n")
+    out.write("-- player's row still blocks fails loudly, which is correct.\n")
+    out.write("--\n")
+    out.write("-- The schema is NOT here: it is code (src/schema/models/world_model.cpp). The\n")
+    out.write("-- content hash is extract_world_seed.py --hash of the database it was taken from;\n")
+    out.write("-- --hash --mysql <schema> of a schema this ran into prints the same value.\n\n")
+
+    out.write("-- 1. empty the tables nothing points at, to refill them whole\n")
+    for table in delete_first:
+        out.write("DELETE FROM %s;\n" % mysql_identifier(table))
+        statements += 1
+
+    out.write("\n-- 2. merge every stated row, parents first\n\n")
+    for table, columns, rows in tables:
+        out.write("-- %s: %d row(s)\n" % (table, len(rows)))
+        if not rows:
+            out.write("\n")
+            continue
+        keys = primary_keys[table]
+        key_positions = [columns.index(k) for k in keys]
+        if self_references.get(table):
+            rows = parents_first(table, columns, rows, keys, self_references[table])
+        names = [mysql_identifier(c) for c in columns]
+        merge = ", ".join("%s = new.%s" % (n, n) for n in names)
+        for start in range(0, len(rows), ROWS_PER_STATEMENT):
+            batch = rows[start:start + ROWS_PER_STATEMENT]
+            out.write("INSERT INTO %s (%s) VALUES\n" % (mysql_identifier(table), ", ".join(names)))
+            tuples = ["\t(%s)" % ", ".join(mysql_literal(v, table, row_key(r, key_positions), columns[i])
+                                           for i, v in enumerate(r))
+                      for r in batch]
+            out.write(",\n".join(tuples))
+            if table in delete_first:
+                out.write(";\n")
+            else:
+                out.write("\nAS new ON DUPLICATE KEY UPDATE %s;\n" % merge)
+            statements += 1
+        out.write("\n")
+
+    out.write("-- 3. delete the rows this seed no longer states, children first\n\n")
+    for table, columns, rows in reversed(tables):
+        if table in delete_first:
+            continue
+        predicate = not_stated_predicate(table, primary_keys[table], columns, rows)
+        out.write("-- %s\n" % table)
+        for column, _referenced in self_references.get(table, []):
+            # Unlink the rows about to go first: InnoDB checks each deleted row, so a parent
+            # deleted before its child would be refused.
+            out.write("UPDATE %s SET %s = NULL%s;\n" % (mysql_identifier(table), mysql_identifier(column), predicate))
+            statements += 1
+        out.write("DELETE FROM %s%s;\n\n" % (mysql_identifier(table), predicate))
+        statements += 1
+    with open(out_path, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(out.getvalue())
+    return statements
+
+
 def main():
     parser = argparse.ArgumentParser(description="regenerate world.db's seed data migration")
     parser.add_argument("--db", default=DEFAULT_DB, help="world.db to extract from")
+    parser.add_argument("--mysql", default=None, metavar="SCHEMA",
+                        help="read the content from this MySQL schema instead of --db")
+    parser.add_argument("--mysql-host", default=None)
+    parser.add_argument("--mysql-port", default=None, type=int)
+    parser.add_argument("--mysql-user", default=None)
+    parser.add_argument("--mysql-password", default=None,
+                        help="prefer HB_DB_PASSWORD or --config; a flag shows in the process list")
+    parser.add_argument("--config", default=DEFAULT_CONFIG,
+                        help="json whose \"database\" block supplies host/port/user/password")
+    parser.add_argument("--dialect", choices=[DIALECT_SQLITE, DIALECT_MYSQL], default=DIALECT_SQLITE,
+                        help="the seed's SQL: sqlite (delete-first, the default) or mysql (merge form)")
     parser.add_argument("--out", default=None, help="migration file to write (required unless --hash)")
     parser.add_argument(
         "--release",
@@ -509,7 +892,7 @@ def main():
     hashes.add_argument(
         "--hash",
         action="store_true",
-        help="print the content hash of --db in the current (id) form and write nothing",
+        help="print the content hash of the source in the current (id) form and write nothing",
     )
     hashes.add_argument(
         "--hash-names",
@@ -518,7 +901,7 @@ def main():
     )
     args = parser.parse_args()
 
-    if not os.path.exists(args.db):
+    if not args.mysql and not os.path.exists(args.db):
         sys.exit("no world.db at %s" % args.db)
     hash_only = args.hash or args.hash_names
     if not hash_only:
@@ -536,26 +919,54 @@ def main():
                 % args.out
             )
 
-    connection = snapshot(args.db)
+    if args.mysql:
+        source = mysql_source(mysql_credentials(args), args.mysql)
+        label = "mysql %s" % args.mysql
+        collect = source.collect
+        self_references_of = source.self_references
+        inbound_of = source.inbound_references
+        keys_of = source.primary_keys
+        close = source.close
+    else:
+        connection = snapshot(args.db)
+        label = args.db
+        collect = lambda form: collect_tables(connection, form)
+        self_references_of = lambda table: sqlite_self_references(connection, table)
+        inbound_of = lambda table: sqlite_inbound_references(connection, table)
+        keys_of = lambda tables: sqlite_primary_keys(connection, tables)
+        close = connection.close
+
     if args.hash_names:
-        tables = collect_tables(connection, FORM_NAME)
-        connection.close()
-        report(tables, "content sha256 (name form)", args.db)
+        tables = collect(FORM_NAME)
+        close()
+        report(tables, "content sha256 (name form)", label)
         return
 
-    tables = collect_tables(connection, FORM_ID)
-    self_referencing = {table for table, _c, _r in tables if references_itself(connection, table)}
-    name_digest = None if args.hash else content_hash(collect_tables(connection, FORM_NAME))
-    connection.close()
+    tables = collect(FORM_ID)
+    self_references = {table: self_references_of(table) for table, _c, _r in tables}
+    self_references = {table: refs for table, refs in self_references.items() if refs}
+    primary_keys = keys_of(tables)
+    inbound = {table: inbound_of(table) for table in MERGE_DELETE_FIRST}
+    name_digest = None if args.hash else content_hash(collect(FORM_NAME))
+    close()
 
-    digest = report(tables, "content sha256", args.db)
+    digest = report(tables, "content sha256", label)
     if args.hash:
         return
     print("content sha256 (name form) %s" % name_digest)
 
     release = args.release if args.release else sql_release()
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
-    write_seed(args.out, release, digest, name_digest, tables, self_referencing)
+    if args.dialect == DIALECT_MYSQL:
+        for table, referrers in inbound.items():
+            if referrers:
+                sys.exit("%s is emptied whole by the merge form, but %s point at it - it has to be "
+                         "merged instead (drop it from MERGE_DELETE_FIRST)" % (table, ", ".join(referrers)))
+        statements = write_merge_seed(args.out, release, digest, name_digest, tables, primary_keys,
+                                      self_references)
+        print("%d statement(s), %d bytes -> %s" % (statements, os.path.getsize(args.out), args.out))
+        return
+    write_seed(args.out, release, digest, name_digest, tables, set(self_references))
     print("%d bytes -> %s" % (os.path.getsize(args.out), args.out))
 
 

@@ -3283,6 +3283,89 @@ namespace hb::server
 		return check.ok();
 	}
 
+	bool world_runtime::self_test_interserver_hello()
+	{
+		hb::shared::util::self_test_checks check;
+
+		namespace net = hb::shared::net;
+
+		constexpr std::size_t message_id_bytes = 2;
+		constexpr std::size_t u8_bytes = 1;
+		constexpr std::size_t hello_bytes = message_id_bytes + net::schema_library_hash_size;                // 66
+		constexpr std::size_t response_bytes = message_id_bytes + u8_bytes + net::schema_library_hash_size;  // 67
+
+		// two well-formed hashes that differ, and the malformed shapes a peer could send
+		const std::string world_hash(net::schema_library_hash_size, 'a');
+		const std::string other_hash(net::schema_library_hash_size, 'b');
+		const std::string uppercase_hash(net::schema_library_hash_size, 'A');
+		const std::string short_hash(net::schema_library_hash_size - 1, 'a');
+
+		check(static_cast<int>(net::message_id::interserver_hello) == 0x0105 &&
+		          static_cast<int>(net::message_id::interserver_hello_response) == 0x0106 &&
+		          net::is_interserver_message(net::message_id::interserver_hello) &&
+		          net::is_interserver_message(net::message_id::interserver_hello_response),
+		      "schema hello wire: ids 0x0105 / 0x0106 hold their values inside the inter-server block");
+
+		net::message hello_message = net::interserver_hello{.schema_hash = world_hash}.serialize();
+		const std::optional<net::interserver_hello> hello_back = net::interserver_hello::deserialize(hello_message);
+		check(hello_message.payload.size() == hello_bytes && hello_back.has_value() &&
+		          hello_back->schema_hash == world_hash,
+		      "schema hello wire: interserver_hello is 66 bytes and round-trips the whole hash");
+		hello_message.payload.pop_back();
+		check(!net::interserver_hello::deserialize(hello_message).has_value(),
+		      "schema hello wire: a truncated hello is refused");
+
+		const net::interserver_hello_response response{.verdict = net::interserver_verdict::accepted,
+		                                               .schema_hash = world_hash};
+		net::message response_message = response.serialize();
+		const std::optional<net::interserver_hello_response> response_back =
+			net::interserver_hello_response::deserialize(response_message);
+		check(response_message.payload.size() == response_bytes && response_back.has_value() &&
+		          response_back->verdict == net::interserver_verdict::accepted && response_back->schema_hash == world_hash,
+		      "schema hello wire: interserver_hello_response is 67 bytes and round-trips verdict and hash");
+		response_message.payload.pop_back();
+		check(!net::interserver_hello_response::deserialize(response_message).has_value(),
+		      "schema hello wire: a truncated response is refused");
+		check(net::interserver_hello_response{}.verdict == net::interserver_verdict::refused_schema_mismatch,
+		      "schema hello wire: a default response refuses");
+
+		// THE WORLD'S VERDICT. It always answers with its own hash, so the login server can name both.
+		const net::interserver_hello_response agreed =
+			net::answer_interserver_hello(net::interserver_hello{.schema_hash = world_hash}, world_hash);
+		check(agreed.verdict == net::interserver_verdict::accepted && agreed.schema_hash == world_hash,
+		      "schema hello verdict: equal hashes are accepted");
+		const net::interserver_hello_response mismatched =
+			net::answer_interserver_hello(net::interserver_hello{.schema_hash = other_hash}, world_hash);
+		check(mismatched.verdict == net::interserver_verdict::refused_schema_mismatch &&
+		          mismatched.schema_hash == world_hash,
+		      "schema hello verdict: a mismatch is refused and carries the world's hash");
+		for (const std::string& malformed : {uppercase_hash, short_hash, std::string()})
+		{
+			check(net::answer_interserver_hello(net::interserver_hello{.schema_hash = malformed}, malformed).verdict ==
+			          net::interserver_verdict::refused_schema_mismatch,
+			      "schema hello verdict: a malformed hash is refused even when both sides send the same bytes");
+		}
+
+		// THE LOGIN SERVER'S CHECK. An accept is not taken on the world's word: the echoed hash must equal ours.
+		check(net::interserver_hello_accepted(agreed, world_hash), "schema hello check: an agreed verdict is taken");
+		check(!net::interserver_hello_accepted(mismatched, other_hash), "schema hello check: a refusal is a refusal");
+		check(!net::interserver_hello_accepted(
+			      net::interserver_hello_response{.verdict = net::interserver_verdict::accepted, .schema_hash = other_hash},
+			      world_hash),
+		      "schema hello check: an accept echoing a different hash is refused");
+		constexpr std::uint8_t unknown_verdict = 7;
+		check(!net::interserver_hello_accepted(
+			      net::interserver_hello_response{.verdict = static_cast<net::interserver_verdict>(unknown_verdict),
+			                                      .schema_hash = world_hash},
+			      world_hash),
+		      "schema hello check: an unknown verdict byte is a refusal");
+		check(net::printable_schema_hash(world_hash) == world_hash &&
+		          net::printable_schema_hash(uppercase_hash) != uppercase_hash,
+		      "schema hello log: a well-formed hash is logged as-is, a malformed one never is");
+
+		return check.ok();
+	}
+
 	bool world_runtime::self_test_ground_item_windows()
 	{
 		hb::shared::util::self_test_checks check;

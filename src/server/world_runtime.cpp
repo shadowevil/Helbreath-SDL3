@@ -1,5 +1,7 @@
 #include "world_runtime.h"
 
+#include "schema_identity.h"
+
 #include "shared/game/dialogue.h"
 #include "shared/game/item.h"
 #include "shared/game/relationship.h"
@@ -252,7 +254,7 @@ namespace hb::server
 		return response;
 	}
 
-	void world_runtime::accept_peers()
+	void world_runtime::accept_peers(double now)
 	{
 		for (int i = 0; i < max_accepts_per_tick; ++i)
 		{
@@ -261,9 +263,41 @@ namespace hb::server
 			{
 				break;
 			}
-			m_peers.emplace_back(std::move(incoming));
-			log::info("login link connected ({} active)", m_peers.size());
+			m_peers.push_back(peer_session{hb::shared::net::connection(std::move(incoming))});
+			m_peers.back().accepted_at_seconds = now;
+			log::info("login link connected ({} active), awaiting its hb_schema hello", m_peers.size());
 		}
+	}
+
+	bool world_runtime::verify_peer(peer_session& peer, const hb::shared::net::message& received)
+	{
+		using namespace hb::shared::net;
+
+		const auto id = peek_message_id(received);
+		if (!id.has_value() || *id != message_id::interserver_hello)
+		{
+			log::warning("login link closed: its first message was not interserver_hello (0x{:04x})",
+			             id.has_value() ? static_cast<std::uint16_t>(*id) : 0);
+			return false;
+		}
+		const auto hello = interserver_hello::deserialize(received);
+		if (!hello.has_value())
+		{
+			log::warning("login link closed: malformed interserver_hello");
+			return false;
+		}
+		const interserver_hello_response response = answer_interserver_hello(*hello, schema_library_hash());
+		peer.conn.queue_message(response.serialize());
+		if (response.verdict != interserver_verdict::accepted)
+		{
+			log::error("login link refused: hb_schema mismatch - world {}, login {}; rebuild both servers from one "
+			           "source state",
+			           schema_library_hash(), printable_schema_hash(hello->schema_hash));
+			return false;
+		}
+		peer.verified = true;
+		log::info("login link verified (hb_schema {})", schema_library_hash());
+		return true;
 	}
 
 	void world_runtime::dispatch_peer(hb::shared::net::connection& peer,
@@ -362,14 +396,31 @@ namespace hb::server
 		for (auto peer = m_peers.begin(); peer != m_peers.end();)
 		{
 			received.clear();
-			const bool alive = peer->pump_receive(received);
+			const bool alive = peer->conn.pump_receive(received);
+			// Messages after a refusal in the same pump are never dispatched.
+			bool refused = false;
 			for (const auto& incoming : received)
 			{
-				dispatch_peer(*peer, incoming, now);
+				if (peer->verified)
+				{
+					dispatch_peer(peer->conn, incoming, now);
+				}
+				else if (!verify_peer(*peer, incoming))
+				{
+					refused = true;
+					break;
+				}
 			}
-			if (!alive || !peer->flush())
+			if (!peer->verified && !refused && now - peer->accepted_at_seconds > peer_hello_deadline_seconds)
 			{
-				peer->close();
+				log::warning("login link closed: no interserver_hello within {:.0f}s of connecting",
+				             peer_hello_deadline_seconds);
+				refused = true;
+			}
+			// flushed BEFORE a refused link closes, so the refusal and the world's hash reach the login server
+			if (!alive || !peer->conn.flush() || refused)
+			{
+				peer->conn.close();
 				peer = m_peers.erase(peer);
 				log::info("login link disconnected ({} active)", m_peers.size());
 				continue;
@@ -11398,7 +11449,7 @@ namespace hb::server
 			m_phase_resolver_seconds = 0.0;
 
 			// Network every iteration: accept and dispatch; service_clients flushes below.
-			accept_peers();
+			accept_peers(now);
 			accept_clients();
 			service_peers(now);
 

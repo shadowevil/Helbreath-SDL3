@@ -80,9 +80,15 @@ Run it from the repo root; it finds `bin/client` itself:
   period - its measurement floor, which belongs next to any number it reports.
 - **load_measure.ps1** runs a bot-count ladder against an isolated pair under `build/loadtest` (ports
   18196 / 18296 / 18396, never the dev pair), records world CPU per phase and tick-hitch warnings, and writes
-  `results-<label>.txt` / `.csv`. Login always runs Release (PBKDF2 is not what is measured); the world is
-  `-WorldConfiguration Debug|Release`, or `-WorldExe <copy> -Label <name>` for a saved pre-change binary.
-  The world runs at High priority, since the bots share its machine.
+  `results-<label>.txt` / `.csv`. The world is `-WorldConfiguration Debug|Release`, or
+  `-WorldExe <copy> -Label <name>` for a saved pre-change binary. **Login runs the world's configuration by
+  default** (2026-09-29, MySQL switch): it used to run Release always, since PBKDF2 is not what is measured,
+  but the login <-> world link now refuses a peer whose `hb_schema` library hash differs and Debug and Release
+  hash differently, so a Debug world needs a Debug login. `-LoginConfiguration` overrides it, and a mismatched
+  pair fails at the link check. The pair runs on its own MySQL schemas,
+  `hb_verify_load_<UTC stamp>_{world,player,gamedata}`, built cold by the first bot count's boot, reused by
+  the later counts (the bots' accounts accumulate across the ladder) and dropped at the end; the live
+  schemas are never touched. The world runs at High priority, since the bots share its machine.
 - The bots form a CROWD - the case where every step is broadcast to everyone. They spread from the spawn point
   into a disk sized for 50% occupancy, claiming tiles on a shared occupancy grid, and walk only to free tiles.
   load_probe logs the spread and how many bots each bot can see (`load: crowd:`), so the crowd is checked, not
@@ -102,9 +108,11 @@ Traps it has already caught:
   a millisecond `Sleep`, which rounds to the timer quantum. Measured 2026-09-15 against a world server that
   did not raise its timer resolution: the "2 ms" poll gave clock-probe round trips spread evenly over
   0-16 ms (p50 7-9 ms) at both 1 and 5 bots.
-- **Start the world before the login server.** Started together, the login server died at startup with
-  `player.db: exec failed: database is locked`. `database::open` now sets a 5 s busy timeout (2026-09-15), and
-  the script still starts the world first and waits for both to listen.
+- **Start the two servers TOGETHER, not one after the other** (changed 2026-09-29, MySQL switch). The old
+  SQLite advice was world first (two writers on one `player.db` gave `database is locked`). Now each server
+  waits, bounded, for the schemas the other ensures - the world waits for `player`, which only the login
+  server builds - so "world first, wait for it to listen, then login" deadlocks on a cold start. The script
+  starts both and waits for both to listen.
 - **A walk has to be able to move.** Bots that all spawn on one tile and step east-west reject almost every
   step (99.6% in the first walk run) and measure the reject path, not movement. A walk row is only valid with
   `rejects` near zero; the crowd formation above is what makes it so.
@@ -140,7 +148,8 @@ Traps it has already caught:
 
 "Before" is commit 6cb594a; "after" adds `precise_sleep_until`. Walking crowd; the clock-probe round trip p50 /
 p99 in ms and world CPU as a percent of one core. Full tables: `build/loadtest_results/results-<label>-<config>.txt` (gitignored,
-regenerable with the command above).
+regenerable with the command above). Measured on the SQLite servers, before the MySQL switch (2026-09-29):
+re-measure before quoting these as current.
 
 | bots | Release before | Release after | CPU before -> after | Debug before | Debug after | CPU before -> after |
 |---|---|---|---|---|---|---|

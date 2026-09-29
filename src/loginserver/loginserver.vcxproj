@@ -36,7 +36,7 @@
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
-      <AdditionalIncludeDirectories>$(SolutionDir)src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(SolutionDir)src;$(SolutionDir)build\generated;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <!-- shared/net uses winsock, shared/util/precise_sleep's fallback path uses winmm's
@@ -48,16 +48,21 @@
     <ClCompile Include="accounts.cpp" />
     <ClCompile Include="app.cpp" />
     <ClCompile Include="main.cpp" />
+    <ClCompile Include="schema_identity.cpp" />
     <ClCompile Include="world_link.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="accounts.h" />
     <ClInclude Include="app.h" />
+    <ClInclude Include="schema_identity.h" />
     <ClInclude Include="world_link.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="$(SolutionDir)src\shared\shared.vcxproj">
       <Project>{F47D4391-11D8-4A45-A270-10C1DF3E503C}</Project>
+    </ProjectReference>
+    <ProjectReference Include="$(SolutionDir)src\schema\hb_schema.vcxproj">
+      <Project>{0E1D1CC8-3BB1-43E6-85F4-524FBE665C06}</Project>
     </ProjectReference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

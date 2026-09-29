@@ -5,11 +5,13 @@
 #include "leveling.h"
 #include "pending_entries.h"
 #include "reference_sweep.h"
+#include "schema_identity.h"
 #include "server_services.h"
 #include "world_runtime.h"
 
+#include "schema/schema.h"
+#include "shared/db/connection.h"
 #include "shared/db/database.h"
-#include "shared/db/models/models.h"
 #include "shared/db/schemas.h"
 #include "shared/game/spawn.h"
 #include "shared/net/cache_service.h"
@@ -17,11 +19,13 @@
 #include "shared/net/tcp_socket.h"
 #include "shared/util/claude_testing.h"
 #include "shared/util/config.h"
+#include "shared/util/database_config.h"
 #include "shared/util/log.h"
 #include "shared/util/self_test.h"
 #include "shared/util/version.h"
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -34,17 +38,16 @@ namespace hb::server
 	namespace
 	{
 
+		constexpr std::string_view config_file_name = "worldserver.json";
+
 		nlohmann::json default_config()
 		{
 			return {
 				{"bind_address", "0.0.0.0"},
 				{"port", hb::shared::net::game_server_port},
 				{"max_players", 500},
-				// both servers run from one server folder and share data/ inside it
-				{"databases",
-				 {{"player", "data/player.db"},
-				  {"gamedata", "data/gamedata.db"},
-				  {"world", "data/world.db"}}},
+				// the MySQL server and the three schema names; credentials are written on a DEV build only
+				{hb::shared::config::database_block_key, hb::shared::config::default_database_block(hb::shared::channel())},
 				// internal login <-> world channel port (never client-facing)
 				{"interserver_port", hb::shared::net::world_interserver_port},
 				// Assets root, the server's own run folder ("." resolves migrations/maps from the working
@@ -325,10 +328,12 @@ namespace hb::server
 			      "spell tooltip projection, the field payload hop and the blob round trip");
 			check(self_test_reference_sweep_classifier(), "boot reference sweep classifier table");
 			check(world_runtime::self_test_character_presence(), "character presence query: wire, id block and verdict");
+			check(world_runtime::self_test_interserver_hello(), "inter-server hb_schema hello: wire, ids and both verdicts");
+			check(hb::shared::config::self_test_database_config(), "database config: channel and credential rules");
 			check(world_runtime::self_test_ground_item_windows(), "ground item whole-second windows and load clamp");
 
 			// The three models must stay MySQL-ready (plan P3): each message is one reason validate(mysql) refused.
-			const std::vector<std::string> mysql_problems = hb::shared::db::mysql_model_problems();
+			const std::vector<std::string> mysql_problems = hb::shared::schema::mysql_model_problems();
 			for (const std::string& problem : mysql_problems)
 			{
 				log::error("mysql model problem: {}", problem);
@@ -350,9 +355,11 @@ namespace hb::server
 		// The databases are versioned apart from the servers (.claude/docs/versioning/release_versioning.md),
 		// so the release the shipped migrations belong to is worth stating alongside.
 		log::info("database release {}", hb::shared::release_version(hb::shared::component::sql));
+		// The login server must run the same hb_schema build; the inter-server hello compares this.
+		log::info("hb_schema {}", schema_library_hash());
 
-		// An OPERATOR flag (parsed in every build, not a test hook): honoured in DEV only, and the facade backs
-		// up each file before applying anything (shared/db/database.h, schema_change_policy).
+		// An OPERATOR flag (parsed in every build, not a test hook): honoured in DEV only, and hb_schema copies
+		// each schema before applying anything (schema/schema.h, destructive_policy).
 		bool allow_destructive_schema = false;
 		for (int i = 1; i < argc; ++i)
 		{
@@ -382,32 +389,34 @@ namespace hb::server
 		static_cast<void>(self_test);
 #endif
 
-		const nlohmann::json config = hb::shared::config::load_or_create("worldserver.json", default_config());
-		const nlohmann::json& databases = config.at("databases");
+		const nlohmann::json config = hb::shared::config::load_or_create(config_file_name, default_config());
 		const std::filesystem::path assets_dir = config.value("assets_dir", std::string("."));
-
-		// World server is the migration authority for all three databases. player.db shares it with the login server
-		// (BEGIN IMMEDIATE makes that safe); world.db's big seed keeps one (decisions/server-data.md).
-		const hb::shared::db::schema_change_policy schema_policy =
-			allow_destructive_schema ? hb::shared::db::schema_change_policy::allow_destructive_dev_only
-			                         : hb::shared::db::schema_change_policy::refuse_destructive;
-		if (allow_destructive_schema)
-		{
-			log::warning("--allow-destructive-schema: this boot may apply schema changes that lose data "
-			             "(DEV only; each database is backed up before any is applied)");
-		}
-		hb::shared::db::database player;
-		hb::shared::db::database gamedata;
-		hb::shared::db::database world;
-		if (!player.open(databases.at("player").get<std::string>(), hb::shared::db::schema_kind::player,
-		                 hb::shared::db::migrations_dir(assets_dir, "player"), schema_policy) ||
-		    !gamedata.open(databases.at("gamedata").get<std::string>(), hb::shared::db::schema_kind::gamedata,
-		                   hb::shared::db::migrations_dir(assets_dir, "gamedata"), schema_policy) ||
-		    !world.open(databases.at("world").get<std::string>(), hb::shared::db::schema_kind::world,
-		                hb::shared::db::migrations_dir(assets_dir, "world"), schema_policy))
+		const std::optional<hb::shared::db::database_config> database_settings =
+			hb::shared::config::load_database_config(config, config_file_name);
+		if (!database_settings.has_value())
 		{
 			return 1;
 		}
+
+		// The world server ensures world, waits for the login server's player, then ensures gamedata (P4). A
+		// self-test boot ensures world alone, so it never waits on a login server.
+		hb::shared::schema::side_options schema_options;
+		schema_options.assets_dir = assets_dir;
+		schema_options.policy = allow_destructive_schema ? hb::shared::schema::destructive_policy::allow_dev_only
+		                                                 : hb::shared::schema::destructive_policy::refuse;
+		schema_options.world_only = self_test;
+		if (allow_destructive_schema)
+		{
+			log::warning("--allow-destructive-schema: this boot may apply schema changes that lose data "
+			             "(DEV only; each schema is copied before any is applied)");
+		}
+		hb::shared::db::connection database_connection;
+		if (!database_connection.open(*database_settings) ||
+		    !hb::shared::schema::ensure_world_side(database_connection, schema_options))
+		{
+			return 1;
+		}
+		hb::shared::db::database& world = database_connection.view(hb::shared::db::schema_kind::world);
 
 		// Load the active maps the world admits players to, and confirm the starting map's
 		// initial point is a valid spawn (the enter-game path uses this same resolution).
@@ -477,16 +486,18 @@ namespace hb::server
 			log::warning("starting map '{}' has no valid initial spawn", hb::shared::game::starting_map_name);
 		}
 
-		// Every cross-database reference (reference_sweep.h), resolved once before a socket opens or anything
-		// resumes, so nothing downstream meets a dangling row. A self-test boot runs it as a dry run.
+		// A self-test boot attached world alone (world_only), so it stops before anything needs player or gamedata.
 #ifdef DEF_CLAUDE_TESTING
 		if (self_test)
 		{
-			const bool swept = run_reference_sweep(player, gamedata, world, sweep_mode::dry_run);
-			const bool passed = run_self_test(maps, spells);
-			return swept && passed ? 0 : 1;
+			return run_self_test(maps, spells) ? 0 : 1;
 		}
 #endif
+		hb::shared::db::database& player = database_connection.view(hb::shared::db::schema_kind::player);
+		hb::shared::db::database& gamedata = database_connection.view(hb::shared::db::schema_kind::gamedata);
+
+		// Every cross-database reference (reference_sweep.h), resolved once before a socket opens or anything
+		// resumes, so nothing downstream meets a dangling row.
 		if (!run_reference_sweep(player, gamedata, world, sweep_mode::apply))
 		{
 			return 1;

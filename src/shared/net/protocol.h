@@ -217,6 +217,10 @@ namespace hb::shared::net
 		// only ones in this block; nothing in client/ names a raw 0x01xx id.
 		character_presence_request = 0x0103,
 		character_presence_response = 0x0104,
+		// the link's hb_schema identity check (P4, 2026-09-29). Ids MEASURED free on 2026-09-29: 0x0100-0x0104
+		// the only ones in this block, and no raw 0x01xx id in client/, server/ or loginserver/.
+		interserver_hello = 0x0105,
+		interserver_hello_response = 0x0106,
 	};
 
 	// The inter-server block: [0x0100, 0x0200). Every id in it travels ONLY on the login <-> world link.
@@ -259,6 +263,9 @@ namespace hb::shared::net
 	inline constexpr std::size_t host_name_size = 64;
 	// map internal name on the wire (lowercase [a-z0-9_], <= 31 chars; matches the .map header).
 	inline constexpr std::size_t map_name_size = 32;
+	// the inter-server hello's schema identity: SHA-256 of the built hb_schema library as lowercase hex
+	// (build/generated/hb_schema/hb_schema_hash.h).
+	inline constexpr std::size_t schema_library_hash_size = 64;
 
 	// One chat message, in BYTES. Chosen so a full message wraps to six lines in the say bubble's 210
 	// logical-px column, which is two three-line segments - see .claude/design/plans/completed/chat_system.md. Emoji cross
@@ -2988,5 +2995,51 @@ namespace hb::shared::net
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<character_presence_response> deserialize(const message& received);
 	};
+
+	// True for exactly schema_library_hash_size lowercase hex digits.
+	[[nodiscard]] bool is_schema_library_hash(std::string_view text);
+
+	// Both servers must run one hb_schema build (P4): well-formed and equal, never one side's word alone.
+	[[nodiscard]] bool schema_library_hashes_agree(std::string_view ours, std::string_view theirs);
+
+	// The login server's FIRST message on every new link. 66 bytes: id + the fixed 64-byte hash.
+	struct interserver_hello
+	{
+		static constexpr message_id id = message_id::interserver_hello;
+
+		std::string schema_hash; // schema_library_hash_size
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<interserver_hello> deserialize(const message& received);
+	};
+
+	enum class interserver_verdict : std::uint8_t
+	{
+		accepted = 0,
+		refused_schema_mismatch = 1,
+	};
+
+	// The world's answer, carrying its own hash so the login server compares too. 67 bytes: id + u8 verdict +
+	// the fixed 64-byte hash. A refusal is followed by the world closing the link.
+	struct interserver_hello_response
+	{
+		static constexpr message_id id = message_id::interserver_hello_response;
+
+		interserver_verdict verdict = interserver_verdict::refused_schema_mismatch; // refusing unless set
+		std::string schema_hash;                                                   // schema_library_hash_size
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<interserver_hello_response> deserialize(const message& received);
+	};
+
+	// The world's verdict on a hello: accepted only when both hashes agree; always carries the world's own hash.
+	[[nodiscard]] interserver_hello_response answer_interserver_hello(const interserver_hello& hello,
+	                                                                  std::string_view world_hash);
+
+	// The login server's own check of the verdict: the world must accept AND echo a hash equal to ours.
+	[[nodiscard]] bool interserver_hello_accepted(const interserver_hello_response& response, std::string_view login_hash);
+
+	// A wire hash made safe to log: the hash itself when well-formed, else a note of its length.
+	[[nodiscard]] std::string printable_schema_hash(std::string_view text);
 
 } // namespace hb::shared::net

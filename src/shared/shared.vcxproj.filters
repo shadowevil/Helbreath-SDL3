@@ -9,16 +9,10 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="db\connection.cpp">
+      <Filter>engine</Filter>
+    </ClCompile>
     <ClCompile Include="db\database.cpp">
-      <Filter>engine</Filter>
-    </ClCompile>
-    <ClCompile Include="db\models\gamedata_model.cpp">
-      <Filter>engine</Filter>
-    </ClCompile>
-    <ClCompile Include="db\models\player_model.cpp">
-      <Filter>engine</Filter>
-    </ClCompile>
-    <ClCompile Include="db\models\world_model.cpp">
       <Filter>engine</Filter>
     </ClCompile>
     <ClCompile Include="db\schemas.cpp">
@@ -66,6 +60,9 @@
     <ClCompile Include="util\config.cpp">
       <Filter>engine</Filter>
     </ClCompile>
+    <ClCompile Include="util\database_config.cpp">
+      <Filter>engine</Filter>
+    </ClCompile>
     <ClCompile Include="util\log.cpp">
       <Filter>engine</Filter>
     </ClCompile>
@@ -86,10 +83,10 @@
     <ClInclude Include="db\cell_readers.h">
       <Filter>engine</Filter>
     </ClInclude>
-    <ClInclude Include="db\database.h">
+    <ClInclude Include="db\connection.h">
       <Filter>engine</Filter>
     </ClInclude>
-    <ClInclude Include="db\models\models.h">
+    <ClInclude Include="db\database.h">
       <Filter>engine</Filter>
     </ClInclude>
     <ClInclude Include="db\schemas.h">
@@ -195,6 +192,9 @@
       <Filter>engine</Filter>
     </ClInclude>
     <ClInclude Include="util\config.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="util\database_config.h">
       <Filter>engine</Filter>
     </ClInclude>
     <ClInclude Include="util\hash.h">

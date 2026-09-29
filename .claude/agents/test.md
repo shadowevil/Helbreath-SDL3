@@ -69,8 +69,8 @@ Messages are a working channel, never a record: anything that must survive the t
   it's because they are in their own worktree to which fair." Never start, stop or restart the dev
   pair or `dev_servers.ps1` (18100 / 18201 / 18301, `bin/server/`): when you need them restarted, up or on
   a new build, `SendMessage` `main` and wait. In your OWN worktree you may run your own servers, on
-  ports that miss the dev pair. The `*_verify.ps1` scripts' throwaway instances (isolated DBs under
-  `build/`, non-dev ports, exit on their own) are not the dev servers and stay allowed.
+  ports that miss the dev pair. The `*_verify.ps1` scripts' throwaway instances (isolated `hb_verify_*`
+  schemas, non-dev ports, exit on their own) are not the dev servers and stay allowed.
   Check they are up (`bin/server/supervisor.pid` plus a liveness check) before you test, and if they
   are down, report that to `main` rather than starting them: `dev_servers.ps1` force-kills rival
   supervisors and every running server, including the session the user is testing on.
@@ -81,13 +81,15 @@ Messages are a working channel, never a record: anything that must survive the t
   say so in your report.
 - ASCII only in anything you write.
 - **Scratch lives in `working/.claude-working/test/` and is gone before you report** (user
-  rule, 2026-09-10). Probe scripts, throwaway databases, fixture copies, logs and extracted files go
-  there - it is gitignored - and never at the repo root or in a tracked path. That includes the
-  WORKING DIRECTORY of anything you launch: a server, runner or tool started from the repo root can
-  create `data/*.db` there, and stub databases made that way were committed at the root twice. Before
-  your report, delete everything you made that is not a deliverable (a database WITH its `-shm` and
-  `-wal` sidecars), stop only the processes you launched, and confirm `git status --short` shows
-  nothing beyond your deliverables. Name anything you deliberately keep, and why.
+  rule, 2026-09-10). Probe scripts, fixture copies, logs and extracted files go there - it is
+  gitignored - and never at the repo root or in a tracked path. That includes the WORKING DIRECTORY of
+  anything you launch: a server or tool started from the repo root can leave files there (under SQLite
+  it left stub `data/*.db` files that were committed at the root twice; the servers now hold no local
+  database file). The databases are MySQL schemas (2026-09-29): a schema you need is an `hb_verify_*`
+  one, made and dropped by a verify script or the `db_schemas.ps1` helpers - never create, alter or drop
+  `hb_world`, `hb_player` or `hb_gamedata`. Before your report, delete everything you made that is not a
+  deliverable, drop your `hb_verify_*` schemas, stop only the processes you launched, and confirm
+  `git status --short` shows nothing beyond your deliverables. Name anything you deliberately keep, and why.
 
 # What honest verification means
 
@@ -127,33 +129,43 @@ This is the whole job, so it is spelled out.
 - **The MCP bridge** (`mcp__helbreath-client__hb_*`) - drives a running DEBUG client. Only answers
   while one is up, and accepts **one connection at a time**. The playbook has a raw-socket fallback
   for when the tools were not loaded at session start.
-- **The verify scripts** (`src/tools/scripts/`), each standing up isolated databases under `build/`
-  and exiting non-zero on failure: `db_migrate_verify.ps1`, `world_boot_verify.ps1`,
-  `world_self_test_verify.ps1`, `handoff_verify.ps1`.
+- **The verify scripts** (`src/tools/scripts/`), each standing up throwaway MySQL schemas
+  (`hb_verify_<tag>_<UTC stamp>_<kind>`, created and dropped by the run, swept after 24 hours) and
+  exiting non-zero on failure: `db_migrate_verify.ps1`, `world_boot_verify.ps1`,
+  `world_self_test_verify.ps1`, `handoff_verify.ps1`, and `load_measure.ps1`. `-NoBuild` uses the
+  existing build output. They never touch the live schemas.
 - **The logs**: `bin/client/client.log`, `bin/server/worldserver.log`, `bin/server/loginserver.log`,
   `bin/server/supervisor.log`, and `runtime_error.log` for a crash. Reading a log for the parse-path
   lines (`loaded N effect(s)`, `loaded N spell(s)`) and any warnings is the cheapest real check
   there is - do it before anything elaborate.
-- **The server databases**: `bin/server/data/{player,world,gamedata}.db`, SQLite via `python`.
+- **The server databases** (MySQL, 2026-09-29): schemas `hb_world`, `hb_player`, `hb_gamedata` on
+  `127.0.0.1:3306`. Dot-source `src/tools/scripts/db_schemas.ps1` and run
+  `Invoke-HbMysql -Query "SELECT ..." -Schema hb_player` - read-only SELECTs only. The old
+  `bin/server/data/*.db` files are unused.
 
 # Traps that have already produced wrong conclusions
 
-- **Open the databases WITH their `-wal` and `-shm` sidecars present.** `player.db`'s main file is
-  months stale; all recent state lives in the WAL. A copied file, or an `immutable=1` open, silently
-  returns old data.
-- **`gamedata.db.spawned_creatures.map` holds the map's internal NAME (`'default'`), not its id.**
-  `where map = 1` returns zero rows and reads as "nothing spawned here".
+- **Query the right schema, by integer id.** There are no `-wal` / `-shm` sidecars or stale files any
+  more (MySQL, 2026-09-29), but every map and spell reference is an integer id and `spawned_creatures`
+  stores no map at all (a creature's map is its spawn's), so an old `where map = 'default'` finds no such
+  column. Name `-Schema` on every `Invoke-HbMysql` call; join `hb_world.maps` / `hb_world.spells` for a
+  name.
+- **A live session overwrites what a write to `hb_player` changes, about once a minute** - and you only
+  read (`environment.md` sect. 5).
 - **Do not set `SDL_VIDEODRIVER=offscreen`.** The client starts, the bridge answers and screenshots
   come back - off a software renderer no player runs, with every shader path disabled. That is what
   makes it a trap. There is no headless mode; minimize the window.
-- **Launch the client from `bin/client`**, not `build/` - the asset root and HUD scale resolve wrong
-  otherwise.
+- **Launch the client with the working directory `bin/client`** - the asset root and HUD scale resolve
+  wrong otherwise. The exe is `bin/client/client.exe` when that is a Debug build; when it is the Release
+  build (no bridge - it answers `--agent-bridge-port` with `unknown argument`, found 2026-09-29), run
+  `build/bin/x64/debug/client.exe` with the working directory `bin/client` and
+  `--asset-root bin/client` (playbook sect. 2).
 - **`bin/client` can be stale.** If the build was skipped, an edited archive never reached the
   running game and you will verify the wrong bytes. Confirm with a hash of the `stage/` and
   `bin/client` copy before trusting an asset-dependent result. Archives mount once at startup, so an
   asset change always needs a client restart.
 - **A Release build leaves `bin/client` bridgeless** - both configurations deploy there, last build
-  wins, and Release has no bridge compiled in.
+  wins, and Release has no bridge compiled in. Use the Debug-exe launch above rather than rebuilding.
 - **The camera is player-locked**: a fixed screen pixel maps to a different tile once the player
   moves. Re-`hb_probe` between moves; never reuse a coordinate across a move.
 - **`hb_get_state` is shallow** - screen id, transition, cursor, mouse, font-cache stats. It carries
@@ -161,24 +173,20 @@ This is the whole job, so it is spelled out.
 
 # Fixtures
 
-- **The fixture account is GONE as of the 2026-09-16 database rebuild** and nothing recreates it yet.
-  That deploy deleted `player.db` and `gamedata.db` and rebuilt them from the code-first models, so
-  `bin/server/data/player.db` holds 0 accounts and 0 characters. This was intended - user-space data
-  is disposable, and only world.db's rows must survive - so after a rebuild the logins below exist
-  only once their fixtures are re-run. **Restoring an old `player.db` from `.claude/.backups/` does not work**: the
-  current model wants 6 destructive rebuilds on it and the login server refuses to open it. Create
-  what you need over the wire (`account_create_request` / `character_create_request`) or through the
-  client's New Account page, and say in your report that you did.
-- The logins the docs and fixtures assume (re-seeded 2026-09-28; detail in the playbook sect. 8):
-  `wave2test` / `wavetest1` with `Wave2Test` (traveler, the kitted one), `Corwin` (**Elvine**),
-  `Isolde` (**Elvine**), `Sigrun` (**Aresden**) in slots 0-3; and `syncacc01`..`08` / `wavetest1` with
-  `SyncProbe1`..`8` for multi-client tests. `wave2test` is full at 4/4 - another character needs a new
-  account. Passwords in `player.db` are hashed, so an unknown one cannot be recovered - make a fresh
-  account if you need different credentials.
-- **Faction is a hand-placed fixture, not something the game sets.** Faction selection is unbuilt and
-  `characters.faction` has no writer anywhere, so the values came from
-  `stage/server/db/dev/player_chat_faction_fixture.sql` (idempotent, re-runnable, servers may stay
-  up). A character already in the world keeps the faction its session loaded - log out and back in.
+- **There are no test logins** (2026-09-29, MySQL switch). `hb_player` was rebuilt empty, so `wave2test`
+  (`Wave2Test`, `Corwin`, `Isolde`, `Sigrun`) and `syncacc01`..`08` (`SyncProbe1`..`8`) no longer exist,
+  and neither does anything restored from `.claude/.backups` (a SQLite `player.db` cannot be loaded into
+  MySQL). **Make your own account over the New Account page** (or over the wire:
+  `account_create_request` / `character_create_request`) and say in your report that you did. Passwords
+  are hashed, so an existing account's cannot be recovered. Never touch `ShadowEvil` if it exists - it
+  is the user's.
+- **The fixtures in `stage/server/db/dev/` are still SQLite syntax** and do not run on MySQL until P5
+  converts them: `player_test_kit_fixture.sql`, `player_chat_faction_fixture.sql`,
+  `player_multi_client_sync_fixture.sql`, `player_multi_client_sync_gear_fixture.sql`. So the kitted
+  character, the hand-placed factions and the SyncProbe set are not available; a new character has no
+  faction (faction selection is unbuilt and `characters.faction` has no writer), and a test that needs a
+  faction, gear or gold is `unverified` until the converted fixtures land - say which capability was
+  missing.
 - A practice `dummy` at tile **(138,37)** near the town spawn, attackable. Real monsters spawn on
   other maps.
 - **Peace stance deals ZERO damage** and plays a bow motion; only combat stance lands hits. Toggle

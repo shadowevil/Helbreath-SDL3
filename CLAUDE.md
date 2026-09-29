@@ -80,7 +80,7 @@ damage, plus an index of what to read and when. Everything else lives one pointe
 fourth that verifies; the main session scopes, dispatches, builds, and owns everything the user sees.
 Agent definitions live in `.claude/agents/{sql,server,client,test}.md`.
 
-- **`sql`** owns `stage/server/db/**` and `src/shared/db/**`. **`server`** owns `src/server/**` +
+- **`sql`** owns `stage/server/db/**`, `src/shared/db/**` and `src/schema/**` (the `hb_schema` library). **`server`** owns `src/server/**` +
   `src/loginserver/**` and the server side of the wire protocol. **`client`** owns `src/client/**`,
   the `.hba` assets and the client side of the wire protocol. **`test`** owns no source at all: it
   drives the debug client, runs the verify scripts, reads logs and databases, and reports evidence,

@@ -11,6 +11,14 @@
 # restarted after a short backoff. A crash LOOP (3 exits within 30s) is treated as a real fault: the
 # supervisor logs both servers' tails and exits, so the problem gets looked at instead of hammering a
 # broken build. Everything is written to bin/server/supervisor.log.
+#
+# MySQL (plan P4): both servers need the MySQL server named by the "database" block of
+# bin/server/worldserver.json, and the three client DLLs deploy_assets copies into bin/server. Without
+# either, both exit at once and the pair would crash-loop in ~6 s with nothing in this log to say why -
+# so both are checked BEFORE anything is stopped or started, and MySQL again before every restart; a
+# failure logs one clear line and exits. The two servers start together: each waits, bounded by
+# database.ready_wait_seconds, for the other's schemas (login: world then gamedata; world: player), so
+# neither listens until all three are ready and no start order is needed.
 
 param(
 	[ValidateSet('Debug', 'Release')][string]$Configuration = 'Debug',
@@ -37,10 +45,61 @@ function TailLog([string]$name) {
 	return "(no $name.log)"
 }
 
-# stage bin/server's OWN assets (db migrations + its own .map copy) so the servers (assets_dir=".")
-# find db/ + maps/ even when this supervisor runs pre-built exes without an MSBuild deploy.
-# Idempotent: deploy_assets only touches differences, so it is safe to run every start.
+# The MySQL client runtime the servers load (deploy_assets.ps1 $serverRuntimeDlls).
+$mysqlDlls = @('libmysql.dll', 'libssl-3-x64.dll', 'libcrypto-3-x64.dll')
+$mysqlConnectTimeoutMilliseconds = 3000
+
+# The host and port of the "database" block both servers read (the world's json names the same server).
+function Get-DatabaseEndpoint {
+	$endpoint = @{ host = '127.0.0.1'; port = 3306 }
+	$config = Join-Path $serverDir 'worldserver.json'
+	if (Test-Path $config) {
+		$json = Get-Content $config -Raw -Encoding UTF8 | ConvertFrom-Json
+		if ($json.PSObject.Properties.Name -contains 'database') {
+			if ($json.database.host) { $endpoint.host = [string]$json.database.host }
+			if ($json.database.port) { $endpoint.port = [int]$json.database.port }
+		}
+	}
+	return $endpoint
+}
+
+# True when a TCP connection to the MySQL port opens within the timeout (no credentials involved).
+function Test-MySqlReachable($endpoint) {
+	$client = New-Object System.Net.Sockets.TcpClient
+	try {
+		$attempt = $client.BeginConnect($endpoint.host, $endpoint.port, $null, $null)
+		if (-not $attempt.AsyncWaitHandle.WaitOne($mysqlConnectTimeoutMilliseconds)) { return $false }
+		$client.EndConnect($attempt)
+		return $true
+	}
+	catch {
+		return $false
+	}
+	finally {
+		$client.Close()
+	}
+}
+
+function Assert-MySqlReachable {
+	$endpoint = Get-DatabaseEndpoint
+	if (-not (Test-MySqlReachable $endpoint)) {
+		Log ('MySQL NOT REACHABLE at {0}:{1} - start the MySQL service (or fix the "database" block of bin\server\worldserver.json); supervisor exiting without starting the servers' -f $endpoint.host, $endpoint.port)
+		exit 1
+	}
+}
+
+# stage bin/server's OWN assets (db migrations + its own .map copy + the MySQL DLLs) so the servers
+# (assets_dir=".") find db/ + maps/ even when this supervisor runs pre-built exes without an MSBuild
+# deploy. Idempotent: deploy_assets only touches differences, so it is safe to run every start.
 & (Join-Path $PSScriptRoot 'deploy_assets.ps1') -Side server -Dest $serverDir | Out-Null
+
+# Checked BEFORE the clean slate below, so a missing prerequisite never stops a working pair.
+$missingDlls = @($mysqlDlls | Where-Object { -not (Test-Path (Join-Path $serverDir $_)) })
+if ($missingDlls.Count -gt 0) {
+	Log ('MySQL client DLL(s) missing from bin\server: {0} - run deploy_assets.ps1 -Side server -Dest bin\server; supervisor exiting without starting the servers' -f ($missingDlls -join ', '))
+	exit 1
+}
+Assert-MySqlReachable
 
 # clean slate, in order:
 #   1. a RIVAL SUPERVISOR: another running instance of this script would just resurrect the servers
@@ -83,9 +142,11 @@ while ($true) {
 		continue
 	}
 
-	# world first so the login server's interserver link finds it up
+	# a MySQL that went away since the last start would otherwise turn into a crash loop
+	Assert-MySqlReachable
+
+	# together: each waits for the other's schemas, and the login server retries its link until the world answers
 	$world = Start-Process -FilePath (Join-Path $serverDir 'worldserver.exe') -WorkingDirectory $serverDir -PassThru -WindowStyle Hidden
-	Start-Sleep -Milliseconds 700
 	$login = Start-Process -FilePath (Join-Path $serverDir 'loginserver.exe') -WorkingDirectory $serverDir -PassThru -WindowStyle Hidden
 	Log ('servers up (world pid {0}, login pid {1})' -f $world.Id, $login.Id)
 

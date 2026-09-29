@@ -39,10 +39,11 @@
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="db\connection.cpp">
+      <!-- net\connection.cpp compiles to connection.obj in the same IntDir; a distinct name keeps both -->
+      <ObjectFileName>$(IntDir)db_connection.obj</ObjectFileName>
+    </ClCompile>
     <ClCompile Include="db\database.cpp" />
-    <ClCompile Include="db\models\gamedata_model.cpp" />
-    <ClCompile Include="db\models\player_model.cpp" />
-    <ClCompile Include="db\models\world_model.cpp" />
     <ClCompile Include="db\schemas.cpp" />
     <ClCompile Include="game\entity.cpp" />
     <ClCompile Include="game\entity_registry.cpp" />
@@ -64,6 +65,7 @@
     <ClCompile Include="net\protocol.cpp" />
     <ClCompile Include="net\tcp_socket.cpp" />
     <ClCompile Include="util\config.cpp" />
+    <ClCompile Include="util\database_config.cpp" />
     <ClCompile Include="util\log.cpp" />
     <ClCompile Include="util\precise_sleep.cpp" />
     <ClCompile Include="util\version.cpp" />
@@ -88,8 +90,8 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="db\cell_readers.h" />
+    <ClInclude Include="db\connection.h" />
     <ClInclude Include="db\database.h" />
-    <ClInclude Include="db\models\models.h" />
     <ClInclude Include="db\schemas.h" />
     <ClInclude Include="game\amphis.h" />
     <ClInclude Include="game\animation.h" />
@@ -125,6 +127,7 @@
     <ClInclude Include="util\claude_testing.h" />
     <ClInclude Include="util\compression.h" />
     <ClInclude Include="util\config.h" />
+    <ClInclude Include="util\database_config.h" />
     <ClInclude Include="util\hash.h" />
     <ClInclude Include="util\log.h" />
     <ClInclude Include="util\password.h" />

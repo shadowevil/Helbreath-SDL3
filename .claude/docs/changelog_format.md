@@ -87,7 +87,7 @@ Rules:
 - Still **one sentence per bullet**. Verbose means precise, not rambling - no implementation
   walk-throughs.
 - A cross-boundary change appears in **both** sections it touched, each from that side's point of
-  view, and each naming the contract (`requires world.db migration 0033`, `matches new
+  view, and each naming the contract (`requires hb_world data migration 0005`, `matches new
   msg_item_repair fields`).
 - Each agent reports its own bullets; the project manager merges them. Agents never edit this
   file directly - `.claude/docs/team_workflow.md`, reporting.

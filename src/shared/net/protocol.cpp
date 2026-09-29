@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <bit>
 #include <cstring>
+#include <format>
 
 namespace hb::shared::net
 {
@@ -2955,6 +2956,74 @@ namespace hb::shared::net
 			response.query_id = reader.read_u32();
 			response.presence = static_cast<character_presence>(reader.read_u8());
 		});
+	}
+
+	bool is_schema_library_hash(std::string_view text)
+	{
+		return text.size() == schema_library_hash_size &&
+		       std::ranges::all_of(text, [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+	}
+
+	bool schema_library_hashes_agree(std::string_view ours, std::string_view theirs)
+	{
+		return is_schema_library_hash(ours) && is_schema_library_hash(theirs) && ours == theirs;
+	}
+
+	message interserver_hello::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_fixed_string(schema_hash, schema_library_hash_size);
+		return writer.take();
+	}
+
+	std::optional<interserver_hello> interserver_hello::deserialize(const message& received)
+	{
+		return read_message<interserver_hello>(received, [](payload_reader& reader, auto& hello)
+		{
+			hello.schema_hash = reader.read_fixed_string(schema_library_hash_size);
+		});
+	}
+
+	message interserver_hello_response::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u8(static_cast<std::uint8_t>(verdict));
+		writer.write_fixed_string(schema_hash, schema_library_hash_size);
+		return writer.take();
+	}
+
+	std::optional<interserver_hello_response> interserver_hello_response::deserialize(const message& received)
+	{
+		return read_message<interserver_hello_response>(received, [](payload_reader& reader, auto& response)
+		{
+			response.verdict = static_cast<interserver_verdict>(reader.read_u8());
+			response.schema_hash = reader.read_fixed_string(schema_library_hash_size);
+		});
+	}
+
+	interserver_hello_response answer_interserver_hello(const interserver_hello& hello, std::string_view world_hash)
+	{
+		interserver_hello_response response;
+		response.verdict = schema_library_hashes_agree(world_hash, hello.schema_hash)
+		                       ? interserver_verdict::accepted
+		                       : interserver_verdict::refused_schema_mismatch;
+		response.schema_hash = std::string(world_hash);
+		return response;
+	}
+
+	bool interserver_hello_accepted(const interserver_hello_response& response, std::string_view login_hash)
+	{
+		return response.verdict == interserver_verdict::accepted &&
+		       schema_library_hashes_agree(login_hash, response.schema_hash);
+	}
+
+	std::string printable_schema_hash(std::string_view text)
+	{
+		if (is_schema_library_hash(text))
+		{
+			return std::string(text);
+		}
+		return std::format("(malformed, {} byte(s))", text.size());
 	}
 
 } // namespace hb::shared::net

@@ -1,12 +1,14 @@
-# world.db data migrations
+# world data migrations
 
-`world.db` is the one database of the three that ships CONTENT - creatures, spells, maps, items, the
-dialogue tree, the localization strings - so it is the one with a seed. It is also the one database
-whose rows must survive every change (user rule, 2026-09-16); `player.db` and `gamedata.db` are
-rebuilt from their models instead.
+The `world` schema (MySQL `hb_world` since P4 of the MySQL plan, in every channel; `world.db` on SQLite
+before it) is the one of the three that ships CONTENT - creatures, spells, maps, items, the dialogue tree, the
+localization strings - so it is the one with a seed. It is also the one whose rows must survive every
+change (user rule, 2026-09-16); `player` and `gamedata` are rebuilt from their models instead.
 
-The schema is not in here. It is code (`src/shared/db/models/world_model.cpp`), and `database::open`
-builds and heals the file against that model before anything in this directory runs.
+The schema is not in here. It is code (`src/schema/models/world_model.cpp`, in the `hb_schema`
+library), and the world server's ensure pipeline builds and heals the schema against that model before
+anything in this directory runs (a file may ask to run before the schema pass instead with a
+`-- phase: before_schema` header line).
 
 ## The seed is a baseline
 
@@ -14,7 +16,8 @@ builds and heals the file against that model before anything in this directory r
 | --- | --- |
 | `0001_seed_world_content.sql` | The first seed, `INSERT OR REPLACE`. Superseded by 0002; kept as history. |
 | `0002_seed_world_content.sql` | Baseline in the 2026-09-16 shape, maps referenced by name. Superseded by 0003; kept as history. |
-| `0003_seed_world_content.sql` | The current **baseline**: every row of all 26 content tables, with map references as ids (P1, 2026-09-29). The world server refuses to serve map objects and teleports without it. |
+| `0003_seed_world_content.sql` | SQLite baseline, map references as ids (P1, 2026-09-29), delete-first. Superseded by 0004; kept as history. |
+| `0004_seed_world_content.sql` | The current **baseline**, MySQL: every row of all 26 content tables in the MERGE form (P4, 2026-09-29). The first MySQL world schema is built from it. |
 
 A seed is **generated, not hand-written**, from the live database:
 
@@ -25,29 +28,33 @@ python src/tools/scripts/extract_world_seed.py --out stage/server/db/world/data/
 Change the LIVE database and re-extract. Hand-editing a seed works exactly until the next extraction
 reverts it.
 
-**A baseline states the whole content.** Its header carries a line reading exactly `-- baseline`, and
-it is written **delete-first**: every content table is emptied, children first, then refilled,
-parents first, with every id written out - so an id another database points at is never lost, and a
-row removed from the live database is removed by the seed too.
+**A baseline states the whole content.** Its header carries a line reading exactly `-- baseline`. On
+MySQL it is written in the **merge** form: the tables nothing points at are emptied, every stated row is
+merged parents first (`INSERT ... AS new ON DUPLICATE KEY UPDATE`), and every row no longer stated is
+deleted children first - so an id another schema points at is never lost, a row removed from the
+content is removed by the seed too, and a delete a player's row still blocks fails loudly. It holds
+DATA statements only (no SET, no DDL, no `/*! */`), which is what lets MySQL run it as ONE transaction:
+a seed that fails partway leaves none of its rows.
 
-**`database::open` runs only the newest baseline and whatever follows it.** Every older file stays on
-disk, untouched, and is never run again:
+**Only the newest baseline and whatever follows it are handed to the migration runner.** Every older
+file stays on disk, untouched (its header is still read, for the lint), and is never run again:
 
 - a **fresh** database runs the newest baseline alone;
 - a database that already ran older files runs the baseline next, which replaces their rows.
 
 Its header also records `-- content sha256:`, the content hash of the database it was extracted from.
-`extract_world_seed.py --db <file> --hash` prints the same hash for any world.db, old shape or new,
-so "has the live content changed since this seed was taken?" is one command. A seed extracted after
+`extract_world_seed.py --db <file> --hash` prints the same hash for any world.db, and `--hash --mysql
+<schema>` the same for a MySQL schema, so "has the live content changed since this seed was taken?" is
+one command. A seed extracted after
 the integer-key reshape also records `-- content sha256 (name form):`, the same content with every map
 id written back as its name (`--hash-names`): it equals the old shape's `--hash`, which is how the
 reshape was proven to keep every row.
 
 ## Append-only applies to the seed too
 
-Schemata records a checksum of every migration's statements and refuses one whose bytes have changed
-since it ran, so rewriting a seed that has already been applied does not update anybody - it stops
-every database that ran it from opening. So the script has no default output file and refuses to
+Schemata records a checksum of every migration - on MySQL the FNV-1a hash of the file's BYTES - and
+refuses one that has changed since it ran, a comment-only edit included, so rewriting a seed that has
+already been applied does not update anybody - it stops every server that ran it from starting. So the script has no default output file and refuses to
 overwrite an existing one: pass `--replace` only while that file has not been applied anywhere, and
 `--out` with the next unused number once it has.
 
@@ -62,17 +69,16 @@ changes meaning - lands as ONE change set with all four of these, in this order:
 
 1. **The model** (`world_model.cpp`). Anything destructive - a dropped column, a rebuild, a new CHECK
    the old rows might break - is refused on an ordinary boot; the world server applies it only under
-   the DEV-only destructive opt-in, which backs the file up first (`database.h`,
-   `schema_change_policy`).
+   the DEV-only destructive opt-in, which copies the schema to `<name>__pd_<UTC stamp>` first
+   (`src/schema/schema.h`, `destructive_policy`).
 2. **An adapter in `extract_world_seed.py`** mapping an old-shape row into the new shape, and passing
    a new-shape row through. It is what carries the rows across: the schema pass keeps what it can,
    and the next step rewrites every row in the new shape. A value the adapter cannot place stops the
    extraction - it is never guessed.
 3. **A new baseline**, extracted through that adapter from a copy of the live database, under the next
    unused number.
-4. **Proof on a copy** before it touches the real file: open the copy with the opt-in, then compare
-   `--hash` before and after, `PRAGMA foreign_key_check` and `PRAGMA quick_check`, and confirm a second
-   ordinary open applies nothing.
+4. **Proof on a copy** before it touches the real schema: ensure an `hb_verify_` copy with the opt-in, then
+   compare `--hash` before and after, and confirm a second ordinary boot applies nothing.
 
 The mapping for the 2026-09-16 standards was `npc_offerings.ref_id` into `talk_node_id` / `shop_id` /
 `spell_shop_id` by `kind`, and `status_effects.display_id` `''` into NULL.
@@ -87,9 +93,9 @@ column also needs a carry that runs first, offline, on the stopped file: add the
 fill it by an exact join, and let the opt-in boot rebuild the table and drop the old column. For P1
 that was `src/tools/scripts/carry_int_keys.py`.
 
-**From P1 on, a map's or a spell's `id` is never reassigned to different content.** `player.db` and
-`gamedata.db` store those ids across files, where no key can check them, so a reused id would
-silently re-point a saved character. `maps.internal_name` and `spells.spell_name` stay unique lookup
+**From P1 on, a map's or a spell's `id` is never reassigned to different content.** The `player` and
+`gamedata` schemas point at those ids through real cross-schema keys since P4, and a key would hold
+while a reused id silently re-pointed a saved character. `maps.internal_name` and `spells.spell_name` stay unique lookup
 names, and no other table stores them.
 
 The `.sql` files in the directory ABOVE this one are the retired legacy chain, 118 of them. They are

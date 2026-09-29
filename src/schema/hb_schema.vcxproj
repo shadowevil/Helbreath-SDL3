@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  hb_schema - the schema-change library both servers embed (MySQL plan P4, Q4; sql-owned).
+  The models, the cross-schema bindings, the ensure order, the data migrations and the DEV destructive
+  opt-in. A static library, NOT an executable.
+
+  IT BUILDS REPRODUCIBLY, because its hash is the servers' schema version: the post-build step hashes
+  the .lib into build\generated\hb_schema\hb_schema_hash.h, which both servers compile in and compare
+  over the inter-server link. So: /Brepro on the compiler and the librarian (no timestamps), /Z7 rather
+  than /Zi (a /Zi object names a PDB whose GUID changes per build), /pathmap so no absolute source path
+  reaches an object, no Just My Code, no whole-program optimisation, and shared.lib is referenced but
+  never merged in (LinkLibraryDependencies false) - the hash moves with the schema, not with shared.
+  Debug and Release hash differently, which is intended.
+-->
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>18.0</VCProjectVersion>
+    <ProjectGuid>{0E1D1CC8-3BB1-43E6-85F4-524FBE665C06}</ProjectGuid>
+    <RootNamespace>hb_schema</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Debug'">true</UseDebugLibraries>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Release'">false</UseDebugLibraries>
+    <WholeProgramOptimization>false</WholeProgramOptimization>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <Import Project="$(SolutionDir)src\props\common.props" />
+  <Import Project="$(SolutionDir)external\schemata\schemata.props" />
+  <Import Project="$(SolutionDir)external\mysql\mysql.props" />
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(SolutionDir)src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <DebugInformationFormat>OldStyle</DebugInformationFormat>
+      <SupportJustMyCode>false</SupportJustMyCode>
+      <WholeProgramOptimization>false</WholeProgramOptimization>
+      <AdditionalOptions>/Brepro /pathmap:$(SolutionDir)=\hb\ %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <Lib>
+      <AdditionalOptions>/Brepro %(AdditionalOptions)</AdditionalOptions>
+      <LinkTimeCodeGeneration>false</LinkTimeCodeGeneration>
+    </Lib>
+    <PostBuildEvent>
+      <Message>hashing hb_schema.lib into build\generated\hb_schema\hb_schema_hash.h</Message>
+      <Command>python "$(SolutionDir)src\tools\scripts\hash_library.py" "$(TargetPath)" "$(SolutionDir)build\generated\hb_schema\hb_schema_hash.h" hb::shared::schema library_hash</Command>
+    </PostBuildEvent>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="data_migrations.cpp" />
+    <ClCompile Include="ensure.cpp" />
+    <ClCompile Include="models\gamedata_model.cpp" />
+    <ClCompile Include="models\player_model.cpp" />
+    <ClCompile Include="models\world_model.cpp" />
+    <ClCompile Include="schema.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="data_migrations.h" />
+    <ClInclude Include="ensure.h" />
+    <ClInclude Include="models\models.h" />
+    <ClInclude Include="schema.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\shared\shared.vcxproj">
+      <Project>{f47d4391-11d8-4a45-a270-10c1df3e503c}</Project>
+      <LinkLibraryDependencies>false</LinkLibraryDependencies>
+    </ProjectReference>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

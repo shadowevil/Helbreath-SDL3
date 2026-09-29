@@ -117,13 +117,14 @@ namespace hb::server::login
 
 	// The login server's link to the world server's internal channel. Asynchronous (it once stalled the login loop
 	// 4.03s behind one character delete, dev-changelog.md): poll() advances the connect and routes replies.
+	// Every new link opens with interserver_hello; the world must agree on the hb_schema hash (P4).
 	class world_link
 	{
 	public:
 		world_link(std::string host, std::uint16_t port);
 
-		// ONCE PER TICK, BEFORE the pending requests are serviced. Never blocks and never initiates a connect -
-		// the senders below do that, so a world server nobody is talking to is not retried on a timer.
+		// ONCE PER TICK, BEFORE the pending requests are serviced. Never blocks. Dials only until the first hb_schema
+		// verdict (so a mismatch shows at boot); after that the senders below dial on demand.
 		void poll(hb::shared::util::unix_millis now);
 
 		// ONCE PER TICK, AFTER dispatch and the pending service have queued their requests: one coalesced send,
@@ -160,7 +161,9 @@ namespace hb::server::login
 		// True when there is a connection object to queue on - including one still connecting, since
 		// connection::queue_message buffers until the handshake settles.
 		[[nodiscard]] bool ensure_link(hb::shared::util::unix_millis now);
-		void route(const hb::shared::net::message& incoming);
+		// false when the link must drop: the world refused the hb_schema hello, or spoke before answering it.
+		[[nodiscard]] bool route(const hb::shared::net::message& incoming);
+		[[nodiscard]] bool route_hello_response(const hb::shared::net::message& incoming);
 		void route_preload_response(const hb::shared::net::message& incoming);
 		void route_presence_response(const hb::shared::net::message& incoming);
 		void drop_link(hb::shared::util::unix_millis now, std::string_view why);
@@ -169,6 +172,8 @@ namespace hb::server::login
 		// Deliberately coarse: the link is only dialled because a client request needs it, so one request's
 		// window buys a couple of attempts rather than one every tick. (see decisions/enter-game-handoff.md)
 		static constexpr double reconnect_interval_seconds = 2.0;
+		// The world answers the hello within the window a whole request gets, or the link is dropped.
+		static constexpr double hello_answer_timeout_seconds = hb::shared::net::interserver_request_timeout_seconds;
 
 		std::string m_host;
 		std::uint16_t m_port = 0;
@@ -176,7 +181,14 @@ namespace hb::server::login
 		// true once this connection's handshake settled, so "connected" is logged once per link rather than
 		// once per tick.
 		bool m_settled = false;
-		// when a connect that has not settled is given up on, and the earliest a new one may be started.
+		// true once the world accepted this connection's hello; until then only interserver_hello_response is routed.
+		bool m_verified = false;
+		// true once any link got a verdict; until then poll() dials on its own.
+		bool m_verdict_seen = false;
+		// the boot dial says "unreachable" once, not every retry while the world server is still starting
+		bool m_boot_dial_logged = false;
+		// when a connect that has not settled (or a hello not answered) is given up on, and the earliest a new
+		// connect may be started.
 		hb::shared::util::unix_seconds m_connect_deadline{};
 		hb::shared::util::unix_seconds m_retry_at{};
 		// never 0: an unsent request carries generation 0 and must never look like it matches the live link.

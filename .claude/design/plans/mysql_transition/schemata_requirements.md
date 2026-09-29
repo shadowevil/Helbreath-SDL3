@@ -10,7 +10,7 @@ order, each with the workaround Helbreath uses until it lands.
 **Status (2026-09-29, rc.8 `8f169a9` vendored):** R1-R9 shipped in rc.7; R10-R14 shipped in rc.8, and rc.8's R12
 also answers R23 (its `validate(mysql)` caught `ck_aspects_not_own_parent` naming an AUTO_INCREMENT `id`). OPEN:
 R15-R22 and R24 - of those, **R16, R17 and R19 gate phase P4**; R14's addendum (`schema_exists`) is still open, since
-`ensure_database` creates a schema but does not answer whether one exists.
+`ensure_database` creates a schema but does not answer whether one exists. **rc.10 (`1da362e`) then shipped R15-R24 and the addendum; R25 (below, P4) is open.**
 
 Target: MySQL 8.0+ (we run 8.4). MariaDB and SQLite support for cross-schema keys are NOT required (R8).
 
@@ -216,3 +216,20 @@ undeclared index is), or an explicit `retired_check(name)` on the entity - appli
 classification on SQLite (its table rebuild keeps every row) and as `ALTER TABLE ... DROP CHECK` on MySQL.
 Acceptance: an existing SQLite table with an undeclared CHECK ends with exactly the model's CHECKs and every row kept;
 `verify_schema` reports the undeclared CHECK before it is applied; the MySQL path drops it in place.
+
+## Added 2026-09-29, from P4 (rc.10)
+
+**R25 - `Model::default_collation` is dropped from every table of a model that has a cross-schema key (high for
+correctness, not blocking P4).** Measured on MySQL 8.4.8 with rc.10, one model (`default_collation("bin")` ->
+`utf8mb4_0900_bin`, one table) ensured three ways:
+(A) no bindings -> `CREATE TABLE ... ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin`,
+`TABLE_COLLATION` `utf8mb4_0900_bin`; (B) `schema_bindings` given, no cross key -> the same, bin;
+(C) the table carries a `ForeignKey` with `referenced_schema` set, bindings given -> `... DEFAULT CHARSET=utf8mb4`
+with NO `COLLATE=`, `TABLE_COLLATION` `utf8mb4_0900_ai_ci`. In our models it hits EVERY table of player (7) and
+gamedata (7) - including tables with no cross key of their own (`accounts`, `world_clock_state`) - while world (no
+cross keys) is correctly bin. `verify_schema` reports no drift, since a table default is not compared.
+Ask: the model default applies to every table the model creates whatever keys it has; and `verify_schema` reports a
+table whose default collation differs from the model's. Also say whether Schemata's own `__schemata_meta` /
+`__schemata_migrations` are meant to stay at the server default (they are `ai_ci` in every schema today).
+Acceptance: case (C) creates `COLLATE=utf8mb4_0900_bin`; a table created without it is reported by `verify_schema`.
+Our side once it ships: player and gamedata are disposable, so they are dropped and rebuilt, no carry.

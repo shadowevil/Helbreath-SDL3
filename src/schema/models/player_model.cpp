@@ -1,28 +1,25 @@
-#include "shared/db/models/models.h"
+#include "schema/models/models.h"
 #include "shared/net/protocol.h"
 
-// player.db - accounts, characters and their belongings
+// player - accounts, characters and their belongings
 //
 // SCHEMA ONLY, AND NEVER A SEED. Nothing here ships rows, and a data migration that touches these
 // tables is a backfill, never a seed.
 //
 // DISPOSABLE WHILE THE PROJECT IS IN DEVELOPMENT (user rule, 2026-09-16: "anything in the
-// user-space is temporary, so can be lost"). A change to this model is deployed by deleting the
-// file and letting database::open build it fresh, not by migrating it - which is why the keys and
-// guards below can be exactly what the standards ask for without a path for existing rows. Only
-// world.db's rows must survive a change.
+// user-space is temporary, so can be lost"). A change to this model may be deployed by dropping the
+// schema and letting the login server build it fresh, not by migrating it - which is why the keys and
+// guards below can be exactly what the standards ask for without a path for existing rows. Only the
+// world schema's rows must survive a change.
 //
-// THIS DATABASE POINTS OUT, BY INTEGER ID (MySQL plan phase P1, 2026-09-29): character_position.map_id
-// is a world.db maps(id), character_spells.spell_id a world.db spells(id), player_items.item_id a
-// world.db items(id). Across files, so no key ties them - the world server's boot sweep guards them,
-// and world.db never reassigns an id (world_model.cpp).
+// THIS SCHEMA POINTS INTO WORLD through real cross-schema keys (P4): character_position.map_id ->
+// maps(id), character_spells.spell_id -> spells(id), player_items.item_id -> items(id). So it is
+// ensured AFTER world, by the login server once the world server has built it.
 //
-// OTHER DATABASES POINT IN HERE. gamedata.db names characters and accounts (buyback_history,
-// ground_items.owner_character_id) and SQLite cannot enforce a key between files, so the two ids
-// they name are AUTOINCREMENT: an id, once handed out, is never handed out again, and a stale
-// reference can only ever miss - never land on somebody else's character.
+// GAMEDATA POINTS IN HERE (buyback_history, ground_items.owner_character_id), so gamedata is
+// ensured after this one.
 
-namespace hb::shared::db::models
+namespace hb::shared::schema::models
 {
 
 	namespace
@@ -59,13 +56,13 @@ namespace hb::shared::db::models
 				// One row per character, keyed BY it: always characters.id, written explicitly, so key() and
 				// no rowid() (no AUTO_INCREMENT on MySQL; plan sect. 2.3).
 				t.integer("character_id").key();
-				// world.db maps(id); cross-database, so guarded by the server's boot sweep, not a key. Indexed
-				// now so that the real key it becomes on MySQL (plan P4) adds a constraint and reshapes nothing.
+				// world maps(id). NO ACTION: a map a character stands on cannot be deleted from under it (X2).
 				t.integer("map_id");
 				t.integer("x");
 				t.integer("y");
 				t.integer("direction");
 				t.references("character_id", "characters", "id", schemata::ReferentialAction::cascade);
+				t.references_in("map_id", "world", "maps", "id", schemata::ReferentialAction::no_action);
 				t.index("idx_character_position_map_id", {"map_id"});
 				model.add_table(t.take());
 			}
@@ -75,7 +72,7 @@ namespace hb::shared::db::models
 				t.integer("id").key().rowid();
 				t.integer("account_id");
 				t.integer("character_id");
-				// world.db spells(id); cross-database, so guarded by the server's boot sweep, not a key.
+				// world spells(id). CASCADE: a spell removed from the world leaves every spell book (X3).
 				t.integer("spell_id");
 				// account_id is a REDUNDANT copy of the character's account, so the database ties the two:
 				// a row whose account is not its character's is refused, and deleting the character removes
@@ -83,6 +80,7 @@ namespace hb::shared::db::models
 				t.references_composite({"character_id", "account_id"}, "characters", {"id", "account_id"},
 				                       schemata::ReferentialAction::cascade);
 				t.references("account_id", "accounts", "id", schemata::ReferentialAction::cascade);
+				t.references_in("spell_id", "world", "spells", "id", schemata::ReferentialAction::cascade);
 				// A character's identity in its spell book; account_id is never part of it. It also leads with
 				// character_id, which is what the composite key above needs indexed.
 				t.unique_index("UX_character_spells_character_id_spell_id", {"character_id", "spell_id"});
@@ -144,7 +142,7 @@ namespace hb::shared::db::models
 				// NULL = account storage, held by no character. A NULL in a composite key's column switches
 				// the key off for that row (MATCH SIMPLE), which is exactly the meaning wanted.
 				t.integer("character_id").null();
-				// world.db items(id); cross-database, so guarded by the server's boot sweep, not a key.
+				// world items(id). NO ACTION: an item somebody owns cannot be deleted from the world (X1).
 				t.integer("item_id");
 				t.integer("quantity").defaults("1");
 				t.integer("location").defaults("0");
@@ -161,13 +159,15 @@ namespace hb::shared::db::models
 				t.references_composite({"character_id", "account_id"}, "characters", {"id", "account_id"},
 				                       schemata::ReferentialAction::cascade);
 				t.references("account_id", "accounts", "id", schemata::ReferentialAction::cascade);
+				t.references_in("item_id", "world", "items", "id", schemata::ReferentialAction::no_action);
 				t.index("idx_player_items_character", {"character_id"});
 				t.index("idx_player_items_account_id", {"account_id"});
+				t.index("idx_player_items_item_id", {"item_id"});
 				model.add_table(t.take());
 			}
 
 			model.add_table(schema_migrations_table());
-			model.add_table(data_migration_checksums_table());
+			model.add_table(database_environment_table());
 
 			return model;
 		}
@@ -180,4 +180,4 @@ namespace hb::shared::db::models
 		return model;
 	}
 
-} // namespace hb::shared::db::models
+} // namespace hb::shared::schema::models

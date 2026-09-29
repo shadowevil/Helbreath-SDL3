@@ -40,6 +40,9 @@
     <ClCompile Include="reference_sweep.cpp">
       <Filter>helbreath</Filter>
     </ClCompile>
+    <ClCompile Include="schema_identity.cpp">
+      <Filter>application</Filter>
+    </ClCompile>
     <ClCompile Include="shop_service.cpp">
       <Filter>helbreath</Filter>
     </ClCompile>
@@ -95,6 +98,9 @@
     </ClInclude>
     <ClInclude Include="reference_sweep.h">
       <Filter>helbreath</Filter>
+    </ClInclude>
+    <ClInclude Include="schema_identity.h">
+      <Filter>application</Filter>
     </ClInclude>
     <ClInclude Include="shop_service.h">
       <Filter>helbreath</Filter>

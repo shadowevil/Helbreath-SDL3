@@ -1,11 +1,11 @@
-#include "shared/db/models/models.h"
+#include "schema/models/models.h"
 #include "shared/game/map_file.h"
 
-// world.db - authored content, and the only one of the three that carries a seed
+// world - authored content, and the only one of the three schemas that carries a seed
 //
 // Every table here is CONTENT: creatures, spells, maps, items, the dialogue tree, the
 // localization strings. Nothing in it is written by a running server, so it is the one
-// database whose rows ship with the schema - stage/server/db/world/data/ holds the seed.
+// schema whose rows ship with it - stage/server/db/world/data/ holds the seed.
 //
 // THE CHECKS ARE AUTHORING GUARDS - a lowercase-only key, a flag that is 0 or 1, a count that
 // cannot be negative, a reference that belongs to one kind of row - and the seed data migration
@@ -18,12 +18,14 @@
 // were added by that same pass; idx_map_spawn_points_map is the chain's and keeps its name.
 //
 // EVERY REFERENCE IS AN INTEGER ID (MySQL plan phase P1, 2026-09-29). gameobjects and map_teleports
-// point at maps by id through real keys. player.db and gamedata.db hold maps.id and spells.id too,
-// across files and so unkeyed, which is why a map's or a spell's id is NEVER reassigned to
-// different content: a reused id would silently re-point a saved character. The names
-// (maps.internal_name, spells.spell_name) stay unique lookup names, referenced by nothing.
+// point at maps by id through real keys, and since P4 so do the player and gamedata schemas: their
+// keys into items, maps, spells, creatures and creature_spawns are real cross-schema foreign keys
+// (player_model.cpp, gamedata_model.cpp). This schema is therefore ensured FIRST, and the seed's
+// merge can fail on a row a player still holds - which is correct. A map's or a spell's id is still
+// NEVER reassigned to different content: the key would hold, and silently re-point a saved character.
+// The names (maps.internal_name, spells.spell_name) stay unique lookup names, referenced by nothing.
 
-namespace hb::shared::db::models
+namespace hb::shared::schema::models
 {
 
 	namespace
@@ -156,9 +158,9 @@ namespace hb::shared::db::models
 			{
 				table_builder t("item_effects");
 				// Ids start at 1: items.effect_id = 0 is the real state "no effect", which is why that column
-				// is not a foreign key and why no row here may ever claim 0. Held by review, not a CHECK
-				// (MySQL ER 3818: no CHECK on an AUTO_INCREMENT column; plan sect. 2.3).
-				t.integer("id").key().rowid();
+				// is not a foreign key and why no row here may ever claim 0. Written explicitly by the seed, so
+				// key() and no rowid(): MySQL takes the CHECK (ER 3818 refuses one on AUTO_INCREMENT; C2 Q3).
+				t.integer("id").key().check("id >= 1");
 				t.text("effect_name");
 				t.integer("cooldown_ms").defaults("0");
 				model.add_table(t.take());
@@ -232,7 +234,7 @@ namespace hb::shared::db::models
 
 			{
 				table_builder t("maps");
-				// Pointed at from player.db and gamedata.db by value: never reassigned (header).
+				// Pointed at from the player and gamedata schemas by real keys: never reassigned (header).
 				t.integer("id").key().rowid();
 				// Still the key to the .map file and the map.<internal_name> localization, so unique - but
 				// no row anywhere stores it any more.
@@ -304,7 +306,7 @@ namespace hb::shared::db::models
 			}
 
 			model.add_table(schema_migrations_table());
-			model.add_table(data_migration_checksums_table());
+			model.add_table(database_environment_table());
 
 			{
 				table_builder t("shop_items");
@@ -435,7 +437,7 @@ namespace hb::shared::db::models
 
 			{
 				table_builder t("spells");
-				// player.db character_spells.spell_id points here by value: never reassigned (header).
+				// player character_spells.spell_id points here by a real key: never reassigned (header).
 				t.integer("id").key().rowid();
 				// How a person or a dev script names a spell; no other table stores it.
 				t.text("spell_name")
@@ -547,4 +549,4 @@ namespace hb::shared::db::models
 		return model;
 	}
 
-} // namespace hb::shared::db::models
+} // namespace hb::shared::schema::models

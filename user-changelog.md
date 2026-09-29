@@ -7,7 +7,8 @@
 
 **Changed**
 - A character can no longer be deleted while it is still in the game world, or while the game world cannot be reached.
-- All accounts, characters and items were reset by the database rebuild, and reset again when the game's maps and spells were renumbered for the move to a new database server.
+- The game now keeps its data on a MySQL database server instead of files next to the server.
+- All accounts, characters and items were reset by the database rebuild, reset again when the game's maps and spells were renumbered, and once more by the move to the new database server; the game world itself carried over unchanged.
 - The red that marks something you cannot use or afford is now the same shade in item tooltips, the spell book and the shop.
 
 Summary: The game's databases were rebuilt on stricter rules, which resets every account and makes character deletion safer. (2026-09-16)

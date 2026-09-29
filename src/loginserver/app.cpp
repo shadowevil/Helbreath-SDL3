@@ -1,8 +1,11 @@
 #include "app.h"
 
 #include "accounts.h"
+#include "schema_identity.h"
 #include "world_link.h"
 
+#include "schema/schema.h"
+#include "shared/db/connection.h"
 #include "shared/db/database.h"
 #include "shared/db/schemas.h"
 #include "shared/net/cache_service.h"
@@ -13,6 +16,7 @@
 #include "shared/net/timing.h"
 #include "shared/util/claude_testing.h"
 #include "shared/util/config.h"
+#include "shared/util/database_config.h"
 #include "shared/util/log.h"
 #include "shared/util/password.h"
 #include "shared/util/precise_sleep.h"
@@ -42,6 +46,8 @@ namespace hb::server::login
 	namespace
 	{
 
+		constexpr std::string_view config_file_name = "loginserver.json";
+
 		nlohmann::json default_config()
 		{
 			return {
@@ -51,9 +57,8 @@ namespace hb::server::login
 				// secret server-side pepper mixed into every password hash; generated once at
 				// first provision - keep it with the config, never in the database
 				{"password_pepper", hb::shared::password::generate_salt_hex()},
-				// The login server is authoritative for player.db; world.db is opened read-only (archetype presets)
-				// and gamedata.db as a data consumer (character-delete cleanup only).
-				{"databases", {{"player", "data/player.db"}, {"gamedata", "data/gamedata.db"}, {"world", "data/world.db"}}},
+				// the MySQL server and the three schema names; credentials are written on a DEV build only
+				{hb::shared::config::database_block_key, hb::shared::config::default_database_block(hb::shared::channel())},
 				// Assets root, the server's own run folder; "." resolves migrations from the working directory.
 				{"assets_dir", "."},
 				// the world server: where to reach its internal channel for enter-game preloads,
@@ -653,6 +658,19 @@ namespace hb::server::login
 		// The databases are versioned apart from the servers (.claude/docs/versioning/release_versioning.md),
 		// so the release the shipped migrations belong to is worth stating alongside.
 		log::info("database release {}", hb::shared::release_version(hb::shared::component::sql));
+		// The world server must run the same hb_schema build; the inter-server hello compares this.
+		log::info("hb_schema {}", schema_library_hash());
+
+		// An OPERATOR flag (parsed in every build, not a test hook): honoured in DEV only, for the player schema
+		// this server ensures; hb_schema copies the schema before applying anything (schema/schema.h).
+		bool allow_destructive_schema = false;
+		for (int i = 1; i < argc; ++i)
+		{
+			if (std::string_view(argv[i]) == "--allow-destructive-schema")
+			{
+				allow_destructive_schema = true;
+			}
+		}
 
 		// "--run-seconds <n>": exit after n seconds (agent/test automation)
 		double run_seconds = 0.0;
@@ -664,9 +682,6 @@ namespace hb::server::login
 				run_seconds = std::stod(argv[i + 1]);
 			}
 		}
-#else
-		static_cast<void>(argc);
-		static_cast<void>(argv);
 #endif
 
 		if (!hb::shared::password::self_test())
@@ -693,41 +708,37 @@ namespace hb::server::login
 		}
 #endif
 
-		const nlohmann::json config = hb::shared::config::load_or_create("loginserver.json", default_config());
+		const nlohmann::json config = hb::shared::config::load_or_create(config_file_name, default_config());
 		const auto pepper = config.at("password_pepper").get<std::string>();
 		const auto max_connections = config.at("max_connections").get<std::size_t>();
 		const std::filesystem::path assets_dir = config.value("assets_dir", std::string("."));
-
-		// player.db's own authority; the world server is another for this file, but Schemata's BEGIN IMMEDIATE around
-		// ensure_schema makes a concurrent cold start safe (decisions/server-data.md).
-		hb::shared::db::database player;
-		if (!player.open(config.at("databases").at("player").get<std::string>(),
-		                 hb::shared::db::schema_kind::player,
-		                 hb::shared::db::migrations_dir(assets_dir, "player")))
+		const std::optional<hb::shared::db::database_config> database_settings =
+			hb::shared::config::load_database_config(config, config_file_name);
+		if (!database_settings.has_value())
 		{
 			return 1;
 		}
 
-		// Opened READ-ONLY (empty migrations path opts out of schema AND data migrations) for the char-select
-		// cache, doll gear, map names and the starting map's id; the world server is world.db's only authority
-		// (plans/partial/cache-system.md).
-		hb::shared::db::database world_db;
-		const auto world_path = config.at("databases").value("world", std::string("data/world.db"));
-		if (!world_db.open(world_path, hb::shared::db::schema_kind::world, {}))
+		// The login server waits for the world server's world, ensures player, then waits for gamedata (P4), so it
+		// listens only once every schema it reads is ready. world is read-only here: the world server owns it.
+		hb::shared::schema::side_options schema_options;
+		schema_options.assets_dir = assets_dir;
+		schema_options.policy = allow_destructive_schema ? hb::shared::schema::destructive_policy::allow_dev_only
+		                                                 : hb::shared::schema::destructive_policy::refuse;
+		if (allow_destructive_schema)
 		{
-			log::warning("world.db unavailable ({}) - char-select cache, doll gear and map names disabled (client uses "
-			             "built-ins); character creation will be refused",
-			             world_path);
+			log::warning("--allow-destructive-schema: this boot may apply player schema changes that lose data "
+			             "(DEV only; the schema is copied before any is applied)");
 		}
-
-		// Opened as a DATA CONSUMER (world server is its only authority); a missing gamedata.db costs only
-		// character deletes, which it then refuses.
-		hb::shared::db::database gamedata_db;
-		const auto gamedata_path = config.at("databases").value("gamedata", std::string("data/gamedata.db"));
-		if (!gamedata_db.open(gamedata_path, hb::shared::db::schema_kind::gamedata, {}))
+		hb::shared::db::connection database_connection;
+		if (!database_connection.open(*database_settings) ||
+		    !hb::shared::schema::ensure_login_side(database_connection, schema_options))
 		{
-			log::warning("gamedata.db unavailable ({}) - character deletes will be refused", gamedata_path);
+			return 1;
 		}
+		hb::shared::db::database& player = database_connection.view(hb::shared::db::schema_kind::player);
+		hb::shared::db::database& world_db = database_connection.view(hb::shared::db::schema_kind::world);
+		hb::shared::db::database& gamedata_db = database_connection.view(hb::shared::db::schema_kind::gamedata);
 
 		account_service accounts(player, world_db, gamedata_db, pepper);
 

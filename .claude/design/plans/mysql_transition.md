@@ -139,11 +139,11 @@ Each fails at CREATE TABLE time on MySQL; none is caught by rc.6's `validate()` 
 
 ### 2.4 Three schemas on one server
 
-| schema kind | DEV name | contents | authority |
+| schema kind | name | contents | authority |
 |---|---|---|---|
-| world | `hb_dev_world` | authored content + the seed | world server |
-| player | `hb_dev_player` | accounts, characters, belongings | world server (sect. 5.2, Q4) |
-| gamedata | `hb_dev_gamedata` | runtime state | world server |
+| world | `hb_world` | authored content + the seed | world server |
+| player | `hb_player` | accounts, characters, belongings | world server (sect. 5.2, Q4) |
+| gamedata | `hb_gamedata` | runtime state | world server |
 
 Build and ensure order is fixed by the references: **world, then player, then gamedata**. Drop order is the
 reverse (a parent table referenced from another schema cannot be dropped while the key stands, ER 3730).
@@ -167,7 +167,7 @@ Every text reference becomes an integer id with a foreign key. Measured: every s
 | player `character_position.map_name` | `map_id` | world `maps.id` (cross) | NO ACTION |
 | player `character_spells.internal_spell_name` | `spell_id`, UX `(character_id, spell_id)` | world `spells.id` (cross) | CASCADE (Q3) |
 | gamedata `ground_items.map` | `map_id` | world `maps.id` (cross) | CASCADE |
-| gamedata `spawned_creatures.map` | `map_id` | world `maps.id` (cross) | CASCADE |
+| gamedata `spawned_creatures.map` | DROPPED in P1 (the spawn's map is `creature_spawns.map_id`) | - | - |
 | gamedata `sky_state.map` (TEXT PK) | `map_id` PK, no identity | world `maps.id` (cross) | CASCADE |
 
 `internal_name` columns stay as unique lookup names; nothing points at them any more. Call sites touched
@@ -194,7 +194,7 @@ regenerable, so it follows its parent away.
 | X9 | gamedata.`ground_items.owner_character_id` | player.`characters(id)` | NO ACTION, cleared explicitly in the delete transaction | two-transaction delete + sweep CLEAR OWNER |
 | X10 | gamedata.`spawned_creatures.spawn_id` | world.`creature_spawns(id)` | CASCADE | sweep DELETE |
 | X11 | gamedata.`spawned_creatures.creature_id` | world.`creatures(id)` | CASCADE | sweep DELETE |
-| X12 | gamedata.`spawned_creatures.map_id` | world.`maps(id)` | CASCADE | sweep DELETE |
+| X12 | RETIRED - P1 dropped `spawned_creatures.map`; the spawn row's map comes through X10 | - | - | - |
 | X13 | gamedata.`sky_state.map_id` | world.`maps(id)` | CASCADE | sweep DELETE |
 
 Why X9 is not SET NULL: the row rule `(owner_character_id IS NULL) = (owner_protect_until IS NULL)` names
@@ -295,7 +295,7 @@ default, collation aliases per dialect, TEXT/VARCHAR/LOB rendering and the LOB-k
   `database` becomes a VIEW of one schema on it: same `insert/update/remove/select/count` signatures, so the
   23 consuming files do not change their calls. `database::transaction` is taken on the shared connection,
   so one guard spans all three schemas. Nesting is still refused (schemata refuses it).
-- **Every identifier quoted, every table qualified:** `` `hb_dev_player`.`characters` `` via
+- **Every identifier quoted, every table qualified:** `` `hb_player`.`characters` `` via
   `schemata::quote_identifier(name, Dialect::mysql)`. Fixes `localization.key`, and lets DML ignore the
   default schema.
 - **`attach(kind, schema_name, data_migrations_dir, policy)`** per schema, in order world -> player ->
@@ -308,9 +308,9 @@ default, collation aliases per dialect, TEXT/VARCHAR/LOB rendering and the LOB-k
 - **Session settings after connect:** `SET SESSION lock_wait_timeout = <seconds>` (R5). `sql_mode` is left at
   the server's (it already includes `STRICT_TRANS_TABLES`).
 - **`read_cell`** keeps dispatching on the model's type; BIGINT/DOUBLE/VARCHAR map as today.
-- **`insert`** still returns `last_insert_id()`: 0 for a table without AUTO_INCREMENT where SQLite gave a
-  rowid. Measured: every caller tests only `< 0` (`accounts.cpp` lines 113/295/325,
-  `world_runtime.cpp` 2894/5107/10005), so nothing reads that 0.
+- **`insert`** returns `last_insert_id()`. CORRECTED 2026-09-29 (server inventory): three callers use the
+  generated id as a key (`accounts.cpp` 321->353, `world_runtime.cpp` 2926, 10033) - all on AUTO_INCREMENT
+  tables, where MySQL's value is the generated one; every other caller tests only `< 0`.
 - **Statement cache (recommended, measured first):** the facade prepares a fresh statement per call, which on
   MySQL is 3 round trips (prepare, execute, close). A cache keyed by SQL text brings that to 1. Decided by the
   numbers in P4's load measurement (R2).
@@ -319,7 +319,8 @@ default, collation aliases per dialect, TEXT/VARCHAR/LOB rendering and the LOB-k
 
 - World server: `connection` -> attach world, player, gamedata (the order the keys demand; today the order is
   player, gamedata, world, `server/app.cpp` lines 390-398).
-- **Login server becomes a consumer of all three** (empty migrations dir). Today it is a second authority for
+- SUPERSEDED by Q4 (sect. 9.2): the login server ENSURES `player` and waits for world/gamedata; the world server
+  ensures world and gamedata. The original text, kept for the record: **Login server becomes a consumer of all three** (empty migrations dir). Today it is a second authority for
   player.db, safe on SQLite because `ensure_schema` takes `BEGIN IMMEDIATE` (`decisions/server-data.md`). On
   MySQL, `GET_LOCK` would still serialise the two, but player's DDL now names world tables. A login server
   that builds player before the world server has built world fails on the cross-schema key. One authority
@@ -361,8 +362,9 @@ default, collation aliases per dialect, TEXT/VARCHAR/LOB rendering and the LOB-k
 - Data-migration drift: schemata's checksum refusal of an edited applied migration: unchanged.
 - `record_verified_migration_bytes` decides insert-vs-update on `update() == 0` (`database.cpp`, line 1040).
   On MySQL without `CLIENT_FOUND_ROWS` a same-value UPDATE reports 0 and the insert then collides. Replace
-  with remove + insert inside its existing transaction. It is the only `== 0` reader; server call sites test
-  `< 0` only (audited).
+  with remove + insert inside its existing transaction. CORRECTED 2026-09-29: it is NOT the only reader -
+  `world_runtime.cpp` 9942 treats `< 1` as a failed gold debit - so the connection sets `found_rows` (R11) and
+  `update()` counts matched rows as SQLite did.
 - NEW: an environment stamp per schema (sect. 6) checked on every attach.
 
 ### 5.5 The frozen legacy chain, `schema_migrations`, `user_version`
@@ -390,7 +392,7 @@ file-only.
    hash.
 2. P4: `extract_world_seed.py --db bin/server/data/world.db --out world/data/<next>_...sql` (still reading
    SQLite, writing the MySQL merge form). The world server's first boot on MySQL applies it as the baseline.
-3. Proof: `extract_world_seed.py --hash --mysql hb_dev_world` (new MySQL reader: pymysql,
+3. Proof: `extract_world_seed.py --hash --mysql hb_world` (new MySQL reader: pymysql,
    `START TRANSACTION WITH CONSISTENT SNAPSHOT`, the same `literal()` and `content_hash()`) **must equal**
    `--hash` of the live SQLite file. Same shape both sides after P1, so equality is exact. DOUBLE round trip
    is covered by the same comparison.
@@ -408,18 +410,21 @@ both `default_config()`s):
   "port": 3306,
   "user": "root",
   "password": "root",
-  "schemas": { "world": "hb_dev_world", "player": "hb_dev_player", "gamedata": "hb_dev_gamedata" }
+  "schemas": { "world": "hb_world", "player": "hb_player", "gamedata": "hb_gamedata" }
 }
 ```
 
 - **DEV:** root/root in the tracked `bin/server/*.json` (user decision 2026-09-28; the login pepper is already
   in that file). Q5 asks about a least-privilege user, since root is reachable from `192.168.1.10` and
   `172.17.%`.
-- **Schema names are bound to the build channel** (`hb::shared::channel()`): a DEV build attaches only
-  `hb_dev_*` and the verify prefix `hbv_*` (sect. 7); a TEST build only `hb_test_*`; a PROD build only
-  `hb_prod_*`. The facade refuses anything else before connecting to it.
+- **Schema names carry no channel** (user decision 2026-09-29: `<server>.hb_<kind>.<table>`): every channel
+  attaches exactly `hb_world`, `hb_player`, `hb_gamedata`; a DEV build also admits one `hb_verify_*` set
+  (sect. 7), which TEST and PROD refuse. DEV, TEST and PROD are kept apart by running on separate MySQL
+  servers, and the environment stamp below is the check that refuses a schema of another channel. (Until
+  2026-09-29 the names were `hb_dev_*` / `hb_test_*` / `hb_prod_*` and were refused before connecting.)
 - **Environment stamp:** each schema carries a one-row table `database_environment (id, channel, created_at)`,
-  written when the facade creates the schema and compared on every attach. A DEV build never opens a
+  written when the facade creates the schema and compared on every attach, before any write; a schema
+  with no stamp is refused, never adopted. A DEV build never opens a
   schema stamped TEST, whatever it is called.
 - **Credentials outside DEV never live in a tracked file.** A TEST or PROD build reads them from the process
   environment (`HB_DB_USER` / `HB_DB_PASSWORD`) and refuses a config that carries a password or names
@@ -434,18 +439,19 @@ both `default_config()`s):
 ## 7. Test and verify strategy
 
 **Isolated per-run schemas instead of isolated files under `build/`:** a verify run uses
-`hbv_<script>_<UTC yyyymmddThhmmss>_{world,player,gamedata}` (at most 40 characters). It creates them through
+`hb_verify_<script>_<UTC yyyymmdd>t<hhmmss>_{world,player,gamedata}` (all lowercase, script tag at most 8
+characters, at most 43 characters so the DEV opt-in's `__pd_<stamp>z` copy fits MySQL's 64). It creates them through
 the server under test, drops them at the end (gamedata, player, world), and a sweep at the start drops any
-`hbv_*` schema older than 24 hours left by a crashed run. The DEV guard admits `hbv_*`, so scripts never
-touch `hb_dev_*`. A shared helper dot-sourced by the scripts (`src/tools/scripts/db_schemas.ps1`: names,
+`hb_verify_*` schema older than 24 hours left by a crashed run. The DEV guard admits `hb_verify_*`, so scripts never
+touch the live `hb_world` / `hb_player` / `hb_gamedata`. A shared helper dot-sourced by the scripts (`src/tools/scripts/db_schemas.ps1`: names,
 create-config, drop, query through `mysql.exe --default-character-set=utf8mb4`) replaces each script's own
 `Remove-Item build\...` and python sqlite3 blocks. The drop is `DROP DATABASE`, not a file delete, so the
 absolute-path delete rule does not apply to it, but only names the script itself generated are dropped.
 
 | script | today | on MySQL |
 |---|---|---|
-| `db_migrate_verify.ps1` (486 lines, 7 steps) | `build/dbtest` files; python sqlite3 reads `user_version` and history (lines 239, 297, 324); step 4 builds an OLD-shape player.db by replaying the SQLite chain | steps 1, 2, 3, 5, 6, 7 on `hbv_` schemas; `user_version` checks dropped; **step 4's old-shape upgrade deleted** (no SQLite chain can reach MySQL); replaced by "a destructive model drift is refused by name; under the DEV opt-in it is applied after a `__pre_destructive_` copy". NEW: X1-X13 present in `information_schema.REFERENTIAL_CONSTRAINTS` with the agreed rules; one refused orphan insert per schema pair; one cascade (delete a character -> its buy-backs gone); the environment guard refuses a non-channel name |
-| `world_boot_verify.ps1` | python sqlite3 history check (line 129) | pymysql / `mysql.exe` against `hbv_` schemas; world seed content hash equals the seed header's |
+| `db_migrate_verify.ps1` (486 lines, 7 steps) | `build/dbtest` files; python sqlite3 reads `user_version` and history (lines 239, 297, 324); step 4 builds an OLD-shape player.db by replaying the SQLite chain | steps 1, 2, 3, 5, 6, 7 on `hb_verify_` schemas; `user_version` checks dropped; **step 4's old-shape upgrade deleted** (no SQLite chain can reach MySQL); replaced by "a destructive model drift is refused by name; under the DEV opt-in it is applied after a `__pre_destructive_` copy". NEW: X1-X13 present in `information_schema.REFERENTIAL_CONSTRAINTS` with the agreed rules; one refused orphan insert per schema pair; one cascade (delete a character -> its buy-backs gone); the environment guard refuses a non-channel name |
+| `world_boot_verify.ps1` | python sqlite3 history check (line 129) | pymysql / `mysql.exe` against `hb_verify_` schemas; world seed content hash equals the seed header's |
 | `world_self_test_verify.ps1` | config with `.db` paths | config block only |
 | `handoff_verify.ps1` | "migrate once single-threaded so the two servers never race" (lines 84-96) | world server first (sole authority), then login; the one-shot migrate step goes |
 | `load_measure.ps1` | the same one-shot; a `database is locked` workaround (line 150) | both go; also the P4 performance gate (R2) |
@@ -457,7 +463,7 @@ absolute-path delete rule does not apply to it, but only names the script itself
 
 **Self-tests:** none uses a database (sect. 0), so nothing is ported. `self_test_reference_sweep_classifier`
 is deleted with the sweep (P5). The `--self-test` boot still opens the configured schemas and runs the
-in-process checks; `world_self_test_verify` gives it `hbv_` names.
+in-process checks; `world_self_test_verify` gives it `hb_verify_` names.
 
 **Every phase ends with** the build (Debug + Release), the verify scripts that phase touches, and a `test`
 agent pass. The test agent reports `verified` / `failed` / `unverified`; the PM checks `git status --short`
@@ -549,11 +555,11 @@ one index rebuilt. SQLite load baseline for the P4 gate: `build/loadtest_results
   bounded wait; nothing else (the call sites are unchanged by 5.1).
 - PM: `db_schemas.ps1`, every script in sect. 7's table except the fixtures, `extract_world_seed.py`
   `--mysql` reader + merge writer, `db_snapshot.ps1`, `bin/server/*.json`, `dev_servers.ps1`.
-- Verify: the hash proof (5.7); all verify scripts on `hbv_` schemas; the X1-X13 enforcement checks;
+- Verify: the hash proof (5.7); all verify scripts on `hb_verify_` schemas; the X1-X13 enforcement checks;
   **performance gate:** `load_measure.ps1` at the counts `network-dual-connection.md` sect. 1 used, Debug AND
   Release (`.claude/docs/performance_measurement.md`), compared with the same run on SQLite at P3. A tick
   hitch from `save_all_players` decides the statement cache and per-player save transactions (R2). The test
-  agent does a full session (create account, character, play, delete the character) against `hb_dev_*`.
+  agent does a full session (create account, character, play, delete the character) against `hb_world` / `hb_player` / `hb_gamedata`.
   Size L.
 
 **P5 - delete the workarounds (server; sql for 2.7).** Everything in sect. 3's table; the one-transaction
@@ -582,12 +588,12 @@ with no SQLite symbol in either exe (`dumpbin /symbols` or a link without the li
 | R3 | half-applied world seed (G2) | idempotent merge seed; G2 upstream |
 | R4 | idle login server loses its connection after 8 h (`wait_timeout`) | ping-after-idle + reconnect (5.1) |
 | R5 | an ALTER waits on a metadata lock for `lock_wait_timeout` = one year if another session holds a transaction on that table | session `lock_wait_timeout` set by the facade; one authority (5.2) |
-| R6 | binlog growth: every `hbv_` build writes ~2 MB of seed and 50k rows to the binlog, kept 30 days | Q7: `SET SESSION sql_log_bin = 0` for `hbv_` builds (root may), or binlog off on the dev server |
-| R7 | root/root reachable from the LAN (`root@192.168.1.10`, `root@172.17.%`) with the password in a tracked file | Q5: a least-privilege DEV user limited to `hb_dev_%` / `hbv_%` from localhost |
+| R6 | binlog growth: every `hb_verify_` build writes ~2 MB of seed and 50k rows to the binlog, kept 30 days | Q7: `SET SESSION sql_log_bin = 0` for `hb_verify_` builds (root may), or binlog off on the dev server |
+| R7 | root/root reachable from the LAN (`root@192.168.1.10`, `root@172.17.%`) with the password in a tracked file | Q5: a least-privilege DEV user limited to `hb_%` / `hb_verify_%` from localhost |
 | R8 | client library licence: Oracle's libmysqlclient is GPL-2.0 with the Universal FOSS Exception | Q6: MariaDB Connector/C (LGPL-2.1) also reaches MySQL 8.4 through `sch_mariadb` |
 | R9 | NO ACTION on X1/X2 turns a content removal into a refused baseline while players hold the item or stand on the map | intended; a retiring migration first moves the players' rows (authoring rule for sql.md in P6) |
 | R10 | a missing `libmysql.dll` / OpenSSL DLL stops the exe before `log::initialize`, so no log line says why | deploy check in P2; `dev_servers.ps1` checks the DLLs before launch |
-| R11 | parallel worktrees (planned, memory `pending-workflow-and-layout-change`) share one MySQL server and would share `hb_dev_*` | Q8: per-worktree DEV names (`hb_dev_<worktree>_*`) |
+| R11 | parallel worktrees (planned, memory `pending-workflow-and-layout-change`) share one MySQL server and would share `hb_world` / `hb_player` / `hb_gamedata` | Q8: per-worktree DEV names (`hb_<worktree>_<kind>`) |
 | R12 | NOCASE -> `0900_as_ci` folds non-ASCII case too | nocase columns hold validated ASCII names; no measured row differs |
 | R13 | the cross-schema FK names must be unique per SCHEMA in MySQL (not per table) | generated names carry the table name (`add_foreign_key`), so they are; the lint checks it |
 
@@ -598,9 +604,8 @@ with no SQLite symbol in either exe (`dumpbin /symbols` or a link without the li
   the Schemata agent". The requirements (G1 as R1-R9, G2-G6 as R10-R14):
   [`mysql_transition/schemata_requirements.md`](mysql_transition/schemata_requirements.md). The one-schema
   fallback is retired unless G1 stalls.
-- **Q2** Should Schemata run a DML-only migration inside one transaction on MySQL (G2)? Until it does, world
-  seeds are written idempotent instead.
-- **Q3** ON DELETE, the three judgement calls: (a) an item or map a player holds can no longer be removed
+- **Q2 - ANSWERED by rc.8 (R10):** a data-only migration runs as one transaction on MySQL, its history row inside it.
+- **Q3 - ANSWERED 2026-09-29: the planned defaults** (X1/X2 NO ACTION, X3 CASCADE, X9 NO ACTION cleared in the delete). ON DELETE, the three judgement calls: (a) an item or map a player holds can no longer be removed
   from world (X1/X2 NO ACTION); (b) removing a spell removes it from every spell book (X3 CASCADE, today's
   runtime pruning), or refuse instead; (c) a deleted character's ground items keep existing and lose their
   owner (X9 NO ACTION + cleared in the delete), or drop the owner/window CHECK and let MySQL SET NULL.
@@ -619,13 +624,13 @@ with no SQLite symbol in either exe (`dumpbin /symbols` or a link without the li
   refuses on a mismatch, naming both hashes. For identical source to hash identically the library builds
   reproducibly (`/Brepro`, `/pathmap` for source paths, no timestamps); Debug and Release hash differently, so
   both servers must be one configuration - intended, they are built together. Lands with P4.
-- **Q5** Keep root/root for DEV as decided, or a least-privilege `hb_dev` user? Measured: root is also
+- **Q5 - ANSWERED 2026-09-29: root/root as decided** (the user chose it over a least-privilege user). Keep root/root for DEV as decided, or a least-privilege `hb_dev` user? Measured: root is also
   reachable from `192.168.1.10` and `172.17.%`.
 - **Q6 - ANSWERED 2026-09-29:** Oracle MySQL Connector/C via `sch_mysql`. The user: "I would prefer using
   MySQL through out the project."
-- **Q7** Binary logging on the dev server (on, `sync_binlog=1`, 30-day retention): keep it and skip it for
+- **Q7 - ANSWERED 2026-09-29: skip it for `hb_verify_` runs** (`SET SESSION sql_log_bin = 0` in those sessions; the DEV servers still log). Binary logging on the dev server (on, `sync_binlog=1`, 30-day retention): keep it and skip it for
   verify schemas, or turn it off?
-- **Q8** Should parallel worktrees get their own DEV schema names?
+- **Q8 - PM default 2026-09-29: not yet.** No parallel worktrees exist; `hb_world` / `hb_player` / `hb_gamedata` stays one set, and the name guard is written so a per-worktree form such as `hb_<worktree>_<kind>` can be admitted later. Should parallel worktrees get their own DEV schema names?
 - **Q9** Reshape the int keys on SQLite first (P1, one more ~2 MB SQLite baseline that never runs on
   MySQL), or fold the reshape into the switch (one step, but no exact hash proof across it)? Recommended:
   first.

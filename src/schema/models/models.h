@@ -1,22 +1,20 @@
 #pragma once
 
-#include "shared/db/schemas.h"
-#include "shared/util/claude_testing.h"
-
 #include <schemata/core/identifier.h>
 #include <schemata/model/model.h>
 
+#include <cstdint>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
-namespace hb::shared::db::models
+namespace hb::shared::schema::models
 {
 
-	// THE SCHEMA, AS CODE. One schemata Model per database, and between them the only statement of
-	// what these three files hold. `database::open` hands the matching model to
+	// THE SCHEMA, AS CODE. One schemata Model per schema, and between them the only statement of what
+	// the three hold. hb_schema's ensure pipeline (src/schema/ensure.cpp) hands the matching model to
 	// schemata::ensure_schema, which builds every table that is missing and widens every column that
 	// has moved; anything destructive it refuses by name rather than applying
 	// (.claude/docs/versioning/, .claude/design/decisions.md server data architecture).
@@ -28,8 +26,7 @@ namespace hb::shared::db::models
 	// never replayed.
 	//
 	// A COLUMN'S TYPE IS ALSO READ BACK THROUGH THIS. `database::select` reads each cell with
-	// schemata::read_column, which takes the type the MODEL declares rather than the storage class
-	// SQLite happens to hold. A column missing from the model is therefore a column that cannot be
+	// schemata::read_column, which takes the type the MODEL declares. A column missing from the model is therefore a column that cannot be
 	// read correctly - which is the right pressure, since the model is meant to BE the schema.
 
 	// The one collation these schemas name. Declared as an alias because collation names do not
@@ -42,8 +39,10 @@ namespace hb::shared::db::models
 	// localization's composite key, 576 bytes in utf8mb4 (longest today: 51 and 4).
 	inline constexpr int localization_key_max_length = 128;
 	inline constexpr int localization_locale_max_length = 16;
-	// A data migration's filename stem (longest today: 23).
-	inline constexpr int data_migration_id_max_length = 128;
+	// The collation alias every table defaults to on MySQL: binary comparison, so a text value compares
+	// byte for byte unless its column asks for nocase (P4 brief, "Names and config").
+	inline constexpr std::string_view binary_collation = "bin";
+	inline constexpr std::string_view mysql_binary_collation = "utf8mb4_0900_bin";
 
 	// Builds one schemata::Table. Deliberately tiny and deliberately chainable: a table reads as one
 	// line per column, which is the only way 39 tables and 368 columns stay reviewable.
@@ -141,14 +140,9 @@ namespace hb::shared::db::models
 		// A rowid alias that is NEVER handed out twice: `INTEGER PRIMARY KEY AUTOINCREMENT`, which keeps
 		// the high-water mark in sqlite_sequence so deleting the top row does not free its id.
 		//
-		// FOR A KEY ANOTHER DATABASE POINTS AT. SQLite cannot enforce a foreign key between files, so a
-		// reference from gamedata.db into player.db is only guarded, never tied (`.claude/agents/sql.md`,
-		// Binding rules) - and a reused id would make a stale reference silently resolve to somebody
-		// else's character. AUTOINCREMENT is what closes that.
-		//
-		// It decides how a table is WRITTEN, not how one is compared: schemata matches a live key with or
-		// without the keyword, so adding it here never rebuilds an existing table. Only a database built
-		// from the model gets it - which, for player.db, is every one (it is rebuilt, not migrated).
+		// WRITTEN FOR SQLITE, where a key another database pointed at could not be tied across files. On
+		// MySQL the keys between schemas are real (references_in) and AUTO_INCREMENT never hands an id
+		// out twice, so this is the same column as rowid() there. Kept until P5 (MySQL plan sect. 3).
 		table_builder& autoincrement()
 		{
 			last().identity = true;
@@ -287,7 +281,7 @@ namespace hb::shared::db::models
 			columns.push_back(std::move(column));
 			std::vector<std::string> referenced_columns;
 			referenced_columns.push_back(std::move(referenced_column));
-			return add_foreign_key(std::move(columns), std::move(referenced_table),
+			return add_foreign_key(std::move(columns), {}, std::move(referenced_table),
 			                       std::move(referenced_columns), on_delete);
 		}
 
@@ -311,7 +305,34 @@ namespace hb::shared::db::models
 		                                    std::vector<std::string> referenced_columns,
 		                                    schemata::ReferentialAction on_delete)
 		{
-			return add_foreign_key(std::move(columns), std::move(referenced_table),
+			return add_foreign_key(std::move(columns), {}, std::move(referenced_table),
+			                       std::move(referenced_columns), on_delete);
+		}
+
+		// A foreign key into ANOTHER schema on the same MySQL server (schemata's rc.7 cross-schema keys),
+		// by the alias that schema is bound to when this one is ensured: the referenced kind's
+		// database_key, "world" or "player" - never a physical name, so the model fingerprints the same in
+		// the live hb_* schemas and in every hb_verify_* run. Named like references(). The referenced columns must be the
+		// other table's primary key or a unique index over exactly them; ensure.cpp binds the other model,
+		// so that is checked before the server is asked.
+		table_builder& references_in(std::string column, std::string schema_alias, std::string referenced_table,
+		                             std::string referenced_column, schemata::ReferentialAction on_delete)
+		{
+			std::vector<std::string> columns;
+			columns.push_back(std::move(column));
+			std::vector<std::string> referenced_columns;
+			referenced_columns.push_back(std::move(referenced_column));
+			return add_foreign_key(std::move(columns), std::move(schema_alias), std::move(referenced_table),
+			                       std::move(referenced_columns), on_delete);
+		}
+
+		// The composite form of references_in(), named apart for the reason references_composite() is.
+		table_builder& references_composite_in(std::vector<std::string> columns, std::string schema_alias,
+		                                       std::string referenced_table,
+		                                       std::vector<std::string> referenced_columns,
+		                                       schemata::ReferentialAction on_delete)
+		{
+			return add_foreign_key(std::move(columns), std::move(schema_alias), std::move(referenced_table),
 			                       std::move(referenced_columns), on_delete);
 		}
 
@@ -350,13 +371,14 @@ namespace hb::shared::db::models
 			return *this;
 		}
 
-		// The shared body of references() and references_composite().
+		// The shared body of references(), references_composite() and their _in forms. An empty
+		// `schema_alias` is a key into this schema.
 		//
 		// THE NAME IS ONLY A LABEL ON SQLITE, BUT IT MUST BE ONE validate() ACCEPTS - see references().
 		// A composite key's name joins every column, so it is the likeliest to pass 64 characters, and
 		// generated_identifier() shortens it the same deterministic way.
-		table_builder& add_foreign_key(std::vector<std::string> columns, std::string referenced_table,
-		                               std::vector<std::string> referenced_columns,
+		table_builder& add_foreign_key(std::vector<std::string> columns, std::string schema_alias,
+		                               std::string referenced_table, std::vector<std::string> referenced_columns,
 		                               schemata::ReferentialAction on_delete)
 		{
 			std::string name = "FK_" + m_table.name + "_" + referenced_table;
@@ -371,6 +393,7 @@ namespace hb::shared::db::models
 			key.referenced_table = std::move(referenced_table);
 			key.referenced_columns = std::move(referenced_columns);
 			key.on_delete = on_delete;
+			key.referenced_schema = std::move(schema_alias);
 			m_table.foreign_keys.push_back(std::move(key));
 			return *this;
 		}
@@ -474,21 +497,22 @@ namespace hb::shared::db::models
 		schemata::Table m_table;
 	};
 
-	// Declares the one collation alias these schemas use. Called by each model before it adds a table,
-	// because a model naming a collation it has not mapped is refused by validate().
-	// MySQL: utf8mb4_0900_as_ci - case-insensitive, accent-sensitive like NOCASE (plan sect. 2.2).
+	// Declares the collation aliases these schemas use, and the table default. Called by each model
+	// before it adds a table, because a model naming a collation it has not mapped is refused by
+	// validate(). nocase on MySQL is utf8mb4_0900_as_ci - case-insensitive, accent-sensitive like NOCASE
+	// (plan sect. 2.2). Every other text column takes the table default, binary: without it MySQL gives
+	// a table utf8mb4_0900_ai_ci whatever the schema's own default is. The SQLite line stays until P6.
 	inline void declare_collations(schemata::Model& model)
 	{
 		model.collation(nocase_collation, schemata::Dialect::sqlite, "NOCASE");
 		model.collation(nocase_collation, schemata::Dialect::mysql, "utf8mb4_0900_as_ci");
+		model.collation(binary_collation, schemata::Dialect::mysql, mysql_binary_collation);
+		model.default_collation(binary_collation);
 	}
 
-	// The legacy chain's history table, identical in all three databases and so declared once. Written
-	// only by database.cpp (the synthetic baseline row); see database.h, migration_table.
-	//
-	// applied_at IS UNIX SECONDS (standard 5). It was UTC text, "YYYY-MM-DD HH:MM:SS", and a database
-	// that still holds text is converted by database::open before the schema pass rebuilds the column -
-	// a STRICT INTEGER column would refuse the text outright.
+	// The legacy chain's history table, identical in all three schemas and so declared once. Written
+	// only by hb_schema (the synthetic baseline row); see shared/db/database.h, migration_table.
+	// applied_at is Unix seconds (standard 5).
 	[[nodiscard]] inline schemata::Table schema_migrations_table()
 	{
 		table_builder t("schema_migrations");
@@ -502,33 +526,22 @@ namespace hb::shared::db::models
 		return t.take();
 	}
 
-	// The data-migration table, identical in all three databases and so also declared once.
-	inline constexpr std::string_view data_migration_checksum_table = "data_migration_checksums";
+	// The table every schema carries saying which build channel created it - DEV, TEST or PROD - so a
+	// server of one channel never adopts another's schema, whatever its name (P4 brief, "Names and
+	// config"). One row, ever, written when the schema is first ensured and compared on every ensure and
+	// every wait. key() and no rowid(), so MySQL takes the CHECK (ER 3818).
+	inline constexpr std::string_view environment_table = "database_environment";
+	inline constexpr std::int64_t environment_row_id = 1;
 
-	// WHAT A DATA MIGRATION'S FILE LOOKED LIKE THE LAST TIME THIS DATABASE VERIFIED IT: the FNV-1a 64
-	// of the file's BYTES, keyed on the migration's id (its filename stem). Written only by
-	// database::apply_data_migrations.
-	//
-	// IT EXISTS SO THAT A BOOT WITH NOTHING TO APPLY DOES NO WORK. The authority on whether a migration
-	// has run, and on whether its content changed since, is still schemata's own `__schemata_migrations`
-	// - but the checksum recorded there is of the migration's STATEMENTS, and reproducing it means
-	// splitting a 2 MB seed file into 260 of them. That cost 354 ms of every single boot in Debug (45 ms
-	// in Release) to reach the answer "nothing to do". Hashing the bytes costs 2 ms, so the runner
-	// compares bytes first and hands schemata only a file whose bytes are not the ones already accepted.
-	//
-	// A CACHE, NOT A RECORD. A row is written after schemata has accepted the file, so a missing or
-	// stale row costs exactly one split and is corrected on the spot, and deleting every row is safe.
-	// THE GUARD DOES NOT LIVE HERE: a file whose bytes differ is split and handed over, and it is still
-	// schemata that compares its STATEMENTS against what it recorded and refuses the edited ones. So an
-	// edit that changes only comments or whitespace is accepted here exactly as it was before, at the
-	// cost of one split, and an edit that changes a statement is refused exactly as it was before.
-	[[nodiscard]] inline schemata::Table data_migration_checksums_table()
+	[[nodiscard]] inline schemata::Table database_environment_table()
 	{
-		// BRACES, NOT PARENTHESES: `t(std::string(name))` is the most vexing parse - it declares a
-		// function taking a std::string called `name`, and the first use of `t` then fails to compile.
-		table_builder t{std::string(data_migration_checksum_table)};
-		t.text("migration_id").key().max_length(data_migration_id_max_length);
-		t.text("file_checksum");
+		// BRACES, NOT PARENTHESES: `t(std::string(name))` is the most vexing parse.
+		table_builder t{std::string(environment_table)};
+		t.integer("id").key().check("id = 1");
+		// hb::shared::channel_name(): "DEV", "TEST" or "PROD".
+		t.text("channel");
+		// Unix seconds.
+		t.integer("created_at");
 		return t.take();
 	}
 
@@ -537,40 +550,4 @@ namespace hb::shared::db::models
 	[[nodiscard]] const schemata::Model& gamedata_model();
 	[[nodiscard]] const schemata::Model& player_model();
 
-	[[nodiscard]] inline const schemata::Model& model_for(schema_kind kind)
-	{
-		switch (kind)
-		{
-		case schema_kind::world:
-			return world_model();
-		case schema_kind::gamedata:
-			return gamedata_model();
-		case schema_kind::player:
-			return player_model();
-		}
-		return world_model();
-	}
-
-} // namespace hb::shared::db::models
-
-namespace hb::shared::db
-{
-
-#ifdef DEF_CLAUDE_TESTING
-	// Every validate(Dialect::mysql) problem in the three models, prefixed "world: " etc.; empty is clean.
-	// Test hook for the world self-test (plan P3); validate() does not catch ER 3818.
-	[[nodiscard]] inline std::vector<std::string> mysql_model_problems()
-	{
-		std::vector<std::string> problems;
-		for (const schema_kind kind : {schema_kind::world, schema_kind::player, schema_kind::gamedata})
-		{
-			for (const std::string& problem : models::model_for(kind).validate(schemata::Dialect::mysql))
-			{
-				problems.push_back(std::string(database_key(kind)) + ": " + problem);
-			}
-		}
-		return problems;
-	}
-#endif
-
-} // namespace hb::shared::db
+} // namespace hb::shared::schema::models

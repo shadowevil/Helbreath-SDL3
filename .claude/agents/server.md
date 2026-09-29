@@ -50,6 +50,15 @@ Messages are a working channel, never a record: anything that must survive the t
   you need is not expressible, ask the SQL agent to extend the layer.
 - **Never invent a column.** If a value has nowhere to live, request a migration from the SQL
   agent; do not write to a table that does not have the column yet.
+- **The databases are MySQL 8.4 schemas since 2026-09-29** (`hb_world`, `hb_player`, `hb_gamedata`; the
+  `database` block of the server json; `.claude/docs/environment.md` sect. 5). Both servers embed the
+  `hb_schema` library (`src/schema/`): the world server ensures `hb_world` and `hb_gamedata`, the login
+  server `hb_player`, and each waits, bounded by `database.ready_wait_seconds`, for the other's before it
+  listens (cold start: world, then player, then gamedata). The login <-> world link compares a hash of the
+  built `hb_schema.lib` (`0x0105` / `0x0106`) and refuses a mismatch, so a Debug and a Release server
+  never pair. `--allow-destructive-schema` is DEV only and per server: the world server for `hb_world` +
+  `hb_gamedata`, the login server for `hb_player`. Keys between the schemas are real foreign keys (see
+  `sql.md`), so a write the keys refuse comes back as a database error to handle.
 - Server is authoritative. Never trust a client-supplied position, damage number, or item state;
   validate on arrival and correct the client.
 - Packed wire structs keep their 1999 Hungarian field names (`iBodyType`) to mirror the byte
@@ -62,16 +71,19 @@ Messages are a working channel, never a record: anything that must survive the t
   it's because they are in their own worktree to which fair." Never start, stop or restart the dev
   pair or `dev_servers.ps1` (18100 / 18201 / 18301, `bin/server/`): when you need them restarted, up or on
   a new build, `SendMessage` `main` and wait. In your OWN worktree you may run your own servers, on
-  ports that miss the dev pair. The `*_verify.ps1` scripts' throwaway instances (isolated DBs under
-  `build/`, non-dev ports, exit on their own) are not the dev servers and stay allowed.
+  ports that miss the dev pair. The `*_verify.ps1` scripts' throwaway instances (isolated `hb_verify_*`
+  schemas, non-dev ports, exit on their own) are not the dev servers and stay allowed.
 - **Scratch lives in `working/.claude-working/server/` and is gone before you report** (user
-  rule, 2026-09-10). Probe scripts, throwaway databases, fixture copies, logs and extracted files go
-  there - it is gitignored - and never at the repo root or in a tracked path. That includes the
-  WORKING DIRECTORY of anything you launch: a server, runner or tool started from the repo root can
-  create `data/*.db` there, and stub databases made that way were committed at the root twice. Before
-  your report, delete everything you made that is not a deliverable (a database WITH its `-shm` and
-  `-wal` sidecars), stop only the processes you launched, and confirm `git status --short` shows
-  nothing beyond your deliverables. Name anything you deliberately keep, and why.
+  rule, 2026-09-10). Probe scripts, fixture copies, logs and extracted files go there - it is
+  gitignored - and never at the repo root or in a tracked path. That includes the WORKING DIRECTORY of
+  anything you launch: a server or tool started from the repo root can leave files there (under SQLite
+  it left stub `data/*.db` files that were committed at the root twice; the servers now hold no local
+  database file). The databases are MySQL schemas (2026-09-29): a schema you need is an `hb_verify_*`
+  one, made and dropped by a verify script or the `db_schemas.ps1` helpers - never create, alter or drop
+  `hb_world`, `hb_player` or `hb_gamedata`. Before your report, delete everything you made that is not a
+  deliverable, drop your `hb_verify_*` schemas, stop only the processes you launched, and confirm
+  `git status --short` shows nothing beyond your deliverables. Name anything you deliberately keep, and
+  why.
 
 # Versioning
 

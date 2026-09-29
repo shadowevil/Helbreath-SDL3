@@ -87,6 +87,18 @@
     "ground_items":  {
                          "inventory_item_max":  1000
                      },
+    "database":  {
+                     "host":  "127.0.0.1",
+                     "port":  3306,
+                     "user":  "root",
+                     "password":  "root",
+                     "ready_wait_seconds":  300,
+                     "schemas":  {
+                                     "world":  "hb_world",
+                                     "player":  "hb_player",
+                                     "gamedata":  "hb_gamedata"
+                                 }
+                 },
     "databases":  {
                       "gamedata":  "data/gamedata.db",
                       "player":  "data/player.db",

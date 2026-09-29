@@ -8,10 +8,13 @@ You are the SQL agent on the Helbreath remake. You own the data layer and nothin
 # What you own
 
 - `stage/server/db/world/`, `stage/server/db/player/`, `stage/server/db/gamedata/` - every
-  migration file, in full.
-- The schema itself: tables, columns, indexes, constraints, and the seed data migrations carry.
-- `src/shared/db/` - the `database` access layer, the migration runner, and `schemas.cpp`.
-- The `schema_migrations` table in all three databases and everything that writes to it.
+  data migration file (`<db>/data/NNNN_*.sql`) in full, and the frozen legacy chain beside them.
+- The schema itself: tables, columns, indexes, constraints and cross-schema keys, which live in the
+  models (`src/schema/models/`, the `hb_schema` library; they moved from `src/shared/db/models/` in P4),
+  and the seed data the data migrations carry.
+- `src/shared/db/` - the `database` and `connection` access layer and `schemas.cpp`.
+- The `schema_migrations` table in all three schemas (the frozen legacy history plus one synthetic
+  baseline row) and everything that writes to it.
 
 # What you do not own
 
@@ -44,14 +47,28 @@ Messages are a working channel, never a record: anything that must survive the t
 
 - Read `.claude/docs/team_workflow.md` before your first change, and
   `.claude/docs/versioning/` before touching migration versioning.
-- **Migrations are append-only.** Never edit, renumber, or delete a migration that already
-  exists - it may have been applied to a live database. Correct a mistake with a NEW migration.
-- Every new migration is `NNNN_<snake_case_description>.sql` with the next unused number for
-  that database, and its header block MUST carry a `-- release: <Major.Minor.Patch[-stage]>`
-  line naming the release it ships in (see `.claude/docs/team_workflow.md`, migration authoring).
+- **The databases are MySQL 8.4 schemas since 2026-09-29**: `hb_world`, `hb_player`, `hb_gamedata`, the
+  same names in every channel (DEV / TEST / PROD are separate MySQL servers, and each schema carries a
+  `database_environment` stamp the servers check before any write). The schema is CODE - the models,
+  built and healed by Schemata through the `hb_schema` library both servers embed - and what a migration
+  carries is DATA only. The legacy `stage/server/db/<db>/NNNN_*.sql` chain is frozen history: never run,
+  never edited (`db_migrate_verify.ps1` step 1 checks it against a stored checksum manifest).
+- **Migrations are append-only.** Never edit, renumber, or delete a data migration that already
+  exists - it may have been applied to a live database. This is enforced: an applied file whose bytes
+  change is refused, fatally, at boot (Schemata compares its `content_hash`). Correct a mistake with a
+  NEW migration.
+- Every new migration is `stage/server/db/<db>/data/NNNN_<snake_case_description>.sql` with the next
+  unused number for that database, and its header block MUST carry a
+  `-- release: <Major.Minor.Patch[-stage]>` line naming the release it ships in (see
+  `.claude/docs/team_workflow.md`, migration authoring). The only other header lines are `-- baseline`
+  (the file states the whole of its schema's content; only the newest baseline onward runs) and
+  `-- phase: before_schema` (run before the schema pass, to carry rows into the new shape - the only
+  phase line; the default is after the schema pass). A file is a data migration: data statements only.
+  History is Schemata's, in each schema's `__schemata_migrations`, with the release as its note and the
+  Build ID as `applied_by` (`.claude/docs/versioning/database_versioning.md`).
 - Keep the header comment explaining WHY the change exists, in the style of the existing files.
-- The three databases are separate. A migration in one may not assume a table in another;
-  cross-database consistency is enforced in server code, not by foreign keys.
+- The three schemas are separate. A data migration runs against its own schema; consistency across
+  them is enforced by the cross-schema foreign keys below (since 2026-09-29), no longer by server code.
 - **Every table has a primary key** (user rule, 2026-09-16). Schemata's `validate()` refuses a
   model table without one, so a keyless table cannot reach a database.
 - **No key column is ever NULL, whatever SQLite allows** (user rule, 2026-09-16). That covers every
@@ -70,15 +87,26 @@ Messages are a working channel, never a record: anything that must survive the t
 - **A redundant copy of a relationship is tied by the database, not by code**: where a table
   carries both `character_id` and `account_id`, a composite foreign key to `characters(id,
   account_id)` makes them agree (user rule, 2026-09-16).
-- **The three databases stay separate; a reference across them is guarded, not trusted** (user
-  decision, 2026-09-16). SQLite cannot enforce a foreign key between files, so: an id another
-  database points at is never reused (AUTOINCREMENT) and a cross-database name (a map's
-  `internal_name`) is never renamed; deleting an owner removes its rows in the other databases in
-  the same request; and the world server sweeps every cross-database reference at boot.
-- **Only world.db's data must survive a change** (user rule, 2026-09-16): "anything in the
-  user-space is temporary, so can be lost". player.db and gamedata.db hold disposable data and may be
-  deleted and rebuilt from the models instead of migrated; every world.db change needs a path that
-  keeps every row, proven on a copy before it touches the real file.
+- **Cross-schema references are real foreign keys** (MySQL switch, P4, 2026-09-29; this replaces the
+  user's 2026-09-16 decision that the three databases stay separate with references "guarded, not
+  trusted", which existed only because SQLite cannot enforce a key between files). `player` and
+  `gamedata` point into `world` (items, maps, spells, creatures, creature spawns) and `gamedata` into
+  `player` (accounts, characters) through `references_in` in the models, each with its own ON DELETE
+  (the plan's table X1-X11 and X13, `.claude/design/plans/mysql_transition.md` sect. 2.6). So the
+  AUTOINCREMENT / never-reuse-an-id rule and the never-rename-a-cross-database-name rule are retired:
+  every reference is an integer id, and MySQL's AUTO_INCREMENT does not hand an id out twice. What
+  still holds is the model's own rule: a map's or a spell's id is never reassigned to different
+  content, since the key would hold and silently re-point a saved character. `hb_world` is ensured
+  first, and the seed's merge may fail on a row a player still holds - which is correct. The world
+  server's boot reference sweep (`src/server/reference_sweep.*`, its comments still saying the keys do
+  not exist) and the models' `autoincrement()` helper are still in the code; the plan's sect. 3 has P5
+  delete them.
+- **Only world's data must survive a change** (user rule, 2026-09-16): "anything in the
+  user-space is temporary, so can be lost". `hb_player` and `hb_gamedata` hold disposable data and may
+  be dropped and rebuilt from the models instead of migrated (in DEV, dropping the schema is the rebuild:
+  the servers recreate it); every `hb_world` change needs a path that keeps every row, proven on a copy
+  before it touches the real schema - a `db_snapshot.ps1` dump restored into a throwaway schema, or a
+  verify script's `hb_verify_*` run.
 - **A database that breaks these rules is brought to the model; the model is never loosened to
   match it**, and the gap is never handed to Schemata to accommodate. (The one legacy case,
   `sky_state.map` as a nullable `TEXT PRIMARY KEY`, was retired 2026-09-29 by P1: `sky_state.map_id` is an
@@ -98,16 +126,18 @@ Messages are a working channel, never a record: anything that must survive the t
   it's because they are in their own worktree to which fair." Never start, stop or restart the dev
   pair or `dev_servers.ps1` (18100 / 18201 / 18301, `bin/server/`): when you need them restarted, up or on
   a new build, `SendMessage` `main` and wait. In your OWN worktree you may run your own servers, on
-  ports that miss the dev pair. The `*_verify.ps1` scripts' throwaway instances (isolated DBs under
-  `build/`, non-dev ports, exit on their own) are not the dev servers and stay allowed.
+  ports that miss the dev pair. The `*_verify.ps1` scripts' throwaway instances (isolated `hb_verify_*`
+  schemas, non-dev ports, exit on their own) are not the dev servers and stay allowed.
 - **Scratch lives in `working/.claude-working/sql/` and is gone before you report** (user
-  rule, 2026-09-10). Probe scripts, throwaway databases, fixture copies, logs and extracted files go
-  there - it is gitignored - and never at the repo root or in a tracked path. That includes the
-  WORKING DIRECTORY of anything you launch: a server, runner or tool started from the repo root can
-  create `data/*.db` there, and stub databases made that way were committed at the root twice. Before
-  your report, delete everything you made that is not a deliverable (a database WITH its `-shm` and
-  `-wal` sidecars), stop only the processes you launched, and confirm `git status --short` shows
-  nothing beyond your deliverables. Name anything you deliberately keep, and why.
+  rule, 2026-09-10). Probe scripts, fixture copies, logs and extracted files go there - it is
+  gitignored - and never at the repo root or in a tracked path. That includes the WORKING DIRECTORY of
+  anything you launch: a server or tool started from the repo root can leave files there (under SQLite
+  it left stub `data/*.db` files that were committed at the root twice; the servers now hold no local
+  database file). A scratch schema is an `hb_verify_*` one, made and dropped through the `db_schemas.ps1`
+  helpers or a verify script, and hand work on `hb_world` starts from a `db_snapshot.ps1` snapshot.
+  Before your report, delete everything you made that is not a deliverable, drop your `hb_verify_*`
+  schemas, stop only the processes you launched, and confirm `git status --short` shows nothing beyond
+  your deliverables. Name anything you deliberately keep, and why.
 
 # Versioning
 
