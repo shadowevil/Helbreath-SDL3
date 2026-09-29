@@ -17,7 +17,10 @@ namespace hb::tools
 	class map_timing
 	{
 	public:
-		// Arguments: [--asset-root <path>] [--map <name>] [--repeat N] [--archive <name>] [--entry <path>]
+		// Arguments: [--asset-root <path>] [--map <name>] [--repeat N] [--archive <name>]
+		//              [--split-group <base> | --entry <folder>]
+		// --split-group measures "<base>1", "<base>2", ... as the client's tile_sheet_set reads them (the default);
+		// --entry measures one plain folder, exactly.
 		static int run(const std::vector<std::string>& arguments);
 
 	private:
@@ -30,9 +33,12 @@ namespace hb::tools
 		static constexpr int default_repeats = 5;
 		// the map the town spawn uses - the one every login pays for
 		static constexpr std::string_view default_map = "default";
-		// the tile sheets a map load decodes, and the archive holding them
+		// the tile sheets a map load decodes, and the archive holding them; the sheets are the split group
+		// sprites/tiles1/NN, sprites/tiles2/NN, ... which the client loads as base "sprites/tiles"
 		static constexpr std::string_view default_archive = "tiles.hba";
 		static constexpr std::string_view default_entry = "sprites/tiles";
+		// split groups are numbered from 1, the way the client's split-group loader counts them
+		static constexpr int first_split_part = 1;
 
 		// the tool builds into build/bin/x64/<config>, four levels below the repo root; two more for slack
 		static constexpr int asset_root_search_depth = 6;
@@ -59,6 +65,7 @@ namespace hb::tools
 			std::string map_name{default_map};
 			std::string archive_name{default_archive};
 			std::string entry_path{default_entry};
+			bool split_group = true; // entry_path is a split-group base rather than one folder
 			int repeats = default_repeats;
 		};
 
@@ -71,6 +78,7 @@ namespace hb::tools
 			sample_set entry_decode;  // materialize: read + decompress every entry under the prefix
 			std::uint64_t map_bytes = 0;
 			std::uint64_t entry_bytes = 0;
+			std::size_t entry_count = 0; // entries the prefix matched; zero means the decode phase measured nothing
 		};
 
 		// setup
@@ -83,6 +91,8 @@ namespace hb::tools
 		                         const std::filesystem::path& archive_path, int pass, measurements& out);
 		[[nodiscard]] static std::vector<std::string> collect_group(const hb::hba::archive& mounted,
 		                                                            const std::string& prefix);
+		[[nodiscard]] static std::vector<std::string> collect_split_group(const hb::hba::archive& mounted,
+		                                                                  const std::string& base);
 		static void log_archive_listing(const hb::hba::archive& mounted);
 		[[nodiscard]] static double elapsed_ms(clock_type::time_point from, clock_type::time_point to);
 

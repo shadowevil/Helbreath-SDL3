@@ -50,6 +50,11 @@ Release**, which is the only build whose numbers rank anything.
   optimizer". A prefix, not one path: "sprites/tiles" is a virtual FOLDER holding the split sheets, so
   materializing the prefix itself returns nothing - "which is exactly the mistake that made this measurement
   read as free the first time".
+- Since 2026-09-29 the DEFAULT is the split group the client loads (`asset_archives::load_split_group_slots`:
+  `sprites/tiles1/NN`, `tiles2/NN`, ... to the first missing part) - 41 entries, ~180 MB decoded in the
+  current `tiles.hba` (`tiles1` alone is 22 sheets). `--split-group <base>` picks another group; `--entry
+  <folder>` keeps the exact-folder match; a prefix matching nothing now logs a WARNING that the figures are not
+  a measurement.
 - What it cannot cover: `tile_sheet_set` and the GPU atlas build are client types, and a tools project links
   shared, not client. So it measures the two archive/file phases; the client's own split timing covers the rest.
 - It is a separate tools exe with **no post-build step**, so it never reaches `bin/client` and never
@@ -58,8 +63,10 @@ Release**, which is the only build whose numbers rank anything.
 Run it from the repo root; it finds `bin/client` itself:
 
 ```
-.\build\bin\x64\release\map_timing.exe --repeat 4 --entry sprites/tiles1
+.\build\bin\x64\release\map_timing.exe --repeat 4
 ```
+
+(`--entry sprites/tiles1` measures only the first part of the group.)
 
 ## The second instrument: server latency against player count
 

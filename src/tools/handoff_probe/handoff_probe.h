@@ -27,6 +27,9 @@ namespace hb::tools
 		// Arguments (all optional, positional): login host, account, password, character, login port.
 		static int run(const std::vector<std::string>& arguments);
 
+		// what main() returns after an escaped exception: 1, like every other tool's crash path
+		static constexpr int exit_crash = 1;
+
 	private:
 		// the defaults target a local dev setup
 		static constexpr std::string_view default_login_host = "127.0.0.1";

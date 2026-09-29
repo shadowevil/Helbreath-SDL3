@@ -8,6 +8,7 @@
 #include "shared/net/tcp_socket.h"
 
 #include <charconv>
+#include <exception>
 #include <limits>
 #include <string>
 #include <thread>
@@ -236,11 +237,19 @@ int main(int argc, char** argv)
 	return 0;
 #else
 	hb::log::initialize("handoff_probe", hb::shared::component::server);
-	std::vector<std::string> arguments;
-	for (int index = 1; index < argc; ++index)
+	try
 	{
-		arguments.emplace_back(argv[index]);
+		std::vector<std::string> arguments;
+		for (int index = 1; index < argc; ++index)
+		{
+			arguments.emplace_back(argv[index]);
+		}
+		return hb::tools::handoff_probe::run(arguments);
 	}
-	return hb::tools::handoff_probe::run(arguments);
+	catch (const std::exception& failure)
+	{
+		hb::log::report_crash(failure.what());
+		return hb::tools::handoff_probe::exit_crash;
+	}
 #endif
 }

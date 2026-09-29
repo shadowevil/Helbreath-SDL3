@@ -82,6 +82,12 @@ namespace hb::tools
 			else if (arg == "--entry" && has_value)
 			{
 				out.entry_path = arguments[++index];
+				out.split_group = false;
+			}
+			else if (arg == "--split-group" && has_value)
+			{
+				out.entry_path = arguments[++index];
+				out.split_group = true;
 			}
 			else if (arg == "--repeat" && has_value)
 			{
@@ -168,13 +174,18 @@ namespace hb::tools
 
 		// 4. materialize EVERY entry under the prefix (disk read + zstd decompress): what tile_sheet_set costs,
 		//    and the phase a Debug build misreports most, because decompression is all optimizer.
-		const std::vector<std::string> group = collect_group(mounted, opts.entry_path);
+		const std::vector<std::string> group = opts.split_group ? collect_split_group(mounted, opts.entry_path)
+		                                                        : collect_group(mounted, opts.entry_path);
+		out.entry_count = group.size();
 		if (pass == 0)
 		{
-			hb::log::info("prefix '{}' covers {} entr(y/ies) of {} in the archive",
-			              opts.entry_path, group.size(), mounted.size());
+			hb::log::info("{} '{}' covers {} entr(y/ies) of {} in the archive",
+			              opts.split_group ? "split group" : "prefix", opts.entry_path, group.size(), mounted.size());
 			if (group.empty())
 			{
+				hb::log::warning("'{}' matches 0 of {} entries - nothing will be decoded, so the materialize figures "
+				                 "below are NOT a measurement",
+				                 opts.entry_path, mounted.size());
 				log_archive_listing(mounted);
 			}
 		}
@@ -189,8 +200,8 @@ namespace hb::tools
 		out.entry_decode.add(elapsed_ms(t2, t3));
 	}
 
-	// A prefix, not one path: "sprites/tiles" is a virtual FOLDER of split sheets, so materializing the
-	// prefix itself returns nothing - the mistake that once made this measurement read as free.
+	// A folder, not one path: materializing the folder name itself returns nothing, so every entry under it
+	// is collected - the mistake that once made this measurement read as free.
 	std::vector<std::string> map_timing::collect_group(const hb::hba::archive& mounted, const std::string& prefix)
 	{
 		std::vector<std::string> group;
@@ -210,6 +221,24 @@ namespace hb::tools
 			}
 		}
 		return group;
+	}
+
+	// The client's split-group read: "<base>1", "<base>2", ... until the first missing number, or the plain
+	// folder when there is no "<base>1". A plain prefix match on the base finds none of them, because the
+	// sheets sit under "<base>1/NN", not "<base>/NN" - the mistake that made a default run decode 0 bytes.
+	std::vector<std::string> map_timing::collect_split_group(const hb::hba::archive& mounted, const std::string& base)
+	{
+		std::vector<std::string> group;
+		for (int part = first_split_part;; ++part)
+		{
+			const std::vector<std::string> part_entries = collect_group(mounted, base + std::to_string(part));
+			if (part_entries.empty())
+			{
+				break;
+			}
+			group.insert(group.end(), part_entries.begin(), part_entries.end());
+		}
+		return group.empty() ? collect_group(mounted, base) : group;
 	}
 
 	// A tool that reports "nothing matched" and stops is a tool that wastes a cycle. Say what IS in the
@@ -250,8 +279,16 @@ namespace hb::tools
 		report_phase("hba mount (directory)", results.archive_mount, total_warm);
 		report_phase("materialize whole group", results.entry_decode, total_warm);
 		hb::log::info("");
-		hb::log::info("map bytes {} , prefix '{}' decoded to {} bytes", results.map_bytes, opts.entry_path,
-		              results.entry_bytes);
+		if (results.entry_count == 0)
+		{
+			hb::log::warning("map bytes {} , but '{}' matched 0 entries: NOTHING was decoded, ignore the materialize line",
+			                 results.map_bytes, opts.entry_path);
+		}
+		else
+		{
+			hb::log::info("map bytes {} , '{}' decoded {} entries to {} bytes", results.map_bytes, opts.entry_path,
+			              results.entry_count, results.entry_bytes);
+		}
 		hb::log::info("warm total of the measured phases: {:.1f} ms", total_warm);
 		hb::log::info("");
 		hb::log::info("NOTE: sheet decode is LAZY as of the lazy-decode change, so the client materializes");
