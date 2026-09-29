@@ -3,6 +3,9 @@
 ### SQL
 
 **Added**
+- `table_builder::max_length(n)` (VARCHAR(n) on MySQL, TEXT on STRICT SQLite); every key, unique and indexed text column carries one - names 10, email 50, `maps.internal_name` 31, `localization.key`/`.locale` 128/16, authored internal names 64, `data_migration_checksums.migration_id` 128.
+- `nocase` collation mapped to `utf8mb4_0900_as_ci` for `Dialect::mysql` beside SQLite's `NOCASE`.
+- `hb::shared::db::mysql_model_problems()` (`DEF_CLAUDE_TESTING`) returns every `validate(Dialect::mysql)` message across the three models, prefixed with the database.
 - Code-first schema models for all three databases under `src/shared/db/models/` (`world_model.cpp`, `player_model.cpp`, `gamedata_model.cpp`, with the `table_builder` DSL in `models.h`), which `schemata::ensure_schema` builds from an empty file and heals on open.
 - `table_builder` declares uniqueness, CHECKs (`check()`, `table_check()`, `flag()`), `autoincrement()` and `references_composite()`, is STRICT by default, and `take()` refuses a nullable `unique()`/`unique_index()` column or a foreign key whose leading column leads no index; Schemata's `validate()` already refuses a keyless table and a nullable primary-key column.
 - `schema_change_policy` on `database::open`: `allow_destructive_dev_only` is honoured only on the DEV channel, runs `verify_schema` first, logs every destructive operation and takes a `VACUUM INTO "<file>.pre_destructive_<UTC>.bak"` backup before applying; the default still refuses.
@@ -17,6 +20,8 @@
 - The chat, sync and gear fixtures refuse to run with a named CHECK error, before any write, when their target account or characters are missing, a name is on another account, or slots would pass 4; their temp tables have primary keys, are STRICT and compare names NOCASE.
 
 **Changed**
+- `character_position.character_id` and `world_clock_state.id` are plain keys without identity (always written explicitly); `idx_buyback_history_character` is `(character_id, account_id)` to back the composite foreign key to `characters(id, account_id)`.
+- The id-floor CHECKs on `aspects.id` and `item_effects.id` are gone from the model (MySQL ER 3818); rc.7 keeps them on existing SQLite files (R24), and applying P3 live ran 0 statements on world.db and rebuilt one gamedata index.
 - `database`'s internals run on Schemata - connection, prepared statements, schema management and data migrations - behind the same public facade.
 - Every model table in all three databases is STRICT (Schemata's own `__schemata_meta` and `__schemata_migrations` are not), every on/off flag carries `IN (0, 1)` (including `characters.engagement` and `schema_migrations.backfilled`), and every foreign-key column is indexed.
 - Every stored timestamp is INTEGER Unix seconds; `schema_migrations.applied_at` is converted from its old text form inside `open` before the schema pass, and `applied_migration::applied_at` is `std::int64_t`.
@@ -54,6 +59,7 @@
 ### Server (login/world)
 
 **Added**
+- The world self-test runs `mysql_model_problems()` and fails on any message; account/character name and email lengths audited against the new column sizes - the fixed 10/10/50 wire fields and `is_valid_name`/`is_valid_email` already keep an over-length value out, so no code change.
 - A boot reference sweep (`src/server/reference_sweep.*`) runs before sockets and spawns: dangling gamedata rows are deleted or their owner cleared, player.db and world.db findings are reported, and a column mismatch refuses the boot; `--self-test` runs it dry.
 - `worldserver --allow-destructive-schema` passes `allow_destructive_dev_only` for player, gamedata and world and works with `--self-test`; the login server and the supervisor never pass it.
 - Interserver `character_presence_request` / `character_presence_response` (0x0103 / 0x0104): the login server asks the world server whether a character is in play before deleting it; interserver ids are bounded to [0x0100, 0x0200) and dropped when they arrive on a client connection.

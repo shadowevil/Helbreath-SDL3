@@ -1,6 +1,7 @@
 #pragma once
 
 #include "shared/db/schemas.h"
+#include "shared/util/claude_testing.h"
 
 #include <schemata/core/identifier.h>
 #include <schemata/model/model.h>
@@ -34,6 +35,15 @@ namespace hb::shared::db::models
 	// The one collation these schemas name. Declared as an alias because collation names do not
 	// correspond across engines; `NOCASE` is what SQLite calls it.
 	inline constexpr std::string_view nocase_collation = "nocase";
+
+	// Key text sizes no wire constant gives (C2a, plan sect. 2.1); measured maxima with room to spare.
+	// spells.spell_name, every internal_name, archetype_presets.code (longest today: 25).
+	inline constexpr int authored_name_max_length = 64;
+	// localization's composite key, 576 bytes in utf8mb4 (longest today: 51 and 4).
+	inline constexpr int localization_key_max_length = 128;
+	inline constexpr int localization_locale_max_length = 16;
+	// A data migration's filename stem (longest today: 23).
+	inline constexpr int data_migration_id_max_length = 128;
 
 	// Builds one schemata::Table. Deliberately tiny and deliberately chainable: a table reads as one
 	// line per column, which is the only way 39 tables and 368 columns stay reviewable.
@@ -120,6 +130,8 @@ namespace hb::shared::db::models
 		// deleted top row CAN come back for the next insert. That is fine for a key nothing outside its
 		// own database points at - within one file a foreign key removes or refuses the rows that would
 		// dangle - and for authored content whose ids are written out explicitly by the seed.
+		// AUTO_INCREMENT on MySQL, so never with check() (ER 3818); a key always written explicitly is
+		// key() alone (plan sect. 2.3).
 		table_builder& rowid()
 		{
 			last().identity = true;
@@ -212,6 +224,14 @@ namespace hb::shared::db::models
 		table_builder& nocase()
 		{
 			last().collation = std::string(nocase_collation);
+			return *this;
+		}
+
+		// VARCHAR(n) on MySQL, required on every key, unique or indexed text column (plan sect. 2.1).
+		// STRICT SQLite keeps TEXT and does not enforce it, so the writer refuses longer values.
+		table_builder& max_length(int length)
+		{
+			last().max_length = length;
 			return *this;
 		}
 
@@ -456,9 +476,11 @@ namespace hb::shared::db::models
 
 	// Declares the one collation alias these schemas use. Called by each model before it adds a table,
 	// because a model naming a collation it has not mapped is refused by validate().
+	// MySQL: utf8mb4_0900_as_ci - case-insensitive, accent-sensitive like NOCASE (plan sect. 2.2).
 	inline void declare_collations(schemata::Model& model)
 	{
 		model.collation(nocase_collation, schemata::Dialect::sqlite, "NOCASE");
+		model.collation(nocase_collation, schemata::Dialect::mysql, "utf8mb4_0900_as_ci");
 	}
 
 	// The legacy chain's history table, identical in all three databases and so declared once. Written
@@ -505,7 +527,7 @@ namespace hb::shared::db::models
 		// BRACES, NOT PARENTHESES: `t(std::string(name))` is the most vexing parse - it declares a
 		// function taking a std::string called `name`, and the first use of `t` then fails to compile.
 		table_builder t{std::string(data_migration_checksum_table)};
-		t.text("migration_id").key();
+		t.text("migration_id").key().max_length(data_migration_id_max_length);
 		t.text("file_checksum");
 		return t.take();
 	}
@@ -530,3 +552,25 @@ namespace hb::shared::db::models
 	}
 
 } // namespace hb::shared::db::models
+
+namespace hb::shared::db
+{
+
+#ifdef DEF_CLAUDE_TESTING
+	// Every validate(Dialect::mysql) problem in the three models, prefixed "world: " etc.; empty is clean.
+	// Test hook for the world self-test (plan P3); validate() does not catch ER 3818.
+	[[nodiscard]] inline std::vector<std::string> mysql_model_problems()
+	{
+		std::vector<std::string> problems;
+		for (const schema_kind kind : {schema_kind::world, schema_kind::player, schema_kind::gamedata})
+		{
+			for (const std::string& problem : models::model_for(kind).validate(schemata::Dialect::mysql))
+			{
+				problems.push_back(std::string(database_key(kind)) + ": " + problem);
+			}
+		}
+		return problems;
+	}
+#endif
+
+} // namespace hb::shared::db

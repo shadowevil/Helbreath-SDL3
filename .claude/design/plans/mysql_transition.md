@@ -1,6 +1,6 @@
 # SQLite -> MySQL 8.4 - plan
 
-**Status: IN FLIGHT (2026-09-29) - P1 (integer keys) and P2 (vendoring, Schemata rc.7 + MySQL 8.4.8 client) are built; P3 next, P4 waits on Schemata R10-R14, R16, R17, R19.** Greenlit by the user 2026-09-28 ("lets start the transition
+**Status: IN FLIGHT (2026-09-29) - P1 (integer keys), P2 (vendoring, Schemata rc.7 + MySQL 8.4.8 client) and P3 (MySQL-ready models) are built; P4 waits on Schemata R10-R14, R16, R17, R19.** Greenlit by the user 2026-09-28 ("lets start the transition
 into MySQL", then "Actually just plan it"). Branch: `dev-06-database-tooling`. Sort by the code, not by this
 line (`.claude/docs/documentation_standards.md` sect. 7).
 
@@ -129,7 +129,7 @@ Each fails at CREATE TABLE time on MySQL; none is caught by rc.6's `validate()` 
 | rule | where it bites | fix (ours) |
 |---|---|---|
 | TEXT in a key / UNIQUE / index needs VARCHAR (validate() DOES catch it) | every text key in 2.1 | `.max_length(n)` |
-| a CHECK may not name an AUTO_INCREMENT column (ER 3818) | `aspects.id` `id > 0`, `item_effects.id` `id >= 1`, `world_clock_state.id` `id = 1` (`world_model.cpp`, `gamedata_model.cpp`) | aspects / item_effects: drop the CHECK (ids are authored and seeded; the seed lint keeps the floor). world_clock_state: `key()` without `rowid()` - it is written explicitly as 1 |
+| a CHECK may not name an AUTO_INCREMENT column (ER 3818) | `aspects.id` `id > 0`, `item_effects.id` `id >= 1`, `world_clock_state.id` `id = 1` (`aspects` and `item_effects` in `world_model.cpp`, `world_clock_state` in `gamedata_model.cpp`) | aspects / item_effects: drop the CHECK (ids are authored and seeded; NO seed lint exists, so nothing guards the floor on a fresh build - the live world.db keeps both CHECKs, R24). rc.7's `validate(mysql)` does not catch this rule (R23). world_clock_state: `key()` without `rowid()` - it is written explicitly as 1 |
 | a CHECK may not name a column whose FK has a referential action (ER 3823) | `ck_ground_items_owner_has_protection` vs a SET NULL owner key | owner key is NO ACTION, cleared explicitly (2.5, Q3) |
 | identity on a key that is always written explicitly | `character_position.character_id` (`rowid()`, an FK to characters) | `key()` only |
 | InnoDB checks a foreign key per ROW, SQLite per statement | seed `aspects`: rows 1, 2, 3, 4, 6 name parent 19 (measured), so PK order fails | seed writer orders self-referencing rows parents-first (sect. 5.3) |
@@ -533,6 +533,12 @@ order, `autoincrement()` still present (removed in P5 with its reason). C2a: the
 with server (a name longer than its VARCHAR must be refused before it reaches the database). Verify: every
 verify script on SQLite; `validate()` for `Dialect::mysql` passes on all three models (a small
 DEF_CLAUDE_TESTING self-test calling `Model::validate(Dialect::mysql)`, no server needed). Size S.
+
+_DONE 2026-09-29: `max_length` on every key text column (sizes per C2a; the fixed wire fields already cap
+name 10 / email 50, so no packet change), `nocase` -> `utf8mb4_0900_as_ci`, the identity CHECKs dropped,
+`character_position` / `world_clock_state` plain keys, the buyback index reordered. `mysql_model_problems()`
+runs in the world self-test. Applied live: world.db 0 statements (hash `43078150...` unchanged), gamedata the
+one index rebuilt. SQLite load baseline for the P4 gate: `build/loadtest/results-*.txt`, label `p3_sqlite`._
 
 **P4 - the switch (sql, server, PM).**
 - C2 (both contracts at once): X1-X13 with their ON DELETE; the facade API (`connection`, `attach`, schema

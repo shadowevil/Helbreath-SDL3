@@ -187,3 +187,27 @@ boot - which undoes the fingerprint fast path's point of not reading the live sc
 one-query `sqlite_master` probe until this ships. Ask: `table_exists(connection, name)` (and the schema-qualified
 form under R19) answered from the engine catalog in one query. Acceptance: one catalog query on SQLite and MySQL; a
 view or a table in another schema is not reported as the table.
+
+## Added 2026-09-29, from P3 (MySQL-ready models on rc.7)
+
+**R23 - `validate(Dialect::mysql)` misses a CHECK on an AUTO_INCREMENT column (medium).** Measured on rc.7 by
+putting `aspects.id .rowid().check("id > 0")` and `world_clock_state.id .rowid().check("id = 1")` back into our
+models: `Model::validate(Dialect::mysql)` reported only an unrelated unbounded-text index and passed both columns,
+yet MySQL 8.4 refuses that CREATE TABLE with ER 3818 ("Check constraint ... refers to an auto-increment column").
+So an empty `validate()` does not mean "creates on MySQL". Ask: `validate()` refuses, for the MySQL family, a CHECK
+(column or table) naming a column that is the rowid / AUTO_INCREMENT key, and - while there - a CHECK naming a
+column whose foreign key has a referential action (ER 3823). Acceptance: both cases refused by `validate(mysql)`
+with the column and constraint named; the same model accepted by `validate(sqlite)`; a live CREATE on 8.4 confirms
+each refused shape really fails and each accepted one really creates.
+
+**R24 - Retiring a CHECK the model no longer declares (medium).** Measured on backup-API copies of our world.db:
+removing `check("id > 0")` from `aspects.id` and `check("id >= 1")` from `item_effects.id` applied 0 statements and
+left the content hash unchanged - rc.7's differ (`schema/differ.h`, `diff_schema`) reads a live CHECK the model does
+not declare as the application's own and keeps it. So the live file and a fresh build of the same model now differ
+(the live file keeps both CHECKs), and a later rebuild of either table would be classed destructive for "losing"
+them. There is no model-side way to say a CHECK is gone. Ask: a way to bring a live table to the model's CHECK set -
+either the model's CHECKs are authoritative for tables the model owns (an undeclared CHECK is drift to remove, as an
+undeclared index is), or an explicit `retired_check(name)` on the entity - applied without a destructive
+classification on SQLite (its table rebuild keeps every row) and as `ALTER TABLE ... DROP CHECK` on MySQL.
+Acceptance: an existing SQLite table with an undeclared CHECK ends with exactly the model's CHECKs and every row kept;
+`verify_schema` reports the undeclared CHECK before it is applied; the MySQL path drops it in place.

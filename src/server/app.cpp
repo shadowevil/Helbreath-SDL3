@@ -9,6 +9,7 @@
 #include "world_runtime.h"
 
 #include "shared/db/database.h"
+#include "shared/db/models/models.h"
 #include "shared/db/schemas.h"
 #include "shared/game/spawn.h"
 #include "shared/net/cache_service.h"
@@ -325,6 +326,14 @@ namespace hb::server
 			check(self_test_reference_sweep_classifier(), "boot reference sweep classifier table");
 			check(world_runtime::self_test_character_presence(), "character presence query: wire, id block and verdict");
 			check(world_runtime::self_test_ground_item_windows(), "ground item whole-second windows and load clamp");
+
+			// The three models must stay MySQL-ready (plan P3): each message is one reason validate(mysql) refused.
+			const std::vector<std::string> mysql_problems = hb::shared::db::mysql_model_problems();
+			for (const std::string& problem : mysql_problems)
+			{
+				log::error("mysql model problem: {}", problem);
+			}
+			check(mysql_problems.empty(), "database models validate for the MySQL dialect");
 
 			log::info("world self-test {}", check.ok() ? "PASSED" : "FAILED");
 			return check.ok();

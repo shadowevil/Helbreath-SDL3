@@ -38,7 +38,9 @@ namespace hb::shared::db::models
 				t.integer("current_durability").null();
 				// Unix seconds.
 				t.integer("sold_at");
-				t.index("idx_buyback_history_character", {"account_id", "character_id"});
+				// character_id first: it backs the MySQL key (character_id, account_id) -> characters (plan
+				// sect. 2.3).
+				t.index("idx_buyback_history_character", {"character_id", "account_id"});
 				model.add_table(t.take());
 			}
 
@@ -104,8 +106,9 @@ namespace hb::shared::db::models
 
 			{
 				table_builder t("world_clock_state");
-				// One row, ever: the world has one clock.
-				t.integer("id").key().rowid().check("id = 1");
+				// One row, ever, written as 1: key() and no rowid(), so MySQL takes the CHECK (ER 3818 refuses
+				// one on an AUTO_INCREMENT column).
+				t.integer("id").key().check("id = 1");
 				t.real("time01");
 				model.add_table(t.take());
 			}

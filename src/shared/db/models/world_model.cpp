@@ -1,4 +1,5 @@
 #include "shared/db/models/models.h"
+#include "shared/game/map_file.h"
 
 // world.db - authored content, and the only one of the three that carries a seed
 //
@@ -10,8 +11,8 @@
 // cannot be negative, a reference that belongs to one kind of row - and the seed data migration
 // has to satisfy every one of them. The 89 the legacy chain left behind (86 on a column, 3 over a
 // row; written by the spell-era migrations, 0055 onward) are all still here, joined by the ones
-// the 2026-09-16 standards added: an IN (0, 1) on every flag the chain left unguarded, the id
-// floor on item_effects, and the kind guards on npc_offerings and spell_outcomes.
+// the 2026-09-16 standards added: an IN (0, 1) on every flag the chain left unguarded and the kind
+// guards on npc_offerings and spell_outcomes (no id floors: MySQL ER 3818, plan sect. 2.3).
 //
 // EVERY FOREIGN-KEY COLUMN LEADS AN INDEX (standard 3, models.h). The idx_<table>_<column> ones
 // were added by that same pass; idx_map_spawn_points_map is the chain's and keeps its name.
@@ -28,6 +29,9 @@ namespace hb::shared::db::models
 	namespace
 	{
 
+		// A map's internal name is the .map file's fixed field less its NUL: 31 characters.
+		constexpr int map_internal_name_max_length = static_cast<int>(hb::shared::game::map_internal_name_size) - 1;
+
 		schemata::Model build()
 		{
 			schemata::Model model;
@@ -36,7 +40,7 @@ namespace hb::shared::db::models
 			{
 				table_builder t("archetype_presets");
 				t.integer("id").key().rowid();
-				t.text("code").unique();
+				t.text("code").unique().max_length(authored_name_max_length);
 				t.integer("strength");
 				t.integer("vitality");
 				t.integer("dexterity");
@@ -49,8 +53,12 @@ namespace hb::shared::db::models
 
 			{
 				table_builder t("aspects");
-				t.integer("id").key().rowid().check("id > 0");
-				t.text("internal_name").unique().check("internal_name = lower(internal_name)");
+				// No `id > 0` CHECK: MySQL ER 3818 refuses one on an AUTO_INCREMENT column.
+				t.integer("id").key().rowid();
+				t.text("internal_name")
+					.unique()
+					.max_length(authored_name_max_length)
+					.check("internal_name = lower(internal_name)");
 				t.integer("parent_id").null();
 				t.references("parent_id", "aspects", "id", schemata::ReferentialAction::no_action);
 				t.index("idx_aspects_parent_id", {"parent_id"});
@@ -147,8 +155,9 @@ namespace hb::shared::db::models
 			{
 				table_builder t("item_effects");
 				// Ids start at 1: items.effect_id = 0 is the real state "no effect", which is why that column
-				// is not a foreign key and why no row here may ever claim 0.
-				t.integer("id").key().rowid().check("id >= 1");
+				// is not a foreign key and why no row here may ever claim 0. Held by review, not a CHECK
+				// (MySQL ER 3818: no CHECK on an AUTO_INCREMENT column; plan sect. 2.3).
+				t.integer("id").key().rowid();
 				t.text("effect_name");
 				t.integer("cooldown_ms").defaults("0");
 				model.add_table(t.take());
@@ -184,8 +193,8 @@ namespace hb::shared::db::models
 
 			{
 				table_builder t("localization");
-				t.text("key").key();
-				t.text("locale").key();
+				t.text("key").key().max_length(localization_key_max_length);
+				t.text("locale").key().max_length(localization_locale_max_length);
 				t.text("text");
 				model.add_table(t.take());
 			}
@@ -226,7 +235,7 @@ namespace hb::shared::db::models
 				t.integer("id").key().rowid();
 				// Still the key to the .map file and the map.<internal_name> localization, so unique - but
 				// no row anywhere stores it any more.
-				t.text("internal_name").nocase().unique();
+				t.text("internal_name").nocase().unique().max_length(map_internal_name_max_length);
 				t.integer("active").defaults("1").flag();
 				t.integer("damage_allowed").defaults("1").flag();
 				model.add_table(t.take());
@@ -236,7 +245,7 @@ namespace hb::shared::db::models
 				table_builder t("npc_greetings");
 				t.integer("id").key().rowid();
 				t.integer("creature_id");
-				t.text("internal_name").unique();
+				t.text("internal_name").unique().max_length(authored_name_max_length);
 				t.references("creature_id", "creatures", "id", schemata::ReferentialAction::cascade);
 				t.index("idx_npc_greetings_creature_id", {"creature_id"});
 				model.add_table(t.take());
@@ -275,7 +284,7 @@ namespace hb::shared::db::models
 				table_builder t("npc_talk_choices");
 				t.integer("id").key().rowid();
 				t.integer("node_id");
-				t.text("internal_name").unique();
+				t.text("internal_name").unique().max_length(authored_name_max_length);
 				t.integer("action").defaults("0");
 				t.integer("next_node_id").null();
 				t.integer("sort_order").defaults("0");
@@ -289,7 +298,7 @@ namespace hb::shared::db::models
 			{
 				table_builder t("npc_talk_nodes");
 				t.integer("id").key().rowid();
-				t.text("internal_name").unique();
+				t.text("internal_name").unique().max_length(authored_name_max_length);
 				model.add_table(t.take());
 			}
 
@@ -333,7 +342,10 @@ namespace hb::shared::db::models
 			{
 				table_builder t("spell_outcome_sets");
 				t.integer("id").key().rowid();
-				t.text("internal_name").unique().check("internal_name = lower(internal_name)");
+				t.text("internal_name")
+					.unique()
+					.max_length(authored_name_max_length)
+					.check("internal_name = lower(internal_name)");
 				model.add_table(t.take());
 			}
 
@@ -425,7 +437,10 @@ namespace hb::shared::db::models
 				// player.db character_spells.spell_id points here by value: never reassigned (header).
 				t.integer("id").key().rowid();
 				// How a person or a dev script names a spell; no other table stores it.
-				t.text("spell_name").unique().check("spell_name = lower(spell_name)");
+				t.text("spell_name")
+					.unique()
+					.max_length(authored_name_max_length)
+					.check("spell_name = lower(spell_name)");
 				t.text("display_id");
 				t.integer("outcome_set_id").null();
 				t.integer("behaviour");
@@ -486,7 +501,10 @@ namespace hb::shared::db::models
 			{
 				table_builder t("status_effects");
 				t.integer("id").key().rowid();
-				t.text("internal_name").unique().check("internal_name = lower(internal_name)");
+				t.text("internal_name")
+					.unique()
+					.max_length(authored_name_max_length)
+					.check("internal_name = lower(internal_name)");
 				t.integer("positive").defaults("0").flag();
 				t.integer("exclusive_group").defaults("0");
 				t.integer("max_stacks").defaults("1").check("max_stacks >= 1");

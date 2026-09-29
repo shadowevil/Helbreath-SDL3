@@ -1,4 +1,5 @@
 #include "shared/db/models/models.h"
+#include "shared/net/protocol.h"
 
 // player.db - accounts, characters and their belongings
 //
@@ -27,6 +28,11 @@ namespace hb::shared::db::models
 	namespace
 	{
 
+		// Sized by their wire fields (C2a); the login server refuses anything longer.
+		constexpr int account_name_max_length = static_cast<int>(hb::shared::net::account_name_size);
+		constexpr int account_email_max_length = static_cast<int>(hb::shared::net::account_email_size);
+		constexpr int character_name_max_length = static_cast<int>(hb::shared::net::character_name_size);
+
 		schemata::Model build()
 		{
 			schemata::Model model;
@@ -35,12 +41,12 @@ namespace hb::shared::db::models
 			{
 				table_builder t("accounts");
 				t.integer("id").key().autoincrement();
-				t.text("name").nocase().unique();
+				t.text("name").nocase().unique().max_length(account_name_max_length);
 				t.text("password_hash");
 				t.text("password_salt");
 				// Required, and with no default: an account is created with the address it registered with,
-				// and '' is not an address.
-				t.text("email");
+				// and '' is not an address. Bounded by its wire field (C2a).
+				t.text("email").max_length(account_email_max_length);
 				// Unix seconds.
 				t.integer("created_at");
 				// Unix seconds, or NULL for an account that has never logged in.
@@ -50,9 +56,9 @@ namespace hb::shared::db::models
 
 			{
 				table_builder t("character_position");
-				// One row per character, keyed BY the character: the value is always characters.id, written
-				// explicitly. rowid() only states what a lone INTEGER PRIMARY KEY always is in SQLite.
-				t.integer("character_id").key().rowid();
+				// One row per character, keyed BY it: always characters.id, written explicitly, so key() and
+				// no rowid() (no AUTO_INCREMENT on MySQL; plan sect. 2.3).
+				t.integer("character_id").key();
 				// world.db maps(id); cross-database, so guarded by the server's boot sweep, not a key. Indexed
 				// now so that the real key it becomes on MySQL (plan P4) adds a constraint and reshapes nothing.
 				t.integer("map_id");
@@ -90,7 +96,7 @@ namespace hb::shared::db::models
 				table_builder t("characters");
 				t.integer("id").key().autoincrement();
 				t.integer("account_id");
-				t.text("name").nocase().unique();
+				t.text("name").nocase().unique().max_length(character_name_max_length);
 				t.integer("sex");
 				t.integer("skin");
 				t.integer("hair_style");
