@@ -100,13 +100,15 @@ This is the whole job, so it is spelled out.
   pass. The bridge has real blind spots and they are not your fault:
   - **Alt cannot be injected at all** - the bridge carries shift and ctrl only, so Alt-gated
     behaviour (critical attacks, Alt-held ground labels) is unreachable. Hand it to the user.
-  - **Casting:** a SELF-target cast from the spell book (double-click the list item) completes over
-    the bridge - `spell_release_request`, `spell_cast_resolved`, `vitals_update` (measured
-    2026-09-28). An armed spell's GROUND click is still undiagnosed
+  - **Casting:** a SELF-target cast from the spell book completes over the bridge - `spell_release_request`,
+    `spell_cast_resolved`, `vitals_update` (measured 2026-09-28) - but a double-click on the list item arms
+    TWICE (the second arm cancels the first) and ends armed, not cast (measured 2026-09-29); close the book
+    and click your own sprite to release it. An armed spell's GROUND click is still undiagnosed
     (`plans/completed/agent_bridge_streaming.md`). Moving visuals stay the user's to judge.
   - **Drag works** through `hb_mouse_down` / `hb_mouse_move` / `hb_mouse_up`, which hold the button,
     so the BAG window's mid-drag item tooltip is reachable (measured 2026-09-28). A plain `click` is
-    still atomic.
+    still atomic. **Overlapping bag items are by design** (user, 2026-09-29: "This is standard - items will
+    overlap. Non issue") - do not report them; pick a drag target by its visible pixels, not its slot.
   - **The journal reads LIVE, newest first** (`hb_journal_drain` with no window), and a read consumes
     nothing. Judge an action by noting the header's `newest_seq` before it and reading `after_seq`
     after, or with `hb_wait_for` on its `packet_out` (playbook sect. 3b). The old cursor drain once
