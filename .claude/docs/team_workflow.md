@@ -111,6 +111,17 @@ The PM alone:
 
   The report states whether a script was tried, the site count, and what the checks showed. A pattern
   the script cannot decide safely is edited by hand, never guessed at.
+- **Confirm before relaying an uncertain statement to a working agent** (user rule, 2026-09-07): "Based
+  on severity, we might want to confirm message sends to avoid resending multiple times because
+  sometimes I recorrect myself and sometimes I may just want to discuss it." Not every user statement is
+  an instruction; it may be thinking aloud or a refinement of what was said a minute ago, and relaying
+  each one produced chains of superseding `STOP` messages.
+  - **Act at once** on a clear imperative about work not yet dispatched ("build it", "fix X").
+  - **Confirm first** when the statement would supersede something already sent to a working agent, be
+    the second or third message to one agent on one topic, invert or renumber something already seeded
+    or built, or read as exploratory ("we might", "I think", "what if", a how-does-it-work question).
+  - A one-line check is enough: state the reading and what would be dispatched under it. Do not start
+    confirming everything - ordinary work still gets done without asking.
 
 Mechanically: dispatch with the `Agent` tool and `subagent_type` set to `sql`, `server`, `client`
 or `test`. A fresh `Agent` call starts that agent over with nothing. Independent agents go out as

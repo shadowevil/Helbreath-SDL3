@@ -9,7 +9,17 @@ Two shells are available and they are not interchangeable.
 
 - **PowerShell** for builds, every `.ps1`, and anything touching Windows paths. The Bash tool mangles
   MSBuild's forward-slash switches (`/p:Configuration` reads as a path) and globs case-sensitively, so
-  it undercounts mixed-case files.
+  it undercounts mixed-case files. The mangling shows as `MSB1008: Only one project can be specified`;
+  if a build must run from Bash, dash-prefixed switches (`-p:Configuration=Debug -nologo`) are not
+  rewritten.
+- **The PowerShell here is Windows PowerShell 5.1, which has no `&&` or `||`** - they are a hard parse
+  error, not a fallback (checked 2026-09-29), so they never appear in a command run through the
+  PowerShell tool or handed to the user for their terminal. Chain with `;` and gate a dependent step
+  with `if ($?) { ... }`: `git add -A; if ($?) { git commit -F msg.txt }`. Only the Bash tool takes `&&`.
+- **A PowerShell DOUBLE-quoted string eats backticks as escapes**: `` `a `` becomes BEL, `` `n `` a
+  newline, `` `t `` a tab (checked 2026-09-29). Prose containing backtick-quoted words written through
+  `Add-Content "..."` lands corrupted and the Edit tool then cannot match it. Use SINGLE quotes for any
+  string with a backtick, or the Write tool instead of shelling out.
 - **Bash** for POSIX text work - `grep`, `find`, quick `python` one-liners.
 - **Python is `python`, never `python3`.** `python3` resolves to a non-functional Windows Store alias
   that just prints the install prompt.
@@ -46,6 +56,33 @@ Two shells are available and they are not interchangeable.
 
 Output lands in `build/bin/x64/debug/`. `zstd.lib` LNK4099 warnings are pre-existing noise.
 
+**Code change -> build AND deploy; asset-only change -> just deploy** (user rule, 2026-07-26). A build
+is minutes of compile for nothing when the change is data inside a `.hba`: the client project's
+`DeployClientAssets` runs `AfterTargets="Build"` (`client.vcxproj:309`), so building "to be safe" works
+but only wastes the time. After editing a stage asset run `deploy_assets.ps1 -Side client -Dest
+bin\client` (below) and hash `stage/client/data/*.hba` against `bin/client/data/*.hba`. Touch a
+`.cpp`/`.h` and the build is required, since the client exe redeploys only on a real build.
+
+**Build flags and hangs.** Append `/nodeReuse:false` to every build so no idle MSBuild worker lingers
+holding file handles, and run the build with `run_in_background` - an interrupted foreground build is
+what orphans its `cl.exe` children. A full client rebuild was ~22 seconds (16 parallel compilers, 20
+cores; measured 2026-07-29 with `/clp:PerformanceSummary`, not re-measured since), so a build that
+"takes minutes" is not compiling: cancelling one leaves `cl.exe` blocked forever on a dead output pipe,
+holding locks the NEXT build inherits. Diagnose by CPU time, not wall clock: `Get-Process cl | Select
+CPU` - near-zero CPU over minutes is an orphan, while a healthy build is ~7x parallel. To clear it, stop
+the orphaned `cl`, `Tracker` and `MSBuild` processes (build tools, unlike `client.exe`) and rebuild.
+
+**Never run two builds of `helbreath.slnx` at once.** Agents share one output tree
+(`build/bin/x64/<config>`), so a build is a critical section across the team (found 2026-09-08). Two
+concurrent builds corrupt each other's link step, and the error looks nothing like a race:
+- `LNK1168` names `client.exe` or a server exe - something is RUNNING and holding the output. Ask the
+  user to close it; never blanket-kill (sect. 3).
+- `LNK1104` on `shared.lib` or an intermediate `.obj` - something is WRITING it, and that is another
+  build. Do not go hunting for a build-configuration fault.
+
+The PM builds between waves or dispatches one building agent at a time; a second concurrent agent
+builds only its own project with the single-project command line below.
+
 **Building ONE project needs the solution directory passed in.** The projects resolve their shared
 props through `$(SolutionDir)`, which only the `.slnx` supplies, so a bare `client.vcxproj` build fails
 with MSB4019. Pass it explicitly, trailing backslash included:
@@ -77,7 +114,7 @@ does not change the Build ID.
 | Side | What the build deploys | How the exe gets to `bin/` |
 |---|---|---|
 | client | exe + dlls + assets (`client.vcxproj` post-build) | every build |
-| server | assets only (`server.vcxproj:88-90`) | ONLY when `dev_servers.ps1` restarts |
+| server | assets only (`server.vcxproj:101-102`) | ONLY when `dev_servers.ps1` restarts |
 | loginserver | nothing (no post-build step) | ONLY when `dev_servers.ps1` restarts |
 
 So running `bin/server/worldserver.exe` by hand after a build runs the OLD binary. Note the server

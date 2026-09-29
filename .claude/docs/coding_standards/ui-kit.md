@@ -15,7 +15,16 @@ and several screen-local color sets. Reusing the kit is now the standard, not an
 - **Kit buttons** -> `draw_kit_button(target, buttons_sprite, label_font, area, label, base_frame, hovered, pressed)`.
   It owns the normal/hover/pressed frame selection (`base_frame` + 0/1/2) and the centered,
   shadowed label. Never re-write the "pick the frame by state, draw it, then center the label"
-  loop in a screen.
+  loop in a screen. It blits the kit frame at its NATIVE size (`content_box.cpp:453`, no stretching) and
+  only centres the label on the rect you pass, so **the rect must equal the frame's own size** - query
+  `buttons.get_frame(ui_widgets::kit_btn_*_normal).logical_width()/logical_height()` rather than
+  trusting the size comments in `asset_ids.h`, which go stale when art is re-baked. References:
+  `main_menu_screen::button_rect`, `login_screen::button_rect`.
+- **Panel content starts past the frame, plus a gap** - `draw_content_box` insets its interior by the
+  border SLICE thickness (the corner frames' `logical_width/height`, `content_box.cpp:165-169`). Lay
+  content out from that inset plus a constant gap of about 5px (the user's figure), never by measuring
+  padding from the panel's outer rect - content placed that way hugs the frame. There is no helper for
+  the inset yet; derive it from the same corner frames.
 - **Title on a content-box plate** -> `draw_content_box_title(...)` centers a title on a
   dialog header's label plate; `draw_standalone_title_plate(...)` draws a floating plate above
   a headerless panel. Do not hand-roll the label-rect + `measure_text` + centering math.
@@ -62,6 +71,24 @@ Do **not** add render-time draw scaling (a `draw_scaled` pass, a
 after a re-bake is an absolute-pixel layout offset that needs to re-seat the resized art - that is
 positioning, not scaling. Reach for in-code scaling ONLY when explicitly asked for it. (Binding
 user rule.)
+
+**The resolution-dependent exception (user, 2026-09-07).** The rule assumes ONE target draw size. Where
+an element's draw size is not fixed - it scales with a bar, a panel or the window resolution - the
+user's reasoning inverts it:
+
+> "If we keep the asset 75% of the original size, we can scale in-game manually to preserve it's
+> quality, so when we scale up/down with the action bar scaling, we can keep quality without having
+> to do too much."
+
+Baking to today's slot size would force an UPSCALE whenever the bar grows, which is the quality loss the
+rule exists to prevent; a high-resolution source downsampled to the current slot stays crisp at every
+scale. So for resolution-scaled UI, art kept near its source resolution and scaled at draw time is not a
+violation. The user corrected one misreading the same day: "75% downscale" means reduce BY 75% (a quarter
+remains), not keep 75%. Concrete case: the status-effect icon row, drawn with `draw_scaled`
+(`status_icon_bar.cpp:240,243`) into slots that follow the action-bar scale. To tell which applies, ask
+whether the element has a single fixed draw size: fixed -> bake at it; scales with something -> keep the
+art high and scale down. When unsure, ask. (The re-bake at a new size still has no supported path, per
+the note above.)
 
 ### Slicing art is baked too - no client-side slicing
 

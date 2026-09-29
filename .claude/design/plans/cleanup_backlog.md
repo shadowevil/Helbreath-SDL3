@@ -44,7 +44,15 @@ All three applied it to their own code, which is the evidence it works:
 
 ---
 
-## 1. URGENT - Blizzard is tuned LIVE ONLY. Four values vanish on any `world.db` rebuild
+## 1. RESOLVED (wave 1, 2026-09-08) - Blizzard is tuned LIVE ONLY. Four values vanish on any `world.db` rebuild
+
+**RESOLVED.** The recommendation below was carried out: `stage/server/db/world/0107_blizzard_geometry_recorded_from_live.sql`
+(`-- release: 0.1.1-alpha`) records the live four as canonical - two guarded UPDATEs, `spells`
+(`blizzard`: 1 / 1 / 13) and `spell_outcomes` id 3 (`radius` 1). Verified 2026-09-29: the migration file
+exists with those values; no later world migration (0108-0118) changes Blizzard's geometry columns; and
+the live `bin/server/data/world.db` reads `area_x_tiles` 1, `area_y_tiles` 1, `line_length_tiles` 13,
+outcome 3 `radius` 1, with `schema_migrations` recording versions 107 and 108 (`backfilled = 0`, so 0107
+ran for real) and 118 as the newest. The text below is kept as the record of why.
 
 **The only item here with a deadline.** `world.db` is never written at runtime (no `world.insert/update/remove`
 anywhere in `src/`), so replaying all 106 migrations into a fresh database must reproduce it exactly.

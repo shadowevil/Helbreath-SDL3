@@ -57,6 +57,23 @@ so the defines live in that one header rather than being repeated per file. The 
 implementations together in `src/client/truetype_implementation.c` - a C file, because
 colr_truetype's source is C-only.
 
+### An upstream vendoring guide is input; our rules decide
+
+When a library ships its own "how to vendor" guide (schemata's recommends CMake `add_subdirectory` /
+`FetchContent`), follow the rules above and take the guide's constraints into account - never adopt its
+recipe wholesale. User, 2026-09-15: "we need to also follow our vendoring standards and rules"; restated
+2026-09-16: "the guide it provides uses their own recommended standards, we use ours while taking into
+account theirs".
+
+- This solution is MSBuild with opt-in `<lib>.props`, so a CMake recipe cannot be applied as written, but
+  the upstream's real constraints are honoured: pin a tag not a branch, the backend is chosen at link
+  time, never two MySQL-family archives in one binary, a matching MSVC runtime, the `d` debug postfix.
+- Build upstream out of tree from an export of the pinned tag, vendor the prebuilt archives + headers
+  per configuration the way `hba` is, write `<lib>.props`, record the pin and the exact build commands in
+  a `refresh.md` beside it (as `schemata/refresh.md` does), and add the inventory row above.
+- State any deviation from the upstream guide in the report ("prebuilt, not `add_subdirectory`"). An
+  agent brief that says `add_subdirectory` means "build from the tag", not "switch build systems".
+
 ### Licences
 
 Per rule 4, every library carries its licence text in its own folder. `stb` keeps its canonical

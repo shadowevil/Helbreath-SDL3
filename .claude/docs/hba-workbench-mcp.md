@@ -80,6 +80,13 @@ this machine:
   gone -> the `hba-workbench` tools stop responding.
 - Bring it up + capture the token non-interactively: launch once to open the window, then a 2nd `--mcp`
   launch with stdout redirected prints the `URL` + `Token` (single-instance forwarding).
+- **If the Workbench is closed, launch it again** (user rule, 2026-09-03: "If the workbench is closed
+  the rule is to open it again."). A connection refused on port 4000 means relaunch, not improvise:
+  run the `--mcp` command above in the background (single-instance, so a second launch just forwards
+  the file to the running window), then, if the tools were not loaded at session start, call it as
+  JSON-RPC over HTTP with the endpoint and bearer token above. Do not answer an archive question from `working/reference/analysis/map_data/*.json`
+  or by grepping `.hba` bytes - those are pipeline data that can drift from the archive, so the answer is
+  weaker evidence than the app's, and it hides which artefact the answer came from.
 
 **Loading into the agent.** Like all project `.mcp.json` servers, the `hba-workbench` (and
 `helbreath-client`) tools load into the Claude Code toolset only at SESSION START - restart Claude Code
