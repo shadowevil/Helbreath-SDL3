@@ -22,7 +22,8 @@ messages, rule ids and `ENFORCE`; replay counts, self-test total and deny output
                           cpp_source.py  C++ lexer, Source, the rule registry, evaluate()
                           runner.py      the PreToolUse flow every entry point shares
                           fixtures.py, selftest.py   the `--self-test` collector
-      rules/write/        w3_outside_root.py (W3); cpp/ - one module per C++ rule section below,
+      rules/write/        w3_outside_root.py (W3); s1_schemata_gap.py (S1q, S1n); cpp/ - one module per
+                          C++ rule section below,
                           cpp/__init__.py the aggregate that runs them over one shared Source
       rules/delete/       w2_literal_delete_paths.py (W2)
       rules/execute/      w1_dev_servers.py (W1)
@@ -49,6 +50,7 @@ messages, rule ids and `ENFORCE`; replay counts, self-test total and deny output
 | 24 | W2 | `rules/delete/w2_literal_delete_paths.py` |
 | 25 | W3, W3-unresolved | `rules/write/w3_outside_root.py` |
 | 26 | W5 | `rules/dispatch/w5_agent_spawns_agent.py` |
+| 27 | S1q, S1n | `rules/write/s1_schemata_gap.py` |
 
 - Entry points: each is wired in `.claude/settings.json` as
   `python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/<entry>.py"`, so a git worktree runs its own copy,
@@ -57,7 +59,16 @@ messages, rule ids and `ENFORCE`; replay counts, self-test total and deny output
   (`ACTIONS_FOR_TOOL`) and names each action's rule modules; `hooklib/runner.py` runs them, logs every
   hit, and prints one deny merging every module's reason (`combine_deny`: a PreToolUse hook returns
   one decision, so two rules denying one call are joined, never one overwriting the other). It
-  catches every error itself (an error allows the call) and always exits 0.
+  catches every error itself (an error allows the call) and always exits 0. Each module is isolated
+  (`runner.isolated`, `runner.decide_all`, 2026-09-29): one that raises in `evaluate_*` yields no
+  findings and one that raises in `decide` or `log_rows` is skipped, so a broken log-only rule can never turn
+  another module's enforced deny (W2, W3) into an allow. Each raise leaves one ASCII breadcrumb row in
+  `build/hooks/hits.jsonl` (`"rule": "hook-error"`, `"mode": "error"`, sample `<module> <phase> <exception
+  type>`, never the message; `output.breadcrumb`, which cannot itself raise), so a broken rule is seen. A C rule
+  that raises inside `cpp_source.evaluate` leaves one too (`cpp_source.rule_<id> evaluate <type>`) and the rules
+  after it still run. Identical breadcrumbs are capped: a row already `BREADCRUMB_REPEAT_MAX` (5) times in the
+  last `BREADCRUMB_TAIL_BYTES` (16 KB) of the log is not written again, so a rule that raises on every call
+  cannot flood the log.
 - A rule module offers `evaluate_tool(event)` and/or `evaluate_shell(event)` (each returns `[]` for an
   event it does not judge), `log_rows(...)`, `decide(...)` and `run_self_test()`, and each sees only
   its own hits. The C++ rules register with `@rule` in `hooklib/cpp_source.RULES`;
@@ -73,18 +84,23 @@ messages, rule ids and `ENFORCE`; replay counts, self-test total and deny output
   for both the C++ path and the shell path.
 - `--self-test` on any entry point (`python -I -S .claude/hooks/std_guard.py --self-test`) runs every
   rule module's own cases and checks, then the few that span modules (every message ASCII, `ENFORCE`
-  holds only the user's ids, one call's C++ and W3 denies merged). 414 cases, 0 failures (2026-09-29);
+  holds only the user's ids, one call's C++ and W3 denies merged). 607 cases, 0 failures (2026-09-29);
   the "23 rules" it prints is the C++ ids plus W1, W2 and W3, as the monolith counted it.
 - `replay.py`: runs the same rule modules over past transcripts (`--pre-move` adds the
   `repos4-Helbreath` history; `--show <id> --sample N` prints hits, including `--show W1`,
-  `--show W2`, `--show W3` and `--show W5`).
+  `--show W2`, `--show W3`, `--show W5`, `--show S1q` and `--show S1n`).
 - Hits are appended to `build/hooks/hits.jsonl`, resolved from `hooklib/output.py`'s own location, so a
   copy of the tree elsewhere logs under its own grandparent, never here. The file rotates to `.1` at
   5 MB.
-- Scope: C++ (`.h .hpp .hh .inl .cpp .cc .cxx`) under `src/{client,server,shared,loginserver,tools}/`.
-  Never `external/`, `reference/`, `working/`, `build/` or `.backups/`.
+- Scope: C++ (`.h .hpp .hh .inl .cpp .cc .cxx`) under
+  `src/{client,server,shared,loginserver,tools,schema}/` (`schema` is the `hb_schema` library, added
+  2026-09-29: see sect. 27). Never `external/`, `reference/`, `working/`, `build/` or `.backups/`.
 - A rule reports only the lines the write CHANGES: live, the file after the write is diffed against the
   file on disk. An edit is judged on what it adds, never on what the file already held.
+  The diff is bounded (`diff_cost`, `DIFF_EXACT_MAX`, `DIFF_SPAN_MAX_LINES` in `hooklib/cpp_source.py`; sect. 27):
+  past the bound only the parts that cannot be diffed cheaply count as changed (an over-report, never a miss),
+  which keeps every shape tried, the timed self-test shapes and the reviewer's, well under the hook timeout;
+  the two diffs of one call (S1 and the C rules) are computed once.
 - Offline (replay), an Edit is judged on its `new_string` diffed against its `old_string`. The rules that
   need the whole file (C5p, C18w) then see Writes only, and C7c sees file scope only when the snippet
   shows it.
@@ -625,6 +641,253 @@ CLAUDE.md "the team": "Agents do not spawn agents; only the PM dispatches" (`tea
   been seen yet, since the hook is not installed. Confirm on the first live hit in `hits.jsonl` (`agent`
   is non-null) before enforcing.
 - Enforce candidate on the mechanics alone; the two open points above are the user's to weigh.
+
+## 27. lean on Schemata, never fill a gap ourselves - S1q, S1n (class c, log-only permanently)
+
+User, 2026-09-29: "We should always lean on Schemata to fill gaps, not fill gaps ourselves. This makes the
+schemata library more robust". Recorded in `.claude/agents/sql.md` ("Lean on Schemata to fill every gap") and
+`.claude/agents/server.md` ("Never write raw SQL"). It extends the same day's "Never work around a Schemata
+gap" (sql.md): that one covers a workaround for something Schemata cannot do, this one covers a NEW capability
+(a statement cache, multi-row or upsert DML, ...) our facade would build for itself, "however small".
+
+**S1q and S1n stay LOG-ONLY permanently** (user decision, 2026-09-29). The PM periodically reads the hits in
+`build/hooks/hits.jsonl` for Schemata reports. Neither id is an enforce candidate, and neither is ever added to
+`ENFORCE`: a hit is a question for the PM ("is this a Schemata requirement?"), not an error.
+
+- **Classification: (c) partly checkable.** Not covered by any existing id (C1-C21 police style, W1-W5 the
+  workflow). The checkable part is the way a gap gets filled in this codebase: SQL TEXT built in our layer
+  (S1q) and the native client library used under Schemata (S1n). Not checkable (d), and left to the PM's
+  review of each hit: whether Schemata already offers the thing (a read of `external/schemata/`), and a gap
+  filled with no SQL at all (a statement cache of `schemata::driver::Statement`s, a retry or pool wrapper,
+  batching logic in C++). A hook sees text, not intent.
+- **A build-time check would be a good companion, not a replacement.** A script under `src/tools/scripts/`
+  could count the SQL literals and native-client includes in the database layer against a committed baseline
+  (today: the 21 literal lines in 3 files below) and fail on growth. It sees the whole tree whoever wrote it,
+  and also `src/tools/scripts/db_*.ps1` and `.sql` files, which this hook does not; this hook is the early
+  nudge at the moment of the write. Not built.
+- **Scope**: Write/Edit/MultiEdit of C++ (`.h .hpp .hh .inl .cpp .cc .cxx`) under `src/shared/db/`,
+  `src/schema/`, `src/server/`, `src/loginserver/`. The last two are where raw SQL was already banned
+  (server.md); they hold no SQL today. Never `external/`, `reference/`, `working/`, `build/`, `.backups/`.
+  Not `src/client/` or `src/tools/`.
+- **S1q, SQL text**: a string literal (comments never scanned) that holds a SQL shape.
+  - **What is one literal**: adjacent literals `"a " "b"` are joined when only whitespace, comments, blank lines,
+    a backslash-newline line splice, or one string prefix (`u8`, `u`, `U`, `L`) sit between them, so
+    `"INSERT " \` newline `"INTO t"` and `u8"INSERT " u8"INTO t"` are the statement `INSERT INTO t`. INSIDE a
+    literal a backslash-newline splice is removed, and the escapes `\n \t \r` count as spaces (so `"\nDELETE
+    FROM t"` is the statement, not the word `nDELETE`). A string prefix in front of the FIRST part is not needed.
+  - Upper case as SQL is written, so lower-case prose ("insert into {} failed", a log line in `database.cpp`
+    today) never fires. Two kinds of shape:
+  - **Anywhere in a literal**: `INSERT [IGNORE] INTO`, `REPLACE INTO`, `UPDATE x SET`, `DELETE FROM`,
+    `SELECT ... FROM` (a `FROM` anywhere after the first `SELECT`, found in one pass over the literal) and
+    `SELECT COUNT|MAX|MIN|SUM|AVG|DISTINCT|*|{`,
+    `ON DUPLICATE KEY`, `CREATE|ALTER|DROP [UNIQUE|FULLTEXT|TEMPORARY] TABLE|INDEX|DATABASE|SCHEMA|VIEW|TRIGGER|
+    PROCEDURE|FUNCTION|EVENT`, `TRUNCATE`, `RENAME TABLE`, `ANALYZE|OPTIMIZE|REPAIR|CHECK TABLE`,
+    `LOCK|UNLOCK TABLES`, `VALUES (`, `WHERE {` / `WHERE col =|<|>|IN|LIKE|IS`, `INNER|LEFT|RIGHT|CROSS JOIN`,
+    `PREPARE x FROM`, `SET SESSION|GLOBAL|NAMES|@`, `PRAGMA x`, a placeholder comparison after a SQL keyword
+    (`WHERE|AND|OR|SET|ON|HAVING col = ?`), and, in any case, `information_schema` and `performance_schema`.
+  - **Only as the WHOLE literal** (a fragment a builder appends; prose can say "rate LIMIT 5 exceeded", "ORDER BY
+    the king", "COMMIT to memory", "unknown value = ? for {}"): a bare placeholder comparison (`" = ?"`,
+    `"id = ?"`), a placeholder list (`", ?"`, `"?, ?"`; a lone `"?"` is not), `ORDER BY` / `GROUP BY` + a name
+    or `{}` (+ `ASC|DESC`, more columns), `LIMIT` + a number, `?` or `{}` (+ `OFFSET`), `START TRANSACTION`,
+    `BEGIN [TRANSACTION|WORK]`, `COMMIT`, `ROLLBACK [TO ...]`, `SAVEPOINT x`, `RELEASE SAVEPOINT x`,
+    `CALL proc(`, `USE db`, `SHOW TABLES|COLUMNS|INDEX|CREATE|VARIABLES|STATUS|WARNINGS|DATABASES|...`.
+- **S1q fires only on a NEW literal**: its normalized text (whitespace collapsed) occurs more often after the
+  write than in the text the write replaces (the file on disk live; an Edit's `old_string` offline). Moving,
+  re-wrapping, re-indenting, commenting or renaming around existing SQL never fires, nor does deleting SQL
+  (which is the migration path: the facade's builder moving into Schemata). A second copy of a statement, or a
+  changed one, does.
+- **S1n, native client**: on a changed code line (comments and string contents stripped) a call to a function
+  of the libmysqlclient or sqlite3 C API BY NAME (an explicit list of 114 `mysql_*` and 100 `sqlite3_*`
+  functions, so our own `mysql_get_config`, `mysql_error_text`, `mysql_ping_worker` or `sqlite3_wrapper_open`
+  do not match), and not when namespace-qualified (`hb::mysql_error(`, `db::mysql_info(`, `ns::inner::mysql_close(`
+  are ours; a leading `::mysql_query(` is the global API and fires; `.`/`->` member calls never fire), a
+  `MYSQL` or `MYSQL_*` name (`MYSQL_RES`, `MYSQL_OPT_RECONNECT`), a real SQLite constant by family (`SQLITE_OK`,
+  `SQLITE_ROW`, `SQLITE_CONSTRAINT_*`, `SQLITE_OPEN_*`, `SQLITE_TRANSIENT`, ...; our own `SQLITE_CACHE_SIZE` or
+  `SQLITE_BACKUP_DIR` do not match),
+  `sqlite3`, `sqlite3_stmt|value|context|blob|backup`, `my_bool`, `my_ulonglong`; or an `#include` of `mysql/`,
+  `mariadb/`, `cppconn/`, `mysqlx/`, `sqlite/`, `mysql.h`, `mysql_driver.h`, `mysql_connection.h`,
+  `mysqld_error.h` (and the other `mysql_*.h` client headers), `mysqlclient`, `sqlite3.h`. `<schemata/mysql.h>`
+  is Schemata's own header and is fine, as are `mysql_binary_collation`, `mysql_model_problems()` and
+  `mysql_persistence_backend`. Today the tree holds none of it.
+- **Message** (both ids): "this looks like filling a Schemata gap - do not build it here. Raise it with the PM
+  as a requirement for Schemata instead" (sql.md, server.md). The PM files the requirement
+  (`schemata_requirements.md`) or says why it is not one.
+- **Module** `rules/write/s1_schemata_gap.py`, next to W3 (own path scoping, own read, diff and lexer use; it
+  is not in `rules/write/cpp/` because it polices the DB layer under `src/server` and `src/loginserver` by
+  a different rule than C1-C21). Wired by one line in `std_guard.py` (`{"write": (cpp, w3_outside_root,
+  s1_schemata_gap)}`), two in `hooklib/selftest.py` (the import and the module tuple), and the replay.
+  `settings.json` is unchanged: `std_guard.py` already runs on every Write/Edit/MultiEdit.
+- **Cheap by design, and a true superset**: a prefilter looks for anchor words (`SELECT`, `INSERT`, `WHERE`,
+  `LIMIT`, `COMMIT`, ... and a placeholder mark next to `=<>,`) in the changed lines with 2 lines of context,
+  GROWN to every whole literal they touch (a raw string, a run of adjacent literals across comments, blank
+  lines, splices and prefixes, a backslash continuation). The escapes `\n \t \r` in the window are read as
+  spaces first, so a keyword right after one is still an anchor (`"\nDELETE FROM t"`, `"\tSELECT ..."`,
+  `"\nCOMMIT"`; a plain `\b` reads them as the word `nDELETE`). Every shape above holds one of the anchors, and
+  every literal a write changes lies inside the window, so the full literal scan runs only when the window can
+  hold a hit. Written to take time about proportional to the text, not proven so: blank-line gaps go through a
+  cache and a raw string is added once (a first cut was quadratic on 100,000 blank changed lines and never finished). Non-vacuous, by
+  mutation: the old newline-blind prefilter fails 30 self-test cases, dropping the escape reading 6.
+- **Size cap and hostile input**: a hook past its 10 s timeout is an allow, which could cost W3 its deny on the
+  same call, so a text (the file on disk, the new text, an Edit's old or new text) over `TEXT_MAX_CHARS` (1 MB;
+  `world_runtime.cpp`, the largest file, is 0.5 MB) is skipped before any diffing. Under it the scans are written to be about linear; that is backed by the timed
+  hostile cases below, not by a proof.
+  Timings, hostile inputs each in its own process (`measure/hostile.py`, before the fixes then after):
+  100,000 `SELECT` in a 700 KB raw string 3.17 s -> 0.27 s; a 1.4 MB literal of `SELECT` 6.90 s -> 0.00 s
+  (skipped); 100,000 blank changed lines over 40 s (never finished) -> 0.10 s; a 1.4 MB literal 0.18 s -> 0.00 s;
+  the slowest case now, 100,000 `UPDATE x` in a literal, 0.66 s; a 950 KB literal 0.15 s; 100,000 unterminated
+  `R"(` 0.04 s; 100,000 `mysql_zz(` calls 0.25 s; 900 KB after `UPDATE` or `SET` 0.6 s; 200,000 adjacent
+  literals (800 KB) 0.43 s through `evaluate_tool` (`literals()` alone: 3.78 s -> 0.64 s, and 12.4 s in the
+  reviewer run, which called it repeatedly; `measure/join_before.py`: joining had rebuilt the growing
+  joined string for every adjacent literal, now the parts are collected and joined once). The self-test runs
+  six near-cap cases against a 2 s budget (`HOSTILE_SECONDS`, about 3x the slowest), which a quadratic
+  regression would blow.
+- **The line diff S1 shares with the C rules is bounded** (see the subsection below): S1's size cap alone did
+  not bound `changed_lines`, so the bound went into `cpp_source`.
+- **Census** (all 70 current database-layer files, each judged as a new Write): S1q 21 literal lines in 3
+  files, S1n 0. Every one is existing facade or schema-library code: `src/shared/db/database.cpp` 13 (the
+  field-map builder: INSERT, UPDATE, DELETE, SELECT, COUNT, MAX, WHERE, ORDER BY, LIMIT and the `", ?"` marks),
+  `src/shared/db/connection.cpp` 3 (the `SET SESSION` statements and the `information_schema` default schema),
+  `src/schema/ensure.cpp` 5 (channel stamp read, `information_schema` table count and list, the backup
+  `CREATE TABLE ... LIKE` and `INSERT ... SELECT`). `src/server/` and `src/loginserver/`: 0. These are the
+  false-positive risk of a naive rule; the new-literal test is what removes it.
+- **False-positive test against those (26 literals), live against the files on disk**: a trailing comment
+  added to each line holding SQL: 26 edits, 0 fired (naive changed-line matching fires 26); the same line
+  indented: 26, 0 fired; the literal really changed (` UNION SELECT * FROM z` appended): 26, 26 fired.
+- **Replay** (this project's and the pre-move transcripts, 7,676 Write/Edit/MultiEdit calls, of them 2,053
+  Edit/MultiEdit and 39 Write on database-layer C++): S1q 7 calls (3 Edit, 4 Write; 34 lines) and S1n 3 calls
+  (2 Edit, 1 Write; 6 lines), unchanged by this round. Hand-checked, all 10 are true positives, 0 false:
+  - Edits, 2026-09-08 to 09-16, `src/shared/db/database.cpp`: three calls adding
+    `SELECT COUNT(*) FROM {} WHERE typeof(applied_at) = 'text'` and
+    `UPDATE {} SET applied_at = unixepoch(applied_at) WHERE {}` (a migration-timestamp repair built in the
+    facade), and two calls with `sqlite3_busy_timeout` / `sqlite3_column_*`: the SQLite-era layer, exactly what
+    the rule now routes to Schemata.
+  - Writes: whole-file rewrites of `database.cpp` (2026-09-16 and 2026-09-29), `connection.cpp` and
+    `ensure.cpp` (2026-09-29). Offline a Write is judged as a new file, so every SQL literal of an existing
+    file counts as new and these overstate the live figure (live, a Write is diffed against the file on disk
+    and reports only what it adds). The tightened patterns add 2 lines over the first staging (the `", ?"`
+    marks of the two `database.cpp` rewrites, true).
+  - Volume: 3 Edit hits in 2,053 database-layer edits (0.15%). With the added shapes the corpus now shows the
+    narrowing once: two 2026-09-15 `database.cpp` Edits carry a `ROLLBACK` / `PRAGMA journal_mode` literal
+    that was already in the old text, one of them on a changed line - naive changed-line matching would fire
+    on it (4 calls), S1q does not (3). The live test above shows the rest.
+  - `--show S1n` and `--show S1q` now print the real hit count (the line printed `len(shown)`, the C++ list,
+    so S1n showed 0).
+- **Self-test**: 98 table cases (S1q 44 must-fire and 18 must-not-fire, S1n 21 and 15, over all four
+  directories plus client, tools, util, external, reference and non-C++ paths; the multi-line ones have no
+  `ORDER BY` to hide behind; six keyword-after-escape cases; four joined-literal cases), 14 edit cases
+  (unrelated edit, re-wrap, re-indent, comment between parts, new shape, second statement, second copy, SQL
+  into a clean function, a change on a far line of a raw string and of six adjacent literals,
+  whitespace-only), 3 window-growth checks, a MultiEdit, 7 malformed events, 6 hostile near-cap cases against a
+  2 s budget, 3 size-cap cases (a Write over the cap is skipped, one under it is found, an Edit whose old text
+  is over it is skipped), the log rows, the ASCII messages and the deny path (log-only never denies, a forced
+  `enforce={"S1q"}` denies alone): 134 counted. Non-vacuous, by mutation: without window growth 2 cases fail,
+  without fragments 10, with prefix-style client matching 6, with the old loose `= ?` / `LIMIT n` /
+  `ORDER BY` shapes 3, without the escape reading 6, without the size cap 2, without the `::` lookbehind 2,
+  with a loose `SQLITE_[A-Z0-9_]+` 1, without the string-prefix join 1 and without the splice/prefix join 3.
+  Through `std_guard.py` as a subprocess an Edit adding `DELETE FROM` to `src/shared/db/database.cpp` logged
+  one `S1q` row (`mode: log-only`) and S1 printed nothing.
+- **Cost**: an Edit of the 500 KB `world_runtime.cpp` with no SQL near the change: 7 ms (read, apply, diff),
+  against the C++ rules' 118 ms on the same edit; `database.cpp` 0.3 ms. An edit that does add SQL near the
+  change runs the full scan: 112 ms on `world_runtime.cpp`, 7 ms on `database.cpp`.
+- **Known evasions and limits** (a nudge, not a wall): lower-case SQL (`select * from t`) - deliberate, or every
+  log line saying "insert into" fires; SQL assembled from fragments none of which is a shape above, or read
+  from a data file or config; a lone `"?"`; a sqlite3 function newer than the list; a write through a shell
+  (`sed -i`, a Python one-off), which no Write/Edit hook sees; the C++ scope only, so `.ps1` and `.sql` are not
+  judged; and the reverse, UPPER-CASE prose that is itself a whole-literal fragment or a shape (a log line
+  `"COMMIT"` or `"UPDATE x SET ..."`) fires, a known false-positive class left as it is because a hit is only a
+  question for the PM. The build-time baseline check above closes most of the evasions.
+- **Scope ruling**: project-only. It names Schemata and the four directories of this project's database layer;
+  nothing about it belongs on a machine-wide hook.
+
+### `src/schema/` joins the C++ scope (user, 2026-09-29)
+
+`hb_schema` (`src/schema/`, the SQL agent's, 10 C++ files) was not in `SRC_AREAS` (`hooklib/cpp_source.py`), so
+none of C1-C21 policed it. Now it is: `SRC_AREAS` gains `"schema"` and `rules/write/cpp/__init__.py`'s self-test
+pins `repo_rel` for `src/schema/` `.cpp`/`.h` (and not `.vcxproj` or `src/props/`).
+
+- **Census, every current `src/schema/` file judged as a whole-file Write** (before: 0 of 10 files policed;
+  after: 10 of 10): C2 9 files / 42 lines, C3 5 / 23, C4 1 / 2, C8 6 / 6; every other C rule 0. Whole-file is
+  the upper bound: live, a rule reports only the lines the write changes.
+- **Can any C rule deny? No.** `ENFORCE` is `{"W2", "W3"}`; `decide_source` denies only an id in it and the
+  self-test fails if `ENFORCE` holds anything else. Of the 10 files, 0 would deny; an end-to-end run of
+  `std_guard.py` on a Write to `src/schema/` with C2, C12, C15, C17, C18s and S1q content logged 6 log-only rows,
+  printed nothing and exited 0. W3 (write outside the project root) does not fire on `src/schema/`, inside the
+  root; W2 is for shell deletes. So no rule in the hooks blocks an sql-agent edit there.
+- **Replay delta**, same corpus (7,655 calls), old `SRC_AREAS` against new: C++ judged 4,579 -> 4,589 (+10
+  calls in `src/schema/`). C2 2,342 -> 2,349 calls (+7; lines 3,665 -> 3,675, files 188 -> 193), C3 240 -> 243
+  (+3; lines 852 -> 871, files 64 -> 67), C4 21 -> 22 (+1; lines 53 -> 55, files 14 -> 15), C8 46 -> 49 (+3;
+  lines 46 -> 49, files 37 -> 40); every other C rule and W1, W2, W3, W5 unchanged.
+
+### the line diff is bounded (`cpp_source.changed_lines`, 2026-09-29)
+
+The line diff every C rule and S1 use (`difflib.SequenceMatcher(..., autojunk=False)`) was unbounded, and a
+hook past its 10 s timeout is an allow (W3 would lose its deny on that call). Measured on
+`src/server/world_runtime.cpp` (11,736 lines then, 11,942 now): a Write changing every 7th line took **59.9 s**
+live, a repetitive 500-line rewrite 2.8 s (1,000 lines 20 s). Cost is not the span but the duplicated lines, the
+reordering and the length of the old side: two edits 10,000 lines apart cost 0.2 s. Two earlier bounds were
+found unsound by review, each by a shape it did not count: an estimate from the differing lines (a pure reorder
+has none: 4.5 s for 8,000 lines with adjacent pairs swapped, 11.6 s for 11,736, 9.2 s for 12,000 random lines
+over an alphabet of 8), then pairs times searches (it ignored that every search walks the whole old side: 11,700
+old lines against 4,402 new took 4.6 s, 30,000 took 12.9 s, 49,000 took 20.1 s, and a 40k/3k gap between two
+anchors 8.9 s). The current bound is the third; the evidence for it is its derivation plus the timed shapes
+below, and a further shape could still find a gap.
+
+- **The bound** (`hooklib/cpp_source.py`): `diff_cost(old, new)` = (pairs of equal lines + old lines) x
+  (2 x min(old lines, new lines) + 1). One longest-match search of difflib walks every old line and every pair of
+  equal lines, so it costs at most old lines + pairs (the loops in `find_longest_match`; this is the reasoning,
+  read from the difflib source, not a proof of the whole of difflib); each search either finds a block (at most
+  min of the two lengths) or ends a branch, so there are at most 2 x min + 1 of them. Measured, difflib costs
+  about 20-40 ns per unit of it (an observation, not a guarantee), so `DIFF_EXACT_MAX` (20,000,000) is about
+  0.4-0.8 s at the bound. The bound is loose for a clean span with a few far-apart edits (few blocks), which is
+  why past it there is a fallback rather than "all changed".
+- **What runs, after trimming the common head and tail**: a span over `DIFF_SPAN_MAX_LINES` (50,000) is all
+  changed; a span with `diff_cost` at most `DIFF_EXACT_MAX` goes to difflib, exactly as before; past it the lines
+  that occur exactly once on each side are anchors, the longest in-order run of them is kept (a reorder keeps the
+  larger part), and only the gaps between kept anchors are diffed, each charged its own `diff_cost` plus
+  `DIFF_GAP_COST` to ONE shared budget of `DIFF_EXACT_MAX`; a gap that would exceed the budget counts as all
+  changed. An over-report, never a miss. The work is difflib runs kept within that budget (by the bound above)
+  plus passes over the lines and the anchors (a `Counter`, a longest increasing run in O(n log n)), which are
+  not separately timed beyond the shapes below. A pure reorder reports at least one line of every displaced pair
+  (the kept run holds one, the other is a gap insert).
+- **Computed once per call**: `changed_lines` keeps the last two texts and their result (`LAST_DIFF`; one hook
+  call is one process), so S1's `texts_for` and `cpp_source.build_source` no longer diff the same texts twice; it
+  hands out a copy. The worst input through the whole `std_guard.py` was 24.0 s (two full diffs); now 0.46 s.
+- **Identical on normal edits, proven three ways** (`measure/diff_equiv.py`, run 2026-09-29 on the final code):
+  (1) the 4,463 C++ Edit/MultiEdit calls of the real corpus, live `changed_lines` against staged: 4,463 identical,
+  0 past `DIFF_EXACT_MAX`; (2) 4,128 random 1-6 line edits, inserts and deletes anywhere in the 344 current `src/`
+  C++ files (far-apart included, 95 spans over 1,000 lines): 4,128 identical, of which 110 are past
+  `DIFF_EXACT_MAX` and so take the anchored path, and still match live difflib exactly; (3) the replay with the
+  previous round's staged `changed_lines` patched in against the final one: every C1-C21 line, S1q (7 calls, 34
+  lines), S1n (3 calls, 6 lines) and the call counts identical (`measure/replay_round6_before.txt`,
+  `replay_round6_after.txt`; the only differing line is the W3 timing line).
+- **Timings**, `measure/adversarial.py` (the round-5 bound, then the final one): 11,700 old lines against 4,402
+  interleaved new 2.53 s -> 0.006 s; 30,000 old 13.0 s -> 0.049 s; 49,000 old 22.6 s -> 0.042 s (each reports
+  the same 2,202 changed lines, all true); a 40k/3k gap between two anchors 6.7 s -> 0.033 s (it now reports all
+  3,002 lines, an over-report; the exact answer was 2,002). The shapes the round-5 bound already handled, with
+  the round-4 bound before them: 8,000 unique lines with adjacent pairs swapped 4.73 s -> 0.011 s; 11,736 unique
+  lines, same 14.5 s -> 0.011 s; two independent 12,000-line sequences over an alphabet of 8 9.04 s -> 0.009 s
+  (all lines reported, which is right: nothing aligns); the every-7th rewrite of 12,000 lines 0.05 s, exactly the
+  1,715 true changes; `world_runtime.cpp` every 7th line, live 59.9 s -> 0.050 s (1,706 reported, all true). The
+  whole staged `std_guard.py` on `world_runtime.cpp` rewritten every 7th line 0.46 s, pair-swapped 0.51 s (C rules
+  ran; W3 denied it only because the staged tree is not that file's project root). A benign one-line Edit of the
+  same 526 KB, 11,942-line file (`measure/benign_edit.py`): `changed_lines` 0.004 s, the whole `std_guard.py`
+  0.13-0.14 s.
+- **Self-test (11 counted diff cases replacing 4, plus 4 for breadcrumbs, in `rules/write/cpp/__init__.py`)**: a
+  small edit gives exactly `{1, 5, 6, 10}`; two edits 3,000 lines apart in a 3,200-line repetitive file give
+  exactly those two lines, over the bound, so through the anchors; eight timed shapes, each under 1 s
+  (`DIFF_SECONDS`), each asserted over `DIFF_EXACT_MAX` so the guard is exercised, and each reporting every truly
+  changed line: the every-7th 12,000-line rewrite, the repetitive 500-line rewrite, adjacent pairs swapped in
+  8,000 and in 11,736 unique lines (at least one of each pair reported), two independent 12,000-line alphabet-8
+  sequences, 11.7k and 30k old lines against 4.4k interleaved new lines (the shape that beat the second bound), and
+  a 40k/3k gap between two anchors (the header, trailer and fresh lines all reported); a memo case (repeat calls
+  with the same texts do not diff again, and a caller's edit of the result does not reach the memo); and a
+  breadcrumb group: a C rule that raises leaves a breadcrumb naming it and never its message, the rules after it
+  still run, and 20 calls of it leave exactly `BREADCRUMB_REPEAT_MAX` rows.
+  Non-vacuous, by mutation: with the second bound (pairs x searches) the three new shapes fail (2.6 s, 11.6 s and
+  5.6 s against the 1.0 s budget, and none is over the bound).
+- **Consequence to know**: past the bound the parts that could not be diffed within the budget count as changed,
+  so the C rules can log hits on lines the write did not touch (log-only). Only mass edits of a large repetitive
+  file reach it; normal edits do not.
 
 ## install, 2026-09-28
 

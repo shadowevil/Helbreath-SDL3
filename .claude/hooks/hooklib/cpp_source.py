@@ -11,13 +11,26 @@ that need the whole file (needs="whole": C5p, C18w; and the file-scope half of C
 import difflib
 import os
 import re
+from bisect import bisect_left
+from collections import Counter
 
-from hooklib.output import excerpt
+from hooklib.output import breadcrumb, excerpt
 
 FILE_MAX_BYTES = 2 * 1024 * 1024
+# The line diff is bounded so a hook can never outrun its 10 s timeout (a timed-out hook is an allow).
+# diff_cost() bounds difflib's cost from its structure (per old line, per pair of equal lines, per search),
+# so reorders, repeated lines and a long old side count, which an estimate from the differing lines alone
+# misses; difflib runs itself only while the bound is at most DIFF_EXACT_MAX (measured 20-40 ns per unit,
+# so under about 0.8 s; the timed self-test shapes are the evidence, not a proof).
+# Past it the lines unique on both sides anchor the alignment and only the gaps between anchors are
+# diffed, within the same budget in total; whatever exceeds it counts as changed (an over-report, never
+# a miss). A span past DIFF_SPAN_MAX_LINES (far above the largest file, 11.7k lines) counts as all changed.
+DIFF_EXACT_MAX = 20_000_000
+DIFF_GAP_COST = 200  # the fixed cost charged per gap diffed, so a file of 50,000 tiny gaps stays in budget
+DIFF_SPAN_MAX_LINES = 50_000
 HEADER_EXT = (".h", ".hpp", ".hh", ".inl")
 SOURCE_EXT = (".cpp", ".cc", ".cxx")
-SRC_AREAS = ("client", "server", "shared", "loginserver", "tools")
+SRC_AREAS = ("client", "server", "shared", "loginserver", "tools", "schema")
 SKIP_SEGMENTS = ("/external/", "/reference/", "/working/", "/build/", "/.backups/")
 
 
@@ -192,7 +205,99 @@ NOT_TYPES = {"return", "delete", "throw", "case", "else", "goto", "co_return", "
              "new", "using", "typedef", "friend", "operator", "do", "and", "or", "not"}
 
 
+def diff_cost(old_mid, new_mid):
+    """A bound on difflib's cost for these two line lists, in units of about 20-40 ns. One longest-match
+    search walks every old line and every pair of equal lines, so it costs at most len(old) + pairs, and
+    there are at most 2 * min(n, m) + 1 searches (each finds a block, at most min(n, m) of them, and splits
+    the range in two). It is loose for a clean span with a few far-apart edits (few blocks); that case goes
+    through the anchors in diff_lines(), which do not need difflib over the whole span."""
+    in_old = Counter(old_mid)
+    in_new = Counter(new_mid)
+    pairs = sum(n * in_new[line] for line, n in in_old.items() if line in in_new)
+    return (pairs + len(old_mid)) * (2 * min(len(old_mid), len(new_mid)) + 1)
+
+
+def longest_increasing(values):
+    """Indices of a longest strictly increasing subsequence of `values` (patience sorting, O(n log n))."""
+    tails = []
+    tail_at = []
+    before = [-1] * len(values)
+    for k, value in enumerate(values):
+        p = bisect_left(tails, value)
+        if p == len(tails):
+            tails.append(value)
+            tail_at.append(k)
+        else:
+            tails[p] = value
+            tail_at[p] = k
+        before[k] = tail_at[p - 1] if p else -1
+    out = []
+    k = tail_at[-1] if tail_at else -1
+    while k >= 0:
+        out.append(k)
+        k = before[k]
+    out.reverse()
+    return out
+
+
+def diff_exact(old_mid, new_mid, base, out):
+    for tag, _a1, _a2, b1, b2 in difflib.SequenceMatcher(None, old_mid, new_mid, autojunk=False).get_opcodes():
+        if tag in ("replace", "insert"):
+            out.update(range(base + b1, base + b2))
+
+
+def diff_lines(old_mid, new_mid, base):
+    """The indices (offset by `base`) of the lines of new_mid that an edit adds or replaces. difflib
+    itself while diff_cost() says it is cheap. Otherwise the lines that occur exactly once on each side
+    anchor the alignment (the longest in-order run of them, so a reorder keeps the larger part), and only
+    the gaps between anchors are diffed, within a shared budget of DIFF_EXACT_MAX; a gap past the budget
+    counts as all changed. Always an over-report, never a miss."""
+    out = set()
+    n, m = len(old_mid), len(new_mid)
+    if not m:
+        return out
+    if not n or max(n, m) > DIFF_SPAN_MAX_LINES:
+        out.update(range(base, base + m))
+        return out
+    if diff_cost(old_mid, new_mid) <= DIFF_EXACT_MAX:
+        diff_exact(old_mid, new_mid, base, out)
+        return out
+    in_old = Counter(old_mid)
+    in_new = Counter(new_mid)
+    at_new = {line: j for j, line in enumerate(new_mid) if in_new[line] == 1 and in_old.get(line) == 1}
+    anchors = [(i, at_new[line]) for i, line in enumerate(old_mid) if line in at_new]
+    kept = [anchors[k] for k in longest_increasing([j for _i, j in anchors])]
+    spent = 0
+    prev_i = prev_j = -1
+    for i, j in kept + [(n, m)]:
+        gap_old = old_mid[prev_i + 1:i]
+        gap_new = new_mid[prev_j + 1:j]
+        first = base + prev_j + 1
+        prev_i, prev_j = i, j
+        if not gap_new:
+            continue
+        if not gap_old:
+            out.update(range(first, first + len(gap_new)))
+        elif len(gap_old) == 1 and len(gap_new) == 1:
+            if gap_old[0] != gap_new[0]:
+                out.add(first)
+        else:
+            cost = diff_cost(gap_old, gap_new) + DIFF_GAP_COST
+            if spent + cost <= DIFF_EXACT_MAX:
+                spent += cost
+                diff_exact(gap_old, gap_new, first, out)
+            else:
+                out.update(range(first, first + len(gap_new)))
+    return out
+
+
+LAST_DIFF = []  # [old text, new text, result] of the last call: one hook call diffs the same texts twice
+
+
 def changed_lines(old_text, new_text):
+    """The indices of the new text's lines that an edit adds or replaces (see diff_lines for the bounds)."""
+    if LAST_DIFF and LAST_DIFF[0] == old_text and LAST_DIFF[1] == new_text:
+        return set(LAST_DIFF[2])
     old = old_text.replace("\r\n", "\n").split("\n")
     new = new_text.replace("\r\n", "\n").split("\n")
     # an edit is local: diff only the span between the common head and tail
@@ -203,13 +308,9 @@ def changed_lines(old_text, new_text):
     tail = 0
     while tail < limit - head and old[-1 - tail] == new[-1 - tail]:
         tail += 1
-    old_mid = old[head:len(old) - tail]
-    new_mid = new[head:len(new) - tail]
-    out = set()
-    for tag, _a1, _a2, b1, b2 in difflib.SequenceMatcher(None, old_mid, new_mid, autojunk=False).get_opcodes():
-        if tag in ("replace", "insert"):
-            out.update(range(head + b1, head + b2))
-    return out
+    result = diff_lines(old[head:len(old) - tail], new[head:len(new) - tail], head)
+    LAST_DIFF[:] = [old_text, new_text, result]
+    return set(result)
 
 
 def read_file(path):
@@ -271,7 +372,8 @@ def evaluate(src):
             continue
         try:
             found = fn(src)
-        except Exception:
+        except Exception as exc:
+            breadcrumb("cpp_source.rule_" + rid, "evaluate", exc)
             continue
         if found:
             seen = set()

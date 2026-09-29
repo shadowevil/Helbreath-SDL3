@@ -1,6 +1,6 @@
 # Moving the world server's database work off the game loop - design
 
-Status: P0-P2 BUILT 2026-09-29 (P2 result under its phase); P3 next. User decisions in sect. 7. Follows the MySQL switch
+Status: P0-P3 BUILT 2026-09-29 (results under their phases); P3 follow-up (loss window, recheck reader) next. User decisions in sect. 7. Follows the MySQL switch
 (`mysql_transition.md` P4); the user, on the P4 perf gate: "Then we should probably move it off of the game loop".
 
 Server agent, 2026-09-29. Design only: nothing in the tree was changed. Line numbers are from the working
@@ -464,6 +464,17 @@ with the last acknowledged state (no duplicates, loss inside the window); load_m
 write load (suggestion for the PM: a load_probe phase that sends inventory moves, since walking writes
 nothing).
 
+P3 result (2026-09-29): built (`src/server/persistence_player.*`); every player write is an atomic worker unit,
+shop gold + item in one; ids from MAX+1 (`row_id_sequence`); durability a 5 s dirty snapshot; usage counts and
+the buy-back pool in memory from world enter (pulled from P4); preload/presence barriers behind the character's
+queued writes. Crash tests (own pair, raw-wire shop spam, seeded fixture gold): kill -9 at ~230/s matched ack
+3311/3340 exactly (98.5 ms lost), at ~310/s matched 10330/10340 (29.5 ms); no duplicate ids, restart numbered
+MAX+1. Loss window measured - see sect. 7 "Loss window". Load p4off_p3 is slower than p4off_p2 (Debug 100 walk
+p50 658 vs 45 ms; Release 100 walk CPU 45.6 vs 33.6%) but the probe floor also doubled and the probe was rebuilt
+between the runs - unattributed until a same-session A/B (`load_measure -WorldExe/-LoginExe`). Fixed on the
+way: a second enter of an in-world character (item duplication) is refused; repair no longer reads a removed
+item. The live client checklist is the test agent's.
+
 **P4 - reads off the tick (server).** Async preload that loads the whole character into the reservation; the
 world enter reads nothing; buy-back pool in memory. Verify: `handoff_verify`; load_measure LOGIN phase time
 at 100/250/500; test agent relog and shop view.
@@ -498,3 +509,5 @@ User decisions (2026-09-29):
 - C1 (user, 2026-09-29): **two owned connections, no pool** - the tick thread and the worker each keep one connection for life, kept alive with Schemata's documented single-connection pattern (`is_alive()` ping, then reopen with the same options; `mysql.h`), so each keeps its statement cache. `ConnectionPool` is for connections shared between threads (user: "ConnectionPool just allows for multiple threads to write concurrently"), and its return path resets the session, dropping prepared statements.
 - C2 (user, 2026-09-29): the statement cache is Schemata's - requirement R27 (bounded, idle expiry, reset-aware), with R26 (no `COM_STMT_RESET` round trip); the facade builds none.
 - C3/C4 (user, 2026-09-29): multi-row insert and upsert are Schemata's - requirement R28; until it ships the worker groups single-row statements in one transaction (the measured 4-8x), and the multi-row 4-18x waits.
+- Loss window (user, 2026-09-29, on the P3 measurement: default 20 ms linger / 500 cap gave p50 53 / p99 166 / max 241 ms at ~250-300 actions/s, over Q1's ~50 ms): build the linger measured from the OLDEST queued unit (not restarted per batch) with a 100-statement cap, measure it beside linger 0 / cap 100, then the user picks the default.
+- Cache recheck (user, 2026-09-29): the recheck read gets its OWN reader connection, a third per world, so it never queues behind writes (every 160-240 ms max above was a 50-110 ms Debug recheck read on the FIFO worker). This widens C1's "two owned connections" to three; R6 (`max_connections`) notes the cost.

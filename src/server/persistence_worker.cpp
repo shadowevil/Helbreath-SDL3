@@ -374,6 +374,9 @@ namespace hb::server
 	{
 		m_failed_kind = hb::shared::db::failure_kind::none;
 		m_refused_in_batch = 0;
+#ifdef DEF_CLAUDE_TESTING
+		m_batch_began = std::chrono::steady_clock::now();
+#endif
 		if (!m_backend->begin())
 		{
 			const hb::shared::db::failure_kind kind = m_backend->last_failure().kind;
@@ -410,6 +413,9 @@ namespace hb::server
 				++m_refused_in_batch;
 			}
 		}
+#ifdef DEF_CLAUDE_TESTING
+		m_commit_began = std::chrono::steady_clock::now();
+#endif
 		if (!m_backend->commit())
 		{
 			const hb::shared::db::failure_kind kind = m_backend->last_failure().kind;
@@ -458,6 +464,16 @@ namespace hb::server
 		const bool last_complete = last.first_op + last.op_count >= last_size;
 		const std::size_t complete_items = last.item + (last_complete ? 1 : 0);
 		const auto now = std::chrono::steady_clock::now();
+#ifdef DEF_CLAUDE_TESTING
+		// Queued -> committed is the window a crash can lose: the reply went out when the unit was queued.
+		using milliseconds_double = std::chrono::duration<double, std::milli>;
+		log::debug("persistence: batch {} statement(s) in {} unit(s) - executed {:.2f} ms, committed {:.2f} ms; "
+		           "queued -> committed {:.1f} ms oldest, {:.1f} ms newest",
+		           landed, batch.size(), milliseconds_double(m_commit_began - m_batch_began).count(),
+		           milliseconds_double(now - m_commit_began).count(),
+		           milliseconds_double(now - m_local[batch.front().item].enqueued_at).count(),
+		           milliseconds_double(now - m_local[last.item].enqueued_at).count());
+#endif
 		for (std::size_t done = 0; done < complete_items; ++done)
 		{
 			const queued_item& item = m_local.front();

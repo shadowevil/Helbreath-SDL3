@@ -122,6 +122,8 @@ Messages are a working channel, never a record: anything that must survive the t
   workarounds: a database feature Schemata does not have yet (a statement cache, multi-row or upsert DML, ...) is a
   requirement, never something our facade builds for itself, however small. Our layer composes what Schemata
   ships; when in doubt, ask the PM before building. (Applied the same day: R27 statement cache, R28 bulk/upsert DML.)
+  Hook rules `S1q` (new SQL text in a literal) and `S1n` (native client calls) log such writes in the database
+  layer, log-only for good; the PM reads their hits for Schemata reports (`.claude/hooks/RULES.md` sect. 27).
 - **Every Schemata gap gets a report for the Schemata agent** (user rule, 2026-09-29: "Whenever we hit a gap with the
   Schemata library, we should build a report to send to the agent"). Report the gap to the PM with the measured
   failure, the verbatim error, the version, and what you read (docs, or SOURCE - reading source is itself a

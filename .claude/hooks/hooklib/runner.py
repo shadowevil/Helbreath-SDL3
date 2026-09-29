@@ -25,16 +25,32 @@ def modules_for(tool, actions_for_tool, rule_modules):
     return seen
 
 
+def isolated(mod, phase, event):
+    """mod.<phase>(event), or [] when the module has none or it raises: one module's error yields no
+    findings from that module and never stops the others (an enforced deny must survive a broken
+    log-only rule). A raise leaves one breadcrumb row in the hits log."""
+    fn = getattr(mod, phase, None)
+    try:
+        return fn(event) if fn else []
+    except Exception as exc:
+        output.breadcrumb(mod, phase, exc, event)
+        return []
+
+
 def run(event, modules):
     """[(module, tool_hits, shell_hits), ...] for every selected module, hit or not."""
-    results = []
-    for mod in modules:
-        evaluate_tool = getattr(mod, "evaluate_tool", None)
-        evaluate_shell = getattr(mod, "evaluate_shell", None)
-        tool_hits = evaluate_tool(event) if evaluate_tool else []
-        shell_hits = evaluate_shell(event) if evaluate_shell else []
-        results.append((mod, tool_hits, shell_hits))
-    return results
+    return [(mod, isolated(mod, "evaluate_tool", event), isolated(mod, "evaluate_shell", event)) for mod in modules]
+
+
+def decide_all(event, hit):
+    """One deny merging every hit module's verdict; a module whose decide() raises is skipped."""
+    verdicts = []
+    for mod, th, sh in hit:
+        try:
+            verdicts.append(mod.decide(event, th, sh))
+        except Exception as exc:
+            output.breadcrumb(mod, "decide", exc, event)
+    return output.combine_deny(*verdicts)
 
 
 def main(actions_for_tool, rule_modules):
@@ -49,14 +65,14 @@ def main(actions_for_tool, rule_modules):
         for mod, th, sh in hit:
             try:
                 rows.extend(mod.log_rows(event, th, sh, ms))
-            except Exception:
-                pass
+            except Exception as exc:
+                output.breadcrumb(mod, "log_rows", exc, event)
         if rows:
             try:
                 output.append_rows(rows)
             except Exception:
                 pass
-        verdict = output.combine_deny(*[mod.decide(event, th, sh) for mod, th, sh in hit])
+        verdict = decide_all(event, hit)
         if verdict is not None:
             output.print_verdict(verdict)
     except Exception:

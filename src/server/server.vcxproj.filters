@@ -43,6 +43,9 @@
     <ClCompile Include="persistence_backend.cpp">
       <Filter>engine</Filter>
     </ClCompile>
+    <ClCompile Include="persistence_player.cpp">
+      <Filter>engine</Filter>
+    </ClCompile>
     <ClCompile Include="persistence_worker.cpp">
       <Filter>engine</Filter>
     </ClCompile>
@@ -109,6 +112,9 @@
       <Filter>engine</Filter>
     </ClInclude>
     <ClInclude Include="persistence_backend.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="persistence_player.h">
       <Filter>engine</Filter>
     </ClInclude>
     <ClInclude Include="persistence_unit.h">

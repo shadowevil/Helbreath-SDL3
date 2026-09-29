@@ -15,9 +15,10 @@ def main():
     from rules.dispatch import w5_agent_spawns_agent
     from rules.execute import w1_dev_servers
     from rules.write import cpp
+    from rules.write import s1_schemata_gap
     from rules.write import w3_outside_root
 
-    modules = (cpp, w1_dev_servers, w2_literal_delete_paths, w3_outside_root, w5_agent_spawns_agent)
+    modules = (cpp, w1_dev_servers, w2_literal_delete_paths, w3_outside_root, w5_agent_spawns_agent, s1_schemata_gap)
     n_cases = 0
     failures = []
     for mod in modules:
@@ -46,6 +47,60 @@ def main():
     combo_reason = (combined or {}).get("hookSpecificOutput", {}).get("permissionDecisionReason", "")
     if "C18s" not in combo_reason or "W3" not in combo_reason:
         failures.append("combine_deny did not merge a std-rules deny with a W3 (tool) deny")
+    # one module's error never drops another's enforced deny: a module that raises in evaluate, and one
+    # whose hit raises in decide, sit beside W3 and the W3 deny still comes out; each raise leaves one
+    # ASCII breadcrumb row (module, phase, exception type) in a temporary hits log, and a breadcrumb that
+    # cannot be written raises nothing
+    import json
+    import os
+    import tempfile
+    import types
+    from hooklib import output, runner
+
+    def boom(_event, *_rest):
+        raise RuntimeError("secret detail")
+    broken = types.SimpleNamespace(__name__="rules.x.broken", evaluate_tool=boom, evaluate_shell=boom, decide=boom,
+                                   log_rows=boom, MSG={})
+    half = types.SimpleNamespace(__name__="rules.x.half", evaluate_tool=lambda _e: [("hit",)], decide=boom,
+                                 log_rows=boom, MSG={})
+    real_path = output.HITS_PATH
+    n_cases += 6
+    with tempfile.TemporaryDirectory(prefix="isolation_selftest_") as tmp:
+        output.HITS_PATH = os.path.join(tmp, "hooks", "hits.jsonl")
+        try:
+            results = runner.run(ev8, [broken, half, w3_outside_root])
+            if results[0][1:] != ([], []):
+                failures.append("runner.run kept the findings of a module that raised")
+            isolated_reason = ((runner.decide_all(ev8, [(m, th, sh) for m, th, sh in results if th or sh]) or {})
+                               .get("hookSpecificOutput", {}).get("permissionDecisionReason", ""))
+            if "W3" not in isolated_reason:
+                failures.append("a module that raised dropped the enforced W3 deny")
+            if runner.decide_all(ev8, [(broken, [("hit",)], [])]) is not None:
+                failures.append("decide_all denied on a module whose decide raised")
+            try:
+                with open(output.HITS_PATH, encoding="ascii") as fh:
+                    crumbs = [json.loads(line) for line in fh.read().splitlines()]
+            except OSError:
+                crumbs = []
+            samples = [c["sample"][0] for c in crumbs if c.get("rule") == "hook-error"]
+            if not (any(x.startswith("rules.x.broken evaluate_tool RuntimeError") for x in samples)
+                    and any(x.startswith("rules.x.broken evaluate_shell RuntimeError") for x in samples)
+                    and any(x.startswith("rules.x.broken decide RuntimeError") for x in samples)):
+                failures.append("no breadcrumb for a raising module: %r" % (samples,))
+            if any("secret detail" in json.dumps(c) for c in crumbs):
+                failures.append("a breadcrumb carried the exception message")
+            # a breadcrumb that cannot be written (the log path is under a plain file) raises nothing
+            blocker = os.path.join(tmp, "blocker")
+            with open(blocker, "w", encoding="ascii") as fh:
+                fh.write("x")
+            output.HITS_PATH = os.path.join(blocker, "hooks", "hits.jsonl")
+            try:
+                output.breadcrumb(broken, "evaluate_tool", RuntimeError("x"), ev8)
+                runner.run(ev8, [broken])
+            except Exception as exc:
+                failures.append("a breadcrumb raised: %r" % (exc,))
+        finally:
+            output.HITS_PATH = real_path
     # rules: the C++ ids plus W1, W2 and W3 - the figure the monolith printed (W5 was never in it)
     print("self-test: %d cases, %d rules, %d failure(s)" % (n_cases, len(cpp.rule_ids()) + 3, len(failures)))
     for f in failures:

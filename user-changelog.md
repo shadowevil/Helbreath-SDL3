@@ -6,6 +6,8 @@
 - The character list no longer stays empty when the game's content is set up from scratch.
 - The game no longer stutters every 30 seconds, or every 4 minutes when the world saves, because saving now happens in the background.
 - The server is ready for players almost immediately after it starts, instead of pausing several seconds to set up the world's monsters.
+- The same character can no longer be logged in twice at once, which could duplicate its items.
+- A shop purchase, sale, buy-back, repair or spell purchase now always takes the gold and gives the item together, never just one of the two.
 
 **Changed**
 - A character can no longer be deleted while it is still in the game world, or while the game world cannot be reached.

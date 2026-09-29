@@ -10,6 +10,8 @@ HOOKS_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(os.path.dirname(HOOKS_DIR))
 HITS_PATH = os.path.join(REPO, "build", "hooks", "hits.jsonl")
 LOG_MAX_BYTES = 5 * 1024 * 1024
+BREADCRUMB_TAIL_BYTES = 16 * 1024  # how much of the log's end is checked for repeats of a breadcrumb
+BREADCRUMB_REPEAT_MAX = 5  # identical breadcrumbs kept in that tail; a rule that raises on every call stops growing the log
 SAMPLE_MAX = 3
 EXCERPT_MAX = 160
 
@@ -31,6 +33,41 @@ def append_rows(rows):
     with open(HITS_PATH, "a", encoding="ascii", newline="\n") as fh:
         for row in rows:
             fh.write(json.dumps(row, ensure_ascii=True) + "\n")
+
+
+def breadcrumb_repeats(sample):
+    """How many breadcrumb rows with this sample sit in the last BREADCRUMB_TAIL_BYTES of the log."""
+    try:
+        with open(HITS_PATH, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            fh.seek(max(0, fh.tell() - BREADCRUMB_TAIL_BYTES))
+            tail = fh.read().decode("ascii", "replace")
+    except OSError:
+        return 0
+    needle = json.dumps([sample], ensure_ascii=True)
+    return sum(1 for line in tail.splitlines() if '"rule": "hook-error"' in line and needle in line)
+
+
+def breadcrumb(module, phase, exc, event=None):
+    """One ASCII row in the hits log when a rule module raised and was skipped: the module (a module
+    object or a name), the phase (evaluate_tool, decide, evaluate, ...) and the exception TYPE, never its
+    message. A row identical to BREADCRUMB_REPEAT_MAX others in the log's tail is dropped, so a rule that
+    raises on every call cannot flood the log. Never raises: a breadcrumb cannot fail a hook."""
+    try:
+        name = module if isinstance(module, str) else str(getattr(module, "__name__", None) or type(module).__name__)
+        sample = excerpt("%s %s %s" % (name, phase, type(exc).__name__))
+        if breadcrumb_repeats(sample) >= BREADCRUMB_REPEAT_MAX:
+            return
+        event = event if isinstance(event, dict) else {}
+        append_rows([{
+            "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "mode": "error", "rule": "hook-error",
+            "tool": event.get("tool_name"), "file": None, "whole": None, "n": 1, "lines": [],
+            "sample": [sample],
+            "session": event.get("session_id"), "agent": event.get("agent_id"), "ms": 0,
+            "msg": "a rule module raised and was skipped; its findings and verdict for this call are lost",
+        }])
+    except Exception:
+        pass
 
 
 def deny(reason):

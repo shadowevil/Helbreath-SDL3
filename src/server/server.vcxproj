@@ -59,6 +59,7 @@
     <ClCompile Include="map_service.cpp" />
     <ClCompile Include="pending_entries.cpp" />
     <ClCompile Include="persistence_backend.cpp" />
+    <ClCompile Include="persistence_player.cpp" />
     <ClCompile Include="persistence_worker.cpp" />
     <ClCompile Include="reference_sweep.cpp" />
     <ClCompile Include="schema_identity.cpp" />
@@ -83,6 +84,7 @@
     <ClInclude Include="pending_entries.h" />
     <ClInclude Include="persistence.h" />
     <ClInclude Include="persistence_backend.h" />
+    <ClInclude Include="persistence_player.h" />
     <ClInclude Include="persistence_unit.h" />
     <ClInclude Include="persistence_worker.h" />
     <ClInclude Include="reference_sweep.h" />

@@ -25,6 +25,8 @@
 #include "shared/util/self_test.h"
 #include "shared/util/version.h"
 
+#include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -335,6 +337,8 @@ namespace hb::server
 			check(world_runtime::self_test_ground_item_windows(), "ground item whole-second windows and load clamp");
 			// db_off_tick P2: the write-behind worker's ordering, batching, replay, refusal and drain rules.
 			check(persistence_worker::self_test_queue(), "persistence worker queue, batching and failure policy");
+			check(world_runtime::self_test_player_write_units(),
+			      "write-behind player units: ids, atomic money units, replay, barrier, dirty snapshots");
 
 			// The three models must stay MySQL-ready (plan P3): each message is one reason validate(mysql) refused.
 			const std::vector<std::string> mysql_problems = hb::shared::schema::mysql_model_problems();
@@ -509,8 +513,21 @@ namespace hb::server
 
 		// The write-behind worker (db_off_tick P2): its own connection, opened on its own thread once the main
 		// connection has ensured all three schemas. Declared before the runtime so it outlives it.
+		persistence_settings worker_settings{};
+#ifdef DEF_CLAUDE_TESTING
+		// Measurement only: a Debug world may override the batching knobs to time the crash window.
+		if (const auto tuning = config.find("claude_testing_persistence"); tuning != config.end())
+		{
+			worker_settings.flush_linger = std::chrono::milliseconds{
+				tuning->value("flush_linger_ms", static_cast<std::int64_t>(worker_settings.flush_linger.count()))};
+			worker_settings.max_ops_per_transaction =
+				tuning->value("max_ops_per_transaction", worker_settings.max_ops_per_transaction);
+			log::warning("persistence: TESTING override - linger {} ms, up to {} statement(s) per transaction",
+			             worker_settings.flush_linger.count(), worker_settings.max_ops_per_transaction);
+		}
+#endif
 		persistence_worker persistence(std::make_unique<mysql_persistence_backend>(*database_settings),
-		                               persistence_settings{});
+		                               worker_settings);
 		if (!persistence.start())
 		{
 			return 1;

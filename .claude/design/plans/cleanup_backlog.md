@@ -331,11 +331,11 @@ dirs, and a leading-block `-- release:`. All three are clean today.
 another port is **unreachable by any client**, and the only stack a client can reach is the live pair.
 This is why the invisibility chase-break shipped `unverified` at the behavioural level.
 
-### 5f. `dev_servers.ps1` kills every world/login server by name (2026-09-29)
+### 5f. RESOLVED 2026-09-29 - `dev_servers.ps1` killed every world/login server by name
 
 `src/tools/scripts/dev_servers.ps1:125-127` stops ALL `worldserver`/`loginserver` processes at startup, so a
 restart kills an agent's throwaway `*_verify.ps1` instances on other ports mid-run (the PM held a restart for
-this during db_off_tick P2). Fix: stop only processes whose `Path` is under `bin/server`. PM tooling.
+this during db_off_tick P2). Fixed: it now stops only processes whose `Path` is `bin/server\<name>.exe`.
 
 ### 5g. Agent-bridge gaps seen by the test agent (2026-09-29, db_off_tick P2 verification)
 

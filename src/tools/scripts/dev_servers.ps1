@@ -107,8 +107,9 @@ Assert-MySqlReachable
 #      own pid in supervisor.pid; on startup we read any prior pid and, if it is still a live
 #      PowerShell host (a PID-reuse guard so we never kill an unrelated process that inherited the
 #      number), force-close it so this instance becomes the sole owner.
-#   2. the SERVERS: stop any worldserver/loginserver still running - an orphaned set left by a
-#      supervisor that already exited, or the ones the rival we just killed had spawned.
+#   2. the SERVERS: stop any worldserver/loginserver still running FROM bin/server - an orphaned set
+#      left by a supervisor that already exited, or the ones the rival we just killed had spawned.
+#      Servers running from anywhere else (the *_verify.ps1 throwaway instances) are left alone.
 if (Test-Path $pidFile) {
 	$priorPid = 0
 	$raw = (Get-Content $pidFile -Raw -ErrorAction SilentlyContinue)
@@ -123,7 +124,10 @@ if (Test-Path $pidFile) {
 Set-Content -Path $pidFile -Value $PID -Encoding ascii
 
 foreach ($name in 'worldserver', 'loginserver') {
-	Get-Process -Name $name -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+	$ours = Join-Path $serverDir "$name.exe"
+	Get-Process -Name $name -ErrorAction SilentlyContinue |
+		Where-Object { $_.Path -and ($_.Path -ieq $ours) } |
+		Stop-Process -Force -ErrorAction SilentlyContinue
 }
 Start-Sleep -Milliseconds 500
 

@@ -198,6 +198,11 @@ namespace hb::server
 		std::uint64_t m_dropped_ops = 0;
 		std::uint64_t m_transactions = 0;
 		std::uint64_t m_read_jobs = 0;
+#ifdef DEF_CLAUDE_TESTING
+		// Batch timing for the per-transaction debug line (the crash window measurement).
+		std::chrono::steady_clock::time_point m_batch_began{};
+		std::chrono::steady_clock::time_point m_commit_began{};
+#endif
 
 		// --- tick thread only ---
 		std::vector<queued_item> m_outgoing;

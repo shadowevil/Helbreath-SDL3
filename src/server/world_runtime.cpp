@@ -159,6 +159,11 @@ namespace hb::server
 		}
 	}
 
+	world_runtime::~world_runtime()
+	{
+		m_persistence.stop_and_drain();
+	}
+
 	std::size_t world_runtime::population() const
 	{
 		std::size_t entered = 0;
@@ -214,6 +219,15 @@ namespace hb::server
 			log::warning("preload rejected: character {} not owned by account {}", request.character_id,
 			             request.account_id);
 			response.result = preload_result::character_not_found;
+			return response;
+		}
+		// One session per character: a second would load the same items beside the first's live copy, and both
+		// could then drop them (duplication). The old session must close before the character enters again.
+		if (find_session_by_character(static_cast<std::int64_t>(request.character_id)) != nullptr)
+		{
+			log::warning("preload refused for character {}: it is still in the world on another session",
+			             request.character_id);
+			response.result = preload_result::server_error;
 			return response;
 		}
 
@@ -286,6 +300,7 @@ namespace hb::server
 			}
 			m_peers.push_back(peer_session{hb::shared::net::connection(std::move(incoming))});
 			m_peers.back().accepted_at_seconds = now;
+			m_peers.back().link_id = m_next_link_id++;
 			log::info("login link connected ({} active), awaiting its hb_schema hello", m_peers.size());
 		}
 	}
@@ -321,8 +336,7 @@ namespace hb::server
 		return true;
 	}
 
-	void world_runtime::dispatch_peer(hb::shared::net::connection& peer,
-	                                  const hb::shared::net::message& received, double now)
+	void world_runtime::dispatch_peer(peer_session& peer, const hb::shared::net::message& received)
 	{
 		using namespace hb::shared::net;
 
@@ -334,7 +348,7 @@ namespace hb::server
 		switch (*id)
 		{
 		case message_id::preload_request:
-			route_preload_request(peer, received, now);
+			route_preload_request(peer, received);
 			break;
 		case message_id::preload_cancel:
 			route_preload_cancel(received);
@@ -348,8 +362,7 @@ namespace hb::server
 		}
 	}
 
-	void world_runtime::route_preload_request(hb::shared::net::connection& peer,
-	                                          const hb::shared::net::message& received, double now)
+	void world_runtime::route_preload_request(peer_session& peer, const hb::shared::net::message& received)
 	{
 		const auto request = hb::shared::net::preload_request::deserialize(received);
 		if (!request.has_value())
@@ -357,7 +370,59 @@ namespace hb::server
 			log::warning("malformed preload_request - ignored");
 			return;
 		}
-		peer.queue_message(handle_preload(*request, now).serialize());
+		if (!m_persistence.admits_new_logins())
+		{
+			// Refused now: a barrier behind a stalled queue would only run out the login server's timeout.
+			peer.conn.queue_message(handle_preload(*request, monotonic_seconds()).serialize());
+			return;
+		}
+		defer_preload(peer.link_id, *request);
+	}
+
+	void world_runtime::defer_preload(std::uint64_t link_id, const hb::shared::net::preload_request& request)
+	{
+		// The barrier: a relog's logout save was queued before this, so the character's rows are current once
+		// the completion runs (sect. 4.5). handle_preload itself still reads on the tick until P4.
+		const std::uint64_t barrier_serial = ++m_write_serial;
+		m_deferred_preloads.insert(request.ticket);
+		m_persistence.enqueue(read_job{
+			std::string(job_preload_barrier),
+			[this, link_id, request, barrier_serial](hb::shared::db::connection&) -> persistence_completion
+			{
+				// `this` is only copied into the completion, which runs on the tick (R5).
+				return [this, link_id, request, barrier_serial] { answer_preload(link_id, request, barrier_serial); };
+			}});
+	}
+
+	void world_runtime::answer_preload(std::uint64_t link_id, const hb::shared::net::preload_request& request,
+	                                   std::uint64_t barrier_serial)
+	{
+		if (m_deferred_preloads.erase(request.ticket) == 0)
+		{
+			log::info("preload [ticket {}] cancelled while its barrier was queued - nothing reserved", request.ticket);
+			return;
+		}
+		hb::shared::net::connection* peer = find_peer(link_id);
+		if (peer == nullptr)
+		{
+			log::warning("preload [ticket {}] dropped: its login link closed while the barrier was queued",
+			             request.ticket);
+			return;
+		}
+		hb::shared::net::preload_response response;
+		if (written_since(static_cast<std::int64_t>(request.character_id), barrier_serial))
+		{
+			// It played and left again behind the barrier, so those rows may still be in flight.
+			log::warning("preload refused for character {}: written again while its barrier was queued",
+			             request.character_id);
+			response.ticket = request.ticket;
+			response.result = hb::shared::net::preload_result::server_error;
+		}
+		else
+		{
+			response = handle_preload(request, monotonic_seconds());
+		}
+		peer->queue_message(response.serialize());
 	}
 
 	void world_runtime::route_preload_cancel(const hb::shared::net::message& received)
@@ -369,11 +434,11 @@ namespace hb::server
 			return;
 		}
 		m_pending.cancel(request->ticket);
+		m_deferred_preloads.erase(request->ticket);
 		log::info("preload cancelled [ticket {}]", request->ticket);
 	}
 
-	void world_runtime::route_presence_request(hb::shared::net::connection& peer,
-	                                           const hb::shared::net::message& received)
+	void world_runtime::route_presence_request(peer_session& peer, const hb::shared::net::message& received)
 	{
 		const auto request = hb::shared::net::character_presence_request::deserialize(received);
 		if (!request.has_value())
@@ -382,7 +447,84 @@ namespace hb::server
 			log::warning("malformed character_presence_request - ignored");
 			return;
 		}
-		peer.queue_message(handle_character_presence(*request).serialize());
+		const hb::shared::net::character_presence_response immediate = handle_character_presence(*request);
+		if (immediate.presence != hb::shared::net::character_presence::absent)
+		{
+			peer.conn.queue_message(immediate.serialize()); // a refusal cannot be stale
+			return;
+		}
+		defer_presence(peer.link_id, *request);
+	}
+
+	void world_runtime::defer_presence(std::uint64_t link_id,
+	                                   const hb::shared::net::character_presence_request& request)
+	{
+		// "Absent" lets the login server delete, so it is said only once every unit of the character queued before
+		// the question has landed (sect. 4.5): a unit landing after the delete would meet the keys.
+		const std::uint64_t barrier_serial = ++m_write_serial;
+		m_persistence.enqueue(read_job{
+			std::string(job_presence_barrier),
+			[this, link_id, request, barrier_serial](hb::shared::db::connection&) -> persistence_completion
+			{
+				// `this` is only copied into the completion, which runs on the tick (R5).
+				return [this, link_id, request, barrier_serial] { answer_presence(link_id, request, barrier_serial); };
+			}});
+	}
+
+	void world_runtime::answer_presence(std::uint64_t link_id,
+	                                    const hb::shared::net::character_presence_request& request,
+	                                    std::uint64_t barrier_serial)
+	{
+		const auto character_id = static_cast<std::int64_t>(request.character_id);
+		hb::shared::net::character_presence_response response;
+		response.query_id = request.query_id;
+		response.presence = settled_presence(find_session_by_character(character_id) != nullptr,
+		                                     m_pending.has_character(character_id),
+		                                     written_since(character_id, barrier_serial));
+		if (response.presence == hb::shared::net::character_presence::absent)
+		{
+			m_character_last_write.erase(character_id); // settled: nothing of it is in flight
+		}
+		log::info("presence: character {} (account {}) is {} after its barrier [query {}]", request.character_id,
+		          request.account_id,
+		          response.presence == hb::shared::net::character_presence::absent ? "absent" : "back in play",
+		          request.query_id);
+		hb::shared::net::connection* peer = find_peer(link_id);
+		if (peer == nullptr)
+		{
+			return; // the login server's own timeout refuses the delete
+		}
+		peer->queue_message(response.serialize());
+	}
+
+	hb::shared::net::character_presence world_runtime::settled_presence(bool entered_session,
+	                                                                    bool pending_reservation,
+	                                                                    bool written_after_barrier)
+	{
+		// Written behind the barrier means it came back and left again: its latest rows may be in flight.
+		if (written_after_barrier)
+		{
+			return hb::shared::net::character_presence::in_world;
+		}
+		return presence_verdict(entered_session, pending_reservation);
+	}
+
+	bool world_runtime::written_since(std::int64_t character_id, std::uint64_t barrier_serial) const
+	{
+		const auto found = m_character_last_write.find(character_id);
+		return found != m_character_last_write.end() && found->second > barrier_serial;
+	}
+
+	hb::shared::net::connection* world_runtime::find_peer(std::uint64_t link_id)
+	{
+		for (peer_session& peer : m_peers)
+		{
+			if (peer.link_id == link_id && peer.verified)
+			{
+				return &peer.conn;
+			}
+		}
+		return nullptr;
 	}
 
 	hb::shared::net::character_presence world_runtime::presence_verdict(bool entered_session, bool pending_reservation)
@@ -424,7 +566,7 @@ namespace hb::server
 			{
 				if (peer->verified)
 				{
-					dispatch_peer(peer->conn, incoming, now);
+					dispatch_peer(*peer, incoming);
 				}
 				else if (!verify_peer(*peer, incoming))
 				{
@@ -632,9 +774,15 @@ namespace hb::server
 		// Owned items, held as the ready-to-send wire shape. An unknown item_id stays in the database but is not
 		// served (the cross-db reference contract).
 		session.inventory.clear();
+		session.item_usage_counts.clear();
+		session.worn_item_guids.clear();
+		// The load's own repairs (a NULL durability made concrete, a broken piece taken off), queued write-behind.
+		write_unit fixups = atomic_unit(unit_enter_fixup);
+		const std::int64_t fixup_stamp = unix_time::to_db(unix_time::now_unix_seconds());
 		for (const auto& item_row : m_player.select(
 		         "player_items",
-		         {"guid", "item_id", "quantity", "location", "pos_x", "pos_y", "pos_z", "current_durability"},
+		         {"guid", "item_id", "quantity", "location", "pos_x", "pos_y", "pos_z", "current_durability",
+		          "usage_count"},
 		         {{"character_id", claimed->character_id}}))
 		{
 			const int item_id = static_cast<int>(as_int64(item_row.at("item_id")));
@@ -663,8 +811,8 @@ namespace hb::server
 			}
 			else
 			{
-				m_player.update("player_items", {{"current_durability", static_cast<std::int64_t>(durability)}},
-				                {{"guid", static_cast<std::int64_t>(item.guid)}});
+				fixups.ops.push_back(
+					item_row_update(item.guid, {{"current_durability", static_cast<std::int64_t>(durability)}}));
 			}
 			durability = std::clamp(durability, 0, def->max_durability);
 			item.current_durability = static_cast<std::uint16_t>(durability);
@@ -674,23 +822,29 @@ namespace hb::server
 			if (item.location == location_equipped && item.max_durability > 0 && item.current_durability == 0)
 			{
 				item.location = location_inventory;
-				m_player.update("player_items",
-				                {{"location", static_cast<std::int64_t>(location_inventory)},
-				                 {"last_updated", unix_time::to_db(unix_time::now_unix_seconds())}},
-				                {{"guid", static_cast<std::int64_t>(item.guid)}});
+				fixups.ops.push_back(item_row_update(
+					item.guid,
+					{{"location", static_cast<std::int64_t>(location_inventory)}, {"last_updated", fixup_stamp}}));
 				log::info("durability: character {} entered wearing BROKEN item guid {} - auto-unequipped on "
 				          "load (a broken item is never worn)",
 				          claimed->character_id, item.guid);
 			}
+			const int usage_count = static_cast<int>(as_int64(item_row.at("usage_count")));
+			if (usage_count != 0)
+			{
+				session.item_usage_counts[item.guid] = usage_count;
+			}
 			session.inventory.push_back(item);
 		}
 		log::info("inventory: character {} loaded {} item(s)", claimed->character_id, session.inventory.size());
+		load_buyback_pool(session);
 
 		// The spell book (spells.md 4.14). Statuses are never persisted, so a relog sheds them, as in 1999.
 		session.statuses.clear();
 		session.cast_armed = false;
 		session.cast_released = false;
-		load_character_spells(session);
+		load_character_spells(session, fixups);
+		enqueue_player_unit(session.character_id, std::move(fixups));
 
 		response.result = world_enter_result::ok;
 		response.object_id = object_id;
@@ -1906,11 +2060,11 @@ namespace hb::server
 		}
 	}
 
-	void world_runtime::save_player(const client_session& session)
+	std::size_t world_runtime::save_player(client_session& session)
 	{
 		if (!session.entered || session.character_id == 0)
 		{
-			return;
+			return 0;
 		}
 		// Death is never persisted (user rule): a dead player saves the state they revive into, full hp at home.
 		std::string save_map = session.map_name;
@@ -1932,45 +2086,57 @@ namespace hb::server
 			}
 			// An unresolvable home saves full hp at the current tile: still a live state.
 		}
+		// One atomic unit: position, pools, identity and stats land together, with the wear worn since the last
+		// flush, so a crash never restores a position from one moment and pools from another.
+		write_unit unit = atomic_unit(unit_player_save);
 		// A session's map always came from the catalog, so a miss is a fault: the position stays as last saved.
 		const std::optional<std::int64_t> save_map_id = m_maps.id_of(save_map);
-		std::int64_t affected = -1;
 		if (save_map_id.has_value())
 		{
-			affected = m_player.update("character_position",
-			                           {{"map_id", *save_map_id},
-			                            {"x", static_cast<std::int64_t>(save_x)},
-			                            {"y", static_cast<std::int64_t>(save_y)},
-			                            {"direction", static_cast<std::int64_t>(save_dir)}},
-			                           {{"character_id", session.character_id}});
+			unit.ops.push_back(position_row_update(session.character_id,
+			                                       {{"map_id", *save_map_id},
+			                                        {"x", static_cast<std::int64_t>(save_x)},
+			                                        {"y", static_cast<std::int64_t>(save_y)},
+			                                        {"direction", static_cast<std::int64_t>(save_dir)}}));
 		}
 		else
 		{
 			log::error("save position skipped for character {} ('{}'): map '{}' has no world.db id",
 			           session.character_id, session.name, save_map);
 		}
-		// The pools and the PvP identity (once loaded but never written back). Position drives the log below.
-		m_player.update("characters",
-		                {{"cur_hp", static_cast<std::int64_t>(save_hp)},
-		                 {"cur_mp", static_cast<std::int64_t>(session.current_mp)},
-		                 {"cur_sp", static_cast<std::int64_t>(session.current_sp)},
-		                 {"hunger", static_cast<std::int64_t>(session.hunger)},
-		                 {"level", static_cast<std::int64_t>(session.stats.level)},
-		                 {"experience", static_cast<std::int64_t>(session.experience)},
-		                 {"engagement", static_cast<std::int64_t>(session.entity.get_engagement())},
-		                 {"criminal_count", static_cast<std::int64_t>(session.entity.get_criminal_count())}},
-		                {{"id", session.character_id}});
-		// persist the stat block + unspent pool alongside (banks the world-enter reconciliation + any allocation).
-		persist_stats(session);
-		if (affected < 0)
-		{
-			log::warning("save position failed for character {} ('{}')", session.character_id, session.name);
-		}
-		else
-		{
-			log::debug("saved position: character {} -> '{}' ({},{}) dir {}{}", session.character_id, save_map,
-			           save_x, save_y, save_dir, session.dead ? " (dead -> revived state)" : "");
-		}
+		// The pools and the PvP identity (once loaded but never written back).
+		unit.ops.push_back(
+			character_row_update(session.character_id,
+			                     {{"cur_hp", static_cast<std::int64_t>(save_hp)},
+			                      {"cur_mp", static_cast<std::int64_t>(session.current_mp)},
+			                      {"cur_sp", static_cast<std::int64_t>(session.current_sp)},
+			                      {"hunger", static_cast<std::int64_t>(session.hunger)},
+			                      {"level", static_cast<std::int64_t>(session.stats.level)},
+			                      {"experience", static_cast<std::int64_t>(session.experience)},
+			                      {"engagement", static_cast<std::int64_t>(session.entity.get_engagement())},
+			                      {"criminal_count", static_cast<std::int64_t>(session.entity.get_criminal_count())}}));
+		// The stat block + unspent pool alongside (banks the world-enter reconciliation + any allocation).
+		unit.ops.push_back(stats_statement(session));
+		take_worn_durability(session, unit);
+		const std::size_t statements = unit.ops.size();
+		enqueue_player_unit(session.character_id, std::move(unit));
+		log::debug("save queued: character {} -> '{}' ({},{}) dir {}{} - {} statement(s)", session.character_id,
+		           save_map, save_x, save_y, save_dir, session.dead ? " (dead -> revived state)" : "", statements);
+		return statements;
+	}
+
+	write_op world_runtime::stats_statement(const client_session& session)
+	{
+		return character_row_update(
+			session.character_id,
+			{{"strength", static_cast<std::int64_t>(session.stats.strength)},
+			 {"vitality", static_cast<std::int64_t>(session.stats.vitality)},
+			 {"dexterity", static_cast<std::int64_t>(session.stats.dexterity)},
+			 {"intelligence", static_cast<std::int64_t>(session.stats.intelligence)},
+			 {"magic", static_cast<std::int64_t>(session.stats.magic)},
+			 {"spirit", static_cast<std::int64_t>(session.stats.spirit)},
+			 {"agility", static_cast<std::int64_t>(session.stats.agility)},
+			 {"unspent_stat_points", static_cast<std::int64_t>(std::max(0, session.unspent_stat_points))}});
 	}
 
 	void world_runtime::persist_stats(const client_session& session)
@@ -1979,49 +2145,39 @@ namespace hb::server
 		{
 			return;
 		}
-		m_player.update("characters",
-		                {{"strength", static_cast<std::int64_t>(session.stats.strength)},
-		                 {"vitality", static_cast<std::int64_t>(session.stats.vitality)},
-		                 {"dexterity", static_cast<std::int64_t>(session.stats.dexterity)},
-		                 {"intelligence", static_cast<std::int64_t>(session.stats.intelligence)},
-		                 {"magic", static_cast<std::int64_t>(session.stats.magic)},
-		                 {"spirit", static_cast<std::int64_t>(session.stats.spirit)},
-		                 {"agility", static_cast<std::int64_t>(session.stats.agility)},
-		                 {"unspent_stat_points", static_cast<std::int64_t>(std::max(0, session.unspent_stat_points))}},
-		                {{"id", session.character_id}});
+		write_unit unit = atomic_unit(unit_player_stats);
+		unit.ops.push_back(stats_statement(session));
+		enqueue_player_unit(session.character_id, std::move(unit));
 	}
 
 	std::size_t world_runtime::save_all_players()
 	{
-		std::size_t saved = 0;
-		for (const client_session& session : m_clients)
+		std::size_t statements = 0;
+		for (client_session& session : m_clients)
 		{
 			if (session.entered)
 			{
-				save_player(session);
-				++saved;
+				statements += save_player(session);
 			}
 		}
-		return saved;
+		return statements;
 	}
 
 	void world_runtime::save_world(std::string_view trigger)
 	{
 		// Runs after service_clients in the loop, so the tick hitch warning never sees it: timed and reported here.
-		// Players still write on the tick (db_off_tick P3); creatures are only queued for the persistence worker,
-		// whose own line says when they landed.
+		// Players and creatures are only queued now (db_off_tick P2 + P3); the worker's own lines say when they land.
 		const double started = monotonic_seconds();
-		const std::size_t players = save_all_players();
+		const std::size_t player_statements = save_all_players();
 		const double players_done = monotonic_seconds();
 		const std::size_t creatures = save_all_creatures();
 		const double finished = monotonic_seconds();
 		const double total_seconds = finished - started;
-		const std::size_t statements = players * player_save_statement_count + creatures;
 		const bool hitch = total_seconds >= loop_hitch_warn_seconds;
 		const std::string line = std::format(
-			"world save ({}): {:.0f} ms on the tick for {} statement(s) - {} player(s) written in {:.0f} ms, {} moved "
-			"creature(s) queued in {:.0f} ms{}",
-			trigger, total_seconds * milliseconds_per_second, statements, players,
+			"world save ({}): {:.1f} ms on the tick for {} statement(s) - {} player statement(s) queued in {:.1f} ms, "
+			"{} moved creature(s) queued in {:.1f} ms{}",
+			trigger, total_seconds * milliseconds_per_second, player_statements + creatures, player_statements,
 			(players_done - started) * milliseconds_per_second, creatures,
 			(finished - players_done) * milliseconds_per_second, hitch ? " - HITCH" : "");
 		if (hitch)
@@ -2032,6 +2188,68 @@ namespace hb::server
 		{
 			log::info("{}", line);
 		}
+	}
+
+	void world_runtime::enqueue_player_unit(std::int64_t character_id, write_unit unit)
+	{
+		if (unit.ops.empty())
+		{
+			return;
+		}
+		// The serial the barriers compare against: a character's last unit queued (sect. 4.5).
+		m_character_last_write[character_id] = ++m_write_serial;
+		m_persistence.enqueue(std::move(unit));
+	}
+
+	void world_runtime::take_worn_durability(client_session& session, write_unit& unit)
+	{
+		if (session.worn_item_guids.empty())
+		{
+			return;
+		}
+		const std::int64_t stamp = unix_time::to_db(unix_time::now_unix_seconds());
+		for (const hb::shared::net::inventory_item& item : session.inventory)
+		{
+			if (session.worn_item_guids.contains(item.guid))
+			{
+				unit.ops.push_back(item_row_update(
+					item.guid, {{"current_durability", static_cast<std::int64_t>(item.current_durability)},
+					            {"last_updated", stamp}}));
+			}
+		}
+		session.worn_item_guids.clear(); // a guid no longer owned left with its row
+	}
+
+	void world_runtime::flush_worn_durability()
+	{
+		for (client_session& session : m_clients)
+		{
+			if (!session.entered || session.worn_item_guids.empty())
+			{
+				continue;
+			}
+			write_unit unit = atomic_unit(unit_durability);
+			take_worn_durability(session, unit);
+			enqueue_player_unit(session.character_id, std::move(unit));
+		}
+	}
+
+	bool world_runtime::seed_row_id_sequences()
+	{
+		// MAX + 1, read once before the world serves; the world is the one writer of both tables (user Q5).
+		const std::int64_t item_max =
+			m_player.max_of(std::string(player_items_table), std::string(player_items_key));
+		const std::int64_t buyback_max =
+			m_gamedata.max_of(std::string(buyback_history_table), std::string(buyback_history_key));
+		if (!m_item_guids.seed(item_max) || !m_buyback_ids.seed(buyback_max))
+		{
+			log::error("world: could not read the highest player_items guid / buyback_history id - the world cannot "
+			           "number new rows and will not serve");
+			return false;
+		}
+		log::info("world: new player_items guids from {}, buyback_history ids from {} (MAX + 1)", item_max + 1,
+		          buyback_max + 1);
+		return true;
 	}
 
 	std::vector<hb::shared::net::inventory_item>::iterator
@@ -2066,12 +2284,12 @@ namespace hb::server
 		found->pos_y = request.pos_y;
 		found->pos_z = request.pos_z;
 		const std::int64_t now = unix_time::to_db(unix_time::now_unix_seconds()); // row stamp, whole Unix seconds
-		m_player.update("player_items",
-		                {{"pos_x", static_cast<std::int64_t>(request.pos_x)},
-		                 {"pos_y", static_cast<std::int64_t>(request.pos_y)},
-		                 {"pos_z", static_cast<std::int64_t>(request.pos_z)},
-		                 {"last_updated", now}},
-		                {{"guid", static_cast<std::int64_t>(request.guid)}});
+		write_unit unit = atomic_unit(unit_inventory_move);
+		unit.ops.push_back(item_row_update(request.guid, {{"pos_x", static_cast<std::int64_t>(request.pos_x)},
+		                                                  {"pos_y", static_cast<std::int64_t>(request.pos_y)},
+		                                                  {"pos_z", static_cast<std::int64_t>(request.pos_z)},
+		                                                  {"last_updated", now}}));
+		enqueue_player_unit(session.character_id, std::move(unit));
 	}
 
 	void world_runtime::send_inventory_snapshot(client_session& session)
@@ -2281,13 +2499,14 @@ namespace hb::server
 		}
 
 		const std::int64_t now = unix_time::to_db(unix_time::now_unix_seconds()); // row stamp, whole Unix seconds
+		// The equip and whatever it displaced land together.
+		write_unit unit = atomic_unit(unit_equip);
 		// A displaced piece flips location only, keeping its preserved bag coords (rewriting them dumped it top-left).
 		const auto return_to_bag = [&](hb::shared::net::inventory_item& item)
 		{
 			item.location = location_inventory;
-			m_player.update("player_items",
-			                {{"location", static_cast<std::int64_t>(location_inventory)}, {"last_updated", now}},
-			                {{"guid", static_cast<std::int64_t>(item.guid)}});
+			unit.ops.push_back(item_row_update(
+				item.guid, {{"location", static_cast<std::int64_t>(location_inventory)}, {"last_updated", now}}));
 		};
 
 		// Free the destination slot; a two-hand weapon and either hand are mutually exclusive.
@@ -2310,9 +2529,9 @@ namespace hb::server
 		}
 
 		found->location = location_equipped;
-		m_player.update("player_items",
-		                {{"location", static_cast<std::int64_t>(location_equipped)}, {"last_updated", now}},
-		                {{"guid", static_cast<std::int64_t>(request.guid)}});
+		unit.ops.push_back(item_row_update(
+			request.guid, {{"location", static_cast<std::int64_t>(location_equipped)}, {"last_updated", now}}));
+		enqueue_player_unit(session.character_id, std::move(unit));
 		log::info("inventory: character {} equipped item guid {} to slot {}", session.character_id, request.guid,
 		          static_cast<int>(slot));
 		send_inventory_snapshot(session);
@@ -2335,9 +2554,10 @@ namespace hb::server
 		// Flip location only: the bag coords survived the equip, so the item returns to the slot it left.
 		found->location = location_inventory;
 		const std::int64_t now = unix_time::to_db(unix_time::now_unix_seconds()); // row stamp, whole Unix seconds
-		m_player.update("player_items",
-		                {{"location", static_cast<std::int64_t>(location_inventory)}, {"last_updated", now}},
-		                {{"guid", static_cast<std::int64_t>(request.guid)}});
+		write_unit unit = atomic_unit(unit_equip);
+		unit.ops.push_back(item_row_update(
+			request.guid, {{"location", static_cast<std::int64_t>(location_inventory)}, {"last_updated", now}}));
+		enqueue_player_unit(session.character_id, std::move(unit));
 		log::info("inventory: character {} unequipped item guid {}", session.character_id, request.guid);
 		send_inventory_snapshot(session);
 		broadcast_equipment_change(session); // observers drop the piece from the player's overlay
@@ -2446,39 +2666,37 @@ namespace hb::server
 	void world_runtime::consume_item_usage(client_session& session, hb::shared::net::inventory_item& item,
 	                                       const item_definition& def, unix_time::unix_seconds now)
 	{
-		// Count this activation against max_usage (<= 0 spends the unit every use). usage_count is not carried
-		// through drop/pickup yet - harmless while every consumable is max_usage 1.
-		const std::int64_t guid = static_cast<std::int64_t>(item.guid);
-		const std::vector<hb::shared::db::row> rows =
-			m_player.select("player_items", {"usage_count"}, {{"guid", guid}});
-		int usage_count = rows.empty() ? 0 : static_cast<int>(as_int64(rows.front().at("usage_count")));
-		++usage_count;
+		// Count this activation against max_usage (<= 0 spends the unit every use), from the session's count
+		// (db_off_tick 3c: no read on the tick). usage_count is not carried through drop/pickup yet - harmless
+		// while every consumable is max_usage 1.
+		const std::uint64_t guid = item.guid; // copied first: the erase below invalidates `item`
+		const int usage_count = session.item_usage_counts[guid] + 1;
 		const bool unit_spent = def.max_usage <= 0 || usage_count >= def.max_usage;
+		write_unit unit = atomic_unit(unit_item_use);
 		if (!unit_spent)
 		{
-			m_player.update("player_items",
-			                {{"usage_count", static_cast<std::int64_t>(usage_count)},
-			                 {"last_updated", unix_time::to_db(now)}},
-			                {{"guid", guid}});
-			return;
+			session.item_usage_counts[guid] = usage_count;
+			unit.ops.push_back(item_row_update(guid, {{"usage_count", static_cast<std::int64_t>(usage_count)},
+			                                          {"last_updated", unix_time::to_db(now)}}));
 		}
-		if (item.quantity > 1)
+		else if (item.quantity > 1)
 		{
 			item.quantity = static_cast<std::uint32_t>(item.quantity - 1);
-			m_player.update("player_items",
-			                {{"quantity", static_cast<std::int64_t>(item.quantity)},
-			                 {"usage_count", static_cast<std::int64_t>(0)},
-			                 {"last_updated", unix_time::to_db(now)}},
-			                {{"guid", guid}});
-			return;
+			session.item_usage_counts.erase(guid);
+			unit.ops.push_back(item_row_update(guid, {{"quantity", static_cast<std::int64_t>(item.quantity)},
+			                                          {"usage_count", std::int64_t{0}},
+			                                          {"last_updated", unix_time::to_db(now)}}));
 		}
-		// The last unit is gone (the guid is copied first: the erase invalidates `item`).
-		const std::uint64_t remove_guid = item.guid;
-		m_player.remove("player_items", {{"guid", guid}});
-		erase_inventory_item(session, remove_guid);
+		else
+		{
+			session.item_usage_counts.erase(guid);
+			unit.ops.push_back(item_row_remove(guid));
+			erase_inventory_item(session, guid);
+		}
+		enqueue_player_unit(session.character_id, std::move(unit));
 	}
 
-	int world_runtime::bag_item_count(const client_session& session) const
+	int world_runtime::bag_item_count(const client_session& session)
 	{
 		int count = 0;
 		for (const hb::shared::net::inventory_item& item : session.inventory)
@@ -2513,7 +2731,7 @@ namespace hb::server
 		return load;
 	}
 
-	world_runtime::bag_slot world_runtime::next_bag_slot(const client_session& session) const
+	world_runtime::bag_slot world_runtime::next_bag_slot(const client_session& session)
 	{
 		// The fan: successive pickups walk a grid centred on the panel, one step per row (visible icon).
 		const int slot_index = bag_item_count(session);
@@ -2744,27 +2962,28 @@ namespace hb::server
 
 	void world_runtime::keep_or_remove_owned_stack(client_session& session,
 	                                               std::vector<hb::shared::net::inventory_item>::iterator found,
-	                                               int remaining, unix_time::unix_seconds now)
+	                                               int remaining, unix_time::unix_seconds now, write_unit& unit)
 	{
-		const std::int64_t guid = static_cast<std::int64_t>(found->guid);
+		const std::uint64_t guid = found->guid;
 		if (remaining <= 0)
 		{
-			m_player.remove("player_items", {{"guid", guid}});
+			unit.ops.push_back(item_row_remove(guid));
+			session.item_usage_counts.erase(guid);
+			session.worn_item_guids.erase(guid);
 			session.inventory.erase(found);
 		}
 		else
 		{
 			found->quantity = static_cast<std::uint32_t>(remaining);
-			m_player.update("player_items",
-			                {{"quantity", static_cast<std::int64_t>(remaining)}, {"last_updated", unix_time::to_db(now)}},
-			                {{"guid", guid}});
+			unit.ops.push_back(item_row_update(
+				guid, {{"quantity", static_cast<std::int64_t>(remaining)}, {"last_updated", unix_time::to_db(now)}}));
 		}
 	}
 
 	std::uint32_t world_runtime::spawn_ground_item(const std::string& map_name, int x, int y,
 	                                               const item_definition& def, int quantity,
 	                                               std::optional<int> durability,
-	                                               std::optional<std::int64_t> owner_character_id)
+	                                               std::optional<std::int64_t> owner_character_id, write_unit& unit)
 	{
 		// The one way an item reaches the ground (drops and Create Food). Returns the placed id, or 0 when the
 		// tile's stack is at its cap.
@@ -2819,19 +3038,18 @@ namespace hb::server
 		{
 			stored_protect = unix_time::to_db(*item.owner_protect_until);
 		}
-		m_gamedata.insert("ground_items",
-		                  {{"ground_instance_id", static_cast<std::int64_t>(item.instance_id)},
-		                   {"item_id", static_cast<std::int64_t>(item.item_id)},
-		                   {"map_id", *map_id},
-		                   {"x", static_cast<std::int64_t>(item.x)},
-		                   {"y", static_cast<std::int64_t>(item.y)},
-		                   {"z", static_cast<std::int64_t>(item.z)},
-		                   {"quantity", static_cast<std::int64_t>(item.quantity)},
-		                   {"current_durability", nullable_cell(stored_durability)},
-		                   {"owner_character_id", nullable_cell(item.owner_character_id)},
-		                   {"dropped_at", unix_time::to_db(item.dropped_at)},
-		                   {"despawn_at", unix_time::to_db(item.despawn_at)},
-		                   {"owner_protect_until", nullable_cell(stored_protect)}});
+		unit.ops.push_back(ground_row_insert(static_cast<std::int64_t>(item.instance_id),
+		                                     {{"item_id", static_cast<std::int64_t>(item.item_id)},
+		                                      {"map_id", *map_id},
+		                                      {"x", static_cast<std::int64_t>(item.x)},
+		                                      {"y", static_cast<std::int64_t>(item.y)},
+		                                      {"z", static_cast<std::int64_t>(item.z)},
+		                                      {"quantity", static_cast<std::int64_t>(item.quantity)},
+		                                      {"current_durability", nullable_cell(stored_durability)},
+		                                      {"owner_character_id", nullable_cell(item.owner_character_id)},
+		                                      {"dropped_at", unix_time::to_db(item.dropped_at)},
+		                                      {"despawn_at", unix_time::to_db(item.despawn_at)},
+		                                      {"owner_protect_until", nullable_cell(stored_protect)}}));
 		const std::uint32_t placed_id = item.instance_id;
 		m_ground_items.push_back(std::move(item));
 
@@ -2885,10 +3103,11 @@ namespace hb::server
 		const bool drop_all = drop_qty >= quantity_local;
 
 		// Place first, then take it from the bag, so a full tile never destroys it. Wear travels with the
-		// instance, so the ground cannot launder a broken item.
+		// instance, so the ground cannot launder a broken item. The ground row and the bag change are one unit.
+		write_unit unit = atomic_unit(unit_drop);
 		const std::uint32_t placed = spawn_ground_item(session.map_name, dx, dy, *def, drop_qty,
 		                                               static_cast<int>(found->current_durability),
-		                                               session.character_id);
+		                                               session.character_id, unit);
 		if (placed == 0)
 		{
 			send_action_notice(session, hb::shared::net::notice_code::ground_tile_full);
@@ -2896,7 +3115,8 @@ namespace hb::server
 		}
 		// split the source: a full drop removes the row + inventory entry; a partial drop keeps the remainder
 		keep_or_remove_owned_stack(session, found, drop_all ? 0 : quantity_local - drop_qty,
-		                           unix_time::now_unix_seconds());
+		                           unix_time::now_unix_seconds(), unit);
+		enqueue_player_unit(session.character_id, std::move(unit));
 		send_inventory_snapshot(session); // the bag (and, if it was worn, the equipped set) lost the item
 		if (was_equipped)
 		{
@@ -2981,15 +3201,20 @@ namespace hb::server
 			return false;
 		}
 
-		// Merge into existing stacks before minting the leftover; planned with no writes, so a failed mint
-		// leaves everything untouched for a retry.
+		// NULL durability enters full; anything else is restored as dropped (broken stays broken).
+		const int pickup_durability = top->current_durability.has_value()
+		                                  ? std::clamp(*top->current_durability, 0, def->max_durability)
+		                                  : def->max_durability;
+
+		// The merges into existing stacks, the leftover minted with a server-numbered guid, and the ground row's
+		// removal are one unit: a crash either moved the item into the bag or left it on the ground.
+		write_unit unit = atomic_unit(unit_pickup);
 		constexpr int unlimited_stack_cap = 1'000'000'000; // keeps the int arithmetic clear of overflow
 		int remaining = static_cast<int>(top->quantity);
-		std::vector<std::pair<std::uint64_t, int>> merges; // (existing stack guid, amount to add)
 		if (def->max_stack != 1)
 		{
 			const int cap = def->max_stack < 0 ? unlimited_stack_cap : def->max_stack;
-			for (const hb::shared::net::inventory_item& owned : session.inventory)
+			for (hb::shared::net::inventory_item& owned : session.inventory)
 			{
 				if (remaining <= 0)
 				{
@@ -3006,65 +3231,30 @@ namespace hb::server
 					continue;
 				}
 				const int add = std::min(room, remaining);
-				merges.emplace_back(owned.guid, add);
+				owned.quantity = static_cast<std::uint32_t>(static_cast<int>(owned.quantity) + add);
+				unit.ops.push_back(item_row_update(
+					owned.guid, {{"quantity", static_cast<std::int64_t>(owned.quantity)}, {"last_updated", now}}));
 				remaining -= add;
 			}
 		}
 
-		// NULL durability enters full; anything else is restored as dropped (broken stays broken).
-		const int pickup_durability = top->current_durability.has_value()
-		                                  ? std::clamp(*top->current_durability, 0, def->max_durability)
-		                                  : def->max_durability;
-
-		// Mint the leftover first (the failure-prone op), at the next fan slot.
-		std::int64_t new_guid = -1;
-		bag_slot slot;
+		// the leftover that did not merge becomes a fresh bag entry at the next fan slot
 		if (remaining > 0)
 		{
-			slot = next_bag_slot(session);
-			new_guid = m_player.insert(
-				"player_items",
-				{{"account_id", session.account_id},
-				 {"character_id", session.character_id},
-				 {"item_id", static_cast<std::int64_t>(top->item_id)},
-				 {"quantity", static_cast<std::int64_t>(remaining)},
-				 {"location", static_cast<std::int64_t>(game::item_location::inventory)},
-				 {"pos_x", static_cast<std::int64_t>(slot.x)},
-				 {"pos_y", static_cast<std::int64_t>(slot.y)},
-				 {"pos_z", static_cast<std::int64_t>(slot.z)},
-				 {"current_durability", static_cast<std::int64_t>(pickup_durability)},
-				 {"obtained_when", now},
-				 {"last_updated", now}});
-			if (new_guid < 0)
-			{
-				log::warning("pickup: character {} could not mint a player_items row (insert failed)",
-				             session.character_id);
-				detail = "the player_items insert failed";
-				send_action_notice(session, hb::shared::net::notice_code::item_gone);
-				return false; // nothing mutated yet - the ground item stays put for a retry
-			}
-		}
-
-		// apply the merges to the existing stacks (in-memory + player.db)
-		for (const auto& [merge_guid, add] : merges)
-		{
-			for (hb::shared::net::inventory_item& owned : session.inventory)
-			{
-				if (owned.guid == merge_guid)
-				{
-					owned.quantity = static_cast<std::uint32_t>(static_cast<int>(owned.quantity) + add);
-					m_player.update(
-						"player_items",
-						{{"quantity", static_cast<std::int64_t>(owned.quantity)}, {"last_updated", now}},
-						{{"guid", static_cast<std::int64_t>(merge_guid)}});
-					break;
-				}
-			}
-		}
-
-		// the leftover that did not merge becomes a fresh bag entry
-		if (new_guid >= 0)
-		{
+			const bag_slot slot = next_bag_slot(session);
+			const std::int64_t new_guid = m_item_guids.take();
+			unit.ops.push_back(item_row_insert(
+				new_guid, {{"account_id", session.account_id},
+				           {"character_id", session.character_id},
+				           {"item_id", static_cast<std::int64_t>(top->item_id)},
+				           {"quantity", static_cast<std::int64_t>(remaining)},
+				           {"location", static_cast<std::int64_t>(game::item_location::inventory)},
+				           {"pos_x", static_cast<std::int64_t>(slot.x)},
+				           {"pos_y", static_cast<std::int64_t>(slot.y)},
+				           {"pos_z", static_cast<std::int64_t>(slot.z)},
+				           {"current_durability", static_cast<std::int64_t>(pickup_durability)},
+				           {"obtained_when", now},
+				           {"last_updated", now}}));
 			// per-instance state only; the client resolves the definition from the items cache by item_id
 			hb::shared::net::inventory_item bag_item;
 			bag_item.guid = static_cast<std::uint64_t>(new_guid);
@@ -3082,7 +3272,8 @@ namespace hb::server
 		// remove the ground item from the world (db + live list), and tell every observer who knew it
 		const int picked_qty = static_cast<int>(top->quantity);
 		const std::uint32_t removed_id = top->instance_id;
-		m_gamedata.remove("ground_items", {{"ground_instance_id", static_cast<std::int64_t>(removed_id)}});
+		unit.ops.push_back(ground_row_remove(static_cast<std::int64_t>(removed_id)));
+		enqueue_player_unit(session.character_id, std::move(unit));
 		std::erase_if(m_ground_items,
 		              [&](const ground_item& g) { return g.instance_id == removed_id; });
 		broadcast_ground_item_vanished(removed_id);
@@ -3112,10 +3303,9 @@ namespace hb::server
 				continue;
 			}
 			const std::uint32_t id = m_ground_items[i].instance_id;
-			// Write-behind: the row was inserted long ago on the tick's own connection, so nothing races it.
-			m_persistence.enqueue(single_statement_unit(
-				unit_ground_despawn, write_op{write_kind::remove, hb::shared::db::schema_kind::gamedata, "ground_items",
-				                              {}, {{"ground_instance_id", static_cast<std::int64_t>(id)}}}));
+			// Its insert went through the same queue (db_off_tick P3), so FIFO order lands the insert first.
+			m_persistence.enqueue(
+				single_statement_unit(unit_ground_despawn, ground_row_remove(static_cast<std::int64_t>(id))));
 			broadcast_ground_item_vanished(id); // observers drop it; does not touch m_ground_items
 			m_ground_items[i] = std::move(m_ground_items.back());
 			m_ground_items.pop_back();
@@ -5182,7 +5372,7 @@ namespace hb::server
 		return candidate > current;
 	}
 
-	void world_runtime::load_character_spells(client_session& session)
+	void world_runtime::load_character_spells(client_session& session, write_unit& fixups)
 	{
 		session.known_spells.clear();
 		std::vector<std::int64_t> orphans;
@@ -5202,7 +5392,7 @@ namespace hb::server
 		{
 			log::warning("spells: character {} held row {} naming a spell no longer in the catalog - deleted",
 			             session.character_id, id);
-			m_player.remove("character_spells", {{"id", id}});
+			fixups.ops.push_back(spell_row_remove(id));
 		}
 		log::info("spells: character {} knows {} spell(s)", session.character_id, session.known_spells.size());
 	}
@@ -5219,8 +5409,8 @@ namespace hb::server
 		{
 			return false; // already in the book; UNIQUE (character_id, spell_id) would refuse it too
 		}
-		// The debit is planned first and the session touched only after commit (magic-shop.md sect. 8); an early
-		// return rolls the transaction back.
+		// The debit and the book row are one atomic unit (magic-shop.md sect. 8; db_off_tick 3d): they land
+		// together or not at all, and the session changes now since nothing waits on MySQL.
 		const std::optional<std::vector<gold_debit_step>> debit = plan_gold_debit(session, gold_cost);
 		if (!debit.has_value())
 		{
@@ -5228,31 +5418,10 @@ namespace hb::server
 			             gold_cost, spell.spell_name);
 			return false;
 		}
-		{
-			hb::shared::db::database::transaction guard(m_player);
-			if (!write_gold_debit(*debit, unix_time::now_unix_seconds()))
-			{
-				log::error("spells: could not debit {} gold from character {} for '{}' - rolled back",
-				           gold_cost, session.character_id, spell.spell_name);
-				return false;
-			}
-			const std::int64_t row = m_player.insert(
-				"character_spells", {{"account_id", session.account_id},
-				                     {"character_id", session.character_id},
-				                     {"spell_id", static_cast<std::int64_t>(spell.id)}});
-			if (row < 0)
-			{
-				log::error("spells: could not persist '{}' for character {} - rolled back, no gold kept",
-				           spell.spell_name, session.character_id);
-				return false;
-			}
-			if (!guard.commit())
-			{
-				log::error("spells: could not commit '{}' (and {} gold) for character {}", spell.spell_name,
-				           gold_cost, session.character_id);
-				return false;
-			}
-		}
+		write_unit unit = atomic_unit(unit_spell_learn);
+		queue_gold_debit(*debit, unix_time::now_unix_seconds(), unit);
+		unit.ops.push_back(spell_row_insert(session.account_id, session.character_id, spell.id));
+		enqueue_player_unit(session.character_id, std::move(unit));
 		apply_gold_debit(session, *debit);
 		session.known_spells.push_back(spell.id);
 		if (gold_cost > 0)
@@ -6854,10 +7023,15 @@ namespace hb::server
 			}
 			else
 			{
-				// No owner, so no owner window: a conjured item is free for all.
+				// No owner, so no owner window: a conjured item is free for all, and its row belongs to nobody.
+				write_unit conjured = atomic_unit(unit_ground_conjure);
 				const std::uint32_t placed =
 					spawn_ground_item(pending.map_name, application.tile_x, application.tile_y, *def,
-					                  outcome.quantity, def->max_durability, std::nullopt);
+					                  outcome.quantity, def->max_durability, std::nullopt, conjured);
+				if (!conjured.ops.empty())
+				{
+					m_persistence.enqueue(std::move(conjured));
+				}
 				note_victim(placed != 0 ? std::format("{} create_item '{}' x{} on the ground (instance {})",
 				                                      tile_label, def->item_name, outcome.quantity, placed)
 				                        : std::format("{} skip create_item '{}' - tile stack is full",
@@ -7675,7 +7849,10 @@ namespace hb::server
 			                        m_ground.inventory_item_max));
 			return;
 		}
-		const int granted = grant_item(*victim_player, *def, outcome.quantity, def->max_durability);
+		write_unit unit = atomic_unit(unit_item_grant);
+		const int granted = grant_item(*victim_player, *def, outcome.quantity, def->max_durability, m_item_guids,
+		                               unix_time::now_unix_seconds(), unit);
+		enqueue_player_unit(victim_player->character_id, std::move(unit));
 		if (granted > 0)
 		{
 			send_inventory_snapshot(*victim_player);
@@ -9501,20 +9678,34 @@ namespace hb::server
 		          shop->internal_name, shop->id, target->internal_name, open.stock.size(), open.sold.size());
 	}
 
-	std::vector<hb::shared::net::shop_sold_row> world_runtime::load_buyback_rows(const client_session& session)
+	void world_runtime::load_buyback_pool(client_session& session)
 	{
-		// No ORDER BY in the wrapper: read the character's rows and sort newest-first (a dozen at most).
-		std::vector<buyback_pool_row> rows;
-		for (const hb::shared::db::row& record :
-		     m_gamedata.select("buyback_history", {"id", "item_id", "quantity", "sale_value", "sold_at"},
-		                       {{"account_id", session.account_id}, {"character_id", session.character_id}}))
+		session.buyback_pool.clear();
+		for (const hb::shared::db::row& record : m_gamedata.select(
+		         std::string(buyback_history_table),
+		         {"id", "item_id", "quantity", "sale_value", "current_durability", "sold_at"},
+		         {{"account_id", session.account_id}, {"character_id", session.character_id}}))
 		{
 			buyback_pool_row row;
 			row.id = as_int64(record.at("id"));
 			row.item_id = static_cast<int>(as_int64(record.at("item_id")));
 			row.quantity = static_cast<int>(as_int64(record.at("quantity")));
 			row.sale_value = static_cast<int>(as_int64(record.at("sale_value")));
+			if (const std::optional<std::int64_t> durability = as_nullable_int64(record.at("current_durability")))
+			{
+				row.current_durability = static_cast<int>(*durability);
+			}
 			row.sold_at = as_int64(record.at("sold_at"));
+			session.buyback_pool.push_back(row);
+		}
+	}
+
+	std::vector<hb::shared::net::shop_sold_row> world_runtime::load_buyback_rows(const client_session& session) const
+	{
+		// Sorted newest-first from the session's pool (a dozen at most).
+		std::vector<buyback_pool_row> rows;
+		for (const buyback_pool_row& row : session.buyback_pool)
+		{
 			if (m_items.definition_of(row.item_id) == nullptr)
 			{
 				log::warning("shop: buy-back row {} references unknown item {} (not served)", row.id, row.item_id);
@@ -9660,8 +9851,8 @@ namespace hb::server
 		spell_learn_result verdict = spell_learn_gate(input);
 		if (verdict == spell_learn_result::learned)
 		{
-			// sold_here held, so spell is not null. grant_spell debits and records in one transaction and, on
-			// success, has already sent inventory_update then spell_learned (learned).
+			// sold_here held, so spell is not null. grant_spell queues the debit and the book row as one atomic
+			// unit and, on success, has already sent inventory_update then spell_learned (learned).
 			if (grant_spell(session, *spell, input.price))
 			{
 				log::info("shop audit: '{}' (character {}) LEARNED '{}' for {} gold at spell shop {}", session.name,
@@ -9714,20 +9905,19 @@ namespace hb::server
 			send_action_notice(session, hb::shared::net::notice_code::cannot_afford);
 			return;
 		}
-		// grant first, then charge for exactly what landed (a mint failure mid-grant is a db fault; the
-		// player is only ever charged for goods actually received)
-		const int granted = grant_item(session, *def, quantity, def->max_durability);
-		if (granted <= 0)
+		// The goods and the charge are one atomic unit (db_off_tick 3d): a refusal drops both, a crash keeps
+		// neither or both. Nothing waits on MySQL, so the whole quantity is granted and charged.
+		write_unit unit = atomic_unit(unit_shop_buy);
+		const unix_time::unix_seconds now = unix_time::now_unix_seconds();
+		if (!spend_gold(session, cost, unit))
 		{
-			log::warning("shop: '{}' buy of {}x '{}' granted nothing (db fault?)", session.name, quantity,
-			             def->item_name);
-			return;
+			return; // cannot happen after the check above; charged before granting, so a miss grants nothing
 		}
-		const std::int64_t charged = static_cast<std::int64_t>(def->buy_price) * granted;
-		spend_gold(session, charged);
+		const int granted = grant_item(session, *def, quantity, def->max_durability, m_item_guids, now, unit);
+		enqueue_player_unit(session.character_id, std::move(unit));
 		send_inventory_snapshot(session);
 		log::info("shop audit: '{}' (character {}) BOUGHT {}x '{}' for {} gold at shop {}", session.name,
-		          session.character_id, granted, def->item_name, charged, shop->id);
+		          session.character_id, granted, def->item_name, cost, shop->id);
 	}
 
 	void world_runtime::handle_shop_sell(client_session& session,
@@ -9770,27 +9960,33 @@ namespace hb::server
 		const bool sell_all = quantity >= stack;
 		const std::int64_t credit = static_cast<std::int64_t>(def->sell_price) * quantity;
 		const unix_time::unix_seconds now = unix_time::now_unix_seconds();
-		keep_or_remove_owned_stack(session, found, sell_all ? 0 : stack - quantity, now);
+		// The stack change, the buy-back row and the gold are one atomic unit (db_off_tick 3d).
+		write_unit unit = atomic_unit(unit_shop_sell);
+		keep_or_remove_owned_stack(session, found, sell_all ? 0 : stack - quantity, now, unit);
 
 		// track the sale for buy-back while the pool has room; a sale past the cap still sells, it is just
 		// no longer recoverable (the client shows the pool full)
-		const std::size_t pool_size =
-			m_gamedata
-				.select("buyback_history", {"id"},
-		                {{"account_id", session.account_id}, {"character_id", session.character_id}})
-				.size();
-		const bool tracked = pool_size < static_cast<std::size_t>(game::shop_buyback_pool_max);
+		const bool tracked = session.buyback_pool.size() < static_cast<std::size_t>(game::shop_buyback_pool_max);
 		if (tracked)
 		{
-			m_gamedata.insert("buyback_history", {{"account_id", session.account_id},
-			                                      {"character_id", session.character_id},
-			                                      {"item_id", static_cast<std::int64_t>(item_id)},
-			                                      {"quantity", static_cast<std::int64_t>(quantity)},
-			                                      {"sale_value", credit},
-			                                      {"current_durability", static_cast<std::int64_t>(durability)},
-			                                      {"sold_at", unix_time::to_db(now)}});
+			buyback_pool_row row;
+			row.id = m_buyback_ids.take();
+			row.item_id = item_id;
+			row.quantity = quantity;
+			row.sale_value = static_cast<int>(credit);
+			row.current_durability = durability;
+			row.sold_at = unix_time::to_db(now);
+			unit.ops.push_back(buyback_row_insert(row.id, {{"account_id", session.account_id},
+			                                               {"character_id", session.character_id},
+			                                               {"item_id", static_cast<std::int64_t>(item_id)},
+			                                               {"quantity", static_cast<std::int64_t>(quantity)},
+			                                               {"sale_value", credit},
+			                                               {"current_durability", static_cast<std::int64_t>(durability)},
+			                                               {"sold_at", row.sold_at}}));
+			session.buyback_pool.push_back(row);
 		}
-		grant_gold(session, credit);
+		grant_gold(session, credit, unit);
+		enqueue_player_unit(session.character_id, std::move(unit));
 		send_inventory_snapshot(session);
 		send_shop_state(session);
 		log::info("shop audit: '{}' (character {}) SOLD {}x '{}' (guid {}) for {} gold at shop {}{}",
@@ -9806,25 +10002,21 @@ namespace hb::server
 		{
 			return; // buy-back needs an open shop, but no specific capability (the pool is the character's)
 		}
-		const std::vector<hb::shared::db::row> rows = m_gamedata.select(
-			"buyback_history", {"account_id", "character_id", "item_id", "quantity", "sale_value", "current_durability"},
-			{{"id", static_cast<std::int64_t>(request.buyback_id)}}, 1);
-		if (rows.empty())
+		// The session's own pool (loaded at entry): a row of another character is simply not in it.
+		const auto pooled = std::find_if(session.buyback_pool.begin(), session.buyback_pool.end(),
+		                                 [&request](const buyback_pool_row& row)
+		                                 { return row.id == static_cast<std::int64_t>(request.buyback_id); });
+		if (pooled == session.buyback_pool.end())
 		{
-			return; // already bought back / never tracked
-		}
-		const hb::shared::db::row& row = rows.front();
-		if (as_int64(row.at("account_id")) != session.account_id ||
-		    as_int64(row.at("character_id")) != session.character_id)
-		{
-			log::warning("shop: '{}' requested buy-back row {} belonging to another character (ignored)",
-			             session.name, request.buyback_id);
+			log::debug("shop: '{}' asked for buy-back row {}, not in its pool (already bought back, or not its own)",
+			           session.name, request.buyback_id);
 			return;
 		}
-		const int item_id = static_cast<int>(as_int64(row.at("item_id")));
-		const int quantity = std::max(1, static_cast<int>(as_int64(row.at("quantity"))));
-		const int sale_value = static_cast<int>(as_int64(row.at("sale_value")));
-		const std::optional<std::int64_t> durability = as_nullable_int64(row.at("current_durability"));
+		const std::int64_t buyback_id = pooled->id;
+		const int item_id = pooled->item_id;
+		const int quantity = std::max(1, pooled->quantity);
+		const int sale_value = pooled->sale_value;
+		const std::optional<int> durability = pooled->current_durability;
 		const item_definition* def = m_items.definition_of(item_id);
 		if (def == nullptr)
 		{
@@ -9843,25 +10035,20 @@ namespace hb::server
 			send_action_notice(session, hb::shared::net::notice_code::inventory_full);
 			return;
 		}
-		const int restore_durability = durability.has_value()
-		                                   ? std::clamp(static_cast<int>(*durability), 0, def->max_durability)
-		                                   : def->max_durability;
-		const int granted = grant_item(session, *def, quantity, restore_durability);
-		if (granted <= 0)
+		const int restore_durability = durability.has_value() ? std::clamp(*durability, 0, def->max_durability)
+		                                                      : def->max_durability;
+		// The charge, the goods and the row's removal are one atomic unit (db_off_tick 3d): the row can never be
+		// bought back twice, and a refusal leaves the gold, the bag and the pool as they were in the database.
+		write_unit unit = atomic_unit(unit_shop_buyback);
+		if (!spend_gold(session, price, unit))
 		{
-			log::warning("shop: '{}' buy-back of row {} granted nothing (db fault?)", session.name,
-			             request.buyback_id);
-			return;
+			return; // cannot happen after the check above; charged first, so a miss grants nothing
 		}
-		if (granted < quantity)
-		{
-			// a partial grant only happens on a db fault mid-mint; the goods that landed are kept and the row
-			// is consumed regardless (never resellable twice), logged loudly for the operator
-			log::error("shop: buy-back row {} granted {}/{} units (db fault)", request.buyback_id, granted,
-			           quantity);
-		}
-		spend_gold(session, price);
-		m_gamedata.remove("buyback_history", {{"id", static_cast<std::int64_t>(request.buyback_id)}});
+		const int granted = grant_item(session, *def, quantity, restore_durability, m_item_guids,
+		                               unix_time::now_unix_seconds(), unit);
+		unit.ops.push_back(buyback_row_remove(buyback_id));
+		session.buyback_pool.erase(pooled);
+		enqueue_player_unit(session.character_id, std::move(unit));
 		send_inventory_snapshot(session);
 		send_shop_state(session);
 		log::info("shop audit: '{}' (character {}) BOUGHT BACK {}x '{}' for {} gold at shop {}", session.name,
@@ -9877,16 +10064,19 @@ namespace hb::server
 		{
 			return; // only the blacksmith repairs (the client hides the tab elsewhere)
 		}
-		const std::int64_t now = unix_time::to_db(unix_time::now_unix_seconds()); // row stamp, whole Unix seconds
+		const unix_time::unix_seconds stamp = unix_time::now_unix_seconds();
+		const std::int64_t now = unix_time::to_db(stamp); // row stamp, whole Unix seconds
+		// The restores and the charge are one atomic unit (db_off_tick 3d).
+		write_unit unit = atomic_unit(unit_shop_repair);
 
-		// restore one item's durability in memory + player.db (the caller has validated + charged)
+		// restore one item's durability in memory + the unit (the caller has validated the charge)
 		const auto restore = [&](hb::shared::net::inventory_item& item)
 		{
 			item.current_durability = item.max_durability;
-			m_player.update("player_items",
-			                {{"current_durability", static_cast<std::int64_t>(item.max_durability)},
-			                 {"last_updated", now}},
-			                {{"guid", static_cast<std::int64_t>(item.guid)}});
+			session.worn_item_guids.erase(item.guid); // the restore writes the absolute value itself
+			unit.ops.push_back(item_row_update(
+				item.guid, {{"current_durability", static_cast<std::int64_t>(item.max_durability)},
+				            {"last_updated", now}}));
 		};
 		// the shared client/server cost of repairing one owned item (0 = whole/indestructible/worthless)
 		const auto cost_of = [&](const hb::shared::net::inventory_item& item) -> int
@@ -9923,7 +10113,6 @@ namespace hb::server
 				send_action_notice(session, hb::shared::net::notice_code::cannot_afford);
 				return;
 			}
-			spend_gold(session, total);
 			for (hb::shared::net::inventory_item& item : session.inventory)
 			{
 				if (cost_of(item) > 0)
@@ -9931,6 +10120,12 @@ namespace hb::server
 					restore(item);
 				}
 			}
+			// Charged after the restores: a debit can erase a spent gold stack, which moves the inventory.
+			if (!spend_gold(session, total, unit))
+			{
+				return; // cannot happen after the check above
+			}
+			enqueue_player_unit(session.character_id, std::move(unit));
 			send_inventory_snapshot(session);
 			log::info("shop audit: '{}' (character {}) REPAIRED ALL ({} item(s)) for {} gold at shop {}",
 			          session.name, session.character_id, damaged, total, shop->id);
@@ -9952,8 +10147,13 @@ namespace hb::server
 			send_action_notice(session, hb::shared::net::notice_code::cannot_afford);
 			return;
 		}
-		spend_gold(session, cost);
+		// Restored before the charge: a debit can erase a spent gold stack, which would invalidate `found`.
 		restore(*found);
+		if (!spend_gold(session, cost, unit))
+		{
+			return; // cannot happen after the check above
+		}
+		enqueue_player_unit(session.character_id, std::move(unit));
 		send_inventory_snapshot(session);
 		log::info("shop audit: '{}' (character {}) REPAIRED item guid {} for {} gold at shop {}", session.name,
 		          session.character_id, request.guid, cost, shop->id);
@@ -9980,7 +10180,7 @@ namespace hb::server
 		return total;
 	}
 
-	bool world_runtime::spend_gold(client_session& session, std::int64_t amount)
+	bool world_runtime::spend_gold(client_session& session, std::int64_t amount, write_unit& unit)
 	{
 		if (amount <= 0)
 		{
@@ -9991,8 +10191,8 @@ namespace hb::server
 		{
 			return false;
 		}
-		// Not transacted, as before the plan/write/apply split; grant_spell runs the same helpers in a transaction.
-		static_cast<void>(write_gold_debit(*plan, unix_time::now_unix_seconds()));
+		// Into the caller's atomic unit, so the charge lands with what it pays for (db_off_tick 3d).
+		queue_gold_debit(*plan, unix_time::now_unix_seconds(), unit);
 		apply_gold_debit(session, *plan);
 		return true;
 	}
@@ -10033,24 +10233,17 @@ namespace hb::server
 		return plan; // remaining is always 0 here, after the funds pre-check above
 	}
 
-	bool world_runtime::write_gold_debit(const std::vector<gold_debit_step>& plan, unix_time::unix_seconds now)
+	void world_runtime::queue_gold_debit(const std::vector<gold_debit_step>& plan, unix_time::unix_seconds now,
+	                                     write_unit& unit)
 	{
-		bool all_written = true;
 		for (const gold_debit_step& step : plan)
 		{
-			const hb::shared::db::where by_guid{{"guid", static_cast<std::int64_t>(step.guid)}};
-			const std::int64_t changed =
-				step.left > 0 ? m_player.update("player_items",
-				                                {{"quantity", step.left}, {"last_updated", unix_time::to_db(now)}}, by_guid)
-				              : m_player.remove("player_items", by_guid);
-			if (changed < 1)
-			{
-				// -1 is a failed statement, 0 a stack only memory holds: the debit did not land either way
-				log::error("gold: debit of stack guid {} (left {}) touched no player_items row", step.guid, step.left);
-				all_written = false;
-			}
+			// What is LEFT, never a subtraction (risk R4): a replayed debit charges once.
+			unit.ops.push_back(step.left > 0
+			                       ? item_row_update(step.guid, {{"quantity", step.left},
+			                                                     {"last_updated", unix_time::to_db(now)}})
+			                       : item_row_remove(step.guid));
 		}
-		return all_written;
 	}
 
 	void world_runtime::apply_gold_debit(client_session& session, const std::vector<gold_debit_step>& plan)
@@ -10070,7 +10263,7 @@ namespace hb::server
 		}
 	}
 
-	void world_runtime::grant_gold(client_session& session, std::int64_t amount)
+	void world_runtime::grant_gold(client_session& session, std::int64_t amount, write_unit& unit)
 	{
 		namespace game = hb::shared::game;
 		if (amount <= 0)
@@ -10084,18 +10277,20 @@ namespace hb::server
 			           amount);
 			return;
 		}
-		grant_item(session, *def, static_cast<int>(amount), 0); // currency never wears
+		// currency never wears
+		grant_item(session, *def, static_cast<int>(amount), 0, m_item_guids, unix_time::now_unix_seconds(), unit);
 	}
 
 	int world_runtime::grant_item(client_session& session, const item_definition& def, int quantity,
-	                              int durability)
+	                              int durability, row_id_sequence& guids, unix_time::unix_seconds stamp,
+	                              write_unit& unit)
 	{
 		namespace game = hb::shared::game;
 		if (quantity <= 0)
 		{
 			return 0;
 		}
-		const std::int64_t now = unix_time::to_db(unix_time::now_unix_seconds()); // row stamp, whole Unix seconds
+		const std::int64_t now = unix_time::to_db(stamp); // row stamp, whole Unix seconds
 		// the same sane merge ceiling the pickup path uses for "unlimited" (max_stack < 0) items like gold
 		constexpr int unlimited_stack_cap = 1'000'000'000;
 		int remaining = quantity;
@@ -10121,9 +10316,8 @@ namespace hb::server
 				}
 				const int add = std::min(room, remaining);
 				owned.quantity = static_cast<std::uint32_t>(static_cast<int>(owned.quantity) + add);
-				m_player.update("player_items",
-				                {{"quantity", static_cast<std::int64_t>(owned.quantity)}, {"last_updated", now}},
-				                {{"guid", static_cast<std::int64_t>(owned.guid)}});
+				unit.ops.push_back(item_row_update(
+					owned.guid, {{"quantity", static_cast<std::int64_t>(owned.quantity)}, {"last_updated", now}}));
 				remaining -= add;
 			}
 		}
@@ -10134,8 +10328,10 @@ namespace hb::server
 			const int mint_quantity = def.max_stack != 1 ? remaining : 1;
 			// Asked per iteration, not hoisted: each mint advances the bag count, or a batch would share one pixel.
 			const bag_slot slot = next_bag_slot(session);
-			const std::int64_t new_guid = m_player.insert(
-				"player_items",
+			// Numbered here, never by MySQL (user Q5): the guid is on the wire before the row lands.
+			const std::int64_t new_guid = guids.take();
+			unit.ops.push_back(item_row_insert(
+				new_guid,
 				{{"account_id", session.account_id},
 				 {"character_id", session.character_id},
 				 {"item_id", static_cast<std::int64_t>(def.id)},
@@ -10146,12 +10342,7 @@ namespace hb::server
 				 {"pos_z", static_cast<std::int64_t>(slot.z)},
 				 {"current_durability", static_cast<std::int64_t>(std::clamp(durability, 0, def.max_durability))},
 				 {"obtained_when", now},
-				 {"last_updated", now}});
-			if (new_guid < 0)
-			{
-				log::warning("shop: could not mint a player_items row for '{}' (insert failed)", def.item_name);
-				break; // grant what landed so far
-			}
+				 {"last_updated", now}}));
 			hb::shared::net::inventory_item bag_item;
 			bag_item.guid = static_cast<std::uint64_t>(new_guid);
 			bag_item.item_id = static_cast<std::uint32_t>(def.id);
@@ -10224,21 +10415,24 @@ namespace hb::server
 		}
 		const int worn_to = std::max(0, static_cast<int>(item.current_durability) - amount);
 		item.current_durability = static_cast<std::uint16_t>(worn_to);
-		const std::int64_t now = unix_time::to_db(unix_time::now_unix_seconds()); // row stamp, whole Unix seconds
-		m_player.update("player_items",
-		                {{"current_durability", static_cast<std::int64_t>(worn_to)}, {"last_updated", now}},
-		                {{"guid", static_cast<std::int64_t>(item.guid)}});
 		if (worn_to > 0)
 		{
+			// A dirty-item snapshot, not a write per hit (db_off_tick 3a): flushed on its timer, a save or logout.
+			session.worn_item_guids.insert(item.guid);
 			// stream the new durability so the client's tooltip / repair displays stay live
 			send_inventory_snapshot(session);
 			return;
 		}
 		// Broken: auto-unequipped, unusable until repaired (the gates refuse 0 durability); the bag spot stays.
+		// Queued at once, both columns in one statement, so a crash never restores a broken piece as worn.
 		item.location = location_inventory;
-		m_player.update("player_items",
-		                {{"location", static_cast<std::int64_t>(location_inventory)}, {"last_updated", now}},
-		                {{"guid", static_cast<std::int64_t>(item.guid)}});
+		session.worn_item_guids.erase(item.guid);
+		const std::int64_t now = unix_time::to_db(unix_time::now_unix_seconds()); // row stamp, whole Unix seconds
+		write_unit unit = atomic_unit(unit_durability);
+		unit.ops.push_back(item_row_update(item.guid, {{"current_durability", std::int64_t{0}},
+		                                               {"location", static_cast<std::int64_t>(location_inventory)},
+		                                               {"last_updated", now}}));
+		enqueue_player_unit(session.character_id, std::move(unit));
 		send_action_notice(session, hb::shared::net::notice_code::item_broken);
 		send_inventory_snapshot(session);
 		broadcast_equipment_change(session); // observers drop the broken piece from the player's overlay
@@ -11501,7 +11695,9 @@ namespace hb::server
 			std::string(job_cache_recheck),
 			[this, wanted, locales](hb::shared::db::connection& connection) -> persistence_completion
 			{
-				// `this` rides along for the completion, which runs on the tick; the worker never dereferences it.
+				// R5 review (db_off_tick P3): `this` is only copied into the completion, never dereferenced here, and
+				// completions run on the tick alone - pump() or a drain run() or ~world_runtime() performs, while
+				// this runtime is whole. The job's reads use the worker's own connection and copied values.
 				using hb::shared::net::cache_service;
 				cache_service::rebuilt_resource rebuilt;
 				bool trusted = false;
@@ -11545,6 +11741,11 @@ namespace hb::server
 
 	int world_runtime::run(double run_seconds)
 	{
+		// Before a socket opens: every mint and sale from here on numbers its own row (db_off_tick P3).
+		if (!seed_row_id_sequences())
+		{
+			return 1;
+		}
 		if (!m_interserver_listener.listen(m_interserver_port))
 		{
 			log::error("world: inter-server listen failed on port {}", m_interserver_port);
@@ -11616,6 +11817,11 @@ namespace hb::server
 				{
 					despawn_ground_items(); // retire ground items past their per-item despawn_at
 					m_last_despawn_seconds = now;
+				}
+				if (now - m_last_durability_flush_seconds >= durability_flush_interval_seconds)
+				{
+					flush_worn_durability(); // the dirty-item snapshot: a unit per player whose gear wore
+					m_last_durability_flush_seconds = now;
 				}
 				m_last_sim_seconds = now;
 				m_phase_sim_seconds = monotonic_seconds() - sim_started;

@@ -29,7 +29,7 @@
 # server would have its core to itself, and without this the measurement partly times the scheduler.
 #
 #   load_measure.ps1 [-WorldConfiguration Release|Debug] [-LoginConfiguration Release|Debug] [-Bots 5,25,100]
-#                    [-IdleSeconds 20] [-WalkSeconds 20] [-Fresh]
+#                    [-IdleSeconds 20] [-WalkSeconds 20] [-Fresh] [-WorldExe <exe> -LoginExe <exe> -Label <name>]
 
 param(
 	[ValidateSet('Debug', 'Release')][string]$WorldConfiguration = 'Release',
@@ -44,6 +44,9 @@ param(
 	# an explicit world server exe (e.g. a saved pre-change copy for a before/after), and the label its
 	# results are filed under; both default to the build output of -WorldConfiguration
 	[string]$WorldExe = '',
+	# the login exe to pair with a saved -WorldExe: it must come from the same source state, or the link's
+	# hb_schema hash check refuses it
+	[string]$LoginExe = '',
 	[string]$Label = ''
 )
 
@@ -56,7 +59,7 @@ $runLabel = if ($Label) { "$Label ($WorldConfiguration)" } else { $WorldConfigur
 # the configuration is always in the file name, so a Release and a Debug run under one label never collide
 $resultsStem = if ($Label) { "$Label-$WorldConfiguration" } else { $WorldConfiguration }
 if (-not $LoginConfiguration) { $LoginConfiguration = $WorldConfiguration }
-$login = Join-Path $buildBin ('{0}\loginserver.exe' -f $LoginConfiguration.ToLower())
+$login = if ($LoginExe) { (Resolve-Path $LoginExe).Path } else { Join-Path $buildBin ('{0}\loginserver.exe' -f $LoginConfiguration.ToLower()) }
 $probe = Join-Path $buildBin 'debug\load_probe.exe'
 $testDir = Join-Path $repoRoot 'build\loadtest'
 # outside $testDir, so -Fresh never wipes an earlier run's results

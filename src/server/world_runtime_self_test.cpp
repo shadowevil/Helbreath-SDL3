@@ -1,6 +1,7 @@
 #include "world_runtime.h"
 
 #include "shared/game/dialogue.h"
+#include "shared/game/shop.h"
 #include "shared/game/spell.h"
 #include "shared/game/spell_magnitude.h"
 #include "shared/net/protocol.h"
@@ -9,13 +10,16 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <format>
 #include <functional>
 #include <initializer_list>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -4014,6 +4018,223 @@ namespace hb::server
 			      "move budget: a slowing status refuses a step inside its stretched floor");
 			check(walk(ready, slowed_floor, slowed_floor),
 			      "move budget: a slowing status accepts a step at its stretched floor");
+		}
+
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_player_write_units()
+	{
+		namespace net = hb::shared::net;
+		namespace unix_time = hb::shared::util;
+		using hb::shared::db::failure_kind;
+		using call = scripted_persistence_backend::call;
+		using script = std::vector<scripted_persistence_backend::scripted_failure>;
+		hb::shared::util::self_test_checks check;
+
+		// 1. THE ID SEQUENCES (user decision Q5): MAX + 1, never repeated, and nothing numbered off a failed read.
+		{
+			constexpr std::int64_t empty_table_max = 0;
+			constexpr std::int64_t stocked_table_max = 41;
+			constexpr std::int64_t failed_read = -1;
+			row_id_sequence empty_table;
+			const bool empty_seeded = empty_table.seed(empty_table_max);
+			const std::int64_t first = empty_table.take();
+			const std::int64_t second = empty_table.take();
+			check(empty_seeded && first == 1 && second == 2,
+			      "player writes: an empty table numbers from 1, and a sequence never hands out an id twice");
+			row_id_sequence stocked;
+			check(stocked.seed(stocked_table_max) && stocked.take() == stocked_table_max + 1,
+			      "player writes: a stocked table numbers from MAX + 1");
+			row_id_sequence unread;
+			check(!unread.seed(failed_read) && !unread.seeded(),
+			      "player writes: a failed MAX read numbers nothing - the world refuses to serve instead");
+		}
+
+		// 2. A SHOP BUY'S UNIT, built by the helpers handle_shop_buy uses: the charge and the goods in one unit.
+		constexpr std::int64_t account_id = 3;
+		constexpr std::int64_t character_id = 7;
+		constexpr std::uint64_t gold_guid = 10;
+		constexpr std::uint32_t gold_carried = 500;
+		constexpr std::int64_t gold_left = 300;
+		constexpr std::int64_t guid_table_max = 100;
+		constexpr int sword_id = 50;
+		constexpr int sword_durability = 40;
+		constexpr int swords_bought = 2;
+		const unix_time::unix_seconds stamp = unix_time::now_unix_seconds();
+
+		client_session buyer{net::connection(net::tcp_socket{})};
+		buyer.account_id = account_id;
+		buyer.character_id = character_id;
+		net::inventory_item gold;
+		gold.guid = gold_guid;
+		gold.item_id = static_cast<std::uint32_t>(hb::shared::game::gold_item_id);
+		gold.quantity = gold_carried;
+		gold.location = location_inventory;
+		buyer.inventory.push_back(gold);
+		item_definition sword;
+		sword.id = sword_id;
+		sword.max_stack = 1;
+		sword.max_durability = sword_durability;
+		row_id_sequence guids;
+		static_cast<void>(guids.seed(guid_table_max));
+
+		write_unit buy = atomic_unit(unit_shop_buy);
+		const std::vector<gold_debit_step> debit{{.guid = gold_guid, .left = gold_left}};
+		queue_gold_debit(debit, stamp, buy);
+		apply_gold_debit(buyer, debit);
+		const int granted = grant_item(buyer, sword, swords_bought, sword_durability, guids, stamp, buy);
+		check(buy.atomic && granted == swords_bought && buy.ops.size() == 1 + swords_bought,
+		      "player writes: a shop buy is ONE atomic unit - the gold statement and one insert per sword");
+
+		// Idempotent by construction (R4): the debit writes what is LEFT, and every insert is keyed by its own guid.
+		const write_op& charge = buy.ops.front();
+		check(charge.kind == write_kind::update && charge.values.contains("quantity") &&
+		          std::get<std::int64_t>(charge.values.at("quantity")) == gold_left,
+		      "player writes: the charge writes the absolute quantity left, never a subtraction");
+		bool inserts_keyed = true;
+		std::vector<std::int64_t> minted;
+		for (const write_op& op : buy.ops)
+		{
+			if (op.kind != write_kind::insert)
+			{
+				continue;
+			}
+			const std::int64_t guid = std::get<std::int64_t>(op.values.at(std::string(player_items_key)));
+			minted.push_back(guid);
+			inserts_keyed = inserts_keyed && op.condition.size() == 1 &&
+			                std::get<std::int64_t>(op.condition.at(std::string(player_items_key))) == guid;
+		}
+		check(inserts_keyed && minted == std::vector<std::int64_t>{guid_table_max + 1, guid_table_max + 2},
+		      "player writes: each minted row carries its server-numbered guid as its key and its replay check");
+		check(buyer.inventory.size() == 3 && buyer.inventory.front().quantity == gold_left &&
+		          buyer.inventory[1].guid == static_cast<std::uint64_t>(guid_table_max + 1),
+		      "player writes: the session holds the charge and the swords under the same guids the unit writes");
+
+		persistence_settings fast;
+		fast.flush_linger = std::chrono::milliseconds{1};
+		fast.connection_retry = std::chrono::milliseconds{10};
+		fast.retryable_retry = std::chrono::milliseconds{1};
+
+		// 3. A refusal anywhere in the unit drops the WHOLE purchase: never swords without the charge.
+		{
+			auto backend = std::make_unique<scripted_persistence_backend>(
+				script{{call::execute, 3, failure_kind::refused, 0}});
+			const scripted_persistence_backend& fake = *backend;
+			persistence_worker worker(std::move(backend), fast);
+			check(worker.start(), "player writes: the refusal worker starts");
+			worker.enqueue(write_unit(buy));
+			worker.pump();
+			worker.stop_and_drain();
+			check(fake.landed().empty() && worker.stats().dropped_ops == buy.ops.size(),
+			      "player writes: a refused sword insert drops the charge with it - nothing of the purchase lands");
+		}
+
+		// 4. A COMMIT whose answer was lost is replayed, and nothing of the purchase lands twice.
+		{
+			auto backend = std::make_unique<scripted_persistence_backend>(
+				script{{call::commit, 1, failure_kind::commit_unknown, 0}});
+			const scripted_persistence_backend& fake = *backend;
+			persistence_worker worker(std::move(backend), fast);
+			check(worker.start(), "player writes: the replay worker starts");
+			worker.enqueue(write_unit(buy));
+			worker.pump();
+			worker.stop_and_drain();
+			const std::vector<std::string> once{std::format("player_items:{}", gold_guid),
+			                                    std::format("player_items:{}", guid_table_max + 1),
+			                                    std::format("player_items:{}", guid_table_max + 2)};
+			check(fake.landed() == once && fake.replayed_executes() == buy.ops.size() && fake.commits() == 1,
+			      "player writes: a replayed purchase lands each statement exactly once");
+		}
+
+		// 5. A learned spell's row has a generated id, so its replay check keys on the unique (character, spell).
+		{
+			constexpr int spell_id = 12;
+			const write_op learned = spell_row_insert(account_id, character_id, spell_id);
+			check(learned.kind == write_kind::insert && learned.condition.size() == 2 &&
+			          learned.condition.contains("character_id") && learned.condition.contains("spell_id"),
+			      "player writes: a spell book insert replays against its unique (character_id, spell_id) key");
+		}
+
+		// 6. THE BARRIER: queued behind a player's unit, it answers only once that unit has landed - even when the
+		// first attempt lost the connection and the unit had to be retried.
+		{
+			auto backend = std::make_unique<scripted_persistence_backend>(
+				script{{call::begin, 1, failure_kind::connection_lost, 0}});
+			const scripted_persistence_backend& fake = *backend;
+			persistence_worker worker(std::move(backend), fast);
+			check(worker.start(), "player writes: the barrier worker starts");
+			std::size_t landed_before_answer = 0;
+			bool answered = false;
+			worker.enqueue(write_unit(buy));
+			// The test reads the fake's log from the worker thread; a real barrier captures values only.
+			worker.enqueue(read_job{"barrier", [&fake, &landed_before_answer, &answered](hb::shared::db::connection&)
+			                        {
+				                        const std::size_t landed = fake.landed().size();
+				                        return persistence_completion([landed, &landed_before_answer, &answered]
+				                                                      {
+					                                                      landed_before_answer = landed;
+					                                                      answered = true;
+				                                                      });
+			                        }});
+			worker.pump();
+			worker.stop_and_drain();
+			check(answered && landed_before_answer == buy.ops.size(),
+			      "player writes: a barrier answers only after the unit queued before it has landed, retry included");
+		}
+
+		// 7. The barrier's verdict: absent only when nothing of the character is live or queued behind it.
+		{
+			using net::character_presence;
+			constexpr bool entered = true;
+			constexpr bool reserved = true;
+			constexpr bool written_after = true;
+			check(settled_presence(!entered, !reserved, !written_after) == character_presence::absent,
+			      "player writes: gone, unreserved and settled answers absent - the one answer that lets a delete run");
+			check(settled_presence(!entered, !reserved, written_after) == character_presence::in_world,
+			      "player writes: a character written behind its barrier is never reported absent");
+			check(settled_presence(entered, !reserved, !written_after) == character_presence::in_world &&
+			          settled_presence(!entered, reserved, !written_after) == character_presence::entering,
+			      "player writes: an entered or reserved character keeps its own answer after the barrier");
+		}
+
+		// 8. The dirty-item snapshot: worn durability is queued absolute, only for guids still owned, then cleared.
+		{
+			constexpr std::uint64_t dropped_guid = 999;
+			constexpr std::uint16_t worn_durability = 39;
+			buyer.inventory[1].current_durability = worn_durability;
+			buyer.worn_item_guids = {buyer.inventory[1].guid, dropped_guid};
+			write_unit flush = atomic_unit(unit_durability);
+			take_worn_durability(buyer, flush);
+			check(flush.ops.size() == 1 &&
+			          std::get<std::int64_t>(flush.ops.front().values.at("current_durability")) == worn_durability &&
+			          buyer.worn_item_guids.empty(),
+			      "player writes: worn durability flushes as one absolute statement per owned guid, then clears");
+		}
+
+		// 9. A stack sold whole takes its usage count and its wear mark with it.
+		{
+			const std::uint64_t sold_guid = buyer.inventory[2].guid;
+			buyer.item_usage_counts[sold_guid] = 1;
+			buyer.worn_item_guids.insert(sold_guid);
+			write_unit sale = atomic_unit(unit_shop_sell);
+			keep_or_remove_owned_stack(buyer, buyer.inventory.begin() + 2, 0, stamp, sale);
+			check(sale.ops.size() == 1 && sale.ops.front().kind == write_kind::remove &&
+			          !buyer.item_usage_counts.contains(sold_guid) && !buyer.worn_item_guids.contains(sold_guid) &&
+			          buyer.inventory.size() == 2,
+			      "player writes: a whole stack sold is removed by key, its usage and wear bookkeeping with it");
+		}
+
+		// 10. The P2 world save's HP-only path: a creature whose hp alone moved is dirty, an untouched one is not.
+		{
+			constexpr int full_hp = 50;
+			npc creature;
+			creature.current_hp = full_hp;
+			creature.saved = save_image_of(creature);
+			const bool clean_skipped = save_image_of(creature) == creature.saved;
+			creature.current_hp = full_hp - 1;
+			check(clean_skipped && !(save_image_of(creature) == creature.saved),
+			      "player writes: the world save counts a creature whose hp alone changed, and skips an untouched one");
 		}
 
 		return check.ok();

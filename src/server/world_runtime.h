@@ -101,6 +101,12 @@ namespace hb::server
 		              persistence_worker& persistence, const combat_config& combat,
 		              const leveling_config& leveling, const ground_item_config& ground,
 		              std::uint16_t interserver_port, std::uint16_t game_port, std::size_t max_players);
+		// Drains the persistence worker while this runtime is whole: a completion holds `this`, so none may run
+		// after it is gone (risk R5). run() drains first on every normal path; this covers a throw out of run().
+		~world_runtime();
+
+		world_runtime(const world_runtime&) = delete;
+		world_runtime& operator=(const world_runtime&) = delete;
 
 		// Runs until run_seconds elapses (0 = run forever). Returns 0 on a clean exit, 1 if a
 		// listener could not be opened.
@@ -122,15 +128,34 @@ namespace hb::server
 		static constexpr double world_save_interval_seconds = 240.0; // periodic full-world flush to the database
 		// A tick this far behind its own clock logs a hitch (see decisions/server-tuning.md).
 		static constexpr double loop_hitch_warn_seconds = hb::shared::net::loop_hitch_warn_seconds;
-		// save_player writes character_position + two characters rows; the world-save line counts statements with it.
-		static constexpr std::size_t player_save_statement_count = 3;
+		// How often worn durability is queued (db_off_tick P3: a dirty-item snapshot, not a write per hit); a save
+		// and a logout queue it too, and a break is queued at once.
+		static constexpr double durability_flush_interval_seconds = 5.0;
 		// What the persistence worker's log lines call this runtime's write units.
 		static constexpr std::string_view unit_boot_population = "boot creature population";
 		static constexpr std::string_view unit_creature_save = "world save creatures";
 		static constexpr std::string_view unit_creature_respawn = "creature respawn";
 		static constexpr std::string_view unit_creature_reap = "creature reap";
 		static constexpr std::string_view unit_ground_despawn = "ground item despawn";
+		static constexpr std::string_view unit_ground_conjure = "conjured ground item";
+		static constexpr std::string_view unit_player_save = "player save";
+		static constexpr std::string_view unit_player_stats = "stat allocation";
+		static constexpr std::string_view unit_inventory_move = "inventory move";
+		static constexpr std::string_view unit_equip = "equip";
+		static constexpr std::string_view unit_durability = "durability";
+		static constexpr std::string_view unit_item_use = "item use";
+		static constexpr std::string_view unit_drop = "drop";
+		static constexpr std::string_view unit_pickup = "pickup";
+		static constexpr std::string_view unit_item_grant = "item grant";
+		static constexpr std::string_view unit_shop_buy = "shop buy";
+		static constexpr std::string_view unit_shop_sell = "shop sell";
+		static constexpr std::string_view unit_shop_buyback = "shop buy-back";
+		static constexpr std::string_view unit_shop_repair = "shop repair";
+		static constexpr std::string_view unit_spell_learn = "spell learn";
+		static constexpr std::string_view unit_enter_fixup = "world enter fix-up";
 		static constexpr std::string_view job_cache_recheck = "cache recheck";
+		static constexpr std::string_view job_preload_barrier = "preload barrier";
+		static constexpr std::string_view job_presence_barrier = "presence barrier";
 		// What a world-save log line names as its cause.
 		static constexpr std::string_view save_trigger_periodic = "periodic";
 		static constexpr std::string_view save_trigger_shutdown = "shutdown";
@@ -318,6 +343,21 @@ namespace hb::server
 			hb::shared::net::connection conn;
 			bool verified = false;
 			double accepted_at_seconds = 0.0; // the hello deadline counts from here
+			// Names the link across a barrier's wait (db_off_tick P3): the answer goes to this id, or nowhere if
+			// the link closed meanwhile. Never 0.
+			std::uint64_t link_id = 0;
+		};
+
+		// One gamedata buyback_history row of a character's pool, held in the session from world enter on
+		// (db_off_tick P3): a sale queued write-behind must show in the very next shop view.
+		struct buyback_pool_row
+		{
+			std::int64_t id = 0;
+			int item_id = 0;
+			int quantity = 1;
+			int sale_value = 0;
+			std::optional<int> current_durability; // NULL = never initialised, restores full
+			std::int64_t sold_at = 0;
 		};
 
 		// One game-port connection: a client that has connected and may or may not have claimed
@@ -399,9 +439,17 @@ namespace hb::server
 			bool teleport_pending = false;
 			map_teleport pending_teleport{};
 			double teleport_resolve_seconds = 0.0;
-			// Owned items loaded from player.db at entry, held in wire shape so a snapshot is a copy; written back to
+			// Owned items loaded from player.db at entry, held in wire shape so a snapshot is a copy; queued back to
 			// player_items as drop/pickup/equip change it.
 			std::vector<hb::shared::net::inventory_item> inventory;
+			// player_items.usage_count by guid, loaded at entry and counted here, so a use never reads the row
+			// (db_off_tick 3c). A guid absent from the map has used 0.
+			std::unordered_map<std::uint64_t, int> item_usage_counts;
+			// Guids whose durability wore since it was last queued: the dirty-item snapshot flushed on
+			// durability_flush_interval_seconds, by save_player and at logout. A break is queued at once.
+			std::unordered_set<std::uint64_t> worn_item_guids;
+			// The character's buy-back pool, loaded at entry; every sale and buy-back changes it here first.
+			std::vector<buyback_pool_row> buyback_pool;
 			// ground-item instance ids this connection has been told about (a parallel interest set, like
 			// known_object_ids). Driven by the observer's movement AND by drops/pickups/despawns nearby.
 			std::vector<std::uint32_t> known_ground_item_ids;
@@ -628,15 +676,14 @@ namespace hb::server
 		void service_peers(double now);
 		// An unverified link's message: false closes the link (not a hello, malformed, or an hb_schema mismatch).
 		[[nodiscard]] bool verify_peer(peer_session& peer, const hb::shared::net::message& received);
-		void dispatch_peer(hb::shared::net::connection& peer, const hb::shared::net::message& received,
-		                   double now);
-		// dispatch_peer's cases: each deserializes one inter-server request and drops a malformed one, logged.
-		void route_preload_request(hb::shared::net::connection& peer, const hb::shared::net::message& received,
-		                           double now);
+		void dispatch_peer(peer_session& peer, const hb::shared::net::message& received);
+		// dispatch_peer's cases: each deserializes one inter-server request and drops a malformed one, logged. A
+		// preload and an "absent" presence answer wait for a barrier (defer_preload / defer_presence).
+		void route_preload_request(peer_session& peer, const hb::shared::net::message& received);
 		void route_preload_cancel(const hb::shared::net::message& received);
-		void route_presence_request(hb::shared::net::connection& peer, const hb::shared::net::message& received);
+		void route_presence_request(peer_session& peer, const hb::shared::net::message& received);
 		// The login server's delete guard, answered from memory: is this character entered, or reserved and
-		// unclaimed? The account id is logged, not matched.
+		// unclaimed? The account id is logged, not matched. A present answer goes at once; absent waits.
 		[[nodiscard]] hb::shared::net::character_presence_response handle_character_presence(
 			const hb::shared::net::character_presence_request& request) const;
 
@@ -761,28 +808,62 @@ namespace hb::server
 		// teleport_resolve_seconds): allowed -> warp; rejected -> clear the lock and log once. Players only.
 		void resolve_pending_teleports(double now);
 
-		// --- persistence ---
-		// Writes an entered session's map, tile and facing to character_position (disconnect, periodic save, shutdown).
-		void save_player(const client_session& session);
-		// Writes an entered session's primary stats and unspent points: after a spend, and in the periodic save
-		// so the world-enter reconciliation is banked.
+		// --- persistence (write-behind since db_off_tick P3: the tick queues units and never waits) ---
+		// Queues an entered session's position, pools, identity, stats and worn durability as ONE atomic unit
+		// (disconnect, warp, brand, periodic save, shutdown). Returns the statements queued.
+		std::size_t save_player(client_session& session);
+		// Queues an entered session's primary stats and unspent points alone (after a stat spend).
 		void persist_stats(const client_session& session);
-		// Saves every entered session's position (the periodic world save / shutdown flush). Returns the count saved.
+		// The characters-row statement for the stat block, shared by save_player and persist_stats.
+		[[nodiscard]] static write_op stats_statement(const client_session& session);
+		// Queues every entered session's save (the periodic world save / shutdown flush). Returns the statements.
 		[[nodiscard]] std::size_t save_all_players();
 		// The whole world save (players, then creatures), timed: one log line per save, a warning past the hitch
 		// threshold. `trigger` names why it ran ("periodic", "shutdown").
 		void save_world(std::string_view trigger);
+		// Hands a character's unit to the worker and stamps the character's write serial, which the presence
+		// and preload barriers compare against (sect. 4.5). An empty unit is dropped.
+		void enqueue_player_unit(std::int64_t character_id, write_unit unit);
+		// Appends one absolute durability statement per worn guid still owned, and clears the set.
+		static void take_worn_durability(client_session& session, write_unit& unit);
+		// The dirty-item snapshot's timer: queues every session's worn durability as its own unit.
+		void flush_worn_durability();
+		// Seeds the player_items / buyback_history id sequences from MAX + 1 (user decision Q5). False = the world
+		// cannot number new rows and must not serve.
+		[[nodiscard]] bool seed_row_id_sequences();
+
+		// --- the barriers (db_off_tick sect. 4.5): answer the login server only once every write queued before
+		// its question has landed ---
+		// The live login link with this id, or nullptr once it closed.
+		[[nodiscard]] hb::shared::net::connection* find_peer(std::uint64_t link_id);
+		// Answers a preload after a barrier, so a relog reads the rows its logout queued.
+		void defer_preload(std::uint64_t link_id, const hb::shared::net::preload_request& request);
+		// Answers a presence query after a barrier, so the login server deletes nothing still in flight.
+		void defer_presence(std::uint64_t link_id, const hb::shared::net::character_presence_request& request);
+		// The barriers' completions, on the tick: reserve (unless cancelled, the link gone, or the character
+		// written behind the barrier) and answer; or settle the presence and answer.
+		void answer_preload(std::uint64_t link_id, const hb::shared::net::preload_request& request,
+		                    std::uint64_t barrier_serial);
+		void answer_presence(std::uint64_t link_id, const hb::shared::net::character_presence_request& request,
+		                     std::uint64_t barrier_serial);
+		// Whether this character had a unit queued after the barrier numbered `barrier_serial`.
+		[[nodiscard]] bool written_since(std::int64_t character_id, std::uint64_t barrier_serial) const;
+		// The presence a barrier's completion reports: absent only when the character is neither in the world nor
+		// reserved AND nothing of it was queued behind the barrier. Pure for the self-test.
+		[[nodiscard]] static hb::shared::net::character_presence settled_presence(bool entered_session,
+		                                                                          bool pending_reservation,
+		                                                                          bool written_after_barrier);
 		// Locate an owned inventory item by its wire guid; returns session.inventory.end() when the character does
 		// not own it. The single lookup every inventory handler (move / equip / unequip / use / drop) shares.
-		[[nodiscard]] std::vector<hb::shared::net::inventory_item>::iterator
+		[[nodiscard]] static std::vector<hb::shared::net::inventory_item>::iterator
 		find_inventory_item(client_session& session, std::uint64_t guid);
 		// Drops the owned item with this guid from the session's list only; the caller owns the row.
 		static void erase_inventory_item(client_session& session, std::uint64_t guid);
-		// Persists a stack split at `found`, keeping `remaining`; <= 0 removes the row and the session entry
-		// (invalidating `found`). Shared by drop and sell.
-		void keep_or_remove_owned_stack(client_session& session,
-		                                std::vector<hb::shared::net::inventory_item>::iterator found, int remaining,
-		                                hb::shared::util::unix_seconds now);
+		// Splits the stack at `found` keeping `remaining` - <= 0 removes the row and the session entry
+		// (invalidating `found`) - and appends the statement to `unit`. Shared by drop and sell.
+		static void keep_or_remove_owned_stack(client_session& session,
+		                                       std::vector<hb::shared::net::inventory_item>::iterator found,
+		                                       int remaining, hb::shared::util::unix_seconds now, write_unit& unit);
 		// Persists a dragged item's panel position for an owned guid; free-floating layout, stored as given.
 		void handle_inventory_move(client_session& session,
 		                           const hb::shared::net::inventory_move_request& request);
@@ -804,8 +885,8 @@ namespace hb::server
 		// Streams the player's private SP and hunger (vitals_update) after running or eating changes them; HP has
 		// its own entity_hp channel.
 		void send_player_vitals(client_session& session);
-		// Spend one activation of an owned item: bump the per-instance usage_count and, once it reaches max_usage,
-		// destroy one unit (a stack loses one; the last unit's row + inventory entry are removed). Persists to db.
+		// Spend one activation of an owned item: bump its usage count (held in the session) and, once it reaches
+		// max_usage, destroy one unit (a stack loses one; the last unit's row + entry go). Queued write-behind.
 		void consume_item_usage(client_session& session, hb::shared::net::inventory_item& item,
 		                        const item_definition& def, hb::shared::util::unix_seconds now);
 		// Re-send the character's full owned-item snapshot (after an equip/unequip changes locations).
@@ -887,11 +968,11 @@ namespace hb::server
 		// Build the appeared-message for a ground item (the one place the wire shape is filled, shared by the
 		// AOI stream and a fresh drop).
 		[[nodiscard]] hb::shared::net::ground_item_appeared make_ground_item_appeared(const ground_item& item) const;
-		// The one way an item reaches the ground (a drop or a conjured item): z-stacked, persisted and streamed.
-		// Returns the instance id, or 0 at per_tile_max; bags are the caller's. A nullopt owner/durability is NULL.
+		// The one way an item reaches the ground (a drop or a conjured item): z-stacked and streamed, its insert
+		// appended to `unit`. Returns the instance id, or 0 at per_tile_max; a nullopt owner/durability is NULL.
 		std::uint32_t spawn_ground_item(const std::string& map_name, int x, int y, const item_definition& def,
 		                                int quantity, std::optional<int> durability,
-		                                std::optional<std::int64_t> owner_character_id);
+		                                std::optional<std::int64_t> owner_character_id, write_unit& unit);
 		// Tell every observer that already knows this item that it vanished, and forget it from their sets.
 		void broadcast_ground_item_vanished(std::uint32_t instance_id);
 
@@ -992,7 +1073,7 @@ namespace hb::server
 	private:
 		// Count the bag-located item ROWS a session owns (drives the pickup panel-slot fan-out; equipped/storage
 		// excluded). NOT the cap metric - a stack is one row here regardless of quantity.
-		[[nodiscard]] int bag_item_count(const client_session& session) const;
+		[[nodiscard]] static int bag_item_count(const client_session& session);
 		// The bag's cap LOAD: the total carried item quantity (stacks count in full), currency (gold) excluded.
 		// This is what the pickup cap (inventory_item_max) is measured against.
 		[[nodiscard]] int bag_item_load(const client_session& session) const;
@@ -1005,7 +1086,7 @@ namespace hb::server
 			int y = 0;
 			int z = 1; // 1 rather than 0: an empty bag's first item still sits above the panel background
 		};
-		[[nodiscard]] bag_slot next_bag_slot(const client_session& session) const;
+		[[nodiscard]] static bag_slot next_bag_slot(const client_session& session);
 
 		// --- creature population (npc simulation) ---
 		// Builds the population at boot: resumes gamedata spawned_creatures, then tops each spawn up to its limit.
@@ -1196,14 +1277,14 @@ namespace hb::server
 		// folded in. Both are pure for self_test_speed_composition.
 		[[nodiscard]] static double speed_scale_of(double composed_factor);
 
-		// Loads the spell book at entry, deleting from player.db any row for a spell the catalog no longer holds;
-		// an unmet requirement never unlearns (spells.md 4.14).
-		void load_character_spells(client_session& session);
+		// Loads the spell book at entry, queuing into `fixups` the delete of any row for a spell the catalog no
+		// longer holds; an unmet requirement never unlearns (spells.md 4.14).
+		void load_character_spells(client_session& session, write_unit& fixups);
 		// Whether the character has LEARNED this spell. Castability is derived on top of this at cast time and
 		// is never stored - a stored flag is wrong the instant a stat moves through equipment.
 		[[nodiscard]] bool knows_spell(const client_session& session, int spell_id) const;
-		// Grants a spell: persists the row, adds it to the book, pushes spell_learned; never revokes (4.17). A
-		// gold_cost > 0 charges in the SAME transaction (magic-shop.md sect. 8), inventory_update first.
+		// Grants a spell: queues the row, adds it to the book, pushes spell_learned; never revokes (4.17). A
+		// gold_cost > 0 charges in the SAME atomic unit (magic-shop.md sect. 8), inventory_update first.
 		bool grant_spell(client_session& session, const spell_definition& spell, std::int64_t gold_cost);
 
 		// Step 1, the arm: the aimless gates, then arm and broadcast spell_cast_begin; mana is spent at resolve.
@@ -1583,6 +1664,10 @@ namespace hb::server
 		// The whole-second ground windows (2026-09-16): dropped_at floors, both deadlines ceil, an exact second
 		// stays put, an unowned item has no protect deadline, and the load-time clamp.
 		[[nodiscard]] static bool self_test_ground_item_windows();
+		// Write-behind player units (db_off_tick P3): the id sequences, a shop buy's gold and items as one atomic
+		// unit that a refusal drops whole and a lost COMMIT replays once, the barrier verdict and its ordering, and
+		// a creature whose hp alone moved counted as dirty.
+		[[nodiscard]] static bool self_test_player_write_units();
 #endif
 
 	private:
@@ -1901,18 +1986,12 @@ namespace hb::server
 		// interaction range of its NPC (re-validated per action, as the plan demands). nullptr otherwise.
 		[[nodiscard]] const shop_definition* validate_shop_action(client_session& session,
 		                                                          std::uint32_t npc_guid);
-		// The character's buy-back pool (newest first, capped at the shared pool max), as the wire rows.
+		// The character's buy-back pool (newest first, capped at the shared pool max), as the wire rows - from
+		// the session's pool, which world enter loaded and every sale and buy-back keeps current.
 		[[nodiscard]] std::vector<hb::shared::net::shop_sold_row> load_buyback_rows(
-			const client_session& session);
-		// One gamedata.db buyback_history row as load_buyback_rows sorts it.
-		struct buyback_pool_row
-		{
-			std::int64_t id = 0;
-			int item_id = 0;
-			int quantity = 1;
-			int sale_value = 0;
-			std::int64_t sold_at = 0;
-		};
+			const client_session& session) const;
+		// Loads the session's buy-back pool at world enter (the one read of it; P4 moves it off the tick).
+		void load_buyback_pool(client_session& session);
 		// Queue a shop_state carrying the current buy-back pool (after a sell / buy-back changed it).
 		void send_shop_state(client_session& session);
 		// The interaction partner re-validated (alive, same map, in range), or the interaction ended and nullptr:
@@ -1934,9 +2013,9 @@ namespace hb::server
 		// --- gold + inventory mutation helpers (shared by the shop handlers) ---
 		// The gold the character carries (the summed quantity of every currency stack in the bag).
 		[[nodiscard]] std::int64_t player_gold(const client_session& session) const;
-		// Remove `amount` gold from the character's bag stacks, in bag order. False (and untouched) when the
-		// character cannot cover it. Plans, writes and applies through the three helpers below, not transacted.
-		bool spend_gold(client_session& session, std::int64_t amount);
+		// Remove `amount` gold from the character's bag stacks, in bag order, its statements appended to `unit`
+		// (the caller's atomic unit). False (and untouched) when the character cannot cover it.
+		bool spend_gold(client_session& session, std::int64_t amount, write_unit& unit);
 		// One currency stack a gold debit touches: what is LEFT of it afterwards (0 = spent, its row removed).
 		struct gold_debit_step
 		{
@@ -1947,24 +2026,25 @@ namespace hb::server
 		// when the character cannot cover it; empty for an amount <= 0.
 		[[nodiscard]] std::optional<std::vector<gold_debit_step>> plan_gold_debit(const client_session& session,
 		                                                                          std::int64_t amount) const;
-		// Write a planned debit to player.db alone. Attempts every step; false when any write failed or touched
-		// no row, so a transacted caller can roll the whole debit back.
-		[[nodiscard]] bool write_gold_debit(const std::vector<gold_debit_step>& plan, hb::shared::util::unix_seconds now);
-		// Apply a planned debit to the session's in-memory inventory (call only once it is persisted).
-		void apply_gold_debit(client_session& session, const std::vector<gold_debit_step>& plan);
-		// Add `amount` gold to the character's bag (merged into an existing stack, or minted).
-		void grant_gold(client_session& session, std::int64_t amount);
-		// Grants `quantity` into the bag (stackables merged, the rest minted and fanned); returns the count landed,
-		// which the caller charges for.
-		int grant_item(client_session& session, const item_definition& def, int quantity, int durability);
+		// Appends a planned debit's statements to `unit`: an absolute quantity per touched stack, or its removal.
+		static void queue_gold_debit(const std::vector<gold_debit_step>& plan, hb::shared::util::unix_seconds now,
+		                             write_unit& unit);
+		// Apply a planned debit to the session's in-memory inventory.
+		static void apply_gold_debit(client_session& session, const std::vector<gold_debit_step>& plan);
+		// Add `amount` gold to the character's bag (merged into an existing stack, or minted) into `unit`.
+		void grant_gold(client_session& session, std::int64_t amount, write_unit& unit);
+		// Grants `quantity` into the bag (stackables merged, the rest minted with ids from `guids` and fanned),
+		// every statement appended to `unit`. Returns the count granted: all of it, since nothing waits on MySQL.
+		static int grant_item(client_session& session, const item_definition& def, int quantity, int durability,
+		                      row_id_sequence& guids, hb::shared::util::unix_seconds now, write_unit& unit);
 
 		// --- durability (.claude/design/plans/completed/shop-dialog.md, phase 2a) ---
 		// Wears one point off the equipped weapon after a landed hit; at 0 it auto-unequips.
 		void apply_weapon_wear(client_session& session);
 		// Wear one point off ONE random worn destructible piece after the player takes a hit.
 		void apply_armor_wear(client_session& session);
-		// Shared wear core: decrement by `amount`, persist, and - at 0 - break the item (auto-unequip +
-		// notice + snapshot + observer re-skin).
+		// Shared wear core: decrement by `amount` and mark the guid worn for the snapshot flush; at 0 break the
+		// item (queued at once, auto-unequip + notice + snapshot + observer re-skin).
 		void wear_item(client_session& session, hb::shared::net::inventory_item& item, int amount);
 
 		// --- chat (.claude/design/plans/completed/chat_system.md) ---
@@ -2011,7 +2091,7 @@ namespace hb::server
 		spell_shop_service& m_spell_shops; // static spell shop definitions + their spell listings
 		sky_service& m_sky;            // the server-owned day-night clock + per-map weather simulation
 		chat_log& m_chat_log;          // the JSONL moderation record; never read by the game, never sent to a player
-		persistence_worker& m_persistence; // the write-behind worker: sky, creatures, ground despawns, cache reads
+		persistence_worker& m_persistence; // the write-behind worker: every runtime write, barriers, cache reads
 
 		// --- tunable config, snapshotted at construction (worldserver.json) ---
 		combat_config m_combat;        // tunable HP/MP/SP pool formulas, hand damage, regen, caps
@@ -2030,6 +2110,18 @@ namespace hb::server
 		std::uint32_t m_next_creature_guid = creature_guid_base; // durable creature ids (own range)
 		std::uint32_t m_next_ground_item_id = ground_item_id_base; // durable ground-item ids (own range)
 		std::uint32_t m_next_cast_id = 1; // per-cast id tying a resolve and its hits together (0 = no cast)
+		row_id_sequence m_item_guids;     // player_items.guid, MAX + 1 at boot (db_off_tick P3, user Q5)
+		row_id_sequence m_buyback_ids;    // buyback_history.id, the same way
+		std::uint64_t m_next_link_id = 1; // login link ids (peer_session::link_id); 0 = none
+
+		// --- write-behind bookkeeping (db_off_tick P3) ---
+		// Every player unit and barrier takes the next serial; a character's last unit's serial is kept, so a
+		// barrier can tell whether anything of the character was queued behind it.
+		std::uint64_t m_write_serial = 0;
+		std::unordered_map<std::int64_t, std::uint64_t> m_character_last_write;
+		// Preload tickets waiting on their barrier; a preload_cancel removes one so its completion reserves nothing.
+		std::unordered_set<std::string> m_deferred_preloads;
+		double m_last_durability_flush_seconds = 0.0; // monotonic time of the last dirty-durability flush
 
 		// --- the spell beat schedule in flight ---
 		// Casts whose beats are still arriving (spells.md 4.4a); short-lived, retired by advance_pending_casts.
