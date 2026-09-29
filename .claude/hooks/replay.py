@@ -1,4 +1,4 @@
-"""Run the hb_hooks rules over recorded session transcripts and count hits per rule -
+"""Run the hook rules (rules/<action>/) over recorded session transcripts and count hits per rule -
 the measurement before any rule is enforced.
 
     python .claude/hooks/replay.py                        # this project's transcripts
@@ -24,7 +24,7 @@ top-level transcript - the same signal the live PreToolUse hook input carries), 
 record's `cwd` is passed to the real is_worktree_cwd() (a live `git rev-parse` against that
 historical cwd), so a call actually made from inside a worktree replays as allowed.
 
-W2 ("delete by fully qualified path only") is judged the same way live: hb_hooks.find_delete_hits
+W2 ("delete by fully qualified path only") is judged the same way live: w2_literal_delete_paths.find_delete_hits
 parses the recorded command text only, with no gating by agent or worktree - the rule applies to
 everyone. A call counts once even if it has several bad targets. `powershell` (whether the tool
 was PowerShell, not Bash) is passed through so a PowerShell comma-array delete target is split the
@@ -37,8 +37,8 @@ W5 ("agents do not spawn agents") is judged on every Agent/Task call: the transc
 
 W3 ("every write stays inside the project root") uses the recorded `cwd` as the root, exactly as
 the live hook falls back to the hook input's `cwd` when CLAUDE_PROJECT_DIR is unset (never hard-
-coded to Helbreath). Checked for Write/Edit/MultiEdit/NotebookEdit (hb_hooks.evaluate_write_path_event)
-and for Bash/PowerShell (hb_hooks.evaluate_write_paths_shell, which also separately counts
+coded to Helbreath). Checked for Write/Edit/MultiEdit/NotebookEdit (w3_outside_root.evaluate_tool)
+and for Bash/PowerShell (w3_outside_root.evaluate_shell, which also separately counts
 W3-unresolved: a target this parser cannot statically resolve, always log-only).
 """
 import argparse
@@ -50,7 +50,15 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import hb_hooks  # noqa: E402
+from hooklib import cpp_source  # noqa: E402
+from rules.delete import w2_literal_delete_paths  # noqa: E402
+from rules.dispatch import w5_agent_spawns_agent  # noqa: E402
+from rules.execute import w1_dev_servers  # noqa: E402
+from rules.write import cpp  # noqa: E402 - importing it registers the C++ rules in cpp_source.RULES
+from rules.write import w3_outside_root  # noqa: E402
+
+MSG = {**cpp.MSG, **w1_dev_servers.MSG, **w2_literal_delete_paths.MSG, **w3_outside_root.MSG,
+       **w5_agent_spawns_agent.MSG}
 
 PROJECTS = os.path.join(os.path.expanduser("~"), ".claude", "projects")
 DEFAULT_ROOT = os.path.join(PROJECTS, "C--Users-ShadowEvil-source-Helbreath-SDL-Helbreath")
@@ -134,9 +142,9 @@ def main():
         calls += 1
         name = block.get("name")
         cmd = (block.get("input") or {}).get("command") or ""
-        if name in hb_hooks.AGENT_TOOLS:
+        if name in w5_agent_spawns_agent.AGENT_TOOLS:
             agent_calls += 1
-            w5 = hb_hooks.evaluate_agent_spawn_event(
+            w5 = w5_agent_spawns_agent.evaluate_agent_spawn_event(
                 {"tool_name": name, "agent_id": agent_id, "tool_input": block.get("input") or {}})
             if w5 is not None:
                 w5_shown.append((ts, session, agent_id, name) + w5[0::2])
@@ -144,7 +152,7 @@ def main():
         if name in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
             if name != "NotebookEdit":
                 event = {"tool_name": name, "tool_input": block.get("input") or {}}
-                src, hits = hb_hooks.evaluate_event(event, offline=True)
+                src, hits = cpp_source.evaluate_event(event, offline=True)
                 if src is not None:
                     judged += 1
                     for rid, found in hits:
@@ -157,7 +165,7 @@ def main():
                                 shown.append((ts, src.rel, name, ln + 1, text))
             w3ev = {"tool_name": name, "cwd": cwd, "tool_input": block.get("input") or {}}
             t0 = time.perf_counter()
-            w3_hits = hb_hooks.evaluate_write_path_event(w3ev)
+            w3_hits = w3_outside_root.evaluate_tool(w3ev)
             timings.append(time.perf_counter() - t0)
             if w3_hits:
                 w3_tool_calls += 1
@@ -167,14 +175,14 @@ def main():
         else:  # Bash or PowerShell: W1, W2 and W3
             shell_calls += 1
             event = {"tool_name": name, "agent_id": agent_id, "cwd": cwd, "tool_input": {"command": cmd}}
-            hit = hb_hooks.evaluate_dev_server_event(event)
+            hit = w1_dev_servers.evaluate_dev_server_event(event)
             if hit is not None:
                 action, _agent_id = hit
                 w1_calls += 1
                 if args.show == "W1":
                     w1_shown.append((ts, session, name, action, cmd))
             if cmd:
-                found = hb_hooks.find_delete_hits(cmd, name == "PowerShell")
+                found = w2_literal_delete_paths.find_delete_hits(cmd, name == "PowerShell")
                 if found:
                     w2_calls += 1
                     w2_hits += len(found)
@@ -182,7 +190,7 @@ def main():
                         for seg, verb, target, reason in found:
                             w2_shown.append((ts, session, name, verb, target, reason, cmd))
                 t0 = time.perf_counter()
-                w3s_hits = hb_hooks.evaluate_write_paths_shell(event)
+                w3s_hits = w3_outside_root.evaluate_shell(event)
                 timings.append(time.perf_counter() - t0)
                 if any(r == "W3" for r, _ in w3s_hits):
                     w3_shell_calls += 1
@@ -199,18 +207,18 @@ def main():
     print("roots: %s" % ", ".join(ascii(os.path.basename(r)) for r in roots))
     print("write/edit calls: %d, C++ under src/ judged: %d" % (calls - shell_calls - agent_calls, judged))
     print("%-5s %6s %6s %6s  %s" % ("rule", "calls", "lines", "files", "message"))
-    for rid, _fn, _needs in hb_hooks.RULES:
+    for rid, _fn, _needs in cpp_source.RULES:
         agg = by_rule.get(rid, {"calls": 0, "lines": 0, "files": set()})
         print("%-5s %6d %6d %6d  %s" % (rid, agg["calls"], agg["lines"], len(agg["files"]),
-                                         ascii(hb_hooks.MSG[rid][:70])))
+                                         ascii(MSG[rid][:70])))
     print("\nbash/powershell calls: %d, W1 hits: %d  %s"
-          % (shell_calls, w1_calls, ascii(hb_hooks.MSG["W1"][:70])))
+          % (shell_calls, w1_calls, ascii(MSG["W1"][:70])))
     print("bash/powershell calls: %d, W2 calls flagged: %d, W2 target hits: %d  %s"
-          % (shell_calls, w2_calls, w2_hits, ascii(hb_hooks.MSG["W2"][:70])))
+          % (shell_calls, w2_calls, w2_hits, ascii(MSG["W2"][:70])))
     print("write/edit/notebook calls: %d, W3 (tool) flagged: %d  %s"
-          % (calls - shell_calls - agent_calls, w3_tool_calls, ascii(hb_hooks.MSG["W3"][:70])))
+          % (calls - shell_calls - agent_calls, w3_tool_calls, ascii(MSG["W3"][:70])))
     print("agent/task calls: %d, W5 hits: %d  %s"
-          % (agent_calls, len(w5_shown), ascii(hb_hooks.MSG["W5"][:70])))
+          % (agent_calls, len(w5_shown), ascii(MSG["W5"][:70])))
     print("bash/powershell calls: %d, W3 (shell) calls flagged: %d, target hits: %d, "
           "W3-unresolved calls: %d"
           % (shell_calls, w3_shell_calls, w3_shell_hits, w3_unresolved_calls))

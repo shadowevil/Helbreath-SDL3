@@ -1,0 +1,285 @@
+"""W2 - delete by fully qualified path only (RULES.md sect. 24). In ENFORCE (the user's call,
+2026-09-28).
+
+    evaluate_shell(event)  Bash/PowerShell -> [("W2", (segment, verb, target, reason)), ...]
+
+split_top_level splits on a bare newline too and swallows heredoc bodies whole, so a delete on its
+own line, or one glommed onto a following command by an editor's line breaks, is still seen on its
+own; a heredoc body's text is never scanned as commands. Not covered: a delete verb that is not the
+first word of its own segment even so - `bash -c "... ; rm ..."`'s inner `rm` is one more token of
+the outer `bash` segment, not a segment of its own - or a delete inside `python -c "..."`
+(os.remove, shutil.rmtree), since neither is a shell command this parser can see; see RULES.md.
+
+Raw target extraction (delete_verb_targets) lives in hooklib.shell, shared with W3 (a delete is a
+write to the filesystem too, and W3 judges where it lands)."""
+import json
+import re
+import time
+
+from hooklib.fixtures import FQP, FQW
+from hooklib.output import deny, excerpt
+from hooklib.policy import ENFORCE, MODE
+from hooklib.shell import VAR_OR_SUBST, delete_verb_targets, shell_tokens, split_top_level
+
+MSG = {
+    "W2": "Delete with a non-static-resolvable target (user rule 2026-09-28, environment.md sect. 1: "
+          "\"fully qualified paths not static-unresolvable targets\"). Rewrite the target as a literal "
+          "absolute path (C:\\... , \\\\server\\... , or /c/...) naming every directory - never a "
+          "relative path, $variable, ${...}, $env:, %VAR%, ~, $(...) or backtick substitution, a delete "
+          "fed by a pipe, or a delete with no path at all. A wildcard (* ? [...]) is fine only in the "
+          "final file-name segment of an otherwise literal path, and never together with a recursive "
+          "flag (-r, -rf, -Recurse, /s) or on rmdir/rd, which always resolve to directories.",
+}
+
+# "wildcards are allowed, but only for files. Directories and paths up to the file need to be fully
+# qualified" (user, 2026-09-28, environment.md sect. 1). A wildcard is fine ONLY in the final,
+# file-name segment of an otherwise literal absolute path - never in a directory segment, and never
+# together with a recursive flag or on rmdir/rd (either could sweep whole directories).
+RMDIR_VERBS = {"rmdir", "rd"}
+TILDE_HOME = re.compile(r"^~[A-Za-z0-9_.\-]*([\\/].*)?$")  # a LEADING ~ only, not e.g. SHADOW~1
+PERCENT_VAR = re.compile(r"%[A-Za-z_]\w*%")
+WILDCARD = re.compile(r"[*?\[\]]")
+WIN_ABS = re.compile(r"^[A-Za-z]:[\\/]")
+
+
+def bad_delete_target(verb, is_recursive, path):
+    """Why `path` is not a safe, fully-qualified delete target for this `verb`, or None if it is fine."""
+    if not path:
+        return "an empty target"
+    if VAR_OR_SUBST.search(path):
+        return "a variable or command substitution"
+    if PERCENT_VAR.search(path):
+        return "a %VAR% reference"
+    if TILDE_HOME.match(path):
+        return "a ~ home-dir reference"
+    if WILDCARD.search(path):
+        if verb in RMDIR_VERBS:
+            return "a wildcard on rmdir/rd (always resolves to directories)"
+        if is_recursive:
+            return "a wildcard combined with a recursive flag (could sweep directories)"
+        sep = max(path.rfind("\\"), path.rfind("/"))
+        dir_part = path[:sep + 1] if sep >= 0 else path
+        if WILDCARD.search(dir_part):
+            return "a wildcard in a directory segment"
+        # else: confined to the final file-name segment, non-recursive, not rmdir/rd - allowed
+    if WIN_ABS.match(path) or path.startswith("\\\\") or path.startswith("//") or path.startswith("/"):
+        return None
+    return "a relative path"
+
+
+def find_delete_hits(cmd, powershell=False):
+    """[(segment, verb, target, reason), ...] for every unsafe (W2) delete in this command string.
+    target is None for a `find -delete` / `find -exec rm`, or a delete with no explicit path
+    (pipe-fed, or none given at all). `powershell` (from the event's own tool_name) gates whether a
+    comma in a target is a PowerShell array separator or a literal Bash filename character."""
+    out = []
+    for seg in split_top_level(cmd):
+        toks = shell_tokens(seg, powershell)
+        if not toks:
+            continue
+        head_l = toks[0].lower()
+        if head_l == "git":
+            continue  # git rm is git's own history, not an arbitrary filesystem delete by path
+        if head_l == "find":
+            if any(t.lower() == "-delete" for t in toks):
+                out.append((seg.strip(), "find", None, "a find -delete (target is not a static path)"))
+            for i in range(len(toks) - 1):
+                if toks[i].lower() == "-exec" and toks[i + 1].lower() == "rm":
+                    out.append((seg.strip(), "find", None, "a find -exec rm (target is not a static path)"))
+            continue
+        d = delete_verb_targets(seg, powershell)
+        if d is None:
+            continue
+        verb, targets, is_recursive = d
+        if not targets:
+            out.append((seg.strip(), verb, None, "no explicit path (possibly pipe-fed)"))
+            continue
+        for t in targets:
+            why = bad_delete_target(head_l, is_recursive, t)
+            if why:
+                out.append((seg.strip(), verb, t, why))
+    return out
+
+
+def evaluate_shell(event):
+    """[("W2", (segment, verb, target, reason)), ...] for a Bash/PowerShell event."""
+    hits = []
+    if (event.get("tool_name") or "") in ("Bash", "PowerShell"):
+        cmd = (event.get("tool_input") or {}).get("command") or ""
+        if cmd:
+            powershell = (event.get("tool_name") or "") == "PowerShell"
+            for seg, verb, target, reason in find_delete_hits(cmd, powershell):
+                hits.append(("W2", (seg, verb, target, reason)))
+    return hits
+
+
+def log_rows(event, tool_hits, shell_hits, ms):
+    ts = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    rows = []
+    for rid, detail in shell_hits:
+        seg, verb, target, reason = detail
+        rows.append({
+            "ts": ts, "mode": "enforce" if rid in ENFORCE else MODE, "rule": rid,
+            "tool": event.get("tool_name"), "file": None, "whole": None, "n": 1,
+            "lines": [], "sample": [excerpt("%s -> %s: %s" % (verb, target or "(no path)", reason))],
+            "session": event.get("session_id"), "agent": event.get("agent_id"),
+            "ms": ms, "msg": MSG.get(rid, ""),
+        })
+    return rows
+
+
+def decide(event, tool_hits, shell_hits, enforce=None):
+    """The PreToolUse deny for the W2 hits once "W2" is enforced, or None."""
+    enforce = ENFORCE if enforce is None else enforce
+    reasons = []
+    for rid, detail in shell_hits:
+        if rid not in enforce:
+            continue
+        seg, _verb, target, reason = detail
+        where = target or "(no explicit path)"
+        reasons.append("W2: `%s` -> %s: %s - %s" % (excerpt(seg), where, reason, MSG.get(rid, "")))
+    return deny(" | ".join(reasons)) if reasons else None
+
+
+# W2 cases: (command, must fire)
+DELETE_CASES = [
+    ("rm -rf build", True),                                             # relative
+    ("rm -rf $HOME/tmp", True),                                         # bare $VAR
+    ("rm -rf ${TMPDIR}/x", True),                                       # ${...}
+    ("Remove-Item $env:TEMP\\foo", True),                               # $env:
+    ("del %TEMP%\\foo.txt", True),                                      # %VAR%
+    ("rm -rf ~/cache", True),                                           # ~
+    ("rm -rf $(pwd)/build", True),                                      # $(...)
+    ("rm -rf `pwd`/build", True),                                       # backtick
+    ("Remove-Item 'C:\\Users\\Shadow*\\data\\x.db'", True),             # wildcard in a directory segment
+    ("rm -f " + FQP + "/probe*/x", True),                               # wildcard in a directory segment
+    ("Get-ChildItem C:\\temp | Remove-Item", True),                     # pipe-fed, no explicit path
+    ("find /tmp -name '*.bak' -delete", True),                          # find -delete
+    ("find /tmp -name '*.bak' -exec rm {} \\;", True),                  # find -exec rm
+    ("rm -rf " + FQP + "/build ./stray", True),                         # multi-target, one relative
+    ("Remove-Item .\\build -Recurse -Force", True),                     # relative (PowerShell)
+    ("rmdir build/tmp", True),                                          # relative (bash rmdir)
+    ("del build\\output.log", True),                                    # relative (PowerShell alias)
+    ("rm -rf " + FQP + "/probe/*.db", True),                            # wildcard + recursive
+    ("Remove-Item -Recurse '" + FQW + "\\probe\\*.log'", True),         # wildcard + -Recurse
+    ("del /s " + FQW + "\\probe\\*.log", True),                         # wildcard + /s
+    ("rd /s " + FQW + "\\probe\\*", True),                              # wildcard on rd (recursive too)
+    ("rd " + FQW + "\\build\\*", True),                                 # wildcard on rd, not even recursive
+    ("git rm -f " + FQP + "/foo.txt", False),                           # git rm is exempt
+    ("git rm --cached foo.txt", False),                                 # git rm is exempt
+    ('echo "rm -rf /tmp"', False),                                      # rm only inside a quoted string
+    ('grep -n "rm -rf" src/foo.cpp', False),                            # rm only inside a quoted string
+    ("sed -n '/rm -rf/p' file.txt", False),                             # rm only inside a quoted string
+    ("Remove-ItemProperty -Path HKCU:\\Software\\Foo -Name Bar", False),  # a different cmdlet
+    ("Remove-Variable -Name tempVar", False),                           # a different cmdlet
+    ("custom-rmdir-wrapper.sh /tmp/x", False),                          # rmdir is part of a longer word
+    ("rm -rf " + FQP + "/build/tmp", False),                            # fully qualified (posix)
+    ("Remove-Item -Recurse -Force " + FQW + "\\build\\tmp", False),     # fully qualified, recursive but no wildcard
+    ("powershell -File src/tools/scripts/backup.ps1 purge -Set all", False),  # no delete verb typed
+    ("pwsh src/tools/scripts/world_boot_verify.ps1", False),            # no delete verb typed
+    ("Remove-Item '\\\\server\\share\\build' -Recurse", False),         # fully qualified UNC path
+    ("rm -f " + FQP + "/working/.claude-working/probe/*.db", False),    # wildcard confined to the file name
+    ("Remove-Item '" + FQW + "\\working\\.claude-working\\probe\\*.log'", False),  # wildcard, file name only
+    ("", False),                                                        # no command
+    # newline-separated commands: a following line must not be swept in as a fake target
+    ('rm -rf "' + FQP + '/working/.claude-working/server/selftest"\nls "' + FQP + '/working"', False),
+    ("rm -rf build\nls .", True),                                       # still catches the relative rm
+    ('cd "' + FQW + '" && rmdir /s /q "working\\.claude-working\\client" 2>nul; '
+     'rm -rf "working/.claude-working/client" 2>/dev/null', True),      # relative targets on both halves
+    # redirections are not delete targets
+    ("rm -rf " + FQP + "/build/tmp 2>/dev/null", False),
+    ("rmdir /s /q " + FQW + "\\build\\tmp 2>nul", False),
+    # a heredoc body is data, never scanned as commands
+    ("cat <<'EOF'\nrm -rf /tmp\nEOF", False),
+    ("python - <<'EOF'\nimport os\nos.remove('x')\nEOF\nrm -rf build", True),  # but the trailing rm still fires
+    # audit fix, 2026-09-28: a LEADING ~ is a home reference; SHADOW~1 (an 8.3 short name) is not
+    ('rm -f "/c/Users/SHADOW~1/AppData/Local/Temp/x.txt"', False),
+    ("rm -rf ~", True),
+    ("rm -rf ~root/data", True),
+    # audit fix, 2026-09-28: a delete nested in a PowerShell block or scriptblock must still be seen
+    ("if ($true) { Remove-Item build\\x -Recurse -Force }", True),
+    ("foreach ($f in $files) { Remove-Item $f }", True),
+    ("Move-Item a b; if ((Get-ChildItem .backups -Force | Measure-Object).Count -eq 0) "
+     "{ Remove-Item .backups }", True),
+    ("if ($true) { Write-Host 'no delete here' }", False),  # a block with no delete stays quiet
+    # bug found in review, 2026-09-28: comma-splitting must NOT run for Bash - a Bash filename may
+    # legitimately contain a literal comma, and splitting on it turned one absolute target into two,
+    # flagging the (fake) second half as relative. Tested with powershell=False (the default) below.
+    ("rm " + FQP + "/x,y", False),                          # one literal target, comma in the name
+    ("rm a,b", True),                                       # one RELATIVE literal target "a,b"
+]
+
+# PowerShell comma-separated array of delete targets - each element checked on its own, not glued
+# to its neighbour's leading/trailing comma (live false positive, 2026-09-28). Tested with
+# powershell=True: comma-splitting is a PowerShell-only behaviour (see DELETE_CASES above).
+PS_COMMA_CASES = [
+    ("Remove-Item -LiteralPath '" + FQW + "\\a\\x.png','" + FQW + "\\a\\y.png'", False),  # 'a','b'
+    ("Remove-Item -LiteralPath '" + FQW + "\\a\\x.png',y.png", True),                     # 'a',b (b relative)
+    ('Remove-Item -LiteralPath "' + FQW + '\\a\\x.png", "' + FQW + '\\a\\y.png"', False),  # "a", "b"
+    ('Remove-Item -LiteralPath "' + FQW + '\\a\\x.png", "y.png"', True),                  # "a", "b" (b relative)
+    ("Remove-Item -LiteralPath " + FQW + "\\a\\x.png," + FQW + "\\a\\y.png", False),       # a,b unquoted
+    ("Remove-Item -LiteralPath " + FQW + "\\a\\x.png,y.png", True),                        # a,b unquoted (b relative)
+    ("Remove-Item -LiteralPath @('" + FQW + "\\a\\x.png','" + FQW + "\\a\\y.png')", False),  # @('a','b')
+    ("Remove-Item -LiteralPath @('" + FQW + "\\a\\x.png','y.png')", True),                 # @('a','b') (b relative)
+    # colon form (`-LiteralPath:'a','b'`, no space before the first value) - second security fix,
+    # 2026-09-28 re-review: the colon-attached flag+value used to be swallowed whole as one opaque
+    # "-flag" token, discarding that element from `targets` entirely regardless of array position.
+    # One relative element per case, at each array position, plus an all-absolute control and a
+    # `-Force:$true` sanity check (a colon-attached boolean switch value is never a target).
+    ("Remove-Item -LiteralPath:'y.png','" + FQW + "\\a','" + FQW + "\\b'", True),   # relative FIRST
+    ("Remove-Item -LiteralPath:'" + FQW + "\\a','y.png','" + FQW + "\\b'", True),   # relative MIDDLE
+    ("Remove-Item -LiteralPath:'" + FQW + "\\a','" + FQW + "\\b','y.png'", True),   # relative LAST
+    ("Remove-Item -LiteralPath:'" + FQW + "\\a','" + FQW + "\\b','" + FQW + "\\c'", False),  # all absolute
+    ("Remove-Item -Force:$true -LiteralPath '" + FQW + "\\a'", False),  # -Force:$true not a target
+]
+
+
+def run_self_test():
+    """(case count, [failure, ...]) for W2."""
+    failures = []
+    # W2: delete by fully qualified path only
+    if "W2" not in MSG:
+        failures.append("W2 has no message")
+    for cmd, want in DELETE_CASES:
+        got = bool(find_delete_hits(cmd))  # powershell=False (default) - Bash-or-unknown cases
+        if got != want:
+            failures.append("W2 must %s: %r" % ("fire" if want else "not fire", cmd[:90]))
+    if not any(c[1] for c in DELETE_CASES) or not any(not c[1] for c in DELETE_CASES):
+        failures.append("W2 lacks a must-fire or must-not-fire case")
+    for cmd, want in PS_COMMA_CASES:
+        got = bool(find_delete_hits(cmd, powershell=True))
+        if got != want:
+            failures.append("W2 (powershell=True) must %s: %r" % ("fire" if want else "not fire", cmd[:90]))
+    if not any(c[1] for c in PS_COMMA_CASES) or not any(not c[1] for c in PS_COMMA_CASES):
+        failures.append("W2 PS_COMMA_CASES lacks a must-fire or must-not-fire case")
+    # evaluate_shell itself gates powershell off event["tool_name"], not a caller-supplied flag
+    ev_bash_comma = {"tool_name": "Bash", "tool_input": {"command": "rm " + FQP + "/x,y"}}
+    if any(r == "W2" for r, _ in evaluate_shell(ev_bash_comma)):
+        failures.append("W2: evaluate_shell_event comma-split a literal Bash filename (tool_name=Bash)")
+    ev_ps_comma = {"tool_name": "PowerShell",
+                   "tool_input": {"command": "Remove-Item -LiteralPath '" + FQW + "\\a\\x.png',y.png"}}
+    if not any(r == "W2" for r, _ in evaluate_shell(ev_ps_comma)):
+        failures.append("W2: evaluate_shell_event did not comma-split a PowerShell array (tool_name=PowerShell)")
+    # W2's structure: decide denies once its id is PASSED in enforce (an explicit override
+    # here), and does not when it is not - the mechanism is generic, independent of the real
+    # ENFORCE set's current contents.
+    ev3 = {"tool_name": "Bash", "session_id": "s1", "tool_input": {"command": "rm -rf build"}}
+    hits3 = evaluate_shell(ev3)
+    verdict3 = decide(ev3, [], hits3, enforce=frozenset({"W2"}))
+    out3 = (verdict3 or {}).get("hookSpecificOutput", {})
+    if out3.get("permissionDecision") != "deny" or "W2" not in out3.get("permissionDecisionReason", ""):
+        failures.append("W2 did not deny when enforced")
+    else:
+        try:
+            json.dumps(verdict3, ensure_ascii=True).encode("ascii")
+        except UnicodeEncodeError:
+            failures.append("W2 deny output is not ASCII")
+    if decide(ev3, [], hits3, enforce=frozenset()) is not None:
+        failures.append("W2 denied while log-only (not in ENFORCE)")
+    # W2 END TO END: the REAL ENFORCE (no override passed) is {"W2", "W3"} today, so a genuine W2
+    # violation must actually deny right now, live - not just when the test forces it in
+    verdict3_live = decide(ev3, [], hits3)
+    out3_live = (verdict3_live or {}).get("hookSpecificOutput", {})
+    if out3_live.get("permissionDecision") != "deny" or "W2" not in out3_live.get("permissionDecisionReason", ""):
+        failures.append("W2 did not deny end-to-end under the REAL ENFORCE (expected {W2, W3})")
+    return len(DELETE_CASES) + len(PS_COMMA_CASES), failures

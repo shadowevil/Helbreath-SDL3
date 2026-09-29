@@ -1,23 +1,36 @@
-"""PreToolUse Write|Edit|MultiEdit|NotebookEdit: the 2026-09-28 coding standards (C++ only, the
-first three tools) and W3 (every write stays inside the project root; all four tools, any path).
+"""PreToolUse Write|Edit|MultiEdit|NotebookEdit. Every one of these tools is a write, so the call runs
+the rules in rules/write/: the C++ coding standards (rules/write/cpp/, C1-C21, C++ under src/ only,
+Write/Edit/MultiEdit) and W3 (every write stays inside the project root; all four tools, any path).
 
-Hits go to build/hooks/hits.jsonl. Only an id in hb_hooks.ENFORCE (empty today) denies,
-by printing a PreToolUse decision; any error allows the call. The rules live in
-hb_hooks.py (main() runs both checks and combines their verdicts);
-`python .claude/hooks/hb_hooks.py --self-test` runs them.
+Hits go to build/hooks/hits.jsonl. Only an id in hooklib/policy.py ENFORCE ({"W2", "W3"}) denies, by
+printing one PreToolUse decision merging every rule's reason; any error allows the call.
+
+    python -I -S .claude/hooks/std_guard.py --self-test     (runs every rule module's self-test)
 """
 import os
 import sys
 
-# python -I leaves the script's own directory off sys.path
+# python -I leaves the script's own directory off sys.path; hooklib/ and rules/ import from it
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-try:
-    import hb_hooks
-    hb_hooks.main()
-except SystemExit:
-    raise
-except BaseException:
-    # a broken rule library must never block, print or fail a tool call
-    pass
-sys.exit(0)
+ACTIONS_FOR_TOOL = {"Write": ("write",), "Edit": ("write",), "MultiEdit": ("write",), "NotebookEdit": ("write",)}
+
+
+def main():
+    try:
+        from hooklib import runner
+        from rules.write import cpp
+        from rules.write import w3_outside_root
+        runner.main(ACTIONS_FOR_TOOL, {"write": (cpp, w3_outside_root)})
+    except SystemExit:
+        raise
+    except BaseException:
+        pass  # a broken rule library must never block, print or fail a tool call
+    sys.exit(0)
+
+
+if __name__ == "__main__":
+    if "--self-test" in sys.argv:
+        from hooklib import selftest
+        sys.exit(selftest.main())
+    main()

@@ -5,25 +5,82 @@ owning doc points here by id.
 
 ## the framework
 
-- `std_guard.py`: the PreToolUse entry for `Write|Edit|MultiEdit`. It is wired in
-  `.claude/settings.json` as `python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/std_guard.py"`, so a git
-  worktree runs its own copy, with a 10 s timeout. It catches every error itself (an error allows the
-  call) and always exits 0.
-- `shell_guard.py`: the PreToolUse entry for `Bash|PowerShell` (sect. 23-24, W1-W2). Same wiring,
-  timeout and fail-open behaviour as `std_guard.py`, calling `hb_hooks.main_shell()`.
-- `agent_guard.py`: the PreToolUse entry for `Agent|Task` (sect. 26, W5). Same wiring, timeout and
-  fail-open behaviour, calling `hb_hooks.main_agent()`.
-- `hb_hooks.py`: the C++ rule table (`RULES`, `MSG`), the `ENFORCE` set (empty), `decide()` and
-  `--self-test`. W1/W2 are a different shape (one Bash/PowerShell command string, not a C++ file
-  diff) and have their own `evaluate_shell_event`/`decide_shell`, sharing `MSG` and `ENFORCE`.
-- The deny path: a hit whose id is in `ENFORCE` makes `decide()`/`decide_shell()` print a PreToolUse
-  `permissionDecision: "deny"` as ASCII JSON. The reason names each enforced rule, its first line (or
-  command excerpt) and the fix. Log-only ids never print. The self-test proves an enforced id denies
-  and a log-only id does not, for both the C++ path and the shell path.
-- `replay.py`: runs the same rules over past transcripts (`--pre-move` adds the `repos4-Helbreath`
-  history; `--show <id> --sample N` prints hits, including `--show W1`, `--show W2` and `--show W5`).
-- Hits are appended to `build/hooks/hits.jsonl`. The file rotates to `.1` at 5 MB. With `ENFORCE` empty,
-  nothing is printed and nothing is blocked.
+Hooks are separate files grouped by action (user standard, 2026-09-28): thin entry points, a shared
+library by concern, and one module per rule under `rules/<action>/`, each module carrying its own
+self-test cases. Split out of the one-file `hb_hooks.py` on 2026-09-29 as a pure move: same logic,
+messages, rule ids and `ENFORCE`; replay counts, self-test total and deny output byte-identical.
+
+    .claude/hooks/
+      std_guard.py        PreToolUse Write|Edit|MultiEdit|NotebookEdit  -> action write
+      shell_guard.py      PreToolUse Bash|PowerShell                    -> actions execute, delete, write
+      agent_guard.py      PreToolUse Agent|Task                         -> action dispatch
+      replay.py           offline: the same rule modules over recorded transcripts
+      hooklib/            output.py      hit log (build/hooks/hits.jsonl) and the deny JSON
+                          policy.py      ENFORCE
+                          paths.py       project root, allow-list, MSYS/8.3/junction resolution
+                          shell.py       command segmentation, tokenizing, every delete's targets
+                          cpp_source.py  C++ lexer, Source, the rule registry, evaluate()
+                          runner.py      the PreToolUse flow every entry point shares
+                          fixtures.py, selftest.py   the `--self-test` collector
+      rules/write/        w3_outside_root.py (W3); cpp/ - one module per C++ rule section below,
+                          cpp/__init__.py the aggregate that runs them over one shared Source
+      rules/delete/       w2_literal_delete_paths.py (W2)
+      rules/execute/      w1_dev_servers.py (W1)
+      rules/dispatch/     w5_agent_spawns_agent.py (W5)
+
+| sect. | ids | module |
+| --- | --- | --- |
+| 1 | C1n, C1d | `rules/write/cpp/c01_scope_indent.py` |
+| 2 | C2 | `rules/write/cpp/c02_short_comments.py` |
+| 3 | C3 | `rules/write/cpp/c03_constant_placement.py` |
+| 4 | C4 | `rules/write/cpp/c04_types_in_headers.py` |
+| 5 | C5p, C5i | `rules/write/cpp/c05_pragma_and_includes.py` |
+| 7 | C7h, C7c | `rules/write/cpp/c07_using_namespace.py` |
+| 8 | C8 | `rules/write/cpp/c08_anonymous_namespace.py` |
+| 10 | C10r, C10b | `rules/write/cpp/c10_switch.py` |
+| 11 | C11 | `rules/write/cpp/c11_initialized.py` |
+| 12 | C12 | `rules/write/cpp/c12_magic_numbers.py` |
+| 15 | C15 | `rules/write/cpp/c15_c_strings.py` |
+| 16 | C16 | `rules/write/cpp/c16_anonymous_structs.py` |
+| 17 | C17 | `rules/write/cpp/c17_raw_arrays.py` |
+| 18 | C18s, C18w | `rules/write/cpp/c18_fixed_width_integers.py` |
+| 21 | C21 | `rules/write/cpp/c21_true_path_line.py` |
+| 23 | W1 | `rules/execute/w1_dev_servers.py` |
+| 24 | W2 | `rules/delete/w2_literal_delete_paths.py` |
+| 25 | W3, W3-unresolved | `rules/write/w3_outside_root.py` |
+| 26 | W5 | `rules/dispatch/w5_agent_spawns_agent.py` |
+
+- Entry points: each is wired in `.claude/settings.json` as
+  `python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/<entry>.py"`, so a git worktree runs its own copy,
+  with a 10 s timeout. `-I` leaves the script's own directory off `sys.path`, so each entry puts it
+  back before importing `hooklib`/`rules`. An entry classifies the call into its action(s)
+  (`ACTIONS_FOR_TOOL`) and names each action's rule modules; `hooklib/runner.py` runs them, logs every
+  hit, and prints one deny merging every module's reason (`combine_deny`: a PreToolUse hook returns
+  one decision, so two rules denying one call are joined, never one overwriting the other). It
+  catches every error itself (an error allows the call) and always exits 0.
+- A rule module offers `evaluate_tool(event)` and/or `evaluate_shell(event)` (each returns `[]` for an
+  event it does not judge), `log_rows(...)`, `decide(...)` and `run_self_test()`, and each sees only
+  its own hits. The C++ rules register with `@rule` in `hooklib/cpp_source.RULES`;
+  `rules/write/cpp/__init__.py` imports them in section order (the order hits are logged and a deny
+  is worded) and reads, lexes and diffs the file once per call for all of them.
+- A new rule is a new module in its action's directory plus one line in its entry point's rule table
+  (a C++ rule: one line in `rules/write/cpp/__init__.py`). A new action is a new `rules/` directory
+  and a new `ACTIONS_FOR_TOOL` entry.
+- The deny path: `ENFORCE` (`hooklib/policy.py`) is `{"W2", "W3"}`, the user's call (2026-09-28). A
+  hit whose id is in it makes the module's `decide()` build a PreToolUse `permissionDecision: "deny"`
+  as ASCII JSON, naming the rule, its first line (or command excerpt) and the fix. Every other id is
+  log-only and prints nothing. The self-test proves an enforced id denies and a log-only id does not,
+  for both the C++ path and the shell path.
+- `--self-test` on any entry point (`python -I -S .claude/hooks/std_guard.py --self-test`) runs every
+  rule module's own cases and checks, then the few that span modules (every message ASCII, `ENFORCE`
+  holds only the user's ids, one call's C++ and W3 denies merged). 414 cases, 0 failures (2026-09-29);
+  the "23 rules" it prints is the C++ ids plus W1, W2 and W3, as the monolith counted it.
+- `replay.py`: runs the same rule modules over past transcripts (`--pre-move` adds the
+  `repos4-Helbreath` history; `--show <id> --sample N` prints hits, including `--show W1`,
+  `--show W2`, `--show W3` and `--show W5`).
+- Hits are appended to `build/hooks/hits.jsonl`, resolved from `hooklib/output.py`'s own location, so a
+  copy of the tree elsewhere logs under its own grandparent, never here. The file rotates to `.1` at
+  5 MB.
 - Scope: C++ (`.h .hpp .hh .inl .cpp .cc .cxx`) under `src/{client,server,shared,loginserver,tools}/`.
   Never `external/`, `reference/`, `working/`, `build/` or `.backups/`.
 - A rule reports only the lines the write CHANGES: live, the file after the write is diffed against the
@@ -32,7 +89,11 @@ owning doc points here by id.
   need the whole file (C5p, C18w) then see Writes only, and C7c sees file scope only when the snippet
   shows it.
 - Cost: a live Edit on the largest file (`world_runtime.cpp`, 16k lines) took about 120 ms when first measured and
-  309 ms with all 20 rules (C21 alone: 17 ms, 2026-09-28), plus interpreter start-up.
+  309 ms with all 20 rules (C21 alone: 17 ms, 2026-09-28), plus interpreter start-up. After the split
+  (2026-09-29, `world_runtime.cpp` now 11.5k lines, median of 30 wall-clock runs including start-up): a
+  large Edit or Write 203-206 ms, +2 ms over the monolith (loading ~25 small modules instead of one);
+  a typical Bash call 78 ms (-3 ms) and an Agent call 45 ms (-34 ms), since those entries no longer
+  load the C++ rules.
 - Enforcing is the user's call (SKILL.md Step 3). Rules that allow an argued exception (C4, C8, C15, C16)
   need a waiver design before any of them can deny.
 
@@ -318,7 +379,7 @@ a restart - unless it's because they are in their own worktree to which fair." R
 - Never in `ENFORCE`: not this hook's call, and the rule already reads as advisory ("request a
   restart") rather than a hard block.
 
-## 24. delete by fully qualified path only - W2 (class b/c, staged log-only, enforce-ready)
+## 24. delete by fully qualified path only - W2 (class b/c, enforced)
 
 User, 2026-09-28: "Can we make sure when we do `rm` commands we do fully qualified paths not
 static-unresolvable targets?", refined the same day: "wildcards are allowed, but only for files.
@@ -329,7 +390,7 @@ Directories and paths up to the file need to be fully qualified." Recorded in `C
   against the command text alone - no filesystem access needed, so it is fast and side-effect-free
   even though (once enforced) it must run before every delete.
 - Applies to the PM and every sub-agent alike, in every worktree - no exemption, unlike W1.
-- **Parsing**: `split_top_level()` splits the command on an unquoted `; && || | &` or a bare newline
+- **Parsing** (`hooklib/shell.py`, shared with W1 and W3): `split_top_level()` splits the command on an unquoted `; && || | &` or a bare newline
   (quote-aware), and suspends splitting for a heredoc body (`<<EOF` ... `EOF`) so text fed to another
   program is never mistaken for a typed command. `shell_tokens()` then tokenizes each segment with
   `shlex.split(..., posix=False)` (so a Windows `C:\...` path never has its backslashes eaten) and
@@ -367,11 +428,11 @@ Directories and paths up to the file need to be fully qualified." Recorded in `C
   flag or by being on `rd`, a delete on its own line after another command (not swept together), a
   glued redirection (`2>nul`) not read as a target, and a heredoc body containing the literal text
   `rm -rf /tmp` (not scanned, while a real delete on the line after the heredoc still fires).
-- Structured enforce-ready: `decide_shell(event, hits, enforce={"W2"})` already builds a correct ASCII
-  PreToolUse deny (self-test proves it), but this hook never adds `"W2"` to the real `ENFORCE` set -
-  moving it there, or not, is the PM's call, per the same rule as every other id in this file.
+- Enforced: the module's `decide(event, [], hits, enforce={"W2"})` builds a correct ASCII PreToolUse
+  deny (self-test proves it), and `"W2"` is in the real `ENFORCE` by the user's call since the
+  2026-09-28 install (see the end of this file).
 
-### audit, 2026-09-28 (three findings, all fixed; see hb_hooks.py history for the exact diffs)
+### audit, 2026-09-28 (three findings, all fixed; see the pre-split hb_hooks.py history for the exact diffs)
 
 - **W2 false positive**: `bad_delete_target` tested `"~" in path` as a bare substring, so
   `rm -f "/c/Users/SHADOW~1/AppData/Local/Temp/x.txt"` - a literal absolute path where `SHADOW~1` is
@@ -402,7 +463,7 @@ Directories and paths up to the file need to be fully qualified." Recorded in `C
   false-positive class is gone; no cases hit the fixed brace gap in this project's own history, though
   the self-test proves the fix works).
 
-## 25. writes stay inside the project root - W3 (class b, staged log-only, enforce-ready)
+## 25. writes stay inside the project root - W3 (class b, enforced)
 
 User, 2026-09-28: "any write outside of the C:\Users\ShadowEvil\source\Helbreath-SDL\Helbreath is
 rejected", then "Or in our case, the working directory claude has referenced" - generalizing it from
@@ -430,12 +491,12 @@ allowed". Recorded in `CLAUDE.md` and `environment.md` sect. 1.
 - **What counts as a write** - two independent checks, both wired into the SAME shared segmentation
   W2 uses (`split_top_level`/`shell_tokens`, one copy):
   - Tools: `Write`/`Edit`/`MultiEdit` (`file_path`) and `NotebookEdit` (`notebook_path`), via
-    `std_guard.py`'s matcher (widened from `Write|Edit|MultiEdit` to include `NotebookEdit`) and
-    `hb_hooks.main()`, which now runs the C++ coding-standard rules AND W3 side by side and merges
+    `std_guard.py`'s matcher (widened from `Write|Edit|MultiEdit` to include `NotebookEdit`), which
+    runs the C++ coding-standard rules (`rules/write/cpp/`) AND W3 side by side and merges
     their verdicts with `combine_deny()` (a PreToolUse hook returns one decision; two independent
     checks on the same call must not have one silently overwrite the other - self-test proves both
     reasons appear together).
-  - Shell (`shell_guard.py`, `evaluate_write_paths_shell`): output redirects (`>`/`>>`/`n>`, quote-
+  - Shell (`shell_guard.py`, `w3_outside_root.evaluate_shell`): output redirects (`>`/`>>`/`n>`, quote-
     aware so a `>` inside a quoted `echo` argument is not mistaken for one, and with `/dev/null`,
     `NUL`, `$null` and an `n>&m` fd dup excluded); `tee`; `cp`/`mv`/`install`/`ln` (last positional);
     `mkdir`/`touch` (every positional); the PowerShell write cmdlets (`New-Item`, `Set-Content`,
@@ -448,8 +509,8 @@ allowed". Recorded in `CLAUDE.md` and `environment.md` sect. 1.
     qualified can still resolve outside the root; W2 covers HOW a delete must be written, W3 covers
     WHERE).
   - A target containing a `$variable`/`${...}`/`` ` ``/`$(...)` is not statically resolvable, so it is
-    never judged as a W3 violation - logged as `W3-unresolved` instead, which `decide_shell` excludes
-    from denial UNCONDITIONALLY (not merely because `ENFORCE` is empty today), so it can never become
+    never judged as a W3 violation - logged as `W3-unresolved` instead, which W3's `decide_shell` excludes
+    from denial UNCONDITIONALLY (not merely by `ENFORCE`'s contents), so it can never become
     a false block even if someone later adds it to `ENFORCE` by mistake.
 - Not covered (documented, not attempted): files a program writes on its own (MSBuild temp files,
   pip, git internals); a write inside `python -c "..."`; a delete verb that is not the first word of
@@ -478,9 +539,9 @@ allowed". Recorded in `CLAUDE.md` and `environment.md` sect. 1.
   invocation) - min 0.023 ms, median 0.135 ms, p95 0.956 ms, max 9.3 ms over 2,640 calls. The one slow
   outlier is an 8.3-short-name expansion doing a real filesystem stat; every other call is pure text
   parsing.
-- Structured enforce-ready like W2: `decide()`/`decide_write_path()` (tool) and `decide_shell()`
-  (shell) already build correct ASCII PreToolUse denies once `"W3"` is in `enforce=` (self-test
-  proves both), but this hook never adds it to the real `ENFORCE` set.
+- Enforced like W2: `decide_write_path()` (tool) and `decide_shell()` (shell) in
+  `rules/write/w3_outside_root.py` build correct ASCII PreToolUse denies once `"W3"` is in `enforce=`
+  (self-test proves both), and `"W3"` is in the real `ENFORCE` by the user's call since the install.
 
 ## 26. agents do not spawn agents - W5 (class b, staged log-only)
 
@@ -490,22 +551,22 @@ CLAUDE.md "the team": "Agents do not spawn agents; only the PM dispatches" (`tea
 - Hookable, log-only. A PreToolUse hook on the Agent tool sees the call before it runs, and the one fact
   the rule turns on - "is the caller a sub-agent" - is on the same event.
 - **Matcher** `Agent|Task` (transcripts name the tool `Agent`; `Task` is its older name). Entry point
-  `agent_guard.py` (same wiring, 10 s timeout and fail-open behaviour as `shell_guard.py`), calling
-  `hb_hooks.main_agent()`. `settings.json` gains one PreToolUse entry with that matcher.
+  `agent_guard.py` (same wiring, 10 s timeout and fail-open behaviour as `shell_guard.py`), running
+  `rules/dispatch/` through the shared runner. `settings.json` has one PreToolUse entry with that matcher.
 - **Signal**: `agent_id` on the hook input, present only inside a sub-agent (the same signal W1 uses). The
   PM has none and may always dispatch. `agent_type` is deliberately NOT a signal: it is also present on
   a main session started with `--agent`, which is the PM's own seat. The spawned `subagent_type` and the
   call's `description` are logged for the reader, never judged.
-- Functions, all in one delimited `W5 begin` ... `W5 end` section of `hb_hooks.py` so the split-by-action
-  lifts it whole into `rules/dispatch/w5_agent_spawns_agent.py`: `evaluate_agent_spawn_event`,
-  `log_agent_spawn_hits`, `decide_agent_spawn`, `main_agent`, plus its `W5_CASES` and `w5_self_test()`.
+- Module `rules/dispatch/w5_agent_spawns_agent.py`, lifted whole from the monolith's delimited W5
+  section (2026-09-29): `evaluate_agent_spawn_event` (behind `evaluate_tool`), `log_rows`,
+  `decide_agent_spawn` (behind `decide`), plus its `W5_CASES` and `run_self_test()`.
   Its `MSG` entry says only the PM dispatches and to report the need to the PM instead.
 - Never in `ENFORCE`. `decide_agent_spawn(..., enforce={"W5"})` builds the ASCII deny (self-test proves
   it, and proves the real `ENFORCE` does not deny).
 - Self-test: 25 counted cases - 16 table cases (4 must-fire, 12 must-not-fire: the PM, an empty
   `agent_id`, `agent_type` without `agent_id`, Bash/PowerShell/Write/SendMessage/Skill with an `agent_id`,
-  an empty and a wrong-case tool name), 4 malformed events, 2 log-only/enforce checks and 3 `main_agent`
-  end-to-end payloads (log line to a temp path, the PM logs nothing, garbage is silent). The file passes
+  an empty and a wrong-case tool name), 4 malformed events, 2 log-only/enforce checks and 3
+  end-to-end payloads through `agent_guard.main()` (log line to a temp path, the PM logs nothing, garbage is silent). The file passes
   414 of 414. A separate subprocess run of `agent_guard.py` under `python -I -S` (a copy layout inside
   scratch) logged one line for the sub-agent call and none for the PM, a `--agent` main session or
   garbage; it took a median 78 ms wall including interpreter start-up.
