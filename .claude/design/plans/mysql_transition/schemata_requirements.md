@@ -120,3 +120,63 @@ boot; on MySQL there is no offline file to carry. Ask: a documented expand-backf
 the key and drop the old column - atomic where the engine allows, refused by name if the backfill leaves a
 NULL. If the intended answer is instead "run a pre-schema data migration", say so and we will change our
 open order to match.
+
+## Added 2026-09-29, from the workaround audit
+
+The user's rule the same day: no workarounds of Schemata gaps in Helbreath ("I don't want us to accept
+half-worked solutions"). R10-R16 are therefore no longer "workaround meanwhile": the dependent Helbreath work
+waits for them. The audit (33 findings) also found we re-implement things Schemata already ships
+(`read_column`, `bind_params`, rc.7's FK naming); those are removed on our side, no ask needed.
+
+**R17 - Migration errors carry their migration (low).** The edited-migration, out-of-order, case-twin and partial
+refusals (`migrate.cpp:388-520`) are plain `schema_error` text naming the id. A caller that wants to say which FILE
+(or wait, or retry) must parse the text or re-run the comparison itself (F2, `database.cpp:988-1004`). Ask: a
+`schema_error` subclass for migration-history refusals with `id()`, `kind()` (changed / out_of_order / case_twin /
+partial) and, for changed, `recorded_checksum()` and `current_checksum()`; and an optional `Migration::origin`
+string quoted in every message about that migration. Acceptance: a test edits an applied migration and asserts the
+type and fields without reading the message; a migration with `origin = "<path>"` names it in the text.
+
+**R18 - A cheap "already applied" check for large migrations (medium).** Measured: 354 ms Debug / 45 ms Release
+per boot to split and hash a 2 MB seed just to learn nothing is pending (`models.h`); 2 ms once we cache the file's
+bytes ourselves (`worldserver.log`, F1). Ask: `Migration` accepts an optional caller-supplied `content_hash` and an
+optional `load_statements` callback in place of `statements`. `migrate()` / `pending_migrations()` compare the
+supplied hash to the recorded checksum and never call the callback for a migration that is recorded and unchanged;
+a pending one loads once. Without the new fields behaviour is exactly today's. Acceptance: a recorded 2 MB migration
+costs one ledger read and zero callback calls; a changed hash is refused like a changed statement, with R17's error;
+a resumed partial migration still resumes; the same test on SQLite and MySQL.
+
+**R19 - Target a named schema (medium, required: the move's goal is one connection over the three schemas).** Measured: every reader,
+`migrate` and lock query is `DATABASE()`-scoped (F8), so a process holding one connection over three schemas must
+`USE` before each management call and any later ledger read is silently the current schema's. Ask:
+`DiffOptions::schema`, `MigrateOptions::schema`, and an optional trailing `schema` on `verify_schema`,
+`recorded_fingerprint`, `applied_migrations`, `pending_migrations` - a physical name, or an alias from
+`schema_bindings` - none of which changes the session's default schema. Acceptance: with the connection's default
+schema X, `ensure_schema(..., schema="Y")` builds Y, records `__schemata_meta` in Y, leaves `SELECT DATABASE()`
+unchanged; two schemas' ledgers read back independently; an unknown schema is an error naming it.
+
+**R20 - Migration annotation in the ledger (low/medium).** Measured: the history table holds only
+`id, applied_at, checksum, steps, complete`; `Migration::description` is not recorded (F9). Our release string and
+applying Build ID (which the legacy runner recorded per applied file) have nowhere to go. Ask: `Migration::note`
+(short text, stored when the migration is first recorded) and `MigrateOptions::applied_by` (stored on the row),
+both returned in `AppliedMigration`. Acceptance: round trip on all three engines; an older ledger without the
+columns is upgraded in place like the VARBINARY key was (`migrate.h` `max_migration_id_length`).
+
+**R21 - A stated, tested contract for a list that omits recorded migrations (doc + test, low).** We hand `migrate()`
+only the newest `-- baseline` file onward (`database.cpp:459-556`); the live world.db has 0001-0003 recorded and is
+given 0003 alone. It works because `migrate.cpp:470-476` checks only the migrations supplied and the out-of-order
+rule compares against the recorded highest - neither is written in `migrate.h`. Ask: document both, and add tests:
+recorded {0001, 0002} + supplied {0003} applies 0003; fresh + {0003} applies it; recorded 0003 + supplied an edited
+0003 is refused; a supplied id below the recorded highest is refused unless `allow_out_of_order`. Acceptance: those
+four tests on SQLite and MySQL, and the guarantee stated in `migrate.h`.
+
+**Addendum to R16 (the answer the requirement asked for).** Upstream already prescribes `migrate()` then
+`ensure_schema()` (`migrate.h` header, `DESIGN.md` D4). Ours must be schema first for seeds. So the question is how
+a pre-schema migration runs on a fresh database, where its tables do not exist. Ask, either: (1) `Migration::phase`
+= `before_schema | after_schema`, with a `before_schema` migration recorded as applied-with-zero-steps on an empty
+database; or (2) the expand-backfill-contract step inside `ensure_schema` as R16 first stated. Acceptance: the P1
+reshape (`map` TEXT to `map_id` INTEGER NOT NULL through a join to `maps`) applies to an old-shape file with no
+offline script, and a fresh database builds the new shape with the migration recorded but inert.
+
+**Addendum to R14.** The login server's cold-start wait (plan sect. 5.2) must ask whether a schema exists and is
+ensured. Ask for `schema_exists(conn, name)` beside the creation call; `recorded_fingerprint()` +
+`Model::fingerprint()` already cover the rest.

@@ -253,6 +253,16 @@ INTO`, `PRAGMA user_version` in `record_baseline`, `SqliteOptions` in `open`, an
 
 ## 4. Schemata upgrade path and upstream gaps
 
+**Superseding note, 2026-09-29 - no workarounds.** The user: "Please make sure we are not doing work-arounds
+with the Schemata library. I don't want us to accept half-worked solutions". Every "our workaround" in the
+table below and in sect. 5.1-5.6 (idempotent merge seeds, the facade's own splitter, reconnect and session
+timeouts, `CREATE DATABASE` in the facade, the 5.4 remove+insert, the FK-name lint) is WITHDRAWN: the phase
+that needs it waits for the Schemata release carrying the requirement (R10-R21 in
+[`mysql_transition/schemata_requirements.md`](mysql_transition/schemata_requirements.md); audit of 33 findings,
+2026-09-29). P4 therefore waits for the rc carrying R10-R14, R16, R17 and R19. Existing code-side workarounds
+(the byte-checksum fast path, the `sqlite3_complete` splitter, the pre-schema timestamp conversion) are removed
+as each requirement ships; P1's offline `carry_int_keys.py` ran once before this rule and is not reused.
+
 **Path:** rc.5 -> rc.6 (or the first rc that closes G1). Rebuild with `-D SCHEMATA_BUILD_MYSQL=ON
 -D MySQLClient_ROOT="C:/Program Files/MySQL/MySQL Server 8.4"` (upstream `HOW_TO_VENDOR.md`), keep
 `sch_sqlite` built until P6, and record the pin in `external/schemata/refresh.md`. `sch_mysql` and
