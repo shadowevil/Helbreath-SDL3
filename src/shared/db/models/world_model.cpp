@@ -53,8 +53,9 @@ namespace hb::shared::db::models
 
 			{
 				table_builder t("aspects");
-				// No `id > 0` CHECK: MySQL ER 3818 refuses one on an AUTO_INCREMENT column.
-				t.integer("id").key().rowid();
+				// Ids are authored and always written explicitly: key() and no rowid(), so MySQL takes the
+				// id > 0 CHECK and the self-parent rule (ER 3818 refuses a CHECK on an AUTO_INCREMENT column).
+				t.integer("id").key().check("id > 0");
 				t.text("internal_name")
 					.unique()
 					.max_length(authored_name_max_length)

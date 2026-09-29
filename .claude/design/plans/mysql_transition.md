@@ -115,12 +115,12 @@ Decisions:
 - **`nocase` alias -> `utf8mb4_0900_as_ci`** on `Dialect::mysql` (`declare_collations`, `models.h`; one more
   `model.collation(...)` line). Difference from SQLite NOCASE: it folds non-ASCII case too. Every nocase
   column holds validated ASCII names, so nothing changes in practice.
-- **Every schema is created `DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin`.** Schemata does not
-  create schemas and emits no table collation (upstream gap G6, sect. 4), so the column default comes from
-  the schema default. Left at the server's `0900_ai_ci`, every `x = lower(x)` CHECK (spells.spell_name,
-  status_effects/aspects/spell_outcome_sets.internal_name) would accept uppercase silently, and every
-  non-nocase unique name would fold accents.
-- Connection charset `utf8mb4` (the `MySqlOptions` default).
+- **Every schema is created `utf8mb4_0900_bin` and every model states it** (rc.8, R14): `ensure_database(admin,
+  name, "utf8mb4_0900_bin")` creates the schema, and `model.collation("bin", Dialect::mysql, "utf8mb4_0900_bin")
+  .default_collation("bin")` makes every table `COLLATE=utf8mb4_0900_bin`. A schema default alone never reached the
+  tables (every CREATE TABLE names `DEFAULT CHARSET=utf8mb4`, which takes utf8mb4's own `0900_ai_ci`; upstream found
+  this building R14). Left at `0900_ai_ci`, every `x = lower(x)` CHECK would accept uppercase silently and every
+  non-nocase unique name would fold accents. Nothing in this project has created a MySQL table yet (no code connects before P4), so none needs fixing.
 
 ### 2.3 MySQL rules the current models break
 
@@ -129,7 +129,7 @@ Each fails at CREATE TABLE time on MySQL; none is caught by rc.6's `validate()` 
 | rule | where it bites | fix (ours) |
 |---|---|---|
 | TEXT in a key / UNIQUE / index needs VARCHAR (validate() DOES catch it) | every text key in 2.1 | `.max_length(n)` |
-| a CHECK may not name an AUTO_INCREMENT column (ER 3818) | `aspects.id` `id > 0`, `item_effects.id` `id >= 1`, `world_clock_state.id` `id = 1` (`aspects` and `item_effects` in `world_model.cpp`, `world_clock_state` in `gamedata_model.cpp`) | aspects / item_effects: drop the CHECK (ids are authored and seeded; NO seed lint exists, so nothing guards the floor on a fresh build - the live world.db keeps both CHECKs, R24). rc.7's `validate(mysql)` does not catch this rule (R23). world_clock_state: `key()` without `rowid()` - it is written explicitly as 1 |
+| a CHECK may not name an AUTO_INCREMENT column (ER 3818) | `aspects.id` `id > 0`, `item_effects.id` `id >= 1`, `world_clock_state.id` `id = 1` (`aspects` and `item_effects` in `world_model.cpp`, `world_clock_state` in `gamedata_model.cpp`) | aspects: `key()` without `rowid()` (ids always written by the seed), which keeps `id > 0` and `ck_aspects_not_own_parent`. item_effects: drop the CHECK (NO seed lint exists, so nothing guards its floor on a fresh build; the live world.db keeps it, R24). rc.8's `validate(mysql)` catches this rule (R12/R23). world_clock_state: `key()` without `rowid()` - it is written explicitly as 1 |
 | a CHECK may not name a column whose FK has a referential action (ER 3823) | `ck_ground_items_owner_has_protection` vs a SET NULL owner key | owner key is NO ACTION, cleared explicitly (2.5, Q3) |
 | identity on a key that is always written explicitly | `character_position.character_id` (`rowid()`, an FK to characters) | `key()` only |
 | InnoDB checks a foreign key per ROW, SQLite per statement | seed `aspects`: rows 1, 2, 3, 4, 6 name parent 19 (measured), so PK order fails | seed writer orders self-referencing rows parents-first (sect. 5.3) |

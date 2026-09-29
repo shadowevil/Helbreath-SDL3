@@ -21,7 +21,7 @@
 
 **Changed**
 - `character_position.character_id` and `world_clock_state.id` are plain keys without identity (always written explicitly); `idx_buyback_history_character` is `(character_id, account_id)` to back the composite foreign key to `characters(id, account_id)`.
-- The id-floor CHECKs on `aspects.id` and `item_effects.id` are gone from the model (MySQL ER 3818); rc.7 keeps them on existing SQLite files (R24), and applying P3 live ran 0 statements on world.db and rebuilt one gamedata index.
+- `aspects.id` is `key()` without `rowid()` (its ids are always authored), keeping `id > 0` and `ck_aspects_not_own_parent`, which rc.8's `validate(mysql)` refused beside an AUTO_INCREMENT id; the `item_effects.id` floor CHECK is gone from the model (MySQL ER 3818); rc.7 keeps them on existing SQLite files (R24), and applying P3 live ran 0 statements on world.db and rebuilt one gamedata index.
 - `database`'s internals run on Schemata - connection, prepared statements, schema management and data migrations - behind the same public facade.
 - Every model table in all three databases is STRICT (Schemata's own `__schemata_meta` and `__schemata_migrations` are not), every on/off flag carries `IN (0, 1)` (including `characters.engagement` and `schema_migrations.backfilled`), and every foreign-key column is indexed.
 - Every stored timestamp is INTEGER Unix seconds; `schema_migrations.applied_at` is converted from its old text form inside `open` before the schema pass, and `applied_migration::applied_at` is `std::int64_t`.
@@ -149,7 +149,7 @@
 ### Project
 
 **Added**
-- `external/schemata/` vendors our own Schemata library prebuilt at tag `v0.1.0-rc.7` (commit `2f62d20`), SQLite and MySQL backends, as `sch_core[d].lib` + `sch_sqlite[d].lib` + `sch_mysql[d].lib` under `lib/x64/<config>/` with the public headers under `include/schemata/`.
+- `external/schemata/` vendors our own Schemata library prebuilt at tag `v0.1.0-rc.8` (commit `8f169a9`), SQLite and MySQL backends, as `sch_core[d].lib` + `sch_sqlite[d].lib` + `sch_mysql[d].lib` under `lib/x64/<config>/` with the public headers under `include/schemata/`.
 - `external/mysql/` vendors Oracle's MySQL 8.4.8 C client (headers, `libmysql.lib`, `libmysql.dll` and the OpenSSL 3 `libssl-3-x64.dll` / `libcrypto-3-x64.dll` pair, with its `LICENSE`) and `mysql.props`, imported by `server.vcxproj` and `loginserver.vcxproj`; nothing calls it yet, so neither exe imports the DLL.
 - `deploy_assets.ps1 -Side server` copies the three MySQL runtime DLLs into the server run folder and throws when one is missing; `-Side client` removes them from a client run folder, because the client deploy copies every DLL in the shared build output.
 - `external/schemata/schemata.props` is the opt-in import; unlike `hba.props` it selects library names per `Configuration` because Schemata carries a `d` debug postfix.
@@ -161,7 +161,7 @@
 - The server comment sweep's 35 rationale notes filed verbatim: new `decisions/world-self-test.md` (why each self-test check exists) and `decisions/reference-sweep.md` (the boot cross-database sweep and its policy table), plus sections in `server-tuning.md` (combat, regen, summon and spell-cap tuning), `server-data.md` (database authority and delete order), `enter-game-handoff.md` and `shadows/sky-and-weather.md`.
 
 **Changed**
-- Schemata re-pinned from `v0.1.0-rc.1` (`09900071`) through `v0.1.0-rc.3` (`fbbbb1a`) and `v0.1.0-rc.4` (`a0c07d0`) to `v0.1.0-rc.5` and then `v0.1.0-rc.7` (`2f62d20`, cross-schema foreign keys), picking up inline UNIQUE matching, CHECK declarations and AND-splitting, truthful nullable SQLite keys, unique-index collation, shortened generated names, no-op runs that write nothing, and STRICT tables.
+- Schemata re-pinned from `v0.1.0-rc.1` (`09900071`) through `v0.1.0-rc.3` (`fbbbb1a`) and `v0.1.0-rc.4` (`a0c07d0`) to `v0.1.0-rc.5` then `v0.1.0-rc.7` (`2f62d20`, cross-schema foreign keys) and `v0.1.0-rc.8` (`8f169a9`: one-transaction data migrations, `MySqlOptions` timeouts/TLS/`init_statements`, `validate()` refusing MySQL ER 3818/3823, `split_script`, `default_collation` + `ensure_database`), picking up inline UNIQUE matching, CHECK declarations and AND-splitting, truthful nullable SQLite keys, unique-index collation, shortened generated names, no-op runs that write nothing, and STRICT tables.
 - `external/readme.md` gains the `schemata` inventory row plus the two ways it departs from every other row: SQLite-backend-only, and it brings no SQLite of its own.
 - `shared.vcxproj`, `server.vcxproj` and `loginserver.vcxproj` import `schemata.props`; `shared.vcxproj` compiles the model files and lists `util\unix_time.h`, and `server.vcxproj` compiles the sweep.
 - `.claude/agents/sql.md` carries the user's 2026-09-16 schema standards: a key on every table, no NULL key column, NULL only for unset with 0 kept for real states, Unix-second timestamps, flag CHECKs, indexed foreign keys, database-enforced redundant relationships, guarded cross-database references, and world.db as the only data that must survive a change.

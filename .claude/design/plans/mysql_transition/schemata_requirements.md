@@ -7,6 +7,11 @@ become real foreign keys. The user decided (2026-09-29) to keep three schemas an
 Schemata. R1-R9 are that feature and are **blocking**; R10-R14 are the other gaps the plan found, in priority
 order, each with the workaround Helbreath uses until it lands.
 
+**Status (2026-09-29, rc.8 `8f169a9` vendored):** R1-R9 shipped in rc.7; R10-R14 shipped in rc.8, and rc.8's R12
+also answers R23 (its `validate(mysql)` caught `ck_aspects_not_own_parent` naming an AUTO_INCREMENT `id`). OPEN:
+R15-R22 and R24 - of those, **R16, R17 and R19 gate phase P4**; R14's addendum (`schema_exists`) is still open, since
+`ensure_database` creates a schema but does not answer whether one exists.
+
 Target: MySQL 8.0+ (we run 8.4). MariaDB and SQLite support for cross-schema keys are NOT required (R8).
 
 ## Where it stands in rc.6 (why it cannot be done today)

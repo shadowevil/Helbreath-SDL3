@@ -32,7 +32,7 @@ so keep it honest - it is the difference between a complete notices file and a f
 | mysql         | prebuilt (Oracle, 8.4.8)  | GPL-2.0 + Universal FOSS Exception; bundles OpenSSL 3 (Apache-2.0) | server | `mysql/include/*.h`, `mysql/lib/x64/libmysql.lib + libmysql.dll + libssl-3-x64.dll + libcrypto-3-x64.dll` |
 
 `schemata` is our own library from a separate repository, vendored prebuilt exactly as `hba` is, and
-pinned to tag `v0.1.0-rc.7`. Two things about it differ from every other row here:
+pinned to tag `v0.1.0-rc.8`. Two things about it differ from every other row here:
 
 - **Two backends are built, SQLite and MySQL.** Schemata picks its backend at LINK time, not with a
   preprocessor switch, so an archive contributes only what the program references. `sch_mariadb` is
