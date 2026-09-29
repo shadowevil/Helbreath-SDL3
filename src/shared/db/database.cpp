@@ -934,10 +934,12 @@ namespace hb::shared::db
 		// Both answers are two small queries: which ids schemata has recorded as fully applied, and
 		// which files' BYTES were the ones it accepted (models.h, data_migration_checksums_table).
 		std::unordered_set<std::string> complete;
+		std::map<std::string, std::string> recorded_checksums;
 		try
 		{
 			for (const schemata::AppliedMigration& recorded : schemata::applied_migrations(*m_connection))
 			{
+				recorded_checksums.emplace(recorded.id, recorded.checksum);
 				if (recorded.complete)
 				{
 					complete.insert(recorded.id);
@@ -958,6 +960,7 @@ namespace hb::shared::db
 
 		std::vector<schemata::Migration> migrations;
 		std::map<std::string, std::string> to_record;
+		bool edited = false;
 		for (const migration_file& step : sources)
 		{
 			const std::string checksum = content_checksum(step.content);
@@ -974,15 +977,38 @@ namespace hb::shared::db
 			}
 
 			// Either pending, or recorded with different bytes. A changed file IS STILL REFUSED: it is
-			// split and handed to schemata, which compares the checksum of its statements against the
-			// one it recorded and throws when they differ. Bytes decide only whether to ask.
+			// split, and the checksum of its statements is compared against the one schemata recorded,
+			// below. Bytes decide only whether to ask, so a comment-only edit still passes.
 			schemata::Migration migration;
 			if (!build_migration(step, m_name, migration))
 			{
 				continue;
 			}
+
+			// The same comparison schemata makes, made here first so the refusal can name the FILE and
+			// the way out - schemata's own message names only the id. Still fatal: nothing is applied.
+			const auto recorded = recorded_checksums.find(step.id);
+			if (recorded != recorded_checksums.end() &&
+			    recorded->second != schemata::migration_checksum(migration))
+			{
+				std::error_code ignored;
+				const std::filesystem::path shown = std::filesystem::absolute(step.path, ignored);
+				log::error("{}: data migration {} was edited after it was applied - its statements no "
+				           "longer match what this database recorded. Restore it from git, or put the "
+				           "change in a new migration. File: {}",
+				           m_name, step.id, shown.empty() ? step.path.string() : shown.string());
+				edited = true;
+				continue;
+			}
 			migrations.push_back(std::move(migration));
 			to_record.emplace(step.id, checksum);
+		}
+
+		if (edited)
+		{
+			// Every edited file has been named above; append-only authoring means none of them may run.
+			log::error("{}: data migrations refused - an applied migration was edited", m_name);
+			return false;
 		}
 
 		if (migrations.empty())
@@ -1076,6 +1102,31 @@ namespace hb::shared::db
 
 		std::ranges::sort(history, {}, &applied_migration::version);
 		return history;
+	}
+
+	std::vector<std::string> database::applied_data_migrations() const
+	{
+		std::vector<std::string> ids;
+		if (!is_open())
+		{
+			return ids;
+		}
+		try
+		{
+			for (const schemata::AppliedMigration& recorded : schemata::applied_migrations(*m_connection))
+			{
+				if (recorded.complete)
+				{
+					ids.push_back(recorded.id);
+				}
+			}
+		}
+		catch (const schemata::error& failure)
+		{
+			log::error("{}: cannot read the data migration history: {}", m_name, failure.what());
+			ids.clear();
+		}
+		return ids;
 	}
 
 	void database::close()

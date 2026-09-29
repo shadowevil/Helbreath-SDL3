@@ -12,6 +12,7 @@ the live database and re-extract, not to hand-edit an INSERT.
     python src/tools/scripts/extract_world_seed.py --out stage/server/db/world/data/NNNN_<name>.sql
     python src/tools/scripts/extract_world_seed.py --out <that same file> --replace
     python src/tools/scripts/extract_world_seed.py --hash
+    python src/tools/scripts/extract_world_seed.py --hash-names
     python src/tools/scripts/extract_world_seed.py --db <path> --out <path> --release 0.2.0-alpha
 
 THE OUTPUT IS A BASELINE (stage/server/db/world/data/README.md). It carries a `-- baseline` header
@@ -37,7 +38,13 @@ default output file, and this script REFUSES to overwrite an existing one unless
                     the shape mapping below, over sorted column names, so an old-shape and a
                     new-shape database holding the same content hash the same - which is how to
                     confirm a live database has not changed since a seed was extracted from it (the
-                    seed's header records the hash it was written from).
+                    seed's header records the hash it was written from). Since P1 that is the ID
+                    form: map references are integer ids.
+  * --hash-names    the same hash over the NAME form: every map reference that became an id
+                    (MAP_REFERENCES) is mapped back to its legacy name column and maps.internal_name.
+                    An old-shape, a carried and a new-shape database holding the same content all
+                    print the same value, and on an old-shape file it equals the pre-P1 --hash - so
+                    it is the round-trip proof of the int-key reshape (mysql_transition.md 5.7).
 
 THE SHAPE MAPPING. A seed is written in the shape of the CURRENT model (world_model.cpp), and the
 database it is extracted from may be older than that. Each table whose shape has moved has an
@@ -46,6 +53,13 @@ adapter below that maps an old-shape row into the new shape and passes a new-sha
   * npc_offerings  ref_id -> talk_node_id (kind 1), shop_id (kind 2), spell_shop_id (kind 5). A
                    ref_id on any other kind has nowhere to go and stops the extraction.
   * status_effects display_id '' -> NULL (NULL is what unset means).
+  * gameobjects    map -> map_id; map_teleports source_map -> source_map_id, dest_map ->
+                   dest_map_id (P1, integer keys). Resolved against maps in the same snapshot,
+                   BINARY-exact: a name that is missing, or matches only case-insensitively, stops
+                   the extraction with the row named. A table holding both the name and the id
+                   column is CARRIED (carry_int_keys.py) but not yet rebuilt: the id form refuses it
+                   as half-migrated, the name form accepts it only when every id maps back to its
+                   own row's name.
 
 A SHAPE CHANGE TO A SEEDED TABLE therefore needs three things in one change set: the model, an
 adapter here, and a new baseline extracted through it (README.md in the data directory).
@@ -142,6 +156,18 @@ OFFERING_REFERENCE_COLUMNS = {
     5: "spell_shop_id",
 }
 
+# The map references P1 moved from maps.internal_name to maps.id: table -> [(name column, id
+# column)]. carry_int_keys.py reads the same table, so the two can never disagree.
+MAP_REFERENCES = {
+    "gameobjects": [("map", "map_id")],
+    "map_teleports": [("source_map", "source_map_id"), ("dest_map", "dest_map_id")],
+}
+
+# The two forms a table is read in: the current model's (ids), and the legacy one (names) that
+# --hash-names compares across the reshape.
+FORM_ID = "id"
+FORM_NAME = "name"
+
 
 def sql_release():
     """The SQL component's hand-assigned release, read from version.h rather than repeated here.
@@ -188,7 +214,107 @@ def literal(value):
     return "'" + str(value).replace("'", "''") + "'"
 
 
-def adapt_npc_offerings(table, columns, rows):
+class shape_source:
+    """What an adapter may consult: the snapshot's connection, the form it is reading in, and the
+    map catalog of that SAME snapshot (read once, on first use)."""
+
+    def __init__(self, connection, form):
+        self.connection = connection
+        self.form = form
+        self.id_by_name = None
+        self.name_by_id = None
+
+    def maps(self):
+        if self.id_by_name is None:
+            rows = self.connection.execute("SELECT id, internal_name FROM maps").fetchall()
+            self.id_by_name = {row[1]: row[0] for row in rows}
+            self.name_by_id = {row[0]: row[1] for row in rows}
+        return self.id_by_name, self.name_by_id
+
+
+def unresolved_name(table, row_id, column, name, id_by_name):
+    """Stop on a map name that does not resolve BINARY-exact, saying whether only its case is off."""
+    near = [known for known in id_by_name if known.lower() == str(name).lower()]
+    if near:
+        sys.exit("%s row %r: %s %r matches maps.internal_name %r only case-insensitively - "
+                 "unresolved, nothing is guessed" % (table, row_id, column, name, near[0]))
+    sys.exit("%s row %r: %s %r is not in maps - unresolved, nothing is guessed"
+             % (table, row_id, column, name))
+
+
+def replace_column(columns, rows, at, new_name, convert):
+    new_columns = columns[:at] + [new_name] + columns[at + 1:]
+    new_rows = [tuple(row[:at]) + (convert(row),) + tuple(row[at + 1:]) for row in rows]
+    return new_columns, new_rows
+
+
+def names_to_ids(source, table, columns, rows, name_column, id_column):
+    id_by_name, _name_by_id = source.maps()
+    at = columns.index(name_column)
+
+    def convert(row):
+        name = row[at]
+        if name not in id_by_name:
+            unresolved_name(table, row[0], name_column, name, id_by_name)
+        return id_by_name[name]
+
+    return replace_column(columns, rows, at, id_column, convert)
+
+
+def ids_to_names(source, table, columns, rows, name_column, id_column):
+    _id_by_name, name_by_id = source.maps()
+    at = columns.index(id_column)
+
+    def convert(row):
+        map_id = row[at]
+        if map_id not in name_by_id:
+            sys.exit("%s row %r: %s %r is not a maps.id" % (table, row[0], id_column, map_id))
+        return name_by_id[map_id]
+
+    return replace_column(columns, rows, at, name_column, convert)
+
+
+def carried_to_names(source, table, columns, rows, name_column, id_column):
+    """A carried row keeps both columns: the id must map back to the row's OWN name, then the id
+    column goes. The name is taken from the id, so this proves the carry, not the old column."""
+    _id_by_name, name_by_id = source.maps()
+    name_at = columns.index(name_column)
+    id_at = columns.index(id_column)
+    new_rows = []
+    for row in rows:
+        map_id = row[id_at]
+        if map_id is None:
+            sys.exit("%s row %r: %s is NULL - the carry left it unresolved" % (table, row[0], id_column))
+        derived = name_by_id.get(map_id)
+        if derived != row[name_at]:
+            sys.exit("%s row %r: %s %r maps back to %r, but the row's %s is %r"
+                     % (table, row[0], id_column, map_id, derived, name_column, row[name_at]))
+        with_name = tuple(row[:name_at]) + (derived,) + tuple(row[name_at + 1:])
+        new_rows.append(tuple(v for i, v in enumerate(with_name) if i != id_at))
+    return [c for i, c in enumerate(columns) if i != id_at], new_rows
+
+
+def adapt_map_references(source, table, columns, rows):
+    for name_column, id_column in MAP_REFERENCES[table]:
+        has_name = name_column in columns
+        has_id = id_column in columns
+        if not has_name and not has_id:
+            sys.exit("%s holds neither %s nor %s - not a world.db this script knows" % (table, name_column, id_column))
+        if source.form == FORM_ID:
+            if has_name and has_id:
+                sys.exit("%s holds both %s and %s - carried but not rebuilt (half-migrated), refusing; "
+                         "--hash-names reads this shape" % (table, name_column, id_column))
+            if has_name:
+                columns, rows = names_to_ids(source, table, columns, rows, name_column, id_column)
+        else:
+            if has_name and has_id:
+                columns, rows = carried_to_names(source, table, columns, rows, name_column, id_column)
+            elif has_id:
+                columns, rows = ids_to_names(source, table, columns, rows, name_column, id_column)
+    return columns, rows
+
+
+def adapt_npc_offerings(source, table, columns, rows):
     if "ref_id" not in columns:
         return columns, rows
     if any(c in columns for c in OFFERING_REFERENCE_COLUMNS.values()):
@@ -212,7 +338,7 @@ def adapt_npc_offerings(table, columns, rows):
     return new_columns, new_rows
 
 
-def adapt_status_effects(table, columns, rows):
+def adapt_status_effects(source, table, columns, rows):
     if "display_id" not in columns:
         return columns, rows
     at = columns.index("display_id")
@@ -225,10 +351,13 @@ def adapt_status_effects(table, columns, rows):
 
 
 # Old shape -> current model shape, per table. Each passes a row already in the new shape through
-# unchanged, so the same code extracts from a database before and after its schema pass.
+# unchanged, so the same code extracts from a database before and after its schema pass. The map
+# adapter also runs the other way for FORM_NAME; the other two are the same in both forms.
 ADAPTERS = {
     "npc_offerings": adapt_npc_offerings,
     "status_effects": adapt_status_effects,
+    "gameobjects": adapt_map_references,
+    "map_teleports": adapt_map_references,
 }
 
 
@@ -248,8 +377,9 @@ def references_itself(connection, table):
     return False
 
 
-def read_table(connection, table):
-    """(columns, rows) in the current model's shape, ordered by primary key."""
+def read_table(source, table):
+    """(columns, rows) in source.form's shape, ordered by primary key."""
+    connection = source.connection
     columns = [r["name"] for r in connection.execute('PRAGMA table_info("%s")' % table).fetchall()]
     keys = primary_key_columns(connection, table)
     order = ", ".join(quote_identifier(c) for c in keys)
@@ -260,8 +390,15 @@ def read_table(connection, table):
     rows = [tuple(r) for r in rows]
     adapter = ADAPTERS.get(table)
     if adapter:
-        columns, rows = adapter(table, columns, rows)
+        columns, rows = adapter(source, table, columns, rows)
     return columns, rows
+
+
+def collect_tables(connection, form):
+    """[(table, columns, rows)] in fill order, read in `form`. The connection needs
+    row_factory = sqlite3.Row; it may be a snapshot or a connection inside a transaction."""
+    source = shape_source(connection, form)
+    return [(table,) + read_table(source, table) for table in ordered_tables(connection)]
 
 
 def content_hash(tables):
@@ -309,11 +446,12 @@ def ordered_tables(connection):
     return ordered
 
 
-def write_seed(out_path, release, digest, tables, self_referencing):
+def write_seed(out_path, release, digest, name_digest, tables, self_referencing):
     with open(out_path, "w", encoding="utf-8", newline="\n") as out:
         out.write("-- release: %s\n" % release)
         out.write("%s\n" % BASELINE_MARKER)
         out.write("-- content sha256: %s\n" % digest)
+        out.write("-- content sha256 (name form): %s\n" % name_digest)
         out.write("-- world.db seed: every row of the authored content, extracted from the live\n")
         out.write("-- database by src/tools/scripts/extract_world_seed.py. DO NOT HAND-EDIT - change\n")
         out.write("-- the live database and re-extract into a NEW file, or the next extraction\n")
@@ -327,7 +465,8 @@ def write_seed(out_path, release, digest, tables, self_referencing):
         out.write("-- The schema itself is NOT here. It is code (src/shared/db/models/world_model.cpp)\n")
         out.write("-- and schemata builds it before this runs, so this file carries rows and nothing\n")
         out.write("-- else. The content hash is extract_world_seed.py --hash of the database it was\n")
-        out.write("-- taken from.\n\n")
+        out.write("-- taken from; the name form is --hash-names, the same content with every map\n")
+        out.write("-- id mapped back to its name (the P1 int-key round-trip proof).\n\n")
 
         out.write("-- 1. empty every content table, children first\n")
         for table, _columns, _rows in reversed(tables):
@@ -366,16 +505,23 @@ def main():
         action="store_true",
         help="overwrite an existing --out - correct ONLY while it has not been applied anywhere",
     )
-    parser.add_argument(
+    hashes = parser.add_mutually_exclusive_group()
+    hashes.add_argument(
         "--hash",
         action="store_true",
-        help="print the content hash of --db and write nothing",
+        help="print the content hash of --db in the current (id) form and write nothing",
+    )
+    hashes.add_argument(
+        "--hash-names",
+        action="store_true",
+        help="print the content hash with map ids mapped back to names (the P1 round-trip proof)",
     )
     args = parser.parse_args()
 
     if not os.path.exists(args.db):
         sys.exit("no world.db at %s" % args.db)
-    if not args.hash:
+    hash_only = args.hash or args.hash_names
+    if not hash_only:
         if not args.out:
             sys.exit("--out is required: name the next unused NNNN_<description>.sql - there is no\n"
                      "default, because writing over a seed that has shipped breaks every database\n"
@@ -391,28 +537,36 @@ def main():
             )
 
     connection = snapshot(args.db)
-    tables = []
-    self_referencing = set()
-    for table in ordered_tables(connection):
-        columns, rows = read_table(connection, table)
-        tables.append((table, columns, rows))
-        if references_itself(connection, table):
-            self_referencing.add(table)
+    if args.hash_names:
+        tables = collect_tables(connection, FORM_NAME)
+        connection.close()
+        report(tables, "content sha256 (name form)", args.db)
+        return
+
+    tables = collect_tables(connection, FORM_ID)
+    self_referencing = {table for table, _c, _r in tables if references_itself(connection, table)}
+    name_digest = None if args.hash else content_hash(collect_tables(connection, FORM_NAME))
     connection.close()
 
+    digest = report(tables, "content sha256", args.db)
+    if args.hash:
+        return
+    print("content sha256 (name form) %s" % name_digest)
+
+    release = args.release if args.release else sql_release()
+    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
+    write_seed(args.out, release, digest, name_digest, tables, self_referencing)
+    print("%d bytes -> %s" % (os.path.getsize(args.out), args.out))
+
+
+def report(tables, label, db_path):
     digest = content_hash(tables)
     total = sum(len(rows) for _t, _c, rows in tables)
     for table, _columns, rows in tables:
         print("  %-32s %7d row(s)" % (table, len(rows)))
     print("")
-    print("content sha256 %s (%d table(s), %d row(s)) <- %s" % (digest, len(tables), total, args.db))
-    if args.hash:
-        return
-
-    release = args.release if args.release else sql_release()
-    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
-    write_seed(args.out, release, digest, tables, self_referencing)
-    print("%d bytes -> %s" % (os.path.getsize(args.out), args.out))
+    print("%s %s (%d table(s), %d row(s)) <- %s" % (label, digest, len(tables), total, db_path))
+    return digest
 
 
 if __name__ == "__main__":

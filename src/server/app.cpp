@@ -515,17 +515,18 @@ namespace hb::server
 		sky_service sky(sky_settings, gamedata);
 		// A map whose teleports lead to exactly one other map is a building, whose weather reference is that
 		// map; sky_service resolves the chain transitively (building -> hall -> town).
+		const std::vector<map_identity> loaded_maps = maps.loaded_maps();
 		std::unordered_map<std::string, std::string> references;
-		for (const std::string& name : maps.map_names())
+		for (const map_identity& map : loaded_maps)
 		{
-			const std::vector<std::string> dests = maps.dest_maps_of(name);
+			const std::vector<std::string> dests = maps.dest_maps_of(map.name);
 			if (dests.size() == 1)
 			{
-				references.emplace(name, dests.front());
+				references.emplace(map.name, dests.front());
 			}
 		}
 		log::info("sky: {} building map(s) inherit weather from a reference", references.size());
-		sky.load(maps.map_names(), references);
+		sky.load(loaded_maps, references);
 
 		// plans/completed/chat_system.md phase 8. Constructed here so it outlives the runtime and its
 		// destructor flushes even on an early return.

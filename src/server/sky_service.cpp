@@ -133,7 +133,7 @@ namespace hb::server
 		          m_night_phase_seconds, m_config.day_cycle_seconds);
 	}
 
-	void sky_service::load(const std::vector<std::string>& map_names,
+	void sky_service::load(const std::vector<map_identity>& maps,
 	                       const std::unordered_map<std::string, std::string>& references)
 	{
 		m_references = references;
@@ -153,11 +153,12 @@ namespace hb::server
 		}
 		// resume every map's weather; new maps start calm and roll their first goals immediately
 		std::size_t resumed = 0;
-		for (const std::string& name : map_names)
+		for (const map_identity& map : maps)
 		{
 			map_sky sky;
+			sky.map_id = map.id;
 			const auto rows = m_gamedata.select(
-				"sky_state", {"clouds", "weather", "clouds_goal", "weather_goal"}, {{"map", name}});
+				"sky_state", {"clouds", "weather", "clouds_goal", "weather_goal"}, {{"map_id", map.id}});
 			if (!rows.empty())
 			{
 				const auto& row = rows.front();
@@ -180,13 +181,13 @@ namespace hb::server
 				sky.clouds.goal = roll_goal(m_config.cloud_weights.data(), cloud_band_count, cloud_bands.data());
 				sky.weather.goal =
 					roll_goal(m_config.weather_weights.data(), weather_band_count, weather_bands.data());
-				static_cast<void>(m_gamedata.insert("sky_state", {{"map", name},
+				static_cast<void>(m_gamedata.insert("sky_state", {{"map_id", map.id},
 				                                                  {"clouds", sky.clouds.value},
 				                                                  {"weather", sky.weather.value},
 				                                                  {"clouds_goal", sky.clouds.goal},
 				                                                  {"weather_goal", sky.weather.goal}}));
 			}
-			m_maps.emplace(name, sky);
+			m_maps.emplace(map.name, sky);
 		}
 		log::info("sky: clock resumed at t={:.3f}; {} map(s), {} resumed from gamedata", m_time01,
 		          m_maps.size(), resumed);
@@ -393,7 +394,7 @@ namespace hb::server
 			                                     {"weather", sky.weather.value},
 			                                     {"clouds_goal", sky.clouds.goal},
 			                                     {"weather_goal", sky.weather.goal}},
-			                                    {{"map", name}}));
+			                                    {{"map_id", sky.map_id}}));
 		}
 	}
 

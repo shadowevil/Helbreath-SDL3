@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace hb::server
@@ -36,8 +37,16 @@ namespace hb::server
 		int y = 0;
 	};
 
+	// One world.db maps row's identity: the integer key the databases store, and the internal name the runtime
+	// is keyed by. Ids are converted to names only at load and save, so no tick pays for a lookup.
+	struct map_identity
+	{
+		std::int64_t id = 0;
+		std::string name;
+	};
+
 	// A teleport tile: stepping onto (x, y) warps the player to dest_map at (dest_x, dest_y); -1/-1 means
-	// the destination's initial spawn point.
+	// the destination's initial spawn point. dest_map is resolved from map_teleports.dest_map_id at load.
 	struct map_teleport
 	{
 		int x = 0;
@@ -48,13 +57,20 @@ namespace hb::server
 	};
 
 	// Loads the active maps (world.db maps table, active = 1, each needing a compiled .map file) and answers
-	// spawn queries - the world server's authority for "is this a valid place to enter the world".
+	// spawn queries - the world server's authority for "is this a valid place to enter the world". It also
+	// holds the id <-> name catalog of EVERY maps row, active or not, which every map_id column resolves through.
 	class map_service
 	{
 	public:
 		// Returns false (logged) on a configuration error: an active map with no .map file, or a duplicate
 		// map name in the files.
 		[[nodiscard]] bool load(const std::filesystem::path& maps_dir, hb::shared::db::database& world);
+
+		// The catalog, both directions, over every maps row (an inactive map still resolves, so a stored
+		// reference to one is refused later by resolve_spawn rather than lost here). nullopt / nullptr when the
+		// id or name is not in world.db.
+		[[nodiscard]] std::optional<std::int64_t> id_of(std::string_view map_name) const;
+		[[nodiscard]] const std::string* name_of(std::int64_t map_id) const;
 
 		[[nodiscard]] bool is_active(std::string_view map_name) const;
 
@@ -92,17 +108,8 @@ namespace hb::server
 
 		[[nodiscard]] std::size_t active_count() const { return m_active.size(); }
 
-		// The internal names of every loaded map - the per-map sky simulation seeds one state each.
-		[[nodiscard]] std::vector<std::string> map_names() const
-		{
-			std::vector<std::string> names;
-			names.reserve(m_active.size());
-			for (const auto& [name, entry] : m_active)
-			{
-				names.push_back(name);
-			}
-			return names;
-		}
+		// The id and internal name of every loaded map - the per-map sky simulation seeds one state each.
+		[[nodiscard]] std::vector<map_identity> loaded_maps() const;
 
 	private:
 		// One map_spawn_points row with its point_index, sorted by index at load.
@@ -112,8 +119,13 @@ namespace hb::server
 			spawn_point point;
 		};
 
+		// The world data migration that stores map references as integer ids (the C1 reshape). Older content
+		// names maps in columns the P1 model no longer has, so without it objects and teleports are not served.
+		static constexpr std::string_view required_world_seed = "0003_seed_world_content";
+
 		struct loaded_map
 		{
+			std::int64_t id = 0;                      // world.db maps.id
 			hb::shared::game::map_data data;
 			std::vector<spawn_point> initial_points;  // ordered by point_index
 			std::vector<map_object_instance> objects; // static objects on this map (streamed to clients in AOI)
@@ -122,9 +134,13 @@ namespace hb::server
 		};
 
 		// world.db gameobjects.object_id is streamed verbatim as display_id; assigns each a server instance id.
-		void load_map_objects(loaded_map& entry, const std::string& name, hb::shared::db::database& world);
+		void load_map_objects(loaded_map& entry, hb::shared::db::database& world);
 
+		// Each dest_map_id resolves through the catalog; a teleport to an id world.db lacks is dropped (logged).
 		void load_map_teleports(loaded_map& entry, const std::string& name, hb::shared::db::database& world);
+
+		// Whether world.db has applied required_world_seed or a later data migration; logs the refusal by name.
+		[[nodiscard]] static bool has_id_form_content(const hb::shared::db::database& world);
 
 		// Chebyshev AOI scan shared by objects and teleports, since both carry their own x/y tile.
 		template <class container>
@@ -134,6 +150,8 @@ namespace hb::server
 		static int as_int(const hb::shared::db::value& column);
 
 		std::map<std::string, loaded_map, std::less<>> m_active;
+		std::unordered_map<std::int64_t, std::string> m_name_by_id;  // every maps row
+		std::map<std::string, std::int64_t, std::less<>> m_id_by_name; // every maps row
 		std::uint32_t m_next_object_id = map_object_id_base;
 	};
 

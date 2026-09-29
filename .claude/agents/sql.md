@@ -80,10 +80,15 @@ Messages are a working channel, never a record: anything that must survive the t
   deleted and rebuilt from the models instead of migrated; every world.db change needs a path that
   keeps every row, proven on a copy before it touches the real file.
 - **A database that breaks these rules is brought to the model; the model is never loosened to
-  match it**, and the gap is never handed to Schemata to accommodate. The one legacy case is
-  `sky_state.map` in gamedata.db (`0005_sky_state.sql`, `TEXT PRIMARY KEY` without NOT NULL), which
-  an existing database corrects with one `ensure_schema` run under `DiffOptions::allow_destructive`
-  after confirming the key holds no NULL.
+  match it**, and the gap is never handed to Schemata to accommodate. (The one legacy case,
+  `sky_state.map` as a nullable `TEXT PRIMARY KEY`, was retired 2026-09-29 by P1: `sky_state.map_id` is an
+  INTEGER primary key with no identity.)
+- **Never work around a Schemata gap** (user rule, 2026-09-29: "Please make sure we are not doing work-arounds
+  with the Schemata library. I don't want us to accept half-worked solutions"). When Schemata cannot do what
+  the work needs, measure the failure, report it to the PM as a requirement for
+  `.claude/design/plans/mysql_transition/schemata_requirements.md`, and stop that part until the release ships
+  it - never re-implement Schemata logic in `src/shared/db` or a script to get past it. Models conforming to a
+  real engine rule are not workarounds.
 - Call sites never write SQL - they use `database::insert/update/remove/select/count` with field
   maps. If a call site needs a query shape the layer cannot express, extend the LAYER; do not
   leak raw SQL outward.

@@ -97,7 +97,8 @@
 --                            faction (0 traveler), criminal_count (0),
 --                            cur_hp / cur_mp / cur_sp (NULL "not stored yet" - the server derives
 --                            full pools), experience (0)
---   character_position  SET  character_id, map_name, x, y, direction
+--   character_position  SET  character_id, map_id, x, y, direction
+--                       (map_id = world.db's maps(id) for 'default', looked up by name)
 --
 -- faction stays absent from the INSERT and is assigned by a SEPARATE UPDATE in step 5, exactly as
 -- player_chat_faction_fixture.sql does it. That is not squeamishness about a column: keeping the
@@ -257,6 +258,8 @@
 --                                                      client first (.claude/docs/agent_bridge_playbook.md)
 --   sync_name_taken_elsewhere_nothing_was_changed      a SyncProbeN already belongs to an account
 --                                                      other than its syncaccNN (names are unique, NOCASE)
+--   sync_starting_map_missing_from_world_nothing_was_changed
+--                                                      world.db has no map 'default' to start them on
 -- Once all eight accounts exist the source is no longer read, so a re-run still repairs faction and
 -- engagement even if wave2test has since gone.
 --
@@ -282,8 +285,10 @@
 -- TO RE-PARK THEM BETWEEN TEST RUNS - after a death, a Recall-spell cast or a brand has scattered or
 -- marked them. Run it with the eight OUT of the world, or their next save will overwrite it. (-1,-1)
 -- is the use-initial-point sentinel, the same value this file writes, so it re-resolves to 'default'
--- (134,37) rather than pinning a hard-coded tile:
---   UPDATE character_position SET map_name = 'default', x = -1, y = -1, direction = 4
+-- (134,37) rather than pinning a hard-coded tile. world.db must be attached as `w`, exactly as the
+-- runner below attaches it:
+--   UPDATE character_position
+--     SET map_id = (SELECT id FROM w.maps WHERE internal_name = 'default'), x = -1, y = -1, direction = 4
 --     WHERE character_id IN (SELECT id FROM characters WHERE name LIKE 'SyncProbe%');
 --   UPDATE characters SET criminal_count = 0 WHERE name LIKE 'SyncProbe%' AND criminal_count <> 0;
 -- Neither statement is in the body of this file on purpose: both MOVE or UNMARK a character, which is
@@ -302,17 +307,22 @@
 -- trailing backslashes are Bash line continuations - in PowerShell, paste it as ONE line instead:
 --   python -c "import sqlite3,pathlib; \
 --     s=pathlib.Path('stage/server/db/dev/player_multi_client_sync_fixture.sql').read_text(encoding='utf-8'); \
---     c=sqlite3.connect('bin/server/data/player.db',timeout=30,isolation_level=None); \
+--     c=sqlite3.connect('file:bin/server/data/player.db',uri=True,timeout=30,isolation_level=None); \
 --     c.execute('PRAGMA busy_timeout = 30000'); c.execute('PRAGMA foreign_keys = ON'); \
+--     c.execute('ATTACH DATABASE ? AS w', ('file:bin/server/data/world.db?mode=ro',)); \
 --     c.executescript('BEGIN IMMEDIATE;'+s+';COMMIT;'); c.close()"
 -- The runner supplies the transaction (a character and its position row must land together, the
 -- same rule accounts.cpp follows), the busy timeout (the servers hold the database open in WAL
--- mode), and foreign_keys = ON, which the position row's reference relies on.
+-- mode), foreign_keys = ON, which the position row's reference relies on, and world.db attached
+-- READ-ONLY as `w` (uri=True is what makes mode=ro mean read-only): the position row stores the
+-- starting map's world.db maps(id), looked up there by name and never written here as a literal
+-- (integer keys, MySQL plan phase P1, 2026-09-29). A runner that did not attach it fails on
+-- "no such table: w.maps" before any write.
 --
 -- AND VERIFY IT - one line, works in either shell. Expect faction 3,3,3,4,4,4,0,0 in name order;
 -- engagement 1 on all eight; criminal_count 0; cur_hp None (not stored yet) until the character's
 -- first save; map/x/y default/-1/-1, the sentinel; and 6 items each once the gear fixture has run:
---   python -c "import sqlite3; c=sqlite3.connect('bin/server/data/player.db'); print(*c.execute('''SELECT c.name, c.faction, c.engagement, c.criminal_count, c.cur_hp, p.map_name, p.x, p.y, (SELECT count(*) FROM player_items pi WHERE pi.character_id = c.id) FROM characters c JOIN character_position p ON p.character_id = c.id WHERE c.name LIKE 'SyncProbe%' ORDER BY c.name'''), sep=chr(10))"
+--   python -c "import sqlite3; c=sqlite3.connect('bin/server/data/player.db'); c.execute('ATTACH ? AS w', ('bin/server/data/world.db',)); print(*c.execute('''SELECT c.name, c.faction, c.engagement, c.criminal_count, c.cur_hp, m.internal_name, p.x, p.y, (SELECT count(*) FROM player_items pi WHERE pi.character_id = c.id) FROM characters c JOIN character_position p ON p.character_id = c.id LEFT JOIN w.maps m ON m.id = p.map_id WHERE c.name LIKE 'SyncProbe%' ORDER BY c.name'''), sep=chr(10))"
 
 -- 0. The roster, named once. A TEMP table lives in the connection's temp database, so it touches
 --    neither player.db's schema nor its migration history, and it dies with the connection.
@@ -344,11 +354,13 @@ CREATE TEMP TABLE sync_guard (
 	missing_accounts INTEGER NOT NULL,
 	source_count INTEGER NOT NULL,
 	taken_elsewhere INTEGER NOT NULL,
+	start_map_count INTEGER NOT NULL,
 	CONSTRAINT sync_password_source_missing_nothing_was_changed
 		CHECK (missing_accounts = 0 OR source_count = 1),
-	CONSTRAINT sync_name_taken_elsewhere_nothing_was_changed CHECK (taken_elsewhere = 0)
+	CONSTRAINT sync_name_taken_elsewhere_nothing_was_changed CHECK (taken_elsewhere = 0),
+	CONSTRAINT sync_starting_map_missing_from_world_nothing_was_changed CHECK (start_map_count = 1)
 ) STRICT;
-INSERT INTO sync_guard (id, missing_accounts, source_count, taken_elsewhere)
+INSERT INTO sync_guard (id, missing_accounts, source_count, taken_elsewhere, start_map_count)
 	SELECT 1,
 		(SELECT count(*) FROM sync_roster r
 		 WHERE NOT EXISTS (SELECT 1 FROM accounts a WHERE a.name = r.account_name)),
@@ -356,7 +368,8 @@ INSERT INTO sync_guard (id, missing_accounts, source_count, taken_elsewhere)
 		(SELECT count(*) FROM characters c
 		 JOIN sync_roster r ON r.character_name = c.name
 		 JOIN accounts a ON a.id = c.account_id
-		 WHERE a.name <> r.account_name);
+		 WHERE a.name <> r.account_name),
+		(SELECT count(*) FROM w.maps WHERE internal_name = 'default');
 DROP TABLE temp.sync_guard;
 
 -- 2. The eight accounts, in the shape account_service::create writes: name, hash, salt, email and
@@ -393,10 +406,11 @@ INSERT INTO characters
 -- 4. The starting-position row every character must have before the world server can read it
 --    (0003_character_position.sql states the rule; accounts.cpp writes the pair in one
 --    transaction). The starting map with the (-1,-1) use-initial-point sentinel and direction 4 -
---    hb::shared::game::starting_map_name / position_use_initial_point / default_spawn_direction.
---    Faction plays no part in this: handle_preload resolves the spawn from this row alone.
-INSERT INTO character_position (character_id, map_name, x, y, direction)
-	SELECT c.id, 'default', -1, -1, 4
+--    hb::shared::game::starting_map_name / position_use_initial_point / default_spawn_direction,
+--    the map stored as world.db's id for that name. Faction plays no part in this: handle_preload
+--    resolves the spawn from this row alone.
+INSERT INTO character_position (character_id, map_id, x, y, direction)
+	SELECT c.id, (SELECT m.id FROM w.maps m WHERE m.internal_name = 'default'), -1, -1, 4
 	FROM sync_roster r
 	JOIN characters c ON c.name = r.character_name
 	JOIN accounts a ON a.id = c.account_id AND a.name = r.account_name

@@ -200,12 +200,22 @@ namespace hb::server
 		int y = hb::shared::game::position_use_initial_point;
 		int direction = hb::shared::game::default_spawn_direction;
 		const auto position_rows =
-			m_player.select("character_position", {"map_name", "x", "y", "direction"},
+			m_player.select("character_position", {"map_id", "x", "y", "direction"},
 			                {{"character_id", static_cast<std::int64_t>(request.character_id)}}, 1);
 		if (!position_rows.empty())
 		{
 			const auto& row = position_rows.front();
-			map_name = std::get<std::string>(row.at("map_name"));
+			const std::int64_t map_id = as_int64(row.at("map_id"));
+			const std::string* stored_map = m_maps.name_of(map_id);
+			if (stored_map == nullptr)
+			{
+				// the boot reference sweep has already reported this row; never guess a map for it
+				log::warning("preload rejected: character {} stands on map id {}, which world.db lacks",
+				             request.character_id, map_id);
+				response.result = preload_result::position_invalid;
+				return response;
+			}
+			map_name = *stored_map;
 			x = static_cast<int>(as_int64(row.at("x")));
 			y = static_cast<int>(as_int64(row.at("y")));
 			direction = static_cast<int>(as_int64(row.at("direction")));
@@ -926,15 +936,10 @@ namespace hb::server
 		inventory.items = session.inventory;
 		session.conn.queue_message(inventory.serialize());
 		// The spell book as one spell_learned per known spell (see decisions/enter-game-handoff.md).
-		for (const std::string& known : session.known_spells)
+		for (const int known : session.known_spells)
 		{
-			const spell_definition* def = m_spells.definition_of_name(known);
-			if (def == nullptr)
-			{
-				continue; // load_character_spells already dropped and logged the orphans
-			}
 			hb::shared::net::spell_learned learned;
-			learned.spell_id = static_cast<std::uint16_t>(def->id);
+			learned.spell_id = static_cast<std::uint16_t>(known);
 			learned.result = static_cast<std::uint8_t>(hb::shared::game::spell_learn_result::learned);
 			session.conn.queue_message(learned.serialize());
 		}
@@ -1854,13 +1859,23 @@ namespace hb::server
 			}
 			// An unresolvable home saves full hp at the current tile: still a live state.
 		}
-		const std::int64_t affected = m_player.update(
-			"character_position",
-			{{"map_name", save_map},
-			 {"x", static_cast<std::int64_t>(save_x)},
-			 {"y", static_cast<std::int64_t>(save_y)},
-			 {"direction", static_cast<std::int64_t>(save_dir)}},
-			{{"character_id", session.character_id}});
+		// A session's map always came from the catalog, so a miss is a fault: the position stays as last saved.
+		const std::optional<std::int64_t> save_map_id = m_maps.id_of(save_map);
+		std::int64_t affected = -1;
+		if (save_map_id.has_value())
+		{
+			affected = m_player.update("character_position",
+			                           {{"map_id", *save_map_id},
+			                            {"x", static_cast<std::int64_t>(save_x)},
+			                            {"y", static_cast<std::int64_t>(save_y)},
+			                            {"direction", static_cast<std::int64_t>(save_dir)}},
+			                           {{"character_id", session.character_id}});
+		}
+		else
+		{
+			log::error("save position skipped for character {} ('{}'): map '{}' has no world.db id",
+			           session.character_id, session.name, save_map);
+		}
 		// The pools and the PvP identity (once loaded but never written back). Position drives the log below.
 		m_player.update("characters",
 		                {{"cur_hp", static_cast<std::int64_t>(save_hp)},
@@ -2504,7 +2519,18 @@ namespace hb::server
 			ground_item item;
 			item.instance_id = static_cast<std::uint32_t>(as_int64(row.at("ground_instance_id")));
 			item.item_id = static_cast<int>(as_int64(row.at("item_id")));
-			item.map_name = std::get<std::string>(row.at("map"));
+			const std::int64_t map_id = as_int64(row.at("map_id"));
+			const std::string* map_name = m_maps.name_of(map_id);
+			if (map_name == nullptr)
+			{
+				// a backstop like the unknown item below: the boot reference sweep already deleted these rows
+				log::warning("ground item {}: unknown map id {} (removed)", item.instance_id, map_id);
+				m_gamedata.remove("ground_items",
+				                  {{"ground_instance_id", static_cast<std::int64_t>(item.instance_id)}});
+				++removed;
+				continue;
+			}
+			item.map_name = *map_name;
 			item.x = static_cast<int>(as_int64(row.at("x")));
 			item.y = static_cast<int>(as_int64(row.at("y")));
 			item.z = static_cast<int>(as_int64(row.at("z")));
@@ -2657,6 +2683,12 @@ namespace hb::server
 		{
 			return 0;
 		}
+		const std::optional<std::int64_t> map_id = m_maps.id_of(map_name);
+		if (!map_id.has_value())
+		{
+			log::error("ground item not placed: map '{}' has no world.db id", map_name);
+			return 0;
+		}
 
 		// Whole-second windows that ceil, so neither is ever shorter than configured.
 		const ground_item_windows windows =
@@ -2691,7 +2723,7 @@ namespace hb::server
 		m_gamedata.insert("ground_items",
 		                  {{"ground_instance_id", static_cast<std::int64_t>(item.instance_id)},
 		                   {"item_id", static_cast<std::int64_t>(item.item_id)},
-		                   {"map", item.map_name},
+		                   {"map_id", *map_id},
 		                   {"x", static_cast<std::int64_t>(item.x)},
 		                   {"y", static_cast<std::int64_t>(item.y)},
 		                   {"z", static_cast<std::int64_t>(item.z)},
@@ -5050,21 +5082,17 @@ namespace hb::server
 	{
 		session.known_spells.clear();
 		std::vector<std::int64_t> orphans;
-		for (const auto& row : m_player.select("character_spells", {"id", "internal_spell_name"},
+		for (const auto& row : m_player.select("character_spells", {"id", "spell_id"},
 		                                       {{"character_id", session.character_id}}))
 		{
-			const auto* stored = std::get_if<std::string>(&row.at("internal_spell_name"));
-			if (stored == nullptr || stored->empty())
-			{
-				continue;
-			}
-			if (m_spells.definition_of_name(*stored) == nullptr)
+			const auto spell_id = static_cast<int>(as_int64(row.at("spell_id")));
+			if (m_spells.definition_of(spell_id) == nullptr)
 			{
 				// Deleted only when the spell no longer exists, never for an unmet requirement (spells.md 4.14/4.17).
 				orphans.push_back(as_int64(row.at("id")));
 				continue;
 			}
-			session.known_spells.push_back(*stored);
+			session.known_spells.push_back(spell_id);
 		}
 		for (const std::int64_t id : orphans)
 		{
@@ -5075,17 +5103,17 @@ namespace hb::server
 		log::info("spells: character {} knows {} spell(s)", session.character_id, session.known_spells.size());
 	}
 
-	bool world_runtime::knows_spell(const client_session& session, const std::string& spell_name) const
+	bool world_runtime::knows_spell(const client_session& session, int spell_id) const
 	{
-		return std::find(session.known_spells.begin(), session.known_spells.end(), spell_name) !=
+		return std::find(session.known_spells.begin(), session.known_spells.end(), spell_id) !=
 		       session.known_spells.end();
 	}
 
 	bool world_runtime::grant_spell(client_session& session, const spell_definition& spell, std::int64_t gold_cost)
 	{
-		if (knows_spell(session, spell.spell_name))
+		if (knows_spell(session, spell.id))
 		{
-			return false; // already in the book; UNIQUE (character_id, internal_spell_name) would refuse it too
+			return false; // already in the book; UNIQUE (character_id, spell_id) would refuse it too
 		}
 		// The debit is planned first and the session touched only after commit (magic-shop.md sect. 8); an early
 		// return rolls the transaction back.
@@ -5107,7 +5135,7 @@ namespace hb::server
 			const std::int64_t row = m_player.insert(
 				"character_spells", {{"account_id", session.account_id},
 				                     {"character_id", session.character_id},
-				                     {"internal_spell_name", spell.spell_name}});
+				                     {"spell_id", static_cast<std::int64_t>(spell.id)}});
 			if (row < 0)
 			{
 				log::error("spells: could not persist '{}' for character {} - rolled back, no gold kept",
@@ -5122,7 +5150,7 @@ namespace hb::server
 			}
 		}
 		apply_gold_debit(session, *debit);
-		session.known_spells.push_back(spell.spell_name);
+		session.known_spells.push_back(spell.id);
 		if (gold_cost > 0)
 		{
 			send_inventory_snapshot(session); // the debit rides inventory_update, ahead of spell_learned
@@ -5168,7 +5196,7 @@ namespace hb::server
 			log::debug("cast dropped: player {} named unknown spell {}", session.entity.id(), request.spell_id);
 			return;
 		}
-		if (!knows_spell(session, spell->spell_name))
+		if (!knows_spell(session, spell->id))
 		{
 			// Silent and logged (the explicit rule of spells.md 4.32 wins over its spell_not_known code).
 			log::debug("cast dropped: player {} does not know '{}'", session.entity.id(), spell->spell_name);
@@ -9515,7 +9543,7 @@ namespace hb::server
 		input.sold_here = shop != nullptr && spell != nullptr && m_spell_shops.sells(shop->id, spell->id);
 		if (spell != nullptr)
 		{
-			input.known = knows_spell(session, spell->spell_name);
+			input.known = knows_spell(session, spell->id);
 			input.for_sale = spell->buyable;
 			input.required_int = spell->required_int;
 			input.required_spirit = spell->required_spirit;
@@ -10440,7 +10468,7 @@ namespace hb::server
 			}
 
 			npc instance;
-			instance.map_name = std::get<std::string>(row.at("map"));
+			instance.map_name = spawn_found->second->map_name;
 			init_npc_from_template(instance, *tmpl, *spawn_found->second);
 			// the persisted instance state: rolled-once stats, and the home on its own persisted tile
 			instance.max_hp = static_cast<int>(as_int64(row.at("max_hp")));
@@ -10716,7 +10744,6 @@ namespace hb::server
 		                  {{"guid", static_cast<std::int64_t>(instance.entity.id())},
 		                   {"spawn_id", static_cast<std::int64_t>(instance.spawn_id)},
 		                   {"creature_id", static_cast<std::int64_t>(instance.creature_id)},
-		                   {"map", instance.map_name},
 		                   {"x", static_cast<std::int64_t>(instance.entity.tile_x())},
 		                   {"y", static_cast<std::int64_t>(instance.entity.tile_y())},
 		                   {"direction", static_cast<std::int64_t>(instance.entity.facing())},

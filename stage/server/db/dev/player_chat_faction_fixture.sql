@@ -77,8 +77,10 @@
 -- identical row create-character writes. All three enter on 'default' at its single spawn point
 -- (134,37), beside Wave2Test's Recall destination. Death re-homes a factioned character for good
 -- (revive_destination: Aresden -> 'aresden', Elvine -> 'elvine', persisted), and this file does NOT
--- move them back - its position insert is guarded. To re-park them, with the three OUT of the world:
---   UPDATE character_position SET map_name = 'default', x = -1, y = -1, direction = 4
+-- move them back - its position insert is guarded. To re-park them, with the three OUT of the world
+-- and world.db attached as `w` exactly as the runner below attaches it:
+--   UPDATE character_position
+--     SET map_id = (SELECT id FROM w.maps WHERE internal_name = 'default'), x = -1, y = -1, direction = 4
 --     WHERE character_id IN (SELECT c.id FROM characters c JOIN accounts a ON a.id = c.account_id
 --                            WHERE a.name = 'wave2test' AND c.name IN ('Corwin', 'Isolde', 'Sigrun'));
 --
@@ -102,6 +104,9 @@
 --                                                    DIFFERENT account (names are unique, NOCASE).
 --   wave2test_slots_full_nothing_was_changed         the account would pass net::character_slot_count
 --                                                    (4); characters_of would silently drop the extra.
+--   starting_map_missing_from_world_nothing_was_changed
+--                                                    world.db has no map 'default' to start them on.
+-- A runner that did not attach world.db fails on "no such table: w.maps", also before any write.
 --
 -- COST: this takes wave2test to 4 of its 4 slots. A further test character needs a new account,
 -- created through the client the usual way.
@@ -115,16 +120,20 @@
 -- trailing backslashes are Bash line continuations - in PowerShell, paste it as ONE line instead:
 --   python -c "import sqlite3,pathlib; \
 --     s=pathlib.Path('stage/server/db/dev/player_chat_faction_fixture.sql').read_text(encoding='utf-8'); \
---     c=sqlite3.connect('bin/server/data/player.db',timeout=30,isolation_level=None); \
+--     c=sqlite3.connect('file:bin/server/data/player.db',uri=True,timeout=30,isolation_level=None); \
 --     c.execute('PRAGMA busy_timeout = 30000'); c.execute('PRAGMA foreign_keys = ON'); \
+--     c.execute('ATTACH DATABASE ? AS w', ('file:bin/server/data/world.db?mode=ro',)); \
 --     c.executescript('BEGIN IMMEDIATE;'+s+';COMMIT;'); c.close()"
 -- The runner supplies the transaction (a character and its position row must land together, the
 -- same rule accounts.cpp follows), the busy timeout (the servers hold the database open in WAL
--- mode), and foreign_keys = ON, which this file relies on for the position row's reference.
+-- mode), foreign_keys = ON, which this file relies on for the position row's reference, and
+-- world.db attached READ-ONLY as `w` (uri=True is what makes mode=ro mean read-only): the position
+-- row stores the starting map's world.db maps(id), looked up there by name and never written here
+-- as a literal (integer keys, MySQL plan phase P1, 2026-09-29).
 --
 -- AND VERIFY IT - one line, works in either shell. Expect four rows in slot order: Wave2Test 0,
 -- Corwin 4, Isolde 4, Sigrun 3, the three new ones on default/-1/-1 until they first enter:
---   python -c "import sqlite3; c=sqlite3.connect('bin/server/data/player.db'); print(*c.execute('''SELECT c.id, c.name, c.faction, c.engagement, c.level, p.map_name, p.x, p.y FROM characters c JOIN accounts a ON a.id = c.account_id LEFT JOIN character_position p ON p.character_id = c.id WHERE a.name = 'wave2test' ORDER BY c.id'''), sep=chr(10))"
+--   python -c "import sqlite3; c=sqlite3.connect('bin/server/data/player.db'); c.execute('ATTACH ? AS w', ('bin/server/data/world.db',)); print(*c.execute('''SELECT c.id, c.name, c.faction, c.engagement, c.level, m.internal_name, p.x, p.y FROM characters c JOIN accounts a ON a.id = c.account_id LEFT JOIN character_position p ON p.character_id = c.id LEFT JOIN w.maps m ON m.id = p.map_id WHERE a.name = 'wave2test' ORDER BY c.id'''), sep=chr(10))"
 
 -- 1. The roster, named once, in slot order. A TEMP table lives in the connection's temp database and
 --    dies with it; it never touches player.db. NOCASE matches characters.name, so every comparison
@@ -157,11 +166,13 @@ CREATE TEMP TABLE faction_guard (
 	target_count INTEGER NOT NULL,
 	taken_elsewhere INTEGER NOT NULL,
 	slots_after INTEGER NOT NULL,
+	start_map_count INTEGER NOT NULL,
 	CONSTRAINT wave2test_login_missing_nothing_was_changed CHECK (target_count = 1),
 	CONSTRAINT faction_name_taken_elsewhere_nothing_was_changed CHECK (taken_elsewhere = 0),
-	CONSTRAINT wave2test_slots_full_nothing_was_changed CHECK (slots_after <= 4)
+	CONSTRAINT wave2test_slots_full_nothing_was_changed CHECK (slots_after <= 4),
+	CONSTRAINT starting_map_missing_from_world_nothing_was_changed CHECK (start_map_count = 1)
 ) STRICT;
-INSERT INTO faction_guard (id, target_count, taken_elsewhere, slots_after)
+INSERT INTO faction_guard (id, target_count, taken_elsewhere, slots_after, start_map_count)
 	SELECT 1,
 		(SELECT count(*) FROM faction_target),
 		(SELECT count(*) FROM characters c
@@ -169,7 +180,8 @@ INSERT INTO faction_guard (id, target_count, taken_elsewhere, slots_after)
 		 WHERE c.account_id NOT IN (SELECT account_id FROM faction_target)),
 		(SELECT count(*) FROM characters c WHERE c.account_id IN (SELECT account_id FROM faction_target))
 		+ (SELECT count(*) FROM faction_roster r
-		   WHERE NOT EXISTS (SELECT 1 FROM characters c WHERE c.name = r.character_name));
+		   WHERE NOT EXISTS (SELECT 1 FROM characters c WHERE c.name = r.character_name)),
+		(SELECT count(*) FROM w.maps WHERE internal_name = 'default');
 
 -- 4. The three characters, in slot order, so AUTOINCREMENT hands out their ids - and with them their
 --    character-select slots - in that order. Every column the login server writes, plus level,
@@ -189,9 +201,9 @@ INSERT INTO characters
 	ORDER BY r.slot_order;
 
 -- 5. The starting-position row every character must have before the world server can read it
---    (accounts.cpp writes the pair in one transaction).
-INSERT INTO character_position (character_id, map_name, x, y, direction)
-	SELECT c.id, 'default', -1, -1, 4
+--    (accounts.cpp writes the pair in one transaction). map_id is world.db's id for 'default'.
+INSERT INTO character_position (character_id, map_id, x, y, direction)
+	SELECT c.id, (SELECT m.id FROM w.maps m WHERE m.internal_name = 'default'), -1, -1, 4
 	FROM characters c
 	JOIN faction_roster r ON r.character_name = c.name
 	WHERE c.account_id IN (SELECT account_id FROM faction_target)

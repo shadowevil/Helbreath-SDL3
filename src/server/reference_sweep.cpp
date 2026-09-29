@@ -7,8 +7,6 @@
 #include "shared/util/log.h"
 #include "shared/util/self_test.h"
 
-#include <algorithm>
-#include <cctype>
 #include <chrono>
 #include <cstddef>
 #include <format>
@@ -168,15 +166,6 @@ namespace hb::server
 			return rows;
 		}
 
-		// ASCII lowercase - map internal names are [a-z0-9_] by contract, so this only folds an authoring slip.
-		[[nodiscard]] std::string lowercase(std::string_view text)
-		{
-			std::string folded(text);
-			std::transform(folded.begin(), folded.end(), folded.begin(),
-			               [](std::uint8_t character) { return static_cast<char>(std::tolower(character)); });
-			return folded;
-		}
-
 		[[nodiscard]] std::string_view mode_name(sweep_mode mode)
 		{
 			return mode == sweep_mode::apply ? "apply" : "dry run";
@@ -194,13 +183,13 @@ namespace hb::server
 			{
 				catalog.item_effect_ids.insert(int_cell(row, "item_effects", "id"));
 			}
-			for (const hb::shared::db::row& row : read_table(world, "world", "maps", {"internal_name"}))
+			for (const hb::shared::db::row& row : read_table(world, "world", "maps", {"id"}))
 			{
-				catalog.map_names.insert(lowercase(text_cell(row, "maps", "internal_name")));
+				catalog.map_ids.insert(int_cell(row, "maps", "id"));
 			}
-			for (const hb::shared::db::row& row : read_table(world, "world", "spells", {"spell_name"}))
+			for (const hb::shared::db::row& row : read_table(world, "world", "spells", {"id"}))
 			{
-				catalog.spell_names.insert(text_cell(row, "spells", "spell_name"));
+				catalog.spell_ids.insert(int_cell(row, "spells", "id"));
 			}
 			for (const hb::shared::db::row& row : read_table(world, "world", "creature_spawns", {"id"}))
 			{
@@ -243,33 +232,33 @@ namespace hb::server
 				}
 			}
 			{
-				check_tally tally("character_position.map_name", mode, totals);
+				check_tally tally("character_position.map_id", mode, totals);
 				for (const hb::shared::db::row& row :
-				     read_table(player, "player", "character_position", {"character_id", "map_name"}))
+				     read_table(player, "player", "character_position", {"character_id", "map_id"}))
 				{
-					const std::string map_name = text_cell(row, "character_position", "map_name");
-					tally.note(classify_character_position(catalog, map_name),
+					const std::int64_t map_id = int_cell(row, "character_position", "map_id");
+					tally.note(classify_character_position(catalog, map_id),
 					           [&]
 					           {
-						           return std::format("character {} stands on map '{}', which world.maps does not hold - "
+						           return std::format("character {} stands on map id {}, which world.maps does not hold - "
 						                              "the character cannot enter the world until it is moved",
-						                              int_cell(row, "character_position", "character_id"), map_name);
+						                              int_cell(row, "character_position", "character_id"), map_id);
 					           });
 				}
 			}
 			{
-				check_tally tally("character_spells.internal_spell_name", mode, totals);
+				check_tally tally("character_spells.spell_id", mode, totals);
 				for (const hb::shared::db::row& row :
-				     read_table(player, "player", "character_spells", {"id", "character_id", "internal_spell_name"}))
+				     read_table(player, "player", "character_spells", {"id", "character_id", "spell_id"}))
 				{
-					const std::string spell_name = text_cell(row, "character_spells", "internal_spell_name");
-					tally.note(classify_character_spell(catalog, spell_name),
+					const std::int64_t spell_id = int_cell(row, "character_spells", "spell_id");
+					tally.note(classify_character_spell(catalog, spell_id),
 					           [&]
 					           {
-						           return std::format("character_spells row {} (character {}) names spell '{}', which "
+						           return std::format("character_spells row {} (character {}) names spell id {}, which "
 						                              "world.spells does not hold - deleted when that character next enters",
 						                              int_cell(row, "character_spells", "id"),
-						                              int_cell(row, "character_spells", "character_id"), spell_name);
+						                              int_cell(row, "character_spells", "character_id"), spell_id);
 					           });
 				}
 			}
@@ -309,13 +298,13 @@ namespace hb::server
 				check_tally tally("ground_items", mode, totals);
 				for (const hb::shared::db::row& row :
 				     read_table(gamedata, "gamedata", "ground_items",
-			                                {"ground_instance_id", "item_id", "map", "owner_character_id"}))
+			                                {"ground_instance_id", "item_id", "map_id", "owner_character_id"}))
 				{
 					const std::int64_t id = int_cell(row, "ground_items", "ground_instance_id");
 					const std::int64_t item_id = int_cell(row, "ground_items", "item_id");
-					const std::string map_name = text_cell(row, "ground_items", "map");
+					const std::int64_t map_id = int_cell(row, "ground_items", "map_id");
 					const std::optional<std::int64_t> owner = nullable_int_cell(row, "ground_items", "owner_character_id");
-					const sweep_verdict verdict = classify_ground_item(catalog, item_id, map_name, owner);
+					const sweep_verdict verdict = classify_ground_item(catalog, item_id, map_id, owner);
 					tally.note(verdict,
 					           [&]
 					           {
@@ -323,9 +312,9 @@ namespace hb::server
 						                      ? std::format("ground item {} is owned by character {}, which no longer "
 						                                    "exists - freed for anyone",
 						                                    id, *owner)
-						                      : std::format("ground item {} (item {} on map '{}') references an item or a "
+						                      : std::format("ground item {} (item {} on map id {}) references an item or a "
 						                                    "map that no longer exists",
-						                                    id, item_id, map_name);
+						                                    id, item_id, map_id);
 					           });
 					if (verdict == sweep_verdict::remove)
 					{
@@ -338,6 +327,8 @@ namespace hb::server
 				}
 			}
 			{
+				// No map column: a creature stands on its spawn's map (plan 2.6 X12 had this wrong), so a spawn
+				// that resolves also resolves its map, through world.db's own foreign key.
 				check_tally tally("spawned_creatures", mode, totals);
 				for (const hb::shared::db::row& row :
 				     read_table(gamedata, "gamedata", "spawned_creatures", {"guid", "spawn_id", "creature_id"}))
@@ -360,16 +351,16 @@ namespace hb::server
 				}
 			}
 			{
-				check_tally tally("sky_state.map", mode, totals);
-				for (const hb::shared::db::row& row : read_table(gamedata, "gamedata", "sky_state", {"map"}))
+				check_tally tally("sky_state.map_id", mode, totals);
+				for (const hb::shared::db::row& row : read_table(gamedata, "gamedata", "sky_state", {"map_id"}))
 				{
-					std::string map_name = text_cell(row, "sky_state", "map");
-					const sweep_verdict verdict = classify_sky_state(catalog, map_name);
+					const std::int64_t map_id = int_cell(row, "sky_state", "map_id");
+					const sweep_verdict verdict = classify_sky_state(catalog, map_id);
 					tally.note(verdict,
-					           [&] { return std::format("sky state for map '{}', which world.maps does not hold", map_name); });
+					           [&] { return std::format("sky state for map id {}, which world.maps does not hold", map_id); });
 					if (verdict == sweep_verdict::remove)
 					{
-						writes.sky_maps.push_back(std::move(map_name));
+						writes.sky_map_ids.push_back(map_id);
 					}
 				}
 			}
@@ -382,7 +373,7 @@ namespace hb::server
 		{
 			const std::size_t total = writes.buyback_ids.size() + writes.ground_item_ids.size() +
 			                          writes.ownerless_ground_item_ids.size() + writes.spawned_creature_guids.size() +
-			                          writes.sky_maps.size();
+			                          writes.sky_map_ids.size();
 			if (total == 0)
 			{
 				return;
@@ -408,9 +399,9 @@ namespace hb::server
 			{
 				track(gamedata.remove("spawned_creatures", {{"guid", guid}}));
 			}
-			for (const std::string& map_name : writes.sky_maps)
+			for (const std::int64_t map_id : writes.sky_map_ids)
 			{
-				track(gamedata.remove("sky_state", {{"map", map_name}}));
+				track(gamedata.remove("sky_state", {{"map_id", map_id}}));
 			}
 			if (!all_written || !guard.commit())
 			{
@@ -487,14 +478,14 @@ namespace hb::server
 		return catalog.item_ids.contains(item_id) ? sweep_verdict::keep : sweep_verdict::report;
 	}
 
-	sweep_verdict classify_character_position(const sweep_catalog& catalog, std::string_view map_name)
+	sweep_verdict classify_character_position(const sweep_catalog& catalog, std::int64_t map_id)
 	{
-		return catalog.map_names.contains(lowercase(map_name)) ? sweep_verdict::keep : sweep_verdict::report;
+		return catalog.map_ids.contains(map_id) ? sweep_verdict::keep : sweep_verdict::report;
 	}
 
-	sweep_verdict classify_character_spell(const sweep_catalog& catalog, std::string_view spell_name)
+	sweep_verdict classify_character_spell(const sweep_catalog& catalog, std::int64_t spell_id)
 	{
-		return catalog.spell_names.contains(std::string(spell_name)) ? sweep_verdict::keep : sweep_verdict::report;
+		return catalog.spell_ids.contains(spell_id) ? sweep_verdict::keep : sweep_verdict::report;
 	}
 
 	sweep_verdict classify_buyback(const sweep_catalog& catalog, std::int64_t account_id, std::int64_t character_id,
@@ -505,10 +496,10 @@ namespace hb::server
 		return owner_resolves && catalog.item_ids.contains(item_id) ? sweep_verdict::keep : sweep_verdict::remove;
 	}
 
-	sweep_verdict classify_ground_item(const sweep_catalog& catalog, std::int64_t item_id, std::string_view map_name,
+	sweep_verdict classify_ground_item(const sweep_catalog& catalog, std::int64_t item_id, std::int64_t map_id,
 	                                   const std::optional<std::int64_t>& owner_character_id)
 	{
-		if (!catalog.item_ids.contains(item_id) || !catalog.map_names.contains(lowercase(map_name)))
+		if (!catalog.item_ids.contains(item_id) || !catalog.map_ids.contains(map_id))
 		{
 			return sweep_verdict::remove;
 		}
@@ -526,9 +517,9 @@ namespace hb::server
 		                                                                                          : sweep_verdict::remove;
 	}
 
-	sweep_verdict classify_sky_state(const sweep_catalog& catalog, std::string_view map_name)
+	sweep_verdict classify_sky_state(const sweep_catalog& catalog, std::int64_t map_id)
 	{
-		return catalog.map_names.contains(lowercase(map_name)) ? sweep_verdict::keep : sweep_verdict::remove;
+		return catalog.map_ids.contains(map_id) ? sweep_verdict::keep : sweep_verdict::remove;
 	}
 
 	sweep_verdict classify_offering(const offering_keys& keys)
@@ -613,12 +604,16 @@ namespace hb::server
 		constexpr std::int64_t gone_creature = 8;
 		constexpr std::int64_t talk_node = 3710;
 		constexpr std::int64_t shop = 1;
+		constexpr std::int64_t aresden = 3;
+		constexpr std::int64_t gone_map = 4;
+		constexpr std::int64_t energy_bolt = 21;
+		constexpr std::int64_t gone_spell = 22;
 
 		sweep_catalog catalog;
 		catalog.item_ids = {sword};
 		catalog.item_effect_ids = {heal_effect};
-		catalog.map_names = {"aresden"};
-		catalog.spell_names = {"energy_bolt"};
+		catalog.map_ids = {aresden};
+		catalog.spell_ids = {energy_bolt};
 		catalog.spawn_ids = {spawn};
 		catalog.creature_ids = {slime};
 		catalog.character_accounts = {{alice, alice_account}};
@@ -628,12 +623,11 @@ namespace hb::server
 		check(classify_player_item(catalog, sword) == sweep_verdict::keep &&
 		          classify_player_item(catalog, gone_item) == sweep_verdict::report,
 		      "sweep classifier: an owned item naming a missing world item is REPORTED, never removed");
-		check(classify_character_position(catalog, "aresden") == sweep_verdict::keep &&
-		          classify_character_position(catalog, "AresDen") == sweep_verdict::keep &&
-		          classify_character_position(catalog, "nowhere") == sweep_verdict::report,
-		      "sweep classifier: a position on a missing map is REPORTED; map names compare case-insensitively");
-		check(classify_character_spell(catalog, "energy_bolt") == sweep_verdict::keep &&
-		          classify_character_spell(catalog, "forgotten_spell") == sweep_verdict::report,
+		check(classify_character_position(catalog, aresden) == sweep_verdict::keep &&
+		          classify_character_position(catalog, gone_map) == sweep_verdict::report,
+		      "sweep classifier: a position on a missing map id is REPORTED, never removed");
+		check(classify_character_spell(catalog, energy_bolt) == sweep_verdict::keep &&
+		          classify_character_spell(catalog, gone_spell) == sweep_verdict::report,
 		      "sweep classifier: a book row naming a missing spell is REPORTED (world entry is what deletes it)");
 
 		// GAMEDATA.DB: dangling rows removed
@@ -645,23 +639,23 @@ namespace hb::server
 		          classify_buyback(catalog, other_account, alice, sword) == sweep_verdict::remove,
 		      "sweep classifier: a buy-back row for a deleted character, or under the wrong account, is REMOVED");
 
-		check(classify_ground_item(catalog, sword, "aresden", std::nullopt) == sweep_verdict::keep &&
-		          classify_ground_item(catalog, sword, "aresden", alice) == sweep_verdict::keep,
+		check(classify_ground_item(catalog, sword, aresden, std::nullopt) == sweep_verdict::keep &&
+		          classify_ground_item(catalog, sword, aresden, alice) == sweep_verdict::keep,
 		      "sweep classifier: a free item and an item owned by a living character are both kept");
-		check(classify_ground_item(catalog, sword, "aresden", gone_character) == sweep_verdict::clear_owner,
+		check(classify_ground_item(catalog, sword, aresden, gone_character) == sweep_verdict::clear_owner,
 		      "sweep classifier: an item whose owner was deleted is FREED, not removed - the item still exists");
-		check(classify_ground_item(catalog, gone_item, "aresden", std::nullopt) == sweep_verdict::remove &&
-		          classify_ground_item(catalog, sword, "nowhere", std::nullopt) == sweep_verdict::remove,
+		check(classify_ground_item(catalog, gone_item, aresden, std::nullopt) == sweep_verdict::remove &&
+		          classify_ground_item(catalog, sword, gone_map, std::nullopt) == sweep_verdict::remove,
 		      "sweep classifier: an item naming a missing item or a missing map is REMOVED");
-		check(classify_ground_item(catalog, gone_item, "aresden", gone_character) == sweep_verdict::remove,
+		check(classify_ground_item(catalog, gone_item, aresden, gone_character) == sweep_verdict::remove,
 		      "sweep classifier: a missing item WINS over a missing owner - nothing is freed that cannot exist");
 
 		check(classify_spawned_creature(catalog, spawn, slime) == sweep_verdict::keep &&
 		          classify_spawned_creature(catalog, gone_spawn, slime) == sweep_verdict::remove &&
 		          classify_spawned_creature(catalog, spawn, gone_creature) == sweep_verdict::remove,
 		      "sweep classifier: a spawned creature whose spawn or template is gone is REMOVED");
-		check(classify_sky_state(catalog, "aresden") == sweep_verdict::keep &&
-		          classify_sky_state(catalog, "nowhere") == sweep_verdict::remove,
+		check(classify_sky_state(catalog, aresden) == sweep_verdict::keep &&
+		          classify_sky_state(catalog, gone_map) == sweep_verdict::remove,
 		      "sweep classifier: sky state for a missing map is REMOVED");
 
 		// WORLD.DB: authored rules, reported

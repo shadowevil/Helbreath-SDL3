@@ -182,11 +182,19 @@ namespace hb::server::login
 				static_cast<std::uint8_t>(std::get<std::int64_t>(row.at("underwear_color")));
 			entry.level = static_cast<std::uint16_t>(std::get<std::int64_t>(row.at("level")));
 
-			// the character's current map (raw internal name), from player.db character_position
-			for (const auto& pos :
-			     m_player_db.select("character_position", {"map_name"}, {{"character_id", char_id}}, 1))
+			// The character's current map as its raw internal name: player.db stores the id, world.db names it.
+			// Without world.db the name travels empty, which the select screen already shows as no map line.
+			if (m_world_db.is_open())
 			{
-				entry.map_name = std::get<std::string>(pos.at("map_name"));
+				for (const auto& pos :
+				     m_player_db.select("character_position", {"map_id"}, {{"character_id", char_id}}, 1))
+				{
+					const std::int64_t map_id = std::get<std::int64_t>(pos.at("map_id"));
+					for (const auto& map : m_world_db.select("maps", {"internal_name"}, {{"id", map_id}}, 1))
+					{
+						entry.map_name = std::get<std::string>(map.at("internal_name"));
+					}
+				}
 			}
 
 			// Dressed-doll gear: player_items (equipped) gives item ids, world.db items resolves each to a display_id.
@@ -288,6 +296,24 @@ namespace hb::server::login
 			return result::name_taken;
 		}
 
+		// The starting map's id, read from world.db at create time and never cached at boot: the world server
+		// may seed world.db after this server starts. Without it there is no position to write, so no character.
+		if (!m_world_db.is_open())
+		{
+			log::error("character create refused for '{}': world.db is unavailable, so starting map '{}' has no id",
+			           request.name, hb::shared::game::starting_map_name);
+			return result::server_error;
+		}
+		const auto starting_rows = m_world_db.select(
+			"maps", {"id"}, {{"internal_name", std::string(hb::shared::game::starting_map_name)}}, 1);
+		if (starting_rows.empty())
+		{
+			log::error("character create refused for '{}': starting map '{}' is not in world.db", request.name,
+			           hb::shared::game::starting_map_name);
+			return result::server_error;
+		}
+		const std::int64_t starting_map_id = std::get<std::int64_t>(starting_rows.front().at("id"));
+
 		// The character row and its starting-position row are written atomically: a character
 		// must never exist without a position the world server can read.
 		hb::shared::db::database::transaction guard(m_player_db);
@@ -325,7 +351,7 @@ namespace hb::server::login
 		const std::int64_t position_id = m_player_db.insert(
 			"character_position",
 			{{"character_id", row_id},
-		     {"map_name", std::string(hb::shared::game::starting_map_name)},
+		     {"map_id", starting_map_id},
 		     {"x", static_cast<std::int64_t>(hb::shared::game::position_use_initial_point)},
 		     {"y", static_cast<std::int64_t>(hb::shared::game::position_use_initial_point)},
 		     {"direction", static_cast<std::int64_t>(hb::shared::game::default_spawn_direction)}});

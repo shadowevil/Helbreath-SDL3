@@ -1,5 +1,7 @@
 #pragma once
 
+#include "map_service.h"
+
 #include "shared/db/database.h"
 #include "shared/util/rng.h"
 
@@ -50,8 +52,9 @@ namespace hb::server
 		sky_service(const sky_config& config, hb::shared::db::database& gamedata);
 
 		// `references` maps a building (single door out) to its outdoor reference map; levels_of walks that
-		// chain so buildings inherit their town's weather.
-		void load(const std::vector<std::string>& map_names,
+		// chain so buildings inherit their town's weather. Each map's id is held from here on, so save() writes
+		// sky_state by map_id with no lookup.
+		void load(const std::vector<map_identity>& maps,
 		          const std::unordered_map<std::string, std::string>& references = {});
 
 		// Advances the clock and, on its own sim cadence, every map's weather. now_seconds is the
@@ -97,6 +100,7 @@ namespace hb::server
 		};
 		struct map_sky
 		{
+			std::int64_t map_id = 0; // the sky_state key, held from load
 			level_state clouds;
 			level_state weather;
 			bool dirty = false;

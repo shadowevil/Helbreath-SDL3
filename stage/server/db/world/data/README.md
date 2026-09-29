@@ -13,7 +13,8 @@ builds and heals the file against that model before anything in this directory r
 | File | What it is |
 | --- | --- |
 | `0001_seed_world_content.sql` | The first seed, `INSERT OR REPLACE`. Superseded by 0002; kept as history. |
-| `0002_seed_world_content.sql` | The current **baseline**: every row of all 26 content tables, in the 2026-09-16 shape. |
+| `0002_seed_world_content.sql` | Baseline in the 2026-09-16 shape, maps referenced by name. Superseded by 0003; kept as history. |
+| `0003_seed_world_content.sql` | The current **baseline**: every row of all 26 content tables, with map references as ids (P1, 2026-09-29). The world server refuses to serve map objects and teleports without it. |
 
 A seed is **generated, not hand-written**, from the live database:
 
@@ -37,7 +38,10 @@ disk, untouched, and is never run again:
 
 Its header also records `-- content sha256:`, the content hash of the database it was extracted from.
 `extract_world_seed.py --db <file> --hash` prints the same hash for any world.db, old shape or new,
-so "has the live content changed since this seed was taken?" is one command.
+so "has the live content changed since this seed was taken?" is one command. A seed extracted after
+the integer-key reshape also records `-- content sha256 (name form):`, the same content with every map
+id written back as its name (`--hash-names`): it equals the old shape's `--hash`, which is how the
+reshape was proven to keep every row.
 
 ## Append-only applies to the seed too
 
@@ -72,6 +76,21 @@ changes meaning - lands as ONE change set with all four of these, in this order:
 
 The mapping for the 2026-09-16 standards was `npc_offerings.ref_id` into `talk_node_id` / `shop_id` /
 `spell_shop_id` by `kind`, and `status_effects.display_id` `''` into NULL.
+
+The mapping for the integer-key reshape (MySQL plan phase P1, 2026-09-29) was `gameobjects.map`,
+`map_teleports.source_map` and `map_teleports.dest_map` - map NAMES - into `map_id`, `source_map_id`
+and `dest_map_id`, each a real `ON DELETE CASCADE` key into `maps(id)`, through `maps.internal_name`.
+It also found the limit of step 2: **the schema pass runs BEFORE the data migrations**, and it cannot
+add a NOT NULL column with no default to a table that holds rows - the rebuild fails on the empty new
+column before any baseline could fill it. So a reshape that turns a column into a NEW required
+column also needs a carry that runs first, offline, on the stopped file: add the column nullable,
+fill it by an exact join, and let the opt-in boot rebuild the table and drop the old column. For P1
+that was `src/tools/scripts/carry_int_keys.py`.
+
+**From P1 on, a map's or a spell's `id` is never reassigned to different content.** `player.db` and
+`gamedata.db` store those ids across files, where no key can check them, so a reused id would
+silently re-point a saved character. `maps.internal_name` and `spells.spell_name` stay unique lookup
+names, and no other table stores them.
 
 The `.sql` files in the directory ABOVE this one are the retired legacy chain, 118 of them. They are
 history: never replayed, never edited, never deleted.

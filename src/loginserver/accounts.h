@@ -36,8 +36,9 @@ namespace hb::server::login
 	class account_service
 	{
 	public:
-		// world_db (read-only) resolves equipped item ids to display ids for the select-screen doll; gamedata_db
-		// is written only by a character delete's cleanup. Either may be closed - dolls carry no gear, or deletes refuse.
+		// world_db (read-only) resolves equipped item ids to display ids for the select-screen doll, map ids to
+		// names, and the starting map's id at creation; gamedata_db is written only by a character delete's
+		// cleanup. Either may be closed - dolls carry no gear and no map name and creation refuses, or deletes refuse.
 		account_service(hb::shared::db::database& player_db, hb::shared::db::database& world_db,
 		                hb::shared::db::database& gamedata_db, std::string pepper);
 
@@ -99,7 +100,7 @@ namespace hb::server::login
 		                                       const hb::shared::password::sha256_digest& second);
 
 		hb::shared::db::database& m_player_db;
-		hb::shared::db::database& m_world_db; // read-only: equipped item_id -> display_id/equip_position for dolls
+		hb::shared::db::database& m_world_db; // read-only: doll gear, map id <-> name, the starting map's id
 		hb::shared::db::database& m_gamedata_db; // written only by delete_character's cleanup
 		std::string m_pepper;
 

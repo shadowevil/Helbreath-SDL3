@@ -709,12 +709,14 @@ namespace hb::server::login
 		}
 
 		// Opened READ-ONLY (empty migrations path opts out of schema AND data migrations) for the char-select
-		// cache and doll gear; the world server is world.db's only authority (plans/partial/cache-system.md).
+		// cache, doll gear, map names and the starting map's id; the world server is world.db's only authority
+		// (plans/partial/cache-system.md).
 		hb::shared::db::database world_db;
 		const auto world_path = config.at("databases").value("world", std::string("data/world.db"));
 		if (!world_db.open(world_path, hb::shared::db::schema_kind::world, {}))
 		{
-			log::warning("world.db unavailable ({}) - char-select cache + doll gear disabled (client uses built-ins)",
+			log::warning("world.db unavailable ({}) - char-select cache, doll gear and map names disabled (client uses "
+			             "built-ins); character creation will be refused",
 			             world_path);
 		}
 

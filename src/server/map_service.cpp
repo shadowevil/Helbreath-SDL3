@@ -32,6 +32,8 @@ namespace hb::server
 	bool map_service::load(const std::filesystem::path& maps_dir, hb::shared::db::database& world)
 	{
 		m_active.clear();
+		m_name_by_id.clear();
+		m_id_by_name.clear();
 
 		hb::shared::game::map_repository repository;
 		try
@@ -44,10 +46,24 @@ namespace hb::server
 			return false;
 		}
 
-		const auto map_rows = world.select("maps", {"id", "internal_name", "active", "damage_allowed"},
-		                                   {{"active", std::int64_t{1}}});
+		// EVERY row, active or not: the catalog is built first, so a teleport into a later (or inactive) map
+		// resolves while the active maps below are still loading.
+		const auto map_rows = world.select("maps", {"id", "internal_name", "active", "damage_allowed"}, {});
 		for (const auto& map_row : map_rows)
 		{
+			const auto map_id = std::get<std::int64_t>(map_row.at("id"));
+			const auto& name = std::get<std::string>(map_row.at("internal_name"));
+			m_name_by_id.emplace(map_id, name);
+			m_id_by_name.emplace(name, map_id);
+		}
+
+		const bool serve_placements = has_id_form_content(world);
+		for (const auto& map_row : map_rows)
+		{
+			if (as_int(map_row.at("active")) == 0)
+			{
+				continue;
+			}
 			const auto map_id = std::get<std::int64_t>(map_row.at("id"));
 			const auto name = std::get<std::string>(map_row.at("internal_name"));
 
@@ -87,10 +103,14 @@ namespace hb::server
 				entry.initial_points.push_back(ordered.point);
 			}
 
+			entry.id = map_id;
 			entry.damage_allowed = as_int(map_row.at("damage_allowed")) != 0;
 
-			load_map_objects(entry, name, world);
-			load_map_teleports(entry, name, world);
+			if (serve_placements)
+			{
+				load_map_objects(entry, world);
+				load_map_teleports(entry, name, world);
+			}
 
 			log::info("map service: active map '{}' loaded ({}x{}, {} spawn point(s), {} object(s), {} teleport(s))",
 			          name, entry.data.width, entry.data.height, entry.initial_points.size(), entry.objects.size(),
@@ -98,8 +118,55 @@ namespace hb::server
 			m_active.emplace(name, std::move(entry));
 		}
 
-		log::info("map service: {} active map(s)", m_active.size());
+		log::info("map service: {} active map(s) of {} in the catalog", m_active.size(), m_name_by_id.size());
 		return true;
+	}
+
+	bool map_service::has_id_form_content(const hb::shared::db::database& world)
+	{
+		// Ids sort as text in NNNN order, so a later migration compares above the required one; a later
+		// baseline supersedes it on a fresh database and still carries the id form.
+		const std::vector<std::string> applied = world.applied_data_migrations();
+		const bool present = std::ranges::any_of(applied, [](const std::string& migration_id)
+		                                         { return migration_id >= required_world_seed; });
+		if (!present)
+		{
+			log::error("map service: world data migration {} is not applied - map objects and teleports are NOT "
+			           "served (the content predates integer map keys; deploy stage/server/db/world/data/{}.sql)",
+			           required_world_seed, required_world_seed);
+		}
+		return present;
+	}
+
+	std::optional<std::int64_t> map_service::id_of(std::string_view map_name) const
+	{
+		const auto found = m_id_by_name.find(map_name);
+		if (found == m_id_by_name.end())
+		{
+			return std::nullopt;
+		}
+		return found->second;
+	}
+
+	const std::string* map_service::name_of(std::int64_t map_id) const
+	{
+		const auto found = m_name_by_id.find(map_id);
+		if (found == m_name_by_id.end())
+		{
+			return nullptr;
+		}
+		return &found->second;
+	}
+
+	std::vector<map_identity> map_service::loaded_maps() const
+	{
+		std::vector<map_identity> identities;
+		identities.reserve(m_active.size());
+		for (const auto& [name, entry] : m_active)
+		{
+			identities.push_back({entry.id, name});
+		}
+		return identities;
 	}
 
 	bool map_service::is_active(std::string_view map_name) const
@@ -166,12 +233,11 @@ namespace hb::server
 		return found == m_active.end() ? std::vector<spawn_point>{} : found->second.initial_points;
 	}
 
-	void map_service::load_map_objects(loaded_map& entry, const std::string& name,
-	                                   hb::shared::db::database& world)
+	void map_service::load_map_objects(loaded_map& entry, hb::shared::db::database& world)
 	{
 		// object_id is streamed verbatim as display_id; the original sprite band id + frame were resolved
 		// away when the seed was built and never reach the server.
-		const auto rows = world.select("gameobjects", {"object_id", "x_pos", "y_pos"}, {{"map", name}});
+		const auto rows = world.select("gameobjects", {"object_id", "x_pos", "y_pos"}, {{"map_id", entry.id}});
 		entry.objects.reserve(rows.size());
 		for (const auto& row : rows)
 		{
@@ -199,15 +265,24 @@ namespace hb::server
 	                                     hb::shared::db::database& world)
 	{
 		// dest_x/dest_y of -1 means "use the destination map's initial spawn point", resolved at warp time.
-		const auto rows = world.select("map_teleports", {"source_x", "source_y", "dest_map", "dest_x", "dest_y"},
-		                               {{"source_map", name}});
+		const auto rows = world.select("map_teleports", {"source_x", "source_y", "dest_map_id", "dest_x", "dest_y"},
+		                               {{"source_map_id", entry.id}});
 		entry.teleports.reserve(rows.size());
 		for (const auto& row : rows)
 		{
 			map_teleport teleport;
 			teleport.x = as_int(row.at("source_x"));
 			teleport.y = as_int(row.at("source_y"));
-			teleport.dest_map = std::get<std::string>(row.at("dest_map"));
+			const auto dest_map_id = std::get<std::int64_t>(row.at("dest_map_id"));
+			const std::string* dest_name = name_of(dest_map_id);
+			if (dest_name == nullptr)
+			{
+				// the FK makes this unreachable while world.db holds its constraints; never warp into a guess
+				log::warning("map service: teleport at ({},{}) on '{}' leads to map id {}, which world.db lacks "
+				             "(dropped)", teleport.x, teleport.y, name, dest_map_id);
+				continue;
+			}
+			teleport.dest_map = *dest_name;
 			teleport.dest_x = as_int(row.at("dest_x"));
 			teleport.dest_y = as_int(row.at("dest_y"));
 			entry.teleports.push_back(std::move(teleport));

@@ -8,7 +8,8 @@ and can be regenerated from `world.db`'s spawn definitions, so **there is no see
 will be** - a fresh `gamedata.db` is an empty one, and the world refills it on the next boot.
 
 The schema is code: `src/shared/db/models/gamedata_model.cpp`. `database::open` builds and heals the
-file against that model before it looks in here. A model change is deployed by deleting
+file against that model before it looks in here. Every reference out of it is an integer id (maps
+by `map_id` since MySQL plan phase P1, 2026-09-29), guarded by the world server's boot sweep. A model change is deployed by deleting
 `gamedata.db` and letting it be built fresh (user rule, 2026-09-16) - a rebuild of the old file would
 keep old values under new meanings.
 

@@ -11,7 +11,8 @@
 // letting database::open build it fresh, never by migrating it; only world.db's rows must survive.
 //
 // EVERY REFERENCE OUT OF HERE CROSSES A FILE - into player.db (accounts, characters) or world.db
-// (items, creatures, spawns, maps by internal_name) - so none of them is a foreign key. They are
+// (items, creatures, spawns, maps) - so none of them is a foreign key. Every one of them is an
+// integer id (MySQL plan phase P1, 2026-09-29; maps were named by internal_name before). They are
 // guarded instead: the ids they name are never reused, and the world server sweeps them at boot.
 
 namespace hb::shared::db::models
@@ -45,7 +46,8 @@ namespace hb::shared::db::models
 				table_builder t("ground_items");
 				t.integer("ground_instance_id").key().rowid();
 				t.integer("item_id");
-				t.text("map").nocase();
+				// world.db maps(id).
+				t.integer("map_id");
 				t.integer("x");
 				t.integer("y");
 				t.integer("z").defaults("0");
@@ -62,6 +64,7 @@ namespace hb::shared::db::models
 				t.integer("current_durability").null();
 				t.table_check("ck_ground_items_owner_has_protection",
 				              "(owner_character_id IS NULL) = (owner_protect_until IS NULL)");
+				t.index("idx_ground_items_map_id", {"map_id"});
 				model.add_table(t.take());
 			}
 
@@ -70,7 +73,9 @@ namespace hb::shared::db::models
 
 			{
 				table_builder t("sky_state");
-				t.text("map").key().nocase();
+				// world.db maps(id): one row per map, keyed by it. key() with NO rowid(): the value is always a
+				// map's id, written explicitly, never generated here.
+				t.integer("map_id").key();
 				t.real("clouds");
 				t.real("weather");
 				t.real("clouds_goal");
@@ -79,11 +84,12 @@ namespace hb::shared::db::models
 			}
 
 			{
+				// No map column: an instance is always on its spawn's map (world.db creature_spawns.map_id).
+				// The stored copy was redundant on every row and was dropped in P1 (2026-09-29).
 				table_builder t("spawned_creatures");
 				t.integer("guid").key().rowid();
 				t.integer("spawn_id");
 				t.integer("creature_id");
-				t.text("map").nocase();
 				t.integer("x");
 				t.integer("y");
 				t.integer("direction");

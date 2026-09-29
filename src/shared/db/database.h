@@ -219,6 +219,13 @@ namespace hb::shared::db
 		// here, so this is the wrong thing to gate new behaviour on - probe for what you actually need.
 		[[nodiscard]] std::vector<applied_migration> migration_history();
 
+		// The DATA migrations this database records as completely applied, as their ids (the file stem,
+		// e.g. "0003_seed_world_content"), in id order. This is the post-cutover record, so unlike
+		// migration_history() it IS the thing to gate on: a caller that needs a given data migration's
+		// rows can refuse by name when its id is absent. A superseded file that ran before its baseline
+		// is still listed. Empty on a closed database, or when the history cannot be read (logged).
+		[[nodiscard]] std::vector<std::string> applied_data_migrations() const;
+
 		// RAII transaction: commit() or destruction rolls back.
 		class transaction
 		{

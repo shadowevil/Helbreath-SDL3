@@ -210,7 +210,7 @@ namespace hb::server
 	struct spell_definition
 	{
 		// An ARBITRARY key, not the 1999 magic number (spells.md 4.40; world.db 0060), so nothing hardcodes one.
-		// The durable key is `spell_name`, which player.db character_spells stores.
+		// It is also the durable key: player.db character_spells.spell_id stores it, so an id is never reused.
 		int id = 0;
 		std::string spell_name;     // canonical internal name, lowercase (localization key + raw fallback)
 		std::string display_id;     // client display catalog key; VISUAL ONLY
@@ -365,8 +365,8 @@ namespace hb::server
 		[[nodiscard]] bool load(hb::shared::db::database& world);
 
 		[[nodiscard]] const spell_definition* definition_of(int spell_id) const;
-		// By internal NAME - the shape player.db character_spells stores (a cross-database reference, matched
-		// with a BINARY compare against a lowercase-only column, so a capitalization drift cannot occur).
+		// By internal NAME, for self-tests and authoring lookups (matched with a BINARY compare against a
+		// lowercase-only column, so a capitalization drift cannot occur). Stored references use definition_of.
 		[[nodiscard]] const spell_definition* definition_of_name(std::string_view spell_name) const;
 		[[nodiscard]] const status_effect_definition* status_of(int status_effect_id) const;
 		// By internal NAME, a boot-time linear scan, so a self-test reads the shipped row rather than a literal

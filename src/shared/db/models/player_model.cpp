@@ -11,6 +11,11 @@
 // guards below can be exactly what the standards ask for without a path for existing rows. Only
 // world.db's rows must survive a change.
 //
+// THIS DATABASE POINTS OUT, BY INTEGER ID (MySQL plan phase P1, 2026-09-29): character_position.map_id
+// is a world.db maps(id), character_spells.spell_id a world.db spells(id), player_items.item_id a
+// world.db items(id). Across files, so no key ties them - the world server's boot sweep guards them,
+// and world.db never reassigns an id (world_model.cpp).
+//
 // OTHER DATABASES POINT IN HERE. gamedata.db names characters and accounts (buyback_history,
 // ground_items.owner_character_id) and SQLite cannot enforce a key between files, so the two ids
 // they name are AUTOINCREMENT: an id, once handed out, is never handed out again, and a stale
@@ -48,11 +53,14 @@ namespace hb::shared::db::models
 				// One row per character, keyed BY the character: the value is always characters.id, written
 				// explicitly. rowid() only states what a lone INTEGER PRIMARY KEY always is in SQLite.
 				t.integer("character_id").key().rowid();
-				t.text("map_name");
+				// world.db maps(id); cross-database, so guarded by the server's boot sweep, not a key. Indexed
+				// now so that the real key it becomes on MySQL (plan P4) adds a constraint and reshapes nothing.
+				t.integer("map_id");
 				t.integer("x");
 				t.integer("y");
 				t.integer("direction");
 				t.references("character_id", "characters", "id", schemata::ReferentialAction::cascade);
+				t.index("idx_character_position_map_id", {"map_id"});
 				model.add_table(t.take());
 			}
 
@@ -61,7 +69,8 @@ namespace hb::shared::db::models
 				t.integer("id").key().rowid();
 				t.integer("account_id");
 				t.integer("character_id");
-				t.text("internal_spell_name").check("internal_spell_name = lower(internal_spell_name)");
+				// world.db spells(id); cross-database, so guarded by the server's boot sweep, not a key.
+				t.integer("spell_id");
 				// account_id is a REDUNDANT copy of the character's account, so the database ties the two:
 				// a row whose account is not its character's is refused, and deleting the character removes
 				// the row. The composite key replaces the old single-column key on character_id.
@@ -70,9 +79,10 @@ namespace hb::shared::db::models
 				t.references("account_id", "accounts", "id", schemata::ReferentialAction::cascade);
 				// A character's identity in its spell book; account_id is never part of it. It also leads with
 				// character_id, which is what the composite key above needs indexed.
-				t.unique_index("UX_character_spells_character_id_internal_spell_name",
-				               {"character_id", "internal_spell_name"});
+				t.unique_index("UX_character_spells_character_id_spell_id", {"character_id", "spell_id"});
 				t.index("idx_character_spells_account_id", {"account_id"});
+				// The unique key has spell_id second, so it does not lead an index there without this one.
+				t.index("idx_character_spells_spell_id", {"spell_id"});
 				model.add_table(t.take());
 			}
 

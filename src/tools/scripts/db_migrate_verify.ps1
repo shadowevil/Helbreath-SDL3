@@ -15,9 +15,10 @@
 #
 # WHAT EACH STEP NOW PROVES
 #
-#   1  static lints - the frozen legacy chain (numbering, headers) AND the live data migrations
-#      (unique prefix, leading-block headers). The chain is no longer run, so the lint is the only thing
-#      that keeps it honest.
+#   1  static lints - the frozen legacy chain (numbering, headers, and a CHECKSUM of every file against
+#      db_legacy_chain.sha256 beside this script) AND the live data migrations (unique prefix,
+#      leading-block headers). The chain is no longer run, so the lint is the only thing that keeps it
+#      honest: an edited, added or deleted chain file fails, each one named.
 #   2  build both servers.
 #   3  player.db built from the model by the LOGIN server: baseline log line, one baseline history row,
 #      user_version at the baseline, data-migration count derived from the files.
@@ -37,6 +38,15 @@
 # Phase 1 is static and needs no build.
 #
 #   db_migrate_verify.ps1 [-Configuration Debug]
+#   db_migrate_verify.ps1 -LintOnly                  step 1 alone: no build, nothing written
+#   db_migrate_verify.ps1 -ChainManifest <path>      check the chain against another manifest
+#   db_migrate_verify.ps1 -WriteChainManifest        write the manifest once; refuses if it exists
+#
+# THE CHAIN MANIFEST. A stored sha256 per file rather than `git diff` against a frozen commit: it works
+# in any checkout (worktree, shallow clone, exported tree), it catches an ADDED or DELETED chain file as
+# well as an edit, and it names each one. Each file is hashed in its committed form - CRLF folded to LF -
+# because `* text=auto` checks .sql out with whatever endings the machine uses. The chain is frozen, so
+# the manifest never changes either: a diff to it in review is the alarm.
 #
 # Requires a debug/testing build: `--run-seconds` is wrapped in DEF_CLAUDE_TESTING.
 #
@@ -47,7 +57,10 @@
 
 param(
 	[ValidateSet('Debug')][string]$Configuration = 'Debug',
-	[string]$MSBuild = 'C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe'
+	[string]$MSBuild = 'C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe',
+	[switch]$LintOnly,
+	[string]$ChainManifest = (Join-Path $PSScriptRoot 'db_legacy_chain.sha256'),
+	[switch]$WriteChainManifest
 )
 
 $ErrorActionPreference = 'Stop'
@@ -63,9 +76,46 @@ $loginPort = 18190
 $worldGamePort = 18291
 $worldInterserverPort = 18391
 
+# Latin-1 maps every byte to one char and back, so the CRLF fold below cannot alter any other byte.
+$byteTransparentCodePage = 28591
+
 function Fail([string]$message) {
 	Write-Output "FAIL: $message"
 	exit 1
+}
+
+# sha256 of a chain file in its committed form (CRLF -> LF), lowercase hex.
+function Get-ChainFileHash([string]$path) {
+	$latin1 = [System.Text.Encoding]::GetEncoding($byteTransparentCodePage)
+	$text = $latin1.GetString([System.IO.File]::ReadAllBytes($path)).Replace("`r`n", "`n")
+	$sha = [System.Security.Cryptography.SHA256]::Create()
+	try
+	{
+		$digest = $sha.ComputeHash($latin1.GetBytes($text))
+	}
+	finally
+	{
+		$sha.Dispose()
+	}
+	return ([System.BitConverter]::ToString($digest) -replace '-', '').ToLowerInvariant()
+}
+
+# The manifest: '<sha256>  <db>/<file>' per line, '#' comments. Returns path -> hash.
+function Read-ChainManifest([string]$path) {
+	$entries = @{}
+	foreach ($line in ((Get-Content -LiteralPath $path -Raw) -split "`r?`n")) {
+		$trimmed = $line.Trim()
+		if ($trimmed -eq '' -or $trimmed.StartsWith('#'))
+		{
+			continue
+		}
+		if ($trimmed -notmatch '^([0-9a-f]{64})  (\S+)$')
+		{
+			Fail "chain manifest $path has a malformed line: $trimmed"
+		}
+		$entries[$Matches[2]] = $Matches[1]
+	}
+	return $entries
 }
 
 function Get-LeadingCommentBlock([string]$text) {
@@ -120,6 +170,7 @@ $dbNames = @('player', 'world', 'gamedata')
 $baselineFor = @{}      # legacy schema baseline = the last NNNN of the frozen chain
 $legacyCountFor = @{}
 $dataIdsFor = @{}       # data migration ids that a FRESH database runs (newest baseline onward)
+$chainHashes = @{}      # '<db>/<file>' -> committed-form sha256, for the chain manifest check
 
 foreach ($name in $dbNames) {
 	$dir = Join-Path $repoRoot "stage\server\db\$name"
@@ -135,6 +186,7 @@ foreach ($name in $dbNames) {
 		if ($seen.ContainsKey($version)) { Fail "$name has two migrations at version ${version}: $($seen[$version]) and $($file.Name)" }
 		$seen[$version] = $file.Name
 		$versions.Add($version)
+		$chainHashes["$name/$($file.Name)"] = Get-ChainFileHash $file.FullName
 
 		$leading = Get-LeadingCommentBlock (Get-Content $file.FullName -Raw)
 		if ($leading -notmatch '(?m)^\s*--\s*release:\s*\S') {
@@ -177,6 +229,67 @@ foreach ($name in $dbNames) {
 	$dataIdsFor[$name] = $ids
 
 	Write-Output ("      {0,-9} legacy chain 0001..{1:d4} ({2} files, frozen), {3} data migration(s), {4} run on a fresh database" -f $name, $sorted[-1], $files.Count, $data.Count, $ids.Count)
+}
+
+# The frozen chain's bytes: every file must match the manifest, and the manifest must list every file.
+$chainPaths = @($chainHashes.Keys | Sort-Object)
+if ($WriteChainManifest)
+{
+	if (Test-Path -LiteralPath $ChainManifest)
+	{
+		Fail "$ChainManifest already exists - the chain is frozen, so its manifest is never rewritten"
+	}
+	$lines = @(
+		'# db_legacy_chain.sha256 - the frozen legacy migration chain, stage/server/db/<db>/NNNN_*.sql.',
+		'# Checked by db_migrate_verify.ps1 step 1. sha256 of each file with CRLF folded to LF (its',
+		'# committed form). NEVER edit this file: the chain is frozen, a schema change goes in the model.'
+	)
+	foreach ($path in $chainPaths)
+	{
+		$lines += "$($chainHashes[$path])  $path"
+	}
+	[System.IO.File]::WriteAllText($ChainManifest, (($lines -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding $false))
+	Write-Output "      wrote $($chainPaths.Count) chain checksum(s) -> $ChainManifest"
+	exit 0
+}
+if (-not (Test-Path -LiteralPath $ChainManifest))
+{
+	Fail "no chain manifest at $ChainManifest - the frozen chain cannot be checked"
+}
+$manifest = Read-ChainManifest $ChainManifest
+$chainProblems = New-Object System.Collections.Generic.List[string]
+foreach ($path in $chainPaths)
+{
+	if (-not $manifest.ContainsKey($path))
+	{
+		$chainProblems.Add("ADDED    stage/server/db/$path (not in the manifest)")
+	}
+	elseif ($manifest[$path] -ne $chainHashes[$path])
+	{
+		$chainProblems.Add("EDITED   stage/server/db/$path")
+	}
+}
+foreach ($path in @($manifest.Keys | Sort-Object))
+{
+	if (-not $chainHashes.ContainsKey($path))
+	{
+		$chainProblems.Add("DELETED  stage/server/db/$path")
+	}
+}
+if ($chainProblems.Count -gt 0)
+{
+	foreach ($problem in $chainProblems)
+	{
+		Write-Output "      $problem"
+	}
+	Fail ("the frozen legacy chain changed ({0} file(s) above) - restore each from git (git checkout -- <path>); the chain never changes, a schema change goes in the C++ model" -f $chainProblems.Count)
+}
+Write-Output ("      legacy chain checksums: {0} file(s) match {1}" -f $chainPaths.Count, (Split-Path -Leaf $ChainManifest))
+
+if ($LintOnly)
+{
+	Write-Output 'PASS (lint only): step 1 passed; steps 2-7 not run'
+	exit 0
 }
 
 # ---------------------------------------------------------------------------------------------------

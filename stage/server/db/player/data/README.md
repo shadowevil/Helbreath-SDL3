@@ -13,7 +13,9 @@ now means "not stored yet", a millisecond timestamp where seconds are expected).
 must survive a change.
 
 The schema is code: `src/shared/db/models/player_model.cpp`. `database::open` builds and heals the
-file against that model before it looks in here.
+file against that model before it looks in here. Its references into `world.db` are integer ids
+(`character_position.map_id`, `character_spells.spell_id`, `player_items.item_id`; MySQL plan phase
+P1, 2026-09-29), guarded by the world server's boot sweep because no key can cross files.
 
 A migration here is `NNNN_<snake_case_description>.sql` with the next unused number and a
 `-- release:` header line, and is never edited or deleted once it has shipped

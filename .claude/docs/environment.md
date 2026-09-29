@@ -219,9 +219,11 @@ sidecars present.** The main `player.db` file is months stale; all recent state 
 a copied file, or with `immutable=1`, silently returns the old data - this has already produced one
 confident, wrong conclusion.
 
-Second trap: `gamedata.db.spawned_creatures.map` and `world.db.map_teleports.source_map` / `dest_map`
-store the map's **internal name** (`'default'`), not its numeric id. `where map = 1` returns zero rows
-and reads as "nothing spawned here".
+Second trap (changed 2026-09-29, MySQL plan P1): every map and spell reference is now an INTEGER id -
+`gameobjects.map_id`, `map_teleports.source_map_id` / `dest_map_id`, `character_position.map_id`,
+`character_spells.spell_id`, `ground_items.map_id`, `sky_state.map_id` - and `spawned_creatures` stores no
+map at all (a creature's map is its spawn's). Query by id, or join `maps` / `spells` in world.db for the
+name; a `where map = 'default'` from older notes finds no such column.
 
 Editing a spawn definition in `world.db` does not touch already-spawned instances persisted in
 `gamedata.db` - stop the server, delete the stale `spawned_creatures` rows, restart.

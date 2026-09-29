@@ -580,13 +580,25 @@ with no SQLite symbol in either exe (`dumpbin /symbols` or a link without the li
   from world (X1/X2 NO ACTION); (b) removing a spell removes it from every spell book (X3 CASCADE, today's
   runtime pruning), or refuse instead; (c) a deleted character's ground items keep existing and lose their
   owner (X9 NO ACTION + cleared in the delete), or drop the owner/window CHECK and let MySQL SET NULL.
-- **Q4** The world server becomes the only schema authority; the login server only reads, and waits for the
-  world server on a cold start. This replaces the 2026-09 decision that both servers are player.db
-  authorities. OK?
+- **Q4 - ANSWERED 2026-09-29:** a dedicated schema-change LIBRARY (`hb_schema`, owned by sql) holds the models,
+  bindings, ensure order, data migrations, drift checks and the DEV destructive opt-in; each server calls it for
+  ITS side only. The user: "The better option would be to build a library dedicated to schema changes", then
+  "the loginserver calls changes to the login side of things. World calls changes to the world side of things".
+  So login ensures `player`; world ensures `world` and `gamedata`. Consequence of the keys (X1-X13): player
+  references world and gamedata references player, so a cold start is world -> player -> gamedata across the two
+  servers - the login server waits for `world` before ensuring `player`, and the world server waits for `player`
+  before ensuring `gamedata` (bounded waits, logged by name). NO standalone executable (user, same day: "the tool
+  should be a library, not a executable - it must be embedded in both world and loginserver - and version checked
+  when socket connected"; "Not a stand alone executable"); verify scripts drive the servers. The version check is
+  a HASH OF THE BUILT LIBRARY BINARY (user: "Compute the hash of the built library binary"): `hb_schema`'s
+  post-build step hashes its `.lib` into a generated header both servers compile in, and the login<->world link
+  refuses on a mismatch, naming both hashes. For identical source to hash identically the library builds
+  reproducibly (`/Brepro`, `/pathmap` for source paths, no timestamps); Debug and Release hash differently, so
+  both servers must be one configuration - intended, they are built together. Lands with P4.
 - **Q5** Keep root/root for DEV as decided, or a least-privilege `hb_dev` user? Measured: root is also
   reachable from `192.168.1.10` and `172.17.%`.
-- **Q6** Client library: Oracle Connector/C (GPL-2.0 + FOSS exception) or MariaDB Connector/C (LGPL-2.1)?
-  Both reach MySQL 8.4.
+- **Q6 - ANSWERED 2026-09-29:** Oracle MySQL Connector/C via `sch_mysql`. The user: "I would prefer using
+  MySQL through out the project."
 - **Q7** Binary logging on the dev server (on, `sync_binlog=1`, 30-day retention): keep it and skip it for
   verify schemas, or turn it off?
 - **Q8** Should parallel worktrees get their own DEV schema names?

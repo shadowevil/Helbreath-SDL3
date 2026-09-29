@@ -35,14 +35,14 @@ namespace hb::server
 		dry_run,
 	};
 
-	// Everything a row is resolved against, gathered once per sweep. Map names are held lowercased: the maps
-	// and ground_items columns compare NOCASE and character_position is written lowercase by convention only.
+	// Everything a row is resolved against, gathered once per sweep. Every reference is an integer id since the
+	// C1 reshape; the cross-database ones carry no foreign key until P5, so this set is what guards them.
 	struct sweep_catalog
 	{
 		std::unordered_set<std::int64_t> item_ids;        // world.items.id
 		std::unordered_set<std::int64_t> item_effect_ids; // world.item_effects.id
-		std::unordered_set<std::string> map_names;        // world.maps.internal_name, lowercased
-		std::unordered_set<std::string> spell_names;      // world.spells.spell_name
+		std::unordered_set<std::int64_t> map_ids;         // world.maps.id, every row (existence, not activity)
+		std::unordered_set<std::int64_t> spell_ids;       // world.spells.id
 		std::unordered_set<std::int64_t> spawn_ids;       // world.creature_spawns.id
 		std::unordered_set<std::int64_t> creature_ids;    // world.creatures.id
 		std::unordered_map<std::int64_t, std::int64_t> character_accounts; // player.characters.id -> account_id
@@ -60,18 +60,20 @@ namespace hb::server
 	// --- THE CLASSIFIERS: pure, so self_test_reference_sweep_classifier drives each against a synthetic catalog.
 
 	[[nodiscard]] sweep_verdict classify_player_item(const sweep_catalog& catalog, std::int64_t item_id);
-	[[nodiscard]] sweep_verdict classify_character_position(const sweep_catalog& catalog, std::string_view map_name);
-	[[nodiscard]] sweep_verdict classify_character_spell(const sweep_catalog& catalog, std::string_view spell_name);
+	[[nodiscard]] sweep_verdict classify_character_position(const sweep_catalog& catalog, std::int64_t map_id);
+	[[nodiscard]] sweep_verdict classify_character_spell(const sweep_catalog& catalog, std::int64_t spell_id);
 	[[nodiscard]] sweep_verdict classify_buyback(const sweep_catalog& catalog, std::int64_t account_id,
 	                                             std::int64_t character_id, std::int64_t item_id);
 	// A missing item or map removes the row outright and wins over a missing owner - an item that cannot exist
 	// has no owner worth clearing.
 	[[nodiscard]] sweep_verdict classify_ground_item(const sweep_catalog& catalog, std::int64_t item_id,
-	                                                 std::string_view map_name,
+	                                                 std::int64_t map_id,
 	                                                 const std::optional<std::int64_t>& owner_character_id);
+	// A spawned creature has no map of its own: it stands on its spawn's map (world.creature_spawns.map_id, a
+	// same-database foreign key), so a live spawn IS a live map and the spawn check covers both.
 	[[nodiscard]] sweep_verdict classify_spawned_creature(const sweep_catalog& catalog, std::int64_t spawn_id,
 	                                                      std::int64_t creature_id);
-	[[nodiscard]] sweep_verdict classify_sky_state(const sweep_catalog& catalog, std::string_view map_name);
+	[[nodiscard]] sweep_verdict classify_sky_state(const sweep_catalog& catalog, std::int64_t map_id);
 	// The typed key matching `kind` is set, and the other two are NULL (quest / repair / unknown: all three NULL).
 	[[nodiscard]] sweep_verdict classify_offering(const offering_keys& keys);
 	// NULL means "no aura"; the empty string it replaced is refused, so there is one spelling of "none".
@@ -132,7 +134,7 @@ namespace hb::server
 		std::vector<std::int64_t> ground_item_ids;
 		std::vector<std::int64_t> ownerless_ground_item_ids;
 		std::vector<std::int64_t> spawned_creature_guids;
-		std::vector<std::string> sky_maps;
+		std::vector<std::int64_t> sky_map_ids;
 	};
 
 	// Returns false only when a table's shape does not match what the sweep reads - the caller refuses to

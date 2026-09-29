@@ -405,8 +405,9 @@ namespace hb::server
 			std::vector<aggression_mark> aggressors;
 
 			// --- spells (.claude/design/plans/spells.md) ---
-			// The book (player.db character_spells): vanished spells' rows are deleted, unmet ones kept (4.14/4.17).
-			std::vector<std::string> known_spells;
+			// The book (player.db character_spells) as world.db spell ids: vanished spells' rows are deleted, unmet
+			// ones kept (4.14/4.17). Every id here resolves through spell_service::definition_of.
+			std::vector<int> known_spells;
 			// A cast in flight, in two steps (spells.md 4.32): arm starts the wind-up, release aims and fires. The
 			// arm never expires (4.35); every way out is cancel_cast, the involuntary ones with cast_interrupted.
 			bool cast_armed = false;    // a spell is selected and winding up / waiting for its aim
@@ -1166,7 +1167,7 @@ namespace hb::server
 		void load_character_spells(client_session& session);
 		// Whether the character has LEARNED this spell. Castability is derived on top of this at cast time and
 		// is never stored - a stored flag is wrong the instant a stat moves through equipment.
-		[[nodiscard]] bool knows_spell(const client_session& session, const std::string& spell_name) const;
+		[[nodiscard]] bool knows_spell(const client_session& session, int spell_id) const;
 		// Grants a spell: persists the row, adds it to the book, pushes spell_learned; never revokes (4.17). A
 		// gold_cost > 0 charges in the SAME transaction (magic-shop.md sect. 8), inventory_update first.
 		bool grant_spell(client_session& session, const spell_definition& spell, std::int64_t gold_cost);

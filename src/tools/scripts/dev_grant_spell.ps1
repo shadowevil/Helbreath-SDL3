@@ -13,6 +13,11 @@
 #
 # Run it against the live player.db with the servers STOPPED - they hold it open, and a live
 # session rewrites cur_mp/cur_hp from its own memory at every world save, silently undoing a write.
+#
+# The spell book holds INTEGER ids since P1 (character_spells.spell_id -> world spells.id; plan
+# mysql_transition.md 2.5). -Spell is still the spell's name, the lookup a person types; it is
+# resolved to its id in world.db and only the id is written. A pre-P1 player.db (name column) is
+# refused - P1 rebuilds player.db from the model.
 
 # The default is the kitted test character; re-running player_test_kit_fixture.sql resets its spells.
 param(
@@ -42,10 +47,14 @@ fill_mana = fill_mana == 'True'
 w = sqlite3.connect(world)
 row = w.execute('SELECT id, required_int, mana_cost FROM spells WHERE spell_name = ?', (spell,)).fetchone()
 if row is None:
-    sys.exit("no such spell in world.db: '%s' (has migration 0055 applied?)" % spell)
+    sys.exit("no such spell in world.db: '%s' (is world.db seeded?)" % spell)
 spell_id, required_int, mana = row
 
 p = sqlite3.connect(player)
+book = [r[1] for r in p.execute('PRAGMA table_info("character_spells")').fetchall()]
+if 'spell_id' not in book:
+    sys.exit('player.db character_spells has no spell_id column (columns: %s) - a pre-P1 file; '
+             'P1 rebuilds player.db from the model' % ', '.join(book))
 who = p.execute(
     'SELECT c.id, c.account_id, c.intelligence, c.magic, c.cur_mp FROM characters c '
     'JOIN accounts a ON a.id = c.account_id WHERE c.name = ? AND a.name = ?',
@@ -54,8 +63,8 @@ if who is None:
     sys.exit("no such character: %s on account %s" % (character, account))
 cid, aid, intel, mag, mp = who
 
-p.execute('INSERT OR IGNORE INTO character_spells (account_id, character_id, internal_spell_name) '
-          'VALUES (?, ?, ?)', (aid, cid, spell))
+p.execute('INSERT OR IGNORE INTO character_spells (account_id, character_id, spell_id) '
+          'VALUES (?, ?, ?)', (aid, cid, spell_id))
 granted = p.total_changes > 0
 
 note = ''
@@ -81,12 +90,11 @@ if mp < mana:
     print('  NOTE mana %s < cost %d - gate 5 will refuse (not_enough_mana). Re-run with -FillMana.' % (mp, mana))
 "@
 
-	$temp = Join-Path $env:TEMP ("dev_grant_spell_{0}.py" -f [guid]::NewGuid().ToString('N'))
-	Set-Content -LiteralPath $temp -Value $py -Encoding utf8
-	try {
-		python $temp $PlayerDb $WorldDb $Character $Account $Spell $RaiseInt.IsPresent $FillMana.IsPresent
-		if ($LASTEXITCODE -ne 0) { throw "grant failed (exit $LASTEXITCODE)" }
+	# The program goes to `python -` on stdin: no temp file, so nothing is written outside the repo.
+	$py | python - $PlayerDb $WorldDb $Character $Account $Spell $RaiseInt.IsPresent $FillMana.IsPresent
+	if ($LASTEXITCODE -ne 0)
+	{
+		throw "grant failed (exit $LASTEXITCODE)"
 	}
-	finally { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
 }
 finally { Pop-Location }

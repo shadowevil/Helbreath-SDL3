@@ -14,7 +14,13 @@
 // floor on item_effects, and the kind guards on npc_offerings and spell_outcomes.
 //
 // EVERY FOREIGN-KEY COLUMN LEADS AN INDEX (standard 3, models.h). The idx_<table>_<column> ones
-// were added by that same pass; the three older idx_* names are the chain's and keep their names.
+// were added by that same pass; idx_map_spawn_points_map is the chain's and keeps its name.
+//
+// EVERY REFERENCE IS AN INTEGER ID (MySQL plan phase P1, 2026-09-29). gameobjects and map_teleports
+// point at maps by id through real keys. player.db and gamedata.db hold maps.id and spells.id too,
+// across files and so unkeyed, which is why a map's or a spell's id is NEVER reassigned to
+// different content: a reused id would silently re-point a saved character. The names
+// (maps.internal_name, spells.spell_name) stay unique lookup names, referenced by nothing.
 
 namespace hb::shared::db::models
 {
@@ -130,10 +136,11 @@ namespace hb::shared::db::models
 				table_builder t("gameobjects");
 				t.integer("id").key().rowid();
 				t.integer("object_id");
-				t.text("map").nocase();
+				t.integer("map_id");
 				t.integer("x_pos");
 				t.integer("y_pos");
-				t.index("idx_gameobjects_map", {"map"});
+				t.references("map_id", "maps", "id", schemata::ReferentialAction::cascade);
+				t.index("idx_gameobjects_map_id", {"map_id"});
 				model.add_table(t.take());
 			}
 
@@ -199,19 +206,26 @@ namespace hb::shared::db::models
 			{
 				table_builder t("map_teleports");
 				t.integer("id").key().rowid();
-				t.text("source_map").nocase();
+				t.integer("source_map_id");
 				t.integer("source_x");
 				t.integer("source_y");
-				t.text("dest_map").nocase();
+				t.integer("dest_map_id");
 				t.integer("dest_x");
 				t.integer("dest_y");
-				t.index("idx_map_teleports_source", {"source_map"});
+				// CASCADE on both ends: deleting a map also removes the teleports INTO it from other maps.
+				t.references("source_map_id", "maps", "id", schemata::ReferentialAction::cascade);
+				t.references("dest_map_id", "maps", "id", schemata::ReferentialAction::cascade);
+				t.index("idx_map_teleports_source_map_id", {"source_map_id"});
+				t.index("idx_map_teleports_dest_map_id", {"dest_map_id"});
 				model.add_table(t.take());
 			}
 
 			{
 				table_builder t("maps");
+				// Pointed at from player.db and gamedata.db by value: never reassigned (header).
 				t.integer("id").key().rowid();
+				// Still the key to the .map file and the map.<internal_name> localization, so unique - but
+				// no row anywhere stores it any more.
 				t.text("internal_name").nocase().unique();
 				t.integer("active").defaults("1").flag();
 				t.integer("damage_allowed").defaults("1").flag();
@@ -408,7 +422,9 @@ namespace hb::shared::db::models
 
 			{
 				table_builder t("spells");
+				// player.db character_spells.spell_id points here by value: never reassigned (header).
 				t.integer("id").key().rowid();
+				// How a person or a dev script names a spell; no other table stores it.
 				t.text("spell_name").unique().check("spell_name = lower(spell_name)");
 				t.text("display_id");
 				t.integer("outcome_set_id").null();
