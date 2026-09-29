@@ -1,6 +1,6 @@
 # SQLite -> MySQL 8.4 - plan
 
-**Status: PLAN - no code written (2026-09-29).** Greenlit by the user 2026-09-28 ("lets start the transition
+**Status: IN FLIGHT (2026-09-29) - P1 (integer keys) and P2 (vendoring, Schemata rc.7 + MySQL 8.4.8 client) are built; P3 next, P4 waits on Schemata R10-R14, R16, R17, R19.** Greenlit by the user 2026-09-28 ("lets start the transition
 into MySQL", then "Actually just plan it"). Branch: `dev-06-database-tooling`. Sort by the code, not by this
 line (`.claude/docs/documentation_standards.md` sect. 7).
 
@@ -517,6 +517,14 @@ headers + import lib under `external/mysql/` (Q6 picks the library); copy `libmy
 deploy; third-party notices (`gen_third_party_notices.py`); `refresh.md` updated. Nothing calls it yet.
 Verify: both servers build and start on SQLite exactly as before; a missing DLL is caught by a deploy
 check, not at a user's launch. Size S-M.
+
+_DONE 2026-09-29 on rc.7 (`2f62d209`): `external/mysql/` holds the MySQL 8.4.8 client from the local server install
+(Oracle ships no standalone Connector/C since 6.1); `sch_mysql[d].lib` linked by both servers through `mysql.props`,
+and neither exe imports `libmysql.dll` until something calls it. The DLLs are NOT copied into the shared build
+output - the client deploy copies every `*.dll` there into `bin/client` - but by `deploy_assets.ps1 -Side server`,
+which throws when one is missing (R10's deploy check) and strips them from a client folder. Notices: the client
+notices file stays client-only (its scope note now names the MySQL client as server-only); the servers are not
+distributed, so they get no notices file. Pins and hashes: `external/mysql/refresh.md`, `external/schemata/refresh.md`._
 
 **P3 - MySQL-ready models on SQLite (sql).** Everything in 2.1-2.3 that SQLite also accepts: `max_length` on
 key text (STRICT SQLite stores it as TEXT), the MySQL collation line beside the SQLite one, CHECKs off the

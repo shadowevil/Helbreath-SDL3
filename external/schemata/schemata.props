@@ -8,13 +8,14 @@
      as hba does. external/schemata/refresh.md records the commands that produced these
      archives and the commit they came from.
 
-     ONLY the SQLite backend is built. Schemata chooses its backend at LINK time rather than
-     with a preprocessor switch, so the archive you link IS the backend you get; sch_mysql and
-     sch_mariadb were configured OFF because nothing in this project reaches a MySQL-family
-     server. <schemata/mysql.h> and <schemata/mariadb.h> are still present under include/ -
-     upstream ships them with the core headers and they declare only a factory function - so
-     including one compiles and then fails at link naming the missing factory. That is
-     upstream's deliberate diagnostic, not a packaging mistake here.
+     TWO backends are built: sch_sqlite and sch_mysql. Schemata chooses its backend at LINK time
+     rather than with a preprocessor switch, so an archive only contributes what the program
+     references; until something calls schemata::mysql, sch_mysql adds nothing to the exe.
+     sch_mariadb is NOT built and never may be alongside sch_mysql - both expose the same
+     mysql_* symbols and upstream refuses the pair. <schemata/mariadb.h> still ships with the
+     core headers; including it compiles and then fails at link naming the missing factory.
+     Any project importing this props must ALSO import external\mysql\mysql.props, which
+     supplies libmysql.lib.
 
      SQLITE COMES FROM external\sqlite, NOT FROM SCHEMATA. Schemata vendors no SQLite of its
      own; its build compiled our external\sqlite\sqlite3.c as a SEPARATE archive
@@ -38,13 +39,13 @@
 
   <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
     <Link>
-      <AdditionalDependencies>sch_sqlited.lib;sch_cored.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>sch_sqlited.lib;sch_mysqld.lib;sch_cored.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
 
   <ItemDefinitionGroup Condition="'$(Configuration)'=='Release'">
     <Link>
-      <AdditionalDependencies>sch_sqlite.lib;sch_core.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>sch_sqlite.lib;sch_mysql.lib;sch_core.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
 </Project>

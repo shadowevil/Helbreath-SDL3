@@ -28,16 +28,17 @@ so keep it honest - it is the difference between a complete notices file and a f
 | nlohmann_json | single header (vendored)  | MIT                      | client   | `nlohmann_json/include/nlohmann/json.hpp` |
 | hba           | prebuilt (our own lib)    | ours; links **zstd** (BSD-3-Clause) | client | `hba/include/hba/*.h`, `hba/lib/x64/<config>/hba.lib + zstd.lib` |
 | sqlite        | amalgamation (vendored)   | Public Domain            | server   | `sqlite/…` |
-| schemata      | prebuilt (our own lib)    | ours; links nothing third-party | server | `schemata/include/schemata/**`, `schemata/lib/x64/<config>/sch_core[d].lib + sch_sqlite[d].lib` |
+| schemata      | prebuilt (our own lib)    | ours; links nothing third-party | server | `schemata/include/schemata/**`, `schemata/lib/x64/<config>/sch_core[d].lib + sch_sqlite[d].lib + sch_mysql[d].lib` |
+| mysql         | prebuilt (Oracle, 8.4.8)  | GPL-2.0 + Universal FOSS Exception; bundles OpenSSL 3 (Apache-2.0) | server | `mysql/include/*.h`, `mysql/lib/x64/libmysql.lib + libmysql.dll + libssl-3-x64.dll + libcrypto-3-x64.dll` |
 
 `schemata` is our own library from a separate repository, vendored prebuilt exactly as `hba` is, and
-pinned to tag `v0.1.0-rc.5`. Two things about it differ from every other row here:
+pinned to tag `v0.1.0-rc.7`. Two things about it differ from every other row here:
 
-- **Only the SQLite backend is built.** Schemata picks its backend at LINK time, not with a
-  preprocessor switch, so the archive you link is the backend you get. `sch_mysql` and `sch_mariadb`
-  were configured OFF - nothing here reaches a MySQL-family server, and upstream refuses those two
-  in one binary anyway. Their headers still ship (upstream installs them with the core headers), so
-  including `<schemata/mysql.h>` compiles and then fails at link naming the missing factory.
+- **Two backends are built, SQLite and MySQL.** Schemata picks its backend at LINK time, not with a
+  preprocessor switch, so an archive contributes only what the program references. `sch_mariadb` is
+  never built: upstream refuses both MySQL-family archives in one binary. `sch_mysql` needs
+  `external/mysql` (Oracle's C client, `mysql/refresh.md`), whose DLLs reach `bin/server` through
+  `deploy_assets.ps1 -Side server`, never the shared build output the client deploy copies from.
 - **It does NOT bring its own SQLite.** Schemata vendors none; its build compiled *our*
   `external/sqlite/sqlite3.c` into a separate `sqlite3_amalgamation.lib` that is deliberately not
   vendored, because `shared.vcxproj` already compiles that same TU. So a project importing

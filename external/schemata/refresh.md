@@ -13,29 +13,30 @@ refresh these archives, update the pinned commit below in the same change set.
 | | |
 |---|---|
 | Source | `https://github.com/shadowevil/schemata` (locally `source/entityframeworkcpp`) |
-| Tag | `v0.1.0-rc.5` |
-| Commit | `3419710f3c66748d688f3759b76d578c226eeea2` |
+| Tag | `v0.1.0-rc.7` |
+| Commit | `2f62d209d6a86baccf4452fa306e1c6550ba918b` |
 | Version | Schemata 0.1.0 (CMake reports the release without its `-rc` suffix) |
+| Backends | `sch_sqlite` + `sch_mysql` (MySQL client from `external/mysql`) |
 | Built with | MSVC 19.51.36257.0, Windows SDK 10.0.26100.0, x64 |
-| Previously | `v0.1.0-rc.4` (`a0c07d0`) and `v0.1.0-rc.3` (`fbbbb1a`), 2026-09-16; `v0.1.0-rc.1` (`09900071`), 2026-09-15 |
+| Previously | `v0.1.0-rc.5` (`3419710f`), `v0.1.0-rc.4` (`a0c07d0`) and `v0.1.0-rc.3` (`fbbbb1a`), 2026-09-16; `v0.1.0-rc.1` (`09900071`), 2026-09-15 |
 
-`v0.1.0-rc.5` is an annotated tag, so the tag object's own SHA (`d742ad1f...`) is not the
-commit's. Pin the TAG when re-fetching, never a branch, and confirm what it peels to before
-building:
+The tags are annotated, so a tag object's own SHA is not the commit's. Pin the TAG when
+re-fetching, never a branch, and confirm what it peels to before building:
 
 ```bash
-git -C <schemata> rev-parse "v0.1.0-rc.5^{commit}"   # expect 3419710f3c66748d688f3759b76d578c226eeea2
+git -C <schemata> rev-parse "v0.1.0-rc.7^{commit}"   # expect 2f62d209d6a86baccf4452fa306e1c6550ba918b
 ```
 
 Run that in Git Bash, not PowerShell - PowerShell mangles `^{commit}` and will hand you the
 WRONG commit without erroring.
 
-Build from an export of the tag, not from the checkout, so a checkout that has moved on cannot
-leak into the archives:
+Build from an export of the tag, not from the checkout, so a checkout that has moved on (the
+upstream repo is usually mid-work) cannot leak into the archives. The build tree lives under this
+repo's throw-away `build/` - writes outside the project are refused (CLAUDE.md), so not `$TEMP`:
 
 ```bash
-mkdir -p "$TEMP/schemata-vendor/src"
-git -C <schemata> archive "v0.1.0-rc.5" | tar -x -C "$TEMP/schemata-vendor/src"
+mkdir -p build/sv/src
+git -C <schemata> archive "v0.1.0-rc.7" | tar -x -C build/sv/src
 ```
 
 and pass that `src` directory as `<schemata>` below.
@@ -44,38 +45,44 @@ and pass that `src` directory as `<schemata>` below.
 
 SQLite comes from this repo's own `external/sqlite`, so the driver is compiled against the exact
 `sqlite3.h` that `shared.vcxproj` compiles `sqlite3.c` from - one SQLite, one header, no ABI gap.
-Schemata wants both files in ONE directory and ours are split, so they are staged into a temp
-directory first.
+Schemata wants both files in ONE directory and ours are split, so they are staged first. The MySQL
+driver is compiled against `external/mysql`'s headers and import library, named directly rather than
+through `MySQLClient_ROOT` because our layout (`lib/x64`) is not the one its finder searches.
 
 ```powershell
-$stage = "$env:TEMP\schemata-vendor"
-New-Item -ItemType Directory -Force "$stage\sqlite-amalg" | Out-Null
-Copy-Item external\sqlite\sqlite3.c                 "$stage\sqlite-amalg\"
-Copy-Item external\sqlite\include\sqlite\sqlite3.h  "$stage\sqlite-amalg\"
+$sv = "build\sv"
+New-Item -ItemType Directory -Force "$sv\sqlite-amalg" | Out-Null
+Copy-Item external\sqlite\sqlite3.c                 "$sv\sqlite-amalg\"
+Copy-Item external\sqlite\include\sqlite\sqlite3.h  "$sv\sqlite-amalg\"
 
-cmake -S <schemata> -B "$stage\build" -G "Visual Studio 18 2026" -A x64 `
-  -D SCHEMATA_BUILD_MYSQL=OFF -D SCHEMATA_BUILD_MARIADB=OFF `
+cmake -S "$sv\src" -B "$sv\b" -G "Visual Studio 18 2026" -A x64 `
+  -D SCHEMATA_BUILD_MYSQL=ON -D SCHEMATA_BUILD_MARIADB=OFF `
   -D SCHEMATA_BUILD_TESTS=OFF -D SCHEMATA_BUILD_SCAFFOLD=OFF -D SCHEMATA_BUILD_EXAMPLES=OFF `
-  -D SCHEMATA_SQLITE_AMALGAMATION="$stage\sqlite-amalg"
+  -D SCHEMATA_SQLITE_AMALGAMATION="<repo>\$sv\sqlite-amalg" `
+  -D MySQLClient_INCLUDE_DIR="<repo>\external\mysql\include" `
+  -D MySQLClient_LIBRARY="<repo>\external\mysql\lib\x64\libmysql.lib"
 
-cmake --build "$stage\build" --config Debug   --target sch_sqlite
-cmake --build "$stage\build" --config Release --target sch_sqlite
+cmake --build "$sv\b" --config Debug   --target sch_sqlite sch_mysql
+cmake --build "$sv\b" --config Release --target sch_sqlite sch_mysql
 ```
 
 **Keep the build directory short.** MSBuild's FileTracker expands 8.3 short names back to their full
-length before writing its `.tlog` files, so a build directory nested deep under a long temp path
-runs past 260 characters inside CMake's own compiler probe and configure fails with
-`error FTK1011: could not create the new file tracking log file`. `$env:TEMP\schemata-vendor` is
-short enough; a session scratch directory was not (2026-09-16).
+length before writing its `.tlog` files, so a build directory nested deep under a long path runs past
+260 characters inside CMake's own compiler probe and configure fails with
+`error FTK1011: could not create the new file tracking log file`. `build\sv\b` is short enough; a
+session scratch directory was not (2026-09-16).
 
 Configure must print these three lines. Read them rather than assuming - a `skipped` line means
 the archive was never built and the link failure later will not say so:
 
 ```
   sch_sqlite     : enabled (amalgamation)
-  sch_mysql      : disabled
+  sch_mysql      : enabled
   sch_mariadb    : disabled
 ```
+
+`sch_mariadb` stays OFF for good: upstream refuses both MySQL-family archives in one binary (they
+export the same `mysql_*` symbols), and Q6 of the MySQL plan chose Oracle's client.
 
 `SCHEMATA_STATIC_RUNTIME` is deliberately left OFF. That is `/MD` + `/MDd`, which is what
 `src/props/common.props` leaves every project in this solution on; setting it would give the
@@ -87,9 +94,14 @@ archives a runtime nothing else here uses.
 <schemata>/include/schemata/**            -> external/schemata/include/schemata/
 <build>/lib/Debug/sch_cored.lib           -> external/schemata/lib/x64/debug/
 <build>/lib/Debug/sch_sqlited.lib         -> external/schemata/lib/x64/debug/
+<build>/lib/Debug/sch_mysqld.lib          -> external/schemata/lib/x64/debug/
 <build>/lib/Release/sch_core.lib          -> external/schemata/lib/x64/release/
 <build>/lib/Release/sch_sqlite.lib        -> external/schemata/lib/x64/release/
+<build>/lib/Release/sch_mysql.lib         -> external/schemata/lib/x64/release/
 ```
+
+Compare the header list before copying (`find . -type f | sort` on both sides): a header upstream
+removed must be deleted here by literal path, since copying over the tree never removes one.
 
 **`sqlite3_amalgamation.lib` is NOT copied**, in either configuration. It is a separate archive
 holding only our own `sqlite3.c` compiled again; `sch_sqlite.lib` contains just
@@ -109,9 +121,9 @@ The upgrade trap to watch: if a future schemata driver starts calling a build-fl
 API, it will link against our amalgamation with an undefined symbol. The fix is a define added to
 `shared.vcxproj`'s `sqlite3.c` entry, never vendoring schemata's amalgamation alongside ours.
 
-No licence file ships here. Schemata is our own code, and it links nothing third-party - the
-SQLite it uses is this repo's own `external/sqlite`, whose public-domain notice is already in
-`external/sqlite/LICENSE.txt`.
+No licence file ships here. Schemata is our own code; the SQLite it uses is this repo's own
+`external/sqlite` (public domain) and the MySQL client is `external/mysql`, which carries its own
+`LICENSE`.
 
 ## known wart: no PDBs
 
