@@ -391,8 +391,11 @@ Directories and paths up to the file need to be fully qualified." Recorded in `C
   even though (once enforced) it must run before every delete.
 - Applies to the PM and every sub-agent alike, in every worktree - no exemption, unlike W1.
 - **Parsing** (`hooklib/shell.py`, shared with W1 and W3): `split_top_level()` splits the command on an unquoted `; && || | &` or a bare newline
-  (quote-aware), and suspends splitting for a heredoc body (`<<EOF` ... `EOF`) so text fed to another
-  program is never mistaken for a typed command. `shell_tokens()` then tokenizes each segment with
+  (quote-aware), and swallows a heredoc body (`<<EOF` ... `EOF`) whole, as bash reads it: the body
+  starts at the line AFTER the operator (the rest of that line is still commands) and ends at a line
+  that is exactly the delimiter (`<<-` strips leading tabs first), so text fed to another program is
+  never mistaken for a typed command. `shell_tokens()` drops a leading compound-command keyword
+  (`do`/`then`/`else`/`elif`/`if`/`while`/`until`/`time`/`!`/`(`) and env assignments, then tokenizes each segment with
   `shlex.split(..., posix=False)` (so a Windows `C:\...` path never has its backslashes eaten) and
   drops redirections (`2>nul`, `>>out.log`, ...). A segment whose first word is `git` is exempt
   entirely (`git rm` is git's own history, not an arbitrary filesystem delete); one starting with
@@ -463,6 +466,42 @@ Directories and paths up to the file need to be fully qualified." Recorded in `C
   false-positive class is gone; no cases hit the fixed brace gap in this project's own history, though
   the self-test proves the fix works).
 
+### hotfix, 2026-09-29 (a live W2 bypass; the same parser gap in W3)
+
+- **Observed**: a test agent's `cd ...; cat > shot.py <<'EOF' ... EOF; python ...; for f in a b c; do
+  rm -f /c/.../build/screenshots/$f.png; done` was neither denied nor logged. Reproduced: the heredoc
+  was handled; `split_top_level` cut the loop at `;` into `for f in a b c` / ` do rm -f ...$f.png` /
+  ` done`, and the middle segment's first word was `do`, not `rm`, so `delete_verb_targets` returned
+  None. Every token-head check had the gap: W2's deletes, W3's `cp`/`mv`/`mkdir`/`tee`/cmdlet and
+  delete targets (W3's regex redirect check was unaffected), W1's launches. Fixed in `shell_tokens`
+  (`strip_command_prefix`, `COMMAND_PREFIX` - one regex pass, `time -p` included).
+- **Heredoc gaps found while reproducing, fixed in the same change** (each swallowed every later
+  command as a fake body): the rest of the opener's line (`cat <<'EOF' && rm ...`, `cat <<EOF | tee
+  C:\x`); a `<<` inside quotes (`grep "<<EOF"`), a `#` comment, a `<<<` here-string or an arithmetic
+  `$((1<<3))`; a delimiter with a non-word character (`<<END-X`). Now `heredoc_openers` finds only
+  unquoted operators, `heredoc_word` reads the delimiter with bash quote removal, and
+  `skip_heredoc_bodies` consumes every queued body (two heredocs on one line included) from the next
+  newline, ending on an exact delimiter line. The old `line.strip()` match also ended a `<<EOF` body
+  at an indented `  EOF`, which bash does not.
+- Not covered, still: a delete behind a wrapper command (`sudo`, `xargs`, `env`, `nohup`, `exec`,
+  `command`) or in a `case` arm (`a) rm x ;;`); a backslash-escaped quote outside quotes (`don\'t`)
+  opens a phantom quote and hides the rest of the command; a quoted piece glued to an unquoted one
+  (`"$d"/*.pyc`) tokenizes as two targets (`$d`, `/*.pyc`), which W3 can mis-resolve to `C:\*.pyc`.
+- Known gaps from the hotfix review (recorded, not fixed; each behaves the same on the pre-hotfix
+  hook): an apostrophe inside a `#` comment opens a phantom quote and hides every later command
+  (`echo hi # don't do this` then `rm -rf $X` on the next line); a `;` inside a comment still splits,
+  so `ls # x; rm $X` false-denies; a delete inside a command substitution (`x=$(rm y)`, `` x=`rm y` ``)
+  is not scanned.
+- Parser timing: `mask_arith` pairs `((`/`))` in one forward pass and `COMMAND_PREFIX` strips a
+  prefix chain in one regex pass - the first staging took 12.8-19 s on 20k `((` and 1.6 s on a 20k
+  `A=1 do` chain; now about 0.17 s and 0.13 s (W2+W3). `PERF_CASES` fails the self-test past 0.5 s.
+- Self-test: +29 W2 cases (20 must-fire, 9 must-not-fire), 3 W2 timing cases and +6 W3 shell cases;
+  414 -> 452 total.
+- Replay (this project's and the pre-move transcripts, 30,171 Bash/PowerShell calls, live vs
+  staged per call): additions only - W2 +5 target hits in 5 calls, all genuine loop-body `$var`
+  deletes (two of them today's bypass); W3 +1 (the glued-quote artifact above, on a call W2 now
+  denies anyway); W3-unresolved +23 (log-only, loop-body `$var` targets); W1 unchanged.
+
 ## 25. writes stay inside the project root - W3 (class b, enforced)
 
 User, 2026-09-28: "any write outside of the C:\Users\ShadowEvil\source\Helbreath-SDL\Helbreath is
@@ -512,6 +551,8 @@ allowed". Recorded in `CLAUDE.md` and `environment.md` sect. 1.
     never judged as a W3 violation - logged as `W3-unresolved` instead, which W3's `decide_shell` excludes
     from denial UNCONDITIONALLY (not merely by `ENFORCE`'s contents), so it can never become
     a false block even if someone later adds it to `ENFORCE` by mistake.
+- Shares W2's 2026-09-29 parser hotfix (see sect. 24): a write in a loop or `if` body (`do cp x
+  C:\x`), or on a heredoc opener's own line (`cat <<EOF | tee C:\x`), used to go unseen.
 - Not covered (documented, not attempted): files a program writes on its own (MSBuild temp files,
   pip, git internals); a write inside `python -c "..."`; a delete verb that is not the first word of
   its own segment (`bash -c "...; rm ..."`). A subtler gap found while replaying: shell-special

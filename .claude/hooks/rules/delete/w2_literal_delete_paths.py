@@ -5,7 +5,10 @@
 
 split_top_level splits on a bare newline too and swallows heredoc bodies whole, so a delete on its
 own line, or one glommed onto a following command by an editor's line breaks, is still seen on its
-own; a heredoc body's text is never scanned as commands. Not covered: a delete verb that is not the
+own; a heredoc body's text is never scanned as commands, while the rest of the opener's line and
+everything after the terminator are. shell_tokens drops a leading compound keyword (`do`, `then`,
+`else`, `if`, `while`, `!`, `time`, `(`), so a loop or `if` body's delete is read like a top-level
+one (W2 hotfix, 2026-09-29). Not covered: a delete verb that is not the
 first word of its own segment even so - `bash -c "... ; rm ..."`'s inner `rm` is one more token of
 the outer `bash` segment, not a segment of its own - or a delete inside `python -c "..."`
 (os.remove, shutil.rmtree), since neither is a shell command this parser can see; see RULES.md.
@@ -192,6 +195,40 @@ DELETE_CASES = [
     # a heredoc body is data, never scanned as commands
     ("cat <<'EOF'\nrm -rf /tmp\nEOF", False),
     ("python - <<'EOF'\nimport os\nos.remove('x')\nEOF\nrm -rf build", True),  # but the trailing rm still fires
+    # W2 hotfix, 2026-09-29: the live bypass - a loop body's `do rm ...` segment began with `do`, so
+    # its rm was never read as a delete. The exact observed command first, then its parts.
+    ("cd " + FQP + "/working && cat > " + FQP + "/working/.claude-working/test/shot.py <<'EOF'\n"
+     "import os\nos.remove(p)\nEOF\npython " + FQP + "/working/.claude-working/test/shot.py\n"
+     "for f in a b c; do rm -f " + FQP + "/build/screenshots/$f.png; done", True),
+    ("cat > x.py <<'EOF'\nprint(1)\nEOF\nrm -f $X/a.png", True),                # heredoc, then a delete
+    ("cat <<-EOF > x.txt\n\tbody\n\tEOF\nrm -rf $TMPDIR/x", True),              # <<- (tab-stripped end)
+    ("python - <<EOF\nprint(1)\nEOF\nrm -rf build", True),                      # unquoted <<EOF
+    ("for f in a b; do rm -f " + FQP + "/build/$f.png; done", True),            # loop body
+    ("while read f; do rm -f \"$f\"; done < list.txt", True),                   # while-loop body
+    ("if true; then rm -rf build; else rm -rf out; fi", True),                  # then / else bodies
+    ("if rm -f build/x; then :; fi", True),                                     # an if condition
+    ("! rm -rf $X", True),                                                      # negated pipeline
+    ("time rm -rf build", True),                                                # time prefix
+    ("time -p rm -rf build", True),                                             # time -p prefix
+    ("(rm -rf $X)", True),                                                      # subshell
+    ("cat > f.py <<'EOF' && rm -rf $X\nprint(1)\nEOF", True),                   # rest of the opener's line
+    ("cat <<'EOF' | python - ; rm -rf $X\nprint(1)\nEOF", True),                # same, after a pipe
+    ('grep -n "<<EOF" f.txt\nrm -rf $X', True),                                 # a quoted << is no heredoc
+    ("cat <<< hello\nrm -rf $X", True),                                         # nor a <<< here-string
+    ("echo $((1<<3))\nrm -rf $X", True),                                        # nor an arithmetic shift
+    ("echo hi # see <<EOF\nrm -rf $X", True),                                   # nor one in a comment
+    ("cat <<END-X\nbody\nEND-X\nrm -rf $X", True),                              # a delimiter with a dash
+    ("cat <<A <<B\na\nA\nb\nB\nrm -rf $X", True),                               # two heredocs, then a delete
+    ("cat > " + FQP + "/working/x.sh <<'EOF'\nrm -rf $TMP/*\nfor f in *; do rm $f; done\nEOF",
+     False),                                                                    # rm only in the body
+    ("cat > x.py <<'EOF'\nimport os\nos.remove(p)\nEOF\nrm -f " + FQP + "/working/x.py", False),  # literal after
+    ("cat <<-EOF\n\trm -rf build\n\tEOF", False),                               # <<- body
+    ("cat <<EOF\nrm -rf $HOME\nEOF", False),                                    # unquoted <<EOF body
+    ("cat <<A <<B\nrm a\nA\nrm b\nB", False),                                   # both bodies are data
+    ("cat <<EOF\n  EOF\nrm -rf build\nEOF", False),                             # "  EOF" does not end <<EOF
+    ("for f in a b; do rm -f " + FQP + "/build/x.png; done", False),            # literal loop-body delete
+    ("echo do rm -rf build", False),                                            # keywords only as arguments
+    ("if true; then git rm -f a.txt; fi", False),                               # git rm stays exempt
     # audit fix, 2026-09-28: a LEADING ~ is a home reference; SHADOW~1 (an 8.3 short name) is not
     ('rm -f "/c/Users/SHADOW~1/AppData/Local/Temp/x.txt"', False),
     ("rm -rf ~", True),
@@ -234,9 +271,25 @@ PS_COMMA_CASES = [
 ]
 
 
+# Parser timing (review, 2026-09-29): each must parse under PERF_LIMIT_S, or the hook stalls every
+# call. A regex tried from every `((` took 12.8 s on the first; a prefix loop was quadratic on the third.
+PERF_LIMIT_S = 0.5
+PERF_CASES = [
+    "echo " + "((" * 20000 + "; ls",
+    "((<<" * 20000,
+    "A=1 do " * 20000 + "rm -rf $X",
+]
+
+
 def run_self_test():
     """(case count, [failure, ...]) for W2."""
     failures = []
+    for cmd in PERF_CASES:
+        started = time.perf_counter()
+        find_delete_hits(cmd)
+        took = time.perf_counter() - started
+        if took > PERF_LIMIT_S:
+            failures.append("W2 parse took %.2fs (limit %.1fs): %r" % (took, PERF_LIMIT_S, cmd[:40]))
     # W2: delete by fully qualified path only
     if "W2" not in MSG:
         failures.append("W2 has no message")
@@ -282,4 +335,4 @@ def run_self_test():
     out3_live = (verdict3_live or {}).get("hookSpecificOutput", {})
     if out3_live.get("permissionDecision") != "deny" or "W2" not in out3_live.get("permissionDecisionReason", ""):
         failures.append("W2 did not deny end-to-end under the REAL ENFORCE (expected {W2, W3})")
-    return len(DELETE_CASES) + len(PS_COMMA_CASES), failures
+    return len(DELETE_CASES) + len(PS_COMMA_CASES) + len(PERF_CASES), failures

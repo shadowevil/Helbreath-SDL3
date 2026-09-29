@@ -448,6 +448,15 @@ W3_SHELL_CASES = [
      "helbreath.slnx /p:Configuration=Debug", False),
     ("Write-Host \"writing to $env:TEMP\\x.txt now\" > " + W3_ROOT + "\\working\\.claude-working\\pm\\log.txt",
      False),  # the redirect target is fine; the $env: text is just an echoed string, not a redirect
+    # W2 hotfix, 2026-09-29 (shared parser): a write behind a compound-command keyword or after a
+    # heredoc operator was never read; a heredoc body is still data
+    ("for f in a b; do cp x C:\\outside\\y; done", True),                       # loop body
+    ("if true; then rm -f C:/outside/y; fi", True),                             # then body
+    ("cat <<'EOF' | tee C:\\outside\\y.txt\nbody\nEOF", True),                  # rest of the opener's line
+    ('grep -n "<<EOF" f.txt\ncp x C:\\outside\\y', True),                        # a quoted << is no heredoc
+    ("cat > " + W3_ROOT + "\\working\\.claude-working\\pm\\x.sh <<'EOF'\ncp x C:\\outside\\y\n"
+     "rm -f C:\\outside\\z\nEOF", False),                                       # writes only in the body
+    ("for f in a b; do cp x " + W3_ROOT + "\\working\\y; done", False),         # loop body, in the root
 ]
 
 # PowerShell comma-array destinations, tested with tool_name=PowerShell. A MODULE-LEVEL counted

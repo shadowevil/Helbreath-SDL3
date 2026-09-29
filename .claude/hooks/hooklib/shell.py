@@ -4,7 +4,6 @@ target is written and W3 judges WHERE it lands, over the same raw target list.""
 import re
 import shlex
 
-ENV_ASSIGN = re.compile(r"^\s*(?:[A-Za-z_]\w*=\S*\s+)+")
 DELETE_VERBS = {"rm", "rmdir", "remove-item", "ri", "del", "erase", "rd"}
 # PowerShell flags that take a following value which is not itself a delete target
 VALUE_FLAGS = {"-erroraction", "-filter", "-include", "-exclude", "-credential", "-stream"}
@@ -23,7 +22,100 @@ PS_RECURSIVE = re.compile(r"^-rec(u(r(s(e)?)?)?)?$", re.I)
 LONG_RECURSIVE = re.compile(r"^--recursive$", re.I)
 CMD_RECURSIVE = re.compile(r"^/s$", re.I)
 REDIRECT_TOKEN = re.compile(r"^\d*(>>?|<)")  # 2>nul, 2>&1, >>out.log, <in.txt, ... - never a target
-HEREDOC_START = re.compile(r"<<-?\s*(['\"]?)(\w+)\1")
+# a heredoc operator: `<<` or `<<-`, but never one half of a `<<<` here-string (W2 hotfix, 2026-09-29)
+HEREDOC_OP = re.compile(r"(?<!<)<<(?!<)(-?)")
+COMMENT_START = re.compile(r"(?:^|\s)#")  # an unquoted `#` at a word start begins a comment
+HEREDOC_WORD_END = set(";&|<>()")  # an unquoted delimiter word stops at whitespace or one of these
+# shell grammar that can prefix a command in its segment without being the command itself: a loop or
+# `if` body after `do`/`then`/`else`, an `if`/`while`/`until` condition, `time [-p]`, `!`, a `(`
+# subshell - plus env assignments (`A=1 B=2`), in any interleaving. Stripped in one pass before the
+# command word is read, or `do rm $f` hides its `rm` (W2 hotfix, 2026-09-29; one pass, not a loop,
+# so a long chain stays linear - review, same day).
+COMMAND_PREFIX = re.compile(r"^\s*(?:(?:do|then|else|elif|if|while|until|!|time(?:\s+-p)?)\s+|\(+\s*"
+                            r"|[A-Za-z_]\w*=\S*\s+)+", re.I)
+
+
+def heredoc_word(s, k):
+    """The heredoc delimiter word starting at s[k], with its quotes and backslashes removed (bash
+    quote removal) - `'EOF'`, `"EOF"`, `\\EOF` and `END-X` all name their terminator line exactly."""
+    out = []
+    quote = None
+    n = len(s)
+    while k < n:
+        ch = s[k]
+        if quote:
+            if ch == quote:
+                quote = None
+            else:
+                out.append(ch)
+        elif ch in ("'", '"'):
+            quote = ch
+        elif ch == "\\":
+            if k + 1 < n:
+                out.append(s[k + 1])
+                k += 1
+        elif ch.isspace() or ch in HEREDOC_WORD_END:
+            break
+        else:
+            out.append(ch)
+        k += 1
+    return "".join(out)
+
+
+def mask_arith(masked):
+    """masked with every `(( ... ))` span - `$(( a << b ))`, a shift, not a heredoc - replaced by x's.
+    Each `((` pairs with the nearest `))` after it, in one forward pass: linear, where a regex tried
+    from every `((` was quadratic on a long run with no `))` (review, 2026-09-29: 20k `((` took 12.8 s)."""
+    if "((" not in masked:
+        return masked
+    out = list(masked)
+    i = 0
+    while True:
+        p = masked.find("((", i)
+        if p < 0:
+            break
+        q = masked.find("))", p + 2)
+        if q < 0:
+            break  # no `))` after p, so none after any later `((` either
+        out[p:q + 2] = "x" * (q + 2 - p)
+        i = q + 2
+    return "".join(out)
+
+
+def heredoc_openers(seg):
+    """[(delimiter, strip_tabs), ...] for every real heredoc operator in `seg`, in order. Only an
+    UNQUOTED `<<` counts - one inside a quoted argument, a `#` comment, a `<<<` here-string or an
+    arithmetic `(( ))` shift is not a heredoc (W2 hotfix, 2026-09-29: each used to swallow every
+    command after it as a fake body)."""
+    masked = mask_quotes(seg)
+    masked = mask_arith(masked)
+    cm = COMMENT_START.search(masked)
+    if cm:
+        masked = masked[:cm.start()]
+    out = []
+    for m in HEREDOC_OP.finditer(masked):
+        k = m.end()
+        while k < len(seg) and seg[k] in (" ", "\t"):
+            k += 1
+        word = heredoc_word(seg, k)
+        if word:
+            out.append((word, m.group(1) == "-"))
+    return out
+
+
+def skip_heredoc_bodies(cmd, i, pending):
+    """The index just past the last body in `pending`, read from cmd[i] (the line after the one that
+    opened them) in order. A body ends at a line that IS its delimiter exactly (bash parity; `<<-`
+    strips leading tabs first); an unterminated one runs to the end, as bash reads it."""
+    n = len(cmd)
+    for delim, strip_tabs in pending:
+        while i < n:
+            eol = cmd.find("\n", i)
+            line = cmd[i:eol if eol >= 0 else n].rstrip("\r")
+            i = (eol + 1) if eol >= 0 else n
+            if (line.lstrip("\t") if strip_tabs else line) == delim:
+                break
+    return i
 
 
 def split_top_level(cmd):
@@ -32,24 +124,20 @@ def split_top_level(cmd):
     a PowerShell `if (...) { ... }`/`foreach (...) { ... }`/scriptblock, or a bash `{ ...; }` group
     or function body, is not hidden - this is a flat cut, not real brace-depth parsing, so it can
     over-split (e.g. a literal `{`/`}` inside an unquoted argument), which only ever means an
-    argument gets checked as its own segment, never that a real write/delete goes unseen. A segment
-    that opens a heredoc (`<<EOF`, `<<-'EOF'`, ...) suspends splitting - the body up to and including
-    its terminator line is swallowed whole, not scanned as commands, so text inside one (Python, a
-    file's contents, ...) is never mistaken for a typed delete or write."""
+    argument gets checked as its own segment, never that a real write/delete goes unseen.
+
+    Heredocs, as bash reads them (W2 hotfix, 2026-09-29): each real operator (heredoc_openers) queues
+    its delimiter, the REST of its line is still split and checked as commands (`cat <<'EOF' && rm
+    ...`, `cat <<EOF | python -`), and the bodies are swallowed whole starting at the next unquoted
+    newline, so text inside one (Python, a file's contents, ...) is never mistaken for a typed delete
+    or write, while everything after the terminator is checked like any top-level command."""
     segments = []
     buf = []
     i = 0
     n = len(cmd)
     quote = None
-    heredoc_end = None
+    pending = []
     while i < n:
-        if heredoc_end is not None:
-            eol = cmd.find("\n", i)
-            line = cmd[i:eol if eol >= 0 else n]
-            if line.strip() == heredoc_end:
-                heredoc_end = None
-            i = (eol + 1) if eol >= 0 else n
-            continue
         c = cmd[i]
         if quote:
             buf.append(c)
@@ -71,11 +159,12 @@ def split_top_level(cmd):
                 j += 1
             seg = "".join(buf)
             segments.append(seg)
-            m = HEREDOC_START.search(seg)
-            if m:
-                heredoc_end = m.group(2)
+            pending.extend(heredoc_openers(seg))
             buf = []
             i = j
+            if c == "\n" and pending:
+                i = skip_heredoc_bodies(cmd, i, pending)
+                pending = []
             continue
         buf.append(c)
         i += 1
@@ -128,6 +217,12 @@ def expand_ps_commas(s):
     return "".join(out)
 
 
+def strip_command_prefix(segment):
+    """segment with every leading compound-command keyword and env assignment (COMMAND_PREFIX)
+    removed, so the command word comes first."""
+    return COMMAND_PREFIX.sub("", segment, count=1)
+
+
 def shell_tokens(segment, powershell=False):
     """segment's words with quotes stripped, redirections (2>nul, >>out.log, ...) dropped, or None
     if it does not tokenize (unbalanced quotes - fails open: the segment is skipped rather than
@@ -135,7 +230,7 @@ def shell_tokens(segment, powershell=False):
     literal comma (`rm x,y` is ONE target named "x,y"), so comma-splitting only runs for a segment
     that is actually PowerShell - callers pass this from the event's own tool_name (bug found in
     review, 2026-09-28: `rm C:\\...\\x,y` was misread as two targets and `y` flagged as relative)."""
-    s = ENV_ASSIGN.sub("", segment, count=1).strip()
+    s = strip_command_prefix(segment).strip()
     s = re.sub(r"^&\s*", "", s)  # a leading PowerShell call operator
     if powershell:
         s = expand_ps_commas(s)
