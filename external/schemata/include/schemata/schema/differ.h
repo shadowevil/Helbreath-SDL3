@@ -31,6 +31,10 @@ enum class OperationKind {
     /// PRIMARY KEY` in one statement, MySQL family only. SQLite rebuilds the
     /// table instead.
     alter_primary_key,
+
+    /// Drop a CHECK the model retired, MySQL family only. SQLite rebuilds the
+    /// table instead. See `EntityBuilder::retire_check`.
+    drop_check,
 };
 
 [[nodiscard]] std::string_view to_string(OperationKind kind) noexcept;
@@ -84,6 +88,26 @@ struct SchemaOperation {
     /// does not have to know which kinds need it. Always false on the MySQL
     /// family, which drops the constraints instead.
     bool suspends_foreign_keys = false;
+
+    /// True when the operation can only go through on a table with no rows:
+    /// it adds a NOT NULL column with no default, and there is nothing to
+    /// fill the rows already there with.
+    ///
+    /// `ensure_schema()` asks the table before anything runs. Empty, the
+    /// column goes in -- by a rebuild on SQLite, which cannot add one any
+    /// other way. With rows it is refused, naming the column and the two ways
+    /// through: a DEFAULT, or a `before_schema` migration that adds it
+    /// nullable, backfills and tightens it. On MySQL and MariaDB
+    /// `allow_destructive` lets it through instead, and the server fills each
+    /// row with the type's zero value.
+    ///
+    /// `severity` is what it costs on a table with rows -- destructive on
+    /// every engine -- and `severity_when_empty` what it costs on one without,
+    /// which is what `ensure_schema()` applies it at there. There is an
+    /// unavoidable window on the MySQL family: a row inserted between the
+    /// question and the `ALTER` is filled with the zero value.
+    bool     needs_empty_table   = false;
+    Severity severity_when_empty = Severity::additive;
 };
 
 struct SchemaDiff {
@@ -192,6 +216,17 @@ struct DiffOptions {
     /// a first build, ensure the schemas in the order their keys run -- the one
     /// referenced first -- and drop them in the reverse.
     SchemaBindings schema_bindings{};
+
+    /// The schema to work on, when it is not the session's own: a physical
+    /// name, or an alias in `schema_bindings`. Empty is the session's.
+    ///
+    /// For one connection serving several schemas. The call reads, locks,
+    /// records and changes that schema as it would the session's own, and the
+    /// session's default schema is what it was afterwards -- `SELECT
+    /// DATABASE()` answers the same before and after. A schema the server
+    /// does not have is refused by name. MySQL and MariaDB only, and the
+    /// connection needs a default schema of its own to go back to.
+    std::string schema{};
 };
 
 /// Compare the model against a live schema.

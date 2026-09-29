@@ -229,6 +229,12 @@ struct SnapshotCheck {
     /// holds it -- which is not how it was written. See
     /// `schemata::Column::check`.
     std::string expression;
+
+    /// MariaDB only: written beside a column rather than as a table
+    /// constraint (`LEVEL = 'Column'` in its catalog). MariaDB names such a
+    /// CHECK after the column and will not `DROP CONSTRAINT` it; redefining
+    /// the column is what removes it.
+    bool column_level = false;
 };
 
 struct SnapshotTable {
@@ -458,7 +464,11 @@ struct SchemaSnapshot {
 /// take a column out from under one. A MariaDB system-versioned table is a
 /// table, and is read; a MariaDB sequence, which the server lists beside its
 /// tables, is not.
-[[nodiscard]] SchemaSnapshot read_schema(driver::Connection& connection);
+///
+/// `schema` reads another schema than the session's own, leaving the session
+/// where it was -- see `DiffOptions::schema`.
+[[nodiscard]] SchemaSnapshot read_schema(driver::Connection& connection,
+                                         std::string_view    schema = {});
 
 /// The granularity at which two types can be told apart on this engine.
 ///

@@ -13,18 +13,18 @@ refresh these archives, update the pinned commit below in the same change set.
 | | |
 |---|---|
 | Source | `https://github.com/shadowevil/schemata` (locally `source/entityframeworkcpp`) |
-| Tag | `v0.1.0-rc.8` |
-| Commit | `8f169a9c2b04ffa738430bf1c340d118a1c960a7` |
+| Tag | `v0.1.0-rc.10` |
+| Commit | `1da362e9d1d90e8822693d94b4e19ead7bc9dc9d` |
 | Version | Schemata 0.1.0 (CMake reports the release without its `-rc` suffix) |
 | Backends | `sch_sqlite` + `sch_mysql` (MySQL client from `external/mysql`) |
 | Built with | MSVC 19.51.36257.0, Windows SDK 10.0.26100.0, x64 |
-| Previously | `v0.1.0-rc.7` (`2f62d209`, 2026-09-29), `v0.1.0-rc.5` (`3419710f`), `v0.1.0-rc.4` (`a0c07d0`) and `v0.1.0-rc.3` (`fbbbb1a`), 2026-09-16; `v0.1.0-rc.1` (`09900071`), 2026-09-15 |
+| Previously | `v0.1.0-rc.8` (`8f169a9c`, 2026-09-29), `v0.1.0-rc.7` (`2f62d209`, 2026-09-29), `v0.1.0-rc.5` (`3419710f`), `v0.1.0-rc.4` (`a0c07d0`) and `v0.1.0-rc.3` (`fbbbb1a`), 2026-09-16; `v0.1.0-rc.1` (`09900071`), 2026-09-15 |
 
 The tags are annotated, so a tag object's own SHA is not the commit's. Pin the TAG when
 re-fetching, never a branch, and confirm what it peels to before building:
 
 ```bash
-git -C <schemata> rev-parse "v0.1.0-rc.8^{commit}"   # expect 8f169a9c2b04ffa738430bf1c340d118a1c960a7
+git -C <schemata> rev-parse "v0.1.0-rc.10^{commit}"   # expect 1da362e9d1d90e8822693d94b4e19ead7bc9dc9d
 ```
 
 Run that in Git Bash, not PowerShell - PowerShell mangles `^{commit}` and will hand you the
@@ -35,8 +35,8 @@ upstream repo is usually mid-work) cannot leak into the archives. The build tree
 repo's throw-away `build/` - writes outside the project are refused (CLAUDE.md), so not `$TEMP`:
 
 ```bash
-mkdir -p build/sv/src   # a fresh directory per refresh (build/sv8 for rc.8): deletes are never recursive
-git -C <schemata> archive "v0.1.0-rc.8" | tar -x -C build/sv/src
+mkdir -p build/sv/src   # a fresh directory per refresh (build/sv10 for rc.10): deletes are never recursive
+git -C <schemata> archive "v0.1.0-rc.10" | tar -x -C build/sv/src
 ```
 
 and pass that `src` directory as `<schemata>` below.

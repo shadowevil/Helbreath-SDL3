@@ -84,8 +84,13 @@ EnsureResult ensure_schema(driver::Connection& connection, const Model& model,
 /// A model whose foreign keys reach into other schemas needs the same
 /// `bindings` `ensure_schema()` was given in `DiffOptions::schema_bindings`,
 /// and is refused, naming the alias, without them.
+///
+/// `schema` attests another schema than the session's own, as
+/// `DiffOptions::schema` ensures one: a physical name or an alias in
+/// `bindings`, and the session is where it was afterwards.
 [[nodiscard]] SchemaDiff verify_schema(driver::Connection& connection, const Model& model,
-                                       const SchemaBindings& bindings = {});
+                                       const SchemaBindings& bindings = {},
+                                       std::string_view      schema   = {});
 
 /// What `ensure_database()` did.
 struct EnsureDatabaseResult {
@@ -122,12 +127,45 @@ struct EnsureDatabaseResult {
 EnsureDatabaseResult ensure_database(driver::Connection& connection, std::string_view name,
                                      std::string_view collation = {});
 
+/// Whether the server has a database -- a schema -- by this name.
+///
+/// For a deployment that must know before it moves anything: whether a
+/// schema was created by an earlier start, say, or has yet to be. Compared as
+/// the server compares database names, so under `lower_case_table_names` = 1
+/// the case does not matter. Allowed inside a transaction; it only reads.
+///
+/// \throws schema_error on SQLite, where a connection is one database.
+[[nodiscard]] bool schema_exists(driver::Connection& connection, std::string_view name);
+
+/// Whether a table by this name exists.
+///
+/// A base table only -- on MariaDB a system-versioned one counts. A view and
+/// a session's temporary table answer no: the one is not a table, and the
+/// other belongs to the session rather than to the schema. Schemata's own
+/// bookkeeping tables are base tables, and answer yes, as does SQLite's
+/// `sqlite_sequence`.
+///
+/// Names compare as the engine compares them: without regard to case on
+/// SQLite, and on the MySQL family as `lower_case_table_names` says. One
+/// catalog query, allowed inside a transaction.
+///
+/// \param schema the schema to look in, MySQL and MariaDB only. Empty is the
+///        session's own; a connection with no default schema needs one named.
+/// \throws schema_error for a schema on SQLite, or for none on a MySQL-family
+///         connection that has no default schema.
+[[nodiscard]] bool table_exists(driver::Connection& connection, std::string_view table,
+                                std::string_view schema = {});
+
 /// The table holding Schemata's own bookkeeping.
 ///
 /// Excluded from every snapshot, so the differ never proposes dropping it.
 inline constexpr std::string_view meta_table = "__schemata_meta";
 
 /// Read the recorded model fingerprint, or an empty string when absent.
-[[nodiscard]] std::string recorded_fingerprint(driver::Connection& connection);
+///
+/// `schema` reads another schema's than the session's own, leaving the session
+/// where it was.
+[[nodiscard]] std::string recorded_fingerprint(driver::Connection& connection,
+                                               std::string_view    schema = {});
 
 } // namespace schemata
