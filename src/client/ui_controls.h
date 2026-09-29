@@ -15,15 +15,11 @@ namespace hb::client
 	class font;
 	class sprite;
 
-	// Reusable interactive controls for the dialog system. Each composes the baked UI-kit slices (never
-	// slicing in code) and is fed window events by its owner. They hold their own small state (value,
-	// scroll, open) but no layout authority - the owning dialog positions them each frame.
+	// Reusable dialog controls built from the baked UI-kit slices. Each holds its own small state; the
+	// owning dialog positions it each frame and feeds it events.
 
-	// A vertically scrolling viewport. Clips content taller than its on-screen rect and draws the baked
-	// 9-patch scrollbar (rail + thumb) in a gutter on the right. The owner: sets the viewport rect and the
-	// total content height, draws content between begin()/end() shifted up by scroll_offset(), and forwards
-	// events to handle_event (wheel scrolls when the cursor is over the viewport, the thumb drags, a rail
-	// click pages).
+	// A vertically scrolling viewport with the baked 9-patch scrollbar in a right-hand gutter. The owner
+	// draws content between begin()/end(), shifted up by scroll_offset(), and forwards events.
 	class scroll_view
 	{
 	public:
@@ -66,9 +62,8 @@ namespace hb::client
 		bool m_thumb_hot = false;     // thumb hovered or being dragged (picks the active art)
 	};
 
-	// A row of bottom tabs (the baked 3-slice tab art in three states) that select among pages. Laid out
-	// left-to-right from an anchor; each tab is sized to its label. The selected index drives which page
-	// the owning dialog shows.
+	// A row of bottom tabs (the baked 3-slice tab art), each sized to its label, selecting the page the
+	// owning dialog shows.
 	class tab_strip
 	{
 	public:
@@ -80,9 +75,8 @@ namespace hb::client
 
 		// Measures + positions the tabs with their top-left at (left, top). Call when the dialog moves.
 		void layout(int left, int top, font& label_font, sprite& kit);
-		// One tab's laid-out hit rect (empty before the first layout, or for an index out of range), and its
-		// label. For a caller that must REPORT the strip rather than draw it - the agent bridge's widget
-		// discovery, which hands back the rects the strip already hit-tests against.
+		// One tab's laid-out hit rect (empty before layout or out of range) and label, for a caller that
+		// reports the strip rather than draws it (the agent bridge's widget discovery).
 		[[nodiscard]] rect rect_at(std::size_t index) const
 		{
 			return index < m_rects.size() ? m_rects[index] : rect{};
@@ -94,9 +88,8 @@ namespace hb::client
 		[[nodiscard]] int height() const { return m_height; }
 		[[nodiscard]] int total_width() const { return m_total_width; }
 
-		// The width a strip of these labels WOULD take, without needing a laid-out strip. A tabbed window
-		// sizes its panel from this in its constructor, so the panel is wide enough to seat its own tabs
-		// instead of hardcoding a width that stops fitting the moment a tab is added or a label changes.
+		// The width a strip of these labels WOULD take, so a tabbed window sizes its panel to seat its tabs
+		// rather than hardcoding a width.
 		[[nodiscard]] static int measure_total_width(const std::vector<std::string>& labels,
 		                                             font& label_font, sprite& kit);
 
@@ -113,10 +106,8 @@ namespace hb::client
 		int m_total_width = 0;
 	};
 
-	// A real dropdown: a closed value box (current value + a caret) that opens a list of options below it.
-	// The popup list draws UNCLIPPED above other content, so the owner draws render_closed() inline with its
-	// content but calls render_popup() last, and routes events to handle_event() (which handles the open
-	// popup first). One selected option; closing on a pick or an outside click.
+	// A dropdown: a closed value box that opens an option list below it. The popup draws unclipped, so the
+	// owner calls render_popup() last. Closes on a pick or an outside click.
 	class dropdown
 	{
 	public:
@@ -126,20 +117,17 @@ namespace hb::client
 		[[nodiscard]] std::string_view selected_text() const;
 		[[nodiscard]] bool is_open() const { return m_open; }
 		void close() { m_open = false; }
-		// true when (x,y) is over the closed value box or, while open, over the popup list - i.e. a click this
-		// dropdown would handle. Lets the owner keep ONE dropdown open by closing the others a click is not on.
+		// Whether a click at (x, y) is this dropdown's, so the owner can keep only ONE dropdown open.
 		[[nodiscard]] bool captures_point(int x, int y) const
 		{
 			return m_box.contains(x, y) || (m_open && popup_rect().contains(x, y));
 		}
 
-		// a disabled dropdown renders grayed (no caret) and ignores clicks - for an option that does not apply
-		// in the current state (e.g. the resolution while in fullscreen).
+		// a disabled dropdown renders grayed and ignores clicks (e.g. the resolution while in fullscreen)
 		void set_enabled(bool on);
 		[[nodiscard]] bool enabled() const { return m_enabled; }
 
-		// how many options the open list shows at once before it scrolls (the rest reached by wheel / the thumb).
-		// Default shows them all (up to a sane cap); set this for a long list that should stay compact.
+		// how many options the open list shows before it scrolls; default all, up to default_max_visible
 		void set_visible_count(int rows);
 
 		void set_bounds(const rect& box) { m_box = box; } // the closed value box
@@ -158,20 +146,20 @@ namespace hb::client
 		[[nodiscard]] int visible_rows() const; // how many options the open popup shows at once (the rest scroll)
 		[[nodiscard]] int max_scroll() const;    // the largest valid m_scroll for the current option count
 
+		static constexpr int default_max_visible = 14; // a long list's cap before scrolling
+
 		std::vector<std::string> m_options;
 		int m_selected = 0;
 		rect m_box{};
 		bool m_open = false;
 		bool m_enabled = true;
 		int m_hover = -1;
-		int m_scroll = 0;       // first visible option index when the list is taller than visible_rows()
-		int m_max_visible = 14; // max options shown at once before scrolling (set_visible_count overrides)
+		int m_scroll = 0;                        // first visible option when the list scrolls
+		int m_max_visible = default_max_visible; // set_visible_count overrides
 	};
 
-	// A horizontal value slider built from the baked 9-slice scrollbar art: a stretchable rail with a
-	// draggable thumb, and the current value shown as a percentage on the right. It snaps to discrete steps
-	// (min..max by step) so it carries the same preset values the old dropdown did, but reads as a track. The
-	// owner sets the bounds (track + readout area) and routes events; handle_event drags/clicks the thumb.
+	// A horizontal slider from the baked 9-slice scrollbar art, snapping to min..max by step, with the
+	// value shown as a percentage on the right. The owner sets the bounds and routes events.
 	class slider
 	{
 	public:
@@ -211,19 +199,13 @@ namespace hb::client
 		void set_value(bool on) { m_value = on; }
 		[[nodiscard]] bool value() const { return m_value; }
 		void set_bounds(const rect& row) { m_row = row; } // the clickable row (box + label)
-		// Where the row currently is - the counterpart to set_bounds, matching what slider and dropdown
-		// already expose. For a caller that has to REPORT a control's rect rather than place it (the agent
-		// bridge's widget discovery).
+		// The row's rect, for a caller that reports the control rather than places it (widget discovery).
 		[[nodiscard]] const rect& bounds() const { return m_row; }
-		// Draw the checkbox at the row's RIGHT edge with the label left, instead of the default
-		// box-then-label reading order. For a settings list, where every control shares one right margin so
-		// the eye runs down a single column - a left-hand checkbox would be the one thing breaking it.
-		// The clickable area is the whole row either way.
+		// Puts the checkbox at the row's RIGHT edge, label left, so a settings list keeps one right margin.
+		// The whole row stays clickable.
 		void set_box_on_right(bool on) { m_box_right = on; }
 
-		// `label_color` defaults to the pale panel ink the toggles have always used; a caller passes its
-		// own when the toggle sits in a list whose other rows label differently (the settings pages use
-		// the same gold as their dropdown and slider rows, so a checkbox row does not read as special).
+		// `label_color` defaults to the pale panel ink; a list whose other rows label in gold passes that.
 		void render(renderer& target, sprite& kit, font& label_font, std::string_view label,
 		            const color& label_color = ui_colors::panel_body) const;
 		// A left click on the row flips the value. Returns consumed; sets `changed` when it flipped.

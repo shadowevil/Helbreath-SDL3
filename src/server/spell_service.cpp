@@ -41,163 +41,179 @@ namespace hb::server
 	// Boot validator for one outcome row; see spell_service.h for why it is public static.
 	std::string_view spell_service::outcome_fault(const spell_outcome_def& outcome)
 	{
-		namespace game = hb::shared::game;
-
 		switch (static_cast<game::outcome_kind>(outcome.kind))
 		{
 		case game::outcome_kind::none:
-			// Conditional on whether the row still draws (plans/spells.md 4.50 item 4, Celebrating Light) - see
-			// spell_service.h's cosmetic_outcome_draws. Do not re-tighten to the old unconditional refusal.
-			if (!cosmetic_outcome_draws(outcome.beat_mode))
-			{
-				return "kind 'none' with emits_beats 0 applies nothing and draws nothing";
-			}
-			return {};
+			return cosmetic_outcome_fault(outcome);
 		case game::outcome_kind::damage:
 		case game::outcome_kind::heal:
-			if (outcome.magnitude_max <= 0)
-			{
-				return "a damage/heal outcome with no magnitude";
-			}
-			return {};
+			return magnitude_fault(outcome, "a damage/heal outcome with no magnitude");
 		case game::outcome_kind::apply_status:
-			if (outcome.status_effect_id == 0)
-			{
-				return "apply_status without a status_effect_id";
-			}
-			// 0 means indefinite (user, 2026-09-08, Invisibility; plans/spells.md 4.62/2800-2820); only a
-			// negative duration is refused as nonsense. This validator cannot check that something else (a
-			// break column, a remove_status outcome, or logout) will end an indefinite status - it only refuses
-			// the shape, never the meaning.
-			if (outcome.duration_ms < 0)
-			{
-				return "apply_status with a negative duration_ms (0 means indefinite; below 0 means nothing)";
-			}
-			return {};
+			return apply_status_fault(outcome);
 		case game::outcome_kind::remove_status:
-			if (outcome.status_effect_id == 0)
-			{
-				return "remove_status without a status_effect_id";
-			}
-			return {};
+			return outcome.status_effect_id == 0 ? std::string_view("remove_status without a status_effect_id")
+			                                     : std::string_view();
 		case game::outcome_kind::restore_pool:
 		case game::outcome_kind::drain_pool:
-			// The pool selector is mandatory for these two - a row left at the column default would move
-			// nothing at cast time while looking authored.
-			switch (static_cast<game::stat_pool>(outcome.pool))
-			{
-			case game::stat_pool::none:
-				return "restore_pool/drain_pool without a pool (spell_outcomes.pool is still 0)";
-			case game::stat_pool::hp:
-				// hp is restore-only (plans/spells.md 4.50 item 5): a restore is a deliberate redundancy
-				// against outcome_kind::heal, but a drain IS damage and belongs on that path (mitigation,
-				// the brand, experience, the kill) - refused here rather than repaired.
-				if (static_cast<game::outcome_kind>(outcome.kind) == game::outcome_kind::drain_pool)
-				{
-					return "drain_pool on the hp pool is DAMAGE - author it as outcome_kind::damage, which "
-					       "carries mitigation, the brand, experience and the kill path";
-				}
-				break;
-			case game::stat_pool::mp:
-			case game::stat_pool::sp:
-				break;
-			default:
-				return "restore_pool/drain_pool names an unknown pool code";
-			}
-			if (outcome.magnitude_max <= 0)
-			{
-				return "a restore_pool/drain_pool outcome with no magnitude";
-			}
-			return {};
+			return pool_outcome_fault(outcome);
 		case game::outcome_kind::create_item:
-			if (outcome.item_id == 0)
-			{
-				return "create_item without an item_id";
-			}
-			if (outcome.quantity <= 0)
-			{
-				return "create_item without a quantity";
-			}
-			return {};
+			return create_item_fault(outcome);
 		case game::outcome_kind::summon:
-			if (outcome.creature_id == 0)
-			{
-				return "summon without a creature_id";
-			}
-			return {};
+			return outcome.creature_id == 0 ? std::string_view("summon without a creature_id") : std::string_view();
 		case game::outcome_kind::steal_ground_item:
 			// Nothing on the row to get wrong (Possession #26): it takes whatever is on top of the tile, and
 			// its only column is the target. chance_pct is never read here either - a stray value costs nothing.
 			return {};
 		case game::outcome_kind::damage_durability:
-			// Both numbers are mandatory - either missing wears nothing off (bug 0018's silent-nothing shape).
-			if (outcome.magnitude_max <= 0)
-			{
-				return "damage_durability with no magnitude - it is the PERCENT OF MAXIMUM durability taken "
-				       "off each piece, so a row without one wears nothing";
-			}
-			if (outcome.quantity <= 0)
-			{
-				return "damage_durability without a quantity - it is HOW MANY worn pieces are picked, so a "
-				       "row without one shatters nothing";
-			}
-			return {};
+			return damage_durability_fault(outcome);
 		case game::outcome_kind::satiate_hunger:
 			return "satiate_hunger is an ITEM outcome - no spell feeds you";
 		case game::outcome_kind::place_field:
-			// Half of the field gate (ground_fields.md 7/9; hard rule 9: invalid data is logged and disabled,
-			// never silently accepted) - everything answerable from the row alone. The other half, that the
-			// referenced payload set exists and uses a target a field can honour, runs as a second pass once
-			// outcomes_by_set is built. All four checks are mandatory: each alone leaves a field that looks
-			// authored but does nothing.
-			if (!is_known_field_shape(outcome.field_shape))
-			{
-				return "place_field names an unknown field_shape (1 = rect, 2 = wall)";
-			}
-			if (outcome.field_shape == field_shape_none)
-			{
-				return "place_field with field_shape 0 - it would place no cells at all";
-			}
-			if (outcome.field_width <= 0)
-			{
-				return "place_field with no field_width (it is a FULL tile count, not a half-extent)";
-			}
-			if (outcome.field_shape == field_shape_rect && outcome.field_height <= 0)
-			{
-				return "place_field rect with no field_height (a wall leaves it unread; a rect may not)";
-			}
-			if (outcome.duration_ms <= 0)
-			{
-				return "place_field without a duration_ms - the field's LIFETIME lives on this row, never on "
-				       "spells.duration_ms (retired by world.db 0093)";
-			}
-			if (outcome.tick_ms <= 0)
-			{
-				return "place_field without a tick_ms - a field that never ticks harms nobody";
-			}
-			if (outcome.field_outcome_set_id == 0)
-			{
-				return "place_field without a field_outcome_set_id - nothing to apply at its cells";
-			}
-			return {};
+			return place_field_fault(outcome);
 		case game::outcome_kind::teleport:
 			// Nothing to check on the row - Recall (#12) derives its destination from the subject's faction
 			// rather than authoring one (plans/spells.md 4.50 item 6).
 			return {};
 		case game::outcome_kind::resurrect:
 		case game::outcome_kind::scan_vitals:
-			// Both read or restore state the row does not parameterize: a resurrection's hp share is a server
-			// rule and a scan returns whatever the target happens to have. `chance_pct` is the only column
-			// either one reads and it defaults to a legal 100, so there is no shape a row can get wrong.
+			// Both restore or scan state the row does not parameterize;
+			// chance_pct defaults to a legal 100, so no shape can be wrong.
 			return {};
 		default:
 			return "unknown outcome kind";
 		}
 	}
 
-	// Declared in spell_service.h, which carries the full note on why a field payload row cannot use every
-	// cast-row shape (no caster/named target to anchor against, and create_item/place_field/... would run
-	// every field tick rather than once per cast).
+	std::string_view spell_service::cosmetic_outcome_fault(const spell_outcome_def& outcome)
+	{
+		// Conditional on whether the row still draws (plans/spells.md 4.50 item 4, Celebrating Light) - see
+		// spell_service.h's cosmetic_outcome_draws. Do not re-tighten to the old unconditional refusal.
+		if (!cosmetic_outcome_draws(outcome.beat_mode))
+		{
+			return "kind 'none' with emits_beats 0 applies nothing and draws nothing";
+		}
+		return {};
+	}
+
+	std::string_view spell_service::magnitude_fault(const spell_outcome_def& outcome, std::string_view fault)
+	{
+		if (outcome.magnitude_max <= 0)
+		{
+			return fault;
+		}
+		return {};
+	}
+
+	std::string_view spell_service::apply_status_fault(const spell_outcome_def& outcome)
+	{
+		if (outcome.status_effect_id == 0)
+		{
+			return "apply_status without a status_effect_id";
+		}
+		// 0 means indefinite (Invisibility, 4.62); only a negative
+		// duration is refused. The shape is checked, not what ends it.
+		if (outcome.duration_ms < 0)
+		{
+			return "apply_status with a negative duration_ms (0 means indefinite; below 0 means nothing)";
+		}
+		return {};
+	}
+
+	std::string_view spell_service::pool_outcome_fault(const spell_outcome_def& outcome)
+	{
+		// The pool selector is mandatory for these two - a row left at the column default would move
+		// nothing at cast time while looking authored.
+		switch (static_cast<game::stat_pool>(outcome.pool))
+		{
+		case game::stat_pool::none:
+			return "restore_pool/drain_pool without a pool (spell_outcomes.pool is still 0)";
+		case game::stat_pool::hp:
+			return hp_pool_fault(outcome);
+		case game::stat_pool::mp:
+		case game::stat_pool::sp:
+			return magnitude_fault(outcome, "a restore_pool/drain_pool outcome with no magnitude");
+		default:
+			return "restore_pool/drain_pool names an unknown pool code";
+		}
+	}
+
+	std::string_view spell_service::hp_pool_fault(const spell_outcome_def& outcome)
+	{
+		// hp is restore-only (4.50 item 5): a drain is damage and belongs on the damage path, so it is refused here.
+		if (static_cast<game::outcome_kind>(outcome.kind) == game::outcome_kind::drain_pool)
+		{
+			return "drain_pool on the hp pool is DAMAGE - author it as outcome_kind::damage, which "
+			       "carries mitigation, the brand, experience and the kill path";
+		}
+		return magnitude_fault(outcome, "a restore_pool/drain_pool outcome with no magnitude");
+	}
+
+	std::string_view spell_service::create_item_fault(const spell_outcome_def& outcome)
+	{
+		if (outcome.item_id == 0)
+		{
+			return "create_item without an item_id";
+		}
+		if (outcome.quantity <= 0)
+		{
+			return "create_item without a quantity";
+		}
+		return {};
+	}
+
+	std::string_view spell_service::damage_durability_fault(const spell_outcome_def& outcome)
+	{
+		// Both numbers are mandatory - either missing wears nothing off (bug 0018's silent-nothing shape).
+		if (outcome.magnitude_max <= 0)
+		{
+			return "damage_durability with no magnitude - it is the PERCENT OF MAXIMUM durability taken "
+			       "off each piece, so a row without one wears nothing";
+		}
+		if (outcome.quantity <= 0)
+		{
+			return "damage_durability without a quantity - it is HOW MANY worn pieces are picked, so a "
+			       "row without one shatters nothing";
+		}
+		return {};
+	}
+
+	std::string_view spell_service::place_field_fault(const spell_outcome_def& outcome)
+	{
+		// The row-only half of the field gate (hard rule 9: invalid data
+		// is logged and disabled); the payload-set half runs later.
+		if (!is_known_field_shape(static_cast<int>(outcome.field_shape)))
+		{
+			return unknown_field_shape_fault;
+		}
+		if (outcome.field_shape == ground_field_shape::none)
+		{
+			return "place_field with field_shape 0 - it would place no cells at all";
+		}
+		if (outcome.field_width <= 0)
+		{
+			return "place_field with no field_width (it is a FULL tile count, not a half-extent)";
+		}
+		if (outcome.field_shape == ground_field_shape::rect && outcome.field_height <= 0)
+		{
+			return "place_field rect with no field_height (a wall leaves it unread; a rect may not)";
+		}
+		if (outcome.duration_ms <= 0)
+		{
+			return "place_field without a duration_ms - the field's LIFETIME lives on this row, never on "
+			       "spells.duration_ms (retired by world.db 0093)";
+		}
+		if (outcome.tick_ms <= 0)
+		{
+			return "place_field without a tick_ms - a field that never ticks harms nobody";
+		}
+		if (outcome.field_outcome_set_id == 0)
+		{
+			return "place_field without a field_outcome_set_id - nothing to apply at its cells";
+		}
+		return {};
+	}
+
+	// A field payload row has no caster or named target and runs every tick, so one-shot cast-row shapes are refused.
 	std::string_view spell_service::field_payload_fault(const spell_outcome_def& outcome)
 	{
 		switch (static_cast<game::outcome_target>(outcome.target))
@@ -249,21 +265,16 @@ namespace hb::server
 		m_statuses.clear();
 		m_outcome_sets.clear();
 
-		// Status catalog first, so an outcome's status reference resolves. SELECT * rather than named columns:
-		// naming a column a not-yet-migrated world.db lacks would fail the whole statement. That tolerance means
-		// an absent column reads as a zero, so presence is checked explicitly below and named in a boot warning
-		// (bug 0018's silent-nothing shape - "every shield grants +0 defence").
+		// Status catalog first so outcome references resolve. SELECT * tolerates unmigrated columns, so presence is
+		// checked and named in a boot warning (bug 0018: an absent column reads 0).
 		bool status_columns_checked = false;
 		for (const hb::shared::db::row& record : world.select("status_effects", {}, {}))
 		{
 			if (!status_columns_checked)
 			{
 				status_columns_checked = true;
-				// `protection` is not in this list - it moved to status_effect_damage_modifiers, checked where
-				// that table is read. `disguises_factions` / `masks_identity` are, even though only the client
-				// acts on them (through the status cache row), because this is the only check that would catch
-				// a world.db missing that migration. `cast_success_modifier_pct` is deliberately absent: world.db
-				// 0106 removed its last consumer, so warning about it would train the eye to skip real warnings.
+				// Absent from this list on purpose: `protection` (own table)
+				// and `cast_success_modifier_pct` (no consumer since 0106).
 				for (const std::string_view column :
 				     {"defense_bonus", "display_id", "speed_modifier_factor", "breaks_on_damage",
 				      "jumbles_chat", "hides_from_enemies", "inverts_movement", "disguises_factions",
@@ -285,11 +296,8 @@ namespace hb::server
 						             column);
 					}
 				}
-				// --- persists_through_death: AN ERROR, NOT A WARNING (world.db 0116; spells.md 4.79) ---
-				//
-				// An error, not a warning (world.db 0116; plans/spells.md 4.79): absence degrades to the ruling
-				// itself - death clears every status - so nothing breaks, but a server newer than its data still
-				// should not run.
+				// persists_through_death (world.db 0116; 4.79) is an error,
+				// not a warning: a server newer than its data must not run.
 				if (record.find("persists_through_death") == record.end())
 				{
 					int schema = 0;
@@ -337,17 +345,13 @@ namespace hb::server
 			// world.db 0116 (plans/spells.md 4.79). Absent = 0 = does not persist, the ruling itself; the
 			// first-row check above already logged that as an error.
 			status.persists_through_death = cell_int(record, "persists_through_death") != 0;
-			// world.db 0101, the system-spell columns (plans/spells.md 4.50 items 20/22/27). Every default is
-			// the pre-migration behaviour, and cell_int on an absent column already yields that neutral 0.
-			// `cast_success_modifier_pct` was the fourth and is deliberately not read. world.db 0106 left it
-			// with no author (see status_effect_definition for the whole argument); the column stays in the
-			// schema as a future capability and every consumer of it was removed with 0106.
+			// world.db 0101 system-spell columns (4.50): defaults are the pre-migration behaviour;
+			// cast_success_modifier_pct is deliberately not read (no author since 0106).
 			status.jumbles_chat = cell_int(record, "jumbles_chat") != 0;
 			status.hides_from_enemies = cell_int(record, "hides_from_enemies") != 0;
 			status.inverts_movement = cell_int(record, "inverts_movement") != 0;
-			// A factor's safe value is 1.0, but an absent column reads as 0.0 (infinite action time for speed,
-			// "deals nothing" for damage) - so presence is tested and a missing column repairs to normal rather
-			// than being trusted (see hb::shared::game::speed_modifier_factor_normal).
+			// A factor's safe value is 1.0 but an absent column reads 0.0,
+			// so presence is tested and a missing column repairs to normal.
 			const auto factor_or_normal = [&record](std::string_view column, double normal) -> double
 			{
 				return record.find(std::string(column)) != record.end() ? cell_real(record, column) : normal;
@@ -373,10 +377,8 @@ namespace hb::server
 			m_statuses.emplace(status.id, std::move(status));
 		}
 
-		// Per-aspect damage modifiers (world.db 0078's status_effect_damage_modifiers), a child table so a new
-		// element costs an enum value and a seed row rather than a column (shared/game/damage.h). Read after
-		// the statuses since each row attaches to one. Tolerant of the table not existing: a pre-0078 world.db
-		// then yields no rows and every status keeps "no protection", never "everything is immune".
+		// Per-aspect damage modifiers (world.db 0078): a child table read after the statuses; a pre-0078 database
+		// yields no rows, so every status keeps "no protection".
 		std::size_t dropped_modifiers = 0;
 		for (const hb::shared::db::row& record : world.select("status_effect_damage_modifiers", {}, {}))
 		{
@@ -398,9 +400,8 @@ namespace hb::server
 				continue;
 			}
 			modifier.aspect = static_cast<game::damage_type>(aspect);
-			// Kept and named rather than dropped (world.db 0112; plans/spells.md 4.73b): no hit carries a
-			// retired type any more, so the row is inert, but 0112 refuses to migrate while one exists - this
-			// can only fire on a database hand-edited afterwards.
+			// Kept and named, not dropped (world.db 0112): a retired type
+			// is inert, so this only fires on a hand-edited database.
 			if (game::is_retired_damage_type(modifier.aspect))
 			{
 				log::warning("spells: status '{}' (id {}) authors a damage modifier on retired damage type {} - no hit "
@@ -444,17 +445,15 @@ namespace hb::server
 			             dropped_modifiers);
 		}
 
-		// the outcome rows, grouped by set. Sorted by (ordinal, id) so the apply ORDER is deterministic and
-		// matches the order a reader of the table sees - the ordinal is not unique (rows in one roll_group
-		// deliberately share one), so the id is the tie-break.
+		// Outcome rows grouped by set, sorted by (ordinal, id) so
+		// the apply order is deterministic; ordinal is not unique.
 		std::map<int, std::vector<spell_outcome_def>> outcomes_by_set;
 		std::size_t dropped_outcomes = 0;
 		bool outcome_columns_checked = false;
 		for (const hb::shared::db::row& record : world.select("spell_outcomes", {}, {}))
 		{
-			// Presence, not value (SELECT * - an unmigrated column is simply absent and cell_int reads 0), each
-			// checked and named separately below since a missing column's symptom differs and would otherwise
-			// be diagnosed as one fault. Checked on the first row only.
+			// Column presence is checked, not value (SELECT * yields absent
+			// columns as 0), once on the first row, each named apart.
 			if (!outcome_columns_checked)
 			{
 				outcome_columns_checked = true;
@@ -522,26 +521,26 @@ namespace hb::server
 			outcome.creature_id = static_cast<int>(cell_int(record, "creature_id"));           // NULL reads as 0
 			outcome.quantity = std::max(1, static_cast<int>(cell_int(record, "quantity")));
 			outcome.grants_experience = cell_int(record, "grants_experience") != 0;
-			// Absent reads as drawn per tile, the noisy side of the fault (migration 0063/0069; plans/spells.md
-			// 4.42). An unknown value is repaired to per_tile rather than trusted, since the mode set is closed
-			// and falling through would make the outcome invisible - the one failure 4.42 exists to avoid.
+			// Absent reads as per-tile drawing (0063/0069; 4.42); an unknown
+			// mode is repaired to per_tile so no outcome goes invisible.
 			const bool has_beat_mode = record.find("emits_beats") != record.end();
-			const int authored_beat_mode =
-				has_beat_mode ? static_cast<int>(cell_int(record, "emits_beats")) : beat_mode_per_tile;
-			outcome.beat_mode = is_known_beat_mode(authored_beat_mode) ? authored_beat_mode : beat_mode_per_tile;
-			if (outcome.beat_mode != authored_beat_mode)
+			const int authored_beat_mode = has_beat_mode ? static_cast<int>(cell_int(record, "emits_beats"))
+			                                             : static_cast<int>(beat_draw_mode::per_tile);
+			outcome.beat_mode = is_known_beat_mode(authored_beat_mode) ? static_cast<beat_draw_mode>(authored_beat_mode)
+			                                                           : beat_draw_mode::per_tile;
+			if (static_cast<int>(outcome.beat_mode) != authored_beat_mode)
 			{
 				log::warning("spells: outcome {} authors emits_beats {} which is not a known beat mode "
 				             "({} = none, {} = per tile, {} = one beat at the aim, {} = direct tiles only) - "
 				             "drawn per tile (.claude/design/plans/spells.md 4.42)",
-				             outcome.id, authored_beat_mode, beat_mode_none, beat_mode_per_tile,
-				             beat_mode_single_at_aim, beat_mode_direct_only);
+				             outcome.id, authored_beat_mode, static_cast<int>(beat_draw_mode::none),
+				             static_cast<int>(beat_draw_mode::per_tile),
+				             static_cast<int>(beat_draw_mode::single_at_aim),
+				             static_cast<int>(beat_draw_mode::direct_only));
 			}
 
-			// Multi-strike (migration 0072; plans/spells.md 4.48). Absent scatter_radius reads as the fallback
-			// zero directly; strike_count floors at 1 either way, since 0 strikes is not a resolver behaviour.
-			// The ceiling is said out loud: the schema's CHECK is a lower bound only, so an authored 10000 is
-			// legal SQL but would schedule far more than the wire's max_strike_count can draw.
+			// Multi-strike (0072; 4.48): strike_count floors at 1 and
+			// is capped, since the schema CHECK is only a lower bound.
 			const bool has_strike_count = record.find("strike_count") != record.end();
 			const int authored_strike_count =
 				has_strike_count ? static_cast<int>(cell_int(record, "strike_count")) : strike_count_single;
@@ -553,14 +552,11 @@ namespace hb::server
 				             "cannot be drawn however it resolves (.claude/design/plans/spells.md 4.48)",
 				             outcome.id, authored_strike_count, outcome.strike_count, max_strike_count);
 			}
-			// No upper clamp, deliberately: unlike strike_count, a wide scatter multiplies no list and its
-			// strikes are bounds-checked against the map like any other tile, so it degrades to "most strikes
-			// fell off the map" rather than a runaway cost.
+			// No upper clamp on scatter: it multiplies no list and
+			// off-map strikes are bounds-checked, so it cannot run away.
 			outcome.scatter_radius =
 				std::max(scatter_radius_none, static_cast<int>(cell_int(record, "scatter_radius")));
-			// Absent reads as the fallback 0, same coincidence as scatter_radius. Clamped to the wire's ceiling
-			// like beat_step_ms - the resolver also clamps the SUM, since a legal step can overflow once
-			// multiplied by the strike index.
+			// Absent reads as 0. Clamped to the wire's ceiling like beat_step_ms; the resolver also clamps the SUM.
 			const int authored_strike_step_ms = static_cast<int>(cell_int(record, "strike_step_ms"));
 			outcome.strike_step_ms = std::clamp(authored_strike_step_ms, strike_step_none_ms, max_beat_offset_ms);
 			if (authored_strike_step_ms != outcome.strike_step_ms)
@@ -586,9 +582,8 @@ namespace hb::server
 				// The hit cap stays: a corridor is one strike and the cap binds there like anywhere else.
 				outcome.strike_step_ms = strike_step_none_ms;
 			}
-			// A radius costs (2r+1)^2 tiles once on an area row, but at EVERY step on a corridor, and the
-			// schema's only bound is radius >= 0 - so this is where an extra digit becomes a world loop that
-			// never returns. Clamped rather than dropped.
+			// A corridor pays (2r+1)^2 tiles at every step and the
+			// schema bounds only radius >= 0, so the radius is clamped.
 			if (outcome.target == static_cast<int>(game::outcome_target::line_caster_to_target))
 			{
 				const int authored_line_splash = outcome.radius;
@@ -603,10 +598,8 @@ namespace hb::server
 				}
 			}
 
-			// Needs a presence test (migration 0084) because 0 is a legitimate authored value here ("impact
-			// tile only") - trusting cell_int on an unmigrated world.db would silently strip every splash. The
-			// fallback is 100, the identity, and the result is clamped since a percentage outside 0..100
-			// either inverts the splash rule or heals.
+			// Presence-tested (0084) because 0 is a legal authored value;
+			// the fallback is 100 and the result is clamped to 0..100.
 			const bool has_splash_damage_pct = record.find("splash_damage_pct") != record.end();
 			const int authored_splash_damage_pct =
 				has_splash_damage_pct ? static_cast<int>(cell_int(record, "splash_damage_pct"))
@@ -622,20 +615,21 @@ namespace hb::server
 				             splash_damage_pct_none, splash_damage_pct_full);
 			}
 
-			// Persistent ground fields (migration 0093; ground_fields.md 7): read unclamped and floored at 0
-			// only. The bound that matters is on the cell PRODUCT, enforced at placement where a truncation can
-			// be described; field_shape itself is not repaired here since guessing a shape lays real hazard
-			// cells nobody authored - an unknown one is dropped by the validator below instead.
-			outcome.field_shape = static_cast<int>(cell_int(record, "field_shape"));
+			// Ground fields (0093; ground_fields.md 7): floored at 0 only; the cell-product bound is enforced at
+			// placement. An unknown field_shape is dropped by the validator below, never guessed.
+			const int authored_field_shape = static_cast<int>(cell_int(record, "field_shape"));
+			const bool field_shape_known = is_known_field_shape(authored_field_shape);
+			outcome.field_shape =
+				field_shape_known ? static_cast<ground_field_shape>(authored_field_shape) : ground_field_shape::none;
 			outcome.field_width = std::max(0, static_cast<int>(cell_int(record, "field_width")));
 			outcome.field_height = std::max(0, static_cast<int>(cell_int(record, "field_height")));
 			outcome.field_group = std::max(0, static_cast<int>(cell_int(record, "field_group")));
 			// NULL reads as 0, which is the "no payload set" the validator refuses on a place_field row.
 			outcome.field_outcome_set_id = static_cast<int>(cell_int(record, "field_outcome_set_id"));
-			if (outcome.field_shape != field_shape_none)
+			if (authored_field_shape != static_cast<int>(ground_field_shape::none))
 			{
 				// A wall is a line (width alone); a rect is the product - computed the way the placer does.
-				const int authored_cells = outcome.field_shape == field_shape_wall
+				const int authored_cells = outcome.field_shape == ground_field_shape::wall
 				                               ? outcome.field_width
 				                               : outcome.field_width * outcome.field_height;
 				if (authored_cells > max_field_cells)
@@ -644,12 +638,15 @@ namespace hb::server
 					             "so the field will be TRUNCATED to the first {} tiles it reaches and will not "
 					             "be the shape this row describes. Every cell is its own wire message "
 					             "(.claude/design/plans/ground_fields.md 9)",
-					             outcome.id, outcome.field_shape == field_shape_wall ? "wall" : "rect",
+					             outcome.id, outcome.field_shape == ground_field_shape::wall ? "wall" : "rect",
 					             authored_cells, max_field_cells, max_field_cells);
 				}
 			}
 
-			const std::string_view fault = outcome_fault(outcome);
+			// An unknown stored shape cannot reach the enum, so a place_field row carrying one is refused here.
+			const bool unknown_placement_shape =
+				!field_shape_known && static_cast<game::outcome_kind>(outcome.kind) == game::outcome_kind::place_field;
+			const std::string_view fault = unknown_placement_shape ? unknown_field_shape_fault : outcome_fault(outcome);
 			if (!fault.empty())
 			{
 				log::warning("spells: outcome {} (set {}, ordinal {}) dropped - {}", outcome.id,
@@ -666,11 +663,8 @@ namespace hb::server
 			}
 			outcomes_by_set[static_cast<int>(cell_int(record, "set_id"))].push_back(std::move(outcome));
 		}
-		// Field gate's second half: does each place_field row's payload set hold up? A separate pass because
-		// it is cross-set - outcome_fault() cannot see whether the named set exists until every set is read.
-		// The placement row is dropped, not the payload (the payload rows may be a legal set elsewhere).
-		// Read-only first, then erase: a place_field row naming its own set as payload would have the
-		// predicate reading the very vector remove_if is shuffling if done in one pass.
+		// Field gate's second half, cross-set so a separate pass: an invalid place_field row is dropped, not its
+		// payload. Read-only first, then erase, so a self-referencing set is never read mid-remove_if.
 		{
 			std::unordered_set<int> drop_ids;
 			for (const auto& [set_id, list] : outcomes_by_set)
@@ -722,9 +716,8 @@ namespace hb::server
 			{
 				return a.ordinal != b.ordinal ? a.ordinal < b.ordinal : a.id < b.id;
 			});
-			// The weighted pick-one checked as a GROUP, the one shape the row-at-a-time validator cannot see: a
-			// roll_group whose members all carry roll_weight 0 can never pick a winner. Rows are kept and the
-			// fault is named at boot instead, since dropping them would not make the spell work either.
+			// A roll_group whose members all weigh 0 can never pick a
+			// winner; rows are kept and the fault is named at boot.
 			std::map<int, int> group_weight;
 			for (const spell_outcome_def& outcome : list)
 			{
@@ -793,9 +786,8 @@ namespace hb::server
 			spell.learn_cost = static_cast<int>(cell_int(record, "learn_cost"));
 			spell.cast_ms = static_cast<int>(cell_int(record, "cast_ms"));
 			spell.cooldown_ms = static_cast<int>(cell_int(record, "cooldown_ms"));
-			// `spells.duration_ms` is not read - retired by world.db 0093 (spell_definition's comment says why).
-			// Beat ramp (migration 0066): absent falls back to the 1999 cadence rather than to 0, since 0 means
-			// "no ramp" here; a present value is clamped since the schema carries no upper-bound CHECK.
+			// spells.duration_ms is not read (retired by 0093). Beat ramp
+			// (0066): absent falls back to the 1999 cadence; clamped.
 			const bool has_beat_step = record.find("beat_step_ms") != record.end();
 			const int authored_beat_step_ms = has_beat_step
 				                                  ? static_cast<int>(cell_int(record, "beat_step_ms"))
@@ -809,9 +801,8 @@ namespace hb::server
 				             spell.spell_name, spell.id, authored_beat_step_ms, spell.beat_step_ms,
 				             max_beat_offset_ms);
 			}
-			// Floored at load to at least view range (plans/spells.md 822: seeded 9, floored to
-			// spell_view_range_tiles 13); cache_service.cpp floors the client's copy with the same constant so
-			// the gate and the book cannot disagree.
+			// Floored at load to view range (seeded 9, floored to 13);
+			// cache_service.cpp floors the client's copy the same way.
 			spell.cast_range_tiles = std::max(static_cast<int>(cell_int(record, "cast_range_tiles")),
 			                                  hb::shared::game::spell_view_range_tiles);
 			spell.area_x_tiles = static_cast<int>(cell_int(record, "area_x_tiles"));
@@ -833,11 +824,8 @@ namespace hb::server
 			spell.can_target_friendly = cell_int(record, "can_target_friendly") != 0;
 			spell.can_target_enemy = cell_int(record, "can_target_enemy") != 0;
 			spell.requires_wand = cell_int(record, "requires_wand") != 0;
-			// world.db 0081, AND THIS READ IS WHY THE COLUMN IS NO LONGER THE BUG 0018 PATTERN. It was
-			// migrated, seeded on eleven rows and shipped to nothing: the whole tree contained exactly one
-			// mention of it, a comment. An absent column reads 0 - REFUSED - which is both the column's own
-			// DEFAULT and the safe direction, so a world.db older than 0081 simply keeps the pre-0081 rule
-			// that every offensive spell is refused in a no-damage zone.
+			// world.db 0081: an absent column reads 0 (REFUSED), the
+			// column's default and the safe direction for an older database.
 			spell.castable_in_no_damage_zone = cell_int(record, "castable_in_no_damage_zone") != 0;
 
 			if (spell.spell_name.empty())
@@ -861,9 +849,7 @@ namespace hb::server
 			{
 				log::info("spells: '{}' (id {}) has no resolver yet - castable = no", spell.spell_name, spell.id);
 			}
-			// The authored zone-exemption flag can disagree with its outcomes (hard rule 9; plans/spells.md
-			// 4.57) - the loader says so and disables nothing, since the author may have meant it. "Damaging"
-			// covers a damage outcome and an apply_status rider ticking on an afflicting status (poison/burn).
+			// The zone-exemption flag can disagree with its outcomes (4.57); the loader says so and disables nothing.
 			if (spell.castable_in_no_damage_zone)
 			{
 				for (const spell_outcome_def& outcome : spell.outcomes)
@@ -890,9 +876,8 @@ namespace hb::server
 			m_spells.emplace(spell.id, std::move(spell));
 		}
 
-		// Damage-type model and every spell's hit set (world.db 0112; plans/spells.md 4.73b). Read after the
-		// spells since spell_aspects attaches to one. The forest is trusted only if it IS the 4.73b forest -
-		// gated on data (does `aspects` hold the hidden `elemental` group), not a schema number.
+		// Damage-type model and every spell's hit set (0112; 4.73b), read after the spells. Trusted only if `aspects`
+		// holds the hidden `elemental` group (gated on data, not a schema number).
 		std::size_t dropped_aspects = 0;
 		for (const hb::shared::db::row& record : world.select("aspects", {}, {}))
 		{
@@ -923,11 +908,8 @@ namespace hb::server
 
 		if (!m_damage_model_seeded)
 		{
-			// Below 0112, the forest is not read at all - on an 0111 database it would close Lightning Bolt to
-			// {electric, air} with no `magic` in it (the retired cast floor used to add it), leaving every spell
-			// unprotected with no symptom until a ward was measured. Instead every spell carries
-			// magic_pass_aspects(), which a ward keyed on either `magic` or `elemental` still catches. An
-			// error, not a warning: the server is newer than its data and every element-keyed rule is inert.
+			// Below 0112 the forest is not read: every spell carries magic_pass_aspects() instead. An error - the
+			// server is newer than its data and every element-keyed rule is inert.
 			int schema = 0;
 			for (const hb::shared::db::applied_migration& step : world.migration_history())
 			{
@@ -981,9 +963,8 @@ namespace hb::server
 				}
 			}
 
-			// The shape magic_pass_aspects()/melee_pass_aspects() assume, checked against the seeded rows: those
-			// two are code, used where no row is consulted (the status tick, the three melee sites), so a
-			// forest that re-parented `melee` or `elemental` would split data from what those hits carry.
+			// melee_pass_aspects()/magic_pass_aspects() are code, so the
+			// seeded forest is checked to still match their assumed shape.
 			const auto expect_parent = [&parent_of](game::damage_type type, game::damage_type parent)
 			{
 				const std::optional<int> found = parent_of(static_cast<int>(type));
@@ -1039,9 +1020,8 @@ namespace hb::server
 				{
 					for (const int aspect_id : declared->second)
 					{
-						// Each declaration judged on its own closure, so one bad row cannot poison a good one
-						// beside it. A non-element declaration (melee/arrow/physical) is refused: a spell never
-						// carries Physical (4.73b), and `physical` or `arrow` would misfire a melee-only ward.
+						// Each declaration is judged on its own closure; a
+						// non-element one (melee/arrow/physical) is refused (4.73b).
 						const game::aspect_set declared_closure = aspect_closure(m_aspects, {aspect_id});
 						if (!game::is_elemental_pass(declared_closure))
 						{
@@ -1070,9 +1050,8 @@ namespace hb::server
 				}
 				spell.aspects = carried; // computed once, here; no damage path walks a parent again
 
-				// A projection of the set, replacing the legacy column here rather than in the migration - the
-				// client gates its damage number on this, so re-pointing it in SQL would have been a client
-				// change shipped from the wrong side. Every spell_hit, field and cache row follow it.
+				// A projection of the set, replacing the legacy column here
+				// rather than in SQL, since the client gates its number on it.
 				const game::damage_element shown = game::display_element_of(carried);
 				std::size_t named_elements = 0;
 				for (const game::damage_type element : game::all_elements)
@@ -1236,22 +1215,22 @@ namespace hb::server
 		// Celebrating Light) must survive since it is the only shape that draws and applies nothing.
 		spell_outcome_def firework;
 		firework.kind = static_cast<int>(game::outcome_kind::none);
-		firework.beat_mode = beat_mode_single_at_aim;
+		firework.beat_mode = beat_draw_mode::single_at_aim;
 		check(sound(firework), "validator: a `none` outcome that draws one beat at the aim is legal");
-		firework.beat_mode = beat_mode_per_tile;
+		firework.beat_mode = beat_draw_mode::per_tile;
 		check(sound(firework), "validator: a `none` outcome that draws per tile is legal");
 
 		// A `none` row that draws nothing is still dropped - the relaxation is for the picture, not the kind.
 		spell_outcome_def inert;
 		inert.kind = static_cast<int>(game::outcome_kind::none);
-		inert.beat_mode = beat_mode_none;
+		inert.beat_mode = beat_draw_mode::none;
 		check(!sound(inert), "validator: a `none` outcome that draws nothing either is still dropped");
-		check(!cosmetic_outcome_draws(beat_mode_none) && cosmetic_outcome_draws(beat_mode_per_tile) &&
-		          cosmetic_outcome_draws(beat_mode_single_at_aim) &&
-		          cosmetic_outcome_draws(beat_mode_direct_only),
+		check(!cosmetic_outcome_draws(beat_draw_mode::none) && cosmetic_outcome_draws(beat_draw_mode::per_tile) &&
+		          cosmetic_outcome_draws(beat_draw_mode::single_at_aim) &&
+		          cosmetic_outcome_draws(beat_draw_mode::direct_only),
 		      "validator: `none` is legal exactly when its beat mode draws");
 		// `direct_only` draws despite its name reading like a restriction - pinned rather than left to luck.
-		firework.beat_mode = beat_mode_direct_only;
+		firework.beat_mode = beat_draw_mode::direct_only;
 		check(sound(firework), "validator: a `none` outcome that draws its direct tiles only is legal");
 
 		// The rest of the table, so a future edit to the `none` case cannot quietly loosen a neighbour. Each
@@ -1281,9 +1260,7 @@ namespace hb::server
 		restore.pool = static_cast<int>(game::stat_pool::mp);
 		check(sound(restore), "validator: restore_pool naming a pool is accepted");
 
-		// The hp asymmetry between the two pool kinds (plans/spells.md 4.50 item 5): restore-hp is a deliberate
-		// redundancy against heal, but drain-hp is damage and lacks that path. Pinned in all four directions so
-		// a symmetric over-tightening cannot delete the legal restore-hp authoring.
+		// hp asymmetry (4.50 item 5): restore-hp is legal, drain-hp is damage; pinned in all four directions.
 		spell_outcome_def drain;
 		drain.kind = static_cast<int>(game::outcome_kind::drain_pool);
 		drain.magnitude_max = 10;
@@ -1427,12 +1404,6 @@ namespace hb::server
 		      "damage model: a retired code declared against the 0112 forest is refused, not half-carried");
 
 		// --- THE DISPLAY PROJECTION ---
-		struct displayed_as
-		{
-			game::damage_type type;
-			game::damage_element element;
-			std::string_view what;
-		};
 		constexpr std::array<displayed_as, 5> displays = {{
 			{game::damage_type::magic, game::damage_element::magic, "damage model: Magic displays as code 0"},
 			{game::damage_type::earth, game::damage_element::earth, "damage model: Earth displays as code 1"},
@@ -1599,12 +1570,6 @@ namespace hb::server
 
 		// The contract, asked of the seeded forest by name - catches damage.h and world.db 0112 disagreeing,
 		// since a drifted enum would still compile and read every row through the wrong name.
-		struct contracted_node
-		{
-			game::damage_type type;
-			std::string_view name;
-			game::damage_type parent;
-		};
 		constexpr std::array<contracted_node, 9> contract = {{
 			{game::damage_type::earth, "earth", game::damage_type::elemental},
 			{game::damage_type::lightning, "lightning", game::damage_type::elemental},

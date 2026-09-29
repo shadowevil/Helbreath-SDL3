@@ -95,6 +95,8 @@ client request needs it, so one request's reply window buys two or three attempt
 as long as the request waited. Measurements and the stalls this replaced: `dev-changelog.md`, branch
 `dev-06-database-tooling`.
 
+The stall this replaced (server batch G4, 2026-09-28): the synchronous link blocked the login loop for 4.03 s behind ONE character delete. `world_link::poll` now advances a background connect and routes replies, while callers (`service_enter_game_requests` / `service_delete_requests`) hold their own deadlines. `pending_replies` is socket-free, and `accept_reply` only applies to a still-registered key with `take()` single-use, so a stale or duplicate reply cannot match; `self_test_async_world_requests` drives the races that only exist since the loop stopped blocking.
+
 ## the world server's message router (BUILT; restructured 2026-09-28)
 
 `world_runtime::service_clients` routes each inbound game message in four ordered steps, and the order is
@@ -134,6 +136,40 @@ branches into a `switch` on `message_id` (`dispatch_entered_message`).
    - **the sky as it stands**: the world clock plus this map's weather, so the newcomer's first frame is
      already under the right light and rain; the phase durations ride along so the client paces its own
      advance from the first frame instead of waiting for the first periodic push.
+
+## handle_world_enter and service_clients: further rationale (server batch G2, 2026-09-28)
+
+_Moved verbatim (condensed) from `world_runtime.cpp` comments by the 2026-09-28 short-comments sweep._
+
+- **A no-free-tile refusal answers `server_error`, not a dedicated code.** No existing wire result value
+  means "the tile is taken" (adding one is a wire change, out of scope for this pass), so `handle_world_enter`
+  refuses with `server_error` - the value an internal fault already uses, and this genuinely is one: the
+  world has nowhere left to put this character right now.
+- **Nobody enters dead: a death state is never persisted** (`save_player` writes the revived state on
+  logout), but as insurance against a crash between death and save, a loaded HP of 0 auto-revives to full -
+  so a player who died and dropped is always alive again at their next login.
+- **The player-entered log line prints current/maximum, in that order, and says so.** It used to print
+  `hp {} mp {} sp {}` while actually printing the MAXIMA, which produced one confident wrong reading of a
+  live session's mana (2026-09-06). The label now matches what is printed.
+- **`service_clients`' hitch report exists because `tick_now` is sampled at the top of the loop, before the
+  simulation tick, cache recheck, and pending-cast/teleport resolvers run** - so on a tick that does real
+  work it is stale by the time a request is dispatched, and every gate asking "how long since the last
+  one?" measured against it, making requests on a slow tick look like they arrived at the START of the
+  stall. This was not a rounding error: a 5-second periodic stall was refusing a normally-walking player's
+  steps as `too_fast` with real gaps of 363-588 ms against a 180 ms floor (user report, 2026-09-08), because
+  both timestamps in that subtraction came from the tick and only one of them was actually late. The
+  simulation still runs on the tick's own stamp (a fixed-step sim must), but a REQUEST is now timed by when
+  it was serviced - measured per message, not once per drain, so two requests drained together after a
+  stall no longer share a timestamp.
+- **The pre-entry deadline is peeked before it is checked, not after.** A `world_enter_request` that arrives
+  in the same tick the fixed deadline trips must still count as received; checking the deadline first would
+  drop a connection whose request genuinely made it in time. No other message in the batch retires the
+  deadline - only this one.
+- **A nameless pre-entry close is deliberate, for now.** `tcp_socket` exposes no remote-address accessor
+  (checked - nothing in the codebase logs a peer's IP at any layer), so there is nothing truer to print than
+  the session count. Queued for the networking split
+  (`.claude/design/plans/network-dual-connection.md` 3.11) rather than fixed here - the session count is
+  fine for now (PM ruling, 2026-09-15).
 
 ## rationale filed from server code (2026-09-28)
 

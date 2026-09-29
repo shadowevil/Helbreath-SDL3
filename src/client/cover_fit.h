@@ -7,16 +7,8 @@
 namespace hb::client
 {
 
-	// The "cover" fit of a source image (img_w x img_h) onto an output (out_w x out_h): the largest
-	// centered crop of the source whose aspect matches the output, so scaling that crop to fill the output
-	// preserves the source's aspect and crops the overflow (it never letterboxes). A 16:9 source shows
-	// whole on a 16:9 display, its central 4:3 region on a 4:3 display, and a central horizontal band on an
-	// ultrawide display.
-	//
-	// Besides drawing a cover background, this maps a point in SOURCE-IMAGE pixels to OUTPUT pixels - so an
-	// overlay anchored to the scene (a lantern glow, ground fog) can follow the image as the visible crop
-	// changes with resolution. Image coordinates are frame-local (0,0 = the frame's top-left), so callers
-	// pass positions measured in the source art, independent of where the frame sits in its atlas.
+	// The "cover" fit of a source image onto an output: the largest centered crop matching the output's
+	// aspect, so it crops overflow and never letterboxes. Also maps source-image pixels to output pixels.
 	struct cover_fit
 	{
 		rect source;    // the shown source sub-rect, in frame-local image pixels (centered)

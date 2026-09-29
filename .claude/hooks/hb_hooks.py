@@ -9,6 +9,7 @@ now; moving a further id into it is the user's call, made the same way
 
     std_guard.py    PreToolUse  Write|Edit|MultiEdit|NotebookEdit  (entry point, calls main())
     shell_guard.py  PreToolUse  Bash|PowerShell                   (entry point, calls main_shell())
+    agent_guard.py  PreToolUse  Agent|Task                         (entry point, calls main_agent())
     replay.py       offline: the same rules over recorded session transcripts
 
     python .claude/hooks/hb_hooks.py --self-test
@@ -26,6 +27,9 @@ they have their own evaluate/log/decide functions (evaluate_shell_event, log_she
 decide_shell, main_shell for the shell side; evaluate_write_path_event, log_write_path_
 hits, decide_write_path for W3's tool side, combined with the C++ rules' own verdict by
 combine_deny() inside main()) instead of going through Source/RULES.
+W5 (agents do not spawn agents) judges a call to the Agent tool: evaluate_agent_spawn_event,
+log_agent_spawn_hits, decide_agent_spawn, main_agent, in one delimited section (W5 begin/end).
+Entry point agent_guard.py, PreToolUse Agent|Task. Always log-only until the user enforces it.
 W1 (dev_server_action, is_worktree_cwd, evaluate_dev_server_event) is always log-only.
 W2 (split_top_level, shell_tokens, delete_verb_targets, find_delete_hits) and W3
 (w3_root, w3_allowed_roots, w3_resolve, w3_violation, find_write_targets,
@@ -42,6 +46,7 @@ regexes); ASCII only, and the only thing ever printed is an enforced id's deny.
 """
 import ctypes
 import difflib
+import io
 import json
 import os
 import re
@@ -49,6 +54,7 @@ import shlex
 import subprocess
 import sys
 import time
+from functools import lru_cache
 from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -127,6 +133,10 @@ MSG = {
           "claude has referenced\"). Rewrite the target as a path under the project root, e.g. "
           "working/.claude-working/<role>/... - or under C:\\Users\\<you>\\.claude\\ (memory, "
           "config), the one exempt location outside the root.",
+    "W5": "Sub-agent spawning an agent. Agents do not spawn agents; only the PM dispatches "
+          "(CLAUDE.md \"the team\"; incident 2026-09-28, a filer sub-agent spawned 8 agents): do not "
+          "call the Agent tool from inside an agent. Report what you need dispatched, and why, to the "
+          "PM in your final report instead.",
     "W3-unresolved": "Write target not statically resolvable ($variable, a substitution) - W3 cannot "
           "prove it is inside or outside the project root, so it is logged, never rejected here "
           "(user rule 2026-09-28, environment.md sect. 1). Prefer a literal path when you can.",
@@ -1401,8 +1411,16 @@ def decide_shell(event, hits, enforce=None):
 # entire folder should be allowed") is derived from Path.home(), not spelled out either.
 MSYS_DRIVE = re.compile(r"^/([A-Za-z])(/.*)?$")
 SHORT83_SEG = re.compile(r"^[^\\/]{1,8}~\d[^\\/]*$")
+# A plausible ABSOLUTE Windows path shape: drive-letter (C:\...) or UNC (\\server\share...) - ported
+# verbatim from the global hook's hooklib/paths.py, same 2026-09-28 hotfix. Used only to sanity-check
+# os.path.realpath()'s OWN output inside resolve_real_prefix below, never a raw un-resolved target.
+PLAUSIBLE_ABS_WINDOWS_PATH = re.compile(r"^(?:[A-Za-z]:\\|\\\\)")
+# "copy"/"move"/"ren" added here for cmd.exe's own builtins (positional-only, no -Destination
+# concept) - a segment actually typed in PowerShell never reaches this set at all, since
+# verb_write_targets checks PS_WRITE_CMDLETS (which has its OWN, flag-aware "copy"/"move"/"ren"
+# aliases below) FIRST whenever `powershell` is True (2026-09-28 audit fix).
 WRITE_VERBS_ALL_POS = {"mkdir", "touch"}
-WRITE_VERBS_LAST_POS = {"cp", "mv", "install", "ln"}
+WRITE_VERBS_LAST_POS = {"cp", "mv", "install", "ln", "copy", "move", "ren"}
 # pos_greedy: whether every positional from pos_index to the end belongs to the destination
 # (True), or only the single token at pos_index (False). Set-Content/Add-Content's positional
 # after the path is -Value (content, not a second destination) and Out-File's is an encoding name
@@ -1420,7 +1438,37 @@ PS_WRITE_CMDLETS = {
     "move-item": {"dest_flags": ("-destination",), "pos_index": 1, "pos_greedy": True},
     "rename-item": {"dest_flags": ("-newname",), "pos_index": 1, "pos_greedy": True},
     "expand-archive": {"dest_flags": ("-destinationpath",), "pos_index": 1, "pos_greedy": True},
+    # 2026-09-28 PowerShell write-surface audit (reviewer finding: Tee-Object, the CMDLET name, not
+    # its "tee" alias, was missing entirely - `... | Tee-Object -FilePath 'C:\outside\evil.txt'`
+    # gave 0 W3 hits, ENFORCED live, and could forge W4's witness store the same way). Added while
+    # auditing the rest of the surface - see PS_ALIASES below for the alias names routed to these
+    # same specs; New-Item -ItemType Directory, Set-Content -Stream, and cmd.exe `type/echo > f`
+    # were already covered (a flag / an existing redirect) and needed no change.
+    "tee-object": {"dest_flags": ("-filepath", "-literalpath"), "pos_index": 0, "pos_greedy": True},
+    "export-csv": {"dest_flags": ("-path", "-literalpath"), "pos_index": 0, "pos_greedy": True},
+    "export-clixml": {"dest_flags": ("-path", "-literalpath"), "pos_index": 0, "pos_greedy": True},
+    "compress-archive": {"dest_flags": ("-destinationpath",), "pos_index": 1, "pos_greedy": True},
+    "start-transcript": {"dest_flags": ("-path",), "pos_index": 0, "pos_greedy": True},
 }
+# Real PowerShell aliases/functions for several of the cmdlets above - each shares its canonical
+# cmdlet's EXACT spec (same dict object, not a copy). "tee" maps to Tee-Object (single -FilePath,
+# no array) here - NOT the same shape as a genuine Bash/cmd `tee`, which can duplicate output to
+# several files; that stays the separate, simpler branch in verb_write_targets, reached only when
+# `powershell` is False. [IO.File]::WriteAllText(...) and any other [Type]::Method(...) .NET call,
+# and `cmd /c copy ...` as a WRAPPING sub-command, are deliberately left out - unbounded surface for
+# a static parser, and a nested shell invocation this hook does not unwrap, respectively.
+PS_ALIASES = {
+    "ni": "new-item", "mkdir": "new-item", "md": "new-item",
+    "sc": "set-content",
+    "ac": "add-content",
+    "cpi": "copy-item", "copy": "copy-item",
+    "mi": "move-item", "move": "move-item",
+    "ren": "rename-item", "rni": "rename-item",
+    "tee": "tee-object",
+}
+for _alias, _canonical in PS_ALIASES.items():
+    PS_WRITE_CMDLETS[_alias] = PS_WRITE_CMDLETS[_canonical]
+del _alias, _canonical
 REDIRECT_RE = re.compile(r"(\d*)(>>|>)\s*('[^']*'|\"[^\"]*\"|\S+)")
 NULL_TARGETS = {"/dev/null", "nul", "$null"}
 
@@ -1428,9 +1476,49 @@ NULL_TARGETS = {"/dev/null", "nul", "$null"}
 def w3_root(event):
     """The project root: CLAUDE_PROJECT_DIR from the hook environment, else the hook input's own
     `cwd`. Never hard-coded - this is what makes W3 a copy-paste, not a rewrite, for another project
-    or a global hook."""
+    or a global hook.
+
+    Short-name-expanded AND real-path-resolved (2026-09-28 fixes, both ported from the global hook's
+    hooklib/paths.py, and both previously missing here even though w3_resolve() already applied them
+    to the TARGET side of the same comparison): a root reported in 8.3 form (CLAUDE_PROJECT_DIR or
+    `cwd` from a shell that resolves it that way) never prefix-matched its own correctly-expanded
+    targets, so every write looked like it fell outside the root; and an NTFS junction (`mklink /J`,
+    no admin needed) makes a path that LOOKS like it is under this root actually land somewhere
+    else, or vice versa - resolve_real_prefix closes that the same way it does on the global side."""
     root = os.environ.get("CLAUDE_PROJECT_DIR") or event.get("cwd") or ""
-    return os.path.normpath(root) if root else None
+    return resolve_real_prefix(expand_short_names(os.path.normpath(root))) if root else None
+
+
+@lru_cache(maxsize=128)
+def resolve_real_prefix(path):
+    """`path` with any NTFS junction or symlink reparse point along its EXISTING prefix resolved to
+    its real target, via os.path.realpath - ported verbatim from the global hook's
+    hooklib/paths.py.resolve_real_prefix (2026-09-28 junction/symlink review). Probed there:
+    Windows' realpath (Python 3.8+) resolves a real junction correctly, leaves a not-yet-created
+    tail appended unresolved, is a safe no-op on an ordinary path or one with no real ancestor at
+    all, and costs ~0.03-0.06ms per call even on a nonexistent path. Fails open (returns `path`
+    unchanged) on any error.
+
+    Result-shape guard (2026-09-28 hotfix, ported from the same global fix): realpath does not raise
+    on a garbage "target" mis-extracted by the shell parser (a nested-quote nightmare inside a
+    `python -c` heredoc, misread as a redirect - see find_redirects/mask_quotes); it can hand back a
+    nonsense string that no longer looks like an absolute Windows path at all, which then fails
+    every prefix check and gets treated as "outside" instead of the harmless non-path text it
+    actually was. realpath's output is trusted only when still drive-letter or UNC shaped; anything
+    else falls back to the pre-realpath value.
+
+    Memoized (2026-09-28 latency hotfix, lru_cache(maxsize=128), same reasoning as the global hook):
+    w3_root() and w3_resolve() each call this independently over the same handful of distinct
+    strings per event; safe because every hook invocation is a fresh, short-lived process."""
+    if not path:
+        return path
+    try:
+        resolved = os.path.realpath(path)
+    except Exception:
+        return path
+    if PLAUSIBLE_ABS_WINDOWS_PATH.match(resolved):
+        return resolved
+    return path
 
 
 def msys_to_windows(p):
@@ -1482,13 +1570,16 @@ def expand_short_names(path):
 
 def w3_allowed_roots(event):
     """[project root, home()/.claude] - the two directories a write may land under. Either may be
-    None/unavailable; callers only need at least one to check against."""
+    None/unavailable; callers only need at least one to check against.
+
+    home()/.claude is also short-name-expanded and real-path-resolved (2026-09-28 fixes) - the same
+    8.3 and junction/symlink gaps apply to it as to the project root above."""
     roots = []
     root = w3_root(event)
     if root:
         roots.append(os.path.normpath(msys_to_windows(root)))
     try:
-        home_claude = str(Path.home() / ".claude")
+        home_claude = resolve_real_prefix(expand_short_names(str(Path.home() / ".claude")))
         roots.append(os.path.normpath(home_claude))
     except Exception:
         pass
@@ -1504,19 +1595,23 @@ def w3_is_inside(root, target):
 def w3_resolve(raw_target, event):
     """raw_target resolved to an absolute, short-name-expanded Windows path: MSYS-mapped, joined
     against the hook input's cwd if relative (also MSYS-mapped), `..` collapsed lexically by
-    os.path.normpath (never touching the filesystem), then short names expanded."""
+    os.path.normpath (never touching the filesystem), short names expanded, then any junction/
+    symlink reparse point along its EXISTING prefix resolved to its real target (resolve_real_prefix,
+    2026-09-28 fix)."""
     target = msys_to_windows(raw_target.strip().strip('"').strip("'"))
     if not re.match(r"^[A-Za-z]:\\", target) and not target.startswith("\\\\"):
         base = msys_to_windows(event.get("cwd") or "")
         target = os.path.normpath(os.path.join(base, target)) if base else os.path.normpath(target)
     else:
         target = os.path.normpath(target)
-    return expand_short_names(target)
+    return resolve_real_prefix(expand_short_names(target))
 
 
 def w3_violation(raw_target, event):
     """The resolved path if `raw_target` (as typed) falls outside every allowed root, else None.
-    Purely lexical - no write, no network access."""
+    Reads the filesystem (stat calls only, via expand_short_names/resolve_real_prefix - never a
+    write) to resolve short names and any junction/symlink reparse point; never touches the
+    network."""
     if not raw_target:
         return None
     roots = w3_allowed_roots(event)
@@ -1582,6 +1677,20 @@ def decide_write_path(event, hits, enforce=None):
 # e.g. `-ItemType Directory`) so that value is never mistaken for a positional destination.
 PS_SWITCH_FLAGS = {"-force", "-recurse", "-whatif", "-confirm", "-verbose", "-passthru",
                     "-noclobber", "-append", "-nonewline", "-directory", "-file"}
+
+# 2026-09-28 PowerShell write-surface audit (reviewer-requested, after the Tee-Object gap):
+# ALREADY COVERED, no change: `New-Item -ItemType Directory` (a flag on New-Item, already listed);
+#   `Set-Content -Stream <name>` (an ADS of an already-checked path, not a second path); cmd.exe
+#   `type f > out` / `echo x > out` (a real redirect regardless of verb, find_redirects catches it).
+# ADDED: Tee-Object (priority fix) + Export-Csv, Export-Clixml, Compress-Archive -DestinationPath,
+#   Start-Transcript -Path, plus PS_ALIASES (ni/mkdir/md, sc, ac, cpi/copy, mi/move, ren/rni, tee) -
+#   these used to fall through to the cruder "last positional is the destination" branches, or (for
+#   `cp`/`mv` used as a PS alias with a NAMED -Destination) never reached the flag-aware parsing at
+#   all.
+# LEFT OUT: `[IO.File]::WriteAllText(...)` and any other [Type]::Method(...) .NET call - unbounded
+#   surface for a static parser, effectively arbitrary code execution, same stance as an
+#   unresolvable $variable target; `cmd /c copy ...` as a WRAPPING sub-command - not unwrapped and
+#   re-parsed (a general nested-shell limitation, not specific to copy/move/ren).
 
 
 def ps_write_targets(toks):
@@ -1706,16 +1815,25 @@ def find_redirects(seg):
 
 
 def verb_write_targets(seg, powershell=False):
-    """[(verb, target), ...] for mkdir/touch/cp/mv/install/ln/tee, git worktree add, git clone with
-    an explicit destination, and the PowerShell write cmdlets - every OTHER statically-visible write
-    destination besides a redirect or a delete (find_delete_hits already covers those). `powershell`
-    passes straight through to shell_tokens - see its docstring. Security note, 2026-09-28 review: a
-    PowerShell comma-array write target (e.g. `New-Item -Path 'a','b'`) MUST be split here too, or
-    its second element bypasses W3's root check entirely - this was live for one review cycle."""
+    """[(verb, target), ...] for mkdir/touch/cp/mv/install/ln/tee (incl. aliases - PS_ALIASES), git
+    worktree add, git clone with an explicit destination, and the PowerShell write cmdlets - every
+    OTHER statically-visible write destination besides a redirect or a delete (find_delete_hits
+    already covers those). `powershell` passes straight through to shell_tokens (see its docstring)
+    AND, since 2026-09-28, gates which branch several overloaded verb names resolve to:
+    `copy`/`move`/`ren`/`tee` are real PowerShell aliases (Copy-Item/Move-Item/Rename-Item/
+    Tee-Object, each flag-aware - e.g. -Destination) as well as separate cmd.exe builtins or a
+    genuine Bash/coreutils tool (positional-only, and for `tee`, able to write several files at
+    once) - so PS_WRITE_CMDLETS is checked FIRST whenever `powershell` is True, before any of these
+    names could instead match the cruder positional-only branches below. Security note, 2026-09-28
+    review: a PowerShell comma-array write target (e.g. `New-Item -Path 'a','b'`) MUST be split here
+    too, or its second element bypasses W3's root check entirely - this was live for one review
+    cycle."""
     toks = shell_tokens(seg, powershell)
     if not toks:
         return []
     head_l = toks[0].lower()
+    if powershell and head_l in PS_WRITE_CMDLETS:
+        return [(toks[0], t) for t in ps_write_targets(toks)]
     positionals = [t for t in toks[1:] if not t.startswith("-") and not CMD_FLAG.match(t)]
     out = []
     if head_l in WRITE_VERBS_ALL_POS:
@@ -1811,6 +1929,186 @@ def main_shell():
     except Exception:
         pass
     sys.exit(0)
+
+# ------------------------------------------------------------------ W5 begin: agents do not spawn agents
+# Lift target: rules/dispatch/w5_agent_spawns_agent.py (its MSG entry, W5_CASES and w5_self_test move with it).
+
+AGENT_TOOLS = ("Agent", "Task")  # `Task` is the older name of the Agent tool
+
+
+def evaluate_agent_spawn_event(event):
+    """(target subagent_type, agent_id, description) when a call to the Agent tool is made from
+    INSIDE a sub-agent, else None. Keyed on `agent_id` alone: it is present only in a sub-agent's
+    hook input. `agent_type` is not a signal - a main session started with `--agent` carries it too.
+    The PM (no agent_id) may always dispatch."""
+    if (event.get("tool_name") or "") not in AGENT_TOOLS:
+        return None
+    agent_id = event.get("agent_id")
+    if not agent_id:
+        return None
+    ti = event.get("tool_input")
+    ti = ti if isinstance(ti, dict) else {}
+    target = str(ti.get("subagent_type") or "(default)")
+    return target, agent_id, str(ti.get("description") or "")
+
+
+def log_agent_spawn_hits(event, hit, ms):
+    os.makedirs(os.path.dirname(HITS_PATH), exist_ok=True)
+    try:
+        if os.path.getsize(HITS_PATH) > LOG_MAX_BYTES:
+            os.replace(HITS_PATH, HITS_PATH + ".1")
+    except OSError:
+        pass
+    target, agent_id, description = hit
+    with open(HITS_PATH, "a", encoding="ascii", newline="\n") as fh:
+        fh.write(json.dumps({
+            "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "mode": "enforce" if "W5" in ENFORCE else MODE,
+            "rule": "W5", "tool": event.get("tool_name"), "file": None, "whole": None, "n": 1,
+            "lines": [], "sample": [excerpt("spawn %s: %s" % (target, description))],
+            "session": event.get("session_id"), "agent": agent_id, "agent_type": event.get("agent_type"),
+            "ms": ms, "msg": MSG.get("W5", ""),
+        }, ensure_ascii=True) + "\n")
+
+
+def decide_agent_spawn(event, hit, enforce=None):
+    """The PreToolUse deny for a W5 hit once "W5" is in ENFORCE, else None. Never in the real
+    ENFORCE today: enforcing is the user's call."""
+    enforce = ENFORCE if enforce is None else enforce
+    if hit is None or "W5" not in enforce:
+        return None
+    target, _agent_id, description = hit
+    reason = "W5: sub-agent tried to spawn %s (%s) - %s" % (target, excerpt(description), MSG.get("W5", ""))
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                   "permissionDecisionReason": reason}}
+
+
+def main_agent():
+    """Hook entry for PreToolUse Agent|Task: W5. Log-only. Fails open: any error allows the call."""
+    try:
+        started = time.time()
+        event = json.loads(sys.stdin.read() or "{}")
+        hit = evaluate_agent_spawn_event(event)
+        if hit is not None:
+            try:
+                log_agent_spawn_hits(event, hit, int((time.time() - started) * 1000))
+            except Exception:
+                pass
+            verdict = decide_agent_spawn(event, hit)
+            if verdict is not None:
+                sys.stdout.write(json.dumps(verdict, ensure_ascii=True))
+                sys.stdout.flush()
+    except Exception:
+        pass
+    sys.exit(0)
+
+
+# (tool_name, agent_id, agent_type, must fire)
+W5_CASES = [
+    ("Agent", "a1b2c3", "server", True),              # a sub-agent dispatching: the incident
+    ("Agent", "a1b2c3", None, True),                  # agent_type absent: agent_id alone decides
+    ("Task", "a1b2c3", "Explore", True),              # older tool name
+    ("Agent", "x", "general-purpose", True),
+    ("Agent", None, None, False),                     # the PM dispatching
+    ("Agent", "", None, False),                       # empty agent_id is not a sub-agent
+    ("Task", None, None, False),
+    ("Agent", None, "client", False),                 # main session started with --agent: agent_type only
+    ("Task", "", "client", False),
+    ("Bash", "a1b2c3", "server", False),              # not the Agent tool
+    ("PowerShell", "a1b2c3", None, False),
+    ("Write", "a1b2c3", "sql", False),
+    ("SendMessage", "a1b2c3", "server", False),       # messaging an existing agent is not spawning one
+    ("Skill", "a1b2c3", None, False),
+    ("", "a1b2c3", None, False),
+    ("agent", "a1b2c3", None, False),                 # the tool name is exact
+]
+W5_EXTRA_CASES = 4 + 2 + 3  # malformed events, log-only/enforce checks, main_agent payloads
+
+
+def w5_self_test():
+    """(case count, [failure, ...]) for W5."""
+    import tempfile
+    failures = []
+    if "W5" not in MSG:
+        failures.append("W5 has no message")
+    for tool, agent_id, agent_type, want in W5_CASES:
+        ev = {"tool_name": tool, "tool_input": {"subagent_type": "server", "description": "x", "prompt": "p"}}
+        if agent_id is not None:
+            ev["agent_id"] = agent_id
+        if agent_type is not None:
+            ev["agent_type"] = agent_type
+        got = evaluate_agent_spawn_event(ev) is not None
+        if got != want:
+            failures.append("W5 must %s: tool=%r agent_id=%r agent_type=%r"
+                            % ("fire" if want else "not fire", tool, agent_id, agent_type))
+    if not any(c[3] for c in W5_CASES) or not any(not c[3] for c in W5_CASES):
+        failures.append("W5 lacks a must-fire or must-not-fire case")
+    # a malformed event never raises and never fires without an agent_id
+    for bad in ({}, {"tool_name": "Agent"}, {"tool_name": "Agent", "agent_id": "a", "tool_input": None},
+                {"tool_name": "Agent", "agent_id": "a", "tool_input": "junk"}):
+        try:
+            hit = evaluate_agent_spawn_event(bad)
+        except Exception as exc:
+            failures.append("W5 raised on %r: %r" % (bad, exc))
+            continue
+        if bad.get("agent_id") and (hit is None or hit[0] != "(default)"):
+            failures.append("W5 must fire with a default target on %r" % (bad,))
+        if not bad.get("agent_id") and hit is not None:
+            failures.append("W5 fired without an agent_id on %r" % (bad,))
+    ev = {"tool_name": "Agent", "agent_id": "a1", "session_id": "s1",
+          "tool_input": {"subagent_type": "Explore", "description": "sweep\nthe tree"}}
+    hit = evaluate_agent_spawn_event(ev)
+    if hit is None or hit[0] != "Explore":
+        failures.append("W5 did not report the target subagent_type")
+    # log-only: the real ENFORCE never denies W5 (only the user enforces), a forced enforce does
+    if "W5" in ENFORCE:
+        failures.append("W5 is in ENFORCE; enforcing is the user's call")
+    if decide_agent_spawn(ev, hit) is not None or decide_agent_spawn(ev, hit, enforce=frozenset()) is not None:
+        failures.append("W5 denied while log-only")
+    out = (decide_agent_spawn(ev, hit, enforce=frozenset({"W5"})) or {}).get("hookSpecificOutput", {})
+    if out.get("permissionDecision") != "deny" or "W5" not in out.get("permissionDecisionReason", "") \
+            or "PM" not in out.get("permissionDecisionReason", ""):
+        failures.append("W5 did not deny when enforced")
+    else:
+        try:
+            json.dumps(out, ensure_ascii=True).encode("ascii")
+        except UnicodeEncodeError:
+            failures.append("W5 deny output is not ASCII")
+    if decide_agent_spawn(ev, None, enforce=frozenset({"W5"})) is not None:
+        failures.append("W5 denied with no hit")
+    # main_agent end to end, in process: the log line goes to a temp path, the PM logs nothing,
+    # log-only prints nothing, and a broken payload is silent and allows
+    global HITS_PATH
+    real_hits, real_stdin, real_stdout = HITS_PATH, sys.stdin, sys.stdout
+    with tempfile.TemporaryDirectory(prefix="w5_selftest_") as tmp:
+        HITS_PATH = os.path.join(tmp, "hooks", "hits.jsonl")
+        try:
+            for payload, want_lines in ((json.dumps(ev), 1),
+                                        (json.dumps({"tool_name": "Agent", "tool_input": {}}), 0),
+                                        ("not json", 0)):
+                sys.stdin = io.StringIO(payload)
+                sys.stdout = captured = io.StringIO()
+                try:
+                    main_agent()
+                except SystemExit as exc:
+                    if exc.code not in (0, None):
+                        failures.append("W5 main_agent exited %r" % (exc.code,))
+                sys.stdout = real_stdout
+                if captured.getvalue():
+                    failures.append("W5 main_agent printed while log-only: %r" % captured.getvalue()[:60])
+                try:
+                    with open(HITS_PATH, encoding="ascii") as fh:
+                        n = len(fh.read().splitlines())
+                    os.remove(HITS_PATH)
+                except OSError:
+                    n = 0
+                if n != want_lines:
+                    failures.append("W5 main_agent logged %d line(s), want %d, for %r" % (n, want_lines, payload[:40]))
+        finally:
+            HITS_PATH, sys.stdin, sys.stdout = real_hits, real_stdin, real_stdout
+    return len(W5_CASES) + W5_EXTRA_CASES, failures
+
+
+# ------------------------------------------------------------------ W5 end
 
 # ------------------------------------------------------------------ self-test
 
@@ -2168,6 +2466,31 @@ W3_PS_COMMA_CASES.append(
 W3_PS_COMMA_CASES.append(("Set-Content 'C:\\x\\evil.txt'", True))
 W3_PS_COMMA_CASES.append(("Set-Content '" + W3_ROOT + "\\a.txt'", False))
 
+# 2026-09-28 PowerShell write-surface audit: NAMED-flag and POSITIONAL must-fire cases, plus an
+# in-root must-not-fire control, for every cmdlet/alias added this pass (the reviewer's own repro
+# shape, e.g. `Tee-Object -FilePath 'C:\outside\evil.txt'`, ENFORCED live).
+W3_PS_AUDIT_CASES = []
+for _cmdlet in ("tee-object", "export-csv", "export-clixml", "compress-archive",
+                 "start-transcript", "ni", "mkdir", "md", "sc", "ac", "cpi", "copy", "mi", "move",
+                 "ren", "rni", "tee"):
+    _spec = PS_WRITE_CMDLETS[_cmdlet]
+    _flag = _spec["dest_flags"][0]
+    _prefix = "x " if _spec["pos_index"] == 1 else ""
+    W3_PS_AUDIT_CASES.append((_cmdlet + " " + _prefix + _flag + " 'C:\\x\\evil.txt'", True))
+    W3_PS_AUDIT_CASES.append((_cmdlet + " " + _prefix + "'C:\\x\\evil.txt'", True))
+    W3_PS_AUDIT_CASES.append((_cmdlet + " " + _prefix + "'" + W3_ROOT + "\\a.txt'", False))
+del _cmdlet, _spec, _flag, _prefix
+W3_PS_AUDIT_CASES.append(("Tee-Object -FilePath 'C:\\outside\\evil.txt'", True))
+W3_PS_AUDIT_CASES.append(
+    ("Tee-Object -FilePath '" + W3_ROOT + "\\.claude\\hooks\\review_stamps_witness.jsonl'", False)
+)
+# cmd.exe-style copy/move/ren (positional only, NOT PowerShell)
+W3_CMD_EXE_CASES = [
+    ("copy a.txt C:\\x\\evil.txt", True), ("copy a.txt " + W3_ROOT + "\\a.txt", False),
+    ("move a.txt C:\\x\\evil.txt", True), ("move a.txt " + W3_ROOT + "\\a.txt", False),
+    ("ren a.txt C:\\x\\evil.txt", True), ("ren a.txt " + W3_ROOT + "\\a.txt", False),
+]
+
 
 def self_test():
     ids = {rid for rid, _fn, _n in RULES}
@@ -2329,6 +2652,70 @@ def self_test():
                     "W3 (PS array bypass) did not deny end-to-end under the REAL ENFORCE: %r" % cmd[:90])
     if not any(c[1] for c in W3_PS_COMMA_CASES) or not any(not c[1] for c in W3_PS_COMMA_CASES):
         failures.append("W3_PS_COMMA_CASES lacks a must-fire or must-not-fire case")
+
+    # 2026-09-28 PowerShell write-surface audit: Tee-Object (the priority fix, ENFORCED live) and
+    # every other cmdlet/alias added this pass - named-flag and positional forms.
+    for cmd, want in W3_PS_AUDIT_CASES:
+        ev_audit = {"tool_name": "PowerShell", "cwd": W3_ROOT, "tool_input": {"command": cmd}}
+        got = any(r == "W3" for r, _ in evaluate_write_paths_shell(ev_audit))
+        if got != want:
+            failures.append("W3 (PS audit) must %s: %r" % ("fire" if want else "not fire", cmd[:90]))
+    if not any(c[1] for c in W3_PS_AUDIT_CASES) or not any(not c[1] for c in W3_PS_AUDIT_CASES):
+        failures.append("W3_PS_AUDIT_CASES lacks a must-fire or must-not-fire case")
+
+    # same audit's cmd.exe-side cases (tool_name=Bash - proves the dispatch fix routes plain
+    # copy/move/ren to WRITE_VERBS_LAST_POS, not PS_WRITE_CMDLETS, when NOT actually PowerShell)
+    for cmd, want in W3_CMD_EXE_CASES:
+        ev_cmdexe = {"tool_name": "Bash", "cwd": W3_ROOT, "tool_input": {"command": cmd}}
+        got = any(r == "W3" for r, _ in evaluate_write_paths_shell(ev_cmdexe))
+        if got != want:
+            failures.append("W3 (cmd.exe) must %s: %r" % ("fire" if want else "not fire", cmd[:90]))
+    if not any(c[1] for c in W3_CMD_EXE_CASES) or not any(not c[1] for c in W3_CMD_EXE_CASES):
+        failures.append("W3_CMD_EXE_CASES lacks a must-fire or must-not-fire case")
+
+    # 2026-09-28 junction/symlink review (ported from the global hook's own self-test): an NTFS
+    # junction (mklink /J, no admin needed) inside the root that points OUTSIDE it must still be
+    # caught as escaping - resolve_real_prefix, applied to both w3_root and w3_resolve, is what
+    # closes this. Counted as +1 case below (not list-driven - one fixture, one assertion).
+    import tempfile as _tempfile
+    with _tempfile.TemporaryDirectory(prefix="w3_junction_root_") as _jroot, \
+            _tempfile.TemporaryDirectory(prefix="w3_junction_outside_") as _joutside:
+        _junction_dir = os.path.join(_jroot, "looks_in_root")
+        _mk = subprocess.run(["cmd", "/c", "mklink", "/J", _junction_dir, _joutside],
+                              capture_output=True, text=True)
+        if _mk.returncode == 0:
+            _ev_j = {"tool_name": "Write", "cwd": _jroot,
+                     "tool_input": {"file_path": os.path.join(_junction_dir, "escaped.txt")}}
+            if not evaluate_write_path_event(_ev_j):
+                failures.append(
+                    "W3: a write through an in-root junction that escapes outside must fire (junction not resolved?)")
+
+    # garbage-realpath-shape fix (2026-09-28 hotfix, ported from the global hook's own self-test): a
+    # mis-extracted shell "target" (a nested-quote nightmare inside a `python -c` heredoc, misread as
+    # a redirect by find_redirects - real transcript, helbreath_war session 01eefde5...) does not
+    # make os.path.realpath raise; it can hand back a nonsense string sharing no prefix with any real
+    # root, turning a harmless extraction into a false W3 hit. resolve_real_prefix must trust
+    # realpath's own output only when it is still drive-letter or UNC shaped, else fall back to the
+    # pre-realpath value. Counted as +2 below (not list-driven - two fixtures, two assertions).
+    _real_realpath = os.path.realpath
+    resolve_real_prefix.cache_clear()
+    try:
+        os.path.realpath = lambda p: "enUS\": \"{} -> {}\"}'"  # the exact garbage shape observed
+        _fallback_target = os.path.join(W3_ROOT, "still_in_root.txt")
+        _got = resolve_real_prefix(_fallback_target)
+        if _got != _fallback_target:
+            failures.append(
+                "W3: resolve_real_prefix must fall back to the pre-realpath value when realpath's "
+                "own output is not a plausible absolute Windows path (got %r)" % (_got,))
+    finally:
+        os.path.realpath = _real_realpath
+        resolve_real_prefix.cache_clear()
+    # must-not-fire: with realpath behaving normally, a genuinely in-root write must still not fire
+    _ev_normal = {"tool_name": "Write", "cwd": W3_ROOT,
+                  "tool_input": {"file_path": os.path.join(W3_ROOT, "ordinary.txt")}}
+    if evaluate_write_path_event(_ev_normal):
+        failures.append("W3: an ordinary in-root write must not fire (realpath-shape guard false positive?)")
+
     # a $variable target is logged as W3-unresolved, never as a W3 violation, never enforceable
     ev6 = {"tool_name": "Bash", "cwd": W3_ROOT, "tool_input": {"command": "echo x > $DEST/out.txt"}}
     hits6 = evaluate_write_paths_shell(ev6)
@@ -2369,9 +2756,13 @@ def self_test():
     combo_reason = (combined or {}).get("hookSpecificOutput", {}).get("permissionDecisionReason", "")
     if "C18s" not in combo_reason or "W3" not in combo_reason:
         failures.append("combine_deny did not merge a std-rules deny with a W3 (tool) deny")
+    # W5: agents do not spawn agents (its own section; cases and checks live there)
+    w5_count, w5_failures = w5_self_test()
+    failures.extend(w5_failures)
     print("self-test: %d cases, %d rules, %d failure(s)"
           % (len(CASES) + len(DEV_SERVER_CASES) + len(DELETE_CASES) + len(PS_COMMA_CASES) +
-             len(W3_TOOL_CASES) + len(W3_SHELL_CASES) + len(W3_PS_COMMA_CASES),
+             len(W3_TOOL_CASES) + len(W3_SHELL_CASES) + len(W3_PS_COMMA_CASES) +
+             len(W3_PS_AUDIT_CASES) + len(W3_CMD_EXE_CASES) + 3 + w5_count,  # +1 junction, +2 realpath-shape
              len(ids) + 3, len(failures)))
     for f in failures:
         print("  FAIL " + f.encode("ascii", "backslashreplace").decode("ascii"))

@@ -15,17 +15,84 @@
 namespace hb::client
 {
 
-	// A flame flicker in [0, 1]: layered sines at incommensurate rates read as organic, never periodic.
-	// Shared by every front-end screen that lights its backdrop with the same torch feel.
+	// flicker(): a resting level plus three sines at incommensurate rates, so a flame never reads periodic.
+	inline constexpr double flicker_rest_level = 0.62;
+	inline constexpr double flicker_slow_amplitude = 0.22;
+	inline constexpr double flicker_slow_rate = 10.0;
+	inline constexpr double flicker_mid_amplitude = 0.12;
+	inline constexpr double flicker_mid_rate = 17.3;
+	inline constexpr double flicker_mid_phase_scale = 2.3;
+	inline constexpr double flicker_fast_amplitude = 0.08;
+	inline constexpr double flicker_fast_rate = 27.9;
+	inline constexpr double flicker_fast_phase_scale = 0.6;
+
+	inline constexpr double default_glow_falloff_power = 3.0; // long and faint: the field-light taper
+
+	// Unit intensity -> 8-bit channel, rounded to nearest.
+	inline constexpr double channel_scale = 255.0;
+	inline constexpr double channel_rounding = 0.5;
+	inline constexpr std::uint8_t full_channel = 255;
+
+	// A flame flicker in [0, 1], shared by every front-end screen lighting its backdrop with torches.
 	[[nodiscard]] inline double flicker(double t, double phase)
 	{
-		const double v = 0.62 + 0.22 * std::sin(t * 10.0 + phase) + 0.12 * std::sin(t * 17.3 + phase * 2.3)
-		                 + 0.08 * std::sin(t * 27.9 + phase * 0.6);
+		const double v = flicker_rest_level + flicker_slow_amplitude * std::sin(t * flicker_slow_rate + phase)
+		                 + flicker_mid_amplitude * std::sin(t * flicker_mid_rate + phase * flicker_mid_phase_scale)
+		                 + flicker_fast_amplitude * std::sin(t * flicker_fast_rate + phase * flicker_fast_phase_scale);
 		return std::clamp(v, 0.0, 1.0);
 	}
 
-	// A flame painted into a cover-fit backdrop, located in source-image pixels so its glow follows the art
-	// as the visible crop changes with resolution. Phase is per-flame so two lanterns never flicker in lockstep.
+	[[nodiscard]] inline std::uint8_t unit_to_channel(double unit)
+	{
+		return static_cast<std::uint8_t>(unit * channel_scale + channel_rounding);
+	}
+
+	// Texel-bake helpers: a zeroed square RGBA8 buffer, a texel's byte offset, and the two texel encodings.
+	[[nodiscard]] inline std::vector<std::uint8_t> square_rgba_pixels(int size)
+	{
+		return std::vector<std::uint8_t>(
+			static_cast<std::size_t>(size) * static_cast<std::size_t>(size) * rgba_bytes_per_pixel, 0);
+	}
+
+	[[nodiscard]] inline std::size_t rgba_texel_offset(int x, int y, int size)
+	{
+		return (static_cast<std::size_t>(y) * static_cast<std::size_t>(size) + static_cast<std::size_t>(x))
+		       * rgba_bytes_per_pixel;
+	}
+
+	// White light carrying its strength as alpha.
+	inline void write_white_texel(std::vector<std::uint8_t>& pixels, std::size_t offset, std::uint8_t alpha)
+	{
+		pixels[offset + 0] = full_channel;
+		pixels[offset + 1] = full_channel;
+		pixels[offset + 2] = full_channel;
+		pixels[offset + 3] = alpha;
+	}
+
+	// Strength in RGB at full alpha: the premultiplied form.
+	inline void write_grey_texel(std::vector<std::uint8_t>& pixels, std::size_t offset, std::uint8_t level)
+	{
+		pixels[offset + 0] = level;
+		pixels[offset + 1] = level;
+		pixels[offset + 2] = level;
+		pixels[offset + 3] = full_channel;
+	}
+
+	[[nodiscard]] inline double texture_center(int size)
+	{
+		return (size - 1) / 2.0;
+	}
+
+	// A texel's distance from `center`: 0 at the centre, 1 at the inscribed edge.
+	[[nodiscard]] inline double radial_distance(int x, int y, double center)
+	{
+		const double dx = x - center;
+		const double dy = y - center;
+		return std::sqrt(dx * dx + dy * dy) / center;
+	}
+
+	// A flame in a cover-fit backdrop, in source-image pixels so its glow follows the crop. Per-flame phase
+	// keeps two lanterns out of lockstep.
 	struct backdrop_flame
 	{
 		int image_x = 0; // glow center, in source-image pixels
@@ -33,7 +100,7 @@ namespace hb::client
 		double phase = 0.0;
 	};
 
-	// How bright and large that glow reads. Defaults are the main menu's torches; other backdrops scale from there.
+	// How bright and large that glow reads; the defaults are the main menu's torches.
 	struct backdrop_flame_style
 	{
 		color tint{255, 240, 180, 255}; // white-yellow
@@ -62,7 +129,7 @@ namespace hb::client
 			const float center_x = fit.to_output_x(static_cast<float>(flame.image_x));
 			const float center_y = fit.to_output_y(static_cast<float>(flame.image_y));
 			const color tint{style.tint.r, style.tint.g, style.tint.b,
-			                 static_cast<std::uint8_t>(intensity * 255.0 + 0.5)};
+			                 unit_to_channel(intensity)};
 			target.draw_tinted_scaled_additive(*glow, rect{0, 0, glow_size, glow_size},
 			                                   static_cast<float>(center_x - radius),
 			                                   static_cast<float>(center_y - radius), static_cast<float>(2.0 * radius),
@@ -78,10 +145,8 @@ namespace hb::client
 		return clamped * clamped * (3.0 - 2.0 * clamped);
 	}
 
-	// The one radial falloff, shared because it is baked into a texture here AND evaluated on the CPU by the
-	// light field (.claude/design/plans/partial/lighting-rework-design.md). `d` is 0 at the centre, 1 at the
-	// rim; `plateau` is the fraction held at full strength before falloff starts (0 = a smudge with no edge,
-	// ~0.65 = a visible rim); `power` shapes the taper (~3.0 long/faint for a field, ~1.6 firm for a beam).
+	// The one radial falloff, baked here AND evaluated by the light field. `plateau` is the share held at
+	// full strength (0 smudge, ~0.65 rim); `power` the taper (~3.0 long and faint, ~1.6 firm).
 	[[nodiscard]] inline double glow_falloff(double d, double plateau, double power)
 	{
 		if (d >= 1.0)
@@ -99,48 +164,38 @@ namespace hb::client
 	// Builds the radial glow sprite once: opaque white RGB carrying glow_falloff as ALPHA. The draw tint
 	// colors it and the additive blend turns it into light.
 	[[nodiscard]] inline std::unique_ptr<texture> make_glow(renderer& target, int size, double plateau = 0.0,
-	                                                        double falloff_power = 3.0)
+	                                                        double falloff_power = default_glow_falloff_power)
 	{
-		std::vector<std::uint8_t> pixels(static_cast<std::size_t>(size) * static_cast<std::size_t>(size) * 4, 0);
-		const double center = (size - 1) / 2.0;
+		std::vector<std::uint8_t> pixels = square_rgba_pixels(size);
+		const double center = texture_center(size);
 		for (int y = 0; y < size; ++y)
 		{
 			for (int x = 0; x < size; ++x)
 			{
-				const double dx = x - center;
-				const double dy = y - center;
-				const double d = std::sqrt(dx * dx + dy * dy) / center; // 0 at center, 1 at the edge
+				const double d = radial_distance(x, y, center);
 				const double a = glow_falloff(d, plateau, falloff_power);
-				const std::size_t i =
-					(static_cast<std::size_t>(y) * static_cast<std::size_t>(size) + static_cast<std::size_t>(x)) * 4;
-				pixels[i + 0] = 255;
-				pixels[i + 1] = 255;
-				pixels[i + 2] = 255;
-				pixels[i + 3] = static_cast<std::uint8_t>(a * 255.0 + 0.5);
+				const std::size_t i = rgba_texel_offset(x, y, size);
+				write_white_texel(pixels, i, unit_to_channel(a));
 			}
 		}
 		return target.create_texture(pixels.data(), size, size);
 	}
 
-	// The shared body of a beam/glow strip: white pixels whose alpha depends only on the distance from the
-	// horizontal centre line, via `falloff`. Built SMOOTH (linear) since it is stretched far past its own size.
+	// A strip whose alpha is `falloff` of the distance from the horizontal centre line. SMOOTH-sampled,
+	// since it is stretched far past its own size.
 	template <typename falloff_fn>
 	[[nodiscard]] inline std::unique_ptr<texture> make_strip(renderer& target, int size, falloff_fn falloff)
 	{
-		std::vector<std::uint8_t> pixels(static_cast<std::size_t>(size) * static_cast<std::size_t>(size) * 4, 0);
-		const double center = (size - 1) / 2.0;
+		std::vector<std::uint8_t> pixels = square_rgba_pixels(size);
+		const double center = texture_center(size);
 		for (int y = 0; y < size; ++y)
 		{
 			const double d = std::min(1.0, std::abs(y - center) / center);
-			const auto alpha = static_cast<std::uint8_t>(falloff(d) * 255.0 + 0.5);
+			const auto alpha = unit_to_channel(falloff(d));
 			for (int x = 0; x < size; ++x)
 			{
-				const std::size_t i =
-					(static_cast<std::size_t>(y) * static_cast<std::size_t>(size) + static_cast<std::size_t>(x)) * 4;
-				pixels[i + 0] = 255;
-				pixels[i + 1] = 255;
-				pixels[i + 2] = 255;
-				pixels[i + 3] = alpha;
+				const std::size_t i = rgba_texel_offset(x, y, size);
+				write_white_texel(pixels, i, alpha);
 			}
 		}
 		return target.create_texture(pixels.data(), size, size, true);
@@ -152,14 +207,12 @@ namespace hb::client
 		return make_strip(target, size, [](double d) { return (1.0 - d) * (1.0 - d); });
 	}
 
-	// A light shaft: soft across its width and fading along its length (.claude/design/plans/partial/
-	// lighting-rework-design.md sect. 5), mapped with length along X and width along Y like the channel strip.
+	// A light shaft, soft across its width (Y) and fading along its length (X) (lighting-rework-design.md 5).
 	[[nodiscard]] inline std::unique_ptr<texture> make_shaft(renderer& target, int size)
 	{
-		std::vector<std::uint8_t> pixels(static_cast<std::size_t>(size) * static_cast<std::size_t>(size) * 4, 0);
-		const double center = (size - 1) / 2.0;
-		// Both ends fade: a shaft already at full strength where it enters the picture reads as a beam with a
-		// top edge, so it has to ramp in rather than start solid (see decisions/shadows/sky-and-weather.md).
+		std::vector<std::uint8_t> pixels = square_rgba_pixels(size);
+		const double center = texture_center(size);
+		// both ends fade: a shaft entering at full strength reads as a beam with a top edge
 		constexpr double head_fade = 0.42; // fraction of the length spent ramping in from nothing
 		constexpr double shaft_side_power = 1.8; // across-width taper exponent; gentler than the pool's cubic taper
 		std::vector<double> reach(static_cast<std::size_t>(size));
@@ -184,117 +237,97 @@ namespace hb::client
 			for (int x = 0; x < size; ++x)
 			{
 				const double reach_here = reach[static_cast<std::size_t>(x)] * normalise;
-				const std::size_t i =
-					(static_cast<std::size_t>(y) * static_cast<std::size_t>(size) + static_cast<std::size_t>(x)) * 4;
-				pixels[i + 0] = 255;
-				pixels[i + 1] = 255;
-				pixels[i + 2] = 255;
-				pixels[i + 3] = static_cast<std::uint8_t>(side * reach_here * 255.0 + 0.5);
+				const std::size_t i = rgba_texel_offset(x, y, size);
+				write_white_texel(pixels, i, unit_to_channel(side * reach_here));
 			}
 		}
 		return target.create_texture(pixels.data(), size, size, true);
 	}
 
-	// The cloud puff's radial profile. Shared because TWO systems need the same curve: this baker paints it,
-	// and the weather's coverage sampler evaluates it analytically to find a shaft's hole in the clouds.
-	// (see decisions/shadows/sky-and-weather.md for the drift incident that made sharing it mandatory)
+	// The cloud puff's radial profile, shared with the weather's coverage sampler so the two never drift
+	// (decisions/shadows/sky-and-weather.md).
 	inline constexpr double cloud_puff_core = 0.18;      // fraction of the radius held at full strength
 	inline constexpr double cloud_puff_tail_power = 1.6; // gentle: a cloud has no edge, it just runs out
 
-	// A cloud puff: soft nearly all the way through, with only a small core at full strength, so overlapping
-	// puffs vary in density rather than each reading as its own disc (see decisions/shadows/sky-and-weather.md).
+	// A cloud puff: soft nearly throughout, so overlapping puffs vary in density rather than read as discs.
 	[[nodiscard]] inline std::unique_ptr<texture> make_cloud_puff(renderer& target, int size)
 	{
-		std::vector<std::uint8_t> pixels(static_cast<std::size_t>(size) * static_cast<std::size_t>(size) * 4, 0);
-		const double center = (size - 1) / 2.0;
+		std::vector<std::uint8_t> pixels = square_rgba_pixels(size);
+		const double center = texture_center(size);
 		for (int y = 0; y < size; ++y)
 		{
 			for (int x = 0; x < size; ++x)
 			{
-				const double dx = x - center;
-				const double dy = y - center;
-				const double d = std::sqrt(dx * dx + dy * dy) / center;
+				const double d = radial_distance(x, y, center);
 				const double a = glow_falloff(d, cloud_puff_core, cloud_puff_tail_power);
-				const std::size_t i =
-					(static_cast<std::size_t>(y) * static_cast<std::size_t>(size) + static_cast<std::size_t>(x)) * 4;
-				pixels[i + 0] = 255;
-				pixels[i + 1] = 255;
-				pixels[i + 2] = 255;
-				pixels[i + 3] = static_cast<std::uint8_t>(a * 255.0 + 0.5);
+				const std::size_t i = rgba_texel_offset(x, y, size);
+				write_white_texel(pixels, i, unit_to_channel(a));
 			}
 		}
 		return target.create_texture(pixels.data(), size, size, true);
 	}
 
-	// A projection cone: make_glow's radial falloff multiplied by an angular mask, so light throws in one
-	// direction. Baked facing +X; the caller rotates the quad to aim it. `plateau`/`falloff_power` belong to
-	// the caller's tier and are never defaulted (see decisions/shadows/casting.md for why).
+	// make_glow's falloff times an angular mask, baked facing +X for the caller to rotate. plateau and
+	// falloff_power belong to the caller's tier, never defaulted (decisions/shadows/casting.md).
 	[[nodiscard]] inline std::unique_ptr<texture> make_cone_glow(renderer& target, int size, double cone_degrees,
 	                                                             double softness, double plateau,
 	                                                             double falloff_power)
 	{
-		std::vector<std::uint8_t> pixels(static_cast<std::size_t>(size) * static_cast<std::size_t>(size) * 4, 0);
-		const double center = (size - 1) / 2.0;
-		const double half_angle = std::clamp(cone_degrees, 1.0, 360.0) * 0.5 * std::numbers::pi / 180.0;
+		std::vector<std::uint8_t> pixels = square_rgba_pixels(size);
+		const double center = texture_center(size);
+		constexpr double min_cone_degrees = 1.0;
+		constexpr double full_turn_degrees = 360.0;
+		constexpr double half_turn_degrees = 180.0;
+		constexpr double min_rim_radians = 1e-6; // a zero-width rim never divides by zero
+		const double half_angle =
+			std::clamp(cone_degrees, min_cone_degrees, full_turn_degrees) * 0.5 * std::numbers::pi / half_turn_degrees;
 		// the angle held at FULL strength before the rim starts; the rest of the half-angle is the fade
 		const double solid_angle = half_angle * (1.0 - std::clamp(softness, 0.0, 1.0));
 		for (int y = 0; y < size; ++y)
 		{
 			for (int x = 0; x < size; ++x)
 			{
-				const double dx = x - center;
-				const double dy = y - center;
-				const double d = std::sqrt(dx * dx + dy * dy) / center;
+				const double d = radial_distance(x, y, center);
 				double a = glow_falloff(d, plateau, falloff_power);
 				if (a > 0.0 && half_angle < std::numbers::pi)
 				{
 					// how far off the +X axis this pixel sits, folded so both sides of the cone match
-					const double off_axis = std::abs(std::atan2(dy, dx));
+					const double off_axis = std::abs(std::atan2(y - center, x - center));
 					if (off_axis >= half_angle)
 					{
 						a = 0.0;
 					}
 					else if (off_axis > solid_angle)
 					{
-						const double rim = (off_axis - solid_angle) / std::max(1e-6, half_angle - solid_angle);
+						const double rim = (off_axis - solid_angle) / std::max(min_rim_radians, half_angle - solid_angle);
 						a *= 1.0 - smoothstep01(rim); // smoothstep out to the cone's edge
 					}
 				}
-				const std::size_t i =
-					(static_cast<std::size_t>(y) * static_cast<std::size_t>(size) + static_cast<std::size_t>(x)) * 4;
-				pixels[i + 0] = 255;
-				pixels[i + 1] = 255;
-				pixels[i + 2] = 255;
-				pixels[i + 3] = static_cast<std::uint8_t>(a * 255.0 + 0.5);
+				const std::size_t i = rgba_texel_offset(x, y, size);
+				write_white_texel(pixels, i, unit_to_channel(a));
 			}
 		}
 		return target.create_texture(pixels.data(), size, size, true);
 	}
 
-	// A channel strip: alpha falls off across the width and is constant along the length, so a quad stretched
-	// along a path lights brightest on the line - a channel has an axis, unlike the glow's disc.
-	// (make_beam_glow; see .claude/design/plans/partial/lighting-rework.md 1a.)
+	// A channel strip: alpha falls off across the width only, so a quad stretched along a path lights
+	// brightest on its line (lighting-rework.md 1a).
 	[[nodiscard]] inline std::unique_ptr<texture> make_beam_glow(renderer& target, int size)
 	{
-		std::vector<std::uint8_t> pixels(static_cast<std::size_t>(size) * static_cast<std::size_t>(size) * 4, 0);
-		const double center = (size - 1) / 2.0;
-		// Concentrated on the axis: a narrow core with a steep tail, so light off a channel reads as intense
-		// right at it rather than a painted stripe. A low tail rather than a hard edge, since lit air has no boundary.
+		std::vector<std::uint8_t> pixels = square_rgba_pixels(size);
+		const double center = texture_center(size);
+		// a narrow core with a steep, low tail: intense at the axis, and lit air has no hard edge
 		constexpr double core_half = 0.05; // fraction of the half-width held at full strength
 		constexpr double tail_power = 3.0; // higher = the skirt falls away faster
 		for (int y = 0; y < size; ++y)
 		{
 			const double across = std::abs(y - center) / center; // 0 on the axis, 1 at the edge
 			const auto alpha =
-				static_cast<std::uint8_t>(glow_falloff(across, core_half, tail_power) * 255.0 + 0.5);
+				unit_to_channel(glow_falloff(across, core_half, tail_power));
 			for (int x = 0; x < size; ++x)
 			{
-				const std::size_t i =
-					(static_cast<std::size_t>(y) * static_cast<std::size_t>(size) + static_cast<std::size_t>(x)) * 4;
-				pixels[i + 0] = 255;
-				pixels[i + 1] = 255;
-				pixels[i + 2] = 255;
-				pixels[i + 3] = alpha;
+				const std::size_t i = rgba_texel_offset(x, y, size);
+				write_white_texel(pixels, i, alpha);
 			}
 		}
 		return target.create_texture(pixels.data(), size, size, true);
@@ -304,55 +337,42 @@ namespace hb::client
 	// expanding, it reads as a ground ring spreading from a drop's impact.
 	[[nodiscard]] inline std::unique_ptr<texture> make_ring(renderer& target, int size)
 	{
-		std::vector<std::uint8_t> pixels(static_cast<std::size_t>(size) * static_cast<std::size_t>(size) * 4, 0);
-		const double center = (size - 1) / 2.0;
+		std::vector<std::uint8_t> pixels = square_rgba_pixels(size);
+		const double center = texture_center(size);
 		constexpr double ring_center_radius = 0.82; // the band's peak, as a fraction of the sprite radius
 		constexpr double ring_half_width = 0.14;    // half-thickness of the band (soft on both sides)
 		for (int y = 0; y < size; ++y)
 		{
 			for (int x = 0; x < size; ++x)
 			{
-				const double dx = x - center;
-				const double dy = y - center;
-				const double d = std::sqrt(dx * dx + dy * dy) / center; // 0 at center, 1 at the edge
+				const double d = radial_distance(x, y, center);
 				const double band = 1.0 - std::min(1.0, std::abs(d - ring_center_radius) / ring_half_width);
 				const double a = band * band; // soft falloff to both sides of the band
-				const std::size_t i =
-					(static_cast<std::size_t>(y) * static_cast<std::size_t>(size) + static_cast<std::size_t>(x)) * 4;
-				pixels[i + 0] = 255;
-				pixels[i + 1] = 255;
-				pixels[i + 2] = 255;
-				pixels[i + 3] = static_cast<std::uint8_t>(a * 255.0 + 0.5);
+				const std::size_t i = rgba_texel_offset(x, y, size);
+				write_white_texel(pixels, i, unit_to_channel(a));
 			}
 		}
 		return target.create_texture(pixels.data(), size, size);
 	}
 
-	// The same radial glow with the falloff baked into RGB instead of alpha - the PREMULTIPLIED form the
-	// light-merge blends need. Draw with draw_tinted_scaled_screen or draw_tinted_scaled_max only; never with
-	// the alpha-blended or additive draws, which expect make_glow instead.
+	// make_glow with the falloff in RGB: the PREMULTIPLIED form. Draw only with draw_tinted_scaled_screen or
+	// draw_tinted_scaled_max; the alpha-blended and additive draws expect make_glow.
 	[[nodiscard]] inline std::unique_ptr<texture> make_glow_premultiplied(renderer& target, int size,
 	                                                                      double plateau = 0.0,
-	                                                                      double falloff_power = 3.0)
+	                                                                      double falloff_power = default_glow_falloff_power)
 	{
-		std::vector<std::uint8_t> pixels(static_cast<std::size_t>(size) * static_cast<std::size_t>(size) * 4, 0);
-		const double center = (size - 1) / 2.0;
+		std::vector<std::uint8_t> pixels = square_rgba_pixels(size);
+		const double center = texture_center(size);
 		for (int y = 0; y < size; ++y)
 		{
 			for (int x = 0; x < size; ++x)
 			{
-				const double dx = x - center;
-				const double dy = y - center;
-				const double d = std::sqrt(dx * dx + dy * dy) / center; // 0 at center, 1 at the edge
+				const double d = radial_distance(x, y, center);
 				// same curve make_glow bakes into alpha - one falloff, two encodings
 				const double a = glow_falloff(d, plateau, falloff_power);
-				const auto level = static_cast<std::uint8_t>(a * 255.0 + 0.5);
-				const std::size_t i =
-					(static_cast<std::size_t>(y) * static_cast<std::size_t>(size) + static_cast<std::size_t>(x)) * 4;
-				pixels[i + 0] = level;
-				pixels[i + 1] = level;
-				pixels[i + 2] = level;
-				pixels[i + 3] = 255;
+				const auto level = unit_to_channel(a);
+				const std::size_t i = rgba_texel_offset(x, y, size);
+				write_grey_texel(pixels, i, level);
 			}
 		}
 		return target.create_texture(pixels.data(), size, size);

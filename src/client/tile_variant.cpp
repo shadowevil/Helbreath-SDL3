@@ -19,8 +19,9 @@ namespace hb::client
 		m_sheets.reset();
 		m_cells.clear();
 
-		const std::string base_prefix = "sprites/tiles_" + std::string(tag);
-		const std::string json_path = "data/tiles_" + std::string(tag) + ".json";
+		const std::string base_prefix = std::string(sheet_group_prefix) + std::string(tag);
+		const std::string json_path =
+			std::string(tile_list_prefix) + std::string(tag) + std::string(tile_list_extension);
 		if (!archives.contains(json_path) || !archives.contains_group(base_prefix))
 		{
 			return false; // no overlay shipped with this build - not an error
@@ -30,9 +31,8 @@ namespace hb::client
 		{
 			const std::vector<std::uint8_t> json_bytes = archives.read_data(json_path);
 			const nlohmann::json doc = nlohmann::json::parse(json_bytes);
-			const auto& ids = doc.at("tile_ids");
-			// the k-th covered tile_id sits at cell tile_sheet_cell_of(k+1) in the overlay pak (the same
-			// packing build_tiles uses), so a tile_id's position in this list is the only mapping we need
+			const auto& ids = doc.at(tile_ids_key);
+			// the k-th listed tile_id sits at cell tile_sheet_cell_of(k+1), build_tiles' own packing
 			for (std::size_t k = 0; k < ids.size(); ++k)
 			{
 				const auto tile_id = ids[k].get<std::uint16_t>();

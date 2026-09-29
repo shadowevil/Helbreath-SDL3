@@ -8,6 +8,12 @@ existing reference to "section 8" or "section 10b" still resolves.
 Current state, what is still open, the measured performance figures and the Vulkan move stay in
 `.claude/design/plans/partial/lighting-rework.md` - read that first. Read this when changing how the lighting works.
 
+*KEPT WHOLE for now (documentation_standards sect. 1), though at ~75 KB after the wave-2 filing pass
+(2026-09-28) it is worth a PM review: sections 1-1d and 2 share context tightly (the controller/field
+contract each later section assumes), but 5a/6/9/10 read more like independent lookups by area. Flagging
+rather than splitting here, since a split changes citations across `src/` and other docs
+(documentation_standards sect. 5) and is not this filing pass's call to make.*
+
 ## 1. The inversion: the scene starts black
 
 Today the light buffer clears to an AMBIENT colour and multiplies over the finished world. A white
@@ -217,6 +223,430 @@ lamp-shaped hole in the light.
 make lighting coarser than the per-pixel it already has - and its only caller is the debug read-out. It was
 kept in step with the drawn layer through the two-tier work (elliptical axes, plateau and power threaded
 through, the agree-with-the-layer invariant). Decide whether it stays before building on it.
+
+## 1d. The emitter contract and the field, as implemented (`light_controller.h`, `light_emitters.h`,
+`light_field.h`; filed wave-2 2026-09-28)
+
+Fills in section 1b's contract with the rationale behind its shape, once built:
+
+- **The rule flags exist because their exemptions used to be STRUCTURAL.** The focus light cast no shadow
+  because nobody had added it to a list and was never occluded because of where it happened to sit between
+  two draws - both invisible to a reader, both silently breakable by a reorder. Declaring
+  `produces_shadows` / `occludable` / `weather_dimmed` on the emitter survives a refactor that structural
+  placement never could.
+- **A LINE emitter (a lightning channel) exists because a radial cannot express one.** A near-vertical
+  bolt's horizontal span is almost nothing, so a pool taken from it collapses to narrower than the bolt
+  itself and lights a disc at the impact instead of the bolt's own length - the radius floor that used to
+  patch that symptom is what the line shape replaces. Its points live in the controller's own shared
+  buffer rather than on the emitter, so the emitter stays a copyable POD the depth sort can move freely;
+  `radius` on a path emitter is the channel's half-width, since a line's falloff has only one axis.
+- **An emitter's depth-sort row is DERIVED from its own position by default, and overridable because one
+  case needs it not to be**: a firefly hangs up in a canopy, so its glow must draw among the branches while
+  comparing at the TREE's row. This was once a negative sentinel for "unset", and the sentinel collided
+  with a legitimate value - a firefly's own vertical bob is negative across the far half of its orbit
+  (about -0.55 of a row on a 110 px tree frame), so a tree anchored at map row 0 wrote a negative override
+  that the reader took as "unset" and silently fell back to the wrong row. The bug showed up on exactly one
+  map row out of hundreds, reading as an unreproducible glitch rather than a bug report. An optional has no
+  in-band value to collide with, so no future writer can spell "unset" by accident again.
+- **A radial emitter's shape is an ELLIPSE, not a circle, because it lies on the ground seen at an
+  angle** - a round pool foreshortens to half its height on screen. Both axes are carried because the lamp
+  fittings author both (15 x 7.5 tiles); collapsing to one radius drew every pool as a circle at the wide
+  axis, washing the whole visible ground with no visible pool shape.
+- **A fitting's steady `intensity` is kept separate from its instantaneous `flicker` multiplier** because
+  conflating them broke the beam's own falloff: the plateau that gives a light its edge is quantised into a
+  texture ladder chosen BY intensity, so letting a flicker move that value hopped the ladder rung several
+  times a second and made the lit area visibly resize (user: *"a slight radius decrease randomly which
+  breaks the illusion"*). Shadow arbitration reads the steady value for the same reason - a guttering flame
+  must not re-aim the town's shadows as it flickers.
+- **A "has a visible source" flag earns its place because the light layer only MULTIPLIES the world**, so
+  it can darken a lamp's glass head but never push it past its own painted brightness - an effect, by
+  contrast, is already drawn additively over the composite and over-exposes by construction. Without a
+  small over-exposed bloom on top of the frame, a lamp lights the street but the glass itself stops looking
+  lit (user, 2026-07-29: *"we don't get the same light source intensity at it's point, showing that there
+  is something bright enough there to show through"*).
+- **A cone's `casts_shadow` flag was originally named `casts_shadow`** until it collided with the
+  unrelated sprite-opacity flag of the same name one file away; the two mean opposite things (light going
+  OUT versus light being BLOCKED) and sharing a name made every read of either ambiguous. Renamed to
+  `produces_shadows`.
+- **The halo (the glow in the air around the source) needed its own tint, separate from the ground
+  pool's**, because a flame's own glow is hotter and tighter than the light it casts on the ground, and
+  tying the two together meant warming the halo also warmed the whole street.
+- **`light_field` is a coarse, tile-aligned SAMPLING of the same emitters the light layer draws, built
+  BEFORE the world so a sprite can be lit per-depth rather than by a texture composited after every sprite
+  is already down.** It must agree with the layer, not merely resemble it: a lamp lays down two
+  contributions (a sharp inner beam, a soft outer field), and the beam's own shape derives from how hard it
+  burns, so the field's `plateau`/`falloff_power` are passed in as parameters rather than baked as
+  constants, or the two would disagree the moment either side re-tuned alone. The sun and moon are the only
+  full-view contributions and they ADD rather than screen, because they are one light handing over to
+  another (their weights are complements, so the sum provably cannot clip) rather than two independent
+  sources - screening a handover subtracts a cross term that runs dawn and dusk dark and warm.
+
+## 1e. The client's emitter gathering, as implemented (`in_game_screen.cpp`; filed wave-2 2026-09-29)
+
+Fills in 1c/1d with the incidents and measurements the gathering code carried in its comments. Only what those
+sections do not already say.
+
+- **The beam and field shares are independent MULTIPLIERS on the ground's intensity, not a partition of it**:
+  free to sum past 1, and they do. Tying them into a split meant every request to strengthen one silently weakened
+  the other, which is not what "make the glow bigger" asks for. What holds at full strength is the plateau, and
+  intensity drives it: a lamp burning hard lays a flat lit disc with a rim, a guttering one has no plateau and
+  simply fades from its centre (what a dying flame does). Deriving it also tracks something a constant cannot -
+  intensity already moves where the light crosses the last 8-bit step, so a fixed shape fights the ramp instead
+  of riding it. Hardening the single old curve instead spread the same light evenly over the whole 960 px: it took
+  the punch out of the middle without putting an edge on anything, which is exactly what "the brightness is kind
+  of gone away" described.
+- **The plateau ladder has six rungs (`beam_ladder_steps`)** because a flame wobbles +/-10% and a continuous
+  plateau would mean re-baking a 256 x 256 texture every frame, per lamp; six rungs put the step below what the
+  flicker is already doing to brightness. A cone mask's radial curve is ONE small integer (bucket 0..5 = the
+  beam's rungs; the FIELD, authored at no plateau on `pool_field_power`, takes one bucket past the end instead of
+  pretending to be rung 0, whose plateau is 0 but whose power is the beam's): an integer reaches the bake and the
+  cache key alike, where a key built from two doubles would be the same number written twice. `cone_glow_for` is
+  the single place a bucket turns back into its two numbers.
+- **An emitter with a visible source spends part of its intensity on the pool and the rest on the core**: a
+  lamp's authored brightness was tuned against a pool PLUS a halo PLUS a core, so putting all of it in the pool
+  lights too wide AND leaves the lamp itself looking unlit. The sun, moon and focus light have no core to feed and
+  spend all of it on the pool. It is a RULE applied at draw, not at gather - halving it at gather once silently
+  halved the core too (the core drew at half the alpha it was designed for). Tiers take their own share at their
+  own draw; the emitter carries its ACTUAL strength, with no night term (a lit lamp burns at its authored
+  brightness and the switch decides only whether it burns; multiplying by the ramp is what made it a dimmer).
+  Intensity is folded into colour in one place, since the field and the light layer consume colour only.
+- **The visible source is an OVERDRIVE**: a bloom at the emitter's own height, on top of the composited world (the
+  light layer only multiplies, so it can never push the glass head past its own painted brightness). The total
+  deliberately exceeds what one additive pass carries and the surplus is spent as further passes, so the
+  falloff's bright middle takes every pass and saturates to WHITE while its skirt takes only the first and keeps
+  the light's tint - a tinted glow around a white-hot centre out of the falloff itself. **The radius is
+  deliberately SMALL**, smaller than reads right in isolation: at 26 px a lamp's glass heads disappeared and a
+  three-headed post read as one white mass on a pole. A lamp reads as a lamp when the FIXTURE is still visible
+  with a hot point burning inside it, so the core sits within the head and neighbouring heads stay separate.
+- **The halo sits under the core in the same over-exposed pass**, because the core alone is a 17 px white point
+  with nothing between it and the unlit night (a dot painted on the art, not a flame in the air). It also carries
+  the DEPTH (user, 2026-07-29, with reference art: *"it offered depth which is a better option overall"*): depth
+  comes from WHERE the light is, not from modelling it correctly - a lamp whose light is concentrated up at the
+  head, with the ground below deliberately kept low, reads as elevated, while a bright pool under a dim head reads
+  flat however physically even it is. The ground going lower is not a separate change: a harder rim spends the
+  pool's fixed budget further out, which takes brightness off the base by itself. It keeps the flame's OWN tint
+  rather than the core's whitened one.
+- **A light brighter than 1.0 is spent as N passes of (scale / N)**: a tint is 8-bit, so scaling the colour
+  clamps every channel at 255 and the light comes out WHITE, losing its hue exactly when brightest. Effect lights
+  authored at gain 1.4-2.5 turned every coloured burst into a pale blob (user report, with a capture) - the
+  failure `effects.md` 11 booked as "the hue-preserving intensity scale". The lamp cores spend their surplus
+  through the same overdrive. Both consumers (the field and the light layer) resolve an emitter's ground light
+  through ONE struct, because the beam's shape is derived, and "each works it out" is exactly the drift the
+  field's header warns about.
+- **Flicker moves the REACH continuously, and only its steady intensity picks the rung.** A brighter flame does
+  throw further (user: *"it's fine to affect the radius, but it has to be done gradually not instantly"*), and the
+  jump that broke the illusion was never the radius: it was the plateau, quantised into a ladder chosen by
+  intensity, so a flicker made the rung HOP. The rung stays on the steady intensity and the radius scales
+  smoothly. The square root is physical (light spreads over an area, so reach grows as the root of output) and
+  halves the visible effect - 14% of brightness becomes 7% of radius, about right for something felt rather than
+  watched. **The pulse is three waves at incommensurate frequencies**, not one sine (a single sine is a
+  heartbeat; fire is irregular, and their periods share no common multiple so no two lamps fall into step). The
+  frequencies are CLOSE TOGETHER on purpose: they were 1 / 2.37 / 5.11, which put real energy five times faster
+  than the base period, so however slowly a lamp was set to gutter that top component still jittered (user:
+  *"the time between the changes need to be more gentle"*). The fastest is now within about three times the base,
+  and the most weight belongs to the slowest wave, so the light DRIFTS between levels as a flame does. The
+  emitter itself never moves - every fitting is fixed to a post or wall and none swing (user) - only brightness and
+  the favoured direction drift; the two halves take different phases (a flame that dimmed exactly as it leaned
+  would look mechanical), and the phase comes from the lamp's position so a row of torches does not pulse in
+  unison. A multi-tile object sorts on its own tile, so all its heads share one depth: they are one post, and
+  splitting them would let a sprite pass BETWEEN two lanterns of it.
+- **The lightning strike's light is authored, not derived** (a strike is procedural geometry with no pixels to
+  threshold, `effects.md` 10c). Its HEIGHT is measured from the channel weather already built
+  (`path.back().y - path.front().y`), because the bolt's drawn top and the height its light casts shadows from
+  must be the same number - they were two 900.0 constants in two files with no link, so retuning the channel
+  would have left shadows projecting from the old altitude with no build error. **Back minus front, and the order
+  matters**: the path runs from the CLOUD (front, small world y) to the GROUND (back, large y), so back - front
+  is the positive drop. The comment said front - back for a while - the worse kind of doc bug: a reader who
+  "fixes" the code hands every strike a negative height, and height <= 0 makes `shadow_claim_at` skip the emitter,
+  so lightning would silently stop casting shadows with the flash still working. A strike is TWO things and
+  splitting them stopped it reading as a random white flash: the WASH (the broad lift on everything nearby, what
+  makes the world flash rather than the sky) and the CHANNEL (a wide soft glow around a narrow ferocious core,
+  the core's gain far past 1 on purpose - the one thing in the game that should blow out completely). The
+  ribbon's spine points are thinned to a fraction of its half-width: raw points are a few px apart while the
+  light is hundreds wide, so unthinned every quad is far wider than long and the ribbon reads as a fan of slabs.
+- **The depth stamp's encoding**: the world sorts y-major then x, so a row is the pair (tile_y, tile_x) and the
+  comparable scalar is `tile_y * 256 + tile_x`, exactly two 8-bit channels with the pair intact. Rows are stored
+  RELATIVE TO THE VIEW (a screen holds tens of tiles, an absolute coordinate would overflow the channel), with a
+  bias that buys back the tiles just off the top and left edge - the world target carries a smooth-scroll margin,
+  so items slightly behind the view origin are genuinely drawn and would otherwise clamp onto row zero and read
+  as maximally distant. **Sixteen bits across two channels**: red the whole row, green the FRACTION within it.
+  The integer row alone meant anything moving crossed a tile boundary as one whole step and the occlusion SNAPPED
+  rather than faded (user report); green is free for it because the compare deliberately ignores the column.
+  Alpha is full because alpha carries "a sprite is here at all" (the buffer clears transparent). **Every producer
+  and consumer goes through one function** (`depth_tint_for` writes, `depth_row_of` reads): if they ever biased or
+  clamped differently the compare would be off by a constant that nothing reports - every light slightly wrong in
+  the same direction.
+- **A tile's row sits half a row into the tile, not at its leading edge** - not a tuning value but the ONE origin
+  the whole buffer shares. Every other consumer already used the tile CENTRE (`entity_render_center`,
+  `caster_world_point`, `depth_row_of`) while the stamp wrote map objects at the bare `tile_y`, so an object sat
+  half a row BEHIND a character on its own tile: with `pool_depth_softness` = 1.5 the shader computed
+  `blocked = saturate(0.5 / 1.5)` = 0.33, so that character punched a third of the light back out of any pool
+  whose row matched the object, and no object could ever fully occlude a light on its own row. Both halves now
+  come from `depth_tile_center_row`. A light's own row is FRACTIONAL like the stamp (half a tile from a caster
+  must compare as half a tile), and the override is an `std::optional` for the reason 1d records.
+- **Shadow claims match what is drawn.** The claim reads the drawn tier's own curve on BOTH draw paths (the coned
+  path spent a while not matching: it drew the beam through a mask baked at no plateau on the FIELD's power, so a
+  character on the flat part of a coned beam was claimed - and had their shadow aimed - by light the screen
+  showed as having all but stopped reaching them; fixed in the bake, `cone_glow_for`, not by teaching the claim a
+  second curve). **The fitting's AIM counts too**: the claim was the radial falloff alone, so a hooded lamp pointed
+  AWAY from a character still out-claimed the moon at their position and aimed their shadow back at itself - a
+  shadow cast by light that visibly never reached them. The angular test is the one `make_cone_glow` bakes,
+  evaluated instead of sampled (hard cut past the half-angle, smoothstep across the rim, full inside the core),
+  in GROUND space: the pool's half-axis normalisation IS the un-squash, so `atan2(dy, dx)` is the ground-space
+  bearing. It reads the AUTHORED angle while the mask is baked at a 5-degree quantum; a sub-bucket disagreement
+  cannot flip an arbitration because the rim is a ramp, not a threshold. Distances are normalised against the
+  AUTHORED radii while the draw scales by `pool_reach_scale`, so the two differ by the flicker's breath (moves the
+  whole pool in and out rather than reshaping a tier against itself).
+- **"Distorted shadows" fall out of the geometry**; there is no distortion feature: `project_from` is the shared
+  rule, and a lamp's altitude is a head-height rather than a sky, so the same rule gives the long, fast-fanning
+  cast a low nearby light should. Each caster's shadow is resolved ONCE per frame (which light wins, and the
+  projection it gives) because the shadow pass now runs once per LIGHT SOURCE and scoring every emitter against
+  every caster inside it would compute the same answer a dozen times. The caster position is derived in one
+  place, since the shadow pass and the draw each need it and drifting apart would aim a shadow from a point the
+  sprite is not standing on.
+- **An effect that will draw no shadow must not claim one** (spell layers likewise). The claim answered true
+  unconditionally, which stopped being harmless the moment `effect_player` resolved "a lit effect casts no
+  shadow" at load: the item still got a `shadow_source` and a non-zero `shadow_cast.strength`, so
+  `has_shadow_casters` answered true for whichever lamp claimed it, and that lamp paid `begin_light_merge`, a
+  full-size clear, `begin_shadow_mask`, a second full-size clear and a multiply by an all-white identity - every
+  frame, for a mask that could only be empty. A fireball drifting through a lit street did that to every lamp it
+  passed. The spell-side predicate answers the LAYER rather than this instant: an instance inside its
+  `start_delay` or past its own flight answers true on a frame whose draw returns early, which costs at most the
+  empty pass, where false for a frame that DOES draw would silently delete a real shadow.
+- **A treated body that shines (user, 2026-09-10, confirming that the light layer swallows Berserk at night:
+  *"It might be wise to actually add a light source to the berserk effect so it shines through"*).** The glow is
+  drawn in the world pass and the light layer then multiplies the whole frame, so at night the glow is darkened
+  with the body under it and no strength can push it past the dark. An emitter raises that ceiling where the body
+  stands (by day the sun has already filled the layer, so it adds nothing). It is an emitter like every other, in
+  the one list, riding the body's FADE (`status_overlay_fade::light`) so only the light of the record that wins
+  its LAYER shines and it blooms on and ebbs off with the glow. BOTH layers are asked (`plans/spells.md` 4.76), so
+  an invisible berserker's pool shines: the veil does not dim the pool, since it lights the ground round the body
+  and not the body. Every body is walked (other players, creatures, the local player). The flags are the
+  contract: `produces_shadows` false (nothing should fall from a glow, and a light that walks with a player would
+  swing every nearby shadow), `occludable` true (something IN FRONT of the berserker is not lit from behind),
+  `weather_dimmed` false (not in the sky), `hard_edged` false (a hardened falloff would draw a disc round the body).
+  The pool is centred `lift` px UP the body (a flat ellipse at the feet lights the boots and leaves the face dark)
+  but COMPARES at the foot's row (`depth_row_override`). Phase-shifted by entity id so two berserkers side by side
+  do not breathe in unison. A retired corpse's fade DOES reach it (4.79): the veil must not dim the pool, but a
+  dissolving body takes its light with it, or the last thing on the tile would be a pool round nothing (only for
+  a status that survives death, and none does today).
+- **Fireflies emit** (they were drawn long before the rework but threw no light once the reset deleted every
+  bespoke emitter). A bug rides the NIGHT RAMP, not the lamp switch: a lamp is a fitting somebody lights (snaps on
+  with hysteresis), a firefly is an animal that comes out as the light goes, and its drawn form already blends
+  across that curve. Fireflies are CULLED TO THE VIEW, unlike lamps: lamps are sparse enough to push every streamed
+  one, but a wood would put hundreds of emitters into the field for bugs nobody can see. **A bug sorts as its own
+  sub-tile position (user)**, which is what lets its own tree swallow it and release it: the orbit carries it
+  toward and away from the viewer, so its depth is a fraction of a row either side of the trunk, and the depth
+  compare decides what that means (nothing in the emitter knows what a canopy is). The row is CENTRED ON THE
+  TREE'S OWN STAMPED ROW (`tile_y` plus half a row): `fireflies::evaluate` puts the crossing at
+  `depth_offset == 0`, the instant the drawn bug swaps sides (`in_front` is `sin(angle) > 0`), and when the stamp
+  moved onto the tile centre this had to move with it - or every bug read as half a row behind its tree and spent
+  most of its orbit in the canopy's shadow.
+- **The shadow field draws into the LIGHT BUFFER, not the world**: a shadow is the ABSENCE of light, not dark paint
+  on the ground; painted onto the world it was just dark pixels by the time the light layer arrived, no different
+  from dark cobblestone and carrying no record of WHICH light it blocked, so nothing could fill it back in. Safe
+  by arithmetic (multiplication commutes: `world x (1 - shadow) x light` became `world x light x (1 - shadow)`,
+  every ground pixel identical); what the move buys is the ordering - after the celestial fills, before the
+  local pools, so a lamp's light lands on top of the shadow and a lamp over the moon's shadow fills it in. Every
+  shadow is still drawn as one field first (not each caster's right before its sprite, as the original did),
+  which stops a nearer caster's band painting OVER an already-drawn effect - a tree's shadow cutting across a
+  spell burst's glow (user report).
+- **Bands and stamps are INTERLEAVED in depth order, exactly as 1999 did**: each caster's band goes down and then
+  that caster's own footprint is stamped back to white over it (`PutShadowSprite` darkened the back buffer in place
+  and the sprite drew right after). A caster never wears its own shadow (its stamp lands on its own band); a
+  NEARER object's shadow DOES fall across an already-drawn character (a tree over the player); a FURTHER object's
+  does not. Two blocks (all bands, then all stamps) would lose every one of those distinctions and leave sprites
+  immune to shadows. The stamp exists because a shadow lies on the ground and the light layer multiplies over
+  whatever a pixel holds, so a caster's own band - anchored at its own contact row - darkened the caster standing
+  on it (user report, with a capture). Ground items, rain streaks, effects and spell layers stamp nothing (no
+  footprint, or transient and mostly airborne so their bands land away from their art). **The shadow MASK is body
+  only, and the DEPTH STAMP carries the gear**: the projected shadow is cast from the body sprite alone (1999
+  fidelity) and a mask wider than the shadow would punch a hole nothing fills; the stamp IS the statement "a
+  sprite is in front of you here", so a shield or drawn weapon reaching outside the body's outline was light
+  passing straight through it (user report).
+- **A local light stacks its shadow band five times.** One band removes `shadow_darkness` (the 1999 ~25%), right
+  for the SKY where it stands in for the ambient bounce that fills a real shadow, wrong for a lamp: the mask lands
+  on that lamp's pool ALONE and a solid object in a beam blocks essentially all of it. At 25% of a pool the shadow
+  came out barely visible (user report), which read as the lamp not casting at all though it had won the
+  arbitration. One pass caps at the baked darkness, so depth comes from repetition: 1 - 0.8^5 is about two thirds of
+  the lamp removed. Five is a look dial, not a physical constant (raise toward a solid cut-out, lower for a softer
+  ambient-filled shadow). A lamp with nobody standing in its pool needs no mask and no scratch, which is what
+  keeps exact per-light shadowing cheap (a dozen lamps in a town, almost never more than one or two with someone
+  under them).
+- **An invisible body casts nothing**: 1999 guards the shadow draw with `!bInv` (`Game.cpp:8615`) and the reason
+  survives - a body half dissolved into the ground with a crisp black shadow still under it reads as a rendering
+  fault, because the shadow is the one part that did not fade. It is authored per record (`casts_shadow`), not
+  implied by the model, so a future treatment can drop its shadow without also being translucent.
+- **Cone masks are cached per (angle, softness, TIER SHAPE)** in one int key (a town authors a handful of distinct
+  fittings, not a continuum; the FACING is not in the key because it is applied by rotating the quad). The tier is
+  in the key because it is in the bake: `make_cone_glow` multiplies its angular mask over `glow_falloff` at the
+  plateau and power it is handed, and field and beam do not share those, so whichever tier lost the argument drew
+  a curve never its own. That is what happened while the mask baked at no plateau on `pool_field_power` and the
+  beam drew through it: at 0.62 of the beam radius the top rung holds a flat 1.0 where the field's cubic is
+  already (1 - 0.62)^3 = 0.055, and the beam carries `pool_beam_share` against the field's `pool_field_share`.
+  The cache is up to `cone_tier_buckets` textures per authored pair - the beam's six rungs plus the field's own -
+  but only what lamps ask for is baked (one field mask per cone shape plus one beam mask per distinct authored
+  brightness; `beam_rung_for` reads the steady intensity, so a burning lamp does not walk the ladder). A bucket
+  becomes its two numbers in ONE place, because the failure otherwise is silent: a cache hit handing back a mask
+  baked to a different tier's falloff, with nothing to report.
+- **A path emitter's light**: a quad per segment, `radius` wide either side, drawn with the channel strip so it is
+  brightest on the axis and fades across (a line source, which a radial glow can never be). `amount` is this
+  TIER's share: the caller sends the part at or below 1.0 into the multiply layer and the excess into the
+  over-expose one, split outside so the two cannot double-count. Thinning first matters: sixty raw segments fan out
+  at every bend into a starburst (user, with a capture). Normals are MITRED (averaged across the vertex) because
+  a per-segment perpendicular leaves a wedge-shaped gap on the outside of every bend and an overlap on the inside.
+  The scratch buffers are members so a bolt allocates nothing.
+- **The depth stamp reuses `stamp_caster_silhouette` unchanged**, which is why it is cheap: the upright white
+  footprint is already baked and memoized per (sheet, frame) for the shadow mask, and a tint MULTIPLIES, so
+  stamping white art with the row's colour writes the row exactly (stamping the real sprite writes dark rows
+  wherever the art is dark - the trap the shadow mask hit). **Ground is not drawn into it, by design**: the tile
+  under a screen pixel is a pure function of the pixel and the camera origin, so the compare computes it, and
+  walking every visible tile to write a derivable number would be the expensive half of the pass. Stamping is back
+  to front exactly as sprites draw, so each pixel holds the row of whatever is actually visible. **An entity's row
+  is its REAL position, not its tile**: moving things are the ones whose occlusion has to fade, and taking the
+  tile would round exactly the sub-tile motion the fade is made of; a map object never moves so its tile IS its
+  position - the tile CENTRE (the half row this used to drop, see above).
+- **Fireflies must be evaluated at the SAME interpolated instant the bugs are drawn at**: `fireflies::evaluate` is
+  pure so the draw pass and the light pass can land on the same bug, but only if both pass the same time
+  (`build_draw_items` takes `extra_seconds` too). They did not, and the glow trailed the bug by an interpolation
+  step every frame.
+- **The cloud deck's shadow offset is computed ONCE** (the same similar-triangles rule every object shadow uses,
+  with the cloud layer's altitude, sampled at the view centre because a deck is one flat layer - per-cluster
+  projection would have clouds on opposite sides of the screen disagreeing about where the sun is, true only for a
+  light much closer than the sun): two passes need it and MUST agree (a shaft has to come down into the patch its
+  own gap left unshaded); it was the same calculation written twice, 260 lines apart under two names, with the
+  requirement stated in a comment and enforced by nothing. Cloud shadows land on a buffer holding ONLY the
+  celestial fills, so "a local light punches through the overcast" is structural rather than held up by draw
+  order, and BOTH cloud operators attenuate the sun AND the moon together (the pass runs at every hour and blends
+  toward a night blue; touching only the sun would delete every night cloud shadow the moment the sun's ramp
+  reached zero). What the occlusion A/B compares is the operator alone: on (default) the puffs MULTIPLY,
+  leaving `S * (1 - a)`; off, they alpha-blend a shade, `S * (1 - a) + T * a` - the same fraction removed plus a
+  floor of the shade's authored colour, which is the entire difference. Neither arm is the pre-rework frame (that
+  also carried the flat per-cover `gloom`, gone from both).
+- **The sun and moon stay TWO draws though the sum provably never clips and one fill would be bit-identical**:
+  the occlusion phase masks them differently (a cloud between us and the sun is not between us and the moon) and a
+  summed fill cannot be masked apart again. An overcast attenuates BOTH (the gloom always pulled the night down as
+  far as the day; dimming only the sun would leave a stormy night brighter than a clear one). The pre-inversion
+  A/B needs no second code path: one flat fill over black IS a clear to that colour (0 + c = c), and putting it
+  inside the branch after `begin` keeps the toggle isolating the fills rather than also swapping the clear.
+- **The depth stamp is gated on a CAPABILITY, not a setting, and on the `begin` result.** A fragment shader can only
+  be attached through `SDL_GPURenderState`, which exists on the GPU-backed renderer alone, so on any fallback
+  backend `begin_depth_lit` refuses per light and the stamp would be produced for nobody: a full-screen clear plus
+  one extra quad per sprite every frame, into a buffer no draw samples. `depth_lit_available` answers that up front,
+  deliberately a MACHINE question and not per-frame (a per-frame readiness answer would be self-defeating: skip the
+  stamp because none is ready, and none can ever become ready). The stamp is also gated on `begin_depth_stamp`
+  itself, because its failure exits (no world layer, a texture create that fails, a render-target bind that fails)
+  leave the PREVIOUS target bound rather than erroring: stamping regardless writes the encoded red/green row
+  silhouettes straight onto the WORLD target, immediately before `draw_world_sprites` goes down over them, and
+  that pass hides only what it covers opaque - so a failed allocation would reach the player as row-coded colour
+  bleeding around and between the sprites, not as light that quietly stops being occluded. The contract is a
+  biconditional (true iff the depth buffer is now the target).
+- **`light_field` is a DEBUG INSTRUMENT and nothing else**: its one reader is the "light at player" read-out, so
+  building it in a shipping client walked every emitter every frame to answer a question nobody was asking (the
+  project rule is that testing capabilities compile out); it is guarded rather than deleted because the read-out is
+  the only way to tell "the lamp is working" from "the lamp is a bug" without a screenshot and a pixel probe. It
+  is honest about what it does NOT take: a PATH emitter abstains (a path has no centre, so the radial sampler would
+  report a bolt as a small disc at the impact, the opposite of what the layer draws, and a distance-to-segment
+  sampler has no reader to justify it); it takes the same two tiers at the same RADIAL shapes as the layer
+  (`ground_light_for` resolves the pair once) but add_radial samples an ellipse only, so a coned fitting reports its
+  full pool all the way round where the layer masks it to a wedge, and it takes ONE pass' tint where the layer draws
+  `field_passes` / `beam_passes`, so an overdriven emitter reads dimmer than it is drawn. A reader who needs the
+  number exact needs to know that; a sentence promising it costs them far more.
+
+- **Depth-aware is decided once per frame, not refused per emitter.** `depth_lit_wanted` folds in the backend
+  question (the compare shader needs the GPU-backed renderer), because `begin_depth_lit` degrades correctly on its
+  own but on a fallback backend that meant paying a refusal for every lamp, firefly and burst on screen for a
+  compare that can never happen. The gate is the contract's `occludable` flag: the player's focus light is
+  artificial and says so, and it is also the one radial emitter that carries no depth row.
+- **A cone takes the beam tier too, with its own curve.** The beam once sat outside the cone branch and always drew
+  the radial ladder, so authoring a cone reshaped only the faint spill and left the bright core a full circle - and
+  the beam carries `pool_beam_share` against the field's `pool_field_share`, the majority of the light: a hooded
+  lamp read as a disc with a wedge of extra glow. Then the cone mask drew through the FIELD's plateau-less cubic
+  instead of the rung's plateau: at 0.62 of the beam radius that reads (1 - 0.62)^3 = 0.055 where the top rung
+  holds a flat 1.0, so the bright bounded disc a hooded fitting exists for came out as a point taper inside a
+  wedge. The beam mask is baked at `beam_plateau_for_rung(lit.beam_rung)` on `pool_beam_power`, so the ANGLE is all
+  a cone changes. The cone quad is rotated in GROUND space before the foreshortening (squashing first would spin
+  the floor's own perspective with the beam), and its ground square takes the emitter's own authored aspect
+  rather than the bare iso ratio: a fitting authored 15 x 7.5 tiles used to change the SHAPE of its pool the moment
+  it gained a cone. Taking the aspect reproduces the disc path exactly and collapses to the old constant for every
+  lamp whose `radius_y` is `radius` x the iso ratio.
+- **Per-pixel effect light (the lit effects' lightmaps) is a second, separate tier from the effect's ground
+  underlay.** Each lit effect blits its baked LIGHTMAP (its own bright pixels, blurred into a field) at the
+  sprite's anchor and pivot, so a fire column lights its whole length instead of dropping a disc at its foot. The
+  radial emitter the same effect also pushes is the dimmed GROUND UNDERLAY beneath it (it keeps the floor from
+  staying black under something burning in the air, and is the claim that lets a burst re-aim nearby shadows,
+  `effects.md` 10c). The ART goes into the light buffer too, additively, which is what stops the night dimming it:
+  the sprite still draws in the depth-sorted pass so a tree in front still covers a spell behind it (user - that
+  must not be traded away), but the multiply would dim a burning thing by the dark it lights, and blitting the art
+  into the buffer drives it to white where the art is, so the multiply is an identity there.
+- **The per-pixel tier is depth-aware on the effect's own anchor row, for the LIGHTMAP ONLY - and the scope closes
+  between lightmap and art blit on purpose.** The loop walked `m_effects` directly and opened no depth scope, so the
+  brightest thing on screen was the one light exempt from occlusion: a fireball behind a wall had its underlay cut
+  off at the wall while its bright tier lit the wall's near face through it. The row is the number
+  `build_draw_items` sorts the sprite by and `effect_player::light_emitter_for` gives the underlay, so the two
+  tiers cannot be occluded at different depths. The compare shader scales rgb and leaves alpha alone, sound only for
+  ADDITIVE draws (blocking one adds nothing); the art blit carries the effect's authored blend and `blend` / `none`
+  are both authorable, so run through the shader an occluded alpha-blended sprite would alpha-blend BLACK over the
+  light buffer and cut an effect-shaped hole of pure darkness into the wall in front of it - trading an over-bright
+  artifact for a black one.
+  **Known residual, stated rather than papered over**: a wall in front of a burst still has that burst's ART
+  whitening the buffer behind it, a burst-shaped patch of un-dimmed wall at night. Closing it needs the blend
+  knowable here (a per-instance query on `effect_player` / `spell_player`) so the additive case goes inside the
+  scope, or the deep fix: `light_shape::lightmap`, an emitter that carries its blitted field so the pool loop draws
+  it and there is ONE light path rather than two. The current fix is the proportionate one; the deep one is a
+  design change for another day.
+- **Every contributor is an emitter in the one field, and every pool draws additively.** The screen and max blends
+  are DORMANT (`draw_tinted_scaled_screen`, `draw_tinted_scaled_max` have no caller); the "light screen blend"
+  Graphics row that meant to choose between them read nothing on this path and was removed (`plans/spells.md`
+  4.79). They are kept as the accumulation model the field may yet merge with. `begin/end_light_merge` is NOT
+  dormant: it is the per-lamp shadow scope. Per-light shadowing costs a round trip only where it changes a pixel
+  (a town has a dozen lamps and rarely more than one or two with a caster in the pool, and a lamp with nobody
+  under it draws direct). (Until 2026-09-10 the note here said the field held only the sun, the moon and the focus
+  light.)
+- **Static electricity is drawn over the lit frame, before the over-expose layer opens**, so a spark reads at night.
+  It is not put inside the over-expose buffer because that buffer hangs off a debug toggle and a status must read
+  with the toggle off (saturating addition is associative, so the pixels land the same either way).
+- **Moving the source cores into the over-expose layer was a bit-identical no-op, and that was the gate on landing
+  it**: `min(255, w + min(255, c1 + c2))` equals `min(255, min(255, w + c1) + c2)`, so the frame could not move by a
+  single bit until the derived split started routing excess there.
+  **The over-expose A/B measures more than its name.** Off skips the buffer, and the lamp source cores still land on
+  the composited world (the same arithmetic), but three other things live inside that branch and vanish with it:
+  the sun and moon SHAFTS, the lightning channel's white-hot CORE, and every effect core tier. Anyone A/B-ing
+  "what does the over-expose layer cost" is measuring four features and will attribute all of it to the buffer.
+  Splitting them is four gates and four settings rows - a change to what ships - so this is the list of what would
+  have to come out if it ever happens.
+- **Shafts are first on the over-expose layer**, so everything bright draws over them: a shaft is light SCATTERED
+  IN THE AIR between camera and world, so it brightens what it crosses instead of lighting a surface, and must be
+  able to sit over a wall the multiply layer would cap it at. The DIRECTION is the cloud shadows' deck offset (the
+  same value, not the formula run again). The STRENGTH is not from that projection (its moon term carries how DARK
+  a moon shadow is; how much moonlight there is to scatter is a different question), so it comes from the day curve
+  with the moon's own share - and is zeroed by whether the map has a sky at all, which the blend cannot say:
+  `moon_shaft_share` is 0.70, so `day + (1 - day) * 0.70` floors at 0.70 and never reaches zero, while
+  `draw_light_shafts` documents `strength` as 0 indoors and early-outs on it. That early-out could not fire from
+  this caller; the contract was met by another gate entirely (weather zeroes the cloud level on a sheltered map, and
+  no clouds means no holes to shaft through), which is a dangerous way to be correct - should indoor maps ever
+  carry a reference cloud level (the audio path already feeds them RAW server weather) sunbeams would come down
+  through the ceiling with no change in this file. The sky test is the one `update()` pins the light model and
+  weather with: only a `cycle` map is under the open sky (`indoor` pins to noon, `night` is always dark). The other
+  half of the contract (zero with no sun or moon up) stays unreachable and is correct: the moon is always up in this
+  light model, so an outdoor midnight has 70% of a noon shaft's worth of light to scatter; a moonless night would
+  put its share in that term.
+- **Effect cores and channel cores carry only what `level x gain` / `intensity` puts PAST 1.0**: an effect authored
+  at or below 1.0 contributes nothing there and one authored brighter blooms by exactly its overshoot. This is the
+  pass the light reset left with no replacement, and why a burst could not read brighter than the tiles under it; a
+  bolt drawn only into the multiply layer is capped at the brightness of what it lights (it washes a wall, never
+  blows one out), the whole difference between the reference frame and a haze. **Cost**: each lit effect's lightmap
+  runs a SECOND time and each run is spent as whole additive passes, so a screen full of high-gain effects
+  multiplies the light draws rather than adding a fixed amount. The core tier is depth-aware on the same row as the
+  spill tier and it matters more here (an unoccluded core is a wall blowing out because of a fireball on the far
+  side); the over-expose buffer is created at the world target's size so the stamp lines up pixel for pixel.
+- **The visible source draws at the emitter's OWN HEIGHT, not its ground pool** (the flame is up in the glass head;
+  a bloom on the ground makes a lamp look like a puddle of light with no lamp in it). Both source tiers take the SOFT
+  glow whatever the beam hardened to, because they are blooms around a point and the core gets its definition from
+  the overdrive: a plateaued core would read as a white disc painted on the head. The halo stays CIRCULAR while the
+  pool is an ellipse - the pool is flat on the floor and foreshortens with it, the halo is a glow in the air. The
+  source's brightness follows the pool's breathing: a steady core over a breathing pool reads as the pool being
+  animated rather than as fire.
 
 ## 2. Screen blending is the metaball, for free
 
@@ -457,6 +887,37 @@ dependency is cloud occlusion (section 5), so it can land with that.
 One practical caveat to decide before building rather than after: as a flat additive overlay a beam draws
 over everything, including tall geometry it should pass behind. Drawing beams inside the depth-sorted pass
 avoids it and is cheap to choose now, awkward to retrofit.
+
+### 5a. Cloud occlusion and light shafts, as shipped (`weather.cpp`/`weather.h`, filed wave-2 2026-09-28)
+
+- **Candidate shafts are a fixed pool of spots on the drifting cloud deck, generous on purpose** - most
+  are shut at any moment, and only the ones that measure open over the cloud texture get drawn, so the
+  pool can be larger than the number ever visible at once. A shaft's direction is not authored: it is the
+  line from the cloud position (plus the deck's ground offset, exactly where the shadow lands) down to
+  that ground point, so it comes out near-vertical at noon and strongly raked at dawn/dusk with nothing
+  angled by hand. The deck sits ~44 world px up (stated in pixels rather than tiles so the file pulls in
+  no game constants for one altitude), and cloud-space culling reuses the same offset correction the
+  shadows need (position tested against `view - offset`, margined generously since a shaft reaches well
+  up and to the side of where it lands).
+- **No clouds means no shafts, and that needs its own gate beyond coverage.** An empty sky measures as
+  open everywhere, which would fill a clear noon with beams if coverage alone decided it - a shaft needs
+  something to be a hole IN, so it ramps in with cover instead.
+- **The occluder vs tint A/B is a genuine mechanism comparison, not a frame comparison**, and the honest
+  framing changed when a flat per-cover ambient term (`cloud_tuning::gloom`) was deleted from both
+  branches (it double-billed one overcast). Both branches lay the same puffs at the same alpha in the same
+  places; only the operator differs: the tint branch alpha-blends a coloured fill over the light buffer -
+  `S*(1-a) + T*a` - which occludes AND recolours and is the BRIGHTER of the two because of the floor `T*a`
+  added back; the mask branch MULTIPLIES - `S*(1-a)`, a pure fraction of the sky's own light removed, no
+  colour of its own added, so what shows under a cloud is whatever the moon and skyglow already give
+  rather than an invented shade colour. Neither branch has ever been handed a local light to dim - both
+  run before any local pool goes down, right after the celestial fills - so "cannot tell the sky's light
+  from a lamp's" describes the operator's blindness, not a bug at the call site.
+- **A shaft's falloff is SQUARED against the measured cloud coverage**, so a shaft goes out decisively as
+  cloud closes over it rather than lingering as a ghost under half a puff; each shaft breathes on its own
+  slow cycle (independent phase per shaft) because a beam holding perfectly steady reads as a painted
+  triangle, not moving air. A shaft also WIDENS on the way down - physically the sun's rays are parallel
+  and it should not, but the deck is a finite altitude rather than infinity, and the spread is exactly what
+  keeps the beam from reading as a flat stripe laid over the picture.
 
 ## 6. Shadows: per light, not per scene
 

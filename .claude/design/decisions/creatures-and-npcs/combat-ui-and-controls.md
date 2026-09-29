@@ -71,3 +71,63 @@ _Moved from source comments by the 2026-09-28 short-comments sweep._
   `notice_code::safe_mode_forbids` the first thing a new player met - every field spell refused on the
   first cast until they found Ctrl+A. Default FALSE since; the notice now follows turning protection ON,
   the deliberate act it should explain.
+
+## the attack affordance, the cursor and the safe-attack samplers (client, filed 2026-09-29)
+
+_Moved from `in_game_screen.cpp` / `.h` comments (wave-2 batch c9). Spec: `plans/spells.md` 4.36, 4.58; the
+server side is `combat-resolution-rationale.md`._
+
+- **Display may lie; an affordance may not.** The attackable predicate uses `identity_of`, NOT
+  `viewed_identity_of`: Illusion's faction lie stops at the nameplate. This one predicate answers BOTH the
+  cursor frame and the click routing (`handle_event` sends the swing on `hit.attackable`), so a disguised entity
+  reading friendly here would not merely change a colour - it would take away the victim's ability to swing back
+  at the thing deceiving them. That is a gameplay ruling nobody has made, and a cursor that lied while the server
+  still accepted the attack would be the worst of both.
+- **The kind matters.** The predicate once took a bare entity and flattened every target as a CREATURE, so
+  `compute_relationship` took the creature rule instead of the PvP one: a criminal same-faction player read
+  FRIENDLY and a criminal traveler read NEUTRAL, silently dropping the whole open-target mechanic.
+  `remote_entity` knows the kind, so it is passed in. The permission rule is the SHARED one the server's damage
+  gate calls (an invulnerable keeper, traveler immunity and the civilian opt-out all resolve inside it), so the
+  cursor and the server's verdict cannot disagree. In a no-combat zone (the whole map, or a per-tile no-damage pad
+  under either party) a swing does no damage, so it is not a target: the server no-ops it, and the client keeps
+  the cursor from advertising a sword that would do nothing.
+- **The client-only rule, ported from the original's click gate** (`Client/Game.cpp:31884`: object types 1..6,
+  the player bodies, `&& !m_bForceAttack` right after the `_iGetFOE >= 0` foe test): ANY PLAYER target needs SAFE
+  ATTACK MODE OFF - an enemy-faction one and a criminal included. It is NOT in `attack_permission_of`, which
+  answers "may this damage happen" (still yes for enemy-faction PvP, and the server must keep saying yes); it is
+  an INPUT gate that stops a mis-click during a mob fight from opening PvP. The two stay in agreement because it
+  only ever NARROWS (strictly fewer swings than the server would permit, never one it would refuse) and because
+  `send_attack_request` carries the same sampled mode, so a swing that passes here passes the server's
+  `needs_force` gate. `needs_force` keeps its name after 4.58 but means "protectable - safe mode decides", and the
+  test inverted because the flag did (it asked "is force on", it now asks "is protection off").
+- **Melee's sampler is the latch OR a held Ctrl; a cast's is the latch ALONE** (user rule, 2026-09-07: *CTRL IS
+  PHYSICAL ALLIED COMBAT ONLY*). Sharing the melee sampler made a self-cast or an ally buff/heal demand a held
+  Ctrl on top of the Ctrl+A latch - a modifier the player has no reason to associate with casting and which the
+  bridge cannot deliver at all. So the cast reads the persistent mode and nothing else: Ctrl+A off, then click
+  yourself or an ally with no key held; holding Ctrl while casting is a no-op. The cast samples the mode at the
+  RELEASE click (the cast's swing, read at the commit as melee reads it per blow) and not at the arm, and the
+  server snapshots it onto the cast so a toggle mid-flight cannot re-judge beats already in the air. `1` =
+  protected (allies AND the caster skipped), `0` = everything in the area is struck, the caster included - this is
+  the ONLY thing between a player and their own Blizzard now that every spell is 1/1/1 on its targeting columns,
+  so it is read through an accessor rather than recomputed. The attack predicate deliberately keeps MELEE's
+  sampler, Ctrl and all: it has no reachable spell consumer (with a spell armed `cursor_frame()` returns the cast
+  frame above the branch that reads the pick and both mouse buttons leave `handle_event` through
+  `cast_armed_spell()` / `cancel_armed_cast()` first), so the affordance it drives is only ever the sword, and a
+  held Ctrl must keep showing an ally as meleeable or the momentary override loses its cursor.
+- **A swing samples the mode for that one blow**: the latch is the mode and a held Ctrl is the momentary override
+  that turns it off for the swing in flight. Unchanged by the default moving off (2026-09-08): with the latch off
+  the sampler returns false whatever Ctrl does, so holding it is a no-op rather than a different answer - Ctrl
+  only ever REMOVED protection, never added it, and becomes useful again the moment the player latches the mode
+  on. It is THE one reading of "am I protected" for physical combat: the cursor affordance, the click gate, the
+  hold-repeat and `attack_request` all come through it, so they cannot disagree (they did once - see
+  `send_attack_request`).
+- **Cursor order.** An armed spell still waiting for its aim keeps the cast cursor, wind-up or not, and is tested
+  BEFORE the wait cursor: the aim click is expected DURING the wind-up, so a wait cursor there would tell the
+  player to hold off at exactly the moment they should click (a RELEASED cast falls through; from there they are a
+  spectator). Over a streamed entity - player or creature - the frame reads the FRAME'S PICK and re-derives
+  nothing: it used to re-run its own `is_creature && !dead` filter, a second copy of the hover pick's, which is
+  why relaxing the hover filter alone would still have left the attack cursor off a player. Unless OUR OWN body is
+  what is drawn at that pixel (`m_cursor_self`): then the click is a self-pickup and the cursor must say so.
+  Cursor, click gate and swing read one verdict, so neither the sword over an entity hidden behind us nor the plain
+  pointer over one we can plainly see can come back; the sword shows exactly when a swing would land, a keeper or
+  talkable NPC shows the actionable frame, everything else passive the plain pointer.

@@ -1,6 +1,7 @@
 #include "tile_sheet_set.h"
 
 #include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
+#include "renderer.h"      // rgba_bytes_per_pixel
 
 #include "shared/util/log.h"
 
@@ -9,40 +10,26 @@
 
 namespace hb::client
 {
-	namespace
-	{
-
-		// How many tile_sheet_load_scope instances are open. A COUNTER, not a flag, so a nested scope
-		// (an overlay loaded inside a map load) cannot close the outer one early. Main-thread-only, as
-		// tile_sheet_load_scope's comment states.
-		int open_load_scopes = 0;
-
-		constexpr int rgba_bytes_per_pixel = 4; // RGBA8: what a sheet's decode costs per pixel
-		constexpr int bytes_per_kilobyte = 1024;
-
-	} // namespace
-
 	tile_sheet_load_scope::tile_sheet_load_scope()
 	{
-		++open_load_scopes;
+		++m_open_scopes;
 	}
 
 	tile_sheet_load_scope::~tile_sheet_load_scope()
 	{
-		--open_load_scopes;
+		--m_open_scopes;
 	}
 
 	bool tile_sheet_load_scope::active()
 	{
-		return open_load_scopes > 0;
+		return m_open_scopes > 0;
 	}
 
 	tile_sheet_set::tile_sheet_set(const asset_archives& archives, std::string_view base_prefix)
 		: m_base_prefix(base_prefix), m_slots(archives.load_split_group_slots(base_prefix)),
 		  m_decoded(m_slots.size())
 	{
-		// Directory only - no sheet's pixels have been read at this point. The decode happens per sheet in
-		// decoded(), so a map pays for the sheets its own tile_ids resolve to and for no others.
+		// directory only: each sheet's pixels decode on its first decoded() call
 	}
 
 	void tile_sheet_set::report_late_decode(std::size_t sprite_index, const sprite_sheet_slot& slot) const
@@ -51,16 +38,14 @@ namespace hb::client
 		{
 			return; // decoding during a load is the intended behaviour
 		}
-		// Deferring the decode must never mean moving it out of the load and into a frame. If that ever
-		// happens, say so: the size is known from the slot's geometry before a single byte is read.
+		// a decode inside a frame is a hitch: report it, sized from the slot geometry before any read
 		const std::int64_t kilobytes = static_cast<std::int64_t>(slot.width) * slot.height * rgba_bytes_per_pixel /
 		                               bytes_per_kilobyte;
 		hb::log::warning("tile sheet {} of '{}' is being decoded outside a map load ({} KB read inside a "
 		                 "frame) - load cost has moved into gameplay",
 		                 sprite_index, m_base_prefix, kilobytes);
 #ifdef DEF_CLAUDE_TESTING
-		// A first-class event as well as the log line, so a driving agent can wait on this specific fault
-		// by type instead of pattern-matching log text (the sound_refused precedent).
+		// a typed journal event too, so an agent waits on this fault rather than matching log text
 		journal_record(journal_channel::client_warnings, "sheet_decode_late", [&](journal_fields& fields)
 		{
 			fields.add("group", m_base_prefix).add("sheet", sprite_index).add("kilobytes", kilobytes);
@@ -85,8 +70,7 @@ namespace hb::client
 		}
 
 		const sprite_sheet_slot& source = m_slots[sprite_index];
-		// A GAP is "the converter skipped this slot", answered from the directory. It is NOT "the pixels
-		// have not been fetched yet" - conflating the two would make every deferred sheet look like a gap.
+		// a GAP is a converter-skipped slot, never "not fetched yet" - every deferred sheet is unfetched
 		if (source.is_gap())
 		{
 			hb::log::error("tile sheet {}: empty/gap slot", sprite_index);
@@ -101,8 +85,7 @@ namespace hb::client
 		}
 		catch (const std::exception& error)
 		{
-			// One unreadable sheet fails its own slot instead of throwing out of the atlas build, so the
-			// failure names the sheet that caused it.
+			// fails only its own slot, so the failure names the sheet that caused it
 			hb::log::error("tile sheet {} of '{}': decode failed: {}", sprite_index, m_base_prefix,
 			               error.what());
 			sheet.failed = true;

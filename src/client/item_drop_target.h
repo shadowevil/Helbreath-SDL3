@@ -8,15 +8,8 @@ namespace hb::client
 	class renderer;
 	struct screen_context;
 
-	// A capability "sub-base" tacked onto a dialog that opts INTO receiving dropped items - it is NOT a dialog
-	// and carries no state. The drag_broker discovers it through dialog::as_drop_target() (a window without the
-	// capability returns nullptr there and is never a target). A dialog that wants drops multiply-inherits this
-	// alongside dialog and overrides as_drop_target() to return itself.
-	//
-	// The coordinates handed to both calls are TARGET-LOCAL, already mapped out of the UI scale about this
-	// window's centre (exactly the space the window's own handle_page_event sees), so a target hit-tests its
-	// own native rects directly. Contract: accept_drop MUST NOT open/close/spawn dialogs (it would invalidate
-	// the manager's iteration mid-resolution) - it may only fire owner callbacks that queue work.
+	// A stateless capability a dialog opts into (found via dialog::as_drop_target()). Coordinates are
+	// target-local, already unscaled; accept_drop must never open/close dialogs, only queue owner callbacks.
 	class item_drop_target
 	{
 	public:

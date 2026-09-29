@@ -120,42 +120,48 @@ namespace hb::server::login
 		switch (*id)
 		{
 		case message_id::preload_response:
-		{
-			const auto response = preload_response::deserialize(incoming);
-			if (!response.has_value())
-			{
-				log::warning("world link: malformed preload_response - ignored");
-				return;
-			}
-			if (!m_preloads.accept_reply(response->ticket, *response))
-			{
-				// the enter-game it belongs to was already answered, abandoned at its deadline, or never made
-				log::warning("world link: dropped a preload_response for an unknown or expired ticket {}",
-				             response->ticket);
-			}
+			route_preload_response(incoming);
 			break;
-		}
 		case message_id::character_presence_response:
-		{
-			const auto response = character_presence_response::deserialize(incoming);
-			if (!response.has_value())
-			{
-				log::warning("world link: malformed character_presence_response - ignored");
-				return;
-			}
-			if (!m_presence.accept_reply(response->query_id, response->presence))
-			{
-				// NEVER APPLIED TO ANOTHER DELETE. A stale or unknown query id is dropped here and said so;
-				// the delete that owns the id is the only thing that can ever read this reply.
-				log::warning("world link: dropped a character_presence_response for an unknown or expired query {}",
-				             response->query_id);
-			}
+			route_presence_response(incoming);
 			break;
-		}
 		default:
 			log::warning("world link: unexpected message id 0x{:04x} on the inter-server link",
 			             static_cast<std::uint16_t>(*id));
 			break;
+		}
+	}
+
+	void world_link::route_preload_response(const hb::shared::net::message& incoming)
+	{
+		const auto response = hb::shared::net::preload_response::deserialize(incoming);
+		if (!response.has_value())
+		{
+			log::warning("world link: malformed preload_response - ignored");
+			return;
+		}
+		if (!m_preloads.accept_reply(response->ticket, *response))
+		{
+			// the enter-game it belongs to was already answered, abandoned at its deadline, or never made
+			log::warning("world link: dropped a preload_response for an unknown or expired ticket {}",
+			             response->ticket);
+		}
+	}
+
+	void world_link::route_presence_response(const hb::shared::net::message& incoming)
+	{
+		const auto response = hb::shared::net::character_presence_response::deserialize(incoming);
+		if (!response.has_value())
+		{
+			log::warning("world link: malformed character_presence_response - ignored");
+			return;
+		}
+		if (!m_presence.accept_reply(response->query_id, response->presence))
+		{
+			// NEVER APPLIED TO ANOTHER DELETE. A stale or unknown query id is dropped here and said so;
+			// the delete that owns the id is the only thing that can ever read this reply.
+			log::warning("world link: dropped a character_presence_response for an unknown or expired query {}",
+			             response->query_id);
 		}
 	}
 

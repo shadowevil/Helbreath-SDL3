@@ -10,13 +10,9 @@
 
 namespace hb::client::map_environment
 {
+	// This file implements free functions only; the store and the parse helpers have no class to belong to.
 	namespace
 	{
-
-		struct environment_store
-		{
-			std::unordered_map<std::string, map_light> by_map;
-		};
 
 		environment_store& store()
 		{
@@ -24,9 +20,8 @@ namespace hb::client::map_environment
 			return data;
 		}
 
-		// Reads one of the file's map lists into the store under the given light mode. A map listed twice
-		// keeps the FIRST mode and logs the conflict - silent last-wins would hide an authoring mistake.
-		void read_list(const nlohmann::json& document, const char* key, map_light light,
+		// Reads one map list under `light`. A map listed twice keeps its FIRST mode and logs the conflict.
+		void read_list(const nlohmann::json& document, const std::string& key, map_light light,
 		               environment_store& data)
 		{
 			if (!document.contains(key))

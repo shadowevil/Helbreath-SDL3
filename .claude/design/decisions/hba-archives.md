@@ -60,3 +60,32 @@ in `foundations.md`): `projects/` -> `src/`, `assets/` -> `stage/` (durable sour
 `working/reference/`. `build/` stays throw-away and each build's deploy pulls the freshly built exe + dlls
 into `bin/`, so the runtime is self-contained without committing binaries. No code behavior changed;
 build stays green and the in-world enter verify passes.
+
+## the client-side lazy sheet slots (2026-09-29 pass, `asset_archives.*`)
+
+- **Geometry without pixels.** `load_group_slots` / `sprite_sheet_slot` carry a sheet's frame table and dimensions - all from the
+  archive's mounted DIRECTORY (entry meta) - plus the handle to decode its pixels on demand (`materialize_pixels()`, not cached: each
+  call re-reads). A whole group of these costs no pixel read, which lets a consumer needing only some of a group pay only for those
+  (the 44-sheet tile group decodes to ~194 MB of RGBA while one map references at most 19; see `tile-registry/runtime-tile-art.md`).
+  `load_group` stays EAGER on purpose - a consumer that uploads or scans a whole group wants its pixels up front, and deferring would
+  turn a load cost into a stall inside a frame; use the lazy form only when the consumer knows which sheets it needs and asks during a
+  load. The eager loader IS the lazy one materialized immediately, so the slot scan (indices, gaps, ordering) has exactly one
+  implementation and the two paths cannot drift.
+- **GAP and NOT-YET-DECODED are different facts and must stay different.** `is_gap()` (the converter skipped that slot, so there is
+  no entry to read) answers without touching pixels; "pixels not fetched" is just the caller not having called `materialize_pixels()`.
+  Never test a pixel buffer for emptiness to detect a gap - `loaded_sprite::empty()` may mean that only because a `loaded_sprite` is
+  always eagerly decoded.
+- **The mount list is built once, in the constructor, and never mutated**, because `sprite_sheet_slot::source` is a NON-OWNING
+  pointer into it (null exactly for a gap slot): an insertion afterward would dangle every outstanding slot. This is also why live
+  pivot reload opens files independently rather than re-mounting (`agent-test-harness.md`).
+- **The slot-index rule is shared, not re-derived**: a sprite-group leaf ("00", "07", "100") maps to a slot, or -1 when not a plain
+  non-negative integer; the pivot reload reads the same mapping back out of a `.hba` on disk and a second copy would be free to drift.
+  A logical pak `X.pak` is the GROUP `<prefix>/NN` in one archive, and a split pak (tiles1/tiles2) is the concatenation of adjacent
+  groups (falling back to the plain group when there is no "1"); the converter keeps each sprite's ORIGINAL index even when it skips
+  an empty slot, so a dense, gap-preserving list preserves the slot order the whole client addresses by (`asset_ids.h`, tile/object
+  arithmetic, player action layout) exactly. A single sheet at an EXACT path (effects.hba stores one sheet per effect at
+  `sprites/effects/<id>`) is separate from a numbered group; first mount holding it wins. Group-existence tests scan entry paths only.
+  The mount is file-backed and lazy: mounting every archive, including the ~450 MB split minimaps, costs kilobytes of RAM and the
+  directory only until an entry is materialized. The .hba stores raw RGBA sheets, so pixels arrive ready to upload (the client once
+  got an undecoded image blob per pak sprite and ran it through stb_image).
+

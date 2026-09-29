@@ -72,3 +72,20 @@ _Split out of `.claude/design/decisions.md` to keep the ledger lean; this is sti
   / popup / bar - over the UI kit was RETIRED 2026-07-06 once the BAR shipped, along with the other
   standalone dev preview screens; the `_body` full-figure sprite it used is now unused at runtime but stays
   baked for a later full-figure treatment.)
+
+## HD art on the client (2026-09-29 pass, from `sprite_collection` / `sprite` comments)
+
+- **The archive stays resolution-agnostic (the original byte layout); `render_density` is the ONLY place the HD->logical
+  mapping lives.** A sheet baked N times denser than its on-screen footprint loads with `render_density = N`: each
+  frame's design size is `atlas / render_density` and the sheet samples LINEAR. `1.0` means the art IS its on-screen
+  size (world groups, scale-to-fill backgrounds; native pixel-art stays NEAREST). A frame with design == atlas (every
+  legacy / hd_scale-1 sprite) reports its atlas size and takes the unchanged 1:1 path. `smooth=true` forces LINEAR for
+  full-screen backdrops.
+- **The cover fit** (`cover_fit.h`, `sprite::draw_cover`): the largest centred crop of the source whose aspect matches
+  the output, scaled to fill it - it crops the overflow and never letterboxes. A 16:9 source shows whole on 16:9, its
+  central 4:3 region on a 4:3 display, a central band on ultrawide. The crop is applied via the SOURCE rect (no
+  off-screen overdraw) in output space, bypassing the 4:3 view, so the screen's UI draws over it afterward. The same
+  helper maps a point in SOURCE-IMAGE pixels to OUTPUT pixels (frame-local, so callers pass positions measured in the
+  art regardless of where the frame sits in its atlas), which is how an overlay anchored to the scene - a lantern glow,
+  ground fog - follows the image as the visible crop changes with resolution.
+

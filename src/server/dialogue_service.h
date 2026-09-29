@@ -23,9 +23,8 @@ namespace hb::server
 		int sort_order = 0;
 	};
 
-	// The world.db column holding `kind`'s typed key (empty for quest/repair/unknown). The one server-side
-	// statement of the rule - shared/net/cache_service.cpp duplicates it and cannot include this header, so
-	// a new kind is added in both places.
+	// The world.db column holding `kind`'s typed key (empty for quest/repair/unknown). The one server statement of
+	// the rule: shared/net/cache_service.cpp duplicates it (it cannot include this), so add a kind in both.
 	[[nodiscard]] std::string_view offering_reference_column(int kind);
 
 	// One rollable opener (world.db npc_greetings); the server picks one id when an interaction opens.

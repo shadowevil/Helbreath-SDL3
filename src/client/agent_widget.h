@@ -17,17 +17,15 @@
 namespace hb::client
 {
 
-	// WIDGET DISCOVERY (.claude/design/plans/completed/agent_bridge_streaming.md, phase 2). One interactive control, as the
-	// agent bridge's `widgets` command reports it, so a test can click a NAMED button instead of a
-	// remembered pixel. Every menu coordinate used to be hand-copied into the playbook with a "verify if
-	// the UI changes" caveat; a surface reporting the rects it already hit-tests against is what replaces
-	// them.
-	//
-	// Debug/testing builds only - a release build contains none of this.
+	// Widget discovery for the bridge's `widgets` command, so a test clicks a NAMED control rather than a
+	// remembered pixel (plans/completed/agent_bridge_streaming.md, phase 2).
 
-	// The CLOSED set of widget kinds. Closed so a caller can filter without string archaeology: anything
-	// that does not fit one of these is reported as a `button` rather than quietly minting a new kind,
-	// because a kind a caller has never heard of is no better than no kind at all.
+	// Reported widget values - a wire contract with the MCP bridge.
+	constexpr char masked_field_char = '*';
+	constexpr std::string_view checkbox_on_value = "on";
+	constexpr std::string_view checkbox_off_value = "off";
+
+	// A CLOSED set, so callers can filter; anything that fits none is reported as a `button`.
 	enum class widget_kind : std::uint8_t
 	{
 		button,
@@ -71,39 +69,20 @@ namespace hb::client
 		}
 	}
 
-	// One reported widget.
-	//
-	// `id` is CONTRACT the moment it ships: renaming one breaks every script that names it, exactly as a
-	// moved coordinate does today. Stable, snake_case, dotted, and unique within one report; the first
-	// segment names the surface (`login`, `char_select`, `inventory`) so an id read out of a transcript
-	// says where it was, and a repeated widget numbers from 0 (`char_select.slot0`).
-	//
-	// `bounds` is in the LOGICAL space a click takes (the same space `event.x/y` carries). A dialog stores
-	// its rects in its own UNSCALED local space, so dialog::agent_widgets maps them FORWARD through the
-	// scale-about-panel-centre transform before they leave - a report that leaked local rects would be
-	// right at UI scale 1.0 and quietly wrong at every other.
+	// One reported widget. `id` is CONTRACT once shipped: stable, dotted snake_case, surface first
+	// (`char_select.slot0`). `bounds` is in the LOGICAL click space - dialogs map their local rects forward.
 	struct agent_widget
 	{
 		std::string id;
 		widget_kind kind = widget_kind::button;
-		// The visible text, LOCALIZED EXACTLY AS DRAWN - read through the same lang.json / content-cache
-		// path the render uses, never a hardcoded English string. Empty when the widget draws no text (an
-		// icon button, a bag cell); `id` is the handle in that case.
-		std::string label;
+		std::string label; // localized exactly as drawn; empty when the widget draws no text
 		std::string owner; // "screen:<name>" or "dialog:<name>"
 		rect bounds{};
-		// False when the widget is drawn but will not act (a greyed Delete, a close button on a
-		// can_close() == false window). A disabled widget is still REPORTED: "the button is there and
-		// dead" and "the button is missing" are different findings, and collapsing them hides bugs.
-		bool enabled = true;
-		// Present ONLY where the widget carries one: a field's text, "on"/"off" for a checkbox, a slider's
-		// value, a dropdown's selection. Absent otherwise, so a reader never has to guess whether an empty
-		// string means "no value" or "the empty string".
-		std::optional<std::string> value;
+		bool enabled = true; // false = drawn but inert; still reported, since "dead" and "missing" differ
+		std::optional<std::string> value; // only where the widget carries one, so "" never means "none"
 	};
 
-	// Appends one widget. A small helper only so the report sites read as a list of widgets rather than a
-	// list of struct fills - every screen builds its list the same way.
+	// Appends one widget, so a report site reads as a list of widgets rather than struct fills.
 	inline void add_widget(std::vector<agent_widget>& out, std::string id, widget_kind kind,
 	                       std::string_view label, const rect& bounds, bool enabled = true)
 	{
@@ -125,25 +104,20 @@ namespace hb::client
 		out.back().value = std::move(value);
 	}
 
-	// The reported text of a text field. A MASKED field (every password box) reports a run of stars of the
-	// same length rather than its contents: the length is what a test actually needs ("did my set_text
-	// land?"), and a password does not belong in a tool result any more than it belongs on screen. The
-	// fixture credentials are written down in the playbook; a live one typed by the user is not.
+	// A MASKED field (every password box) reports stars of the same length: the length is what a test needs,
+	// and a password does not belong in a tool result.
 	[[nodiscard]] inline std::string field_value(std::string_view text, bool masked)
 	{
-		return masked ? std::string(text.size(), '*') : std::string(text);
+		return masked ? std::string(text.size(), masked_field_char) : std::string(text);
 	}
 
-	// The reported value of a checkbox / toggle. Spelled out here so every surface answers the same two
-	// strings rather than one saying "true" and the next "1".
+	// One spelling for every surface's checkbox / toggle value.
 	[[nodiscard]] inline std::string_view checkbox_value(bool on)
 	{
-		return on ? "on" : "off";
+		return on ? checkbox_on_value : checkbox_off_value;
 	}
 
-	// Stamps `owner` onto every widget appended since `first`. A surface names itself ONCE this way
-	// instead of repeating the owner on every add - the mistake that repetition invites is one widget in
-	// twenty carrying the wrong owner, which is exactly the sort of thing nobody checks.
+	// Stamps `owner` onto every widget appended since `first`, so a surface names itself once.
 	inline void set_widget_owner(std::vector<agent_widget>& out, std::size_t first, std::string_view owner)
 	{
 		for (std::size_t i = first; i < out.size(); ++i)

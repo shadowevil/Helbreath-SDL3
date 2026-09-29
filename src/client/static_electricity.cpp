@@ -6,59 +6,29 @@
 
 namespace hb::client
 {
-	namespace
+	double static_electricity::unit(std::mt19937& rng)
 	{
+		return std::uniform_real_distribution<double>(0.0, 1.0)(rng);
+	}
 
-		constexpr double two_pi = 2.0 * std::numbers::pi;
-		constexpr double half = 0.5;
-		constexpr double channel_max = 255.0;
-		// Knuth's multiplicative hash constant - the mix the strike's leader shapes are seeded with. It spreads
-		// consecutive integers (slot numbers, dwell steps) across the whole seed range.
-		constexpr std::uint32_t seed_mix = 2654435761u;
-		constexpr std::uint32_t slot_salt = 0x9e3779b9u;
-		// the shortest dwell a slot keeps, whatever flicker and spread multiply out to - one frame at 60 fps
-		constexpr double min_dwell_seconds = 1.0 / 60.0;
-		// A fork rooted near its parent's tip would get almost nothing to grow into and read as a pip, so it always
-		// gets at least this share of its parent's length.
-		constexpr double min_parent_share = 0.35;
-		// The main arc strays off straight-outward by up to this share of the fork angle, so the web still reads as
-		// charge LEAVING the body rather than as a scribble across it.
-		constexpr double arc_angle_share = 0.5;
-		// A fork turns off its parent by between this share of the fork angle and all of it - never straight on,
-		// which would read as the parent simply carrying on.
-		constexpr double min_fork_turn = 0.5;
-		// An arc is lit along its whole length at once: static has no leader groping for the ground.
-		constexpr double fully_lit = 1.0;
-		constexpr double no_width_gain = 1.0;
+	double static_electricity::signed_unit(std::mt19937& rng)
+	{
+		return unit(rng) * 2.0 - 1.0;
+	}
 
-		[[nodiscard]] double unit(std::mt19937& rng)
-		{
-			return std::uniform_real_distribution<double>(0.0, 1.0)(rng);
-		}
-
-		// [-1, 1)
-		[[nodiscard]] double signed_unit(std::mt19937& rng)
-		{
-			return unit(rng) * 2.0 - 1.0;
-		}
-
-		// The bolt draw's style for one palette. A spark has no leader and does not swell where it is lit, so those
-		// two are pinned; everything else is the record's.
-		[[nodiscard]] bolt_style style_of(const static_spec& spec, const static_palette& palette)
-		{
-			bolt_style style;
-			style.core_width = spec.core_width;
-			style.glow_width = spec.glow_width;
-			style.core = palette.core;
-			style.glow = palette.glow;
-			style.hot = spec.hot;
-			style.hot_mix = spec.hot_mix;
-			style.hot_width_gain = no_width_gain;
-			style.leader_alpha = fully_lit;
-			return style;
-		}
-
-	} // namespace
+	bolt_style static_electricity::style_of(const static_spec& spec, const static_palette& palette)
+	{
+		bolt_style style;
+		style.core_width = spec.core_width;
+		style.glow_width = spec.glow_width;
+		style.core = palette.core;
+		style.glow = palette.glow;
+		style.hot = spec.hot;
+		style.hot_mix = spec.hot_mix;
+		style.hot_width_gain = no_width_gain;
+		style.leader_alpha = fully_lit;
+		return style;
+	}
 
 	void static_electricity::draw(renderer& target, const camera& view, const static_spec& spec, world_point foot,
 	                              double body_height, std::uint32_t seed, double seconds, double strength)
@@ -83,8 +53,7 @@ namespace hb::client
 		const double peak = std::clamp(strength, 0.0, 1.0) * static_cast<double>(spec.intensity) / channel_max;
 		for (int slot = 0; slot < spec.arcs; ++slot)
 		{
-			// THE SLOT'S OWN TIMEKEEPING - its dwell length and where in that dwell it started. Rolled from the
-			// body and the slot alone, so it is the same every frame for the life of the body.
+			// the slot's own dwell and start, rolled from the body and slot alone so it holds for the body's life
 			const std::uint32_t slot_seed =
 				(seed * seed_mix) ^ ((static_cast<std::uint32_t>(slot) + 1u) * slot_salt);
 			std::mt19937 slot_rng(slot_seed);
@@ -97,8 +66,7 @@ namespace hb::client
 			{
 				continue; // dark for the rest of this dwell
 			}
-			// THIS DWELL'S SHAPE. Everything from here is rolled from the step, so a lit arc holds still and a
-			// new one is struck at the next dwell, rather than the same arc wriggling every frame.
+			// this dwell's shape, rolled from the step, so a lit arc holds still until the next dwell strikes anew
 			std::mt19937 rng(slot_seed ^ (static_cast<std::uint32_t>(static_cast<std::int64_t>(step)) * seed_mix));
 			if (unit(rng) < spec.skip_chance)
 			{
@@ -137,7 +105,7 @@ namespace hb::client
 		{
 			// the parent is re-read each fork: a sibling's own forks overwrite only the tiers BELOW this one
 			const std::vector<world_point>& parent = m_tiers[tier];
-			if (parent.size() < 3)
+			if (parent.size() < min_forkable_points)
 			{
 				return; // nowhere along it to hang a fork but its two ends
 			}

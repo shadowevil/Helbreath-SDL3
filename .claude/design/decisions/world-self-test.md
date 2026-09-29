@@ -4,6 +4,8 @@ _Part of the decisions ledger. Index: `.claude/design/decisions.md`. The checks 
 
 Each check below was added for an incident or a user report; the notes say which, so a failing check can be read as "that bug is back".
 
+The pure checks in `world_runtime_self_test.cpp` (regen weights, multi-strike, status composition and ticks, landing tile, shop gates, and the rest) are in `world-runtime-self-tests.md`.
+
 _Moved verbatim from source comments by the 2026-09-28 short-comments sweep (server batch G1); the code keeps a one-line summary._
 
 ### self-test: poison damage readout invisible until 2026-09-07 (`src/server/app.cpp`)

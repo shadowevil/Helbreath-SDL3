@@ -41,14 +41,16 @@ the only spec for that schema. Sprite pivots as an ASSET concern are
 - **sections 7-9: the spell-book preview, open questions, next build phases** - the dev preview
   dialog that plays a baked effect, and what is still undecided.
   -> [`effects/status.md`](effects/status.md)
-- **section 10 (with 10a-10f): staged effects** - an effect with a beginning, a middle that holds
+- **section 10 (with 10a-10g): staged effects** - an effect with a beginning, a middle that holds
   and an end: one instance per tile, impacts that wait with no projectile, **tile patterns that
   rotate with the cast (10c)**, re-aiming whole shots vs patterning one impact (10d), re-authoring a
-  stripped pivot (10e), and falling out of the sky (10f). Read before authoring a multi-stage or
-  patterned effect. -> [`effects/staged.md`](effects/staged.md)
+  stripped pivot (10e), falling out of the sky (10f), and how a layer's life is composed from window,
+  tail and drop (10g). Read before authoring a multi-stage or patterned effect.
+  -> [`effects/staged.md`](effects/staged.md)
 - **section 10c: EFFECT LIGHT, the agreed design** - one knob and a boolean (user, 2026-07-29): what
-  an effect's `light` block means today and how the bake derives level, colour and reach. Read
-  before touching effect lighting. **Note the numbering collision: section 10 also has a `10c` (tile
+  an effect's `light` block means today and how the bake derives level, colour and reach; 10c-i is
+  what shipped (bake vs draw-time glow, procedural lightning) and 10c-ii the wiring rules (derived
+  height, tiers, where a lit sprite draws). Read before touching effect lighting. **Note the numbering collision: section 10 also has a `10c` (tile
   patterns, above). Source comments citing ".claude/design/effects.md 10c" mean THIS one.**
   -> [`effects/effect-light.md`](effects/effect-light.md)
 - **sections 11 + 11a: RETIRED effect lights, and the findings that outlived them** - the
@@ -58,3 +60,10 @@ the only spec for that schema. Sprite pivots as an ASSET concern are
 - **section 11b: RETIRED per-effect light settings** - the eleven effects that had been converted,
   as a re-authoring starting point, not a specification.
   -> [`effects/retired-light-settings.md`](effects/retired-light-settings.md)
+- **section 12 (12a-12i): `effect_player` / `spell_player` internals** - the rules the code comments
+  used to carry: one function owns one fact (current frame, shadow flag, playback), instance handles,
+  loader guards, the authored-value ceilings table, the wire path (beat timing, end burst, server
+  footprint), sound plumbing, client ground-field cells, bridge readouts and gotchas. Read before
+  changing how either player resolves a frame, a duration, a lookup or an authored number. NEW: the
+  pre-split doc had no section 12, so no old citation points here.
+  -> [`effects/spell-player-internals.md`](effects/spell-player-internals.md)

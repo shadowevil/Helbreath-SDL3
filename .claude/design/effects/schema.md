@@ -16,8 +16,8 @@ _Split out of `.claude/design/effects.md` to keep lookups cheap. Section numbers
 
 ## 6. The schema, as BUILT - two layers
 
-**Layer 1 - `data/effects.json`**, read by `effect_player` (`src/client/effect_player.h`, parsed at
-`effect_player.cpp:56-220`). One record per effect: a baked sheet in `effects.hba` and how it plays.
+**Layer 1 - `data/effects.json`**, read by `effect_player` (`src/client/effect_player.h`, parsed in
+`effect_player::load`). One record per effect: a baked sheet in `effects.hba` and how it plays.
 
 | key | what it does |
 | --- | --- |
@@ -32,8 +32,8 @@ _Split out of `.claude/design/effects.md` to keep lookups cheap. Section numbers
 | `stages` | named frame spans (`ignite` / `burn` / `die`), each optionally `repeat` |
 | `light` | the emitter: `threshold`, `gain`, `tint`, `height`, `produces_shadows` |
 
-**Layer 2 - `data/spells.json`**, read by `spell_player` (`src/client/spell_player.h`, parsed at
-`spell_player.cpp:330-800`). One record per spell, composing layer-1 effects into choreography.
+**Layer 2 - `data/spells.json`**, read by `spell_player` (`src/client/spell_player.h`, parsed in
+`spell_player::load`). One record per spell, composing layer-1 effects into choreography.
 
 Spell level:
 
@@ -65,7 +65,7 @@ Spell level:
 **`count` and the `spread` FOOTPRINT are local-only on a server-driven cast** (measured 2026-09-06,
 `spell_player.cpp`). There are two entry points and they do not agree:
 
-| | `spell_player::cast` (:1590) | `spell_player::cast_beat` (:1865) |
+| | `spell_player::cast` | `spell_player::cast_beat` |
 |---|---|---|
 | used by | a local/dev-page cast | every cast the server resolves |
 | footprint | INVENTED here - `count` shots over `spread.tiles` / `path_width_tiles` | the server's beat schedule, one shot per beat |

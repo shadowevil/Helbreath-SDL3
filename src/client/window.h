@@ -2,21 +2,20 @@
 
 #include "events.h"
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
 struct SDL_Window;
+union SDL_Event;
 
 namespace hb::client
 {
 
 	struct graphics_settings;
 
-	// Thin RAII wrapper over the SDL3 window. SDL is already the platform abstraction;
-	// this class only owns lifetime and translates SDL events into hb::client events.
-	// Owns SDL video subsystem init/quit - one window per application. The window is never
-	// freely resizable: its size is the configured resolution, and Alt+Enter toggles
-	// borderless fullscreen (user directive - resolution changes only via the settings).
+	// RAII over the SDL3 window and video subsystem, translating SDL events into hb::client events. Never
+	// freely resizable: the size is the configured resolution, and Alt+Enter toggles fullscreen.
 	class window
 	{
 	public:
@@ -26,29 +25,22 @@ namespace hb::client
 		window(const window&) = delete;
 		window& operator=(const window&) = delete;
 
-		// Drains the platform event queue, appending translated events. Alt+Enter is consumed here
-		// (toggles fullscreen) and never reaches the game. Minimize/restore are also consumed here (they
-		// update is_minimized()) and never reach the game either.
+		// Drains the platform event queue, appending translated events. Alt+Enter and minimize/restore are
+		// consumed here and never reach the game.
 		void poll_events(std::vector<event>& out_events);
 
-		// Applies the live display settings: toggles borderless fullscreen and/or resizes + recenters the
-		// windowed window to the configured resolution. The app loop then re-applies presentation + fonts.
+		// Applies the live display settings (fullscreen, or resize + recenter); the app loop then re-applies
+		// presentation and fonts.
 		void apply_display(const graphics_settings& settings);
 
 		// Current keyboard modifier state (polled, not event-driven) - for "held" inputs like run-on-shift.
 		[[nodiscard]] input_modifiers current_modifiers() const;
 
-		// Whether the window is in borderless fullscreen. The renderer's presentation depends on it, and the
-		// OUTPUT SIZE alone cannot detect a change: leaving fullscreen onto a windowed size that happens to
-		// match leaves the size identical while the presentation must still be rebuilt.
+		// Tracked because leaving fullscreen onto a same-size window leaves the output size unchanged.
 		[[nodiscard]] bool is_fullscreen() const { return m_fullscreen; }
 
-		// Whether the window is minimized (iconified). A minimized window's drawable area collapses to 0x0;
-		// recreating the GPU swapchain (or presenting to it) against that size crashed inside the NVIDIA
-		// Vulkan/OpenGL driver (nvoglv64.dll, integer divide-by-zero, measured 2026-09-10 launching with
-		// `-WindowStyle Minimized`). The app loop uses this - alongside the output size, which is the more
-		// direct signal but lags one event behind on some backends - to skip rendering and resize work while
-		// there is nothing to draw to.
+		// A minimized window's drawable is 0x0, which crashed the NVIDIA driver (2026-09-10), so the app loop
+		// skips rendering and resize work while this is set.
 		[[nodiscard]] bool is_minimized() const { return m_minimized; }
 
 		[[nodiscard]] SDL_Window* get_native_handle() const
@@ -58,9 +50,19 @@ namespace hb::client
 
 	private:
 		void toggle_fullscreen();
-		// Sets (or clears) the monitor's display mode. Only EXCLUSIVE fullscreen sets one - the game
-		// owns the panel there and nowhere else; every other mode passes null, SDL's desktop mode.
+		// Sets the monitor's display mode for EXCLUSIVE fullscreen only; every other mode uses the desktop's.
 		void apply_display_mode(const graphics_settings& settings, bool want_fullscreen);
+		// Restores a window created minimized, before the renderer can claim its 0x0 drawable.
+		void restore_if_minimized_at_startup();
+
+		// SDL -> hb::client event translation, one handler per SDL event kind.
+		[[nodiscard]] static key_code translate_key(std::uint32_t native);
+		[[nodiscard]] static mouse_button translate_button(std::uint8_t native);
+		[[nodiscard]] static event mouse_motion_event(const SDL_Event& native);
+		[[nodiscard]] static event mouse_button_event(const SDL_Event& native);
+		[[nodiscard]] static event text_input_event(const SDL_Event& native);
+		[[nodiscard]] static event mouse_wheel_event(const SDL_Event& native);
+		void on_key_down(const SDL_Event& native, std::vector<event>& out_events);
 
 		SDL_Window* m_window = nullptr;
 		bool m_fullscreen = false;

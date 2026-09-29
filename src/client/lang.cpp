@@ -4,31 +4,14 @@
 
 #include <nlohmann/json.hpp>
 
-#include <fstream>
 #include <string>
-#include <unordered_map>
 #include <unordered_set>
 
 namespace hb::client::lang
 {
+	// A free-function API (lang.h), so the table and its parse helper have no class to belong to.
 	namespace
 	{
-
-		constexpr std::string_view default_locale = "enUS";
-
-		// transparent hashing lets get() look up a string_view without allocating a
-		// key string - get() runs many times per rendered frame
-		struct string_hash
-		{
-			using is_transparent = void;
-
-			[[nodiscard]] std::size_t operator()(std::string_view text) const noexcept
-			{
-				return std::hash<std::string_view>{}(text);
-			}
-		};
-
-		using string_table = std::unordered_map<std::string, std::string, string_hash, std::equal_to<>>;
 
 		string_table& get_table()
 		{
@@ -59,27 +42,6 @@ namespace hb::client::lang
 		}
 
 	} // namespace
-
-	bool load(const std::filesystem::path& lang_file)
-	{
-		std::ifstream file(lang_file);
-		if (!file.is_open())
-		{
-			log::error("language file not found: {}", lang_file.string());
-			return false;
-		}
-		try
-		{
-			// ignore_comments: lang.json is authored by hand and groups several hundred ids, so it carries
-			// // section headings. Matches how the other authored data files are read (sound_catalog).
-			return populate(nlohmann::json::parse(file, nullptr, true, true), lang_file.filename().string());
-		}
-		catch (const std::exception& error)
-		{
-			log::error("language file parse failed: {}", error.what());
-			return false;
-		}
-	}
 
 	bool load(std::span<const std::uint8_t> bytes)
 	{

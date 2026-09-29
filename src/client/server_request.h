@@ -3,17 +3,16 @@
 #include "shared/net/connection.h"
 #include "shared/net/message.h"
 
+#include <cstdint>
 #include <optional>
+#include <string_view>
 #include <vector>
 
 namespace hb::client
 {
 
-	// One in-flight request to the login server. Owns the connection lifecycle every
-	// networked screen shares: the background connect, the buffered send, the per-frame
-	// pump and flush, and the shared silence timeout (shared/net/timing.h) - evaluated
-	// in one place so ordering and timeout semantics cannot drift between screens.
-	// Screens keep only their typed response handling and overlay strings.
+	// One in-flight login-server request: connect, buffered send, per-frame pump and the shared silence
+	// timeout (shared/net/timing.h) in one place, so every networked screen judges liveness the same way.
 	class server_request
 	{
 	public:
@@ -29,9 +28,8 @@ namespace hb::client
 		// until the handshake settles. false = the connect could not even start.
 		bool begin(const hb::shared::net::message& request);
 
-		// Pumps the connection one step. Received messages land in out_messages and are
-		// always delivered before liveness is judged - a response that arrives on the
-		// same tick as a failure or the timeout still wins.
+		// Pumps one step. Received messages are delivered before liveness is judged, so a response
+		// arriving on the same tick as a failure or the timeout still wins.
 		status update(double step_seconds, std::vector<hb::shared::net::message>& out_messages);
 
 		// Closes and forgets the connection (response handled, or request abandoned).
@@ -43,6 +41,9 @@ namespace hb::client
 		}
 
 	private:
+		// Loopback during development; a client config file arrives with the cache/login slice.
+		static constexpr std::string_view login_server_host = "127.0.0.1";
+
 		std::optional<hb::shared::net::connection> m_connection;
 		double m_elapsed = 0.0;
 	};

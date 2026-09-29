@@ -71,3 +71,20 @@ occupied tile walks adjacent via the partial path).
   per-zone caps). Eager all-maps spawn + full persistence; the per-tick dormancy cull keeps the sim cheap
   (only creatures near a player are stepped). Lazy per-map spawning (spawn a map only when a player is on it)
   is the documented optimization if the boot/persist cost or the O(creatures x players) dormancy scan bites.
+
+## spawn and resume rationale (server batch G3b, 2026-09-28)
+
+- **Faction and keeper flag are mirrored onto the shared entity in `init_npc_from_template`**, the one path
+  spawn AND resume share - `relationship()` reads them on both sides. A missed mirror in the resume path once
+  streamed every creature as a traveler; one shared path is what stops resume drifting from fresh spawn.
+- **A deactivated spawn (or a template `creature_service` refused) drops out of the live set but keeps its row**,
+  so reactivating resumes it; a spawn or template REMOVED from world.db never reaches that code (the boot
+  reference sweep already deleted the row - `reference-sweep.md`).
+- **When the spawn rectangle AND the anchor are blocked, `pick_spawn_tile` searches outward, nearest ring first**,
+  so a fixed-post NPC whose exact waypoint is an object (the wizard pinned to his desk) stands on the open tile
+  in front of the post instead of failing to spawn at all.
+
+**One `init_npc_from_template` for both spawn paths (server batch G4, 2026-09-28).** The template-derived fields
+(including mirroring team + keeper flag onto the shared entity) are set in one place for a fresh roll and a
+persisted resume, so the two paths cannot drift - a missed entity-faction mirror in the resume path was a real
+bug. The caller fills only the path-specific state (rolled vs persisted stats, home tile, entity id/tile/facing).

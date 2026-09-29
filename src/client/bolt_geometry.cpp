@@ -9,28 +9,21 @@
 
 namespace hb::client
 {
+	// This file implements free functions only; its two helpers have no class to belong to.
 	namespace
 	{
 
-		constexpr int bolt_strip_size = 16;        // the strip's own size; it is stretched far past this
-		constexpr double glow_pass_alpha = 0.45;   // the wide outer pass against the core's full strength
-		constexpr double min_visible_pass = 0.004; // a pass dimmer than this adds under one 8-bit step: skip it
-		constexpr double half = 0.5;
-
-		// Blend two colours; t = 0 is `from`, 1 is `to`. Alpha rides `from` - the caller carries alpha separately
-		// (the per-segment fade) and only ever wants the hue mixed.
+		// Blend two colours; t = 0 is `from`, 1 is `to`. Alpha rides `from` - the caller carries alpha separately.
 		[[nodiscard]] color mix_color(const color& from, const color& to, double t)
 		{
 			const auto channel = [t](std::uint8_t a, std::uint8_t b)
 			{
-				return static_cast<std::uint8_t>(std::clamp(a + (b - a) * t, 0.0, 255.0));
+				return static_cast<std::uint8_t>(std::clamp(a + (b - a) * t, 0.0, bolt_channel_max));
 			};
 			return color{channel(from.r, to.r), channel(from.g, to.g), channel(from.b, to.b), from.a};
 		}
 
-		// The unit perpendicular of the (ax, ay)->(bx, by) segment (screen +y is down), plus the segment's own
-		// length so a caller that needs both does not take the square root twice. Zero normal for a zero-length
-		// segment; the caller decides whether that is a skip or a harmless zero.
+		// The unit perpendicular of a segment (screen +y down) and its length; a zero normal when degenerate.
 		double segment_normal(double ax, double ay, double bx, double by, double& normal_x, double& normal_y)
 		{
 			const double dx = bx - ax;
@@ -46,6 +39,7 @@ namespace hb::client
 	void build_bolt_path(std::vector<world_point>& out, world_point a, world_point b, int splits, double wander,
 	                     double roughness, std::mt19937& rng)
 	{
+		constexpr double midpoint_fraction = 0.5;
 		out.clear();
 		out.push_back(a);
 		out.push_back(b);
@@ -53,28 +47,27 @@ namespace hb::client
 		double amount = wander;
 		for (int level = 0; level < std::clamp(splits, 1, bolt_max_splits); ++level)
 		{
-			// SPREAD, then fill. Every existing point moves to twice its index - walked from the back, so no
-			// point is overwritten before it has been moved - which leaves the odd slots for the midpoints.
+			// spread every point to twice its index (walked from the back), leaving the odd slots for midpoints
 			const std::size_t count = out.size();
 			out.resize(count * 2 - 1);
 			for (std::size_t i = count; i-- > 1;)
 			{
 				out[i * 2] = out[i];
 			}
-			// Midpoints in ASCENDING order, one sway draw each - the order the two-buffer walk drew them in.
+			// midpoints in ascending order, one sway draw each - the order the two-buffer walk drew them in
 			for (std::size_t i = 0; i + 1 < count; ++i)
 			{
 				const world_point p0 = out[i * 2];
 				const world_point p1 = out[i * 2 + 2];
-				// push the midpoint along the PERPENDICULAR, so the channel wanders without doubling back
+				// along the perpendicular, so the channel wanders without doubling back
 				double nx = 0.0;
 				double ny = 0.0;
 				segment_normal(p0.x, p0.y, p1.x, p1.y, nx, ny);
 				const double push = sway(rng) * amount;
-				out[i * 2 + 1] = world_point{(p0.x + p1.x) * half + nx * push, (p0.y + p1.y) * half + ny * push};
+				out[i * 2 + 1] = world_point{(p0.x + p1.x) * midpoint_fraction + nx * push,
+				                             (p0.y + p1.y) * midpoint_fraction + ny * push};
 			}
-			// each finer level wanders less far. At exactly 0.5 the fine detail vanishes and the channel
-			// reads as a smooth ribbon; holding more (roughness > 0.5) keeps the small kinks a real bolt has.
+			// at exactly 0.5 the fine detail vanishes; roughness above it keeps the small kinks a real bolt has
 			amount *= roughness;
 		}
 	}
@@ -88,32 +81,32 @@ namespace hb::client
 	                    std::span<const world_point> path, const bolt_style& style, double alpha,
 	                    double lit_fraction)
 	{
+		constexpr double half_width_fraction = 0.5;
+		constexpr int glow_pass = 0;
+		constexpr int core_pass = 1;
 		if (path.size() < 2)
 		{
 			return;
 		}
-		// The finished channel used to be handed to the LIGHT pass here, so its glow ribbon could never
-		// disagree with what was drawn. That whole tier is gone (.claude/design/plans/partial/lighting-rework.md 1a);
-		// if it returns, this is still the one place every polyline passes through.
+		// every polyline passes through here, so a returning light tier would hook in at this point
 		const rect source{0, 0, bolt_strip_size, bolt_strip_size};
 		const std::size_t segments = path.size() - 1;
 		// the return stroke lights the channel from its END backwards
 		const std::size_t lit_from =
 			static_cast<std::size_t>((1.0 - std::clamp(lit_fraction, 0.0, 1.0)) * segments);
-		for (int pass = 0; pass < 2; ++pass)
+		for (int pass = glow_pass; pass <= core_pass; ++pass)
 		{
-			const bool core = pass == 1;
+			const bool core = pass == core_pass;
 			const double base_width = core ? style.core_width : style.glow_width;
 			const color& cold = core ? style.core : style.glow;
 			for (std::size_t i = 0; i < segments; ++i)
 			{
-				// segments the surge has reached burn hotter, whiter and wider; the rest stay the cold,
-				// dim leader
+				// segments the surge has reached burn hotter, whiter and wider; the rest stay the dim leader
 				const bool lit = i >= lit_from;
 				const double heat = lit ? std::clamp(style.hot_mix, 0.0, 1.0) : 0.0;
 				const double seg_alpha = lit ? alpha : alpha * style.leader_alpha;
-				const double a = seg_alpha * (core ? 1.0 : glow_pass_alpha);
-				if (a <= min_visible_pass)
+				const double a = seg_alpha * (core ? 1.0 : bolt_glow_pass_alpha);
+				if (a <= bolt_min_visible_pass)
 				{
 					continue;
 				}
@@ -129,13 +122,14 @@ namespace hb::client
 				{
 					continue;
 				}
-				const double nx = unit_x * width * half; // half-width, perpendicular
-				const double ny = unit_y * width * half;
-				const float xs[4] = {static_cast<float>(x0 - nx), static_cast<float>(x1 - nx),
-				                     static_cast<float>(x1 + nx), static_cast<float>(x0 + nx)};
-				const float ys[4] = {static_cast<float>(y0 - ny), static_cast<float>(y1 - ny),
-				                     static_cast<float>(y1 + ny), static_cast<float>(y0 + ny)};
-				const color tint{hue.r, hue.g, hue.b, static_cast<std::uint8_t>(std::clamp(a, 0.0, 1.0) * 255.0)};
+				const double nx = unit_x * width * half_width_fraction; // half-width, perpendicular
+				const double ny = unit_y * width * half_width_fraction;
+				const quad_corners xs{static_cast<float>(x0 - nx), static_cast<float>(x1 - nx),
+				                      static_cast<float>(x1 + nx), static_cast<float>(x0 + nx)};
+				const quad_corners ys{static_cast<float>(y0 - ny), static_cast<float>(y1 - ny),
+				                      static_cast<float>(y1 + ny), static_cast<float>(y0 + ny)};
+				const color tint{hue.r, hue.g, hue.b,
+				                 static_cast<std::uint8_t>(std::clamp(a, 0.0, 1.0) * bolt_channel_max)};
 				target.draw_quad_additive(strip, source, xs, ys, tint);
 			}
 		}

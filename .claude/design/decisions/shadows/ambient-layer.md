@@ -2,6 +2,10 @@
 
 _Split out of `.claude/design/decisions/shadows.md` to keep lookups cheap; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
 
+_Assessed 2026-09-28 at ~10.3 KB after the wave 2 batch 6b short-comments sweep added the sun-colour
+luminance-cost measurement and the focus light's two exemptions. KEPT WHOLE: both additions extend decisions
+already on this page (the celestial fills, the focus light) rather than opening a new topic._
+
 - **The ambient light layer: the world lives the cycle (2026-07-03, user).** The world buffer is
   MULTIPLIED each frame by a day/night blend (`light_source::ambient_color()`, since retired into the
   emitter fills below): full day = a faint warm sunlight tint (light_sun_fill, then light_ambient_day,
@@ -65,6 +69,40 @@ _Split out of `.claude/design/decisions/shadows.md` to keep lookups cheap; this 
   exemption now reads "absent from whatever source list the shadow pass takes"** ) and it is NEVER OCCLUDED (by draw order - after the cloud pass,
   outside the merge scratch, never through the celestial fill). It also takes no sky_keep, which the
   inversion turned from an inconsistency into the correct behaviour: gloom occludes the sky, and an
+  artificial light is not in the sky.
+- **The sun's colour retuning cost a measured 2.6% of noon luminance, traded knowingly (2026-09-28 sweep of
+  `light_source.h`).** The sun is YELLOW overhead and ORANGE when low (user spec) because a single flat
+  colour is wrong at both ends of the day - what makes dawn read as dawn is the light changing COLOUR with
+  the angle, not just dimming; a low sun's light travels further through the air and arrives with the blue
+  scattered out, so the fill leans from warm yellow overhead to orange at the horizon. The fill went from
+  {255, 250, 232} to {255, 244, 202}: only RED held, green fell 250 -> 244 and blue 232 -> 202. Green carries
+  most of the luminance (~72% of Rec.709 luma against red's ~21%), so the honest figure is that NOON
+  LUMINANCE IS ABOUT 2.6% LOWER than it was (2.8% on Rec.601 weights) - and more than that through dawn and
+  dusk, where the tint blends further toward the horizon colour. That cost was traded KNOWINGLY against the
+  standing rule below (never lower the sun to make room for emitters): the warmth is an approved look and is
+  worth its 2.6%. Do not "restore" the old numbers on the strength of the arithmetic alone - the arithmetic
+  was never the argument. Because this fill is the CEILING of the multiply layer, moving it rebaselined every
+  authored gain measured against it - if an effect or emitter gain is retuned later and reads dimmer than the
+  notes it was originally tuned to, this is the reference that moved underneath it.
+- **DO NOT LOWER THE SUN "to leave headroom for the emitters".** Four passes once defined their daytime
+  behaviour as "the field is already saturated, so I vanish": the lamp day-fade gate, the effect-light pools
+  and halos, the in-layer bolt light, and the lightning wash. All four are currently REMOVED
+  ([`plans/partial/lighting-rework-design.md`](../../plans/partial/lighting-rework-design.md) 1a), so nothing
+  depends on this today - but every one of them comes back as a field contributor, and a sun lowered in the
+  meantime would un-hide them together.
+- **The focus light's pool is an ELLIPSE, not a circle, matching the lamps' own ground pools (2026-09-28
+  sweep).** Ground light lies ON the ground, seen at an angle, so a round pool foreshortens to half as tall
+  as it is wide - the same 2:1 ratio the lamps author for their own radii (15 x 7.5 tiles). The reach already
+  on record (840 world px) is the WIDE axis and is unchanged; the pool simply stops being a circle laid over a
+  world that has none.
+- **The two exemptions on the player's focus light are enforced structurally, not by a flag - both are worth
+  restating precisely (2026-09-28 sweep).** It CASTS NO SHADOW, enforced by staying out of whatever source
+  list the shadow pass reads for its combined projection: a shadow-casting focus light would erase the
+  player's own shadow and re-aim it at their own feet. It is NEVER OCCLUDED, enforced by DRAW ORDER - the
+  light pass adds it AFTER the cloud pass and it is never routed through the celestial fill, so nothing
+  standing between the sky and the ground (a cloud, a canopy, a roof) can touch it; walking behind any of
+  them must not cost the player the one thing marking where they are. It also takes NO `sky_keep`, unlike the
+  sun and the moon, which the inversion made correct rather than inconsistent: gloom occludes the SKY, and an
   artificial light is not in the sky.
 - **REMOVED 2026-07-28** (.claude/design/plans/partial/lighting-rework-design.md 1a, user: "I do not want any lights in the
   world that is not part of the 1 field"): everything in this entry - the placed lamps, their floor

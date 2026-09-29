@@ -5,7 +5,9 @@
 
 #include "shared/util/log.h"
 
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace hb::client
 {
@@ -35,7 +37,7 @@ namespace hb::client
 			return &inserted.first->second;
 		}
 
-		const std::string prefix = "sprites/entities/" + entry->internal_name;
+		const std::string prefix = std::string(entity_art_group_prefix) + entry->internal_name;
 		art.sheets = std::make_unique<sprite_collection>(entry->internal_name);
 		const bool loaded = art.sheets->load_group(m_target, m_archives, prefix);
 		if (loaded)
@@ -58,8 +60,7 @@ namespace hb::client
 		{
 			return;
 		}
-		// the action sheet index IS the canonical action id; the frame is the direction-major
-		// animation_frame from the shared clock. An out-of-range sheet returns an empty no-op sprite.
+		// an out-of-range sheet returns an empty no-op sprite
 		const std::size_t sheet = subject.action();
 		const std::size_t frame = subject.animation_frame();
 		(*art->sheets)[sheet].draw(m_target, frame, x, y);
@@ -74,8 +75,7 @@ namespace hb::client
 		}
 		const std::size_t sheet = subject.action();
 		const std::size_t frame = subject.animation_frame();
-		// a white tint with the given alpha = the unmodified sprite faded uniformly (255 == draw()'s look)
-		(*art->sheets)[sheet].draw_tinted(m_target, frame, x, y, color{255, 255, 255, alpha});
+		(*art->sheets)[sheet].draw_tinted(m_target, frame, x, y, untinted_fade(alpha));
 	}
 
 	void creature_renderer::configure_entity(game::entity& subject)
@@ -85,8 +85,7 @@ namespace hb::client
 		{
 			return; // no art: the entity keeps its default timing (a safe no-op sprite is drawn anyway)
 		}
-		// each action sheet's real frames-per-direction = its frame count / the 8 directions. Slot order is
-		// action order (the recipe packs one sheet per action), so the vector is action-indexed.
+		// frames per direction for each action sheet; slot order is action order, so the vector is action-indexed
 		std::vector<std::uint8_t> frames_per_direction;
 		frames_per_direction.reserve(art->sheets->slot_count());
 		for (std::size_t sheet = 0; sheet < art->sheets->slot_count(); ++sheet)
@@ -138,12 +137,8 @@ namespace hb::client
 		const std::size_t sheet = subject.action();
 		const std::size_t frame = subject.animation_frame();
 		sprite& art_sheet = (*art->sheets)[sheet];
-		// ONE SHEET, SO ONE PAIR OF BLITS. A creature's art is a single composited sheet with everything it
-		// carries already drawn into it, so there is no layer order to interleave and no piece that can ghost
-		// through another - the whole reason player_renderer needs three entry points collapses here to this.
-		art_sheet.draw_tinted(m_target, frame, x, y, color{255, 255, 255, alpha});
-		// the sprite's own texels added back over themselves, scaled per channel: highlights bloom, dark hide
-		// stays dark, and the creature reads as lit from inside rather than washed with a colour
+		art_sheet.draw_tinted(m_target, frame, x, y, untinted_fade(alpha));
+		// its own texels added back, scaled per channel: highlights bloom, dark hide stays dark
 		art_sheet.draw_tinted_additive(m_target, frame, x, y, modulate);
 	}
 

@@ -2,10 +2,15 @@
 
 _Split out of `.claude/design/decisions/world-objects.md` to keep lookups cheap; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
 
-_KEPT WHOLE on purpose (~16 KB). This is one system, and its design and its shipped state answer
-the same questions: "how does re-pathing work" needs the re-path optimization below AND the
-Controls entry in the BUILT list. Splitting design from implementation would make one question span
-two files._
+_KEPT WHOLE on purpose (reassessed 2026-09-28 at ~26 KB, having grown from ~16 KB by the server batch
+G2 code-comment sweep). This is one system, and its design and its shipped state answer the same
+questions: "how does re-pathing work" needs the re-path optimization below AND the Controls entry in
+the BUILT list; "why did my move get rejected" needs the reject-reason taxonomy AND the movement
+budget it protects; "why did I see them vanish" needs the AOI section AND the concealment rules that
+ride on it. Every new section added by the sweep extends an existing question rather than opening a
+new one, so the growth argues for keeping this whole rather than against it - a reader chasing any one
+of those questions still opens exactly one file. Split only if a genuinely separate topic (not an
+extension of movement, streaming, teleport-adjacent concealment, or pathing) needs to land here._
 
 **Player movement design (DECIDED 2026-06-14; analysis in working/reference/analysis/movement.md).** Faithful to the
 1999 model but smooth. Settled choices:
@@ -157,15 +162,148 @@ Current state, by layer:
   `move_progress()` reads the per-step one. This removed a per-tile-seam frame-0 re-hold (a run hitch).
   Purely cosmetic and shared (the server never calls `animation_step`).
 
-**Movement - current caveats / follow-ups (not blocking).** NPC spawning is **currently DISABLED**
-(the `spawn_npcs()` call in `world_runtime::run` is commented out) to focus on single-player feel -
-the AI is intact and re-enables in one line. Before NPCs / other players return, fix the **stopped
-remote entity** that keeps looping its walk animation (the entity stream has no "stopped" signal yet).
+**Movement - current caveats / follow-ups (not blocking).** (STALE, corrected 2026-09-29: creature spawning is enabled - see `creature-spawning.md` - and `entity_stopped` exists for creatures and, via `settle_stopped_players`, for players - see `server-loop-cadence.md`.) NPC spawning was formerly DISABLED to focus on single-player feel; the stopped-remote gap noted here is closed.
 Other follow-ups: data-driven NPC authoring in `world.db` + dev waypoint routes; the full tile-claim
 contention integration test; the re-path prefix-splice optimization; NPC crowd spacing (combat-era);
 running/stamina. Asset note (not a movement bug): a prone "fallen figure" near `default`'s spawn is
 GROUND-TILE DECORATION baked into the converted map art (several are scattered across `default`),
 tracked as a tile-art question for later.
+
+**`handle_move`'s reject reasons, and the movement budget (server batch G2, 2026-09-28).** Moved verbatim
+(condensed) from `world_runtime.cpp`'s `handle_move`/`advance_move_budget`/`tile_occupied` comments by the
+2026-09-28 short-comments sweep; this extends the P5 networked-authority summary above with the taxonomy
+that grew on top of it.
+
+- **A reject carries a REASON, and the reason decides whether the client may re-path.** Only
+  `blocked_entity` and `blocked_terrain` license a re-path (the client learns the tile is taken or blocked
+  and routes around it); every other reason is an AUTHORITY correction the client must accept as-is, never
+  plan around. The taxonomy, in gate order: `dead` (a killed player is immovable until revive - a
+  well-behaved client already locks input while dead; this is the authority against a hacked one);
+  `locked` (committed to a teleport tile - fires once the slide finishes, clears on a rejected warp);
+  `staggered` (a hit's flinch is playing - its own reason rather than folded into `dead`/`locked`, because a
+  stagger clears itself in well under a second and only a client that can tell the reasons apart can choose
+  to retry rather than abandon the journey); `bad_facing` (the step and the claimed facing disagree - a
+  malformed request, never a re-path target, since there is nothing to route around); `map_unavailable`
+  (the session names a map the server does not hold - a server-side fault, not terrain, and previously
+  indistinguishable from an unclassified reject); the anti-speedhack floor (`too_fast`); and the tile-claim
+  race (`blocked_entity`).
+- **Moving cancels an armed cast, and this IS why spells.md 4.35 exists** (spells.md 4.35b). A move request
+  during a cast used to reject with `immobile`, rooting the caster with no way out - the user hit this in
+  real play. The cancel fires on the request ARRIVING, before the rest of validation, so a step that is
+  itself refused further down (bad origin, blocked terrain, a lost tile race) still ends the cast: the
+  client abandons its own cast the instant the player asks to move, and a server that kept the cast alive on
+  a refused step would be holding a rooted caster the client had already let go of. No mana is refunded
+  because none was spent (mana goes at resolution); every observer's rune circle is retracted by
+  `spell_cast_cancelled` from inside `cancel_cast`.
+- **The movement budget is a TOKEN BUCKET, not a strict minimum gap** - the incident that forced the change
+  and the ruling itself are `server-tuning.md`'s ("movement floor is a token bucket"). The bucket refills at
+  one second per real second and may bank at most `move_burst_steps` floors ahead of real time; `advance_move_budget`'s
+  floor clamp (`now - floor * move_burst_steps`) means idling never banks more than that many steps of
+  credit, however long the player stood still - without the clamp, a minute of idle would let a player
+  cross a map in one drain. Only an ACCEPTED step charges the budget (mirroring the original's
+  `m_bIsMoveBlocked`), so losing a tile race costs nothing and the player may retry immediately. A slowing
+  status (`speed_modifier_factor`; 0.667 = acts 50% longer) STRETCHES both the floor and the burst allowance
+  by the same factor, which is what "acts slower" means for a player - the server simply admits steps less
+  often. The `too_fast` refusal logs every number in the test (the wall-clock gap, the floor) because the
+  report that produced this gate could not be diagnosed without them: the log said 588 ms against a 180 ms
+  floor, and the only way to see the server's own clock disagreed was to subtract two log timestamps by
+  hand.
+- **`self_test_move_rate_budget` pins five properties of the bucket, and why each is shaped as it is.** Its floor
+  sits below the client's run cadence (0.304 s/tile) ON PURPOSE - that margin is the only thing that lets an
+  honest run pass. (1) An honest run is never refused, checked over a LONG walk because the failure it replaces
+  was rare (five refusals in 170 steps): a budget leaking a few ms per step would pass a five-step test and
+  rubber-band a real player once a minute. (2) The logged burst: a stall bunches steps, exactly
+  `move_burst_steps` extra land and the next does not. (3) The anti-cheat half, the reason the gate exists: a
+  flooding client is held to the floor's rate over any long window; the head start must not grow. (4) Idling
+  banks the allowance and nothing more (without the ceiling a minute of standing still would cross a map in one
+  drain - worse than the bug fixed, and invisible, since it fires only after a pause); asserted as a RANGE, not
+  an equality, because the last burst step lands on the budget's edge and which side a double falls on is not
+  a rule worth pinning. (5) A slowing status stretches the allowance too - it is counted in floors so a slowed
+  player is not given a bigger burst than a fast one - checked at speed_scale 1.5 (what a 0.667
+  `speed_modifier_factor` composes to).
+- **A character out of stamina is forced to walk.** An exhausted (0 SP) player can no longer run, so a
+  requested run is silently downgraded to a walk in the authoritative accept - the client mirrors this rule
+  in its own prediction, so there is never a run/walk mismatch to reconcile.
+- **Running spends stamina and hunger as carried debt, not whole units per tile.** Running (never walking)
+  spends a fractional `run_stamina_per_tile` SP per tile, accumulated as a debt so a rate like "1 SP per 2
+  tiles" actually lands every other tile rather than rounding away every tile; each SP actually spent nibbles
+  hunger by `hunger_percent_per_stamina`, debt-carried the same way. Both rates are `worldserver.json`-tunable
+  (`server-tuning.md`'s "halved rate" ruling for the historical values). Debt only accrues while there is SP
+  to actually spend, so it can never grow unbounded at 0 SP - which would otherwise drain a later refill (a
+  level-up, eating) in a single tile - and a pool that hits exactly 0 drops its leftover fractional debt for
+  the same reason. New stamina/hunger are streamed to the owner only when a pool actually changed.
+- **A dash is charged to the movement budget like any other tile** (`handle_attack`'s dash branch): the
+  lunge moves the player a tile they did not walk, so without this a dash chain would be a speedhack the
+  movement gate never sees. It logs its own line for the same reason the too-fast gate does - the dash was
+  once suspected of skewing a move-timing measurement because it moved a player a tile and left nothing in
+  the log.
+- **A summon in the way is told to step aside; the step is still refused** (user, 2026-09-08 - "the classic
+  pet bug"). A follower parking in a doorway walls its owner in, and the tempting fix - letting a summon
+  share a tile with its summoner - is the wrong half to bend: one body per tile is the invariant the move
+  validator, the creature settle test, `tile_occupied`, and the spell step-occupancy rule all rest on. So
+  the step is still refused with `blocked_entity` (the one reason the client is licensed to re-path on), and
+  the summon is separately told to get out of the way NOW, so the retry a moment later finds the tile free.
+  A pet yields to its owner; it does not phase through them.
+- **A slain creature's corpse does not hold its tile** (`tile_occupied`, matching the 1999 `m_sDeadOwner`
+  behaviour). Without this skip a body held its tile for the whole `corpse_linger` window (1.5 s,
+  `melee-combat-core.md`), so killing a monster in a doorway would wall it off exactly as a live creature
+  does.
+- **A streamed step owes observers a stop.** Once a step goes out to observers, `settle_stopped_players`
+  must eventually send a stop once that step's slide finishes and no further step has replaced it - except a
+  dead player's pose, which is the dying animation and must never be settled back to a stand.
+- **Turning in place is deliberately the thinnest gate list of any accepted request**, because facing gates
+  no mechanic on this server (`handle_attack` computes its own facing from the target's tile, reach is
+  Chebyshev, and there is no flank/back-attack rule) and `entity::set_direction` only touches the direction
+  index - it never restarts an action or its timer, so a turn can neither interrupt an animation nor buy the
+  turner anything. It refuses only a malformed byte (0-7 is the whole encoding) and a request for the
+  facing the entity already holds (the client's right-hold re-sends every 0.1 s while held, so this dedupes
+  a held turn before the no-op reaches any observer). It is deliberately NOT gated on being dead's opposite
+  cases - staggered, mid-swing, or moving - because turning changes neither the pose held nor an action's
+  cooldown, and gating it on the client's own predicted "stopped" state (which precedes the server's
+  `settled_at_seconds` by roughly one network round-trip) would refuse a legitimate turn about half the
+  time. `broadcast_facing` sends to OBSERVERS ONLY (no echo to the turner, who already drew its own turn and
+  would only be told what it already knows) and a refusal is silent for the same reason - nothing depends on
+  it, and the turner's next step's `entity_moved` puts everyone back in step regardless. `save_player` banks
+  the facing with no schema change of its own.
+
+## concealment is an AOI question, not a wire flag (server batch G2, 2026-09-28)
+
+_Moved verbatim (condensed) from `world_runtime.cpp`'s `stream_to`/`concealed_from_viewer`/
+`refresh_concealment`/`restream_subject`/`announce_leave` comments by the 2026-09-28 short-comments sweep._
+
+**Invisibility is a range test** (spells.md 4.50 item 20). A concealed subject is treated by `stream_to`
+exactly as one standing outside the interest radius: the `known` branch sends `entity_vanished` to whoever
+was watching, and an enemy who walks up afterwards is never sent anything at all. There is no second code
+path and no flag on the wire for a modified client to ignore. The cheap test runs first - `m_concealed_ids`
+is empty in every world nobody has cast the spell in, and `stream_to` runs once per (observer, subject) pair
+on every step anybody takes.
+
+- **The concealment test uses the SHARED `relationship()`, never a bare faction compare** -
+  `concealed_from_viewer` must mean exactly what the nameplate and cursor mean by "enemy", criminal rule 0
+  included: a criminal viewer has no friends (so nothing hides from a criminal) and an invisible criminal is
+  hidden from everyone. Both fall out of `relationship()` for free and neither would from a faction test.
+  The direction is VIEWER -> SUBJECT and is not symmetric: a criminal sees every entity as an enemy without
+  every entity seeing the criminal as one, so asking the question the other way round would hide an
+  ordinary player from a criminal - the opposite of what the brand costs.
+- **The concealment set is updated BEFORE the re-stream**, because `stream_to` reads it: vanishing and
+  reappearing is the whole visible behaviour of the spell on an enemy's screen, and doing it here rather
+  than at the outcome that applied the status means the expiry sixty seconds later takes the identical code
+  path with nothing to keep in step.
+- **A subject's statuses follow the appearance message, on the same flush, so an observer who enters range
+  mid-buff sees the aura immediately** rather than nothing until the buff expires (which would then read as
+  the "empty set" expiry announcement - the worst possible half-truth). Queued for players and creatures
+  alike, and only when the subject actually carries something, since the empty case is what a client already
+  assumes. Zero wire change: it reuses `entity_status_effects` rather than widening `entity_appeared`,
+  exactly as the peace/combat pose reuses `entity_status_changed` for the same reason (`entity_appeared` has
+  no room left for the pose).
+- **A leaver is GONE, not concealed.** Statuses are never persisted, so a concealed player who logs out and
+  back in returns visible; leaving their id in the concealment set would make the streamer keep asking a
+  relationship question about an entity that no longer exists. Object ids are never reused within a server
+  run, so this is hygiene rather than a correctness fix - "the set only holds live concealed entities" is
+  simply a much easier invariant to keep true.
+- **Nobody is hidden from themselves**, and the check is not merely defensive: a session never appears in
+  its own `known_ids`, but `restream_subject` walks every client and would otherwise ask the relationship
+  question of the carrier about themselves.
 
 **Player position persistence (2026-06-14, user).** Previously a character's position was only ever READ
 (at preload) and never written, so logging out discarded all movement. The world server now writes a
@@ -179,3 +317,17 @@ persist from the same point (the "snapshot the whole instance, save what's neces
 end-to-end against the live server: a character at (134,37) walked 8 east and logged out -> stored
 position became (142,37) -> re-entering spawned at (142,37). Note: this also resolves a brand-new
 character's (-1,-1) "use initial spawn" sentinel into the real resolved tile on its first logout.
+
+**`save_player` also persists death state and PvP identity (server batch G2, 2026-09-28).** Moved verbatim
+(condensed) from `world_runtime.cpp`.
+
+- **A DEAD player is never persisted as a death state** (user rule) - `save_player` writes the state the
+  player will revive INTO (full hp at the faction-home town spawn), so the next login loads them alive at
+  home; this is the auto-revive for a player who logged out or disconnected while dead. A live player
+  persists its real position and hp. An unresolvable home falls through to full hp at the player's current
+  tile - still a valid LIVE state, just not relocated home (`resolve_spawn` logs the reason).
+- **The PvP identity is written back alongside the vital pools, and this closed a real gap**:
+  `handle_world_enter` has always LOADED `engagement` and the criminal count and put them on the wire, but
+  nothing ever WROTE them, so a change made in-world (a criminal brand, an engagement flip) lived only until
+  the session ended. The pools are always written as numbers - NULL is only ever the fresh-character state,
+  and a saved session is never fresh.

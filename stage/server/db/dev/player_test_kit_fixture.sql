@@ -15,6 +15,9 @@
 -- level 1, no items, no gold, no spells, no unspent points. That left about a third of the in-game
 -- checks unverifiable (user decision 2026-09-28: "seed a fixture character"). This file kits that
 -- one character so items, equip, spells, stats, sell and repair can all be exercised again.
+-- The other fixtures now hang off the same login: player_chat_faction_fixture.sql adds the three
+-- factioned characters to this account, and the SyncProbe accounts copy its password. This file
+-- touches Wave2Test alone and never those characters, so the order they run in does not matter.
 --
 -- WHY IT IS NOT A MIGRATION
 -- player.db ships no rows: its schema is code (player_model.cpp) and the file is disposable (user
@@ -53,13 +56,22 @@
 -- cur_hp to 30 so a potion, a meal and the Heal spell each move a bar visibly (a use at full still
 -- spends the item and restores 0 - apply_item_effect). HP regenerates, so use them early.
 --
--- THE SPELL BOOK - three benign, self-castable spells, none of which can hurt a lone tester:
+-- THE SPELL BOOK - four benign, self-castable spells, none of which can hurt a lone tester:
 --   heal              circle 0  req int 12   restores HP (outcome set 3)
 --   stamina_recovery  circle 1  req int 22   restores SP (outcome set 7)
 --   defense_shield    circle 1  req int 26   applies status 2 'defense_shield' for 60 s (positive,
 --                                            display fire_ring_blue) - the status icon bar's entry
+--   recall            circle 1  req int 20   warps to a random spawn of the faction-home town
+--                                            (outcome set 63, 15 mana; recall_player)
+-- recall is here because it is the ONLY way to recall now (Escape only cancels, spells.md 4.50 item 6)
+-- and it needs verifying in game. It used to be a separate grant, player_recall_spell_fixture.sql,
+-- which this kit's spell reset would have wiped on every run; that file is retired and its grant lives
+-- here. Its gates, read from world.db spells: required_int 20 (26 clears it), required_level 0,
+-- required_spirit 0. Wave2Test is a traveler and a traveler's home is the starting map, so a cast
+-- lands on 'default' at its single spawn point (134,37), beside the training dummy - the quick way back
+-- from the shop interiors, and a destination that cannot scatter the tester.
 -- Deliberately not granted: the wizard tower still sells every other spell, so buying one is testable
--- (int 26 affords create_food, magic_missile, energy_bolt, recall, arrow_protection, fire_ball, ...).
+-- (int 26 affords create_food, magic_missile, energy_bolt, arrow_protection, fire_ball, ...).
 --
 -- THE STAT BLOCK - consistent with the world-enter checks (world_runtime.cpp handle_world_enter):
 -- int 26 is what defense_shield needs, and a level-1 character cannot hold it (80 points in total),
@@ -84,7 +96,7 @@
 --     Otherwise EVERY player_items row of that character is deleted and the kit re-minted - so a run
 --     after a test session (things sold, bought, eaten, repaired, worn down) restores the kit rather
 --     than stacking a second one. Account storage (character_id NULL) is never touched.
---   * Spells: the same rule on the set {heal, stamina_recovery, defense_shield} - a spell learned at
+--   * Spells: the same rule on the set {heal, stamina_recovery, defense_shield, recall} - a spell learned at
 --     the tower during testing is removed again, so learning stays testable.
 --   * The character row: one UPDATE, guarded so it writes only when a kit column differs.
 -- A second run on a kitted character therefore changes no row, guid or timestamp.
@@ -123,7 +135,7 @@
 -- account_id references and the (character_id, account_id) keys into characters rely on.
 --
 -- AND VERIFY IT - one line, works in either shell. Expect 8 item rows (3 at location 1), the
--- shield at 350 of 1000, the three spells, and level 8 / int 26 / unspent 5:
+-- shield at 350 of 1000, the four spells, and level 8 / int 26 / unspent 5:
 --   python -c "import sqlite3; c=sqlite3.connect('bin/server/data/player.db'); c.execute('ATTACH ? AS w', ('bin/server/data/world.db',)); print(*c.execute('''SELECT pi.guid, pi.item_id, i.item_name, pi.quantity, pi.location, pi.pos_x, pi.pos_y, pi.pos_z, pi.current_durability, i.max_durability FROM player_items pi JOIN characters ch ON ch.id = pi.character_id JOIN w.items i ON i.id = pi.item_id WHERE ch.name = 'Wave2Test' ORDER BY pi.pos_z'''), *c.execute('''SELECT cs.internal_spell_name FROM character_spells cs JOIN characters ch ON ch.id = cs.character_id WHERE ch.name = 'Wave2Test' ORDER BY 1'''), *c.execute('''SELECT level, strength, vitality, dexterity, intelligence, magic, spirit, agility, unspent_stat_points, experience, hunger, cur_hp, cur_mp, cur_sp FROM characters WHERE name = 'Wave2Test' '''), sep=chr(10))"
 
 -- 1. The target, looked up by account AND character name (both columns are COLLATE NOCASE). A TEMP
@@ -175,7 +187,8 @@ CREATE TEMP TABLE kit_spells (
 INSERT INTO kit_spells (internal_spell_name) VALUES
 	('heal'),
 	('stamina_recovery'),
-	('defense_shield');
+	('defense_shield'),
+	('recall');
 
 -- 4. Drift, decided ONCE before anything is written: 0 when the character already holds exactly the
 --    kit, 1 otherwise. Kit rows differ pairwise by item_id, so "same count and every kit row matched"

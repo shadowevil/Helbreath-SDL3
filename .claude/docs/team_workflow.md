@@ -90,9 +90,14 @@ The PM alone:
 - The PM gives each agent the whole contract it needs up front - column names, packet layout,
   migration numbers - so the agent is not left guessing at a boundary it cannot cross.
 - **Pick each agent's model by the job, and keep briefs token conscious** (user rule, 2026-09-11).
-  Sonnet 5 for contained, well-scoped work with a concrete lead and a narrow write set; Opus 5 where
-  the reasoning is genuinely hard - a vague lead, an earlier attempt that failed, or a contract change
-  across areas. Set the `Agent` tool's `model`, and state the choice and its reason when dispatching.
+  **Measure the work, then pick the model** (user rule, 2026-09-28: "Sonnet 5.5 is the default for
+  general work. Opus 5.5 for complex work, either is fine - asked work just needs to be measured either
+  way"). Before every dispatch the PM measures the task and states the verdict and reason in the
+  dispatch: GENERAL -> Sonnet 5.5 (a concrete lead, a narrow write set, little judgment - a
+  script-driven or mechanical pass, a read-only review, a lookup, a doc filing pass, `test`); COMPLEX
+  -> Opus 5.5 (restructuring code, designing a contract, a hot path, a vague lead, or a failed earlier
+  attempt). The `sonnet` alias resolves to Sonnet 5.5; an omitted `model` inherits the PM's Opus, so
+  always set it.
 - **Bulk changes: try a script first, never skip the checks** (user rule, 2026-09-28): "the agents
   should be testing if it is possible to save usage by using python scripts to make bulk changes. But
   dryruns and reviews and tests are a must." When a change repeats one pattern across many sites, the

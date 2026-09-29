@@ -15,9 +15,8 @@ namespace hb::server
 		std::uint32_t field_id = 0;  // the ground field whose tick applied it; 0 = applied directly
 	};
 
-	// One state currently sitting on an entity - a freeze, a poison, a haste, a concealment; the catalog it
-	// names lives in world.db status_effects. Lives only on client_session/npc, never on the shared entity
-	// type, and is not persisted - cleared on logout (plans/spell_effects.md sect. 7).
+	// One state on an entity - a freeze, a poison, a haste, a concealment - naming a world.db status_effects row.
+	// Lives only on client_session/npc; not persisted, cleared on logout (plans/spell_effects.md sect. 7).
 	struct active_status
 	{
 		int status_effect_id = 0;      // world.db status_effects(id)

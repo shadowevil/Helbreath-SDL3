@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string_view>
 #include <unordered_map>
 
 namespace hb::client
@@ -16,12 +17,11 @@ namespace hb::client
 
 	class renderer;
 
-	// Draws a creature / monster / npc entity from its single restructured action-sheet pak
-	// (stage/client/sprites/entities/<internal_name>.pak). The entity carries a display_id (its
-	// entity_registry handle); this renderer resolves it to the pak, lazily loads + caches the
-	// sprite_collection + shadow_caster per display_id, and draws sheet[action()] at the foot anchor.
-	// The action sheet index IS the canonical action id, and the frame is the entity's direction-major
-	// animation_frame(), so the same shared clock that drives the player drives creatures too.
+	// The archive group every entity pak lives under - also the art entity_hitmask tests a creature against.
+	inline constexpr std::string_view entity_art_group_prefix = "sprites/entities/";
+
+	// Draws a creature / npc from its action-sheet pak, cached per display_id. The sheet index IS the action
+	// id and the frame is the shared animation_frame() clock the player runs on too.
 	class creature_renderer final : public entity_renderer
 	{
 	public:
@@ -32,14 +32,10 @@ namespace hb::client
 		void draw_with_alpha(const hb::shared::game::entity& subject, int x, int y, std::uint8_t alpha) override;
 		void draw_shadow(const hb::shared::game::entity& subject, int x, int y, shadow_mode mode,
 		                 const shadow_projection& projection) override;
-		// The body's upright footprint - same sprite the shadow casts from. `worn` is ignored: a creature's
-		// art is one sheet with everything it carries already drawn into it, so there is no separate gear to
-		// stamp. The parameter exists for the players (see entity_renderer::draw_silhouette).
+		// `worn` is ignored: a creature's gear is drawn into its one sheet.
 		void draw_silhouette(const hb::shared::game::entity& subject, std::span<const equipped_visual> worn,
 		                     int x, int y, const color& tint, tint_blend blend) override;
-		// The body drawn at `alpha`, with its own art added straight back over it (entity_renderer, the
-		// self-composite draws). One sheet, so the two blits are the whole of it - there are no gear passes to
-		// override, and the base's no-ops for them are the right answer for a creature.
+		// One sheet, so two blits are the whole of it; the base's gear no-ops are right for a creature.
 		void draw_self_composite(const hb::shared::game::entity& subject, int x, int y, std::uint8_t alpha,
 		                         const color& modulate) override;
 		void configure_entity(hb::shared::game::entity& subject) override;

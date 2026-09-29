@@ -38,10 +38,8 @@ namespace hb::server
 		int creature_id = 0; // -> world.db creatures template
 		int spawn_id = 0;    // -> world.db creature_spawns that owns this instance
 
-		// Conjured by a spell (spells.md 4.50 item 7). spawn_id stays 0 and it is never written to
-		// gamedata.spawned_creatures, so a reboot never resurrects it. Keyed by CHARACTER id, not object id,
-		// so a summoner who relogs is not orphaned from their own pet - the CURRENT object id is resolved at
-		// need via world_runtime::find_session_by_character. 0 = not a summon (see is_summon()).
+		// Conjured by a spell (spells.md 4.50 item 7): spawn_id 0, never persisted. Keyed by CHARACTER id so a relog
+		// keeps the pet (find_session_by_character); 0 = not a summon (decisions/server-tuning.md).
 		std::int64_t summoner_character_id = 0;
 		// Earliest time this summon may adopt a new inherited target (combat.spells.summon_retarget_delay_ms);
 		// gates inheritance only, not the summon's own aggro or retaliation.
@@ -84,7 +82,8 @@ namespace hb::server
 		double next_decision_time = 0.0; // when to re-evaluate state / re-plan the path
 		// The current step's origin and start, for spell beats (spells.md 4.4b): entity.tile_x/y is already the
 		// destination the instant a step starts. Read only through world_runtime::step_occupancy.
-		int step_from_x = 0, step_from_y = 0;
+		int step_from_x = 0;
+		int step_from_y = 0;
 		double step_started_seconds = 0.0;
 
 		double next_attack_time = 0.0; // earliest time this creature may strike its target again (attack cadence)

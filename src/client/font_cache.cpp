@@ -18,53 +18,8 @@
 
 namespace hb::client
 {
-	namespace
-	{
-
-		// The shipped faces, in font_face order. Labels match the archive entry names so a bake log line
-		// still names the file a reader can go and look at.
-		constexpr std::string_view body_face_path = "fonts/open_sans.ttf";
-		constexpr std::string_view body_bold_face_path = "fonts/open_sans_bold.ttf";
-		constexpr std::string_view icon_face_path = "fonts/material_icons_outlined.ttf";
-		constexpr std::string_view emoji_face_path = "fonts/noto_emoji_colr.ttf";
-		// The decorative script faces. Both are the TrueType originals of sprite-font banks the client used
-		// to carry, so they are the same lettering the 1999 art was pre-rendered from.
-		constexpr std::string_view title_face_path = "fonts/avqest.ttf";
-		constexpr std::string_view damage_face_path = "fonts/black_chancery.ttf";
-
-		constexpr std::string_view body_face_label = "open_sans.ttf";
-		constexpr std::string_view body_bold_face_label = "open_sans_bold.ttf";
-		constexpr std::string_view icon_face_label = "material_icons_outlined.ttf";
-		constexpr std::string_view emoji_face_label = "noto_emoji_colr.ttf";
-		constexpr std::string_view title_face_label = "avqest.ttf";
-		constexpr std::string_view damage_face_label = "black_chancery.ttf";
-
-		constexpr std::size_t bytes_per_kibibyte = 1024;
-		// Anything at or below this is not a scale a font can bake at; treat it as a caller error and keep the
-		// scale we already had rather than dividing by it.
-		constexpr float minimum_usable_scale = 0.001f;
-		constexpr double milliseconds_per_second = 1000.0;
-
-		[[nodiscard]] std::string_view face_name(font_face face)
-		{
-			switch (face)
-			{
-				case font_face::body: return body_face_label;
-				case font_face::body_bold: return body_bold_face_label;
-				case font_face::icons: return icon_face_label;
-				case font_face::emoji: return emoji_face_label;
-				case font_face::title: return title_face_label;
-				case font_face::damage: return damage_face_label;
-				default: return body_face_label;
-			}
-		}
-
-	} // namespace
-
 	font_cache::font_cache(renderer& target, float device_scale, float dialog_scale)
-		: m_target(target),
-		  m_device_scale(device_scale > minimum_usable_scale ? device_scale : 1.0f),
-		  m_dialog_scale(dialog_scale > minimum_usable_scale ? dialog_scale : 1.0f)
+		: m_target(target), m_device_scale(usable_scale(device_scale)), m_dialog_scale(usable_scale(dialog_scale))
 	{
 	}
 
@@ -73,14 +28,35 @@ namespace hb::client
 		return static_cast<int>(std::lround(pixels * static_cast<float>(font_size_quantum_per_pixel)));
 	}
 
+	float font_cache::from_hundredths(int hundredths)
+	{
+		return static_cast<float>(hundredths) / static_cast<float>(font_size_quantum_per_pixel);
+	}
+
+	float font_cache::usable_scale(float scale)
+	{
+		return scale > minimum_usable_scale ? scale : unit_scale;
+	}
+
+	double font_cache::elapsed_ms_since(std::chrono::steady_clock::time_point started)
+	{
+		return std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count()
+		       * milliseconds_per_second;
+	}
+
+	std::string_view font_cache::face_name(font_face face)
+	{
+		const auto index = static_cast<std::size_t>(face);
+		return face_files[index < face_files.size() ? index : 0].label;
+	}
+
 	float font_cache::entry_device_scale(int logical_hundredths, int device_hundredths)
 	{
 		if (logical_hundredths <= 0)
 		{
-			return 1.0f;
+			return unit_scale;
 		}
-		// an exact ratio of the two KEY integers, so the density an entry bakes at is reproducible from the
-		// key alone rather than dependent on whichever float happened to mint it
+		// from the key integers, so an entry's density never depends on the float that minted it
 		return static_cast<float>(device_hundredths) / static_cast<float>(logical_hundredths);
 	}
 
@@ -94,61 +70,55 @@ namespace hb::client
 		}
 	}
 
+	int font_cache::lazy_device_hundredths(float logical_height, float draw_scale) const
+	{
+		const float total_scale = m_device_scale * usable_scale(draw_scale);
+		return to_hundredths(logical_height * total_scale);
+	}
+
 	const font_cache::face_source& font_cache::source_for(font_face face) const
 	{
 		const auto index = static_cast<std::size_t>(face);
 		return m_faces[index < m_faces.size() ? index : 0];
 	}
 
+	font_cache::face_source& font_cache::register_face(font_face face, const asset_archives& archives,
+	                                                   face_kind kind)
+	{
+		const face_file& file = face_files[static_cast<std::size_t>(face)];
+		face_source& source = m_faces[static_cast<std::size_t>(face)];
+		source.ttf = archives.read_data(file.path);
+		source.label = std::string(file.label);
+		source.kind = kind;
+		return source;
+	}
+
 	bool font_cache::load_faces(const asset_archives& archives)
 	{
 		m_faces.assign(font_face_count, face_source{});
 
-		face_source& body = m_faces[static_cast<std::size_t>(font_face::body)];
-		body.ttf = archives.read_data(body_face_path);
-		body.label = std::string(body_face_label);
-		body.kind = face_kind::text;
+		const face_source& body = register_face(font_face::body, archives, face_kind::text);
+		register_face(font_face::body_bold, archives, face_kind::text);
+		register_face(font_face::title, archives, face_kind::text);
+		register_face(font_face::damage, archives, face_kind::text);
 
-		face_source& body_bold = m_faces[static_cast<std::size_t>(font_face::body_bold)];
-		body_bold.ttf = archives.read_data(body_bold_face_path);
-		body_bold.label = std::string(body_bold_face_label);
-		body_bold.kind = face_kind::text;
-
-		face_source& title = m_faces[static_cast<std::size_t>(font_face::title)];
-		title.ttf = archives.read_data(title_face_path);
-		title.label = std::string(title_face_label);
-		title.kind = face_kind::text;
-
-		face_source& damage = m_faces[static_cast<std::size_t>(font_face::damage)];
-		damage.ttf = archives.read_data(damage_face_path);
-		damage.label = std::string(damage_face_label);
-		damage.kind = face_kind::text;
-
-		face_source& icons = m_faces[static_cast<std::size_t>(font_face::icons)];
-		icons.ttf = archives.read_data(icon_face_path);
-		icons.label = std::string(icon_face_label);
-		icons.kind = face_kind::sparse_icon;
+		face_source& icons = register_face(font_face::icons, archives, face_kind::sparse_icon);
 		const std::span<const int> icon_codepoints = ui_icons::baked_codepoints();
 		icons.codepoints.assign(icon_codepoints.begin(), icon_codepoints.end());
 
-		// The COLOUR emoji face, or the documented fallback when data/emoji.json produced nothing: the
-		// sparse bake rejects an empty codepoint list outright, so the face is registered as a plain TEXT
-		// face cut from the body bytes instead. It then carries no emoji at all, which makes every
-		// draw_emoji a silent no-op and measure_emoji report 0 - the client boots with no emoji rather
-		// than not booting over a data file.
-		face_source& emoji = m_faces[static_cast<std::size_t>(font_face::emoji)];
+		// No emoji codepoints: the sparse bake rejects an empty list, so the emoji face becomes the body
+		// bytes as a TEXT face - every emoji draw is a silent no-op and the client still boots.
 		const std::span<const int> emoji_codepoints = emoji_store::baked_codepoints();
 		if (emoji_codepoints.empty())
 		{
+			face_source& emoji = m_faces[static_cast<std::size_t>(font_face::emoji)];
 			emoji.ttf = body.ttf;
-			emoji.label = std::string(body_face_label);
+			emoji.label = std::string(face_name(font_face::body));
 			emoji.kind = face_kind::text;
 		}
 		else
 		{
-			emoji.ttf = archives.read_data(emoji_face_path);
-			emoji.label = std::string(emoji_face_label);
-			emoji.kind = face_kind::sparse_emoji;
+			face_source& emoji = register_face(font_face::emoji, archives, face_kind::sparse_emoji);
 			emoji.codepoints.assign(emoji_codepoints.begin(), emoji_codepoints.end());
 		}
 
@@ -251,37 +221,32 @@ namespace hb::client
 		target_entry.last_used_at = std::chrono::steady_clock::now();
 	}
 
+	std::unique_ptr<font> font_cache::make_font(const face_source& source, float logical_height, float device_scale)
+	{
+		switch (source.kind)
+		{
+			case face_kind::sparse_icon:
+				return std::make_unique<font>(m_target, source.ttf, source.label, logical_height, device_scale,
+				                              source.codepoints, font::sparse_face::icon);
+			case face_kind::sparse_emoji:
+				return std::make_unique<font>(m_target, source.ttf, source.label, logical_height, device_scale,
+				                              source.codepoints, font::sparse_face::emoji);
+			case face_kind::text:
+			default:
+				return std::make_unique<font>(m_target, source.ttf, source.label, logical_height, device_scale);
+		}
+	}
+
 	font_cache::entry& font_cache::bake(font_face face, int logical_hundredths, int device_hundredths,
 	                                    bool pinned, font_density density)
 	{
 		const face_source& source = source_for(face);
-		const float logical_height =
-			static_cast<float>(logical_hundredths) / static_cast<float>(font_size_quantum_per_pixel);
+		const float logical_height = from_hundredths(logical_hundredths);
 		const float device_scale = entry_device_scale(logical_hundredths, device_hundredths);
 
 		const auto started = std::chrono::steady_clock::now();
-		std::unique_ptr<font> baked_face;
-		switch (source.kind)
-		{
-			case face_kind::sparse_icon:
-				baked_face = std::make_unique<font>(m_target, source.ttf, source.label, logical_height,
-				                                    device_scale, source.codepoints,
-				                                    font::sparse_face::icon);
-				break;
-			case face_kind::sparse_emoji:
-				baked_face = std::make_unique<font>(m_target, source.ttf, source.label, logical_height,
-				                                    device_scale, source.codepoints,
-				                                    font::sparse_face::emoji);
-				break;
-			case face_kind::text:
-			default:
-				baked_face = std::make_unique<font>(m_target, source.ttf, source.label, logical_height,
-				                                    device_scale);
-				break;
-		}
-		const double elapsed_ms =
-			std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count()
-			* milliseconds_per_second;
+		std::unique_ptr<font> baked_face = make_font(source, logical_height, device_scale);
+		const double elapsed_ms = elapsed_ms_since(started);
 
 		entry created;
 		created.face = face;
@@ -307,27 +272,25 @@ namespace hb::client
 		const auto started = std::chrono::steady_clock::now();
 		try
 		{
-			// re-bake IN PLACE: the font object keeps its address, so every long-lived reference handed out
-			// through pin() stays valid across a resolution or UI-scale change
+			// in place: the font keeps its address, so every reference pin() handed out stays valid
 			target_entry.baked->rebake(
 				m_target, entry_device_scale(target_entry.logical_hundredths, device_hundredths));
 		}
 		catch (const std::exception& error)
 		{
-			// font::rebake commits atomically, so the previous atlas is still intact and still matches the
-			// key we are leaving in place. Keep drawing with it rather than losing the session.
+			// font::rebake commits atomically, so the previous atlas still matches the key left in place
 			log::warning("font re-bake failed for {} at {:.2f} device px, keeping the current atlas: {}",
-			             face_name(target_entry.face),
-			             static_cast<float>(device_hundredths)
-				             / static_cast<float>(font_size_quantum_per_pixel),
-			             error.what());
+			             face_name(target_entry.face), from_hundredths(device_hundredths), error.what());
 			return;
 		}
 		target_entry.device_hundredths = device_hundredths;
-		const double elapsed_ms =
-			std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count()
-			* milliseconds_per_second;
-		report_bake(target_entry, elapsed_ms);
+		report_bake(target_entry, elapsed_ms_since(started));
+	}
+
+	void font_cache::retarget_to_density(entry& pinned_entry)
+	{
+		const float logical_height = from_hundredths(pinned_entry.logical_hundredths);
+		retarget(pinned_entry, to_hundredths(logical_height * density_scale(pinned_entry.density)));
 	}
 
 	font& font_cache::pin(font_face face, float logical_height, font_density density)
@@ -339,8 +302,7 @@ namespace hb::client
 			return *existing->baked;
 		}
 		const int device_hundredths = to_hundredths(logical_height * density_scale(density));
-		// deliberately NOT wrapped: a pinned binding failing to bake is a failed font load, which the
-		// caller already treats as fatal
+		// deliberately NOT caught: a failed pin is a failed font load, which the caller treats as fatal
 		entry& created = bake(face, logical_hundredths, device_hundredths, true, density);
 		return *created.baked;
 	}
@@ -348,8 +310,7 @@ namespace hb::client
 	font& font_cache::at(font_face face, float logical_height, float draw_scale)
 	{
 		const int logical_hundredths = to_hundredths(logical_height);
-		const float total_scale = m_device_scale * (draw_scale > minimum_usable_scale ? draw_scale : 1.0f);
-		const int device_hundredths = to_hundredths(logical_height * total_scale);
+		const int device_hundredths = lazy_device_hundredths(logical_height, draw_scale);
 
 		if (entry* hit = find(face, logical_hundredths, device_hundredths))
 		{
@@ -357,9 +318,7 @@ namespace hb::client
 			return *hit->baked;
 		}
 
-		// The COLOUR emoji exception. Every other face may mint as many sizes as the cap allows; this one
-		// is held to its pinned entries, because its atlas is full-colour across the whole baked set and a
-		// per-size copy is the memory blow-up emoji_store's max_baked_emoji cap exists to prevent.
+		// the colour emoji face never mints a size past max_emoji_atlases
 		if (face == font_face::emoji)
 		{
 			const auto emoji_entries = static_cast<std::size_t>(std::count_if(
@@ -393,16 +352,11 @@ namespace hb::client
 			             "size: {}", face_name(face), logical_height, error.what());
 		}
 
-		// A bake failure (or the pathological case where the cap evicted what we just made) falls back to
-		// the nearest already-baked size of this face - which is exactly what every surface drew with
-		// before this cache existed, so the worst case is the old behaviour rather than a crash.
+		// a failed bake (or the cap evicting what was just made) falls back to the nearest baked size
 		entry* fallback = find_nearest(face, device_hundredths);
 		if (fallback == nullptr)
 		{
-			// Only reachable when a face has NO baked entry at all and the bake above just failed. The three
-			// text/icon faces are pinned at both densities during boot, so it cannot fire for them; the COLOUR
-			// emoji face is deliberately not pinned (nothing draws emoji every frame yet), so its very first
-			// request is the one case with nothing to fall back to.
+			// only a face with NO baked entry whose first bake just failed
 			throw std::runtime_error(std::format("font cache has no entry for {}", face_name(face)));
 		}
 		touch(*fallback);
@@ -412,8 +366,7 @@ namespace hb::client
 	bool font_cache::drop(font_face face, float logical_height, float draw_scale)
 	{
 		const int logical_hundredths = to_hundredths(logical_height);
-		const float total_scale = m_device_scale * (draw_scale > minimum_usable_scale ? draw_scale : 1.0f);
-		const int device_hundredths = to_hundredths(logical_height * total_scale);
+		const int device_hundredths = lazy_device_hundredths(logical_height, draw_scale);
 		const std::size_t before = m_entries.size();
 		std::erase_if(m_entries, [&](const entry& candidate) {
 			return !candidate.pinned && candidate.face == face
@@ -479,17 +432,13 @@ namespace hb::client
 		}
 		++m_window_evictions;
 #ifdef DEF_CLAUDE_TESTING
-		// A thrashing cache is invisible from the outside - it just re-bakes forever and the frame time
-		// sags. With sizes keyed to hundredths of a pixel the way to reach this state is a caller passing a
-		// size that varies continuously (an animated or per-frame-computed height), so name the size that
-		// tripped it. Testing builds only; the cap above is what actually keeps the cache bounded.
+		// thrash usually means a caller asking for a continuously varying size, so name the size
 		if (m_window_evictions == thrash_eviction_threshold)
 		{
 			log::warning("font cache thrashing: {} eviction(s) within {:.0f}s, latest {} at {:.2f} device "
 			             "px - is a caller asking for a continuously varying size?",
 			             m_window_evictions, thrash_window_seconds, face_name(evicted.face),
-			             static_cast<float>(evicted.device_hundredths)
-				             / static_cast<float>(font_size_quantum_per_pixel));
+			             from_hundredths(evicted.device_hundredths));
 		}
 #else
 		static_cast<void>(evicted);
@@ -498,15 +447,11 @@ namespace hb::client
 
 	void font_cache::report_bake(const entry& baked_entry, double elapsed_ms) const
 	{
-		// A derived bake reports what it cost (coding_standards.md 14). "Input megapixels" has no meaning
-		// here - the input is a set of vector outlines, not an image - so the glyph count stands in for it,
-		// alongside the wall time and the atlas bytes the rule actually turns on.
+		// the input is vector outlines, not an image, so the glyph count stands in for input megapixels
 		const face_source& source = source_for(baked_entry.face);
 		const std::size_t bytes = baked_entry.baked == nullptr ? 0 : baked_entry.baked->atlas_bytes();
-		const float logical_px = static_cast<float>(baked_entry.logical_hundredths)
-		                       / static_cast<float>(font_size_quantum_per_pixel);
-		const float device_px = static_cast<float>(baked_entry.device_hundredths)
-		                      / static_cast<float>(font_size_quantum_per_pixel);
+		const float logical_px = from_hundredths(baked_entry.logical_hundredths);
+		const float device_px = from_hundredths(baked_entry.device_hundredths);
 		log::info("font atlas: {} {:.2f}px logical -> {:.2f}px device, {} KiB, {:.2f} ms ({}{})",
 		          source.label, logical_px, device_px, bytes / bytes_per_kibibyte, elapsed_ms,
 		          baked_entry.pinned ? "pinned" : "lazy",
@@ -522,14 +467,11 @@ namespace hb::client
 			return;
 		}
 		m_device_scale = device_scale;
-		// every LAZY atlas is now baked at the wrong density, and a stale density is a visible resample -
-		// drop them and let whoever still wants one ask again
+		// a lazy atlas at a stale density is a visible resample: drop them all and let callers ask again
 		std::erase_if(m_entries, [](const entry& candidate) { return !candidate.pinned; });
 		for (entry& pinned_entry : m_entries)
 		{
-			const float logical_height = static_cast<float>(pinned_entry.logical_hundredths)
-			                           / static_cast<float>(font_size_quantum_per_pixel);
-			retarget(pinned_entry, to_hundredths(logical_height * density_scale(pinned_entry.density)));
+			retarget_to_density(pinned_entry);
 		}
 	}
 
@@ -544,17 +486,14 @@ namespace hb::client
 			m_device_scale = device_scale;
 		}
 		m_dialog_scale = dialog_scale;
-		// only DIALOG-density bindings move. Lazy entries keyed on the old dialog density are still
-		// correct atlases for the size they hold, so they stay and age out through the insert-time cap.
+		// lazy entries at the old dialog density are still correct atlases, so they stay and age out
 		for (entry& pinned_entry : m_entries)
 		{
 			if (!pinned_entry.pinned || pinned_entry.density != font_density::dialog)
 			{
 				continue;
 			}
-			const float logical_height = static_cast<float>(pinned_entry.logical_hundredths)
-			                           / static_cast<float>(font_size_quantum_per_pixel);
-			retarget(pinned_entry, to_hundredths(logical_height * density_scale(pinned_entry.density)));
+			retarget_to_density(pinned_entry);
 		}
 	}
 
@@ -569,10 +508,7 @@ namespace hb::client
 		{
 			report += std::format(
 				"{} {:.2f}->{:.2f}px {} idle {:.1f}s {} KiB\n", face_name(live.face),
-				static_cast<float>(live.logical_hundredths)
-					/ static_cast<float>(font_size_quantum_per_pixel),
-				static_cast<float>(live.device_hundredths)
-					/ static_cast<float>(font_size_quantum_per_pixel),
+				from_hundredths(live.logical_hundredths), from_hundredths(live.device_hundredths),
 				live.pinned ? (live.density == font_density::dialog ? "pinned-dialog" : "pinned-screen")
 				            : "lazy",
 				std::chrono::duration<double>(now - live.last_used_at).count(),

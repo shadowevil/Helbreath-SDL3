@@ -3,6 +3,7 @@
 #include "shared/game/entity.h"
 #include "shared/game/entity_registry.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <unordered_map>
@@ -13,21 +14,15 @@ namespace hb::client
 
 	class asset_archives;
 
-	// Pixel-perfect hit-testing for any drawn entity - creatures / npcs AND player characters. The renderer
-	// path decodes the art into GPU textures and discards the pixels; this keeps the CPU-side alpha instead -
-	// per frame a "solid?" bit per pixel - so a cursor can be tested against the entity's ACTUAL silhouette
-	// (not a bounding box), with a margin. Parallel to the entity_renderer implementations, kept separate so
-	// drawing and hit-testing do not entangle.
-	//
-	// TWO ART SOURCES, and the caller says which by passing `is_player`. A creature's art is the entity pak
-	// keyed by its registry display_id; a PLAYER has no registry entry at all - display_id() is 0 for every
-	// player (shared/game/entity.h) and 0 is a REAL creature id rather than a "none" sentinel, so keying a
-	// player off it silently resolved some other creature's art and indexed player action ids into a
-	// creature's sheet list. Players therefore key off their SEX and load the same sprites/body_<sex> group
-	// player_renderer draws, which is what makes a player pickable at all.
-	//
-	// The mask is the BODY alone (no hair, no worn gear) - the same choice the projected shadow makes. A few
-	// pixels of hair at the crown fall inside the caller's hit margin.
+	// Alpha above this is a solid, hittable pixel; fainter anti-aliased edges are not. Item and entity
+	// hit-testing share it so they agree. The >= 5 px hit margin is the caller's, not baked in here.
+	inline constexpr int hitmask_alpha_solid_threshold = 16;
+	// Decoded archive sheets are RGBA8: four bytes a pixel, alpha last.
+	inline constexpr std::size_t hitmask_rgba_bytes = 4;
+	inline constexpr std::size_t hitmask_rgba_alpha_offset = 3;
+
+	// Pixel-perfect hit-testing against an entity's BODY silhouette. A player keys off its SEX, never its
+	// display_id (0 for every player, and a real creature id).
 	class entity_hitmask
 	{
 	public:
@@ -38,8 +33,8 @@ namespace hb::client
 		[[nodiscard]] bool hit_test(const hb::shared::game::entity& subject, bool is_player, int rel_x, int rel_y,
 		                            int margin);
 
-		// Top of the entity's current silhouette relative to its foot anchor (negative = above the foot), for
-		// anchoring a label just above the head. A safe default when the art is unavailable.
+		// Top of the current silhouette relative to the foot anchor (negative = above), for a label over the head.
+		// A safe default when the art is unavailable.
 		[[nodiscard]] int silhouette_top(const hb::shared::game::entity& subject, bool is_player);
 
 	private:
@@ -59,15 +54,15 @@ namespace hb::client
 			bool usable = false;                         // false when the pak is missing / failed to decode
 		};
 
-		// The cache key. Creatures occupy the whole u16 display_id range (0 included), so player keys start
-		// above it and can never collide with a creature's.
+		// Creatures occupy the whole u16 display_id range (0 included), so player keys start above it.
 		static constexpr std::uint32_t player_mask_key_base = 0x10000u;
+		// silhouette_top's "above the foot" fallback when no art is available.
+		static constexpr int default_top_offset = -32;
 
+		// Resolving an entity's masks.
 		[[nodiscard]] static std::uint32_t mask_key(const hb::shared::game::entity& subject, bool is_player);
-		// The archive sprite group this entity's masks are decoded from; empty when it cannot be resolved
-		// (an unregistered creature), which caches as unusable rather than retrying every frame.
+		// The group this entity's masks decode from; empty (cached unusable, never retried) when unresolvable.
 		[[nodiscard]] std::string group_prefix(const hb::shared::game::entity& subject, bool is_player) const;
-
 		kind_masks& ensure_loaded(std::uint32_t key, const std::string& prefix);
 		[[nodiscard]] const frame_mask* frame_for(const hb::shared::game::entity& subject, bool is_player);
 

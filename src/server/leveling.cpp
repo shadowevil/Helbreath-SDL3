@@ -16,8 +16,12 @@ namespace hb::server
 		config.max_level = std::max(1, experience.value("max_level", config.max_level));
 		config.points_per_level = std::max(0, experience.value("points_per_level", config.points_per_level));
 		config.base = std::max(1.0, experience.value("base", config.base));
-		config.exponent = std::clamp(experience.value("exponent", config.exponent), 0.1, 8.0);
-		config.curve_factor = std::max(0.01, experience.value("curve_factor", config.curve_factor));
+		// The range a hand-edited curve is clamped into, so a typo cannot flatten or explode the table.
+		constexpr double min_exponent = 0.1;
+		constexpr double max_exponent = 8.0;
+		constexpr double min_curve_factor = 0.01;
+		config.exponent = std::clamp(experience.value("exponent", config.exponent), min_exponent, max_exponent);
+		config.curve_factor = std::max(min_curve_factor, experience.value("curve_factor", config.curve_factor));
 		config.gained_factor = std::max(0.0, experience.value("gained_factor", config.gained_factor));
 		return config;
 	}

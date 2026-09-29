@@ -6,21 +6,14 @@
 
 #include <nlohmann/json.hpp>
 
-#include <fstream>
 #include <string>
-#include <system_error>
-#include <unordered_map>
+#include <utility>
 
 namespace hb::client::sound_catalog
 {
+	// A free-function API (sound_catalog.h), so the store accessor and parse helpers have no class to belong to.
 	namespace
 	{
-
-		struct catalog_store
-		{
-			std::vector<sound_def> sounds;
-			std::unordered_map<std::string, std::size_t> by_name;
-		};
 
 		catalog_store& store()
 		{
@@ -30,10 +23,14 @@ namespace hb::client::sound_catalog
 
 		bool parse_channel(const std::string& text, sound_channel& out)
 		{
-			if (text == "ambiance") { out = sound_channel::ambiance; return true; }
-			if (text == "effect") { out = sound_channel::effect; return true; }
-			if (text == "music") { out = sound_channel::music; return true; }
-			if (text == "ui") { out = sound_channel::ui; return true; }
+			for (const auto& [name, channel] : channel_names)
+			{
+				if (text == name)
+				{
+					out = channel;
+					return true;
+				}
+			}
 			return false;
 		}
 
@@ -85,8 +82,7 @@ namespace hb::client::sound_catalog
 				const int authored = node.at("max_voices").get<int>();
 				if (authored < 1)
 				{
-					// 0 or negative would silence the sound outright rather than mean "unlimited", which is
-					// almost certainly not the intent - keep the default and say what was ignored.
+					// 0 or negative would silence the sound rather than mean "unlimited": keep the default
 					log::warning("sound catalog: '{}' has max_voices {} (must be >= 1) - keeping {}", out.id,
 					             authored, out.max_voices);
 				}
@@ -117,7 +113,7 @@ namespace hb::client::sound_catalog
 
 		// appends one parsed manifest's entries into the store; array_key names the top-level list
 		// ("sounds" / "tracks"). Skipped/duplicate entries log but the rest still loads.
-		void ingest(const nlohmann::json& document, const char* array_key, bool lean_music, catalog_store& data)
+		void ingest(const nlohmann::json& document, std::string_view array_key, bool lean_music, catalog_store& data)
 		{
 			for (const auto& entry : document.at(array_key))
 			{
@@ -137,33 +133,10 @@ namespace hb::client::sound_catalog
 			}
 		}
 
-		// appends one manifest FILE's entries. A missing file is tolerated by the caller's choice; a broken
-		// file logs.
-		bool load_file(const std::filesystem::path& manifest, const char* array_key, bool lean_music,
-		               catalog_store& data)
-		{
-			std::ifstream file(manifest);
-			if (!file.is_open())
-			{
-				log::error("sound manifest not found: {}", manifest.string());
-				return false;
-			}
-			try
-			{
-				ingest(nlohmann::json::parse(file, nullptr, true, true), array_key, lean_music, data);
-				return true;
-			}
-			catch (const std::exception& error)
-			{
-				log::error("sound manifest parse failed ({}): {}", manifest.filename().string(), error.what());
-				return false;
-			}
-		}
-
 		// appends one manifest's entries from an in-memory JSON blob (the archive VFS). Empty bytes are a
 		// missing manifest; a broken blob logs. `label` names it in log lines.
-		bool load_bytes(std::span<const std::uint8_t> bytes, const char* array_key, bool lean_music,
-		                catalog_store& data, const char* label)
+		bool load_bytes(std::span<const std::uint8_t> bytes, std::string_view array_key, bool lean_music,
+		                catalog_store& data, std::string_view label)
 		{
 			if (bytes.empty())
 			{
@@ -183,7 +156,7 @@ namespace hb::client::sound_catalog
 			}
 		}
 
-		// the load-summary line both load overloads emit once both manifests are ingested.
+		// the load-summary line, once both manifests are ingested.
 		void log_load_summary(const catalog_store& data)
 		{
 			std::size_t track_count = 0;
@@ -200,17 +173,6 @@ namespace hb::client::sound_catalog
 
 	} // namespace
 
-	bool load(const std::filesystem::path& sounds_file, const std::filesystem::path& music_file)
-	{
-		catalog_store& data = store();
-		data.sounds.clear();
-		data.by_name.clear();
-		const bool sounds_ok = load_file(sounds_file, "sounds", false, data);
-		const bool music_ok = load_file(music_file, "tracks", true, data);
-		log_load_summary(data);
-		return sounds_ok && music_ok;
-	}
-
 	bool load(std::span<const std::uint8_t> sounds_bytes, std::span<const std::uint8_t> music_bytes)
 	{
 		catalog_store& data = store();
@@ -222,34 +184,11 @@ namespace hb::client::sound_catalog
 		return sounds_ok && music_ok;
 	}
 
-	bool verify(const std::filesystem::path& sounds_dir, const std::filesystem::path& music_dir)
+	std::string archive_entry(sound_channel channel, std::string_view relative_path)
 	{
-		const catalog_store& data = store();
-		int missing = 0;
-		const auto check = [&](const sound_def& sound, const std::string& relative)
-		{
-			const std::filesystem::path base = sound.channel == sound_channel::music ? music_dir : sounds_dir;
-			std::error_code file_error;
-			if (!std::filesystem::exists(base / relative, file_error))
-			{
-				log::warning("sound catalog: file missing for '{}' (expected {})", sound.id,
-				             (base / relative).string());
-				++missing;
-			}
-		};
-		for (const sound_def& sound : data.sounds)
-		{
-			check(sound, sound.path);
-			for (const std::string& variation : sound.variations)
-			{
-				check(sound, variation);
-			}
-		}
-		if (missing > 0)
-		{
-			log::warning("sound catalog verify: {} missing file(s)", missing);
-		}
-		return missing == 0;
+		std::string entry(channel == sound_channel::music ? music_archive_dir : sounds_archive_dir);
+		entry.append(relative_path);
+		return entry;
 	}
 
 	bool verify(const asset_archives& archives)
@@ -258,8 +197,7 @@ namespace hb::client::sound_catalog
 		int missing = 0;
 		const auto check = [&](const sound_def& sound, const std::string& relative)
 		{
-			const std::string entry =
-				(sound.channel == sound_channel::music ? std::string("music/") : std::string("sounds/")) + relative;
+			const std::string entry = archive_entry(sound.channel, relative);
 			if (!archives.contains(entry))
 			{
 				log::warning("sound catalog: entry missing for '{}' (expected {})", sound.id, entry);
@@ -286,16 +224,6 @@ namespace hb::client::sound_catalog
 		const catalog_store& data = store();
 		const auto found = data.by_name.find(std::string{id});
 		return found != data.by_name.end() ? &data.sounds[found->second] : nullptr;
-	}
-
-	const std::vector<sound_def>& all()
-	{
-		return store().sounds;
-	}
-
-	std::size_t size()
-	{
-		return store().sounds.size();
 	}
 
 } // namespace hb::client::sound_catalog

@@ -16,9 +16,8 @@
 namespace hb::server
 {
 
-	// The server-owned sky: one global day-night clock plus an independent weather sim per map. The server
-	// decides, clients only render; state survives restarts and crashes via a periodic checkpoint to
-	// gamedata.db (decisions/shadows/sky-and-weather.md).
+	// The server-owned sky: a global day-night clock plus a weather sim per map. The server decides, clients only
+	// render; state survives restarts via a periodic gamedata.db checkpoint (decisions/shadows/sky-and-weather.md).
 
 	// Named once so the weight array, the band table in sky_service.cpp and every roll agree - they used to
 	// carry a bare 4 and 5 in five places, any one of which disagreeing would read out of bounds.
@@ -111,6 +110,11 @@ namespace hb::server
 		// Rounds a phase duration onto the wire, clamping (loudly, once - this runs at construction) rather
 		// than letting a user-configured day_cycle_seconds wrap silently into a nonsense pace.
 		[[nodiscard]] static std::uint16_t to_wire_phase_seconds(double seconds, std::string_view phase);
+
+		static constexpr double percent_full = 100.0;
+		static constexpr double even_split_percent = 50.0; // the day/night split when both are configured zero
+		static constexpr int max_phase_steps_per_update = 8; // phase boundaries one update may cross after a stall
+		static constexpr double wire_level_max = 255.0; // a 0..1 level rides the wire as 0..255
 
 		// The goal-roll bands: a weighted pick chooses a band, then a uniform roll inside it. Ranges are
 		// fixed (the weights in worldserver.json are the tuning surface); they cover [0,1] contiguously.

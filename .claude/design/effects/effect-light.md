@@ -2,6 +2,11 @@
 
 _Split out of `.claude/design/effects.md` to keep lookups cheap. Section numbers are UNCHANGED, so an existing citation like ".claude/design/effects.md 10c" still resolves - here. Index: `.claude/design/effects.md`._
 
+_KEPT WHOLE (documentation_standards sect. 1), including after the wave-2 filing pass (2026-09-28) that
+added the "AS SHIPPED", procedural-lightning and 10c-ii wiring subsections (~25 KB): it is one topic (how an effect's light is
+derived, baked and drawn) read start-to-finish by anyone touching effect lighting, and the new content
+directly extends the design it documents rather than adding an unrelated lookup._
+
 ## 10c. EFFECT LIGHT, THE AGREED DESIGN (user, 2026-07-29) - one knob and a boolean
 
 **The authoring surface is a BOOLEAN and a THRESHOLD. Nothing else.** No radius, no tint, no intensity, no
@@ -111,4 +116,171 @@ So "lightning" is two jobs, not one, and the weather half is the bigger of them.
 - A derived shape is UPRIGHT where the art is, so on its own it leaves the ground under an airborne effect
   black. A dimmed ground pool underneath is not optional.
 - A spell may still override its use of an effect's light (`spells.json`), because the effect's own block
-  is always the default (user). What a spell can override is the derived RESULT, not the derivation.
+  is always the default (user). It can override every key of the object form (`threshold`, `gain`, `tint`,
+  `height`, `produces_shadows`) or switch the light off with `false`. **A `threshold` override RE-DERIVES from
+  different pixels** - deliberate, since a shared sheet used as a dim aura and as a bright burst wants
+  different cores - so the effect's own bake is not reusable for that layer (`spell_player` load,
+  `layer.light_resolved`). The other keys only rescale or recolour the same derivation.
+
+## 10c-i. AS SHIPPED: the bake stops at the weight map; the glow is built at draw time
+
+Filed from `effect_player`/`spell_player` implementation comments (wave-2 sweep, 2026-09-28). This
+corrects the "packed per effect at load" line above: only the WEIGHT map is baked at load. The spread
+is built at DRAW time, not blurred into the baked texture.
+
+- **The threshold test is VALUE x ALPHA, not RGB alone.** Effect art stores saturated RGB and carries
+  its intensity in the alpha channel, so thresholding on RGB alone would count every lit pixel at any
+  setting (measured). This is the mechanism behind the single knob in the table above.
+- **The bake stores a GREYSCALE weight map with full alpha, unblurred** (user, 2026-07-30): counted
+  pixels by how near white they are, nothing more. Blurring at bake time would blur inside the frame's
+  own buffer and clip the light to the sprite's bounding box - a fire column would light itself and stop
+  dead at the art's edge, padding would only hide it, and it would cost a second frame table to keep in
+  step with the sprite's own. Unblurred and greyscale also means one bake serves every tint and
+  brightness: the draw applies `tint x level x gain` as its colour-mod, so a spell overriding the tint
+  costs no re-bake.
+- **The glow is built at DRAW TIME by drawing the weight texture several times at growing size about its
+  own centre, each step fainter** - the sum is a soft lobe reaching well past the art, which a bake
+  confined to the frame's buffer never could. Growth is in PIXELS on each side, never a fraction of the
+  frame (a proportional grow sends a tall sheet's glow up the screen instead of out along the ground -
+  `circle_berserk`'s rune-plus-column sheet is the case that found it). The spread FORESHORTENS to an
+  ellipse (2:1) because it lies on the ground seen at an angle, except for an AIRBORNE source, which gets
+  a circular spread since its glow is in the air, not on the floor - derived from the same height that
+  decides the ground-pool underlay, so nothing extra is authored.
+- **Split into two tiers by how much of `level x gain` the multiply layer can carry.** `world * light`
+  cannot exceed a pixel's own painted colour, so the multiply (SPILL) layer only ever carries the part at
+  or below 1.0; everything past that is the CORE tier's, added over the finished frame where it genuinely
+  over-exposes. An effect at gain 1.0 never reaches the core tier; one at 2.0 blooms by exactly how far it
+  overshoots. The two tiers must not overlap: they once did (the spill loop normalised its own step
+  weights to sum to the WHOLE amount instead of `total - 1.0`), and it hid where it was brightest, because
+  the multiply buffer saturates there and only the outer skirt showed the double-billing - 52 of 118 lit
+  records in `effects.json` authored gain > 1.0 (`fireball_impact` 2.5, `bolt_impact` 2.0,
+  `fire_aura_ring` and `fire_explosion` 1.9, forty-three more at 1.4), so it was every fire and every
+  impact in the game. The fix is `std::min(total, 1.0)` into the spill tier, the same rule the channel
+  path applies (`in_game_screen` sends a path emitter `std::min(intensity, 1.0f)` to the spill pass and
+  `intensity - 1.0` to the core pass); it must be the same rule, or how a light divides between the two
+  layers would depend on which kind of emitter draws it and `gain` would stop meaning one thing. The
+  skirt is most of what the eye reads as the light, which is why the centre looked right.
+- **Spending an amount as whole additive passes plus a remainder** keeps a light brighter than one 8-bit
+  tint in its own COLOUR instead of clamping to white (this is what turned every coloured burst pale
+  before). The cast from that amount to a pass count must compare in `double` first, not
+  `std::max(1, (int)std::ceil(amount))`: the moment `amount` passes `INT_MAX`, MSVC's cast yields
+  `INT_MIN`, and the `std::max` meant to guarantee at least one pass would quietly draw exactly one, at a
+  nonsense share. A last-ditch cap on how many passes one spend may draw sits UNDER the authored bound
+  (`effect_light::max_gain`) rather than replacing it, so a later route into the number - a cache refresh,
+  a new override, an arithmetic slip - can only ever saturate the light toward white, never hang a frame.
+- **The ground-pool underlay is a fraction of an effect's light, not the light itself** - it exists only
+  so the floor under an airborne effect does not go black, and only an airborne effect gets one: the
+  derived height (the same one the light bake reads for where the source sits) decides it, so a
+  ground-level effect - already lying ON the floor and lighting it with its own pixels - gets no second,
+  competing light underneath (user, with a capture: *"we are using the cone effect for the radial glow
+  similar to the lamps"*). It is also soft-edged on purpose: the beam tier's defined rim is a lamp's
+  idiom, and a crisp ring under a flame reads wrong on the grass.
+- **The sheet's tint is ONE colour, pooled and level-weighted across the counted pixels, not read per
+  frame.** Read per frame it drifts - bluer mid-play, greenish where the art thins, because a handful of
+  stray pixels move the average once the count falls. Measured drift was 0.22-0.27 at every threshold, so
+  no threshold setting fixes it; only pooling does. A light does not change colour as it flickers.
+
+### Procedural lightning, as implemented
+
+Lightning has no sheet to threshold (10c above already says the derivation does not apply to it), so its
+light is a separate, hand-tuned path in `spell_player`, shared geometry with the `static_electricity`
+status effect (`bolt_geometry.h`, `src/client/static_electricity.h`):
+
+- **A bolt lights BY DEFAULT and must opt OUT, not in** - lightning is the brightest thing in a storm
+  (user: *"the lightning still looks washed out by the night and lacks a lot of glow"*). The rule that
+  turns a beam's light on has to run AFTER the beam block is parsed: it sat eleven lines above the parse
+  for a time, always tested a still-default `beam.enabled`, and so no bolt ever declared a light while
+  every downstream piece - the emitter, the path, the ribbon - looked broken while being correct.
+- **`path_light` is the spell's own tuning knob, separate from `effects.json`, because a bolt has no
+  catalogue entry to author against** (user: *"it is tuned by the spell not the effect"*). It is only one
+  factor of what the channel finally declares - a layer's own light `gain` multiplies it - so the bound
+  that actually holds is on the PRODUCT (`max_beam_light_intensity`), not on `path_light` alone. The
+  authored default is generous (it cannot be derived, and lightning is the brightest thing in a storm);
+  the default gain sits just above 1.0, since a ribbon concentrates its light along the channel and
+  everything at or below 1.0 is capped by the multiply layer anyway. A second intensity, `peak_light`
+  ("the intensity AT THE IMPACT"), was parsed, clamped, stored and read by nothing - a strike's impact is
+  already a separate authored effect layer with its own light block - and was removed rather than left as
+  a promise the code does not keep (see `spell_rendering.md` H3).
+- **`max_beam_light_intensity` is a pass-count bound, not just a brightness one**: the channel light is
+  spent as whole additive passes PER SPINE SEGMENT, so an unbounded product is unbounded work in one
+  frame - a gain of 400 against a `path_light` of 8 is on the order of 3200 passes across a ~30-segment
+  bolt, tens of thousands of quads. Bounded here, the worst a typo can do is look too bright.
+- **How far a channel's light reaches sideways is a multiple of its own drawn width**, so a fatter bolt
+  lights a wider swath with no second number to keep in step. It is bounded twice: an absolute ceiling
+  against an authored `glow_width` reading as a vague haze over a wall instead of a bolt lighting it
+  (user, with a capture), and a bound relative to the run the light belongs to, so a short fork's light
+  cannot balloon bigger than the branch that cast it. The half-width floor was inherited from the old
+  radial pool's radius and is a different quantity - it once made the ribbon 384 px across against
+  master's 200 px cap, whiting out the screen over a bolt's whole length (user, with a capture).
+- **The light IS the channel - a path emitter, not a radial pool.** A bolt is long, thin and nearly
+  vertical, so a pool taken from its horizontal span collapses to narrower than the bolt itself and lit a
+  disc at the impact instead of the bolt's own length (user, with a capture; the radius floor that used
+  to patch that symptom is gone with the pool). The impact point still anchors what is a point rather than
+  a line: the depth row, the shadow-casting height, and where the return stroke starts and the channel is
+  brightest.
+- **The light rides the strike's own four phases (leader/surge/hold/fade) and PEAKS AT THE RETURN
+  STROKE**, not at the cast. A bolt is brightest when it connects and the surge races back up the channel
+  (user), not while the leader is still groping for the ground. Two bugs shared one root cause - the
+  light's clock subtracting a flight time that beams do not have, so it ran a whole flight behind the bolt
+  (measured off a recording: full brightness during the FADE phase) - and a linear decay from the cast,
+  which put the maximum on the dimmest part of the strike and had it already fading by the time it hit.
+- **Static electricity (the electrocuted status) reuses the same bolt geometry, scaled to the body**
+  (`.claude/design/plans/spells.md` 4.47: *"using the existing lightning system scaled down to entity
+  size"*). The user, 2026-09-10, on the sprite spark ring it replaced: *"it is not lightning it is using a
+  sprite instead of using how lightning is drawn today. But as static electricity... Smaller collective
+  lightning pathways that spiderweb out, and more predominantly yellow than blue."* Every length is a
+  FRACTION of the body's measured height, so one spec crackles correctly over a player or over something
+  twice its size; nothing is a sprite, and nothing is stored per entity - the body's seed, a shared clock
+  and the spec decide every pixel, so every observer draws the same crackle on the same body at the same
+  instant.
+
+## 10c-ii. Wiring rules for effect light (wave-2 filing, 2026-09-28)
+
+Filed from `effect_player` / `spell_player` comments. The derivation itself is 10c and 10c-i above; this
+is how the pieces are held in step and where each one draws.
+
+- **The authoring tool must match the bake step for step.** `working/effects/effect_light_authoring.html` runs
+  the same arithmetic as the load-time bake (the threshold scan, the level curve, the blur spreading) and
+  is how the numbers get chosen by eye; if one changes the other must change with it, or what was authored
+  stops being what ships. The blur constants sit beside the bake for that reason. Since the lightmap is no
+  longer blurred at bake time (10c-i), those numbers survive only in the RADIUS derivation: how far the
+  blur carries the counted core outward, which is the underlay pool's reach past the core - the reach is
+  the core's own spread plus that carry. The glow itself is `light_glow_steps` at draw time.
+- **The source's height is derived, and it is a shadow input, not decoration.** The bake reads where the
+  counted pixels sit against the frame's anchor: the art's top-left lands at anchor + pivot, so a counted
+  pixel on row `cy` sits `pivot_y + cy` BELOW the anchor, negative when above - flip the sign and that is
+  the source's height over the ground point. An authored `height` overrides it, and a projectile in flight
+  adds its own elevation on top so a bolt lights from where it really is. It must not come out zero for a
+  light meant to cast: shadow arbitration skips an emitter with no height (a ground-level light has no
+  height to cast by), so a derived 0 is exactly why effect lights first cast no shadows at all.
+- **A light field is sampled SMOOTH, unlike the sprite.** It is stretched and sampled off its own grid, and
+  a nearest sample bands a soft lobe into visible steps.
+- **The core tier draws no visible source for an effect, unlike a lamp.** A lamp has that tier because the
+  light layer only MULTIPLIES and so can never push a lamp's glass past the brightness its art was
+  painted at. An effect is already drawn ADDITIVELY over the composited world and over-exposes itself by
+  construction; a core added on top would paint a second white-hot dot over art that is the flare.
+- **Where a light-emitting sprite draws (reconciling the older wording).** Several comments and the
+  `world_sprite_emits_light` header still say a lit sprite goes to a "post-composite pass instead of the
+  depth-sorted one". That is NOT what the code does (checked 2026-09-28,
+  `in_game_screen::draw_world_sprites` and the light-layer loop): the sprite is drawn in the depth-sorted
+  pass like everything else, and ALSO inside the light layer (its art blit, with its own authored blend),
+  right after its spill-tier light, so the buffer saturates where the art is and the multiply becomes an
+  identity there - the night cannot dim a thing that emits light, and occlusion by a tree in front is kept
+  (the 10c "do not move the draw past the composite" rule). Nothing is drawn after the composite for this;
+  the header wording is stale. A procedural bolt takes the same route: `world_sprite_emits_light` reports a
+  beam layer as lit, and `draw_world_sprite` draws a beam by drawing the bolt.
+- **A beam layer draws NOTHING in `draw_world_light`, in either tier.** It has no lightmap, and the channel
+  already reaches the light layer through `world_sprite_emits_light` + `draw_world_sprite`; doing it here
+  too would draw the same bolt twice a frame at full strength in the spill tier, and in the core tier there
+  is nothing to draw because a procedural bolt has no level curve to split an over-expose share out of (its
+  excess reaches that tier as a path emitter - `world_sprite_light` and the caller's channel pass). Should a
+  beam layer ever also name an effect, that sheet is not drawn either (`draw_world_sprite` returns after the
+  bolt), so its lightmap would be light with no art under it. The branch that once claimed to blit the bolt
+  here sat BELOW an early return on an empty effect id - and a beam names no effect, so every authored one
+  (lightning, lightning_bolt, lightning_strike) carries a beam block and nothing else - so it could never
+  run, yet was documented as what stops the night dimming the channel: dead code labelled load-bearing.
+- **A strike runs in four phases, mirroring how real lightning reads.** LEADER: the channel gropes downward,
+  re-rolling its shape every flicker, drawn dim. SURGE: contact - the return stroke races back UP the
+  channel from the impact, the shape LOCKS (no more re-rolling) and everything the front has passed snaps to
+  full. HOLD: the whole solidified channel burns at peak. FADE: it dies away, shape still frozen. The light
+  rides these (peaking at the return stroke - see the procedural-lightning section above).

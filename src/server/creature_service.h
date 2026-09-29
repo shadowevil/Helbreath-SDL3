@@ -17,14 +17,20 @@ namespace hb::server
 		int id = 0;
 		std::uint16_t display_id = 0;
 		std::string internal_name; // lowercase snake_case (slime, stone_golem); localization key creature.<name>.name
-		int hp_min = 0, hp_max = 0;
-		int mp_min = 0, mp_max = 0;
-		int damage_min = 0, damage_max = 0;
-		int defense_min = 0, defense_max = 0;
+		int hp_min = 0;
+		int hp_max = 0;
+		int mp_min = 0;
+		int mp_max = 0;
+		int damage_min = 0;
+		int damage_max = 0;
+		int defense_min = 0;
+		int defense_max = 0;
 		double base_crit_chance = 0.0;
 		double base_crit_damage = 1.0;
-		int experience_min = 0, experience_max = 0;
-		int gold_min = 0, gold_max = 0;
+		int experience_min = 0;
+		int experience_max = 0;
+		int gold_min = 0;
+		int gold_max = 0;
 		int sight_range = 6;
 		int attack_range = 1; // tiles within which it can hit a target (1 = melee/adjacent, more = reach/ranged)
 		int chase_distance = 12;
@@ -48,12 +54,16 @@ namespace hb::server
 		int creature_id = 0;         // the creature for a SIMPLE spawn (and the fallback for a multi spawn)
 		bool multi_creature = false; // true -> each instance's creature is rolled from the weighted members
 		std::string map_name;
-		int point_x = 0, point_y = 0;
-		int range_x = 0, range_y = 0;
-		int range_width = 0, range_height = 0;
+		int point_x = 0;
+		int point_y = 0;
+		int range_x = 0;
+		int range_y = 0;
+		int range_width = 0;
+		int range_height = 0;
 		int spawn_limit = 1;
 		int respawn_delay_ms = 5000;
-		int facing = -1; // fixed spawn facing 0-7 (4 = south); -1 = random per instance (monster default)
+		static constexpr int spawn_facing_random = -1; // facing: a random facing per instance
+		int facing = spawn_facing_random; // fixed spawn facing 0-7 (4 = south), or random (monster default)
 	};
 
 	// One weighted candidate in a multi spawner's pool (world.db creature_spawn_members).

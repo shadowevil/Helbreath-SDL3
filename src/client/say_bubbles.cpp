@@ -155,7 +155,8 @@ namespace hb::client
 		font& emoji_face = m_context.font_emoji;
 		// every width on this path goes through the emoji-aware measure, so a say line carrying a
 		// ":shortcode:" wraps and centres on the glyph it will DRAW as rather than on its stored bytes
-		std::vector<std::string> wrapped = emoji_text::wrap(face, emoji_face, text, say_bubble_max_width);
+		std::vector<std::string> wrapped =
+			emoji_text::wrap_hanging(face, emoji_face, text, say_bubble_max_width, say_bubble_max_width);
 
 		std::vector<say_row> rows;
 		rows.reserve(wrapped.size());

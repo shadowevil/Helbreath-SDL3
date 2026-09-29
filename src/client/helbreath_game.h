@@ -1,17 +1,17 @@
 #pragma once
 
 #include "asset_archives.h"
-#include "creature_renderer.h"
-#include "player_renderer.h"
+#include "client_session.h"
 #include "content_cache.h"
+#include "creature_renderer.h"
+#include "effect_player.h"
 #include "font.h"
 #include "font_cache.h"
 #include "game.h"
-#include "screen.h"
-#include "client_session.h"
-#include "screen_manager.h"
-#include "effect_player.h"
 #include "pivot_reload.h"
+#include "player_renderer.h"
+#include "screen.h"
+#include "screen_manager.h"
 #include "shadow.h"
 #include "sound_manager.h"
 #include "sprite_collection.h"
@@ -21,13 +21,14 @@
 #include <chrono>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace hb::client
 {
 
-	// The Helbreath game: owns the shared assets and the screen manager; all gameplay
-	// and presentation logic lives in the individual screen classes (one .h/.cpp each).
+	// The Helbreath game: owns the shared assets and the screen manager; all gameplay and presentation
+	// lives in the screen classes.
 	class helbreath_game final : public game
 	{
 	public:
@@ -64,8 +65,7 @@ namespace hb::client
 		}
 
 	private:
-		// The five TrueType bindings screen_context hands out at ONE density. Just a way to name them
-		// together - the fonts themselves live in m_fonts, and these are references into it.
+		// The five TrueType bindings screen_context hands out at ONE density: references into m_fonts.
 		struct bound_fonts
 		{
 			font& regular;
@@ -75,84 +75,91 @@ namespace hb::client
 			font& title;
 		};
 
-		// Pins the five bindings at `density` (see font_cache::pin) and returns them. Idempotent: the same
-		// density always resolves to the same five entries, baking only on the first call.
-		[[nodiscard]] bound_fonts pin_fonts(font_density density);
+		// Font sizes. The original rendered Tahoma 16px (DXC_ddraw.cpp CreateFont); the body face draws at 14.
+		static constexpr float body_text_height = 14.0f;
+		static constexpr float label_text_height = 11.0f; // the small kit button label font
+		// the icons are inline MARKERS beside a label, so smaller than the body text (an em square = on-screen size)
+		static constexpr float icon_height = 9.0f;
+		// the decorative faces keep the 20px glyph box of the sprite-font banks they replaced
+		static constexpr float title_text_height = 20.0f;
+		static constexpr float damage_text_height = 20.0f;
 
-		// Re-targets the dialog-density font bindings to the current display scale * UI scale, so dialog text
-		// stays crisp when the dialog windows scale. Called on UI-scale changes and on display-scale changes.
+		// Archive paths: the data files, then the sprite groups this object loads and owns.
+		static constexpr std::string_view data_directory = "data";
+		static constexpr std::string_view cache_directory = "cache";
+		static constexpr std::string_view lang_path = "data/lang.json";
+		static constexpr std::string_view items_path = "data/items.json";
+		static constexpr std::string_view light_emitters_path = "data/light_emitters.json";
+		static constexpr std::string_view map_environments_path = "data/map_environments.json";
+		static constexpr std::string_view entity_registry_path = "data/entity_registry.json";
+		static constexpr std::string_view sounds_path = "data/sounds.json";
+		static constexpr std::string_view music_path = "data/music.json";
+		static constexpr std::string_view ui_screens_group = "sprites/ui_screens";
+		static constexpr std::string_view ui_widgets_group = "sprites/ui_widgets";
+		static constexpr std::string_view objects_group = "sprites/objects";
+		static constexpr std::string_view item_atlases_group = "sprites/item_atlases";
+		static constexpr std::size_t first_group_slot = 0;
+		static constexpr bool smooth_backdrops = true; // ui_screens load LINEAR, the widget chrome NEAREST
+		static constexpr bool crisp_chrome = false;
+		static constexpr float round_to_nearest = 0.5f;
+
+		// the --start-screen value that runs the load itself instead of running it up front
+		static constexpr std::string_view loading_start_screen = "loading";
+
+		// Pins the five bindings at `density` (font_cache::pin); idempotent, baking only on the first call.
+		[[nodiscard]] bound_fonts pin_fonts(font_density density);
+		// Re-targets the dialog-density bindings to display scale x UI scale, so dialog text stays crisp.
 		void retarget_dialog_fonts();
 
+		// The bulk-load phases the loading screen runs under its progress bar, one lang.json label each.
+		void build_loading_stages(renderer& target);
+		// The first screen: the splash, or a named --start-screen in a testing build.
+		void start_first_screen(std::string_view debug_start_screen);
+
 #ifdef DEF_CLAUDE_TESTING
-		// The sprite groups the live pivot reload may write into (pivot_reload.h). Only groups THIS object
-		// owns for the whole process are listed, so the raw pointers are valid for exactly as long as the
-		// call they are handed to. Per-model art (player / creature / equipment paks) is deliberately absent:
-		// those collections come and go with what is on screen.
+		// The sprite groups the live pivot reload may write into: only groups this object owns for the whole
+		// process, so the raw pointers outlive the call (per-model art comes and goes with the screen).
 		[[nodiscard]] std::vector<pivot_reload_group> pivot_groups();
 #endif
 
-		// Every TrueType size the client draws with. The faces are registered once and each size bakes on
-		// demand; the eight bindings screen_context hands out are PINNED entries in here, so their references
-		// stay valid while the cache re-bakes them in place on a resolution or UI-scale change. Constructed
-		// in initialize() once the renderer is known.
+		// Every TrueType size the client draws with; the screen_context bindings are PINNED entries, re-baked
+		// in place on a rescale. Constructed in initialize() once the renderer is known.
 		std::optional<font_cache> m_fonts;
-		// The floating combat numbers' decorative face, pinned at SCREEN density so the numbers rasterize at
-		// the display's own resolution. The sprite-font bank this replaced was fixed pixel art that magnified
-		// with the world, so it could only ever be crisp at one zoom.
-		font* m_font_damage = nullptr;
-		// The COLOUR emoji face, pinned at SCREEN density (emoji_store::emoji_face_height). Pinned rather
-		// than minted lazily because the chat surfaces now draw it every frame and a lazy full-colour atlas
-		// is one an LRU eviction can pull out from under a live reference. See the cost note in pin_fonts.
-		font* m_font_emoji = nullptr;
-		// the mounted .hba asset set (data/*.hba), the drop-in replacement for the loose .pak tree.
-		// Constructed in initialize() once asset_root is known; shared via screen_context so every
-		// screen/renderer loads its sprites from the archives. File-backed and lazy (see asset_archives).
+		font* m_font_damage = nullptr; // the combat numbers' face, pinned at SCREEN density
+		font* m_font_emoji = nullptr;  // the colour emoji face, pinned at SCREEN density (chat draws it every frame)
+
+		// The mounted data/*.hba set, file-backed and lazy; every screen loads its art from it.
 		std::optional<asset_archives> m_assets;
 		sprite_collection m_ui_screens;
 		sprite_collection m_ui_widgets;
-		// the item icon sheets (item_atlases.pak: ground / pack / equip), shared via screen_context so the
-		// inventory panel (and later the paper doll / ground items) draw item icons from one loaded collection.
-		sprite_collection m_item_atlases;
-		// the static-map object art (objects.pak sprites + their projected shadows), shared via screen_context and
-		// PRELOADED at the loading screen. objects.pak is one global, map-independent file, so owning it here (not
-		// per in_game_screen) means entering a map / teleporting never re-decodes it.
+		sprite_collection m_item_atlases; // the item icon sheets: ground / pack / equip
+		// the map-independent static-object art and its shadows, preloaded once so a map change never re-decodes it
 		sprite_collection m_object_sprites{"objects"};
 		shadow_caster m_object_shadows{shadow_anchor::tile_left}; // objects anchor at their tile's left edge
-		// the effect catalogue + its baked per-pixel lightmaps: loaded once on the LOADING SCREEN and shared
-		// across screen transitions, so the bake never lands on map entry or a first cast
+		// the effect catalogue and its lightmap bake, loaded on the loading screen, never on map entry
 		effect_player m_effect_player;
-		// shared PLAYER compositor: its body/hair/underwear paks load once per process and survive
-		// screen transitions (exposed via screen_context as the abstract entity_renderer&)
+		// The shared compositors and the entity registry, loaded once and kept across screen transitions.
 		std::optional<player_renderer> m_entities;
-		// the entity registry (display_id -> art handle) + the shared CREATURE/NPC compositor that uses it.
-		// Both owned here so they load once and outlive screen transitions, mirroring m_entities.
 		hb::shared::game::entity_registry m_entity_registry;
 		std::optional<creature_renderer> m_creatures;
+
 		screen_manager m_screen_manager;
 		client_session m_session;
-		// the client cache of server-authored static content (localization + archetype presets). Constructed in
-		// initialize() once asset_root is known (its files live under asset_root/"cache") and shared via
-		// screen_context; a std::optional because it needs that runtime path, like m_screen_context.
+		// server-authored static content, with its files under asset_root/cache
 		std::optional<content_cache> m_content_cache;
-		// the sound engine (channel mixer + OGG playback): constructed in initialize() once asset_root is
-		// known (like m_content_cache) and shared via screen_context.audio. Its device init is non-fatal.
+		// the sound engine; its device init is non-fatal
 		std::optional<sound_manager> m_sound_manager;
-		// the last audio pump instant: render() feeds the engine real elapsed time (fades and positional
-		// tracking are wall-clock, independent of the fixed sim step and any capture-time stepping).
+		// render() pumps the audio on real elapsed time, independent of the fixed sim step
 		std::chrono::steady_clock::time_point m_last_audio_pump = std::chrono::steady_clock::now();
-		// the ordered bulk-load phases (label + blocking load) the loading screen runs under its progress
-		// bar; built in initialize() after the asset holders exist. Handed to screens via screen_context.
 		std::vector<loading_stage> m_loading_stages;
 		std::optional<screen_context> m_screen_context;
 		bool m_quit_requested = false;
+
 #ifdef DEF_CLAUDE_TESTING
-		// live pivot reload + its mtime watcher (pivot_reload.h). Debug builds only, and the watcher is on
-		// its own half-second timer inside update(), not per-frame work.
+		// the live pivot reload and its mtime watcher, on its own half-second timer inside update()
 		pivot_reload m_pivot_reload;
-		// The agent bridge's HELD-MODIFIER LATCH (game::agent_set_modifier_latch). OR-ed over the hardware
-		// state in set_input_modifiers rather than replacing it, so a key physically held on the real
-		// keyboard keeps working while a bridge session is latched. All false = the client behaves exactly
-		// as it always has, which is the state every run starts in.
+		// The agent bridge's HELD-MODIFIER LATCH, OR-ed over the hardware state so a real held key still works;
+		// all false (the start state) = the client behaves exactly as without the bridge.
 		input_modifiers m_agent_modifier_latch;
 #endif
 	};

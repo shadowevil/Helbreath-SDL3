@@ -9,37 +9,24 @@
 
 namespace hb::client
 {
-	namespace
+
+	std::uint8_t splash_screen::logo_alpha(double elapsed)
 	{
-
-		constexpr color background_color{0, 0, 0, 255};
-
-		// Fade in quickly, hold, fade out slightly slower (user spec; specified exception to
-		// the standard screen fade).
-		constexpr double fade_in_seconds = 0.45;
-		constexpr double hold_seconds = 0.7;
-		constexpr double fade_out_seconds = 1.1;
-		constexpr double total_seconds = fade_in_seconds + hold_seconds + fade_out_seconds;
-
-		std::uint8_t logo_alpha(double elapsed)
+		double level = 0.0;
+		if (elapsed < fade_in_seconds)
 		{
-			double level = 0.0;
-			if (elapsed < fade_in_seconds)
-			{
-				level = elapsed / fade_in_seconds;
-			}
-			else if (elapsed < fade_in_seconds + hold_seconds)
-			{
-				level = 1.0;
-			}
-			else
-			{
-				level = 1.0 - (elapsed - fade_in_seconds - hold_seconds) / fade_out_seconds;
-			}
-			return static_cast<std::uint8_t>(std::clamp(level, 0.0, 1.0) * 255.0);
+			level = elapsed / fade_in_seconds;
 		}
-
-	} // namespace
+		else if (elapsed < fade_in_seconds + hold_seconds)
+		{
+			level = 1.0;
+		}
+		else
+		{
+			level = 1.0 - (elapsed - fade_in_seconds - hold_seconds) / fade_out_seconds;
+		}
+		return static_cast<std::uint8_t>(std::clamp(level, 0.0, 1.0) * full_alpha);
+	}
 
 	void splash_screen::update(double step_seconds)
 	{

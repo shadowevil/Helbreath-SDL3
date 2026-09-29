@@ -5,356 +5,274 @@
 #include "shared/util/log.h"
 
 #include <array>
-#include <chrono>
 #include <exception>
 #include <format>
-#include <optional>
-#include <span>
 #include <system_error>
 #include <utility>
 
 namespace hb::server
 {
-	namespace
+
+	std::string_view chat_log::json_escape_of(char raw)
 	{
-
-		// --- file naming ---------------------------------------------------------------------------
-
-		constexpr std::string_view chat_log_file_prefix = "chat-";
-		constexpr std::string_view chat_log_file_extension = ".jsonl";
-		constexpr std::string_view chat_log_gzip_extension = ".gz";
-		constexpr std::string_view chat_log_gzip_file_extension = ".jsonl.gz";
-		// "YYYY-MM-DD": what std::format's %F writes and what the file name carries.
-		constexpr std::size_t chat_log_day_length = 10;
-		constexpr std::size_t chat_log_year_length = 4;
-		constexpr std::size_t chat_log_month_offset = 5;
-		constexpr std::size_t chat_log_day_offset = 8;
-		constexpr std::size_t chat_log_month_day_length = 2;
-		constexpr int chat_log_number_base = 10;
-		// a comfortable single-record reservation, so a typical line never reallocates
-		constexpr std::size_t chat_log_record_reserve_bytes = 320;
-
-		// --- JSON escaping -------------------------------------------------------------------------
-
-		// Anything outside this window becomes a \u escape. Accepted text is already validated printable
-		// ASCII; rejected text is whatever the client sent, so this escaping is what keeps one line one record.
-		constexpr std::uint8_t json_printable_min = 0x20;
-		constexpr std::uint8_t json_printable_max = 0x7E;
-
-		void append_escaped(std::string& out, std::string_view text)
+		switch (raw)
 		{
-			for (const char raw : text)
+		case '"': return "\\\"";
+		case '\\': return "\\\\";
+		case '\b': return "\\b";
+		case '\f': return "\\f";
+		case '\n': return "\\n";
+		case '\r': return "\\r";
+		case '\t': return "\\t";
+		default: return {};
+		}
+	}
+
+	void chat_log::append_escaped(std::string& out, std::string_view text)
+	{
+		for (const char raw : text)
+		{
+			const auto byte = static_cast<std::uint8_t>(raw);
+			if (const std::string_view escape = json_escape_of(raw); !escape.empty())
 			{
-				const auto byte = static_cast<std::uint8_t>(raw);
-				switch (byte)
+				out += escape;
+			}
+			else if (byte < json_printable_min || byte > json_printable_max)
+			{
+				out += std::format("\\u{:04x}", byte);
+			}
+			else
+			{
+				out += raw;
+			}
+		}
+	}
+
+	std::string_view chat_log::reason_name(chat_reject_reason reason)
+	{
+		switch (reason)
+		{
+		case chat_reject_reason::rate_limited: return "rate_limited";
+		case chat_reject_reason::too_long: return "too_long";
+		case chat_reject_reason::not_printable: return "not_printable";
+		case chat_reject_reason::empty: return "empty";
+		case chat_reject_reason::traveler_faction: return "traveler_faction";
+		case chat_reject_reason::bad_channel: return "bad_channel";
+		case chat_reject_reason::dead: return "dead";
+		case chat_reject_reason::accepted: return "";
+		}
+		return "";
+	}
+
+	std::string_view chat_log::faction_name(hb::shared::game::faction side)
+	{
+		switch (side)
+		{
+		case hb::shared::game::faction::traveler: return "traveler";
+		case hb::shared::game::faction::neutral: return "neutral";
+		case hb::shared::game::faction::enemy: return "enemy";
+		case hb::shared::game::faction::aresden: return hb::shared::game::aresden_faction_name;
+		case hb::shared::game::faction::elvine: return hb::shared::game::elvine_faction_name;
+		}
+		return "unknown";
+	}
+
+	// The channel byte as it came off the wire. An unrecognised value is the bad_channel rejection and
+	// is recorded as "unknown" rather than being coerced into say.
+	std::string_view chat_log::channel_name(std::uint8_t channel)
+	{
+		if (channel == static_cast<std::uint8_t>(hb::shared::net::chat_channel::say))
+		{
+			return "say";
+		}
+		if (channel == static_cast<std::uint8_t>(hb::shared::net::chat_channel::faction))
+		{
+			return "faction";
+		}
+		return "unknown";
+	}
+
+	chat_log::utc_stamp chat_log::utc_now()
+	{
+		const auto now = std::chrono::system_clock::now();
+		const auto millis = std::chrono::floor<std::chrono::milliseconds>(now);
+		const auto days = std::chrono::floor<std::chrono::days>(now);
+		return {std::format("{:%FT%T}Z", millis), std::format("{:%F}", days)};
+	}
+
+	std::string chat_log::day_file_name(std::string_view day)
+	{
+		return std::format("{}{}{}", chat_log_file_prefix, day, chat_log_file_extension);
+	}
+
+	// Reads the day out of "chat-YYYY-MM-DD.jsonl" / ".jsonl.gz". Anything else in the directory is
+	// not ours and yields nothing (so the retention sweep can never delete a stranger's file).
+	std::optional<std::chrono::sys_days> chat_log::day_of_file(std::string_view name)
+	{
+		if (!name.starts_with(chat_log_file_prefix))
+		{
+			return std::nullopt;
+		}
+		name.remove_prefix(chat_log_file_prefix.size());
+		if (name.size() < chat_log_day_length)
+		{
+			return std::nullopt;
+		}
+		const std::string_view day = name.substr(0, chat_log_day_length);
+		const std::string_view tail = name.substr(chat_log_day_length);
+		if (tail != chat_log_file_extension && tail != chat_log_gzip_file_extension)
+		{
+			return std::nullopt;
+		}
+		const auto number = [](std::string_view digits) -> std::optional<int>
+		{
+			int value = 0;
+			for (const char digit : digits)
+			{
+				if (digit < '0' || digit > '9')
 				{
-				case '"':
-					out += "\\\"";
-					break;
-				case '\\':
-					out += "\\\\";
-					break;
-				case '\b':
-					out += "\\b";
-					break;
-				case '\f':
-					out += "\\f";
-					break;
-				case '\n':
-					out += "\\n";
-					break;
-				case '\r':
-					out += "\\r";
-					break;
-				case '\t':
-					out += "\\t";
-					break;
-				default:
-					if (byte < json_printable_min || byte > json_printable_max)
-					{
-						out += std::format("\\u{:04x}", static_cast<std::uint8_t>(byte));
-					}
-					else
-					{
-						out += raw;
-					}
-					break;
+					return std::nullopt;
 				}
+				value = value * chat_log_number_base + (digit - '0');
 			}
-		}
-
-		// --- field vocabularies (the moderation contract - never rename one silently) ---------------
-
-		std::string_view reason_name(chat_reject_reason reason)
-		{
-			switch (reason)
-			{
-			case chat_reject_reason::rate_limited:
-				return "rate_limited";
-			case chat_reject_reason::too_long:
-				return "too_long";
-			case chat_reject_reason::not_printable:
-				return "not_printable";
-			case chat_reject_reason::empty:
-				return "empty";
-			case chat_reject_reason::traveler_faction:
-				return "traveler_faction";
-			case chat_reject_reason::bad_channel:
-				return "bad_channel";
-			case chat_reject_reason::dead:
-				return "dead";
-			case chat_reject_reason::accepted:
-			default:
-				return "";
-			}
-		}
-
-		std::string_view faction_name(hb::shared::game::faction side)
-		{
-			switch (side)
-			{
-			case hb::shared::game::faction::traveler:
-				return "traveler";
-			case hb::shared::game::faction::neutral:
-				return "neutral";
-			case hb::shared::game::faction::enemy:
-				return "enemy";
-			case hb::shared::game::faction::aresden:
-				return "aresden";
-			case hb::shared::game::faction::elvine:
-				return "elvine";
-			default:
-				return "unknown";
-			}
-		}
-
-		// The channel byte as it came off the wire. An unrecognised value is the bad_channel rejection and
-		// is recorded as "unknown" rather than being coerced into say.
-		std::string_view channel_name(std::uint8_t channel)
-		{
-			if (channel == static_cast<std::uint8_t>(hb::shared::net::chat_channel::say))
-			{
-				return "say";
-			}
-			if (channel == static_cast<std::uint8_t>(hb::shared::net::chat_channel::faction))
-			{
-				return "faction";
-			}
-			return "unknown";
-		}
-
-		// --- UTC clock -----------------------------------------------------------------------------
-
-		struct utc_stamp
-		{
-			std::string iso; // ISO 8601 UTC with milliseconds, e.g. 2026-09-04T18:22:07.431Z
-			std::string day; // YYYY-MM-DD, the file's identity
+			return value;
 		};
-
-		utc_stamp utc_now()
+		const std::optional<int> year = number(day.substr(0, chat_log_year_length));
+		const std::optional<int> month = number(day.substr(chat_log_month_offset, chat_log_month_day_length));
+		const std::optional<int> date = number(day.substr(chat_log_day_offset, chat_log_month_day_length));
+		if (!year.has_value() || !month.has_value() || !date.has_value())
 		{
-			const auto now = std::chrono::system_clock::now();
-			const auto millis = std::chrono::floor<std::chrono::milliseconds>(now);
-			const auto days = std::chrono::floor<std::chrono::days>(now);
-			return {std::format("{:%FT%T}Z", millis), std::format("{:%F}", days)};
+			return std::nullopt;
 		}
-
-		std::string day_file_name(std::string_view day)
+		const std::chrono::year_month_day parsed{std::chrono::year{*year},
+		                                         std::chrono::month{static_cast<unsigned>(*month)},
+		                                         std::chrono::day{static_cast<unsigned>(*date)}};
+		if (!parsed.ok())
 		{
-			return std::format("{}{}{}", chat_log_file_prefix, day, chat_log_file_extension);
+			return std::nullopt;
 		}
+		return std::chrono::sys_days{parsed};
+	}
 
-		// Reads the day out of "chat-YYYY-MM-DD.jsonl" / ".jsonl.gz". Anything else in the directory is
-		// not ours and yields nothing (so the retention sweep can never delete a stranger's file).
-		std::optional<std::chrono::sys_days> day_of_file(std::string_view name)
+	std::uint32_t chat_log::crc32_of(std::span<const std::uint8_t> bytes)
+	{
+		static const std::array<std::uint32_t, crc32_table_size> table = []
 		{
-			if (!name.starts_with(chat_log_file_prefix))
+			std::array<std::uint32_t, crc32_table_size> built{};
+			for (std::size_t index = 0; index < crc32_table_size; ++index)
 			{
-				return std::nullopt;
-			}
-			name.remove_prefix(chat_log_file_prefix.size());
-			if (name.size() < chat_log_day_length)
-			{
-				return std::nullopt;
-			}
-			const std::string_view day = name.substr(0, chat_log_day_length);
-			const std::string_view tail = name.substr(chat_log_day_length);
-			if (tail != chat_log_file_extension && tail != chat_log_gzip_file_extension)
-			{
-				return std::nullopt;
-			}
-			const auto number = [](std::string_view digits) -> std::optional<int>
-			{
-				int value = 0;
-				for (const char digit : digits)
+				std::uint32_t value = static_cast<std::uint32_t>(index);
+				for (int bit = 0; bit < bits_per_byte; ++bit)
 				{
-					if (digit < '0' || digit > '9')
-					{
-						return std::nullopt;
-					}
-					value = value * chat_log_number_base + (digit - '0');
+					value = (value & 1u) != 0u ? (crc32_polynomial ^ (value >> 1)) : (value >> 1);
 				}
-				return value;
-			};
-			const std::optional<int> year = number(day.substr(0, chat_log_year_length));
-			const std::optional<int> month = number(day.substr(chat_log_month_offset, chat_log_month_day_length));
-			const std::optional<int> date = number(day.substr(chat_log_day_offset, chat_log_month_day_length));
-			if (!year.has_value() || !month.has_value() || !date.has_value())
-			{
-				return std::nullopt;
+				built[index] = value;
 			}
-			const std::chrono::year_month_day parsed{std::chrono::year{*year},
-			                                         std::chrono::month{static_cast<unsigned>(*month)},
-			                                         std::chrono::day{static_cast<unsigned>(*date)}};
-			if (!parsed.ok())
-			{
-				return std::nullopt;
-			}
-			return std::chrono::sys_days{parsed};
+			return built;
+		}();
+
+		std::uint32_t crc = crc32_seed;
+		for (const std::uint8_t byte : bytes)
+		{
+			crc = table[(crc ^ byte) & byte_mask] ^ (crc >> bits_per_byte);
 		}
+		return crc ^ crc32_seed;
+	}
 
-		// --- gzip: re-frames hb::shared::util::deflate's ZLIB stream (2-byte header, 4-byte Adler-32 trailer)
-		// as a .gz member (10-byte header, CRC-32, uncompressed size), reusing the vendored codec -----------
-
-		constexpr std::uint8_t gzip_magic_first = 0x1F;
-		constexpr std::uint8_t gzip_magic_second = 0x8B;
-		constexpr std::uint8_t gzip_method_deflate = 0x08;
-		constexpr std::uint8_t gzip_no_flags = 0x00;
-		constexpr std::uint8_t gzip_no_mtime_byte = 0x00; // MTIME 0 = "no timestamp available"
-		constexpr std::uint8_t gzip_no_extra_flags = 0x00;
-		constexpr std::uint8_t gzip_os_unknown = 0xFF;
-		// MTIME, CRC-32 and ISIZE are each a little-endian 32-bit field.
-		constexpr std::size_t gzip_field_bytes = 4;
-		constexpr std::size_t zlib_header_bytes = 2;
-		constexpr std::size_t zlib_adler_bytes = 4;
-
-		constexpr std::uint32_t crc32_polynomial = 0xEDB88320u;
-		constexpr std::uint32_t crc32_seed = 0xFFFFFFFFu;
-		constexpr std::size_t crc32_table_size = 256;
-		constexpr std::uint32_t byte_mask = 0xFFu;
-		constexpr int bits_per_byte = 8;
-
-		std::uint32_t crc32_of(std::span<const std::uint8_t> bytes)
+	void chat_log::append_little_endian(std::vector<std::uint8_t>& out, std::uint32_t value)
+	{
+		for (std::size_t index = 0; index < gzip_field_bytes; ++index)
 		{
-			static const std::array<std::uint32_t, crc32_table_size> table = []
-			{
-				std::array<std::uint32_t, crc32_table_size> built{};
-				for (std::size_t index = 0; index < crc32_table_size; ++index)
-				{
-					std::uint32_t value = static_cast<std::uint32_t>(index);
-					for (int bit = 0; bit < bits_per_byte; ++bit)
-					{
-						value = (value & 1u) != 0u ? (crc32_polynomial ^ (value >> 1)) : (value >> 1);
-					}
-					built[index] = value;
-				}
-				return built;
-			}();
-
-			std::uint32_t crc = crc32_seed;
-			for (const std::uint8_t byte : bytes)
-			{
-				crc = table[(crc ^ byte) & byte_mask] ^ (crc >> bits_per_byte);
-			}
-			return crc ^ crc32_seed;
+			out.push_back(static_cast<std::uint8_t>((value >> (index * bits_per_byte)) & byte_mask));
 		}
+	}
 
-		void append_little_endian(std::vector<std::uint8_t>& out, std::uint32_t value)
+	// Compresses one finished day file to <name>.gz and deletes the source. Returns false and leaves the
+	// plain file untouched on any failure.
+	bool chat_log::compress_day_file(const std::filesystem::path& source)
+	{
+		std::error_code code;
+		const auto size = std::filesystem::file_size(source, code);
+		if (code)
 		{
-			for (std::size_t index = 0; index < gzip_field_bytes; ++index)
-			{
-				out.push_back(static_cast<std::uint8_t>((value >> (index * bits_per_byte)) & byte_mask));
-			}
+			return false;
 		}
-
-		// Compresses one finished day file to <name>.gz and deletes the source. Returns false and leaves the
-		// plain file untouched on any failure.
-		bool compress_day_file(const std::filesystem::path& source)
+		if (size == 0)
 		{
-			std::error_code code;
-			const auto size = std::filesystem::file_size(source, code);
-			if (code)
-			{
-				return false;
-			}
-			if (size == 0)
-			{
-				std::filesystem::remove(source, code); // an empty day is nothing to keep
-				return true;
-			}
-			if (size > chat_log_max_compress_bytes)
-			{
-				log::warning("chat log: '{}' is {} bytes - left uncompressed (over the {}-byte ceiling)",
-				             source.filename().string(), size, chat_log_max_compress_bytes);
-				return false;
-			}
-
-			std::vector<std::uint8_t> raw(static_cast<std::size_t>(size));
-			{
-				std::ifstream input(source, std::ios::binary);
-				if (!input)
-				{
-					return false;
-				}
-				input.read(reinterpret_cast<char*>(raw.data()), static_cast<std::streamsize>(raw.size()));
-				if (static_cast<std::size_t>(input.gcount()) != raw.size())
-				{
-					return false;
-				}
-			}
-
-			const std::vector<std::uint8_t> zlib = hb::shared::util::deflate(raw);
-			if (zlib.size() <= zlib_header_bytes + zlib_adler_bytes)
-			{
-				return false;
-			}
-
-			std::vector<std::uint8_t> gzipped;
-			gzipped.reserve(zlib.size());
-			gzipped.push_back(gzip_magic_first);
-			gzipped.push_back(gzip_magic_second);
-			gzipped.push_back(gzip_method_deflate);
-			gzipped.push_back(gzip_no_flags);
-			for (std::size_t index = 0; index < gzip_field_bytes; ++index)
-			{
-				gzipped.push_back(gzip_no_mtime_byte);
-			}
-			gzipped.push_back(gzip_no_extra_flags);
-			gzipped.push_back(gzip_os_unknown);
-			gzipped.insert(gzipped.end(), zlib.begin() + zlib_header_bytes, zlib.end() - zlib_adler_bytes);
-			append_little_endian(gzipped, crc32_of(raw));
-			append_little_endian(gzipped, static_cast<std::uint32_t>(raw.size()));
-
-			std::filesystem::path target = source;
-			target += chat_log_gzip_extension;
-			{
-				std::ofstream output(target, std::ios::binary | std::ios::trunc);
-				if (!output)
-				{
-					return false;
-				}
-				output.write(reinterpret_cast<const char*>(gzipped.data()),
-				             static_cast<std::streamsize>(gzipped.size()));
-				output.flush();
-				if (!output)
-				{
-					output.close();
-					std::filesystem::remove(target, code); // never leave a half-written archive behind
-					return false;
-				}
-			}
-			log::info("chat log: compressed '{}' ({} -> {} bytes)", source.filename().string(), raw.size(),
-			          gzipped.size());
-			if (!std::filesystem::remove(source, code))
-			{
-				// The archive is written and sound; only the plain original is still sitting there.
-				log::warning("chat log: '{}' is compressed but the plain file could not be removed",
-				             source.filename().string());
-			}
+			std::filesystem::remove(source, code); // an empty day is nothing to keep
 			return true;
 		}
+		if (size > chat_log_max_compress_bytes)
+		{
+			log::warning("chat log: '{}' is {} bytes - left uncompressed (over the {}-byte ceiling)",
+			             source.filename().string(), size, chat_log_max_compress_bytes);
+			return false;
+		}
 
-	} // namespace
+		std::vector<std::uint8_t> raw(static_cast<std::size_t>(size));
+		{
+			std::ifstream input(source, std::ios::binary);
+			if (!input)
+			{
+				return false;
+			}
+			input.read(reinterpret_cast<char*>(raw.data()), static_cast<std::streamsize>(raw.size()));
+			if (static_cast<std::size_t>(input.gcount()) != raw.size())
+			{
+				return false;
+			}
+		}
+
+		const std::vector<std::uint8_t> zlib = hb::shared::util::deflate(raw);
+		if (zlib.size() <= zlib_header_bytes + zlib_adler_bytes)
+		{
+			return false;
+		}
+
+		std::vector<std::uint8_t> gzipped;
+		gzipped.reserve(zlib.size());
+		gzipped.push_back(gzip_magic_first);
+		gzipped.push_back(gzip_magic_second);
+		gzipped.push_back(gzip_method_deflate);
+		gzipped.push_back(gzip_no_flags);
+		for (std::size_t index = 0; index < gzip_field_bytes; ++index)
+		{
+			gzipped.push_back(gzip_no_mtime_byte);
+		}
+		gzipped.push_back(gzip_no_extra_flags);
+		gzipped.push_back(gzip_os_unknown);
+		gzipped.insert(gzipped.end(), zlib.begin() + zlib_header_bytes, zlib.end() - zlib_adler_bytes);
+		append_little_endian(gzipped, crc32_of(raw));
+		append_little_endian(gzipped, static_cast<std::uint32_t>(raw.size()));
+
+		std::filesystem::path target = source;
+		target += chat_log_gzip_extension;
+		{
+			std::ofstream output(target, std::ios::binary | std::ios::trunc);
+			if (!output)
+			{
+				return false;
+			}
+			output.write(reinterpret_cast<const char*>(gzipped.data()),
+			             static_cast<std::streamsize>(gzipped.size()));
+			output.flush();
+			if (!output)
+			{
+				output.close();
+				std::filesystem::remove(target, code); // never leave a half-written archive behind
+				return false;
+			}
+		}
+		log::info("chat log: compressed '{}' ({} -> {} bytes)", source.filename().string(), raw.size(),
+		          gzipped.size());
+		if (!std::filesystem::remove(source, code))
+		{
+			// The archive is written and sound; only the plain original is still sitting there.
+			log::warning("chat log: '{}' is compressed but the plain file could not be removed",
+			             source.filename().string());
+		}
+		return true;
+	}
 
 	chat_log_config parse_chat_log_config(const nlohmann::json& block)
 	{
@@ -602,9 +520,8 @@ namespace hb::server
 	bool chat_log::open_day(const std::string& day)
 	{
 		const std::filesystem::path path = m_directory / day_file_name(day);
-		// A crash can leave the final line truncated. Read ONE byte - the file is never parsed - and
-		// start a fresh line when it did not end cleanly, so the truncated record stays a single bad
-		// line rather than being fused with this run's first record.
+		// A crash can leave the final line truncated. Read ONE byte (never parsing the file) and start a fresh line
+		// if it did not end cleanly, so the truncated record stays one bad line, not fused with this run's first.
 		bool needs_newline = false;
 		std::error_code code;
 		const auto existing = std::filesystem::file_size(path, code);

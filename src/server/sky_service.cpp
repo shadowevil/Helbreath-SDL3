@@ -98,32 +98,32 @@ namespace hb::server
 		if (day <= 0.0 && night <= 0.0)
 		{
 			log::warning("sky config: day/night percents both zero; using 50/50");
-			day = 50.0;
-			night = 50.0;
+			day = even_split_percent;
+			night = even_split_percent;
 		}
 		const double total = day + night;
-		if (total > 100.0)
+		if (total > percent_full)
 		{
 			if (day >= night) // ties favor the day
 			{
-				day = std::min(day, 100.0);
-				night = 100.0 - day;
+				day = std::min(day, percent_full);
+				night = percent_full - day;
 			}
 			else
 			{
-				night = std::min(night, 100.0);
-				day = 100.0 - night;
+				night = std::min(night, percent_full);
+				day = percent_full - night;
 			}
 			log::info("sky config: day/night percents summed past 100; normalized to {:.1f}/{:.1f}", day,
 			          night);
 		}
-		else if (total < 100.0)
+		else if (total < percent_full)
 		{
-			day = day * 100.0 / total;
-			night = 100.0 - day;
+			day = day * percent_full / total;
+			night = percent_full - day;
 			log::info("sky config: day/night percents under 100; scaled to {:.1f}/{:.1f}", day, night);
 		}
-		m_day_fraction = day / 100.0;
+		m_day_fraction = day / percent_full;
 		// Fixed for the server's lifetime, derived once so nothing recomputes (and re-warns) per call site.
 		m_day_phase_seconds = m_config.day_cycle_seconds * m_day_fraction;
 		m_night_phase_seconds = m_config.day_cycle_seconds * (1.0 - m_day_fraction);
@@ -206,7 +206,7 @@ namespace hb::server
 		m_last_update_seconds = now_seconds;
 		// advance in (at most a few) segment-bounded steps: within one phase t moves linearly; the
 		// remainder of the elapsed time carries into the next phase at ITS rate
-		int guard = 8; // elapsed spanning many whole phases (huge stall) still terminates
+		int guard = max_phase_steps_per_update; // elapsed spanning many whole phases (huge stall) still terminates
 		while (elapsed > 0.0 && guard-- > 0)
 		{
 			const bool in_day = is_day_phase(m_time01);
@@ -281,7 +281,7 @@ namespace hb::server
 			return;
 		}
 		// a random step toward the goal - gradual, never instant, and no two ticks alike
-		const double max_step = m_config.max_step_percent / 100.0;
+		const double max_step = m_config.max_step_percent / percent_full;
 		const double step = m_rng.range_real(0.0, max_step);
 		const double direction = level.goal > level.value ? 1.0 : -1.0;
 		level.value += direction * std::min(step, std::abs(level.goal - level.value));
@@ -338,8 +338,8 @@ namespace hb::server
 		const auto to_levels = [](const map_sky& sky)
 		{
 			sky_levels levels;
-			levels.clouds = static_cast<std::uint8_t>(std::lround(sky.clouds.value * 255.0));
-			levels.weather = static_cast<std::uint8_t>(std::lround(sky.weather.value * 255.0));
+			levels.clouds = static_cast<std::uint8_t>(std::lround(sky.clouds.value * wire_level_max));
+			levels.weather = static_cast<std::uint8_t>(std::lround(sky.weather.value * wire_level_max));
 			return levels;
 		};
 		const auto found = m_maps.find(resolved);

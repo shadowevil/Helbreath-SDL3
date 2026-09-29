@@ -4,10 +4,13 @@
 
 #include <nlohmann/json.hpp>
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -16,10 +19,8 @@
 namespace hb::server
 {
 
-	// The chat moderation log (plans/completed/chat_system.md phase 8): a JSONL file per UTC day, one writer,
-	// never read back by the game. Deliberately NOT routed through hb::log (a moderation record must never be
-	// silently dropped by a diagnostics level filter) - the one other sanctioned exception besides a CLI's
-	// primary output.
+	// Chat moderation log (plans/completed/chat_system.md phase 8): a JSONL file per UTC day, one writer, never read
+	// back. Deliberately NOT hb::log - a level filter must never drop a moderation record (a sanctioned exception).
 
 	// --- tunable defaults (every one of these is overridable from worldserver.json) -------------
 
@@ -116,6 +117,66 @@ namespace hb::server
 		[[nodiscard]] bool enabled() const { return m_config.enabled; }
 
 	private:
+		// --- day-file naming: "chat-YYYY-MM-DD.jsonl", gzipped to ".jsonl.gz" once the day is retired ---
+		static constexpr std::string_view chat_log_file_prefix = "chat-";
+		static constexpr std::string_view chat_log_file_extension = ".jsonl";
+		static constexpr std::string_view chat_log_gzip_extension = ".gz";
+		static constexpr std::string_view chat_log_gzip_file_extension = ".jsonl.gz";
+		// "YYYY-MM-DD": what std::format's %F writes and what the file name carries.
+		static constexpr std::size_t chat_log_day_length = 10;
+		static constexpr std::size_t chat_log_year_length = 4;
+		static constexpr std::size_t chat_log_month_offset = 5;
+		static constexpr std::size_t chat_log_day_offset = 8;
+		static constexpr std::size_t chat_log_month_day_length = 2;
+		static constexpr int chat_log_number_base = 10;
+		// a comfortable single-record reservation, so a typical line never reallocates
+		static constexpr std::size_t chat_log_record_reserve_bytes = 320;
+
+		// --- JSON escaping: outside this window a byte becomes a \u escape, keeping one line one record ---
+		static constexpr std::uint8_t json_printable_min = 0x20;
+		static constexpr std::uint8_t json_printable_max = 0x7E;
+
+		// --- gzip framing around hb::shared::util::deflate's ZLIB stream ---
+		static constexpr std::uint8_t gzip_magic_first = 0x1F;
+		static constexpr std::uint8_t gzip_magic_second = 0x8B;
+		static constexpr std::uint8_t gzip_method_deflate = 0x08;
+		static constexpr std::uint8_t gzip_no_flags = 0x00;
+		static constexpr std::uint8_t gzip_no_mtime_byte = 0x00; // MTIME 0 = "no timestamp available"
+		static constexpr std::uint8_t gzip_no_extra_flags = 0x00;
+		static constexpr std::uint8_t gzip_os_unknown = 0xFF;
+		// MTIME, CRC-32 and ISIZE are each a little-endian 32-bit field.
+		static constexpr std::size_t gzip_field_bytes = 4;
+		static constexpr std::size_t zlib_header_bytes = 2;
+		static constexpr std::size_t zlib_adler_bytes = 4;
+		static constexpr std::uint32_t crc32_polynomial = 0xEDB88320u;
+		static constexpr std::uint32_t crc32_seed = 0xFFFFFFFFu;
+		static constexpr std::size_t crc32_table_size = 256;
+		static constexpr std::uint32_t byte_mask = 0xFFu;
+		static constexpr int bits_per_byte = 8;
+
+		struct utc_stamp
+		{
+			std::string iso; // ISO 8601 UTC with milliseconds, e.g. 2026-09-04T18:22:07.431Z
+			std::string day; // YYYY-MM-DD, the file's identity
+		};
+
+		// --- record formatting (the field vocabularies are the moderation contract: never rename one) ---
+		[[nodiscard]] static std::string_view json_escape_of(char raw);
+		static void append_escaped(std::string& out, std::string_view text);
+		[[nodiscard]] static std::string_view reason_name(chat_reject_reason reason);
+		[[nodiscard]] static std::string_view faction_name(hb::shared::game::faction side);
+		[[nodiscard]] static std::string_view channel_name(std::uint8_t channel);
+
+		// --- the UTC day and its file ---
+		[[nodiscard]] static utc_stamp utc_now();
+		[[nodiscard]] static std::string day_file_name(std::string_view day);
+		[[nodiscard]] static std::optional<std::chrono::sys_days> day_of_file(std::string_view name);
+
+		// --- gzip: re-frames the ZLIB stream (2-byte header, Adler-32 trailer) as a .gz member ---
+		[[nodiscard]] static std::uint32_t crc32_of(std::span<const std::uint8_t> bytes);
+		static void append_little_endian(std::vector<std::uint8_t>& out, std::uint32_t value);
+		[[nodiscard]] static bool compress_day_file(const std::filesystem::path& source);
+
 		// The existing file is never parsed - a truncated final line from a crash is left as-is and
 		// appending continues after it.
 		bool open_day(const std::string& day);

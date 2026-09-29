@@ -6,6 +6,12 @@ The world server's named tuning constants (`world_runtime`'s private static memb
 are in one line; the incidents and rulings that set them live here. Moved from source comments by the
 2026-09-28 short-comments sweep.
 
+_ASSESSED 2026-09-28 (server batch G3) at ~21 KB. KEPT WHOLE: every section is a short, independent story
+about ONE named constant or gate, found by its heading rather than by reading the file start to finish: a
+sidecar split would trade this for a folder of files a few hundred bytes to a couple of KB each, more hops for
+no cohesion gained (documentation standards sect. 6). Reassess if any one section's own story grows past what
+the rest of the file carries combined._
+
 ## movement floor is a token bucket (`move_burst_steps`, `loop_hitch_warn_seconds`) - 2026-09-08
 
 Normal walking produced five false speedhack refusals in 170 steps, all inside a repeating ~5 s stall
@@ -274,3 +280,69 @@ IT IS ADDED TO THE RAMP, NEVER SUBSTITUTED FOR IT. The ramp is the flight from t
 still real; this is when each strike is THROWN. Both terms go into one expression, because an
 offset_ms is an ARRIVAL time (4.44) and the damage deadline is the same number - the picture and the
 damage cannot be allowed to drift apart over a long volley any more than over a short one.
+
+### the hit-cap gate ordering, in `apply_spell_beat` (server batch G3, 2026-09-28)
+
+_Moved verbatim (condensed) from `world_runtime.cpp`'s `apply_spell_beat` comments; extends the three hit-cap
+entries above with WHERE and WHEN they are charged, not just what they count._
+
+The kind gate (caps count `outcome_kind::damage` only) sits ABOVE the outcome-kind switch, gated on kind -
+`continue` abandons the application, which a case's `break` cannot. Before the fix: Cancellation's four
+`remove_status` outcomes left one ward standing under a cap of 3; Blizzard lost two of its own damage rolls to
+six applications on the aim tile. `heal`/`restore_pool(hp)` spend neither cap - they are deliberately
+redundant routes to one pool (spells.md 4.38), so charging one would let an author dodge the cap by the other
+spelling. 0 (uncapped) matches 1999's three rolls (corridor + area + aimed tile) on a target on the aim tile.
+
+The hit-cap counter lives on the PENDING CAST, spanning every beat. A target straddling two tiles is struck
+on both (summing to one full hit) and spends TWO of the budget - the flagged simplification (spells.md 4.4b);
+fractional charging would be fairer and fiddlier.
+
+All three hit caps are charged ABOVE the resist roll - a resisted hit still reached the target and still
+costs, or a target could be pelted indefinitely by a spell it keeps resisting.
+
+Every per-victim log line is stamped with which hit-cap spend it made (or none) - "cap 3, four outcomes
+landed" is otherwise unreadable; a status/removal/restore/grant states it spent nothing.
+
+### regen in `world_runtime`: level's own ramp, empty pools, hunger cost (server batch G3, 2026-09-28)
+
+_Moved from `world_runtime.cpp`'s `regen_weight_fraction`, `regen_pool` and `regen_players` comments. The config side (seeded maps, meaning-moved ceilings) is in the three `parse_combat_config` / `regen_config` entries above._
+
+**Level ramps between its OWN ends (1 to max_level), not between the stat floor and the stat cap.** Every other
+term ramps from `character_stat_base` to the per-stat cap (`stat_ramp`, the same ramp STR melee scaling
+uses); `level` is the one term `regen_weight_fraction` asks about by name. Run level through the stat ramp and
+every character below level 10 would sit at the very bottom of it while a maxed one (level 160) reached only four
+fifths of the way up - level's authored share would then mean something quite different from every other term's.
+Because every ramp is 0..1 and the shares sum to 1.0, each character lands between none and all of the cap IN
+PROPORTION TO THE SHARES, which is what makes "MAG is 65% of MP regen" literally true and not approximately so. The
+shares are meant to sum to 1.0 (parse warns), and the result is clamped anyway: "a cap that an authoring slip
+can exceed is not a cap". A ramp whose cap sits at or below its floor is a step, never a division by zero.
+
+**An EMPTY pool still regenerates; only HP has a death guard, and it lives at the call site.** Recovering from
+exhaustion is the whole point of regen, and `regen_pool`'s old `<= 0` guard froze a live player's emptied SP and
+MP at 0 (the earlier "0 never regenerates" bug). HP is the only pool that must not tick when the player is
+dead (revive restores full HP), so that rule is `regen_players`' own check on `session.dead`. HP streams via
+`entity_hp` (the client turns it into the green heal float); MP and SP stream via `vitals_update`; SP regen
+also pauses for a config-driven window after a running step (regen only while not running).
+
+**Recovery costs hunger: 1% of max hunger, charged ONCE per tick.** Any regen tick that restored at least one
+point in any pool spends `regen_hunger_percent`, not once per pool - the gentlest reading of "recovering
+anything costs hunger", consistent with hunger being the fuel for all regen. It is bounded at the 0 floor:
+regen still fires at empty hunger, it just cannot charge past the floor (hunger never goes negative). This is
+why the running stamina rate was halved (see "halved rate" above).
+
+### the per-cast hit counters are never cleared - flagged, not fixed (server batch G4, 2026-09-28)
+
+**The per-cast hit counters are never cleared, so
+`max_hits_per_target_per_tick` and `_total` read the same number.** `pending_cast::hits_this_tick` spans the WHOLE
+cast, not one tick, which makes the two caps functionally interchangeable. Nothing exposes it today: `tick_count`
+is 1 on all 34 spells and the runtime never reads that column, so there is no second tick to clear against. The
+clear belongs to whichever change first makes `tick_count > 1` do something - adding it now would be a no-op that
+looks like the two columns are already distinguished. Both counters live on the pending cast (not as locals in
+the resolver) because the caps are per ENTITY per cast and a beat schedule spreads one cast over a second; a
+beat-local counter would reset in the middle of what it is counting. Only `outcome_kind::damage` charges either
+map, and every write is inside the one gated block in `apply_spell_beat` - a second site would reintroduce the
+Chill-rider fault (damage strikes eating the budget ahead of the rider).
+
+### two config bounds and one derived cap, with their reasons (server batch G4, 2026-09-28)
+
+`resurrect_hp_fraction` is bounded to (0, 1]: above 1.0 stands a player up past their own maximum, which no other path in the server can do; at or below 0 the floor of 1 hp makes the spell raise people at one hit point, which reads in play as a bug and not as a hard setting. `stat_cap_total` = 560 is derived, not chosen: 7 stats x base 10 + creation 10 + max_level 160 x 3 per level (70 + 10 + 480). (`creatures-and-npcs/melee-combat-core.md` still says "200/610 stat caps" from phase 4a; 560 is the current value in `combat_config.h`.)

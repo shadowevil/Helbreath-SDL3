@@ -2,7 +2,6 @@
 
 #include "emoji_store.h"
 
-
 namespace hb::client::emoji_text
 {
 
@@ -76,13 +75,6 @@ namespace hb::client::emoji_text
 		return width + body.measure_text(text.substr(at));
 	}
 
-	void draw_shadowed(renderer& target, font& body, font& emoji_face, std::string_view text, int x, int y,
-	                   const color& ink, const color& shadow)
-	{
-		draw_shadowed_scaled(target, body, emoji_face, text, static_cast<float>(x), static_cast<float>(y),
-		                     1.0f, ink, shadow);
-	}
-
 	void draw_shadowed_scaled(renderer& target, font& body, font& emoji_face, std::string_view text, float x,
 	                          float y, float scale, const color& ink, const color& shadow)
 	{
@@ -108,12 +100,6 @@ namespace hb::client::emoji_text
 		{
 			body.draw_text_scaled_shadowed(target, tail, pen, y, scale, ink, shadow);
 		}
-	}
-
-	std::vector<std::string> wrap(const font& body, const font& emoji_face, std::string_view text,
-	                              int max_width)
-	{
-		return wrap_hanging(body, emoji_face, text, max_width, max_width);
 	}
 
 	std::vector<std::string> wrap_hanging(const font& body, const font& emoji_face, std::string_view text,

@@ -7,11 +7,8 @@
 namespace hb::client
 {
 
-	// A stationary entity presenter for UI screens: character-select slots, the
-	// creation preview, and anywhere else a character stands inside the interface
-	// looking exactly as it would in-game. The doll is agnostic about what it
-	// shows - it holds a reference to any entity and draws whatever that entity's
-	// state and appearance say, animating on the entity's own clock.
+	// A stationary entity presenter for UI screens (character-select slots, the creation preview): it draws
+	// whatever entity it holds exactly as in-game, animating on the entity's own clock.
 	class doll
 	{
 	public:
@@ -27,9 +24,9 @@ namespace hb::client
 		}
 
 	private:
-		hb::shared::game::entity* m_subject;
-		int m_x;
-		int m_y;
+		hb::shared::game::entity* m_subject = nullptr;
+		int m_x = 0;
+		int m_y = 0;
 	};
 
 } // namespace hb::client

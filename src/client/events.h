@@ -6,9 +6,8 @@
 namespace hb::client
 {
 
-	// Application-level event vocabulary. The window layer translates SDL events into these;
-	// nothing above the window layer ever sees an SDL type. The agent test harness injects
-	// events of this same type, so synthetic input is indistinguishable from real input.
+	// The application's event vocabulary: the window layer translates SDL into it, and the agent bridge
+	// injects the same type, so synthetic input is indistinguishable from real input.
 	enum class event_type : std::uint8_t
 	{
 		quit,
@@ -60,9 +59,7 @@ namespace hb::client
 		other,
 	};
 
-	// Current keyboard modifier state, polled once per frame (the original game polled too). Unlike the
-	// per-event shift/ctrl flags below, this reflects keys held RIGHT NOW even with no event this frame -
-	// needed for "hold shift to run", where pressing/releasing shift produces no actionable key event.
+	// Modifier keys held RIGHT NOW, polled once per frame - "hold shift to run" needs them with no key event.
 	struct input_modifiers
 	{
 		bool shift = false;
@@ -80,10 +77,8 @@ namespace hb::client
 		key_code key = key_code::other;
 		bool shift = false;
 		bool ctrl = false;
-		// key_down only: this press came from the keyboard's AUTO-REPEAT while the key was held, not from
-		// a fresh press. SDL reports it directly (SDL_KeyboardEvent::repeat), so nothing here has to guess
-		// at it by timing. A handler that treats a held key as a decision - the chat line's channel clear,
-		// which must never be reached by holding backspace - tests this and ignores the repeats.
+		// key_down only: an AUTO-REPEAT of a held key (SDL's own flag), which a held-key rule such as the chat
+		// line's channel clear ignores.
 		bool repeat = false;
 		// UTF-8 text for text_input events (textboxes filter to printable ASCII)
 		std::string text;

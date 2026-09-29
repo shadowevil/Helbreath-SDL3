@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <numbers>
 #include <random>
 #include <vector>
 
@@ -15,28 +16,8 @@ namespace hb::client
 {
 
 	//=============================================================================
-	// STATIC ELECTRICITY - small lightning webs crawling over a body (.claude/design/plans/spells.md 4.47: "static
-	// sparking around them, using the existing lightning system scaled down to entity size"). The user,
-	// 2026-09-10, on the sprite spark ring this replaced: "it is not lightning it is using a sprite instead of
-	// using how lightning is drawn today. But as static electricity... Smaller collective lightning pathways
-	// that spiderweb out, and more predominantly yellow than blue".
-	//
-	// IT IS THE LIGHTNING SPELLS' OWN GEOMETRY (bolt_geometry.h), sized to the body by its measured height:
-	// every length here is a FRACTION of that height, so one record crackles over a player and over something
-	// twice its size alike. Nothing is a sprite, and the only thing scaled is line coordinates.
-	//
-	// THE SHAPE: `arcs` independent slots, each rooted at a random point inside an ellipse over the torso and
-	// heading roughly OUTWARD from its centre, so the whole reads as charge crawling off the body. Each arc
-	// sprouts `branches`, and each branch `twigs`, turned off their parent - that is the web.
-	//
-	// THE CLOCK: each slot strikes a new shape every dwell (`flicker_seconds`, varied per slot by
-	// `flicker_spread` so no two slots keep time), is lit for the first `duty` of that dwell - struck at full
-	// and decaying to nothing - and sits a dwell out entirely with `skip_chance`. A body therefore carries a
-	// shifting two or three webs at any instant rather than a steady lattice strobing in unison.
-	//
-	// IT IS STATELESS: the body's seed, a shared clock and the spec decide every pixel. Nothing is stored per
-	// entity, nothing is left behind when an entity leaves view, and every observer draws the same crackle on
-	// the same body at the same instant.
+	// STATIC ELECTRICITY - stateless lightning webs over a body (spells.md 4.47), in the Lightning spells' own
+	// geometry with every length a fraction of the body's height.
 	//=============================================================================
 
 	// A hue pair for one arc: the thin bright core and the soft glow around it.
@@ -46,8 +27,8 @@ namespace hb::client
 		color glow{255, 255, 255, 255};
 	};
 
-	// ONE STATIC EFFECT'S AUTHORED LOOK - statuses.json's "static" block. status_overlays.cpp reads it, and the
-	// keys and their ranges are documented in that file's header. These defaults are what an absent key keeps.
+	// ONE STATIC EFFECT'S AUTHORED LOOK - statuses.json's "static" block (keys documented in status_overlays.cpp).
+	// `arcs` slots root in an ellipse over the torso and head outward; each strikes a new web every dwell.
 	struct static_spec
 	{
 		// HOW MANY, AND HOW BIG. Every length is a fraction of the body's height.
@@ -82,23 +63,44 @@ namespace hb::client
 		double skip_chance = 0.3;
 	};
 
-	// Draws static over bodies. It owns only what a draw needs in order not to allocate - the strip texture,
-	// built on first use, and one scratch path per web tier - so one instance serves every body on screen.
+	// Draws static over bodies. It owns only what a draw needs not to allocate (the strip texture and one scratch
+	// path per web tier), so one instance serves every body on screen.
 	class static_electricity
 	{
 	public:
-		// One body's crackle. `foot` is the body's anchor in WORLD px (entity_render_center), `body_height` its
-		// measured height in px, `seed` what keeps two bodies from crackling in step (the entity id), `seconds`
-		// a clock every body shares, and `strength` 0..1 on top of the spec's own intensity.
-		//
-		// ADDITIVE, like every bolt, so where it lands in the frame decides whether it survives the night.
-		// in_game_screen draws it AFTER the light layer's multiply - see draw_status_statics.
+		// One body's crackle: `foot` in WORLD px, `seed` the entity id (bodies out of step), `seconds` a shared
+		// clock. ADDITIVE, so in_game_screen draws it after the light layer's multiply.
 		void draw(renderer& target, const camera& view, const static_spec& spec, world_point foot,
 		          double body_height, std::uint32_t seed, double seconds, double strength);
 
 	private:
 		// arc, branch, twig
 		static constexpr std::size_t tier_count = 3;
+
+		static constexpr double two_pi = 2.0 * std::numbers::pi;
+		static constexpr double half = 0.5;
+		static constexpr double channel_max = 255.0;
+		// Knuth's multiplicative hash, spreading consecutive slots and dwell steps across the seed range.
+		static constexpr std::uint32_t seed_mix = 2654435761u;
+		static constexpr std::uint32_t slot_salt = 0x9e3779b9u;
+		// the shortest dwell a slot keeps - one frame at 60 fps
+		static constexpr double min_dwell_seconds = 1.0 / 60.0;
+		// a fork near its parent's tip still gets this share of the parent's length, so it never reads as a pip
+		static constexpr double min_parent_share = 0.35;
+		// the main arc strays off straight-outward by up to this share of the fork angle
+		static constexpr double arc_angle_share = 0.5;
+		// a fork turns off its parent by at least this share of the fork angle - never straight on
+		static constexpr double min_fork_turn = 0.5;
+		// lit along its whole length at once, with no swell: static has no leader groping for the ground
+		static constexpr double fully_lit = 1.0;
+		static constexpr double no_width_gain = 1.0;
+		// a path needs an interior point to hang a fork on, besides its two ends
+		static constexpr std::size_t min_forkable_points = 3;
+
+		[[nodiscard]] static double unit(std::mt19937& rng);
+		[[nodiscard]] static double signed_unit(std::mt19937& rng); // [-1, 1)
+		// The bolt style for one palette: no leader and no swell, everything else the record's.
+		[[nodiscard]] static bolt_style style_of(const static_spec& spec, const static_palette& palette);
 
 		// Grows and draws the forks of the path held in m_tiers[tier], one tier deeper per fork.
 		void grow(renderer& target, const camera& view, const static_spec& spec, const bolt_style& style,

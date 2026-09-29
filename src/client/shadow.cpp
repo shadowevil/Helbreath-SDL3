@@ -14,49 +14,22 @@
 
 namespace hb::client
 {
-	namespace
+	int shadow_caster::tip_blur_for(shadow_mode mode)
 	{
-
-		// A row counts as ground CONTACT at or above this alpha - a solid midpoint so anti-aliased fringe
-		// cannot move the contact line. The object/body paks bake the per-sheet colorkey to alpha 0 with solid
-		// interiors at 255, so any sensible midpoint separates clear from solid.
-		constexpr std::uint8_t contact_alpha_threshold = 128;
-
-		// A source pixel JOINS the silhouette above this alpha, contributing its actual alpha as coverage, so
-		// anti-aliased edges and thin branches cast proportional part-shadows instead of being cut at a hard
-		// midpoint (16 matches the item hitmask's opacity threshold).
-		constexpr std::uint8_t silhouette_min_alpha = 16;
-
-		// Shadow darkness. The original darkened the ground to ~1/4 (`(dst & mask) >> 2`). Compositing pure black
-		// at alpha a over the ground yields dst * (1 - a/255); a = 191 (darkness 0.75) gives dst * 0.252 - the
-		// 1999 value. We sample EVERY source row (the build loops step by 1) and max-combine collisions into one
-		// shadow row, so a solid shadow results, not the original's dashed every-third-row.
-		constexpr int shadow_darkness_alpha = static_cast<int>(shadow_darkness * 255.0f);
-
-		// Maximum TIP blur radius (in shadow pixels) per mode. crisp = 0 (hard edges throughout). The radius
-		// ramps from 0 at the base (the contact point stays sharp) to this maximum at the far tip.
-		constexpr int crisp_tip_blur = 0;
-		constexpr int crisp_soft_tip_blur = 2;
-		constexpr int soft_tip_blur = 5;
-
-		[[nodiscard]] int tip_blur_for(shadow_mode mode)
+		switch (mode)
 		{
-			switch (mode)
-			{
-			case shadow_mode::crisp: return crisp_tip_blur;
-			case shadow_mode::crisp_soft: return crisp_soft_tip_blur;
-			case shadow_mode::soft: return soft_tip_blur;
-			case shadow_mode::off: return 0;
-			default: return 0;
-			}
+		case shadow_mode::crisp: return crisp_tip_blur;
+		case shadow_mode::crisp_soft: return crisp_soft_tip_blur;
+		case shadow_mode::soft: return soft_tip_blur;
+		case shadow_mode::off: return crisp_tip_blur;
+		default: return crisp_tip_blur;
 		}
+	}
 
-		[[nodiscard]] std::uint64_t cache_key(std::size_t sheet, std::size_t frame)
-		{
-			return (static_cast<std::uint64_t>(sheet) << 32) | static_cast<std::uint32_t>(frame);
-		}
-
-	} // namespace
+	std::uint64_t shadow_caster::cache_key(std::size_t sheet, std::size_t frame)
+	{
+		return (static_cast<std::uint64_t>(sheet) << cache_key_sheet_shift) | static_cast<std::uint32_t>(frame);
+	}
 
 	bool object_casts_shadow(std::uint16_t display_id)
 	{
@@ -84,12 +57,12 @@ namespace hb::client
 			sheet.frames = source.frames;
 			sheet.width = source.width;
 			sheet.height = source.height;
-			// the archive already handed back RGBA8 pixels; keep only the alpha channel (a gap slot is empty)
+			// keep only the RGBA8 sheet's alpha channel (a gap slot is empty)
 			const std::size_t pixels = static_cast<std::size_t>(source.width) * source.height;
 			sheet.alpha.resize(pixels);
 			for (std::size_t i = 0; i < pixels; ++i)
 			{
-				sheet.alpha[i] = source.rgba[i * 4 + 3];
+				sheet.alpha[i] = source.rgba[i * rgba_bytes + rgba_alpha_offset];
 			}
 			m_sheets.push_back(std::move(sheet));
 		}
@@ -109,13 +82,8 @@ namespace hb::client
 			return nullptr;
 		}
 
-		// The projection hinges on the CONTACT row - the row where the caster meets the ground. That is NOT
-		// the frame's lowest opaque row: wide canopies and props droop below their trunk's contact at the
-		// frame edges, and hinging on that droop slid the whole shadow off its base (the "base is off" bug).
-		// The contact is where the art meets the caster's OWN TILE, so scan only the anchor column band:
-		// objects anchor at their tile's LEFT edge (band = the tile's width right of the anchor column),
-		// entities at their foot center (band straddles it). Measured over every casting sprite, this keeps
-		// all slim props and bodies byte-identical and lifts only the drooping canopies onto their trunks.
+		// The CONTACT row is where the art meets its OWN tile, not the lowest opaque row: hinging on a
+		// canopy's droop slid the shadow off its base. So only the anchor column band is scanned.
 		const int foot_col = -frame.pivot_x; // the column the anchor sits on, in frame space
 		const int band_lo = m_anchor == shadow_anchor::tile_left
 		                        ? foot_col
@@ -149,17 +117,16 @@ namespace hb::client
 			return nullptr; // fully transparent frame
 		}
 
-		// Collapse the silhouette into the CANONICAL band: a pixel at HEIGHT h above the contact row lands
-		// h * shadow_canonical_squash rows above it, same column - NO light direction here; draw() lays the
-		// band along the live shadow_projection. The contact row itself has zero offset, so the band's base
-		// edge is the caster's contact line; pixels BELOW the contact (canopy droop, the feet's own bottom
-		// edge) are already ON the ground where drawn, so they keep their natural position - continuous at
-		// the hinge, and their shadow tucks under the art instead of dragging the hinge off the base.
+		// Height h above the contact lands h * squash above it, no light direction; pixels below the
+		// contact are already on the ground and keep their natural position.
 		const auto project_x = [&](int ix, int) { return frame.pivot_x + ix; };
 		const auto project_y = [&](int, int iy)
 		{
 			const int height = contact_row - iy;
-			if (height <= 0) return frame.pivot_y + iy; // at/below the contact: stays where drawn
+			if (height <= 0)
+			{
+				return frame.pivot_y + iy; // at/below the contact: stays where drawn
+			}
 			return frame.pivot_y + contact_row
 			    - static_cast<int>(std::lround(height * shadow_canonical_squash));
 		};
@@ -201,8 +168,7 @@ namespace hb::client
 		const int origin_ox = min_ox - blur; // projected coord that image pixel (0, 0) represents
 		const int origin_oy = min_oy - blur;
 
-		// pass 1: rasterize the coverage. Overlapping projections keep the strongest sample; a pixel's own
-		// alpha IS its coverage, so anti-aliased edges cast part-shadows.
+		// pass 1: rasterize the coverage; overlaps keep the strongest sample (solid, unlike 1999's dashed rows)
 		std::vector<std::uint8_t> coverage(static_cast<std::size_t>(img_w) * static_cast<std::size_t>(img_h), 0);
 		for (int iy = 0; iy < fh; ++iy)
 		{
@@ -221,10 +187,9 @@ namespace hb::client
 			}
 		}
 
-		// pass 2: per-row contact-hardening blur, then bake to a black RGBA sprite. The CONTACT line (and
-		// anything below it - droop, the feet's bottom edge) keeps radius 0; the radius ramps up to `blur`
-		// at the far tip (least oy).
-		std::vector<std::uint8_t> rgba(static_cast<std::size_t>(img_w) * static_cast<std::size_t>(img_h) * 4, 0);
+		// pass 2: the contact-hardening blur (0 at and below the contact, `blur` at the tip), baked to black RGBA
+		std::vector<std::uint8_t> rgba(
+			static_cast<std::size_t>(img_w) * static_cast<std::size_t>(img_h) * rgba_bytes, 0);
 		const int contact_oy = frame.pivot_y + contact_row;               // the ground line, in anchor space
 		const double span = static_cast<double>(contact_oy - min_oy);     // contact-to-tip distance, in rows
 		for (int r = 0; r < img_h; ++r)
@@ -264,8 +229,8 @@ namespace hb::client
 					cov = count > 0 ? sum / count : cov;
 				}
 				// pure black; the coverage becomes alpha scaled by the shadow darkness
-				rgba[(static_cast<std::size_t>(r) * img_w + c) * 4 + 3] =
-					static_cast<std::uint8_t>(cov * shadow_darkness_alpha / 255);
+				rgba[(static_cast<std::size_t>(r) * img_w + c) * rgba_bytes + rgba_alpha_offset] =
+					static_cast<std::uint8_t>(cov * shadow_darkness_alpha / channel_max);
 			}
 		}
 
@@ -275,7 +240,7 @@ namespace hb::client
 			0, 0, static_cast<std::uint16_t>(img_w), static_cast<std::uint16_t>(img_h),
 			static_cast<std::int16_t>(origin_ox), static_cast<std::int16_t>(origin_oy)});
 		baked_shadow baked;
-		baked.image = sprite("shadow", std::move(tex), std::move(shadow_frames));
+		baked.image = sprite(std::string(band_sprite_name), std::move(tex), std::move(shadow_frames));
 		// the contact line in image rows: rows above it are the band, rows below on-the-ground content
 		baked.contact_image_row = std::clamp(frame.pivot_y + contact_row - origin_oy, 0, img_h);
 		auto inserted = m_cache.insert_or_assign(cache_key(sheet_index, frame_index), std::move(baked));
@@ -325,22 +290,20 @@ namespace hb::client
 		const int origin_y = sy + band.pivot_y;
 		const int contact_row = baked->contact_image_row;
 		const std::uint8_t alpha =
-			static_cast<std::uint8_t>(std::lround(std::clamp(projection.strength, 0.0f, 1.0f) * 255.0f));
-		const color tint{255, 255, 255, alpha};
+			static_cast<std::uint8_t>(std::lround(std::clamp(projection.strength, 0.0f, 1.0f) * channel_max_f));
+		const color tint{white_channel, white_channel, white_channel, alpha};
 		if (contact_row > 0)
 		{
-			// Lay the band onto the ground: the contact edge stays pinned at the caster's base, the tip edge
-			// is displaced along the projection by the caster height the band's top row represents. The
-			// quad's linear interpolation reproduces the affine projection exactly (position at height h =
-			// contact + projection * h), so ANY light direction/length re-uses this one cached texture.
+			// the contact edge pinned at the base, the tip displaced along the projection: the quad's linear
+			// interpolation IS the affine projection, so any light re-uses this one texture
 			const float base_y = static_cast<float>(origin_y + contact_row);
 			const float tip_height = static_cast<float>(contact_row) / shadow_canonical_squash;
 			const float tip_dx = projection.x_per_height * tip_height;
 			const float tip_dy = projection.y_per_height * tip_height;
 			const float left = static_cast<float>(origin_x);
 			const float right = static_cast<float>(origin_x + image_w);
-			const float corner_xs[4] = {left + tip_dx, right + tip_dx, right, left};
-			const float corner_ys[4] = {base_y + tip_dy, base_y + tip_dy, base_y, base_y};
+			const quad_corners corner_xs{left + tip_dx, right + tip_dx, right, left};
+			const quad_corners corner_ys{base_y + tip_dy, base_y + tip_dy, base_y, base_y};
 			baked->image.draw_region_quad(target, 0, rect{0, 0, image_w, contact_row}, corner_xs, corner_ys,
 			                              tint);
 		}
@@ -362,10 +325,8 @@ namespace hb::client
 		{
 			return nullptr;
 		}
-		// White pixels carrying the frame's OWN alpha. Nothing is collapsed, sheared or squashed here - this
-		// is the sprite's footprint, so it lands exactly where the sprite lands. White because the tint at
-		// draw time decides what the footprint MEANS, and a multiply can darken white to anything.
-		std::vector<std::uint8_t> rgba(static_cast<std::size_t>(fw) * static_cast<std::size_t>(fh) * 4, 0);
+		// white pixels carrying the frame's own alpha: the tint at draw time decides what the footprint means
+		std::vector<std::uint8_t> rgba(static_cast<std::size_t>(fw) * static_cast<std::size_t>(fh) * rgba_bytes, 0);
 		bool any_opaque = false;
 		for (int iy = 0; iy < fh; ++iy)
 		{
@@ -375,11 +336,11 @@ namespace hb::client
 			{
 				const std::size_t i = (static_cast<std::size_t>(iy) * static_cast<std::size_t>(fw)
 				                       + static_cast<std::size_t>(ix))
-				                      * 4;
-				rgba[i + 0] = 255;
-				rgba[i + 1] = 255;
-				rgba[i + 2] = 255;
-				rgba[i + 3] = row[ix];
+				                      * rgba_bytes;
+				rgba[i + 0] = white_channel;
+				rgba[i + 1] = white_channel;
+				rgba[i + 2] = white_channel;
+				rgba[i + rgba_alpha_offset] = row[ix];
 				any_opaque = any_opaque || row[ix] != 0;
 			}
 		}
@@ -387,13 +348,13 @@ namespace hb::client
 		{
 			return nullptr;
 		}
-		// the SOURCE frame's pivot, unchanged - that is what makes drawing at the sprite's own (sx, sy) put
-		// the silhouette over the sprite rather than near it
+		// the SOURCE frame's pivot, so drawing at the sprite's own (sx, sy) lands on the sprite
 		std::vector<hb::shared::sprite_sheet::sprite_frame> frames;
 		frames.push_back(hb::shared::sprite_sheet::sprite_frame{0, 0, static_cast<std::uint16_t>(fw),
 		                                                        static_cast<std::uint16_t>(fh), frame.pivot_x,
 		                                                        frame.pivot_y});
-		sprite image("silhouette", target.create_texture(rgba.data(), fw, fh), std::move(frames));
+		sprite image(std::string(silhouette_sprite_name), target.create_texture(rgba.data(), fw, fh),
+		             std::move(frames));
 		return &m_silhouettes.insert_or_assign(cache_key(sheet_index, frame_index), std::move(image))
 		            .first->second;
 	}
@@ -448,11 +409,10 @@ namespace hb::client
 			sheet.frames[i].pivot_x = source[i].pivot_x;
 			sheet.frames[i].pivot_y = source[i].pivot_y;
 		}
-		// Both caches key on (sheet << 32) | frame, so this sheet's entries are exactly the ones whose high
-		// word matches. They rebuild lazily on the next draw of each affected frame.
+		// this sheet's entries are the ones whose key's high word matches; they rebuild lazily
 		const auto owned_by_sheet = [sheet_index](const auto& item)
 		{
-			return static_cast<std::size_t>(item.first >> 32) == sheet_index;
+			return static_cast<std::size_t>(item.first >> cache_key_sheet_shift) == sheet_index;
 		};
 		std::erase_if(m_cache, owned_by_sheet);
 		std::erase_if(m_silhouettes, owned_by_sheet);

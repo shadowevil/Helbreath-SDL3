@@ -105,6 +105,13 @@ namespace hb::server
 		}
 
 	private:
+		// One map_spawn_points row with its point_index, sorted by index at load.
+		struct ordered_point
+		{
+			int index = 0;
+			spawn_point point;
+		};
+
 		struct loaded_map
 		{
 			hb::shared::game::map_data data;

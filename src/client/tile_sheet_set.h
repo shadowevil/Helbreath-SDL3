@@ -23,17 +23,8 @@ namespace hb::client
 		bool failed = false;
 	};
 
-	// Declares that the enclosing scope IS a map load, so decoding tile sheet pixels is expected here.
-	//
-	// Why this exists: tile sheet decode is genuinely deferred now, and the whole point of deferring is
-	// to decode FEWER sheets during a load - never to move a decode out of the load and into a frame. A
-	// stall mid-play is a worse outcome than a slow load. Outside a scope like this one,
-	// tile_sheet_set::decoded() reports the decode loudly (a log warning, and a client.warnings journal
-	// event in a testing build) instead of letting a frame hitch pass unnoticed.
-	//
-	// Re-entrant (a nested scope just nests) and MAIN-THREAD-ONLY by design: every map load and every
-	// atlas build runs on the frame-pump thread, so a plain counter is the honest signal here - an
-	// atomic would imply a threading story that does not exist.
+	// Marks the enclosing scope as a map load, where tile sheet decodes belong; a decode outside one is
+	// reported as a frame hitch. Re-entrant and main-thread-only (every load runs on the frame pump).
 	class tile_sheet_load_scope
 	{
 	public:
@@ -47,18 +38,14 @@ namespace hb::client
 
 		// Whether any load scope is currently open.
 		[[nodiscard]] static bool active();
+
+	private:
+		// A counter, not a flag, so a nested scope cannot close the outer one early.
+		static inline int m_open_scopes = 0;
 	};
 
-	// Loads a tile sheet GROUP from the mounted archive set (a split "<base>1", "<base>2", ... group) and
-	// hands its sheets out on demand. Shared by the tile atlas and the holiday-overlay path
-	// (tile_variant). Move-only (owns the sheet buffers).
-	//
-	// The construction is DELIBERATELY PIXEL-FREE: it takes the group's frames and dimensions from the
-	// archive directory, and each sheet's pixels are read + decoded on its first decoded() call. That is
-	// the whole saving - the tile group is 44 sheets decoding to ~194 MB of RGBA (~254 ms in Release,
-	// ~2.9 s in Debug), while a single map references between 1 and 19 of them and the town map
-	// references 3. The atlas packer only ever asks for the sheets the map's tile_ids resolve to, so a
-	// map now pays for those and nothing else.
+	// A split tile sheet group ("<base>1", "<base>2", ...) for the atlas and the overlay path. Construction
+	// is pixel-free: each sheet decodes on first request, so a map pays only for the sheets it uses.
 	class tile_sheet_set
 	{
 	public:
@@ -86,8 +73,9 @@ namespace hb::client
 		[[nodiscard]] const decoded_tile_sheet* decoded(std::size_t sprite_index);
 
 	private:
-		// Reports a decode happening outside any tile_sheet_load_scope - i.e. inside a frame rather than
-		// inside a load. No-op while a scope is open, which is the normal case.
+		static constexpr int bytes_per_kilobyte = 1024;
+
+		// Reports a decode outside any tile_sheet_load_scope - inside a frame rather than a load.
 		void report_late_decode(std::size_t sprite_index, const sprite_sheet_slot& slot) const;
 
 		std::string m_base_prefix;                 // kept for diagnostics: names the group in a warning

@@ -9,6 +9,7 @@ the measurement before any rule is enforced.
     python .claude/hooks/replay.py --show W1 --sample 20  # dev-server-control hits
     python .claude/hooks/replay.py --show W2 --sample 20  # non-static-resolvable delete hits
     python .claude/hooks/replay.py --show W3 --sample 40  # writes outside the project root
+    python .claude/hooks/replay.py --pre-move --show W5   # a sub-agent calling the Agent tool
 
 Offline, so it differs from the live hook: files are not read, so an Edit is judged on
 its new_string alone (diffed against old_string) and a Write as a new file. The rules
@@ -29,6 +30,10 @@ everyone. A call counts once even if it has several bad targets. `powershell` (w
 was PowerShell, not Bash) is passed through so a PowerShell comma-array delete target is split the
 same way the live hook splits it; passing it wrong would either miss a real violation (Bash target
 misread as an array) or invent one (PowerShell array misread as one literal path).
+
+W5 ("agents do not spawn agents") is judged on every Agent/Task call: the transcript record's own
+`agentId` (present only in a subagent's transcript) stands in for the live event's `agent_id`.
+`--show W5` prints each hit with the spawned type, the description and the file it came from.
 
 W3 ("every write stays inside the project root") uses the recorded `cwd` as the root, exactly as
 the live hook falls back to the hook input's `cwd` when CLAUDE_PROJECT_DIR is unset (never hard-
@@ -56,7 +61,7 @@ def ascii(s):
     return str(s).encode("ascii", "backslashreplace").decode("ascii")
 
 
-TOOL_NAMES = ("Write", "Edit", "MultiEdit", "NotebookEdit", "Bash", "PowerShell")
+TOOL_NAMES = ("Write", "Edit", "MultiEdit", "NotebookEdit", "Bash", "PowerShell", "Agent", "Task")
 
 
 def tool_calls(roots, since):
@@ -123,10 +128,19 @@ def main():
     w3_unresolved_calls = 0
     w3_shown = []
     timings = []
+    agent_calls = 0
+    w5_shown = []
     for ts, session, block, agent_id, cwd in tool_calls(roots, args.since):
         calls += 1
         name = block.get("name")
         cmd = (block.get("input") or {}).get("command") or ""
+        if name in hb_hooks.AGENT_TOOLS:
+            agent_calls += 1
+            w5 = hb_hooks.evaluate_agent_spawn_event(
+                {"tool_name": name, "agent_id": agent_id, "tool_input": block.get("input") or {}})
+            if w5 is not None:
+                w5_shown.append((ts, session, agent_id, name) + w5[0::2])
+            continue
         if name in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
             if name != "NotebookEdit":
                 event = {"tool_name": name, "tool_input": block.get("input") or {}}
@@ -183,7 +197,7 @@ def main():
                         w3_shown.append((ts, session, name, verb, raw, bad))
 
     print("roots: %s" % ", ".join(ascii(os.path.basename(r)) for r in roots))
-    print("write/edit calls: %d, C++ under src/ judged: %d" % (calls - shell_calls, judged))
+    print("write/edit calls: %d, C++ under src/ judged: %d" % (calls - shell_calls - agent_calls, judged))
     print("%-5s %6s %6s %6s  %s" % ("rule", "calls", "lines", "files", "message"))
     for rid, _fn, _needs in hb_hooks.RULES:
         agg = by_rule.get(rid, {"calls": 0, "lines": 0, "files": set()})
@@ -194,7 +208,9 @@ def main():
     print("bash/powershell calls: %d, W2 calls flagged: %d, W2 target hits: %d  %s"
           % (shell_calls, w2_calls, w2_hits, ascii(hb_hooks.MSG["W2"][:70])))
     print("write/edit/notebook calls: %d, W3 (tool) flagged: %d  %s"
-          % (calls - shell_calls, w3_tool_calls, ascii(hb_hooks.MSG["W3"][:70])))
+          % (calls - shell_calls - agent_calls, w3_tool_calls, ascii(hb_hooks.MSG["W3"][:70])))
+    print("agent/task calls: %d, W5 hits: %d  %s"
+          % (agent_calls, len(w5_shown), ascii(hb_hooks.MSG["W5"][:70])))
     print("bash/powershell calls: %d, W3 (shell) calls flagged: %d, target hits: %d, "
           "W3-unresolved calls: %d"
           % (shell_calls, w3_shell_calls, w3_shell_hits, w3_unresolved_calls))
@@ -204,7 +220,7 @@ def main():
         print("W3 per-call timing (parse+resolve only, no interpreter start-up): min %.3fms  "
               "median %.3fms  p95 %.3fms  max %.3fms  (n=%d)"
               % (st[0] * 1000, st[n // 2] * 1000, st[int(n * 0.95)] * 1000, st[-1] * 1000, n))
-    if args.show and args.show not in ("W1", "W2", "W3"):
+    if args.show and args.show not in ("W1", "W2", "W3", "W5"):
         rows = shown
         if args.sample:
             random.Random(args.seed).shuffle(rows)
@@ -224,6 +240,17 @@ def main():
         print("\nW1: %d hit call(s), showing %d" % (len(w1_shown), len(rows)))
         for ts, session, tool, action, cmd in rows:
             print("  %s %-10s %-12s %-20s %s" % (ts[:10], ascii(session)[:12], tool, action, ascii(cmd)[:120]))
+    if args.show == "W5":
+        rows = w5_shown
+        if args.sample:
+            random.Random(args.seed).shuffle(rows)
+            rows = rows[:args.sample]
+        else:
+            rows = rows[:args.limit]
+        print("\nW5: %d hit call(s), showing %d" % (len(w5_shown), len(rows)))
+        for ts, session, agent_id, tool, target, description in sorted(rows):
+            print("  %s %-10s agent=%-18s %-5s -> %-16s %s" % (ts[:19], ascii(session)[:10], ascii(agent_id)[:18],
+                                                             tool, ascii(target)[:16], ascii(description)[:70]))
     if args.show == "W2":
         rows = w2_shown
         if args.sample:

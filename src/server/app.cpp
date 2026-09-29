@@ -28,6 +28,8 @@
 
 namespace hb::server
 {
+
+	// run()'s helpers: this file implements free functions only, and app.h exposes run() alone.
 	namespace
 	{
 
@@ -50,7 +52,7 @@ namespace hb::server
 				// Combat tunables (pool formulas, hand damage, regen cadence, stat caps) - see combat_config.h.
 				{"combat",
 				 // Nesting is the parser's: parse_combat_config reads combat.hand.base_damage.{min,max} and
-				 // combat.hand.crit_attack_range (plans/cleanup_backlog.md 2a on the dead keys this block used to carry).
+				 // combat.hand.crit_attack_range (plans/cleanup_backlog.md 2a: the dead keys).
 				 {{"hand", {{"base_damage", {{"min", 1}, {"max", 5}}}, {"crit_attack_range", 2}}},
 				  {"attack_swing_ms", 600},
 				  // Flat bonuses on top of rolled hand damage, and how long a slain body lingers.
@@ -62,9 +64,8 @@ namespace hb::server
 				  {"max_mp", {{"mag", 3.0}, {"int", 1.0}, {"spi", 1.0}, {"level", 2.0}}},
 				  {"max_sp", {{"spi", 3.0}, {"str", 0.5}, {"vit", 1.0}, {"level", 2.0}}},
 				  {"hunger_max", 100},
-				  // Running spends stamina (1 SP per 2 tiles) and nibbles hunger; a passive-regen tick that
-				  // restores anything charges regen_hunger_percent once (plans/cleanup_backlog.md 2a on the
-				  // 0.1 vs 0.05 default mismatch this used to carry).
+				  // Running spends stamina (1 SP per 2 tiles) and nibbles hunger; a regen tick that restores anything
+				  // charges regen_hunger_percent once (plans/cleanup_backlog.md 2a).
 				  {"stamina",
 				   {{"run_cost_per_tile", 0.5},
 				    {"hunger_percent_per_stamina", 0.05},
@@ -104,9 +105,8 @@ namespace hb::server
 				    {"summon_defends_summoner", true},
 				    {"resurrect_hp_fraction", 0.5},
 				    {"resurrect_offer_ms", 30000}}}}},
-				// Leveling curve bracket(L) = base * L^exponent * curve_factor, gained_factor the exp-per-kill
-				// multiplier (both 1.0 = neutral; per-creature exp is derived from stats, migration
-				// 0019_stat_derived_experience). See leveling.h.
+				// Leveling: bracket(L) = base * L^exponent * curve_factor; gained_factor scales exp per kill (1.0 =
+				// neutral). Creature exp is stat-derived (migration 0019); see leveling.h.
 				{"experience",
 				 {{"max_level", 160},
 				  {"points_per_level", 3},
@@ -234,8 +234,8 @@ namespace hb::server
 			// plans/ground_fields.md; the straddle cap and u16 countdown cases repeat a fault spells.md 4.41
 			// already shipped once.
 			check(world_runtime::self_test_ground_field_rules(), "persistent ground field rules");
-			// Poison's damage was invisible until 2026-09-07: broadcast_spell_hit was reachable only from the
-			// spell resolver, so a poisoned player's HP fell with no number over their head.
+			// Poison's damage was invisible until 2026-09-07: broadcast_spell_hit was reachable only from the spell
+			// resolver, so a poisoned player's HP fell without a number (see decisions/world-self-test.md).
 			check(world_runtime::self_test_status_tick_readout(), "periodic status tick damage readout");
 			// spells.md 4.74.
 			check(world_runtime::self_test_outcome_magnitude_scaling(), "outcome magnitude scaling: the roll and the tooltip agree");
@@ -248,6 +248,7 @@ namespace hb::server
 			// spells.md 4.79.
 			check(world_runtime::self_test_death_sheds_statuses(), "death sheds every status not flagged to persist through death");
 			// spells.md 4.78; found by the SQL agent writing migration 0115 (a sliver of a cast grazed a Burn to 0).
+			// (see decisions/world-self-test.md)
 			check(world_runtime::self_test_status_magnitude_floor(), "status magnitude floor: a sliver never lands a status at 0");
 			// spells.md 4.81.
 			check(world_runtime::self_test_status_reapply_strongest(), "strongest reapply: a re-cast keeps the strongest and the longest");
@@ -255,23 +256,22 @@ namespace hb::server
 			check(world_runtime::self_test_status_gate_composition(), "status action gate composition");
 			// world.db 0096, the column separating Hold Person from Paralyze.
 			check(world_runtime::self_test_damage_break_rule(), "status breaks-on-damage rule");
-			// world.db 0104. Pins the column-to-cause wiring, not the moment a cause is raised (a call-site fact
-			// nothing automated guards) - unaffected when breaks_on_cast moved from cast spend to wind-up (user, 2026-09-08).
+			// world.db 0104. Pins the column-to-cause wiring, not when a cause is raised (a call-site fact nothing
+			// guards); breaks_on_cast moved to wind-up 2026-09-08 (decisions/world-self-test.md).
 			check(world_runtime::self_test_action_break_rules(), "status breaks-on-cast / breaks-on-attack rules");
 			check(world_runtime::self_test_indefinite_status_lifetime(), "indefinite status lifetime and reapply");
 			// A summon used to be conjured on the caster's own tile when cast at their own feet.
+			// (see decisions/world-self-test.md)
 			check(world_runtime::self_test_summon_placement_search(), "summon free-tile placement search");
-			// resolve_landing_tile is shared by every placement path (entry, warp/teleport/revive/recall, stand-up);
-			// pinned against the measured incident (user, 2026-09-15): 1000 fresh characters landed on ~26 tiles of
-			// one row (decisions/server-tuning.md).
+			// resolve_landing_tile serves every placement path; pinned against the measured incident (user,
+			// 2026-09-15): 1000 fresh characters landed on ~26 tiles of one row (decisions/server-tuning.md).
 			check(world_runtime::self_test_landing_tile_search(), "player landing-tile occupancy fallback search");
-			// The pre-entry branch of service_clients had no deadline at all (found 2026-09-15), so a connection
-			// that never sent world_enter_request sat in m_clients forever, invisible to population() too.
+			// service_clients' pre-entry branch had no deadline (found 2026-09-15): a connection that never sent
+			// world_enter_request sat in m_clients forever (see decisions/world-self-test.md).
 			check(world_runtime::self_test_pre_entry_timeout(), "pre-entry connection watchdog boundary");
 
-			// Tested the SPELL's category, not whether the OUTCOME can hurt the caster, so Cancellation's
-			// self-cast was silently skipped under safe mode (user report: "Cancellation still does not allow
-			// me to remove my own statuses").
+			// Tested the SPELL's category, not whether the OUTCOME can hurt the caster, so Cancellation's self-cast
+			// was skipped under safe mode (user report). (see decisions/world-self-test.md)
 			check(world_runtime::self_test_self_harm_rule(), "safe attack mode's self-harm rule");
 			// spells.md 4.50 item 22; pinned for TRANSPORT (length, spaces, lowercase ASCII) since a broken
 			// jumble could fail the receiving client's own validation.
@@ -288,19 +288,18 @@ namespace hb::server
 			check(world_runtime::self_test_status_immunity_gate(), "status rider immunity gate and ward composition");
 			// spells.md 4.50 item 8; the only state change here that raises the dead off a town spawn.
 			check(world_runtime::self_test_resurrect_eligibility(), "resurrection eligibility rule");
-			// A resurrected player ran at run cadence while observers saw a walk, cured only by a relog: the
-			// server never ticked entity::advance(), so player::can_start refused every action change after
-			// death (user report, 2026-09-09).
+			// A resurrected player ran while observers saw a walk: entity::advance() never ticked, so
+			// player::can_start refused action changes after death (user, 2026-09-09; decisions/world-self-test.md).
 			check(world_runtime::self_test_death_action_lock(), "death action lock and its animation-clock release");
-			// The gate always refused the right casts but reported the wrong stat - Resurrection (INT 100/SPI
-			// 200) told an INT-200 character their intelligence was insufficient (found 2026-09-09).
+			// The gate refused the right casts but named the wrong stat: Resurrection (INT 100/SPI 200) told an
+			// INT-200 character their intelligence was insufficient (found 2026-09-09; decisions/world-self-test.md).
 			check(world_runtime::self_test_stat_gate_notice(), "spell cast stat gate notices and their order");
 			// plans/completed/magic-shop.md sect. 8: the wire carries one verdict, so a multi-gate refusal's
 			// order is the message.
 			check(world_runtime::self_test_spell_learn_gate(), "magic shop learn gate refusals and their order");
 			check(world_runtime::self_test_spell_shop_wire(), "magic shop messages: sizes, round trips and the row cap");
-			// A pet that follows approximately right is the worst failure mode: an off-by-one heel or a
-			// wrongly-trimmed path reads as disinterest rather than a bug (user, 2026-09-08).
+			// A pet that follows approximately right is the worst failure: an off-by-one heel or a wrongly-trimmed
+			// path reads as disinterest, not a bug (user, 2026-09-08; decisions/world-self-test.md).
 			check(world_runtime::self_test_summon_follow_rule(), "summon follow distance, path trim and leash");
 			check(world_runtime::self_test_summon_target_inheritance(),
 			      "summon target inheritance rules and the defence dial");
@@ -378,10 +377,8 @@ namespace hb::server
 		const nlohmann::json& databases = config.at("databases");
 		const std::filesystem::path assets_dir = config.value("assets_dir", std::string("."));
 
-		// World server is the migration authority for all three databases (schema_kind + migrations dir on
-		// every open below). player.db has a second authority, the login server; Schemata's BEGIN IMMEDIATE
-		// makes that cold-start race safe, provided the work stays inside its busy timeout - which is why
-		// world.db, whose seed could plausibly exceed it, has exactly one authority: this process.
+		// World server is the migration authority for all three databases. player.db shares it with the login server
+		// (BEGIN IMMEDIATE makes that safe); world.db's big seed keeps one (decisions/server-data.md).
 		const hb::shared::db::schema_change_policy schema_policy =
 			allow_destructive_schema ? hb::shared::db::schema_change_policy::allow_destructive_dev_only
 			                         : hb::shared::db::schema_change_policy::refuse_destructive;
@@ -450,8 +447,8 @@ namespace hb::server
 			return 1;
 		}
 
-		// Load the spell shops (world.db 0118; .claude/design/plans/completed/magic-shop.md sect. 6). AFTER the spell catalog,
-		// because a listing naming a spell the catalog lacks is dropped here rather than offered.
+		// Load the spell shops (world.db 0118; .claude/design/plans/completed/magic-shop.md sect. 6). AFTER the spell
+		// catalog, because a listing naming a spell the catalog lacks is dropped here rather than offered.
 		spell_shop_service spell_shops;
 		if (!spell_shops.load(world, spells))
 		{

@@ -42,6 +42,24 @@ Status words: **SETTLED** = decided, not necessarily coded. **BUILT** = in the g
   interpolation policy, tile-atlas map drawing, HUD/shadow clipping, plus the original engine's
   transparency and blend semantics extracted from the 1999 source.
   -> [`decisions/rendering.md`](decisions/rendering.md)
+- **the renderer contract** - BUILT - the blend vocabulary, the light layers and why they are shaped so,
+  the depth stamp and its failure handling, presentation and mouse mapping, backend choice and the vsync
+  present-mode finding; read before adding a renderer method, blend or light layer.
+  -> [`decisions/renderer-contract.md`](decisions/renderer-contract.md)
+- **fonts and text** - BUILT - glyph atlases, pixel-snapped placement, drop shadow and wrap; `font_cache`'s
+  six faces (pinned vs lazy, size keys), the emoji atlas, the text box, the shipped faces and licences
+  (Tahoma replaced) and the measured emoji pin cost. -> [`decisions/fonts-and-text.md`](decisions/fonts-and-text.md)
+- **front-end screens** - BUILT - shared backdrop/glow rules, character creation rules, the login ->
+  character-select cache handshake (login never stalls on the cache), and character select.
+  -> [`decisions/front-end-screens.md`](decisions/front-end-screens.md)
+- **in-game screen** - BUILT - the clock, casting, warp, the spell wire, input, the Illusion client half,
+  sound, the draw list and remote entity record, and the dev instruments; read before touching
+  `in_game_screen.*` (93 KB, split proposed). -> [`decisions/in-game-screen.md`](decisions/in-game-screen.md)
+- **HUD bar** - BUILT - geometry, fill easing, number-atlas density, the stance toggle and the status row.
+  -> [`decisions/hud-bar.md`](decisions/hud-bar.md)
+- **chat overlay** - BUILT - what the log deliberately does not do, the input line, the emoji picker,
+  sizing and scale, drawing, the testing surface and known drift; the server side is `chat-mechanics.md`.
+  -> [`decisions/chat-overlay.md`](decisions/chat-overlay.md)
 - **display scaling, upscaling, and the graphics settings object** - BUILT 2026-06-15 - two-pass
   composite, sharp-bilinear default, letterbox/stretch policy, crisp TTF, and the persisted
   `graphics_settings` object. -> [`decisions/display-scaling.md`](decisions/display-scaling.md)
@@ -57,6 +75,15 @@ Status words: **SETTLED** = decided, not necessarily coded. **BUILT** = in the g
   it: the world light and ambient day cycle, the RETIRED placed lights, and the sky, weather and
   ambient life (clouds, rain, lightning, tree sway, fireflies).
   -> [`decisions/shadows.md`](decisions/shadows.md)
+- **the camera transform** - BUILT 2026-06-14 - the world<->screen transform (origin, subpixel,
+  anchor) and the render-slide clock; the follow POLICY stays in
+  `world-objects/movement-and-pathfinding.md`. -> [`decisions/camera.md`](decisions/camera.md)
+- **pixel-perfect hit-testing** - BUILT - the CPU-side alpha masks `entity_hitmask` / `item_hitmask`
+  build from the renderer's own archives, and the player `display_id = 0` sentinel-collision fix.
+  -> [`decisions/hit-testing.md`](decisions/hit-testing.md)
+- **ambient audio** - BUILT - the day/night ambiance bed and the weather-driven rain, storm and
+  thunder layers; the >= 1 s crossfade is a user rule.
+  -> [`decisions/ambient-audio.md`](decisions/ambient-audio.md)
 
 ## assets and the data pipeline
 
@@ -112,6 +139,21 @@ Status words: **SETTLED** = decided, not necessarily coded. **BUILT** = in the g
   factions/retaliation/damage numbers. Read its index and take the one phase you need.
   -> [`decisions/creatures-and-npcs.md`](decisions/creatures-and-npcs.md)
   The canonical combat plan these implement is [`.claude/design/combat_design.md`](combat_design.md).
+- **status effect mechanics** - BUILT, filed 2026-09-28 - the runtime composition rules behind the status
+  catalogue: gates OR, speed factors multiply with a floor, defense bonuses sum, protection multiplies what
+  it lets through, damage-output factors multiply what they deal, and the break/survive/expire rules. The
+  design decisions this implements are numbered in `.claude/design/plans/spells.md`; this is the math.
+  -> [`decisions/status-effect-mechanics.md`](decisions/status-effect-mechanics.md)
+- **spell resolution mechanics** - BUILT, filed 2026-09-28 - the gate ordering inside `handle_spell_arm`/
+  `handle_spell_release`, the line/splash/scatter/strike geometry, and the self-tests that pin them. An
+  implementation companion to `.claude/design/plans/spells.md`'s numbered decisions, not a duplicate of them.
+  -> [`decisions/spell-resolution-mechanics.md`](decisions/spell-resolution-mechanics.md)
+- **ground field mechanics** - BUILT - `place_field`'s rect geometry and per-cell gates, a field's identity
+  and ownership, tick timing, and how a tick resolves against an occupant; the implementation companion to
+  `plans/ground_fields.md`. -> [`decisions/ground-field-mechanics.md`](decisions/ground-field-mechanics.md)
+- **chat mechanics** - BUILT - why the moderation-log and wire refusal vocabularies are separate, say vs
+  faction delivery scope, and how Confuse Language (#42) scrambles per recipient at delivery; the design
+  is `plans/completed/chat_system.md`. -> [`decisions/chat-mechanics.md`](decisions/chat-mechanics.md)
 
 ## items, inventory and equipment
 
@@ -126,6 +168,12 @@ Status words: **SETTLED** = decided, not necessarily coded. **BUILT** = in the g
 - **server tuning values** - BUILT - the incidents and rulings behind the world server's named tuning
   constants: the movement token bucket, the crowd-entry search radius, the spell aim tolerance.
   -> [`decisions/server-tuning.md`](decisions/server-tuning.md)
+- **server main loop cadence** - BUILT - what runs on the 2 ms poll vs the 20 Hz tick and why, the player
+  stop signal, the animation clock, cache-recheck slicing and the hitch-report clocks; read before adding
+  per-tick or per-poll work. -> [`decisions/server-loop-cadence.md`](decisions/server-loop-cadence.md)
+- **spell catalog loader** - BUILT - what the boot validator tolerates, repairs, clamps or drops, the
+  damage-type forest gating, and spell column notes; read before editing the spell load/validate path or
+  adding a column. -> [`decisions/spell-catalog-loader.md`](decisions/spell-catalog-loader.md)
 - **the UI palette** - BUILT - why each `ui_colors.h` ink is its colour: chat channels and faction red,
   the scrollbars and the pill's states, the measured violet for Magic, the disabled-spell mix, the countdown veil.
   -> [`decisions/ui-palette.md`](decisions/ui-palette.md)
@@ -135,6 +183,9 @@ Status words: **SETTLED** = decided, not necessarily coded. **BUILT** = in the g
 - **world self-test** - BUILT - why each spawn/reservation/spell/summon/death self-test check exists: the incident or
   user report behind it.
   -> [`decisions/world-self-test.md`](decisions/world-self-test.md)
+- **world runtime self-tests** - BUILT - what each pure check in `world_runtime_self_test.cpp` pins and the
+  incident or user quote behind it; read when a self-test fails or before changing one.
+  -> [`decisions/world-runtime-self-tests.md`](decisions/world-runtime-self-tests.md)
 - **the boot reference sweep** - BUILT - the one pass per boot that checks references crossing the three SQLite files,
   and the single-file rules a column type cannot state; its policy table.
   -> [`decisions/reference-sweep.md`](decisions/reference-sweep.md)

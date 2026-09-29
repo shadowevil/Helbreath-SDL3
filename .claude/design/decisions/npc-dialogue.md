@@ -20,3 +20,5 @@ size kit buttons picked per label width, contain-fit face medallion), anchored a
 at any scale/width, with a typewriter reveal (500ms hold, 60 cps, slow 1000ms caret) via the reusable
 `ui_typewriter` helper. Offering CATEGORY labels + Leave stay client chrome in lang.json (the per-NPC
 `npc.*` content entries moved server-side and were removed).
+
+The world.db column that holds an offering `kind`'s typed key (empty for quest/repair/unknown) is stated once server-side in `dialogue_service.h`, and `shared/net/cache_service.cpp` duplicates the rule because it cannot include that header - so a new offering kind is added in BOTH places (server batch G4, 2026-09-28).

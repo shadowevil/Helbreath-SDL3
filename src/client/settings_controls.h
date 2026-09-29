@@ -57,6 +57,11 @@ namespace hb::client
 		[[nodiscard]] bound_setting find(settings_catalog::setting_id which) const;
 
 	private:
+		// How many options a long dropdown shows before it scrolls; 0 leaves the control's own default.
+		[[nodiscard]] static int visible_rows_for(settings_catalog::setting_id which);
+		// A slider's range: control shape, not catalog data (the constants live with the setting they bound).
+		static void apply_slider_range(settings_catalog::setting_id which, slider& control);
+
 		struct slot
 		{
 			const settings_catalog::entry* def = nullptr;

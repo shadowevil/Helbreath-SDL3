@@ -40,3 +40,34 @@ frame-time window so the readout is stable), the real per-frame *draw* time meas
 in ~15.6 ms (~0.54 us/tile, ~47x tiles -> ~49x time, i.e. linear in unbatched draw calls). So the
 radial viewport has ~50x headroom, and the whole-map worst case nearly fills a 60 Hz frame - a flag
 that batching would matter only if a single frame ever needs to draw on that scale (it does not).
+
+## deferred tile-sheet decode (2026-09-29 pass, from `tile_sheet_set` / `tile_atlas` comments)
+
+- **`tile_sheet_set` construction is DELIBERATELY PIXEL-FREE.** It takes the group's frames and dimensions from the
+  archive directory and each sheet's pixels are read and decoded on its first `decoded()` call. Measured: the tile
+  group is 44 sheets decoding to ~194 MB of RGBA (~254 ms in Release, ~2.9 s in Debug), while a single map references
+  between 1 and 19 of them and the town map 3. The atlas packer only asks for the sheets the map's tile_ids resolve to
+  (it resolves each cell against the sheet DIRECTORY first, so a tile_id pointing at a frame the sheet lacks never pays
+  for that sheet's decode), so a map now pays for those and nothing else.
+- **Deferring must never move a decode out of the load and into a frame.** A stall mid-play is a worse outcome than a
+  slow load. `tile_sheet_load_scope` declares that the enclosing scope IS a map load; outside one, `decoded()` reports
+  the decode loudly - a log warning and, in a testing build, a `client.warnings` journal event, a first-class event so a
+  driving agent can wait on this specific fault by type rather than pattern-match log text (the `sound_refused`
+  precedent). The size is known from the slot's geometry before a byte is read. The scope is re-entrant (a COUNTER, so a
+  nested scope - an overlay loaded inside a map load - cannot close the outer one early) and MAIN-THREAD-ONLY by design:
+  every map load and atlas build runs on the frame-pump thread, so a plain counter is the honest signal and an atomic
+  would imply a threading story that does not exist.
+- **A GAP is "the converter skipped this slot"**, answered from the directory; it is NOT "the pixels have not been
+  fetched yet" - conflating them would make every deferred sheet look like a gap. One unreadable sheet fails its own
+  slot instead of throwing out of the atlas build, so the failure names the sheet that caused it.
+- **The seasonal re-skin overlay (`tile_variant`, e.g. the warehouse holiday ground)** is a small standalone tile pak
+  (`sprites/tiles_<tag>`) plus a sidecar of the exact tile_ids it replaces (`data/tiles_<tag>.json`), baked by `assetc
+  tiles-variant`. When active the atlas reads those ids' 32x32 cells from it; dormant, it sits in memory ready for the
+  server to switch on - a seasonal swap costs one tiny pak, not a second full tile set. The k-th covered id sits at cell
+  `tile_sheet_cell_of(k+1)` (the packing `build_tiles` uses), so list position is the only mapping needed. A missing
+  pak/sidecar is non-fatal (logged once; the overlay just never overrides anything).
+- **The atlas packs a near-square grid of 32x32 cells with no padding**: nearest-neighbour blits sample exact integer
+  rects, so neighbours never bleed. A default-constructed or failed atlas is empty and every draw a no-op - a missing tile
+  pak degrades to no ground, never a crash. (`sprite_collection` follows the same rule: an out-of-range or missing slot
+  reports once per index and returns the shared empty sprite, so a missing asset renders as nothing with a log trail.)
+

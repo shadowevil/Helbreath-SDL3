@@ -58,6 +58,21 @@ a schema verdict, because -1 conflates "no such table" with any other prepare fa
 even though the world server, world.db's authority, should never reach it: nothing structurally
 enforces that invariant, and a guard is not dead because today's call graph makes it unreachable.
 
+## two clocks, and only one is ever persisted (server batch G2, 2026-09-28)
+
+_Moved verbatim (condensed) from `world_runtime.cpp`'s file-scope comments by the 2026-09-28 short-comments
+sweep._
+
+Every timestamp `world_runtime.cpp` PERSISTS is whole Unix seconds (`shared/util/unix_time.h`); the only
+millisecond wall clock left anywhere in the server is the in-memory item-effect cooldown
+(`item-systems.md`'s effects-system rationale). The monotonic loop clock (`monotonic_seconds`, `now` in
+every handler) is a different clock altogether and is never persisted - it is sampled once at the top of a
+tick for the SIMULATION, and again per incoming request for that request's ARRIVAL time; the two readings
+agree only on a tick that did no work, and the gap between them is exactly what the hitch warning
+reports (`enter-game-handoff.md`'s `service_clients` rationale). An earlier `now_epoch_ms()` helper's
+comment claimed "player.db stores ms", which was true of some columns and not others - the ambiguity the
+2026-09-28 standards wave removed by settling on whole-second persistence everywhere.
+
 ## rationale filed from server code (2026-09-28)
 
 _Moved verbatim from source comments by the 2026-09-28 short-comments sweep (server batch G1); the code keeps a one-line summary._

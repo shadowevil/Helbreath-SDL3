@@ -2,6 +2,12 @@
 
 _Split out of `.claude/design/decisions/shadows.md` to keep lookups cheap; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`; shadow casting itself: `.claude/design/decisions/shadows.md`._
 
+_Assessed 2026-09-28 at ~16.5 KB after the wave 2 batch 6b short-comments sweep added the lightning-ring bug
+fix, the cloud-coverage-sampler bug, cloud-space culling, the no-flat-dimming rationale, the firefly depth
+detail, and a note on the separate fog field. KEPT WHOLE: everything added is either a direct extension of a
+decision already on this page (clouds, lightning, fireflies) or, for the fog field, a short enough note that
+a new file would be mostly cross-references. Split only if the fog field grows its own real design history._
+
 - **Ambient life: tree sway + fireflies (2026-07-04, user).** Trees (registry category 'tree', baked
   into object_tree_table.h like the shadow table) sway as full-width bands blitted 1:1 at
   WHOLE-PIXEL offsets: a height-squared amplitude (trunk pinned at 0, crown ~2px) times one slow
@@ -114,3 +120,70 @@ _Moved verbatim from source comments by the 2026-09-28 short-comments sweep (ser
 wrap EVERY step, not only on a phase crossing: the night segment runs 0.75 -> 1.25
 internally, and an unwrapped mid-segment t past 1.0 would clamp on the wire (a client
 frozen at midnight for up to a quarter cycle) and persist out of range
+
+## more of the client weather rationale, filed from `weather.cpp/h` and `fireflies.h` (2026-09-28 sweep)
+
+- **Fireflies carry a signed depth, not just a front/back flag, so their glow can sort mid-canopy.** How far
+  toward the viewer a bug sits from the trunk it circles (in art pixels) is the same number `in_front`'s sign
+  already reports, kept whole rather than collapsed. The ART only needs the sign (drawn over or under the
+  branches), but the LIGHT wants the magnitude: it lets a bug sort as a sub-tile position of its own, so its
+  glow slides behind the canopy and back out as it comes round instead of flipping at the halfway mark.
+- **Per-bug phases are spread by a golden-angle-ish step, with alternating orbit direction**, so no two bugs
+  ever sync and the swarm reads as loose rather than as a carousel.
+- **No flat cloud-cover dimming term any more, and the absence is the point.** Each weather anchor used to
+  carry a `gloom` that darkened the whole sky by a fixed amount for its cover tier - the only way clouds could
+  dim anything back when the puffs were painted OVER the frame rather than taken out of the sky. Now that
+  clouds occlude, that dimming is delivered where the clouds actually are; keeping the flat term as well
+  charged an overcast once in the occlusion mask and again in the ambient (user). Storm gloom is a different
+  thing (haze IN the air, not cover) and survives it - `gloom_cap` (0.35) keeps it capped well below blackout
+  so the scene stays playable, and the cap cannot bind today (the thunderstorm anchor's own ceiling is 0.24,
+  comfortably under it) but is kept deliberately so nobody mistakes the table for dead weight or retunes storm
+  gloom past a third with no build error to catch it.
+- **A lightning strike used to land on the player's own tile 4-5 times in a row, and the fix is a ring, not a
+  point (user, 2026-09-08: "the lightning strikes from weather has striked the same spot (my tile) like
+  4-5 times").** Two separate faults delivered bolts straight onto the view centre - which IS the player, since
+  the camera anchors them at 320,248 of the 640x480 view. A sky with no colliding cloud pair fell back to the
+  view centre EXACTLY; a sky WITH pairs took the one whose midpoint was NEAREST the view centre, which barely
+  changes strike to strike because clouds drift at 14 px/s while strikes come 6-16s apart. The fix: strikes are
+  now only allowed to land on a RING around the view centre (a fraction of the view's half-diagonal, so it
+  scales correctly with camera zoom rather than meaning something different at 2x), one qualifying collision is
+  drawn AT RANDOM rather than the nearest being taken, and a sky with no qualifying collision (only clouds at
+  half presence or better may collide) scatters on that same ring instead of pinning to its middle. A minimum
+  separation from the LAST strike is also enforced (a random draw can still land twice in the same place by
+  chance, which reads identically to the old bug to whoever is watching), with a bounded number of re-rolls to
+  clear that exclusion before giving up and striking anyway. None of this touches WHERE lightning is born - it
+  is still born where two clouds collide - only WHICH qualifying collision is chosen. The fault is checkable
+  rather than a matter of watching the sky: a dozen strikes should print a dozen different spots, none of them
+  the view centre.
+- **The cloud coverage sampler had two more bugs beyond the falloff-curve fix already on record above, found
+  because the shafts feature exposed them.** The sampler must measure the exact puff the draw itself paints,
+  and a previous pass fixed only the RADIAL CURVE, leaving a comment claiming it now used "the SAME profile"
+  when two other terms still disagreed: (1) SHAPE - the draw is an ELLIPSE (squashed by `cloud_squash`), but
+  the sampler tested a CIRCLE, so a 200px puff read solid shadow 150px below its centre when the true coverage
+  had already ended at 124px; (2) ACCUMULATION - the draw alpha-COMPOSITES overlapping puffs, but the sampler
+  SUMMED them and clamped at the end, so three or four puffs of a 6-11-puff cluster routinely pushed the sum
+  past 1.0 well outside the cluster's real mass, clamping flat across its whole bounding disc and reading as
+  fully closed sky precisely where the shaft feature is supposed to work. The compositing recurrence
+  (`c + a * (1 - c)`, i.e. one minus the product of the transmittances) is what alpha-over converges to and
+  is now what the sampler follows: one term of the draw - `shadow_alpha` - is deliberately left out of it,
+  because that term is how DARK a shadow is painted, while this function only answers how much cloud is
+  overhead, which is pure geometry regardless of how the shade is tuned.
+- **Cloud-space culling has to back the ground offset out of the view, or clouds vanish while their shadow is
+  still on screen.** A puff is DRAWN at its cloud position plus the deck's own displacement (the sun's real
+  position and the deck's altitude), so the clouds that can show are the ones whose position lands in
+  `(view - offset)`, not in the raw view itself. Culling against the raw view made clouds pop out of existence
+  as the player walked away and pop back on return - a user-reported bug - while the shadow they cast stayed
+  visible the whole time.
+- **Rain draws in two pieces on purpose: ground ripples/specks at TILE level, falling streaks depth-sorted
+  into the object pass.** Ground ripples and splash specks draw right after the ground tiles and before
+  objects/entities, so they lie flat on the bare ground and the whole world draws over them. The falling
+  STREAKS are no longer drawn in that same tile-level pass - each one is queued into the world's depth-sorted
+  object pass keyed by its own impact tile, sorted alongside objects/entities by tile, so a drop in front of a
+  prop draws over it and one behind is occluded (user spec) - only WHEN a streak draws changed; its look
+  (slant, length, alpha, off-view cull) did not.
+- **The ground fog field (`fog_field.cpp/h`) is a separate, purely-visual ambient layer**: a scrolling
+  noise-field fog built from a few horizontally-tileable value-noise layers, each at a different feature scale
+  and weighted toward a different height in the band (coarse low, fine high), scrolled at different speeds.
+  Overlapping, differently-scrolling layers morph and connect like drifting fog rather than reading as
+  discrete sprites - the same "many cheap overlapping layers beat one blob" lesson the cloud clusters and the
+  tree-sway rejections above already teach. It never fails (missing textures simply draw nothing).

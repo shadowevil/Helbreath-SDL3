@@ -38,594 +38,612 @@ namespace hb::server::login
 
 	namespace unix_time = hb::shared::util;
 
-	static nlohmann::json default_config()
+	// run()'s helpers: this file implements free functions only, and app.h exposes run() alone.
+	namespace
 	{
-		return {
-			{"bind_address", "0.0.0.0"},
-			{"port", hb::shared::net::login_server_port},
-			{"max_connections", 100},
-			// secret server-side pepper mixed into every password hash; generated once at
-			// first provision - keep it with the config, never in the database
-			{"password_pepper", hb::shared::password::generate_salt_hex()},
-			// The login server is authoritative for player.db; world.db is opened read-only (archetype presets)
-			// and gamedata.db as a data consumer (character-delete cleanup only).
-			{"databases", {{"player", "data/player.db"}, {"gamedata", "data/gamedata.db"}, {"world", "data/world.db"}}},
-			// Assets root, the server's own run folder; "." resolves migrations from the working directory.
-			{"assets_dir", "."},
-			// the world server: where to reach its internal channel for enter-game preloads,
-			// and the address+port the client is told to connect to once admitted
-			{"world_address", "127.0.0.1"},
-			{"world_interserver_port", hb::shared::net::world_interserver_port},
-			{"world_game_port", hb::shared::net::game_server_port},
-		};
-	}
 
-	// Deserializes the request, hands it to the service call, and queues the serialized
-	// answer - the one shape every login-server message follows.
-	template <typename request_type, typename handler_type>
-	static void respond(hb::shared::net::connection& client, const hb::shared::net::message& received,
-	                    std::string_view label, handler_type&& handler)
-	{
-		const auto request = request_type::deserialize(received);
-		if (!request.has_value())
+		nlohmann::json default_config()
 		{
-			log::warning("malformed {} - ignored", label);
-			return;
+			return {
+				{"bind_address", "0.0.0.0"},
+				{"port", hb::shared::net::login_server_port},
+				{"max_connections", 100},
+				// secret server-side pepper mixed into every password hash; generated once at
+				// first provision - keep it with the config, never in the database
+				{"password_pepper", hb::shared::password::generate_salt_hex()},
+				// The login server is authoritative for player.db; world.db is opened read-only (archetype presets)
+				// and gamedata.db as a data consumer (character-delete cleanup only).
+				{"databases", {{"player", "data/player.db"}, {"gamedata", "data/gamedata.db"}, {"world", "data/world.db"}}},
+				// Assets root, the server's own run folder; "." resolves migrations from the working directory.
+				{"assets_dir", "."},
+				// the world server: where to reach its internal channel for enter-game preloads,
+				// and the address+port the client is told to connect to once admitted
+				{"world_address", "127.0.0.1"},
+				{"world_interserver_port", hb::shared::net::world_interserver_port},
+				{"world_game_port", hb::shared::net::game_server_port},
+			};
 		}
-		client.queue_message(handler(*request).serialize());
-	}
 
-	// The session with `id`, or nullptr when that client disconnected while its request was with the world.
-	[[nodiscard]] static login_client_session* find_client(std::vector<login_client_session>& clients, std::uint64_t id)
-	{
-		if (id == 0)
+		// Deserializes the request, hands it to the service call, and queues the serialized
+		// answer - the one shape every login-server message follows.
+		template <typename request_type, typename handler_type>
+		void respond(hb::shared::net::connection& client, const hb::shared::net::message& received,
+		                    std::string_view label, handler_type&& handler)
 		{
-			return nullptr; // 0 is never handed out, so it can only be an unset field
-		}
-		for (login_client_session& client : clients)
-		{
-			if (client.id == id)
+			const auto request = request_type::deserialize(received);
+			if (!request.has_value())
 			{
-				return &client;
+				log::warning("malformed {} - ignored", label);
+				return;
 			}
-		}
-		return nullptr;
-	}
-
-	// True once `now` is past `deadline` - strictly past, matching login_client_timed_out's boundary, so the
-	// instant the deadline names is still inside the window. Split out so the self-test can pin it.
-	[[nodiscard]] static bool reply_deadline_passed(unix_time::unix_millis now, unix_time::unix_seconds deadline)
-	{
-		return now > deadline;
-	}
-
-	// True when a world.db-derived cache is too small to have come from a seeded database. Split out of
-	// warn_if_cache_looks_unseeded so the self-test can pin the boundary.
-	[[nodiscard]] static bool cache_looks_unseeded(std::size_t total_bytes)
-	{
-		return total_bytes < cache_suspiciously_small_bytes;
-	}
-
-	// Derived (not authored) so adding a resource cannot quietly stretch the freshness promise; 0
-	// resources yields the whole interval.
-	[[nodiscard]] static double cache_recheck_slice_interval(std::size_t resource_count)
-	{
-		return hb::shared::net::cache_recheck_interval_seconds /
-		       static_cast<double>(std::max<std::size_t>(1, resource_count));
-	}
-
-	// Authorizes the request and mints a single-use ticket for the world preload; answers nothing here -
-	// service_enter_game_requests queues the client's answer once the world replies or the deadline passes.
-	static void begin_enter_game(std::uint64_t client_id, hb::shared::net::connection& client, login_services& services,
-	                             login_world_work& work, unix_time::unix_millis now,
-	                             const hb::shared::net::enter_game_request& request)
-	{
-		using hb::shared::net::enter_game_result;
-
-		const enter_game_prep prep = services.accounts.resolve_enter_game(request);
-		if (prep.result != enter_game_result::ok)
-		{
-			hb::shared::net::enter_game_response response;
-			response.result = prep.result;
-			client.queue_message(response.serialize());
-			return;
-		}
-		if (work.character_busy(prep.character_id))
-		{
-			log::warning("enter-game refused: '{}' (id {}) - another world request for this character is still "
-			             "outstanding",
-			             request.character, prep.character_id);
-			hb::shared::net::enter_game_response response;
-			response.result = enter_game_result::server_error;
-			client.queue_message(response.serialize());
-			return;
+			client.queue_message(handler(*request).serialize());
 		}
 
-		pending_enter_game pending;
-		pending.client_id = client_id;
-		pending.preload.ticket = hb::shared::password::generate_salt_hex();
-		pending.preload.account_id = static_cast<std::uint64_t>(prep.account_id);
-		pending.preload.character_id = static_cast<std::uint64_t>(prep.character_id);
-		pending.preload.character_name = request.character;
-		pending.deadline = unix_time::deadline_after(now, interserver_reply_window);
-		work.enter_game.push_back(std::move(pending));
-	}
-
-	// Asks the world whether the character is in play; deletes only on "absent" - any other answer, or no
-	// answer at all, refuses rather than risk a live session. Answers nothing here - see service_delete_requests.
-	static void begin_delete_character(std::uint64_t client_id, hb::shared::net::connection& client,
-	                                   login_services& services, login_world_work& work, unix_time::unix_millis now,
-	                                   const hb::shared::net::delete_character_request& request)
-	{
-		using result = hb::shared::net::delete_character_result;
-
-		const delete_character_prep prep = services.accounts.resolve_delete_character(request);
-		if (prep.result != result::ok)
+		// The session with `id`, or nullptr when that client disconnected while its request was with the world.
+		// Deserializes a request answered later (not by respond), dropping a malformed one with a warning.
+		template <typename request_type, typename handler_type>
+		void route_async_request(const hb::shared::net::message& received, std::string_view label,
+		                                handler_type&& handler)
 		{
-			client.queue_message(services.accounts.answer_delete(prep, prep.result).serialize());
-			return;
-		}
-		if (work.character_busy(prep.character_id))
-		{
-			log::warning("character delete refused: '{}' (id {}) - another world request for this character is "
-			             "still outstanding; refused rather than act on an answer that could already be stale",
-			             request.name, prep.character_id);
-			client.queue_message(services.accounts.answer_delete(prep, result::server_error).serialize());
-			return;
+			const auto request = request_type::deserialize(received);
+			if (!request.has_value())
+			{
+				log::warning("malformed {} - ignored", label);
+				return;
+			}
+			handler(*request);
 		}
 
-		pending_delete_character pending;
-		pending.client_id = client_id;
-		pending.prep = prep;
-		pending.name = request.name;
-		pending.deadline = unix_time::deadline_after(now, interserver_reply_window);
-		work.delete_character.push_back(std::move(pending));
-	}
-
-	// Maps the world's preload verdict onto the client-facing enter-game result. On success the response
-	// carries the world endpoint + ticket for the client to connect with.
-	[[nodiscard]] static hb::shared::net::enter_game_response finish_enter_game(const login_services& services,
-	                                                                            const pending_enter_game& pending,
-	                                                                            hb::shared::net::preload_result verdict)
-	{
-		using hb::shared::net::enter_game_result;
-		using hb::shared::net::preload_result;
-		hb::shared::net::enter_game_response response;
-
-		switch (verdict)
+		[[nodiscard]] login_client_session* find_client(std::vector<login_client_session>& clients, std::uint64_t id)
 		{
-		case preload_result::ok:
-			response.result = enter_game_result::ok;
+			if (id == 0)
+			{
+				return nullptr; // 0 is never handed out, so it can only be an unset field
+			}
+			for (login_client_session& client : clients)
+			{
+				if (client.id == id)
+				{
+					return &client;
+				}
+			}
+			return nullptr;
+		}
+
+		// True once `now` is past `deadline` - strictly past, matching login_client_timed_out's boundary, so the
+		// instant the deadline names is still inside the window. Split out so the self-test can pin it.
+		[[nodiscard]] bool reply_deadline_passed(unix_time::unix_millis now, unix_time::unix_seconds deadline)
+		{
+			return now > deadline;
+		}
+
+		// True when a world.db-derived cache is too small to have come from a seeded database. Split out of
+		// warn_if_cache_looks_unseeded so the self-test can pin the boundary.
+		[[nodiscard]] bool cache_looks_unseeded(std::size_t total_bytes)
+		{
+			return total_bytes < cache_suspiciously_small_bytes;
+		}
+
+		// Derived (not authored) so adding a resource cannot quietly stretch the freshness promise; 0
+		// resources yields the whole interval.
+		[[nodiscard]] double cache_recheck_slice_interval(std::size_t resource_count)
+		{
+			return hb::shared::net::cache_recheck_interval_seconds /
+			       static_cast<double>(std::max<std::size_t>(1, resource_count));
+		}
+
+		// Authorizes the request and mints a single-use ticket for the world preload; answers nothing here -
+		// service_enter_game_requests queues the client's answer once the world replies or the deadline passes.
+		void begin_enter_game(std::uint64_t client_id, hb::shared::net::connection& client, login_services& services,
+		                             login_world_work& work, unix_time::unix_millis now,
+		                             const hb::shared::net::enter_game_request& request)
+		{
+			using hb::shared::net::enter_game_result;
+
+			const enter_game_prep prep = services.accounts.resolve_enter_game(request);
+			if (prep.result != enter_game_result::ok)
+			{
+				hb::shared::net::enter_game_response response;
+				response.result = prep.result;
+				client.queue_message(response.serialize());
+				return;
+			}
+			if (work.character_busy(prep.character_id))
+			{
+				log::warning("enter-game refused: '{}' (id {}) - another world request for this character is still "
+				             "outstanding",
+				             request.character, prep.character_id);
+				hb::shared::net::enter_game_response response;
+				response.result = enter_game_result::server_error;
+				client.queue_message(response.serialize());
+				return;
+			}
+
+			pending_enter_game pending;
+			pending.client_id = client_id;
+			pending.preload.ticket = hb::shared::password::generate_salt_hex();
+			pending.preload.account_id = static_cast<std::uint64_t>(prep.account_id);
+			pending.preload.character_id = static_cast<std::uint64_t>(prep.character_id);
+			pending.preload.character_name = request.character;
+			pending.deadline = unix_time::deadline_after(now, interserver_reply_window);
+			work.enter_game.push_back(std::move(pending));
+		}
+
+		// Asks the world whether the character is in play; deletes only on "absent" - any other answer, or no
+		// answer at all, refuses rather than risk a live session. Answers nothing here - see service_delete_requests.
+		void begin_delete_character(std::uint64_t client_id, hb::shared::net::connection& client,
+		                                   login_services& services, login_world_work& work, unix_time::unix_millis now,
+		                                   const hb::shared::net::delete_character_request& request)
+		{
+			using result = hb::shared::net::delete_character_result;
+
+			const delete_character_prep prep = services.accounts.resolve_delete_character(request);
+			if (prep.result != result::ok)
+			{
+				client.queue_message(services.accounts.answer_delete(prep, prep.result).serialize());
+				return;
+			}
+			if (work.character_busy(prep.character_id))
+			{
+				log::warning("character delete refused: '{}' (id {}) - another world request for this character is "
+				             "still outstanding; refused rather than act on an answer that could already be stale",
+				             request.name, prep.character_id);
+				client.queue_message(services.accounts.answer_delete(prep, result::server_error).serialize());
+				return;
+			}
+
+			pending_delete_character pending;
+			pending.client_id = client_id;
+			pending.prep = prep;
+			pending.name = request.name;
+			pending.deadline = unix_time::deadline_after(now, interserver_reply_window);
+			work.delete_character.push_back(std::move(pending));
+		}
+
+		// The granted answer: the world endpoint and the ticket the client connects with.
+		void grant_enter_game(hb::shared::net::enter_game_response& response, const login_services& services,
+		                             const pending_enter_game& pending)
+		{
+			response.result = hb::shared::net::enter_game_result::ok;
 			response.world_host = services.world_host;
 			response.world_port = services.world_game_port;
 			response.ticket = pending.preload.ticket;
 			log::info("enter-game granted: '{}' -> {}:{}", pending.preload.character_name, services.world_host,
 			          services.world_game_port);
-			break;
-		case preload_result::position_invalid:
-			response.result = enter_game_result::position_invalid;
-			break;
-		case preload_result::world_full:
-			response.result = enter_game_result::world_full;
-			break;
-		case preload_result::character_not_found:
-			response.result = enter_game_result::not_owner;
-			break;
-		case preload_result::server_error:
-		default:
-			response.result = enter_game_result::server_error;
-			break;
 		}
-		return response;
-	}
 
-	// One answer per waiting enter-game, once per tick. Queued and flushed here, not left for the next
-	// tick's client pass, because it is the last thing this request needed.
-	static void service_enter_game_requests(std::vector<login_client_session>& clients, login_services& services,
-	                                        login_world_work& work, unix_time::unix_millis now)
-	{
-		for (auto entry = work.enter_game.begin(); entry != work.enter_game.end();)
+		// Maps the world's preload verdict onto the client-facing enter-game result. On success the response
+		// carries the world endpoint + ticket for the client to connect with.
+		[[nodiscard]] hb::shared::net::enter_game_response finish_enter_game(const login_services& services,
+		                                                                            const pending_enter_game& pending,
+		                                                                            hb::shared::net::preload_result verdict)
 		{
-			login_client_session* const client = find_client(clients, entry->client_id);
-			if (client == nullptr)
-			{
-				// The client hung up while the world was being asked: cancel the reservation now instead of
-				// waiting out its TTL sweep.
-				if (entry->sent)
-				{
-					services.world.abandon_preload(entry->preload.ticket);
-					services.world.cancel(now, entry->preload.ticket);
-				}
-				log::info("enter-game abandoned: '{}' - the client disconnected before the world answered",
-				          entry->preload.character_name);
-				entry = work.enter_game.erase(entry);
-				continue;
-			}
-
-			if (!entry->sent && services.world.send_preload(now, entry->preload))
-			{
-				entry->sent = true;
-				entry->link_generation = services.world.generation();
-			}
-
-			std::optional<hb::shared::net::preload_response> reply;
-			if (entry->sent)
-			{
-				reply = services.world.take_preload_reply(entry->preload.ticket);
-			}
-			if (reply.has_value())
-			{
-				client->conn.queue_message(finish_enter_game(services, *entry, reply->result).serialize());
-				static_cast<void>(client->conn.flush());
-				entry = work.enter_game.erase(entry);
-				continue;
-			}
-
-			const bool link_lost = entry->sent && entry->link_generation != services.world.generation();
-			if (!link_lost && !reply_deadline_passed(now, entry->deadline))
-			{
-				++entry; // still waiting, and still inside its window
-				continue;
-			}
-
-			if (link_lost)
-			{
-				log::warning("world link: preload [ticket {}] lost - the link dropped while awaiting the reply "
-				             "(or its connect never settled)",
-				             entry->preload.ticket);
-			}
-			else if (!entry->sent)
-			{
-				log::warning("world link: preload [ticket {}] never sent - the world server is not reachable",
-				             entry->preload.ticket);
-			}
-			else
-			{
-				log::warning("world link: preload timed out [ticket {}]", entry->preload.ticket);
-				services.world.abandon_preload(entry->preload.ticket);
-				// a reply that crosses this deadline leaves the world holding a slot nobody will claim; free
-				// it now rather than wait out preload_claim_timeout_seconds
-				services.world.cancel(now, entry->preload.ticket);
-			}
+			using hb::shared::net::enter_game_result;
+			using hb::shared::net::preload_result;
 			hb::shared::net::enter_game_response response;
-			response.result = hb::shared::net::enter_game_result::world_unavailable;
-			client->conn.queue_message(response.serialize());
-			static_cast<void>(client->conn.flush());
-			entry = work.enter_game.erase(entry);
-		}
-	}
 
-	// One answer per waiting delete, once per tick. Same shape as the enter-game pass above; the difference is
-	// that every path that is not a plain "absent" is a refusal, and each keeps its own reason in the log.
-	static void service_delete_requests(std::vector<login_client_session>& clients, login_services& services,
-	                                    login_world_work& work, unix_time::unix_millis now)
-	{
-		using hb::shared::net::character_presence;
-		using result = hb::shared::net::delete_character_result;
-
-		for (auto entry = work.delete_character.begin(); entry != work.delete_character.end();)
-		{
-			login_client_session* const client = find_client(clients, entry->client_id);
-			if (client == nullptr)
+			switch (verdict)
 			{
-				if (entry->sent)
-				{
-					services.world.abandon_presence_query(entry->query_id);
-				}
-				log::info("character delete abandoned: '{}' (id {}) - the client disconnected before the world "
-				          "answered whether the character is in play",
-				          entry->name, entry->prep.character_id);
-				entry = work.delete_character.erase(entry);
-				continue;
+			case preload_result::ok:
+				grant_enter_game(response, services, pending);
+				break;
+			case preload_result::position_invalid:
+				response.result = enter_game_result::position_invalid;
+				break;
+			case preload_result::world_full:
+				response.result = enter_game_result::world_full;
+				break;
+			case preload_result::character_not_found:
+				response.result = enter_game_result::not_owner;
+				break;
+			case preload_result::server_error:
+			default:
+				response.result = enter_game_result::server_error;
+				break;
 			}
+			return response;
+		}
 
-			if (!entry->sent)
+		// One answer per waiting enter-game, once per tick. Queued and flushed here, not left for the next
+		// tick's client pass, because it is the last thing this request needed.
+		void service_enter_game_requests(std::vector<login_client_session>& clients, login_services& services,
+		                                        login_world_work& work, unix_time::unix_millis now)
+		{
+			for (auto entry = work.enter_game.begin(); entry != work.enter_game.end();)
 			{
-				const std::optional<std::uint32_t> query =
-					services.world.send_presence_query(now, entry->prep.account_id, entry->prep.character_id);
-				if (query.has_value())
+				login_client_session* const client = find_client(clients, entry->client_id);
+				if (client == nullptr)
+				{
+					// The client hung up while the world was being asked: cancel the reservation now instead of
+					// waiting out its TTL sweep.
+					if (entry->sent)
+					{
+						services.world.abandon_preload(entry->preload.ticket);
+						services.world.cancel(now, entry->preload.ticket);
+					}
+					log::info("enter-game abandoned: '{}' - the client disconnected before the world answered",
+					          entry->preload.character_name);
+					entry = work.enter_game.erase(entry);
+					continue;
+				}
+
+				if (!entry->sent && services.world.send_preload(now, entry->preload))
 				{
 					entry->sent = true;
-					entry->query_id = *query;
 					entry->link_generation = services.world.generation();
 				}
-			}
 
-			std::optional<character_presence> presence;
-			if (entry->sent)
-			{
-				presence = services.world.take_presence_reply(entry->query_id);
-			}
-			if (!presence.has_value())
-			{
+				std::optional<hb::shared::net::preload_response> reply;
+				if (entry->sent)
+				{
+					reply = services.world.take_preload_reply(entry->preload.ticket);
+				}
+				if (reply.has_value())
+				{
+					client->conn.queue_message(finish_enter_game(services, *entry, reply->result).serialize());
+					static_cast<void>(client->conn.flush());
+					entry = work.enter_game.erase(entry);
+					continue;
+				}
+
 				const bool link_lost = entry->sent && entry->link_generation != services.world.generation();
 				if (!link_lost && !reply_deadline_passed(now, entry->deadline))
 				{
 					++entry; // still waiting, and still inside its window
 					continue;
 				}
-				// Every refusal keeps its own reason: down, dropped mid-query and up-but-hung read as three
-				// different log lines.
+
 				if (link_lost)
 				{
-					log::warning("world link: presence of character {} unknown - the link dropped while awaiting "
-					             "the reply (or its connect never settled) [query {}]",
-					             entry->prep.character_id, entry->query_id);
+					log::warning("world link: preload [ticket {}] lost - the link dropped while awaiting the reply "
+					             "(or its connect never settled)",
+					             entry->preload.ticket);
 				}
 				else if (!entry->sent)
 				{
-					log::warning("world link: presence of character {} unknown - the world server is not reachable",
-					             entry->prep.character_id);
+					log::warning("world link: preload [ticket {}] never sent - the world server is not reachable",
+					             entry->preload.ticket);
 				}
 				else
 				{
-					log::warning("world link: presence of character {} unknown - no reply within {:.0f}s [query {}]",
-					             entry->prep.character_id,
-					             hb::shared::net::interserver_request_timeout_seconds, entry->query_id);
-					services.world.abandon_presence_query(entry->query_id);
+					log::warning("world link: preload timed out [ticket {}]", entry->preload.ticket);
+					services.world.abandon_preload(entry->preload.ticket);
+					// a reply that crosses this deadline leaves the world holding a slot nobody will claim; free
+					// it now rather than wait out preload_claim_timeout_seconds
+					services.world.cancel(now, entry->preload.ticket);
 				}
-				log::warning("character delete refused: '{}' (id {}) - the world server did not say whether the "
-				             "character is in play (see the world link line above); refused rather than risk a "
-				             "live session",
-				             entry->name, entry->prep.character_id);
-				client->conn.queue_message(
-					services.accounts.answer_delete(entry->prep, result::server_error).serialize());
+				hb::shared::net::enter_game_response response;
+				response.result = hb::shared::net::enter_game_result::world_unavailable;
+				client->conn.queue_message(response.serialize());
+				static_cast<void>(client->conn.flush());
+				entry = work.enter_game.erase(entry);
+			}
+		}
+
+		// One answer per waiting delete, once per tick. Same shape as the enter-game pass above; the difference is
+		// that every path that is not a plain "absent" is a refusal, and each keeps its own reason in the log.
+		void service_delete_requests(std::vector<login_client_session>& clients, login_services& services,
+		                                    login_world_work& work, unix_time::unix_millis now)
+		{
+			using hb::shared::net::character_presence;
+			using result = hb::shared::net::delete_character_result;
+
+			for (auto entry = work.delete_character.begin(); entry != work.delete_character.end();)
+			{
+				login_client_session* const client = find_client(clients, entry->client_id);
+				if (client == nullptr)
+				{
+					if (entry->sent)
+					{
+						services.world.abandon_presence_query(entry->query_id);
+					}
+					log::info("character delete abandoned: '{}' (id {}) - the client disconnected before the world "
+					          "answered whether the character is in play",
+					          entry->name, entry->prep.character_id);
+					entry = work.delete_character.erase(entry);
+					continue;
+				}
+
+				if (!entry->sent)
+				{
+					const std::optional<std::uint32_t> query =
+						services.world.send_presence_query(now, entry->prep.account_id, entry->prep.character_id);
+					if (query.has_value())
+					{
+						entry->sent = true;
+						entry->query_id = *query;
+						entry->link_generation = services.world.generation();
+					}
+				}
+
+				std::optional<character_presence> presence;
+				if (entry->sent)
+				{
+					presence = services.world.take_presence_reply(entry->query_id);
+				}
+				if (!presence.has_value())
+				{
+					const bool link_lost = entry->sent && entry->link_generation != services.world.generation();
+					if (!link_lost && !reply_deadline_passed(now, entry->deadline))
+					{
+						++entry; // still waiting, and still inside its window
+						continue;
+					}
+					// Every refusal keeps its own reason: down, dropped mid-query and up-but-hung read as three
+					// different log lines.
+					if (link_lost)
+					{
+						log::warning("world link: presence of character {} unknown - the link dropped while awaiting "
+						             "the reply (or its connect never settled) [query {}]",
+						             entry->prep.character_id, entry->query_id);
+					}
+					else if (!entry->sent)
+					{
+						log::warning("world link: presence of character {} unknown - the world server is not reachable",
+						             entry->prep.character_id);
+					}
+					else
+					{
+						log::warning("world link: presence of character {} unknown - no reply within {:.0f}s [query {}]",
+						             entry->prep.character_id,
+						             hb::shared::net::interserver_request_timeout_seconds, entry->query_id);
+						services.world.abandon_presence_query(entry->query_id);
+					}
+					log::warning("character delete refused: '{}' (id {}) - the world server did not say whether the "
+					             "character is in play (see the world link line above); refused rather than risk a "
+					             "live session",
+					             entry->name, entry->prep.character_id);
+					client->conn.queue_message(
+						services.accounts.answer_delete(entry->prep, result::server_error).serialize());
+					static_cast<void>(client->conn.flush());
+					entry = work.delete_character.erase(entry);
+					continue;
+				}
+
+				if (*presence != character_presence::absent)
+				{
+					log::info("character delete refused: '{}' (id {}) is {}", entry->name, entry->prep.character_id,
+					          *presence == character_presence::in_world   ? "in the world"
+					          : *presence == character_presence::entering ? "entering the world (reserved)"
+					                                                      : "reported in an unknown state");
+					client->conn.queue_message(
+						services.accounts.answer_delete(entry->prep, result::server_error).serialize());
+				}
+				else
+				{
+					// Still matched on (id, account_id): a password change mid-wait can only fail to prevent a
+					// delete it had already permitted, never redirect it.
+					client->conn.queue_message(services.accounts.delete_character(entry->prep, entry->name).serialize());
+				}
 				static_cast<void>(client->conn.flush());
 				entry = work.delete_character.erase(entry);
-				continue;
 			}
-
-			if (*presence != character_presence::absent)
-			{
-				log::info("character delete refused: '{}' (id {}) is {}", entry->name, entry->prep.character_id,
-				          *presence == character_presence::in_world   ? "in the world"
-				          : *presence == character_presence::entering ? "entering the world (reserved)"
-				                                                      : "reported in an unknown state");
-				client->conn.queue_message(
-					services.accounts.answer_delete(entry->prep, result::server_error).serialize());
-			}
-			else
-			{
-				// Still matched on (id, account_id): a password change mid-wait can only fail to prevent a
-				// delete it had already permitted, never redirect it.
-				client->conn.queue_message(services.accounts.delete_character(entry->prep, entry->name).serialize());
-			}
-			static_cast<void>(client->conn.flush());
-			entry = work.delete_character.erase(entry);
 		}
-	}
 
-	// Mirrors world_runtime::pre_entry_timed_out. True once `now` is strictly past the deadline for a
-	// connection with no complete request yet; always false once first_request_received is true.
-	[[nodiscard]] static bool login_client_timed_out(bool first_request_received, double accepted_at_seconds, double now,
-	                                                 double timeout_seconds)
-	{
-		return !first_request_received && (now - accepted_at_seconds) > timeout_seconds;
-	}
+		// Mirrors world_runtime::pre_entry_timed_out. True once `now` is strictly past the deadline for a
+		// connection with no complete request yet; always false once first_request_received is true.
+		[[nodiscard]] bool login_client_timed_out(bool first_request_received, double accepted_at_seconds, double now,
+		                                                 double timeout_seconds)
+		{
+			return !first_request_received && (now - accepted_at_seconds) > timeout_seconds;
+		}
 
 #ifdef DEF_CLAUDE_TESTING
-	// Pins login_client_timed_out's boundary with plain doubles, no socket needed - a fail-fast startup check.
-	static bool self_test_login_client_timeout()
-	{
-		hb::shared::util::self_test_checks check;
-
-		constexpr double accepted = 100.0;
-		constexpr double timeout = 20.0;
-
-		check(!login_client_timed_out(false, accepted, accepted, timeout),
-		      "login pre-request timeout: the instant of accept is never timed out");
-		check(!login_client_timed_out(false, accepted, accepted + timeout, timeout),
-		      "login pre-request timeout: exactly at the deadline is not yet past it (strictly greater, not "
-		      "equal)");
-		check(login_client_timed_out(false, accepted, accepted + timeout + 0.001, timeout),
-		      "login pre-request timeout: one moment past the deadline is timed out");
-		check(!login_client_timed_out(true, accepted, accepted + 10'000.0, timeout),
-		      "login pre-request timeout: a connection whose first request has landed is never timed out, no "
-		      "matter how stale the accept stamp is left");
-
-		return check.ok();
-	}
-
-	// Drives world_link.h's pending_replies plus its two pure rules (reply-deadline boundary, client lookup)
-	// with no socket and no world server - races that only exist since the loop stopped blocking on one reply.
-	static bool self_test_async_world_requests()
-	{
-		using hb::shared::net::character_presence;
-		hb::shared::util::self_test_checks check;
-
-		constexpr std::uint32_t first_query = 7;
-		constexpr std::uint32_t second_query = 8;
-		constexpr std::uint32_t never_asked_query = 99;
-
-		pending_replies<std::uint32_t, character_presence> presence;
-		check(presence.register_request(first_query), "async presence: a fresh query id registers");
-		check(!presence.register_request(first_query),
-		      "async presence: a DUPLICATE query id is refused rather than shadowing the request that holds it");
-		check(presence.accept_reply(first_query, character_presence::absent),
-		      "async presence: the answer for an outstanding query is accepted");
-		check(!presence.accept_reply(first_query, character_presence::in_world),
-		      "async presence: a SECOND answer for the same query is dropped (the first one retired the id)");
-		const std::optional<character_presence> taken = presence.take(first_query);
-		check(taken.has_value() && *taken == character_presence::absent,
-		      "async presence: the answer taken is the one that arrived, unchanged");
-		check(!presence.take(first_query).has_value(), "async presence: taking an answer twice yields nothing");
-
-		check(presence.register_request(second_query), "async presence: a second query registers alongside");
-		check(!presence.accept_reply(never_asked_query, character_presence::absent),
-		      "async presence: an UNKNOWN query id is dropped, never applied to another delete");
-		check(!presence.take(second_query).has_value(),
-		      "async presence: a query with no answer yet yields nothing (the unknown id did not answer it)");
-		presence.abandon(second_query);
-		check(!presence.accept_reply(second_query, character_presence::absent),
-		      "async presence: an answer arriving AFTER the deadline (the query abandoned) is dropped");
-		check(presence.outstanding_count() == 0 && presence.reply_count() == 0,
-		      "async presence: nothing is left outstanding or unread once every query is settled");
-
-		// the link died under an outstanding query: neither it nor an unread answer may survive the connection
-		pending_replies<std::uint32_t, character_presence> dropped_link;
-		check(dropped_link.register_request(first_query), "async presence: query registered before the link drop");
-		check(dropped_link.accept_reply(first_query, character_presence::absent),
-		      "async presence: answer stored before the link drop");
-		dropped_link.clear();
-		check(dropped_link.outstanding_count() == 0 && dropped_link.reply_count() == 0 &&
-		          !dropped_link.take(first_query).has_value(),
-		      "async presence: a lost link clears both the outstanding queries and the unread answers");
-
-		// the reply deadline, in wall-clock terms (unix_time.h): strictly past, like every other deadline here
-		const unix_time::unix_millis started = unix_time::now_unix_millis();
-		const unix_time::unix_seconds deadline = unix_time::deadline_after(started, interserver_reply_window);
-		const auto deadline_ms = std::chrono::time_point_cast<std::chrono::milliseconds>(deadline);
-		check(!reply_deadline_passed(started, deadline), "async reply deadline: the instant of the request is inside it");
-		check(!reply_deadline_passed(deadline_ms, deadline),
-		      "async reply deadline: exactly at the deadline is not yet past it (strictly greater, not equal)");
-		check(reply_deadline_passed(deadline_ms + std::chrono::milliseconds(1), deadline),
-		      "async reply deadline: one millisecond past the deadline has expired");
-
-		// "which client asked for this" - a closed socket is all a session needs to be looked up by id
-		constexpr std::uint64_t connected_clients = 3;
-		constexpr std::uint64_t present_client = 2;
-		constexpr std::uint64_t gone_client = 9;
-		std::vector<login_client_session> clients;
-		for (std::uint64_t id = 1; id <= connected_clients; ++id)
+		// Pins login_client_timed_out's boundary with plain doubles, no socket needed - a fail-fast startup check.
+		bool self_test_login_client_timeout()
 		{
-			clients.push_back(login_client_session{hb::shared::net::connection(hb::shared::net::tcp_socket())});
-			clients.back().id = id;
+			hb::shared::util::self_test_checks check;
+
+			constexpr double accepted = 100.0;
+			constexpr double timeout = 20.0;
+
+			check(!login_client_timed_out(false, accepted, accepted, timeout),
+			      "login pre-request timeout: the instant of accept is never timed out");
+			check(!login_client_timed_out(false, accepted, accepted + timeout, timeout),
+			      "login pre-request timeout: exactly at the deadline is not yet past it (strictly greater, not "
+			      "equal)");
+			check(login_client_timed_out(false, accepted, accepted + timeout + 0.001, timeout),
+			      "login pre-request timeout: one moment past the deadline is timed out");
+			check(!login_client_timed_out(true, accepted, accepted + 10'000.0, timeout),
+			      "login pre-request timeout: a connection whose first request has landed is never timed out, no "
+			      "matter how stale the accept stamp is left");
+
+			return check.ok();
 		}
-		const login_client_session* const found = find_client(clients, present_client);
-		check(found != nullptr && found->id == present_client, "async client lookup: a connected client is found by id");
-		check(find_client(clients, gone_client) == nullptr,
-		      "async client lookup: a reply for a client that has since disconnected finds nothing (and is dropped)");
-		check(find_client(clients, 0) == nullptr, "async client lookup: id 0 is never a client");
 
-		return check.ok();
-	}
+		// Drives world_link.h's pending_replies and its two pure rules (reply-deadline, client lookup) with no socket
+		// or world server: races born when the loop stopped blocking (decisions/enter-game-handoff.md).
+		bool self_test_async_world_requests()
+		{
+			using hb::shared::net::character_presence;
+			hb::shared::util::self_test_checks check;
 
-	// Guards a silent failure: an unseeded world.db yields three empty-but-valid-hash blobs, so every hash
-	// check passes and the client keeps its built-ins forever with nothing in the log to say why.
-	static bool self_test_cache_cold_start()
-	{
-		hb::shared::util::self_test_checks check;
+			constexpr std::uint32_t first_query = 7;
+			constexpr std::uint32_t second_query = 8;
+			constexpr std::uint32_t never_asked_query = 99;
 
-		constexpr std::size_t measured_unseeded_bytes = 5;   // 3 entries, empty blobs, from an unseeded world.db
-		constexpr std::size_t measured_seeded_bytes = 2829;  // the same 3 entries from a seeded one
-		constexpr std::size_t resources_served = 3;
+			pending_replies<std::uint32_t, character_presence> presence;
+			check(presence.register_request(first_query), "async presence: a fresh query id registers");
+			check(!presence.register_request(first_query),
+			      "async presence: a DUPLICATE query id is refused rather than shadowing the request that holds it");
+			check(presence.accept_reply(first_query, character_presence::absent),
+			      "async presence: the answer for an outstanding query is accepted");
+			check(!presence.accept_reply(first_query, character_presence::in_world),
+			      "async presence: a SECOND answer for the same query is dropped (the first one retired the id)");
+			const std::optional<character_presence> taken = presence.take(first_query);
+			check(taken.has_value() && *taken == character_presence::absent,
+			      "async presence: the answer taken is the one that arrived, unchanged");
+			check(!presence.take(first_query).has_value(), "async presence: taking an answer twice yields nothing");
 
-		check(cache_looks_unseeded(0), "cache cold start: a cache with no bytes at all is reported");
-		check(cache_looks_unseeded(measured_unseeded_bytes),
-		      "cache cold start: the measured unseeded size (5 bytes) is reported");
-		check(!cache_looks_unseeded(measured_seeded_bytes),
-		      "cache cold start: the measured seeded size (2829 bytes) is not reported");
-		check(cache_looks_unseeded(cache_suspiciously_small_bytes - 1) &&
-		          !cache_looks_unseeded(cache_suspiciously_small_bytes),
-		      "cache cold start: the floor itself is big enough to pass (strictly under it is not)");
+			check(presence.register_request(second_query), "async presence: a second query registers alongside");
+			check(!presence.accept_reply(never_asked_query, character_presence::absent),
+			      "async presence: an UNKNOWN query id is dropped, never applied to another delete");
+			check(!presence.take(second_query).has_value(),
+			      "async presence: a query with no answer yet yields nothing (the unknown id did not answer it)");
+			presence.abandon(second_query);
+			check(!presence.accept_reply(second_query, character_presence::absent),
+			      "async presence: an answer arriving AFTER the deadline (the query abandoned) is dropped");
+			check(presence.outstanding_count() == 0 && presence.reply_count() == 0,
+			      "async presence: nothing is left outstanding or unread once every query is settled");
 
-		// the sliced recheck: however many resources are owned, the whole set comes round once per interval
-		constexpr double cadence_tolerance_seconds = 1e-9; // the division is in doubles, so exact equality is not owed
-		const double slice = cache_recheck_slice_interval(resources_served);
-		check(slice > 0.0 && std::fabs(slice * static_cast<double>(resources_served) -
-		                               hb::shared::net::cache_recheck_interval_seconds) < cadence_tolerance_seconds,
-		      "cache recheck cadence: one slice per resource covers the whole set in exactly one interval");
-		check(cache_recheck_slice_interval(0) == hb::shared::net::cache_recheck_interval_seconds,
-		      "cache recheck cadence: an empty cache yields the whole interval rather than dividing by zero");
+			// the link died under an outstanding query: neither it nor an unread answer may survive the connection
+			pending_replies<std::uint32_t, character_presence> dropped_link;
+			check(dropped_link.register_request(first_query), "async presence: query registered before the link drop");
+			check(dropped_link.accept_reply(first_query, character_presence::absent),
+			      "async presence: answer stored before the link drop");
+			dropped_link.clear();
+			check(dropped_link.outstanding_count() == 0 && dropped_link.reply_count() == 0 &&
+			          !dropped_link.take(first_query).has_value(),
+			      "async presence: a lost link clears both the outstanding queries and the unread answers");
 
-		return check.ok();
-	}
+			// the reply deadline, in wall-clock terms (unix_time.h): strictly past, like every other deadline here
+			const unix_time::unix_millis started = unix_time::now_unix_millis();
+			const unix_time::unix_seconds deadline = unix_time::deadline_after(started, interserver_reply_window);
+			const auto deadline_ms = std::chrono::time_point_cast<std::chrono::milliseconds>(deadline);
+			check(!reply_deadline_passed(started, deadline), "async reply deadline: the instant of the request is inside it");
+			check(!reply_deadline_passed(deadline_ms, deadline),
+			      "async reply deadline: exactly at the deadline is not yet past it (strictly greater, not equal)");
+			check(reply_deadline_passed(deadline_ms + std::chrono::milliseconds(1), deadline),
+			      "async reply deadline: one millisecond past the deadline has expired");
+
+			// "which client asked for this" - a closed socket is all a session needs to be looked up by id
+			constexpr std::uint64_t connected_clients = 3;
+			constexpr std::uint64_t present_client = 2;
+			constexpr std::uint64_t gone_client = 9;
+			std::vector<login_client_session> clients;
+			for (std::uint64_t id = 1; id <= connected_clients; ++id)
+			{
+				clients.push_back(login_client_session{hb::shared::net::connection(hb::shared::net::tcp_socket())});
+				clients.back().id = id;
+			}
+			const login_client_session* const found = find_client(clients, present_client);
+			check(found != nullptr && found->id == present_client, "async client lookup: a connected client is found by id");
+			check(find_client(clients, gone_client) == nullptr,
+			      "async client lookup: a reply for a client that has since disconnected finds nothing (and is dropped)");
+			check(find_client(clients, 0) == nullptr, "async client lookup: id 0 is never a client");
+
+			return check.ok();
+		}
+
+		// Guards a silent failure: an unseeded world.db yields three empty-but-valid-hash blobs, so every hash
+		// check passes and the client keeps its built-ins forever with nothing in the log to say why.
+		bool self_test_cache_cold_start()
+		{
+			hb::shared::util::self_test_checks check;
+
+			constexpr std::size_t measured_unseeded_bytes = 5;   // 3 entries, empty blobs, from an unseeded world.db
+			constexpr std::size_t measured_seeded_bytes = 2829;  // the same 3 entries from a seeded one
+			constexpr std::size_t resources_served = 3;
+
+			check(cache_looks_unseeded(0), "cache cold start: a cache with no bytes at all is reported");
+			check(cache_looks_unseeded(measured_unseeded_bytes),
+			      "cache cold start: the measured unseeded size (5 bytes) is reported");
+			check(!cache_looks_unseeded(measured_seeded_bytes),
+			      "cache cold start: the measured seeded size (2829 bytes) is not reported");
+			check(cache_looks_unseeded(cache_suspiciously_small_bytes - 1) &&
+			          !cache_looks_unseeded(cache_suspiciously_small_bytes),
+			      "cache cold start: the floor itself is big enough to pass (strictly under it is not)");
+
+			// the sliced recheck: however many resources are owned, the whole set comes round once per interval
+			constexpr double cadence_tolerance_seconds = 1e-9; // doubles divide inexactly, so equality is not owed
+			const double slice = cache_recheck_slice_interval(resources_served);
+			check(slice > 0.0 && std::fabs(slice * static_cast<double>(resources_served) -
+			                               hb::shared::net::cache_recheck_interval_seconds) < cadence_tolerance_seconds,
+			      "cache recheck cadence: one slice per resource covers the whole set in exactly one interval");
+			check(cache_recheck_slice_interval(0) == hb::shared::net::cache_recheck_interval_seconds,
+			      "cache recheck cadence: an empty cache yields the whole interval rather than dividing by zero");
+
+			return check.ok();
+		}
 #endif
 
-	// Says so when the char-select cache looks like it was built from an unseeded world.db, so a cold start is
-	// never silent (tester, 2026-09-17).
-	static void warn_if_cache_looks_unseeded(const hb::shared::net::cache_service& cache)
-	{
-		if (!cache_looks_unseeded(cache.total_bytes()))
+		// Says so when the char-select cache looks like it was built from an unseeded world.db, so a cold start is
+		// never silent (tester, 2026-09-17).
+		void warn_if_cache_looks_unseeded(const hb::shared::net::cache_service& cache)
 		{
-			return;
-		}
-		log::warning("cache: char-select cache holds only {} byte(s) across {} entr(y/ies) - world.db looks "
-		             "unseeded (a cold start that read it before the world server wrote its content). It is "
-		             "rechecked every {:.0f}s and recovers on its own; clients keep their built-ins until then",
-		             cache.total_bytes(), cache.entry_count(),
-		             hb::shared::net::cache_recheck_interval_seconds);
-	}
-
-	static void dispatch(std::uint64_t client_id, hb::shared::net::connection& client,
-	                     const hb::shared::net::message& received, login_services& services, login_world_work& work,
-	                     unix_time::unix_millis now)
-	{
-		using namespace hb::shared::net;
-
-		const auto id = peek_message_id(received);
-		if (!id.has_value())
-		{
-			return;
-		}
-		if (is_interserver_message(*id))
-		{
-			// the login <-> world block never arrives on a client connection: refused before any case can read it
-			log::warning("login: refused inter-server message 0x{:04x} on a client connection",
-			             static_cast<std::uint16_t>(*id));
-			return;
-		}
-		switch (*id)
-		{
-		case message_id::cache_sync_request:
-			// char-select cache phase: the client validates its archetype_presets + loc_archetype copies. The
-			// login server is their authority (char-select is pre-world); it answers UNCHANGED or the fresh bytes.
-			respond<cache_sync_request>(client, received, "cache_sync_request",
-			                            [&](const auto& request) { return services.cache.handle(request); });
-			break;
-		case message_id::account_create_request:
-			respond<account_create_request>(client, received, "account_create_request",
-			                                [&](const auto& request)
-			                                {
-				                                account_create_response response;
-				                                response.result = services.accounts.create(request);
-				                                return response;
-			                                });
-			break;
-		case message_id::login_request:
-			respond<login_request>(client, received, "login_request",
-			                       [&](const auto& request) { return services.accounts.login(request); });
-			break;
-		case message_id::character_create_request:
-			respond<character_create_request>(client, received, "character_create_request",
-			                                  [&](const auto& request)
-			                                  { return services.accounts.create_character(request); });
-			break;
-		case message_id::change_password_request:
-			respond<change_password_request>(client, received, "change_password_request",
-			                                 [&](const auto& request)
-			                                 { return services.accounts.change_password(request); });
-			break;
-		case message_id::delete_character_request:
-		{
-			// ASYNCHRONOUS: nothing is answered here - service_delete_requests queues the verdict, so no other
-			// client waits behind this one (it used to wait 4.03 s - dev-changelog.md).
-			const auto request = delete_character_request::deserialize(received);
-			if (!request.has_value())
+			if (!cache_looks_unseeded(cache.total_bytes()))
 			{
-				log::warning("malformed delete_character_request - ignored");
+				return;
+			}
+			log::warning("cache: char-select cache holds only {} byte(s) across {} entr(y/ies) - world.db looks "
+			             "unseeded (a cold start that read it before the world server wrote its content). It is "
+			             "rechecked every {:.0f}s and recovers on its own; clients keep their built-ins until then",
+			             cache.total_bytes(), cache.entry_count(),
+			             hb::shared::net::cache_recheck_interval_seconds);
+		}
+
+		void dispatch(std::uint64_t client_id, hb::shared::net::connection& client,
+		                     const hb::shared::net::message& received, login_services& services, login_world_work& work,
+		                     unix_time::unix_millis now)
+		{
+			using namespace hb::shared::net;
+
+			const auto id = peek_message_id(received);
+			if (!id.has_value())
+			{
+				return;
+			}
+			if (is_interserver_message(*id))
+			{
+				// the login <-> world block never arrives on a client connection: refused before any case can read it
+				log::warning("login: refused inter-server message 0x{:04x} on a client connection",
+				             static_cast<std::uint16_t>(*id));
+				return;
+			}
+			switch (*id)
+			{
+			case message_id::cache_sync_request:
+				// char-select cache phase: the client validates its archetype_presets + loc_archetype copies. The
+				// login server is their authority (char-select is pre-world); it answers UNCHANGED or the fresh bytes.
+				respond<cache_sync_request>(client, received, "cache_sync_request",
+				                            [&](const auto& request) { return services.cache.handle(request); });
+				break;
+			case message_id::account_create_request:
+				respond<account_create_request>(client, received, "account_create_request",
+				                                [&](const auto& request)
+				                                {
+					                                account_create_response response;
+					                                response.result = services.accounts.create(request);
+					                                return response;
+				                                });
+				break;
+			case message_id::login_request:
+				respond<login_request>(client, received, "login_request",
+				                       [&](const auto& request) { return services.accounts.login(request); });
+				break;
+			case message_id::character_create_request:
+				respond<character_create_request>(client, received, "character_create_request",
+				                                  [&](const auto& request)
+				                                  { return services.accounts.create_character(request); });
+				break;
+			case message_id::change_password_request:
+				respond<change_password_request>(client, received, "change_password_request",
+				                                 [&](const auto& request)
+				                                 { return services.accounts.change_password(request); });
+				break;
+			case message_id::delete_character_request:
+				// ASYNCHRONOUS: nothing is answered here - service_delete_requests queues the verdict, so no other
+				// client waits behind this one (it used to wait 4.03 s - dev-changelog.md).
+				route_async_request<delete_character_request>(received, "delete_character_request",
+				                                              [&](const auto& request)
+				                                              {
+					                                              begin_delete_character(client_id, client, services, work,
+					                                                                     now, request);
+				                                              });
+				break;
+			case message_id::enter_game_request:
+				// ASYNCHRONOUS, same reason and the same mechanism: service_enter_game_requests answers it.
+				route_async_request<enter_game_request>(received, "enter_game_request",
+				                                        [&](const auto& request)
+				                                        { begin_enter_game(client_id, client, services, work, now, request); });
+				break;
+			default:
+				log::warning("unhandled message id 0x{:04x}", static_cast<std::uint16_t>(*id));
 				break;
 			}
-			begin_delete_character(client_id, client, services, work, now, *request);
-			break;
 		}
-		case message_id::enter_game_request:
-		{
-			// ASYNCHRONOUS, same reason and the same mechanism: service_enter_game_requests answers it.
-			const auto request = enter_game_request::deserialize(received);
-			if (!request.has_value())
-			{
-				log::warning("malformed enter_game_request - ignored");
-				break;
-			}
-			begin_enter_game(client_id, client, services, work, now, *request);
-			break;
-		}
-		default:
-			log::warning("unhandled message id 0x{:04x}", static_cast<std::uint16_t>(*id));
-			break;
-		}
-	}
+
+	} // namespace
 
 	int run(int argc, char** argv)
 	{
@@ -680,8 +698,8 @@ namespace hb::server::login
 		const auto max_connections = config.at("max_connections").get<std::size_t>();
 		const std::filesystem::path assets_dir = config.value("assets_dir", std::string("."));
 
-		// player.db's own authority; the world server is also an authority for this file, but Schemata's
-		// BEGIN IMMEDIATE around ensure_schema makes a concurrent cold start of both processes safe.
+		// player.db's own authority; the world server is another for this file, but Schemata's BEGIN IMMEDIATE around
+		// ensure_schema makes a concurrent cold start safe (decisions/server-data.md).
 		hb::shared::db::database player;
 		if (!player.open(config.at("databases").at("player").get<std::string>(),
 		                 hb::shared::db::schema_kind::player,

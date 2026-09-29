@@ -57,3 +57,36 @@ _Moved from `character_sheet_dialog.cpp` comments by the 2026-09-28 short-commen
   removed; the button pulses instead - a gentle additive breathe that redraws the button's OWN art
   additively (not a flat rect), so the glow is exactly its shape and size. `m_points_pulse` is a 0..1
   triangle driven in `update()`.
+
+## the portrait compositor's equipment overlay (2026-09-28 sweep of `portrait.cpp/h`)
+
+- **An equip frame reuses the SAME head-scaling as the base layers, via an ADJUSTED pivot.** The on-doll
+  equip anchor table and reference point (`item_ui_constants.h`, `doll_anchor_offset`) are the one source
+  shared with the Character sheet doll; an equip frame's on-figure position is that per-slot offset plus the
+  frame's own pivot. Running it through the same head-reference scaling as the base body/underwear/hair
+  layers lands the piece on the portrait exactly as it sits on the doll, because the head reference cancels
+  out in the body-relative math - the portrait never needs its own copy of the placement rule.
+- **Composited at a per-slot anchor shared with the Character paper-doll**, so an equipped piece sits on the
+  portrait exactly as it sits on the doll, scaled to the head.
+- **Clipped to the DISC, not the rect**, so the figure's shoulders never spill into the metal ring or square
+  off at the bottom - it is what makes the portrait read as a proper round avatar rather than a cropped
+  rectangle.
+- **Head-crop draw order: armor, then the cape OVER it.** The cape art bakes a body-shaped hole, so drawing
+  the whole cape on top of the armor reads correctly - the clasps land over the armor and the figure shows
+  through the cutout. There is no hand slot in the head crop, so nothing needs to sit over the cape there;
+  lower-body pieces (legs, feet) fall below the head crop and simply clip away.
+
+## rationale filed from server code (2026-09-28, server batch G2)
+
+_Moved verbatim (condensed) from `world_runtime.cpp`'s `handle_equip`/`handle_unequip` comments by the
+2026-09-28 short-comments sweep._
+
+- **Sex gate is an authority backstop.** A sex-locked garment (e.g. the female-only Skirt) cannot be worn
+  by the other sex; the client already blocks this up front (the flag rides the item cache), so this gate
+  exists purely as the anti-cheat backstop, the same role the broken-item gate plays (`item-data-model.md`).
+- **A displaced piece returns to the bag at its PRESERVED slot, and this used to be the top-left-dump
+  bug.** Equipping only ever flips `location` - the item's `pos_x/pos_y/pos_z` still hold the bag
+  coordinates it had before it was worn - so freeing a slot for a two-hand/one-hand conflict must flip
+  `location` back and leave the coordinates untouched. Rewriting the coordinates here is what used to dump
+  a displaced piece to the bag's top-left corner. `handle_unequip` follows the identical rule for the same
+  reason: the bag coordinates survived the whole time the item was worn.

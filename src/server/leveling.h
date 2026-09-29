@@ -8,9 +8,8 @@
 namespace hb::server
 {
 
-	// Tunable leveling settings (worldserver.json "experience" block): a smooth power curve, bracket(L) =
-	// round(base * L^exponent * curve_factor), with gained_factor scaling the reward per kill separately.
-	// `base` is a placeholder pending calibration; see working/reference/historical/docs/plans/leveling-and-experience.md.
+	// Leveling (worldserver.json "experience"): bracket(L) = base * L^exponent * curve_factor; gained_factor scales
+	// kill rewards. `base` is a placeholder (working/reference/historical/docs/plans/leveling-and-experience.md).
 	struct leveling_config
 	{
 		int max_level = 160;
@@ -18,7 +17,7 @@ namespace hb::server
 		double base = 100.0;         // bracket(1): the level 1->2 requirement
 		double exponent = 0.78;      // curve steepness; ~0.78 puts level 19->20 at ~1000 (solved from the anchors)
 		double curve_factor = 1.0;   // scales the requirement (the limit), baked into the table
-		double gained_factor = 1.0; // scales the reward per kill; 1.0 = neutral (per-creature exp is stat-derived in world.db)
+		double gained_factor = 1.0; // scales the reward per kill; 1.0 = neutral (creature exp is stat-derived)
 	};
 
 	[[nodiscard]] leveling_config parse_leveling_config(const nlohmann::json& experience);

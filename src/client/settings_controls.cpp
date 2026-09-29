@@ -7,73 +7,53 @@
 #include "shared/util/log.h"
 
 #include <algorithm>
-#include <array>
 #include <chrono>
-#include <cstdio>
 #include <ctime>
+#include <format>
 #include <string>
 #include <utility>
 
 namespace hb::client
 {
-	namespace
+
+	int settings_control_bank::visible_rows_for(settings_catalog::setting_id which)
 	{
-
-		using settings_catalog::apply_flags;
-		using settings_catalog::has_flag;
-		using settings_catalog::kind;
-		using settings_catalog::setting_id;
-		using settings_catalog::setting_value;
-
-		// How many options a long dropdown shows before it scrolls. This is a per-control presentation detail
-		// with no home on a catalog row (which declares WHAT a setting is, not how tall its open list draws),
-		// so it lives here - one place both surfaces get the same list heights from.
-		constexpr int long_list_rows = 8;    // the detected-resolution, refresh-rate and FPS lists
+		// one place both surfaces take their list heights from (a catalog row says WHAT, not how tall)
+		constexpr int long_list_rows = 8;     // the detected-resolution, refresh-rate and FPS lists
 		constexpr int ui_scale_list_rows = 5; // the scale presets: a short list, kept compact
-
-		[[nodiscard]] int visible_rows_for(setting_id which)
+		using settings_catalog::setting_id;
+		switch (which)
 		{
-			switch (which)
-			{
-			case setting_id::resolution:
-			case setting_id::refresh_rate:
-			case setting_id::fps_readout:
-				return long_list_rows;
-			case setting_id::ui_scale:
-				return ui_scale_list_rows;
-			default:
-				return 0; // leave the control's own default (show them all, up to its cap)
-			}
+		case setting_id::resolution:
+		case setting_id::refresh_rate:
+		case setting_id::fps_readout:
+			return long_list_rows;
+		case setting_id::ui_scale:
+			return ui_scale_list_rows;
+		default:
+			return 0; // leave the control's own default (show them all, up to its cap)
 		}
+	}
 
-		// The 640x480 logical view is the floor a listed output size may not go below - a smaller stored size is
-		// not one either surface offers, so it is never folded into the detected list.
-		constexpr int min_listed_output_width = 640;
-		constexpr int min_listed_output_height = 480;
-		// the stored refresh rate meaning "leave the display at whatever rate it is running" (always option 0)
-		constexpr int unlimited_refresh_rate = 0;
-
-		// A slider carries a RANGE rather than a list of options; like the visible counts above it is control
-		// shape, not catalog data, and the constants themselves live with the setting they bound.
-		void apply_slider_range(setting_id which, slider& control)
+	void settings_control_bank::apply_slider_range(settings_catalog::setting_id which, slider& control)
+	{
+		using settings_catalog::setting_id;
+		switch (which)
 		{
-			switch (which)
-			{
-			case setting_id::bar_scale:
-				control.set_range(min_action_bar_scale, max_action_bar_scale, action_bar_scale_step);
-				break;
-			case setting_id::cursor_scale:
-				control.set_range(min_cursor_scale, max_cursor_scale, cursor_scale_step);
-				break;
-			default:
-				break;
-			}
+		case setting_id::bar_scale:
+			control.set_range(min_action_bar_scale, max_action_bar_scale, action_bar_scale_step);
+			break;
+		case setting_id::cursor_scale:
+			control.set_range(min_cursor_scale, max_cursor_scale, cursor_scale_step);
+			break;
+		default:
+			break;
 		}
-
-	} // namespace
+	}
 
 	void settings_control_bank::build(const settings_catalog::settings_bundle& values)
 	{
+		using settings_catalog::kind;
 		for (const settings_catalog::category which : settings_catalog::active_categories())
 		{
 			for (const settings_catalog::entry& def : settings_catalog::entries_of(which))
@@ -114,7 +94,7 @@ namespace hb::client
 		}
 	}
 
-	bound_setting settings_control_bank::find(setting_id which) const
+	bound_setting settings_control_bank::find(settings_catalog::setting_id which) const
 	{
 		const std::size_t index = static_cast<std::size_t>(which);
 		if (index >= m_slots.size())
@@ -132,7 +112,7 @@ namespace hb::client
 		{
 			bound_setting row = find(def.id);
 			row.def = &def;
-			if (def.control != kind::info && !row.has_control())
+			if (def.control != settings_catalog::kind::info && !row.has_control())
 			{
 				log::warning("settings: '{}' is declared but has no control bound - row skipped", def.label);
 				continue;
@@ -142,8 +122,9 @@ namespace hb::client
 		return rows;
 	}
 
-	setting_value control_value(const bound_setting& row)
+	settings_catalog::setting_value control_value(const bound_setting& row)
 	{
+		using settings_catalog::setting_value;
 		if (row.tog != nullptr)
 		{
 			return setting_value::from_bool(row.tog->value());
@@ -165,7 +146,7 @@ namespace hb::client
 		{
 			return;
 		}
-		const setting_value current = row.def->read(values);
+		const settings_catalog::setting_value current = row.def->read(values);
 		if (current.empty())
 		{
 			return; // nothing to show for it - leave the control where it is
@@ -190,7 +171,7 @@ namespace hb::client
 		{
 			return;
 		}
-		const setting_value current = control_value(row);
+		const settings_catalog::setting_value current = control_value(row);
 		if (current.empty())
 		{
 			return;
@@ -198,11 +179,12 @@ namespace hb::client
 		row.def->write(values, current);
 	}
 
-	void run_applies(screen_context& ctx, apply_flags flags)
+	void run_applies(screen_context& ctx, settings_catalog::apply_flags flags)
 	{
-		// The order is fixed and deliberate: re-make the window, re-bake the fonts it will draw with,
-		// re-apply the renderer, push the mixer - THEN save. A row carrying several flags therefore always
-		// applies before it persists, which is the order the hand-written helpers ran in.
+		// a fixed order - make the change real (window, fonts, renderer, mixer), THEN save - so a row with
+		// several flags always applies before it persists
+		using settings_catalog::apply_flags;
+		using settings_catalog::has_flag;
 		if (has_flag(flags, apply_flags::resize_window) && ctx.apply_display_settings)
 		{
 			ctx.apply_display_settings();
@@ -268,9 +250,11 @@ namespace hb::client
 
 	std::vector<std::pair<int, int>> detect_resolutions(const renderer& target, const graphics_settings& current)
 	{
+		// the 640x480 logical view is the floor: a smaller stored size is never folded into the list
+		constexpr int min_listed_output_width = 640;
+		constexpr int min_listed_output_height = 480;
 		std::vector<std::pair<int, int>> found = target.supported_resolutions();
-		// always include the CURRENT output so it stays selectable even if the adapter did not enumerate that
-		// exact size
+		// the CURRENT output stays selectable even when the adapter did not enumerate that exact size
 		const std::pair<int, int> now{current.output_width, current.output_height};
 		if (now.first >= min_listed_output_width && now.second >= min_listed_output_height &&
 		    std::find(found.begin(), found.end(), now) == found.end())
@@ -283,8 +267,8 @@ namespace hb::client
 
 	std::vector<int> detect_refresh_rates(const renderer& target)
 	{
-		// Entry 0 is ALWAYS the stored 0 = "Unlimited" (draw as fast as we can); the rest is whatever native
-		// rates the display reports.
+		// entry 0 is ALWAYS the stored 0 = "Unlimited" (leave the display at its rate); then the native rates
+		constexpr int unlimited_refresh_rate = 0;
 		std::vector<int> rates(1, unlimited_refresh_rate);
 		for (const int rate : target.supported_refresh_rates())
 		{
@@ -295,13 +279,14 @@ namespace hb::client
 
 	std::string local_time_string()
 	{
+		constexpr int tm_year_base = 1900; // std::tm counts years from 1900
+		constexpr int tm_month_base = 1;   // and months from 0
 		const std::time_t now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
 		std::tm broken{};
 		localtime_s(&broken, &now);
-		std::array<char, 32> buffer{};
-		std::snprintf(buffer.data(), buffer.size(), "%04d-%02d-%02d  %02d:%02d:%02d", broken.tm_year + 1900,
-		              broken.tm_mon + 1, broken.tm_mday, broken.tm_hour, broken.tm_min, broken.tm_sec);
-		return buffer.data();
+		return std::format("{:04}-{:02}-{:02}  {:02}:{:02}:{:02}", broken.tm_year + tm_year_base,
+		                   broken.tm_mon + tm_month_base, broken.tm_mday, broken.tm_hour, broken.tm_min,
+		                   broken.tm_sec);
 	}
 
 } // namespace hb::client

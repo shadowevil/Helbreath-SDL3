@@ -8,9 +8,8 @@
 namespace hb::server
 {
 
-	// A base item definition (world.db items + localization), addressed by its own id and referenced by every
-	// owned instance (player.db player_items) via item_id. display_id points at the client's display catalog
-	// and is never server-validated - purely visual. Loaded once at boot, read-only.
+	// A base item definition (world.db items + localization), referenced by owned instances (player_items) via
+	// item_id. display_id points at the client's display catalog and is never server-validated. Loaded once at boot.
 	struct item_definition
 	{
 		int id = 0;

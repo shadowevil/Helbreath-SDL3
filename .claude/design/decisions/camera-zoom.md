@@ -43,3 +43,9 @@ camera only for now (server streaming unchanged).
 - Verified by screenshot across the quarter steps (1.0 / 1.25 / 1.5 / 2.0: progressively more world,
   player centered, sharp, no seams, UI/HUD fixed size); adversarial review clean. Mouse click-to-move
   while zoomed needs a live click to confirm (the headless harness injects logical coords).
+- **The zoom resize is the ONLY thing that re-seats the camera's anchor** (2026-09-28 sweep of `camera.h`):
+  `apply_camera_zoom` grows the world target to `round(640*zoom) x round(480*zoom)` and the anchor to
+  `round(320*zoom) x round(248*zoom)`, and scales render radii by the zoom - everything else about the
+  transform (origin/subpixel/to_screen/to_world) derives purely from the viewport and anchor plus the
+  world-pixel center, so it stays strictly 1:1 and untouched by anything but this toggle. See
+  [`camera.md`](camera.md) for the general transform this sits on top of.

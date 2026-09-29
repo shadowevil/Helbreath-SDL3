@@ -5,12 +5,15 @@
 #include "settings_controls.h" // the shared control bank: one control per catalog row, bound to the config
 #include "sound_settings.h"    // sound_channel_count (the per-channel volume/mute control arrays)
 #include "ui_controls.h"
+#include "ui_effects.h"
 
 #include "shared/util/claude_testing.h"
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -22,21 +25,8 @@ namespace hb::client
 	class particle_system;
 	class texture;
 
-	// A full-screen front-end Settings page (reached from the main menu) holding every setting the in-game
-	// Settings window carries - Graphics, Game, System read-outs, and a dev-only Debug group - over the
-	// widescreen castle-wall backdrop. A left category list selects which group fills the wide right panel.
-	// Controls live-apply and persist exactly like the in-game window.
-	//
-	// The controls themselves come from the shared bank (settings_controls.h): one per catalog row, seeded
-	// and written back through the row's OWN read/write pair, so this screen no longer carries a member per
-	// setting, a switch to find it, or a handler that knows which field it means. What stays here is LAYOUT -
-	// this page's wide two-column rows, its section bands, its inline "Preview" buttons - plus the Sound
-	// rows, which are generated per channel rather than catalog-declared.
-	//
-	// The one real behavioural difference from the in-game window: a display change applies HERE THE MOMENT
-	// IT IS PICKED (commit_display), where the in-game window stages the same rows behind an Apply button and
-	// a keep-or-revert confirm. That is surface POLICY, not a property of the setting, which is why the
-	// catalog carries no staging flag - this surface simply never holds a staged set.
+	// The front-end Settings page: the in-game window's settings laid out as a category list and a wide panel,
+	// controls from the shared bank. A display change applies the moment it is picked (this surface's policy).
 	class settings_screen final : public screen
 	{
 	public:
@@ -48,19 +38,15 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 		[[nodiscard]] std::vector<agent_widget> agent_widgets() override;
 #endif
-		// fill the window so the page uses the full widescreen width; all horizontal placement anchors to
-		// renderer::ui_width() (4:3 stays 640-centred), per the window-resolution UI rules.
+		// fill the window: every horizontal placement anchors to renderer::ui_width() (4:3 stays 640-centred)
 		[[nodiscard]] bool fills_ui() const override { return true; }
 
 	private:
-		// The category set is the CATALOG's, not a private list - that private list is precisely how this
-		// screen came to be missing rows the in-game window had. See settings_catalog.h.
+		// the CATALOG's category set, not a private list (settings_catalog.h)
 		using category = settings_catalog::category;
 
-		// One row as THIS PAGE lays it out: the resolved label plus exactly one control, or a System read-out
-		// (a live value with no control at all). `def` is the catalog row it stands for and the control
-		// pointers are the bank's; both are null/absent for the generated Sound rows, whose controls are this
-		// screen's own members and whose labels are runtime lookups.
+		// One row as THIS PAGE lays it out: the resolved label plus exactly one control, or a System read-out.
+		// A generated Sound row has no `def`; its controls are this screen's own members.
 		struct setting_row
 		{
 			const settings_catalog::entry* def = nullptr;
@@ -68,13 +54,10 @@ namespace hb::client
 			toggle* tog = nullptr;
 			dropdown* drop = nullptr;
 			slider* sld = nullptr;
-			bool has_preview = false;   // draw a small "Preview" button after the control (the scale rows)
-			// an optional inline mute checkbox drawn at the row's LEFT, before the label (the sound rows:
-			// [mute] [label] [slider]). The checkbox renders its own bare box in the label column, so the
-			// label needs no extra indent of its own.
+			bool has_preview = false; // draw a small "Preview" button beside the control (the scale rows)
+			// the sound rows' on/off tick, drawn at the row's right edge after the slider
 			toggle* mute = nullptr;
-			// lang.json id of the heading this row opens, or empty to continue the previous group. Sound's
-			// generated rows carry none - they are one group.
+			// lang.json id of the heading this row opens, or empty to continue the previous group
 			std::string_view section;
 			// lang.json id of the row's hover hint, or empty for no hint (System's self-explanatory read-outs)
 			std::string_view hint;
@@ -88,105 +71,201 @@ namespace hb::client
 			}
 		};
 
-		// The selected category's rows, in catalog order, each paired with the bank's control. Sound is
-		// generated per channel (its labels are runtime lang lookups, so they cannot live in the table).
-		[[nodiscard]] std::vector<setting_row> category_rows(category cat);
-		// The live settings a binding reads and writes through, plus the display lists the resolution and
-		// refresh-rate rows are built from (this screen owns those two lists).
-		[[nodiscard]] settings_catalog::settings_bundle values() const;
+		static constexpr color background_color{0, 0, 0, 255};
+		static constexpr int view_width = 640;
+		static constexpr int view_height = 480;
+		static constexpr float round_to_nearest = 0.5f;
+		static constexpr std::uint8_t scrim_opacity = 150; // a dim veil so the panels read over the busy backdrop
+		static constexpr color scrim_color{6, 8, 12, scrim_opacity};
+		static constexpr int no_sound_channel = -1;
 
-		// Positions each control row inside `area` as a stack (label left, control right), inserting a heading
-		// band wherever the section changes. Called before both render and event handling so the hit rects match
-		// the drawn art; it also resolves which label the cursor rests on, for the hover hint.
-		void layout_rows(const rect& area, const std::vector<setting_row>& rows);
-		void render_rows(renderer& target, const rect& area, const std::vector<setting_row>& rows);
-		void render_popups(renderer& target, const std::vector<setting_row>& rows);
-		// the hover hint for the label under the cursor, drawn last so it sits above the panel and any open list
-		void render_hint(renderer& target);
-		// Routes an event to the rows' controls (an open dropdown first, exclusively), applying + persisting any
-		// change. Returns whether a control consumed it.
-		bool route_rows(const event& incoming, const std::vector<setting_row>& rows);
-		[[nodiscard]] bool any_popup_open(const std::vector<setting_row>& rows) const;
-		void apply_change(const setting_row& row); // push a changed control's value into settings + persist
-		// The four display rows apply TOGETHER and IMMEDIATELY - no staging, no keep-or-revert confirm (that
-		// is the in-game window's policy; see the class comment). A display mode is a (size, mode, aspect,
-		// rate) pick, so committing one without the others would ask the display for a combination the player
-		// never chose.
-		void commit_display();
+		// Chrome bands within the 480-tall UI view (horizontal placement anchors to ui_width()).
+		static constexpr int title_y = 20;
+		static constexpr int content_top = 74;
+		static constexpr int content_bottom = 428;
+		static constexpr int side_margin = 28;
+		static constexpr int panel_gap = 14;  // between the nav list and the panel
+		static constexpr int sidebar_w = 150; // the nav column width
+		static constexpr int sidebar_item_gap = 2;
+		static constexpr int sidebar_edge_w = 3;       // the gold edge on the selected entry
+		static constexpr int sidebar_text_inset = 12;
+		static constexpr color sidebar_selected_fill{60, 52, 40, 220};
+		static constexpr color sidebar_fill{24, 22, 28, 170};
+		static constexpr color sidebar_edge{50, 46, 54, 180};
+		static constexpr int back_button_gap = 16; // below the content band
+#ifdef DEF_CLAUDE_TESTING
+		static constexpr int emoji_probe_gap = 8; // spacing inside the dev-only emoji/icon probe strip
+		// a SAMPLE of the authored emoji (the whole set buried the panel); the heading reports the full count
+		static constexpr std::size_t emoji_probe_sample_count = 8;
+		static constexpr std::string_view emoji_probe_heading = "colour emoji ({})";
+		static constexpr std::string_view icon_probe_heading = "icons";
+		static constexpr std::array<std::string_view, 3> widget_id_layout_prefixes{"row_", "hint_", "tab_"};
+#endif
+
+		// Rows inside the panel (sized so a 10-row category fits comfortably).
+		static constexpr int row_h = 26;
+		static constexpr int control_h = 20;
+		static constexpr int row_pad = 6; // padding inside a panel before the first row
+		// This page's section bands, LOOSER than the in-game window's (its rows are shorter); matching them
+		// would move every row on one page or the other, so each keeps its own.
+		static constexpr section_metrics screen_sections{.heading_h = 26, .gap_above = 20, .rule_gap = 4, .indent = 14};
+		static constexpr int panel_inset = 18;        // panel border -> content inset
+		static constexpr int label_col_frac_num = 9;  // label column = 9/20 of the panel inner width
+		static constexpr int label_col_frac_den = 20;
+		static constexpr int control_max_w = 188;
+		static constexpr int preview_btn_gap = 8;     // between a scale control and its inline "Preview" button
+
+		// The sound rows: 0..100% in 5% steps (volume_fraction / volume_percent live in sound_settings.h).
+		static constexpr float volume_slider_min = 0.0f;
+		static constexpr float volume_slider_max = 1.0f;
+		static constexpr float volume_slider_step = 0.05f;
+		// per-channel label ids and hover hints (lang.json), indexed by sound_channel; generated, not catalogued
+		static constexpr std::array<std::string_view, sound_channel_count> channel_label_ids = {
+			"settings.sound_ambiance", "settings.sound_effect", "settings.sound_music", "settings.sound_ui"};
+		static constexpr std::array<std::string_view, sound_channel_count> channel_hint_ids = {
+			"settings.hint_sound_ambiance", "settings.hint_sound_effect", "settings.hint_sound_music",
+			"settings.hint_sound_ui"};
+		// between the inline on/off tick and the slider (matches the toggle's own label gap)
+		static constexpr int checkbox_label_gap = 8;
+
+		// The wall lanterns, in SOURCE-IMAGE pixels of the 1920x1080 settings art, followed through the cover
+		// fit (estimated from the art).
+		static constexpr std::array<backdrop_flame, 3> lanterns{{
+			{300, 220, 0.0},
+			{1090, 430, 1.7},
+			{1300, 470, 3.1},
+		}};
+		static constexpr int glow_texture_size = 128;
+		static constexpr backdrop_flame_style lantern_style{
+			.tint = color{255, 240, 180, 255}, .min_intensity = 0.35, .max_intensity = 0.7, .image_radius = 210.0};
+
+		// This page's dust at the 640x480 reference; build_effects scales it to the output.
+		static constexpr float dust_count_at_view = 40.0f;
+		static constexpr float dust_drift_x = -34.0f;
+		static constexpr float dust_swirl_amplitude = 12.0f;
+		static constexpr float dust_swirl_frequency = 0.014f;
+		static constexpr float dust_size_min = 1.1f;
+		static constexpr float dust_size_max = 2.8f;
+		static constexpr float dust_edge_fade = 70.0f;
+		static constexpr float dust_trail_spacing = 2.5f;
+
+		// The scale preview: a sample dialog at the in-game windows' footprint, the action bar, two track bars.
+		static constexpr int preview_dialog_w = 340;
+		static constexpr int preview_dialog_h = 260;
+		static constexpr int preview_dialog_cy = 242; // centred between the track-bar strip and the action bar
+		static constexpr int preview_sample_rows = 3;
+		static constexpr int preview_sample_top = 64;   // the first sample row below the dialog's top
+		static constexpr int preview_sample_pitch = 34;
+		static constexpr int preview_sample_label_x = 28;
+		static constexpr int preview_sample_field_x = 200;
+		static constexpr int preview_sample_field_lift = 3; // the field box sits this far above its text row
+		static constexpr int preview_sample_field_w = 130;
+		static constexpr int preview_sample_field_h = 20;
+		static constexpr color preview_sample_field_fill{30, 28, 34, 235};
+		static constexpr int hud_authored_width = 640;  // the HUD art's native width (the fallback when absent)
+		static constexpr int hud_authored_height = 82;
+		static constexpr int hud_portrait_x = 29;      // the inset pieces' HUD-local positions
+		static constexpr int hud_portrait_y = 12;
+		static constexpr int hud_status_x = 257;
+		static constexpr int hud_status_y = 21;
+		static constexpr int preview_bar_label_gap = 2;
+		static constexpr int preview_track_label_w = 122;
+		static constexpr int preview_track_w = 210;
+		static constexpr int preview_track_gap = 40;
+		static constexpr int preview_track_y_offset = 28; // below title_y
+		static constexpr int preview_strip_y_offset = 22; // the dim strip behind the track bars, below title_y
+		static constexpr int preview_strip_padding = 12;
+		static constexpr color preview_strip_color{14, 16, 22, 210};
+		static constexpr int preview_done_y_offset = 2;
+		static constexpr int preview_bar_track = 0; // preview_slider_rect's index for each track bar
+		static constexpr int preview_ui_track = 1;
+
+		// The four display rows apply TOGETHER and IMMEDIATELY: a display mode is a (size, mode, aspect, rate)
+		// pick, and landing one alone would ask for a combination the player never chose.
 		static constexpr auto display_ids = std::to_array<settings_catalog::setting_id>(
 			{settings_catalog::setting_id::resolution, settings_catalog::setting_id::window_mode,
 		     settings_catalog::setting_id::aspect_ratio, settings_catalog::setting_id::refresh_rate});
-		[[nodiscard]] static bool is_display_row(settings_catalog::setting_id which);
-		// the current pick of one of the dropdowns, for the two rows whose availability follows another's
+
+		// Rows: the selected category's, in catalog order with the bank's controls (Sound generated per channel).
+		[[nodiscard]] std::vector<setting_row> category_rows(category cat);
+		// the live settings a binding reads and writes, plus this screen's two display lists
+		[[nodiscard]] settings_catalog::settings_bundle values() const;
+		// the current pick of a dropdown, for the rows whose availability follows another's
 		[[nodiscard]] int selection_of(settings_catalog::setting_id which) const;
-		// Re-seed one settings row from the live config after the PREVIEW's track bar moved that field, then run
-		// the row's declared applies. The cross-control link between the preview and the scale rows: by id, so
-		// the preview never holds a pointer to a control it does not own.
+		[[nodiscard]] static bool is_display_row(settings_catalog::setting_id which);
+		[[nodiscard]] int sound_channel_of(const setting_row& row) const; // no_sound_channel if none
+		[[nodiscard]] std::string info_value(settings_catalog::setting_id which) const; // a System read-out
+
+		// Changes: push a control's value into the settings, then run its applies and persist.
+		void apply_change(const setting_row& row);
+		void apply_sound_change(const setting_row& row);
+		void commit_display();
+		// re-seed a row from the live config after the PREVIEW moved that field, then run its applies
 		void sync_preview_row(settings_catalog::setting_id which);
-		// the sound channel a row's control belongs to (an index into the m_channel_* arrays), or -1
-		[[nodiscard]] int sound_channel_of(const setting_row& row) const;
 
-		void layout_current(); // position the selected category's controls (before render + events)
+		// Layout, run before both render and events so the hit rects match the art; it also resolves the hint.
+		void layout_current();
+		void layout_rows(const rect& area, const std::vector<setting_row>& rows);
+		[[nodiscard]] static int rows_height(const std::vector<setting_row>& rows); // the scroll extent
+		[[nodiscard]] rect panel_inner_rect() const; // the panel minus its border inset, scrollbar included
+
+		// Rendering.
 		void render_content(renderer& target);
-		// The stacked height of a category's rows including its section heading bands - the scroll extent.
-		[[nodiscard]] static int rows_height(const std::vector<setting_row>& rows);
-		// The panel's inner content rect (the panel minus its border inset), before the scrollbar is taken out.
-		[[nodiscard]] rect panel_inner_rect() const;
+		void render_rows(renderer& target, const rect& area, const std::vector<setting_row>& rows);
+		void render_popups(renderer& target, const std::vector<setting_row>& rows);
+		void render_hint(renderer& target); // last, above the panel and any open list
 
-		// chrome geometry within the centred 4:3 UI band (anchored to ui_width())
+		// Events: an open dropdown first, exclusively; returns whether a control consumed it.
+		bool route_rows(const event& incoming, const std::vector<setting_row>& rows);
+		[[nodiscard]] bool any_popup_open(const std::vector<setting_row>& rows) const;
+		void handle_preview_event(const event& incoming);
+		void go_back();
+
+		// Chrome geometry within the centred 4:3 UI band (anchored to ui_width()).
 		[[nodiscard]] rect back_button_rect() const;
 		[[nodiscard]] rect sidebar_item_rect(std::size_t index) const;
-		[[nodiscard]] bool graphics_selected() const { return m_selected == category::graphics; }
 		[[nodiscard]] rect panel_rect() const; // the wide right panel holding the selected category's rows
-		// the small "Preview" button drawn just after a scale row's control (from the control's laid-out bounds)
-		[[nodiscard]] rect preview_btn_rect(const setting_row& row) const;
+		[[nodiscard]] rect preview_btn_rect(const setting_row& row) const; // left of a scale row's control
 
-		// The full-screen action-bar / UI-scale PREVIEW: opened by a row's Preview button, it shows the action
-		// bar and a sample dialog at their CURRENT scales over the dimmed scene - exactly the size they appear
-		// in-game - so the scale can be gauged. Two track bars adjust them live (setting the scale and syncing
-		// the settings-page slider / dropdown). m_preview_mode toggles this view; Done / Escape returns.
-		[[nodiscard]] rect preview_bar_rect() const;        // the action bar, full-window, at action_bar_scale
-		[[nodiscard]] rect preview_dialog_rect() const;     // the sample dialog, full-window, at ui_scale
-		[[nodiscard]] rect preview_done_rect() const;       // the Done button that closes the preview
-		[[nodiscard]] rect preview_slider_rect(int index) const; // 0 = action-bar track bar, 1 = UI-scale track bar
+		// The full-screen scale PREVIEW: the action bar and a sample dialog at their CURRENT in-game scales, with
+		// two live track bars; Done / Escape returns.
+		[[nodiscard]] rect preview_bar_rect() const;
+		[[nodiscard]] rect preview_done_rect() const;
+		[[nodiscard]] rect preview_slider_rect(int index) const; // preview_bar_track or preview_ui_track
 		void render_preview(renderer& target);
 
-#ifdef DEF_CLAUDE_TESTING
-		// Draws the whole baked COLOUR emoji set (emoji_store::baked_codepoints, authored in
-		// general.hba: data/emoji.json) in the empty space under the category nav, with the monochrome
-		// icon set beside it. A colour atlas can only be checked by LOOKING at it - a wrong channel
-		// order, a lost premultiply or a stale bake density all still produce a texture, just the wrong
-		// one - and this is the cheapest place in the client to look. The set runs to dozens of glyphs,
-		// so it draws wrapped at the shipped size and the per-size rows sample only its head.
-		// Only on the Debug category, and only ever in a testing build.
-		void render_emoji_probe(renderer& target);
-#endif
-
-		void go_back();
 		void build_effects(int out_w, int out_h);
 
+#ifdef DEF_CLAUDE_TESTING
+		// The baked colour emoji and the icon set, drawn under the Debug nav: a colour atlas can only be
+		// checked by LOOKING at it. Testing builds only.
+		void render_emoji_probe(renderer& target);
+		// a row's widget id: the last segment of its lang id, less a layout prefix ("settings.row_ui_scale" ->
+		// "ui_scale"); renaming a lang key renames the widget id
+		[[nodiscard]] static std::string widget_id_from_lang_id(std::string_view lang_id);
+		// whether a laid-out control is inside the scroll viewport at all (a scrolled-away row is left out)
+		[[nodiscard]] static bool intersects(const rect& a, const rect& b);
+#endif
+
 		category m_selected = category::graphics;
-		// the panel scrolls: Graphics already overflows the panel, and a category is free to grow past it.
-		// The shared scroll_view supplies the clip, the wheel/drag handling and the scrollbar art.
+		// the panel scrolls (Graphics already overflows); scroll_view supplies the clip, input and scrollbar
 		scroll_view m_scroll;
 		double m_elapsed = 0.0;
+
 		bool m_preview_mode = false; // showing the full-screen scale preview instead of the settings controls
 		slider m_preview_bar;        // the action-bar-size track bar shown in the preview
 		slider m_preview_ui;         // the UI-scale track bar shown in the preview
 		int m_done_hover = 0;
 
-		// every catalog row's control, built and seeded from the config in the constructor (the in-game
-		// window holds its own bank of the same rows)
+		// every catalog row's control, built and seeded from the config in the constructor
 		settings_control_bank m_controls;
-		// the display's detected resolutions (width,height) backing the resolution row, and the values behind
-		// the refresh-rate row's options in the same order (entry 0 = 0 = "Unlimited"). Both built once, in
-		// the constructor, BEFORE the controls - a row's option text and initial pick come from them.
+		// the detected resolutions and the refresh-rate row's values (entry 0 = "Unlimited"), built BEFORE
+		// the controls since a row's options and initial pick come from them
 		std::vector<std::pair<int, int>> m_resolutions;
 		std::vector<int> m_refresh_rates;
 
-		// sound: a volume slider + mute checkbox per row (master's mute is the global gate; the four
-		// channel mutes are indexed by sound_channel) - mirrors the in-game Settings window's Sound tab.
-		// Generated per channel rather than catalog-declared, so unlike every other row these stay ours.
+		// sound: a volume slider and an on/off tick per row (master's tick is the global gate), generated per
+		// channel rather than catalogued, so unlike every other row these stay ours
 		slider m_master_volume;
 		toggle m_master_enabled;
 		std::array<slider, sound_channel_count> m_channel_volume;
@@ -198,8 +277,7 @@ namespace hb::client
 		int m_fx_out_w = 0;
 		int m_fx_out_h = 0;
 		int m_back_hover = 0;
-		// The hint the cursor is currently over and how long it has rested there - resolved during layout
-		// (which runs before both render and events), timed in update, drawn by render_hint once it passes.
+		// the hint under the cursor and its dwell: resolved in layout, timed in update, drawn by render_hint
 		hover_dwell m_hover;
 	};
 

@@ -29,3 +29,41 @@ _Split out of `.claude/design/decisions.md` to keep the ledger lean; this is sti
   can come later if churn ever warrants. The client renders inventory-located items free-floating on the
   inventory panel by their display_id (the pack icon), at panel-relative pos_x/pos_y, scaled with the
   panel; the bag persists across map warps (the server does not re-send it on warp).
+
+## rationale filed from server code (2026-09-28, server batch G2)
+
+_Moved verbatim (condensed) from `world_runtime.cpp`'s `handle_world_enter` comments by the 2026-09-28
+short-comments sweep._
+
+- **Durability initializes once, at load, and is written back.** `current_durability` on an owned-item row
+  is uninitialised (NULL, the column default) until the item is first loaded at world entry; on that first
+  load it takes the definition's `max_durability` ONCE and is written back, so every later wear counts down
+  from a concrete number instead of re-rolling full on every login. Any other stored value is clamped into
+  `[0, max]`. Indestructible definitions (`max_durability` 0) stay `0/0`, and the client shows no durability
+  bar for those (`shop-dialog.md` phase 2a is the durability design this implements).
+- **A broken item is never worn, enforced at load, not just at the point of breaking** (user, 2026-09-08:
+  "The auto-unequip should be at system level because we don't want players walking around with broken
+  armor and still using them"). `wear_item` already force-unequips the instant durability reaches zero, so
+  no in-game wear path can produce a worn 0-durability item - but the DATABASE can: a row edited by hand, a
+  migration that lowered a definition's `max_durability` below what a character already wore, or a
+  character saved by a build older than the auto-unequip rule. `handle_world_enter` repairs this at load,
+  the one place data enters from outside the server's own control, so every reader downstream (defence, the
+  weapon pick, the worn overlay, the client's own bag) sees one consistent world in which a broken item
+  simply is not equipped, instead of each of them having to remember to ask. `player_defense` (a worn
+  armor's defense is 0 for anything not currently equipped) and `handle_attack`'s weapon-range pick (a
+  broken weapon swings as bare hand) are the other half of the same system rule - written explicitly rather
+  than left as something that merely happens to be unreachable today.
+
+## durability wear (server batch G3, 2026-09-28)
+
+_Moved verbatim (condensed) from `world_runtime.cpp`'s Armor Break / `apply_armor_wear` comments._
+
+- **Durability wear is never grazed, even from an area effect.** The partial-occupancy straddle test used
+  elsewhere does not apply: durability loss is a STATE CHANGE, not a quantity of damage, so a player split
+  across two tiles takes full wear on whichever side resolves it - the same distinction `ground_fields.md` 5
+  draws for field occupancy vs the beat graze (spell-resolution-mechanics.md's Armor Break section has the
+  percent-of-max arithmetic this floor protects).
+- **A percent-of-max durability outcome floors at 1 point whenever it landed and the percent is non-zero** -
+  a 25% bite off a 3-durability item must not round to 0 and make the spell look broken on the cheapest gear.
+- **`apply_armor_wear` collects the worn DESTRUCTIBLE defensive pieces (armor/clothing) and wears one at
+  random on a landed hit**, so a full set spreads its damage instead of one boot being ground to dust alone.

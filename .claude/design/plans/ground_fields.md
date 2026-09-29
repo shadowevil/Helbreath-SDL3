@@ -315,7 +315,7 @@ an unknown cast, so the damage number reads out immediately. No client change ne
 ## 9. Per-cell placement gates
 
 Applied to EACH cell, because a field straddles boundaries a single aim tile cannot: out of bounds ->
-skip; `!is_walkable` -> skip (**all four types**, diverging from 1999 which checked it for FIRE only,
+skip; `!is_passable` -> skip (movement's own predicate, refusing blocked AND water - `is_walkable` put fire on water; **all four types**, diverging from 1999 which checked it for FIRE only,
 which is why 1999 clouds hang inside buildings); `is_nodamage` -> skip; occupied by the same
 `field_group` -> replace; and a `max_field_cells` clamp (64) so a mis-authored 40x40 cannot flood the
 wire.

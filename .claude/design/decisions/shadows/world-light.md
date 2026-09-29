@@ -2,6 +2,12 @@
 
 _Split out of `.claude/design/decisions/shadows.md` to keep lookups cheap; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
 
+_Assessed 2026-09-28 at ~10.5 KB after the wave 2 batch 6b short-comments sweep added the finer day-arc
+geometry (noon peak, sundial tip path, wobble shape) alongside the settled decision. KEPT WHOLE: every
+addition is a measurement behind a number the settled decision above already names, not a new topic - a
+reader who wants "why does the shadow tip arc that way" needs both the decision and the measurement in one
+place._
+
 - **The world light: a map-anchored lamp drives every shadow at DRAW time (2026-07-03, user).** Shadows
   are cast from a single `light_source` (`src/client/light_source.h`): a point at a map-normalized
   ground position + altitude (the "giant lamp"). Each caster derives its OWN `shadow_projection`
@@ -70,3 +76,44 @@ _Moved from source comments by the 2026-09-28 short-comments sweep._
   layer's cost measurable: each lit effect runs its lightmap twice (spill into the multiply layer, core into
   this one), so a screen of bright effects multiplies the light draws; whether that costs frames is a
   measurement, not a guess.
+
+## more of the lamp geometry, filed from `light_source.h` (2026-09-28 sweep)
+
+- **The noon peak (6.0 map-widths) was raised from an earlier 2.4** because the low peak left a visible
+  sideways cast ("below the tree instead of under it"). 6.0 gives a stretch of ~0.12 at the far corner - a
+  tucked nub, shadows sitting under their casters everywhere at noon - and it also makes the height arc
+  READ: the sun falls from 6.0 at noon to ~2.6 by mid-morning/afternoon, so shadow length visibly tracks the
+  hour instead of looking locked near midday.
+- **The travel line runs SOUTH of the map, not through it, on purpose.** With the sun always somewhat south
+  of every caster, a shadow always keeps a northward (up-screen) component, so its tip sweeps a smooth
+  SUNDIAL ARC across the day - long west-and-slightly-north at morning, due-north at noon, mirrored east at
+  evening - instead of flattening and flipping left/right for casters that sit on the travel line (the
+  user's 2026-07-03 "shadow just stays flat" feedback, already recorded above). This also restores the
+  original rule that the light stays at the bottom, shadows falling away from the viewer.
+  The path additionally dips DEEPER south toward noon: with a constant offset the tip's northward reach
+  bottoms out at midday (a U-shaped tip path); deepening the south offset with the altitude arc instead
+  lifts the noon tip slightly ABOVE the morning/evening tips - a gentle upside-down-U arch (user 2026-07-03:
+  "upside down U shape, but don't make the arch too much"; ends ~0.29 of caster height, noon ~0.33).
+- **The wobble is two slow non-harmonic sines (radians/second), blended unevenly** - full periods of ~40s and
+  ~23s so the drift is felt, not watched, and never visibly repeats or steps.
+- **`project_from` (the per-caster ground projection) is public because it is the ONE projection rule every
+  light shares** - displacement per unit height = (caster - light) / altitude, with the stretch cap and fade
+  as a safety net the clamped day arc rarely reaches. Today only the celestial pair (sun/moon) calls it, with
+  map-scale positions; the local emitters that once called it with pixel-scale positions (a lamp post's
+  flame a head-height above its base, a lightning strike) were deleted with the rest of the bespoke lights
+  ([`plans/partial/lighting-rework-design.md`](../../plans/partial/lighting-rework-design.md) 1a). It stays
+  public so a local light rebuilt into the field bends and stretches by exactly the same geometry the sun
+  does.
+- **Stretch shaping is public for the same reason.** Today's look sits at ~0.75 length-per-height; shadows
+  keep full strength until double that, dissolve entirely by `max_stretch` (a low-sun cast ~3x the caster's
+  height), and the geometry is reined in at the cap so nothing smears across the whole screen. A LOCAL
+  emitter has to size its own shadow altitude against this same cap (landing it at the rim of its own pool,
+  or the pool's falloff and the shadow's dissolve would end at different distances); no such emitter exists
+  right now, but it stays public because the ones rebuilt into the field will need it back, unchanged.
+- **The raw cycle position (0.5 = noon, 0 = midnight) is read for the debug read-out from the light model
+  itself, never from the server clock the client relays.** Indoor maps pin the model to noon and
+  always-night maps to midnight while the server's clock keeps turning, so a read-out fed from the clock
+  would report dusk over a map standing at full midday. `time_strength()` alone cannot substitute either -
+  it is 0 through the whole night and 1 through the whole day, so it cannot tell morning from evening.
+- **Default-constructed = noon** (matches `light_default_time`), so a scene stands at midday until the
+  server clock's first push arrives, rather than starting in an arbitrary dark.

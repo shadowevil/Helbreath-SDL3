@@ -1,8 +1,8 @@
-# staged effects: a beginning, a middle that holds, and an end (section 10, with 10a-10f)
+# staged effects: a beginning, a middle that holds, and an end (section 10, with 10a-10g)
 
 _Split out of `.claude/design/effects.md` to keep lookups cheap. Section numbers are UNCHANGED, so an existing citation like ".claude/design/effects.md 10c" still resolves - here. Index: `.claude/design/effects.md`._
 
-_KEPT WHOLE on purpose (~14 KB). Sections 10a-10f build on each other (10d exists because of the
+_KEPT WHOLE on purpose (~17 KB after the wave-2 pass added 10g). Sections 10a-10g build on each other (10d exists because of the
 key collision described in 10c) and this is the file you read start-to-finish when authoring a
 staged or patterned effect, not one you consult for a single fact._
 
@@ -61,13 +61,15 @@ and says why.
 **One playback description, four consumers.** Retirement, the sprite draw, the shadow draw and the light
 pass each used to re-derive "how long does this run" and "which frame is it on" from their own
 arithmetic. That only agreed while a window was one linear pass - a looping stage would have made them
-disagree, drawing past the end or retiring mid-draw. They now all go through `layer_total_seconds`,
-`layer_frame_at` and `layer_light_fade` in `spell_player`. Do not re-derive playback anywhere else.
+disagree, drawing past the end or retiring mid-draw. They now all go through `layer_total_seconds`
+and `layer_frame_at` in `spell_player` (a third, `layer_light_fade`, this section used to name no longer
+exists - checked 2026-09-28). Do not re-derive playback anywhere else.
 
-Note the light envelope differs for a staged layer: an unstaged burst dims across its whole short life,
-while a staged one holds full brightness until its CLOSING stage and fades across that. Fading over the
-summed life would leave a 30-second fire at half light 15 seconds in, while its sprite is still drawing
-the burn frames at full strength.
+Light envelope (corrected 2026-09-28): the old `layer_light_fade` envelope - a staged layer holding full
+brightness until its CLOSING stage and fading across that, because fading over the summed life would leave a
+30-second fire at half light 15 seconds in while its sprite still draws the burn frames at full strength - is
+gone. The light's level now comes from the frame the draw picks (`light_emitter_for` at `layer_frame_at`), so
+the envelope falls out of the frames' own derived levels, and a held burn stays as bright as its own frames.
 
 ### 10a. One instance per tile
 
@@ -142,6 +144,9 @@ Both read the same `space` vocabulary. `spread.tiles` defaults `count` to the pa
 pattern covers itself without restating its own size, and it takes priority over the random `radius` /
 `width`+`height` shapes when both are authored.
 
+A `spread.tiles` pattern is deterministic - shot k always lands on entry k, so the footprint is learnable -
+and it resolves against the CAST direction, not each shot's own: a fan must stay a fan.
+
 One asymmetry to know: a beam layer takes the emitter offset on its TARGET end only. The caster end
 is where the caster stands, which no emitter pattern should move.
 
@@ -215,3 +220,29 @@ rock and its dust are one eruption, and only a matching even `jitter_ms` keeps t
 Note the two path keys are NOT one key, for the reason 10d exists: `spread.path_width` is a WIDTH in
 tiles on the volley, `position.along_path` is a bool on a layer's emitter. They compose - a spell may
 scatter its shots down the line and have each shot lay its own run.
+
+### 10g. How a layer's life is composed: the window, the tail and the drop
+
+Filed from `spell_player` implementation comments (wave-2 sweep, 2026-09-28).
+
+- **Only the FIRST repeating stage is held.** A second would be a competing sequencer, and the layer list
+  already exists for composing several things.
+- **A hold is rounded UP to whole cycles**, at load for an authored hold and on arrival for a wire-supplied
+  one, so the closing stage always takes over from the top of a loop rather than part-way through a frame
+  and the time-based total can never disagree with the frame-based walk (`effects/spell-player-internals.md`
+  12a).
+- **A layer's total life = the window (or the stage plan) + the authored tail (`hold_last_ms`), floored at
+  the fall.** The tail happens AFTER the window has played out, so it extends the life rather than competing
+  with it, and it is added BEFORE the fall floor so a layer that both falls and holds gets its hold on top of
+  the drop instead of the drop swallowing it. A falling impact lives at least as long as its drop: an
+  instance whose window ends in mid-air would otherwise be retired before it reached the ground.
+- **Past the window (or the plan) the last pose may still be owed, for two reasons.** A shard whose tumble
+  runs out before it lands holds its last frame for the rest of the drop; an authored tail holds it for its
+  own `hold_last_seconds`, measured from the END of the window rather than from the spawn (which is why the
+  window's length is added back). Clamped to the final frame rather than cycled, so a hold can never read as
+  a stutter. On the staged path the walk has already subtracted every stage's length, so the leftover is
+  already "how far past the end we are" and compares against the hold directly.
+- **The drop is constant acceleration on its own clock**, as 10f says, and this is the 1999 behaviour it
+  reproduces: the 1999 ice shard held still for its first seven frames and then fell with a velocity that
+  gained 4 every tick - a brief hang that turns into a plummet. Timing the drop on its own clock (not across
+  the flight) means ice falls at the same rate whether it lands two tiles away or twelve.

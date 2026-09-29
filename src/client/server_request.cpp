@@ -3,17 +3,10 @@
 #include "shared/net/ports.h"
 #include "shared/net/timing.h"
 
+#include <string>
+
 namespace hb::client
 {
-	namespace
-	{
-
-		// the login server lives on loopback during development; the client config file
-		// arrives with the cache/login slice
-		constexpr const char* login_server_host = "127.0.0.1";
-
-	} // namespace
-
 	bool server_request::begin(const hb::shared::net::message& request)
 	{
 		if (m_connection.has_value())
@@ -22,7 +15,7 @@ namespace hb::client
 		}
 
 		hb::shared::net::tcp_socket socket;
-		if (!socket.connect_begin(login_server_host, hb::shared::net::login_server_port))
+		if (!socket.connect_begin(std::string(login_server_host), hb::shared::net::login_server_port))
 		{
 			return false;
 		}

@@ -69,11 +69,6 @@ namespace hb::server
 			}
 
 			// Spawn points, ordered by point_index (the access layer has no ORDER BY, so sort here).
-			struct ordered_point
-			{
-				int index = 0;
-				spawn_point point;
-			};
 			std::vector<ordered_point> points;
 			const auto point_rows =
 				world.select("map_spawn_points", {"point_index", "x", "y", "direction"}, {{"map_id", map_id}});

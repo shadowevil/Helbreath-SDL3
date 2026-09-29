@@ -572,32 +572,30 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
 
 ## 8. Test fixtures + direct-wire check
 
-- **The old `botprobe` fixtures are GONE** (measured 2026-09-28): the database rebuild on
-  `dev-06-database-tooling` left `player.db` holding only the user's own `ShadowEvil` and a stray
-  `testrefac1`. The current test login is account `wave2test` / password `wavetest1`, character
-  `Wave2Test` (Warrior preset,
-  created through New Account -> New Character), kitted by the hand-run, re-runnable
-  `stage/server/db/dev/player_test_kit_fixture.sql` (its header has the command; run it only while
-  Wave2Test is OUT of the world, or the next save overwrites it). The kit is:
-  - level 8, int 26, 5 unspent points
-  - dagger, wooden_shield at 350/1000 and longboots worn; wizard_hat, 5 small_health_potion, 5 meat and
-    10 slime_jelly in the bag
-  - 10000 gold
-  - `heal`, `stamina_recovery` and `defense_shield` (a 60 s status icon)
-
-  Re-running it resets any drift, so bought, sold or learned items are gone after the next run.
-  There is no test-only grant path. Never touch `ShadowEvil` - it is the user's.
+- **Test logins** (the pre-rebuild `botprobe` account is gone; all fixtures below were applied to the dev
+  `player.db` on 2026-09-28 and are hand-run, re-runnable files in `stage/server/db/dev/`, each with its
+  command in the header). Never touch `ShadowEvil` - it is the user's.
+  - **`wave2test` / `wavetest1`**, four characters. Slot order is `characters.id` ascending: 0 `Wave2Test`
+    (traveler), 1 `Corwin` (Elvine), 2 `Isolde` (Elvine), 3 `Sigrun` (Aresden).
+  - **`Wave2Test`** is kitted by `player_test_kit_fixture.sql` - run it only while Wave2Test is OUT of the
+    world, or the next save overwrites it. Level 8, int 26, 5 unspent points; dagger, wooden_shield at
+    350/1000 and longboots worn; wizard_hat, 5 small_health_potion, 5 meat, 10 slime_jelly in the bag;
+    10000 gold; `heal`, `stamina_recovery`, `defense_shield` (a 60 s status icon) and `recall` (a
+    traveler's Recall lands on `default` (134,37), beside the dummy). Re-running resets any drift, so
+    bought, sold or learned things are gone after the next run.
+  - **`syncacc01`..`syncacc08` / `wavetest1`**, one character each, `SyncProbe1`..`8` (1-3 Aresden, 4-6
+    Elvine, 7-8 traveler), from `player_multi_client_sync_fixture.sql` then `..._gear_fixture.sql` (the gear
+    run needs all eight out of the world). For multi-client tests.
+  - Every fixture refuses to run, before any write, with a named CHECK error when its target account or
+    characters are missing. There is no test-only grant path.
 - **Shops are a walk away.** Every interactable NPC (`tom`, `gandalf`, `shopkeeper_weapon`, `marta`)
   lives on an interior; the town map's spawns are all `interactable=0`. Route from the spawn:
   `default` -> `arefarm` via tiles (80-82,75-76), then `arefarm` -> `bsmith_1f` via (73-75,86-87)
   (`world.db.map_teleports`, which also keys maps by NAME - see the Server DBs bullet).
-- **Faction tests need their own characters, and none exist now.** The pre-rebuild `botprobe`
-  account carried `Corwin` and `Isolde` (Elvine) and `Sigrun` (Aresden), minted by
-  `stage/server/db/dev/player_chat_faction_fixture.sql` because faction selection is unbuilt and
-  `characters.faction` has no writer. That fixture keys on `botprobe` and does nothing today. Two
-  members of one side are needed on purpose - a lone member only ever sees its own echo - and the
-  kitted character stays a traveler, because a factioned Escape-recall leaves the `default` map where
-  the dummy lives.
+- **Faction tests:** `player_chat_faction_fixture.sql` puts `Corwin`, `Isolde` (Elvine) and `Sigrun`
+  (Aresden) on `wave2test`, because faction selection is unbuilt and `characters.faction` has no writer.
+  Two members of one side on purpose - a lone member only ever sees its own echo - and Wave2Test stays a
+  traveler so its Recall lands beside the dummy on `default`.
 - **Attack target:** the `training_dummy` near the town spawn - measured at (141,35) on 2026-09-03 and
   near (138,37) on 2026-09-28. It is the wooden post, not the pale figure beside it (that is you).
 - **A first-character-sensitive behaviour needs that character in its OWN `hb_text` call.** A

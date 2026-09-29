@@ -48,3 +48,13 @@ WORLD.DB IS AUTHORED CONTENT whose fixes belong to a migration, so its rules are
 A REPORT IS NOT A FAILURE: the boot continues. The sweep refuses the boot only when a table does not
 have the shape this code reads (a missing column, a cell of the wrong type) - the rest of the server
 would meet the same mismatch a moment later, with a worse message.
+
+### `handle_shop_buyback` and the buyback_history policy (server batch G3, 2026-09-28)
+
+`handle_shop_buyback` refuses a buy-back whose item definition failed to load rather than deleting the
+`buyback_history` row itself - left to the boot reference sweep, whose policy the standards wave reversed:
+`gamedata.buyback_history.item_id` now resolves against `world.items.id` and is DELETED when it does not,
+replacing the earlier "the row stays" policy (reflected in the table above). A definition `item_service`
+dropped at load while its world.db row exists is an authoring fault, not a sale to destroy at runtime.
+
+**A failed read must not look like an empty table (server batch G4, 2026-09-28).** `database::select` answers both a failed read and a genuinely empty table with no rows, so an empty answer is double-checked with `COUNT(*)`. Without it a failed items read would empty the catalog and the sweep would delete every ground item and buy-back row as "dangling".

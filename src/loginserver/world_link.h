@@ -16,9 +16,8 @@
 namespace hb::server::login
 {
 
-	// Outstanding inter-server requests and their replies, keyed by whatever the wire echoes back. Socket-free
-	// so the self-test can drive every race (app.cpp's self_test_async_world_requests); accept_reply only
-	// applies to a still-registered key and take() is single-use, so a stale or duplicate reply cannot match.
+	// Outstanding inter-server requests and replies, keyed by what the wire echoes back. Socket-free so the self-test
+	// drives every race; accept_reply needs a registered key and take() is single-use, so stale replies miss.
 	template <typename key_type, typename value_type>
 	class pending_replies
 	{
@@ -116,10 +115,8 @@ namespace hb::server::login
 		std::vector<std::pair<key_type, value_type>> m_replies;
 	};
 
-	// The login server's link to the world server's internal channel. Asynchronous - it used to block the
-	// login loop for a 4.03s stall behind one character delete (dev-changelog.md); poll() now advances a
-	// background connect and routes replies, while callers hold their own deadlines (app.cpp's
-	// service_enter_game_requests / service_delete_requests).
+	// The login server's link to the world server's internal channel. Asynchronous (it once stalled the login loop
+	// 4.03s behind one character delete, dev-changelog.md): poll() advances the connect and routes replies.
 	class world_link
 	{
 	public:
@@ -164,11 +161,13 @@ namespace hb::server::login
 		// connection::queue_message buffers until the handshake settles.
 		[[nodiscard]] bool ensure_link(hb::shared::util::unix_millis now);
 		void route(const hb::shared::net::message& incoming);
+		void route_preload_response(const hb::shared::net::message& incoming);
+		void route_presence_response(const hb::shared::net::message& incoming);
 		void drop_link(hb::shared::util::unix_millis now, std::string_view why);
 		[[nodiscard]] static std::chrono::milliseconds to_milliseconds(double seconds);
 
 		// Deliberately coarse: the link is only dialled because a client request needs it, so one request's
-		// window buys a couple of attempts rather than one every tick.
+		// window buys a couple of attempts rather than one every tick. (see decisions/enter-game-handoff.md)
 		static constexpr double reconnect_interval_seconds = 2.0;
 
 		std::string m_host;

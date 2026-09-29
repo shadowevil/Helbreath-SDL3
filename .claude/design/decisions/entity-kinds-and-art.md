@@ -81,3 +81,23 @@ entity's art, animation, directions, shadow and motion are checked before it is 
 server entity. Verified: player unchanged (real login spawn renders correctly), server boot +
 enter-game still pass, amphis renders/animates/casts a shadow and walks tile to tile. (The standalone
 entity test screen this was first done on is retired; drive the running client over the agent bridge.)
+
+## `creature_renderer`, filed from source (2026-09-28 sweep)
+
+- **One sheet, so one pair of blits.** A creature's art is a single composited sheet with everything it
+  carries already drawn into it, so there is no layer order to interleave and no piece that can ghost through
+  another - the whole reason `player_renderer` needs three entry points (body, equipment, equipment-under-body)
+  collapses here to this one. The action sheet index IS the canonical action id, and the frame is the
+  direction-major `animation_frame` from the shared clock - the same clock that drives the player drives
+  creatures too. An out-of-range sheet returns an empty no-op sprite.
+- **The self-composite is the sprite's own texels added back over itself, scaled per channel**: highlights
+  bloom, dark hide stays dark, and the creature reads as lit from inside rather than washed with a flat
+  colour - the same mechanism `worn-equipment.md` describes for player gear, but here it is the whole body in
+  one pass since there is only one sheet.
+- **The upright footprint is the body sprite alone** - the same sprite the shadow casts from. `worn` is
+  accepted but ignored for a creature: a creature's art is one sheet with everything it carries already drawn
+  in, so there is no separate gear to stamp. The parameter exists only so the abstract interface can pass the
+  same call to `player_renderer`, which does have separate gear.
+- **Each action sheet's real frames-per-direction is derived, not authored**: frame count / 8 directions,
+  slot-ordered by action (the recipe packs one sheet per action) so the per-action frame vector is
+  action-indexed.

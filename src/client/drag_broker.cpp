@@ -56,9 +56,7 @@ namespace hb::client
 		{
 			return;
 		}
-		// draw the icon at the live UI scale ABOUT the cursor, so the grabbed point stays exactly under the cursor
-		// at the same size the source window drew it (which scales about its own centre). top-left is the cursor
-		// minus the native grab offset; the scale-about-cursor then places the grab point back on the cursor.
+		// scaled ABOUT the cursor at the live UI scale, so the grabbed point stays under it at the source's size
 		const float scale = effective_ui_scale(ctx.graphics.ui_scale); // same source as the dialog render + cursor map
 		sprite& pack = ctx.item_atlases[item_catalog::pack_atlas_sprite];
 		target.push_scale_about(scale, ctx.mouse_x, ctx.mouse_y);

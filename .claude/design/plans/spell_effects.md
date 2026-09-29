@@ -552,11 +552,11 @@ I checked and found nothing:
 - `src/shared/game/entity.h` - the shared simulation entity has id, display id, faction,
   invulnerable, direction, tile, slide/lunge state, and the action/animation machine. No status,
   status effect, buff, debuff or timer of any kind.
-- `src/shared/net/protocol.h` - `entity_appeared` (:1321) carries faction, engagement, invulnerable,
+- `src/shared/net/protocol.h` - `entity_appeared` carries faction, engagement, invulnerable,
   criminal_count, dead, worn. No status effect field. There is no status effect message anywhere in the file.
 - `grep -ri "poison|frozen|paralyz|status_effect|status effect" src/` returns only unrelated hits: a
-  comment about a shape being "frozen" in `spell_player.h:245`, a poison-recolour example in an
-  `effect_player.h:270` comment, and client render/dialog code.
+  comment about a shape being "frozen" in `spell_player::bolt_style::locked_shape_salt`, a
+  poison-recolour example in `effect_player::effect_def::tint`'s comment, and client render/dialog code.
 
 **One correction to the brief:** `.claude/design/combat_design.md` sect. 8 SPECIFIES a message
 `entity_status_effects {   // NOT entity_status_changed - that name is TAKEN by a live

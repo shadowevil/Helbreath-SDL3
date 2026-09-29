@@ -4,6 +4,7 @@
 
 #include "shared/util/rng.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -12,7 +13,7 @@ namespace hb::client
 {
 
 	// Tunable look of a particle_system. The defaults are the main-menu dust: a faint warm haze drifting
-	// right-to-left with a gentle swirling flow and per-particle randomness - atmospheric, never busy.
+	// right-to-left on a gentle swirling flow - atmospheric, never busy.
 	struct particle_config
 	{
 		rect bounds{0, 0, 640, 480};    // logical area the particles inhabit; they wrap within it (+margin)
@@ -34,16 +35,14 @@ namespace hb::client
 		float trail_spacing = 2.5f;     // px between trail samples
 		float trail_falloff = 0.5f;     // alpha multiplier applied per trail step
 
-		// occasional per-particle flare-up: at random moments a mote briefly swells and brightens (a billow
-		// of smoke catching the light), then settles. flare_chance 0 disables it - the dust default.
+		// an occasional flare-up: a mote briefly swells and brightens, then settles. 0 chance disables it.
 		float flare_chance = 0.0f;            // probability per second that an idle mote begins a flare
 		float flare_duration = 1.5f;          // seconds for one flare to rise and fall
 		float flare_size_gain = 1.6f;         // size multiplier at the flare's peak
 		float flare_alpha_gain = 2.5f;        // alpha multiplier at the flare's peak
 		color flare_tint{255, 236, 200, 255}; // colour the mote lerps toward at the peak (warm, lit)
 
-		// depth cue: scale a mote's size by its vertical position in the bounds, lerping from depth_size_far
-		// at the TOP edge (farther away) to depth_size_near at the BOTTOM edge (nearer). Both 1 = uniform.
+		// depth cue: size lerps from depth_size_far at the TOP edge to depth_size_near at the BOTTOM. 1 = uniform.
 		float depth_size_near = 1.0f; // size multiplier at the bottom edge (e.g. 1.25 = +25%)
 		float depth_size_far = 1.0f;  // size multiplier at the top edge (e.g. 0.5 = -50%)
 
@@ -51,10 +50,8 @@ namespace hb::client
 		std::uint64_t seed = 0x64757374ull; // fixed by default -> reproducible captures ("dust")
 	};
 
-	// A lightweight CPU particle field for ambient screen effects (drifting dust / motes). Owns one soft
-	// round sprite generated at construction; each particle moves by a base drift plus a swirling flow
-	// field, fades at the entry/exit edges, and wraps within the configured bounds. Purely visual - it
-	// holds no gameplay state and never fails (a missing sprite simply draws nothing).
+	// A lightweight CPU particle field for ambient screen effects (drifting dust / motes): base drift plus a
+	// swirling flow field, edge fades, wrapping in the bounds. Purely visual; never fails.
 	class particle_system
 	{
 	public:
@@ -78,8 +75,37 @@ namespace hb::client
 			float flare_t = -1.0f; // seconds into the current flare-up; < 0 = idle (not flaring)
 		};
 
-		// (re)seeds one particle: `initial` spreads it across the bounds, otherwise it enters at the edge
-		// the drift flows in from
+		static constexpr int dot_texture_size = 16; // the mote texture when the config leaves it unset
+		static constexpr double pi = 3.141592653589793;
+		static constexpr double two_pi = pi * 2.0;
+		// The baked mote is white RGBA8; the tint colours it at draw time.
+		static constexpr std::size_t rgba_bytes = 4;
+		static constexpr std::size_t rgba_alpha_offset = 3;
+		static constexpr std::uint8_t white_channel = 255;
+		static constexpr std::uint8_t opaque_alpha = 255;
+		static constexpr double channel_max = 255.0;
+		static constexpr float channel_max_f = 255.0f;
+		static constexpr float round_half = 0.5f;
+
+		// Motion.
+		static constexpr float flare_idle = -1.0f;           // flare_t of a mote that is not flaring
+		static constexpr double vertical_jitter = 2.0;       // px/s either way added to the base vertical drift
+		static constexpr float wrap_margin_pad = 2.0f;       // px past the largest mote before it wraps
+		static constexpr float swirl_y_speed_ratio = 1.3f;   // the y flow evolves faster, so x and y never sync
+
+		// Drawing.
+		static constexpr float min_visible_alpha = 0.003f;   // fainter than this is not worth a draw
+		static constexpr float min_visible_radius = 0.1f;
+		static constexpr float min_trail_speed = 0.001f;     // slower than this has no direction to trail along
+		static constexpr float trail_shrink_per_step = 0.12f; // each trail copy is this much smaller
+		static constexpr float trail_min_scale = 0.3f;       // and never smaller than this
+
+		// Linear blend between two 8-bit channel values.
+		[[nodiscard]] static std::uint8_t mix(std::uint8_t a, std::uint8_t b, float t);
+		// A soft round white mote with a smooth alpha falloff, so the tint colours a fuzzy dot, not a hard disc.
+		[[nodiscard]] static std::unique_ptr<texture> make_dot(renderer& target, int size);
+
+		// (Re)seeds one particle: `initial` spreads it across the bounds, else it enters at the drift's edge.
 		void place(particle& p, bool initial);
 
 		particle_config m_config;

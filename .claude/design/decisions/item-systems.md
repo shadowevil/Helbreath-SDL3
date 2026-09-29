@@ -2,13 +2,22 @@
 
 _Part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
 
+_Assessed 2026-09-28 at ~17 KB (grew from ~8 KB filing server batch G2). KEPT WHOLE for now: every section
+is short enough on its own (a few KB) that a sidecar split would trade one file for four half-KB stubs, and
+the sections already read as a single narrative - the roadmap that opens the file states the order the
+later BUILT sections (effects, ground items) landed in. Reassess if the ground-item or effects section
+individually grows past what the rest of the file carries combined._
+
 Parked design for the next three item-system slices, agreed 2026-06-30. The ground-item slice is
 being built now and folds its own summary into `decisions.md` when it lands; the localization audit
 and the effects system are PLANs captured here so they are not lost.
 
 ## order of operations (user-directed)
 
-1. **Ground item system** (in progress) - drop, pickup, per-tile stacking, despawn, owner window,
+1. **Ground item system** (BUILT - see "ground item system" section below; this line said "in progress"
+   until the 2026-09-28 server-code sweep showed the full drop/pickup/despawn/owner-window pipeline
+   already landed and documented nowhere. Reported here as a stale status line rather than silently
+   corrected) - drop, pickup, per-tile stacking, despawn, owner window,
    plus the presentation layer (owner-window fade, Alt name labels, Hold/Toggle preference).
 2. **Localization audit** - find and remove server-origin prettified text stored/sent to the client;
    switch to internal names for all server-origin localization until the cache system arrives.
@@ -114,3 +123,114 @@ First content:
 Open when this resumes: confirm max_stack 50; one-effect-per-item is the chosen shape (junction table
 is a clean later migration if gear ever needs stacked effects); quantity dialog (numeric field + -/+
 steppers modeled on character creation) lands with the first stackable drop.
+
+## effects system - rationale filed from server code (2026-09-28, server batch G2)
+
+_Moved verbatim (condensed) from `world_runtime.cpp`'s `handle_use_item`/`apply_item_effect`/
+`consume_item_usage`/`bag_item_load`/`next_bag_slot` comments by the 2026-09-28 short-comments sweep._
+
+- **The cooldown is per-EFFECT, not per-item, and its clock is a millisecond wall clock kept only in
+  memory** - the one millisecond wall clock left in the server, distinct from the monotonic loop `now`
+  every handler otherwise runs on (hence the two separate names in the code). Every item running the same
+  effect shares its cooldown, so a potion and a ring authoring the same `effect_id` cannot be chained to
+  bypass it.
+- **Healing shares the damage function on purpose.** `apply_item_effect` rolls `[value1, value2]`
+  inclusive and hands it to the SAME health path damage uses, as a positive delta - it clamps to the pool
+  and streams the new HP so the bar updates. A roll at full HP heals 0 but still spends the potion
+  (authentic to 1999). Growing a second, heal-only entry point would be the second HP path the shared
+  damage funnel exists to prevent (see the combat-resolution rationale).
+- **`max_usage` is how many activations one unit survives**, tracked per-instance as `usage_count` on
+  `player_items` (server-only, never on the wire): each activation is counted, and reaching `max_usage`
+  destroys one unit - a stack loses one and the next unit starts fresh, the last unit's row is deleted.
+  `max_usage <= 0` means "spend the whole unit every use" (a single-use item that never tracks partial
+  charges). NOTE: `usage_count` is not yet carried through drop/pickup (`ground_items` defaults it to 0),
+  so a partly-used multi-charge unit dropped on the ground resets to full charges - harmless today because
+  every shipped consumable is `max_usage` 1.
+- **The bag cap counts quantity, not rows**, unlike the row-count helper that drives the pickup panel's
+  slot fan-out: a stack contributes its FULL quantity toward `bag_item_load`. Currency (gold) is the one
+  exception - it stacks freely and never counts toward the cap, in either helper.
+- **The pickup fan spreads successive acquisitions across a small grid** centred on the panel
+  (`pickup_fan_columns` wide) instead of stacking them on one pixel, walking once per visible icon (a
+  stack is one row) and always landing ON TOP of everything already in the bag.
+
+## ground item system - BUILT (rationale filed from server code, 2026-09-28, server batch G2)
+
+_Moved verbatim (condensed) from `world_runtime.cpp`'s ground-item and drop/pickup handlers by the
+2026-09-28 short-comments sweep. This is the "Ground item system" line item above, landed in full._
+
+- **`spawn_ground_item` is the ONE way an item reaches the ground.** Originally inlined in `handle_drop`,
+  it is now shared because a spell that places an item on a tile (the 1999 Create Food) is a second
+  caller, and two hand-rolled copies would be two places to get the z-stack, the per-tile cap, the despawn
+  clock and observer streaming subtly different. Everything ABOVE the placement decision - which owned
+  stack to split, whether a worn piece left the equipped set, whose bag snapshot to resend - stays with
+  the caller, because none of it is true of a conjured item. Returns the placed `ground_instance_id`, or 0
+  when the tile's stack is already at its cap (the caller decides how to say so). Deadlines (despawn +
+  owner window) are computed from one wall-clock reading and CEIL to whole seconds, so neither window is
+  ever shorter than `worldserver.json` asks for. `display_id` and the internal name are DEFINITIONAL (not
+  carried on the slimmed `inventory_item`) and are resolved from the item definition inside this function
+  rather than by every caller.
+- **The wire speaks object ids and milliseconds, so a stored CHARACTER owner is translated at the wire
+  boundary**: `ground_item_appeared` sends the owning character's live object id, or 0 while they are
+  offline - the accepted at-most-one-window mismatch the protocol comment describes. The despawn deadline
+  is sent whether or not the owner is online, since it is the same instant either way.
+- **An unknown item_id is a backstop, not the primary defence.** `load_ground_items` removes a row whose
+  definition cannot be resolved, but the boot reference sweep (`reference-sweep.md`) has already deleted
+  such rows before the server ever reaches this load - so this backstop only fires for a definition that
+  failed `item_service`'s own load rather than a genuinely missing row.
+- **Drop: place first, then take the item out of the bag.** The order matters - a tile already at its
+  per-tile cap refuses the placement, and the item must still be in the player's hands when that happens,
+  or taking it away first and then failing would destroy it. Wear travels with the dropped instance (a
+  broken item cannot be laundered back to full through the ground; a partial drop's remainder keeps the
+  same wear, since stacked items never wear). The owner is the dropper's CHARACTER, sent to clients as
+  their live object id, which the client fades for non-owners.
+- **Pickup: `blocks_pickup` now answers instead of staying silent.** A status that blocks picking up
+  (`status_effects.blocks_pickup`) used to be handled by staying silent - the frozen `notice_code` set had
+  no "a status is stopping you" value, and `item_gone` would have claimed the item vanished, which was
+  untrue. `notice_code::status_forbids` closed that gap; nothing seeded today sets `blocks_pickup`, so this
+  is a rule that answers correctly the first time it can fire rather than one that had to be caught failing
+  in play.
+- **Hand pickup and Possession (#26) share `take_top_ground_item` on purpose** - the user: "as if they
+  were standing on the tile and using pickup". Possession is a REMOTE pickup, and keeping it on the same
+  code means the two can never disagree about bag caps, stack merging, the currency exemption, durability
+  restoration or the vanish broadcast. What is left in the hand-pickup handler is only what is true of a
+  HAND pickup and nothing else: it happens on the player's own tile, and `blocks_pickup` gates it there.
+- **The owner window is keyed by CHARACTER id, and Possession respects it too.** Before
+  `owner_protect_until`, only the owning character may take an item - compared by character id so a
+  relogged owner keeps their claim, which an object-id comparison could not honour. Possession is deliberately
+  NOT exempted (`enforce_owner_window` is true at both call sites, and the parameter exists so that choice
+  is visible rather than assumed): "it's like a thief spell" is about reaching past distance and past
+  whoever is standing on the loot, not about defeating the few seconds a kill's own drops belong to the
+  killer.
+- **The bag cap is all-or-nothing on pickup** (no partial pickup yet): a pickup that would push the
+  carried total past the cap is refused outright. Currency is exempt, exactly as at the cap check on drop.
+- **Stacks merge into existing bag stacks before minting a new instance** (stackable items only;
+  `max_stack` 1 never merges, -1 = unlimited): re-picking-up what you dropped, or a partial pickup,
+  coalesces back into an existing stack instead of littering the bag with a duplicate. The distribution is
+  computed BEFORE any write, so a mint failure leaves both the bag and the ground item untouched for a
+  retry. An "unlimited" stack (gold) still merges against a sane ceiling, since quantity rides the wire as
+  a `u32` and this keeps the arithmetic well clear of overflow even at billions of gold.
+- **The mint (the failure-prone step) happens first**, and lands in the middle of the bag via the same
+  `next_bag_slot` fan every shop purchase and conjured grant uses.
+
+## shop purchases are not one transaction (server batch G3, 2026-09-28)
+
+_Moved verbatim (condensed) from `world_runtime.cpp`'s shop-buy comments._
+
+Shop purchases are NOT one transaction, unchanged since the plan/write/apply split - the item shop writes
+every stack it can and keeps the session in step with what it wrote. An all-or-nothing learn (`grant_spell`)
+uses the same three helpers inside a transaction.
+
+## rationale filed from server code (2026-09-28, server batch G2) - localization
+
+_Moved verbatim (condensed) from `world_runtime.cpp`'s `send_scan_result` comment by the 2026-09-28
+short-comments sweep; illustrates the origin-based localization split above with a concrete case._
+
+Scan's result (spells.md 4.60) is one small message to the caster alone, and NEITHER existing generic
+channel can carry it: `action_notice` is a bare `u16` code with no payload, and `chat_message` carries
+free text - exactly what the origin-based localization rule above forbids the server to compose (the
+1999 server built `" Player: %s HP:%d MP:%d."` server-side; doing the same here would be a pre-resolved
+localized string on the wire). So the raw VALUES ride the wire and the client composes them into a
+`lang.json` template; the target's name rides raw for the same reason send_scan_result's neighbours do -
+it is server-authored content, resolved through the client's content cache or shown raw.
+
+- **`clamp_ground_windows` pulls a resumed item's deadlines back to no later than "now plus the configured window" (server batch G4, 2026-09-28).** A config that shrank a window, or a system clock that moved backwards while the server was down, cannot leave an item unpickable or undespawnable for longer than one fresh drop would be; deadlines already inside the window are left exactly as stored. `ground_item_windows` (dropped_at floors, both deadlines ceil, `owned` false yields no protect deadline) and the clamp are pure and static so `self_test_ground_item_windows` drives them (`world-runtime-self-tests.md`).

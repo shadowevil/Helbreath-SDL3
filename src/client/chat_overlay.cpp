@@ -28,9 +28,10 @@ namespace hb::client
 	using hb::shared::game::faction;
 	using hb::shared::net::chat_channel;
 
-	// The lang.json line for one refusal reason. The switch has NO default that swallows an unknown value:
-	// every named reason is listed, so adding one to the protocol makes this fail to compile rather than
-	// quietly render nothing, and a byte outside the enum still lands on the unknown line below.
+	//============================================================================
+	// text helpers
+	//============================================================================
+
 	[[nodiscard]] std::string_view chat_overlay::reject_word(hb::shared::net::chat_reject reason)
 	{
 		using hb::shared::net::chat_reject;
@@ -54,8 +55,6 @@ namespace hb::client
 		return lang::get(id_reject_unknown);
 	}
 
-	// The bracket tag for a speaker's side. Empty for anything that is not one of the two towns - a
-	// traveler cannot speak on a faction channel, so a line tagged with one is not a case that exists.
 	[[nodiscard]] std::string_view chat_overlay::side_word(hb::shared::game::faction side)
 	{
 		switch (side)
@@ -69,9 +68,6 @@ namespace hb::client
 		}
 	}
 
-	// One lang.json format line with a single substitution. Kept in one place so every tag goes through
-	// the same path, and guarded: a malformed pattern in a data file would otherwise throw out of the
-	// packet handler. Falls back to the raw pattern, which is visible and harmless.
 	[[nodiscard]] std::string chat_overlay::format_one(std::string_view id, std::string_view value)
 	{
 		const std::string pattern(lang::get(id));
@@ -99,16 +95,19 @@ namespace hb::client
 		return color{base.r, base.g, base.b, alpha};
 	}
 
-	// ":shortcode:" - what the picker inserts and what travels on the wire. Built here rather than
-	// concatenated at three call sites, so the delimiters come from one place.
 	[[nodiscard]] std::string chat_overlay::wrap_shortcode(std::string_view shortcode)
 	{
 		std::string token;
-		token.reserve(shortcode.size() + 2);
+		token.reserve(shortcode.size() + shortcode_delimiter_count);
 		token += emoji_text::shortcode_delimiter;
 		token += shortcode;
 		token += emoji_text::shortcode_delimiter;
 		return token;
+	}
+
+	std::string_view chat_overlay::channel_name(chat_channel channel)
+	{
+		return channel == chat_channel::faction ? "faction" : "say";
 	}
 
 	chat_overlay::chat_overlay(screen_context& context)
@@ -119,28 +118,7 @@ namespace hb::client
 		// the input line is a chromeless field on a transparent overlay: a channel chip and a gold
 		// hairline, no panel and no fill
 		m_field.set_chromeless(true, ui_colors::chat_say);
-
-		// THE STORED SIZE, CLAMPED ON LOAD. A zero is "never set" and keeps the default; anything else is
-		// pulled back inside the bounds the grip itself works to, so a hand-edited or stale client.json can
-		// never hand the player a box the grip could not have made. This runs whatever chat_resizable says:
-		// turning resizing off locks the size, it does not throw away the size that was chosen.
-		//
-		// The width ceiling here is the ABSOLUTE one; ensure_layout narrows it further per frame to the
-		// window's own fraction, without writing that narrowing back - so a stored 512 survives a spell in a
-		// 4:3 window rather than being permanently cut down to it.
-		const game_settings& saved = m_context.game;
-		if (saved.chat_log_width > 0)
-		{
-			m_log_width = std::clamp(saved.chat_log_width, chat_log_min_width, chat_log_max_width);
-		}
-		if (saved.chat_log_height > 0)
-		{
-			m_log_height = std::clamp(saved.chat_log_height, chat_log_min_height, chat_log_max_height);
-		}
-		if (m_log_width != chat_log_default_width || m_log_height != chat_log_default_height)
-		{
-			hb::log::debug("chat: log restored at {}x{} logical", m_log_width, m_log_height);
-		}
+		load_log_size();
 	}
 
 	//============================================================================
@@ -157,22 +135,32 @@ namespace hb::client
 		m_scale = wanted;
 		// the scrollbar's whole-pixel floors are scale-derived, so the measured block moves with it
 		m_layout_dirty = true;
-		// ...but the ATLASES do not follow yet. A colour emoji atlas is expensive to bake, so the block
-		// keeps drawing with the size it has until the scale has held still (chat_scale_settle_seconds).
-		// Metrics are reported in LOGICAL units whichever atlas backs a face, so nothing moves meanwhile -
-		// only sharpness.
+		// the atlases wait for the scale to settle; metrics are logical, so only sharpness lags
 		m_scale_settle_seconds = chat_scale_settle_seconds;
+	}
+
+	void chat_overlay::settle_font_scale(double step_seconds)
+	{
+		if (std::abs(m_font_scale - m_scale) <= chat_scale_epsilon)
+		{
+			return;
+		}
+		m_scale_settle_seconds -= step_seconds;
+		if (m_scale_settle_seconds <= 0.0)
+		{
+			// drop the size being left rather than letting the cache accumulate them
+			const float leaving = m_font_scale;
+			m_font_scale = m_scale;
+			static_cast<void>(m_context.fonts.drop(font_face::emoji, emoji_store::emoji_face_height,
+			                                       leaving));
+			hb::log::debug("chat: re-resolved the block's atlases at scale {:.2f}", m_scale);
+		}
 	}
 
 	chat_overlay::chat_faces chat_overlay::faces()
 	{
-		// The lazy path, at the SETTLED scale. At scale 1 the body and emoji faces resolve to the pinned
-		// screen-density entries (screen_context::font_label and font_emoji) rather than minting a second copy
-		// of either; the chip's smaller size is lazy at every scale, and is a plain monochrome text atlas, so
-		// it costs a fraction of what the colour emoji bake does.
-		//
-		// Warmed first, then bound, so a later lookup cannot re-bake and invalidate an earlier reference
-		// (font_cache.h) - the same discipline tooltip_style::bind_fonts uses.
+		// Warmed first, then bound, so a later lookup cannot re-bake an earlier reference (font_cache.h);
+		// at scale 1 the body and emoji land on the pinned screen-density entries.
 		const float body_height = m_context.font_label.get_pixel_height();
 		static_cast<void>(m_context.fonts.at(font_face::body, body_height, m_font_scale));
 		static_cast<void>(m_context.fonts.at(font_face::emoji, emoji_store::emoji_face_height, m_font_scale));
@@ -184,24 +172,14 @@ namespace hb::client
 
 	int chat_overlay::pixel_floor(int logical) const
 	{
-		// one logical px is m_scale device px, so at 50% a 1px border is half a pixel and simply is not
-		// drawn. Widen the logical value until it covers at least one whole device pixel again.
 		const float scale = std::max(m_scale, chat_min_scale);
 		return std::max(logical, static_cast<int>(std::ceil(1.0f / scale)));
 	}
 
-	int chat_overlay::to_chat_x(int logical_x) const
+	int chat_overlay::to_chat(int logical, int anchor) const
 	{
 		const float scale = std::max(m_scale, chat_min_scale);
-		return chat_anchor_x
-		       + static_cast<int>(std::lround(static_cast<float>(logical_x - chat_anchor_x) / scale));
-	}
-
-	int chat_overlay::to_chat_y(int logical_y) const
-	{
-		const float scale = std::max(m_scale, chat_min_scale);
-		return chat_anchor_y
-		       + static_cast<int>(std::lround(static_cast<float>(logical_y - chat_anchor_y) / scale));
+		return anchor + static_cast<int>(std::lround(static_cast<float>(logical - anchor) / scale));
 	}
 
 	//============================================================================
@@ -216,8 +194,7 @@ namespace hb::client
 		m_viewer_side = side;
 		if (side_changed)
 		{
-			// the traveler's "[Aresden]" / "[Elvine]" tag appears or disappears, so every retained line's
-			// composed text changes and the whole column re-wraps
+			// the traveler's side tag appears or disappears, so every retained line re-wraps
 			const chat_faces face_set = faces();
 			for (chat_line& line : m_lines)
 			{
@@ -246,7 +223,7 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 		journal_record(journal_channel::chat_message, "chat_line", [&](journal_fields& fields)
 		{
-			fields.add("channel", incoming.channel == chat_channel::faction ? "faction" : "say")
+			fields.add("channel", channel_name(incoming.channel))
 				.add("speaker_id", incoming.speaker_id)
 				.add("speaker", incoming.speaker_name)
 				.add("side", static_cast<int>(incoming.speaker_side))
@@ -268,12 +245,8 @@ namespace hb::client
 		chat_line line;
 		line.speaker_id = incoming.speaker_id;
 		line.speaker_name = incoming.speaker_name;
-		// ILLUSION DOES NOT REACH THE CHAT LOG, AND THAT IS A DECIDED BOUNDARY RATHER THAN AN OVERSIGHT
-		// (spells.md 4.50 item 25). The nameplate lies to a victim carrying `disguises_factions`
-		// (in_game_screen::viewed_identity_of); this line does not, because it reads the SIDE THE MESSAGE
-		// ITSELF CARRIES rather than the entity's identity - and a deceived player who thinks to check the
-		// faction log and catches the deception is counterplay worth having. Extending the lie here would
-		// also mean lying about a speaker who may not even be on screen.
+		// The side the MESSAGE carries, never the entity's: illusion deliberately does not reach the log
+		// (spells.md 4.50 item 25), so checking it is counterplay.
 		line.speaker_side = static_cast<faction>(incoming.speaker_side);
 		line.text = incoming.text;
 		line.own = own;
@@ -312,9 +285,6 @@ namespace hb::client
 
 	void chat_overlay::reject(hb::shared::net::chat_reject reason)
 	{
-		// RENDERED WHATEVER THE REASON, including one the client mirrors locally and believes it already
-		// prevented. Those are the arrivals worth seeing: a rule that exists on one side only fails silently,
-		// which is how a dead player came to type a line, watch it vanish and start a cooldown for it.
 #ifdef DEF_CLAUDE_TESTING
 		journal_record(journal_channel::chat_message, "chat_rejected", [&](journal_fields& fields)
 		{
@@ -323,39 +293,40 @@ namespace hb::client
 #endif
 		hb::log::debug("chat: the server refused the line (reason {})", static_cast<int>(reason));
 
-		// A BURST COLLAPSES. The server sends one chat_rejected per refused message, so three messages over
-		// the rate limit arrive as three identical notices back to back; folding them into one line that
-		// counts them says strictly more than the same sentence three times.
-		//
-		// The test is deliberately narrow: the line IMMEDIATELY BEFORE this one, already a notice, carrying
-		// the SAME reason. Anything in between - a chat line, a different refusal - ends the run, so a
-		// rate-limit notice can never absorb a "the dead cannot speak", and ordinary chat never dedupes at
-		// all (two people saying "hi" is two lines, and one player repeating themselves is their business).
-		if (!m_lines.empty() && m_lines.back().notice && m_lines.back().notice_reason == reason)
+		if (fold_repeat_notice(reason))
 		{
-			chat_line& last = m_lines.back();
-			const auto before_rows = static_cast<int>(last.rows.size());
-			++last.notice_repeats;
-			last.text = notice_text(reason, last.notice_repeats);
-			last.age_seconds = 0.0; // the refusal just happened again, so the line is current again
-			rewrap(last, faces());
-			const int row_delta = static_cast<int>(last.rows.size()) - before_rows;
-			rebuild_rows();
-			if (m_scroll > 0 && row_delta != 0)
-			{
-				// hold the reader's position if the count pushed the notice onto another row. No unseen bump:
-				// this is the same line updated, not a new one arriving.
-				m_scroll = std::clamp(m_scroll + row_delta, 0, max_scroll());
-			}
 			return;
 		}
-
 		chat_line line;
 		line.notice = true;
 		line.notice_reason = reason;
 		line.notice_repeats = 1;
 		line.text = notice_text(reason, line.notice_repeats);
 		append_line(std::move(line));
+	}
+
+	bool chat_overlay::fold_repeat_notice(hb::shared::net::chat_reject reason)
+	{
+		// Only onto the line IMMEDIATELY before, already a notice with the SAME reason: anything in between
+		// ends the run, and ordinary chat never dedupes.
+		if (m_lines.empty() || !m_lines.back().notice || m_lines.back().notice_reason != reason)
+		{
+			return false;
+		}
+		chat_line& last = m_lines.back();
+		const auto before_rows = static_cast<int>(last.rows.size());
+		++last.notice_repeats;
+		last.text = notice_text(reason, last.notice_repeats);
+		last.age_seconds = 0.0; // the refusal just happened again, so the line is current again
+		rewrap(last, faces());
+		const int row_delta = static_cast<int>(last.rows.size()) - before_rows;
+		rebuild_rows();
+		if (m_scroll > 0 && row_delta != 0)
+		{
+			// hold the reader's position; no unseen bump, since this is the same line updated
+			m_scroll = std::clamp(m_scroll + row_delta, 0, max_scroll());
+		}
+		return true;
 	}
 
 	//============================================================================
@@ -371,8 +342,7 @@ namespace hb::client
 		std::string composed;
 		if (!viewer_has_side())
 		{
-			// a traveler receives BOTH faction channels and needs the side to tell them apart; a factioned
-			// viewer only ever receives their own side's lines and gets no faction tag at all
+			// a traveler receives BOTH faction channels and needs the side to tell them apart
 			if (const std::string_view side = side_word(line.speaker_side); !side.empty())
 			{
 				composed += format_one(id_tag_side, side);
@@ -387,8 +357,7 @@ namespace hb::client
 	{
 		const int column = m_layout.text.width > 0 ? m_layout.text.width
 		                                           : chat_log_default_width - chat_scroll_gutter;
-		// the EMOJI-AWARE wrap: an authored ":shortcode:" is measured as the glyph it draws as, not as the
-		// seven-odd characters it is stored as, so a line carrying emoji fills its column properly
+		// emoji-aware: an authored ":shortcode:" is measured as the glyph it draws as
 		line.rows = emoji_text::wrap_hanging(face_set.body, face_set.emoji, compose(line), column,
 		                                     column - chat_hanging_indent);
 	}
@@ -416,6 +385,11 @@ namespace hb::client
 		return std::max(0, static_cast<int>(m_rows.size()) - m_layout.visible_rows);
 	}
 
+	int chat_overlay::scroll_track_width() const
+	{
+		return std::max(chat_scroll_track_width, m_layout.scroll_clear * 2 + m_layout.scrubber_width);
+	}
+
 	//============================================================================
 	// layout + the resize grip
 	//============================================================================
@@ -430,6 +404,25 @@ namespace hb::client
 		const int ceiling =
 			static_cast<int>(std::lround(static_cast<double>(ui_width) * chat_log_max_width_fraction));
 		return std::max(chat_log_min_width, ceiling);
+	}
+
+	void chat_overlay::load_log_size()
+	{
+		// Zero is "never set". The ceiling here is the ABSOLUTE one; ensure_layout narrows it per window
+		// without writing back, so a stored 512 survives a spell in a 4:3 window.
+		const game_settings& saved = m_context.game;
+		if (saved.chat_log_width > 0)
+		{
+			m_log_width = std::clamp(saved.chat_log_width, chat_log_min_width, chat_log_max_width);
+		}
+		if (saved.chat_log_height > 0)
+		{
+			m_log_height = std::clamp(saved.chat_log_height, chat_log_min_height, chat_log_max_height);
+		}
+		if (m_log_width != chat_log_default_width || m_log_height != chat_log_default_height)
+		{
+			hb::log::debug("chat: log restored at {}x{} logical", m_log_width, m_log_height);
+		}
 	}
 
 	void chat_overlay::apply_log_size(int width, int height, int ui_width)
@@ -449,8 +442,7 @@ namespace hb::client
 
 	void chat_overlay::persist_log_size()
 	{
-		// AT THE END OF A GESTURE, never during one: apply_log_size runs every frame of a drag, and writing
-		// client.json from there would rewrite the file for as long as the mouse is down.
+		// never from apply_log_size, which runs every frame of a drag and would rewrite client.json throughout
 		m_context.game.chat_log_width = m_log_width;
 		m_context.game.chat_log_height = m_log_height;
 		if (m_context.persist_game_settings)
@@ -458,6 +450,21 @@ namespace hb::client
 			m_context.persist_game_settings();
 		}
 		hb::log::debug("chat: stored the log size {}x{} logical", m_log_width, m_log_height);
+	}
+
+	void chat_overlay::note_resize(std::string_view reason) const
+	{
+#ifdef DEF_CLAUDE_TESTING
+		journal_record(journal_channel::chat_message, "chat_resize", [&](journal_fields& fields)
+		{
+			fields.add("width", m_log_width)
+				.add("height", m_log_height)
+				.add("rows", m_log_height / chat_line_height)
+				.add("reason", reason);
+		});
+#else
+		static_cast<void>(reason);
+#endif
 	}
 
 	void chat_overlay::ensure_layout(renderer& target, const chat_faces& face_set)
@@ -478,22 +485,18 @@ namespace hb::client
 		// the scrollbar's parts, floored to whole device pixels for the live scale
 		m_layout.scroll_clear = pixel_floor(chat_scroll_clear);
 		m_layout.scrubber_width = pixel_floor(chat_scroll_scrubber_width);
-		const int track_width =
-			std::max(chat_scroll_track_width, m_layout.scroll_clear * 2 + m_layout.scrubber_width);
+		const int track_width = scroll_track_width();
 		const int gutter = track_width + (chat_scroll_gutter - chat_scroll_track_width);
 
 		m_layout.log = rect{chat_anchor_x, chat_anchor_y, width, height};
 		m_layout.text = rect{m_layout.log.x, m_layout.log.y, width - gutter, height};
 		m_layout.track = rect{m_layout.log.x + width - track_width, m_layout.log.y, track_width, height};
-		// the grip sits in the corner and OVERLAPS the bottom of the track on purpose: it is tested first,
-		// so the corner belongs to the resize rather than to a scrubber drag nobody aims there
+		// the grip OVERLAPS the bottom of the track and is tested first, so the corner resizes
 		m_layout.grip = rect{m_layout.log.x + width - chat_grip_size,
 		                     m_layout.log.y + height - chat_grip_size, chat_grip_size, chat_grip_size};
 		m_layout.visible_rows = std::max(1, height / chat_line_height);
 
-		// The chip column reserves the WIDEST channel word's whole BOX - outline and padding included - so
-		// switching channels mid-line never shifts the field under the caret. All four words are measured
-		// because any of them can be showing: say, faction, the traveler's blocked chip and the dead one.
+		// The WIDEST chip box of all four words, so switching channels never shifts the field under the caret.
 		const int chip_box_pad = (chat_chip_pad_x + chat_chip_border) * 2;
 		m_layout.chip_column = chip_box_pad
 		                       + std::max({face_set.chip.measure_text(lang::get(id_chip_say)),
@@ -517,7 +520,7 @@ namespace hb::client
 			rebuild_rows();
 		}
 		m_scroll = std::clamp(m_scroll, 0, max_scroll());
-		m_pill_unseen = -1; // re-measure the pill against the new column
+		m_pill_unseen = pill_unmeasured; // re-measure the pill against the new column
 	}
 
 	//============================================================================
@@ -551,6 +554,52 @@ namespace hb::client
 #endif
 	}
 
+	std::size_t chat_overlay::find_picker_anchor(const std::string& value, std::size_t caret)
+	{
+		// only shortcode characters may lie between the ':' and the caret, so an earlier colon cannot claim it
+		for (std::size_t back = caret; back > 0; --back)
+		{
+			const char character = value[back - 1];
+			if (character == emoji_text::shortcode_delimiter)
+			{
+				return back - 1;
+			}
+			if (!emoji_text::is_shortcode_char(character))
+			{
+				break;
+			}
+		}
+		return std::string::npos;
+	}
+
+	bool chat_overlay::closes_shortcode_run(const std::string& value, std::size_t anchor)
+	{
+		if (anchor == 0)
+		{
+			return false;
+		}
+		std::size_t scan = anchor;
+		while (scan > 0 && emoji_text::is_shortcode_char(value[scan - 1]))
+		{
+			--scan;
+		}
+		return scan < anchor && scan > 0 && value[scan - 1] == emoji_text::shortcode_delimiter;
+	}
+
+	std::vector<std::size_t> chat_overlay::match_shortcodes(const std::string& query)
+	{
+		const std::span<const emoji_store::shortcode_entry> entries = emoji_store::entries();
+		std::vector<std::size_t> matches;
+		for (std::size_t index = 0; index < entries.size(); ++index)
+		{
+			if (entries[index].shortcode.compare(0, query.size(), query) == 0)
+			{
+				matches.push_back(index);
+			}
+		}
+		return matches;
+	}
+
 	void chat_overlay::update_picker()
 	{
 		if (!m_input_open)
@@ -561,30 +610,13 @@ namespace hb::client
 		const std::string& value = m_field.get_value();
 		const std::size_t caret = m_field.get_caret();
 
-		// A completed token ending at the caret is the CONVERSION moment: the closing colon has landed, the
-		// span is now one glyph and one edit unit, and its own colon must not be read as a fresh opening.
+		// the closing colon just landed: the token is one glyph now, and its colon opens nothing
 		if (emoji_text::token_ends_at(value, caret))
 		{
 			close_picker("converted");
 			return;
 		}
-
-		// scan back for the ':' that opened the run the caret sits in - only shortcode characters may lie
-		// between the two, which is what stops a colon anywhere earlier in the line from claiming the caret
-		std::size_t anchor = std::string::npos;
-		for (std::size_t back = caret; back > 0; --back)
-		{
-			const char character = value[back - 1];
-			if (character == emoji_text::shortcode_delimiter)
-			{
-				anchor = back - 1;
-				break;
-			}
-			if (!emoji_text::is_shortcode_char(character))
-			{
-				break;
-			}
-		}
+		const std::size_t anchor = find_picker_anchor(value, caret);
 		if (anchor == std::string::npos)
 		{
 			close_picker("no_colon");
@@ -592,38 +624,24 @@ namespace hb::client
 		}
 
 		const std::string query = value.substr(anchor + 1, caret - anchor - 1);
-		if (query.empty() && anchor > 0)
+		// the colon closing an UNAUTHORED ":word:" must not leave the list up for Enter to insert from
+		if (query.empty() && closes_shortcode_run(value, anchor))
 		{
-			// A colon that CLOSES a ":word:" run is not an opening one, whether or not that word turned out
-			// to be authored. token_ends_at above already caught the authored case; without this, typing an
-			// UNAUTHORED shortcode left the whole 60-entry list up behind the caret, and the next Enter
-			// would have inserted an emoji instead of sending the line.
-			std::size_t scan = anchor;
-			while (scan > 0 && emoji_text::is_shortcode_char(value[scan - 1]))
-			{
-				--scan;
-			}
-			if (scan < anchor && scan > 0 && value[scan - 1] == emoji_text::shortcode_delimiter)
-			{
-				close_picker("closing_colon");
-				return;
-			}
+			close_picker("closing_colon");
+			return;
 		}
-		const std::span<const emoji_store::shortcode_entry> entries = emoji_store::entries();
-		std::vector<std::size_t> matches;
-		for (std::size_t index = 0; index < entries.size(); ++index)
-		{
-			if (entries[index].shortcode.compare(0, query.size(), query) == 0)
-			{
-				matches.push_back(index);
-			}
-		}
+		std::vector<std::size_t> matches = match_shortcodes(query);
 		if (matches.empty())
 		{
 			close_picker("no_match"); // nothing matches: the colon is simply ordinary text
 			return;
 		}
+		show_picker(anchor, query, std::move(matches));
+	}
 
+	void chat_overlay::show_picker(std::size_t anchor, const std::string& query,
+	                               std::vector<std::size_t>&& matches)
+	{
 		const bool opening = !m_picker_open;
 		const bool query_moved = opening || query != m_picker_query;
 		m_picker_open = true;
@@ -690,8 +708,8 @@ namespace hb::client
 			return;
 		}
 		const emoji_store::shortcode_entry& picked = entries[index];
-		// the SHORTCODE goes in, not the glyph: it is what the field stores, what the byte cap counts and
-		// what the wire carries. replace_range refuses when that would break the 192-byte budget.
+		// the SHORTCODE goes in, not the glyph: it is what the field stores, the byte cap counts and the wire
+		// carries. replace_range refuses when that would break the 192-byte budget.
 		const bool accepted =
 			m_field.replace_range(m_picker_anchor, m_field.get_caret(), wrap_shortcode(picked.shortcode));
 #ifdef DEF_CLAUDE_TESTING
@@ -704,12 +722,7 @@ namespace hb::client
 #endif
 		if (accepted)
 		{
-			// An insert is a WIDGET ACTIVATION - Tab, Enter or a click on a row - so it plays what every
-			// widget activation plays. The convention is the point: a control that commits silently is
-			// exactly what left the return-to-current pill reading as decoration. It stays bounded because
-			// only the COMMIT makes it: opening the picker is silent, filtering as you type is silent, moving
-			// the selection is silent, and a refused insert (one that would break the 192-byte line) makes no
-			// sound because nothing was activated.
+			// the COMMIT is a widget activation and clicks like one; opening, filtering and moving stay silent
 			m_context.audio.play_ui_click();
 		}
 		else
@@ -720,24 +733,34 @@ namespace hb::client
 		close_picker("inserted");
 	}
 
+	void chat_overlay::click_picker(int pointer_x, int pointer_y)
+	{
+		// only the rows band picks: not the panel's scroll track, nor the padding above row zero
+		const int offset = pointer_y - m_picker_track.y;
+		const int row = m_picker_scroll + offset / chat_picker_row_height;
+		if (offset >= 0 && offset < m_picker_track.height && pointer_x < m_picker_track.x
+		    && row < static_cast<int>(m_picker_matches.size()))
+		{
+			m_picker_selected = row;
+			insert_picked();
+		}
+	}
+
+	void chat_overlay::scroll_picker(int wheel)
+	{
+		const int last_row = std::max(0, static_cast<int>(m_picker_matches.size()) - picker_rows());
+		m_picker_scroll = std::clamp(m_picker_scroll - wheel * chat_picker_wheel_rows, 0, last_row);
+	}
+
 	//============================================================================
-	// input handling
+	// channel + escape
 	//============================================================================
 
 	void chat_overlay::set_channel(chat_channel channel, std::string_view reason)
 	{
 		m_channel = channel;
 		m_channel_clear_presses = 0; // whatever the channel just did, an armed clear is no longer armed
-#ifdef DEF_CLAUDE_TESTING
-		journal_record(journal_channel::chat_message, "chat_channel", [&](journal_fields& fields)
-		{
-			fields.add("channel", channel == chat_channel::faction ? "faction" : "say")
-				.add("reason", reason)
-				.add("presses", m_channel_clear_presses);
-		});
-#else
-		static_cast<void>(reason);
-#endif
+		note_channel(reason);
 	}
 
 	void chat_overlay::note_channel(std::string_view reason) const
@@ -745,7 +768,7 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 		journal_record(journal_channel::chat_message, "chat_channel", [&](journal_fields& fields)
 		{
-			fields.add("channel", m_channel == chat_channel::faction ? "faction" : "say")
+			fields.add("channel", channel_name(m_channel))
 				.add("reason", reason)
 				.add("presses", m_channel_clear_presses);
 		});
@@ -756,32 +779,10 @@ namespace hb::client
 
 	bool chat_overlay::handle_invoker_text(char typed)
 	{
-		// --- a backslash is already down: THIS keystroke decides what it meant ---
 		if (m_escape_pending)
 		{
-			const std::string& value = m_field.get_value();
-			// the backslash is still exactly where it was left, and nothing has moved the caret off it
-			const bool armed =
-				m_field.get_caret() == 1 && !value.empty() && value.front() == chat_invoker_escape;
-			m_escape_pending = false;
-			if (armed && is_escapable(typed))
-			{
-				// the backslash is CONSUMED and the character it guarded goes in literally, so the channel
-				// stays where it is. On screen the backslash was a dead key: visible for the one keystroke it
-				// took to decide, gone when the invoker landed.
-				if (m_field.replace_range(0, 1, std::string_view(&typed, 1)))
-				{
-					note_channel("escaped");
-					update_picker();
-					return true;
-				}
-			}
-			// nothing was being escaped, so BOTH characters stay exactly as typed - people type backslashes,
-			// and a chat message is not a programming language
-			note_channel("escape_literal");
-			return false;
+			return resolve_escape(typed);
 		}
-
 		if (m_field.get_caret() != 0)
 		{
 			return false; // an invoker is only an invoker at position zero
@@ -794,20 +795,48 @@ namespace hb::client
 		}
 		if (typed == chat_invoker_escape)
 		{
-			// ARM the escape by letting the backslash through rather than swallowing it: it is on screen for
-			// exactly one keystroke, so there is no invisible mode to remember. A refused insert (the line is
-			// already full) arms nothing and is left to the field to reject for itself.
-			if (m_field.replace_range(0, 0, std::string_view(&typed, 1)))
-			{
-				m_escape_pending = true;
-				m_channel_clear_presses = 0;
-				note_channel("escape_armed");
-				update_picker();
-				return true;
-			}
+			return arm_escape(typed);
 		}
 		return false;
 	}
+
+	bool chat_overlay::resolve_escape(char typed)
+	{
+		const std::string& value = m_field.get_value();
+		// the backslash is still exactly where it was left, and nothing has moved the caret off it
+		const bool armed =
+			m_field.get_caret() == 1 && !value.empty() && value.front() == chat_invoker_escape;
+		m_escape_pending = false;
+		if (armed && is_escapable(typed) && m_field.replace_range(0, 1, std::string_view(&typed, 1)))
+		{
+			// the backslash was a dead key: consumed, and the character it guarded goes in literally
+			note_channel("escaped");
+			update_picker();
+			return true;
+		}
+		// nothing was being escaped, so BOTH characters stay exactly as typed
+		note_channel("escape_literal");
+		return false;
+	}
+
+	bool chat_overlay::arm_escape(char typed)
+	{
+		// The backslash goes in, visible for its one keystroke, so there is no invisible mode. A refused
+		// insert (the line is full) arms nothing and is left to the field to reject.
+		if (!m_field.replace_range(0, 0, std::string_view(&typed, 1)))
+		{
+			return false;
+		}
+		m_escape_pending = true;
+		m_channel_clear_presses = 0;
+		note_channel("escape_armed");
+		update_picker();
+		return true;
+	}
+
+	//============================================================================
+	// input handling
+	//============================================================================
 
 	void chat_overlay::open_input()
 	{
@@ -832,8 +861,7 @@ namespace hb::client
 
 	void chat_overlay::submit()
 	{
-		// The channel is the LATCH, not something re-read off the text: the invoker that selected it was
-		// eaten on the keystroke, so the field holds exactly what goes on the wire.
+		// the channel is the LATCH; the invoker was eaten, so the field holds exactly what goes on the wire
 		const std::string payload = m_field.get_value();
 		const chat_channel channel = m_channel;
 		if (payload.empty())
@@ -843,10 +871,7 @@ namespace hb::client
 		}
 		if (viewer_is_dead())
 		{
-			// THE DEAD SPEAK ON NEITHER CHANNEL, and the server refuses it outright. Refused here for the same
-			// reason the traveler's faction line is: without it the player types, presses Enter, watches the
-			// line vanish and starts a 2s cooldown for a message nobody ever received. The typed text is kept
-			// and the chip has already said why.
+			// the server refuses the dead on both channels; the typed text is kept and the chip says why
 			note_channel("dead");
 			return;
 		}
@@ -862,7 +887,7 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 		journal_record(journal_channel::chat_message, "chat_send", [&](journal_fields& fields)
 		{
-			fields.add("channel", channel == chat_channel::faction ? "faction" : "say").add("text", payload);
+			fields.add("channel", channel_name(channel)).add("text", payload);
 		});
 #endif
 		if (on_send)
@@ -870,7 +895,7 @@ namespace hb::client
 			on_send(channel, payload);
 		}
 		hb::log::debug("chat: sent {} bytes on the {} channel", payload.size(),
-		               channel == chat_channel::faction ? "faction" : "say");
+		               channel_name(channel));
 		m_cooldown_seconds = chat_send_cooldown_seconds;
 		close_input(); // the line renders when the server's broadcast arrives - never echoed locally
 	}
@@ -879,7 +904,7 @@ namespace hb::client
 	{
 		m_scroll = 0;
 		m_unseen = 0;
-		m_pill_unseen = -1;
+		m_pill_unseen = pill_unmeasured;
 		// the pill goes with the count, so neither state may outlive it
 		m_pill_hovered = false;
 		m_pill_pressed = false;
@@ -887,163 +912,22 @@ namespace hb::client
 
 	bool chat_overlay::pill_shown() const
 	{
-		// m_pill is measured and seated in place_pill during render, so a click cannot beat the first frame
-		// that drew it - the width is what says whether it has been placed yet.
+		// the width says whether place_pill has seated it yet, so a click cannot beat the first frame
 		return m_unseen > 0 && m_pill.width > 0;
 	}
 
 	bool chat_overlay::handle_event(const event& incoming)
 	{
 		sync_scale();
-		// the block is drawn inside its own scale scope, so a pointer position has to come back through it
-		// before it means anything against the rects measured in ensure_layout
-		const int pointer_x = to_chat_x(incoming.x);
-		const int pointer_y = to_chat_y(incoming.y);
+		// the block draws inside its own scale scope, so the pointer comes back through it first
+		const int pointer_x = to_chat(incoming.x, chat_anchor_x);
+		const int pointer_y = to_chat(incoming.y, chat_anchor_y);
 
-		// --- the input line owns the keyboard while it is open ---
 		if (m_input_open)
 		{
-			// the field measures with these (caret placement, the horizontal scroll), so re-seat them here
-			// rather than trusting whatever the last frame's render left behind: a lazily baked size can be
-			// re-baked or evicted between frames (font_cache.h)
-			const chat_faces face_set = faces();
-			m_field.set_font(face_set.body);
-			m_field.set_emoji_face(&face_set.emoji);
-
-			if (incoming.type == event_type::key_down)
+			if (handle_input_event(incoming, pointer_x, pointer_y))
 			{
-				// a key is not the character a leading backslash was waiting for, so whatever it is, the
-				// escape's one-keystroke life is over and the backslash stays in the field as ordinary text
-				m_escape_pending = false;
-				// THE PICKER TAKES THE KEYS IT NEEDS FIRST, and Enter is the collision that matters: while a
-				// list is up, Enter inserts the selection rather than sending the line. Escape closes the
-				// picker WITHOUT cancelling what has been typed, so the second Escape is the one that does.
-				if (m_picker_open)
-				{
-					switch (incoming.key)
-					{
-					case key_code::escape:
-						close_picker("escape");
-						return true;
-					case key_code::up:
-						move_picker_selection(-1);
-						return true;
-					case key_code::down:
-						move_picker_selection(1);
-						return true;
-					case key_code::tab:
-					case key_code::enter:
-						insert_picked();
-						return true;
-					default:
-						break;
-					}
-				}
-				if (incoming.key == key_code::escape)
-				{
-					close_input();
-					return true;
-				}
-				if (incoming.key == key_code::enter)
-				{
-					submit();
-					return true;
-				}
-				// BACKSPACE ON AN EMPTY LINE has nothing left to erase, so what is left to clear is the
-				// CHANNEL - and only chat_channel_clear_presses DISCRETE presses do it. A held key stops dead
-				// here: an auto-repeat allowed to run past the end of the text would empty the field, drop the
-				// line back to say without anyone noticing, and send the next thing typed to the whole street
-				// instead of the faction.
-				if (incoming.key == key_code::backspace && m_field.get_value().empty())
-				{
-					if (m_channel == chat_channel::faction)
-					{
-						if (incoming.repeat)
-						{
-							// a held key is not a decision. Recorded (the drain coalesces the run into one
-							// counted row) so a test can prove the refusal happened rather than infer it.
-							note_channel("repeat_ignored");
-							return true;
-						}
-						++m_channel_clear_presses;
-						if (m_channel_clear_presses >= chat_channel_clear_presses)
-						{
-							set_channel(chat_channel::say, "backspace");
-						}
-						else
-						{
-							note_channel("armed"); // the first press: the hint says what the second does
-						}
-					}
-					return true;
-				}
-				// anything else ends an armed clear - the two presses have to be CONSECUTIVE, so a keystroke
-				// in between means starting over rather than a clear that fires much later out of nowhere
-				m_channel_clear_presses = 0;
-				m_field.handle_event(incoming);
-				update_picker();
-				return true; // every other key too, so the world's letter hotkeys cannot fire mid-sentence
-			}
-			if (incoming.type == event_type::text_input)
-			{
-				// A CHANNEL INVOKER IS CONSUMED THE INSTANT IT IS TYPED at position zero: the chip flips on
-				// that keystroke and the character never enters the field, so no stray invoker is ever on
-				// screen. That is a rule about the TABLE (chat_channel_invokers), not about the bang - and a
-				// leading backslash escapes it, so a say line can still begin with one when that is what was
-				// meant (.claude/design/plans/completed/chat_system.md, the input line).
-				if (incoming.text.size() == 1 && handle_invoker_text(incoming.text.front()))
-				{
-					return true;
-				}
-				// whatever fell through - a multi-byte insert, or a character that escaped nothing - a pending
-				// escape lives one keystroke and this was it
-				m_escape_pending = false;
-				m_channel_clear_presses = 0; // typing re-fills the line: the channel is no longer what is left
-				m_field.handle_event(incoming);
-				update_picker(); // a ':' opens the list, a shortcode character filters it, a closing ':' converts
 				return true;
-			}
-			if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left)
-			{
-				if (m_picker_open && m_picker_panel.width > 0
-				    && m_picker_panel.contains(pointer_x, pointer_y))
-				{
-					// the panel's own scroll track is not a row, and the padding above the first row is not
-					// row zero - a click has to land inside the rows band to pick anything
-					const int offset = pointer_y - m_picker_track.y;
-					const int row = m_picker_scroll + offset / chat_picker_row_height;
-					if (offset >= 0 && offset < m_picker_track.height && pointer_x < m_picker_track.x
-					    && row < static_cast<int>(m_picker_matches.size()))
-					{
-						m_picker_selected = row;
-						insert_picked();
-					}
-					return true;
-				}
-				if (m_field.contains(pointer_x, pointer_y))
-				{
-					m_channel_clear_presses = 0; // reaching for the mouse is not the second backspace
-					m_escape_pending = false;    // ...nor the character a leading backslash was guarding
-					m_field.begin_mouse_selection(pointer_x);
-					update_picker();
-					return true;
-				}
-			}
-			if (m_picker_open && incoming.type == event_type::mouse_wheel && m_picker_panel.width > 0
-			    && m_picker_panel.contains(pointer_x, pointer_y))
-			{
-				const int last_row = std::max(0, static_cast<int>(m_picker_matches.size()) - picker_rows());
-				m_picker_scroll =
-					std::clamp(m_picker_scroll - incoming.wheel * chat_picker_wheel_rows, 0, last_row);
-				return true;
-			}
-			if (incoming.type == event_type::mouse_move || incoming.type == event_type::mouse_button_up)
-			{
-				// the field hit-tests in its own (unscaled) space, so hand it the pulled-back position
-				event local = incoming;
-				local.x = pointer_x;
-				local.y = pointer_y;
-				m_field.handle_event(local); // finishes a drag-selection; never consumed
 			}
 		}
 		else if (incoming.type == event_type::key_down && incoming.key == key_code::enter)
@@ -1051,106 +935,276 @@ namespace hb::client
 			open_input();
 			return true;
 		}
+		return handle_log_pointer(incoming, pointer_x, pointer_y);
+	}
 
-		// --- the log's own pointer handling ---
-		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left)
+	bool chat_overlay::handle_input_event(const event& incoming, int pointer_x, int pointer_y)
+	{
+		// re-seated per event: a lazily baked face can be re-baked or evicted between frames (font_cache.h)
+		const chat_faces face_set = faces();
+		m_field.set_font(face_set.body);
+		m_field.set_emoji_face(&face_set.emoji);
+
+		if (incoming.type == event_type::key_down)
 		{
-			// the grip is tested BEFORE the track, so the shared corner resizes rather than scrubs
-			if (resize_allowed() && m_layout.grip.contains(pointer_x, pointer_y))
-			{
-				const bool double_click = m_last_grip_click >= 0.0
-				                          && m_clock_seconds - m_last_grip_click
-				                                 <= chat_grip_double_click_seconds;
-				m_last_grip_click = m_clock_seconds;
-				if (double_click)
-				{
-					m_resizing = false;
-					apply_log_size(chat_log_default_width, chat_log_default_height, m_layout_ui_width);
-					persist_log_size();
-#ifdef DEF_CLAUDE_TESTING
-					journal_record(journal_channel::chat_message, "chat_resize", [&](journal_fields& fields)
-					{
-						fields.add("width", m_log_width)
-							.add("height", m_log_height)
-							.add("rows", m_log_height / chat_line_height)
-							.add("reason", "reset");
-					});
-#endif
-					return true;
-				}
-				m_resizing = true;
-				m_resize_grab_x = pointer_x;
-				m_resize_grab_y = pointer_y;
-				m_resize_start_width = m_log_width;
-				m_resize_start_height = m_log_height;
-				return true;
-			}
-			if (pill_shown() && m_pill.contains(pointer_x, pointer_y))
-			{
-				// ARMED, not activated. The release is what returns to current (below), so the held look is
-				// actually on screen while the button is down - activating here would clear the unseen count
-				// and take the pill away in the same frame, which is why it never had a pressed state.
-				m_pill_pressed = true;
-				return true;
-			}
-			if (max_scroll() > 0 && m_layout.track.contains(pointer_x, pointer_y))
-			{
-				m_dragging_scrubber = true;
-				return true;
-			}
+			return handle_input_key(incoming);
 		}
-		if (incoming.type == event_type::mouse_button_up && m_resizing)
+		if (incoming.type == event_type::text_input)
 		{
-			m_resizing = false;
-			if (m_log_width != m_resize_start_width || m_log_height != m_resize_start_height)
-			{
-				// a press that actually MOVED the box is not half of a double-click: without this, resizing
-				// and then clicking the grip again within the window would throw the new size away
-				m_last_grip_click = -1.0;
-				persist_log_size(); // the gesture is over - this is the one write it earns
-			}
-#ifdef DEF_CLAUDE_TESTING
-			journal_record(journal_channel::chat_message, "chat_resize", [&](journal_fields& fields)
-			{
-				fields.add("width", m_log_width)
-					.add("height", m_log_height)
-					.add("rows", m_log_height / chat_line_height)
-					.add("reason", "drag");
-			});
-#endif
+			return handle_input_text(incoming);
+		}
+		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left
+		    && handle_input_press(pointer_x, pointer_y))
+		{
 			return true;
 		}
-		if (incoming.type == event_type::mouse_button_up && m_pill_pressed)
+		if (m_picker_open && incoming.type == event_type::mouse_wheel && m_picker_panel.width > 0
+		    && m_picker_panel.contains(pointer_x, pointer_y))
 		{
-			const bool inside = pill_shown() && m_pill.contains(pointer_x, pointer_y);
-			m_pill_pressed = false;
-			if (inside)
-			{
-				// EVERY widget activation in the game plays this (sound_manager.cpp, play_ui_click); the pill
-				// silently never joined the convention, which is half of why it did not read as a control.
-				m_context.audio.play_ui_click();
-				return_to_current();
-			}
-			// a press dragged off the pill and released elsewhere cancels, the way a button does
+			scroll_picker(incoming.wheel);
 			return true;
 		}
-		if (incoming.type == event_type::mouse_button_up && m_dragging_scrubber)
+		if (incoming.type == event_type::mouse_move || incoming.type == event_type::mouse_button_up)
 		{
-			m_dragging_scrubber = false;
+			// the field hit-tests in its own unscaled space; finishing a drag-selection is never consumed
+			event local = incoming;
+			local.x = pointer_x;
+			local.y = pointer_y;
+			m_field.handle_event(local);
+		}
+		return false;
+	}
+
+	bool chat_overlay::handle_input_key(const event& incoming)
+	{
+		// any key ends a pending escape, leaving the backslash in the field as ordinary text
+		m_escape_pending = false;
+		// the picker takes its keys first: while it is up, Enter inserts and Escape only closes the list
+		if (m_picker_open && handle_picker_key(incoming.key))
+		{
 			return true;
 		}
-		if (incoming.type == event_type::mouse_wheel && m_layout.log.contains(pointer_x, pointer_y)
-		    && max_scroll() > 0)
+		if (incoming.key == key_code::escape)
 		{
-			m_scroll = std::clamp(m_scroll + incoming.wheel * chat_scroll_wheel_rows, 0, max_scroll());
-			if (m_scroll == 0)
-			{
-				return_to_current();
-			}
+			close_input();
+			return true;
+		}
+		if (incoming.key == key_code::enter)
+		{
+			submit();
+			return true;
+		}
+		if (incoming.key == key_code::backspace && m_field.get_value().empty())
+		{
+			press_empty_backspace(incoming.repeat);
+			return true;
+		}
+		// anything else ends an armed clear: the two presses have to be CONSECUTIVE
+		m_channel_clear_presses = 0;
+		m_field.handle_event(incoming);
+		update_picker();
+		return true; // every other key too, so the world's letter hotkeys cannot fire mid-sentence
+	}
+
+	bool chat_overlay::handle_picker_key(key_code key)
+	{
+		switch (key)
+		{
+		case key_code::escape:
+			close_picker("escape");
+			return true;
+		case key_code::up:
+			move_picker_selection(-1);
+			return true;
+		case key_code::down:
+			move_picker_selection(1);
+			return true;
+		case key_code::tab:
+		case key_code::enter:
+			insert_picked();
+			return true;
+		default:
+			return false;
+		}
+	}
+
+	void chat_overlay::press_empty_backspace(bool repeat)
+	{
+		// with no text left, what backspace clears is the CHANNEL, and only on discrete presses
+		if (m_channel != chat_channel::faction)
+		{
+			return;
+		}
+		if (repeat)
+		{
+			// a held key is not a decision; journalled so a test can prove the refusal happened
+			note_channel("repeat_ignored");
+			return;
+		}
+		++m_channel_clear_presses;
+		if (m_channel_clear_presses >= chat_channel_clear_presses)
+		{
+			set_channel(chat_channel::say, "backspace");
+		}
+		else
+		{
+			note_channel("armed"); // the first press: the hint says what the second does
+		}
+	}
+
+	bool chat_overlay::handle_input_text(const event& incoming)
+	{
+		// an invoker at position zero is consumed on the keystroke; a leading backslash escapes it
+		if (incoming.text.size() == 1 && handle_invoker_text(incoming.text.front()))
+		{
+			return true;
+		}
+		// whatever fell through ends a pending escape, and re-fills the line past an armed clear
+		m_escape_pending = false;
+		m_channel_clear_presses = 0;
+		m_field.handle_event(incoming);
+		update_picker(); // a ':' opens the list, a shortcode character filters it, a closing ':' converts
+		return true;
+	}
+
+	bool chat_overlay::handle_input_press(int pointer_x, int pointer_y)
+	{
+		if (m_picker_open && m_picker_panel.width > 0 && m_picker_panel.contains(pointer_x, pointer_y))
+		{
+			click_picker(pointer_x, pointer_y);
+			return true;
+		}
+		if (m_field.contains(pointer_x, pointer_y))
+		{
+			m_channel_clear_presses = 0; // reaching for the mouse is not the second backspace
+			m_escape_pending = false;    // ...nor the character a leading backslash was guarding
+			m_field.begin_mouse_selection(pointer_x);
+			update_picker();
 			return true;
 		}
 		return false;
 	}
+
+	bool chat_overlay::handle_log_pointer(const event& incoming, int pointer_x, int pointer_y)
+	{
+		switch (incoming.type)
+		{
+		case event_type::mouse_button_down:
+			return incoming.button == mouse_button::left && press_log(pointer_x, pointer_y);
+		case event_type::mouse_button_up:
+			return release_log(pointer_x, pointer_y);
+		case event_type::mouse_wheel:
+			return wheel_log(incoming.wheel, pointer_x, pointer_y);
+		default:
+			return false;
+		}
+	}
+
+	bool chat_overlay::press_log(int pointer_x, int pointer_y)
+	{
+		// the grip is tested BEFORE the track, so the shared corner resizes rather than scrubs
+		if (resize_allowed() && m_layout.grip.contains(pointer_x, pointer_y))
+		{
+			press_grip(pointer_x, pointer_y);
+			return true;
+		}
+		if (pill_shown() && m_pill.contains(pointer_x, pointer_y))
+		{
+			// ARMED, not activated: the release returns to current, so the held look gets its frames
+			m_pill_pressed = true;
+			return true;
+		}
+		if (max_scroll() > 0 && m_layout.track.contains(pointer_x, pointer_y))
+		{
+			m_dragging_scrubber = true;
+			return true;
+		}
+		return false;
+	}
+
+	void chat_overlay::press_grip(int pointer_x, int pointer_y)
+	{
+		const bool double_click = m_last_grip_click >= 0.0
+		                          && m_clock_seconds - m_last_grip_click
+		                                 <= chat_grip_double_click_seconds;
+		m_last_grip_click = m_clock_seconds;
+		if (double_click)
+		{
+			m_resizing = false;
+			apply_log_size(chat_log_default_width, chat_log_default_height, m_layout_ui_width);
+			persist_log_size();
+			note_resize("reset");
+			return;
+		}
+		m_resizing = true;
+		m_resize_grab_x = pointer_x;
+		m_resize_grab_y = pointer_y;
+		m_resize_start_width = m_log_width;
+		m_resize_start_height = m_log_height;
+	}
+
+	bool chat_overlay::release_log(int pointer_x, int pointer_y)
+	{
+		if (m_resizing)
+		{
+			end_resize();
+			return true;
+		}
+		if (m_pill_pressed)
+		{
+			release_pill(pointer_x, pointer_y);
+			return true;
+		}
+		if (m_dragging_scrubber)
+		{
+			m_dragging_scrubber = false;
+			return true;
+		}
+		return false;
+	}
+
+	void chat_overlay::end_resize()
+	{
+		m_resizing = false;
+		if (m_log_width != m_resize_start_width || m_log_height != m_resize_start_height)
+		{
+			// a press that MOVED the box is not half of a double-click that would reset it
+			m_last_grip_click = no_grip_click;
+			persist_log_size(); // the gesture is over - this is the one write it earns
+		}
+		note_resize("drag");
+	}
+
+	void chat_overlay::release_pill(int pointer_x, int pointer_y)
+	{
+		// a press dragged off the pill and released elsewhere cancels, the way a button does
+		const bool inside = pill_shown() && m_pill.contains(pointer_x, pointer_y);
+		m_pill_pressed = false;
+		if (inside)
+		{
+			// every widget activation plays this (sound_manager.cpp, play_ui_click)
+			m_context.audio.play_ui_click();
+			return_to_current();
+		}
+	}
+
+	bool chat_overlay::wheel_log(int wheel, int pointer_x, int pointer_y)
+	{
+		if (!m_layout.log.contains(pointer_x, pointer_y) || max_scroll() <= 0)
+		{
+			return false;
+		}
+		m_scroll = std::clamp(m_scroll + wheel * chat_scroll_wheel_rows, 0, max_scroll());
+		if (m_scroll == 0)
+		{
+			return_to_current();
+		}
+		return true;
+	}
+
+	//============================================================================
+	// update
+	//============================================================================
 
 	void chat_overlay::update(double step_seconds)
 	{
@@ -1162,90 +1216,84 @@ namespace hb::client
 		}
 		m_cooldown_seconds = std::max(0.0, m_cooldown_seconds - step_seconds);
 		m_field.update(step_seconds);
+		settle_font_scale(step_seconds);
 
-		// the debounced atlas re-resolve: a colour emoji bake is expensive, so it waits for the scale to
-		// hold still and then drops the size it is leaving rather than letting the cache accumulate them
-		if (std::abs(m_font_scale - m_scale) > chat_scale_epsilon)
-		{
-			m_scale_settle_seconds -= step_seconds;
-			if (m_scale_settle_seconds <= 0.0)
-			{
-				const float leaving = m_font_scale;
-				m_font_scale = m_scale;
-				static_cast<void>(m_context.fonts.drop(font_face::emoji, emoji_store::emoji_face_height,
-				                                       leaving));
-				hb::log::debug("chat: re-resolved the block's atlases at scale {:.2f}", m_scale);
-			}
-		}
+		const int pointer_x = to_chat(m_context.mouse_x, chat_anchor_x);
+		const int pointer_y = to_chat(m_context.mouse_y, chat_anchor_y);
+		update_hover(pointer_x, pointer_y);
+		update_resize_drag(pointer_x, pointer_y);
 
-		const int pointer_x = to_chat_x(m_context.mouse_x);
-		const int pointer_y = to_chat_y(m_context.mouse_y);
+		const int scrollable = max_scroll();
+		update_scrubber_drag(pointer_y, scrollable);
+		m_scroll = std::clamp(m_scroll, 0, scrollable);
+		update_fades(step_seconds, scrollable);
+	}
+
+	void chat_overlay::update_hover(int pointer_x, int pointer_y)
+	{
 		m_hovered = m_layout.log.contains(pointer_x, pointer_y);
-		// The pill hangs BELOW the log box, so it is outside m_hovered and needs its own test. Tracked here
-		// rather than off mouse_move so it is also correct when the pill appears (or moves, after a resize)
-		// under a pointer that has not travelled.
+		// tested per frame, not off mouse_move, so a pill appearing under a still pointer is hovered too
 		m_pill_hovered = pill_shown() && m_pill.contains(pointer_x, pointer_y);
 		if (!pill_shown())
 		{
 			m_pill_pressed = false; // the pill went away mid-press: there is nothing left to release onto
 		}
+	}
 
-		// a live resize drag: the grip follows the cursor, and the CLAMP is applied to the stored logical
-		// size, so ui_scale multiplies a value that is already inside the spec's bounds
-		if (m_resizing)
+	void chat_overlay::update_resize_drag(int pointer_x, int pointer_y)
+	{
+		if (!m_resizing)
 		{
-			if (!resize_allowed())
-			{
-				m_resizing = false; // the setting went off mid-drag: the size stays where it is
-			}
-			else
-			{
-				apply_log_size(m_resize_start_width + (pointer_x - m_resize_grab_x),
-				               m_resize_start_height + (pointer_y - m_resize_grab_y), m_layout_ui_width);
-			}
+			return;
 		}
-
-		// a scrubber drag maps the cursor's position in the track straight onto the scroll range
-		const int scrollable = max_scroll();
-		if (m_dragging_scrubber && scrollable > 0)
+		if (!resize_allowed())
 		{
-			const int travel = std::max(1, m_layout.track.height - chat_scroll_min_scrubber);
-			const double from_top = std::clamp(
-				static_cast<double>(pointer_y - m_layout.track.y - chat_scroll_min_scrubber / 2)
-					/ static_cast<double>(travel),
-				0.0, 1.0);
-			m_scroll = scrollable - static_cast<int>(std::lround(from_top * scrollable));
-			if (m_scroll == 0)
-			{
-				m_unseen = 0;
-			}
+			m_resizing = false; // the setting went off mid-drag: the size stays where it is
+			return;
 		}
-		m_scroll = std::clamp(m_scroll, 0, scrollable);
+		// the grip follows the cursor, clamped on the stored logical size
+		apply_log_size(m_resize_start_width + (pointer_x - m_resize_grab_x),
+		               m_resize_start_height + (pointer_y - m_resize_grab_y), m_layout_ui_width);
+	}
 
-		// invisible at rest; in over ~140ms on hover; held up the whole time the log is scrolled off
+	void chat_overlay::update_scrubber_drag(int pointer_y, int scrollable)
+	{
+		if (!m_dragging_scrubber || scrollable <= 0)
+		{
+			return;
+		}
+		// the cursor's position in the track maps straight onto the scroll range
+		const int travel = std::max(1, m_layout.track.height - chat_scroll_min_scrubber);
+		const double from_top = std::clamp(
+			static_cast<double>(pointer_y - m_layout.track.y - chat_scroll_min_scrubber / 2)
+				/ static_cast<double>(travel),
+			0.0, 1.0);
+		m_scroll = scrollable - static_cast<int>(std::lround(from_top * scrollable));
+		if (m_scroll == 0)
+		{
+			m_unseen = 0;
+		}
+	}
+
+	void chat_overlay::update_fades(double step_seconds, int scrollable)
+	{
+		// all three share the scrollbar's ~140ms cadence rather than timings of their own
 		const double step = step_seconds / chat_scrollbar_fade_seconds;
+		// invisible at rest, in on hover, held up the whole time the log is scrolled off the bottom
 		const double target_alpha = (scrollable > 0 && (m_hovered || m_scroll > 0)) ? 1.0 : 0.0;
-		m_scrollbar_alpha = (target_alpha > m_scrollbar_alpha)
-		                        ? std::min(target_alpha, m_scrollbar_alpha + step)
-		                        : std::max(target_alpha, m_scrollbar_alpha - step);
+		m_scrollbar_alpha = ease_toward(m_scrollbar_alpha, target_alpha, step);
 		// the grip is hover-only for the same reason, so the window is still fully transparent at rest
 		const double grip_target = (resize_allowed() && (m_hovered || m_resizing)) ? 1.0 : 0.0;
-		m_grip_alpha = (grip_target > m_grip_alpha) ? std::min(grip_target, m_grip_alpha + step)
-		                                            : std::max(grip_target, m_grip_alpha - step);
-
-		// The scrim is the log box's BACKGROUND and is always the whole box, so only its strength moves:
-		// full whenever the pointer is over the chat or there is live chat to read, and dimmed - not gone -
-		// when neither is true, so the corner stays findable without competing with the world. Eased on the
-		// same ~140ms cadence as the two above rather than a third timing of its own.
-		//
-		// AN OPEN INPUT LINE IS THE THIRD CONDITION, and it is not a special case: an open line means the
-		// chat is active by definition, so the box is at full strength for the same reason hovering it is.
-		// The line ALSO extends what the scrim covers (scrim_area) - typing is the one moment a player has to
-		// read their own text exactly, and a bare shadow over pale cobblestone is the case that fails.
+		m_grip_alpha = ease_toward(m_grip_alpha, grip_target, step);
+		// the scrim is full when the chat is active (hovered, live text, or an open line), dimmed otherwise
 		const double scrim_target =
 			(m_input_open || m_hovered || has_live_text()) ? 1.0 : chat_scrim_dim_fraction;
-		m_scrim_alpha = (scrim_target > m_scrim_alpha) ? std::min(scrim_target, m_scrim_alpha + step)
-		                                               : std::max(scrim_target, m_scrim_alpha - step);
+		m_scrim_alpha = ease_toward(m_scrim_alpha, scrim_target, step);
+	}
+
+	double chat_overlay::ease_toward(double current, double target, double step)
+	{
+		return (target > current) ? std::min(target, current + step) : std::max(target, current - step);
 	}
 
 	//============================================================================
@@ -1277,8 +1325,7 @@ namespace hb::client
 		{
 			return true; // scrolled up into the history: what is on screen is exactly what is being read
 		}
-		// only the band the log actually shows counts. A line that has aged out is not chat to read, even
-		// though it is still retained and still reachable by scrolling.
+		// only the band the log shows counts; an aged-out line is retained but not chat to read
 		const int first = std::max(0, total - m_layout.visible_rows);
 		for (int index = first; index < total; ++index)
 		{
@@ -1288,6 +1335,14 @@ namespace hb::client
 			}
 		}
 		return false;
+	}
+
+	int chat_overlay::scrubber_height(int track_height, int visible_rows, int total_rows)
+	{
+		return std::max(chat_scroll_min_scrubber,
+		                static_cast<int>(std::lround(static_cast<double>(track_height)
+		                                             * static_cast<double>(visible_rows)
+		                                             / static_cast<double>(std::max(1, total_rows)))));
 	}
 
 	void chat_overlay::draw_scrim(renderer& target, const rect& area, double strength) const
@@ -1322,6 +1377,46 @@ namespace hb::client
 		}
 	}
 
+	void chat_overlay::draw_log_rows(renderer& target, const chat_faces& face_set) const
+	{
+		font& body = face_set.body;
+		// the glyph box is centred in the tight 13px row; when taller, the clip bleeds by the overhang
+		const int row_text_offset = (chat_line_height - body.get_line_height()) / 2;
+		const int clip_bleed = std::max(0, -row_text_offset);
+
+		const int total = static_cast<int>(m_rows.size());
+		const int last = total - m_scroll;
+		const int first = std::max(0, last - m_layout.visible_rows);
+
+		// one colour per channel over the three-offset shadow; emoji take neither (emoji_text.h)
+		target.push_clip(rect{m_layout.log.x, m_layout.log.y - clip_bleed, m_layout.log.width,
+		                      m_layout.log.height + clip_bleed * 2});
+		for (int index = first; index < last; ++index)
+		{
+			const row_ref& row = m_rows[static_cast<std::size_t>(index)];
+			const chat_line& line = m_lines[row.message];
+			const double alpha = row_alpha(line);
+			if (alpha <= 0.0)
+			{
+				continue;
+			}
+			const auto ink_alpha = scaled_alpha(untinted_color.a, alpha);
+			// a notice takes no channel colour: in faction red it would read as something somebody said
+			const color base = line.notice
+			                       ? ui_colors::chat_notice
+			                       : (line.own ? ui_colors::chat_faction_own : ui_colors::chat_faction);
+			const color ink = with_alpha(base, ink_alpha);
+			const color shade = with_alpha(ui_colors::text_shadow, ink_alpha);
+			// only a message's FIRST row may touch the left edge (the hanging-indent security rule)
+			const int row_x = m_layout.text.x + (row.row == 0 ? 0 : chat_hanging_indent);
+			const int row_y = m_layout.log.y + m_layout.log.height - (last - index) * chat_line_height;
+			emoji_text::draw_shadowed_scaled(target, body, face_set.emoji, line.rows[row.row],
+			                                 static_cast<float>(row_x), static_cast<float>(row_y + row_text_offset),
+			                                 emoji_text::unit_scale, ink, shade);
+		}
+		target.pop_clip();
+	}
+
 	void chat_overlay::draw_scrollbar(renderer& target)
 	{
 		const int scrollable = max_scroll();
@@ -1329,16 +1424,10 @@ namespace hb::client
 		{
 			return;
 		}
-		// A SCRUBBER ON NOTHING. The track is geometry - the gutter it reserves and the rect a drag hit-tests
-		// against - and nothing paints it: a filled track put a permanent dark stripe down the right edge of a
-		// window whose whole premise is that it is transparent until you look for it, and read as the border of
-		// a panel that is not there.
+		// A scrubber on nothing: a painted track put a permanent dark stripe down a window whose premise
+		// is being transparent until you look for it.
 		const int total = static_cast<int>(m_rows.size());
-		const int scrubber_h = std::max(
-			chat_scroll_min_scrubber,
-			static_cast<int>(std::lround(static_cast<double>(m_layout.track.height)
-			                             * static_cast<double>(m_layout.visible_rows)
-			                             / static_cast<double>(std::max(1, total)))));
+		const int scrubber_h = scrubber_height(m_layout.track.height, m_layout.visible_rows, total);
 		const int travel = std::max(0, m_layout.track.height - scrubber_h);
 		const int from_top = scrollable - m_scroll; // 0 = the oldest row is at the top of the view
 		const int scrubber_y = m_layout.track.y
@@ -1357,17 +1446,14 @@ namespace hb::client
 		{
 			return;
 		}
-		// gold while held, the scrollbar's own stone tone otherwise - no new shade and no baked art for
-		// what is three short bars in a corner
+		// gold while held, the scrollbar's stone tone otherwise - no new shade and no baked art
 		const color base = m_resizing ? ui_colors::gold_label : ui_colors::chat_scroll_scrubber;
 		const std::uint8_t alpha = scaled_alpha(base.a, m_grip_alpha);
-		const int thickness = pixel_floor(1);
+		const int thickness = pixel_floor(chat_grip_notch_thickness);
 		for (int notch = 0; notch < chat_grip_notches; ++notch)
 		{
-			// Each notch is an L in the corner, inset one pitch further in and shorter by the same, so the
-			// three together read as the diagonal hatch the mockup draws. The length runs to the corner rather
-			// than stopping a pitch short of it: at 9 logical px the short form left the innermost notch with
-			// nothing to draw at all.
+			// Each notch is an L inset one pitch further in, running to the corner: stopping a pitch short
+			// left the innermost of the three with nothing to draw at 9 px.
 			const int inset = notch * chat_grip_notch_gap;
 			const int length = chat_grip_size - inset;
 			if (length <= 0)
@@ -1394,9 +1480,7 @@ namespace hb::client
 		if (m_pill_unseen != m_unseen) // the count is the only thing that moves: format + measure on change
 		{
 			m_pill_unseen = m_unseen;
-			// Split the PATTERN at its placeholder rather than formatting the whole line and hunting for the
-			// number in it: the count is the only part drawn in gold, and where it sits in the sentence is a
-			// translator's business. A pattern with no placeholder simply has no gold part.
+			// split the PATTERN at its placeholder, so where the gold count sits is the translator's call
 			const std::string pattern(lang::get(id_return_pill));
 			const std::size_t slot = pattern.find(lang_placeholder);
 			if (slot == std::string::npos)
@@ -1426,10 +1510,8 @@ namespace hb::client
 			return;
 		}
 		font& body = face_set.body;
-		// A BUTTON, not a chat line, so it carries the kit's three states in its own hand-drawn form: quiet
-		// at rest over the world, an unmistakable step on hover (the only cue that it can be clicked at all),
-		// and gold while held. Drawn in the faction red over a denser fill it read as one more faction line
-		// sitting under the log; drawn at the mockup's .22 hairline with no hover it read as decoration.
+		// A BUTTON with the kit's three states: quiet at rest, an unmistakable step on hover (its only cue
+		// that it can be clicked), gold while held.
 		const bool pressed = m_pill_pressed && m_pill_hovered;
 		const color fill = pressed      ? ui_colors::chat_pill_fill_pressed
 		                   : m_pill_hovered ? ui_colors::chat_pill_fill_hover
@@ -1437,8 +1519,7 @@ namespace hb::client
 		const color border = pressed        ? ui_colors::chat_pill_border_pressed
 		                     : m_pill_hovered ? ui_colors::chat_pill_border_hover
 		                                      : ui_colors::chat_pill_border;
-		// the label comes up off its muted rest value the moment the pointer is on it - a hover that moved
-		// only the frame still left the thing reading as a caption
+		// the label lifts off its muted rest value on hover, not just the frame
 		const color label = m_pill_hovered ? ui_colors::chat_pill_text_hover : ui_colors::chat_pill_text;
 		fill_rounded_rect(target, m_pill, chat_pill_radius, fill);
 		stroke_rounded_rect(target, m_pill, chat_pill_radius, border);
@@ -1454,6 +1535,36 @@ namespace hb::client
 		body.draw_text_shadowed(target, m_pill_suffix, x, text_y, label, ui_colors::text_shadow);
 	}
 
+	chat_overlay::channel_chip chat_overlay::current_chip() const
+	{
+		// the dead and the side-less traveler share one muted "you may not send this" look
+		if (viewer_is_dead())
+		{
+			return channel_chip{lang::get(id_chip_dead), ui_colors::chat_chip_blocked};
+		}
+		if (m_channel != chat_channel::faction)
+		{
+			return channel_chip{lang::get(id_chip_say), ui_colors::chat_say};
+		}
+		if (!viewer_has_side())
+		{
+			return channel_chip{lang::get(id_chip_blocked), ui_colors::chat_chip_blocked};
+		}
+		return channel_chip{lang::get(id_chip_faction), ui_colors::chat_faction};
+	}
+
+	void chat_overlay::draw_chip(renderer& target, font& chip_face, const channel_chip& chip)
+	{
+		// the outline in the channel's colour is what keeps the chip from reading as the message's first word
+		m_layout.chip.y = m_layout.input.y + (chat_input_height - chat_chip_height) / 2;
+		const int chip_width = chip_face.measure_text(chip.word) + (chat_chip_pad_x + chat_chip_border) * 2;
+		const rect chip_box{m_layout.chip.x, m_layout.chip.y, chip_width, chat_chip_height};
+		stroke_rounded_rect(target, chip_box, chat_chip_radius, chip.ink);
+		chip_face.draw_text_shadowed(target, chip.word, chip_box.x + chat_chip_pad_x + chat_chip_border,
+		                             chip_box.y + (chat_chip_height - chip_face.get_line_height()) / 2,
+		                             chip.ink, ui_colors::text_shadow);
+	}
+
 	void chat_overlay::draw_input(renderer& target, const chat_faces& face_set)
 	{
 		if (!m_input_open)
@@ -1461,45 +1572,11 @@ namespace hb::client
 			return;
 		}
 		font& body = face_set.body;
-		font& chip_face = face_set.chip;
-		const chat_channel channel = m_channel;
-		const bool dead = viewer_is_dead();
-		const bool blocked = channel == chat_channel::faction && !viewer_has_side();
-
-		std::string_view chip = lang::get(id_chip_say);
-		color chip_ink = ui_colors::chat_say;
-		if (channel == chat_channel::faction)
-		{
-			chip = blocked ? lang::get(id_chip_blocked) : lang::get(id_chip_faction);
-			chip_ink = blocked ? ui_colors::chat_chip_blocked : ui_colors::chat_faction;
-		}
-		if (dead)
-		{
-			// THE DEAD SPEAK ON NEITHER CHANNEL, so the chip stops naming one and says so instead - the same
-			// muted refused state the traveler's faction chip already shows. Two "you may not send this" cases,
-			// one look, rather than one explained and the other silent.
-			chip = lang::get(id_chip_dead);
-			chip_ink = ui_colors::chat_chip_blocked;
-		}
-
-		// THE CHIP IS A BOXED WORD: a 1px square outline in the channel's OWN colour with the word inset
-		// inside it. The outline is what makes it a chip rather than a word sitting in front of the field -
-		// without it the channel read as the first word of the message.
-		m_layout.chip.y = m_layout.input.y + (chat_input_height - chat_chip_height) / 2;
-		const int chip_width = chip_face.measure_text(chip) + (chat_chip_pad_x + chat_chip_border) * 2;
-		const rect chip_box{m_layout.chip.x, m_layout.chip.y, chip_width, chat_chip_height};
-		stroke_rounded_rect(target, chip_box, chat_chip_radius, chip_ink);
-		chip_face.draw_text_shadowed(target, chip, chip_box.x + chat_chip_pad_x + chat_chip_border,
-		                             chip_box.y + (chat_chip_height - chip_face.get_line_height()) / 2,
-		                             chip_ink, ui_colors::text_shadow);
+		draw_chip(target, face_set.chip, current_chip());
 
 		const int text_y = m_layout.input.y + (chat_input_height - body.get_line_height()) / 2;
 
-		// The first backspace on an empty faction line ARMS the channel clear, and the empty field is
-		// exactly the room to say so: one muted line in the space the text would occupy, gone the moment
-		// anything is typed. Deliberately not a panel and not a colour change on the chip - the state it
-		// describes lasts one keystroke, and nothing else would tell a player that the channel is what is
-		// left to clear.
+		// an armed channel clear says so in the empty field, gone the moment anything is typed
 		if (m_channel_clear_presses > 0 && m_field.get_value().empty())
 		{
 			body.draw_text_shadowed(target, lang::get(id_clear_hint),
@@ -1507,14 +1584,12 @@ namespace hb::client
 			                        ui_colors::chat_chip_blocked, ui_colors::text_shadow);
 		}
 
-		// the field's own ink follows the channel, so the line you are typing reads as the channel it will
-		// land on before you send it
-		m_field.set_chromeless(true, channel == chat_channel::faction ? ui_colors::chat_faction_own
-		                                                             : ui_colors::chat_say);
+		// the field's ink follows the channel, so the line reads as where it will land before it is sent
+		m_field.set_chromeless(true, m_channel == chat_channel::faction ? ui_colors::chat_faction_own
+		                                                                : ui_colors::chat_say);
 		m_field.render(target);
 
-		// the gold hairline under the whole block; dimmed while the local send cooldown runs, so the wait
-		// is visible rather than an Enter that silently does nothing
+		// the gold hairline under the whole block, dimmed while the local send cooldown runs
 		const std::uint8_t line_alpha = m_cooldown_seconds > 0.0 ? chat_input_cooling_alpha
 		                                                         : ui_colors::gold_label.a;
 		target.fill_rect(rect{m_layout.input.x, m_layout.input.y + chat_input_height, m_layout.input.width,
@@ -1539,16 +1614,13 @@ namespace hb::client
 		fill_rounded_rect(target, m_picker_panel, chat_picker_radius, ui_colors::chat_picker_fill);
 		stroke_rounded_rect(target, m_picker_panel, chat_picker_radius, ui_colors::chat_picker_border);
 
-		const int track_width =
-			std::max(chat_scroll_track_width, m_layout.scroll_clear * 2 + m_layout.scrubber_width);
+		const int track_width = scroll_track_width();
 		m_picker_track = rect{m_picker_panel.x + m_picker_panel.width - track_width - chat_picker_bar_inset,
 		                      m_picker_panel.y + chat_picker_pad_y, track_width,
 		                      rows * chat_picker_row_height};
 
 		target.push_clip(m_picker_panel);
 		const std::span<const emoji_store::shortcode_entry> entries = emoji_store::entries();
-		const int emoji_offset = (chat_picker_row_height - face_set.emoji.get_line_height()) / 2;
-		const int label_offset = (chat_picker_row_height - face_set.body.get_line_height()) / 2;
 		for (int row = 0; row < rows; ++row)
 		{
 			const int match = m_picker_scroll + row;
@@ -1562,46 +1634,46 @@ namespace hb::client
 				continue;
 			}
 			const emoji_store::shortcode_entry& listed = entries[index];
-			const int row_y = m_picker_track.y + row * chat_picker_row_height;
-			if (match == m_picker_selected)
-			{
-				target.fill_rect(rect{m_picker_panel.x + chat_picker_row_inset, row_y,
-				                      m_picker_panel.width - chat_picker_row_inset * 2,
-				                      chat_picker_row_height},
-				                 ui_colors::chat_picker_selection);
-			}
-			// THE GLYPH IS CENTRED IN A FIXED COLUMN, so every ":shortcode:" beside it starts at the same x.
-			// Laying each one out at its own measured width left the labels ragged, because emoji are
-			// variable-width - and a list you are reading down while typing is exactly where that shows.
-			const int column_x = m_picker_panel.x + chat_picker_pad_left;
-			const int glyph_x =
-				column_x
-				+ (chat_picker_glyph_column - face_set.emoji.measure_emoji(listed.codepoint)) / 2;
-			face_set.emoji.draw_emoji(target, listed.codepoint, glyph_x, row_y + emoji_offset);
-			// the matched PREFIX is picked out in gold, so the eye tracks how far the typing has narrowed
-			// the list rather than re-reading every row
-			const std::string prefix = std::string(1, emoji_text::shortcode_delimiter)
-			                           + listed.shortcode.substr(0, m_picker_query.size());
-			const std::string rest = listed.shortcode.substr(m_picker_query.size())
-			                         + emoji_text::shortcode_delimiter;
-			const int label_x = column_x + chat_picker_glyph_column + chat_picker_glyph_gap;
-			face_set.body.draw_text_shadowed(target, prefix, label_x, row_y + label_offset,
-			                                 ui_colors::gold_title, ui_colors::text_shadow);
-			face_set.body.draw_text_shadowed(target, rest, label_x + face_set.body.measure_text(prefix),
-			                                 row_y + label_offset, ui_colors::panel_body,
-			                                 ui_colors::text_shadow);
+			draw_picker_row(target, face_set, listed.shortcode, listed.codepoint,
+			                m_picker_track.y + row * chat_picker_row_height, match == m_picker_selected);
 		}
 		target.pop_clip();
+		draw_picker_scrollbar(target, rows);
+	}
 
-		// The log's 4 / 2 / 1 geometry and nothing else in common: a faint track carrying a GOLD scrubber, and
-		// unlike the log's it is ALWAYS visible - the panel is transient, so "there is more below" has to read
-		// the moment it opens rather than waiting for a hover that would close it.
+	void chat_overlay::draw_picker_row(renderer& target, const chat_faces& face_set, const std::string& shortcode,
+	                                   int codepoint, int row_y, bool selected) const
+	{
+		if (selected)
+		{
+			target.fill_rect(rect{m_picker_panel.x + chat_picker_row_inset, row_y,
+			                      m_picker_panel.width - chat_picker_row_inset * 2, chat_picker_row_height},
+			                 ui_colors::chat_picker_selection);
+		}
+		const int emoji_offset = (chat_picker_row_height - face_set.emoji.get_line_height()) / 2;
+		const int label_offset = (chat_picker_row_height - face_set.body.get_line_height()) / 2;
+		// the glyph is centred in a fixed column; emoji are variable-width, so measured x left labels ragged
+		const int column_x = m_picker_panel.x + chat_picker_pad_left;
+		const int glyph_x = column_x + (chat_picker_glyph_column - face_set.emoji.measure_emoji(codepoint)) / 2;
+		face_set.emoji.draw_emoji(target, codepoint, glyph_x, row_y + emoji_offset);
+		// the matched PREFIX is gold, so the eye tracks how far the typing has narrowed the list
+		const std::string prefix = std::string(1, emoji_text::shortcode_delimiter)
+		                           + shortcode.substr(0, m_picker_query.size());
+		const std::string rest = shortcode.substr(m_picker_query.size()) + emoji_text::shortcode_delimiter;
+		const int label_x = column_x + chat_picker_glyph_column + chat_picker_glyph_gap;
+		face_set.body.draw_text_shadowed(target, prefix, label_x, row_y + label_offset, ui_colors::gold_title,
+		                                 ui_colors::text_shadow);
+		face_set.body.draw_text_shadowed(target, rest, label_x + face_set.body.measure_text(prefix),
+		                                 row_y + label_offset, ui_colors::panel_body, ui_colors::text_shadow);
+	}
+
+	void chat_overlay::draw_picker_scrollbar(renderer& target, int rows) const
+	{
+		// a faint track and a GOLD scrubber, always visible: the panel is transient, so "more below" must
+		// read the moment it opens
 		const int total = static_cast<int>(m_picker_matches.size());
 		target.fill_rect(m_picker_track, ui_colors::chat_picker_scroll_track);
-		const int scrubber_h = std::max(
-			chat_scroll_min_scrubber,
-			static_cast<int>(std::lround(static_cast<double>(m_picker_track.height)
-			                             * static_cast<double>(rows) / static_cast<double>(std::max(1, total)))));
+		const int scrubber_h = scrubber_height(m_picker_track.height, rows, total);
 		const int travel = std::max(0, m_picker_track.height - scrubber_h);
 		const int scrollable_rows = std::max(0, total - rows);
 		const int scrubber_y =
@@ -1621,15 +1693,13 @@ namespace hb::client
 		{
 			return;
 		}
-		// the input line sits directly under the log (and under the pill when one is showing), so typing
-		// grows the block DOWNWARD and the history never moves
+		// directly under the log (and the pill when it shows), so typing grows the block DOWNWARD
 		const int block_bottom = (m_unseen > 0 && m_pill.width > 0)
 		                             ? m_pill.y + m_pill.height
 		                             : m_layout.log.y + m_layout.log.height;
 		m_layout.input.y = block_bottom + chat_block_gap;
 		m_layout.field.y = m_layout.input.y;
-		// set_bounds resets the field's horizontal scroll, so it is called only when the box actually
-		// moves - doing it per frame would snap the view back to the start of a long line every frame
+		// set_bounds resets the field's horizontal scroll, so it is re-seated only when the box moves
 		if (m_layout.field.x != m_field_bounds.x || m_layout.field.y != m_field_bounds.y
 		    || m_layout.field.width != m_field_bounds.width)
 		{
@@ -1643,9 +1713,7 @@ namespace hb::client
 		rect area = m_layout.log;
 		if (m_input_open)
 		{
-			// ONE RECT down to the gold hairline, not a second band under the field: the log and the line the
-			// player is typing into have to read as one surface, or the field looks like a separate window
-			// that happened to open below the chat.
+			// one surface down to the gold hairline, or the field reads as a separate window below the chat
 			const int bottom =
 				m_layout.input.y + chat_input_height + chat_input_underline_height;
 			area.height = std::max(area.height, bottom - area.y);
@@ -1661,68 +1729,18 @@ namespace hb::client
 		m_field.set_emoji_face(&face_set.emoji);
 		ensure_layout(target, face_set);
 
-		// The whole block scales about its ANCHOR CORNER, so it grows down and right and (6, 6) never
-		// moves. Skipped entirely at 100%, so the default frame is exactly what it was before the slider
-		// reached chat. The say bubbles are deliberately NOT in here - they belong to a character in the
-		// world, like the HUD and the minimap.
+		// scaled about the ANCHOR CORNER so (6, 6) never moves; skipped at 100%. Say bubbles stay outside.
 		const bool scaled = std::abs(m_scale - 1.0f) > chat_scale_epsilon;
 		if (scaled)
 		{
 			target.push_scale_about(m_scale, chat_anchor_x, chat_anchor_y);
 		}
 
-		font& body = face_set.body;
-		// a 13px row on an 11px face is a deliberately tight line; centre the glyph box in it so the
-		// tightness is shared between the ascender and the descender. When the glyph box is TALLER than the
-		// row (the usual case) the top row would lose a pixel to the clip, so the clip bleeds by that much.
-		const int row_text_offset = (chat_line_height - body.get_line_height()) / 2;
-		const int clip_bleed = std::max(0, -row_text_offset);
-
-		const int total = static_cast<int>(m_rows.size());
-		const int last = total - m_scroll;
-		const int first = std::max(0, last - m_layout.visible_rows);
-
-		// The pill and the input row are MEASURED AND SEATED FIRST, because the scrim has to know where the
-		// block ends before it can cover it - an open input line extends the same wash down to its hairline.
 		place_pill(face_set);
 		place_input();
-
-		// THE WHOLE LOG BOX, always - the scrim is this window's background, so it follows the box through a
-		// resize and through ui_scale because it IS the box. Only its strength moves (m_scrim_alpha, eased in
-		// update); the text's own age fade below is independent of it. The right-edge ramp is inside
-		// draw_scrim and is unchanged.
+		// the scrim IS the log box's background; only its strength moves (m_scrim_alpha)
 		draw_scrim(target, scrim_area(), m_scrim_alpha);
-
-		// the text. Style D - one colour per channel over the original three-offset shadow, with
-		// any authored ":shortcode:" drawn as its own colour glyph (which takes neither the tint nor the
-		// shadow - see emoji_text.h).
-		target.push_clip(rect{m_layout.log.x, m_layout.log.y - clip_bleed, m_layout.log.width,
-		                      m_layout.log.height + clip_bleed * 2});
-		for (int index = first; index < last; ++index)
-		{
-			const row_ref& row = m_rows[static_cast<std::size_t>(index)];
-			const chat_line& line = m_lines[row.message];
-			const double alpha = row_alpha(line);
-			if (alpha <= 0.0)
-			{
-				continue;
-			}
-			const auto ink_alpha = scaled_alpha(255, alpha);
-			// A NOTICE IS NOT CHAT: no channel colour, because a refusal drawn in the faction red would read
-			// as something somebody said - and it carries no speaker to attribute it to.
-			const color base = line.notice
-			                       ? ui_colors::chat_notice
-			                       : (line.own ? ui_colors::chat_faction_own : ui_colors::chat_faction);
-			const color ink = with_alpha(base, ink_alpha);
-			const color shade = with_alpha(ui_colors::text_shadow, ink_alpha);
-			// only a message's FIRST row may touch the left edge (the hanging-indent security rule)
-			const int row_x = m_layout.text.x + (row.row == 0 ? 0 : chat_hanging_indent);
-			const int row_y = m_layout.log.y + m_layout.log.height - (last - index) * chat_line_height;
-			emoji_text::draw_shadowed(target, body, face_set.emoji, line.rows[row.row], row_x,
-			                          row_y + row_text_offset, ink, shade);
-		}
-		target.pop_clip();
-
+		draw_log_rows(target, face_set);
 		draw_scrollbar(target);
 		draw_grip(target);
 		draw_pill(target, face_set);

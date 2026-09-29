@@ -109,6 +109,11 @@ _Moved from source comments by the 2026-09-28 short-comments sweep._
   the locked default of 1.25, so the day world text became world-scaled every label silently lost 20% of
   its size. Dividing the default zoom by the live one puts the 1.0x point on the zoom actually played at:
   the default renders at the pre-world-scaling size, zooming in enlarges, zooming out shrinks.
+- **A modal activity/response overlay dims the WHOLE window, including any widescreen letterbox side
+  strips, not just the 4:3 world view (2026-09-28 sweep of `overlay.cpp`).** The cover-fit backdrop behind
+  the 4:3 view would otherwise show through the bars unveiled while the rest of the screen dims, so the dim
+  fill uses output-space (`fill_output`, the same primitive full-window UI fades use) rather than the 640x480
+  logical rect.
 - **Action-bar scale is capped at 150% (`graphics_settings.h`, user's call 2026-09-08).** The bar is
   authored 640 logical px wide and scales about the window's bottom-centre, so above ~133% it is wider than
   the UI view at 16:9 (853/640 = 1.333) and everything anchored to its outer edges walks off screen -
@@ -131,3 +136,25 @@ _Moved from source comments by the 2026-09-28 short-comments sweep._
 - **`say_bubble_cast_yield_gap` replaced a separate cast foot offset** that was guessed three times in one
   day (95, then 48, then 60) and wrong each time, because the requirement was never a POSITION - it is a
   RELATIONSHIP to the cast name above the head.
+
+## window creation and minimize (2026-09-29 pass, from `window.*` comments)
+
+- **`SDL_WINDOW_HIGH_PIXEL_DENSITY` is set on purpose**: render at the display's true pixel density so a high-DPI or
+  scaled desktop draws crisp at native pixels instead of the OS upscaling a low-res frame (blurry text and pixel art in
+  windowed mode). The window's POINT size is unchanged; only the output PIXEL count grows, which the presentation, font
+  baking and the agent bridge handle via the output size (`sdl_renderer::output_to_logical`). Real mouse input stays in
+  window points. No `SDL_WINDOW_RESIZABLE`: the size changes only through the resolution setting (user directive).
+- **The game owns the monitor in EXACTLY ONE case: exclusive fullscreen.** Only it sets a display mode (the chosen
+  size, plus the chosen rate when the player picked one; 0 = Unlimited means "whatever the monitor already runs at"
+  since there is no rate to request); the mode is set BEFORE entering fullscreen so SDL brings the monitor up in it
+  rather than the desktop's then switching. Windowed and borderless pass a null mode (SDL's borderless-desktop
+  fullscreen, which inherits the desktop) - which is why the OS keeps control of the panel there. Alt+Enter and
+  minimize/restore are consumed in `window::poll_events` and never reach the game; auto-repeat is carried through from
+  SDL's own held-key flag rather than re-derived with a timing guess.
+- **A minimized launch crashed INSIDE `SDL_CreateRenderer`** (nvoglv64.dll, integer divide-by-zero; measured 2026-09-10
+  and reproduced 2026-09-11 with the per-frame minimize guards already in place). `Start-Process -WindowStyle
+  Minimized` can leave the window flagged minimized straight out of `SDL_CreateWindow`, before any event is pumped, and
+  the renderer then claims it for the GPU swapchain against a 0x0 drawable before the app can check a size. So the window
+  forces itself out of that state before the renderer exists. A real player never launches minimized; an agent that
+  wants it hidden can minimize right after launch, which the per-frame path handles safely. (The per-frame guard is
+  filed above under "No presentation work while minimized".)

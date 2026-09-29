@@ -34,6 +34,11 @@ BLUE like every other neutral instead of friendly-green. The keeper flag still d
 and attackability; it just no longer recolours the nameplate. The faction text mirrors the original labels:
 "Traveler" / "Aresden Combatant"|"Aresden Civilian" (combatant = soldier, civilian = the original's Hunter)
 / the Elvine pair / "Criminal"|"Aresden Criminal"|"Elvine Criminal", plus "Neutral"/"Enemy" for creatures.
+**The allegiance-withheld colour** (the "(Unknown)" faction line a viewer under Confusion or Illusion gets
+instead of a faction, world.db 0106 `disguises_factions`) is the original's own mid grey (150,150,150),
+verbatim from `Client/Game.cpp:29127` and NOT brightened like the neutral blue: a mid grey already carries
+against both dark ground and daylight, and reading clearly as NEITHER of the three relationship colours is
+its entire point (filed 2026-09-29 from `in_game_screen.cpp`).
 The plate sits a bit below the feet, each line centered on the entity. Strings live in lang.json. A
 `screen::cursor_frame()` hook drives the cursor sprite
 (sword over attackable, friendly/actionable over keeper, hourglass while warping) via the active screen;

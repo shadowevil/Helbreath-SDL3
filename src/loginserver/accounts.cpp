@@ -456,7 +456,7 @@ namespace hb::server::login
 		using result = hb::shared::net::delete_character_result;
 
 		// gamedata.db first: the two databases can't share a transaction, and this order leaves the
-		// harmless failure behind if the player.db delete below fails.
+		// harmless failure behind if the player.db delete below fails. (see decisions/server-data.md)
 		if (!m_gamedata_db.is_open())
 		{
 			log::warning("character delete refused: '{}' (id {}) - gamedata.db is not open, so its buy-back rows and "

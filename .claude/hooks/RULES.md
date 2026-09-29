@@ -11,6 +11,8 @@ owning doc points here by id.
   call) and always exits 0.
 - `shell_guard.py`: the PreToolUse entry for `Bash|PowerShell` (sect. 23-24, W1-W2). Same wiring,
   timeout and fail-open behaviour as `std_guard.py`, calling `hb_hooks.main_shell()`.
+- `agent_guard.py`: the PreToolUse entry for `Agent|Task` (sect. 26, W5). Same wiring, timeout and
+  fail-open behaviour, calling `hb_hooks.main_agent()`.
 - `hb_hooks.py`: the C++ rule table (`RULES`, `MSG`), the `ENFORCE` set (empty), `decide()` and
   `--self-test`. W1/W2 are a different shape (one Bash/PowerShell command string, not a C++ file
   diff) and have their own `evaluate_shell_event`/`decide_shell`, sharing `MSG` and `ENFORCE`.
@@ -19,7 +21,7 @@ owning doc points here by id.
   command excerpt) and the fix. Log-only ids never print. The self-test proves an enforced id denies
   and a log-only id does not, for both the C++ path and the shell path.
 - `replay.py`: runs the same rules over past transcripts (`--pre-move` adds the `repos4-Helbreath`
-  history; `--show <id> --sample N` prints hits, including `--show W1` and `--show W2`).
+  history; `--show <id> --sample N` prints hits, including `--show W1`, `--show W2` and `--show W5`).
 - Hits are appended to `build/hooks/hits.jsonl`. The file rotates to `.1` at 5 MB. With `ENFORCE` empty,
   nothing is printed and nothing is blocked.
 - Scope: C++ (`.h .hpp .hh .inl .cpp .cc .cxx`) under `src/{client,server,shared,loginserver,tools}/`.
@@ -479,6 +481,48 @@ allowed". Recorded in `CLAUDE.md` and `environment.md` sect. 1.
 - Structured enforce-ready like W2: `decide()`/`decide_write_path()` (tool) and `decide_shell()`
   (shell) already build correct ASCII PreToolUse denies once `"W3"` is in `enforce=` (self-test
   proves both), but this hook never adds it to the real `ENFORCE` set.
+
+## 26. agents do not spawn agents - W5 (class b, staged log-only)
+
+CLAUDE.md "the team": "Agents do not spawn agents; only the PM dispatches" (`team_workflow.md`). Incident,
+2026-09-28: a filer sub-agent spawned 8 agents (the 8 `Triage G3 rationale` calls in the replay).
+
+- Hookable, log-only. A PreToolUse hook on the Agent tool sees the call before it runs, and the one fact
+  the rule turns on - "is the caller a sub-agent" - is on the same event.
+- **Matcher** `Agent|Task` (transcripts name the tool `Agent`; `Task` is its older name). Entry point
+  `agent_guard.py` (same wiring, 10 s timeout and fail-open behaviour as `shell_guard.py`), calling
+  `hb_hooks.main_agent()`. `settings.json` gains one PreToolUse entry with that matcher.
+- **Signal**: `agent_id` on the hook input, present only inside a sub-agent (the same signal W1 uses). The
+  PM has none and may always dispatch. `agent_type` is deliberately NOT a signal: it is also present on
+  a main session started with `--agent`, which is the PM's own seat. The spawned `subagent_type` and the
+  call's `description` are logged for the reader, never judged.
+- Functions, all in one delimited `W5 begin` ... `W5 end` section of `hb_hooks.py` so the split-by-action
+  lifts it whole into `rules/dispatch/w5_agent_spawns_agent.py`: `evaluate_agent_spawn_event`,
+  `log_agent_spawn_hits`, `decide_agent_spawn`, `main_agent`, plus its `W5_CASES` and `w5_self_test()`.
+  Its `MSG` entry says only the PM dispatches and to report the need to the PM instead.
+- Never in `ENFORCE`. `decide_agent_spawn(..., enforce={"W5"})` builds the ASCII deny (self-test proves
+  it, and proves the real `ENFORCE` does not deny).
+- Self-test: 25 counted cases - 16 table cases (4 must-fire, 12 must-not-fire: the PM, an empty
+  `agent_id`, `agent_type` without `agent_id`, Bash/PowerShell/Write/SendMessage/Skill with an `agent_id`,
+  an empty and a wrong-case tool name), 4 malformed events, 2 log-only/enforce checks and 3 `main_agent`
+  end-to-end payloads (log line to a temp path, the PM logs nothing, garbage is silent). The file passes
+  414 of 414. A separate subprocess run of `agent_guard.py` under `python -I -S` (a copy layout inside
+  scratch) logged one line for the sub-agent call and none for the PM, a `--agent` main session or
+  garbage; it took a median 78 ms wall including interpreter start-up.
+- Replay (`replay.py --pre-move --show W5`; `agentId` on a transcript record stands in for `agent_id`):
+  415 Agent calls, 11 hits, 0 false positives. The transcripts split cleanly: all 11 sit in subagent
+  transcripts with `agentId` and `isSidechain`, all 404 others are main-session records with neither
+  (no hit the rule missed, none it invented). The 11 are 4 spawning agents, each confirmed by its
+  `.meta.json` (`spawnDepth` 1): a `client` agent on 2026-09-07 that spawned an Explore (the only
+  pre-move hit), a hooks agent that spawned a hooks agent, a read-only reviewer told "do not dispatch
+  agents" that spawned `claude-code-guide`, and the filer's 8 general-purpose spawns.
+- Policy note for enforcing: the rule text has no exception, so a read-only research helper (Explore,
+  claude-code-guide) spawned by an agent counts, 2 of the 11. Whether that should be allowed is the
+  user's ruling; today the message tells the agent to ask the PM.
+- Not confirmed live: the replay uses the transcript's `agentId`; the live Agent-tool input has not
+  been seen yet, since the hook is not installed. Confirm on the first live hit in `hits.jsonl` (`agent`
+  is non-null) before enforcing.
+- Enforce candidate on the mechanics alone; the two open points above are the user's to weigh.
 
 ## install, 2026-09-28
 

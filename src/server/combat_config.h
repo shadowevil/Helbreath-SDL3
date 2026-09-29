@@ -36,9 +36,8 @@ namespace hb::server
 		        stats.magic,    stats.spirit,   stats.agility};
 	}
 
-	// The formula vocabulary in one place (str vit dex int mag spi agi level), replacing three independent
-	// if-chains that used to repeat it. nullopt means "contributes nothing", never an error - the parser
-	// already warned about an unknown key once, at boot.
+	// The formula vocabulary in one place (str vit dex int mag spi agi level). nullopt means 'contributes nothing',
+	// never an error: the parser already warned about an unknown key once at boot. (see decisions/server-tuning.md)
 	[[nodiscard]] std::optional<int> stat_term_value(std::string_view term, const stat_block& stats);
 
 	// A derived-pool formula (max HP/MP/SP): sum of (stat-or-level) * multiplier, floored, clamped to at
@@ -50,16 +49,15 @@ namespace hb::server
 		[[nodiscard]] int evaluate(const stat_block& stats) const;
 	};
 
-	// Who drives one axis of a pool's regen, as a {stat: share} map summing to 1.0 - each share is a
-	// percentage of the axis's cap (e.g. {"mag": 0.65} is MAG driving 65% of it), unlike pool_formula's raw
-	// stat multiply.
+	// Who drives one axis of a pool's regen, as a {stat: share} map summing to 1.0; each share is a percentage of the
+	// axis's cap ({"mag": 0.65} = MAG drives 65% of it), unlike pool_formula's raw stat multiply.
 	struct regen_weights
 	{
 		std::unordered_map<std::string, double> terms;
 	};
 
-	// Per-pool passive regen: a tick fires on a randomized interval and restores a rolled amount, each axis
-	// driven by its own {stat: share} weight map (values defined at the 10-pt stat baseline).
+	// Per-pool passive regen: a tick fires on a randomized interval and restores a rolled amount, each axis driven by
+	// its own {stat: share} weight map at the 10-pt stat baseline (see decisions/server-tuning.md).
 	struct regen_config
 	{
 		int interval_min_ms = 11000;    // ms, the random-timer wait floor before a tick is rolled
@@ -73,7 +71,7 @@ namespace hb::server
 	};
 
 	// The criminal brand rules (combat_design.md section 1 "criminal" + Resolved fork 1). Server-only - the
-	// client only renders the criminal_count the server streams to it.
+	// client only renders the criminal_count the server streams to it. (see decisions/server-tuning.md)
 	struct criminal_config
 	{
 		// Seconds a PvP aggression mark lives; while it stands the victim may strike or kill back with no
@@ -85,12 +83,11 @@ namespace hb::server
 		bool decay_on_death = true;
 	};
 
-	// Spell-outcome balance dials the spell catalog has no column for (worldserver.json combat.spells) -
-	// fallbacks and rules that span every spell, not one spell's row. Every value here answered "could this
-	// be a balance dial?" with yes (the user's test, 2026-09-08).
+	// Spell-outcome balance dials the catalog has no column for (worldserver.json combat.spells): fallbacks and rules
+	// spanning every spell; each passed the user's "balance dial?" test, 2026-09-08. (see decisions/server-tuning.md)
 	struct spell_tuning
 	{
-		int summon_max_per_caster = 3;           // conjured creatures one caster may hold alive at once; 0 disables summoning
+		int summon_max_per_caster = 3;           // creatures one caster may keep alive at once; 0 disables summoning
 		int summon_default_lifetime_ms = 60000;  // ms a summon lasts when its row authors no duration_ms
 		int summon_placement_radius_tiles = 3;   // tiles (Chebyshev) the free-tile placement search gives up at
 		int summon_follow_distance_tiles = 2;    // tiles (Chebyshev) a summon heels within of its summoner
@@ -108,18 +105,19 @@ namespace hb::server
 		int hand_damage_min = 1;          // bare-hand attack roll floor (no items yet)
 		int hand_damage_max = 5;          // bare-hand attack roll ceiling
 		int attack_swing_ms = 600;        // ms per melee swing and the minimum interval between swings
-		int dash_flat_bonus = 0;          // flat damage added to a dash (attack_type 1)
-		int critical_flat_bonus = 0;      // flat damage added to a critical (attack_type 2)
+		int dash_flat_bonus = 0;          // flat damage on a dash (attack_type 1) (see decisions/server-tuning.md)
+		int critical_flat_bonus = 0;      // flat damage on a critical (attack_type 2) (see decisions/server-tuning.md)
 		int crit_attack_range = 2;        // tiles (Chebyshev) a critical's reach overrides the 1-tile melee range with
 
-		double str_damage_bonus_max = 1.0; // melee damage multiplier at max STR (1.0 = +100%), linear from the stat floor
-		int defense_k = 60;                 // mitigation = min(defense_cap, defense/(defense+k)); larger k = defense matters less
+		double str_damage_bonus_max = 1.0; // melee damage multiplier at max STR (1.0 = +100%), linear from the floor
+		int defense_k = 60;                 // mitigation = min(cap, defense/(defense+k)); larger k = weaker defense
 		double defense_cap = 0.80;          // hard cap on defense mitigation; a hit always deals at least 1
 
 		pool_formula max_hp; // VIT*3 + Level*2 + STR/2 (original)
 		pool_formula max_mp; // MAG*2 + Level*2 + INT/2
 		pool_formula max_sp; // STR*2 + Level*2
 
+		// Run cost and hunger (see decisions/server-tuning.md).
 		int hunger_max = 100;                    // full hunger; the regen penalty when low is a later slice
 		double run_stamina_per_tile = 0.5;       // SP spent per tile run (0.5 = 1 SP per 2 tiles)
 		double hunger_percent_per_stamina = 0.05; // hunger % drained per SP spent running (0.05 = 1% per 20 SP)
@@ -131,7 +129,7 @@ namespace hb::server
 		regen_config regen_sp;
 
 		int stat_cap_per = 200;   // per-stat hard cap (anti-cheat), also the level-up allocation ceiling
-		int stat_cap_total = 560; // total-stat hard cap = stat_count*base(7*10) + creation(10) + max_level*per_level(160*3)
+		int stat_cap_total = 560; // total-stat hard cap = 7 stats*base 10 + creation 10 + 160 levels*3
 
 		hb::shared::game::pvp_rules pvp; // the two PvP damage gates (shared/game/relationship.h), both symmetric
 		criminal_config criminal;        // the criminal brand: mutual-combat window, per-kill increment, death decay
@@ -140,9 +138,8 @@ namespace hb::server
 		double corpse_linger_seconds = 1.5; // seconds a slain creature's body stays before the server retires it
 	};
 
-	// Builds a combat_config from the worldserver.json "combat" object. Never throws: missing/invalid keys
-	// keep the verified-original defaults, and bad data is logged + skipped (unknown stat terms, negative
-	// multipliers). Pass an empty/absent object to get the pure defaults.
+	// Builds a combat_config from the worldserver.json "combat" object. Never throws: missing/invalid keys keep the
+	// verified-original defaults and bad data is logged and skipped. An empty/absent object gives the defaults.
 	[[nodiscard]] combat_config parse_combat_config(const nlohmann::json& combat);
 
 } // namespace hb::server

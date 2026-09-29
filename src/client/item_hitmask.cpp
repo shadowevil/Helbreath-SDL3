@@ -1,6 +1,7 @@
 #include "item_hitmask.h"
 
 #include "asset_archives.h"
+#include "entity_hitmask.h" // the hitmask alpha threshold + RGBA layout, shared so item and entity agree
 #include "item_catalog.h"
 
 #include "shared/game/sprite_sheet.h"
@@ -12,15 +13,6 @@
 
 namespace hb::client
 {
-	namespace
-	{
-
-		// Alpha above this counts as a solid, hittable pixel; below it (transparent / faint anti-aliased edge) is
-		// not part of the silhouette. Matches entity_hitmask's threshold so item + entity hit-testing agree.
-		constexpr int alpha_solid_threshold = 16;
-
-	} // namespace
-
 	bool item_hitmask::ensure_loaded(const asset_archives& archives, std::string_view prefix,
 	                                 std::size_t sprite_index)
 	{
@@ -66,8 +58,9 @@ namespace hb::client
 							{
 								continue;
 							}
-							const std::size_t src = (static_cast<std::size_t>(src_y) * sheet_w + src_x) * 4;
-							if (pixels[src + 3] > alpha_solid_threshold)
+							const std::size_t src =
+								(static_cast<std::size_t>(src_y) * sheet_w + src_x) * hitmask_rgba_bytes;
+							if (pixels[src + hitmask_rgba_alpha_offset] > hitmask_alpha_solid_threshold)
 							{
 								mask.solid[static_cast<std::size_t>(row) * frame.width + col] = 1;
 								min_col = std::min(min_col, col);

@@ -14,9 +14,10 @@
 # Run it against the live player.db with the servers STOPPED - they hold it open, and a live
 # session rewrites cur_mp/cur_hp from its own memory at every world save, silently undoing a write.
 
+# The default is the kitted test character; re-running player_test_kit_fixture.sql resets its spells.
 param(
-	[string]$Character = 'Botfighter',
-	[string]$Account   = 'botprobe',
+	[string]$Character = 'Wave2Test',
+	[string]$Account   = 'wave2test',
 	[string]$Spell     = 'blizzard',
 	[switch]$RaiseInt,             # also raise INT to the spell's requirement
 	[switch]$FillMana,             # also top cur_mp up so the mana gate does not block a test

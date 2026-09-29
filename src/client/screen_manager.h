@@ -5,32 +5,23 @@
 
 #include "shared/util/claude_testing.h"
 
+#include <cstdint>
 #include <memory>
-#include <utility>
-#ifdef DEF_CLAUDE_TESTING
 #include <string>
 #include <string_view>
 #include <typeinfo>
+#include <utility>
 #include <vector>
-#endif
 
 namespace hb::client
 {
 
-	// Owns the active screen and runs transitions: fade out the current screen, swap,
-	// fade in the next (the standard screen-fade rule). Screens with zero fade durations
-	// transition instantly on their side.
-	//
-	// Usage from anywhere holding the manager (screens reach it via their context):
-	//   manager.set_screen<login_screen>(optional, ctor, params);
-	// Only ONE transition may be in flight: further requests are rejected (and logged)
-	// until the current transition completes. set_screen_forced<T>() overrides a pending
-	// transition - reserved for specific scenarios (forced disconnect, fatal errors).
+	// Owns the active screen and runs transitions: fade out, swap, fade in (the standard screen fade).
+	// Only ONE transition may be in flight; set_screen_forced overrides it (forced disconnect, fatal errors).
 	class screen_manager
 	{
 	public:
-		// Must be called once before any set_screen; screens are constructed with this
-		// context as their first constructor argument.
+		// Called once before any set_screen; every screen is constructed with this context first.
 		void set_context(screen_context& context)
 		{
 			m_context = &context;
@@ -50,7 +41,7 @@ namespace hb::client
 
 		void handle_event(const event& incoming);
 		void update(double step_seconds);
-		void poll_network(); // forwards a per-frame network pump to the active screen (decoupled from update)
+		void poll_network(); // the per-frame network pump, decoupled from update
 		void render(renderer& target);
 
 		[[nodiscard]] bool is_transitioning() const
@@ -63,10 +54,10 @@ namespace hb::client
 			return m_current != nullptr && m_current->shows_cursor();
 		}
 
-		// The cursor sprite frame the active screen wants drawn (relationship-aware in-world; 0 elsewhere).
+		// The cursor frame the active screen wants drawn (relationship-aware in-world; the pointer elsewhere).
 		[[nodiscard]] int cursor_frame() const
 		{
-			return m_current != nullptr ? m_current->cursor_frame() : 0;
+			return m_current != nullptr ? m_current->cursor_frame() : pointer_cursor_frame;
 		}
 
 		// Whether that frame is centre-anchored on the mouse (the grab hand) rather than top-left (the pointer).
@@ -76,54 +67,49 @@ namespace hb::client
 		}
 
 #ifdef DEF_CLAUDE_TESTING
-		// Agent bridge: a short identifier for the active screen, so the external test harness can see which
-		// screen is up ("login_screen", "in_game_screen", ...). Derived from the concrete type (no per-screen
-		// bookkeeping); "none" when no screen is current. Debug/testing builds only.
+		// Agent bridge: the active screen's type name ("login_screen", ...), or "none". Debug/testing only.
 		[[nodiscard]] std::string current_screen_id() const
 		{
 			if (m_current == nullptr)
 			{
-				return "none";
+				return std::string(no_screen_id);
 			}
 			// MSVC's typeid name is like "class hb::client::login_screen"; keep the leaf after the last "::"
 			std::string_view name = typeid(*m_current).name();
-			const std::size_t separator = name.rfind("::");
+			const std::size_t separator = name.rfind(scope_separator);
 			if (separator != std::string_view::npos)
 			{
-				name = name.substr(separator + 2);
+				name = name.substr(separator + scope_separator.size());
 			}
 			return std::string(name);
 		}
 
-		// Agent bridge: forward a coordinate probe (see screen::agent_probe) to the active screen.
+		// Agent bridge: the active screen's coordinate probe (see screen::agent_probe).
 		[[nodiscard]] std::string current_screen_probe(int logical_x, int logical_y)
 		{
-			return m_current != nullptr ? m_current->agent_probe(logical_x, logical_y) : std::string("{}");
+			return m_current != nullptr ? m_current->agent_probe(logical_x, logical_y)
+			                            : std::string(empty_json_object);
 		}
 
-		// Agent bridge: the character the active screen is playing (see screen::agent_local_identity).
-		// Empty when there is no screen, or the screen is not playing one.
+		// Agent bridge: the character the active screen plays (see screen::agent_local_identity); empty if none.
 		[[nodiscard]] screen::agent_identity current_screen_identity() const
 		{
 			return m_current != nullptr ? m_current->agent_local_identity() : screen::agent_identity{};
 		}
 
-		// Agent bridge: forward a testing kill request (see screen::agent_debug_kill) to the active screen.
-		// False when there is no screen, or the screen cannot ask a server to kill the player.
+		// Agent bridge: ask the active screen for a testing kill (see screen::agent_debug_kill).
 		[[nodiscard]] bool current_screen_debug_kill()
 		{
 			return m_current != nullptr && m_current->agent_debug_kill();
 		}
 
-		// Agent bridge: paint a status's authored body treatment on the active screen's local player (see
-		// screen::agent_preview_status). False when there is no screen, or it cannot preview.
+		// Agent bridge: preview a status's body treatment on the local player (see screen::agent_preview_status).
 		[[nodiscard]] bool current_screen_preview_status(std::string_view internal_name)
 		{
 			return m_current != nullptr && m_current->agent_preview_status(internal_name);
 		}
 
-		// Agent bridge: the active screen's interactive widgets (see screen::agent_widgets). Empty when
-		// there is no screen, or the screen reports none.
+		// Agent bridge: the active screen's interactive widgets (see screen::agent_widgets).
 		[[nodiscard]] std::vector<agent_widget> current_screen_widgets()
 		{
 			return m_current != nullptr ? m_current->agent_widgets() : std::vector<agent_widget>{};
@@ -138,6 +124,13 @@ namespace hb::client
 			in,
 		};
 
+		static constexpr double full_alpha = 255.0;
+#ifdef DEF_CLAUDE_TESTING
+		static constexpr std::string_view no_screen_id = "none";
+		static constexpr std::string_view scope_separator = "::";
+		static constexpr std::string_view empty_json_object = "{}";
+#endif
+
 		template <typename screen_type, typename... arguments>
 		std::unique_ptr<screen> make_screen(arguments&&... args)
 		{
@@ -146,6 +139,10 @@ namespace hb::client
 
 		bool apply_screen(std::unique_ptr<screen> next, bool force);
 		void begin_fade_in();
+#ifdef DEF_CLAUDE_TESTING
+		// journals the screen the agent bridge now reports
+		void record_screen_change(std::string_view previous_screen);
+#endif
 
 		screen_context* m_context = nullptr;
 		std::unique_ptr<screen> m_current;

@@ -3,21 +3,21 @@
 #include "shared/db/database.h"
 #include "shared/util/claude_testing.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace hb::server
 {
 
-	// The boot reference sweep (standards wave, 2026-09-16): one pass per boot resolving every cross-database
-	// reference among player.db/gamedata.db/world.db (SQLite FKs don't cross files). player.db rows are only
-	// ever REPORTed (never rebuildable); gamedata.db rows are regenerable so a dangling one is DELETEd or, for
-	// a ground item's missing owner, CLEARed; world.db faults are REPORTed for a migration to fix. A report is
-	// not a boot failure - only a wrong table shape refuses the boot.
+	// Boot reference sweep (2026-09-16): one pass over every cross-database reference (FKs do not span files); faults
+	// are REPORTed or, in gamedata.db, DELETEd/CLEARed; none fails the boot (decisions/reference-sweep.md).
 
 	// What the sweep does with one row.
 	enum class sweep_verdict : std::uint8_t
@@ -78,6 +78,62 @@ namespace hb::server
 	[[nodiscard]] sweep_verdict classify_status_display(const std::optional<std::string>& display_id);
 	// 0 means "no effect"; anything else must name a world.item_effects row (whose ids start at 1).
 	[[nodiscard]] sweep_verdict classify_item_effect(const sweep_catalog& catalog, std::int64_t effect_id);
+
+	// --- the sweep's own machinery, used by reference_sweep.cpp alone ---
+
+	// A NULL where a sweep expects a number, a text where it expects a number, a column the row does not
+	// carry: a table shape this code does not read. Caught once in run_reference_sweep, refusing the boot.
+	class sweep_shape_error : public std::runtime_error
+	{
+	public:
+		using std::runtime_error::runtime_error;
+	};
+
+	// The running totals of one sweep.
+	struct sweep_totals
+	{
+		std::size_t rows_checked = 0;
+		std::size_t reported = 0;
+		std::size_t removed = 0;
+		std::size_t owners_cleared = 0;
+	};
+
+	// One check's findings: prints the first detail_lines_per_check, counts the rest, and folds into the totals.
+	class check_tally
+	{
+	public:
+		check_tally(std::string_view check_name, sweep_mode mode, sweep_totals& totals);
+		~check_tally();
+		check_tally(const check_tally&) = delete;
+		check_tally& operator=(const check_tally&) = delete;
+
+		// Records one row's verdict; `describe` runs only for a finding, so a clean table costs no formatting.
+		// Defined in reference_sweep.cpp, its only caller.
+		template <typename describe_type>
+		void note(sweep_verdict verdict, describe_type&& describe);
+
+	private:
+		// The summary line always carries the full count, so this cap bounds the log without hiding the size.
+		static constexpr std::size_t detail_lines_per_check = 10;
+
+		void count_finding(sweep_verdict verdict);
+		[[nodiscard]] static std::string_view verdict_name(sweep_verdict verdict);
+
+		std::string_view m_name;
+		sweep_mode m_mode = sweep_mode::apply;
+		sweep_totals& m_totals;
+		std::size_t m_findings = 0;
+	};
+
+	// The writes a gamedata pass decided on, applied together in one transaction once every row is classified.
+	struct gamedata_writes
+	{
+		std::vector<std::int64_t> buyback_ids;
+		std::vector<std::int64_t> ground_item_ids;
+		std::vector<std::int64_t> ownerless_ground_item_ids;
+		std::vector<std::int64_t> spawned_creature_guids;
+		std::vector<std::string> sky_maps;
+	};
 
 	// Returns false only when a table's shape does not match what the sweep reads - the caller refuses to
 	// boot. A failed write is logged, rolled back and survived.

@@ -151,17 +151,19 @@
 -- bottom prints each definition's max_durability beside the row anyway.
 --
 -- RUN IT AFTER player_multi_client_sync_fixture.sql - it grants to characters, so the characters
--- must exist. If they do not, it inserts nothing at all and reports nothing; that is not an error,
--- it is the guard.
+-- must exist, each on its own syncaccNN account. If any of the eight is missing it FAILS LOUDLY
+-- before writing anything: the runner raises sqlite3.IntegrityError naming the CHECK
+-- sync_characters_missing_run_the_sync_fixture_first. (Until 2026-09-28 it inserted nothing and said
+-- nothing, which is how the loss of botprobe - the sync fixture's password source - went unseen.)
 --
 -- RUN IT BEFORE THE EIGHT LOG IN. The world server loads the whole inventory into the session at
 -- world-enter (handle_world_enter) and mutates it from memory afterwards, so a character already in
 -- the world will not see items added underneath it, and its next save can write over them. No server
 -- RESTART is needed - just have the eight out of the world when this runs.
 --
--- RE-RUNNABLE. Eligibility is resolved ONCE, before any insert: the roster is trimmed to SyncProbe
--- characters that exist AND own no player_items row at all, and the six inserts then run unguarded
--- against that trimmed roster. Resolving it up front is deliberate - a per-insert NOT EXISTS guard
+-- RE-RUNNABLE. Eligibility is resolved ONCE, before any insert: a temp target table pins the
+-- SyncProbe characters, on their own syncaccNN accounts, that own no player_items row at all, and
+-- the six inserts then run unguarded against that target. Resolving it up front is deliberate - a per-insert NOT EXISTS guard
 -- would see the rows the earlier inserts had just added and grant only the first item. A second run
 -- therefore grants nothing, and - like the character fixture - it does NOT repair drift: a
 -- SyncProbe that has been played with keeps whatever it now owns, because a re-grant would create a
@@ -193,95 +195,124 @@
 
 -- 0. The roster: who gets what. A TEMP table lives in the connection's temp database, so it touches
 --    neither player.db's schema nor its migration history, and it dies with the connection.
+--    Names are NOCASE, matching characters.name and accounts.name.
 CREATE TEMP TABLE sync_gear (
-	character_name TEXT NOT NULL,
+	character_name TEXT NOT NULL COLLATE NOCASE PRIMARY KEY,
+	account_name TEXT NOT NULL COLLATE NOCASE UNIQUE,
 	worn_item_id INTEGER NOT NULL, -- kit slot 3, equipped
 	bag_item_id INTEGER NOT NULL   -- kit slot 4, in the bag
-);
-INSERT INTO sync_gear (character_name, worn_item_id, bag_item_id) VALUES
-	('SyncProbe1', 16,  2),  -- wears wizard_hat,    spare wooden_shield
-	('SyncProbe2', 15,  5),  -- wears cape,          spare longboots
-	('SyncProbe3',  5, 16),  -- wears longboots,     spare wizard_hat
-	('SyncProbe4',  2, 15),  -- wears wooden_shield, spare cape
-	('SyncProbe5', 16,  5),  -- wears wizard_hat,    spare longboots
-	('SyncProbe6', 15,  2),  -- wears cape,          spare wooden_shield
-	('SyncProbe7',  5, 15),  -- wears longboots,     spare cape
-	('SyncProbe8',  2, 16);  -- wears wooden_shield, spare wizard_hat
+) STRICT;
+INSERT INTO sync_gear (character_name, account_name, worn_item_id, bag_item_id) VALUES
+	('SyncProbe1', 'syncacc01', 16,  2),  -- wears wizard_hat,    spare wooden_shield
+	('SyncProbe2', 'syncacc02', 15,  5),  -- wears cape,          spare longboots
+	('SyncProbe3', 'syncacc03',  5, 16),  -- wears longboots,     spare wizard_hat
+	('SyncProbe4', 'syncacc04',  2, 15),  -- wears wooden_shield, spare cape
+	('SyncProbe5', 'syncacc05', 16,  5),  -- wears wizard_hat,    spare longboots
+	('SyncProbe6', 'syncacc06', 15,  2),  -- wears cape,          spare wooden_shield
+	('SyncProbe7', 'syncacc07',  5, 15),  -- wears longboots,     spare cape
+	('SyncProbe8', 'syncacc08',  2, 16);  -- wears wooden_shield, spare wizard_hat
 
--- 1. Eligibility, resolved ONCE and only once: keep a roster entry only if that character exists and
---    owns nothing at all. Doing this here rather than as a NOT EXISTS on each insert is what makes
---    the file re-runnable - a per-insert guard would see the rows the previous insert had just
---    written and stop after the first item. c.name is COLLATE NOCASE, so the compare is too.
-DELETE FROM sync_gear
-WHERE NOT EXISTS (
-	SELECT 1 FROM characters c
-	WHERE c.name = sync_gear.character_name
-	  AND NOT EXISTS (SELECT 1 FROM player_items pi WHERE pi.character_id = c.id));
+-- 1. Fail loudly when any of the eight is missing from its own account: the CHECK's name is the
+--    error message, and nothing in player.db has been written yet.
+CREATE TEMP TABLE sync_gear_guard (
+	id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+	missing_characters INTEGER NOT NULL,
+	CONSTRAINT sync_characters_missing_run_the_sync_fixture_first CHECK (missing_characters = 0)
+) STRICT;
+INSERT INTO sync_gear_guard (id, missing_characters)
+	SELECT 1, count(*)
+	FROM sync_gear g
+	WHERE NOT EXISTS (
+		SELECT 1 FROM characters c
+		JOIN accounts a ON a.id = c.account_id
+		WHERE c.name = g.character_name
+		  AND a.name = g.account_name);
+DROP TABLE temp.sync_gear_guard;
 
--- 2. Kit slot 0 - the dagger, WIELDED. Minted at bag slot 0 and then worn, which is why it carries
+-- 2. Eligibility, resolved ONCE and only once: keep a roster entry only if that character owns
+--    nothing at all. Doing this here rather than as a NOT EXISTS on each insert is what makes the
+--    file re-runnable - a per-insert guard would see the rows the previous insert had just written
+--    and stop after the first item. The target is then pinned to (character id, account id), so the
+--    six inserts below can only ever reach the eight this file names.
+CREATE TEMP TABLE sync_gear_target (
+	character_id INTEGER NOT NULL PRIMARY KEY,
+	account_id INTEGER NOT NULL,
+	worn_item_id INTEGER NOT NULL,
+	bag_item_id INTEGER NOT NULL
+) STRICT;
+INSERT INTO sync_gear_target (character_id, account_id, worn_item_id, bag_item_id)
+	SELECT c.id, c.account_id, g.worn_item_id, g.bag_item_id
+	FROM sync_gear g
+	JOIN characters c ON c.name = g.character_name
+	JOIN accounts a ON a.id = c.account_id AND a.name = g.account_name
+	WHERE NOT EXISTS (SELECT 1 FROM player_items pi WHERE pi.character_id = c.id)
+	ORDER BY c.id;
+
+-- 3. Kit slot 0 - the dagger, WIELDED. Minted at bag slot 0 and then worn, which is why it carries
 --    bag coordinates: equipping preserves pos_x/pos_y/pos_z and flips location only.
 INSERT INTO player_items
 	(account_id, character_id, item_id, quantity, location, pos_x, pos_y, pos_z,
 	 current_durability, obtained_when, last_updated)
-	SELECT c.account_id, c.id, 1, 1, 1, 125, 93, 1, NULL,
+	SELECT t.account_id, t.character_id, 1, 1, 1, 125, 93, 1, NULL,
 	       CAST(strftime('%s', 'now') AS INTEGER),
 	       CAST(strftime('%s', 'now') AS INTEGER)
-	FROM sync_gear g
-	JOIN characters c ON c.name = g.character_name;
+	FROM sync_gear_target t
+	ORDER BY t.character_id;
 
--- 3. Kit slot 1 - the shirt, WORN (arms slot).
+-- 4. Kit slot 1 - the shirt, WORN (arms slot).
 INSERT INTO player_items
 	(account_id, character_id, item_id, quantity, location, pos_x, pos_y, pos_z,
 	 current_durability, obtained_when, last_updated)
-	SELECT c.account_id, c.id, 6, 1, 1, 141, 93, 2, NULL,
+	SELECT t.account_id, t.character_id, 6, 1, 1, 141, 93, 2, NULL,
 	       CAST(strftime('%s', 'now') AS INTEGER),
 	       CAST(strftime('%s', 'now') AS INTEGER)
-	FROM sync_gear g
-	JOIN characters c ON c.name = g.character_name;
+	FROM sync_gear_target t
+	ORDER BY t.character_id;
 
--- 4. Kit slot 2 - the trousers, WORN (pants slot).
+-- 5. Kit slot 2 - the trousers, WORN (pants slot).
 INSERT INTO player_items
 	(account_id, character_id, item_id, quantity, location, pos_x, pos_y, pos_z,
 	 current_durability, obtained_when, last_updated)
-	SELECT c.account_id, c.id, 7, 1, 1, 157, 93, 3, NULL,
+	SELECT t.account_id, t.character_id, 7, 1, 1, 157, 93, 3, NULL,
 	       CAST(strftime('%s', 'now') AS INTEGER),
 	       CAST(strftime('%s', 'now') AS INTEGER)
-	FROM sync_gear g
-	JOIN characters c ON c.name = g.character_name;
+	FROM sync_gear_target t
+	ORDER BY t.character_id;
 
--- 5. Kit slot 3 - the VARIED worn piece, so no two neighbours look alike and a wrongly attributed
+-- 6. Kit slot 3 - the VARIED worn piece, so no two neighbours look alike and a wrongly attributed
 --    equipment broadcast is visible.
 INSERT INTO player_items
 	(account_id, character_id, item_id, quantity, location, pos_x, pos_y, pos_z,
 	 current_durability, obtained_when, last_updated)
-	SELECT c.account_id, c.id, g.worn_item_id, 1, 1, 173, 93, 4, NULL,
+	SELECT t.account_id, t.character_id, t.worn_item_id, 1, 1, 173, 93, 4, NULL,
 	       CAST(strftime('%s', 'now') AS INTEGER),
 	       CAST(strftime('%s', 'now') AS INTEGER)
-	FROM sync_gear g
-	JOIN characters c ON c.name = g.character_name;
+	FROM sync_gear_target t
+	ORDER BY t.character_id;
 
--- 6. Kit slot 4 - the VARIED spare, left IN THE BAG so equip is reachable with no prior unequip. Its
+-- 7. Kit slot 4 - the VARIED spare, left IN THE BAG so equip is reachable with no prior unequip. Its
 --    target slot is free on every character (see the loadout table in the header).
 INSERT INTO player_items
 	(account_id, character_id, item_id, quantity, location, pos_x, pos_y, pos_z,
 	 current_durability, obtained_when, last_updated)
-	SELECT c.account_id, c.id, g.bag_item_id, 1, 0, 189, 93, 5, NULL,
+	SELECT t.account_id, t.character_id, t.bag_item_id, 1, 0, 189, 93, 5, NULL,
 	       CAST(strftime('%s', 'now') AS INTEGER),
 	       CAST(strftime('%s', 'now') AS INTEGER)
-	FROM sync_gear g
-	JOIN characters c ON c.name = g.character_name;
+	FROM sync_gear_target t
+	ORDER BY t.character_id;
 
--- 7. Kit slot 5 - the droppable stack. 20, not 50: bag_item_load counts a stack's whole quantity
+-- 8. Kit slot 5 - the droppable stack. 20, not 50: bag_item_load counts a stack's whole quantity
 --    against inventory_item_max (50), and 1 + 50 would reject the first pickup of the test.
 --    Its durability is NULL like every row here; slime_jelly's definition is indestructible
 --    (max_durability 0), so "full" is 0 for it.
 INSERT INTO player_items
 	(account_id, character_id, item_id, quantity, location, pos_x, pos_y, pos_z,
 	 current_durability, obtained_when, last_updated)
-	SELECT c.account_id, c.id, 10, 20, 0, 125, 109, 6, NULL,
+	SELECT t.account_id, t.character_id, 10, 20, 0, 125, 109, 6, NULL,
 	       CAST(strftime('%s', 'now') AS INTEGER),
 	       CAST(strftime('%s', 'now') AS INTEGER)
-	FROM sync_gear g
-	JOIN characters c ON c.name = g.character_name;
+	FROM sync_gear_target t
+	ORDER BY t.character_id;
 
-DROP TABLE sync_gear;
+DROP TABLE temp.sync_gear_target;
+DROP TABLE temp.sync_gear;

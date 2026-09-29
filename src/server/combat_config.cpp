@@ -10,6 +10,7 @@
 namespace hb::server
 {
 
+	// parse_combat_config's readers: this file implements free functions only, and none of these is shared.
 	namespace
 	{
 
@@ -62,13 +63,12 @@ namespace hb::server
 			return formula;
 		}
 
-		// Shares are meant to sum to 1.0 (percentages of a cap); evaluation clamps regardless, but a bad sum is
-		// warned about once at boot rather than silently changing what the field means.
-		constexpr double regen_weight_sum_epsilon = 0.001;
-
 		[[nodiscard]] regen_weights read_regen_weights(const nlohmann::json& obj, const regen_weights& fallback,
 		                                               std::string_view pool, std::string_view axis)
 		{
+			// Shares are meant to sum to 1.0 (percentages of a cap); evaluation clamps regardless, but a bad sum is
+			// warned about once at boot rather than silently changing what the field means.
+			constexpr double regen_weight_sum_epsilon = 0.001;
 			regen_weights weights;
 			weights.terms = read_terms(obj, fallback.terms);
 			double sum = 0.0;
@@ -137,11 +137,12 @@ namespace hb::server
 		config.regen_hp = {11000, 19000, 2, 5, 2.0, 0.40};
 		config.regen_mp = {15000, 25000, 1, 3, 2.0, 0.40};
 		config.regen_sp = {6000, 10000, 5, 9, 2.0, 0.20};
-		// Who drives each pool's two regen axes (see regen_weights); shares sum to 1.0. MP's interval map is its
-		// amount map with MAG and Spirit swapped (decisions/progression-and-stats.md on the 65/25/6/4 split).
+		// Who drives each pool's regen axes (see regen_weights), shares summing to 1.0; MP's interval map is its
+		// amount map with MAG and Spirit swapped (decisions/server-tuning.md).
 		config.regen_mp.amount.terms = {{"mag", 0.65}, {"spi", 0.25}, {"int", 0.06}, {"level", 0.04}};
 		config.regen_mp.interval.terms = {{"spi", 0.65}, {"mag", 0.25}, {"int", 0.06}, {"level", 0.04}};
-		// HP and SP are seeded to reproduce their pre-map behaviour exactly (not rebalanced).
+		// HP and SP are seeded to reproduce their pre-map behaviour exactly, not rebalanced
+		// (decisions/server-tuning.md).
 		config.regen_hp.amount.terms = {{"vit", 1.0}};
 		config.regen_hp.interval.terms = {{"vit", 0.5}, {"spi", 0.5}};
 		config.regen_sp.amount.terms = {{"spi", 1.0}};
@@ -214,9 +215,8 @@ namespace hb::server
 				{
 					out.interval = read_regen_weights(pool["interval"], out.interval, name, "interval");
 				}
-				// interval_cut_max's meaning moved (now a TOTAL across the pool's stats, not per-stat), so a config
-				// from before the weight maps carries a value worth half what it used to - detected by VALUE, since
-				// config::load_or_create already fills missing keys from the (doubled) defaults before this runs.
+				// interval_cut_max is a TOTAL across a pool's stats, so older configs hold half: detected by VALUE
+				// (missing keys are pre-filled from doubled defaults; decisions/server-tuning.md).
 				if (out.interval.terms.size() > 1 && out.interval_cut_max < seeded_interval_cut_max)
 				{
 					hb::log::warning("combat config: regen.{} authors interval_cut_max {:.2f}, below the {:.2f} "
@@ -308,9 +308,8 @@ namespace hb::server
 			                                          config.spells.summon_placement_radius_tiles);
 			if (placement_radius <= 0)
 			{
-				// A radius of 0 searches no tiles at all, so every summon cast would be refused at the gate on
-				// perfectly open ground - a spell switched off by a number that reads like a tight setting.
-				// summon_max_per_caster 0 is the honest way to disable summoning and says so in its own name.
+				// A radius of 0 searches no tiles, so every summon is refused on open ground - a spell switched off
+				// by a number that reads like a tight setting; summon_max_per_caster 0 is the honest disable.
 				hb::log::warning("combat config: combat.spells.summon_placement_radius_tiles must be positive "
 				                 "(got {}) - keeping {}",
 				                 placement_radius, config.spells.summon_placement_radius_tiles);
@@ -366,9 +365,8 @@ namespace hb::server
 			                                            config.spells.resurrect_hp_fraction);
 			if (revive_fraction <= 0.0 || revive_fraction > 1.0)
 			{
-				// Above 1.0 stands a player up past their own maximum, which no other path in the server can
-				// do; at or below 0 the floor of 1 hp makes the spell raise people at one hit point, which
-				// reads in play as a bug rather than as a hard setting.
+				// Above 1.0 stands a player up past their own maximum, which no other path can do; at or below 0 the
+				// 1 hp floor raises people at one hit point, which reads in play as a bug rather than a hard setting.
 				hb::log::warning("combat config: combat.spells.resurrect_hp_fraction must be in (0, 1] (got "
 				                 "{}) - keeping {}",
 				                 revive_fraction, config.spells.resurrect_hp_fraction);

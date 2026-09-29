@@ -10,21 +10,15 @@
 
 namespace hb::client
 {
-	namespace
-	{
-
-		// One shared fallback: every missing slot resolves here; drawing it is a no-op.
-		sprite& get_empty_sprite()
-		{
-			static sprite empty;
-			return empty;
-		}
-
-	} // namespace
-
 	sprite_collection::sprite_collection(std::string name)
 		: m_name(std::move(name))
 	{
+	}
+
+	sprite& sprite_collection::empty_sprite()
+	{
+		static sprite empty;
+		return empty;
 	}
 
 	sprite& sprite_collection::operator[](std::size_t index)
@@ -38,7 +32,7 @@ namespace hb::client
 			log::warning("sprite collection '{}': index {} is not loaded (size {}) - using empty fallback",
 			             m_name, index, m_slots.size());
 		}
-		return get_empty_sprite();
+		return empty_sprite();
 	}
 
 	sprite* sprite_collection::find(std::size_t index)
@@ -68,20 +62,18 @@ namespace hb::client
 			{
 				continue; // a converter-skipped slot: leave it as the empty fallback, index preserved
 			}
-			// an HD sheet (baked denser than its on-screen size) samples LINEAR; native pixel-art stays
-			// NEAREST. The caller's smooth flag forces LINEAR too (full-screen backdrops).
-			const bool use_smooth = smooth || render_density != 1.0f;
+			// an HD sheet samples LINEAR, native pixel art NEAREST; `smooth` forces LINEAR (backdrops)
+			const bool use_smooth = smooth || render_density != native_render_density;
 			std::unique_ptr<texture> sheet =
 				target.create_texture(source.rgba.data(), source.width, source.height, use_smooth);
 
-			// derive each frame's on-screen (design) size as atlas / render_density - the single place the
-			// client maps HD art onto 640x480 (the archive itself stays resolution-agnostic).
-			if (render_density != 1.0f)
+			// each frame's on-screen (design) size is atlas / render_density - the one HD-to-logical mapping
+			if (render_density != native_render_density)
 			{
-				for (hb::shared::sprite_sheet::sprite_frame& f : source.frames)
+				for (hb::shared::sprite_sheet::sprite_frame& frame : source.frames)
 				{
-					f.design_width = static_cast<std::uint16_t>(std::lround(f.width / render_density));
-					f.design_height = static_cast<std::uint16_t>(std::lround(f.height / render_density));
+					frame.design_width = static_cast<std::uint16_t>(std::lround(frame.width / render_density));
+					frame.design_height = static_cast<std::uint16_t>(std::lround(frame.height / render_density));
 				}
 			}
 			set(first_slot + i, std::make_unique<sprite>(std::format("{}[{}]", prefix, i),

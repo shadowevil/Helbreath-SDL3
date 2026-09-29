@@ -1,23 +1,30 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <span>
+#include <string>
 #include <string_view>
+#include <unordered_map>
 
 namespace hb::client::map_environment
 {
 
-	// Per-map lighting environment (stage/client/data/map_environments.json). Authored data, never
-	// code: which maps are INDOOR (exempt from the day-night cycle, pinned to plain noon - building
-	// interiors never darken) and which are always NIGHT (pinned to the moonlit dark with glowing
-	// lamps - underground places that never see the sky). Everything else lives the full cycle.
+	// Per-map lighting environment (data/map_environments.json): INDOOR maps pin to plain noon, NIGHT maps
+	// (underground) to the moonlit dark; every other map lives the full cycle.
 
 	enum class map_light : std::uint8_t
 	{
 		cycle,  // the normal day-night cycle (the default for unlisted maps)
 		indoor, // pinned to plain noon, whatever the world clock says
 		night,  // pinned to full night, whatever the world clock says
+	};
+
+	// The process-wide store the loaders fill.
+	struct environment_store
+	{
+		std::unordered_map<std::string, map_light> by_map;
 	};
 
 	// Parse map_environments.json into the process-wide store. Returns false when the file is missing or

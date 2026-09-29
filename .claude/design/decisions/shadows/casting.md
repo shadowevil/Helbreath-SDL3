@@ -2,9 +2,13 @@
 
 _Split out of `.claude/design/decisions/shadows.md` to keep lookups cheap; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
 
-_KEPT WHOLE on purpose (~10 KB). How a shadow is drawn, what casts one, and how it is verified
-resolve each other - the darken depends on the projection, the scope depends on the registry
-category, and the verification is what pinned both. Any real shadow question spans them._
+_KEPT WHOLE on purpose (reassessed 2026-09-28 at ~16 KB, up from ~10 KB after the wave 2 batch 6b
+short-comments sweep added the bake's own thresholds/passes/cache rules). How a shadow is drawn, what casts
+one, and how it is verified resolve each other - the darken depends on the projection, the scope depends on
+the registry category, and the verification is what pinned both. The new bake-mechanism material is the same
+answer to "how is a shadow actually built", not a separate topic, so it extends this file rather than forking
+it - a reader chasing any shadow question still opens exactly one file. Split only if a genuinely separate
+topic (not an extension of the projection, the cast-scope rule, or the bake) needs to land here._
 
 - **Faithful projection (exact port of `PutShadowSprite`).** The shadow is a runtime-projected silhouette,
   NOT authored shadow art. Each opaque source pixel `(ix, iy)` of a frame of height `szy` is placed,
@@ -116,3 +120,66 @@ _Moved from source comments by the 2026-09-28 short-comments sweep._
   missing plateau once left the beam tier drawing through a curve that was never the beam's - and since
   `local_shadow_claim` evaluates the same falloff to decide whose light owns a caster's shadow, the bug was a
   disagreement about who is lit, not only a look.
+
+## the bake and its thresholds, filed from `shadow.cpp/h` (2026-09-28 sweep)
+
+- **Two separate alpha thresholds, for two separate jobs.** A row counts as ground CONTACT at or above alpha
+  128 - a solid midpoint, chosen so anti-aliased fringe cannot move the contact line (the object/body paks
+  bake colorkey to alpha 0 with solid interiors at 255, so any sensible midpoint separates clear from solid).
+  A source pixel JOINS the silhouette above alpha 16 and contributes its ACTUAL alpha as coverage, so
+  anti-aliased edges and thin branches cast proportional part-shadows instead of being cut at a hard midpoint
+  (16 matches the item hitmask's own opacity threshold, `hit-testing.md`). The CONTACT-ROW SCAN always uses
+  the solid 128 threshold even though the silhouette itself is alpha-weighted, precisely so fringe cannot
+  move the contact line.
+- **Darkness value, worked from the original's math.** The original darkened the ground to ~1/4 via
+  `(dst & mask) >> 2`. Compositing pure black at alpha `a` over the ground yields `dst * (1 - a/255)`; solving
+  `a = 191` (darkness 0.75) gives `dst * 0.252` - the 1999 value. We sample EVERY source row (the build loops
+  step by 1) and max-combine collisions into one shadow row, so a solid shadow results rather than the
+  original's dashed every-third-row shortcut.
+- **The per-mode tip-blur radius ramps from 0 at the base to the mode's maximum at the tip**, base always
+  sharp: `crisp` = 0 (hard edges throughout), and the far tip alone softens under `crisp_soft`/`soft`.
+- **The CONTACT row, not the frame's lowest opaque row, is what the projection hinges on** (the "base is off"
+  bug, already recorded above): wide canopies and props droop below their trunk's contact at the frame edges,
+  and hinging on that droop slid the whole shadow off its base. Because the contact is where the art meets
+  the caster's OWN TILE, `build()` scans only the anchor column band: objects anchor at their tile's LEFT
+  edge (band = the tile's width right of the anchor column), entities at their foot center (band straddles
+  it). Measured over every casting sprite, this keeps all slim props and bodies byte-identical and lifts only
+  the drooping canopies onto their trunks.
+- **The silhouette collapses into a canonical band by HEIGHT above the contact row**, not by light direction:
+  a pixel at height `h` above the contact row lands `h * shadow_canonical_squash` rows above it, same column
+  - `draw()` is what lays the band along the live `shadow_projection`. The contact row itself has zero
+  offset, so the band's base edge is the caster's contact line; pixels BELOW the contact (canopy droop, the
+  feet's own bottom edge) are already on the ground where drawn, so they keep their natural position -
+  continuous at the hinge, tucking under the art instead of dragging the hinge off the base.
+- **Two build passes**: pass 1 rasterizes the coverage (overlapping projections keep the strongest sample; a
+  pixel's own alpha IS its coverage, so anti-aliased edges cast part-shadows); pass 2 runs the per-row
+  contact-hardening blur and bakes to a black RGBA sprite (the contact line, and anything below it, keeps
+  radius 0; the radius ramps up to the mode's `blur` at the far tip, i.e. least `oy`).
+- **The white upright silhouette is baked separately from the shadow band, and for a different reason.** A
+  shadow now lives in the LIGHT buffer, which multiplies over everything a pixel might contain, so a caster's
+  own shadow band - anchored at its own contact row - would darken the caster standing on it. Punching the
+  sprites out of the shadow field needs a mask of where the sprites are, and nothing else can produce one:
+  every ordinary draw TINTS, and a tint multiplies, so stamping the real sprite would write dark wherever its
+  art is dark. Only a flat bake gives flat coverage. It is baked WHITE so the caller decides what it means -
+  white to punch a hole in the shadow field, or something else if a later pass wants the same footprint for a
+  different purpose (the depth stamp carries a depth value instead of a mask over the identical geometry).
+  Unlike the shadow band it is neither squashed nor sheared - it is the sprite's own footprint, at its own
+  size and pivot, drawn at the same anchor the sprite itself draws at. `blend` decides how that colour meets
+  what is already there: the masks and the depth stamp want alpha-over (the default); an ADDITIVE status
+  overlay (Berserk, Invisibility) wants the same geometry to only ever brighten, so the armour under it keeps
+  its own shading instead of flattening toward a cutout.
+- **A live pivot reload (`pivot_reload.h`, debug builds only) must drop every bake derived from a sheet, not
+  just adopt the fresh pivots.** A band and a silhouette are both measured in ANCHOR space (contact row =
+  `pivot_y` + the row the art meets the ground on), so a cached one built around the old pivot would leave the
+  shadow standing where the art used to be. The frame count must match, or nothing changes.
+- **The upright-silhouette cache is independent of `shadow_mode`** and survives a mode change, unlike the
+  shadow-band cache: a footprint is a footprint regardless of how the shadow itself is rendered.
+- **The historical fixed-look projection (light at the lower-right, 0.42x height foreshorten, the
+  user-tuned extra left lean `0.42 * tan(55.8deg) = 0.617`) has no caller today and is kept anyway.** It is
+  the CALIBRATION REFERENCE the live sun projection is judged against - the numbers are measurements of the
+  1999 art, not a default anyone picked, and are not recoverable from anything else in the tree. (It also
+  served the standalone dev test screens, which drew with no world or light; those are retired, which is why
+  the last call site went.) The bake density (`shadow_canonical_squash`) is the same measured 1999
+  foreshorten, kept near the common on-screen density so `draw()`'s rescale to the projection's actual length
+  stays close to 1:1 where it matters - linear filtering only has to work hard at the extreme dawn/dusk
+  stretches.

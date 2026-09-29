@@ -8,11 +8,8 @@
 namespace hb::client
 {
 
-	// A reusable typewriter reveal for UI text (first consumer: the NPC dialogue bar): begin() arms a new
-	// message, update() advances the clock, and visible_count() says how many characters may be shown this
-	// frame - an initial silent HOLD, then a steady reveal at a chosen characters-per-second rate. Pure
-	// timing; the owner draws the text (it knows its own wrapping), so this stays reusable by any widget
-	// that wants the same beat.
+	// A typewriter reveal for UI text (the NPC dialogue bar): a silent HOLD, then a steady per-second reveal.
+	// Pure timing - the owner draws and wraps the text.
 	class ui_typewriter
 	{
 	public:
@@ -46,8 +43,8 @@ namespace hb::client
 
 	private:
 		std::string m_text;
-		double m_hold_seconds;
-		double m_chars_per_second;
+		double m_hold_seconds = 0.0;
+		double m_chars_per_second = 0.0;
 		double m_elapsed_seconds = 0.0;
 	};
 

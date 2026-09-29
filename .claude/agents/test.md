@@ -162,16 +162,17 @@ This is the whole job, so it is spelled out.
 - **The fixture account is GONE as of the 2026-09-16 database rebuild** and nothing recreates it yet.
   That deploy deleted `player.db` and `gamedata.db` and rebuilt them from the code-first models, so
   `bin/server/data/player.db` holds 0 accounts and 0 characters. This was intended - user-space data
-  is disposable, and only world.db's rows must survive - but it means the account below does not
-  exist until someone makes it. **Restoring an old `player.db` from `.claude/.backups/` does not work**: the
+  is disposable, and only world.db's rows must survive - so after a rebuild the logins below exist
+  only once their fixtures are re-run. **Restoring an old `player.db` from `.claude/.backups/` does not work**: the
   current model wants 6 destructive rebuilds on it and the login server refuses to open it. Create
   what you need over the wire (`account_create_request` / `character_create_request`) or through the
   client's New Account page, and say in your report that you did.
-- The account the docs and fixtures assume: `botprobe` / password `botpass1`, four characters -
-  `Botfighter` (warrior, **traveler**, carries the item kit), `Corwin` (**Elvine**), `Isolde`
-  (**Elvine**), `Sigrun` (**Aresden**). Pick at character select. The account is full at 4/4 - another
-  character needs a new account. Passwords in `player.db` are hashed, so an existing account's
-  password cannot be recovered - make a fresh account if you need different credentials.
+- The logins the docs and fixtures assume (re-seeded 2026-09-28; detail in the playbook sect. 8):
+  `wave2test` / `wavetest1` with `Wave2Test` (traveler, the kitted one), `Corwin` (**Elvine**),
+  `Isolde` (**Elvine**), `Sigrun` (**Aresden**) in slots 0-3; and `syncacc01`..`08` / `wavetest1` with
+  `SyncProbe1`..`8` for multi-client tests. `wave2test` is full at 4/4 - another character needs a new
+  account. Passwords in `player.db` are hashed, so an unknown one cannot be recovered - make a fresh
+  account if you need different credentials.
 - **Faction is a hand-placed fixture, not something the game sets.** Faction selection is unbuilt and
   `characters.faction` has no writer anywhere, so the values came from
   `stage/server/db/dev/player_chat_faction_fixture.sql` (idempotent, re-runnable, servers may stay

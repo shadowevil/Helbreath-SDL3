@@ -64,3 +64,13 @@ Elvine guards posted around elvine. NOTE: Guard-Elvine is `npc_humanoid` (wander
 STATIONARY where the William townsfolk roamed; making them patrol is the same deferred spawn-level-wander
 override as the town-guard-roam item. Aresden (Tom) and default (Kennedy) town figures are left as-is per the
 "only william" scope.
+
+**How `tick_npcs` paces a creature under statuses (server batch G3, 2026-09-28; moved from `world_runtime.cpp`).**
+`blocks_move` / `blocks_attack` are hard gates; `pace` stretches every cadence the creature sets from that
+point on, which is what `status_effects.speed_modifier_factor` means for an NPC - the 1999 freeze's "+50%
+action time", applied to the SCHEDULE and not to the animation. Only the on-tile REST is stretched; the glide
+is the client's walk animation, whose duration the client owns, so stretching it server-side would desync the
+two. It costs one vector walk per active creature and the vector is empty for every creature with nothing on it
+(spell_effects.md sect. 7). A rooted creature neither steps nor re-plans and its schedule is pushed a beat out,
+so it does not spin the branch every tick while held. A staggered creature's step cadence is pushed PAST the
+flinch, so it resumes cleanly with no catch-up burst when the stagger ends.

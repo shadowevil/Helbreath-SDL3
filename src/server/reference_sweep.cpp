@@ -20,21 +20,71 @@
 namespace hb::server
 {
 
+	check_tally::check_tally(std::string_view check_name, sweep_mode mode, sweep_totals& totals)
+		: m_name(check_name), m_mode(mode), m_totals(totals)
+	{
+	}
+
+	check_tally::~check_tally()
+	{
+		if (m_findings > detail_lines_per_check)
+		{
+			log::warning("reference sweep [{}]: {} finding(s) in all, {} not listed", m_name, m_findings,
+			             m_findings - detail_lines_per_check);
+		}
+	}
+
+	template <typename describe_type>
+	void check_tally::note(sweep_verdict verdict, describe_type&& describe)
+	{
+		++m_totals.rows_checked;
+		if (verdict == sweep_verdict::keep)
+		{
+			return;
+		}
+		++m_findings;
+		count_finding(verdict);
+		if (m_findings <= detail_lines_per_check)
+		{
+			log::warning("reference sweep [{}]: {} - {}{}", m_name, describe(), verdict_name(verdict),
+			             m_mode == sweep_mode::dry_run && verdict != sweep_verdict::report ? " (dry run: not applied)"
+			                                                                              : "");
+		}
+	}
+
+	void check_tally::count_finding(sweep_verdict verdict)
+	{
+		switch (verdict)
+		{
+		case sweep_verdict::report:
+			++m_totals.reported;
+			break;
+		case sweep_verdict::remove:
+			++m_totals.removed;
+			break;
+		case sweep_verdict::clear_owner:
+			++m_totals.owners_cleared;
+			break;
+		case sweep_verdict::keep:
+			break;
+		}
+	}
+
+	std::string_view check_tally::verdict_name(sweep_verdict verdict)
+	{
+		switch (verdict)
+		{
+		case sweep_verdict::keep: return "keep";
+		case sweep_verdict::report: return "report";
+		case sweep_verdict::remove: return "remove";
+		case sweep_verdict::clear_owner: return "clear owner";
+		}
+		return "unknown";
+	}
+
+	// run_reference_sweep's helpers: this file implements free functions only, and the header exposes the rest.
 	namespace
 	{
-
-		// How many findings one check prints line by line before it only counts. The summary line always carries
-		// the full count, so the cap bounds the log on a badly broken database without hiding the size of it.
-		constexpr std::size_t detail_lines_per_check = 10;
-
-		// A NULL where a sweep expects a number, a text where it expects a number, a column the row does not
-		// carry: each is a table whose shape is not the one this code reads. Thrown as one type, caught once in
-		// run_reference_sweep, and turned into a refused boot with the table and column named.
-		class sweep_shape_error : public std::runtime_error
-		{
-		public:
-			using std::runtime_error::runtime_error;
-		};
 
 		[[nodiscard]] const hb::shared::db::value& cell(const hb::shared::db::row& row, std::string_view table,
 		                                                std::string_view column)
@@ -97,9 +147,8 @@ namespace hb::server
 			return std::move(*value);
 		}
 
-		// database::select answers both a failed read and a real empty table with no rows, so an empty answer is
-		// double-checked with COUNT(*) - otherwise a failed items read would empty the catalog and delete every
-		// ground item and buy-back row as "dangling".
+		// database::select gives no rows for a failed read and a real empty table alike, so empty is re-checked with
+		// COUNT(*) - else a failed items read empties the catalog and deletes every ground item and buy-back row.
 		[[nodiscard]] std::vector<hb::shared::db::row> read_table(hb::shared::db::database& db, std::string_view db_name,
 		                                                          const std::string& table,
 		                                                          const std::vector<std::string>& columns)
@@ -133,90 +182,6 @@ namespace hb::server
 			return mode == sweep_mode::apply ? "apply" : "dry run";
 		}
 
-		[[nodiscard]] std::string_view verdict_name(sweep_verdict verdict)
-		{
-			switch (verdict)
-			{
-			case sweep_verdict::keep:
-				return "keep";
-			case sweep_verdict::report:
-				return "report";
-			case sweep_verdict::remove:
-				return "remove";
-			case sweep_verdict::clear_owner:
-				return "clear owner";
-			}
-			return "unknown";
-		}
-
-		// The running totals of one sweep.
-		struct sweep_totals
-		{
-			std::size_t rows_checked = 0;
-			std::size_t reported = 0;
-			std::size_t removed = 0;
-			std::size_t owners_cleared = 0;
-		};
-
-		// One check's findings: prints the first detail_lines_per_check, counts the rest, and folds into the totals.
-		class check_tally
-		{
-		public:
-			check_tally(std::string_view check_name, sweep_mode mode, sweep_totals& totals)
-				: m_name(check_name), m_mode(mode), m_totals(totals)
-			{
-			}
-
-			// Records one row's verdict. `subject` is only built for a finding, so a clean table costs no formatting.
-			template <typename describe_type>
-			void note(sweep_verdict verdict, describe_type&& describe)
-			{
-				++m_totals.rows_checked;
-				if (verdict == sweep_verdict::keep)
-				{
-					return;
-				}
-				++m_findings;
-				switch (verdict)
-				{
-				case sweep_verdict::report:
-					++m_totals.reported;
-					break;
-				case sweep_verdict::remove:
-					++m_totals.removed;
-					break;
-				case sweep_verdict::clear_owner:
-					++m_totals.owners_cleared;
-					break;
-				case sweep_verdict::keep:
-					break;
-				}
-				if (m_findings <= detail_lines_per_check)
-				{
-					log::warning("reference sweep [{}]: {} - {}{}", m_name, describe(), verdict_name(verdict),
-					             m_mode == sweep_mode::dry_run && verdict != sweep_verdict::report ? " (dry run: not applied)"
-					                                                                              : "");
-				}
-			}
-
-			~check_tally()
-			{
-				if (m_findings > detail_lines_per_check)
-				{
-					log::warning("reference sweep [{}]: {} finding(s) in all, {} not listed", m_name, m_findings,
-					             m_findings - detail_lines_per_check);
-				}
-			}
-
-			check_tally(const check_tally&) = delete;
-			check_tally& operator=(const check_tally&) = delete;
-
-		private:
-			std::string_view m_name;
-			sweep_mode m_mode;
-			sweep_totals& m_totals;
-			std::size_t m_findings = 0;
-		};
 
 		[[nodiscard]] sweep_catalog gather_catalog(hb::shared::db::database& player, hb::shared::db::database& world)
 		{
@@ -312,15 +277,6 @@ namespace hb::server
 
 		// --- gamedata.db: dangling rows removed, dead owners cleared ---
 
-		// The writes a gamedata pass decided on, applied together in one transaction once every row is classified.
-		struct gamedata_writes
-		{
-			std::vector<std::int64_t> buyback_ids;
-			std::vector<std::int64_t> ground_item_ids;
-			std::vector<std::int64_t> ownerless_ground_item_ids;
-			std::vector<std::int64_t> spawned_creature_guids;
-			std::vector<std::string> sky_maps;
-		};
 
 		[[nodiscard]] gamedata_writes check_gamedata(hb::shared::db::database& gamedata, const sweep_catalog& catalog,
 		                                             sweep_mode mode, sweep_totals& totals)

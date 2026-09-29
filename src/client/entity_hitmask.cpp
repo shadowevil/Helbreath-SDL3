@@ -1,24 +1,17 @@
 #include "entity_hitmask.h"
 
 #include "asset_archives.h"
+#include "creature_renderer.h" // entity_art_group_prefix
+#include "player_renderer.h"   // player_body_group_male / _female, player_female_sex
 
 #include "shared/game/appearance.h"
 #include "shared/util/log.h"
 
-#include <format>
+#include <string_view>
 #include <utility>
 
 namespace hb::client
 {
-	namespace
-	{
-
-		// Alpha above this counts as a solid, hittable pixel; below it (transparent / faint anti-aliased edge)
-		// is not part of the silhouette. The >= 5px hit margin is supplied by callers, not baked in here.
-		constexpr int alpha_solid_threshold = 16;
-
-	} // namespace
-
 	entity_hitmask::entity_hitmask(const asset_archives& archives,
 	                               const hb::shared::game::entity_registry& registry)
 		: m_archives(archives), m_registry(registry)
@@ -41,17 +34,16 @@ namespace hb::client
 		namespace game = hb::shared::game;
 		if (is_player)
 		{
-			// the SAME group player_renderer::ensure_loaded draws from, so a mask sheet index is the body
-			// sheet index and a mask frame is the body frame - no second mapping to keep in step
-			const char* suffix = (subject.look().sex % game::appearance_sex_count) == 1 ? "female" : "male";
-			return std::format("sprites/body_{}", suffix);
+			// the group player_renderer draws, so mask and body share (sheet, frame) with no second mapping
+			const bool female = (subject.look().sex % game::appearance_sex_count) == player_female_sex;
+			return std::string(female ? player_body_group_female : player_body_group_male);
 		}
 		const game::entity_entry* entry = m_registry.entry_of(subject.display_id());
 		if (entry == nullptr)
 		{
 			return {};
 		}
-		return "sprites/entities/" + entry->internal_name;
+		return std::string(entity_art_group_prefix) + entry->internal_name;
 	}
 
 	entity_hitmask::kind_masks& entity_hitmask::ensure_loaded(std::uint32_t key, const std::string& prefix)
@@ -107,8 +99,8 @@ namespace hb::client
 								continue;
 							}
 							const std::size_t src =
-								(static_cast<std::size_t>(src_y) * sheet_w + src_x) * 4;
-							if (pixels[src + 3] > alpha_solid_threshold)
+								(static_cast<std::size_t>(src_y) * sheet_w + src_x) * hitmask_rgba_bytes;
+							if (pixels[src + hitmask_rgba_alpha_offset] > hitmask_alpha_solid_threshold)
 							{
 								mask.solid[static_cast<std::size_t>(row) * frame.width + col] = 1;
 								if (row < first_solid_row)
@@ -185,7 +177,6 @@ namespace hb::client
 
 	int entity_hitmask::silhouette_top(const hb::shared::game::entity& subject, bool is_player)
 	{
-		constexpr int default_top_offset = -32; // a sensible "above the foot" fallback
 		const frame_mask* mask = frame_for(subject, is_player);
 		if (mask == nullptr)
 		{

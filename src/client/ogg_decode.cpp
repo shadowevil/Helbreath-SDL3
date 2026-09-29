@@ -4,13 +4,11 @@
 
 #include <cstdint>
 #include <cstdlib>
-#include <fstream>
 #include <limits>
 #include <string>
 
-// stb_vorbis is compiled as its own C translation unit (external/stb/include/stb/stb_vorbis.c in
-// client.vcxproj), so the one function this seam uses is declared here with C linkage rather than
-// including the 5k-line header-only view into C++ code.
+// stb_vorbis is its own C translation unit (client.vcxproj), so its one entry point is declared here
+// with C linkage rather than pulling the 5k-line header into C++.
 extern "C" int stb_vorbis_decode_memory(const unsigned char* mem, int len, int* channels,
                                         int* sample_rate, short** output);
 
@@ -51,35 +49,6 @@ namespace hb::client::audio
 		out_clip.sample_rate = static_cast<std::uint32_t>(sample_rate);
 		out_clip.frame_count = static_cast<std::uint64_t>(frames);
 		return true;
-	}
-
-	bool decode_ogg_file(const std::filesystem::path& ogg_path, pcm_clip& out_clip)
-	{
-		out_clip = pcm_clip{};
-
-		// read the whole file ourselves (rather than stb's fopen path) so filesystem::path handles any
-		// working-directory / separator differences uniformly with the rest of the asset loaders
-		std::ifstream file(ogg_path, std::ios::binary | std::ios::ate);
-		if (!file.is_open())
-		{
-			log::error("sound file not found: {}", ogg_path.string());
-			return false;
-		}
-		const std::streamsize file_size = file.tellg();
-		if (file_size <= 0 || file_size > std::numeric_limits<int>::max())
-		{
-			log::error("sound file has invalid size ({} bytes): {}", static_cast<std::int64_t>(file_size),
-			           ogg_path.string());
-			return false;
-		}
-		std::vector<std::uint8_t> bytes(static_cast<std::size_t>(file_size));
-		file.seekg(0, std::ios::beg);
-		if (!file.read(reinterpret_cast<char*>(bytes.data()), file_size))
-		{
-			log::error("sound file read failed: {}", ogg_path.string());
-			return false;
-		}
-		return decode_ogg_bytes(bytes, out_clip, ogg_path.string());
 	}
 
 } // namespace hb::client::audio

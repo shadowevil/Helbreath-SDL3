@@ -8,8 +8,8 @@
 -- bin/server/db/dev/ purely so it sits beside the databases it is run against. It has no NNNN
 -- number and takes no `-- release:` header for the same reason. Authored against sql_release
 -- 0.0.2-alpha, and brought up to the 2026-09-16 schema standards (STRICT tables, NULL for unset,
--- criminal_count, engagement written here). It is run BY HAND; the command is at the bottom of this
--- header.
+-- criminal_count, engagement written here); retargeted from botprobe to wave2test against sql_release
+-- 0.1.2-alpha (2026-09-28). It is run BY HAND; the command is at the bottom of this header.
 --
 -- WHAT IT IS FOR
 -- Verifying that player state - movement, animation, attack swings, peace/combat stance, death,
@@ -78,11 +78,11 @@
 --
 -- WHAT THE SPLIT DOES NOT COVER: civilian immunity. That gate needs an enemy-faction pair with one
 -- side at engagement 0, and this file writes all eight as combatants and re-asserts it on every run
--- (steps 2 and 4). A civilian SyncProbe would last exactly until the next run. It is deliberately
+-- (steps 3 and 5). A civilian SyncProbe would last exactly until the next run. It is deliberately
 -- out of scope here rather than half-supported.
 --
 -- IT MATCHES THE REAL CREATION PATH, COLUMN FOR COLUMN - BUT ONE
--- Everything in step 2 below reproduces what the login server writes (src/loginserver/accounts.cpp:
+-- Everything in steps 2 to 4 below reproduces what the login server writes (src/loginserver/accounts.cpp:
 -- account_service::create for the account, create_character_verdict for the character and its
 -- position), in the same order, with the same columns set and - just as important - the same
 -- columns deliberately LEFT TO THEIR DEFAULT. The one exception is engagement, below:
@@ -99,7 +99,7 @@
 --                            full pools), experience (0)
 --   character_position  SET  character_id, map_name, x, y, direction
 --
--- faction stays absent from the INSERT and is assigned by a SEPARATE UPDATE in step 4, exactly as
+-- faction stays absent from the INSERT and is assigned by a SEPARATE UPDATE in step 5, exactly as
 -- player_chat_faction_fixture.sql does it. That is not squeamishness about a column: keeping the
 -- insert as close to the login server's as the test allows is what lets this file double as
 -- evidence about the creation path, and a re-asserting UPDATE additionally REPAIRS DRIFT, so a hand-edited faction is
@@ -168,14 +168,15 @@
 -- handle_world_enter then reads faction out of the character row LATER and only to set
 -- session.entity.set_faction(), long after claimed->spawn has already decided the position.
 --
--- The live dev database corroborates it as a natural experiment: of the three factioned characters
--- the chat fixture created on 'default', two (Corwin, Elvine; Sigrun, Aresden) now sit on 'elvine'
--- and 'aresden' while Isolde - also Elvine, same fixture, same starting row - is still on 'default'
--- at (144,37). Same faction, different outcome, so faction at world-enter is not what moved them.
+-- The pre-rebuild dev database corroborated it as a natural experiment: of the three factioned
+-- characters the chat fixture created on 'default', two (Corwin, Elvine; Sigrun, Aresden) came to sit
+-- on 'elvine' and 'aresden' while Isolde - also Elvine, same fixture, same starting row - was still
+-- on 'default' at (144,37). Same faction, different outcome, so faction at world-enter is not what
+-- moved them.
 --
 -- BUT DEATH AND RECALL DO RE-HOME THEM, AND THE MOVE IS PERSISTED
--- This is what moved Corwin and Sigrun, and it is the chat fixture's warning about Botfighter -
--- correct, and it extends here. revive_destination() maps faction to a home map: aresden -> 'aresden',
+-- This is what moved Corwin and Sigrun, and it is why the chat fixture keeps its kitted character a
+-- traveler - and it extends here. revive_destination() maps faction to a home map: aresden -> 'aresden',
 -- elvine -> 'elvine', traveler -> the starting map. Three paths use it, all of which write the new
 -- position through:
 --   - REVIVE warps to the home map's initial point (both towns are active in world.db, so it
@@ -184,8 +185,8 @@
 --     elvine), so it also scatters within the town. This is recall_player(), the same function the
 --     Escape key used to call directly before Escape was retired to cancel-only this branch
 --     (.claude/design/plans/spells.md 4.50 item 6) - reaching this path now needs casting Recall, which none
---     of the eight SyncProbes currently know (see player_recall_spell_fixture.sql for how a character
---     is granted it).
+--     of the eight SyncProbes currently know (player_test_kit_fixture.sql shows the character_spells
+--     row a grant writes; the retired player_recall_spell_fixture.sql was folded into it).
 --   - LOGGING OUT WHILE DEAD persists the revive destination directly (save_player writes the state
 --     the character will revive INTO, never a death state).
 -- Consequence for this fixture: SyncProbe1..6 leave 'default' permanently the first time they die -
@@ -230,11 +231,16 @@
 -- that lives in the login server's config and never in the database (0001_accounts.sql). A fixture
 -- must not reimplement that, and a hard-coded digest would be silently wrong on any machine whose
 -- pepper differs. So each of the eight copies password_hash and password_salt verbatim from the
--- existing 'botprobe' account, whose password is the documented dev one
--- (.claude/docs/agent_bridge_playbook.md). The eight are therefore exactly as loginable as botprobe
--- is - never more, never less - under whatever pepper minted it.
+-- existing 'wave2test' account, whose password is the documented dev one
+-- (.claude/docs/agent_bridge_playbook.md sect. 8). The login server's check
+-- (accounts.cpp verify_credentials) reads only the row's hash and salt plus its own pepper - the
+-- account name plays no part - so the eight are exactly as loginable as wave2test is, never more,
+-- never less, under whatever pepper minted it. The copy is taken once, at the first run: changing
+-- wave2test's password later does not follow through, and the eight keep wavetest1.
+-- (Until 2026-09-28 the source was 'botprobe' / botpass1; the 2026-09-16 rebuild removed botprobe,
+-- which made this file a silent no-op.)
 --
---   ACCOUNTS  syncacc01 .. syncacc08      PASSWORD  botpass1 (all eight; botprobe's)
+--   ACCOUNTS  syncacc01 .. syncacc08      PASSWORD  wavetest1 (all eight; wave2test's)
 --   CHARACTERS  SyncProbe1 .. SyncProbe8  (SyncProbeN belongs to syncaccNN)
 --
 -- Deliberately obvious test data that sorts together, so it is easy to spot in a log and easy to
@@ -242,17 +248,24 @@
 -- in them, but they are DEV-ONLY: a shared, published password must never exist in TEST or PROD,
 -- and nothing in this file may ever be run against either.
 --
--- REQUIRES the 'botprobe' account to exist (it is the password source). If it is absent this file
--- inserts NOTHING AT ALL - the accounts insert finds no source row, and the character and position
--- inserts then find no account to hang off. On a database without it, create account botprobe /
--- botpass1 through the client first (.claude/docs/agent_bridge_playbook.md), then run this.
+-- REQUIRES the 'wave2test' account to exist (it is the password source) while any of the eight
+-- accounts is still missing, and FAILS LOUDLY otherwise, before any player.db row is written - the
+-- botprobe version inserted nothing and said nothing, which is how its breakage went unseen. The
+-- guard's named CHECKs are the error message the runner raises (sqlite3.IntegrityError):
+--   sync_password_source_missing_nothing_was_changed   no 'wave2test' account to copy from - create
+--                                                      account wave2test / wavetest1 through the
+--                                                      client first (.claude/docs/agent_bridge_playbook.md)
+--   sync_name_taken_elsewhere_nothing_was_changed      a SyncProbeN already belongs to an account
+--                                                      other than its syncaccNN (names are unique, NOCASE)
+-- Once all eight accounts exist the source is no longer read, so a re-run still repairs faction and
+-- engagement even if wave2test has since gone.
 --
 -- SAFE TO RUN WITH THE SERVERS UP, AND NO RESTART IS NEEDED. It only inserts new rows and sets
 -- faction on rows it owns: the login server reads accounts and the character list fresh per request
 -- rather than caching them, and the world server never sees a character until a client enters with
 -- it. faction in particular can never be clobbered from under this file - the world server SELECTs it
 -- at world-enter and its save path writes cur_hp/cur_mp/cur_sp/hunger/level/experience/engagement/
--- criminal_count and never faction, so a periodic save cannot undo step 4. (engagement it writes back
+-- criminal_count and never faction, so a periodic save cannot undo step 5. (engagement it writes back
 -- as the session loaded it, which is the 1 this file wrote.) A character that is ALREADY
 -- in the world keeps the faction its session loaded; log it out and back in to pick up a new value.
 --
@@ -261,10 +274,10 @@
 -- the world will not see items added underneath it and its next save can write over them. The full
 -- order is: this file, the gear fixture, THEN log in.
 --
--- RE-RUNNABLE. Every insert is guarded by NOT EXISTS on the row it would create, and step 4
--- re-asserts the eight factions and their engagement, so a second run changes nothing on an
--- untouched database and repairs a hand-edited faction or engagement on a touched one. It does NOT repair position, gear or the criminal
--- count - see the re-park block below for those.
+-- RE-RUNNABLE. Every insert is guarded by NOT EXISTS on the row it would create, and step 5
+-- re-asserts the eight factions and their engagement where they differ, so a second run writes no
+-- row on an untouched database and repairs a hand-edited faction or engagement on a touched one. It
+-- does NOT repair position, gear or the criminal count - see the re-park block below for those.
 --
 -- TO RE-PARK THEM BETWEEN TEST RUNS - after a death, a Recall-spell cast or a brand has scattered or
 -- marked them. Run it with the eight OUT of the world, or their next save will overwrite it. (-1,-1)
@@ -305,12 +318,14 @@
 --    neither player.db's schema nor its migration history, and it dies with the connection.
 --    faction is hb::shared::game::faction (shared/game/entity.h): 0 traveler, 3 aresden, 4 elvine.
 --    1 (neutral) and 2 (enemy) are creature-only and are never written to a player row.
+--    Both names are NOCASE, matching accounts.name and characters.name, so every comparison below
+--    agrees whichever side it is read from.
 CREATE TEMP TABLE sync_roster (
-	account_name TEXT NOT NULL,
-	character_name TEXT NOT NULL,
+	account_name TEXT NOT NULL COLLATE NOCASE PRIMARY KEY,
+	character_name TEXT NOT NULL COLLATE NOCASE UNIQUE,
 	hair_color INTEGER NOT NULL,
-	faction INTEGER NOT NULL
-);
+	faction INTEGER NOT NULL CHECK (faction IN (0, 3, 4))
+) STRICT;
 INSERT INTO sync_roster (account_name, character_name, hair_color, faction) VALUES
 	('syncacc01', 'SyncProbe1', 12, 3),  -- red         Aresden
 	('syncacc02', 'SyncProbe2',  1, 3),  -- orange      Aresden
@@ -321,22 +336,47 @@ INSERT INTO sync_roster (account_name, character_name, hair_color, faction) VALU
 	('syncacc07', 'SyncProbe7',  3, 0),  -- green       TRAVELER (immune, both ways)
 	('syncacc08', 'SyncProbe8',  7, 0);  -- black       TRAVELER (immune, both ways)
 
--- 1. The eight accounts, in the shape account_service::create writes: name, hash, salt, email and
+-- 1. Fail loudly (see REQUIRES in the header): every CHECK's name is its error message, and nothing
+--    in player.db is written yet. missing_accounts counts roster accounts not created yet; the
+--    password source only matters while that is non-zero.
+CREATE TEMP TABLE sync_guard (
+	id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+	missing_accounts INTEGER NOT NULL,
+	source_count INTEGER NOT NULL,
+	taken_elsewhere INTEGER NOT NULL,
+	CONSTRAINT sync_password_source_missing_nothing_was_changed
+		CHECK (missing_accounts = 0 OR source_count = 1),
+	CONSTRAINT sync_name_taken_elsewhere_nothing_was_changed CHECK (taken_elsewhere = 0)
+) STRICT;
+INSERT INTO sync_guard (id, missing_accounts, source_count, taken_elsewhere)
+	SELECT 1,
+		(SELECT count(*) FROM sync_roster r
+		 WHERE NOT EXISTS (SELECT 1 FROM accounts a WHERE a.name = r.account_name)),
+		(SELECT count(*) FROM accounts WHERE name = 'wave2test'),
+		(SELECT count(*) FROM characters c
+		 JOIN sync_roster r ON r.character_name = c.name
+		 JOIN accounts a ON a.id = c.account_id
+		 WHERE a.name <> r.account_name);
+DROP TABLE temp.sync_guard;
+
+-- 2. The eight accounts, in the shape account_service::create writes: name, hash, salt, email and
 --    created_at, with the row id and last_login_at left to the schema. The hash and salt come from
---    botprobe, so the password is botprobe's (botpass1) rather than anything computed here.
+--    wave2test, so the password is wave2test's (wavetest1) rather than anything computed here.
+--    ORDER BY keeps the AUTOINCREMENT ids in roster order.
 INSERT INTO accounts (name, password_hash, password_salt, email, created_at)
 	SELECT r.account_name, src.password_hash, src.password_salt, 'sync@test.local',
 	       CAST(strftime('%s', 'now') AS INTEGER)
 	FROM sync_roster r
 	CROSS JOIN accounts src
-	WHERE src.name = 'botprobe'
-	  AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.name = r.account_name);
+	WHERE src.name = 'wave2test'
+	  AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.name = r.account_name)
+	ORDER BY r.account_name;
 
--- 2. One character per account, in create_character_verdict's exact column order, plus engagement.
+-- 3. One character per account, in create_character_verdict's exact column order, plus engagement.
 --    Everything else the login server leaves to a DEFAULT is left to a DEFAULT here - level, hunger,
 --    faction, criminal_count, cur_hp/cur_mp/cur_sp and experience are all absent on purpose.
 --    engagement = 1 (combatant) is the one addition, because the test cannot fight without it (see
---    the header). faction is left for step 4, which assigns it as its own act rather than smuggling
+--    the header). faction is left for step 5, which assigns it as its own act rather than smuggling
 --    it into a row that otherwise matches the login server's.
 INSERT INTO characters
 	(account_id, name, sex, skin, hair_style, hair_color, underwear_color,
@@ -347,9 +387,10 @@ INSERT INTO characters
 	       0, 10, CAST(strftime('%s', 'now') AS INTEGER), 1
 	FROM sync_roster r
 	JOIN accounts a ON a.name = r.account_name
-	WHERE NOT EXISTS (SELECT 1 FROM characters c WHERE c.name = r.character_name);
+	WHERE NOT EXISTS (SELECT 1 FROM characters c WHERE c.name = r.character_name)
+	ORDER BY r.account_name;
 
--- 3. The starting-position row every character must have before the world server can read it
+-- 4. The starting-position row every character must have before the world server can read it
 --    (0003_character_position.sql states the rule; accounts.cpp writes the pair in one
 --    transaction). The starting map with the (-1,-1) use-initial-point sentinel and direction 4 -
 --    hb::shared::game::starting_map_name / position_use_initial_point / default_spawn_direction.
@@ -361,27 +402,29 @@ INSERT INTO character_position (character_id, map_name, x, y, direction)
 	JOIN accounts a ON a.id = c.account_id AND a.name = r.account_name
 	WHERE NOT EXISTS (SELECT 1 FROM character_position p WHERE p.character_id = c.id);
 
--- 4. Assign - and on a re-run RE-ASSERT - the eight factions, and their engagement = 1 with them
+-- 5. Assign - and on a re-run RE-ASSERT - the eight factions, and their engagement = 1 with them
 --    (the world server writes engagement back on save, so a hand edit could have moved it; nothing
---    in the game moves it today, there being no opt-in UI). Unguarded on purpose: a second run
---    repairs a hand-edited row rather than doing nothing, which a NOT EXISTS guard could not. Scoped
---    through the account so it can only ever touch characters this file owns, never a SyncProbe-named
---    character that belongs to somebody else. Safe against a live server: nothing writes
---    characters.faction back, so this cannot be undone by a save (it IS ignored by a session already
---    in the world until that character logs out and back in).
+--    in the game moves it today, there being no opt-in UI). Guarded by VALUE, not by existence: it
+--    writes only a row whose faction or engagement differs from the roster, so a second run writes
+--    nothing and a hand-edited row is repaired, which a NOT EXISTS guard could not do. Scoped to the
+--    exact (character, its own syncaccNN) pair, so it can only ever touch characters this file owns.
+--    Safe against a live server: nothing writes characters.faction back, so this cannot be undone by
+--    a save (it IS ignored by a session already in the world until that character logs out and back
+--    in).
 --
---    The COLLATE NOCASE is load-bearing, not decoration. characters.name is `TEXT NOT NULL UNIQUE
---    COLLATE NOCASE` while the temp roster's column is plain BINARY, and SQLite resolves a comparison
---    by the LEFT operand's collation - so the WHERE ... IN below would already match case-insensitively
---    (left = characters.name) while this SET subquery would match case-SENSITIVELY (left =
---    r.character_name). A pre-existing row spelled 'syncprobe3' would then be selected by the WHERE and
---    find no roster row in the SET, writing NULL into a NOT NULL column and rolling the whole
---    transaction back. Forcing NOCASE here makes both halves agree.
+--    The roster's names are COLLATE NOCASE like characters.name and accounts.name, and that is
+--    load-bearing: SQLite resolves a comparison by the LEFT operand's collation, and with a BINARY
+--    roster column the WHERE and the SET subquery would disagree about a row spelled 'syncprobe3' -
+--    the WHERE would select it, the SET would find no roster row and write NULL into a NOT NULL
+--    column, rolling the whole transaction back.
 UPDATE characters
-	SET faction = (SELECT r.faction FROM sync_roster r
-	               WHERE r.character_name = characters.name COLLATE NOCASE),
+	SET faction = (SELECT r.faction FROM sync_roster r WHERE r.character_name = characters.name),
 	    engagement = 1
-	WHERE name IN (SELECT character_name FROM sync_roster)
-	  AND account_id IN (SELECT a.id FROM accounts a JOIN sync_roster r ON r.account_name = a.name);
+	WHERE EXISTS (
+		SELECT 1 FROM sync_roster r
+		JOIN accounts a ON a.name = r.account_name
+		WHERE r.character_name = characters.name
+		  AND a.id = characters.account_id
+		  AND (characters.faction IS NOT r.faction OR characters.engagement IS NOT 1));
 
-DROP TABLE sync_roster;
+DROP TABLE temp.sync_roster;

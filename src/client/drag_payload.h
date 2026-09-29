@@ -15,10 +15,8 @@ namespace hb::client
 		equip_slot, // dragged off a character-sheet equip slot or the paper-doll figure
 	};
 
-	// The item currently held on the cursor. The drag_broker owns exactly one of these while a drag is live.
-	// The source dialog fills it on begin_item_drag; the broker carries it across windows (drawing the floating
-	// icon) and hands it to whatever drop target accepts it on release (or the world-drop seam). Plain data:
-	// bare snake_case fields, no m_.
+	// The item held on the cursor: filled by the source dialog, carried across windows by the drag_broker,
+	// and handed to the drop target that accepts it on release (or the world-drop seam).
 	struct drag_payload
 	{
 		std::uint64_t guid = 0; // durable item-instance id (all the unequip / move / drop senders need)
@@ -27,8 +25,7 @@ namespace hb::client
 		int equip_position = 0; // 0 = not equippable; non-zero = an equip slot id (drives equip targets later)
 
 		drag_source_kind source_kind = drag_source_kind::bag_slot;
-		dialog_id source_dialog_id = dialog_id::inventory; // the dialog that started the drag (a target ignores
-		                                                   // a drop from itself); set by the source on begin
+		dialog_id source_dialog_id = dialog_id::inventory; // a target ignores a drop from its own dialog
 	};
 
 } // namespace hb::client

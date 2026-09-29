@@ -24,62 +24,19 @@ namespace hb::client
 	class shadow_caster;
 	class sprite_collection;
 
-	// LIVE PIVOT RELOAD - debug/testing builds only (DEF_CLAUDE_TESTING).
-	//
-	// Re-reads the per-frame PIVOTS of already-loaded sprite sheets from a .hba on disk and writes them
-	// into the live sheets in place, so an anchor authored in the HBA Workbench shows up in the running
-	// client without a restart. Pivots are the whole of what moves: the renderer blits at
-	// dest = anchor + pivot (sprite::draw_tinted), so those two int16s per frame ARE where the art sits.
-	// Pixels, atlas rects and the uploaded texture are never touched.
-	//
-	// The loop this exists to collapse is: edit -> save -> deploy -> restart -> walk back to the object.
-	// It becomes: edit -> save.
-	//
-	// TWO THINGS IT DELIBERATELY DOES NOT DO
-	//
-	// 1. It never RE-MOUNTS the client's archive set. asset_archives builds its mount list once, in its
-	//    constructor, and every sprite_sheet_slot holds a NON-OWNING pointer into it (asset_archives.h) -
-	//    so re-mounting would dangle every loaded sheet. Each reload instead opens the file
-	//    INDEPENDENTLY, with its own short-lived hb::hba::archive::mount, reads the directory (which is
-	//    where the frame table lives, so this costs no pixel read at all) and drops it again before
-	//    returning. That is safe alongside the client's own mount because hb::hba keeps NO persistent file
-	//    handle: mount() and materialize() each open a local std::ifstream and let it close on return
-	//    (hba-lib, projects/hba/src/archive.cpp:1016 and :1285). Nothing here holds a handle across a
-	//    frame, so a Workbench save can always replace the file.
-	// 2. It never applies a sheet whose GEOMETRY moved. A changed frame count, or a changed atlas rect,
-	//    means the sheet's pixels were repacked and the texture already on the GPU no longer matches -
-	//    that is a re-upload, not a pivot poke. Such a sheet is SKIPPED and reported as skipped, never
-	//    half-applied.
-	//
-	// WHICH FILE IS READ, AND THE DIVERGENCE THAT CREATES
-	//
-	// The default watch directory is the AUTHORING tree (<asset_root>/../../stage/client/data), NOT the
-	// deployed set the client actually mounted (<asset_root>/data). That is the entire point - watching
-	// stage/ is what takes the deploy step out of the loop. The consequence, which will confuse somebody
-	// eventually, is that after a reload the client's PIVOTS come from stage/ while its PIXELS still come
-	// from bin/. That is acceptable precisely because the geometry check above guarantees the two agree on
-	// every rect, and it disappears the moment the change is deployed normally. It is also why this is
-	// debug-only. The directory is not hardcoded to that layout: any call may name its own `dir`, and the
-	// one it names is remembered for the watcher too.
+	// LIVE PIVOT RELOAD (testing builds): re-reads frame PIVOTS from a .hba on disk into the live sheets, so
+	// an anchor authored in the Workbench shows without a restart. Pixels, rects and textures never change.
 
-	// One live, reloadable sprite group: the archive prefix its sheets were loaded from
-	// ("sprites/objects") and the loaded art, addressed by that group's slot index.
-	//
-	// Handed in FRESH on every call. The reloader keeps no pointer to a sprite, a collection or an archive
-	// between calls, so nothing here outlives the call it was collected for - which is what stops a
-	// collection that has since been cleared or re-loaded from being written through a stale pointer.
+	// One reloadable sprite group ("sprites/objects") and its loaded art, handed in FRESH on every call so no
+	// pointer outlives it.
 	struct pivot_reload_group
 	{
 		std::string prefix;
 		sprite_collection* sprites = nullptr;
-		// Optional DERIVED art keyed by the same (sheet, frame) - its bakes are measured in anchor space,
-		// so they are re-pointed and dropped together with the pivots they were built around. Null when the
-		// group has none.
-		shadow_caster* shadows = nullptr;
+		shadow_caster* shadows = nullptr; // optional derived art, re-pointed with its pivots; null when none
 	};
 
-	// What one reload did. The bridge serializes this verbatim, so a caller can tell a no-op from a real
-	// reload without guessing.
+	// What one reload did, serialized verbatim by the bridge so a no-op is distinguishable from a reload.
 	struct pivot_reload_report
 	{
 		// One pivot that actually moved.
@@ -123,58 +80,53 @@ namespace hb::client
 		std::string error; // non-empty when a file could not be read at all
 	};
 
-	// The report as a JSON object (as text). Lives here rather than in the bridge so the watcher and the
-	// bridge command describe a reload identically.
+	// The report as JSON text, shared so the watcher and the bridge command describe a reload identically.
 	[[nodiscard]] std::string pivot_reload_json(const pivot_reload_report& report);
-
-	// How often the watcher looks at the tree. Half a second is below the "did that do anything?"
-	// threshold while an author tabs between the Workbench and the client, and the scan is a handful of
-	// directory stats, so it never registers against a frame.
-	inline constexpr std::chrono::milliseconds pivot_watch_interval{500};
-
-	// At most this many individual pivot moves are listed per sheet; the rest are still counted. A sheet
-	// that was re-authored wholesale would otherwise hand the bridge a reply thousands of rows long.
-	inline constexpr std::size_t max_reported_changes = 32;
 
 	class pivot_reload
 	{
 	public:
-		// The asset root the default watch directory is derived from (the client's own runtime root, i.e.
-		// bin/client). Until this is called every reload is a no-op with an explanatory error, because
-		// nothing can say which tree "stage" means.
+		// The runtime root (bin/client) the default watch directory derives from; until set, a reload is a
+		// no-op with an explanatory error.
 		void configure(std::filesystem::path asset_root);
 
-		// THE reload, and the only implementation of one. `archive` empty = every .hba in the directory
-		// (a bare name or a file name both work: "tiles" and "tiles.hba"). `entry` empty = every sheet;
-		// otherwise an exact entry path ("sprites/objects/07") or a group prefix ("sprites/objects").
-		// `dir` empty = the remembered directory, else that directory, remembered from here on.
+		// THE reload. Empty `archive` = every .hba ("tiles" or "tiles.hba"); empty `entry` = every sheet, else
+		// an exact path or group prefix; empty `dir` = the remembered directory, else that one, remembered.
 		[[nodiscard]] pivot_reload_report reload(const std::vector<pivot_reload_group>& groups,
 		                                         std::string_view archive, std::string_view entry,
 		                                         std::string_view dir);
 
-		// The convenience trigger: a cheap mtime poll on its own timer, NOT per-frame work and not a thread.
-		// It calls reload() above - it is a trigger, never a second mechanism. The first call BASELINES the
-		// tree (so starting the client is not itself a change); afterwards an archive whose write time or
-		// size moved is reloaded on its own. An archive that fails to open keeps its old baseline, so a save
-		// still landing is simply retried on the next poll.
+		// A cheap mtime/size poll on its own timer that calls reload() - a trigger, never a second mechanism.
+		// The first call baselines the tree; a file that fails to open is retried next poll.
 		void poll(const std::vector<pivot_reload_group>& groups);
 
 	private:
-		// What the watcher remembers per file. Size is carried alongside the write time because a
-		// same-second save that changes the content is exactly what an authoring loop produces.
+		// The source assets the Workbench edits, from the client's <repo>/bin/client root.
+		static constexpr std::string_view stage_data_relative = "../../stage/client/data";
+		static constexpr std::string_view mounted_data_relative = "data";
+		// Half a second sits below the "did that do anything?" threshold; the scan is a few directory stats.
+		static constexpr std::chrono::milliseconds pivot_watch_interval{500};
+		// Pivot moves listed per sheet (the rest are counted), so a wholesale re-author stays a short reply.
+		static constexpr std::size_t max_reported_changes = 32;
+
+		// Size rides with the write time: a same-second save is exactly what an authoring loop produces.
 		struct stamp
 		{
 			std::filesystem::file_time_type written{};
 			std::uintmax_t size = 0;
 		};
 
-		// The directory a call operates on: `requested` when it names one (and it becomes the remembered
-		// one), else the remembered one, else the default probe - the authoring tree if it is there, the
-		// mounted set beside the exe otherwise. Empty when configure() has not run.
+		// `requested` (then remembered), else the remembered one, else the authoring tree if present, else the
+		// mounted set beside the exe. Empty when configure() has not run.
 		[[nodiscard]] std::filesystem::path resolve_directory(std::string_view requested);
 
-		// Reads one TEMPORARILY mounted archive and applies what it can to `groups`, appending to `report`.
-		// `fresh` is the independent mount described at the top of this file, never the client's own.
+		// An archive named with or without its extension ("tiles" and "tiles.hba" both mean tiles.hba).
+		[[nodiscard]] static std::string archive_base_name(std::string_view name);
+		// Does `selector` (empty = everything) pick this path - exactly, or as a group / folder prefix?
+		[[nodiscard]] static bool entry_selected(std::string_view selector, std::string_view path);
+
+		// Applies one temporarily mounted archive to `groups`. `fresh` is an independent mount, never the
+		// client's own (re-mounting that would dangle every loaded sheet).
 		static void apply_archive(const hb::hba::archive& fresh, std::string_view archive_name,
 		                          const std::vector<pivot_reload_group>& groups, std::string_view entry,
 		                          pivot_reload_report& report);

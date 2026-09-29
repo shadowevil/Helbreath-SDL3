@@ -10,7 +10,8 @@ Status: **PLAN, 2026-09-04.** Nothing here is built. This is a clean-sheet desig
 client DRAWS magic once the server owns it, written against a codebase where spells are 100%
 client-side decoration and the wire knows nothing about them.
 
-_KEPT WHOLE at ~46 KB (documentation_standards sect. 1, assessed rather than split). This is one
+_KEPT WHOLE at ~62 KB after the wave-2 filing pass added H7-H18 (2026-09-28; documentation_standards
+sect. 1, assessed rather than split). This is one
 continuous argument, not a set of lookups: section B's contract is what makes C's recommendation
 safe, D reuses B's "told, never inferred" rule, and E depends on both, so a reader arriving for any
 one of them needs the ones before it. It is also read start-to-finish once, before the work, and
@@ -91,7 +92,7 @@ naming a baked sheet in `effects.hba` and how it plays. `spell_player`
 (`src/client/spell_player.h`) loads `data/spells.json`: one record per spell, composing effects into
 choreography. Both are parsed at load; nothing is coded per spell.
 
-**Authored as DATA today, per EFFECT** (`effect_player.cpp:56-220`):
+**Authored as DATA today, per EFFECT** (parsed in `effect_player::load`):
 
 | key | what it does |
 | --- | --- |
@@ -106,7 +107,7 @@ choreography. Both are parsed at load; nothing is coded per spell.
 | `stages` | named frame spans (`ignite` / `burn` / `die`), each optionally `repeat` |
 | `light` | the emitter: `threshold`, `gain`, `tint`, `height`, `produces_shadows` |
 
-**Authored as DATA today, per SPELL** (`spell_player.cpp:330-800`):
+**Authored as DATA today, per SPELL** (parsed in `spell_player::load`):
 
 - Spell level: `speed_tiles` (flight speed, and the impact's wait), `count` (volley size),
   `jitter_ms` (even step or a random `{min,max}` window), `cast_ms` (the post-cast movement lock),
@@ -138,7 +139,7 @@ Verified by grep across `effect_player.cpp` and `spell_player.cpp` (zero matches
 
 1. **Attaching an effect to a moving entity.** There is no `follow` and no aura motion. Every
    instance is spawned at a fixed world point and stays there. `spell_player::cast()`
-   (`spell_player.h:66-67`) takes `(spell_id, dir, from_x, from_y, to_x, to_y, launch_height)` -
+   (`spell_player::cast`) takes `(spell_id, dir, from_x, from_y, to_x, to_y, launch_height)` -
    pixels, not entities. A buff that should ride a walking player cannot be expressed at all.
    **This is the single biggest gap for status status_effects (section D).**
 2. **Modifying an ENTITY sprite.** `entity_renderer` (`src/client/entity_renderer.h:39-44`) offers
@@ -726,11 +727,12 @@ the real key list, or mark it explicitly as a superseded proposal and point at t
 
 **H2. Same file, smaller: `frame_ms` per-frame arrays are not supported.** Section 6 says *"a
 per-frame array is allowed if an effect ever needs non-uniform timing."* The loader reads a single
-number (`effect_player.cpp:67`, `record.value("frame_ms", 70.0)`); an array would fall back to 70 ms
+number (`effect_player::load`, `record.value("frame_ms", 70.0)`); an array would fall back to 70 ms
 silently.
 
 **H3. `peak_light` is authored but no longer read.** Eight beam layers in `data/spells.json` still
-carry `"peak_light"`, which `spell_player.cpp:458` documents as deliberately removed. Harmless
+carry `"peak_light"`, which `spell_player::bolt_style` documents as deliberately removed (the comment
+above `max_beam_light_intensity`). Harmless
 (unknown keys are ignored) but it is a promise the code does not keep, sitting in the file authors
 copy from.
 
@@ -746,3 +748,144 @@ undiagnosed and may be a separate bug.
 
 **H6. The `porting-a-1999-spell` memory mislocates the fourth switch** - it is the tail of
 `DrawEffectLights()` (7519-7694, switch at 7525), not a separate pass. Corrected in A.3.
+
+**H7. A single-beat resolve was drawing only ONE sprite for a spell whose art multiplies itself**
+(`spell_player::cast_volley_beat`, filed wave-2 2026-09-28). `cast_beat` lays one shot per beat and
+ignores the authored `count`/`spread` outright, on the reasoning that a multi-beat resolve already
+carries the footprint the damage landed on. That reasoning fails for a resolve carrying exactly ONE
+beat: Ice Strike's 21 shards and Energy Strike's 8 strikes then drew exactly one sprite, which is not
+the spell anyone authored (user, 2026-09-06: *"Ice Strike ... right now it only drops 1 ice sprite"*).
+The fix reads the beat COUNT and nothing else: one beat means "the art is the whole picture" and plays
+the authored volley in full (Bloody Shock Wave is the live multi-layer case); many beats still mean
+"the server owns the footprint". Needs no wire change - the distinction was already on the wire.
+
+**H8. A layer's own hold time needed a per-layer key because 1999-style "retire the frame after the
+last" pops a resting final pose out of existence** (`effect_layer::hold_last_ms`). Earthworm Strike
+named it: its twelfth frame IS the worm's closed mouth, so retiring immediately after playing it reads
+as the animation being cut off (user, 2026-09-08: *"it closes its mouth and then disappears instantly
+and does not look flattering"*). Authored per LAYER in `spells.json`, not per effect, because the
+layers of one impact finish together and holding every layer as long as the worm would outstay the
+burst; it is a HOLD, not an extra loop, so a longer hold can never turn a one-shot into a stutter.
+
+**H9. The impact-sound coincidence window (`spell_player::coincident_impact_window_seconds`, 50 ms)
+has to sit between two things it tells apart, tuned against `world.db` authoring on 2026-09-10**: a
+strike CLUSTER spread only by its distance ramp (Mass Fire Strike's strikes land 33 ms per tile of
+reach apart, and the window chains across those steps so the whole cluster still sounds once) and a
+strike SEQUENCE (Energy Strike's 80 ms stagger, never closer than 68 ms after its own 6 ms ramp),
+whose landings must still be heard one at a time. 50 ms is about where two onsets stop fusing into one
+event for the ear.
+
+**H10. An effect voice leaked past the end of a cast it belonged to** (`spell_player::cast_end_burst`,
+filed wave-2 2026-09-28). Blizzard's climax comets reuse the storm's ice-shard layers, and their impact
+voice fired again once the storm itself was already over (user, 2026-09-10: *"Blizzard plays another
+sound randomly at the end"*). Fixed by silencing every instance's effect voice after the loop plays,
+since every beat of the resolve already sounds its own landing - the burst is what the arrival LOOKS
+like, not a second thing that needs its own voice. A shot may still LAUNCH under its own key
+(`burst_launch`): Blizzard binds it because 1999 raised the comet launches as the cast resolved, where
+ours previously sounded them at the end of the whole cast.
+
+**H11. A beam's impact timing needed its own path because a bolt does not fly.** `shot_flight`
+(distance over projectile speed) is a number about nothing for a beam, so timing a strike's burst off
+it put the impact during the LEADER phase, well before the channel reached full brightness (user: *"the
+impact effect needs to happen during impact"*). A beam's impact now carries no flight at all and puts
+its whole wait in the start delay, landing on contact exactly once; the beam layer itself lives in the
+IMPACT group, not the projectile one, since a bolt strikes rather than travels.
+
+**H12. A shot's timing needed three named numbers because every fault in it had been invisible from
+outside the function** (`spell_player::spawn_shot`). `deadline_ms` is what the server's beat schedule
+asked for; `airborne_ms` is how long the burst waits for its own cause to reach the ground (0 with
+nothing in the air, the authored fall when something drops, the fitted flight when something crosses
+the gap); `impact_at_ms` is when the burst actually fires, measured from the cast - and on a wire beat
+this must equal `deadline_ms` for the picture and the damage to land together. This is deliberately NOT
+named `arrival_ms`, though that is what it is: `cast_beat` already publishes an `arrival_ms` that is the
+server's deadline (surfacing here as `deadline_ms`), and the two sit next to each other in a debug
+readout, where one name carrying two meanings would be read wrong on sight. A phantom flight billed to
+spells with nothing in the air survived across 51 `spells.json` entries before this invariant made the
+mismatch visible (see `effects/schema.md`'s `speed_tiles` table).
+
+**H13. An impact's wait for its cause was charged TWICE - once as its start delay and again as a flight**
+(`spell_player::cast`, `spawn_shot`, `live_fx::flight_seconds`; filed wave-2 2026-09-28). An impact waits for
+whatever causes it inside its `start_delay`, BEFORE its life begins, but it was also handed the same seconds as
+`flight_seconds`. That did not move the art (an impact's sprite plays from its own life); it moved the LIGHT:
+both light paths held off until life passed `flight_seconds`, so every burst lit a whole flight time after it
+appeared, and a burst shorter than its flight never lit at all - lightning's is 8 frames at 18 ms against a
+travel timer several times that. Fixed at the source: an impact carries NO flight (the `0.0` at its spawn is
+deliberate), so `flight_seconds` means what its name says, a projectile's travel, and only a projectile reads
+it. The draw and the light each lost their second test, leaving one ("not begun": life is negative for the
+whole wait), which is also the guard that keeps an impact from lighting the ground while it waits - otherwise a
+pool would sit on the target tile the instant the spell was cast. The same commit tightened what a burst waits
+FOR (extends H11):
+- **A beam supplies the group's timing only when it is the ONLY thing the cast throws** - true of all three
+  lightning spells today, and not a property of the schema. A spell that strikes AND flies a real projectile
+  used to hand the bolt's contact time (about 0.07 s) to every layer in the group, so the burst went off while
+  its own missile was still most of a flight from landing, and its light went with it because an impact's
+  light follows its own art. When something IS in the air the burst waits for the last of its causes.
+- **The bolt itself starts at once; only what it CAUSES waits.** They share a group, so without that split
+  the channel would be delayed by its own contact time - waiting for an event that cannot happen until it has
+  already been drawn. A same-tile cast still shows the brief travel because the travel timer has a floor.
+
+**H14. A sprite, its shadow and its light each carried their own copy of "which frame is this", and each
+copy drifted** (`effect_player::current_frame`, filed wave-2 2026-09-28). `current_frame` is the one
+resolver (sect. 12a of `effects/spell-player-internals.md`); three hand-rolled copies had already
+diverged from it, each in a different way and each showing far from the cause:
+- the SHADOW's copy wrapped with `% count` and dropped the one-shot hold, so a one-shot resting on its last
+  frame kept its art while its shadow wrapped round to frame 0 underneath it;
+- the light EMITTER's copy wrapped on the def's raw `frame_count` and added an unclamped `frame_start`
+  where `current_frame` clamps start into `[0, total-1]` and count into `[1, total-start]`, so a def whose
+  window overruns its sheet drove the ground pool from a frame the art was not on - on a shared sheet,
+  from a NEIGHBOURING effect's;
+- the light's DRAW copy was the last one standing and worse than a wrong shadow: the lightmap mirrors the
+  sheet's frame rects, so a mismatched index blits a DIFFERENT frame's light field at this frame's pivot
+  and the glow sits off the art.
+A window that runs past the sheet is now also reported at load: the draw's clamp is to the whole SHEET, so
+it would otherwise be absorbed silently and, on a shared sheet, draw a neighbouring effect. The same trap
+sat in placement: `frame_extent_y` and `frame_extent_x` are CLAMPED THE WAY `current_frame` CLAMPS,
+deliberately, so an over-running window is measured over the frames it will actually DRAW - unclamped, a
+placement on a shared sheet is derived from a neighbouring effect's art.
+
+**H15. A bolt's geometry was built INSIDE the draw, after the light had already been declared**
+(`spell_player::rebuild_bolt_geometry`, called from `update()`; filed wave-2 2026-09-28). The
+geometry was rolled from a seeded RNG inline in `draw_beam` and kept nowhere, so it did not exist until the
+draw - and the light is declared BEFORE the draw, so it had nothing to follow and fell back to a disc at the
+impact: a bolt lit a disc at its feet instead of its own length. It is now built ONCE per frame from the same
+seed, before anything reads it, and kept on the instance (empty for any layer that is not a beam), and both
+readers - the light running along the channel and the draw - share the one result. Building it twice would
+also be a standing chance for the two to disagree about where the bolt is, the same drift `m_draw_items` is
+built once to avoid.
+
+**H16. An unresolved `display_id` was silent** (`spell_player`'s four cast entry points; filed wave-2
+2026-09-28). All four returned on an unresolved id with a bare "harmless no-op" comment, so a `world.db` spell
+row naming a display id that `data/spells.json` does not carry drew nothing AND reported nothing - on screen
+indistinguishable from a spell whose art is simply subtle. Not hypothetical: `world.db` migration 0101 seeded
+seven display ids and its own header noted that none was verified to exist. Now logged (hard rule 9: invalid
+authored data is logged and disabled, never silently accepted), ONCE PER ID rather than once per cast - a
+mis-seeded spell is cast repeatedly and a per-cast warning would be a scroll of one line, which trains the
+reader to ignore the log. Two cases stay silent ON PURPOSE: the EMPTY id (migration 0097's three status rows
+say in so many words that `display_id ''` is deliberate for a cast with no art; warning would be a boot-time
+scroll of expected lines) and a resolved spell with no `end_burst` (the common, correct state - only blizzard
+carries one - and a warning would bury the fault the unknown-id branch reports).
+
+**H17. A resolved cast emitted no journal row per shot, so "how many did the client draw" had to be inferred
+from the art** (the `cast_beat` journal row in `spell_player::cast_beat`, DEF_CLAUDE_TESTING only; filed wave-2 2026-09-28). `cast()` had
+`spell_start` (the whole volley) and `spell_shot` (each shot it invented); the beat path invents nothing and
+emitted neither. It had already cost one wrong diagnosis - a spell drawing one missile where three were
+authored looked like a `spells.json` fault and was in fact the server's beat count, which nothing on the client
+reported. A beat is exactly one shot, so one event per beat counts the shots. `instances` is the SPRITE count,
+a different number: one shot lays one instance per active LAYER plus whatever the layer's emitter multiplies it
+by; reporting only the beat let the second half of the footprint fault hide - the log said ten beats, the
+screen showed two hundred sprites. Read it as "beats x layers" on a resolved cast; anything above that is an
+emitter replaying a pattern the server already owns. It is recorded AFTER the spawn so `instances` is counted
+rather than predicted, which puts the row after the same beat's `shot_timing` rows in a drain; it counts NEW
+instances, so a `one_per_tile` layer topping up a tile it already burns on shows 0 (nothing new was drawn).
+`dx` / `dy` match `spell_shot`'s convention (tiles from the beat's own tile) and `arrival_ms` is the deadline
+the shot is fitted to.
+
+**H18. The "a light-emitting effect casts no shadow" rule lived in the draw, so every read of the flag
+lied** (`effect_player::load`, filed wave-2 2026-09-28). The rule first went in as an early return in
+`draw_effect_shadow`, so `casts_shadow` kept its authored value: a caller asking "will this effect draw a
+shadow?" was told yes for a lit effect that would silently draw nothing, and the shadow pass went on
+arbitrating a light for it and reserving a mask scratch it could never use. Fixed by folding the rule into
+the data at LOAD (a lit effect's `casts_shadow` is forced false), so the flag means the same thing to the
+draw and to everyone asking, and the draw is one test with no special case. Nothing is lost: zero of the
+151 records at the time authored both, so the load-time warning exists for the next author. The same
+lie one level up (an unlit ask of `world_sprite_casts_shadow`) is `effects/spell-player-internals.md` 12a.

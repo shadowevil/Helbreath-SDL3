@@ -67,6 +67,21 @@ empty ground keeps facing/stop (suppressed while a target is engaged). **Stance 
 stopping**: the movement-stop + arrival settle call `start_rest()` (stance-aware) not stand_peace;
 `face_cursor` only sets direction. **Respawn** now warps to the map's INITIAL spawn point via perform_warp
 (traveler -> 'default' initial; faction-home towns come with relationships) instead of the death/enter tile.
+**`handle_stance_change`'s gates are the swing's own gates, reused (server batch G2, 2026-09-28).**
+_Moved verbatim (condensed) from `world_runtime.cpp`._ Drawing or sheathing a weapon is authoritative on
+the server, so it is gated the same way a swing already is - a state that forbids swinging forbids
+re-gripping for the same reason: dead (a corpse holds its dying pose until revive), staggered (a hit's
+flinch locks the player, the same lock `handle_move` enforces), and MID-SWING - checked against the FULL
+authoritative swing duration rather than the shortened floor `handle_attack` paces requests by, because
+the question here is whether the blow is still in flight, not whether another swing may yet be requested.
+A flood gate (`stance_change_min_interval_seconds`) is checked LAST so it only ever throttles a request
+that would otherwise have been accepted. It is deliberately NOT gated on being fully settled on a tile,
+even though `combat_design.md`'s "Resolved forks" 3 once listed the stance toggle among actions that wait
+for the tile - `player::set_combat_stance` was built mid-slide safe on purpose (it swaps a walk for its
+same-timing counterpart so the gait never restarts), specifically so the toggle has no delay; gating it
+here would mean a walking player could never draw. That correction is already recorded in
+`combat_design.md`'s own text.
+
 **worldserver.json restructured** (user): `hand: { base_damage:{min,max}, crit_attack_range }` groups
 hand-only stats; bonuses renamed `dash_flat_bonus`/`critical_flat_bonus` to mark them FLAT (the original
 scaled by weapon-skill/level %, deferred). **Dev aids:** town guards temporarily pacified (gen_creatures_seed

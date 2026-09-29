@@ -1297,7 +1297,9 @@ existing aura path draws it for free once the pivots land), poisoned, and electr
 poisoned, burning and electrocuted each need a real applier spell before they can be seen at all. That
 is the main reason chilled goes first.
 
-**4.48 MULTI-STRIKE outcomes: N strikes scattered in an area, each with its own splash.** User,
+**4.48 MULTI-STRIKE outcomes: N strikes scattered in an area, each with its own splash.** (PARTLY
+SUPERSEDED 2026-09-07: the stagger is now an authored `strike_step_ms` column, and two strikes on one tile
+draw twice - see `decisions/server-tuning.md` and `decisions/spell-resolution-mechanics.md`.) User,
 2026-09-06, specifying four spells that the schema cannot currently express:
 
 | spell | asked for |

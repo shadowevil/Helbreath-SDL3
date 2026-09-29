@@ -2,6 +2,12 @@
 
 _Split out of `.claude/design/decisions/shadows.md` to keep lookups cheap; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`; shadow casting itself: `.claude/design/decisions/shadows.md`._
 
+_Assessed 2026-09-28 at ~12 KB after the wave 2 batch 6b short-comments sweep added the retired system's
+authored-data tuning history (flame colour, flicker ceiling, brightness ceiling). KEPT WHOLE: this is a
+RETIRED historical record already, read start-to-finish by someone deciding whether to re-author a piece of
+it, not a lookup table - the tuning history is exactly the kind of "why does this authored value say what it
+says" question this file exists to answer._
+
 - **Object-mounted lights: the glass lamp post (2026-07-03, user).** The first hole punched into the
   night by the world itself - the glass lamp post (1014) first, with the emitter at an ART-LOCAL offset
   from the drawn frame's top-left (inside the glass head, (11,12) for the lamp). Each light is THREE
@@ -82,3 +88,40 @@ _Split out of `.claude/design/decisions/shadows.md` to keep lookups cheap; this 
   per map (tiles never move or stream) into m_tile_lamps; the light pass view-culls them per frame
   and they join the same pools/halos/cores/shadows as object lights (shadow pass culls to a
   30-tile neighbourhood).
+- **Per-map lighting environments listed maps by NAME, not by code, and the boundary was a real map-load
+  concern** (2026-09-28 sweep of `map_environment.h`): indoor maps are exempt from the day-night cycle
+  entirely (pinned to plain noon - building interiors never darken) and always-night maps are pinned to the
+  moonlit dark with glowing lamps; everything else lives the full cycle. A map listed in both keeps its FIRST
+  entry and logs the conflict, rather than silently letting the last-read list win and hiding an authoring
+  mistake.
+- **The flame's authored colour is warmer than a flame photographs, because it has to out-argue the moon's
+  floor.** At night the moon lays a flat blue floor (~47,56,83) over everything, so a lamp's warmth has to
+  compete against that before any hue reaches the eye. It was pushed further once - 255,150,55 - which was
+  right for the ground light of the time: ONE wide soft pool whose tint had to survive being spread across 15
+  tiles. The beam tier lands the same light in a fraction of that area, and a hue tuned for the thin version
+  came out far too strong concentrated (user, 2026-07-29: "the tint is a bit much now"), so it was walked back
+  a quarter of the way to neutral. The lesson worth keeping for any future re-tune: tint strength is not
+  independent of how tightly the light is focused, and retuning one without the other overshoots again.
+- **The flicker ceiling (0.75) is a hard bound derived from the noise weights, not a tidiness number.**
+  `flicker` scales `flame_noise` (in `in_game_screen.cpp`), whose three weights are 0.64 + 0.25 + 0.11 = 1.0
+  exactly, so the noise magnitude can never exceed 1.0 (measured trough -0.997936). The renderer builds a
+  flicker scale as `1.0 + flicker * noise`; an authored 1.0 - the natural reading of "the fraction of
+  intensity the flame wobbles either way" - therefore drives that scale to ~0 at the trough (0.0021
+  measured): the ground pool and the beam go OUT instead of dimming, and the reach collapses with them
+  because `pool_reach_scale` is the root of that same scale. The shadow pass meanwhile keeps reading the
+  UNFLICKERED intensity, so a lamp at that authored value would keep casting full-strength shadows from a
+  pool that visibly is not there. 0.75 is the bound because the ceiling still has to leave a flame that reads
+  as a flame: at 0.75 the trough sits at 0.2515 of the authored brightness (a lamp guttering hard), where
+  anything approaching 1.0 reads as a lamp being switched on and off. On the parse side this key originally
+  had no bound at all, which is how an out-of-range value reached the renderer.
+- **The brightness ceiling (4.0 x the reference lamp) is a COST bound, not a look bound**, and the price is
+  worth recording because it is easy to miss: every consumer spends brightness as repeated ADDITIVE DRAWS
+  rather than as a scalar, so one lit head costs 5 draws at the reference lamp and 7 at the flicker peak;
+  at the 4.0 ceiling it costs 12 and 18 - a LINEAR relationship with no saturating term, about 2.2 more draws
+  per unit of brightness (3.9 at the flicker peak). An authored 100 would be 226 draws for one head (396 at
+  the peak), and the three-headed plaza post carries three heads. 4.0 is headroom rather than a look: 1.0 is
+  the reference lamp (every fitting in the last light_emitters.json committed loose, before it moved inside
+  tiles.hba, ran 0.7 to 1.0), so four times that leaves room for something genuinely meant to burn harder (a
+  bonfire, a forge) without re-authoring anything that exists, while a typo'd 100 or 1e9 cannot cost the
+  frame. It also pins an infinity, which matters because `core_total` counts down by subtracting 255.0 - an
+  infinite brightness would spin that loop forever rather than merely draw too much.

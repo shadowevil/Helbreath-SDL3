@@ -207,7 +207,8 @@ Notes that matter:
   stay reachable without the flood of every successful trigger - subscribe to `client.warnings` and
   grep the id.
 - **`cast_click_ignored` is the swallowed-click diagnostic** (built 2026-09-05). Arming a spell
-  starts a wind-up (`spell_charge_seconds`, 1.28 s) during which `handle_event` returns early and
+  starts a wind-up (`spell_charge_seconds`, 1.28 s - since retired: the wind-up is the server's `cast_ms`,
+  see `decisions/in-game-screen.md`) during which `handle_event` returns early and
   the click is dropped - previously with no log line and no event at all, which is why the playbook
   claimed for months that casting over the bridge did not work. The behaviour is unchanged; only the
   silence is fixed. Shape:
@@ -539,3 +540,181 @@ natural first proof, because it is a known-invisible event:
 `hb_wait_for` is proved by waiting on a condition that takes measurably longer than one frame (the
 login handoff, or a screen transition) and confirming both the satisfied case and a deliberate
 timeout.
+
+## Bridge internals: rationale filed from `agent_bridge.*` / `agent_journal.*` (2026-09-29)
+
+_Moved from source comments by the 2026-09-29 rationale pass. This section records WHY the built bridge behaves as it does;
+the wire shapes above stay the contract._
+
+### Requests, replies and validation
+
+- **Replies can arrive out of request order.** Most commands answer inside the same poll, but `wait_for` registers a pending
+  wait that later polls settle, so a caller MUST correlate on the echoed `id`. A held wait costs one check per frame and never
+  blocks, sleeps or stops the bridge serving other commands. The bridge is pumped on the main thread AFTER render and before
+  present, so a screenshot captures the frame just drawn, injected input flows through the exact real-input path (`events.h`)
+  and touching the game/renderer needs no locking.
+- **`wait_for` bounds exist to stop a runaway caller turning the bridge into a leak or a hang**: a cap on concurrent waits (8 is
+  ample for one agent), a timeout ceiling (an unbounded wait is a hung agent) and a cap on conditions (bounding per-frame
+  evaluation work). One peek serves ALL pending waits, from the oldest scan point, into reused scratch, so the per-frame cost of
+  holding waits does not scale with how many are held; the peek is bounded and what it cannot reach this frame is reached on the
+  next. A wait's socket dying answers nothing: every held wait dies with it, because answering into a closed connection is worse
+  than never answering (the next client would read a reply to a request it never sent).
+- **Argument validation is per-argument, not a catch-all, on purpose.** A per-argument check names WHICH argument the caller got
+  wrong and cannot mistake a genuine bug inside a command for a bad request (a catch-all would report it as one and hide it); the
+  single catch in `dispatch_line` is a backstop for what no check anticipated, and it still returns an error REPLY because the
+  one thing the bridge must never do is let a malformed request unwind into the frame loop and take down the client under
+  test. An absent or null optional key keeps its fallback (every argument that was optional stays optional and behaves
+  identically); a PRESENT wrong-typed one is reported. Numbers stay lenient (any JSON number for an integer argument, truncated,
+  so a coordinate computed as 320.5 keeps working); booleans are strict, because a number silently reading as "flag set" is a
+  worse answer than saying so. The request envelope is validated first (a non-string `cmd` or an array/string `args` would throw
+  where read, ahead of the per-argument checks); a non-object request carries no id to echo and reading one would throw exactly
+  where the checks protect. A wrong-typed capacity or config write is REFUSED, not skipped: silently ignoring a config write is
+  the failure the resolved-configuration reply exists to rule out. A condition-list error is prefixed with the condition's index,
+  so a caller with sixteen conditions is told which one it wrote wrongly.
+- **Every reply is serialized with the REPLACING UTF-8 error handler.** `nlohmann::dump()` THROWS on invalid UTF-8 anywhere in
+  the object, and a reply carries text that originated outside the file (journal payloads, echoed request fields, log lines
+  with a stray byte from a path or OS message): a replacement character on the wire is strictly better than an exception in the
+  frame pump, and one bad byte would otherwise make the whole drain unparseable, which reads to the caller as "the bridge
+  broke". A stored event's `data` that fails to parse back (only the journal's builder produces it, so that means a bug) answers
+  an empty object rather than discarding the whole reply. Sends use a bounded spin on `would_block` (replies are well under a
+  kilobyte) so a momentarily full OS buffer never hangs the frame.
+- **The tri-state modifiers argument is not a plain bool**: absent/null must mean "leave this key's latch alone" so
+  `{"alt": true}` cannot silently release a held shift. A negative journal bound (`since`, a t_ms or seq window) is read SIGNED and
+  floored at zero, because reading it as unsigned would wrap far past the ring and silently answer "nothing happened"; a bound
+  pair that cannot hold anything is refused rather than answered with an empty page, which would read as the same.
+- **Pointer commands** read `x`, `y` and `space` in ONE place (probe_point, mouse_move, click, mouse_down/up, wheel), so it is also
+  the one place to type-check them. `space` `window`/`output`/`screenshot` means OUTPUT-PIXEL positions read off a screenshot and
+  goes through `output_to_logical` (NOT `window_to_logical`), correct even when output pixels != window points (the norm under
+  high-DPI - the window is created HIGH_PIXEL_DENSITY), so a caller can click what it sees regardless of DPI, letterbox or the
+  active screen's width; anything else is already-logical (the 640x480 / `ui_width` space). `probe_point` reports both the
+  `logical` result (verifying the window->logical layer) and the screen's own `detail`; the coordinate diagnostic reports
+  output vs window sizes (equal on a 1:1 display, output larger under high-DPI).
+- **Two halves of a click.** `click` presses and releases at one point in ONE frame and so can never express a drag, which left
+  every drag-shaped feature (the chat resize grip, an item carried between windows, a tooltip dragged to a screen edge)
+  unreachable. `mouse_down` -> `mouse_move`(any number) -> `mouse_up` IS a drag; each takes the same x/y/space/right/shift/ctrl
+  as `click` and injects exactly what `click` injects. The button is NOT tracked in the bridge (the screens hold the real drag
+  state, so a mirror could only disagree): an unmatched `mouse_down` leaves the client holding the button and the caller
+  releases it. Both press and release MOVE FIRST, so a press lands on hover state that has already settled and a release at a
+  NEW point is a drag's last leg.
+- **A wheel moves FIRST, then scrolls** - what a real device does and what the game assumes. A bare wheel event leaves the
+  TRACKED cursor wherever the last move left it, and the dialog manager routes the wheel by that tracked cursor
+  (`dialog_manager::handle_event`), so an injected wheel "at" a window scrolled whatever window the cursor was last over and read
+  as the target window ignoring the wheel. SDL never delivers a wheel without the motion that put the pointer there; neither
+  does the bridge.
+- **`key` carries a `repeat` flag** marking a press as AUTO-REPEAT from a held key, the same flag SDL sets on a real held key
+  (`events.h`, `SDL_KeyboardEvent::repeat` - never guessed from timing). It is the only way to drive a held-key rule from a test:
+  the chat line's channel clear ignores repeats on purpose, so a run of `repeat: true` backspaces must leave the channel where it
+  was. **`set_text` replaces the focused field deterministically**: caret to the end, clear with ONE HELD BACKSPACE (the first
+  press fresh, every later one carrying the repeat flag, exactly as a real held key), then type - fixing the append-only
+  limitation of `text` against a prefilled field (a remembered login username). Extra backspaces on a shorter field are harmless
+  no-ops, and the clear being a HELD key (not N deliberate presses) is what keeps that true now that a surface can act on a
+  backspace the field had nothing left to eat (the chat channel clear, reachable by two discrete presses and never by holding).
+  Both arguments are read BEFORE anything is injected, so a bad `clear` cannot leave the field half-cleared with nothing typed.
+- **`kill_player` and `preview_status` exist because the thing they reach is otherwise unreachable.** A real death needs a
+  creature's lethal blow and the town spawn is a multi-map walk from anything that can land one, so without the kill nothing gated
+  on death (the server's dead chat gate, the revive flow, corpse rendering for observers, the death UI) is testable; the reply
+  says only that the request went out and the death arrives frames later as the ordinary `attack_event` + `entity_hp`, observed
+  there. `preview_status` exists because a body visual and the status that applies it land in different change sets (Berserk and
+  Invisibility are client render work, `spells.md` 4.50 items 18 and 20, whose server statuses were not seeded), so otherwise the
+  only way to look at a finished treatment is to wait for someone else's work. **It is a RENDER PREVIEW, NOT a fake status**:
+  nothing is sent or applied, no gate or icon changes, no other client sees it; it substitutes ONE record into the local body's
+  overlay fade on the layer that record resolves on (`status_body_layer`, `spells.md` 4.76) so the other layer keeps showing the
+  server's statuses (a previewed Invisibility can be looked at over a real Berserk), then the ordinary draw runs. It proves
+  exactly the pixels a real status would produce and nothing about whether the status works. An empty name always succeeds, so a
+  failure is one of two things the message tells apart (no local body / nothing authored under that name).
+- **`widgets` reports `ui_width`/`ui_height` alongside** because the same report means different things at different view sizes
+  and a caller that cached one across a resize must be able to tell. An unknown widget id's error lists nothing (a reply that
+  dumped the whole surface on every typo would be unreadable; the caller calls `widgets`). A widget's `value` is present only where
+  it carries one, so a reader never has to tell "no value" from "the empty string"; the widget kinds are a closed set with
+  `button` as the catch-all; a MASKED field reports a run of stars of the same length (the length is what a test needs - "did my
+  set_text land?" - and a password does not belong in a tool result any more than on screen; the fixture credentials are written
+  in the playbook, a live one typed by the user is not); checkbox values are always the same two strings ("on"/"off") rather than
+  one surface saying "true" and the next "1"; a surface names itself as `owner` ONCE per batch (stamped on every widget appended
+  since `first`) because repeating it invites one widget in twenty carrying the wrong owner. Screens report the rects they
+  ALREADY hit-test against (this replaced coordinates hand-copied into the playbook with a "verify if the UI changes" caveat).
+- **`journal_config` selectors apply in KEY ORDER** (a JSON object is a sorted map here), which is exactly the order that makes a
+  narrow selector override a broad one: a prefix always sorts before the names that extend it, so `{"net": false, "net.errors":
+  true}` silences the traffic and keeps the failures whatever order the caller wrote them in.
+
+### `wait_for` timing and the trail (incident-driven)
+
+- **Event conditions match what arrives from HERE on** ("did this happen next", not "has this ever happened"); the reply carries
+  the match start back as `scan_from`, so the trail beside it is never mistaken for the window that was actually matched against.
+- **The trail's start is a SEPARATE clock from the matcher's and defaults to the same point** (incident): with no `since` it used
+  to start at 0, so a reply could time out while its own trail replayed a matching event recorded MINUTES before the wait was
+  registered, which read as a broken matcher and was reported as one. A caller that wants earlier history names a `since`.
+- **The trail OBSERVES, it does not consume.** The MCP server fires a zero-timeout wait after EVERY tool call to tap client errors,
+  so a consuming trail meant an explicit `journal_drain` essentially always reported `dropped: 0` - the eviction warning its own
+  contract tells a caller to always check. The trail is a courtesy beside the answer, not the caller's paging read. It uses the same
+  envelope, so it collapses runs too (a wait trail is a drain reply in every respect and draws its limit from
+  `journal_default_drain_max`; left raw it would be the widest uncoalesced reply on the bridge). The settled `state` and `matched`
+  payload are described above; a timeout is `ok` with `satisfied: false` because "this never happened" is often the thing verified.
+
+### The journal ring
+
+- **The journal is NOT part of `agent_bridge`** so the emission sites (`sound_manager`, `in_game_screen`, `world_connection`,
+  `screen_manager`, `dialog_manager`) take no dependency on the bridge's socket. **Appends are not main-thread-only**: the log
+  observer fires on whichever thread logged while draining runs on the main thread, so the ring is mutex-guarded, and nothing on
+  the append or drain path may call `hb::log` (the observer runs with the logger's lock released, so logging from inside recurses
+  forever). The observer must not throw either: dropping one journal line is strictly better than unwinding out of a log call. It
+  captures warning and error only, by default and for now (debug is enormous; `client.log` reads it in full), split by SEVERITY
+  across the diagnostic channels so an agent can subscribe to failures alone; the component field is carried so a consumer never
+  infers it. The journal claims the shared logger's single observer slot as a process-lifetime singleton that never deregisters
+  (the removal caveat `log::set_observer` states).
+- **Channel selectors match by whole dotted SEGMENT; `types`/`exclude_types` match the `type` string EXACTLY.** A type is a short
+  closed token and a prefix rule would make `entity_hp` silently also select a future `entity_hp_regen` - the over-match the
+  channel rule already refuses ("a raw prefix test passes in testing and quietly over-matches later"). An empty list is NO
+  restriction on that axis, so a default selector drains everything and the pre-existing channel-only calls keep their exact
+  behaviour; with both type lists, `types` applies FIRST and `exclude_types` narrows what it admitted (the only order in which
+  giving both is not a contradiction). **The filter lives IN the drain, not the caller**, because `max` counts events the drain
+  RETURNS and the cursor/truncation contract is written in those terms: filtering afterward would make `max` count events the
+  caller never sees and a truncated drain would page from the wrong seq - precisely the failure a noisy `state.entity` produces
+  (`entity_moved` eating the whole budget so the `attack_event` past it never arrives).
+- **A truncated drain may claim only what it handed over**, or the events past the cut are skipped forever; an untruncated one
+  consumes everything recorded so far, including events the filter excluded on either axis (the caller asked not to see them).
+  **A drain does not empty the ring**: a cursor is where a caller got to, not where the data went, so the same window re-drains
+  identically until eviction. `t_ms` is only NEARLY monotonic (an append reads the clock before taking the lock), so time bounds
+  SKIP rather than stop the walk. `journal_query` is the non-consuming event-log read (const on purpose, NEWEST FIRST, live unless
+  a window is given): its time bounds are inclusive t_ms, its seq bounds EXCLUSIVE, so the `newest_seq` noted before an action is
+  the `after_seq` that returns exactly what the action produced, and one page's `older_before_seq` is the next page's `before_seq`;
+  its runs collapse as a drain's do, built oldest-first then flipped so `seq` stays the run's OLDEST event. `peek` observes nothing
+  and returns the seq to pass next (one past the newest copied), so a cut-short peek resumes exactly where it stopped, which keeps a
+  long-pending wait to bounded work per frame.
+- **The dropped counter is a ONE-SHOT warning, so only a consuming drain may clear it** (measured: on a 16-event ring a drain
+  reported 83 evictions, and after one intervening `wait_for` the caller's own drain reported 0). Whoever reads it clears it and
+  the next reader is told nothing happened - right for the caller pacing itself on the cursor and wrong for every side read, which
+  would make real data loss invisible to the caller whose accounting it was. Observing reads still REPORT it (hiding it would be
+  worse than repeating it); leaving the read mark where the pager put it also keeps `note_evicted` conservative (an eviction a side
+  read had seen still counts as unread - errs toward warning). The accounting mode is spelled at every call site
+  (`journal_drain_accounting`), because a bare bool would hide which of the two a reply is doing. Resizing keeps the newest events
+  that fit and counts anything discarded-unread as dropped.
+- **Collapsed rows and totals.** A run must be at least 2 to collapse (a run of one IS a lone event and serializes as always).
+  Repeats compare the STORED `data` TEXT, not parsed JSON: `journal_fields` is the only producer and writes keys in emission order,
+  so identical events are byte-identical text and a string compare costs nothing beside parsing both sides. Runs are
+  consecutive-only, never reordered or merged across a gap. "Consecutive" is IN THIS REPLY, after the channel filter: two identical
+  sound events with a packet event between them collapse in an audio-only drain and stay apart in an unfiltered one - which is why
+  `count` is the only count (`seq_last - seq + 1` is NOT the run length under a filter; measured: a 104-event footstep run spanning
+  seq 751..1263). Drain replies state BOTH the raw event total and the row count: `events.size()` is ROWS, so a reader ignoring
+  `count` would silently under-read a repetitive window and conclude the events never happened - which is exactly how a working
+  coalescer reads as a missing one. Coalescing happens at serialization only; coalescing in the ring or counting collapsed rows
+  against `max` would silently change what a cursor means.
+- **Ring sizes.** 4096 events is the contract's starting figure (bounds keep `journal_config` from asking for something absurd in
+  either direction). One drain is one reply LINE, so an unbounded one is a multi-megabyte line: the default drain is **1000 raw
+  events, not the original 512**, because coalescing makes a wider window affordable (a busy scene is dominated by one creature
+  emitting the same event repeatedly) while `max` still counts raw events so cursor arithmetic is unchanged; the caller pages with
+  the cursor and the ring itself is the ceiling.
+- **`journal_record` builds only when its channel is on**: the `build` lambda runs only then, so a disabled channel costs the
+  enabled test and nothing else (no field formatting, no allocation). `data` is pre-serialized JSON text (`journal_fields`) so an
+  emission site pays no JSON-library cost and no client header picks up nlohmann just to record something; the bridge parses it
+  back only to assemble a reply or test a `wait_for` match.
+- **Packet events.** `net.packet` records the wire NAME of each message id (a table, not a switch, so it stays in step with
+  `protocol.h`; a linear scan is fine because it only runs in a testing build with the channel on) and the byte size, never the
+  payload (a test channel, not a packet dumper). **An unlisted id falls back to its HEX VALUE ("0x00bc"), not a constant
+  "unknown"** (incident): five spell messages once arrived as five identical "unknown" lines that told a reader neither which
+  message it was nor that there were five different ones; now a missing table row costs a lookup in `protocol.h` instead of a
+  re-run with instrumentation. Only what THIS pump appended is recorded (the caller's vector may already hold a warp replay's
+  buffered AOI). `connection_lost` is journalled once per connection, not once per frame for the rest of the session, and
+  `established` separates a handshake that never completed from a session that was cut. The button seam journals that a control
+  CONSUMED a click (not which one - the client has no named-button model), which is what a driving agent needs to know its injected
+  click landed rather than fell through to the world.
+

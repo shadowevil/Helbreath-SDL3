@@ -1,24 +1,23 @@
 #pragma once
 
+#include "shared/game/appearance.h"
+
+#include <array>
+#include <cstddef>
 #include <cstdint>
+#include <string>
 #include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace hb::client
 {
 	class asset_archives;
 }
 
-// What plays a sound, as opposed to what a sound IS. sound_catalog owns the registry (id -> file +
-// playback); this owns the BINDINGS that name a sound for a game event, so gameplay code never
-// hardcodes a sound id.
-//
-// The split matters: adding a creature's sounds, or re-pointing the swing of a weapon class, is a
-// data edit here and touches no registry entry and no code. Everything is loaded once at boot (the
-// whole set is a few tens of KB) and answered from memory.
-//
-// Every lookup returns an EMPTY view on a miss, and sound_manager::play() no-ops on an unknown id,
-// so an unbound event is silent rather than a crash - which is what lets seams land before their
-// bindings do.
+// What PLAYS a sound for a game event (sound_catalog owns what a sound IS), so gameplay never hardcodes an
+// id. Loaded once at boot; every miss is an EMPTY view, and play() no-ops on it, so an unbound event is silent.
 namespace hb::client::sound_bindings
 {
 
@@ -44,9 +43,8 @@ namespace hb::client::sound_bindings
 		run,
 	};
 
-	// The 1999 swing classes. Derived from the equipped weapon's appearance number in the original
-	// (1-2 / 3-19 / 20-39 / 40-59); resolved here from the item's sub_type when the server delivers one,
-	// else from its model pak name. `none` is unarmed - it has no swing, only the hand-attack impact.
+	// The 1999 swing classes (1-2 / 3-19 / 20-39 / 40-59 by weapon appearance in the original). `none` is
+	// unarmed - no swing, only the hand-attack impact.
 	enum class weapon_class : std::uint8_t
 	{
 		none,
@@ -56,10 +54,68 @@ namespace hb::client::sound_bindings
 		bow,
 	};
 
-	// Loads every binding manifest out of sounds.hba (data/monster_sounds.json, character_sounds.json,
-	// event_sounds.json, spell_sounds.json). Non-fatal in the same way the catalog is: a missing or
-	// broken manifest logs and leaves that binding table empty, and the game runs silent for it.
-	// Reloading replaces the whole set.
+	constexpr std::size_t creature_sound_count = 4;
+	constexpr std::size_t character_sound_count = 8;
+	constexpr std::size_t weapon_class_count = 5;
+	constexpr std::size_t male_sex_index = 0;
+	constexpr std::size_t female_sex_index = 1;
+
+	// The manifest keys, in enum order.
+	constexpr std::array<std::string_view, creature_sound_count> creature_keys{"move", "attack", "damage", "dying"};
+	constexpr std::array<std::string_view, character_sound_count> character_keys{
+		"damage", "dying", "critical", "cheer", "consume", "cast", "walk", "run"};
+	constexpr auto weapon_class_names = std::to_array<std::pair<std::string_view, weapon_class>>({
+		{"light", weapon_class::light},
+		{"heavy", weapon_class::heavy},
+		{"axe", weapon_class::axe},
+		{"bow", weapon_class::bow},
+	});
+
+	// The binding manifests inside sounds.hba, and event_sounds.json's two groups.
+	constexpr std::string_view monster_sounds_entry = "data/monster_sounds.json";
+	constexpr std::string_view character_sounds_entry = "data/character_sounds.json";
+	constexpr std::string_view event_sounds_entry = "data/event_sounds.json";
+	constexpr std::string_view music_entry = "data/music.json";
+	constexpr std::string_view spell_sounds_entry = "data/spell_sounds.json";
+	constexpr std::array<std::string_view, 2> event_groups{"interface", "world"};
+
+	// one creature's four sounds, indexed by creature_sound
+	using creature_row = std::array<std::string, creature_sound_count>;
+
+	struct music_track
+	{
+		std::string id;
+		std::vector<std::string> map_prefixes;
+		bool fallback = false;
+	};
+
+	// one spell's sounds (see spell_launch below); any may be empty, and that one is silent
+	struct spell_row
+	{
+		std::string launch;
+		std::string shot_launch;
+		std::string burst_launch;
+		std::string impact;
+		std::string field_loop;
+	};
+
+	// The process-wide binding tables the loader fills.
+	struct binding_store
+	{
+		std::unordered_map<std::string, creature_row> creatures;
+		// [action][sex]
+		std::array<std::array<std::string, hb::shared::game::appearance_sex_count>, character_sound_count> character{};
+		std::array<std::string, weapon_class_count> swing{};
+		std::array<std::string, weapon_class_count> hit{};
+		std::unordered_map<std::string, weapon_class> weapon_by_model;
+		std::unordered_map<std::string, std::string> events;
+		std::vector<music_track> music;
+		std::unordered_map<std::string, spell_row> spells;         // by spell display id
+		std::unordered_map<std::string, std::string> effect_sounds; // per-EFFECT voices, by effect id
+	};
+
+	// Loads every binding manifest out of sounds.hba. Non-fatal like the catalog: a missing or broken
+	// manifest logs and leaves that table empty. Reloading replaces the whole set.
 	[[nodiscard]] bool load(const asset_archives& archives);
 
 	// The sound for a creature doing something, by its world.db internal_name. Empty when the creature
@@ -69,61 +125,33 @@ namespace hb::client::sound_bindings
 	// The player voice for an action. sex is the appearance sex (0 = male, 1 = female).
 	[[nodiscard]] std::string_view character(character_sound action, int sex);
 
-	// The swing played on the ATTACKER, and the impact played on the TARGET. Both are chosen from the
-	// ATTACKER's weapon - that is the original's rule, and it is why the impact takes a class rather
-	// than reading the victim's own gear.
+	// The swing on the ATTACKER and the impact on the TARGET, both chosen from the ATTACKER's weapon (the
+	// original's rule, so the impact never reads the victim's gear).
 	[[nodiscard]] std::string_view weapon_swing(weapon_class weapon);
 	[[nodiscard]] std::string_view weapon_hit(weapon_class weapon);
 
-	// Resolve a weapon class from what the client actually knows. The model pak name is the interim
-	// key: a REMOTE player's worn entry carries display_id + slot but no sub_type, so the model is the
-	// only weapon identity available for anyone but yourself. Once item_sub_type grows its weapon
-	// values and they reach the client, sub_type becomes the primary and this falls back to it.
+	// The weapon class from the model pak name: a REMOTE player's worn entry carries no sub_type, so the model
+	// is the only identity for anyone but yourself until weapon sub_types reach the client.
 	[[nodiscard]] weapon_class weapon_class_for_model(std::string_view model);
 
 	// A named one-shot: interface feedback ("button_click", "item_obtained") or a world event
 	// ("item_drop", "daybreak"). One namespace, since the caller always knows which it wants.
 	[[nodiscard]] std::string_view event(std::string_view event_name);
 
-	// A SPELL's own sounds, from its row in data/spell_sounds.json (keyed on the display id). Empty = that
-	// one is silent. Every one is positional; a launch is heard FROM THE CASTER, volume and pan alike
-	// (spells.md 4.82), never from the target the way 1999 attenuated it.
-	//   launch       - ONCE per cast, at the caster, as the cast resolves (the first beat of a resolve).
-	//   shot_launch  - once per SHOT, at the caster, as that shot leaves: each shot of an authored volley and
-	//                  each beat of a resolve. For the spells 1999 voiced shot by shot. A row binding the
-	//                  same sound as its launch too would sound the first shot twice, and the loader warns.
-	//   burst_launch - once per shot of the CLIMAX (spell_player::cast_end_burst), at the caster, as that
-	//                  shot leaves. Separate from shot_launch because a climax is not the storm before it:
-	//                  Blizzard's eight comets are its climax, and its per-tile beats are not comets.
-	//   impact       - once per shot, on the first impact layer that waits for its cause, as that begins.
-	//   field_loop   - a persistent ground field's crackle: ONE looping voice per field, from the first of
-	//                  its cells this client sees until the last one goes, centred on the cells still alight.
-	// The 1999 arrangement most spells need is just launch + impact: a bolt raised one sound as it flew and
-	// another when it burst.
+	// A spell's own sounds (spell_sounds.json), heard FROM THE CASTER (spells.md 4.82): launch once per cast,
+	// shot / burst launch per shot / climax shot, impact per shot, field_loop one voice per ground field.
 	[[nodiscard]] std::string_view spell_launch(std::string_view spell_id);
 	[[nodiscard]] std::string_view spell_shot_launch(std::string_view spell_id);
 	[[nodiscard]] std::string_view spell_burst_launch(std::string_view spell_id);
 	[[nodiscard]] std::string_view spell_impact(std::string_view spell_id);
 	[[nodiscard]] std::string_view spell_field_loop(std::string_view spell_id);
 
-	// A voice attached to an EFFECT, so a multi-layer projectile or impact can sound per layer. Keyed on
-	// the effect id and not a layer position: the effect IS the layer's identity, whereas an index
-	// silently re-points when layers are reordered, and the `random` / `order` layer modes choose a
-	// different layer per cast so no stable index exists to bind to. Empty = this effect has no voice,
-	// which is the default for every effect.
+	// A voice attached to an EFFECT, so each layer of a multi-layer spell can sound. Keyed on the effect id,
+	// since a layer index re-points on reorder and random/order layer modes have none. Empty = no voice.
 	[[nodiscard]] std::string_view effect_voice(std::string_view effect_id);
 
-	// The music track for a map, matched on the .map INTERNAL NAME by prefix, first match winning -
-	// the original's rule (memcmp against m_cCurLocation). Falls back to the track flagged `fallback`
-	// when nothing matches, so every map has a theme.
+	// The music track for a map: the first track whose prefix matches the .map INTERNAL NAME (the original's
+	// rule), else the track flagged `fallback`, so every map has a theme.
 	[[nodiscard]] std::string_view music_for_map(std::string_view map_internal_name);
-
-	// How much of the manifest actually loaded, so a file that failed to parse is a NUMBER somewhere
-	// rather than only silence. The boot log line reports the same two counts, but off the loaded table
-	// directly (load() has it in hand) - these are the read-back for anything that asks later, and today
-	// nothing does. They stay because the alternative to a cheap accessor is a caller reaching into the
-	// table, which is the thing this namespace exists to prevent.
-	[[nodiscard]] std::size_t creature_count();
-	[[nodiscard]] std::size_t event_count();
 
 } // namespace hb::client::sound_bindings

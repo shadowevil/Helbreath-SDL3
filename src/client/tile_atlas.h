@@ -8,30 +8,20 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
 namespace hb::client
 {
 
-	// A per-map GPU tile atlas: the only tile art the active map ever holds on the GPU.
-	//
-	// From the runtime tile pak (stage/client/sprites/tiles.pak) and the set of tile_ids a map actually
-	// uses, build() decodes just those 32x32 cells and packs them into ONE texture uploaded once. A
-	// tile is then drawn with a single sub-rect blit. tile_id 0 ("no tile") and any id the map does
-	// not use draw nothing. A default-constructed atlas (or a failed build) is empty - every draw is
-	// a safe no-op, so a missing tile pak degrades to no ground, never a crash.
+	// The active map's only tile art on the GPU: the cells its tile_ids use, packed into one texture. An
+	// empty atlas (default or failed build) draws nothing, so a missing tile pak means no ground, not a crash.
 	class tile_atlas
 	{
 	public:
-		// Builds the atlas for the distinct, non-zero tile_ids in used_tile_ids (duplicates and 0 are
-		// ignored), decoding cells through the shared sheet set (decoded at most once for atlas+minimap).
-		// Returns false (after logging) on decode failure; the atlas is then left empty. The renderer owns
-		// the resulting texture for the atlas's lifetime.
-		//
-		// When override_sheets and override_cells are given, any used tile_id present in override_cells is
-		// decoded from override_sheets at that cell instead of the main pak - the seasonal re-skin overlay
-		// (e.g. the holiday warehouse ground). Both null = the normal ground everywhere.
+		// Packs the distinct non-zero tile_ids through the shared sheet set; false (atlas left empty) on a
+		// decode failure. A tile_id in override_cells reads from override_sheets instead - the seasonal overlay.
 		[[nodiscard]] bool build(
 			renderer& target, tile_sheet_set& sheets, const std::vector<std::uint16_t>& used_tile_ids,
 			tile_sheet_set* override_sheets = nullptr,
@@ -47,6 +37,9 @@ namespace hb::client
 		[[nodiscard]] std::size_t tile_count() const { return m_tile_to_frame.size(); }
 
 	private:
+		static constexpr std::string_view atlas_sprite_name = "map_atlas";
+		static constexpr std::size_t bytes_per_kilobyte = 1024;
+
 		sprite m_atlas;
 		std::unordered_map<std::uint16_t, std::size_t> m_tile_to_frame;
 	};

@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string_view>
 #include <vector>
 
 namespace hb::shared::game
@@ -27,6 +28,10 @@ namespace hb::shared::game
 
 	// Total enumerator count (for iteration / validation). Grows with the enum above, never renumbers.
 	constexpr std::uint8_t faction_count = 5;
+
+	// A town faction's internal name; its home town map carries the same name.
+	inline constexpr std::string_view aresden_faction_name = "aresden";
+	inline constexpr std::string_view elvine_faction_name = "elvine";
 
 	// A player's PvP opt-in (player-only state; creatures never carry it). Civilian cannot INITIATE attacks
 	// on enemy-faction players (it may still fight monsters and be attacked); combatant has opted in. Defined

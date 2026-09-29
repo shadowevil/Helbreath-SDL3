@@ -14,52 +14,29 @@ namespace hb::client
 
 	class asset_archives;
 
-	// Opaque handle to a playing looping voice (stop() releases it). 0 = no voice: play_loop returns it
-	// when the sound is unknown, the device is silent, or every slot is a protected loop - callers can
-	// hold and stop() it unconditionally either way.
+	// Opaque handle to a playing voice; 0 = no voice (unknown sound, silent device, no free slot), which
+	// stop() and the other voice calls accept unconditionally.
 	using voice_handle = std::uint32_t;
 	constexpr voice_handle invalid_voice_handle = 0;
 
-	// WHO raised a one-shot, so the per-sound voice cap (sound_def::max_voices) is counted per emitter
-	// rather than across the whole world: one player running must not consume every footstep voice and
-	// leave every other player's footfalls silent. World sounds pass the emitting entity's object id;
-	// anything that belongs to no entity (UI clicks, world events, a spell volley) leaves it at
-	// no_sound_source and those share ONE bucket - which is what preserves the volley-blare guard the cap
-	// was built for.
+	// WHO raised a one-shot: the per-sound voice cap counts per emitter, so one runner cannot silence every
+	// other player's footfalls. Anything with no entity behind it shares the no_sound_source bucket.
 	using sound_source_id = std::uint32_t;
 	constexpr sound_source_id no_sound_source = 0; // 0 is never a live object id (it is the "none" sentinel)
 
-	// WHAT A ONE-SHOT DOES WHEN ITS SOUND ALREADY HAS max_voices COPIES SOUNDING FROM ITS SOURCE.
-	//   refuse_newest  - the new trigger is dropped and the copies already sounding play out. The default.
-	//   restart_oldest - the OLDEST copy is cut and the new trigger plays. This is the 1999 client's own rule:
-	//                    each CSoundBuffer held two DirectSound buffers, and GetIdleBuffer stopped and rewound
-	//                    the other one when both were busy (Client/SoundBuffer.cpp), so a quick run of one
-	//                    sound kept every onset audible and never sounded more than two at once. A spell's
-	//                    impacts landing one after another depend on it (spell sounds, spells.md 4.82).
+	// What a one-shot does when its source already has max_voices copies of it sounding.
 	enum class voice_cap_policy : std::uint8_t
 	{
-		refuse_newest,
-		restart_oldest,
+		refuse_newest,  // the new trigger is dropped and the sounding copies play out (the default)
+		restart_oldest, // the 1999 two-buffer rule: the OLDEST copy is cut, so every onset of a quick run sounds
 	};
 
-	// The sound engine: OGG playback (miniaudio mixer + stb_vorbis decode) behind four mixer channels
-	// (ambiance / effect / music / ui) plus a master gain, per-channel mutes, a global voice budget with
-	// steal-quietest, per-sound cooldowns, a per-sound-per-emitter voice cap, and the 1999 positional
-	// model (pan by world x, attenuate by tile distance from the camera-center listener;
-	// .claude/design/decisions/sound-system.md).
-	//
-	// Init is NON-FATAL: when no audio device exists (headless runs, CI) the engine runs silent - every
-	// play call is a safe no-op, mirroring how the 1999 client disabled sound on init failure. Playing an
-	// id absent from sounds.json is likewise a harmless no-op, so trigger seams can land before their
-	// assets do.
-	//
-	// miniaudio state lives behind an impl pointer so only sound_manager.cpp compiles the (very large)
-	// miniaudio header; screens include this lightweight view.
+	// The sound engine: channels + master, a stealing voice budget, cooldowns, per-emitter caps and the 1999
+	// positional model (decisions/sound-system.md). NON-FATAL: no device, or an undeclared id, is a no-op.
 	class sound_manager
 	{
 	public:
-		// archives: the mounted archive set every ogg is decoded from ("sounds/<f>.ogg" / "music/<f>.ogg").
-		// The reference must outlive the sound_manager (owned by helbreath_game, like the manager).
+		// archives: the mounted archive set every ogg is decoded from; it must outlive the sound_manager.
 		explicit sound_manager(const asset_archives& archives);
 		~sound_manager();
 
@@ -70,91 +47,52 @@ namespace hb::client
 		// pan/attenuation against the listener, re-applies live volume/mute changes, reaps ended voices.
 		void update(double frame_seconds);
 
-		// One-shot fire-and-forget. The positional overload takes WORLD PIXELS (camera space); a sound
-		// flagged non-positional ignores the position. Unknown ids no-op.
-		//
-		// `source` is the emitter this trigger belongs to (see sound_source_id): the per-sound voice cap is
-		// counted per source, so callers with an entity behind the sound should pass its id and everything
-		// else can leave the default. `cap_policy` is what a trigger past that cap does (voice_cap_policy);
-		// either way no more copies than the cap ever sound together.
+		// One-shots. Positions are WORLD PIXELS; `source` is the emitter the voice cap counts against, and
+		// `cap_policy` what a trigger past that cap does. Unknown ids no-op.
 		void play(std::string_view sound_id, sound_source_id source = no_sound_source);
 		void play(std::string_view sound_id, double world_x, double world_y,
 		          sound_source_id source = no_sound_source,
 		          voice_cap_policy cap_policy = voice_cap_policy::refuse_newest);
 
-		// The positional one-shot above, returning its voice so a sound raised for a REASON the caller owns
-		// can be cut short when that reason ends - a spell wind-up whose cast is cancelled has to stop
-		// mid-clip, not play out over an abandoned charge. It plays at the clip's natural speed, like every
-		// other one-shot. invalid_voice_handle when nothing started (unknown id, silent device, cooldown, cap,
-		// no free slot); stop() takes that unconditionally, and the handle carries a generation so a stale one
-		// can never reach whatever voice landed in the slot next.
-		//
-		// It replaced play_at_rate, which resampled a clip to fill a window it was not authored for: the local
-		// caster's wind-up voice, stretched to the cast time. The user reversed that stretch (spells.md 4.82)
-		// and the rate had no other caller.
+		// The positional one-shot, returning its voice so a caller can cut it short (a cancelled cast's
+		// wind-up). Plays at natural speed; handles carry a generation, so a stale one never hits a new voice.
 		voice_handle play_stoppable(std::string_view sound_id, double world_x, double world_y,
 		                            sound_source_id source = no_sound_source);
 
-		// Looping voices (ambiance beds, a burning ground field). stop() fades the voice out briefly, then
-		// frees it; a stale or invalid handle no-ops.
-		//
-		// A loop skips three guards a one-shot passes. The per-sound cap and the cooldown both exist to stop
-		// ONE trigger stacking copies of itself, and a loop is a single voice held by whoever started it. The
-		// out-of-range skip suits a one-shot that is over before anyone could walk into earshot; a positional
-		// loop instead starts at zero gain past the audible radius and comes up as the listener approaches,
-		// where a skipped one would stay silent for its whole life.
+		// Looping voices (ambiance beds, a burning ground field). A loop skips the voice cap, the cooldown and
+		// the out-of-range skip: it is one held voice, and a far one starts silent and fades up on approach.
 		[[nodiscard]] voice_handle play_loop(std::string_view sound_id);
 		[[nodiscard]] voice_handle play_loop(std::string_view sound_id, double world_x, double world_y);
-		// Start a loop that fades UP from silence over fade_in_seconds (0 = snap to full). The director
-		// uses this for crossfades - pair it with fade_out_and_stop on the outgoing bed. Same steal/no-op
-		// rules as the plain play_loop.
+		// A loop that fades UP from silence over fade_in_seconds (0 = snap) - the incoming half of a crossfade.
 		[[nodiscard]] voice_handle play_loop(std::string_view sound_id, double fade_in_seconds);
-		void stop(voice_handle handle);
-		// Move a live voice to a new world point (world pixels); the next update() re-pans and re-attenuates
-		// it from there. For a loop whose source is not one fixed point - a ground field, whose voice sits at
-		// the centre of whichever of its cells are still burning. Stale or invalid handles no-op.
-		void set_voice_position(voice_handle handle, double world_x, double world_y);
 
-		// Ramp a live voice's director fade multiplier toward target over seconds (0 = snap). This is the
-		// duck/crossfade control that layers ON TOP of the mix (master x channel x base_gain); a target of
-		// 1 restores full volume, a fractional target ducks it. Stale/invalid handles no-op.
+		// Voice control; a stale or invalid handle no-ops. stop() fades out briefly, then frees the voice.
+		void stop(voice_handle handle);
+		// Moves a live voice (world pixels), e.g. a ground field's centre of still-burning cells.
+		void set_voice_position(voice_handle handle, double world_x, double world_y);
+		// Ramps the director fade (a multiplier over the mix) toward target over seconds (0 = snap).
 		void fade_voice(voice_handle handle, float target, double seconds);
-		// Fade a voice out to silence over seconds, then release it (the pump reaps it at zero). A gentler,
-		// arbitrary-length sibling of stop() for beds that must dissolve rather than cut. Stale handles no-op.
+		// Fades to silence over seconds, then releases - a gentler, any-length stop() for beds.
 		void fade_out_and_stop(voice_handle handle, double seconds);
 
 		// The decoded length of a cataloged clip in seconds (decode-on-demand, cached like playback);
 		// 0 when the id is unknown or fails to decode. The ambient director uses it to schedule rotation.
 		[[nodiscard]] double sound_length_seconds(std::string_view sound_id);
-		// True while the slot behind this handle is still playing this handle's generation (not yet reaped);
-		// false once a non-looping bed ends or the voice is released. Lets the director detect a finished bed.
-		[[nodiscard]] bool voice_active(voice_handle handle) const;
 
-		// The persistent ambiance BED: a single looping voice OWNED by the sound manager (not a screen),
-		// so it survives screen transitions. Requesting the id already playing is a no-op (it keeps playing
-		// seamlessly across the change); a different id swaps the bed (fade the old out, start the new);
-		// "" stops it. The front-end screens use it so the menu ambiance plays continuously from the main
-		// menu through login and character select, and the in-world screen requests "" to end it on entry.
+		// The persistent ambiance BED, owned here so it survives screen changes: the same id keeps playing,
+		// a different one crossfades, "" fades it out (the in-world screen ends the menu bed that way).
 		void play_ambiance_bed(std::string_view sound_id);
 
-		// The music player: one looping track at a time, crossfading on change (replaying the current
-		// track is a no-op). Track ids come from music.json. Which track plays per map is a later slice;
-		// this is the playback engine + API only.
+		// The music player: one looping track at a time (music.json ids), crossfading on change; replaying
+		// the current track is a no-op.
 		void play_music(std::string_view track_id);
 		void stop_music();
 
-		// THE central UI feedback seam: every widget/button activation routes here, playing the
-		// conventional "ui_button_click" id on the ui channel. A harmless no-op until that asset lands.
+		// THE central UI feedback seam every widget activation routes through ("ui_button_click", ui channel).
 		void play_ui_click();
 
-		// The positional listener = the camera center (world pixels), set each frame by the in-world
-		// screen; cleared when no world is active (positional sounds then play flat/centered).
-		//
-		// audible_radius_tiles is how far the player can HEAR, and the in-world screen derives it from the
-		// CAMERA's own half-extent, so it grows when the player zooms out. Attenuation is normalised
-		// across it (a source at the edge is always the same amount down), which is what keeps "if you can
-		// see it you can hear it" true at every zoom - the 1999 fixed 10-tile cull silently dropped
-		// creatures that were plainly on screen. Pass <= 0 to keep the current radius.
+		// The positional listener: the camera centre (world pixels), set each frame in-world. The audible
+		// radius is the camera's half-extent, so what you can see you can hear at any zoom (<= 0 keeps it).
 		void set_listener(double world_x, double world_y, double audible_radius_tiles = 0.0);
 		void clear_listener();
 
@@ -166,13 +104,62 @@ namespace hb::client
 		[[nodiscard]] bool device_ready() const;
 
 	private:
-		// The ambiance bed loops with a CROSSFADE, not a hard seam: a crossfade before the current pass
-		// runs out, start a fresh pass of the same bed fading in and dissolve the old one out, so the loop
-		// point layers the tail over the head. Advanced each frame from update().
+		// The global voice budget: when full, the quietest one-shot is stolen (oldest breaks a tie); loops
+		// are never stolen.
+		static constexpr int voice_budget = 32;
+		static constexpr int music_slot_count = 2; // current track + the one fading out
+
+		// Fades. stop() matches the screen-fade feel; the bed swap is >= 1 s so it is inaudible; the floor
+		// guards the ramp divide against a zero duration; the step cap keeps a stalled frame from leaping.
+		static constexpr double voice_stop_fade_seconds = 0.25;
+		static constexpr double music_crossfade_seconds = 1.5;
+		static constexpr double ambiance_crossfade_seconds = 1.5;
+		static constexpr double min_fade_seconds = 1.0e-4;
+		static constexpr double max_update_step_seconds = 0.25;
+
+		// The positional model: 1999's pan per tile (800 of +-10000), with attenuation normalised across the
+		// audible radius so the edge of hearing is always edge_attenuation_db down, whatever the zoom.
+		static constexpr double decibels_per_decade = 20.0; // linear gain = 10^(-dB / 20)
+		static constexpr double pan_fraction_per_tile = 0.08;
+		static constexpr double edge_attenuation_db = 40.0;
+		static constexpr double audible_radius_margin = 1.15; // past the view edge, so an edge source never pops
+		static constexpr double default_audible_radius_tiles = 10.0; // until the in-world screen supplies one
+
+		// voice_handle layout: slot index + 1 (so 0 stays "no voice") in the low bits, generation above.
+		static constexpr std::uint32_t handle_index_bits = 8;
+		static constexpr std::uint32_t handle_index_mask = (1u << handle_index_bits) - 1;
+		static_assert(voice_budget < static_cast<int>(handle_index_mask), "voice index must fit the handle");
+
+		static constexpr std::string_view ui_click_sound_id = "ui_button_click";
+
+#ifdef DEF_CLAUDE_TESTING
+		// The journal's sound_refused reasons - the closed set the bridge contract names
+		// (plans/completed/agent_bridge_streaming.md). The cap reports per_sound with no emitter, per_source with one.
+		static constexpr std::string_view refused_cooldown = "cooldown";
+		static constexpr std::string_view refused_per_sound_cap = "per_sound_cap";
+		static constexpr std::string_view refused_per_source_cap = "per_source_cap";
+		static constexpr std::string_view refused_out_of_range = "out_of_range";
+		static constexpr std::string_view refused_budget_full = "budget_full";
+		// sound_stop's `reason` when the cap cut the oldest copy (voice_cap_policy::restart_oldest).
+		static constexpr std::string_view stopped_restarted = "restarted";
+
+		// A refusal lands on client.warnings, so an agent watching for faults sees it without knowing it exists.
+		static void record_sound_refused(std::string_view sound_id, sound_source_id source, std::string_view reason);
+#endif
+
+		// The opaque handle for slot `index` with its generation stamped above it (the inverse of impl::slot_for).
+		[[nodiscard]] static voice_handle make_handle(int index, std::uint32_t generation);
+		// Linear gain for a source dist_tiles away; 0 at or past the radius (dropped, like the original's skip).
+		[[nodiscard]] static float positional_gain(double dist_tiles, double radius_tiles);
+		[[nodiscard]] static std::uint64_t now_milliseconds();
+
+		// Loops the ambiance bed with a CROSSFADE instead of a hard seam: shortly before a pass ends, a fresh
+		// pass fades in over the old one fading out. Advanced each frame from update().
 		void advance_ambiance_bed(double frame_seconds);
 
+		// All miniaudio state, so only sound_manager.cpp compiles the (very large) miniaudio header.
 		struct impl;
-		// the persistent ambiance bed (see play_ambiance_bed): owned here so it survives screen changes.
+
 		voice_handle m_ambiance_bed = invalid_voice_handle;
 		std::string m_ambiance_bed_id;
 		double m_ambiance_bed_elapsed = 0.0; // seconds the current bed pass has played (loop-crossfade clock)

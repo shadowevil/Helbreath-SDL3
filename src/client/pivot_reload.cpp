@@ -22,66 +22,29 @@
 
 namespace hb::client
 {
-	namespace
+	std::string pivot_reload::archive_base_name(std::string_view name)
 	{
-
-		using json = nlohmann::json;
-
-		// The archive extension, and the authoring tree the default watch directory points at. The client runs
-		// from <repo>/bin/client, so the source assets the Workbench edits are two levels up plus this.
-		constexpr std::string_view archive_extension = ".hba";
-		constexpr std::string_view stage_data_relative = "../../stage/client/data";
-		constexpr std::string_view mounted_data_relative = "data";
-
-		// An archive may be named with or without its extension ("tiles" and "tiles.hba" both mean tiles.hba).
-		[[nodiscard]] std::string archive_base_name(std::string_view name)
+		if (name.size() > archive_file_extension.size() &&
+		    name.substr(name.size() - archive_file_extension.size()) == archive_file_extension)
 		{
-			if (name.size() > archive_extension.size() &&
-			    name.substr(name.size() - archive_extension.size()) == archive_extension)
-			{
-				return std::string(name.substr(0, name.size() - archive_extension.size()));
-			}
-			return std::string(name);
+			return std::string(name.substr(0, name.size() - archive_file_extension.size()));
 		}
+		return std::string(name);
+	}
 
-		// Does `entry` (empty = everything) select this path? An exact entry path, or a prefix naming a whole
-		// group / folder - so "sprites/objects" reloads the group and "sprites/objects/07" reloads one sheet.
-		[[nodiscard]] bool entry_selected(std::string_view selector, std::string_view path)
+	bool pivot_reload::entry_selected(std::string_view selector, std::string_view path)
+	{
+		if (selector.empty())
 		{
-			if (selector.empty())
-			{
-				return true;
-			}
-			if (path == selector)
-			{
-				return true;
-			}
-			return path.size() > selector.size() && path.compare(0, selector.size(), selector) == 0 &&
-			       path[selector.size()] == '/';
+			return true;
 		}
-
-		// The frame table of one spritesheet entry, in the client's own frame type. Meta only - this reads no
-		// pixels, which is what makes a whole-archive scan affordable.
-		[[nodiscard]] std::vector<hb::shared::sprite_sheet::sprite_frame> read_frames(const hb::hba::entry& item)
+		if (path == selector)
 		{
-			std::vector<hb::shared::sprite_sheet::sprite_frame> frames;
-			const auto& sheet = std::get<hb::hba::spritesheet_meta>(item.meta);
-			frames.reserve(sheet.frames.size());
-			for (const hb::hba::frame& f : sheet.frames)
-			{
-				hb::shared::sprite_sheet::sprite_frame frame;
-				frame.x = f.x;
-				frame.y = f.y;
-				frame.width = f.w;
-				frame.height = f.h;
-				frame.pivot_x = f.pivot_x;
-				frame.pivot_y = f.pivot_y;
-				frames.push_back(frame);
-			}
-			return frames;
+			return true;
 		}
-
-	} // namespace
+		return path.size() > selector.size() && path.compare(0, selector.size(), selector) == 0 &&
+		       path[selector.size()] == '/';
+	}
 
 	void pivot_reload::configure(std::filesystem::path asset_root)
 	{
@@ -107,15 +70,14 @@ namespace hb::client
 			return {};
 		}
 		std::error_code ec;
-		// the AUTHORING tree first - watching it is what removes the deploy step (see the header)
+		// the AUTHORING tree first - watching it is what removes the deploy step
 		const fs::path staged = fs::weakly_canonical(m_asset_root / fs::path(stage_data_relative), ec);
 		if (!ec && fs::exists(staged, ec))
 		{
 			m_dir = staged;
 			return m_dir;
 		}
-		// no source tree beside us (a shipped layout): fall back to the set the client actually mounted, so
-		// the command still does something honest instead of failing on a path that never existed here
+		// no source tree beside us (a shipped layout): fall back to the set the client actually mounted
 		m_dir = m_asset_root / fs::path(mounted_data_relative);
 		return m_dir;
 	}
@@ -136,17 +98,7 @@ namespace hb::client
 				{
 					continue;
 				}
-				const std::string dir = group.prefix + "/";
-				if (item->path.size() <= dir.size() || item->path.compare(0, dir.size(), dir) != 0)
-				{
-					continue;
-				}
-				const std::string_view leaf(item->path.data() + dir.size(), item->path.size() - dir.size());
-				if (leaf.find('/') != std::string_view::npos)
-				{
-					continue; // a deeper path, not a direct "<prefix>/NN" sheet
-				}
-				const std::int32_t index = sprite_group_index(leaf);
+				const std::int32_t index = sprite_group_entry_index(item->path, group.prefix + "/");
 				if (index < 0)
 				{
 					continue;
@@ -159,7 +111,8 @@ namespace hb::client
 				}
 				++report.sheets_scanned;
 
-				const std::vector<hb::shared::sprite_sheet::sprite_frame> fresh_frames = read_frames(*item);
+				const std::vector<hb::shared::sprite_sheet::sprite_frame> fresh_frames =
+					sheet_frames(std::get<hb::hba::spritesheet_meta>(item->meta));
 				if (fresh_frames.size() != live->get_frame_count())
 				{
 					report.skipped.push_back({std::string(archive_name), item->path,
@@ -168,9 +121,7 @@ namespace hb::client
 					                                      live->get_frame_count(), fresh_frames.size())});
 					break;
 				}
-				// A moved RECT means the atlas itself was repacked, so the texture on the GPU no longer
-				// matches what the frame table describes. Re-uploading it is a different and much larger
-				// operation; say so and leave the sheet alone rather than half-applying.
+				// a moved RECT means the atlas was repacked: a texture re-upload, never half-applied here
 				std::size_t moved_rect = fresh_frames.size();
 				for (std::size_t i = 0; i < fresh_frames.size(); ++i)
 				{
@@ -261,7 +212,7 @@ namespace hb::client
 			for (const fs::directory_entry& item : fs::directory_iterator(root))
 			{
 				// only the PRIMARY .hba of a spanned set is openable; the .hbapN sidecars are data volumes
-				if (!item.is_regular_file() || item.path().extension().string() != archive_extension)
+				if (!item.is_regular_file() || item.path().extension().string() != archive_file_extension)
 				{
 					continue;
 				}
@@ -281,7 +232,7 @@ namespace hb::client
 		{
 			report.error = wanted.empty()
 			    ? "no .hba archives in " + report.dir
-			    : "no archive '" + wanted + std::string(archive_extension) + "' in " + report.dir;
+			    : "no archive '" + wanted + std::string(archive_file_extension) + "' in " + report.dir;
 			return report;
 		}
 
@@ -290,8 +241,7 @@ namespace hb::client
 		{
 			try
 			{
-				// THE independent read: a private, short-lived mount that reads the directory only and is
-				// dropped before this scope ends. It never touches the client's own mount list.
+				// THE independent read: a private, short-lived, directory-only mount, never the client's own
 				const hb::hba::archive fresh = hb::hba::archive::mount(file);
 				report.archives.push_back(file.stem().string());
 				apply_archive(fresh, file.stem().string(), groups, entry, report);
@@ -328,7 +278,7 @@ namespace hb::client
 		{
 			for (const fs::directory_entry& item : fs::directory_iterator(root))
 			{
-				if (!item.is_regular_file() || item.path().extension().string() != archive_extension)
+				if (!item.is_regular_file() || item.path().extension().string() != archive_file_extension)
 				{
 					continue;
 				}
@@ -343,8 +293,7 @@ namespace hb::client
 
 		if (!m_baselined)
 		{
-			// First look: remember what is on disk without reloading any of it. Starting the client is not
-			// an edit, and treating it as one would re-apply every pivot in the tree on the first frame.
+			// first look: baseline without reloading - starting the client is not an edit
 			m_stamps.clear();
 			for (auto& [name, mark] : current)
 			{
@@ -365,8 +314,7 @@ namespace hb::client
 			const pivot_reload_report report = reload(groups, name, {}, {});
 			if (!report.error.empty())
 			{
-				// A save still landing reads as a failed open. Leave the baseline alone so the next poll
-				// retries this file rather than declaring it seen.
+				// a save still landing reads as a failed open: keep the old baseline so the next poll retries
 				log::warning("pivot watch: {}.hba not readable yet ({})", name, report.error);
 				continue;
 			}
@@ -392,6 +340,7 @@ namespace hb::client
 
 	std::string pivot_reload_json(const pivot_reload_report& report)
 	{
+		using json = nlohmann::json;
 		json out;
 		out["dir"] = report.dir;
 		out["archives"] = report.archives;

@@ -10,31 +10,14 @@
 
 namespace hb::client
 {
-	namespace
-	{
-
-		constexpr int text_pad_x = 4;
-		constexpr double caret_blink_seconds = 0.5;
-		constexpr char mask_character = '*';
-
-		// box colors: faded black field, gold border when active, stone gray otherwise
-		constexpr color field_color{0, 0, 0, 170};
-		constexpr color border_active{208, 168, 92, 255};
-		constexpr color border_inactive{110, 104, 96, 255};
-		constexpr color text_color{230, 230, 230, 255};
-		constexpr color selection_color{84, 112, 168, 170};
-		constexpr color caret_color{230, 196, 120, 255};
-
-		bool is_printable_ascii(char character)
-		{
-			return character >= 32 && character <= 126;
-		}
-
-	} // namespace
-
 	text_box::text_box(rect bounds, font& text_font, bool masked, std::size_t max_length)
 		: m_bounds(bounds), m_font(&text_font), m_masked(masked), m_max_length(max_length)
 	{
+	}
+
+	bool text_box::is_printable_ascii(char character)
+	{
+		return character >= first_printable_ascii && character <= last_printable_ascii;
 	}
 
 	bool text_box::contains(int x, int y) const
@@ -81,8 +64,7 @@ namespace hb::client
 
 	bool text_box::emoji_tokens() const
 	{
-		// a masked field shows one star per byte, so a shortcode inside it is not a glyph and must not
-		// become one edit unit either - the star count would stop matching the password
+		// a masked field shows one star per byte; an edit unit wider than a byte would break that count
 		return m_emoji_face != nullptr && !m_masked;
 	}
 
@@ -124,8 +106,7 @@ namespace hb::client
 		std::size_t at = 0;
 		while (at < shown.size())
 		{
-			// stepping by EDIT UNIT rather than by byte is what stops a click landing inside a shortcode: a
-			// press over an emoji resolves to whichever of its two edges is nearer
+			// by EDIT UNIT, so a click over an emoji lands on its nearer edge, never inside the shortcode
 			const std::size_t next_index = step_forward(at);
 			const int next = measure_display(std::string_view{shown.data(), next_index});
 			if (target < (width + next) / 2)
@@ -151,7 +132,8 @@ namespace hb::client
 
 	void text_box::erase_selection()
 	{
-		std::size_t first = 0, last = 0;
+		std::size_t first = 0;
+		std::size_t last = 0;
 		selection_range(first, last);
 		m_value.erase(first, last - first);
 		m_caret = first;
@@ -193,8 +175,7 @@ namespace hb::client
 	{
 		begin = std::min(begin, m_value.size());
 		end = std::clamp(end, begin, m_value.size());
-		// the cap counts the BYTES THAT WILL BE SENT, so a shortcode costs its own length here exactly as it
-		// does when typed a character at a time - a picker insert can never smuggle a line past the limit
+		// the cap counts the bytes that will be SENT, exactly as typing the shortcode by hand would
 		if (m_value.size() - (end - begin) + text.size() > m_max_length)
 		{
 			return false;
@@ -267,96 +248,138 @@ namespace hb::client
 			m_dragging = false;
 			break;
 		case event_type::key_down:
-			if (incoming.ctrl)
-			{
-				std::size_t first = 0, last = 0;
-				selection_range(first, last);
-				switch (incoming.key)
-				{
-				case key_code::a:
-					m_anchor = 0;
-					m_caret = m_value.size();
-					ensure_caret_visible();
-					break;
-				case key_code::c:
-					if (has_selection())
-					{
-						clipboard::set_text(m_value.substr(first, last - first));
-					}
-					break;
-				case key_code::x:
-					if (has_selection())
-					{
-						clipboard::set_text(m_value.substr(first, last - first));
-						erase_selection();
-						ensure_caret_visible();
-					}
-					break;
-				case key_code::v:
-					insert_text(clipboard::get_text());
-					break;
-				default:
-					break;
-				}
-				break;
-			}
-			switch (incoming.key)
-			{
-			case key_code::left:
-				if (m_caret > 0)
-				{
-					move_caret(step_back(m_caret), incoming.shift);
-				}
-				else if (!incoming.shift)
-				{
-					move_caret(0, false);
-				}
-				break;
-			case key_code::right:
-				move_caret(step_forward(m_caret), incoming.shift);
-				break;
-			case key_code::home:
-				move_caret(0, incoming.shift);
-				break;
-			case key_code::end:
-				move_caret(m_value.size(), incoming.shift);
-				break;
-			case key_code::backspace:
-				if (has_selection())
-				{
-					erase_selection();
-				}
-				else if (m_caret > 0)
-				{
-					// one edit unit, so a backspace over an emoji takes the WHOLE ":shortcode:" and never
-					// leaves half of one behind (.claude/design/plans/completed/chat_system.md, emoji)
-					const std::size_t from = step_back(m_caret);
-					m_value.erase(from, m_caret - from);
-					m_caret = from;
-					m_anchor = m_caret;
-				}
-				ensure_caret_visible();
-				reset_blink();
-				break;
-			case key_code::del:
-				if (has_selection())
-				{
-					erase_selection();
-				}
-				else if (m_caret < m_value.size())
-				{
-					m_value.erase(m_caret, step_forward(m_caret) - m_caret);
-				}
-				ensure_caret_visible();
-				reset_blink();
-				break;
-			default:
-				break;
-			}
+			on_key_down(incoming);
 			break;
 		default:
 			break;
 		}
+	}
+
+	void text_box::on_key_down(const event& incoming)
+	{
+		if (incoming.ctrl)
+		{
+			on_ctrl_key(incoming.key);
+			return;
+		}
+		switch (incoming.key)
+		{
+		case key_code::left:
+			on_caret_left(incoming.shift);
+			break;
+		case key_code::right:
+			move_caret(step_forward(m_caret), incoming.shift);
+			break;
+		case key_code::home:
+			move_caret(0, incoming.shift);
+			break;
+		case key_code::end:
+			move_caret(m_value.size(), incoming.shift);
+			break;
+		case key_code::backspace:
+			erase_backward();
+			break;
+		case key_code::del:
+			erase_forward();
+			break;
+		default:
+			break;
+		}
+	}
+
+	void text_box::on_ctrl_key(key_code key)
+	{
+		switch (key)
+		{
+		case key_code::a:
+			select_all();
+			break;
+		case key_code::c:
+			copy_selection();
+			break;
+		case key_code::x:
+			cut_selection();
+			break;
+		case key_code::v:
+			insert_text(clipboard::get_text());
+			break;
+		default:
+			break;
+		}
+	}
+
+	void text_box::on_caret_left(bool extend_selection)
+	{
+		if (m_caret > 0)
+		{
+			move_caret(step_back(m_caret), extend_selection);
+		}
+		else if (!extend_selection)
+		{
+			move_caret(0, false);
+		}
+	}
+
+	void text_box::select_all()
+	{
+		m_anchor = 0;
+		m_caret = m_value.size();
+		ensure_caret_visible();
+	}
+
+	void text_box::copy_selection() const
+	{
+		if (!has_selection())
+		{
+			return;
+		}
+		std::size_t first = 0;
+		std::size_t last = 0;
+		selection_range(first, last);
+		clipboard::set_text(m_value.substr(first, last - first));
+	}
+
+	void text_box::cut_selection()
+	{
+		if (!has_selection())
+		{
+			return;
+		}
+		copy_selection();
+		erase_selection();
+		ensure_caret_visible();
+	}
+
+	void text_box::erase_backward()
+	{
+		if (has_selection())
+		{
+			erase_selection();
+		}
+		else if (m_caret > 0)
+		{
+			// one edit unit: a backspace over an emoji takes the whole ":shortcode:"
+			const std::size_t from = step_back(m_caret);
+			m_value.erase(from, m_caret - from);
+			m_caret = from;
+			m_anchor = m_caret;
+		}
+		ensure_caret_visible();
+		reset_blink();
+	}
+
+	void text_box::erase_forward()
+	{
+		if (has_selection())
+		{
+			erase_selection();
+		}
+		else if (m_caret < m_value.size())
+		{
+			m_value.erase(m_caret, step_forward(m_caret) - m_caret);
+		}
+		ensure_caret_visible();
+		reset_blink();
 	}
 
 	void text_box::update(double step_seconds)
@@ -381,7 +404,8 @@ namespace hb::client
 			draw_outline(target, m_bounds, m_active ? border_active : border_inactive);
 		}
 
-		const rect inner{m_bounds.x + 1, m_bounds.y + 1, m_bounds.width - 2, m_bounds.height - 2};
+		const rect inner{m_bounds.x + border_width, m_bounds.y + border_width, m_bounds.width - border_width * 2,
+		                 m_bounds.height - border_width * 2};
 		target.push_clip(inner);
 
 		const std::string shown = display_string();
@@ -390,21 +414,22 @@ namespace hb::client
 
 		if (has_selection())
 		{
-			std::size_t first = 0, last = 0;
+			std::size_t first = 0;
+			std::size_t last = 0;
 			selection_range(first, last);
 			const int select_left = caret_pixel(first);
 			const int select_right = caret_pixel(last);
-			target.fill_rect(rect{text_x + select_left, inner.y + 1,
-			                      select_right - select_left, inner.height - 2},
+			target.fill_rect(rect{text_x + select_left, inner.y + selection_inset,
+			                      select_right - select_left, inner.height - selection_inset * 2},
 			                 selection_color);
 		}
 
 		if (emoji_tokens())
 		{
-			// the mixed run: text with the three-offset shadow, each authored ":shortcode:" as one colour
-			// glyph carrying its own palette (emoji_text.h)
-			emoji_text::draw_shadowed(target, *m_font, *m_emoji_face, shown, text_x, text_y,
-			                          m_chromeless ? m_ink : text_color, ui_colors::text_shadow);
+			// the mixed run: shadowed text, each authored ":shortcode:" as one colour glyph (emoji_text.h)
+			emoji_text::draw_shadowed_scaled(target, *m_font, *m_emoji_face, shown, static_cast<float>(text_x),
+			                                 static_cast<float>(text_y), emoji_text::unit_scale,
+			                                 m_chromeless ? m_ink : text_color, ui_colors::text_shadow);
 		}
 		else if (m_chromeless)
 		{
@@ -419,7 +444,8 @@ namespace hb::client
 		if (m_active && m_caret_visible)
 		{
 			const int caret_x = text_x + caret_pixel(m_caret);
-			target.fill_rect(rect{caret_x, inner.y + 2, 1, inner.height - 4}, caret_color);
+			target.fill_rect(rect{caret_x, inner.y + caret_inset, caret_width, inner.height - caret_inset * 2},
+			                 caret_color);
 		}
 
 		target.pop_clip();
@@ -440,7 +466,7 @@ namespace hb::client
 		{
 			box->set_active(false);
 		}
-		m_active_index = -1;
+		m_active_index = no_active_box;
 	}
 
 	void text_box_group::activate(std::size_t index)

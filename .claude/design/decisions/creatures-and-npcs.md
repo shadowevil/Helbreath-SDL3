@@ -44,3 +44,16 @@ where its detail lives. The canonical combat plan these implement is `.claude/de
   the resume-faction fix, creature-vs-creature aggression, the `/simplify` consolidation pass, and
   the floating damage numbers (faithful colour, font toggle).
   -> [`creatures-and-npcs/combat-factions-and-damage-numbers.md`](creatures-and-npcs/combat-factions-and-damage-numbers.md)
+- **combat resolution: the damage funnel, handle_attack, and death judgment** - BUILT, filed 2026-09-28 -
+  mitigation, PvP aggression tracking and `judge_player_kill`, `apply_health_delta`/`apply_pool_delta` as
+  the one funnel every damage source shares, `handle_attack`'s gate order, and how a death is judged and
+  broadcast. Read before touching any damage or death code path.
+  -> [`creatures-and-npcs/combat-resolution-rationale.md`](creatures-and-npcs/combat-resolution-rationale.md)
+- **summon mechanics: lifecycle, follow/leash, inheritance, placement** - BUILT, filed 2026-09-28 - the
+  implementation behind Summon Creature: ownership by character id, the follow/heel/leash state machine,
+  target-inheritance rules, and the placement/landing-tile search. Read before touching summon code.
+  -> [`creatures-and-npcs/summon-mechanics.md`](creatures-and-npcs/summon-mechanics.md)
+- **resurrection and revival: the four routes back to life** - BUILT, filed 2026-09-28 - the Revive button,
+  the Resurrection spell's offer/accept/place-in-place cycle, and Recall's non-revival warp. Read before
+  touching death/revive code.
+  -> [`creatures-and-npcs/resurrection-and-revival.md`](creatures-and-npcs/resurrection-and-revival.md)

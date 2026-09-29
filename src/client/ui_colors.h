@@ -53,9 +53,8 @@ namespace hb::client::ui_colors
 	// stat too low, can't afford, zero durability. Shared by the item tooltip, the spell book and the shop.
 	inline constexpr color requirement_unmet{224, 96, 84, 255};
 
-	// REMAKE: the chat channels (.claude/design/plans/completed/chat_system.md). One color per channel
-	// plus the ORIGINAL text_shadow above; faction is a single red for both sides (told apart by tag text,
-	// not color), with a saturation lift for your own lines.
+	// REMAKE: the chat channels (.claude/design/plans/completed/chat_system.md). Faction is one red for both
+	// sides (told apart by tag text), with a saturation lift for your own lines.
 	inline constexpr color chat_faction{217, 122, 122, 255};     // #d97a7a - a faction line
 	inline constexpr color chat_faction_own{229, 108, 108, 255}; // #e56c6c - a faction line you spoke
 	inline constexpr color chat_say{236, 231, 219, 255};         // #ece7db - the say channel
@@ -139,8 +138,7 @@ namespace hb::client::ui_colors
 	inline constexpr color circle_pressed = gold_title;
 	inline constexpr color circle_current{255, 246, 220, 255};
 
-	// REMAKE: a spell that is shown but cannot be cast (the INT that bought it has since been lost; 4.17
-	// keeps the spell rather than unlearning it), so the row goes grey but keeps its element hue at reduced weight.
+	// REMAKE: a known spell whose INT has since been lost (spells.md 4.17): grey, its element hue kept faint.
 	inline constexpr color spell_disabled{124, 117, 105, 255};
 	// How far a disabled row's element color is pulled toward spell_disabled (0 = full hue, 1 = flat grey).
 	// 0.55 was picked against Lightning, the palest element (see decisions/ui-palette.md).

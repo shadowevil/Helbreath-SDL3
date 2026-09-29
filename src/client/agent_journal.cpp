@@ -10,93 +10,37 @@
 
 namespace hb::client
 {
-	namespace
-	{
-
-		// Bytes below this are control characters JSON must escape.
-		constexpr std::uint8_t first_printable_byte = 0x20;
-		// Bytes at or above this are non-ASCII. Everything we author is ASCII (coding standards), but a log
-		// line can carry a stray byte from a path or an OS message - and one invalid UTF-8 byte makes the
-		// whole drain reply unparseable, which reads to the caller as "the bridge broke". Substituting keeps
-		// the reply honest about everything else in it.
-		constexpr std::uint8_t first_non_ascii_byte = 0x80;
-		constexpr char non_ascii_substitute = '?';
-
-		// Appends `text` as a JSON string literal (quotes included) with the required escapes.
-		void append_json_string(std::string& out, std::string_view text)
-		{
-			out.push_back('"');
-			for (const char raw : text)
-			{
-				const auto byte = static_cast<std::uint8_t>(raw);
-				switch (raw)
-				{
-				case '"':
-					out.append("\\\"");
-					continue;
-				case '\\':
-					out.append("\\\\");
-					continue;
-				case '\n':
-					out.append("\\n");
-					continue;
-				case '\r':
-					out.append("\\r");
-					continue;
-				case '\t':
-					out.append("\\t");
-					continue;
-				case '\b':
-					out.append("\\b");
-					continue;
-				case '\f':
-					out.append("\\f");
-					continue;
-				default:
-					break;
-				}
-				if (byte < first_printable_byte)
-				{
-					out.append(std::format("\\u{:04x}", static_cast<std::uint32_t>(byte)));
-					continue;
-				}
-				if (byte >= first_non_ascii_byte)
-				{
-					out.push_back(non_ascii_substitute);
-					continue;
-				}
-				out.push_back(raw);
-			}
-			out.push_back('"');
-		}
-
-		// The wire name of a log level (log_line's `level` field).
-		[[nodiscard]] std::string_view level_name(hb::log::level entry_level)
-		{
-			switch (entry_level)
-			{
-			case hb::log::level::debug:
-				return "debug";
-			case hb::log::level::info:
-				return "info";
-			case hb::log::level::warning:
-				return "warning";
-			case hb::log::level::error:
-				return "error";
-			default:
-				return "unknown";
-			}
-		}
-
-		// Which component raised a captured log line. This journal only ever sees the client's own logger,
-		// but the field is carried so a consumer never has to infer it.
-		constexpr std::string_view log_component_name = "client";
-
-	} // namespace
 
 	//-----------------------------------------------------------------------------
 	// journal_fields
 	//-----------------------------------------------------------------------------
+
+	void journal_fields::append_json_string(std::string& out, std::string_view text)
+	{
+		out.push_back('"');
+		for (const char raw : text)
+		{
+			const auto named = std::ranges::find(named_escapes, raw, &std::pair<char, std::string_view>::first);
+			if (named != named_escapes.end())
+			{
+				out.append(named->second);
+				continue;
+			}
+			const auto byte = static_cast<std::uint8_t>(raw);
+			if (byte < first_printable_byte)
+			{
+				out.append(std::format("\\u{:04x}", static_cast<std::uint32_t>(byte)));
+				continue;
+			}
+			if (byte >= first_non_ascii_byte)
+			{
+				out.push_back(non_ascii_substitute);
+				continue;
+			}
+			out.push_back(raw);
+		}
+		out.push_back('"');
+	}
 
 	void journal_fields::begin_key(std::string_view key)
 	{
@@ -166,17 +110,30 @@ namespace hb::client
 	agent_journal::agent_journal()
 		: m_ring(journal_default_capacity), m_started_at(std::chrono::steady_clock::now())
 	{
-		// Claim the shared logger's single observer slot for net.log. The journal is a process-lifetime
-		// singleton and never deregisters, which is exactly what log::set_observer's removal caveat asks
-		// for (a context must outlive its own deregistration).
+		// the logger's single observer slot; a process-lifetime singleton never deregisters, as set_observer asks
 		hb::log::set_observer(&agent_journal::on_log_line, this);
+	}
+
+	std::string_view agent_journal::level_name(hb::log::level entry_level)
+	{
+		switch (entry_level)
+		{
+		case hb::log::level::debug:
+			return "debug";
+		case hb::log::level::info:
+			return "info";
+		case hb::log::level::warning:
+			return "warning";
+		case hb::log::level::error:
+			return "error";
+		default:
+			return "unknown";
+		}
 	}
 
 	void agent_journal::on_log_line(void* context, hb::log::level entry_level, std::string_view message)
 	{
-		// warning and error only, by default and for now: debug is enormous and client.log remains the
-		// place to read it in full (the contract). The two levels split by SEVERITY across the diagnostic
-		// channels, so an agent can subscribe to failures alone.
+		// warning and error only (debug stays in client.log), split by severity across the diagnostic channels
 		journal_channel channel = journal_channel::client_warnings;
 		if (entry_level == hb::log::level::error)
 		{
@@ -191,8 +148,7 @@ namespace hb::client
 		{
 			return;
 		}
-		// This runs on whichever thread logged, with the logger's lock released. It must not log (that
-		// recurses through the same funnel) and must not throw back into the logger.
+		// on the logging thread with the logger's lock released: logging here recurses, throwing unwinds it
 		try
 		{
 			journal_fields fields;
@@ -203,8 +159,7 @@ namespace hb::client
 		}
 		catch (...)
 		{
-			// nothing to do and nowhere to say it: dropping one journal line is strictly better than
-			// unwinding out of a log call
+			// nowhere to say it: dropping one journal line beats unwinding out of a log call
 		}
 	}
 
@@ -295,14 +250,9 @@ namespace hb::client
 			out.push_back(candidate);
 			last_returned = candidate.seq;
 		}
-		// A truncated drain may only claim what it actually handed over, or the events past the cut would
-		// be skipped forever. An untruncated one consumes everything recorded so far, including events the
-		// caller's filter excluded - on EITHER axis, channel or type (it asked not to see them).
+		// a truncated drain claims only what it handed over; an untruncated one consumes past filtered events
 		result.cursor = result.truncated ? last_returned + 1 : m_next_seq;
-		// The dropped count is REPORTED either way - an observing read that hid it would be worse than
-		// one that repeats it - but only a consuming drain clears it and moves the read mark. Leaving the
-		// mark where the paging caller put it also keeps note_evicted conservative: an eviction a side
-		// read had already seen still counts as unread, which errs toward warning rather than silence.
+		// dropped is REPORTED either way, but only a consuming drain clears it and moves the read mark
 		result.dropped = m_dropped_unread;
 		if (accounting == journal_drain_accounting::consume)
 		{
@@ -356,8 +306,7 @@ namespace hb::client
 			{
 				break;  // seq only falls from here, so nothing further can be admitted
 			}
-			// t_ms is only NEARLY monotonic (an append reads the clock before taking the lock), so the time
-			// bounds skip rather than stop the walk
+			// t_ms is only NEARLY monotonic (read before the lock), so time bounds skip rather than stop
 			if (!window.admits(candidate) || !selector.matches(candidate.channel, candidate.type))
 			{
 				continue;

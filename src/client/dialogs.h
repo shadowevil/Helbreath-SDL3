@@ -1,8 +1,6 @@
 #pragma once
 
-// Aggregate header for every concrete dialog (helbreath\dialogs in client.vcxproj.filters). A consumer
-// that reaches for three or more of these individually includes this instead; dialog.h (the base class)
-// is NOT included here - only the concrete dialogs, so a dialog header including this one would cycle.
+// Aggregate header for every concrete dialog; excludes dialog.h (the base), so a dialog including this would cycle.
 
 #include "bigmap_dialog.h"
 #include "character_sheet_dialog.h"

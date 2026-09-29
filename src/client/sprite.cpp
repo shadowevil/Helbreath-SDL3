@@ -10,25 +10,6 @@
 
 namespace hb::client
 {
-	namespace
-	{
-
-		// int-returning convenience for the blitters' destination arithmetic (the fallback itself lives in
-		// sprite_frame::logical_width/height, pak.h): the frame's logical on-screen size, so HD art draws into
-		// the same footprint as its 1x equivalent. A frame with design == atlas (every legacy / hd_scale-1
-		// sprite) reports its atlas size and so takes the unchanged 1:1 path below.
-		int design_w(const hb::shared::sprite_sheet::sprite_frame& frame)
-		{
-			return frame.logical_width();
-		}
-
-		int design_h(const hb::shared::sprite_sheet::sprite_frame& frame)
-		{
-			return frame.logical_height();
-		}
-
-	} // namespace
-
 	sprite::sprite(std::string name, std::unique_ptr<texture> sheet,
 	               std::vector<hb::shared::sprite_sheet::sprite_frame> frames)
 		: m_name(std::move(name)), m_sheet(std::move(sheet)), m_frames(std::move(frames))
@@ -55,7 +36,7 @@ namespace hb::client
 
 	void sprite::draw(renderer& target, std::size_t frame_index, int x, int y)
 	{
-		draw_tinted(target, frame_index, x, y, color{255, 255, 255, 255});
+		draw_tinted(target, frame_index, x, y, untinted_color);
 	}
 
 	void sprite::draw_tinted(renderer& target, std::size_t frame_index, int x, int y, const color& tint)
@@ -68,8 +49,8 @@ namespace hb::client
 		const rect source{frame->x, frame->y, frame->width, frame->height};
 		const int dest_x = x + frame->pivot_x; // pivot is in design space (== atlas space for legacy frames)
 		const int dest_y = y + frame->pivot_y;
-		const int dw = design_w(*frame);
-		const int dh = design_h(*frame);
+		const int dw = frame->logical_width();
+		const int dh = frame->logical_height();
 		if (dw == frame->width && dh == frame->height)
 		{
 			target.draw_tinted(*m_sheet, source, dest_x, dest_y, tint); // 1:1 (legacy / hd_scale 1)
@@ -90,8 +71,8 @@ namespace hb::client
 		const rect source{frame->x, frame->y, frame->width, frame->height};
 		const int dest_x = x + frame->pivot_x;
 		const int dest_y = y + frame->pivot_y;
-		const int dw = design_w(*frame);
-		const int dh = design_h(*frame);
+		const int dw = frame->logical_width();
+		const int dh = frame->logical_height();
 		if (dw == frame->width && dh == frame->height)
 		{
 			target.draw_tinted_additive(*m_sheet, source, dest_x, dest_y, tint); // 1:1 (legacy / hd_scale 1)
@@ -144,8 +125,8 @@ namespace hb::client
 			return;
 		}
 		const rect source{frame->x, frame->y, frame->width, frame->height};
-		const int step_x = design_w(*frame); // step by the LOGICAL tile size (== atlas size for legacy frames)
-		const int step_y = design_h(*frame);
+		const int step_x = frame->logical_width(); // the LOGICAL tile size (== atlas size for legacy frames)
+		const int step_y = frame->logical_height();
 		const bool unity = (step_x == frame->width && step_y == frame->height);
 		// repeat the source across the destination; the scissor clips the partial tiles at the far edges
 		target.push_clip(dest);
@@ -161,7 +142,7 @@ namespace hb::client
 				// HD atlas: each tile samples the dense source into a design-sized, window-snapped dest
 				target.draw_tinted_scaled(*m_sheet, source, static_cast<float>(tx), static_cast<float>(ty),
 				                          static_cast<float>(step_x), static_cast<float>(step_y),
-				                          color{255, 255, 255, 255}, true);
+				                          untinted_color, true);
 			}
 		}
 		target.pop_clip();
@@ -178,8 +159,8 @@ namespace hb::client
 		const rect source{frame->x, frame->y, frame->width, frame->height};
 		// the renderer scales source -> dest, so a design-sized dest samples a dense HD frame down (and is
 		// identical to the atlas size, hence a no-op, for legacy frames)
-		const int dw = design_w(*frame);
-		const int dh = design_h(*frame);
+		const int dw = frame->logical_width();
+		const int dh = frame->logical_height();
 		const rect dest{center_x - dw / 2, center_y - dh / 2, dw, dh};
 		target.draw_rotated(*m_sheet, source, dest, angle_degrees);
 	}
@@ -216,8 +197,8 @@ namespace hb::client
 		{
 			return;
 		}
-		const int dw = design_w(*frame);
-		const int dh = design_h(*frame);
+		const int dw = frame->logical_width();
+		const int dh = frame->logical_height();
 		const int clip = std::clamp(clip_width, 0, dw); // clip_width is in LOGICAL (design) pixels
 		if (clip == 0)
 		{
@@ -235,11 +216,11 @@ namespace hb::client
 		const int source_w = static_cast<int>(std::lround(static_cast<double>(clip) * frame->width / dw));
 		const rect source{frame->x, frame->y, source_w, frame->height};
 		target.draw_tinted_scaled(*m_sheet, source, static_cast<float>(dest_x), static_cast<float>(dest_y),
-		                          static_cast<float>(clip), static_cast<float>(dh), color{255, 255, 255, 255}, true);
+		                          static_cast<float>(clip), static_cast<float>(dh), untinted_color, true);
 	}
 
 	void sprite::draw_region_quad(renderer& target, std::size_t frame_index, const rect& region,
-	                              const float (&corner_xs)[4], const float (&corner_ys)[4], const color& tint)
+	                              const quad_corners& corner_xs, const quad_corners& corner_ys, const color& tint)
 	{
 		const hb::shared::sprite_sheet::sprite_frame* frame = resolve_frame(frame_index);
 		if (frame == nullptr || region.width <= 0 || region.height <= 0)
