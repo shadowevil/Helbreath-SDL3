@@ -261,6 +261,12 @@ still open, the measured performance figures) and
 rationale, sections 1 through 10b - where a citation to a numbered lighting section resolves).
 Effect and spell authoring has its own index: [`.claude/design/effects.md`](effects.md).
 
+**[`mysql_transition.md`](plans/mysql_transition.md)** - PLAN 2026-09-29, no code - moving
+world/player/gamedata from SQLite files to three MySQL 8.4 schemas on one connection, with real
+cross-schema foreign keys that retire the boot reference sweep and the two-transaction delete. Read
+before touching `src/shared/db/`, a model's references, a data migration or a verify script's database
+setup. Blocked on user answers (its sect. Q1-Q10), chiefly cross-schema FK support in Schemata.
+
 **The open backlog from the 2026-09-08 whole-project review is
 [`plans/cleanup_backlog.md`](plans/cleanup_backlog.md)** - the findings that were deliberately NOT acted
 on because they change behaviour, cost a migration, or need a design call. Read section 1 before any
