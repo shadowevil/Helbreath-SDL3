@@ -89,7 +89,7 @@ demands, and is checked separately.
 | loading screen footer | the same line |
 | `client.log` | the CLIENT version, then the commit sha and clean/dirty |
 | `worldserver.log` / `loginserver.log` | the SERVER version, the commit sha and clean/dirty, then the SQL release |
-| `<db>.db` open line | the schema version and how many migrations are recorded ([`database_versioning.md`](database_versioning.md)) |
+| `<db>.db` open line | `open (model schema, legacy history N row(s), M data migration(s) recorded)` - the legacy-chain rows in `schema_migrations` and the data migrations Schemata has recorded ([`database_versioning.md`](database_versioning.md)) |
 | `runtime_error.log` (crashes) | version, commit, clean/dirty, then the fault |
 | agent bridge `ping` | `build`, `release`, `channel`, `build_id`, `source_clean`, `commit` |
 
@@ -132,8 +132,8 @@ bumping one does not touch the others.
 Every accessor that returns a release takes the component it means -
 `release_version(component::client)`, `version_string(component::server)`. There is no no-argument
 form, deliberately: shared code that reports a version has to say whose. `log::initialize()` takes
-the component its executable is, so a crash report quotes the right release; the migration runner
-records the SQL release in `schema_migrations`.
+the component its executable is, so a crash report quotes the right release; `database::record_baseline`
+records the SQL release in the one `schema_migrations` baseline row of a database built from the model.
 
 The Build ID half is not per-component - see [`build_id.md`](build_id.md).
 

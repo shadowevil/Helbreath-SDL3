@@ -10,7 +10,9 @@ mouse or keyboard.
 **Contents** (kept whole on purpose - section 5 is where the archive-corrupting mistakes are
 documented, and it is the part most likely to be skipped):
 
-1. **Connect** - endpoint, bearer token, and the raw JSON-RPC fallback when the MCP tools are absent.
+1. **Connect** - endpoint, bearer token, launch, and loading into the agent. (When the MCP tools are
+   absent, the workbench is reachable as JSON-RPC over HTTP at that endpoint with the bearer token; that
+   is named in one sentence in this section and is not written up as a procedure anywhere.)
 2. **Permission modes** - what the app will and will not allow unattended.
 3. **Tools** - the full tool surface with arguments.
 4. **How to work (the loop)** - open -> read -> write -> save -> re-read to verify.

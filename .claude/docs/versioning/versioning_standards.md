@@ -54,7 +54,7 @@ These rules apply to every environment:
 - [`release_versioning.md`](release_versioning.md) — Major, Minor, Patch, alpha, beta, and stable release rules.
 - [`build_id.md`](build_id.md) — Build ID derivation and decoding.
 - [`version_display.md`](version_display.md) — Canonical formatting and user-facing presentation.
-- [`database_versioning.md`](database_versioning.md) — how the standard reaches the databases: migration release declarations and the `schema_migrations` history table.
+- [`database_versioning.md`](database_versioning.md) — how the standard reaches the databases: the code-first schema, data-migration release declarations and the frozen `schema_migrations` legacy history.
 
 ## Environment Standards
 
