@@ -25,57 +25,38 @@
 
 namespace hb::client
 {
-	namespace
+	// --------------------------------------------------------------- gold_price
+
+	int gold_price::coin_display_id(screen_context& ctx)
 	{
-
-		// Helpers behind the free price/name functions declared in shop_dialog.h (draw_gold_price,
-		// gold_price_width, item_display_name, draw_shop_item_icon) - no class owns them.
-
-		// The gold coin's live display id from the items cache (the currency is a plain item and its icon is
-		// authored data); the phase-1 constant stays as the fallback for a cache-less run.
-		int gold_coin_display_id(screen_context& ctx)
-		{
-			const hb::shared::net::item_cache_row* gold =
-				ctx.content.item_of(static_cast<std::uint16_t>(hb::shared::game::gold_item_id));
-			return gold != nullptr ? static_cast<int>(gold->display_id) : gold_display_id;
-		}
-
-		// the gold coin scaled to the label line height, so a price reads inline with its amount. {0,0} when the coin
-		// display can't resolve (no items cache yet / unknown display_id).
-		std::pair<int, int> gold_coin_dims(screen_context& ctx)
-		{
-			const int sex = ctx.wearer_sex >= 0 ? ctx.wearer_sex : 0;
-			const int frame = item_catalog::frame_for(gold_coin_display_id(ctx), sex, false);
-			if (frame < 0)
-			{
-				return {0, 0};
-			}
-			const hb::shared::sprite_sheet::sprite_frame cf =
-				ctx.item_atlases[item_catalog::pack_atlas_sprite].get_frame(static_cast<std::size_t>(frame));
-			const int iw = cf.logical_width();
-			const int ih = cf.logical_height();
-			if (iw <= 0 || ih <= 0)
-			{
-				return {0, 0};
-			}
-			const int line = ctx.dialog_font_label.get_line_height();
-			const double s = static_cast<double>(line) / static_cast<double>(std::max(iw, ih));
-			return {std::max(1, static_cast<int>(std::lround(iw * s))), std::max(1, static_cast<int>(std::lround(ih * s)))};
-		}
-
-	} // namespace
-
-	// --------------------------------------------------------------- shared helpers
-
-	std::string item_display_name(screen_context& ctx, const panel_item& item)
-	{
-		// un-localized server content falls back to the raw internal name, so it stays visibly raw (the
-		// project-wide interim rule) - the exact resolve the item tooltip performs
-		namespace loc = hb::shared::game::localization;
-		return ctx.content.localization().resolve(loc::ns_item, item.name, loc::field_name, item.name);
+		// the currency is a plain item, so its icon is authored data in the items cache
+		const hb::shared::net::item_cache_row* gold =
+			ctx.content.item_of(static_cast<std::uint16_t>(hb::shared::game::gold_item_id));
+		return gold != nullptr ? static_cast<int>(gold->display_id) : fallback_coin_display_id;
 	}
 
-	void draw_gold_price(renderer& target, screen_context& ctx, int x, int y, int price, bool affordable)
+	std::pair<int, int> gold_price::coin_dims(screen_context& ctx)
+	{
+		const int sex = ctx.wearer_sex >= 0 ? ctx.wearer_sex : 0;
+		const int frame = item_catalog::frame_for(coin_display_id(ctx), sex, false);
+		if (frame < 0)
+		{
+			return {0, 0};
+		}
+		const hb::shared::sprite_sheet::sprite_frame cf =
+			ctx.item_atlases[item_catalog::pack_atlas_sprite].get_frame(static_cast<std::size_t>(frame));
+		const int iw = cf.logical_width();
+		const int ih = cf.logical_height();
+		if (iw <= 0 || ih <= 0)
+		{
+			return {0, 0};
+		}
+		const int line = ctx.dialog_font_label.get_line_height();
+		const double s = static_cast<double>(line) / static_cast<double>(std::max(iw, ih));
+		return {std::max(1, static_cast<int>(std::lround(iw * s))), std::max(1, static_cast<int>(std::lround(ih * s)))};
+	}
+
+	void gold_price::draw(renderer& target, screen_context& ctx, int x, int y, int price, bool affordable)
 	{
 		if (price < 0)
 		{
@@ -88,20 +69,20 @@ namespace hb::client
 			return;
 		}
 		int cursor_x = x;
-		if (const auto [cw, ch] = gold_coin_dims(ctx); cw > 0)
+		if (const auto [cw, ch] = coin_dims(ctx); cw > 0)
 		{
 			const int sex = ctx.wearer_sex >= 0 ? ctx.wearer_sex : 0;
-			const int frame = item_catalog::frame_for(gold_coin_display_id(ctx), sex, false);
+			const int frame = item_catalog::frame_for(coin_display_id(ctx), sex, false);
 			const int line = f.get_line_height();
 			ctx.item_atlases[item_catalog::pack_atlas_sprite].draw_scaled(
 				target, static_cast<std::size_t>(frame), rect{cursor_x, y + (line - ch) / 2, cw, ch});
-			cursor_x += cw + 3;
+			cursor_x += cw + coin_gap;
 		}
 		const color amount = affordable ? ui_colors::gold_label : ui_colors::requirement_unmet;
 		f.draw_text_shadowed(target, item_text::grouped_number(price), cursor_x, y, amount, ui_colors::text_shadow);
 	}
 
-	int gold_price_width(screen_context& ctx, int price)
+	int gold_price::width(screen_context& ctx, int price)
 	{
 		if (price < 0)
 		{
@@ -113,12 +94,22 @@ namespace hb::client
 			return f.measure_text(lang::get("shop.free"));
 		}
 		int w = 0;
-		if (const auto [cw, ch] = gold_coin_dims(ctx); cw > 0)
+		if (const auto [cw, ch] = coin_dims(ctx); cw > 0)
 		{
 			static_cast<void>(ch);
-			w += cw + 3;
+			w += cw + coin_gap;
 		}
 		return w + f.measure_text(item_text::grouped_number(price));
+	}
+
+	// --------------------------------------------------------------- shared helpers
+
+	std::string item_display_name(screen_context& ctx, const panel_item& item)
+	{
+		// un-localized server content falls back to the raw internal name, so it stays visibly raw (the
+		// project-wide interim rule) - the exact resolve the item tooltip performs
+		namespace loc = hb::shared::game::localization;
+		return ctx.content.localization().resolve(loc::ns_item, item.name, loc::field_name, item.name);
 	}
 
 	void draw_shop_item_icon(renderer& target, screen_context& ctx, const rect& area, const panel_item& item,
@@ -158,7 +149,7 @@ namespace hb::client
 	shop_dialog::shop_dialog(dialog_id id)
 		: closable_dialog(id, std::string(lang::get("shop.title")), dialog_tier::normal)
 	{
-		set_size(420, 392); // 25% wider than the Character sheet so entry item names have room
+		set_size(panel_width, panel_height);
 	}
 
 	shop_dialog::~shop_dialog() = default;
@@ -179,7 +170,7 @@ namespace hb::client
 	{
 		ensure_controls(ctx);
 		// default placement: centred in the view (the manager restores the user's last position over this)
-		center_in(ctx.target.ui_width(), view_height);
+		center_in(ctx.target.ui_width(), dialog_view_height);
 	}
 
 	void shop_dialog::update(double step_seconds)
@@ -202,7 +193,7 @@ namespace hb::client
 		{
 			return;
 		}
-		m_search = std::make_unique<text_box>(rect{}, ctx.dialog_font_regular, false, 24);
+		m_search = std::make_unique<text_box>(rect{}, ctx.dialog_font_regular, false, search_max_chars);
 		m_controls_ready = true;
 		rebuild_filter_options(); // the Type / Sub-type options list only what THIS shop stocks, not every code
 	}
@@ -226,8 +217,8 @@ namespace hb::client
 		}
 		std::sort(types.begin(), types.end());
 		std::sort(subs.begin(), subs.end());
-		// only rebuild (which resets the selection) when the option set actually changed: the harness re-feeds the
-		// same stock every frame while a real shop feeds it once, so an unchanged set keeps the player's selection
+		// rebuild (which resets the selection) only when the set changed: the harness re-feeds the same stock
+		// every frame, and that must keep the player's selection
 		if (types != m_filter_type_codes || subs != m_filter_subtype_codes)
 		{
 			m_filter_type_codes = types;
@@ -261,8 +252,8 @@ namespace hb::client
 		const int inner_x = header.x + header_pad;
 		const int inner_w = header.width - 2 * header_pad;
 		const int y = header.y + header_pad;
-		// the search field takes the left ~42%; the two filter dropdowns split the right
-		const int search_w = (inner_w - 2 * header_gap) * 42 / 100;
+		// the search field takes the left share; the two filter dropdowns split the right
+		const int search_w = (inner_w - 2 * header_gap) * search_width_percent / percent_whole;
 		const int dd_w = (inner_w - search_w - 2 * header_gap) / 2;
 		const int type_x = inner_x + search_w + header_gap;
 		const int subtype_x = type_x + dd_w + header_gap;
@@ -398,7 +389,7 @@ namespace hb::client
 		if (m_search->get_value().empty() && !m_search->is_active())
 		{
 			font& f = ctx.dialog_font_label;
-			f.draw_text_shadowed(target, lang::get("shop.search_hint"), header.x + header_pad + 6,
+			f.draw_text_shadowed(target, lang::get("shop.search_hint"), header.x + header_pad + search_hint_inset,
 			                     header.y + header_pad + (header_ctrl_h - f.get_line_height()) / 2, search_hint_color,
 			                     ui_colors::text_shadow);
 		}
@@ -497,9 +488,8 @@ namespace hb::client
 
 	rect shop_dialog::repair_slot_rect(const rect& area) const
 	{
-		constexpr int box = 114; // 50% larger than the original 76; the sprite inside stays unscaled (icon draw is
-		                         // down-only, so a normal item icon sits at native size, centred in the bigger box)
-		return rect{area.x + (area.width - box) / 2, area.y + 22, box, box};
+		return rect{area.x + (area.width - repair_box_size) / 2, area.y + repair_box_top, repair_box_size,
+		            repair_box_size};
 	}
 
 	int shop_dialog::repair_cost() const
@@ -544,10 +534,9 @@ namespace hb::client
 
 	shop_dialog::repair_buttons shop_dialog::layout_repair_buttons(const rect& footer) const
 	{
-		constexpr int all_w = 74; // kit_btn_l ("Repair All" is the wider label)
-		const int by = footer.y + 8 + (footer.height - 8 - btn_h) / 2;
+		const int by = footer.y + repair_footer_top_pad + (footer.height - repair_footer_top_pad - btn_h) / 2;
 		repair_buttons b;
-		b.all = rect{footer.x + card_pad, by, all_w, btn_h};
+		b.all = rect{footer.x + card_pad, by, repair_all_btn_w, btn_h};
 		b.one = rect{footer.x + footer.width - card_pad - btn_w, by, btn_w, btn_h};
 		return b;
 	}
@@ -557,7 +546,7 @@ namespace hb::client
 		// half the content width, right-most; align its right edge with the list cards (inset by the scroll gutter)
 		const int half = footer.width / 2;
 		const int right = footer.x + footer.width - scroll_gutter;
-		return rect{right - half, footer.y + 6, half, row_h - card_gap};
+		return rect{right - half, footer.y + buyback_slot_top, half, row_h - card_gap};
 	}
 
 	shop_dialog::card_controls shop_dialog::layout_card_controls(const rect& card, bool with_stepper) const
@@ -567,11 +556,11 @@ namespace hb::client
 		c.button = rect{card.x + card.width - card_pad - btn_w, by, btn_w, btn_h};
 		if (with_stepper)
 		{
-			const int text_x = card.x + card_pad + icon_dim + 8;
+			const int text_x = card.x + card_pad + icon_dim + icon_text_gap;
 			const int qty_y = card.y + card.height - card_pad - qty_box_h;
 			c.minus = rect{text_x, qty_y + (qty_box_h - step_size) / 2, step_size, step_size};
-			c.qty = rect{text_x + step_size + 3, qty_y, qty_box_w, qty_box_h};
-			c.plus = rect{c.qty.x + qty_box_w + 3, qty_y + (qty_box_h - step_size) / 2, step_size, step_size};
+			c.qty = rect{text_x + step_size + stepper_gap, qty_y, qty_box_w, qty_box_h};
+			c.plus = rect{c.qty.x + qty_box_w + stepper_gap, qty_y + (qty_box_h - step_size) / 2, step_size, step_size};
 		}
 		return c;
 	}
@@ -582,8 +571,7 @@ namespace hb::client
 		{
 			return std::string(text);
 		}
-		constexpr std::string_view ell = "...";
-		const int ell_w = f.measure_text(ell);
+		const int ell_w = f.measure_text(ellipsis);
 		std::string out;
 		for (const char c : text)
 		{
@@ -595,7 +583,7 @@ namespace hb::client
 			}
 			out = std::move(trial);
 		}
-		out += ell;
+		out += ellipsis;
 		return out;
 	}
 
@@ -626,26 +614,27 @@ namespace hb::client
 
 		font& name_font = ctx.dialog_font_bold;
 		font& small_font = ctx.dialog_font_label;
-		const int text_x = icon_area.x + icon_area.width + 8;
+		const int text_x = icon_area.x + icon_area.width + icon_text_gap;
 		const card_controls c = layout_card_controls(card, with_stepper);
 
 		// the price, top-right above the button; a Buy ware multiplies by the quantity (red when unaffordable)
 		const int display_price = unit_price < 0 ? -1 : unit_price * std::max(1, quantity);
-		const int price_w = gold_price_width(ctx, display_price);
+		const int price_w = gold_price::width(ctx, display_price);
 		const int price_x = card.x + card.width - card_pad - price_w;
-		draw_gold_price(target, ctx, price_x, card.y + 6, display_price, affordable);
+		gold_price::draw(target, ctx, price_x, card.y + card_text_top, display_price, affordable);
 
 		// the name (localized like the tooltip, ellipsised so it never runs under the price) + the
 		// "type - sub-type" line a few px below it
-		const int name_right = price_w > 0 ? price_x - 6 : card.x + card.width - card_pad;
+		const int name_right = price_w > 0 ? price_x - name_price_gap : card.x + card.width - card_pad;
 		const std::string name =
 			truncate_ellipsis(name_font, item_display_name(ctx, item), std::max(0, name_right - text_x));
-		name_font.draw_text_shadowed(target, name, text_x, card.y + 6, name_color, ui_colors::text_shadow);
+		name_font.draw_text_shadowed(target, name, text_x, card.y + card_text_top, name_color, ui_colors::text_shadow);
 		if (const std::string subtitle = entry_subtitle(item); !subtitle.empty())
 		{
 			const std::string sub =
 				truncate_ellipsis(small_font, subtitle, std::max(0, (card.x + card.width - card_pad) - text_x));
-			small_font.draw_text_shadowed(target, sub, text_x, card.y + 6 + name_font.get_line_height() + 3,
+			small_font.draw_text_shadowed(target, sub, text_x,
+			                              card.y + card_text_top + name_font.get_line_height() + subtitle_gap,
 			                              subtitle_color, ui_colors::text_shadow);
 		}
 
@@ -676,8 +665,9 @@ namespace hb::client
 			                false);
 			if (m_repair_all_cost > 0) // the total, to the right of Repair All
 			{
-				draw_gold_price(target, ctx, b.all.x + b.all.width + 8, b.all.y + (b.all.height - f.get_line_height()) / 2,
-				                m_repair_all_cost, m_gold >= m_repair_all_cost);
+				gold_price::draw(target, ctx, b.all.x + b.all.width + repair_cost_gap,
+				                 b.all.y + (b.all.height - f.get_line_height()) / 2, m_repair_all_cost,
+				                 m_gold >= m_repair_all_cost);
 			}
 			draw_kit_button(target, buttons, f, b.one, lang::get("shop.repair"), ui_widgets::kit_btn_m_normal, false,
 			                false);
@@ -691,7 +681,7 @@ namespace hb::client
 		m_buyback_slot = buyback_slot_rect(footer);
 		font& heading = ctx.dialog_font_bold;
 		const std::string_view label = lang::get("shop.buyback");
-		heading.draw_text_shadowed(target, label, m_buyback_slot.x - 10 - heading.measure_text(label),
+		heading.draw_text_shadowed(target, label, m_buyback_slot.x - buyback_label_gap - heading.measure_text(label),
 		                           m_buyback_slot.y + (m_buyback_slot.height - heading.get_line_height()) / 2,
 		                           heading_color, ui_colors::text_shadow);
 		if (!m_sold.empty())
@@ -792,24 +782,26 @@ namespace hb::client
 			if (m_repair_item.guid == 0)
 			{
 				small_font.draw_text_centered(target, lang::get("shop.repair_hint"), area.x, area.width,
-				                              box.y + box.height + 12, hint_color);
+				                              box.y + box.height + repair_hint_gap, hint_color);
 				return;
 			}
-			draw_shop_item_icon(target, ctx, rect{box.x + 6, box.y + 6, box.width - 12, box.height - 12}, m_repair_item,
-			                    m_wearer_sex);
-			int y = box.y + box.height + 10;
+			draw_shop_item_icon(target, ctx,
+			                    rect{box.x + repair_icon_inset, box.y + repair_icon_inset,
+			                         box.width - 2 * repair_icon_inset, box.height - 2 * repair_icon_inset},
+			                    m_repair_item, m_wearer_sex);
+			int y = box.y + box.height + repair_name_gap;
 			ctx.dialog_font_bold.draw_text_centered(target, item_display_name(ctx, m_repair_item), area.x,
 			                                        area.width, y, name_color);
-			y += ctx.dialog_font_bold.get_line_height() + 6;
+			y += ctx.dialog_font_bold.get_line_height() + repair_line_gap;
 			// durability, red when broken (0)
 			const std::string dur = std::to_string(m_repair_cur) + " / " + std::to_string(m_repair_max);
 			small_font.draw_text_centered(target, dur, area.x, area.width, y,
 			                              m_repair_cur == 0 ? ui_colors::requirement_unmet : durability_ok_color);
-			y += small_font.get_line_height() + 6;
+			y += small_font.get_line_height() + repair_line_gap;
 			// the repair cost, red when the player can't afford it
 			const int cost = repair_cost();
-			const int cw = gold_price_width(ctx, cost);
-			draw_gold_price(target, ctx, area.x + (area.width - cw) / 2, y, cost, m_gold >= cost);
+			const int cw = gold_price::width(ctx, cost);
+			gold_price::draw(target, ctx, area.x + (area.width - cw) / 2, y, cost, m_gold >= cost);
 			return;
 		}
 		if (page == page_buy)
@@ -817,7 +809,7 @@ namespace hb::client
 			if (m_filtered_stock.empty())
 			{
 				ctx.dialog_font_label.draw_text_centered(target, lang::get("shop.wares"), area.x, area.width,
-				                                         area.y + area.height / 2 - 6, hint_color);
+				                                         area.y + area.height / 2 - empty_hint_lift, hint_color);
 				return;
 			}
 			for (std::size_t i = 0; i < m_stock_rows.size() && i < m_filtered_stock.size(); ++i)
@@ -836,7 +828,7 @@ namespace hb::client
 		if (m_sold.empty())
 		{
 			ctx.dialog_font_label.draw_text_centered(target, lang::get("shop.empty_sold"), area.x, area.width,
-			                                         area.y + area.height / 2 - 6, hint_color);
+			                                         area.y + area.height / 2 - empty_hint_lift, hint_color);
 		}
 		for (std::size_t i = 0; i < m_sold_rows.size() && i < m_sold.size(); ++i)
 		{
@@ -849,12 +841,8 @@ namespace hb::client
 		if ((item_drag_active() && cursor_over_panel(ctx)) || m_force_sell_cue)
 		{
 			target.fill_rect(area, drag_veil);
-			// The cue is drawn INSIDE the dialog's UI-scale scope and then DOUBLED, so its true draw density is
-			// that scope times the post-scale - twice what even the dialog-density face is baked at, and a
-			// NEAREST-sampled atlas resamples the whole difference. Take the atlas at exactly that density (both
-			// factors belong in the chain: the scope's, because this draws inside it, and the post-scale's). The
-			// logical height stays the pinned face's own, so the two measurements below still read in LOGICAL
-			// units and the centred box is unchanged. Used and dropped right here, per font_cache.h.
+			// the cue draws doubled INSIDE the dialog's scale scope, so its atlas is taken at both factors combined;
+			// the logical height stays the pinned face's, so the measurements below are still logical units
 			const std::string_view text = lang::get("shop.sell_overlay");
 			font& big = ctx.fonts.at(font_face::body_bold, ctx.dialog_font_bold.get_pixel_height(),
 			                         effective_ui_scale(ctx.graphics.ui_scale) * sell_overlay_text_scale);
@@ -990,7 +978,7 @@ namespace hb::client
 			item.guid = payload.guid;
 			item.display_id = payload.display_id;
 			int cur = 0;
-			int max = 1000; // equippables carry 1000 durability for now
+			int max = default_max_durability;
 			if (m_resolve_repair_item)
 			{
 				m_resolve_repair_item(payload.guid, item, cur, max);
@@ -1003,7 +991,7 @@ namespace hb::client
 		panel_item item;
 		item.guid = payload.guid;
 		item.display_id = payload.display_id;
-		int sale_value = shop_default_sell_price;
+		int sale_value = default_sell_price;
 		if (m_resolve_sell_item)
 		{
 			m_resolve_sell_item(payload.guid, item, sale_value);
@@ -1082,7 +1070,7 @@ namespace hb::client
 			placeholder.item_sub_type = 0;
 			placeholder.name = "Sabre";
 			placeholder.description = "A curved cavalry sword.";
-			open_sell_confirm(placeholder, shop_default_sell_price, 0);
+			open_sell_confirm(placeholder, default_sell_price, 0);
 		}
 		else
 		{
@@ -1098,9 +1086,9 @@ namespace hb::client
 		m_repair_item.item_type = 2;
 		m_repair_item.name = "Plate Mail";
 		m_repair_item.description = "Heavy field plate.";
-		m_repair_item.sell_price = shop_default_sell_price; // the shared cost formula prices from the sell value
+		m_repair_item.sell_price = default_sell_price; // the shared cost formula prices from the sell value
 		m_repair_cur = 0; // broken -> red durability
-		m_repair_max = 1000;
+		m_repair_max = default_max_durability;
 	}
 
 	std::string shop_dialog::shop_row_key(const panel_item& item, std::size_t fallback_index,
@@ -1119,10 +1107,7 @@ namespace hb::client
 	{
 		const int page = active_page();
 
-		// --- the Buy tab's fixed header: the search field + the two filter dropdowns.
-		// layout_header_controls is re-run here for the same reason the base re-runs layout_page: a window
-		// asked about before its first draw has never placed them, and a row of zero rects reads as
-		// "the controls are gone" rather than "the window just opened".
+		// --- the Buy tab's fixed header: search + the two filters, placed here too for a window not drawn yet
 		if (page == page_buy && page_header_height(page) > 0)
 		{
 			ensure_controls(ctx);
@@ -1145,8 +1130,7 @@ namespace hb::client
 		if (page == page_repair)
 		{
 			const bool filled = m_repair_item.guid != 0;
-			// the slot ACTS only when it holds something (a click returns the item to the bag); empty it is a
-			// drop target, which is a drag, not a click - reported disabled rather than dropped
+			// the slot acts only when filled (a click returns the item); empty it is a drag target, reported disabled
 			add_widget(out, "repair_slot", widget_kind::slot,
 			           filled ? item_display_name(ctx, m_repair_item) : std::string{}, m_repair_box, filled);
 			const rect footer = agent_footer_rect(ctx);
@@ -1159,9 +1143,7 @@ namespace hb::client
 			return;
 		}
 
-		// --- the list rows. Only the rows INSIDE the viewport are reported - the same clip render_contents
-		// draws through - so a long ware list cannot flood the report and scrolling is what reaches the rest,
-		// exactly as it is for a player.
+		// --- the list rows, only those INSIDE the viewport (render's own clip): scrolling reaches the rest
 		const std::vector<rect>& rows = page == page_buy ? m_stock_rows : m_sold_rows;
 		std::vector<std::string> used_keys;
 		used_keys.reserve(rows.size());
@@ -1184,9 +1166,7 @@ namespace hb::client
 				const shop_stock_entry& entry = m_stock[stock_index];
 				const std::string key = shop_row_key(entry.item, i, used_keys);
 				const int quantity = m_stock_qty[stock_index];
-				// the stepper glyphs are kit sprites and carry no text of their own, so the id is the handle;
-				// the quantity read-out is inert (nothing routes a click to it) but carries the number a
-				// caller needs to know how many the Buy button is about to charge for
+				// the steppers carry no text, so the id is the handle; the inert qty box reports the count Buy charges
 				add_widget(out, "minus_" + key, widget_kind::button, {}, controls.minus);
 				add_widget_value(out, "qty_" + key, widget_kind::text_field, {}, controls.qty,
 				                 std::to_string(quantity), false);
@@ -1202,9 +1182,7 @@ namespace hb::client
 			           lang::get("shop.buyback"), controls.button);
 		}
 
-		// --- the Buy tab's stationary buy-back slot, in the footer: one button offering the newest sold item
-		// back. Reported disabled when the pool is empty, which is exactly the state where the slot is drawn
-		// and does nothing.
+		// --- the Buy tab's buy-back slot: one button for the newest sold item, disabled while the pool is empty
 		if (page == page_buy)
 		{
 			const rect footer = agent_footer_rect(ctx);

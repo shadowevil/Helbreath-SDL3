@@ -202,6 +202,7 @@
     <ClInclude Include="npc_dialogue_bar.h" />
     <ClInclude Include="ui_typewriter.h" />
     <ClInclude Include="appearance_colors.h" />
+    <ClInclude Include="attribute_labels.h" />
     <ClInclude Include="asset_ids.h" />
     <ClInclude Include="clipboard.h" />
     <ClInclude Include="events.h" />

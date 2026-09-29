@@ -372,6 +372,9 @@
     <ClInclude Include="character_select_screen.h">
       <Filter>helbreath\screens</Filter>
     </ClInclude>
+    <ClInclude Include="attribute_labels.h">
+      <Filter>helbreath\dialogs</Filter>
+    </ClInclude>
     <ClInclude Include="character_sheet_dialog.h">
       <Filter>helbreath\dialogs</Filter>
     </ClInclude>

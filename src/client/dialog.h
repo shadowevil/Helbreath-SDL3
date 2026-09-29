@@ -23,19 +23,21 @@ namespace hb::client
 	class sprite;
 	struct screen_context;
 
-	// Layer tiers: normal dialogs sit below the HUD action bar, modal ones above everything (they dim +
-	// block). The HUD action bar is the implicit `hud` tier between them, rendered by the in-game screen
-	// between the manager's two render passes.
+	// The logical view dialogs lay out in: always 480 tall; its width is the live ui_width(), and the 4:3
+	// width is only the placeholder a dialog centres in before on_open reads the real one.
+	inline constexpr int dialog_view_height = 480;
+	inline constexpr int dialog_classic_view_width = 640;
+
+	// Normal dialogs sit below the HUD action bar, modal ones above everything (they dim + block); the action
+	// bar is the implicit tier between the manager's two render passes.
 	enum class dialog_tier : std::uint8_t
 	{
 		normal,
 		modal,
 	};
 
-	// Base movable window. Owns the chrome - a content-box panel with a header-2 title plate, a togglable
-	// close button, optional bottom tabs (each page independently scrolled) - and dispatches the page body
-	// to the derived class. The derived class lays out + draws + hit-tests its own content; the base handles
-	// dragging, the close button, tab switching, and scrolling. Position is in 640x480 logical coordinates.
+	// Base movable window: owns the chrome (content-box panel, title plate, close button, bottom tabs, one scroll
+	// per page) and the drag / close / tab / scroll handling; the derived class lays out, draws and hit-tests its page.
 	class dialog
 	{
 	public:
@@ -46,22 +48,17 @@ namespace hb::client
 		dialog& operator=(const dialog&) = delete;
 
 		void render(renderer& target, screen_context& ctx);
-		// Drawn by the manager AFTER the window's content and after the HUD, for cursor-anchored overlays like a
-		// tooltip following the mouse. The manager wraps this in the window's UI scale about the CURSOR (not the
-		// panel centre), so an overlay draws at the same size as the window it belongs to while staying pinned to
-		// the mouse. Lay out in plain logical units and read renderer::active_ui_scale() for anything that has to
-		// match that density (font atlases, clamping to the view). Default no-op.
+		// Cursor-anchored overlays (a tooltip), drawn after the HUD at this window's UI scale about the cursor. Lay
+		// out in logical units; renderer::active_ui_scale() gives the density. Default no-op.
 		virtual void render_cursor_overlay(renderer& /*target*/, screen_context& /*ctx*/) {}
-		// Drop any live item/slot hover state. The manager calls this on a window the cursor does NOT own because a
-		// window in front of it covers the cursor, so an occluded window never lights up a hover (or shows a tooltip)
-		// through the window on top. Default no-op; windows with item hover (inventory, Character sheet) override it.
+		// Drop live hover state; the manager calls it on a window a window in front covers at the cursor, so an
+		// occluded window never shows a hover through the one on top. Default no-op.
 		virtual void clear_hover() {}
 		// Returns true when the dialog consumed the event. The manager raises the dialog on a consumed press.
 		bool handle_event(const event& incoming, screen_context& ctx);
 		virtual void update(double step_seconds);
-		// Called by the manager the moment the dialog is installed, BEFORE its first render - so a dialog can
-		// size + position itself up front (no top-left flash before the first layout). Default no-op; windows
-		// that need the live UI width (the minimap, inventory, the big map) place themselves here.
+		// Called once on install, BEFORE the first render, so a dialog can size + place itself up front (no
+		// top-left flash). Default no-op.
 		virtual void on_open(screen_context& /*ctx*/) {}
 
 		// Child dialogs queued via spawn(), handed to the manager so a dialog can open another (e.g. the
@@ -69,9 +66,8 @@ namespace hb::client
 		[[nodiscard]] std::vector<std::unique_ptr<dialog>> take_pending_children();
 
 		void set_size(int width, int height);
-		// Size the PANEL so its CONTENT AREA is (content_w x content_h): inverts the content-box chrome overhead
-		// (borders + header/padding gaps from compute_layout) so a dialog fits itself to its content instead of
-		// guessing a panel size. Needs ctx for the baked chrome slice sizes.
+		// Size the PANEL so its CONTENT AREA is (content_w x content_h) - the inverse of compute_layout's chrome
+		// overhead, so a dialog fits itself to its content. Needs ctx for the baked chrome slice sizes.
 		void set_content_size(int content_w, int content_h, screen_context& ctx);
 		void set_position(int x, int y);
 		void center_in(int view_width, int view_height);
@@ -86,9 +82,8 @@ namespace hb::client
 		[[nodiscard]] bool wants_close() const { return m_wants_close; }
 		[[nodiscard]] bool is_capturing() const; // mid-drag or with an open popup - gets mouse events first
 		[[nodiscard]] bool hit(int x, int y) const;
-		// Whether a right-click on the window's whitespace or the Escape key may close it. Default yes; a
-		// persistent HUD widget (the minimap) or a forced-choice modal (the confirm) overrides to no, so Escape
-		// skips it (and still leaves the world once only such windows remain).
+		// Whether a whitespace right-click or Escape may close it. A persistent HUD widget (the minimap) or a
+		// forced-choice modal overrides to no, so Escape skips it.
 		[[nodiscard]] virtual bool dismissable() const { return true; }
 		// Whether this window covers the play field so the world behind it should be dimmed and NOT receive
 		// clicks (the action bar still works). Default no; the near-full-screen big map overrides to yes.
@@ -97,39 +92,35 @@ namespace hb::client
 		// (the big map) overrides to no so it renders at its baked size regardless of the UI scale.
 		[[nodiscard]] virtual bool scales_with_ui_scale() const { return true; }
 
-		// Item drag/drop capability. A dialog that can RECEIVE drops overrides as_drop_target() to return itself
-		// (and inherits item_drop_target); the broker discovers targets through this (no dynamic_cast / RTTI).
-		// Default: not a drop target.
+		// A dialog that RECEIVES item drops returns itself here (and inherits item_drop_target); the broker finds
+		// targets through this rather than dynamic_cast. Default: not a drop target.
 		[[nodiscard]] virtual item_drop_target* as_drop_target() { return nullptr; }
 		// Called by the broker when a live drag THIS dialog started is hard-cancelled (a modal stole focus, or
 		// this dialog closed mid-drag). The source clears its own drag bookkeeping. Default no-op.
 		virtual void cancel_drag() {}
 
 #ifdef DEF_CLAUDE_TESTING
-		// Agent-bridge WIDGET DISCOVERY (agent_widget.h): this window's interactive controls in the LOGICAL
-		// screen space a click takes. NOT virtual on purpose - it collects the base chrome (the title bar
-		// grip, the bottom tabs, the close button), asks the derived window for its page controls in the
-		// window's own UNSCALED local space, and then maps every rect FORWARD through the same
-		// scale-about-panel-centre transform dialog_local_point inverts. Leaving that mapping to each
-		// derived window would mean a report that is right at UI scale 1.0 and quietly wrong at every other,
-		// which is the worst failure shape available here - so no override can forget it.
+		// Agent-bridge widget discovery in LOGICAL screen space: the base chrome plus agent_page_widgets, mapped
+		// through the window's UI scale here. NOT virtual, so no window can skip the mapping.
 		[[nodiscard]] std::vector<agent_widget> agent_widgets(screen_context& ctx);
 #endif
 
 	protected:
+		// The two content-box header kinds header_kind() picks between.
+		static constexpr int header_banner = 1; // the ornate banner (no title plate)
+		static constexpr int header_bar = 2;    // the standard bar + title plate
+
 		// Close policy: the close button ACTS only while this returns true. Closable -> always;
 		// notification -> never (dismissed another way); conditional -> a caller-owned predicate.
 		[[nodiscard]] virtual bool can_close() const { return true; }
 
-		// Whether the close-button chrome is drawn at all. Default: yes (a non-closable window still shows a
-		// disabled X socket). A window that must not be closed AND wants no dead socket (the "You have died"
-		// prompt) overrides this to false so the header carries no close button at all.
+		// Whether the close-button chrome is drawn at all; a non-closable window still shows a disabled socket
+		// unless it overrides this to false (the "You have died" prompt).
 		[[nodiscard]] virtual bool shows_close_button() const { return true; }
 
-		// Which content-box header straddles the top: 2 = the standard bar + title plate (Settings et al.);
-		// 1 = the ornate banner (no title plate - a window that titles itself in its own content overrides
-		// this). The header sits ABOVE the panel either way, so it never changes where the content seats.
-		[[nodiscard]] virtual int header_kind() const { return 2; }
+		// Which content-box header straddles the top of the panel. It sits ABOVE the panel either way, so it never
+		// moves where the content seats.
+		[[nodiscard]] virtual int header_kind() const { return header_bar; }
 
 		// Empty -> a single untabbed page. Otherwise one bottom tab per label, each its own scroll page.
 		[[nodiscard]] virtual std::vector<std::string> tab_labels() const { return {}; }
@@ -139,10 +130,8 @@ namespace hb::client
 		// Position the page's controls. `area` is the visible content rect, `top_y` is where the page content
 		// starts (already scrolled). Render and event passes both call this first so hit rects match the art.
 		virtual void layout_page(int page, const rect& area, int top_y, screen_context& ctx) = 0;
-		// The two explicit drawing phases EVERY dialog has. render_background draws the window's panel: the base
-		// default draws the content-box chrome (border + fill + header + title) so existing windows are unchanged,
-		// and a window with its own art (the inventory chest) overrides it. render_contents draws the body inside
-		// `area` (the visible content rect) - this is the former render_page.
+		// The two drawing phases: the panel (the default draws the content-box chrome; a window with its own art
+		// overrides it), then the body inside `area`, the visible content rect.
 		virtual void render_background(renderer& target, screen_context& ctx);
 		virtual void render_contents(renderer& target, int page, const rect& area, screen_context& ctx) = 0;
 		virtual bool handle_page_event(const event& incoming, int page, screen_context& ctx) = 0;
@@ -160,23 +149,13 @@ namespace hb::client
 		virtual void on_window_drag_end() {}
 
 #ifdef DEF_CLAUDE_TESTING
-		// The active page's fixed FOOTER band in this window's local space - the same rect render_page_footer
-		// and handle_page_footer_event are handed. A footer control is laid out from that band rather than
-		// cached in a member, so a window reporting one has to recompute it; this is that computation, kept
-		// beside the one render runs so the two cannot drift.
+		// The active page's fixed footer / header band, recomputed exactly as render does, so a window can report
+		// the controls it lays out there on demand.
 		[[nodiscard]] rect agent_footer_rect(screen_context& ctx);
-
-		// The active page's fixed HEADER band, the same rect render_page_header and
-		// handle_page_header_event are handed. Same reasoning as the footer: a window whose header holds
-		// live controls (the shop's search field + filter dropdowns) has to recompute the band to report
-		// them, and this is that computation kept beside render's.
 		[[nodiscard]] rect agent_header_rect(screen_context& ctx);
 
-		// The derived window's own controls, appended in this window's UNSCALED LOCAL space - the same rects
-		// layout_page produced and handle_page_event tests against. agent_widgets() stamps the owner and maps
-		// them to screen space, so an override here never touches the UI scale. Ids are bare
-		// ("revive", "confirm"): agent_widgets prefixes them with the window's dialog_id name, so a window
-		// cannot disagree with itself about what it is called. Default: none.
+		// The derived window's own controls in its UNSCALED LOCAL space, with bare ids ("confirm");
+		// agent_widgets() prefixes the dialog_id name and maps them to screen space. Default: none.
 		virtual void agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx)
 		{
 			static_cast<void>(out);
@@ -184,10 +163,8 @@ namespace hb::client
 		}
 #endif
 
-		// A fixed, NON-scrolling header band at the TOP of the content (below the title, above the scroll area) -
-		// a toolbar that stays put while the list scrolls (e.g. a search field + filter dropdowns). 0 = none. Like
-		// the footer it is opaque to clicks; unlike it the base ALSO routes keyboard here (for a text field) and,
-		// while page_has_open_popup() is set, routes popup events here first (for a header dropdown's dropped list).
+		// A fixed, NON-scrolling toolbar band at the top of the content, opaque to clicks (0 = none). Unlike the
+		// footer it also gets keyboard events, and popup events first while page_has_open_popup() is set.
 		[[nodiscard]] virtual int page_header_height(int /*page*/) const { return 0; }
 		virtual void render_page_header(renderer& /*target*/, int /*page*/, const rect& /*header*/,
 		                                screen_context& /*ctx*/) {}
@@ -202,20 +179,16 @@ namespace hb::client
 		virtual bool handle_page_footer_event(const event& /*incoming*/, int /*page*/, const rect& /*footer*/,
 		                                      screen_context& /*ctx*/) { return false; }
 
-		// The CONTENT width this window's TITLE needs: the width of the stretched header-2 title plate
-		// (content_box.h) with set_content_size's chrome overhead taken back off, so it can be compared with the
-		// content widths a window measures its body from. A window that fits itself to its content treats this as
-		// one more claimant on the width - a long title then WIDENS THE PANEL instead of being squeezed onto a
-		// plate that cannot hold it. 0 when the window draws no header-2 title.
+		// The CONTENT width the header-2 title plate needs (0 when none draws), so a window fitting itself to its
+		// content can let a long title WIDEN the panel instead of clipping on the plate.
 		[[nodiscard]] int title_content_width(screen_context& ctx) const;
 
 		[[nodiscard]] int active_page() const;
 		void request_close() { m_wants_close = true; }
 		void spawn(std::unique_ptr<dialog> child); // queue a child dialog for the manager to open
 
-		// Begin an item drag FROM this dialog: forwards to the manager's broker, which then owns the floating icon
-		// and the drop resolution. grab offset = the cursor's native-pixel offset within the icon at the grab. The
-		// source keeps its OWN local drag bookkeeping (live icon position, snap-back origin).
+		// Item drag FROM this dialog, through the manager's broker (which owns the floating icon and the drop).
+		// The grab offset is the cursor's native-pixel offset within the icon; the source keeps its own bookkeeping.
 		void begin_item_drag(const drag_payload& payload, int grab_offset_x, int grab_offset_y);
 		// Resolve the drop at the current cursor (read from ctx). Returns accepted (a target/world took it) or
 		// rejected (snap back / leave put). Inert if no broker / no active drag.
@@ -224,26 +197,31 @@ namespace hb::client
 		// source via cancel_drag(). Use this, not end_item_drag, when closing a window mid-drag.
 		void cancel_item_drag();
 		[[nodiscard]] bool item_drag_active() const; // the broker has a live drag (any source)
-		// Whether the cursor (ctx.mouse_x/y, raw UI space) currently sits over this window's panel, mapped through
-		// the UI scale. The broker does not notify a drop target while an item merely HOVERS over it, so a target
-		// uses this to light up (e.g. a "drop to sell" cue) during a live drag.
+		// Whether the cursor sits over this window's panel, through the UI scale - a drop target lights its cue
+		// with this, since the broker does not notify a target while an item merely hovers.
 		[[nodiscard]] bool cursor_over_panel(screen_context& ctx) const;
-		// The cursor in this window's OWN coordinate space - ctx.mouse_x/y mapped back through the UI scale,
-		// the same transform handle_event applies to incoming events. Render-time hit tests (a hover hint, a
-		// lit-up row) need this: their rects are the unscaled ones layout produced, but ctx's mouse is raw.
+		// The cursor in this window's OWN unscaled space (ctx's mouse is raw), for render-time hit tests against
+		// the rects layout produced.
 		void cursor_local_point(screen_context& ctx, int& local_x, int& local_y) const;
 
-		dialog_id m_id;
+		dialog_id m_id{};
 		std::string m_title;
-		dialog_tier m_tier;
+		dialog_tier m_tier = dialog_tier::normal;
 		rect m_panel{};
 		bool m_wants_close = false;
 
 	private:
-		void ensure_pages();
-		// Chrome geometry derived from the content-box slice sizes (so it tracks the baked chrome scale). Fills
-		// the full content rect + the bottom-tab anchor, and updates the title/tab hit bands.
-		void compute_layout(screen_context& ctx, rect& content_area, int& tabs_top);
+		// the content inset inside the chrome's border slices
+		static constexpr int content_side_pad = 4;      // left inset inside the border, before the content
+		static constexpr int content_right_pad = 3;     // right inset: small, so the scrollbar hugs the border
+		static constexpr int header_to_content_gap = 2;
+		static constexpr int content_bottom_gap = 4;    // content keeps clear of the bottom border
+		static constexpr int tab_overhang_tuck = 2;     // px the tabs tuck under the bottom edge; the rest hangs below
+		static constexpr int tab_left_inset = 8;        // tabs hang from the LEFT (not centered), inset past the corner
+
+		// content_box_style::close_state values the close button is drawn with
+		static constexpr int close_state_normal = 0;
+		static constexpr int close_state_hover = 1;
 
 		// Where the active page's three bands ended up, plus the scroll view that owns the middle one.
 		struct page_bands
@@ -255,10 +233,34 @@ namespace hb::client
 			int tabs_top = 0;    // y the bottom tab strip hangs from
 			scroll_view* scroll = nullptr; // the active page's scroll view, viewport + content height applied
 		};
-		// Runs the page's layout pass: chrome geometry, the header/scroll/footer split, the scroll view's
-		// viewport and content height, then layout_page. render() and handle_event() BOTH need the result and
-		// both must see the same rects, so this is one function rather than the same fourteen lines twice.
+
+		void ensure_pages();
+		// Chrome geometry derived from the content-box slice sizes (so it tracks the baked chrome scale). Fills
+		// the full content rect + the bottom-tab anchor, and updates the title/tab hit bands.
+		void compute_layout(screen_context& ctx, rect& content_area, int& tabs_top);
+		// The page's layout pass - chrome, header/scroll/footer split, scroll view, then layout_page - shared by
+		// render() and handle_event() so both see the same rects.
 		page_bands layout_active_page(screen_context& ctx);
+
+		// handle_event's per-event-type routing, after the cursor is mapped into this window's space
+		bool route_wheel(const event& incoming, int page, const page_bands& bands, screen_context& ctx);
+		bool route_move(const event& incoming, int page, const page_bands& bands, screen_context& ctx);
+		bool route_press(const event& incoming, const event& incoming_raw, int page, const page_bands& bands,
+		                 screen_context& ctx);
+		bool route_release(const event& incoming, int page, const page_bands& bands, screen_context& ctx);
+		bool route_key(const event& incoming, int page, const page_bands& bands, screen_context& ctx);
+		// A press reaches the page's controls only inside the visible scroll viewport, so a control scrolled
+		// out of view never fires and the press falls through to the window drag.
+		bool press_reaches_page(const event& press, int page, const page_bands& bands, screen_context& ctx);
+
+		// the window's transform: scaled about its panel centre by the user's UI scale (1.0 when it opts out)
+		[[nodiscard]] float window_scale(const screen_context& ctx) const;
+		void panel_pivot(int& pivot_x, int& pivot_y) const;
+		// a raw logical screen point -> this window's unscaled local space (the inverse of the render scale)
+		void screen_to_local(float scale, int screen_x, int screen_y, int& local_x, int& local_y) const;
+		// a local rect -> the logical screen rect it draws at; gameplay needs it too (keep_grip_reachable), so it
+		// must never move inside DEF_CLAUDE_TESTING - that broke the release build once (C3861)
+		[[nodiscard]] rect local_to_screen(float scale, const rect& local) const;
 
 		tab_strip m_tabs;
 		std::vector<scroll_view> m_page_scroll; // one per page: independent scroll positions
@@ -266,7 +268,7 @@ namespace hb::client
 		bool m_dragging = false;
 		int m_drag_dx = 0;
 		int m_drag_dy = 0;
-		int m_close_state = 0;  // 0 normal, 1 hover, 2 pressed
+		int m_close_state = close_state_normal;
 		rect m_title_band{};    // draggable header band (the title plate hangs above the panel)
 		rect m_tab_band{};      // the bottom tabs' hit band (they hang below the panel like ornaments)
 		std::vector<std::unique_ptr<dialog>> m_pending_children;
@@ -314,10 +316,8 @@ namespace hb::client
 		std::function<bool()> m_can_close_when;
 	};
 
-	// A blocking modal confirmation: a message, Keep / Revert buttons, and a countdown that auto-fires the
-	// revert. Gates a risky display change - the change is applied first, then this asks the user to keep
-	// it, reverting automatically if they do nothing. on_keep / on_revert capture whatever they need (they
-	// take no arguments; the spawning dialog captures the live screen_context by reference).
+	// A blocking Keep / Revert modal for a risky display change already applied: a countdown auto-fires the
+	// revert. The callbacks take no arguments; the spawner captures what they need.
 	class confirm_dialog : public notification_dialog
 	{
 	public:
@@ -337,8 +337,21 @@ namespace hb::client
 #endif
 
 	private:
+		static constexpr int panel_width = 300;
+		static constexpr int panel_height = 150;
+		static constexpr int content_height = 100; // message + countdown + buttons; never scrolls
+
+		static constexpr int btn_w = 74; // kit_btn_l
+		static constexpr int btn_h = 17;
+		static constexpr int btn_gap = 12;
+		static constexpr int btn_bottom_margin = 4;
+
+		static constexpr int content_top_margin = 4;
+		static constexpr int line_row_gap = 2;      // extra spacing between wrapped message lines
+		static constexpr int countdown_top_gap = 4; // gap between the message block and the countdown line
+
 		std::string m_message;
-		double m_remaining;
+		double m_remaining = 0.0;
 		std::function<void()> m_on_keep;
 		std::function<void()> m_on_revert;
 		rect m_keep_rect{};
@@ -347,10 +360,8 @@ namespace hb::client
 		bool m_revert_hover = false;
 	};
 
-	// Owns and renders the dialog stack: z-order, tier separation, click-to-raise, drag capture, and
-	// hover-based wheel routing. Modal dialogs dim the screen and swallow all input. The HUD action bar
-	// lives between the two render passes (render_under_hud / render_over_hud) and the matching event
-	// phases, so it stays above normal dialogs but below modal ones.
+	// Owns and renders the dialog stack: z-order, tiers, click-to-raise, drag capture and hover wheel routing.
+	// Modals dim the screen and swallow all input; the HUD action bar draws between the two render passes.
 	class dialog_manager
 	{
 	public:
@@ -358,9 +369,8 @@ namespace hb::client
 
 		dialog_manager(); // constructs the owned broker with *this
 
-		// Registry: a dialog_id -> factory map is the single explicit gate. Only a registered id can be opened, so
-		// the set of available windows is fixed by what the owner registers up front. Re-registering replaces
-		// (debug log). Re-opening an open id mints a fresh instance at the front (today's semantics).
+		// Registry: only a registered id can be opened. Re-registering replaces (debug log); re-opening an open id
+		// mints a fresh instance at the front.
 		void register_dialog(dialog_id id, dialog_factory factory);
 		[[nodiscard]] bool is_registered(dialog_id id) const;
 		void open(dialog_id id);   // unregistered id => log::warning + no-op (recoverable, never throws)
@@ -378,16 +388,11 @@ namespace hb::client
 			return static_cast<T*>(find(id));
 		}
 		[[nodiscard]] bool has_modal() const;
-		// True when SOME open window currently owns the mouse wherever the cursor is - mid-drag, or with a
-		// popup open (dialog::is_capturing). The in-game screen asks before letting the HUD action bar
-		// pre-empt a press, so dragging a window across the bar is never interrupted by the bar underneath it.
+		// True when some window owns the mouse wherever the cursor is (mid-drag or popup open); the HUD bar asks
+		// before pre-empting a press, so dragging a window across it is never interrupted.
 		[[nodiscard]] bool any_capturing() const;
-		// The lowest logical y a window's TITLE BAND may come to rest at. The in-game screen sets it to the top
-		// of the action bar, and it exists because of the hit-test order: the bar is offered a press BEFORE the
-		// windows (it draws above them), so a window parked with its grip under the bar would have no grabbable
-		// chrome left at all - the user could drag it there and never drag it back. update() lifts any settled
-		// window back above the floor, which also repairs a placement restored from an older session.
-		// Default: no floor.
+		// The lowest logical y a window's title band may rest at (the action bar's top): the bar hit-tests first,
+		// so a grip parked under it could never be grabbed again. update() lifts windows back above it.
 		void set_drag_floor(int logical_y) { m_drag_floor = logical_y; }
 		[[nodiscard]] bool any_open() const { return !m_dialogs.empty(); }
 		// True when an open window covers the play field (the big map): the screen suppresses world clicks while
@@ -401,9 +406,8 @@ namespace hb::client
 		// mapping the cursor into that window's space. Returns true if a target consumed it. Used by the broker.
 		bool deliver_drop(const drag_payload& payload, screen_context& ctx);
 
-		// Whether the cursor (read from ctx, raw UI space) sits over ANY open window's panel. The world-drop
-		// seam consults this so a drag RELEASED over a window (e.g. a same-bag reposition the inventory refuses,
-		// which comes back "rejected") is not mistaken for a drop onto the world behind it.
+		// Whether the cursor sits over ANY open window, so the world-drop seam never mistakes a drag released
+		// over a window (e.g. a refused same-bag move) for a drop onto the world behind it.
 		[[nodiscard]] bool point_over_any_open_window(screen_context& ctx) const;
 
 		// Single entry point. Returns true when a dialog consumed the event. When a modal is up it consumes
@@ -417,13 +421,27 @@ namespace hb::client
 		void render_tooltip_overlay(renderer& target, screen_context& ctx);
 
 #ifdef DEF_CLAUDE_TESTING
-		// Agent-bridge widget discovery: every open window's controls, FRONT TO BACK in the order a click is
-		// hit-tested - modal-tier windows first, then normal-tier ones in z-order. So the reported list reads
-		// as "what a click would reach first" and a caller never has to reason about z-order separately.
+		// Every open window's controls, front to back in click hit-test order (modal tier first, then normal in
+		// z-order), so the list reads as "what a click would reach first".
 		[[nodiscard]] std::vector<agent_widget> agent_widgets(screen_context& ctx);
 #endif
 
 	private:
+		static constexpr int min_restored_visible = 48;          // keep at least this much of a restored window on-screen
+		static constexpr color modal_veil{0, 0, 0, 140};         // the modal dim, matching the overlay veil
+		static constexpr color world_block_veil{0, 0, 0, 120};   // dims the world behind a full-screen window (the big map)
+		// the sentinel m_drag_floor keeps until set_drag_floor installs one (the menus never do)
+		static constexpr int no_drag_floor = std::numeric_limits<int>::max();
+
+		// last on-screen position per dialog_id, captured on close and restored on the next open (the registry
+		// mints a fresh instance each open)
+		struct saved_placement
+		{
+			int x = 0;
+			int y = 0;
+			bool valid = false;
+		};
+
 		void install(std::unique_ptr<dialog> window); // the only mint path: wires the broker + brings to front
 		void prime(dialog& window, screen_context& ctx); // run on_open + restore the saved position, once
 		void raise(std::size_t index);
@@ -433,24 +451,24 @@ namespace hb::client
 		// the window is being dragged, so the snap lands on release rather than fighting the cursor.
 		void keep_grip_reachable(dialog& window, screen_context& ctx) const;
 
+		// handle_event's per-event-type routing, after the capturing window has had its turn
+		bool route_wheel(const event& incoming, screen_context& ctx, bool modal);
+		bool route_move(const event& incoming, screen_context& ctx, bool modal);
+		bool route_escape(const event& incoming, screen_context& ctx, bool modal);
+		bool route_to_top(const event& incoming, screen_context& ctx, bool modal); // keys + typed text
+		bool route_button(const event& incoming, screen_context& ctx, bool modal);
+
+		// One window drawn inside the renderer's scale scope: the window about its panel centre (at every scale,
+		// since the scope also snaps sliced chrome to whole window pixels), its cursor overlay about the cursor.
+		static void render_window_scaled(renderer& target, screen_context& ctx, dialog& window);
+		static void render_overlay_scaled(renderer& target, screen_context& ctx, dialog& window);
+
 		std::unordered_map<dialog_id, dialog_factory> m_factories;
 		std::vector<std::unique_ptr<dialog>> m_dialogs; // z-order: front of the screen = back of the vector
 		drag_broker m_broker;                           // constructed with *this in the ctor
-		// the live screen_context, refreshed at the top of every handle_event/update/render pass, so install()
-		// can call a freshly-minted dialog's on_open() (needs the UI width) without threading ctx through open().
+		// the live context, refreshed at the top of every pass so install() can run on_open without threading ctx
 		screen_context* m_ctx = nullptr;
-		// the floor set_drag_floor installs; the sentinel means "no floor", which is what a screen that never
-		// sets one (the menus) keeps.
-		static constexpr int no_drag_floor = std::numeric_limits<int>::max();
 		int m_drag_floor = no_drag_floor;
-		// last on-screen position per dialog_id, captured on close and restored on the next open, so a window
-		// reopens where the user left it (the registry mints a fresh instance each open).
-		struct saved_placement
-		{
-			int x = 0;
-			int y = 0;
-			bool valid = false;
-		};
 		std::unordered_map<dialog_id, saved_placement> m_last_placement;
 	};
 

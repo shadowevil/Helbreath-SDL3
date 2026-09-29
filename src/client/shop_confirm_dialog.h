@@ -11,9 +11,8 @@ namespace hb::client
 
 	struct screen_context;
 
-	// What a shop confirm shows: a title, a prompt, the item (box + name) or a subject_name in its place for an
-	// item-less subject (a spell - see .claude/design/plans/completed/magic-shop.md sect. 9), a gold price, and
-	// an optional "skip this dialog" checkbox (the sell path only; the buy-back path sets show_skip = false).
+	// What a shop confirm shows: a title, a prompt, the item (or a subject_name for an item-less subject, a spell -
+	// magic-shop.md sect. 9), a gold price, and the sell path's optional "skip this dialog" checkbox.
 	struct shop_confirm_spec
 	{
 		std::string title;
@@ -25,9 +24,8 @@ namespace hb::client
 		bool show_skip = false; // draw the "skip this dialog" checkbox
 	};
 
-	// A modal Yes/No confirm for the shop, modeled on drop_confirm_dialog: the prompt, the item box + name, the
-	// gold price wrapped in a box, an optional "skip this dialog" checkbox, and Yes / No buttons. The outcome
-	// (confirmed + the checkbox state) is delivered through the callback the spawning shop dialog wires in.
+	// The shop's modal Yes/No confirm (modeled on drop_confirm_dialog): prompt, item box + name, boxed price, the
+	// optional skip checkbox; the outcome goes to the callback the spawning dialog wires in.
 	class shop_confirm_dialog : public notification_dialog
 	{
 	public:
@@ -53,10 +51,13 @@ namespace hb::client
 		static constexpr int gap = 6;
 		static constexpr int price_pad = 4;
 		static constexpr int checkbox_h = 18;
+		static constexpr int checkbox_label_gap = 8; // between the checkbox art and its label
 		static constexpr int btn_w = 74; // kit_btn_l baked width
 		static constexpr int btn_h = 17;
 		static constexpr int btn_gap = 12;
 		static constexpr int content_w = 210;
+		static constexpr int item_box = 34;             // the square the item sprite is fitted into
+		static constexpr int placeholder_content_h = 150; // the height minted with, before on_open fits it
 
 		static constexpr color price_box_fill{24, 22, 20, 235};
 		static constexpr color price_box_border{116, 106, 88, 255};
@@ -64,7 +65,7 @@ namespace hb::client
 
 		shop_confirm_spec m_spec;
 		std::function<void(bool, bool)> m_on_result;
-		int m_content_h = 150; // fitted in on_open; drives page_content_height + the panel size
+		int m_content_h = placeholder_content_h; // fitted in on_open; drives page_content_height + the panel size
 
 		rect m_item_box{};
 		rect m_checkbox_rect{};

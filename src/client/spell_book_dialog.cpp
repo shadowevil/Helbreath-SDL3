@@ -3,9 +3,7 @@
 #include "asset_ids.h"   // ui_widgets frames (the dev kit buttons)
 #include "content_box.h" // draw_kit_button + the shared rounded tooltip chrome
 #include "content_cache.h"
-// study mode reuses the shop's own modal (Yes/No learn confirm) and price read-out (draw_gold_price /
-// gold_price_width); pulling both siblings in through the aggregate rather than listing them individually.
-#include "dialogs.h"
+#include "dialogs.h"     // study mode reuses the shop's confirm modal and gold price read-out
 #include "font.h"
 #include "font_cache.h"
 #include "graphics_settings.h" // effective_ui_scale - the density a dialog actually draws at
@@ -41,8 +39,7 @@ namespace hb::client
 		  m_effect_ids(std::move(effect_ids)),
 		  m_preview_spell_ids(std::move(preview_spell_ids))
 	{
-		// open on the LOWEST circle that actually holds a spell, so a book whose owner has only circle-8
-		// spells does not open on an empty page 0 and read as empty
+		// open on the LOWEST circle that holds a spell, so a book of circle-8 spells never opens on an empty page 0
 		int lowest = last_circle;
 		for (const spell_book_entry& entry : m_spells)
 		{
@@ -50,20 +47,14 @@ namespace hb::client
 		}
 		m_circle = m_spells.empty() ? first_circle : lowest;
 		rebuild_visible();
-		set_size(260, 340); // placeholder; on_open fits the panel to its content
-		center_in(640, 480);
+		set_size(placeholder_width, placeholder_height); // on_open fits the panel to its content
+		center_in(dialog_classic_view_width, dialog_view_height);
 	}
 
 	void spell_book_dialog::measure_metrics(screen_context& ctx)
 	{
-		// Measured ONCE, at open. font_cache reports metrics in LOGICAL units and a TrueType advance is
-		// exactly linear in the bake size, so the density these are measured at cannot move the answer -
-		// which is what lets the measure happen here instead of inside render.
-		//
-		// It still asks at the DIALOG density render will draw at, rather than at 1.0. The answer would be
-		// the same either way; the atlas would not. A measure at 1.0 bakes a second black_chancery atlas
-		// nothing ever draws from, which then sits in the lazy set until an eviction takes it - a pure cost
-		// for an identical number.
+		// measured at the density render draws at, not 1.0: the numbers match, but a 1.0 measure would bake a
+		// second black_chancery atlas nothing ever draws from
 		const float ui_scale = effective_ui_scale(ctx.graphics.ui_scale);
 		font& name_font = ctx.fonts.at(font_face::damage, name_face_height, ui_scale);
 		m_name_line = name_font.get_line_height();
@@ -71,31 +62,29 @@ namespace hb::client
 		m_circle_line = ctx.dialog_font_title.get_line_height();
 		m_row_height = row_pad_top + m_name_line + m_element_line + row_pad_bottom;
 
-		// STUDY MODE's auto-advance row: tall enough for the taller of the checkbox art and the label's own
-		// line, plus breathing room on both sides - measured once here rather than guessed as a literal, same
-		// as every other row height on this page (coding_standards.md sect. 14). Sized whether or not this book
-		// is studying: a normal book never lays the row out, but the constructor's shared spells vector means
-		// there is no separate "studying" measure pass to skip it from.
+		// study mode's auto-advance row: the taller of the checkbox art and the label line, plus padding; sized in
+		// every book, since a normal one simply never lays it out
 		const auto checkbox_frame = ctx.ui_widgets[ui_widgets::content_box].get_frame(ui_widgets::checkbox_box);
 		m_study_toggle_row_height =
 			std::max(static_cast<int>(checkbox_frame.logical_height()), m_element_line) + 2 * study_toggle_pad_y;
 
-		// The list wants name + gap + mana; the strip wants ten cells plus its side padding; and the TITLE wants
-		// a plate wide enough for its own text, because the plate stretches to the title rather than clipping it
-		// (content_box.h, dialog::title_content_width). The WIDEST of the three decides the panel, which is the
-		// "never wraps - the panel widens instead" rule as arithmetic. The title only ever wins while STUDYING:
-		// "Spells" asks for nothing, "Spells - studying with <teacher>" asks for a good deal more.
+		// the widest of the list, the ten-cell strip and the title plate decides the panel - "never wraps, the
+		// panel widens instead"; the title only wins while studying ("studying with <teacher>")
 		const int list_width = row_pad_x * 2 + name_column_width + column_gap + mana_column_width;
 		const int strip_width = strip_pad_x * 2 + circle_count * strip_min_cell;
 		m_content_width = std::max({list_width, strip_width, title_content_width(ctx)});
 	}
 
+	int spell_book_dialog::strip_height() const
+	{
+		return strip_separator_thickness + strip_pad_top + m_circle_line + strip_pad_bottom;
+	}
+
 	void spell_book_dialog::on_open(screen_context& ctx)
 	{
 		measure_metrics(ctx);
-		const int strip_height = 1 + strip_pad_top + m_circle_line + strip_pad_bottom;
-		set_content_size(m_content_width, visible_rows * m_row_height + strip_height, ctx);
-		center_in(ctx.target.ui_width(), view_height);
+		set_content_size(m_content_width, visible_rows * m_row_height + strip_height(), ctx);
+		center_in(ctx.target.ui_width(), dialog_view_height);
 	}
 
 	void spell_book_dialog::update(double step_seconds)
@@ -128,16 +117,13 @@ namespace hb::client
 	void spell_book_dialog::clear_selection()
 	{
 		m_selected_index = -1;
-		m_dev_selected_row[0] = -1;
-		m_dev_selected_row[1] = -1;
+		m_dev_selected_row.fill(-1);
 	}
 
 	std::optional<int> spell_book_dialog::next_learnable_circle(const std::vector<spell_book_entry>& spells,
 	                                                            int from)
 	{
-		// searches from + 1, from + 2, ... wrapping past last_circle back to first_circle, and stopping once it
-		// has looked at every circle once (circle_count steps) - see the callers for why this one scan serves
-		// both of them.
+		// from + 1, from + 2, ... wrapping past last_circle, looking at every circle once
 		for (int step = 1; step <= circle_count; ++step)
 		{
 			const int circle = first_circle + (from - first_circle + step) % circle_count;
@@ -155,8 +141,7 @@ namespace hb::client
 
 	void spell_book_dialog::set_spells(std::vector<spell_book_entry> spells, bool after_learn)
 	{
-		// carry the arm across by IDENTITY: a rebuilt list may hold a new row, or re-gate one, so the index
-		// that pointed at the armed spell before is not the index that points at it now
+		// carry the arm across by IDENTITY: the rebuilt list may add or re-gate rows, so the old index is stale
 		const std::string armed = m_selected_index >= 0 && m_selected_index < static_cast<int>(m_spells.size())
 		                              ? m_spells[static_cast<std::size_t>(m_selected_index)].id
 		                              : std::string{};
@@ -178,42 +163,34 @@ namespace hb::client
 		m_hover_seconds = 0.0;
 		rebuild_visible();
 
-		// AUTO-ADVANCE (magic-shop.md 5c.1, PM amendment 2026-09-15): only after a LEARN, only while studying,
-		// and only with the footer toggle on - a stat or gold refresh must never page the book out from under a
-		// player who is simply reading it. m_visible is already this circle's rows (rebuild_visible above), so
-		// the "does it still hold one" check is a scan of what is already on screen, not a second full pass.
+		// AUTO-ADVANCE (magic-shop.md 5c.1, PM amendment 2026-09-15): only after a LEARN, while studying, with the
+		// toggle on - a stat or gold refresh never pages the book out from under a reader
 		if (after_learn && m_studying && m_study_toggle.value())
 		{
 			const bool still_learnable = std::any_of(m_visible.begin(), m_visible.end(), [this](std::size_t index)
 			{ return m_spells[index].study == spell_study_state::learnable; });
 			if (!still_learnable)
 			{
+				// nothing learnable anywhere: stay where the learn left the book
 				if (const std::optional<int> next = next_learnable_circle(m_spells, m_circle); next.has_value())
 				{
 					m_circle = *next;
 					rebuild_visible();
 				}
-				// nothing anywhere left to learn: stay exactly where the learn left the book (the toggle's OFF
-				// behaviour, and sect. 5c.1's original line either way).
 			}
 		}
 	}
 
 	void spell_book_dialog::begin_study(std::string title, std::vector<spell_book_entry> rows, bool auto_advance)
 	{
-		// THE BOOK BECOMES A SHOP, AND A SHOP NEVER ARMS (magic-shop.md 5c.1): whatever was lit is dropped here as
-		// the screen drops its own arm, so a purchase click can never start a wind-up.
+		// a studying book is a shop and never arms (magic-shop.md 5c.1): drop whatever was lit
 		m_studying = true;
 		m_title = std::move(title);
 		m_spells = std::move(rows);
 		clear_selection();
 		m_study_toggle.set_value(auto_advance);
-		// OPEN WHERE THE PLAYER CAN ACT: the lowest circle holding a spell they can learn right now, so a
-		// character with every low circle known does not open on a page of rows it cannot buy. With nothing
-		// learnable anywhere, circle 0 - the start of the scale, not an arbitrary page. Searched from
-		// last_circle, so the wrap starts the scan at circle 0 and next_learnable_circle's "next" order (0, 1,
-		// 2, ...) is simply "the lowest circle with one anywhere" - the same helper the auto-advance toggle
-		// reuses rather than a second copy of this rule.
+		// open where the player can act: the lowest learnable circle (searched from last_circle, so the wrap
+		// starts at 0), else circle 0
 		m_circle = next_learnable_circle(m_spells, last_circle).value_or(first_circle);
 		rebuild_visible();
 	}
@@ -221,15 +198,12 @@ namespace hb::client
 	std::vector<std::string> spell_book_dialog::tab_labels() const
 	{
 #ifdef DEF_CLAUDE_TESTING
-		// the dev pages are HIDDEN while studying (magic-shop.md 5c.1): a studying book is a shop, and an effect
-		// browser under it would arm what the study forbids. The strip is built once at the first draw, which is
-		// why begin_study runs on a freshly minted book.
+		// the dev pages are HIDDEN while studying: an effect browser under a shop would arm what the study forbids
 		if (m_studying)
 		{
 			return {};
 		}
-		// dev-only tabs, and deliberately literal: they name a debug harness that never reaches a player, so
-		// they are not lang.json's business (a release build has neither page and shows no tab strip at all)
+		// dev-only tabs, deliberately literal: they name a debug harness no player sees, so not lang.json's business
 		return {"Spells", "Effects", "Magic"};
 #else
 		return {}; // one untabbed page: the book
@@ -298,7 +272,7 @@ namespace hb::client
 		{
 			font& body = ctx.dialog_font_regular;
 			const std::vector<std::string>& items = dev_page_items(page);
-			const int selected = m_dev_selected_row[page == magic_page ? 1 : 0];
+			const int selected = m_dev_selected_row[dev_slot(page)];
 			for (std::size_t i = 0; i < items.size(); ++i)
 			{
 				const int row_y = m_top_y + static_cast<int>(i) * dev_row_height;
@@ -345,11 +319,8 @@ namespace hb::client
 				continue; // scrolled out of the viewport
 			}
 			const spell_book_entry& entry = m_spells[m_visible[i]];
-			// A STUDYING BOOK DRAWS THE SHOP'S PRESENTATION ON EVERY ROW (magic-shop.md sect. 5) - the player's
-			// own known rows included. The study tail (the price, "Known" or "Not for sale", plus the
-			// requirement) takes the place of the mana and the lock reason, so a row that is already in the book
-			// says so instead of reading as one more thing to buy. A row is DIMMED when nothing can be done with
-			// it: known or not for sale while studying, locked in the normal book.
+			// while studying, the study tail replaces the mana and lock reason on EVERY row (magic-shop.md sect. 5).
+			// DIMMED = nothing to do with it: known or not for sale while studying, locked in the normal book.
 			const bool studying = m_studying;
 			const bool dimmed = studying ? (entry.study == spell_study_state::known ||
 			                                entry.study == spell_study_state::not_for_sale)
@@ -364,24 +335,19 @@ namespace hb::client
 				target.fill_rect(row, row_hover);
 			}
 
-			// THE NAME is server-authored content: resolved every render through the cache, falling back to
-			// the RAW internal name, so an un-localized book reads `blizzard` on purpose (.claude/design/decisions.md,
-			// "Localization splits by ORIGIN") and a live cache push re-localizes it on the next frame.
+			// the name is server content, resolved every render with the RAW internal name as the fallback
 			const std::string display_name =
 				strings.resolve(loc::ns_spell, entry.id, loc::field_name, entry.id);
 			const int name_y = row_y + row_pad_top;
 			name_font.draw_text(target, display_name, area.x + row_pad_x, name_y,
 			                    dimmed ? ui_colors::spell_disabled : ui_colors::panel_body);
 
-			// the mana cost, right-aligned on the name's own line, in the numeral face. A STUDYING book draws its
-			// study state here instead, on every row (render_study_tail): the book is a shop, and what a spell
-			// costs to CAST is not what the player is being asked to decide.
+			// the mana cost, right-aligned on the name's line in the numeral face (a studying book draws its state here)
 			if (!studying && entry.mana > 0)
 			{
 				const std::string cost = std::to_string(entry.mana);
 				const int cost_x = mana_right - mana_font.measure_text(cost);
-				// nudge the numerals onto the name's optical baseline: the two faces have different line
-				// heights, so aligning their TOPS would leave the cost floating above the name
+				// onto the name's optical baseline: the faces' line heights differ, so matching tops would float it
 				const int cost_y = name_y + std::max(0, m_name_line - mana_font.get_line_height()) / 2;
 				mana_font.draw_text(target, cost, cost_x, cost_y,
 				                    dimmed ? ui_colors::spell_disabled : ui_colors::gold_label);
@@ -399,10 +365,7 @@ namespace hb::client
 				                         : base;
 				element_font.draw_text(target, element, area.x + row_pad_x + element_indent, sub_y, ink);
 			}
-			// ...and the REASON it is locked, right-aligned on the same line. The row stays visible with its
-			// reason on it (4.17): losing the INT disables a spell, it never unlearns it. While STUDYING the
-			// requirement FIGURES say the same thing in the same place, and say it for every row, so the word
-			// would only be repeating them.
+			// ...and the lock REASON, right-aligned on that line (4.17); while studying the figures say it instead
 			if (!studying && dimmed)
 			{
 				const std::string reason = spell_text::lock_reason(entry.lock);
@@ -437,11 +400,8 @@ namespace hb::client
 	void spell_book_dialog::render_study_tail(renderer& target, screen_context& ctx, const spell_book_entry& entry,
 	                                          int right, int name_y, int sub_y) const
 	{
-		// THE NAME LINE'S END: the row's STUDY STATE, where the normal book's mana sits. A for-sale row shows its
-		// price through the shop's own read-out (draw_gold_price - the coin, the grouped figure, red when the
-		// player cannot pay), so a price reads the same in the book as on Marta's counter. The two states that
-		// are not a purchase say so in words in the same place: a spell already in the book, and one the shop
-		// lists but never sells.
+		// the name line's end: the price through the shop's own read-out (so it reads as on the counter), or the
+		// state in words for a spell already known or never sold
 		font& label = ctx.dialog_font_label;
 		const int label_y = name_y + std::max(0, m_name_line - label.get_line_height()) / 2; // onto the name's line
 		const bool dimmed = entry.study == spell_study_state::known ||
@@ -453,15 +413,12 @@ namespace hb::client
 		}
 		else
 		{
-			draw_gold_price(target, ctx, right - gold_price_width(ctx, entry.price), label_y, entry.price,
-			                !entry.gold_unmet);
+			gold_price::draw(target, ctx, right - gold_price::width(ctx, entry.price), label_y, entry.price,
+			                 !entry.gold_unmet);
 		}
 
-		// THE ELEMENT LINE'S END: the requirement, INT and then SPI where the spell has one - on EVERY row, so the
-		// page reads as one table rather than two. Each figure is its own run so an unmet one draws red ON ITS OWN
-		// (magic-shop.md sect. 5): the red is the answer to "why can I not buy this", and a row short on SPI alone
-		// must not accuse its INT. A dimmed row's met figures dim with it; an unmet one still reddens, because a
-		// spell already learned whose INT has since been spent elsewhere is exactly what a player needs told.
+		// the element line's end: INT then SPI on every row, each its own run so only an unmet figure reddens
+		// (magic-shop.md sect. 5) - on a dimmed known row too, where it says the spell can no longer be cast
 		const auto figure_ink = [dimmed](bool unmet)
 		{
 			return unmet    ? ui_colors::requirement_unmet
@@ -496,9 +453,8 @@ namespace hb::client
 
 	void spell_book_dialog::open_learn_confirm(const spell_book_entry& entry, screen_context& ctx)
 	{
-		// THE SHOP'S OWN CONFIRM, with a spell for its subject: the title, the prompt, the spell's name where an
-		// item's would sit, and the price in the shop's price box. Nothing is asked of the server until Yes
-		// (magic-shop.md sect. 4 - a spell cannot be sold back, and prices reach 45,000).
+		// the shop's own confirm with the spell for its subject; nothing reaches the server until Yes, since a
+		// spell cannot be sold back and prices reach 45,000 (magic-shop.md sect. 4)
 		namespace loc = hb::shared::game::localization;
 		shop_confirm_spec spec;
 		spec.title = std::string(lang::get("spellbook.study.confirm_title"));
@@ -506,8 +462,7 @@ namespace hb::client
 		spec.subject_name = ctx.content.localization().resolve(loc::ns_spell, entry.id, loc::field_name, entry.id);
 		spec.price = entry.price;
 		spec.show_skip = false;
-		// The confirm holds a COPY of the screen's callback and the spell id - never this book - because it is a
-		// window of its own and can outlive the book (a server end closes the book under an open confirm).
+		// the confirm holds a COPY of the callback and the spell id, never this book, which it can outlive
 		std::function<void(std::uint16_t)> learn = m_callbacks.on_learn_spell;
 		const std::uint16_t spell_id = entry.spell_id;
 		spawn(std::make_unique<shop_confirm_dialog>(std::move(spec),
@@ -526,7 +481,7 @@ namespace hb::client
 		if (page != book_page)
 		{
 			const std::vector<std::string>& items = dev_page_items(page);
-			const int slot = page == magic_page ? 1 : 0;
+			const std::size_t slot = dev_slot(page);
 			if (incoming.type == event_type::mouse_move)
 			{
 				m_dev_hover_row = -1;
@@ -546,8 +501,8 @@ namespace hb::client
 				const int row = (incoming.y - m_top_y) / dev_row_height;
 				if (row >= 0 && row < static_cast<int>(items.size()))
 				{
+					m_dev_selected_row.fill(-1);
 					m_dev_selected_row[slot] = row;
-					m_dev_selected_row[1 - slot] = -1;
 					m_selected_index = -1; // arming a dev row disarms the book (one thing casts per click)
 					ctx.audio.play_ui_click();
 					const std::string& id = items[static_cast<std::size_t>(row)];
@@ -555,8 +510,7 @@ namespace hb::client
 					{
 						if (m_callbacks.on_select_spell)
 						{
-							// spell_id 0: the dev Magic page lists spells.json DISPLAY entries, most of which no
-							// server spell exists for. It arms the visual and sends no cast request.
+							// spell_id 0: a spells.json DISPLAY entry, mostly with no server spell - visual only
 							m_callbacks.on_select_spell(spell_arm{id, 0});
 						}
 					}
@@ -575,19 +529,8 @@ namespace hb::client
 
 		if (incoming.type == event_type::mouse_wheel)
 		{
-			// THE WHEEL IS REGION-AWARE, and the base's own routing is what makes it so: the page scroll gets
-			// first refusal and takes the wheel ONLY when the cursor is over the list viewport AND the list
-			// overflows it (scroll_view::handle_event tests both). Everything else reaches here - the circle
-			// strip, which is a FOOTER band outside that viewport, and a list short enough to fit - and pages
-			// by CIRCLE, which stays the book's primary gesture. With eight rows on the page no circle in the
-			// catalogue overflows, so today the wheel pages circles wherever it is spun, exactly as before;
-			// the day a ninth spell lands in a circle, the wheel over its list scrolls it and the strip below
-			// still pages.
-			//
-			// Paging does NOT wrap: scrolling past 9 stays on 9 (4.25). A wrap would make the strip's two ends
-			// adjacent, and the strip's whole job is to be a scale with ends. One notch, one circle - and an
-			// event carrying several notches moves that many, so a fast flick pages as far as it was spun
-			// rather than one page per event.
+			// the base's scroll view already took the wheel if the list overflows under the cursor; everything
+			// else pages by CIRCLE, one per notch, never wrapping - the strip is a scale with ends (4.25)
 			set_circle(m_circle - incoming.wheel); // wheel up (+) = toward circle 0
 			return true;
 		}
@@ -598,8 +541,7 @@ namespace hb::client
 		}
 		if (incoming.type == event_type::mouse_button_up && incoming.button == mouse_button::left)
 		{
-			// a press that began on a numeral and released OFF the strip never reaches the footer handler, so
-			// the held state has to be dropped here or a numeral stays drawn pressed for good
+			// a numeral press released OFF the strip never reaches the footer handler, so drop the held state here
 			m_pressed_circle = -1;
 			return false;
 		}
@@ -614,9 +556,7 @@ namespace hb::client
 			const std::size_t index = m_visible[static_cast<std::size_t>(row)];
 			if (m_studying)
 			{
-				// THE BOOK IS A SHOP UNTIL THE STUDY ENDS (magic-shop.md 5c.1): nothing arms. A learnable row opens
-				// the confirm; a known row, a short one (the red figure is the answer) and a not-for-sale one are
-				// shown and inert.
+				// a studying book arms nothing: a learnable row opens the confirm, every other row is inert
 				if (m_spells[index].study == spell_study_state::learnable)
 				{
 					ctx.audio.play_ui_click();
@@ -629,8 +569,7 @@ namespace hb::client
 				return true; // shown, and refuses the click - the reason is already on the row
 			}
 			m_selected_index = static_cast<int>(index);
-			m_dev_selected_row[0] = -1;
-			m_dev_selected_row[1] = -1;
+			m_dev_selected_row.fill(-1);
 			ctx.audio.play_ui_click();
 			if (m_callbacks.on_select_spell)
 			{
@@ -652,7 +591,7 @@ namespace hb::client
 	void spell_book_dialog::layout_circle_cells(const rect& footer)
 	{
 		const int span = std::max(circle_count, footer.width - 2 * strip_pad_x);
-		const int top = footer.y + 1 + strip_pad_top;
+		const int top = footer.y + strip_separator_thickness + strip_pad_top;
 		for (int i = 0; i < circle_count; ++i)
 		{
 			// exact cell edges from the span, so rounding cannot leave a one-pixel gap between two cells or
@@ -691,16 +630,14 @@ namespace hb::client
 #else
 		static_cast<void>(page);
 #endif
-		const int strip_height = 1 + strip_pad_top + m_circle_line + strip_pad_bottom;
-		// STUDY MODE grows the footer by the auto-advance row, pinned above the strip (magic-shop.md 5c.1, PM
-		// amendment 2026-09-15). The normal book never lays this row out, so its height never changes for it.
-		return m_studying ? strip_height + m_study_toggle_row_height : strip_height;
+		// study mode grows the footer by the auto-advance row above the strip (magic-shop.md 5c.1)
+		return m_studying ? strip_height() + m_study_toggle_row_height : strip_height();
 	}
 
 	void spell_book_dialog::render_page_footer(renderer& target, int page, const rect& footer,
 	                                           screen_context& ctx)
 	{
-		target.fill_rect(rect{footer.x, footer.y, footer.width, 1}, strip_separator);
+		target.fill_rect(rect{footer.x, footer.y, footer.width, strip_separator_thickness}, strip_separator);
 #ifdef DEF_CLAUDE_TESTING
 		if (page != book_page)
 		{
@@ -725,8 +662,7 @@ namespace hb::client
 
 		if (m_studying)
 		{
-			// the auto-advance toggle draws its own label; the row needs no caller-drawn text beside it, unlike
-			// the sound page's bare ticks (settings_dialog), which sit next to a slider that already has one.
+			// the toggle draws its own label, unlike the sound page's bare ticks beside a labelled slider
 			layout_study_toggle(footer);
 			m_study_toggle.render(target, ctx.ui_widgets[ui_widgets::content_box], ctx.dialog_font_label,
 			                      lang::get("spellbook.study.auto_advance"));
@@ -783,29 +719,13 @@ namespace hb::client
 					continue;
 				}
 				ctx.audio.play_ui_click();
-				switch (which)
+				if (which == dev_button::clear)
 				{
-				case dev_button::clear:
 					dev_clear_clicked();
-					break;
-				case dev_button::blend_default:
-					m_blend = std::nullopt;
-					break;
-				case dev_button::blend_add:
-					m_blend = effect_player::blend_mode::additive;
-					break;
-				case dev_button::blend_alpha:
-					m_blend = effect_player::blend_mode::alpha;
-					break;
-				case dev_button::blend_none:
-					m_blend = effect_player::blend_mode::none;
-					break;
-				default:
-					break;
 				}
-				if (which != dev_button::clear && m_callbacks.on_set_blend)
+				else
 				{
-					m_callbacks.on_set_blend(m_blend);
+					dev_blend_clicked(which);
 				}
 				return true;
 			}
@@ -896,10 +816,8 @@ namespace hb::client
 	void spell_book_dialog::draw_row_tooltip(renderer& target, screen_context& ctx,
 	                                         const spell_book_entry& entry) const
 	{
-		// THE ITEM TOOLTIP'S DESIGN, not a lookalike (4.28): every colour, padding, radius and gap below comes
-		// from tooltip_style.h, which is the item tooltip's own set. Exactly one binding differs - the name
-		// pins to the calligraphic face - and the name/body ratio does not follow the item scales, because a
-		// face with no bold has to build its hierarchy out of size (tooltip_style.h, spell_*_scale).
+		// the ITEM tooltip's design (tooltip_style.h, 4.28), with the name pinned to the calligraphic face and
+		// the hierarchy built from size, since that face has no bold (spell_*_scale)
 		namespace ts = tooltip_style;
 		const float overlay_scale = target.active_ui_scale();
 		const ts::fonts faces = ts::bind_fonts(ctx, overlay_scale, font_face::damage, ts::spell_name_scale,
@@ -914,25 +832,23 @@ namespace hb::client
 		const std::string display_desc =
 			strings.resolve(loc::ns_spell, entry.id, loc::field_description, entry.description);
 
-		// LISTED: mana, element, required INT, required SPI (4.29). Each is a "Label: value" row from
-		// lang.json; an absent value returns "" and is simply not drawn - which is why the SPI row costs
-		// nothing on the spells that have no spirit gate, i.e. all of them but the resurrection line.
+		// LISTED: mana, element, required INT, required SPI (4.29), each a lang.json "Label: value" row; an
+		// absent value returns "" and is not drawn
 		const std::string mana_str = spell_text::mana_line(entry.mana);
 		const std::string element_str = spell_text::element_line(entry.element);
 		const std::string int_str = spell_text::required_int_line(entry.required_int);
 		const std::string spirit_str = spell_text::required_spirit_line(entry.required_spirit);
-		// A row in the NORMAL book reddens only the gate that LOCKED it (below), which is the one reason its grey
-		// states. A row at a TEACHER reddens each figure it falls short of, because that row draws every unmet
-		// figure red and the tooltip must say the same thing the row does.
+		// the normal book reddens only the gate that LOCKED the row; a studying row reddens every unmet figure,
+		// as the row itself does
 		const bool int_unmet =
 			m_studying ? entry.int_unmet : entry.lock == spell_text::spell_lock::insufficient_int;
 		const bool spirit_unmet =
 			m_studying ? entry.spirit_unmet : entry.lock == spell_text::spell_lock::insufficient_spirit;
 
 		// WOVEN: the description's named placeholders, resolved against what the client actually holds. The
-		// three listed values are always available; anything else rides on the row.
+		// listed values are always available; anything else rides on the row.
 		std::vector<spell_text::description_value> values;
-		values.reserve(entry.description_values.size() + 3);
+		values.reserve(entry.description_values.size() + woven_stat_count);
 		values.emplace_back("mana", std::to_string(entry.mana));
 		values.emplace_back("required_int", std::to_string(entry.required_int));
 		values.emplace_back("required_spirit", std::to_string(entry.required_spirit));
@@ -943,13 +859,8 @@ namespace hb::client
 		const std::vector<std::vector<spell_text::description_span>> lines =
 			spell_text::wrap_spans(spans, desc_wrap_width, spell_text::measure_with(body_font));
 
-		// STUDY MODE FOOTER: a last line naming what this row costs or says - the price, or "Known" / "Not for
-		// sale" - so a player deciding what to buy sees it in the tooltip without reading the row (the user's
-		// ask). Built from study_state_label and draw_gold_price, the SAME two calls the row's own tail draws
-		// with (render_study_tail), so a tooltip and its row can never disagree. The normal book never sets
-		// m_studying, so its tooltip carries no footer and is otherwise UNCHANGED. Drawn at the row's own
-		// (unscaled) label face rather than the tooltip's post-scaled faces, because draw_gold_price always
-		// draws at that face and the two would otherwise sit at different sizes on the same line.
+		// STUDY FOOTER: the price or the state word, from the same two calls the row tail uses so they agree; at
+		// the row's unscaled label face, because gold_price::draw always draws at that face
 		font& footer_font = ctx.dialog_font_label;
 		const std::string_view footer_label = m_studying ? study_state_label(entry) : std::string_view{};
 		const bool footer_priced = m_studying && footer_label.empty();
@@ -958,7 +869,7 @@ namespace hb::client
 		int footer_w = 0;
 		if (has_footer)
 		{
-			footer_w = footer_priced ? gold_price_width(ctx, entry.price) : footer_font.measure_text(footer_label);
+			footer_w = footer_priced ? gold_price::width(ctx, entry.price) : footer_font.measure_text(footer_label);
 		}
 
 		const bool has_name = !display_name.empty();
@@ -972,6 +883,7 @@ namespace hb::client
 		// the footer separates from whatever is above it with the same gap-rule-gap the description uses to
 		// separate from the stats; with nothing above (a bare footer) it needs no leading rule of its own
 		const bool footer_needs_rule = has_name || has_stats || has_desc;
+		const int divided_gap = 2 * ts::section_gap + tooltip_divider_thickness; // gap + divider + gap
 
 		const int name_h = ts::scaled_height(name_font, ts::spell_name_scale);
 		const int stat_h = ts::scaled_height(stat_font, ts::spell_stat_scale);
@@ -1007,20 +919,20 @@ namespace hb::client
 		}
 		if (has_desc)
 		{
-			box_h += 2 * ts::section_gap + 1 + static_cast<int>(lines.size()) * line_h; // gap + divider + gap
+			box_h += divided_gap + static_cast<int>(lines.size()) * line_h;
 		}
 		if (has_footer)
 		{
-			box_h += (footer_needs_rule ? 2 * ts::section_gap + 1 : 0) + footer_h; // gap + divider + gap, or bare
+			box_h += (footer_needs_rule ? divided_gap : 0) + footer_h; // a divided footer, or a bare one
 		}
 		box_h += ts::pad_y;
 		const int box_w = content_w + 2 * ts::pad_x;
 
-		// anchor near the cursor, clamped to the UI view - the bounds are the pre-image of the view under the
-		// active scale-about-cursor scope, the same helper the item tooltip places itself with
+		// anchor near the cursor, clamped to the view's pre-image under the scale-about-cursor scope (as the item
+		// tooltip does)
 		const overlay_bounds x_range =
 			cursor_overlay_bounds(overlay_scale, ctx.mouse_x, box_w, ctx.target.ui_width());
-		const overlay_bounds y_range = cursor_overlay_bounds(overlay_scale, ctx.mouse_y, box_h, view_height);
+		const overlay_bounds y_range = cursor_overlay_bounds(overlay_scale, ctx.mouse_y, box_h, dialog_view_height);
 		const int box_x = std::clamp(ctx.mouse_x + ts::cursor_offset, x_range.low, x_range.high);
 		const int box_y = std::clamp(ctx.mouse_y + ts::cursor_offset, y_range.low, y_range.high);
 
@@ -1029,6 +941,7 @@ namespace hb::client
 		stroke_rounded_rect(target, box, ts::corner_radius, ts::border_color);
 
 		const int text_x = box_x + ts::pad_x;
+		const int divider_w = box_w - 2 * ts::pad_x;
 		int y = box_y + ts::pad_y;
 		if (has_name)
 		{
@@ -1053,18 +966,15 @@ namespace hb::client
 			// the element row carries the element's own colour: it is the same palette the row line and the
 			// floating damage number draw from, so the tooltip cannot say a different element than the row
 			stat_row(element_str, ui_colors::element_color(entry.element));
-			// a requirement the player VIOLATES is what ui_colors::requirement_unmet already means. In the
-			// NORMAL book only the gate that actually locked the row reddens: with both unmet the lock names INT,
-			// and reddening the SPI row too would claim two reasons where the greyed row states one. While
-			// STUDYING both redden, because the row itself reddens both (render_study_tail).
+			// only the gates the row itself reddens redden here (int_unmet / spirit_unmet above)
 			stat_row(int_str, int_unmet ? ui_colors::requirement_unmet : ts::stat_color);
 			stat_row(spirit_str, spirit_unmet ? ui_colors::requirement_unmet : ts::stat_color);
 		}
 		if (has_desc)
 		{
 			y += ts::section_gap;
-			target.fill_rect(rect{text_x, y, box_w - 2 * ts::pad_x, 1}, ts::divider_color);
-			y += 1 + ts::section_gap;
+			target.fill_rect(rect{text_x, y, divider_w, tooltip_divider_thickness}, ts::divider_color);
+			y += tooltip_divider_thickness + ts::section_gap;
 			for (const std::vector<spell_text::description_span>& line : lines)
 			{
 				float x = static_cast<float>(text_x);
@@ -1083,12 +993,12 @@ namespace hb::client
 			if (footer_needs_rule)
 			{
 				y += ts::section_gap;
-				target.fill_rect(rect{text_x, y, box_w - 2 * ts::pad_x, 1}, ts::divider_color);
-				y += 1 + ts::section_gap;
+				target.fill_rect(rect{text_x, y, divider_w, tooltip_divider_thickness}, ts::divider_color);
+				y += tooltip_divider_thickness + ts::section_gap;
 			}
 			if (footer_priced)
 			{
-				draw_gold_price(target, ctx, text_x, y, entry.price, !entry.gold_unmet);
+				gold_price::draw(target, ctx, text_x, y, entry.price, !entry.gold_unmet);
 			}
 			else
 			{
@@ -1108,21 +1018,24 @@ namespace hb::client
 		return page == magic_page ? m_preview_spell_ids : m_effect_ids;
 	}
 
+	std::size_t spell_book_dialog::dev_slot(int page)
+	{
+		return page == magic_page ? dev_slot_magic : dev_slot_effects;
+	}
+
 	void spell_book_dialog::layout_dev_buttons(const rect& footer)
 	{
 		const int row1_y = footer.y + dev_footer_pad;
 		const int row2_y = row1_y + kit_btn_h + dev_btn_gap;
-		const int blend_span = 4 * kit_btn_w + 3 * dev_btn_gap;
+		const int blend_span = blend_button_count * kit_btn_w + (blend_button_count - 1) * dev_btn_gap;
 		const int blend_x0 = footer.x + (footer.width - blend_span) / 2;
 		const int stride = kit_btn_w + dev_btn_gap;
-		m_dev_button_rects[static_cast<int>(dev_button::blend_default)] =
-			rect{blend_x0, row1_y, kit_btn_w, kit_btn_h};
-		m_dev_button_rects[static_cast<int>(dev_button::blend_add)] =
-			rect{blend_x0 + stride, row1_y, kit_btn_w, kit_btn_h};
-		m_dev_button_rects[static_cast<int>(dev_button::blend_alpha)] =
-			rect{blend_x0 + 2 * stride, row1_y, kit_btn_w, kit_btn_h};
-		m_dev_button_rects[static_cast<int>(dev_button::blend_none)] =
-			rect{blend_x0 + 3 * stride, row1_y, kit_btn_w, kit_btn_h};
+		const int first_blend = static_cast<int>(dev_button::blend_default);
+		for (int i = 0; i < blend_button_count; ++i)
+		{
+			m_dev_button_rects[static_cast<std::size_t>(first_blend + i)] =
+				rect{blend_x0 + i * stride, row1_y, kit_btn_w, kit_btn_h};
+		}
 		m_dev_button_rects[static_cast<int>(dev_button::clear)] =
 			rect{footer.x + (footer.width - kit_btn_w) / 2, row2_y, kit_btn_w, kit_btn_h};
 	}
@@ -1132,7 +1045,8 @@ namespace hb::client
 		switch (which)
 		{
 		case dev_button::clear:
-			return m_selected_index >= 0 || m_dev_selected_row[0] >= 0 || m_dev_selected_row[1] >= 0;
+			return m_selected_index >= 0 || m_dev_selected_row[dev_slot_effects] >= 0 ||
+			       m_dev_selected_row[dev_slot_magic] >= 0;
 		case dev_button::blend_default:
 			return !m_blend.has_value();
 		case dev_button::blend_add:
@@ -1155,6 +1069,48 @@ namespace hb::client
 		}
 	}
 
+	void spell_book_dialog::dev_blend_clicked(dev_button which)
+	{
+		switch (which)
+		{
+		case dev_button::blend_default:
+			m_blend = std::nullopt;
+			break;
+		case dev_button::blend_add:
+			m_blend = effect_player::blend_mode::additive;
+			break;
+		case dev_button::blend_alpha:
+			m_blend = effect_player::blend_mode::alpha;
+			break;
+		case dev_button::blend_none:
+			m_blend = effect_player::blend_mode::none;
+			break;
+		default:
+			break;
+		}
+		if (m_callbacks.on_set_blend)
+		{
+			m_callbacks.on_set_blend(m_blend);
+		}
+	}
+
+	std::string spell_book_dialog::agent_short_of_figures(const spell_book_entry& entry)
+	{
+		std::string figures;
+		const auto note = [&figures](bool unmet, std::string_view name)
+		{
+			if (unmet)
+			{
+				figures += figures.empty() ? "" : "+";
+				figures += name;
+			}
+		};
+		note(entry.int_unmet, "int");
+		note(entry.spirit_unmet, "spirit");
+		note(entry.gold_unmet, "gold");
+		return figures;
+	}
+
 	std::string spell_book_dialog::agent_study_state(const spell_book_entry& entry)
 	{
 		switch (entry.study)
@@ -1164,21 +1120,7 @@ namespace hb::client
 		case spell_study_state::not_for_sale:
 			return "not_for_sale";
 		case spell_study_state::short_of:
-		{
-			std::string figures;
-			const auto note = [&figures](bool unmet, std::string_view name)
-			{
-				if (unmet)
-				{
-					figures += figures.empty() ? "" : "+";
-					figures += name;
-				}
-			};
-			note(entry.int_unmet, "int");
-			note(entry.spirit_unmet, "spirit");
-			note(entry.gold_unmet, "gold");
-			return "short_of:" + figures;
-		}
+			return "short_of:" + agent_short_of_figures(entry);
 		case spell_study_state::known:
 		default:
 			return "known";
@@ -1188,19 +1130,16 @@ namespace hb::client
 	void spell_book_dialog::agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx)
 	{
 		const int page = active_page();
-		// the footer band is laid out by RENDER, not by layout_page, so a window asked about before its first
-		// draw would report a row of empty rects. Rebuild it from the base's own band (dialog::agent_footer_rect
-		// is that computation, kept beside render's) exactly as render does.
+		// the footer is laid out by RENDER, so rebuild it from the base's own band (agent_footer_rect) for a
+		// window asked about before its first draw
 		const rect footer = agent_footer_rect(ctx);
 		if (page != book_page)
 		{
 			layout_dev_buttons(footer);
-			// the dev lists: rows are named by the EFFECT or SPELL id they arm, not by row number - an id is
-			// stable across a re-ordered or grown catalog, a row index across neither. Only the rows inside
-			// the viewport are reported, the same clip the render draws through.
+			// dev rows are named by the id they arm (stable across a re-ordered catalog), clipped to the viewport
 			const std::vector<std::string>& items = dev_page_items(page);
 			const std::string_view row_prefix = page == magic_page ? "spell_" : "effect_";
-			const int selected = m_dev_selected_row[page == magic_page ? 1 : 0];
+			const int selected = m_dev_selected_row[dev_slot(page)];
 			for (std::size_t i = 0; i < items.size(); ++i)
 			{
 				const int row_y = m_top_y + static_cast<int>(i) * dev_row_height;
@@ -1212,13 +1151,11 @@ namespace hb::client
 				                 rect{m_area.x, row_y, m_area.width, dev_row_height},
 				                 std::string(checkbox_value(static_cast<int>(i) == selected)));
 			}
-			const std::array<std::string_view, 5> dev_ids{"clear", "blend_default", "blend_add", "blend_alpha",
-			                                              "blend_none"};
 			const bool blend_allowed = page != magic_page;
 			for (int i = 0; i < static_cast<int>(dev_button_labels.size()); ++i)
 			{
 				const bool is_clear = static_cast<dev_button>(i) == dev_button::clear;
-				add_widget_value(out, std::string(dev_ids[i]), widget_kind::button, dev_button_labels[i],
+				add_widget_value(out, std::string(dev_button_ids[i]), widget_kind::button, dev_button_labels[i],
 				                 m_dev_button_rects[i],
 				                 std::string(checkbox_value(dev_button_is_lit(static_cast<dev_button>(i)))),
 				                 is_clear || blend_allowed);
@@ -1251,11 +1188,8 @@ namespace hb::client
 			const spell_book_entry& entry = m_spells[m_visible[i]];
 			if (m_studying)
 			{
-				// STUDY ROWS (magic-shop.md 5c.1): `study_<internal name>`, every row of the page, known ones too.
-				// The value is the row's STATE - known / learnable / not_for_sale, or short_of with the figures it
-				// falls short of (short_of:int+gold) - so a script can assert the red figures without a screenshot.
-				// Enabled only where a click does something: a learnable row, which opens the confirm whose buttons
-				// report as shop_confirm.yes / shop_confirm.no.
+				// study rows are `study_<internal name>`, valued with their state, enabled only where a click acts
+				// (a learnable row opens the confirm, reported as shop_confirm.yes / .no)
 				std::string state = agent_study_state(entry);
 				add_widget_value(out, "study_" + entry.id, widget_kind::list_item,
 				                 strings.resolve(loc::ns_spell, entry.id, loc::field_name, entry.id),

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "attribute_labels.h" // attribute_count - the seven primary attributes
 #include "dialog.h"
 #include "inventory_panel.h"  // panel_item
 #include "item_drop_target.h" // the doll/equip box accepts a bag item dropped on it (-> equip)
@@ -10,6 +11,7 @@
 #include "shared/game/appearance.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <span>
@@ -20,11 +22,8 @@
 namespace hb::client
 {
 
-	// The in-game Character window, built on the dialog system (ornate header straddles above the panel; the
-	// bottom Character tab is placed by the chrome). Its single page lays out, top to bottom: a banner (name +
-	// citizenship + map/coords), the equipment paper-doll inside a bounding box with the 11 equip slots at its
-	// far edges, and a stats box of TWO columns - each a WoW-style category dropdown over an independently
-	// scrolling content area that fills the column. The owner feeds it the live look + items and the unequip cb.
+	// The in-game Character window: a banner (name, citizenship, map/coords), the equipment paper-doll with its
+	// 11 equip slots, and two stat columns - each a category dropdown over its own scroll area.
 	class character_sheet_dialog : public closable_dialog, public item_drop_target
 	{
 	public:
@@ -52,9 +51,8 @@ namespace hb::client
 			m_char_y = y;
 			m_has_location = true;
 		}
-		// the live stat values shown in the "stats at a glance" columns - real data fed by the owner: level,
-		// experience (into the level / what the next needs), the HP / MP / SP pools, the seven attributes, and the
-		// combat-scaling inputs the Combat column derives Defense + Damage from (see all_categories/compute_combat).
+		// The live values the stat columns show, fed by the owner: level, experience, the pools, the attributes
+		// and the combat-scaling inputs the Combat column derives Defense + Damage from (compute_combat).
 		struct sheet_stats
 		{
 			int level = 1;
@@ -63,41 +61,32 @@ namespace hb::client
 			int hp = 0, max_hp = 0;
 			int mp = 0, max_mp = 0;
 			int sp = 0, max_sp = 0;
-			// the seven primary attributes in canonical order (str, vit, dex, int, mag, spi, agi) and the pool of
-			// level-up points not yet spent. Fed by the owner from the authoritative world-enter / stats-updated data.
-			std::array<int, 7> attributes{};
+			// the seven primary attributes in canonical order and the unspent level-up points, from the
+			// authoritative world-enter / stats-updated data
+			std::array<int, attribute_count> attributes{};
 			int unspent_points = 0;
-			// combat-scaling inputs (server config, streamed at world-enter) the Combat column needs to show the
-			// player's potential Damage range. stat_base/stat_cap bound the STR ramp; hand_damage_* is the bare-hand
-			// range used when no weapon is worn; str_damage_bonus_bp is the STR bonus at max STR in basis points
-			// (1000 = +100%). The equipped weapon's range + total worn-armor defense come from the items themselves.
+			// combat-scaling server config streamed at world-enter (these defaults hold until it lands): the STR
+			// ramp bounds, the bare-hand range and the STR bonus at max STR in basis points (1000 = +100%)
 			int stat_base = 10;
 			int stat_cap = 200;
 			int hand_damage_min = 1;
 			int hand_damage_max = 5;
 			int str_damage_bonus_bp = 1000;
-			// attack pacing + percentage-defense config (streamed at world-enter): attack_swing_ms is one full swing
-			// (drives Attack Speed + DPS); defense_k / defense_cap_pct drive the Damage Reduction % (the same formula
-			// the server uses: reduction = min(cap, defense / (defense + k))).
+			// one full swing (Attack Speed + DPS) and the server's defense formula:
+			// reduction = min(cap, defense / (defense + k))
 			int attack_swing_ms = 600;
 			int defense_k = 60;
 			int defense_cap_pct = 80;
-			// FLAT DEFENCE FROM ACTIVE STATUSES, summed by the owner from the local player's status set through
-			// the content cache (status_effect_cache_row::defense_bonus). It is in the SAME unit as items.defense
-			// and the server adds it the same way, so the sheet folds it into the Defense total and into the
-			// Damage Reduction the total drives - a shield the sheet does not count is a sheet that lies, which
-			// is why the number rides on the cache row at all (.claude/design/plans/spells.md 4.39/4.41).
-			// It is shown SEPARATELY as well as folded in, so the player can see where the extra came from and
-			// notice when it drops off. 0 = nothing active, and the sheet reads exactly as it did before.
+			// flat defence from active statuses (status_effect_cache_row::defense_bonus, spells.md 4.39/4.41), in
+			// the items.defense unit: folded into Defense and shown separately. 0 = nothing active.
 			int status_defense_bonus = 0;
 		};
 		void set_stats(const sheet_stats& stats) { m_stats = stats; }
 		// opens the Level-Up allocate dialog. The owner (in_game_screen) wires this - it owns the connection the
 		// allocate batch is sent on and the dialog manager the allocate window lives in.
 		void set_level_up_handler(std::function<void()> handler) { m_on_level_up = std::move(handler); }
-		// the two stat-column categories to show initially (dropdown indices). The dialog is recreated each open, so
-		// the owner persists the player's last choice and feeds it here; the change handler reports every switch back
-		// so it survives the next open (fixes the "dropdown resets on close/open" bug).
+		// The two columns' starting categories (dropdown indices). The dialog is re-minted each open, so the owner
+		// persists the choice, and the change handler reports every switch back.
 		void set_selected_categories(int left, int right)
 		{
 			m_initial_cat_left = left;
@@ -109,7 +98,7 @@ namespace hb::client
 		}
 
 	protected:
-		[[nodiscard]] int header_kind() const override { return 1; } // the ornate banner header
+		[[nodiscard]] int header_kind() const override { return header_banner; }
 		[[nodiscard]] std::vector<std::string> tab_labels() const override;
 		[[nodiscard]] int page_content_height(int page) const override;
 		// a fixed footer band carrying the Level-Up button (opens the allocate dialog); always present so it
@@ -127,16 +116,14 @@ namespace hb::client
 		bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
 		void update(double step_seconds) override;
 		[[nodiscard]] item_drop_target* as_drop_target() override { return this; } // accepts a bag item -> equip
-		void clear_hover() override { m_hover_slot = -1; m_hover_worn_guid = 0; } // occluded: drop slot + doll hover
+		void clear_hover() override
+		{
+			m_hover_slot = -1; // occluded: drop the slot + doll hover
+			m_hover_worn_guid = 0;
+		}
 		void cancel_drag() override; // a modal stole focus / the sheet closed mid-drag: just drop the grab
 
 	private:
-		// --- doll draw order + combat math (compute_combat / all_categories / draw_doll) ------------------
-		// back-to-front draw order for an equipped overlay on the doll: leggings, shirt, feet, chest armor,
-		// helm, then the cape OVER the armor (its body-shaped cutout lets the armor show through), then the
-		// hands. Accessories with no doll overlay never draw, so their order is moot.
-		[[nodiscard]] static int equip_layer_order(int equip_position);
-
 		struct stat_row
 		{
 			std::string_view label;
@@ -160,49 +147,7 @@ namespace hb::client
 			double attack_speed = 0.0;    // full swings per second (1000 / attack_swing_ms)
 			double dps = 0.0;             // average damage x attack_speed
 		};
-		// mirrors handle_attack's roll: total = round(roll * (1 + str_frac)), str_frac ramping 0..(bonus_bp/1000)
-		// linearly across stat_base..stat_cap; defense reduction mirrors the same percentage-defense formula.
-		[[nodiscard]] static combat_derived compute_combat(const sheet_stats& s, std::span<const panel_item> items);
-		// the selectable stat categories, built from the live values the client has: Attributes and Vitals read
-		// straight off the streamed stats; Combat derives Defense + potential Damage from the worn items.
-		[[nodiscard]] static std::vector<stat_category> all_categories(const sheet_stats& s,
-		                                                               std::span<const panel_item> items);
-		[[nodiscard]] static int category_content_height(const stat_category& cat);
-		static void draw_stat_line(renderer& target, font& f, int left_x, int right_x, int y, std::string_view label,
-		                           std::string_view value);
-		// the display name of an EMPTY equip slot (what goes there), shown as a hover tooltip - the shared
-		// item.equip.* labels (Head, Body, Cape, One-Handed, ...), keyed by equip_position.
-		[[nodiscard]] static std::string_view slot_lang_id(int equip_position);
-		// a small one-line tooltip box at the cursor (an empty-slot label), like the item tooltip. Kept on-screen
-		// by flipping to the other side of the cursor near the right/bottom edges.
-		static void draw_label_tooltip(renderer& target, screen_context& ctx, std::string_view text);
-		// the Level-Up button rect, anchored bottom-right of the footer band
-		[[nodiscard]] static rect level_up_button_rect(const rect& footer);
 
-		// --- shared layout/color constants (used across draw_banner / draw_slot / place_slots / layout_page /
-		// draw_stat_column / render_contents / the footer) ------------------------------------------------
-		static constexpr int slot_size = 28; // square equip slot (uniform, no caption)
-		static constexpr int box_inset = 5;  // inner padding inside a bordered box
-		static constexpr color box_border{96, 88, 74, 255};
-		static constexpr color status_shadow{16, 16, 18, 255};
-		static constexpr int stat_row_h = 15;
-		static constexpr int level_up_btn_w = 73; // kit_btn_l baked size (was a stale 74x17; the current bake is 73x19)
-		static constexpr int level_up_btn_h = 19;
-		static constexpr int footer_pad = 3; // tightened band around the Level-Up button
-
-		void ensure_doll(screen_context& ctx);
-		// item drag SOURCE: a worn item grabbed off an equip slot or the paper-doll figure starts a brokered drag;
-		// dropped on the bag the item unequips. The sheet never mutates m_items during the drag (the server is
-		// authoritative) - the item stays drawn in its slot/doll until the resnapshot removes it.
-		[[nodiscard]] std::uint64_t worn_item_at(int local_x, int local_y, screen_context& ctx) const; // slot OR doll
-		[[nodiscard]] std::uint64_t doll_item_at(int local_x, int local_y, screen_context& ctx) const; // doll overlays
-		// The on-doll draw origin of an equipped piece (sprite::draw adds the frame pivot on top), or -1 in the
-		// return if the item is not a drawable overlay. Shared by draw_doll + doll_item_at so the equip placement
-		// math (the filter + the anchor offset) lives in exactly one place.
-		[[nodiscard]] int equip_overlay_pos(const panel_item& item, int sex, int anchor_x, int anchor_y, int& draw_x,
-		                                    int& draw_y) const;
-		void begin_equip_drag(std::uint64_t guid, screen_context& ctx); // promote an armed press to a brokered drag
-		void ensure_stats_init(); // set the two category dropdowns' option lists once
 		struct doll_metrics
 		{
 			int base_x = 0, base_y = 0, left = 0, top = 0, width = 0, height = 0;
@@ -217,15 +162,144 @@ namespace hb::client
 			int order = 0;
 			std::uint64_t guid = 0;
 		};
-		doll_metrics draw_doll(renderer& target, screen_context& ctx, int anchor_x, int anchor_y);
-		[[nodiscard]] const panel_item* equipped_in(int equip_position) const;
-		// the equip slots' left/right column counts (place_slots lays them out; layout_page uses the total to
-		// find where the two weapon slots start in m_slot_rects).
+		struct slot_rect
+		{
+			rect area{};
+			int equip_position = 0;
+			bool weapon = false;
+		};
+
+		// --- the panel ---
+		static constexpr int panel_width = 335; // 25% wider than the original 268 so the stat columns breathe
+		static constexpr int panel_height = 392;
+
+		// --- doll draw layers, back to front (equip_layer_order); the cape draws OVER the armour, its cutout
+		// letting the figure show through ---
+		static constexpr int layer_leggings = 1;
+		static constexpr int layer_shirt = 2;
+		static constexpr int layer_feet = 3;
+		static constexpr int layer_chest_armor = 4;
+		static constexpr int layer_helm = 5;
+		static constexpr int layer_cape = 6;
+		static constexpr int layer_main_hand = 7;
+		static constexpr int layer_off_hand = 8;
+		static constexpr int layer_undrawn = layer_chest_armor; // an accessory with no doll overlay: the order is moot
+
+		// the doll's sprite_collection slots, and the sex code that picks the female doll
+		static constexpr std::size_t doll_body = 0;
+		static constexpr std::size_t doll_underwear = 1;
+		static constexpr std::size_t doll_hair = 2;
+		static constexpr int sex_female = 1;
+
+		// --- the combat math's unit conversions ---
+		static constexpr double basis_points_per_unit = 1000.0;
+		static constexpr double percent_per_unit = 100.0;
+		static constexpr double ms_per_second = 1000.0;
+
+		// --- shared layout/color constants (draw_slot, place_slots, layout_page, the stat columns, the footer) ---
+		static constexpr int slot_size = 28; // square equip slot (uniform, no caption)
+		static constexpr int slot_row_gap = 2; // between two slots in a column
+		static constexpr int box_inset = 5;  // inner padding inside a bordered box
+		static constexpr int box_margin = 2; // the equipment + stats boxes, in from the content edges
+		static constexpr int box_gap = 4;    // between the equipment box and the stats box
+		static constexpr color box_border{96, 88, 74, 255};
+		static constexpr color box_fill{18, 17, 15, 90};
+		static constexpr color status_shadow{16, 16, 18, 255};
+		static constexpr int stat_row_h = 15;
+		static constexpr int level_up_btn_w = 73; // kit_btn_l baked size (was a stale 74x17; the current bake is 73x19)
+		static constexpr int level_up_btn_h = 19;
+		static constexpr int footer_pad = 3; // tightened band around the Level-Up button
+		static constexpr color footer_separator{90, 78, 60, 180};
+
+		// --- the equip slots: left / right columns, then the two weapon slots below ---
 		static constexpr int equip_left_col_count = 5;
 		static constexpr int equip_right_col_count = 4;
+		static constexpr int weapon_slot_count = 2;
+		static constexpr int equip_slot_count = equip_left_col_count + equip_right_col_count + weapon_slot_count;
+		static constexpr int weapon_row_gap = 3;  // between the doll's feet (or the accessory column) and the weapons
+		static constexpr int weapon_slot_gap = 8; // between the two weapon slots
+		static constexpr color slot_fill{24, 22, 20, 235};
+		static constexpr color slot_border{116, 106, 88, 255};
+		static constexpr color weapon_slot_border{150, 120, 84, 255};
+		static constexpr color slot_hover_overlay{255, 240, 210, 55}; // a faint warm wash over the hovered slot
+		// an oversized icon is scaled toward a touch over the slot size (only a thin margin trimmed), never below half
+		static constexpr double slot_fit_factor = 1.15;
+		static constexpr double slot_min_icon_scale = 0.5;
+		static constexpr int doll_hit_margin = 2; // matches the inventory's slight grab margin
+		static constexpr int drag_start_threshold = 4; // px a press must travel before it becomes a drag
+
+		// --- the banner ---
+		static constexpr int banner_pad_x = 8;
+		static constexpr int banner_top = 4;
+		static constexpr int banner_to_equip_gap = 6; // below the banner's second line, to the equipment box
+		static constexpr color banner_name_color{238, 224, 188, 255};
+		static constexpr color banner_subtitle_color{176, 166, 146, 255};
+		static constexpr color banner_location_color{158, 168, 150, 255};
+
+		// --- the two stat columns ---
+		static constexpr int stats_pad = 6;
+		static constexpr int stats_col_gap = 8;
+		static constexpr int stats_dropdown_h = 18;
+		static constexpr int stats_row_gap = 4;         // between a column's dropdown and its content
+		static constexpr int stats_viewport_inset = 2;  // the scroll viewport, in from the column's box
+		static constexpr int stat_column_pad_x = 6;
+		static constexpr int stat_column_top_pad = 3;
+		static constexpr int stat_column_bottom_pad = 8; // extra scroll height below the last row
+		static constexpr color stat_box_fill{28, 26, 23, 235};
+		static constexpr color stat_label_color{188, 180, 160, 255};
+		static constexpr color stat_value_color{238, 234, 224, 255};
+
+		// --- the empty-slot label tooltip ---
+		static constexpr int label_tooltip_pad = 5;       // inner padding around the single text line
+		static constexpr int label_tooltip_offset_x = 14; // offset from the cursor so the pointer never covers the text
+		static constexpr int label_tooltip_offset_y = 18;
+		static constexpr int label_tooltip_flip_gap = 6;  // the gap kept when the box flips to the other side of the cursor
+		static constexpr color tooltip_fill{18, 16, 15, 235};
+		static constexpr color tooltip_border{120, 108, 88, 255};
+		static constexpr color tooltip_text{206, 198, 180, 255};
+
+		// --- the Level-Up button's breathe while points are unspent (~1.7s period) ---
+		static constexpr double pulse_speed = 3.6; // rad/s
+		static constexpr double level_up_glow_peak_alpha = 130.0;
+		static constexpr color level_up_glow{255, 232, 168, 0}; // the additive tint; its alpha rides the pulse
+
+		// --- doll draw order + combat math (compute_combat / all_categories / draw_doll) ---
+		// back-to-front layer of an equipped overlay on the doll (the layer_* constants above)
+		[[nodiscard]] static int equip_layer_order(int equip_position);
+		// mirrors the server's attack roll: total = round(roll * (1 + str_frac)), str_frac ramping 0..bonus across
+		// stat_base..stat_cap; the defense reduction uses the same percentage formula
+		[[nodiscard]] static combat_derived compute_combat(const sheet_stats& s, std::span<const panel_item> items);
+		// the selectable stat categories, built from the live values the client has: Attributes and Vitals read
+		// straight off the streamed stats; Combat derives Defense + potential Damage from the worn items.
+		[[nodiscard]] static std::vector<stat_category> all_categories(const sheet_stats& s,
+		                                                               std::span<const panel_item> items);
+		[[nodiscard]] static int category_content_height(const stat_category& cat);
+		static void draw_stat_line(renderer& target, font& f, int left_x, int right_x, int y, std::string_view label,
+		                           std::string_view value);
+		// the lang id naming an EMPTY equip slot (Head, Body, Cape, ...), keyed by equip_position
+		[[nodiscard]] static std::string_view slot_lang_id(int equip_position);
+		// a small one-line tooltip at the cursor (an empty slot's label), flipped to the cursor's other side near
+		// the right/bottom edges
+		static void draw_label_tooltip(renderer& target, screen_context& ctx, std::string_view text);
+		// the Level-Up button rect, anchored bottom-right of the footer band
+		[[nodiscard]] static rect level_up_button_rect(const rect& footer);
+
+		void ensure_doll(screen_context& ctx);
+		// item drag SOURCE: a worn item grabbed off a slot or the doll starts a brokered drag (dropped on the bag it
+		// unequips); m_items never changes during it - the server's resnapshot does that
+		[[nodiscard]] std::uint64_t worn_item_at(int local_x, int local_y, screen_context& ctx) const; // slot OR doll
+		[[nodiscard]] std::uint64_t doll_item_at(int local_x, int local_y, screen_context& ctx) const; // doll overlays
+		// An equipped piece's on-doll draw origin, returning its frame or -1 if it has no overlay; draw_doll and
+		// doll_item_at share it so the placement math lives in one place.
+		[[nodiscard]] int equip_overlay_pos(const panel_item& item, int sex, int anchor_x, int anchor_y, int& draw_x,
+		                                    int& draw_y) const;
+		void begin_equip_drag(std::uint64_t guid, screen_context& ctx); // promote an armed press to a brokered drag
+		void ensure_stats_init(); // set the two category dropdowns' option lists once
+		doll_metrics draw_doll(renderer& target, screen_context& ctx, int anchor_x, int anchor_y);
+		[[nodiscard]] const panel_item* equipped_in(int equip_position) const;
 		void place_slots(const rect& box, const doll_metrics& dm);
 
-		void draw_banner(renderer& target, screen_context& ctx, const rect& area, int& content_top);
+		void draw_banner(renderer& target, screen_context& ctx, const rect& area);
 		void draw_slot(renderer& target, screen_context& ctx, const rect& cell, int equip_position, bool weapon);
 		// draws the selected category's stat rows inside a column's scroll view
 		void draw_stat_column(renderer& target, screen_context& ctx, scroll_view& scroll, const rect& content_box,
@@ -233,9 +307,8 @@ namespace hb::client
 
 		sprite_collection m_doll; // equip_doll_{male,female}.pak (body / underwear / hair masks)
 		int m_doll_sex = -1;
-		// pixel-perfect masks for the equip-atlas frames, so a click on the doll figure resolves to the piece whose
-		// OPAQUE art is under the cursor (the cape's body-cutout hole passes clicks through to the armor beneath),
-		// not just the front-most bounding box. Lazily loaded; mutable so the const hit-test can prime it.
+		// pixel masks for the equip-atlas frames, so a click resolves to the piece whose OPAQUE art is under it (the
+		// cape's cutout passes clicks through); lazily loaded, mutable so the const hit-test can prime it
 		mutable item_hitmask m_equip_masks;
 
 		hb::shared::game::appearance m_look{};
@@ -268,16 +341,9 @@ namespace hb::client
 		int m_drag_press_x = 0;
 		int m_drag_press_y = 0;
 
-		struct slot_rect
-		{
-			rect area;
-			int equip_position = 0;
-			bool weapon = false;
-		};
-		std::array<slot_rect, 11> m_slot_rects{};
+		std::array<slot_rect, equip_slot_count> m_slot_rects{};
 
 		// geometry computed in layout_page (the render + event passes share it so hit rects match the art)
-		int m_content_top = 0;
 		int m_doll_anchor_x = 0;
 		int m_doll_anchor_y = 0;
 		doll_metrics m_dm{};
@@ -293,8 +359,7 @@ namespace hb::client
 		scroll_view m_stats_left;
 		scroll_view m_stats_right;
 		bool m_stats_init = false;
-		// the initial category selection (fed by the owner from the persisted choice) + the callback that reports a
-		// switch back so it survives the next open. Defaults: Attributes (0) + Combat (1).
+		// the starting categories (Attributes, Combat by default) and the callback that reports a switch back
 		int m_initial_cat_left = 0;
 		int m_initial_cat_right = 1;
 		std::function<void(int, int)> m_on_category_change;

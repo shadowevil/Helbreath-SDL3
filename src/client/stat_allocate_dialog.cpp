@@ -28,16 +28,15 @@ namespace hb::client
 
 	void stat_allocate_dialog::on_open(screen_context& ctx)
 	{
-		center_in(ctx.target.ui_width(), view_height);
+		center_in(ctx.target.ui_width(), dialog_view_height);
 	}
 
-	void stat_allocate_dialog::set_state(const std::array<int, 7>& attributes, int unspent, int cap)
+	void stat_allocate_dialog::set_state(const attribute_values& attributes, int unspent, int cap)
 	{
 		m_attributes = attributes;
 		m_unspent = unspent;
 		m_cap = cap;
-		// drop any staged spend that no longer fits the authoritative pool (e.g. the server rejected part of a
-		// prior batch, or the cap moved), so the UI can never submit more than the server would accept.
+		// drop a stage the authoritative pool no longer covers, so the UI never submits more than the server takes
 		if (staged_total() > m_unspent)
 		{
 			m_staged.fill(0);
@@ -62,20 +61,19 @@ namespace hb::client
 	int stat_allocate_dialog::click_step(screen_context& ctx, int stat_index, bool is_plus) const
 	{
 		const auto idx = static_cast<std::size_t>(stat_index);
-		// Ctrl+Shift = all (the whole remaining pool for +, or every staged point for -); Shift = 10; Ctrl = 5.
 		if (ctx.ctrl_down && ctx.shift_down)
 		{
 			return is_plus ? points_remaining() : m_staged[idx];
 		}
 		if (ctx.shift_down)
 		{
-			return 10;
+			return shift_step;
 		}
 		if (ctx.ctrl_down)
 		{
-			return 5;
+			return ctrl_step;
 		}
-		return 1;
+		return plain_step;
 	}
 
 	void stat_allocate_dialog::stage_plus(int stat_index, int amount)
@@ -101,7 +99,6 @@ namespace hb::client
 		{
 			return;
 		}
-		constexpr double repeat_interval = 0.1; // the middle-button hold steps by 1 every 100ms, ignoring modifiers
 		m_repeat_accum += step_seconds;
 		while (m_repeat_accum >= repeat_interval)
 		{
@@ -127,7 +124,7 @@ namespace hb::client
 		const int rows_top = area.y + content_pad + points_line_h + header_gap;
 		const int minus_x = area.x + area.width - content_pad - stepper_size;
 		const int plus_x = minus_x - stepper_gap - stepper_size;
-		for (int i = 0; i < 7; ++i)
+		for (int i = 0; i < attribute_rows; ++i)
 		{
 			const int row_y = rows_top + i * row_h;
 			const int stud_y = row_y + (row_h - stepper_size) / 2;
@@ -164,11 +161,11 @@ namespace hb::client
 		};
 
 		const int rows_top = area.y + content_pad + points_line_h + header_gap;
-		for (int i = 0; i < 7; ++i)
+		for (int i = 0; i < attribute_rows; ++i)
 		{
 			const auto idx = static_cast<std::size_t>(i);
 			const int row_y = rows_top + i * row_h;
-			body.draw_text(target, lang::get(stat_lang_ids[idx]), area.x + content_pad, row_y, ui_colors::panel_hint);
+			body.draw_text(target, lang::get(attribute_lang_ids[idx]), area.x + content_pad, row_y, ui_colors::panel_hint);
 			// the projected value (current + staged); highlighted while a spend is staged onto it
 			const int projected = m_attributes[idx] + m_staged[idx];
 			const std::string value = m_staged[idx] > 0 ? std::format("{} (+{})", projected, m_staged[idx])
@@ -176,8 +173,7 @@ namespace hb::client
 			const color& value_color = m_staged[idx] > 0 ? ui_colors::dialog_good : ui_colors::panel_body;
 			const int value_right = m_plus_rects[idx].x - stepper_gap;
 			body.draw_text(target, value, value_right - body.measure_text(value), row_y, value_color);
-			// + spends from the pool (enabled while points remain and the stat is below the cap); - refunds a
-			// staged point (enabled only while one is staged on THIS stat - a committed point is never refundable here)
+			// + spends from the pool while points remain under the cap; - refunds only a point staged on THIS stat
 			const bool can_add = remaining > 0 && projected < m_cap;
 			const bool can_refund = m_staged[idx] > 0;
 			draw_stud(m_plus_rects[idx], ui_widgets::step_plus_n, can_add, m_hover_plus == i);
@@ -197,7 +193,7 @@ namespace hb::client
 		{
 			m_hover_plus = -1;
 			m_hover_minus = -1;
-			for (int i = 0; i < 7; ++i)
+			for (int i = 0; i < attribute_rows; ++i)
 			{
 				const auto idx = static_cast<std::size_t>(i);
 				if (m_plus_rects[idx].contains(incoming.x, incoming.y))
@@ -227,13 +223,12 @@ namespace hb::client
 		{
 			return false;
 		}
-		for (int i = 0; i < 7; ++i)
+		for (int i = 0; i < attribute_rows; ++i)
 		{
 			const auto idx = static_cast<std::size_t>(i);
 			if (m_plus_rects[idx].contains(incoming.x, incoming.y))
 			{
-				// left click stages the modifier amount at once; the middle button stages 1 now and auto-repeats +1
-				// every 100ms (in update) while held.
+				// a left click stages the modifier amount; the middle button stages 1 and auto-repeats while held
 				if (left)
 				{
 					stage_plus(i, click_step(ctx, i, true));
@@ -287,18 +282,17 @@ namespace hb::client
 	{
 		static_cast<void>(ctx);
 		// the same can_add / can_refund the studs are DRAWN lit or dim by, so the report and the art agree
-		const std::array<std::string_view, 7> stat_ids{"str", "vit", "dex", "int", "mag", "spi", "agi"};
 		const int remaining = points_remaining();
-		for (int i = 0; i < 7; ++i)
+		for (int i = 0; i < attribute_rows; ++i)
 		{
 			const auto idx = static_cast<std::size_t>(i);
 			const int projected = m_attributes[idx] + m_staged[idx];
 			const std::string value = std::to_string(projected);
-			add_widget_value(out, std::string(stat_ids[idx]) + "_plus", widget_kind::button,
-			                 lang::get(stat_lang_ids[idx]), m_plus_rects[idx], value,
+			add_widget_value(out, std::string(attribute_short_ids[idx]) + "_plus", widget_kind::button,
+			                 lang::get(attribute_lang_ids[idx]), m_plus_rects[idx], value,
 			                 remaining > 0 && projected < m_cap);
-			add_widget_value(out, std::string(stat_ids[idx]) + "_minus", widget_kind::button,
-			                 lang::get(stat_lang_ids[idx]), m_minus_rects[idx], value, m_staged[idx] > 0);
+			add_widget_value(out, std::string(attribute_short_ids[idx]) + "_minus", widget_kind::button,
+			                 lang::get(attribute_lang_ids[idx]), m_minus_rects[idx], value, m_staged[idx] > 0);
 		}
 		// Apply with nothing staged is a silent no-op (it clicks, and sends nothing) - reported disabled
 		add_widget(out, "apply", widget_kind::button, lang::get("levelup.apply"), m_apply_rect,

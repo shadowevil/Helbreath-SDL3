@@ -6,7 +6,7 @@
 #include "lang.h"
 #include "panel.h" // draw_outline (the price-box border)
 #include "screen.h" // screen_context
-#include "shop_dialog.h" // draw_shop_item_icon / draw_gold_price / gold_price_width / shop_item_box
+#include "shop_dialog.h" // draw_shop_item_icon / gold_price / item_display_name
 #include "sprite.h"
 #include "ui_colors.h"
 
@@ -22,7 +22,7 @@ namespace hb::client
 		  m_on_result(std::move(on_result))
 	{
 		set_size(content_w, m_content_h); // a placeholder; on_open fits the panel to its content
-		center_in(640, 480);              // re-centred to the live window in on_open
+		center_in(dialog_classic_view_width, dialog_view_height); // re-centred to the live window in on_open
 	}
 
 	bool shop_confirm_dialog::has_item_box() const
@@ -37,7 +37,7 @@ namespace hb::client
 		int h = pad + prompt_h + gap;      // top pad + prompt
 		if (has_item_box())
 		{
-			h += shop_item_box + gap;      // item box
+			h += item_box + gap;           // item box
 		}
 		h += label_h + gap;                // item name
 		h += (label_h + 2 * price_pad) + gap; // the price box
@@ -48,7 +48,7 @@ namespace hb::client
 		h += btn_h + pad; // the button row + bottom pad
 		m_content_h = h;
 		set_content_size(content_w, m_content_h, ctx);
-		center_in(ctx.target.ui_width(), 480);
+		center_in(ctx.target.ui_width(), dialog_view_height);
 	}
 
 	int shop_confirm_dialog::page_content_height(int /*page*/) const
@@ -63,8 +63,8 @@ namespace hb::client
 		int y = area.y + pad + prompt_h + gap; // below the prompt
 		if (has_item_box())
 		{
-			m_item_box = rect{area.x + (area.width - shop_item_box) / 2, y, shop_item_box, shop_item_box};
-			y += shop_item_box + gap;                // below the item box (name draws here)
+			m_item_box = rect{area.x + (area.width - item_box) / 2, y, item_box, item_box};
+			y += item_box + gap;                     // below the item box (name draws here)
 		}
 		else
 		{
@@ -108,12 +108,12 @@ namespace hb::client
 
 		// the price wrapped in a box (the gold coin + the amount), centred below the name
 		const int price_y = name_y + label.get_line_height() + gap;
-		const int box_w = gold_price_width(ctx, m_spec.price) + 2 * price_pad;
+		const int box_w = gold_price::width(ctx, m_spec.price) + 2 * price_pad;
 		const int box_h = label.get_line_height() + 2 * price_pad;
 		const rect price_box{area.x + (area.width - box_w) / 2, price_y, box_w, box_h};
 		target.fill_rect(price_box, price_box_fill);
 		draw_outline(target, price_box, price_box_border);
-		draw_gold_price(target, ctx, price_box.x + price_pad, price_box.y + price_pad, m_spec.price);
+		gold_price::draw(target, ctx, price_box.x + price_pad, price_box.y + price_pad, m_spec.price);
 
 		if (m_spec.show_skip)
 		{
@@ -125,7 +125,8 @@ namespace hb::client
 			{
 				kit.draw(target, ui_widgets::checkbox_check, m_checkbox_rect.x, cb_y);
 			}
-			label.draw_text_shadowed(target, lang::get("shop.skip_dialog"), m_checkbox_rect.x + cb.logical_width() + 8,
+			label.draw_text_shadowed(target, lang::get("shop.skip_dialog"),
+			                         m_checkbox_rect.x + cb.logical_width() + checkbox_label_gap,
 			                         m_checkbox_rect.y + (m_checkbox_rect.height - label.get_line_height()) / 2,
 			                         ui_colors::panel_body, ui_colors::text_shadow);
 		}

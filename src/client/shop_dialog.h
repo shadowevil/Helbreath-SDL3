@@ -15,6 +15,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace hb::client
@@ -24,26 +25,7 @@ namespace hb::client
 	class font;
 	class text_box;
 
-	// Gold is a plain currency item (server item id 12, display_id 32); it has no dedicated HUD icon - its coin
-	// picture is just the pack frame its display_id resolves to, like any item. The price read-out resolves the
-	// live display_id from the items cache (gold_item_id); this constant is the FALLBACK for a cache-less run
-	// (before the cache handshake lands - it also covered the retired dev shop-test screen).
-	inline constexpr int gold_display_id = 32;
-
-	// The placeholder sale value (world.db items.sell_price default = 100). The real per-item value rides the
-	// items cache row (panel_item.sell_price); this flat price is what a cache-less path falls back to - the
-	// drag payload the sell confirm gets when the sell-item resolver cannot price the item, and the repair
-	// read-out's starting sell value.
-	inline constexpr int shop_default_sell_price = 100;
-
-	// The square the confirm modal fits an item sprite into.
-	inline constexpr int shop_item_box = 34;
-
-	// The economy rules (buy-back markup, the repair-cost formula, the pool cap, the stepper cap) live in
-	// shared/game/shop.h so the price the player sees here is always the price the server charges.
-
-	// One item on offer in the Buy tab's ware list: the item to draw + its unit buy price. The price-display rules
-	// (see draw_gold_price): -1 = not buyable / no price shown, 0 = "Free", > 0 = the gold coin + the value.
+	// One item on offer in the Buy tab: the item and its unit buy price (-1 = not buyable, 0 = "Free").
 	struct shop_stock_entry
 	{
 		panel_item item;
@@ -58,35 +40,40 @@ namespace hb::client
 		int sale_value = 0;
 	};
 
-	// Draws a price readout starting at (x, y): price < 0 draws nothing (not for sale), 0 draws "Free", > 0 draws
-	// the gold coin icon + the grouped value. The value ink is gold when `affordable`, red when not (a buy the
-	// player can't pay for). gold_price_width measures the same width (0 when nothing draws) for right-aligning.
-	void draw_gold_price(renderer& target, screen_context& ctx, int x, int y, int price, bool affordable = true);
-	[[nodiscard]] int gold_price_width(screen_context& ctx, int price);
+	// The gold price read-out the shop cards, the shop confirm and the studying spell book share: price < 0 draws
+	// nothing (not for sale), 0 draws "Free", > 0 the gold coin + the grouped value, red when not `affordable`.
+	class gold_price
+	{
+	public:
+		static void draw(renderer& target, screen_context& ctx, int x, int y, int price, bool affordable = true);
+		[[nodiscard]] static int width(screen_context& ctx, int price); // the same width, 0 when nothing draws
 
-	// The item's display name at render time: the localized 'item.<internal>.name' when the content cache has
-	// delivered it, else the raw internal name - the same resolve the item tooltip does, so every shop surface
-	// (card, repair slot, confirm) and the tooltip always agree.
+	private:
+		// gold is a plain item; this is its coin's display id for a run before the items cache lands
+		static constexpr int fallback_coin_display_id = 32;
+		static constexpr int coin_gap = 3; // between the coin and the amount
+
+		[[nodiscard]] static int coin_display_id(screen_context& ctx);
+		// the coin scaled to the label line height; {0, 0} while its display cannot resolve
+		[[nodiscard]] static std::pair<int, int> coin_dims(screen_context& ctx);
+	};
+
+	// The item's display name: the localized 'item.<internal>.name' once cached, else the raw internal name - the
+	// tooltip's own resolve, so every shop surface agrees with it.
 	[[nodiscard]] std::string item_display_name(screen_context& ctx, const panel_item& item);
 
-	// Draws the item's pack sprite scaled to fit inside `area` (down-only, aspect-preserved, centred, no box + no
-	// clipping), so an item reads at a consistent size in an entry / the confirm. Shared by the shop lists + the
-	// confirm modal so the fit math lives in one place.
+	// Draws the item's pack sprite fitted inside `area` (down-only, aspect-kept, centred, unclipped), so an item
+	// reads at one size across the shop lists and the confirm.
 	void draw_shop_item_icon(renderer& target, screen_context& ctx, const rect& area, const panel_item& item,
 	                         int wearer_sex);
 
-	// The in-game Shop window, built on the dialog system: a header-2 title plate + two bottom tabs, Buy and Sell.
-	// The Buy tab has a fixed header (search field + Type / Sub-type filter dropdowns, live) over a scrollable
-	// ware list (each ware: a "Buy" button + a +/- quantity stepper + the running price) plus a stationary
-	// buy-back slot. The Sell tab has a fixed "drag to sell" instruction, a scrollable list of previously-sold
-	// items (each with a "Buy Back" button), and is a drop target - a bag item dropped on it is sold. One tabbed
-	// window serves both roles (the retired dev test screen opened two instances, one focused per tab).
+	// The in-game Shop window: Buy (a search + filter header over the ware list, and a buy-back slot), Sell (a
+	// drop target listing the buy-back pool) and the optional Repair tab (a drop slot).
 	class shop_dialog : public closable_dialog, public item_drop_target
 	{
 	public:
-		// Tab indices when all capabilities are on. A shop hides tabs via set_capabilities; Buy + Sell are assumed
-		// present for now (the two shipping shops both buy + sell), so these fixed indices hold, and Repair is the
-		// one optional tab (the blacksmith has it, the shopkeeper does not).
+		// Tab indices with every capability on: Buy + Sell are assumed present (both shipping shops have them),
+		// Repair is the one optional tab (the blacksmith's).
 		static constexpr int page_buy = 0;
 		static constexpr int page_sell = 1;
 		static constexpr int page_repair = 2;
@@ -108,10 +95,8 @@ namespace hb::client
 			m_can_repair = can_repair;
 		}
 
-		// The owner performs the actual money/inventory move (phase 1 mutated local state in the dev test screen;
-		// phase 2, which is what ships, sends a request to the server). sell is handed the bag guid dropped on the Sell tab; buy_back the sold-pool index of the
-		// card / slot whose button was clicked; buy the ware index + quantity. skip_change reports the "skip this
-		// dialog" tick so the owner can persist it + feed it back via set_skip_sell_confirm.
+		// The owner sends the real request: sell gets the dropped bag guid, buy_back the sold-pool index, buy the
+		// ware index + quantity; skip_change reports the "skip this dialog" tick for the owner to persist.
 		void set_sell_handler(std::function<void(std::uint64_t guid)> handler) { m_on_sell = std::move(handler); }
 		void set_buyback_handler(std::function<void(int sold_index)> handler) { m_on_buyback = std::move(handler); }
 		void set_buy_handler(std::function<void(int stock_index, int quantity)> handler) { m_on_buy = std::move(handler); }
@@ -132,9 +117,8 @@ namespace hb::client
 		void set_repair_all_handler(std::function<void()> handler) { m_on_repair_all = std::move(handler); }
 		// the total gold to repair every damaged item, shown beside the "Repair All" button (red when unaffordable)
 		void set_repair_all_cost(int cost) { m_repair_all_cost = cost; }
-		// Re-runs the repair resolver on the slotted item so the slot tracks the live inventory (a finished
-		// repair shows full durability; an item that left the bag empties the slot). The owner calls it on each
-		// inventory snapshot; a no-op while the slot is empty.
+		// Re-resolves the slotted item on each inventory snapshot, so a finished repair shows full and an item that
+		// left the bag empties the slot. A no-op while the slot is empty.
 		void refresh_repair_slot();
 
 		void on_open(screen_context& ctx) override;
@@ -173,11 +157,8 @@ namespace hb::client
 		bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
 		void render_cursor_overlay(renderer& target, screen_context& ctx) override; // item tooltip on hover
 #ifdef DEF_CLAUDE_TESTING
-		// Agent-bridge widget discovery: the ACTIVE tab's own controls - the Buy header's search field and
-		// two filter dropdowns, each visible ware's -/+ stepper and Buy button, each Sell row's Buy Back,
-		// the Buy tab's stationary buy-back slot, and the Repair tab's slot + its two buttons. All of them
-		// are plain kit controls with their own rects, not the item GRID the playbook documents as
-		// unenumerable, so a test clicks them by name instead of measuring a screenshot.
+		// the ACTIVE tab's own kit controls (header search + filters, steppers, Buy / Buy Back buttons, the
+		// buy-back and repair slots), so a test clicks them by name
 		void agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx) override;
 #endif
 		[[nodiscard]] item_drop_target* as_drop_target() override { return this; }
@@ -188,20 +169,46 @@ namespace hb::client
 		}
 
 	private:
+		// the panel, 25% wider than the Character sheet so ware names have room
+		static constexpr int panel_width = 420;
+		static constexpr int panel_height = 392;
+
+		// the flat sale value (world.db items.sell_price default) when the sell resolver cannot price an item
+		static constexpr int default_sell_price = 100;
+		static constexpr int default_max_durability = 1000; // equippables carry 1000 durability for now
+
 		// --- layout: the entry card, and the row pitch it repeats at ---
-		static constexpr int view_height = 480; // the in-game UI view is 480 tall; its width fills the window
 		static constexpr int row_h = 64;        // one entry card's row pitch
 		static constexpr int card_gap = 4; // an even gap above + between cards (each card is row_h - card_gap tall)
 		static constexpr int card_pad = 6; // padding inside a card
+		static constexpr int card_text_top = 6;  // the price + name line, down from the card top
 		static constexpr int icon_dim = 40;
+		static constexpr int icon_text_gap = 8;  // between the card icon and its text column
+		static constexpr int name_price_gap = 6; // the name stops this short of the price
+		static constexpr int subtitle_gap = 3;   // between the name and the "type - sub-type" line
 		static constexpr int btn_w = 53; // kit_btn_m
 		static constexpr int btn_h = 18;
 		static constexpr int step_size = 15; // +/- stepper footprint
+		static constexpr int stepper_gap = 3; // between each stepper and the quantity box
 		static constexpr int qty_box_w = 26; // the numeric quantity box between the steppers
 		static constexpr int qty_box_h = 16;
 		static constexpr int footer_extra = 12;  // separator + padding around the buy-back slot band
+		static constexpr int buyback_slot_top = 6;    // the buy-back slot, down from the footer's separator
+		static constexpr int buyback_label_gap = 10;  // the "Buy Back" heading, left of the slot
 		static constexpr int scroll_gutter = 10; // mirror the scroll_view rail reserve so the price clears the scrollbar
+		static constexpr int empty_hint_lift = 6; // an empty list's hint sits this far above the list's centre
+
+		// the Repair tab: a centre drop box, 50% larger than the original 76 (the icon inside stays native-size)
+		static constexpr int repair_box_size = 114;
+		static constexpr int repair_box_top = 22;
+		static constexpr int repair_icon_inset = 6;
+		static constexpr int repair_hint_gap = 12; // the empty slot's hint, below the box
+		static constexpr int repair_name_gap = 10; // the slotted item's name, below the box
+		static constexpr int repair_line_gap = 6;  // between the name, durability and cost lines
 		static constexpr int repair_footer_h = 34; // the Repair All / Repair Item button band
+		static constexpr int repair_footer_top_pad = 8;
+		static constexpr int repair_all_btn_w = 74; // kit_btn_l ("Repair All" is the wider label)
+		static constexpr int repair_cost_gap = 8;   // the Repair All total, right of its button
 
 		// header (Buy tab): one compact row - the search field on the left, the Type + Sub-type dropdowns on the right
 		static constexpr int header_pad = 6;
@@ -209,6 +216,11 @@ namespace hb::client
 		static constexpr int header_gap = 6;
 		static constexpr int buy_header_h = header_pad + header_ctrl_h + header_pad;
 		static constexpr int sell_header_h = 24; // one instruction line
+		static constexpr int search_width_percent = 42; // the search field's share of the header row
+		static constexpr int percent_whole = 100;
+		static constexpr int search_hint_inset = 6; // the placeholder text, in from the field's left edge
+		static constexpr std::size_t search_max_chars = 24;
+		static constexpr std::string_view ellipsis = "..."; // truncate_ellipsis's trailing mark
 
 		static constexpr color card_fill{38, 35, 30, 215};
 		static constexpr color card_border{92, 82, 66, 255};
@@ -231,16 +243,15 @@ namespace hb::client
 		// One entry card's action controls: the +/- quantity stepper (Buy wares only) + the action button.
 		struct card_controls
 		{
-			rect minus;
-			rect qty;
-			rect plus;
-			rect button;
+			rect minus{};
+			rect qty{};
+			rect plus{};
+			rect button{};
 		};
 		[[nodiscard]] card_controls layout_card_controls(const rect& card, bool with_stepper) const;
 
-		// Draws one entry card: icon, name, "type - sub-type", the price top-right (red when unaffordable), the
-		// action button bottom-right, and - for a Buy ware - the +/- quantity stepper bottom-left. Only the button
-		// and steppers act; the card body is inert.
+		// One entry card: icon, name, "type - sub-type", the price (red when unaffordable), the action button and,
+		// for a Buy ware, the +/- stepper. Only the button and steppers act.
 		void render_card(renderer& target, screen_context& ctx, const rect& card, const panel_item& item,
 		                 int unit_price, int quantity, bool with_stepper, bool affordable, std::string_view button_label,
 		                 bool card_hovered);
@@ -267,16 +278,14 @@ namespace hb::client
 		void clear_repair_slot();                                    // return the slotted item to its origin
 		struct repair_buttons
 		{
-			rect all;
-			rect one;
+			rect all{};
+			rect one{};
 		};
 		[[nodiscard]] repair_buttons layout_repair_buttons(const rect& footer) const;
 
 #ifdef DEF_CLAUDE_TESTING
-		// The id suffix that names ONE ware / sold row for the agent-bridge report: the item's raw internal
-		// name where it has one (survives a re-filtered or re-ordered list, unlike a row index), with
-		// `fallback_index` covering a cache-miss item that arrived nameless and a genuine duplicate (the
-		// buy-back pool can hold two of the same thing) so an id is never silently ambiguous in one report.
+		// The agent id suffix for one ware / sold row: the item's raw internal name (stable across a re-filter),
+		// with `fallback_index` for a nameless item or a duplicate, so an id is never ambiguous in one report.
 		[[nodiscard]] static std::string shop_row_key(const panel_item& item, std::size_t fallback_index,
 		                                              std::vector<std::string>& used);
 #endif
@@ -296,8 +305,8 @@ namespace hb::client
 		bool m_can_sell = true;
 		bool m_can_repair = false;
 
-		// Repair tab: a single center drop slot. m_repair_item.guid != 0 while an item sits in the slot; it is
-		// returned (cleared) when the tab is left or the window closes. Full lock/ghost-in-origin is a later pass.
+		// Repair tab: one drop slot (m_repair_item.guid != 0 while filled), emptied when the tab is left or the
+		// window closes
 		panel_item m_repair_item;
 		int m_repair_cur = 0;
 		int m_repair_max = 0;
@@ -308,8 +317,7 @@ namespace hb::client
 		std::function<void()> m_on_repair_all;
 		int m_repair_all_cost = 0; // total to repair every damaged item, shown beside "Repair All"
 
-		// once the user ticks "skip this dialog" on a sell confirm, later sells go straight through. Session-only
-		// for phase 1; phase 3 persists it to client.json like the drop-confirm preference.
+		// once the user ticks "skip this dialog" on a sell confirm, later sells go straight through
 		bool m_skip_sell_confirm = false;
 
 		// Buy-tab header controls: a search field + Type / Sub-type filter dropdowns, all live.
@@ -324,17 +332,13 @@ namespace hb::client
 		// geometry computed in layout_page / the footer (render + event passes share it so hit rects match the art)
 		std::vector<rect> m_stock_rows; // displayed Buy cards (one per filtered ware)
 		std::vector<rect> m_sold_rows;  // displayed Sell cards
-		// The active page's VISIBLE content band, as layout_page was handed it. Kept so the widget report can
-		// clip its rows to the same viewport the scroll view draws through - a list longer than the window
-		// would otherwise report rows sitting above and below the panel, which read as clickable and are not.
+		// the visible content band from layout_page, so the widget report clips its rows to the viewport
 		rect m_content_area{};
 		rect m_buyback_slot{};          // Buy tab stationary buy-back slot (last computed footer slot)
 
 		int m_hover_index = -1;    // displayed card under the cursor, -1 = none (drives the tooltip)
 		bool m_buyback_hover = false; // the cursor is over the Buy tab's buy-back slot (front sold item)
-		// capture-only override for the drag-to-sell overlay. It is READ by the Sell tab's draw and set by
-		// set_force_sell_cue, which nothing calls today - the three capture hooks above are wired to no bridge
-		// command, so a release build never sets it and neither does a debug one.
+		// capture-only override for the drag-to-sell overlay; no bridge command sets it today
 		bool m_force_sell_cue = false;
 	};
 
