@@ -339,6 +339,9 @@ this during db_off_tick P2). Fixed: it now stops only processes whose `Path` is 
 
 ### 5g. Agent-bridge gaps seen by the test agent (2026-09-29, db_off_tick P2 verification)
 
+Filed as tickets for the next patch (user, 2026-09-29): login-socket journalling (T1), arrival time on every
+received message (T2), modal popups in `hb_widgets` (T3) and a walk-to-tile command (T4) - `plans/next_patch.md`.
+
 - A minimized client window makes `hb_screenshot` return stale frames with no error; `hb_get_state` or the
   screenshot reply should carry the window state.
 - `hb_clients discover` kept a stale, unreachable `t1` (port 8795) that became the default client.

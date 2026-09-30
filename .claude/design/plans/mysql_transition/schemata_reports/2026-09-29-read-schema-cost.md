@@ -1,7 +1,7 @@
 # Schemata report - `read_schema` cost on MySQL
 
-From: Helbreath (PM), 2026-09-29. Schemata `v0.1.0-rc.11` (`fed066f9`), MySQL 8.4.8, Windows x64, MSVC. Status: REVISED -
-the first version was sent 2026-09-29; THIS version corrects it and is not yet sent. Follows `2026-09-29-p5-audit.md` (R34-R42).
+From: Helbreath (PM), 2026-09-29. Schemata `v0.1.0-rc.11` (`fed066f9`), MySQL 8.4.8, Windows x64, MSVC. Status: SENT -
+the first version and this corrected one were both forwarded by the user on 2026-09-29. Follows `2026-09-29-p5-audit.md` (R34-R42).
 
 Our P5 audit moved one check (count the tables of a schema that has tables but no Schemata stamp) from our own
 `information_schema` query onto `schemata::read_schema`, as "use what Schemata ships". It works but is ~100x slower,

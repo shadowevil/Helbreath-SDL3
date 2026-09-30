@@ -193,6 +193,11 @@ This is the whole job, so it is spelled out.
   character (standing user permission, 2026-09-29: "Yes, and stop asking"), with a `db_snapshot.ps1` set
   first, guids far above the world's MAX+1 range, the character logged out, and every row listed in the
   report as seeded, not earned. The tester never writes it.
+- **One exception - the test character's position** (user decision, 2026-09-29, for the all-maps login timing):
+  the test agent may `UPDATE hb_player.character_position` (map_id, x, y, direction) for ITS OWN throwaway test
+  character only, with a `db_snapshot.ps1 save` of `hb_player` first, the character logged out AND its logout save
+  landed (re-read the row before writing), and the write re-read afterwards. No other table, no other character,
+  no INSERT/DELETE.
 - A practice `dummy` at about tile **(136,33)** near the town spawn, attackable. The town map (`default`)
   also has ~120 aggressive slimes, which kill a level 1 character in about 50 s.
 - **Peace stance deals ZERO damage** and plays a bow motion; only combat stance lands hits. Toggle
