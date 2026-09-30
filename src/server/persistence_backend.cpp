@@ -178,6 +178,7 @@ namespace hb::server
 	{
 		++m_begins;
 		m_pending.clear();
+		m_pending_ops.clear();
 		return !scripted_to_fail(call::begin, m_begins);
 	}
 
@@ -199,6 +200,7 @@ namespace hb::server
 			return true;
 		}
 		m_pending.push_back(entry);
+		m_pending_ops.push_back(op);
 		return true;
 	}
 
@@ -210,20 +212,32 @@ namespace hb::server
 			// An unanswered COMMIT that did land: the worker cannot tell, and must replay safely.
 			if (m_failure.kind == hb::shared::db::failure_kind::commit_unknown)
 			{
-				m_landed.insert(m_landed.end(), m_pending.begin(), m_pending.end());
+				land_pending();
 			}
 			m_pending.clear();
+			m_pending_ops.clear();
 			return false;
 		}
-		m_landed.insert(m_landed.end(), m_pending.begin(), m_pending.end());
+		land_pending();
 		m_pending.clear();
+		m_pending_ops.clear();
 		++m_commits;
 		return true;
+	}
+
+	void scripted_persistence_backend::land_pending()
+	{
+		m_landed.insert(m_landed.end(), m_pending.begin(), m_pending.end());
+		for (const write_op& op : m_pending_ops)
+		{
+			m_store.apply(op);
+		}
 	}
 
 	void scripted_persistence_backend::rollback()
 	{
 		m_pending.clear();
+		m_pending_ops.clear();
 	}
 
 	hb::shared::db::failure scripted_persistence_backend::last_failure() const

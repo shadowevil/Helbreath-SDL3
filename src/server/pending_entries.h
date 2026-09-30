@@ -1,6 +1,7 @@
 #pragma once
 
 #include "map_service.h"
+#include "persistence_character.h"
 
 #include <cstdint>
 #include <optional>
@@ -22,6 +23,8 @@ namespace hb::server
 		std::string map_name; // resolved spawn map (internal name)
 		spawn_point spawn;
 		double deadline_seconds = 0.0; // absolute monotonic deadline (loop clock)
+		// The whole character, read by the preload job (db_off_tick P4): the claim restores it with no read.
+		stored_character character;
 	};
 
 	// The world server's reservation table. Small N (bounded by max_players), so a flat vector with linear

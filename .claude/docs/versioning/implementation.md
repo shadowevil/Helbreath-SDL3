@@ -124,7 +124,7 @@ sit beside the release and the Build ID:
 |---|---|---|
 | **Model fingerprint** | `__schemata_meta` in each schema; computed from `src/schema/models/` | which model the schema was last aligned to |
 | **Migration `content_hash`** | `__schemata_migrations`, per data migration: a hash of the file's raw bytes (`content_checksum`, `src/schema/data_migrations.cpp`) | whether an applied migration was edited - it is refused, fatally |
-| **`hb_schema` library hash** | `build/generated/hb_schema/hb_schema_hash.h`, from `hash_library.py` in `hb_schema.vcxproj`'s post-build step | whether the login and world servers were built from the same schema code |
+| **`hb_schema` library hash** | `build/generated/<Configuration>/hb_schema/hb_schema_hash.h` (one per configuration), from `hash_library.py` in `hb_schema.vcxproj`'s post-build step | whether the login and world servers were built from the same schema code |
 
 - The library hash is compiled into both servers (`schema_identity.cpp`) and compared over the
   inter-server link (messages `0x0105` / `0x0106`); a mismatch is refused. The generated header is

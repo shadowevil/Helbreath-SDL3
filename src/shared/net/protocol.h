@@ -264,7 +264,7 @@ namespace hb::shared::net
 	// map internal name on the wire (lowercase [a-z0-9_], <= 31 chars; matches the .map header).
 	inline constexpr std::size_t map_name_size = 32;
 	// the inter-server hello's schema identity: SHA-256 of the built hb_schema library as lowercase hex
-	// (build/generated/hb_schema/hb_schema_hash.h).
+	// (build/generated/<Configuration>/hb_schema/hb_schema_hash.h).
 	inline constexpr std::size_t schema_library_hash_size = 64;
 
 	// One chat message, in BYTES. Chosen so a full message wraps to six lines in the say bubble's 210

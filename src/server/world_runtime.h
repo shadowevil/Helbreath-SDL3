@@ -94,8 +94,8 @@ namespace hb::server
 	class world_runtime
 	{
 	public:
-		world_runtime(hb::shared::db::database& player, hb::shared::db::database& gamedata,
-		              hb::shared::db::database& world, map_service& maps, creature_service& creatures,
+		// `world` is read here, for the world-enter cache; the runtime keeps no database handle (db_off_tick P4).
+		world_runtime(hb::shared::db::database& world, map_service& maps, creature_service& creatures,
 		              item_service& items, dialogue_service& dialogue, shop_service& shops,
 		              spell_service& spells, spell_shop_service& spell_shops, sky_service& sky, chat_log& chat,
 		              persistence_worker& persistence, persistence_worker& cache_reader, const combat_config& combat,
@@ -109,13 +109,15 @@ namespace hb::server
 		world_runtime& operator=(const world_runtime&) = delete;
 
 		// Runs until run_seconds elapses (0 = run forever). Returns 0 on a clean exit, 1 if a
-		// listener could not be opened.
-		[[nodiscard]] int run(double run_seconds);
+		// listener could not be opened. `player` and `gamedata` are read by the boot steps before the loop and
+		// never after: every database call from the loop on is a persistence job.
+		[[nodiscard]] int run(hb::shared::db::database& player, hb::shared::db::database& gamedata,
+		                      double run_seconds);
 
-		// Validates and reserves a preload (also reachable directly for the self-test). now is
-		// the current monotonic loop time in seconds.
+		// Validates the character the preload job read and reserves it, holding the whole character for the
+		// claim. now is the current monotonic loop time in seconds.
 		[[nodiscard]] hb::shared::net::preload_response handle_preload(
-			const hb::shared::net::preload_request& request, double now);
+			const hb::shared::net::preload_request& request, double now, stored_character loaded);
 
 	private:
 		// --- tick / loop timing tunables ---
@@ -154,7 +156,7 @@ namespace hb::server
 		static constexpr std::string_view unit_spell_learn = "spell learn";
 		static constexpr std::string_view unit_enter_fixup = "world enter fix-up";
 		static constexpr std::string_view job_cache_recheck = "cache recheck";
-		static constexpr std::string_view job_preload_barrier = "preload barrier";
+		static constexpr std::string_view job_preload = "preload read";
 		static constexpr std::string_view job_presence_barrier = "presence barrier";
 		// What a world-save log line names as its cause.
 		static constexpr std::string_view save_trigger_periodic = "periodic";
@@ -346,18 +348,6 @@ namespace hb::server
 			// Names the link across a barrier's wait (db_off_tick P3): the answer goes to this id, or nowhere if
 			// the link closed meanwhile. Never 0.
 			std::uint64_t link_id = 0;
-		};
-
-		// One gamedata buyback_history row of a character's pool, held in the session from world enter on
-		// (db_off_tick P3): a sale queued write-behind must show in the very next shop view.
-		struct buyback_pool_row
-		{
-			std::int64_t id = 0;
-			int item_id = 0;
-			int quantity = 1;
-			int sale_value = 0;
-			std::optional<int> current_durability; // NULL = never initialised, restores full
-			std::int64_t sold_at = 0;
 		};
 
 		// One game-port connection: a client that has connected and may or may not have claimed
@@ -830,20 +820,24 @@ namespace hb::server
 		void flush_worn_durability();
 		// Seeds the player_items / buyback_history id sequences from MAX + 1 (user decision Q5). False = the world
 		// cannot number new rows and must not serve.
-		[[nodiscard]] bool seed_row_id_sequences();
+		[[nodiscard]] bool seed_row_id_sequences(hb::shared::db::database& player, hb::shared::db::database& gamedata);
 
 		// --- the barriers (db_off_tick sect. 4.5): answer the login server only once every write queued before
 		// its question has landed ---
 		// The live login link with this id, or nullptr once it closed.
 		[[nodiscard]] hb::shared::net::connection* find_peer(std::uint64_t link_id);
-		// Answers a preload after a barrier, so a relog reads the rows its logout queued.
+		// Reads the whole character on the writer, in queue order, so a relog reads the rows its logout queued
+		// (the preload is its own barrier); the answer waits for that read.
 		void defer_preload(std::uint64_t link_id, const hb::shared::net::preload_request& request);
+		// The refusal a preload gets before anything is read: the world cannot save a new player right now.
+		[[nodiscard]] std::optional<hb::shared::net::preload_response> unsaveable_refusal(
+			const hb::shared::net::preload_request& request) const;
 		// Answers a presence query after a barrier, so the login server deletes nothing still in flight.
 		void defer_presence(std::uint64_t link_id, const hb::shared::net::character_presence_request& request);
 		// The barriers' completions, on the tick: reserve (unless cancelled, the link gone, or the character
 		// written behind the barrier) and answer; or settle the presence and answer.
 		void answer_preload(std::uint64_t link_id, const hb::shared::net::preload_request& request,
-		                    std::uint64_t barrier_serial);
+		                    std::uint64_t barrier_serial, stored_character loaded);
 		void answer_presence(std::uint64_t link_id, const hb::shared::net::character_presence_request& request,
 		                     std::uint64_t barrier_serial);
 		// Whether this character had a unit queued after the barrier numbered `barrier_serial`.
@@ -946,7 +940,7 @@ namespace hb::server
 
 		// Loads gamedata ground_items at boot (an unknown item_id is dropped and logged) and seeds the id allocator
 		// past the highest stored id. Ground items are not regenerable.
-		void load_ground_items();
+		void load_ground_items(hb::shared::db::database& gamedata);
 		// Reconciles one observer's ground-item interest set against its AOI - every item in range, not just tile
 		// tops, so the next item shows the instant a top is taken.
 		void stream_ground_items(client_session& observer);
@@ -1090,7 +1084,7 @@ namespace hb::server
 
 		// --- creature population (npc simulation) ---
 		// Builds the population at boot: resumes gamedata spawned_creatures, then tops each spawn up to its limit.
-		void spawn_npcs();
+		void spawn_npcs(hb::shared::db::database& gamedata);
 		// The creature id for the NEXT instance of a spawn: the spawn's creature_id for a simple spawner, or a
 		// weight-proportional roll from its members (creature_spawn_members) for a multi spawner.
 		[[nodiscard]] int pick_spawn_creature(const creature_spawn_def& spawn);
@@ -1277,9 +1271,10 @@ namespace hb::server
 		// folded in. Both are pure for self_test_speed_composition.
 		[[nodiscard]] static double speed_scale_of(double composed_factor);
 
-		// Loads the spell book at entry, queuing into `fixups` the delete of any row for a spell the catalog no
-		// longer holds; an unmet requirement never unlearns (spells.md 4.14).
-		void load_character_spells(client_session& session, write_unit& fixups);
+		// Restores the spell book the preload read, queuing into `fixups` the delete of any row for a spell the
+		// catalog no longer holds; an unmet requirement never unlearns (spells.md 4.14).
+		void load_character_spells(client_session& session, const std::vector<stored_spell>& spells,
+		                           write_unit& fixups);
 		// Whether the character has LEARNED this spell. Castability is derived on top of this at cast time and
 		// is never stored - a stored flag is wrong the instant a stat moves through equipment.
 		[[nodiscard]] bool knows_spell(const client_session& session, int spell_id) const;
@@ -1668,6 +1663,10 @@ namespace hb::server
 		// unit that a refusal drops whole and a lost COMMIT replays once, the barrier verdict and its ordering, and
 		// a creature whose hp alone moved counted as dirty.
 		[[nodiscard]] static bool self_test_player_write_units();
+		// The async preload (db_off_tick P4): a character read queued behind the character's writes sees them, a
+		// read queued ahead does not; another account's character reads nothing more; a failed read keeps nothing
+		// partial; the reservation carries the whole character to the claim.
+		[[nodiscard]] static bool self_test_async_preload();
 #endif
 
 	private:
@@ -1990,8 +1989,6 @@ namespace hb::server
 		// the session's pool, which world enter loaded and every sale and buy-back keeps current.
 		[[nodiscard]] std::vector<hb::shared::net::shop_sold_row> load_buyback_rows(
 			const client_session& session) const;
-		// Loads the session's buy-back pool at world enter (the one read of it; P4 moves it off the tick).
-		void load_buyback_pool(client_session& session);
 		// Queue a shop_state carrying the current buy-back pool (after a sell / buy-back changed it).
 		void send_shop_state(client_session& session);
 		// The interaction partner re-validated (alive, same map, in range), or the interaction ended and nullptr:
@@ -2077,10 +2074,7 @@ namespace hb::server
 		// hash moved.
 		void apply_cache_rebuild(hb::shared::net::cache_service::rebuilt_resource rebuilt);
 
-		// --- injected databases + services (owned by app.cpp; outlive this runtime) ---
-		hb::shared::db::database& m_player;
-		hb::shared::db::database& m_gamedata; // live runtime state: the persisted creature population
-		hb::shared::db::database& m_world;    // static authoring db (map/creature/item defs + the localization cache)
+		// --- injected services (owned by app.cpp; outlive this runtime) ---
 		hb::shared::net::cache_service m_cache; // world-enter cache authority (loc_item/effect/map/creature)
 		map_service& m_maps;
 		creature_service& m_creatures; // static creature templates + spawn definitions

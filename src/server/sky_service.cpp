@@ -86,8 +86,8 @@ namespace hb::server
 		return config;
 	}
 
-	sky_service::sky_service(const sky_config& config, hb::shared::db::database& gamedata)
-		: m_config(config), m_gamedata(gamedata),
+	sky_service::sky_service(const sky_config& config)
+		: m_config(config),
 		  m_rng(static_cast<std::uint64_t>(
 			  std::chrono::steady_clock::now().time_since_epoch().count()))
 	{
@@ -133,12 +133,12 @@ namespace hb::server
 		          m_night_phase_seconds, m_config.day_cycle_seconds);
 	}
 
-	void sky_service::load(const std::vector<map_identity>& maps,
+	void sky_service::load(hb::shared::db::database& gamedata, const std::vector<map_identity>& maps,
 	                       const std::unordered_map<std::string, std::string>& references)
 	{
 		m_references = references;
 		// resume the clock (a single row; id 1)
-		const auto clock_rows = m_gamedata.select("world_clock_state", {"time01"}, {{"id", std::int64_t{1}}});
+		const auto clock_rows = gamedata.select("world_clock_state", {"time01"}, {{"id", std::int64_t{1}}});
 		if (!clock_rows.empty())
 		{
 			if (const auto* stored = std::get_if<double>(&clock_rows.front().at("time01")))
@@ -149,7 +149,7 @@ namespace hb::server
 		else
 		{
 			static_cast<void>(
-				m_gamedata.insert("world_clock_state", {{"id", std::int64_t{1}}, {"time01", m_time01}}));
+				gamedata.insert("world_clock_state", {{"id", std::int64_t{1}}, {"time01", m_time01}}));
 		}
 		// resume every map's weather; new maps start calm and roll their first goals immediately
 		std::size_t resumed = 0;
@@ -157,7 +157,7 @@ namespace hb::server
 		{
 			map_sky sky;
 			sky.map_id = map.id;
-			const auto rows = m_gamedata.select(
+			const auto rows = gamedata.select(
 				"sky_state", {"clouds", "weather", "clouds_goal", "weather_goal"}, {{"map_id", map.id}});
 			if (!rows.empty())
 			{
@@ -181,11 +181,11 @@ namespace hb::server
 				sky.clouds.goal = roll_goal(m_config.cloud_weights.data(), cloud_band_count, cloud_bands.data());
 				sky.weather.goal =
 					roll_goal(m_config.weather_weights.data(), weather_band_count, weather_bands.data());
-				static_cast<void>(m_gamedata.insert("sky_state", {{"map_id", map.id},
-				                                                  {"clouds", sky.clouds.value},
-				                                                  {"weather", sky.weather.value},
-				                                                  {"clouds_goal", sky.clouds.goal},
-				                                                  {"weather_goal", sky.weather.goal}}));
+				static_cast<void>(gamedata.insert("sky_state", {{"map_id", map.id},
+				                                                {"clouds", sky.clouds.value},
+				                                                {"weather", sky.weather.value},
+				                                                {"clouds_goal", sky.clouds.goal},
+				                                                {"weather_goal", sky.weather.goal}}));
 			}
 			m_maps.emplace(map.name, sky);
 		}

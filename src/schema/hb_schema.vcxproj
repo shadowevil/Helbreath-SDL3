@@ -5,7 +5,8 @@
   opt-in. A static library, NOT an executable.
 
   IT BUILDS REPRODUCIBLY, because its hash is the servers' schema version: the post-build step hashes
-  the .lib into build\generated\hb_schema\hb_schema_hash.h, which both servers compile in and compare
+  the .lib into build\generated\<Configuration>\hb_schema\hb_schema_hash.h (one per configuration, so a
+  server-only build of one config never compiles the other's hash), which both servers compile in and compare
   over the inter-server link. So: /Brepro on the compiler and the librarian (no timestamps), /Z7 rather
   than /Zi (a /Zi object names a PDB whose GUID changes per build), /pathmap so no absolute source path
   reaches an object (MSVC ignores /pathmap without /experimental:deterministic - warning D9007), no Just My Code, no whole-program optimisation, and shared.lib is referenced but
@@ -55,8 +56,8 @@
       <LinkTimeCodeGeneration>false</LinkTimeCodeGeneration>
     </Lib>
     <PostBuildEvent>
-      <Message>hashing hb_schema.lib into build\generated\hb_schema\hb_schema_hash.h</Message>
-      <Command>python "$(SolutionDir)src\tools\scripts\hash_library.py" "$(TargetPath)" "$(SolutionDir)build\generated\hb_schema\hb_schema_hash.h" hb::shared::schema library_hash</Command>
+      <Message>hashing hb_schema.lib into build\generated\$(Configuration)\hb_schema\hb_schema_hash.h</Message>
+      <Command>python "$(SolutionDir)src\tools\scripts\hash_library.py" "$(TargetPath)" "$(SolutionDir)build\generated\$(Configuration)\hb_schema\hb_schema_hash.h" hb::shared::schema library_hash</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>

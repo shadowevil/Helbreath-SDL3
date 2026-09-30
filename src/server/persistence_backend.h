@@ -1,5 +1,6 @@
 #pragma once
 
+#include "persistence_character.h"
 #include "persistence_unit.h"
 
 #include "shared/db/connection.h"
@@ -118,10 +119,17 @@ namespace hb::server
 		{
 			return m_replayed_executes;
 		}
+		// What committed, as rows a character load reads - on the worker thread, as a real read job would.
+		[[nodiscard]] scripted_row_store& store()
+		{
+			return m_store;
+		}
 
 	private:
 		// True when the script fails this call; records the failure.
 		[[nodiscard]] bool scripted_to_fail(call kind, std::size_t count);
+		// The open transaction landed: its log entries and its rows.
+		void land_pending();
 		// The landed-log entry for one statement.
 		[[nodiscard]] static std::string describe(const write_op& op);
 
@@ -133,6 +141,9 @@ namespace hb::server
 		std::size_t m_replayed_executes = 0;
 		std::vector<std::string> m_pending;
 		std::vector<std::string> m_landed;
+		// The open transaction's statements, applied to the store when it commits.
+		std::vector<write_op> m_pending_ops;
+		scripted_row_store m_store;
 		hb::shared::db::failure m_failure;
 		hb::shared::db::connection m_unopened;
 	};

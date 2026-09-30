@@ -351,6 +351,23 @@ this during db_off_tick P2). Fixed: it now stops only processes whose `Path` is 
   (screenshot pixels only); click-to-move reaches ~9x4 tiles, so crossing a town is ~40 clicks (an
   auto-walk-to-tile command would remove it); a second client's bridge takes ~10 s to be discoverable.
 
+### 5i. RESOLVED 2026-09-29 - `build/generated` was shared by Debug and Release (found by the P4 server agent)
+
+Fixed: the hash header is `build/generated/<Configuration>/hb_schema/`, ahead of `build/generated` in both
+servers' include paths; `build_id_generated.h` does not vary by configuration, so it stays shared. Side
+finding: a COMMENT edit in a shared header hb_schema includes (`protocol.h`) moved both library hashes
+(/Z7 debug info carries source checksums), so "the hash moves with the schema, not with shared" holds for
+link-time content only - sql's call whether that matters. Also seen on the rebuild: client
+`say_bubbles.cpp(192)` warning C4189 (unused local `current`), pre-existing, visible only on recompile.
+
+Original finding:
+
+`hb_schema.vcxproj`'s post-build writes `build/generated/hb_schema/hb_schema_hash.h` with the hash of the
+config that built LAST; server/loginserver/shared all include one `build\generated`. A server-only build of
+the other config then compiles the wrong hash, and its world refuses its own login at the link check (both
+Release P4 load arms failed this way). Fix (PM, after P4): generate into `build\generated\$(Configuration)`
+and put that ahead of `build\generated` in the consumers; check `build_id_generated.h` for the same issue.
+
 ### 5h. Game findings from the P3 live test (2026-09-29) - unrouted
 
 - Monsters drop no gold or items: `creature_service.cpp` loads `gold_min`/`gold_max` and nothing grants them.

@@ -23,6 +23,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // The world runtime's self-tests: static members declared in world_runtime.h, called only from app.cpp's
@@ -4235,6 +4236,243 @@ namespace hb::server
 			creature.current_hp = full_hp - 1;
 			check(clean_skipped && !(save_image_of(creature) == creature.saved),
 			      "player writes: the world save counts a creature whose hp alone changed, and skips an untouched one");
+		}
+
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_async_preload()
+	{
+		namespace db = hb::shared::db;
+		using hb::shared::db::failure_kind;
+		using call = scripted_persistence_backend::call;
+		using script = std::vector<scripted_persistence_backend::scripted_failure>;
+		hb::shared::util::self_test_checks check;
+
+		// A source over the store that counts its reads and fails one table, to see what a load asked for.
+		class probing_row_source final : public row_source
+		{
+		public:
+			probing_row_source(row_source& inner, std::string_view failing_table)
+				: m_inner(inner), m_failing_table(failing_table)
+			{
+			}
+
+			[[nodiscard]] std::optional<std::vector<db::row>> select(db::schema_kind schema, const std::string& table,
+			                                                         const std::vector<std::string>& columns,
+			                                                         const db::where& condition) override
+			{
+				++m_reads;
+				if (table == m_failing_table)
+				{
+					return std::nullopt;
+				}
+				return m_inner.select(schema, table, columns, condition);
+			}
+
+			[[nodiscard]] std::size_t reads() const
+			{
+				return m_reads;
+			}
+
+		private:
+			row_source& m_inner;
+			std::string m_failing_table;
+			std::size_t m_reads = 0;
+		};
+
+		constexpr std::int64_t account_id = 4;
+		constexpr std::int64_t stranger_account_id = 5;
+		constexpr std::int64_t character_id = 9;
+		constexpr std::int64_t created_level = 1;
+		constexpr std::int64_t played_level = 6;
+		constexpr std::int64_t played_hp = 40;
+		constexpr std::int64_t map_id = 2;
+		constexpr std::int64_t spawn_x = 50;
+		constexpr std::int64_t logout_x = 55;
+		constexpr std::int64_t spawn_y = 60;
+		constexpr std::int64_t spawn_direction = 1;
+		constexpr std::int64_t sword_guid = 501;
+		constexpr std::int64_t potion_guid = 502;
+		constexpr std::int64_t sword_item_id = 20;
+		constexpr std::int64_t potion_item_id = 30;
+		constexpr std::int64_t fresh_durability = 40;
+		constexpr std::int64_t worn_durability = 17;
+		constexpr std::int64_t potion_uses = 3;
+		constexpr int spell_id = 12;
+		constexpr std::int64_t spell_row_id = 77;
+		constexpr std::int64_t buyback_id = 31;
+		constexpr std::int64_t sale_value = 15;
+		constexpr std::int64_t sold_at = 1000;
+		constexpr std::int64_t one = 1;
+		constexpr std::int64_t zero = 0;
+		const std::string character_name = "preloadhero";
+		const std::string reservation_ticket = "p4p4";
+
+		// The character as the login server's create leaves it: its row and its position.
+		db::fields character_values{{"id", character_id},       {"account_id", account_id}, {"name", character_name},
+		                            {"level", created_level},   {"cur_hp", nullptr},        {"cur_mp", nullptr},
+		                            {"cur_sp", nullptr}};
+		for (const std::string_view column : std::initializer_list<std::string_view>{
+		         "sex", "skin", "hair_style", "hair_color", "underwear_color", "strength", "vitality", "dexterity",
+		         "intelligence", "magic", "spirit", "agility", "unspent_stat_points", "hunger", "faction", "engagement",
+		         "criminal_count", "experience"})
+		{
+			character_values.emplace(std::string(column), one);
+		}
+		write_unit created = atomic_unit("test character create");
+		created.ops.push_back(write_op{write_kind::insert, db::schema_kind::player, std::string(characters_table),
+		                               character_values, {{"id", character_id}}});
+		created.ops.push_back(write_op{write_kind::insert,
+		                               db::schema_kind::player,
+		                               std::string(character_position_table),
+		                               {{"character_id", character_id},
+		                                {"map_id", map_id},
+		                                {"x", spawn_x},
+		                                {"y", spawn_y},
+		                                {"direction", spawn_direction}},
+		                               {{"character_id", character_id}}});
+
+		// Its play, queued write-behind by the builders the world uses (P3): two items, a wear, a use, a learned
+		// spell, a sale, and the logout's save.
+		const auto item_values = [character_id, zero, one](std::int64_t item_id, db::value durability)
+		{
+			return db::fields{{"character_id", character_id},
+			                  {"item_id", item_id},
+			                  {"quantity", one},
+			                  {"location", static_cast<std::int64_t>(location_inventory)},
+			                  {"pos_x", zero},
+			                  {"pos_y", zero},
+			                  {"pos_z", zero},
+			                  {"current_durability", std::move(durability)},
+			                  {"usage_count", zero}};
+		};
+		write_unit played = atomic_unit("test play");
+		played.ops.push_back(item_row_insert(sword_guid, item_values(sword_item_id, fresh_durability)));
+		played.ops.push_back(item_row_insert(potion_guid, item_values(potion_item_id, nullptr)));
+		played.ops.push_back(
+			item_row_update(static_cast<std::uint64_t>(sword_guid), {{"current_durability", worn_durability}}));
+		played.ops.push_back(item_row_update(static_cast<std::uint64_t>(potion_guid), {{"usage_count", potion_uses}}));
+		write_op learned = spell_row_insert(account_id, character_id, spell_id);
+		learned.values["id"] = spell_row_id; // MySQL numbers it; the store numbers nothing
+		played.ops.push_back(std::move(learned));
+		played.ops.push_back(buyback_row_insert(buyback_id, {{"account_id", account_id},
+		                                                     {"character_id", character_id},
+		                                                     {"item_id", sword_item_id},
+		                                                     {"quantity", one},
+		                                                     {"sale_value", sale_value},
+		                                                     {"current_durability", nullptr},
+		                                                     {"sold_at", sold_at}}));
+		played.ops.push_back(position_row_update(character_id, {{"x", logout_x}}));
+		played.ops.push_back(character_row_update(character_id, {{"level", played_level}, {"cur_hp", played_hp}}));
+
+		// Queued after the read: what the read returned must not include it.
+		write_unit dropped = atomic_unit("test drop after the read");
+		dropped.ops.push_back(item_row_remove(static_cast<std::uint64_t>(sword_guid)));
+
+		persistence_settings fast;
+		fast.flush_linger = std::chrono::milliseconds{1};
+		fast.connection_retry = std::chrono::milliseconds{10};
+		fast.retryable_retry = std::chrono::milliseconds{1};
+
+		// 1. ORDER: the read is a job in the writer's FIFO, so it sees exactly what was queued before it - even
+		// when the first attempt at those writes lost the connection and had to be retried.
+		auto backend = std::make_unique<scripted_persistence_backend>(
+			script{{call::begin, 1, failure_kind::connection_lost, 0}});
+		scripted_persistence_backend& fake = *backend;
+		std::optional<stored_character> ahead;
+		std::optional<stored_character> behind;
+		// Outlives every use of `fake` below: the worker owns it, and is only joined by the drain.
+		persistence_worker worker(std::move(backend), fast);
+		check(worker.start(), "async preload: the worker starts");
+		// The test reads the fake's store from the worker thread, as the real job reads its connection.
+		const auto preload = [&fake, character_id, account_id](std::optional<stored_character>& into)
+		{
+			return read_job{std::string(job_preload),
+			                [&fake, &into, character_id, account_id](db::connection&)
+			                {
+				                stored_character loaded = load_stored_character(fake.store(), character_id, account_id);
+				                return persistence_completion([&into, loaded] { into = loaded; });
+			                }};
+		};
+		worker.enqueue(preload(ahead));
+		worker.enqueue(write_unit(created));
+		worker.enqueue(write_unit(played));
+		worker.enqueue(preload(behind));
+		worker.enqueue(write_unit(dropped));
+		worker.pump();
+		worker.stop_and_drain();
+		check(ahead.has_value() && ahead->status == stored_character_status::not_found && ahead->items.empty(),
+		      "async preload: a read queued AHEAD of the character's writes does not see them");
+		check(behind.has_value() && behind->status == stored_character_status::loaded &&
+		          behind->row.name == character_name && behind->row.account_id == account_id &&
+		          behind->row.level == played_level && behind->row.cur_hp == played_hp &&
+		          !behind->row.cur_mp.has_value() && behind->position.has_value() && behind->position->x == logout_x &&
+		          behind->position->map_id == map_id,
+		      "async preload: a read queued BEHIND them sees the row and the logout's position, retry included");
+		if (behind.has_value())
+		{
+			const auto item_of = [&behind](std::int64_t guid)
+			{
+				const auto found = std::ranges::find(behind->items, guid, &stored_item::guid);
+				return found == behind->items.end() ? nullptr : &*found;
+			};
+			const stored_item* sword = item_of(sword_guid);
+			const stored_item* potion = item_of(potion_guid);
+			check(behind->items.size() == 2 && sword != nullptr && sword->current_durability == worn_durability &&
+			          potion != nullptr && !potion->current_durability.has_value() &&
+			          potion->usage_count == potion_uses,
+			      "async preload: the items arrive with their wear and usage counts, a NULL durability still NULL");
+			check(behind->spells.size() == 1 && behind->spells.front().row_id == spell_row_id &&
+			          behind->spells.front().spell_id == spell_id && behind->buyback.size() == 1 &&
+			          behind->buyback.front().id == buyback_id && behind->buyback.front().sale_value == sale_value &&
+			          !behind->buyback.front().current_durability.has_value(),
+			      "async preload: the spell book and the buy-back pool arrive with the character");
+		}
+		const stored_character settled = load_stored_character(fake.store(), character_id, account_id);
+		check(settled.items.size() == 1 && behind.has_value() && behind->items.size() == 2,
+		      "async preload: a unit queued after the read lands after it, and is not in what the read returned");
+
+		// 2. ANOTHER ACCOUNT'S CHARACTER: refused after the one row, and nothing more of it is read or kept.
+		{
+			probing_row_source probe(fake.store(), "");
+			const stored_character stranger = load_stored_character(probe, character_id, stranger_account_id);
+			check(stranger.status == stored_character_status::not_owned && probe.reads() == 1 &&
+			          stranger.row.name.empty() && !stranger.position.has_value() && stranger.items.empty() &&
+			          stranger.spells.empty() && stranger.buyback.empty(),
+			      "async preload: another account's character is refused after its row, reading nothing more");
+		}
+
+		// 3. A READ THAT FAILS PART WAY keeps nothing: never a character with an empty inventory.
+		{
+			probing_row_source probe(fake.store(), player_items_table);
+			const stored_character failed = load_stored_character(probe, character_id, account_id);
+			check(failed.status == stored_character_status::read_failed && probe.reads() == 3 &&
+			          failed.row.name.empty() && !failed.position.has_value() && failed.items.empty(),
+			      "async preload: a read that fails after the row and position discards them - nothing partial");
+			db::connection unopened;
+			connection_row_source dead(unopened);
+			check(load_stored_character(dead, character_id, account_id).status == stored_character_status::read_failed,
+			      "async preload: a connection that cannot serve is read_failed, never an exception on the worker");
+		}
+
+		// 4. THE RESERVATION carries the whole character to the claim. The world enter restores from this alone:
+		// the runtime holds no database handle after boot, so it cannot read one.
+		if (behind.has_value())
+		{
+			pending_entries pending;
+			pending_entry entry;
+			entry.ticket = reservation_ticket;
+			entry.account_id = account_id;
+			entry.character_id = character_id;
+			entry.character = *behind;
+			pending.reserve(std::move(entry));
+			const std::optional<pending_entry> claimed = pending.claim(reservation_ticket);
+			check(claimed.has_value() && claimed->character.status == stored_character_status::loaded &&
+			          claimed->character.row.name == character_name && claimed->character.position.has_value() &&
+			          claimed->character.items.size() == 2 && claimed->character.spells.size() == 1 &&
+			          claimed->character.buyback.size() == 1 && pending.size() == 0,
+			      "async preload: the claim hands over the whole character the preload read, single-use");
 		}
 
 		return check.ok();

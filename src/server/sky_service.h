@@ -50,12 +50,13 @@ namespace hb::server
 	class sky_service
 	{
 	public:
-		sky_service(const sky_config& config, hb::shared::db::database& gamedata);
+		explicit sky_service(const sky_config& config);
 
 		// `references` maps a building (single door out) to its outdoor reference map; levels_of walks that
-		// chain so buildings inherit their town's weather. Each map's id is held from here on, so save() writes
-		// sky_state by map_id with no lookup.
-		void load(const std::vector<map_identity>& maps,
+		// chain so buildings inherit their town's weather. Each map's id is held from here on, so checkpoint_unit()
+		// writes sky_state by map_id with no lookup. `gamedata` is read (and a cold row written) here, at boot
+		// only.
+		void load(hb::shared::db::database& gamedata, const std::vector<map_identity>& maps,
 		          const std::unordered_map<std::string, std::string>& references = {});
 
 		// Advances the clock and, on its own sim cadence, every map's weather. now_seconds is the
@@ -144,8 +145,6 @@ namespace hb::server
 		double m_day_phase_seconds = 0.0;
 		double m_night_phase_seconds = 0.0;
 		phase_durations m_wire_phase_durations;
-		// Read at load only; the checkpoints go through the persistence worker.
-		hb::shared::db::database& m_gamedata;
 		std::unordered_map<std::string, map_sky> m_maps;
 		// building map -> its outdoor reference map (see load); levels_of resolves this chain outward
 		std::unordered_map<std::string, std::string> m_references;

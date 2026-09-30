@@ -116,15 +116,14 @@ namespace hb::server
 		return wire;
 	}
 
-	world_runtime::world_runtime(hb::shared::db::database& player, hb::shared::db::database& gamedata,
-	                             hb::shared::db::database& world, map_service& maps, creature_service& creatures,
+	world_runtime::world_runtime(hb::shared::db::database& world, map_service& maps, creature_service& creatures,
 	                             item_service& items, dialogue_service& dialogue, shop_service& shops,
 	                             spell_service& spells, spell_shop_service& spell_shops, sky_service& sky,
 	                             chat_log& chat, persistence_worker& persistence, persistence_worker& cache_reader,
 	                             const combat_config& combat,
 	                             const leveling_config& leveling, const ground_item_config& ground,
 	                             std::uint16_t interserver_port, std::uint16_t game_port, std::size_t max_players)
-		: m_player(player), m_gamedata(gamedata), m_world(world), m_maps(maps), m_creatures(creatures),
+		: m_maps(maps), m_creatures(creatures),
 		  m_items(items), m_dialogue(dialogue), m_shops(shops), m_spells(spells), m_spell_shops(spell_shops),
 		  m_sky(sky), m_chat_log(chat), m_persistence(persistence), m_cache_reader(cache_reader),
 		  m_combat(combat), m_leveling(leveling), m_ground(ground), m_interserver_port(interserver_port),
@@ -141,7 +140,7 @@ namespace hb::server
 			hb::shared::net::cache_resource::loc_creature, hb::shared::net::cache_resource::loc_dialogue,
 			hb::shared::net::cache_resource::loc_spell, hb::shared::net::cache_resource::loc_status};
 		const std::array<std::string, 1> cache_locales = {std::string(hb::shared::net::cache_default_locale)};
-		if (!m_cache.load(m_world, cache_owned, cache_locales))
+		if (!m_cache.load(world, cache_owned, cache_locales))
 		{
 			log::warning("cache: world-enter cache failed to load - clients fall back to raw internal names");
 		}
@@ -179,45 +178,50 @@ namespace hb::server
 		return entered;
 	}
 
+	std::optional<hb::shared::net::preload_response> world_runtime::unsaveable_refusal(
+		const hb::shared::net::preload_request& request) const
+	{
+		// No NEW player joins a world that cannot save him (user decision Q3): MySQL unreachable, or the save
+		// queue past its soft limit. Everyone already in plays on in memory.
+		if (m_persistence.admits_new_logins())
+		{
+			return std::nullopt;
+		}
+		log::warning("preload refused for character {}: the world cannot save right now ({} statement(s) "
+		             "pending{})",
+		             request.character_id, m_persistence.stats().pending_ops,
+		             m_persistence.stats().unreachable ? ", MySQL unreachable" : "");
+		hb::shared::net::preload_response response;
+		response.ticket = request.ticket;
+		response.result = hb::shared::net::preload_result::server_error;
+		return response;
+	}
+
 	hb::shared::net::preload_response world_runtime::handle_preload(
-		const hb::shared::net::preload_request& request, double now)
+		const hb::shared::net::preload_request& request, double now, stored_character loaded)
 	{
 		using hb::shared::net::preload_result;
+		if (std::optional<hb::shared::net::preload_response> refusal = unsaveable_refusal(request))
+		{
+			return *refusal;
+		}
 		hb::shared::net::preload_response response;
 		response.ticket = request.ticket;
 
-		// No NEW player joins a world that cannot save him (user decision Q3): MySQL unreachable, or the save
-		// queue past its soft limit. Everyone already in plays on in memory.
-		if (!m_persistence.admits_new_logins())
+		switch (loaded.status)
 		{
-			log::warning("preload refused for character {}: the world cannot save right now ({} statement(s) "
-			             "pending{})",
-			             request.character_id, m_persistence.stats().pending_ops,
-			             m_persistence.stats().unreachable ? ", MySQL unreachable" : "");
+		case stored_character_status::loaded:
+			break;
+		case stored_character_status::read_failed:
+			// A failed read is not a missing character, and never an empty inventory.
+			log::warning("preload refused for character {}: the character read failed", request.character_id);
 			response.result = preload_result::server_error;
 			return response;
-		}
-
-		// Confirm the character exists and belongs to the claimed account. The login server
-		// already authenticated, but the world server never trusts that blindly.
-		const auto character_rows = m_player.select(
-			"characters", {"account_id"}, {{"id", static_cast<std::int64_t>(request.character_id)}}, 1);
-		if (character_rows.empty() && m_player.last_failure().kind != hb::shared::db::failure_kind::none)
-		{
-			// A failed read is not a missing character.
-			log::warning("preload refused for character {}: the character read failed ({})", request.character_id,
-			             hb::shared::db::failure_kind_name(m_player.last_failure().kind));
-			response.result = preload_result::server_error;
-			return response;
-		}
-		if (character_rows.empty())
-		{
+		case stored_character_status::not_found:
 			log::warning("preload rejected: no character id {}", request.character_id);
 			response.result = preload_result::character_not_found;
 			return response;
-		}
-		if (as_int64(character_rows.front().at("account_id")) != static_cast<std::int64_t>(request.account_id))
-		{
+		case stored_character_status::not_owned:
 			log::warning("preload rejected: character {} not owned by account {}", request.character_id,
 			             request.account_id);
 			response.result = preload_result::character_not_found;
@@ -238,26 +242,22 @@ namespace hb::server
 		int x = hb::shared::game::position_use_initial_point;
 		int y = hb::shared::game::position_use_initial_point;
 		int direction = hb::shared::game::default_spawn_direction;
-		const auto position_rows =
-			m_player.select("character_position", {"map_id", "x", "y", "direction"},
-			                {{"character_id", static_cast<std::int64_t>(request.character_id)}}, 1);
-		if (!position_rows.empty())
+		if (loaded.position.has_value())
 		{
-			const auto& row = position_rows.front();
-			const std::int64_t map_id = as_int64(row.at("map_id"));
-			const std::string* stored_map = m_maps.name_of(map_id);
+			const stored_position& position = *loaded.position;
+			const std::string* stored_map = m_maps.name_of(position.map_id);
 			if (stored_map == nullptr)
 			{
 				// the boot reference sweep has already reported this row; never guess a map for it
 				log::warning("preload rejected: character {} stands on map id {}, which world.db lacks",
-				             request.character_id, map_id);
+				             request.character_id, position.map_id);
 				response.result = preload_result::position_invalid;
 				return response;
 			}
 			map_name = *stored_map;
-			x = static_cast<int>(as_int64(row.at("x")));
-			y = static_cast<int>(as_int64(row.at("y")));
-			direction = static_cast<int>(as_int64(row.at("direction")));
+			x = static_cast<int>(position.x);
+			y = static_cast<int>(position.y);
+			direction = static_cast<int>(position.direction);
 		}
 
 		const auto spawn = m_maps.resolve_spawn(map_name, x, y, direction);
@@ -275,6 +275,11 @@ namespace hb::server
 			return response;
 		}
 
+		log::info("preload reserved: '{}' (id {}) at ({},{}) on '{}' [ticket {}] - {} item(s), {} spell(s), {} "
+		          "buy-back row(s), read in {:.1f} ms after {:.1f} ms queued",
+		          request.character_name, request.character_id, spawn->x, spawn->y, map_name, request.ticket,
+		          loaded.items.size(), loaded.spells.size(), loaded.buyback.size(), loaded.read_milliseconds,
+		          loaded.queued_milliseconds);
 		pending_entry entry;
 		entry.ticket = request.ticket;
 		entry.account_id = static_cast<std::int64_t>(request.account_id);
@@ -283,10 +288,8 @@ namespace hb::server
 		entry.map_name = map_name;
 		entry.spawn = *spawn;
 		entry.deadline_seconds = now + hb::shared::net::preload_claim_timeout_seconds;
+		entry.character = std::move(loaded);
 		m_pending.reserve(std::move(entry));
-
-		log::info("preload reserved: '{}' (id {}) at ({},{}) on '{}' [ticket {}]", request.character_name,
-		          request.character_id, spawn->x, spawn->y, map_name, request.ticket);
 		response.result = preload_result::ok;
 		return response;
 	}
@@ -372,10 +375,10 @@ namespace hb::server
 			log::warning("malformed preload_request - ignored");
 			return;
 		}
-		if (!m_persistence.admits_new_logins())
+		// Refused now: a read behind a stalled queue would only run out the login server's timeout.
+		if (const std::optional<hb::shared::net::preload_response> refusal = unsaveable_refusal(*request))
 		{
-			// Refused now: a barrier behind a stalled queue would only run out the login server's timeout.
-			peer.conn.queue_message(handle_preload(*request, monotonic_seconds()).serialize());
+			peer.conn.queue_message(refusal->serialize());
 			return;
 		}
 		defer_preload(peer.link_id, *request);
@@ -383,46 +386,58 @@ namespace hb::server
 
 	void world_runtime::defer_preload(std::uint64_t link_id, const hb::shared::net::preload_request& request)
 	{
-		// The barrier: a relog's logout save was queued before this, so the character's rows are current once
-		// the completion runs (sect. 4.5). handle_preload itself still reads on the tick until P4.
+		// The read IS the barrier (sect. 4.5, P4): on the writer, in queue order, it sees every unit queued
+		// before it - a relog's logout save included - and nothing queued after it.
 		const std::uint64_t barrier_serial = ++m_write_serial;
 		m_deferred_preloads.insert(request.ticket);
+		const auto character_id = static_cast<std::int64_t>(request.character_id);
+		const auto account_id = static_cast<std::int64_t>(request.account_id);
+		const std::chrono::steady_clock::time_point queued_at = std::chrono::steady_clock::now();
 		m_persistence.enqueue(read_job{
-			std::string(job_preload_barrier),
-			[this, link_id, request, barrier_serial](hb::shared::db::connection&) -> persistence_completion
+			std::string(job_preload),
+			[this, link_id, request, barrier_serial, character_id, account_id,
+			 queued_at](hb::shared::db::connection& connection) -> persistence_completion
 			{
-				// `this` is only copied into the completion, which runs on the tick (R5).
-				return [this, link_id, request, barrier_serial] { answer_preload(link_id, request, barrier_serial); };
+				// R5: the read uses the writer's connection and copied ids; `this` is only copied into the
+				// completion, which runs on the tick.
+				using milliseconds = std::chrono::duration<double, std::milli>;
+				const std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();
+				connection_row_source source(connection);
+				stored_character loaded = load_stored_character(source, character_id, account_id);
+				loaded.queued_milliseconds = milliseconds(began - queued_at).count();
+				loaded.read_milliseconds = milliseconds(std::chrono::steady_clock::now() - began).count();
+				return [this, link_id, request, barrier_serial, loaded = std::move(loaded)]() mutable
+				{ answer_preload(link_id, request, barrier_serial, std::move(loaded)); };
 			}});
 	}
 
 	void world_runtime::answer_preload(std::uint64_t link_id, const hb::shared::net::preload_request& request,
-	                                   std::uint64_t barrier_serial)
+	                                   std::uint64_t barrier_serial, stored_character loaded)
 	{
 		if (m_deferred_preloads.erase(request.ticket) == 0)
 		{
-			log::info("preload [ticket {}] cancelled while its barrier was queued - nothing reserved", request.ticket);
+			log::info("preload [ticket {}] cancelled while its read was queued - nothing reserved", request.ticket);
 			return;
 		}
 		hb::shared::net::connection* peer = find_peer(link_id);
 		if (peer == nullptr)
 		{
-			log::warning("preload [ticket {}] dropped: its login link closed while the barrier was queued",
+			log::warning("preload [ticket {}] dropped: its login link closed while the read was queued",
 			             request.ticket);
 			return;
 		}
 		hb::shared::net::preload_response response;
 		if (written_since(static_cast<std::int64_t>(request.character_id), barrier_serial))
 		{
-			// It played and left again behind the barrier, so those rows may still be in flight.
-			log::warning("preload refused for character {}: written again while its barrier was queued",
+			// It played and left again behind the read, so what was read is already stale.
+			log::warning("preload refused for character {}: written again while its read was queued",
 			             request.character_id);
 			response.ticket = request.ticket;
 			response.result = hb::shared::net::preload_result::server_error;
 		}
 		else
 		{
-			response = handle_preload(request, monotonic_seconds());
+			response = handle_preload(request, monotonic_seconds(), std::move(loaded));
 		}
 		peer->queue_message(response.serialize());
 	}
@@ -660,40 +675,30 @@ namespace hb::server
 			claimed->spawn.y = land_y;
 		}
 
-		const auto rows = m_player.select(
-			"characters",
-			{"name", "sex", "skin", "hair_style", "hair_color", "underwear_color", "strength", "vitality",
-			 "dexterity", "intelligence", "magic", "spirit", "agility", "unspent_stat_points", "level", "hunger",
-			 "faction", "engagement", "criminal_count", "cur_hp", "cur_mp", "cur_sp", "experience"},
-			{{"id", claimed->character_id}}, 1);
-		if (rows.empty())
-		{
-			log::error("world enter: character {} no longer exists", claimed->character_id);
-			response.result = world_enter_result::server_error;
-			return response;
-		}
-		const auto& row = rows.front();
+		// The character the preload read (db_off_tick P4): nothing here reads the database.
+		stored_character& preloaded = claimed->character;
+		const stored_character_row& row = preloaded.row;
 
 		hb::shared::game::appearance look;
-		look.sex = static_cast<std::uint8_t>(as_int64(row.at("sex")));
-		look.skin = static_cast<std::uint8_t>(as_int64(row.at("skin")));
-		look.hair_style = static_cast<std::uint8_t>(as_int64(row.at("hair_style")));
-		look.hair_color = static_cast<std::uint8_t>(as_int64(row.at("hair_color")));
-		look.underwear_color = static_cast<std::uint8_t>(as_int64(row.at("underwear_color")));
-		const auto name = std::get<std::string>(row.at("name"));
-		const auto level = static_cast<std::uint16_t>(as_int64(row.at("level")));
+		look.sex = static_cast<std::uint8_t>(row.sex);
+		look.skin = static_cast<std::uint8_t>(row.skin);
+		look.hair_style = static_cast<std::uint8_t>(row.hair_style);
+		look.hair_color = static_cast<std::uint8_t>(row.hair_color);
+		look.underwear_color = static_cast<std::uint8_t>(row.underwear_color);
+		const std::string name = row.name;
+		const auto level = static_cast<std::uint16_t>(row.level);
 
 		// Pool MAXIMA derive from the stats; the current pools are restored from the row below, clamped to them.
 		stat_block stats;
-		stats.strength = static_cast<int>(as_int64(row.at("strength")));
-		stats.vitality = static_cast<int>(as_int64(row.at("vitality")));
-		stats.dexterity = static_cast<int>(as_int64(row.at("dexterity")));
-		stats.intelligence = static_cast<int>(as_int64(row.at("intelligence")));
-		stats.magic = static_cast<int>(as_int64(row.at("magic")));
-		stats.spirit = static_cast<int>(as_int64(row.at("spirit")));
-		stats.agility = static_cast<int>(as_int64(row.at("agility")));
+		stats.strength = static_cast<int>(row.strength);
+		stats.vitality = static_cast<int>(row.vitality);
+		stats.dexterity = static_cast<int>(row.dexterity);
+		stats.intelligence = static_cast<int>(row.intelligence);
+		stats.magic = static_cast<int>(row.magic);
+		stats.spirit = static_cast<int>(row.spirit);
+		stats.agility = static_cast<int>(row.agility);
 		stats.level = static_cast<int>(level);
-		int unspent_points = static_cast<int>(as_int64(row.at("unspent_stat_points")));
+		int unspent_points = static_cast<int>(row.unspent_stat_points);
 
 		// Anti-cheat: stored stats over the per-stat or total cap mean corruption or a hacked save.
 		const int total_stats = stats.strength + stats.vitality + stats.dexterity + stats.intelligence +
@@ -729,7 +734,7 @@ namespace hb::server
 		const int max_hp = m_combat.max_hp.evaluate(stats);
 		const int max_mp = m_combat.max_mp.evaluate(stats);
 		const int max_sp = m_combat.max_sp.evaluate(stats);
-		const int hunger = static_cast<int>(as_int64(row.at("hunger")));
+		const int hunger = static_cast<int>(row.hunger);
 
 		const std::uint32_t object_id = m_next_object_id++;
 		session.entered = true;
@@ -744,12 +749,12 @@ namespace hb::server
 		session.entity.look() = look;
 		// identity: team + PvP state from the character row (default traveler/civilian/innocent for now).
 		const auto player_faction =
-			static_cast<hb::shared::game::faction>(static_cast<std::uint8_t>(as_int64(row.at("faction"))));
+			static_cast<hb::shared::game::faction>(static_cast<std::uint8_t>(row.faction));
 		session.entity.set_faction(player_faction);
 		session.entity.set_engagement(
-			static_cast<hb::shared::game::engagement>(static_cast<std::uint8_t>(as_int64(row.at("engagement")))));
+			static_cast<hb::shared::game::engagement>(static_cast<std::uint8_t>(row.engagement)));
 		// A count, never a flag (was is_criminal until the standards wave).
-		session.entity.set_criminal_count(static_cast<int>(as_int64(row.at("criminal_count"))));
+		session.entity.set_criminal_count(static_cast<int>(row.criminal_count));
 		session.stats = stats; // kept for the vitals formulas + the HP-regen dice roll
 		session.unspent_stat_points = unspent_points;
 		// Restore the saved pools clamped to the max; NULL (never saved, a fresh character) starts full.
@@ -758,16 +763,16 @@ namespace hb::server
 			return stored.has_value() ? std::clamp(static_cast<int>(*stored), 0, maximum) : maximum;
 		};
 		recompute_max_pools(session);
-		session.current_hp = restore_pool(as_nullable_int64(row.at("cur_hp")), max_hp);
-		session.current_mp = restore_pool(as_nullable_int64(row.at("cur_mp")), max_mp);
-		session.current_sp = restore_pool(as_nullable_int64(row.at("cur_sp")), max_sp);
+		session.current_hp = restore_pool(row.cur_hp, max_hp);
+		session.current_mp = restore_pool(row.cur_mp, max_mp);
+		session.current_sp = restore_pool(row.cur_sp, max_sp);
 		// Nobody enters dead: death is never persisted, and a loaded hp of 0 (a crash before the save) revives to full.
 		if (session.current_hp <= 0)
 		{
 			session.current_hp = max_hp;
 		}
 		// experience earned into the current level (per-level storage); clamp negatives away
-		session.experience = static_cast<std::uint64_t>(std::max<std::int64_t>(0, as_int64(row.at("experience"))));
+		session.experience = static_cast<std::uint64_t>(std::max<std::int64_t>(0, row.experience));
 		session.hunger = hunger;
 		session.max_hunger = m_combat.hunger_max;
 		session.spawn_x = claimed->spawn.x; // respawn point for now (faction-home town comes later)
@@ -781,13 +786,9 @@ namespace hb::server
 		// The load's own repairs (a NULL durability made concrete, a broken piece taken off), queued write-behind.
 		write_unit fixups = atomic_unit(unit_enter_fixup);
 		const std::int64_t fixup_stamp = unix_time::to_db(unix_time::now_unix_seconds());
-		for (const auto& item_row : m_player.select(
-		         "player_items",
-		         {"guid", "item_id", "quantity", "location", "pos_x", "pos_y", "pos_z", "current_durability",
-		          "usage_count"},
-		         {{"character_id", claimed->character_id}}))
+		for (const stored_item& item_row : preloaded.items)
 		{
-			const int item_id = static_cast<int>(as_int64(item_row.at("item_id")));
+			const int item_id = static_cast<int>(item_row.item_id);
 			const item_definition* def = m_items.definition_of(item_id);
 			if (def == nullptr)
 			{
@@ -797,15 +798,15 @@ namespace hb::server
 			}
 			// The wire carries per-instance state only; the client resolves the definition from its items cache.
 			hb::shared::net::inventory_item item;
-			item.guid = static_cast<std::uint64_t>(as_int64(item_row.at("guid")));
+			item.guid = static_cast<std::uint64_t>(item_row.guid);
 			item.item_id = static_cast<std::uint32_t>(item_id);
-			item.quantity = static_cast<std::uint32_t>(as_int64(item_row.at("quantity")));
-			item.location = static_cast<std::uint8_t>(as_int64(item_row.at("location")));
-			item.pos_x = static_cast<std::int16_t>(as_int64(item_row.at("pos_x")));
-			item.pos_y = static_cast<std::int16_t>(as_int64(item_row.at("pos_y")));
-			item.pos_z = static_cast<std::uint8_t>(as_int64(item_row.at("pos_z")));
+			item.quantity = static_cast<std::uint32_t>(item_row.quantity);
+			item.location = static_cast<std::uint8_t>(item_row.location);
+			item.pos_x = static_cast<std::int16_t>(item_row.pos_x);
+			item.pos_y = static_cast<std::int16_t>(item_row.pos_y);
+			item.pos_z = static_cast<std::uint8_t>(item_row.pos_z);
 			// A NULL durability takes the definition's max once and is written back; indestructible (max 0) stays 0/0.
-			const std::optional<std::int64_t> stored_durability = as_nullable_int64(item_row.at("current_durability"));
+			const std::optional<std::int64_t>& stored_durability = item_row.current_durability;
 			int durability = def->max_durability;
 			if (stored_durability.has_value())
 			{
@@ -831,7 +832,7 @@ namespace hb::server
 				          "load (a broken item is never worn)",
 				          claimed->character_id, item.guid);
 			}
-			const int usage_count = static_cast<int>(as_int64(item_row.at("usage_count")));
+			const int usage_count = static_cast<int>(item_row.usage_count);
 			if (usage_count != 0)
 			{
 				session.item_usage_counts[item.guid] = usage_count;
@@ -839,13 +840,13 @@ namespace hb::server
 			session.inventory.push_back(item);
 		}
 		log::info("inventory: character {} loaded {} item(s)", claimed->character_id, session.inventory.size());
-		load_buyback_pool(session);
+		session.buyback_pool = std::move(preloaded.buyback);
 
 		// The spell book (spells.md 4.14). Statuses are never persisted, so a relog sheds them, as in 1999.
 		session.statuses.clear();
 		session.cast_armed = false;
 		session.cast_released = false;
-		load_character_spells(session, fixups);
+		load_character_spells(session, preloaded.spells, fixups);
 		enqueue_player_unit(session.character_id, std::move(fixups));
 
 		response.result = world_enter_result::ok;
@@ -2236,13 +2237,13 @@ namespace hb::server
 		}
 	}
 
-	bool world_runtime::seed_row_id_sequences()
+	bool world_runtime::seed_row_id_sequences(hb::shared::db::database& player, hb::shared::db::database& gamedata)
 	{
 		// MAX + 1, read once before the world serves; the world is the one writer of both tables (user Q5).
 		const std::int64_t item_max =
-			m_player.max_of(std::string(player_items_table), std::string(player_items_key));
+			player.max_of(std::string(player_items_table), std::string(player_items_key));
 		const std::int64_t buyback_max =
-			m_gamedata.max_of(std::string(buyback_history_table), std::string(buyback_history_key));
+			gamedata.max_of(std::string(buyback_history_table), std::string(buyback_history_key));
 		if (!m_item_guids.seed(item_max) || !m_buyback_ids.seed(buyback_max))
 		{
 			log::error("world: could not read the highest player_items guid / buyback_history id - the world cannot "
@@ -2824,7 +2825,7 @@ namespace hb::server
 		return clamped;
 	}
 
-	void world_runtime::load_ground_items()
+	void world_runtime::load_ground_items(hb::shared::db::database& gamedata)
 	{
 		m_ground_items.clear();
 		std::size_t resumed = 0;
@@ -2833,7 +2834,7 @@ namespace hb::server
 		const unix_time::unix_millis now = unix_time::now_unix_millis();
 		const std::chrono::milliseconds lifetime{m_ground.lifetime_ms};
 		const std::chrono::milliseconds owner_protect{m_ground.owner_protect_ms};
-		for (const hb::shared::db::row& row : m_gamedata.select("ground_items", {}, {}))
+		for (const hb::shared::db::row& row : gamedata.select("ground_items", {}, {}))
 		{
 			ground_item item;
 			item.instance_id = static_cast<std::uint32_t>(as_int64(row.at("ground_instance_id")));
@@ -2844,8 +2845,7 @@ namespace hb::server
 			{
 				// a backstop like the unknown item below: the boot reference sweep already deleted these rows
 				log::warning("ground item {}: unknown map id {} (removed)", item.instance_id, map_id);
-				m_gamedata.remove("ground_items",
-				                  {{"ground_instance_id", static_cast<std::int64_t>(item.instance_id)}});
+				gamedata.remove("ground_items", {{"ground_instance_id", static_cast<std::int64_t>(item.instance_id)}});
 				++removed;
 				continue;
 			}
@@ -2870,8 +2870,7 @@ namespace hb::server
 			if (def == nullptr)
 			{
 				log::warning("ground item {}: unknown item_id {} (removed)", item.instance_id, item.item_id);
-				m_gamedata.remove("ground_items",
-				                  {{"ground_instance_id", static_cast<std::int64_t>(item.instance_id)}});
+				gamedata.remove("ground_items", {{"ground_instance_id", static_cast<std::int64_t>(item.instance_id)}});
 				++removed;
 				continue;
 			}
@@ -2885,10 +2884,10 @@ namespace hb::server
 				{
 					protect = unix_time::to_db(*item.owner_protect_until);
 				}
-				m_gamedata.update("ground_items",
-				                  {{"despawn_at", unix_time::to_db(item.despawn_at)},
-				                   {"owner_protect_until", nullable_cell(protect)}},
-				                  {{"ground_instance_id", static_cast<std::int64_t>(item.instance_id)}});
+				gamedata.update("ground_items",
+				                {{"despawn_at", unix_time::to_db(item.despawn_at)},
+				                 {"owner_protect_until", nullable_cell(protect)}},
+				                {{"ground_instance_id", static_cast<std::int64_t>(item.instance_id)}});
 				++clamped;
 			}
 			if (item.instance_id >= m_next_ground_item_id)
@@ -5374,18 +5373,18 @@ namespace hb::server
 		return candidate > current;
 	}
 
-	void world_runtime::load_character_spells(client_session& session, write_unit& fixups)
+	void world_runtime::load_character_spells(client_session& session, const std::vector<stored_spell>& spells,
+	                                          write_unit& fixups)
 	{
 		session.known_spells.clear();
 		std::vector<std::int64_t> orphans;
-		for (const auto& row : m_player.select("character_spells", {"id", "spell_id"},
-		                                       {{"character_id", session.character_id}}))
+		for (const stored_spell& row : spells)
 		{
-			const auto spell_id = static_cast<int>(as_int64(row.at("spell_id")));
+			const auto spell_id = static_cast<int>(row.spell_id);
 			if (m_spells.definition_of(spell_id) == nullptr)
 			{
 				// Deleted only when the spell no longer exists, never for an unmet requirement (spells.md 4.14/4.17).
-				orphans.push_back(as_int64(row.at("id")));
+				orphans.push_back(row.row_id);
 				continue;
 			}
 			session.known_spells.push_back(spell_id);
@@ -9680,28 +9679,6 @@ namespace hb::server
 		          shop->internal_name, shop->id, target->internal_name, open.stock.size(), open.sold.size());
 	}
 
-	void world_runtime::load_buyback_pool(client_session& session)
-	{
-		session.buyback_pool.clear();
-		for (const hb::shared::db::row& record : m_gamedata.select(
-		         std::string(buyback_history_table),
-		         {"id", "item_id", "quantity", "sale_value", "current_durability", "sold_at"},
-		         {{"account_id", session.account_id}, {"character_id", session.character_id}}))
-		{
-			buyback_pool_row row;
-			row.id = as_int64(record.at("id"));
-			row.item_id = static_cast<int>(as_int64(record.at("item_id")));
-			row.quantity = static_cast<int>(as_int64(record.at("quantity")));
-			row.sale_value = static_cast<int>(as_int64(record.at("sale_value")));
-			if (const std::optional<std::int64_t> durability = as_nullable_int64(record.at("current_durability")))
-			{
-				row.current_durability = static_cast<int>(*durability);
-			}
-			row.sold_at = as_int64(record.at("sold_at"));
-			session.buyback_pool.push_back(row);
-		}
-	}
-
 	std::vector<hb::shared::net::shop_sold_row> world_runtime::load_buyback_rows(const client_session& session) const
 	{
 		// Sorted newest-first from the session's pool (a dozen at most).
@@ -10730,7 +10707,7 @@ namespace hb::server
 		return best;
 	}
 
-	void world_runtime::spawn_npcs()
+	void world_runtime::spawn_npcs(hb::shared::db::database& gamedata)
 	{
 		namespace game = hb::shared::game;
 
@@ -10745,7 +10722,7 @@ namespace hb::server
 		// dead ones hold no live slot, and the guid allocator is bumped past every stored id.
 		std::unordered_map<int, int> alive_per_spawn; // spawn_id -> count currently alive
 		std::size_t resumed = 0;
-		for (const hb::shared::db::row& row : m_gamedata.select("spawned_creatures", {}, {}))
+		for (const hb::shared::db::row& row : gamedata.select("spawned_creatures", {}, {}))
 		{
 			const auto guid = static_cast<std::uint32_t>(as_int64(row.at("guid")));
 			if (guid >= m_next_creature_guid)
@@ -11744,10 +11721,10 @@ namespace hb::server
 		          m_clients.size());
 	}
 
-	int world_runtime::run(double run_seconds)
+	int world_runtime::run(hb::shared::db::database& player, hb::shared::db::database& gamedata, double run_seconds)
 	{
 		// Before a socket opens: every mint and sale from here on numbers its own row (db_off_tick P3).
-		if (!seed_row_id_sequences())
+		if (!seed_row_id_sequences(player, gamedata))
 		{
 			return 1;
 		}
@@ -11768,10 +11745,12 @@ namespace hb::server
 
 		// Build the creature population from world.db spawns, resuming persisted instances (the NPC gap noted
 		// by the user on 2026-06-14 is closed).
-		spawn_npcs();
+		spawn_npcs(gamedata);
 
 		// resume persisted ground items; not regenerable from world.db, so a wiped gamedata starts clean
-		load_ground_items();
+		load_ground_items(gamedata);
+
+		// The boot reads end here: from the loop on, every database call is a persistence job (db_off_tick P4).
 
 		const auto started = std::chrono::steady_clock::now();
 		// seed the periodic-save timer so the first world save happens one interval in, not immediately

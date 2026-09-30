@@ -39,7 +39,7 @@
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
-      <AdditionalIncludeDirectories>$(SolutionDir)src;$(SolutionDir)build\generated;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(SolutionDir)src;$(SolutionDir)build\generated\$(Configuration);$(SolutionDir)build\generated;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <!-- shared/net uses winsock, shared/util/precise_sleep's fallback path uses winmm's
@@ -59,6 +59,7 @@
     <ClCompile Include="map_service.cpp" />
     <ClCompile Include="pending_entries.cpp" />
     <ClCompile Include="persistence_backend.cpp" />
+    <ClCompile Include="persistence_character.cpp" />
     <ClCompile Include="persistence_player.cpp" />
     <ClCompile Include="persistence_worker.cpp" />
     <ClCompile Include="reference_sweep.cpp" />
@@ -84,6 +85,7 @@
     <ClInclude Include="pending_entries.h" />
     <ClInclude Include="persistence.h" />
     <ClInclude Include="persistence_backend.h" />
+    <ClInclude Include="persistence_character.h" />
     <ClInclude Include="persistence_player.h" />
     <ClInclude Include="persistence_unit.h" />
     <ClInclude Include="persistence_worker.h" />

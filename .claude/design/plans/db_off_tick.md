@@ -485,6 +485,15 @@ refused, a second login of an in-world character refused, periodic saves 0.3-14 
 world enter reads nothing; buy-back pool in memory. Verify: `handoff_verify`; load_measure LOGIN phase time
 at 100/250/500; test agent relog and shop view.
 
+P4 result (2026-09-29): built. The preload is one job on the WRITER (its FIFO makes the read its own barrier
+behind the character's queued writes; the reader would need a second hop and can sit behind the recheck) that
+loads the whole character into `stored_character`; the claim carries it and the enter reads nothing.
+`world_runtime`/`sky_service` hold no database handle, so a tick read is impossible by construction; every
+remaining read is boot-time. Preload read p50 3.5 ms Debug / 1.8 ms Release; queue wait p50 ~28 ms (the
+linger). Same-session A/B, LOGIN phase: Release flat (100: 30.2 -> 30.1 s; 250: 57.2 -> 58.1 s); Debug 250
+80.9 -> 57.1 s, one run, not attributed. No Schemata gap (C9 not needed: rows parse on the worker). Open: the
+writer lingers 20 ms even when the head job is a read (~20 ms per login).
+
 **P5 - cheaper change detection (sql C8/C9; server).** Recheck only resources whose tables moved; one
 localization read per sweep; the login server's recheck as a job. Verify: recheck worker time per sweep
 (logged) drops to one small SELECT when nothing changed; an hb_world edit still reaches a connected client

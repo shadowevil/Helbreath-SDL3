@@ -151,8 +151,8 @@ namespace hb::server
 		}
 
 #ifdef DEF_CLAUDE_TESTING
-		// In-process self-test of spawn validation and reservation (no networking or seeded characters);
-		// the DB-backed preload path is covered end-to-end by the handoff integration test instead.
+		// In-process self-test of spawn validation and reservation (no networking or seeded characters); the
+		// preload's read runs against a scripted store here, and against MySQL in the handoff integration test.
 		bool run_self_test(const map_service& maps, const spell_service& spells)
 		{
 			hb::shared::util::self_test_checks check;
@@ -339,6 +339,9 @@ namespace hb::server
 			check(persistence_worker::self_test_queue(), "persistence worker queue, batching and failure policy");
 			check(world_runtime::self_test_player_write_units(),
 			      "write-behind player units: ids, atomic money units, replay, barrier, dirty snapshots");
+			// db_off_tick P4: the preload reads the whole character on the writer, in order, for the claim.
+			check(world_runtime::self_test_async_preload(),
+			      "async preload: ordered read, ownership, nothing partial, the claim carries the character");
 
 			// The three models must stay MySQL-ready (plan P3): each message is one reason validate(mysql) refused.
 			const std::vector<std::string> mysql_problems = hb::shared::schema::mysql_model_problems();
@@ -590,7 +593,7 @@ namespace hb::server
 		// the server-owned sky: the global day-night clock + a weather sim per loaded map, resumed
 		// from gamedata.db so restarts (and crashes, via the periodic checkpoint) keep the same sky
 		const sky_config sky_settings = parse_sky_config(config.value("sky", nlohmann::json::object()));
-		sky_service sky(sky_settings, gamedata);
+		sky_service sky(sky_settings);
 		// A map whose teleports lead to exactly one other map is a building, whose weather reference is that
 		// map; sky_service resolves the chain transitively (building -> hall -> town).
 		const std::vector<map_identity> loaded_maps = maps.loaded_maps();
@@ -604,16 +607,16 @@ namespace hb::server
 			}
 		}
 		log::info("sky: {} building map(s) inherit weather from a reference", references.size());
-		sky.load(loaded_maps, references);
+		sky.load(gamedata, loaded_maps, references);
 
 		// plans/completed/chat_system.md phase 8. Constructed here so it outlives the runtime and its
 		// destructor flushes even on an early return.
 		chat_log chat(parse_chat_log_config(config.value("chat_log", nlohmann::json::object())));
 
-		world_runtime runtime(player, gamedata, world, maps, creatures, items, dialogue, shops, spells, spell_shops,
-		                      sky, chat, persistence, recheck_worker, combat, leveling, ground, interserver_port,
-		                      game_port, max_players);
-		const int code = runtime.run(run_seconds);
+		world_runtime runtime(world, maps, creatures, items, dialogue, shops, spells, spell_shops, sky, chat,
+		                      persistence, recheck_worker, combat, leveling, ground, interserver_port, game_port,
+		                      max_players);
+		const int code = runtime.run(player, gamedata, run_seconds);
 
 		hb::shared::net::tcp_socket::shutdown();
 		return code;
