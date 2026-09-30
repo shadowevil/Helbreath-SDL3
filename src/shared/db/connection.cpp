@@ -386,7 +386,8 @@ namespace hb::shared::db
 		m_native.reset();
 		m_open = false;
 		m_dead = false;
-		m_guard_open = false;
+		m_guard = guard_state::none;
+		m_begin_failure = {};
 	}
 
 	bool connection::is_open() const
@@ -469,9 +470,20 @@ namespace hb::shared::db
 		schemata::driver::Connection* live = usable();
 		if (live == nullptr)
 		{
-			throw std::runtime_error("database: no live connection to the MySQL server");
+			throw std::runtime_error("database: no usable connection to the MySQL server");
 		}
 		return *live;
+	}
+
+	bool connection::refused_by_failed_begin()
+	{
+		if (m_guard != guard_state::never_began)
+		{
+			return false;
+		}
+		log::error("{}: statement refused - {}", log_prefix(), m_begin_failure.message);
+		m_failure = m_begin_failure;
+		return true;
 	}
 
 	schemata::driver::Connection* connection::usable()
@@ -482,9 +494,13 @@ namespace hb::shared::db
 			note_failure(failure_kind::invalid, "used while closed");
 			return nullptr;
 		}
+		if (refused_by_failed_begin())
+		{
+			return nullptr;
+		}
 
 		const auto now = std::chrono::steady_clock::now();
-		if (!m_guard_open && m_native != nullptr && !m_dead && now - m_last_used >= idle_ping_after)
+		if (m_guard != guard_state::open && m_native != nullptr && !m_dead && now - m_last_used >= idle_ping_after)
 		{
 			bool alive = false;
 			try
@@ -508,7 +524,7 @@ namespace hb::shared::db
 		}
 
 		// Dead. Inside a guard the transaction is already lost: fail it, and reopen after it ends.
-		if (m_guard_open)
+		if (m_guard == guard_state::open)
 		{
 			log::error("{}: the connection was lost inside a transaction - it fails", log_prefix());
 			note_failure(failure_kind::connection_lost, "the connection was lost inside a transaction");
@@ -535,34 +551,51 @@ namespace hb::shared::db
 		return m_native.get();
 	}
 
-	bool connection::begin_transaction(const std::string& context)
+	connection::guard_start connection::begin_transaction(const std::string& context)
 	{
 		begin_call();
-		if (m_guard_open)
+		if (m_guard != guard_state::none)
 		{
-			// Schemata refuses to nest too; refused here first so the open guard is left alone.
-			log::error("{}: cannot begin a transaction: one is already open on this connection", context);
-			note_failure(failure_kind::invalid, "a transaction is already open on this connection");
-			return false;
+			// Schemata refuses to nest too; refused here first so the guard holding the slot is left alone.
+			log::error("{}: cannot begin a transaction: another guard holds this connection", context);
+			note_failure(failure_kind::invalid, "a transaction guard is already open on this connection");
+			return guard_start::nested;
 		}
 		schemata::driver::Connection* live = usable();
+		bool began = false;
 		if (live == nullptr)
 		{
-			log::error("{}: cannot begin a transaction: no live database connection", context);
-			return false;
+			log::error("{}: cannot begin a transaction: no usable database connection", context);
 		}
-		try
+		else
 		{
-			live->begin();
+			try
+			{
+				live->begin();
+				began = true;
+			}
+			catch (const schemata::error& failure)
+			{
+				note_failure(failure, failure_point::reading);
+				log::error("{}: cannot begin a transaction: {}", context, failure.what());
+			}
 		}
-		catch (const schemata::error& failure)
+		if (began)
 		{
-			note_failure(failure, failure_point::reading);
-			log::error("{}: cannot begin a transaction: {}", context, failure.what());
-			return false;
+			m_guard = guard_state::open;
+			return guard_start::opened;
 		}
-		m_guard_open = true;
-		return true;
+
+		// Schemata's begin threw and the guard's bool contract swallowed it, so the caller's next statements
+		// would otherwise run in autocommit (on a reopened session) with nothing left to roll them back.
+		m_guard = guard_state::never_began;
+		m_begin_failure = m_failure;
+		if (m_begin_failure.kind == failure_kind::none)
+		{
+			m_begin_failure.kind = failure_kind::connection_lost;
+		}
+		m_begin_failure.message = std::format("the transaction never began: {}", m_failure.message);
+		return guard_start::failed;
 	}
 
 	bool connection::commit_transaction(const std::string& context)
@@ -587,15 +620,17 @@ namespace hb::shared::db
 			log::error("{}: commit failed: {}", context, failure.what());
 			return false;
 		}
-		m_guard_open = false;
+		m_guard = guard_state::none;
 		touch();
 		return true;
 	}
 
 	void connection::end_transaction(const std::string& context)
 	{
-		m_guard_open = false;
-		if (m_native == nullptr)
+		const bool began = m_guard == guard_state::open;
+		m_guard = guard_state::none;
+		m_begin_failure = {};
+		if (!began || m_native == nullptr)
 		{
 			return;
 		}
@@ -622,7 +657,7 @@ namespace hb::shared::db
 
 	void connection::note_failure(const std::exception& failure, failure_point point)
 	{
-		const bool writing_outside_guard = point == failure_point::writing && !m_guard_open;
+		const bool writing_outside_guard = point == failure_point::writing && m_guard != guard_state::open;
 		const auto* engine = dynamic_cast<const schemata::database_error*>(&failure);
 		m_failure.kind = classify(failure, writing_outside_guard, point == failure_point::committing, m_native.get());
 		m_failure.native_code = (engine != nullptr) ? engine->native_code() : 0;

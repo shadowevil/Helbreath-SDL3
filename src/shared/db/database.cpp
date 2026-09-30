@@ -186,7 +186,7 @@ namespace hb::shared::db
 		schemata::driver::Connection* live = m_owner.usable();
 		if (live == nullptr)
 		{
-			log::error("{}: no live database connection", schema_name());
+			log::error("{}: no usable database connection", schema_name());
 			return {};
 		}
 		try
@@ -359,40 +359,6 @@ namespace hb::shared::db
 		return read;
 	}
 
-	std::vector<row> database::select(const std::string& table, const std::vector<std::string>& columns,
-	                                  const where& condition, int limit)
-	{
-		m_owner.begin_call();
-		std::vector<row> results;
-		prepared_read read = prepare_read(table, columns, condition, limit);
-		if (!read.statement)
-		{
-			return results;
-		}
-
-		const std::size_t column_count = read.names.size();
-		try
-		{
-			while (read.statement->step())
-			{
-				row current;
-				for (std::size_t column = 0; column < column_count; ++column)
-				{
-					current[read.names[column]] = to_facade_value(
-						schemata::read_column(*read.statement, static_cast<int>(column), read.types[column]));
-				}
-				results.push_back(std::move(current));
-			}
-		}
-		catch (const std::exception& failure)
-		{
-			m_owner.note_failure(failure, connection::failure_point::reading);
-			log::error("{}: select from {} failed: {}", schema_name(), table, failure.what());
-			results.clear();
-		}
-		return results;
-	}
-
 	row_set database::select_rows(const std::string& table, const std::vector<std::string>& columns,
 	                              const where& condition, int limit)
 	{
@@ -548,12 +514,14 @@ namespace hb::shared::db
 	database::transaction::transaction(database& owner)
 		: m_owner(owner)
 	{
-		m_done = !m_owner.m_owner.begin_transaction(m_owner.schema_name());
+		const connection::guard_start started = m_owner.m_owner.begin_transaction(m_owner.schema_name());
+		m_holds_slot = started != connection::guard_start::nested;
+		m_open = started == connection::guard_start::opened;
 	}
 
 	database::transaction::~transaction()
 	{
-		if (!m_done)
+		if (m_holds_slot)
 		{
 			m_owner.m_owner.end_transaction(m_owner.schema_name());
 		}
@@ -561,12 +529,13 @@ namespace hb::shared::db
 
 	bool database::transaction::commit()
 	{
-		if (m_done)
+		if (!m_open || !m_owner.m_owner.commit_transaction(m_owner.schema_name()))
 		{
 			return false;
 		}
-		m_done = m_owner.m_owner.commit_transaction(m_owner.schema_name());
-		return m_done;
+		m_open = false;
+		m_holds_slot = false;
+		return true;
 	}
 
 } // namespace hb::shared::db

@@ -152,7 +152,8 @@ namespace hb::server
 #ifdef DEF_CLAUDE_TESTING
 		// In-process self-test of spawn validation and reservation (no networking or seeded characters); the
 		// preload's read runs against a scripted store here, and against MySQL in the handoff integration test.
-		bool run_self_test(const map_service& maps, const spell_service& spells)
+		bool run_self_test(const map_service& maps, const spell_service& spells,
+		                   hb::shared::db::connection& database_connection)
 		{
 			hb::shared::util::self_test_checks check;
 
@@ -333,6 +334,8 @@ namespace hb::server
 			check(world_runtime::self_test_character_presence(), "character presence query: wire, id block and verdict");
 			check(world_runtime::self_test_interserver_hello(), "inter-server hb_schema hello: wire, ids and both verdicts");
 			check(hb::shared::config::self_test_database_config(), "database config: channel and credential rules");
+			check(hb::shared::schema::self_test_failed_begin(database_connection),
+			      "database transaction guard: statements refused after a failed begin");
 			check(world_runtime::self_test_ground_item_windows(), "ground item whole-second windows and load clamp");
 			// db_off_tick P2: the write-behind worker's ordering, batching, replay, refusal and drain rules.
 			check(persistence_worker::self_test_queue(), "persistence worker queue, batching and failure policy");
@@ -500,7 +503,7 @@ namespace hb::server
 #ifdef DEF_CLAUDE_TESTING
 		if (self_test)
 		{
-			return run_self_test(maps, spells) ? 0 : 1;
+			return run_self_test(maps, spells, database_connection) ? 0 : 1;
 		}
 #endif
 		hb::shared::db::database& player = database_connection.view(hb::shared::db::schema_kind::player);

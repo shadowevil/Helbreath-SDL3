@@ -86,12 +86,17 @@ The mapping for the 2026-09-16 standards was `npc_offerings.ref_id` into `talk_n
 The mapping for the integer-key reshape (MySQL plan phase P1, 2026-09-29) was `gameobjects.map`,
 `map_teleports.source_map` and `map_teleports.dest_map` - map NAMES - into `map_id`, `source_map_id`
 and `dest_map_id`, each a real `ON DELETE CASCADE` key into `maps(id)`, through `maps.internal_name`.
-It also found the limit of step 2: **the schema pass runs BEFORE the data migrations**, and it cannot
-add a NOT NULL column with no default to a table that holds rows - the rebuild fails on the empty new
-column before any baseline could fill it. So a reshape that turns a column into a NEW required
-column also needs a carry that runs first, offline, on the stopped file: add the column nullable,
-fill it by an exact join, and let the opt-in boot rebuild the table and drop the old column. For P1
-that was `src/tools/scripts/carry_int_keys.py`.
+It also found the limit of step 2 on SQLite: the schema pass ran before the data migrations and could not
+add a NOT NULL column with no default to a table holding rows, so P1 carried that one offline with a
+script, since deleted.
+
+**From P4 on there is no offline step.** The supported path is a data migration whose header carries
+`-- phase: before_schema`: it runs on the live rows BEFORE the schema pass, so it can put them where the
+new shape needs them - rewrite or remove the rows a new CHECK or a narrower type would refuse, or fill a
+column from a join no differ could know (Schemata's own example, `schemata/schema/migrate.h`). On a
+brand-new schema it is recorded without running. It holds data statements only, like every file here, so
+a column the old shape does not have yet takes two model changes: add it nullable and fill it (an
+after-schema data migration), then make it required and drop the old one under the opt-in.
 
 **From P1 on, a map's or a spell's `id` is never reassigned to different content.** The `player` and
 `gamedata` schemas point at those ids through real cross-schema keys since P4, and a key would hold

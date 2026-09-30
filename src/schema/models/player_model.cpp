@@ -37,7 +37,7 @@ namespace hb::shared::schema::models
 
 			{
 				table_builder t("accounts");
-				t.integer("id").key().autoincrement();
+				t.integer("id").key().rowid();
 				t.text("name").nocase().unique().max_length(account_name_max_length);
 				t.text("password_hash");
 				t.text("password_salt");
@@ -92,7 +92,7 @@ namespace hb::shared::schema::models
 
 			{
 				table_builder t("characters");
-				t.integer("id").key().autoincrement();
+				t.integer("id").key().rowid();
 				t.integer("account_id");
 				t.text("name").nocase().unique().max_length(character_name_max_length);
 				t.integer("sex");

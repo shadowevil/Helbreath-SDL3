@@ -13,7 +13,9 @@ namespace hb::shared::db
 	// content, gamedata is regenerable runtime state, player is user data. Since P4 of the MySQL plan
 	// the references between them are real foreign keys (rc.7 cross-schema keys, bound per run to the
 	// environment's schema names), so the order they are built in follows the keys: world, then
-	// player, then gamedata.
+	// player, then gamedata. Those keys are the whole guard (the boot reference sweep is gone): a
+	// content change cannot remove an item or map a player holds, and removed content takes its
+	// spell-book and gamedata rows with it (plan sect. 2.6).
 	enum class schema_kind
 	{
 		world,

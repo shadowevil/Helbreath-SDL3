@@ -186,7 +186,7 @@ Status words: **SETTLED** = decided, not necessarily coded. **BUILT** = in the g
 - **world runtime self-tests** - BUILT - what each pure check in `world_runtime_self_test.cpp` pins and the
   incident or user quote behind it; read when a self-test fails or before changing one.
   -> [`decisions/world-runtime-self-tests.md`](decisions/world-runtime-self-tests.md)
-- **the boot reference sweep** - BUILT - the one pass per boot that checks references crossing the three SQLite files,
+- **the boot reference sweep** - RETIRED 2026-09-29 (MySQL P5; real foreign keys and CHECKs replace it) - the one pass per boot that checks references crossing the three SQLite files,
   and the single-file rules a column type cannot state; its policy table.
   -> [`decisions/reference-sweep.md`](decisions/reference-sweep.md)
   - BUILT 2026-06-28 - the data model (definitions in world.db, instances in player.db, cross-db

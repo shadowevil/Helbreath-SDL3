@@ -12,6 +12,7 @@
 #include <schemata/schema/differ.h>
 #include <schemata/schema/manage.h>
 #include <schemata/schema/migrate.h>
+#include <schemata/schema/snapshot.h>
 
 #include <algorithm>
 #include <chrono>
@@ -145,13 +146,10 @@ namespace hb::shared::schema
 			return statement->get_string(0);
 		}
 
-		// The base tables a schema holds. Throws on failure.
-		std::int64_t count_tables(schemata::driver::Connection& native, const std::string& schema)
+		// The tables a schema holds, schemata's own bookkeeping left out (read_schema). Throws on failure.
+		std::size_t count_tables(schemata::driver::Connection& native, const std::string& schema)
 		{
-			const std::unique_ptr<schemata::driver::Statement> statement = native.prepare(
-				"SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE'");
-			statement->bind(0, std::string_view(schema));
-			return statement->step() ? statement->get_int64(0) : 0;
+			return schemata::read_schema(native, schema).tables.size();
 		}
 
 		// Logs a refused migration list with what a person needs to act on it. The origin is the file.
@@ -308,7 +306,7 @@ namespace hb::shared::schema
 				}
 				if (!stamped.has_value())
 				{
-					const std::int64_t tables = count_tables(native, name);
+					const std::size_t tables = count_tables(native, name);
 					if (tables > 0)
 					{
 						log::error("{}: this schema has {} table(s) and no {} stamp, so which channel built it is "

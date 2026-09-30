@@ -33,7 +33,8 @@ namespace hb::shared::db
 	// One value in a row or a bound parameter. Blobs are byte vectors.
 	using value = std::variant<std::nullptr_t, std::int64_t, double, std::string, std::vector<std::uint8_t>>;
 
-	// Field name -> value, used for inserts/updates and returned rows.
+	// Field name -> value, used for inserts/updates. `row` is the same shape for a caller that keeps rows by
+	// name itself (the server's scripted store); the facade reads rows as a row_set.
 	using fields = std::map<std::string, value>;
 	using row = std::map<std::string, value>;
 
@@ -323,7 +324,7 @@ namespace hb::shared::db
 
 	// A VIEW OF ONE SCHEMA on one thread's MySQL connection (shared/db/connection.h), with the
 	// structured access layer every call site speaks (.claude/design/decisions.md, server data
-	// architecture): call sites never write SQL - they use insert / update / remove / select / count
+	// architecture): call sites never write SQL - they use insert / update / remove / select_rows / count
 	// with field maps and conditions, and every statement is built here with bound parameters. Every
 	// table is qualified `<schema>`.`<table>`, so nothing depends on the session's default schema.
 	//
@@ -357,15 +358,11 @@ namespace hb::shared::db
 		// Rows deleted, or -1 on failure.
 		std::int64_t remove(const std::string& table, const where& condition);
 
-		// Empty columns list selects *. Rows come back ORDERED BY the model table's primary key, in
-		// declaration order - MySQL guarantees no order without one. Empty on none or on failure (the log
-		// says which; reads are not failure-branched at call sites).
-		[[nodiscard]] std::vector<row> select(const std::string& table, const std::vector<std::string>& columns,
-		                                      const where& condition, int limit = 0);
-
-		// The same read as select - same SQL, order, cell types and failure contract - as one row_set instead
-		// of a map per row (db_off_tick C9). With a column list, column i of the set IS columns[i]; with an
-		// empty one (SELECT *), resolve each column by name once before the loop.
+		// The read, as one row_set (db_off_tick C9). Empty columns list selects *. Rows come back ORDERED BY
+		// the model table's primary key, in declaration order - MySQL guarantees no order without one. With a
+		// column list, column i of the set IS columns[i]; with an empty one (SELECT *), resolve each column by
+		// name once before the loop. Empty on none or on failure (the log says which; reads are not
+		// failure-branched at call sites).
 		[[nodiscard]] row_set select_rows(const std::string& table, const std::vector<std::string>& columns,
 		                                  const where& condition, int limit = 0);
 
@@ -402,7 +399,11 @@ namespace hb::shared::db
 		// RAII transaction on this view's CONNECTION: one guard spans all three schemas of that connection
 		// (C7: player + gamedata in one transaction), and there is one guard per connection at a time - a
 		// second guard, on any view of the same connection, is a nested begin, refused and logged. Another
-		// connection's guard is independent. commit() or destruction rolls back.
+		// connection's guard is independent. Destruction without commit() rolls back.
+		//
+		// A BEGIN THAT FAILED REFUSES THE REST: until the guard goes, every call on its connection returns
+		// -1 / empty with the begin's failure ("the transaction never began: ..."), rather than run in
+		// autocommit where the guard could not roll it back. commit() is then false.
 		class transaction
 		{
 		public:
@@ -416,7 +417,9 @@ namespace hb::shared::db
 
 		private:
 			database& m_owner;
-			bool m_done = false;
+			// This guard holds the connection's slot: its transaction is open, or its begin failed.
+			bool m_holds_slot = false;
+			bool m_open = false;
 		};
 
 	private:
@@ -433,8 +436,8 @@ namespace hb::shared::db
 		[[nodiscard]] bool bind(schemata::driver::Statement& statement, const std::string& table,
 		                        const maps&... values);
 
-		// What select and select_rows share: the SELECT prepared and bound, and each result column's name
-		// and model type, resolved once per call. Defined in database.cpp (it holds schemata types).
+		// select_rows' SELECT prepared and bound, and each result column's name and model type, resolved once
+		// per call. Defined in database.cpp (it holds schemata types).
 		struct prepared_read;
 		[[nodiscard]] prepared_read prepare_read(const std::string& table, const std::vector<std::string>& columns,
 		                                         const where& condition, int limit);

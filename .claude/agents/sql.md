@@ -129,8 +129,8 @@ Messages are a working channel, never a record: anything that must survive the t
   failure, the verbatim error, the version, and what you read (docs, or SOURCE - reading source is itself a
   finding); the PM files the R-number and writes the report in
   `.claude/design/plans/mysql_transition/schemata_reports/` for the user to send.
-- Call sites never write SQL - they use `database::insert/update/remove/select/count` with field
-  maps. If a call site needs a query shape the layer cannot express, extend the LAYER; do not
+- Call sites never write SQL - they use `database::insert/update/remove/select_rows/count`
+  (field maps for writes, a `row_set` for reads). If a call site needs a query shape the layer cannot express, extend the LAYER; do not
   leak raw SQL outward.
 - Coding standards apply to the C++ you touch: ASCII only, snake_case, tabs, Allman braces,
   all output through `hb::log`.

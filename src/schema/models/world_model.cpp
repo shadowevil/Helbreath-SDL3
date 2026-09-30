@@ -262,8 +262,7 @@ namespace hb::shared::schema::models
 				t.integer("kind").check("kind BETWEEN 1 AND 5");
 				// ONE TYPED REFERENCE PER KIND, replacing the untyped ref_id - a number that meant a talk
 				// node, a shop or a spell shop depending on `kind`, which no foreign key could guard. Each is
-				// NULL on every row of any other kind (the CHECKs below). The other direction - "set when the
-				// kind is yours" - is not a CHECK yet; the world server's boot sweep enforces it.
+				// set on every row of its own kind and NULL on every other (the six CHECKs below).
 				t.integer("talk_node_id").null();
 				t.integer("shop_id").null();
 				t.integer("spell_shop_id").null();
@@ -280,6 +279,10 @@ namespace hb::shared::schema::models
 				t.table_check("ck_npc_offerings_shop_only_on_shop", "shop_id IS NULL OR kind = 2");
 				t.table_check("ck_npc_offerings_spell_shop_only_on_spell_shop",
 				              "spell_shop_id IS NULL OR kind = 5");
+				// ...and the key that matches the kind is set: quest (3) and repair (4) carry none.
+				t.table_check("ck_npc_offerings_talk_node_on_talk", "kind <> 1 OR talk_node_id IS NOT NULL");
+				t.table_check("ck_npc_offerings_shop_on_shop", "kind <> 2 OR shop_id IS NOT NULL");
+				t.table_check("ck_npc_offerings_spell_shop_on_spell_shop", "kind <> 5 OR spell_shop_id IS NOT NULL");
 				model.add_table(t.take());
 			}
 
@@ -522,6 +525,7 @@ namespace hb::shared::schema::models
 				t.integer("magic_damage_pct").defaults("100").check("magic_damage_pct >= 0");
 				// The client display catalog's look for the status, or NULL for a status with none of its
 				// own. It used to be '' standing in for "none"; NULL is what unset means (models.h).
+				// Its CHECK (display_id IS NULL OR display_id <> '') waits for Schemata R37 (plan sect. 2.7).
 				t.text("display_id").null();
 				t.real("speed_modifier_factor").defaults("1.0").check("speed_modifier_factor > 0");
 				t.integer("breaks_on_damage").defaults("0").flag();

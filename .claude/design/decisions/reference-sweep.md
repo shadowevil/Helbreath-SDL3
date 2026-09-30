@@ -1,4 +1,9 @@
-# the boot reference sweep (BUILT 2026-09-16)
+# the boot reference sweep (BUILT 2026-09-16, RETIRED 2026-09-29)
+
+**RETIRED at MySQL P5 (commit 79d2940):** `reference_sweep.*` is deleted. The cross-schema foreign keys X1-X13
+enforce the cross-database references at write time, and the `npc_offerings` CHECKs the single-schema rule; the
+`status_effects.display_id` rule waits for Schemata R37, and `items.effect_id` is a load-time warning in
+`item_service::load`. Everything below is history.
 
 _Part of the decisions ledger. Index: `.claude/design/decisions.md`. Code: `src/server/reference_sweep.h/.cpp`. The planned MySQL move (`plans/`, memory `mysql-transition`) gives the cross-database references real foreign keys, which retires most of this sweep's reason to exist - revisit it then._
 

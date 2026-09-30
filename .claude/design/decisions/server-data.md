@@ -90,6 +90,11 @@ _Moved verbatim from source comments by the 2026-09-28 short-comments sweep (ser
 
 ### delete_character, gamedata.db first (`src/loginserver/accounts.cpp`)
 
+**Superseded 2026-09-29 (MySQL P5):** the delete is now ONE transaction across `hb_gamedata` and `hb_player` -
+clear the ground item's owner and protection window, then delete the character; the cross-schema key X4 and the
+player cascades remove position, items, spells and buy-backs, and any failure rolls all of it back. Plan:
+`plans/mysql_transition.md` P5 ("C3 agreed"). The SQLite-era rationale below is history.
+
 GAMEDATA.DB FIRST, IN ONE TRANSACTION (standards wave, 2026-09-16). The two databases are separate files,
 so no single transaction spans the delete; the order is chosen so the failure left behind is the
 harmless one. If this commits and the player.db delete below then fails, the character survives having

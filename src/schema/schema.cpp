@@ -3,9 +3,18 @@
 #include "schema/ensure.h"
 #include "schema/models/models.h"
 #include "shared/util/log.h"
+#include "shared/util/self_test.h"
 #include "shared/util/version.h"
 
+#include <schemata/driver/driver.h>
 #include <schemata/model/model.h>
+
+#include <chrono>
+#include <cstdint>
+#include <format>
+#include <memory>
+#include <string>
+#include <thread>
 
 namespace hb::shared::schema
 {
@@ -15,6 +24,42 @@ namespace hb::shared::schema
 
 		constexpr std::string_view login_server = "the login server";
 		constexpr std::string_view world_server = "the world server";
+
+#ifdef DEF_CLAUDE_TESTING
+		// self_test_failed_begin's own connection, as its log lines name it.
+		constexpr std::string_view guard_probe_name = "guard_self_test";
+		// How long the killed session may take to leave the server's process list, and how often to look.
+		constexpr std::chrono::milliseconds kill_settle_limit{2000};
+		constexpr std::chrono::milliseconds kill_settle_poll{50};
+		// What a statement refused under a guard that never began says first (connection.cpp).
+		constexpr std::string_view never_began_prefix = "the transaction never began";
+
+		// The server's id for `live`'s session. Test scaffolding: a failed begin needs a killed session.
+		std::int64_t session_id(schemata::driver::Connection& live)
+		{
+			const std::unique_ptr<schemata::driver::Statement> statement = live.prepare("SELECT CONNECTION_ID()");
+			return statement->step() ? statement->get_int64(0) : 0;
+		}
+
+		// Kills session `id` from `killer`, then waits until the server no longer lists it. True once gone.
+		bool kill_session(schemata::driver::Connection& killer, std::int64_t id)
+		{
+			killer.execute(std::format("KILL CONNECTION {}", id));
+			const auto deadline = std::chrono::steady_clock::now() + kill_settle_limit;
+			while (std::chrono::steady_clock::now() < deadline)
+			{
+				const std::unique_ptr<schemata::driver::Statement> listed =
+					killer.prepare("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE ID = ?");
+				listed->bind(0, id);
+				if (listed->step() && listed->get_int64(0) == 0)
+				{
+					return true;
+				}
+				std::this_thread::sleep_for(kill_settle_poll);
+			}
+			return false;
+		}
+#endif
 
 		// Step 0 of every ensure (C2 sect. 1.3): the opt-in exists for a developer's own schemas, and a TEST
 		// or PROD build carrying it is a mistake to stop, before a single statement.
@@ -116,6 +161,60 @@ namespace hb::shared::schema
 			}
 		}
 		return problems;
+	}
+
+	bool self_test_failed_begin(hb::shared::db::connection& shared)
+	{
+		using hb::shared::db::database;
+		using hb::shared::db::failure_kind;
+		hb::shared::util::self_test_checks check;
+		const std::string stamp_table(models::environment_table);
+
+		hb::shared::db::connection probe;
+		if (!probe.open(shared.config(), guard_probe_name))
+		{
+			check(false, "transaction guard: a second connection opens");
+			return check.ok();
+		}
+		probe.attach(schema_kind::world, model_for(schema_kind::world));
+		database& world = probe.view(schema_kind::world);
+
+		{
+			database::transaction outer(world);
+			{
+				database::transaction inner(world);
+				check(!inner.commit(), "transaction guard: a nested guard is refused");
+			}
+			check(world.count(stamp_table, {}) == 1 && outer.commit(),
+			      "transaction guard: the outer guard outlives a refused nested one and commits");
+		}
+
+		bool killed = false;
+		try
+		{
+			killed = kill_session(shared.native(), session_id(probe.native()));
+		}
+		catch (const std::exception& failure)
+		{
+			log::error("transaction guard self-test: cannot kill the probe session: {}", failure.what());
+		}
+		check(killed, "transaction guard: the probe session is killed");
+		if (!killed)
+		{
+			return check.ok();
+		}
+
+		{
+			database::transaction guard(world);
+			check(probe.last_failure().kind != failure_kind::none,
+			      "transaction guard: a begin on a killed session fails");
+			const std::int64_t inside = world.count(stamp_table, {});
+			check(inside == -1 && probe.last_failure().message.starts_with(never_began_prefix),
+			      "transaction guard: a statement under a failed begin is refused, not autocommitted");
+			check(!guard.commit(), "transaction guard: commit() after a failed begin is false");
+		}
+		check(world.count(stamp_table, {}) == 1, "transaction guard: the connection serves again once the guard goes");
+		return check.ok();
 	}
 #endif
 

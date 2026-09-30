@@ -124,10 +124,21 @@ namespace hb::shared::db
 		friend class database;
 		friend class database::transaction;
 
-		// The one transaction guard on this connection. begin: false after logging (nested, or no live
-		// connection). commit: false after logging, and the guard stays open for end to roll back. end:
-		// rolls back whatever is still open, quietly.
-		[[nodiscard]] bool begin_transaction(const std::string& context);
+		// What begin_transaction did with the connection's one guard slot.
+		enum class guard_start
+		{
+			// The transaction is open; the guard owns the slot.
+			opened,
+			// The begin failed; the guard owns the slot, and every statement is refused until it goes.
+			failed,
+			// Another guard owns the slot; this one owns nothing.
+			nested,
+		};
+
+		// The one transaction guard on this connection. begin: logs any failure. commit: false after logging,
+		// and the guard stays open for end to roll back. end: rolls back whatever is still open, quietly, and
+		// frees the slot.
+		[[nodiscard]] guard_start begin_transaction(const std::string& context);
 		[[nodiscard]] bool commit_transaction(const std::string& context);
 		void end_transaction(const std::string& context);
 
@@ -164,8 +175,22 @@ namespace hb::shared::db
 		// "database", or "database (<name>)" for a connection that is not the primary.
 		[[nodiscard]] const std::string& log_prefix() const;
 
-		// A transaction guard is open on this connection (database::transaction keeps it).
-		bool m_guard_open = false;
+		// What the guard slot holds (database::transaction keeps it).
+		enum class guard_state
+		{
+			none,
+			open,
+			// A guard whose begin failed. Its statements are refused rather than run in autocommit, where
+			// the guard could no longer roll them back.
+			never_began,
+		};
+
+		// A statement is refused, with m_begin_failure, while a guard that never began holds the slot.
+		[[nodiscard]] bool refused_by_failed_begin();
+
+		guard_state m_guard = guard_state::none;
+		// Why the guard never began, as every statement refused under it reports it.
+		failure m_begin_failure;
 
 		database_config m_config;
 		std::string m_name;

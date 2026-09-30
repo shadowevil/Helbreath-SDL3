@@ -79,6 +79,13 @@ namespace hb::shared::schema
 #ifdef DEF_CLAUDE_TESTING
 	// Every validate(Dialect::mysql) problem in the three models, prefixed "world: " etc.; empty is clean.
 	[[nodiscard]] std::vector<std::string> mysql_model_problems();
+
+	// The facade's transaction guard against a live server: a second connection is opened with `shared`'s
+	// settings and killed through `shared`, and a guard whose begin then fails must refuse its statements
+	// until it goes (never autocommit them), after which the connection serves again; a nested guard is
+	// refused and leaves the outer one to commit. Reads the world stamp table only - writes nothing.
+	// `shared` is open with world attached. Logs "self-test ok:" / "self-test FAIL:" lines.
+	[[nodiscard]] bool self_test_failed_begin(hb::shared::db::connection& shared);
 #endif
 
 } // namespace hb::shared::schema

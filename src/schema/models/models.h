@@ -121,32 +121,16 @@ namespace hb::shared::schema::models
 			return *this;
 		}
 
-		// SQLite's rowid alias: a LONE primary key column declared exactly INTEGER, which the engine
-		// fills in when an insert leaves it out. Never on a composite key, and never on a TEXT key -
-		// the engine generates neither, and claiming it would have the differ see drift for ever.
+		// A LONE integer primary key the engine fills in when an insert leaves it out. Never on a composite
+		// key, and never on a TEXT key - the engine generates neither, and claiming it would have the differ
+		// see drift for ever.
 		//
-		// Written as a plain `INTEGER PRIMARY KEY`. The engine hands out max(id) + 1, so the id of a
-		// deleted top row CAN come back for the next insert. That is fine for a key nothing outside its
-		// own database points at - within one file a foreign key removes or refuses the rows that would
-		// dangle - and for authored content whose ids are written out explicitly by the seed.
-		// AUTO_INCREMENT on MySQL, so never with check() (ER 3818); a key always written explicitly is
-		// key() alone (plan sect. 2.3).
+		// AUTO_INCREMENT on MySQL: InnoDB never hands an id out twice, and keeps its counter across
+		// restarts (8.0+); a key another schema points at is guarded by that key, not by the id. So never
+		// with check() (ER 3818); a key always written explicitly is key() alone (plan sect. 2.3).
 		table_builder& rowid()
 		{
 			last().identity = true;
-			return *this;
-		}
-
-		// A rowid alias that is NEVER handed out twice: `INTEGER PRIMARY KEY AUTOINCREMENT`, which keeps
-		// the high-water mark in sqlite_sequence so deleting the top row does not free its id.
-		//
-		// WRITTEN FOR SQLITE, where a key another database pointed at could not be tied across files. On
-		// MySQL the keys between schemas are real (references_in) and AUTO_INCREMENT never hands an id
-		// out twice, so this is the same column as rowid() there. Kept until P5 (MySQL plan sect. 3).
-		table_builder& autoincrement()
-		{
-			last().identity = true;
-			last().autoincrement = true;
 			return *this;
 		}
 
@@ -253,27 +237,14 @@ namespace hb::shared::schema::models
 
 		// A foreign key. ON UPDATE is NO ACTION everywhere in these schemas, so it is not a parameter.
 		//
-		// THE NAME IS ONLY A LABEL ON SQLITE, BUT IT MUST BE ONE validate() ACCEPTS. The legacy chain
-		// wrote every key inline and unnamed; a table built or rebuilt from this model stores it as
-		// CONSTRAINT "<name>". schemata matches a key on its columns and target either way - never on a
-		// name - so the name chosen here cannot cause drift.
+		// THE NAME IS PART OF THE KEY ON MYSQL: schemata finds a live key by NAME there (by shape elsewhere), so
+		// renaming one here is a destructive drop + add until schemata R36 makes it a rename.
 		//
-		// LEFT-EMPTY DOES NOT WORK HERE, EVEN AT v0.1.0-rc.4. Model::resolve_references() will fill an
-		// empty ForeignKey::name, but only on the branch where it ALSO resolves referenced_table from
-		// a std::type_index left by the entity-based belongs_to() path; it skips a key whose
-		// referenced_table is already set ("continue; // already resolved") before it ever looks at
-		// the name. This builder sets referenced_table directly, never through an entity, so that
-		// fill-in never runs for us and an empty name reaches validate() unfilled, which still refuses
-		// it: "identifier is empty" (checked directly against rc.4).
-		//
-		// So the name is generated here, but through schemata::generated_identifier() (now public,
-		// <schemata/core/identifier.h>) rather than a hand-rolled cut - the same call
-		// resolve_references() itself would have made on the path that does reach it, on the same
-		// FK_<table>_<referenced table>_<column> text. A name that fits is returned unchanged; the one
-		// key here that does not (status_effect_damage_modifiers -> status_effects on
-		// status_effect_id, 65 characters) is shortened to 55 characters plus `_` and eight hex digits
-		// of the whole name's hash rather than a blind substr, so two long names that happen to share a
-		// start still come out different.
+		// Left empty, Model::add_table names a key itself since rc.7 (FK_<table>_<ref>_<first column>). This
+		// builder names it FK_<table>_<ref>_<every column>, the name every live key already carries; the two
+		// differ only on the three composite keys, and adopting schemata's waits for R36 (P5 audit A1). A name
+		// past 64 characters is shortened by schemata::generated_identifier(): 55 characters, `_` and eight
+		// hex digits of the whole name's hash, so two long names sharing a start still differ.
 		table_builder& references(std::string column, std::string referenced_table,
 		                          std::string referenced_column, schemata::ReferentialAction on_delete)
 		{
@@ -296,10 +267,9 @@ namespace hb::shared::schema::models
 		// account_id - ties the two together through the parent, `(character_id, account_id) ->
 		// characters(id, account_id)`, so the database refuses a row whose account is not the
 		// character's (`.claude/agents/sql.md`, Binding rules). The parent must hold a unique key over
-		// exactly those columns (unique_index), or SQLite refuses every write to the child with
-		// "foreign key mismatch".
+		// exactly those columns (unique_index), or MySQL refuses to create the key.
 		//
-		// A child row with a NULL in ANY of the columns is not checked at all - SQLite's MATCH SIMPLE -
+		// A child row with a NULL in ANY of the columns is not checked at all - MATCH SIMPLE -
 		// which is what lets player_items keep account storage as character_id NULL.
 		table_builder& references_composite(std::vector<std::string> columns, std::string referenced_table,
 		                                    std::vector<std::string> referenced_columns,
@@ -374,7 +344,7 @@ namespace hb::shared::schema::models
 		// The shared body of references(), references_composite() and their _in forms. An empty
 		// `schema_alias` is a key into this schema.
 		//
-		// THE NAME IS ONLY A LABEL ON SQLITE, BUT IT MUST BE ONE validate() ACCEPTS - see references().
+		// THE NAME IS PART OF THE KEY ON MYSQL - see references().
 		// A composite key's name joins every column, so it is the likeliest to pass 64 characters, and
 		// generated_identifier() shortens it the same deterministic way.
 		table_builder& add_foreign_key(std::vector<std::string> columns, std::string schema_alias,

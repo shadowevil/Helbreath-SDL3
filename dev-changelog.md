@@ -3,6 +3,8 @@
 ### SQL
 
 **Added**
+- MySQL P5: `npc_offerings` CHECKs `ck_npc_offerings_talk_node_on_talk` / `_shop_on_shop` / `_spell_shop_on_spell_shop` require a talk, shop or spell-shop offering to carry its matching key, enforced by the database instead of the boot sweep (world fingerprint `71341c2d1ca4adf8`); the `display_id <> ''` CHECK waits for Schemata R37.
+- `hb::shared::schema::self_test_failed_begin` (Debug) kills a probe session and checks that a failed begin refuses its statements, `commit()` is false, and the connection serves again once the guard goes.
 - `table_builder::max_length(n)` (VARCHAR(n) on MySQL, TEXT on STRICT SQLite); every key, unique and indexed text column carries one - names 10, email 50, `maps.internal_name` 31, `localization.key`/`.locale` 128/16, authored internal names 64, `data_migration_checksums.migration_id` 128.
 - `nocase` collation mapped to `utf8mb4_0900_as_ci` for `Dialect::mysql` beside SQLite's `NOCASE`.
 - `row_set` / `row_view` in `shared/db/database.h` (db_off_tick P5, C9): rows as one flat cell vector with the column names once, strict readers by position (`int64`, `real`, `text`, `blob`, `is_null`, `cell`), lookup by name (`find_column`, `column`) and `append` for hand-built self-test rows; `cell_int` / `cell_real` / `cell_text` gain row-plus-position overloads keeping missing-reads-as-zero, and `cell_text` returns a reference.
@@ -29,6 +31,9 @@
 - Typed failures (`failure_kind`: connection_lost, commit_unknown, refused, retryable, invalid; `last_failure()`) say why a facade call failed, with the -1 / empty returns unchanged; `database::max_of(table, column)` reads a column maximum (0 when empty) for server-numbered keys.
 
 **Changed**
+- A transaction guard whose begin fails now refuses every statement on its connection until it is destroyed ("the transaction never began: ..." in `last_failure()`), instead of letting them autocommit on a reopened session - a failed begin could otherwise have written a character with no position, or deleted one and reported an error.
+- The "tables but no stamp" refusal counts tables through `schemata::read_schema` instead of our own `information_schema` query (~100 ms instead of ~1 ms, on that refusal path only; Schemata's bookkeeping tables are no longer counted).
+- `accounts.id` / `characters.id` are `key().rowid()` (AUTO_INCREMENT); player fingerprint unchanged, a live read applies 0 statements. Stale comments rewritten in `models.h` (foreign keys are matched by NAME on MySQL - R36), `cell_readers.h`, `schemas.h` and the world data README (a shape change carries data through a `-- phase: before_schema` migration).
 - `character_position.character_id` and `world_clock_state.id` are plain keys without identity (always written explicitly); `idx_buyback_history_character` is `(character_id, account_id)` to back the composite foreign key to `characters(id, account_id)`.
 - `aspects.id` is `key()` without `rowid()` (its ids are always authored), keeping `id > 0` and `ck_aspects_not_own_parent`, which rc.8's `validate(mysql)` refused beside an AUTO_INCREMENT id; the `item_effects.id` floor CHECK is gone from the model (MySQL ER 3818); rc.7 keeps them on existing SQLite files (R24), and applying P3 live ran 0 statements on world.db and rebuilt one gamedata index.
 - `database`'s internals run on Schemata - connection, prepared statements, schema management and data migrations - behind the same public facade.
@@ -65,6 +70,7 @@
 - `player_chat_faction_fixture.sql` is retargeted from the removed `botprobe` to `wave2test` (Corwin/Isolde Elvine, Sigrun Aresden, Wave2Test stays a traveler), and `player_multi_client_sync_fixture.sql` copies its password hash/salt from `wave2test`, so syncacc01..08 (`wavetest1`) are minted again; both were silent no-ops since the 2026-09-16 rebuild.
 
 **Removed**
+- `database::select` (the map-per-row read) and the map-keyed tolerant cell readers - `select_rows` is the only read; `table_builder::autoincrement()`, a SQLite-only flag with no effect on MySQL.
 - Replay of the 139 legacy `.sql` migrations on open; the files stay in the tree as history and the schema they arrived at is declared by the models.
 - The `player_force_combatant_engagement.sql` dev script and its whole-table trigger, and world.db `idx_spell_shop_spells_shop`, which the unique index covers.
 - `player_recall_spell_fixture.sql`; its grant is folded into the test kit.
@@ -78,6 +84,7 @@
 
 **Added**
 - The world self-test runs `mysql_model_problems()` and fails on any message; account/character name and email lengths audited against the new column sizes - the fixed 10/10/50 wire fields and `is_valid_name`/`is_valid_email` already keep an over-length value out, so no code change.
+- The world self-test runs `schema::self_test_failed_begin` against the live connection (`run_self_test` takes it), pinning that a failed transaction begin refuses its statements instead of autocommitting them.
 - `item_service::load` warns for every item whose `effect_id` is neither 0 nor an `item_effects` row, without dropping it, and reports the count on the `items: loaded` line (self-tested; MySQL P5).
 - `--allow-destructive-schema` (DEV only) on each server covers the schemas that server ensures - world and gamedata on the world server, player on the login server; the supervisor never passes it.
 - Interserver `character_presence_request` / `character_presence_response` (0x0103 / 0x0104): the login server asks the world server whether a character is in play before deleting it; interserver ids are bounded to [0x0100, 0x0200) and dropped when they arrive on a client connection.
@@ -256,6 +263,7 @@
 - `decisions/server-loop-cadence.md` describes the 60 s whole-set cache sweep off the loop, `plans/db_off_tick.md` records P5's result (verified live: an `hb_world` localization edit reached an in-world client in ~59 s and char-select through the login sweep, then was restored), `agent_bridge_playbook.md` gives the in-world route back to char-select, and `cleanup_backlog.md` 5j records that `world_boot_verify -Configuration Release` can never pass (`--run-seconds` is testing-only).
 - `dev_servers.ps1 -NoDeploy` restarts the copies already in `bin/server` without copying the build over them, so a live-pair restart (e.g. a client drop test) never picks up another agent's unverified server build.
 - `network-dual-connection.md` sect. 4 marks the client read-floor finding done, and `agent_bridge_playbook.md` documents `server_ping_ms` and the `latency_probe` journal event.
+- `decisions/reference-sweep.md` is marked RETIRED (index updated), `decisions/server-data.md` records the one-transaction character delete, `sql.md` names `select_rows`; the three Schemata reports (rc10-p4, rc11, p5-audit) were forwarded to the Schemata agent by the user on 2026-09-29.
 - MySQL P5 contract C3 agreed (`mysql_transition.md` P5; user: apply the three `npc_offerings` CHECKs now through one DEV opt-in boot, keep-and-warn for unloaded spell-book rows); the facade audit's gaps are filed as R34-R42 plus an R32 addendum with the report `schemata_reports/2026-09-29-p5-audit.md`; the dead `carry_int_keys.py`, `dev_grant_spell.ps1` (wrote SQLite files nothing reads) and `db_nudge_reset.ps1` (retired, refused to run) are deleted.
 - Schemata rc.11 answered and new gaps filed as R29-R33 (bulk writes cannot target a schema - blocks our use of R28; healed tables leave column collations behind unreported; statement privilege errors raised as connection errors; named-column reads; string_view/streaming reads), with the report `schemata_reports/2026-09-29-rc11.md` (ensure result, bulk timings 4,700 rows: upsert 824 ms row-by-row -> 108 ms `upsert_rows`, friction K1-K5).
 - `external/readme.md` gains the `schemata` inventory row plus the two ways it departs from every other row: SQLite-backend-only, and it brings no SQLite of its own.
