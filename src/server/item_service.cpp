@@ -5,6 +5,7 @@
 #include "shared/game/item.h"
 #include "shared/game/localization.h"
 #include "shared/util/log.h"
+#include "shared/util/self_test.h"
 
 #include <algorithm>
 #include <string>
@@ -137,9 +138,35 @@ namespace hb::server
 			// other identifiers (archetype, map, ...) are authoring-only for the future cache; skip them here
 		}
 
-		log::info("items: loaded {} definition(s), {} localized string(s); {} effect(s), {} effect string(s)",
-		          m_definitions.size(), item_strings, m_effects.size(), effect_strings);
+		const std::vector<unresolved_effect> unresolved = unresolved_effects(m_definitions, m_effects);
+		for (const unresolved_effect& fault : unresolved)
+		{
+			log::warning("items: item '{}' (id {}) names effect_id {}, which is neither 0 (no effect) nor an "
+			             "item_effects row - it has no cooldown and no description template",
+			             m_definitions.at(fault.item_id).item_name, fault.item_id, fault.effect_id);
+		}
+
+		log::info("items: loaded {} definition(s), {} localized string(s); {} effect(s), {} effect string(s), {} "
+		          "unresolved effect reference(s)",
+		          m_definitions.size(), item_strings, m_effects.size(), effect_strings, unresolved.size());
 		return true;
+	}
+
+	std::vector<unresolved_effect> item_service::unresolved_effects(
+		const std::unordered_map<int, item_definition>& definitions,
+		const std::unordered_map<int, effect_definition>& effects)
+	{
+		std::vector<unresolved_effect> faults;
+		for (const auto& [item_id, definition] : definitions)
+		{
+			const bool no_effect = definition.effect_id == static_cast<int>(hb::shared::game::item_effect::none);
+			if (!no_effect && !effects.contains(definition.effect_id))
+			{
+				faults.push_back(unresolved_effect{item_id, definition.effect_id});
+			}
+		}
+		std::ranges::sort(faults, {}, &unresolved_effect::item_id);
+		return faults;
 	}
 
 	const item_definition* item_service::definition_of(int item_id) const
@@ -153,5 +180,42 @@ namespace hb::server
 		const auto found = m_effects.find(effect_id);
 		return found != m_effects.end() ? &found->second : nullptr;
 	}
+
+#ifdef DEF_CLAUDE_TESTING
+	bool item_service::self_test_unresolved_effects()
+	{
+		constexpr int known_effect = 1;
+		constexpr int unknown_effect = 9;
+		constexpr int negative_effect = -3;
+		constexpr int first_item = 10;
+		constexpr int second_item = 20;
+		constexpr int third_item = 30;
+		constexpr int fourth_item = 40;
+		const auto item_with = [](int id, int effect_id)
+		{
+			item_definition definition;
+			definition.id = id;
+			definition.effect_id = effect_id;
+			return definition;
+		};
+		std::unordered_map<int, item_definition> definitions;
+		definitions.emplace(fourth_item, item_with(fourth_item, negative_effect));
+		definitions.emplace(third_item, item_with(third_item, unknown_effect));
+		definitions.emplace(second_item, item_with(second_item, known_effect));
+		definitions.emplace(first_item, item_with(first_item, 0));
+		std::unordered_map<int, effect_definition> effects;
+		effects.emplace(known_effect, effect_definition{known_effect, "heal", 0, {}});
+
+		const std::vector<unresolved_effect> faults = unresolved_effects(definitions, effects);
+		hb::shared::util::self_test_checks check;
+		check(faults.size() == 2, "item effect references: exactly the unknown and the negative id are reported");
+		check(faults.size() == 2 && faults[0].item_id == third_item && faults[0].effect_id == unknown_effect &&
+		          faults[1].item_id == fourth_item && faults[1].effect_id == negative_effect,
+		      "item effect references: reported by ascending item id, with the id each names");
+		check(unresolved_effects(definitions, {}).size() == 3,
+		      "item effect references: with no effect rows every non-zero id is unresolved");
+		return check.ok();
+	}
+#endif
 
 } // namespace hb::server

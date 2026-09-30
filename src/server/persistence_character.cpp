@@ -135,7 +135,7 @@ namespace hb::server
 			}
 
 			const auto spells =
-				source.select(schema_kind::player, std::string(character_spells_table), {"id", "spell_id"}, by_character);
+				source.select(schema_kind::player, std::string(character_spells_table), {"spell_id"}, by_character);
 			if (!spells.has_value())
 			{
 				return stored_character_status::read_failed;
@@ -143,7 +143,7 @@ namespace hb::server
 			for (const row_set::row_view stored : *spells)
 			{
 				const strict_row spell(*spells, stored);
-				loaded.spells.push_back(stored_spell{spell.integer("id"), spell.integer("spell_id")});
+				loaded.spells.push_back(stored_spell{spell.integer("spell_id")});
 			}
 
 			const auto buyback = source.select(

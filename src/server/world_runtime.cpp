@@ -250,7 +250,7 @@ namespace hb::server
 			const std::string* stored_map = m_maps.name_of(position.map_id);
 			if (stored_map == nullptr)
 			{
-				// the boot reference sweep has already reported this row; never guess a map for it
+				// the character_position key to maps makes this unreachable; never guess a map if it happens
 				log::warning("preload rejected: character {} stands on map id {}, which world.db lacks",
 				             request.character_id, position.map_id);
 				response.result = preload_result::position_invalid;
@@ -848,7 +848,7 @@ namespace hb::server
 		session.statuses.clear();
 		session.cast_armed = false;
 		session.cast_released = false;
-		load_character_spells(session, preloaded.spells, fixups);
+		load_character_spells(session, preloaded.spells);
 		enqueue_player_unit(session.character_id, std::move(fixups));
 
 		response.result = world_enter_result::ok;
@@ -2858,7 +2858,7 @@ namespace hb::server
 			const std::string* map_name = m_maps.name_of(map_id);
 			if (map_name == nullptr)
 			{
-				// a backstop like the unknown item below: the boot reference sweep already deleted these rows
+				// defence in depth like the unknown item below: the ground_items key to maps removes such rows first
 				log::warning("ground item {}: unknown map id {} (removed)", item.instance_id, map_id);
 				gamedata.remove("ground_items", {{"ground_instance_id", static_cast<std::int64_t>(item.instance_id)}});
 				++removed;
@@ -2880,7 +2880,7 @@ namespace hb::server
 			{
 				item.owner_protect_until = unix_time::unix_seconds_from_db(*protect);
 			}
-			// An unknown id is removed: a backstop, since the boot reference sweep already deleted missing rows.
+			// An unknown id is removed: defence in depth, since the ground_items key to items removes such rows first.
 			const item_definition* def = m_items.definition_of(item.item_id);
 			if (def == nullptr)
 			{
@@ -5388,27 +5388,22 @@ namespace hb::server
 		return candidate > current;
 	}
 
-	void world_runtime::load_character_spells(client_session& session, const std::vector<stored_spell>& spells,
-	                                          write_unit& fixups)
+	void world_runtime::load_character_spells(client_session& session, const std::vector<stored_spell>& spells)
 	{
 		session.known_spells.clear();
-		std::vector<std::int64_t> orphans;
 		for (const stored_spell& row : spells)
 		{
 			const auto spell_id = static_cast<int>(row.spell_id);
 			if (m_spells.definition_of(spell_id) == nullptr)
 			{
-				// Deleted only when the spell no longer exists, never for an unmet requirement (spells.md 4.14/4.17).
-				orphans.push_back(row.row_id);
+				// The key to spells removes a row whose spell left world.db, so this spell exists but was skipped at
+				// load. The row is kept (player data is never destroyed for a content fault) and not served.
+				log::warning("spells: character {} holds spell id {}, which the spell catalog did not load - kept in "
+				             "the book table, not served",
+				             session.character_id, spell_id);
 				continue;
 			}
 			session.known_spells.push_back(spell_id);
-		}
-		for (const std::int64_t id : orphans)
-		{
-			log::warning("spells: character {} held row {} naming a spell no longer in the catalog - deleted",
-			             session.character_id, id);
-			fixups.ops.push_back(spell_row_remove(id));
 		}
 		log::info("spells: character {} knows {} spell(s)", session.character_id, session.known_spells.size());
 	}
@@ -10014,8 +10009,8 @@ namespace hb::server
 		const item_definition* def = m_items.definition_of(item_id);
 		if (def == nullptr)
 		{
-			// Not loaded: refused, and left for the boot reference sweep (reference_sweep.cpp), which deletes rows
-			// whose item left world.db; a definition dropped at load is an authoring fault, not a sale to destroy.
+			// Not loaded: refused. The buyback_history key to items removes a row whose item left world.db, so
+			// this is defence in depth, and a sale is never destroyed for it.
 			return;
 		}
 		const std::int64_t price = hb::shared::game::shop_buyback_price(sale_value);
@@ -10767,8 +10762,8 @@ namespace hb::server
 			const auto spawn_found = spawn_by_id.find(spawn_id);
 			if (tmpl == nullptr || spawn_found == spawn_by_id.end())
 			{
-				// A deactivated spawn or refused template: skipped but kept, so reactivation resumes it; removed
-				// rows were already deleted by the boot reference sweep.
+				// A deactivated spawn or refused template: skipped but kept, so reactivation resumes it; the rows of
+				// a removed spawn or creature go with it (spawned_creatures keys cascade).
 				continue;
 			}
 

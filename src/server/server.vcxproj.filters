@@ -52,9 +52,6 @@
     <ClCompile Include="persistence_worker.cpp">
       <Filter>engine</Filter>
     </ClCompile>
-    <ClCompile Include="reference_sweep.cpp">
-      <Filter>helbreath</Filter>
-    </ClCompile>
     <ClCompile Include="schema_identity.cpp">
       <Filter>application</Filter>
     </ClCompile>
@@ -131,9 +128,6 @@
     </ClInclude>
     <ClInclude Include="persistence_worker.h">
       <Filter>engine</Filter>
-    </ClInclude>
-    <ClInclude Include="reference_sweep.h">
-      <Filter>helbreath</Filter>
     </ClInclude>
     <ClInclude Include="schema_identity.h">
       <Filter>application</Filter>

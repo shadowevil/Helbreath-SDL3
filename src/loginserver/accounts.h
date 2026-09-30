@@ -37,8 +37,8 @@ namespace hb::server::login
 	{
 	public:
 		// world_db (read-only) resolves equipped item ids to display ids for the select-screen doll, map ids to
-		// names, and the starting map's id at creation; gamedata_db is written only by a character delete's
-		// cleanup. Either may be closed - dolls carry no gear and no map name and creation refuses, or deletes refuse.
+		// names, and the starting map's id at creation; gamedata_db is written only by a character delete, which
+		// frees the character's ground items. All three views share one connection, all attached.
 		account_service(hb::shared::db::database& player_db, hb::shared::db::database& world_db,
 		                hb::shared::db::database& gamedata_db, std::string pepper);
 
@@ -62,7 +62,8 @@ namespace hb::server::login
 		// character on THIS account.
 		[[nodiscard]] delete_character_prep resolve_delete_character(
 			const hb::shared::net::delete_character_request& request);
-		// Step 2: deletes gamedata.db rows then the characters row; answers with the refreshed list.
+		// Step 2: frees the character's ground items and deletes the characters row in ONE transaction (the
+		// database cascades the rest); answers with the refreshed list.
 		[[nodiscard]] hb::shared::net::delete_character_response
 		delete_character(const delete_character_prep& prep, const std::string& name);
 		// The answer to a delete, whatever its verdict: `result`, plus the account's CURRENT character list when
@@ -101,7 +102,7 @@ namespace hb::server::login
 
 		hb::shared::db::database& m_player_db;
 		hb::shared::db::database& m_world_db; // read-only: doll gear, map id <-> name, the starting map's id
-		hb::shared::db::database& m_gamedata_db; // written only by delete_character's cleanup
+		hb::shared::db::database& m_gamedata_db; // written only by delete_character (ground-item owners)
 		std::string m_pepper;
 
 		// Caches one cheap salted hash per account so a successful slow verify need not repeat; dropped on

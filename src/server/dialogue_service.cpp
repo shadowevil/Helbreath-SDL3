@@ -11,21 +11,6 @@
 namespace hb::server
 {
 
-	std::string_view offering_reference_column(int kind)
-	{
-		switch (static_cast<hb::shared::game::offering_kind>(kind))
-		{
-		case hb::shared::game::offering_kind::talk:
-			return "talk_node_id";
-		case hb::shared::game::offering_kind::shop:
-			return "shop_id";
-		case hb::shared::game::offering_kind::spell_shop:
-			return "spell_shop_id";
-		default:
-			return {};
-		}
-	}
-
 	bool dialogue_service::load(hb::shared::db::database& world)
 	{
 		m_offerings.clear();

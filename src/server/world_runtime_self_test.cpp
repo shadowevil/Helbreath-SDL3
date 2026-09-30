@@ -4300,7 +4300,6 @@ namespace hb::server
 		constexpr std::int64_t worn_durability = 17;
 		constexpr std::int64_t potion_uses = 3;
 		constexpr int spell_id = 12;
-		constexpr std::int64_t spell_row_id = 77;
 		constexpr std::int64_t buyback_id = 31;
 		constexpr std::int64_t sale_value = 15;
 		constexpr std::int64_t sold_at = 1000;
@@ -4353,9 +4352,7 @@ namespace hb::server
 		played.ops.push_back(
 			item_row_update(static_cast<std::uint64_t>(sword_guid), {{"current_durability", worn_durability}}));
 		played.ops.push_back(item_row_update(static_cast<std::uint64_t>(potion_guid), {{"usage_count", potion_uses}}));
-		write_op learned = spell_row_insert(account_id, character_id, spell_id);
-		learned.values["id"] = spell_row_id; // MySQL numbers it; the store numbers nothing
-		played.ops.push_back(std::move(learned));
+		played.ops.push_back(spell_row_insert(account_id, character_id, spell_id));
 		played.ops.push_back(buyback_row_insert(buyback_id, {{"account_id", account_id},
 		                                                     {"character_id", character_id},
 		                                                     {"item_id", sword_item_id},
@@ -4423,8 +4420,7 @@ namespace hb::server
 			          potion != nullptr && !potion->current_durability.has_value() &&
 			          potion->usage_count == potion_uses,
 			      "async preload: the items arrive with their wear and usage counts, a NULL durability still NULL");
-			check(behind->spells.size() == 1 && behind->spells.front().row_id == spell_row_id &&
-			          behind->spells.front().spell_id == spell_id && behind->buyback.size() == 1 &&
+			check(behind->spells.size() == 1 && behind->spells.front().spell_id == spell_id && behind->buyback.size() == 1 &&
 			          behind->buyback.front().id == buyback_id && behind->buyback.front().sale_value == sale_value &&
 			          !behind->buyback.front().current_durability.has_value(),
 			      "async preload: the spell book and the buy-back pool arrive with the character");

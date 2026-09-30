@@ -189,43 +189,35 @@ namespace hb::server::login
 			entry.look.underwear_color = static_cast<std::uint8_t>(row.int64(underwear_color_at));
 			entry.level = static_cast<std::uint16_t>(row.int64(level_at));
 
-			// The character's current map as its raw internal name: player.db stores the id, world.db names it.
-			// Without world.db the name travels empty, which the select screen already shows as no map line.
-			if (m_world_db.is_open())
+			// The character's current map as its raw internal name: player stores the id, world names it.
+			const hb::shared::db::row_set positions =
+				m_player_db.select_rows("character_position", {"map_id"}, {{"character_id", char_id}}, 1);
+			for (const hb::shared::db::row_set::row_view pos : positions)
 			{
-				const hb::shared::db::row_set positions =
-					m_player_db.select_rows("character_position", {"map_id"}, {{"character_id", char_id}}, 1);
-				for (const hb::shared::db::row_set::row_view pos : positions)
+				const std::int64_t map_id = pos.int64(positions.column("map_id"));
+				const hb::shared::db::row_set maps =
+					m_world_db.select_rows("maps", {"internal_name"}, {{"id", map_id}}, 1);
+				for (const hb::shared::db::row_set::row_view map : maps)
 				{
-					const std::int64_t map_id = pos.int64(positions.column("map_id"));
-					const hb::shared::db::row_set maps =
-						m_world_db.select_rows("maps", {"internal_name"}, {{"id", map_id}}, 1);
-					for (const hb::shared::db::row_set::row_view map : maps)
-					{
-						entry.map_name = map.text(maps.column("internal_name"));
-					}
+					entry.map_name = map.text(maps.column("internal_name"));
 				}
 			}
 
-			// Dressed-doll gear: player_items (equipped) gives item ids, world.db items resolves each to a display_id.
-			// Skipped when world.db is unavailable (dolls then carry no gear).
-			if (m_world_db.is_open())
+			// Dressed-doll gear: player_items (equipped) gives item ids, world items resolves each to a display_id.
+			const hb::shared::db::row_set equipped = m_player_db.select_rows(
+				"player_items", {"item_id"}, {{"character_id", char_id}, {"location", location_equipped}},
+				static_cast<int>(hb::shared::net::max_worn_items));
+			for (const hb::shared::db::row_set::row_view eq : equipped)
 			{
-				const hb::shared::db::row_set equipped = m_player_db.select_rows(
-					"player_items", {"item_id"}, {{"character_id", char_id}, {"location", location_equipped}},
-					static_cast<int>(hb::shared::net::max_worn_items));
-				for (const hb::shared::db::row_set::row_view eq : equipped)
+				const std::int64_t item_id = eq.int64(equipped.column("item_id"));
+				const hb::shared::db::row_set defs =
+					m_world_db.select_rows("items", {"display_id", "equip_position"}, {{"id", item_id}}, 1);
+				for (const hb::shared::db::row_set::row_view def : defs)
 				{
-					const std::int64_t item_id = eq.int64(equipped.column("item_id"));
-					const hb::shared::db::row_set defs =
-						m_world_db.select_rows("items", {"display_id", "equip_position"}, {{"id", item_id}}, 1);
-					for (const hb::shared::db::row_set::row_view def : defs)
-					{
-						hb::shared::net::worn_item piece;
-						piece.display_id = static_cast<std::uint16_t>(def.int64(defs.column("display_id")));
-						piece.equip_position = static_cast<std::uint8_t>(def.int64(defs.column("equip_position")));
-						entry.worn.push_back(piece);
-					}
+					hb::shared::net::worn_item piece;
+					piece.display_id = static_cast<std::uint16_t>(def.int64(defs.column("display_id")));
+					piece.equip_position = static_cast<std::uint8_t>(def.int64(defs.column("equip_position")));
+					entry.worn.push_back(piece);
 				}
 			}
 
@@ -306,14 +298,8 @@ namespace hb::server::login
 			return result::name_taken;
 		}
 
-		// The starting map's id, read from world.db at create time and never cached at boot: the world server
-		// may seed world.db after this server starts. Without it there is no position to write, so no character.
-		if (!m_world_db.is_open())
-		{
-			log::error("character create refused for '{}': world.db is unavailable, so starting map '{}' has no id",
-			           request.name, hb::shared::game::starting_map_name);
-			return result::server_error;
-		}
+		// The starting map's id, read from world at create time and never cached at boot. Without it there is no
+		// position to write, so no character.
 		const hb::shared::db::row_set starting_rows = m_world_db.select_rows(
 			"maps", {"id"}, {{"internal_name", std::string(hb::shared::game::starting_map_name)}}, 1);
 		if (starting_rows.empty())
@@ -491,53 +477,43 @@ namespace hb::server::login
 	{
 		using result = hb::shared::net::delete_character_result;
 
-		// gamedata.db first: the two databases can't share a transaction, and this order leaves the
-		// harmless failure behind if the player.db delete below fails. (see decisions/server-data.md)
-		if (!m_gamedata_db.is_open())
+		// ONE transaction across player and gamedata (a guard is per connection). The ground items go first: their
+		// owner key to characters is NO ACTION and the row rule wants owner and window cleared together. The delete
+		// then cascades position, items, spells and buy-backs. Matched on (id, account_id), so a character id alone
+		// can never delete another account's row.
+		result verdict = result::server_error;
+		std::int64_t freed = 0;
 		{
-			log::warning("character delete refused: '{}' (id {}) - gamedata.db is not open, so its buy-back rows and "
-			             "ground-item ownership could not be cleared",
-			             name, prep.character_id);
-			return answer_delete(prep, result::server_error);
-		}
-		{
-			hb::shared::db::database::transaction guard(m_gamedata_db);
-			const std::int64_t buybacks = m_gamedata_db.remove(
-				"buyback_history", {{"character_id", prep.character_id}, {"account_id", prep.account_id}});
-			// owner and window together: a ground item row allows one only with the other
-			const std::int64_t freed =
-				m_gamedata_db.update("ground_items", {{"owner_character_id", nullptr}, {"owner_protect_until", nullptr}},
-				                     {{"owner_character_id", prep.character_id}});
-			if (buybacks < 0 || freed < 0 || !guard.commit())
+			hb::shared::db::database::transaction guard(m_player_db);
+			freed = m_gamedata_db.update("ground_items",
+			                             {{"owner_character_id", nullptr}, {"owner_protect_until", nullptr}},
+			                             {{"owner_character_id", prep.character_id}});
+			const std::int64_t removed =
+				freed < 0 ? freed
+				          : m_player_db.remove("characters", {{"id", prep.character_id}, {"account_id", prep.account_id}});
+			if (removed == 0)
 			{
-				log::error("character delete refused: '{}' (id {}) - its gamedata.db rows could not be cleared "
-				           "(rolled back, nothing deleted)",
-				           name, prep.character_id);
-				return answer_delete(prep, result::server_error);
+				// gone between resolve and now - not possible on this single-threaded loop; answered honestly
+				verdict = result::not_found;
 			}
-			log::info("character delete: '{}' (id {}) - {} buy-back row(s) deleted, {} ground item(s) freed", name,
-			          prep.character_id, buybacks, freed);
+			else if (removed > 0 && guard.commit())
+			{
+				verdict = result::ok;
+			}
 		}
-
-		// player.db: matched on (id, account_id), so a character id alone can never delete another account's row.
-		// Child rows (position, items, spell book) cascade via their foreign keys.
-		const std::int64_t removed =
-			m_player_db.remove("characters", {{"id", prep.character_id}, {"account_id", prep.account_id}});
-		if (removed < 0)
+		if (verdict == result::server_error)
 		{
-			log::error("character delete FAILED after gamedata cleanup: '{}' (id {}) - the character remains, without "
-			           "its buy-back list or its ground-item claims",
-			           name, prep.character_id);
-			return answer_delete(prep, result::server_error);
+			const hb::shared::db::failure& failure = m_player_db.last_failure();
+			log::error("character delete FAILED: '{}' (id {}) - rolled back, nothing deleted (failure kind {}, engine "
+			           "code {}: {})",
+			           name, prep.character_id, static_cast<int>(failure.kind), failure.native_code, failure.message);
 		}
-		if (removed == 0)
+		else if (verdict == result::ok)
 		{
-			// deleted between resolve and now - by another request on this same single-threaded loop, which cannot
-			// happen today; answered honestly rather than assumed
-			return answer_delete(prep, result::not_found);
+			log::info("character deleted: '{}' (id {}, account {}) - {} ground item(s) freed", name, prep.character_id,
+			          prep.account_id, freed);
 		}
-		log::info("character deleted: '{}' (id {}, account {})", name, prep.character_id, prep.account_id);
-		return answer_delete(prep, result::ok);
+		return answer_delete(prep, verdict);
 	}
 
 } // namespace hb::server::login

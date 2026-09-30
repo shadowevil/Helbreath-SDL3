@@ -244,8 +244,7 @@ namespace hb::shared::net
 				// THE WIRE'S ref_id IS THE ONE TYPED KEY THAT MATCHES `kind` (world.db split the single ref_id
 				// column into talk_node_id / shop_id / spell_shop_id, standards wave 2026-09-16). Copying only
 				// the matching column keeps the blob - and therefore the cache hash - byte-identical to what the
-				// old column produced. The same kind -> column rule lives in server/dialogue_service.cpp
-				// (offering_reference_column); shared/ cannot reach it, so the two are kept in step by hand.
+				// old column produced.
 				std::optional<hb::shared::db::column_index> column;
 				switch (static_cast<hb::shared::game::offering_kind>(row.kind))
 				{

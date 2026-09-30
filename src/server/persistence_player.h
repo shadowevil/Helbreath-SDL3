@@ -54,7 +54,6 @@ namespace hb::server
 
 	// --- hb_player.character_spells: the id is generated, so the replay check keys on the unique pair ---
 	[[nodiscard]] write_op spell_row_insert(std::int64_t account_id, std::int64_t character_id, int spell_id);
-	[[nodiscard]] write_op spell_row_remove(std::int64_t row_id);
 
 	// --- hb_player.characters and character_position, one row per character ---
 	[[nodiscard]] write_op character_row_update(std::int64_t character_id, hb::shared::db::fields values);

@@ -371,7 +371,7 @@ namespace hb::server
 			status.damage_floor_hp = static_cast<int>(status_columns.integer(record, "damage_floor_hp"));
 			status.defense_bonus = static_cast<int>(status_columns.integer(record, "defense_bonus"));
 			// NULL is "no aura" since the standards wave (it was ''), and cell_text reads NULL as "" - so memory keeps
-			// its one spelling of "none" while the column keeps its own. The boot reference sweep reports a stored ''.
+			// its one spelling of "none" while the column keeps its own.
 			status.display_id = status_columns.text(record, "display_id");
 			m_statuses.emplace(status.id, std::move(status));
 		}

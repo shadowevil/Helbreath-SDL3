@@ -19,9 +19,13 @@
 # failure logs one clear line and exits. The two servers start together: each waits, bounded by
 # database.ready_wait_seconds, for the other's schemas (login: world then gamedata; world: player), so
 # neither listens until all three are ready and no start order is needed.
+#
+# -NoDeploy restarts the copies already in bin/server without copying the build over them: use it when
+# build/bin holds another agent's unverified server build and the live pair must not pick it up.
 
 param(
 	[ValidateSet('Debug', 'Release')][string]$Configuration = 'Debug',
+	[switch]$NoDeploy,
 	[int]$CrashLoopCount = 3,
 	[int]$CrashLoopWindowSeconds = 30,
 	[int]$RestartBackoffSeconds = 2
@@ -137,8 +141,10 @@ $crashTimes = New-Object System.Collections.Generic.List[datetime]
 while ($true) {
 	# deploy the latest build into bin/server, then run those copies (keeps build/bin unlocked)
 	try {
-		Copy-Item (Join-Path $binDir 'worldserver.exe') $serverDir -Force
-		Copy-Item (Join-Path $binDir 'loginserver.exe') $serverDir -Force
+		if (-not $NoDeploy) {
+			Copy-Item (Join-Path $binDir 'worldserver.exe') $serverDir -Force
+			Copy-Item (Join-Path $binDir 'loginserver.exe') $serverDir -Force
+		}
 	}
 	catch {
 		Log "could not copy server binaries: $($_.Exception.Message)"

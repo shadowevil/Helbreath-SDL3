@@ -134,7 +134,6 @@ namespace hb::server
 	// One hb_player.character_spells row.
 	struct stored_spell
 	{
-		std::int64_t row_id = 0;
 		std::int64_t spell_id = 0;
 	};
 

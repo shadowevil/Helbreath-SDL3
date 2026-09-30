@@ -11,7 +11,7 @@ namespace hb::server
 {
 
 	// One top-level button of an NPC's interaction menu (world.db npc_offerings). kind/action values are the
-	// shared/game/dialogue.h enums; each functional kind has its own typed key, checked by the boot reference sweep.
+	// shared/game/dialogue.h enums; each functional kind has its own typed key, enforced by the npc_offerings CHECKs.
 	struct npc_offering
 	{
 		int id = 0;
@@ -22,10 +22,6 @@ namespace hb::server
 		int spell_shop_id = 0; // kind spell_shop: spell_shops.id (0 = NULL)
 		int sort_order = 0;
 	};
-
-	// The world.db column holding `kind`'s typed key (empty for quest/repair/unknown). The one server statement of
-	// the rule: shared/net/cache_service.cpp duplicates it (it cannot include this), so add a kind in both.
-	[[nodiscard]] std::string_view offering_reference_column(int kind);
 
 	// One rollable opener (world.db npc_greetings); the server picks one id when an interaction opens.
 	struct npc_greeting

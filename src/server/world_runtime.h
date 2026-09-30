@@ -1274,10 +1274,9 @@ namespace hb::server
 		// folded in. Both are pure for self_test_speed_composition.
 		[[nodiscard]] static double speed_scale_of(double composed_factor);
 
-		// Restores the spell book the preload read, queuing into `fixups` the delete of any row for a spell the
-		// catalog no longer holds; an unmet requirement never unlearns (spells.md 4.14).
-		void load_character_spells(client_session& session, const std::vector<stored_spell>& spells,
-		                           write_unit& fixups);
+		// Restores the spell book the preload read; a row whose spell the catalog did not load is kept, warned
+		// about and not served, and an unmet requirement never unlearns (spells.md 4.14).
+		void load_character_spells(client_session& session, const std::vector<stored_spell>& spells);
 		// Whether the character has LEARNED this spell. Castability is derived on top of this at cast time and
 		// is never stored - a stored flag is wrong the instant a stat moves through equipment.
 		[[nodiscard]] bool knows_spell(const client_session& session, int spell_id) const;

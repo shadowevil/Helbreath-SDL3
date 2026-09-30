@@ -772,21 +772,18 @@ namespace hb::server::login
 		account_service accounts(player, world_db, gamedata_db, pepper);
 
 		hb::shared::net::cache_service login_cache;
-		if (world_db.is_open())
+		// loc_map is served in the LOGIN phase too (not only by the world server) so the character-select
+		// screen can show localized map names; the strings live in the same world.db localization table.
+		const std::array owned = {hb::shared::net::cache_resource::archetype_presets,
+		                          hb::shared::net::cache_resource::loc_archetype,
+		                          hb::shared::net::cache_resource::loc_map};
+		const std::array locales = {std::string(hb::shared::net::cache_default_locale)};
+		if (!login_cache.load(world_db, owned, locales))
 		{
-			// loc_map is served in the LOGIN phase too (not only by the world server) so the character-select
-			// screen can show localized map names; the strings live in the same world.db localization table.
-			const std::array owned = {hb::shared::net::cache_resource::archetype_presets,
-			                          hb::shared::net::cache_resource::loc_archetype,
-			                          hb::shared::net::cache_resource::loc_map};
-			const std::array locales = {std::string(hb::shared::net::cache_default_locale)};
-			if (!login_cache.load(world_db, owned, locales))
-			{
-				log::warning("cache: char-select cache failed to load - client falls back to its built-ins");
-			}
-			// ONE READ IS NOT ENOUGH, and this is where that used to be assumed. The loop below rechecks it.
-			warn_if_cache_looks_unseeded(login_cache);
+			log::warning("cache: char-select cache failed to load - client falls back to its built-ins");
 		}
+		// ONE READ IS NOT ENOUGH, and this is where that used to be assumed. The loop below rechecks it.
+		warn_if_cache_looks_unseeded(login_cache);
 		// The recheck's reader: its own thread and connection, so the loop never runs a catalog read (P5).
 		cache_reader char_select_reader(*database_settings);
 		if (!char_select_reader.start())

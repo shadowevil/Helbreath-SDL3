@@ -62,7 +62,6 @@
     <ClCompile Include="persistence_character.cpp" />
     <ClCompile Include="persistence_player.cpp" />
     <ClCompile Include="persistence_worker.cpp" />
-    <ClCompile Include="reference_sweep.cpp" />
     <ClCompile Include="schema_identity.cpp" />
     <ClCompile Include="shop_service.cpp" />
     <ClCompile Include="sky_service.cpp" />
@@ -90,7 +89,6 @@
     <ClInclude Include="persistence_player.h" />
     <ClInclude Include="persistence_unit.h" />
     <ClInclude Include="persistence_worker.h" />
-    <ClInclude Include="reference_sweep.h" />
     <ClInclude Include="schema_identity.h" />
     <ClInclude Include="server_services.h" />
     <ClInclude Include="shop_service.h" />

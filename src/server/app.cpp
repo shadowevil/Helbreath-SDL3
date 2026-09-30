@@ -5,7 +5,6 @@
 #include "leveling.h"
 #include "pending_entries.h"
 #include "persistence.h"
-#include "reference_sweep.h"
 #include "schema_identity.h"
 #include "server_services.h"
 #include "world_runtime.h"
@@ -330,7 +329,7 @@ namespace hb::server
 			// (spells.md 4.74) which set a ground-field spell's outcome lives on.
 			check(hb::shared::net::cache_service::self_test_spell_tooltip_projection(),
 			      "spell tooltip projection, the field payload hop and the blob round trip");
-			check(self_test_reference_sweep_classifier(), "boot reference sweep classifier table");
+			check(item_service::self_test_unresolved_effects(), "item effect references: 0, known, unknown and negative ids");
 			check(world_runtime::self_test_character_presence(), "character presence query: wire, id block and verdict");
 			check(world_runtime::self_test_interserver_hello(), "inter-server hb_schema hello: wire, ids and both verdicts");
 			check(hb::shared::config::self_test_database_config(), "database config: channel and credential rules");
@@ -506,13 +505,6 @@ namespace hb::server
 #endif
 		hb::shared::db::database& player = database_connection.view(hb::shared::db::schema_kind::player);
 		hb::shared::db::database& gamedata = database_connection.view(hb::shared::db::schema_kind::gamedata);
-
-		// Every cross-database reference (reference_sweep.h), resolved once before a socket opens or anything
-		// resumes, so nothing downstream meets a dangling row.
-		if (!run_reference_sweep(player, gamedata, world, sweep_mode::apply))
-		{
-			return 1;
-		}
 
 		// The write-behind worker (db_off_tick P2): its own connection, opened on its own thread once the main
 		// connection has ensured all three schemas. Declared before the runtime so it outlives it.

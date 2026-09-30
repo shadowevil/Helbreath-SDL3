@@ -1,9 +1,11 @@
 #pragma once
 
 #include "shared/db/database.h"
+#include "shared/util/claude_testing.h"
 
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace hb::server
 {
@@ -56,6 +58,13 @@ namespace hb::server
 		std::unordered_map<std::string, std::string> descriptions; // locale -> description template ({v1}/{v2})
 	};
 
+	// An item whose effect_id is neither 0 (no effect) nor an item_effects row.
+	struct unresolved_effect
+	{
+		int item_id = 0;
+		int effect_id = 0;
+	};
+
 	// Loads base item definitions and their localized text from world.db and answers lookups by id. Read-only;
 	// owned per-character instances live in player.db, loaded by world_runtime at login.
 	class item_service
@@ -70,6 +79,17 @@ namespace hb::server
 
 		[[nodiscard]] const effect_definition* effect_of(int effect_id) const;
 		[[nodiscard]] std::size_t effect_count() const { return m_effects.size(); }
+
+		// Every item naming an effect the catalog lacks, by item id. Pure and public for the self-test; load()
+		// warns for each and keeps the item (dropping it would strand every holder).
+		[[nodiscard]] static std::vector<unresolved_effect> unresolved_effects(
+			const std::unordered_map<int, item_definition>& definitions,
+			const std::unordered_map<int, effect_definition>& effects);
+
+#ifdef DEF_CLAUDE_TESTING
+		// The check over hand-built maps: 0 resolves, a known row resolves, an unknown or negative id is reported.
+		[[nodiscard]] static bool self_test_unresolved_effects();
+#endif
 
 	private:
 		std::unordered_map<int, item_definition> m_definitions; // by items.id
