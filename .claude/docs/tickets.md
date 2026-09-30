@@ -24,7 +24,7 @@ built
 | `src/tools/tickets/tickets.py` | the CLI: the only way tickets are created and edited |
 | `src/tools/tickets/serve.py` | the read-only viewer service (section 4) |
 | `src/tools/tickets/{index.html,app.js,style.css,manifest.webmanifest,icons/}` | the viewer page; no build step |
-| `src/tools/tickets/make_icons.py` | bakes the three icons from `icon_text` (stdlib only) |
+| `src/tools/tickets/make_icons.py` | bakes the three icons from `icon_text` on `icon_color` (stdlib only) |
 | `src/tools/tickets/lib/marked/`, `src/tools/tickets/lib/dompurify/` | the vendored markdown renderer and sanitiser the page loads, each with its `LICENSE` and `refresh.md` |
 | `.claude/hooks/tickets/` | the optional ticket-system hooks, if installed (sect. 5b); log-only. Not installed here |
 | `build/tickets/` | the viewer's pid file and log; machine-local, git-ignored |
@@ -42,7 +42,8 @@ built
 | `theme_key` | no: the browser storage key for the theme | `viewer_service` + `-theme` |
 | `server_version` | no: the HTTP `Server` header | `viewer_service` |
 | `icon_text` | no: the icon letters (A-Z, 0-9) | `id_prefix` without the hyphen, first 3 characters |
-| `tool_dir` | no: the tool folder the optional hooks guard, relative to the repo root (inside the project, not the root, not `.claude/tickets`) | the folder of the hooks' own `viewer_script` key if you set one, else the first of `tools/tickets` and `src/tools/tickets` that holds `tickets.py` |
+| `icon_color` | no: the icons' background, `#rrggbb` in either case. A bad value stops the CLI, the viewer and `make_icons.py` with an error naming the key | `#007acc` (Visual Studio blue) |
+| `tool_dir` | no: the tool folder, relative to the repo root (inside the project, not the root, not `.claude/tickets`). The optional hooks guard it, and Ticket Master's `release.py identify` compares it | the hooks: the folder of their own `viewer_script` key if you set one, else the first of `tools/tickets` and `src/tools/tickets` that holds `tickets.py`. `identify`: the first of `src/tools/tickets` and `tools/tickets` that holds it |
 
 Ours: `id_prefix` `HB-`, `first_ticket_number` 100, `store_name` `Helbreath`, `viewer_port` 18480, and
 `short_name` `HB Tickets`, `theme_key` `hb-tickets-theme` and `server_version` `hb-tickets`, which pin the names
@@ -175,7 +176,7 @@ python src/tools/tickets/serve.py --foreground run in this console, Ctrl+C to st
   box.
 - **Add to Home Screen** (iOS Safari, Android Chrome) opens it full screen with its own icon and `short_name`:
   the page has a web app manifest (`display: standalone`, VS-dark colours) and the Apple meta tags. The icons
-  are baked from `icon_text` by `python src/tools/tickets/make_icons.py` (stdlib, reports its cost).
+  are baked from `icon_text` on the `icon_color` background by `python src/tools/tickets/make_icons.py` (stdlib, reports its cost).
 - **No offline mode, by design.** A service worker only registers on a secure context (localhost or HTTPS);
   over the LAN URL it would not, and the project does not run HTTPS or certificates for this. Out of reach of
   the PC, the page does not load.
@@ -271,7 +272,7 @@ the schema format, the `tickets` skill, this doc's template, the optional hooks,
 our board**: the tickets, their status, `config.json`, `tags.json`, our `owner_area` / `author` enums, the
 skill's Settings rows and the running viewer. Nobody else edits them.
 
-We run **release 1.1.0** (tag `tickets-v1.1.0`, upgraded 2026-09-30 under HB-0211), recorded in the skill's
+We run **release 1.2.0** (tag `tickets-v1.2.0`, upgraded 2026-09-30 under HB-0231; 1.1.0 under HB-0211), recorded in the skill's
 Settings table. Before it we ran 1.0.0 (tag `tickets-v1.0.0`; `release.py identify` 17/17 on 2026-09-30).
 
 - **A fault in the ticket system, or a change we want in it, goes to Ticket Master as a plain message**, sent
