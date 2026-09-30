@@ -72,7 +72,7 @@ The PM alone:
   `plans/mysql_transition/schemata_requirements.md`, and a self-contained report (the ask, the measurement, the
   verbatim errors, the version, whether source had to be read) in `plans/mysql_transition/schemata_reports/`,
   handed to the user as a copiable block to send. Since 2026-09-30 a requirement goes instead as a ticket to the
-  `Schemata` session, once it has adopted the ticket system (`tickets.md` sect. 5a). It replies with its ticket id
+  `Schemata C++` session, which has adopted the ticket system (`tickets.md` sect. 5a). It replies with its ticket id
   and path, which are recorded beside the R-number. Gaps are never filled on our side (`sql.md`). **A Schemata
   limitation is measured against raw MySQL** (user rule, 2026-09-29: "If we come across a limitation like that of
   Schemata, we need to clearly identify the issue if we can do it faster with raw MySql libraries. We want to make

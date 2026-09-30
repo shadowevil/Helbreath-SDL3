@@ -1,5 +1,9 @@
 {
   "id_prefix": "HB-",
   "first_ticket_number": 100,
-  "store_name": "Helbreath"
+  "store_name": "Helbreath",
+  "short_name": "HB Tickets",
+  "viewer_port": 18480,
+  "theme_key": "hb-tickets-theme",
+  "server_version": "hb-tickets"
 }
