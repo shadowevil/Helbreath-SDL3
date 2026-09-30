@@ -4,6 +4,7 @@
 
 #include "bigmap_dialog.h"
 #include "character_sheet_dialog.h"
+#include "connection_lost_dialog.h"
 #include "drop_confirm_dialog.h"
 #include "entering_dialog.h"
 #include "inventory_dialog.h"

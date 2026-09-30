@@ -650,12 +650,9 @@ namespace hb::client
 	void in_game_screen::mark_connection_lost()
 	{
 		m_phase = phase::disconnected;
-		// Reopen the entering popup (closed on entry) and swap it to the drop notice.
-		m_dialogs.open(dialog_id::entering);
-		if (auto* entering = m_dialogs.find_as<entering_dialog>(dialog_id::entering))
-		{
-			entering->set_message(std::string(lang::get("world.connection_lost")));
-		}
+		// update() stops here, so a teleport fade would stay black over the notice: show the last view instead
+		m_warp_fade = warp_fade::none;
+		m_dialogs.open(dialog_id::connection_lost);
 		hb::log::warning("world connection dropped after entry (map '{}')", m_map_name);
 	}
 
@@ -2609,6 +2606,8 @@ namespace hb::client
 		{ m_context.audio.stop(static_cast<voice_handle>(loop)); };
 		m_spells.set_sound_hooks(std::move(spell_sounds));
 		m_dialogs.register_dialog(dialog_id::entering, []() { return std::make_unique<entering_dialog>(); });
+		m_dialogs.register_dialog(dialog_id::connection_lost, [this]()
+		                          { return std::make_unique<connection_lost_dialog>([this]() { leave_to_menu(); }); });
 		m_dialogs.register_dialog(dialog_id::drop_confirm, [this]()
 		                          { return std::make_unique<drop_confirm_dialog>(
 		                                [this](bool confirmed, bool dont_ask) { on_drop_confirm(confirmed, dont_ask); }); });
@@ -7118,20 +7117,18 @@ namespace hb::client
 
 	void in_game_screen::handle_event(const event& incoming)
 	{
-		if (m_phase == phase::failed || m_phase == phase::disconnected)
+		if (m_phase == phase::disconnected)
 		{
-			// Neither phase has a live world: Escape returns to character select after a failed entry,
-			// or to the login screen after a mid-session drop.
+			// The connection-lost notice is modal and owns every event: OK, Enter and Escape leave to the menu.
+			m_dialogs.handle_event(incoming, m_context);
+			return;
+		}
+		if (m_phase == phase::failed)
+		{
+			// No world was entered: Escape returns to character select.
 			if (incoming.type == event_type::key_down && incoming.key == key_code::escape)
 			{
-				if (m_phase == phase::failed)
-				{
-					switch_character();
-				}
-				else
-				{
-					leave_to_menu();
-				}
+				switch_character();
 			}
 			return;
 		}
@@ -9273,10 +9270,12 @@ namespace hb::client
 		m_has_render_time = true;
 		update_fps_counter(frame_seconds);
 
-		target.clear(m_phase == phase::entered ? world_void_color : background_color);
+		// a drop keeps the last in-world view on screen, frozen, under the connection-lost notice
+		const bool world_shown = m_phase == phase::entered || m_phase == phase::disconnected;
+		target.clear(world_shown ? world_void_color : background_color);
 		font& body = m_context.font_regular;
 
-		if (m_phase == phase::entered)
+		if (world_shown)
 		{
 			[[maybe_unused]] std::size_t tiles_drawn = 0;
 
@@ -10208,7 +10207,7 @@ namespace hb::client
 			return;
 		}
 
-		// Connecting / failed / disconnected: the entering popup over the dusk backdrop.
+		// Connecting / failed: the entering popup over the dusk backdrop.
 		m_dialogs.render_under_hud(target, m_context);
 	}
 

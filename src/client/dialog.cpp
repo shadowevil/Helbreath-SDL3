@@ -768,6 +768,14 @@ namespace hb::client
 		}
 	}
 
+	void dialog_manager::remember_placement(const dialog& window)
+	{
+		if (window.m_opened)
+		{
+			m_last_placement[window.id()] = {window.panel().x, window.panel().y, true};
+		}
+	}
+
 	bool dialog_manager::point_over_any_open_window(screen_context& ctx) const
 	{
 		// deliver_drop's per-window cursor mapping, testing any window; the order does not matter here
@@ -820,7 +828,7 @@ namespace hb::client
 		// remember the dragged position so the next open returns the window to the same spot
 		if (const dialog* window = find(id); window != nullptr)
 		{
-			m_last_placement[id] = {window->panel().x, window->panel().y, true};
+			remember_placement(*window);
 #ifdef DEF_CLAUDE_TESTING
 			journal_record(journal_channel::ui_window, "window_closed", [&](journal_fields& fields)
 			{
@@ -920,7 +928,7 @@ namespace hb::client
 		{
 			if (window->wants_close())
 			{
-				m_last_placement[window->id()] = {window->panel().x, window->panel().y, true};
+				remember_placement(*window);
 #ifdef DEF_CLAUDE_TESTING
 				journal_record(journal_channel::ui_window, "window_closed", [&](journal_fields& fields)
 				{
@@ -1207,7 +1215,17 @@ namespace hb::client
 		{
 			return;
 		}
-		target.fill_output(modal_veil); // the ENTIRE output, so widescreen's world-fill sides dim too
+		// the ENTIRE output, so widescreen's world-fill sides dim too; the front-most modal may bring its own scrim
+		std::optional<color> backdrop;
+		for (std::size_t k = m_dialogs.size(); k-- > 0;)
+		{
+			if (m_dialogs[k]->tier() == dialog_tier::modal)
+			{
+				backdrop = m_dialogs[k]->modal_backdrop();
+				break;
+			}
+		}
+		target.fill_output(backdrop.value_or(modal_veil));
 		for (const std::unique_ptr<dialog>& window : m_dialogs)
 		{
 			prime(*window, ctx); // place a modal (e.g. the entering popup) shown via this pass alone, before drawing

@@ -11,6 +11,7 @@
 - If the server crashes, at most a few hundredths of a second of your latest actions can be lost; items and gold are never duplicated.
 - A shop purchase, sale, buy-back, repair or spell purchase now always takes the gold and gives the item together, never just one of the two.
 - Switching character or logging out no longer flashes a "connection lost" message.
+- Losing the connection now dims the game behind a centred "Connection Lost" message with an OK button, instead of a gray screen with the message in the corner.
 
 **Changed**
 - A character can no longer be deleted while it is still in the game world, or while the game world cannot be reached.

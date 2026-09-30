@@ -62,6 +62,9 @@ namespace hb::client::ui_colors
 	// original's chat type 41 draw color rather than picked (see decisions/ui-palette.md).
 	inline constexpr color chat_cast{255, 80, 80, 255};          // #ff5050 - a cast announcement
 
+	// REMAKE: the 50% black scrim the "connection lost" notice lays over the frozen world (user spec, 2026-09-29).
+	inline constexpr color connection_lost_scrim{0, 0, 0, 128};
+
 	// REMAKE: the dark wash the faction log's text rides on, a horizontal ramp fading out on the right edge.
 	inline constexpr color chat_scrim{10, 9, 8, 168};
 

@@ -182,6 +182,7 @@
 **Added**
 - The non-consuming `journal_query` bridge command (DEF_CLAUDE_TESTING): the newest-first live view by default, a history window through `from_ms`/`to_ms`/`after_seq`/`before_seq`, the same selector and run collapsing as `journal_drain`, and `now_ms`/`newest_seq`/`oldest_seq_retained`/`more_older`/`older_before_seq` in the reply; `agent_journal::query` is a const scan that never touches the drain read mark or the dropped counter, and the journal clock moved into `agent_journal::elapsed_ms()`.
 - `shared/net`: `wake_signal` (a loopback UDP socket connected to itself), `io_readiness`, `tcp_socket::wait_ready`, `connection::wait_ready` / `has_pending_outbound` - additive, used by the client's network thread.
+- `dialog::modal_backdrop()` lets a modal set its own scrim (`ui_colors::connection_lost_scrim`, 50% black; other modals keep the 140-alpha veil); `data/lang.json` in `general.hba` gains `world.connection_lost_title` / `world.connection_lost_ok`, and `world.connection_lost` loses its "Press Escape" hint.
 - `game::close_network` / `screen::close_network`: the application closes the world connection and joins its thread before the socket layer shuts down on exit.
 - Agent bridge: `hb_get_state` reports `server_ping_ms` in-world, and the journal records `net.packet` / `latency_probe` (round trip, queue-to-write and read-to-drain in microseconds).
 
@@ -211,6 +212,7 @@
 - `player_renderer`'s per-facing cape depth is a `cape_depth` enum table and its group names are constants shared with `entity_hitmask` (replacing `std::format`); `entity_hitmask`/`item_hitmask` share one alpha threshold and RGBA layout, and the creature/gear/corpse fade tint goes through one `untinted_fade()`.
 
 **Fixed**
+- A dropped world connection no longer shows a gray screen with the notice in the top-left corner (user, 2026-09-29): the last in-world view stays on screen, frozen, under a 50% black scrim over the whole window, with a centred `connection_lost_dialog` and one kit OK button (`connection_lost.ok`); OK, Enter and Escape go to the main menu. Causes: `in_game_screen::render` drew nothing but the clear color outside the entered state, and a dialog closed before its first draw recorded its unplaced (0,0) as its reopen position - `dialog_manager::remember_placement` now saves only placed windows, for every dialog. A drop during a teleport fade clears the fade; input while disconnected goes only to the dialog manager.
 - Settings > Switch Character and Logout no longer flash the "connection lost" popup or log a false `world connection dropped after entry` warning during the fade-out: a deliberately closed world connection (`close_connection_on_purpose`) stops `poll_network` instead of reading as a drop; a real drop still reports `connection_lost`.
 - The MCP agent bridge listener binds `127.0.0.1` (`agent_bridge::loopback_bind_address`) instead of all interfaces, so it never listens off-box or raises a Windows Firewall prompt (netstat-checked).
 - The Release build no longer warns C4189 in `say_bubbles.cpp`: the `current` local is declared inside the `DEF_CLAUDE_TESTING` block that uses it.

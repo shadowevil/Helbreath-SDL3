@@ -111,6 +111,9 @@
     <ClCompile Include="drag_broker.cpp">
       <Filter>engine\ui</Filter>
     </ClCompile>
+    <ClCompile Include="connection_lost_dialog.cpp">
+      <Filter>helbreath\dialogs</Filter>
+    </ClCompile>
     <ClCompile Include="drop_confirm_dialog.cpp">
       <Filter>helbreath\dialogs</Filter>
     </ClCompile>
@@ -401,6 +404,9 @@
     </ClInclude>
     <ClInclude Include="dialog.h">
       <Filter>engine\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="connection_lost_dialog.h">
+      <Filter>helbreath\dialogs</Filter>
     </ClInclude>
     <ClInclude Include="drop_confirm_dialog.h">
       <Filter>helbreath\dialogs</Filter>

@@ -11,6 +11,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -117,6 +118,9 @@ namespace hb::client
 		// Whether the close-button chrome is drawn at all; a non-closable window still shows a disabled socket
 		// unless it overrides this to false (the "You have died" prompt).
 		[[nodiscard]] virtual bool shows_close_button() const { return true; }
+
+		// A modal's own backdrop over everything behind it; empty = the manager's standard modal veil.
+		[[nodiscard]] virtual std::optional<color> modal_backdrop() const { return std::nullopt; }
 
 		// Which content-box header straddles the top of the panel. It sits ABOVE the panel either way, so it never
 		// moves where the content seats.
@@ -444,6 +448,9 @@ namespace hb::client
 
 		void install(std::unique_ptr<dialog> window); // the only mint path: wires the broker + brings to front
 		void prime(dialog& window, screen_context& ctx); // run on_open + restore the saved position, once
+		// Records where a closing window sat, so it reopens there - only once it has been placed; a window closed
+		// before its first draw never ran on_open, and its unplaced (0,0) would pin the next open to the corner.
+		void remember_placement(const dialog& window);
 		void raise(std::size_t index);
 		void reap();
 		[[nodiscard]] dialog* topmost_capturing();

@@ -83,6 +83,7 @@
     <ClCompile Include="content_box.cpp" />
     <ClCompile Include="dialog.cpp" />
     <ClCompile Include="drag_broker.cpp" />
+    <ClCompile Include="connection_lost_dialog.cpp" />
     <ClCompile Include="drop_confirm_dialog.cpp" />
     <ClCompile Include="quantity_dialog.cpp" />
     <ClCompile Include="npc_dialogue_bar.cpp" />
@@ -193,6 +194,7 @@
     <ClInclude Include="entering_dialog.h" />
     <ClInclude Include="content_box.h" />
     <ClInclude Include="dialog.h" />
+    <ClInclude Include="connection_lost_dialog.h" />
     <ClInclude Include="drop_confirm_dialog.h" />
     <ClInclude Include="quantity_dialog.h" />
     <ClInclude Include="dialog_id.h" />

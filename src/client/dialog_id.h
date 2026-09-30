@@ -17,6 +17,7 @@ namespace hb::client
 		settings,
 		settings_confirm,
 		entering,       // the connecting/entering-world popup (spawned modal, not registry-opened)
+		connection_lost, // the modal "connection lost" notice over the frozen world, with its OK button
 		drop_confirm,   // "drop this item?" confirmation modal (Yes/No + don't-ask-again)
 		quantity,       // "how many?" amount picker modal (numeric field + -/+ steppers): drop / sell / transfer
 		revive,         // "You have died" window: a movable, non-closable prompt with the single Revive action
@@ -48,6 +49,8 @@ namespace hb::client
 			return "settings_confirm";
 		case dialog_id::entering:
 			return "entering";
+		case dialog_id::connection_lost:
+			return "connection_lost";
 		case dialog_id::drop_confirm:
 			return "drop_confirm";
 		case dialog_id::quantity:
