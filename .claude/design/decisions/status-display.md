@@ -4,7 +4,9 @@ _Part of the decisions ledger. Index: `.claude/design/decisions.md`. Spec: `plan
 4.50, 4.53, 4.76, 4.80. Moved from `status_icon_bar.*` and `status_overlays.h` comments by the 2026-09-28
 short-comments sweep (the icon-table history recovered from the pre-sweep backup). Since 2026-09-29 (wave 2, batch c9)
 it also carries the client's aura draw, body draw and status body overlay rationale, so it is now ~29 KB, past the 10 KB
-assessment threshold; a split into `status-icon-bar` and `status-body-visuals` is proposed, not done. The fade/ebb copy
+assessment threshold; a split into `status-icon-bar` and `status-body-visuals` is proposed, not done (2026-09-30, wave 3 batch w3c3: the icon bar's
+clocks, pie, capacity and tooltip were added, so it is now ~39 KB; the `statuses.json` record and its loader went to the new
+`status-record.md` instead of growing this file further). The fade/ebb copy
 rules and the draw-item resolution are in `in-game-screen.md` ("the draw list and the remote entity record")._
 
 ## the icon bar (`status_icon_bar`)
@@ -20,7 +22,76 @@ rules and the draw-item resolution are in `in-game-screen.md` ("the draw list an
   countdown loses exactly that; a deadline does not, because the wall clock ran regardless. The same
   immunity covers alt-tab, a debugger breakpoint, and the pauses the bridge tooling causes.
 
+### the icon bar's clocks, pie, capacity and tooltip (filed 2026-09-30, wave 3 batch w3c3)
+
+- **Every surface that prints a time reads ONE local clock**: the aged copy, never the wire snapshot
+  (`entry.remaining_ms` is the last packet's number), so the pie, the tooltip, the widget report and the woven
+  `{remaining}` token all tick off the same value and cannot disagree. A slot past its deadline holds at 0 with a full
+  veil instead of vanishing, until the server actually removes it. The deadline is read at layout time, not from the
+  per-frame cache: `update()` runs before the network pump, so that copy can trail the packet by a frame. The owner's
+  receipt time (not the render pass's) seeds it - that part is in `hud-bar.md`.
+- **The pie's denominator is RAISE-ONLY from first sight**, because the wire carries no total and the row is self-only
+  (`active_status.h`). The previous row is the clock's memory: an id in it is an instance already on screen and keeps its
+  ceiling; one that is not is NEW and takes this packet's remaining time as its full duration (so an expiry then a
+  reapply starts its pie over, which is correct). A refresh that extends a live status pushes the ceiling up; nothing
+  pulls it down, or the arc would jump back to full and lie about what is left. A packet time of 0 means "no duration":
+  no pie is drawn at all, rather than a wheel pinned at full, because a dial that never moves reads as a broken widget
+  where a clean icon reads as "this one has no clock".
+- **The pie's clip radius comes from the DESTINATION width** and its corner arc is a measured fraction of the cell
+  (`plate_corner_radius_fraction`: about 25.4 px of the 91 px cell, alpha-scanned off the baked plate, agreeing with the
+  253x333 bake's 0.277), so it tracks the action-bar scale and the window the way the plate does and never paints the
+  plate's transparent corners. A radius measured once in logical px would leave a bare corner at 1.9x and over-eat the
+  plate at 0.475x. The plate and the symbol take the SAME destination rect: every symbol is centred on its cell to within
+  half a pixel, so one uniform bake factor kept them centred and the draw needs no per-symbol offset.
+- **Capacity is measured, not chosen** (`side_width_divisor = 2`, `max_icon_rows = 3`). Each side takes half the WHOLE
+  bar, anchored at its outer edge: at 638 px that is 319 px a side, which holds 13 icons at 21 px wide. The pitch is
+  DERIVED (icon width + `icon_gap` 2): when the plate grew 15% the gap stayed 2 (2 x 1.15 rounds back to 2; a separation
+  is not art and does not scale with it) and the pitch grew 20 -> 23 on its own. `max_active_statuses` caps an entity at 32
+  statuses in total, so three rows (39) still cover the worst set the wire can deliver even if every one lands on the same
+  side; two would not (they did not when the icons were 16 px wide, which is why an older comment said "16 a row"). Row 0
+  is the BOTTOM row, just above the bar, later rows stack upward. Where the clamp would bite, the last row keeps packing
+  PAST its side instead of dropping a status, because an invisible status is the one outcome worth avoiding; that overflow
+  is unreachable at the current art size and is there so it stays so if either number changes. It can put one side's icons
+  under the other's, so the hit test walks the slots in REVERSE (the last drawn is the one on top and the one pointed at).
+  The row is ordered by status id, so a reshuffle of the wire list on the server never swaps icons under the cursor.
+- **A status with no cache row is skipped, one with no icon binding draws its plate alone**: different failures, shown
+  differently on purpose. A guessed side (positive or negative) would be worse than an absent icon.
+- **The drift measurement (`DEF_CLAUDE_TESTING`) is what the local countdown is judged on.** Two reads: how far the aged
+  value had wandered from the authoritative one when a packet re-stated it (only for a status already running whose
+  duration did NOT change; a refresh re-states the full duration and its difference is the refresh, not drift, so it is
+  counted apart, not averaged in), and the countdown's reading at the instant the server retires an instance, which should
+  be 0. Both carry confounds named rather than hidden: one-way latency, and the server's expiry check running late. Both
+  push the reading negative (the client reaches zero first), so a POSITIVE reading is the interesting one.
+- **The tooltip** dwells 0.5 s, half the spell book's 1 s (user, 2026-09-07): a status icon is a small aimed-at target,
+  not a row the pointer crosses in passing. The dwell restarts on moving to another slot, and the countdowns run
+  regardless of the cursor, which is what keeps an OPEN tooltip ticking. It draws last, after the HUD and the modals. It
+  takes the ITEM tooltip's look with the `body_bold` hierarchy (a status is a plain named thing with a sentence, not a
+  spell title), anchored near the cursor and preferring UP because the row sits above the bar. Lists the live
+  countdown, and the stack count only where stacking is in play. **No fallback sentence**: a status with no authored
+  description shows no description block, since an invented line would hide the gap the raw-interim rule exists to
+  expose. An unlisted `{token}` renders verbatim.
+- **Description tokens, and the ones deliberately withheld.** `{status_duration}` is NOT offered: in a spell description
+  it means the authored full duration, where the client only ever holds the REMAINING time here. `{magic_protection_pct}`
+  is percent STOPPED, not taken (world.db 0078 renamed the column with its meaning inverted). `{tick_min}`/`{tick_max}`
+  (4.78) are the instance's own roll band, from the wire entry not the catalogue row, bound only when both magnitude and
+  `tick_ms` are set, or the band would describe damage that never lands. `{arrow_protection_pct}` stays unbound:
+  migration 0078 moved protections into `status_effect_damage_modifiers` per damage type and the cache blob projects only
+  the `magic` row, so `arrow` never reaches the client; a bound 0 would read "protecting by nothing", so it stays visibly
+  raw until the blob carries per-aspect rows (a client and server packet change).
+- **The widget report names what the tooltip names.** The label is the status name exactly as the tooltip resolves it (an
+  un-localized status reports raw, like it draws); the value carries polarity and the live countdown (what a test asserts
+  on: is poison on the right, and ticking down?); the pie's two numbers (ceiling and swept fraction) ride along so a test
+  can assert the wedge without reading pixels, with "no timer" as its own third state rather than a 0 that reads "just
+  expired". It is reported from the cached layout mapped forward through the same mapper the draw used, so a report and a
+  click cannot disagree.
+
 ## the status -> symbol table (`icon_bindings`)
+
+_The `status_icons` enum in `asset_ids.h` is named for the ART FILE, never the status (for four symbols the two
+vocabularies are different words: the art names the SPELL, the status names its effect on the VICTIM - `confuse_language`
+is status `babbling`), and this binding table is the only place they meet. Members are INSERTED in file-name order, not
+appended, which is safe because every consumer names its frame through the enum and no index is written down. The record
+the body tints are keyed on is `status-record.md`._
 
 An authored table on purpose: a status's internal name and its art file's name often differ, and no
 string rule turns one into the other. A deliberate gap (a bare backing plate) is the designed behaviour

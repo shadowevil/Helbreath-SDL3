@@ -48,7 +48,7 @@ Status words: **SETTLED** = decided, not necessarily coded. **BUILT** = in the g
   -> [`decisions/renderer-contract.md`](decisions/renderer-contract.md)
 - **fonts and text** - BUILT - glyph atlases, pixel-snapped placement, drop shadow and wrap; `font_cache`'s
   six faces (pinned vs lazy, size keys), the emoji atlas, the text box, the shipped faces and licences
-  (Tahoma replaced) and the measured emoji pin cost. -> [`decisions/fonts-and-text.md`](decisions/fonts-and-text.md)
+  (Tahoma replaced), the emoji data set's bake rules and the measured emoji pin cost. -> [`decisions/fonts-and-text.md`](decisions/fonts-and-text.md)
 - **front-end screens** - BUILT - shared backdrop/glow rules, character creation rules, the login ->
   character-select cache handshake (login never stalls on the cache), and character select.
   -> [`decisions/front-end-screens.md`](decisions/front-end-screens.md)
@@ -57,12 +57,15 @@ Status words: **SETTLED** = decided, not necessarily coded. **BUILT** = in the g
   `in_game_screen.*` (93 KB, split proposed). -> [`decisions/in-game-screen.md`](decisions/in-game-screen.md)
 - **the dialog base** - BUILT - why the base window behaves as it does: the scale scope and its two coordinate spaces,
   the drag floor and drop ownership, chrome (the stretching title plate), input routing (wheel, release, raise,
-  occluded hover), tooltips (their face density and clamp) and the widget report, plus how the small fixed windows
-  seat, fit and pick a tier (modal or normal); read before changing `dialog.cpp` routing, a window's scale handling or
-  a confirm/notice window. The registry and drag broker themselves are `ui-window-system.md`.
+  occluded hover), tooltips (their face density, clamp and whole-box enlargement) and the widget report, how the small
+  fixed windows seat, fit and pick a tier (modal or normal), and why the kit's `content_box` compositing is shaped as it
+  is (underlapped tiling, the inset label plate, the ornate header's band); read before changing `dialog.cpp` routing,
+  `content_box.*`, a window's scale handling or a confirm/notice window. The registry and drag broker themselves are
+  `ui-window-system.md`.
   -> [`decisions/dialog-base-and-routing.md`](decisions/dialog-base-and-routing.md)
 - **spell book and shop windows** - BUILT - the constraints and incidents behind `spell_book_dialog` and
-  `shop_dialog` that the spells and shop plans do not record; read before editing either window.
+  `shop_dialog` that the spells and shop plans do not record, plus the `spell_text` tooltip helpers (durations, the
+  emphasised woven values, the word wrap); read before editing either window or a tooltip's text.
   -> [`decisions/spell-book-and-shop-windows.md`](decisions/spell-book-and-shop-windows.md)
 - **settings window and catalog** - BUILT - the IN-GAME Settings window's own rules (five staged display rows and the
   keep-or-revert confirm, the Refresh Rate revert bug HB-0187, externally flipped rows mirrored in, the hint pipeline,
@@ -76,12 +79,17 @@ Status words: **SETTLED** = decided, not necessarily coded. **BUILT** = in the g
   -> [`decisions/map-windows.md`](decisions/map-windows.md)
 - **HUD bar** - BUILT - geometry, fill easing, number-atlas density, the stance toggle and the status row.
   -> [`decisions/hud-bar.md`](decisions/hud-bar.md)
+- **overhead say bubbles and cast announcements** - BUILT - the cast line's own slot and clock beside the speech queue,
+  the plate and tail crispness rules, the single density the block resolves at, and the stacking when both are up; read
+  before editing `say_bubbles.*`. The design record is `plans/completed/chat_system.md`; the constants' tuning history is
+  `display-scaling.md`. -> [`decisions/say-bubbles.md`](decisions/say-bubbles.md)
 - **chat overlay** - BUILT - what the log deliberately does not do, the input line, the emoji picker,
   sizing and scale, drawing, the testing surface and known drift; the server side is `chat-mechanics.md`.
   -> [`decisions/chat-overlay.md`](decisions/chat-overlay.md)
 - **display scaling, upscaling, and the graphics settings object** - BUILT 2026-06-15 - two-pass
   composite, sharp-bilinear default, letterbox/stretch policy, crisp TTF, and the persisted
-  `graphics_settings` object. -> [`decisions/display-scaling.md`](decisions/display-scaling.md)
+  `graphics_settings` object; plus (2026-09-30) why each user-facing scale slider draws at value x a reference factor and
+  how `client.json` is read and written. -> [`decisions/display-scaling.md`](decisions/display-scaling.md)
 - **camera zoom** - BUILT 2026-06-15 - quarter-step zoom-out to 4x area, the world layer
   compositing at its own size, mouse mapping under zoom, and the server AOI raise it forced.
   -> [`decisions/camera-zoom.md`](decisions/camera-zoom.md)
@@ -182,7 +190,8 @@ Status words: **SETTLED** = decided, not necessarily coded. **BUILT** = in the g
     icon-only shared-model variants.
     -> [`decisions/item-art-and-atlases.md`](decisions/item-art-and-atlases.md)
 - **art derivations** - BUILT - the measurements behind baked art and placement values the code names
-  in one line: the status icon bake (bounds, recipe, cost), the mailbox pivots, the 1999 hair tint shifts.
+  in one line: the status icon bake (bounds, recipe, cost), the mailbox pivots and their table sizes, the 1999 hair tint
+  shifts, the skin and underwear tints, and the UI widget bake density.
   -> [`decisions/art-derivations.md`](decisions/art-derivations.md)
 - **server tuning values** - BUILT - the incidents and rulings behind the world server's named tuning
   constants: the movement token bucket, the crowd-entry search radius, the spell aim tolerance.
@@ -196,9 +205,13 @@ Status words: **SETTLED** = decided, not necessarily coded. **BUILT** = in the g
 - **the UI palette** - BUILT - why each `ui_colors.h` ink is its colour: chat channels and faction red,
   the scrollbars and the pill's states, the measured violet for Magic, the disabled-spell mix, the countdown veil.
   -> [`decisions/ui-palette.md`](decisions/ui-palette.md)
-- **status display** - BUILT - the status icon bar's layout and deadline countdowns, why each status maps to
-  its symbol, and the body tints' 1999 mechanisms and our magnitudes.
+- **status display** - BUILT - the status icon bar's layout, deadline countdowns, pie, capacity and tooltip tokens, why
+  each status maps to its symbol, and the body tints' 1999 mechanisms and our magnitudes.
   -> [`decisions/status-display.md`](decisions/status-display.md)
+- **the status presentation record** - BUILT 2026-09-30 - what a `statuses.json` record is (draw model, layer, priority,
+  aura sheet and tint, light, ripple) and the loader's policy (report-and-drop never clamp, required keys, what counts
+  as an empty record); read before authoring or loading a status treatment.
+  -> [`decisions/status-record.md`](decisions/status-record.md)
 - **world self-test** - BUILT - why each spawn/reservation/spell/summon/death self-test check exists: the incident or
   user report behind it.
   -> [`decisions/world-self-test.md`](decisions/world-self-test.md)

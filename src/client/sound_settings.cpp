@@ -1,5 +1,7 @@
 #include "sound_settings.h"
 
+#include "graphics_settings.h" // config_json_indent
+
 #include "shared/util/log.h"
 
 #include <nlohmann/json.hpp>
@@ -97,7 +99,7 @@ namespace hb::client
 			log::warning("could not write client config to {}", config_path.string());
 			return false;
 		}
-		file << document.dump(2) << '\n';
+		file << document.dump(config_json_indent) << '\n';
 		return true;
 	}
 

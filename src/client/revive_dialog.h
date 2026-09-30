@@ -9,8 +9,8 @@ namespace hb::client
 
 	struct screen_context;
 
-	// The "You have died" window; NORMAL-tier so Settings stays reachable while dead. No close button, ignores
-	// Escape / right-click: only Revive or leaving the world clears it.
+	// The "You have died" window: NORMAL-tier, and only Revive or leaving the world clears it
+	// (see .claude/design/decisions/dialog-base-and-routing.md)
 	class revive_dialog : public dialog
 	{
 	public:

@@ -8,7 +8,7 @@
 #include <vector>
 
 // What settings exist and how each binds to the live config, shared by both Settings surfaces so they cannot
-// drift (decisions/ui-window-system.md). Sound rows are generated per channel at runtime, so they are absent.
+// drift (see .claude/design/decisions/settings-window.md). Sound rows are generated per channel, not listed.
 namespace hb::client
 {
 

@@ -17,38 +17,30 @@
 namespace hb::client
 {
 
-	// Native game resolution. The original renders a 640x480 view (centered inside an
-	// 800x600 display mode); the remake renders it 1:1. See .claude/design/decisions.md.
+	// the 1999 640x480 game view, rendered 1:1 (see decisions/rendering.md)
 	constexpr int native_width = 640;
 	constexpr int native_height = 480;
 
 #ifdef DEF_CLAUDE_TESTING
-	// Default port for the external-agent command bridge (agent_bridge). Debug-only; overridable
-	// with --agent-bridge-port. Picked high and fixed so the out-of-process MCP server finds it.
+	// fixed so the out-of-process MCP server finds it; --agent-bridge-port overrides it
 	constexpr int default_agent_bridge_port = 8791;
+	constexpr int max_tcp_port = 65535; // the highest port a TCP address can carry
 #endif
 
 	struct application_config
 	{
-		// "--asset-root <path>": explicit asset directory. Empty = resolve at startup:
-		// working-directory stage/ first (bin/client workflow), then walking upward
-		// (dev builds run from anywhere inside the repo).
+		// "--asset-root <path>"; empty = resolve at startup (resolve_asset_root)
 		std::filesystem::path asset_root;
-		// graphically-tunable settings (resolution, vsync, window mode, scaling). Loaded from
-		// client.json in the working directory; the single source of truth for window + renderer.
+		// the client.json sections: "graphics" (window + renderer), "game" and "audio"
 		graphics_settings graphics;
-		// gameplay/UI settings (stat-bar display, FPS read-outs). Loaded from client.json's "game" section.
 		game_settings game;
-		// audio mixer settings (master + per-channel volumes/mutes). Loaded from client.json's "audio" section.
 		sound_settings sound;
-		// path to client.json, retained so in-game setting changes (e.g. the camera-zoom toggle) persist.
+		// kept so in-game setting changes persist
 		std::filesystem::path config_path;
 #ifdef DEF_CLAUDE_TESTING
-		// "--start-screen <name>": boot directly into a screen so the MCP bridge can drive from there
-		// (empty = normal splash boot).
+		// "--start-screen <name>": boot straight into a screen for the MCP bridge; empty = splash
 		std::string start_screen;
-		// the external-agent command bridge is ON by default in debug builds (user rule); "--no-agent-bridge"
-		// disables it, "--agent-bridge-port N" moves it off the default port.
+		// on by default in debug builds (user rule); "--no-agent-bridge" turns it off
 		bool agent_bridge_enabled = true;
 		int agent_bridge_port = default_agent_bridge_port;
 #endif
@@ -56,10 +48,8 @@ namespace hb::client
 
 	[[nodiscard]] application_config parse_arguments(int argc, char** argv);
 
-	// Composition root and owner of the main loop: window, renderer, event routing, and the
-	// fixed-timestep accumulator (simulation steps at a fixed rate; rendering interpolates).
-	// The network pump and the agent-harness command pump will live here too, pumped once
-	// per frame - rendering must never starve simulation or networking.
+	// Composition root and main loop: fixed-step simulation, interpolated rendering, and the network and
+	// agent-bridge pumps once per frame (see decisions/client-architecture.md).
 	class application
 	{
 	public:
@@ -80,9 +70,7 @@ namespace hb::client
 		sdl_renderer m_renderer;
 		game& m_game;
 #ifdef DEF_CLAUDE_TESTING
-		// the external-agent command bridge, pumped once per frame after render (see run()); dormant
-		// unless start() opened its listener. Debug/testing builds only.
-		agent_bridge m_bridge;
+		agent_bridge m_bridge; // pumped once per frame after render; dormant until start() listens
 #endif
 	};
 

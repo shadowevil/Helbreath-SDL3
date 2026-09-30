@@ -177,8 +177,8 @@ namespace hb::client
 		m_loading_stages.push_back(loading_stage{"loading.step_sprites", [this, &target]()
 		{
 			// the item icon sheets (ground / pack / equip) the catalog frame indices index into
-			static_cast<void>(m_item_atlases.load_group(target, *m_assets, item_atlases_group, first_group_slot,
-			                                            crisp_chrome));
+			static_cast<void>(m_item_atlases.load_group(target, *m_assets, item_catalog::item_atlas_group,
+			                                            first_group_slot, crisp_chrome));
 		}});
 		m_loading_stages.push_back(loading_stage{"loading.step_ready", [this]()
 		{
@@ -438,7 +438,7 @@ namespace hb::client
 			pivot_reload_group{std::string(objects_group), &m_object_sprites, &m_object_shadows},
 			pivot_reload_group{std::string(ui_widgets_group), &m_ui_widgets, nullptr},
 			pivot_reload_group{std::string(ui_screens_group), &m_ui_screens, nullptr},
-			pivot_reload_group{std::string(item_atlases_group), &m_item_atlases, nullptr},
+			pivot_reload_group{std::string(item_catalog::item_atlas_group), &m_item_atlases, nullptr},
 		};
 	}
 

@@ -26,8 +26,8 @@ namespace hb::client
 		zoomed_in,
 	};
 
-	// The player-centered corner minimap over a map's cached LOD pyramid (decisions/tile-registry/minimap.md):
-	// a clamped source window per level, so the marker only leaves centre at map edges. No pak = empty, no draw.
+	// The player-centred minimap over a map's cached LOD pyramid (decisions/tile-registry/minimap.md; its view
+	// API: see .claude/design/decisions/map-windows.md). No pak = empty, no draw.
 	class minimap
 	{
 	public:

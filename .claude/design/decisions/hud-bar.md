@@ -100,6 +100,10 @@ slider and the scale reference are `decisions/display-scaling.md`._
   from the packet's RECEIPT time, not now: a render-pass measure can trail the packet by a frame or two, and
   seeding from now would bake that lag into every countdown. The hovered-icon state is cleared BEFORE the bar's own
   guard, not in an else, because the row is drawn inside that block and a frame with no bar has no hovered icon.
+- **The exp bar's layer indices are the REVERSE of the obvious reading** (`asset_ids.h`, `hud_exp_gloss` / `hud_exp_fill`):
+  in the baked sheet frame 12 is the near-transparent white GLOSS strip and frame 13 is the opaque green FILL, so the
+  names are gloss = 12 and fill = 13 to match the actual art. The bar is three layers: the background and the gloss always
+  draw full and only the fill width-clips to progress (like the loading bar) - filed 2026-09-30 (wave 3, batch w3c3).
 - **The HUD transform is frame-constant and computed once**, then threaded through every `hud_scale_rect` in the
   block instead of recomputed in each of the ~20-30 calls per frame.
 - **The HP / MP value text is the TRUE value, not the eased fill**, additively blended and right-aligned, so it

@@ -10,8 +10,8 @@ namespace hb::client
 	struct screen_context;
 	class minimap;
 
-	// The corner minimap as a draggable chromeless dialog that zooms on the wheel and snaps to the nearest screen
-	// corner on release. The screen owns the minimap and feeds the player position + facing each frame.
+	// The corner minimap as a draggable chromeless dialog: wheel zoom, corner snap on release; the screen owns the
+	// minimap and feeds it the player each frame (see .claude/design/decisions/map-windows.md)
 	class minimap_dialog : public dialog
 	{
 	public:

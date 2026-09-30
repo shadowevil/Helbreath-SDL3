@@ -29,8 +29,8 @@ namespace hb::client
 		not_for_sale, // listed but never sold (spells.buyable = 0): dimmed with "Not for sale", and inert
 	};
 
-	// ONE ROW of the spell book. The name and description are server content, resolved through the content
-	// cache by `id` at render time; `id` is also the raw fallback shown until that string arrives (spells.md 4.2).
+	// ONE ROW of the spell book; `id` resolves its server name and description through the cache (spells.md 4.2)
+	// (see .claude/design/decisions/spell-book-and-shop-windows.md)
 	struct spell_book_entry
 	{
 		std::string id;

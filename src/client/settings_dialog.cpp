@@ -114,6 +114,7 @@ namespace hb::client
 		}
 	}
 
+	// (see .claude/design/decisions/settings-window.md)
 	void settings_dialog::mirror_live(screen_context& ctx, std::span<const settings_catalog::setting_id> which)
 	{
 		const settings_catalog::settings_bundle live = values(ctx);
@@ -208,6 +209,7 @@ namespace hb::client
 		run_applies(ctx, settings_catalog::apply_flags::reapply_audio | settings_catalog::apply_flags::persist_sound);
 	}
 
+	// (see .claude/design/decisions/settings-window.md)
 	void settings_dialog::reset_display_controls(screen_context& ctx)
 	{
 		// the revert path: re-seed the staged dropdowns and treat them as committed. The refresh-rate row is
@@ -223,6 +225,7 @@ namespace hb::client
 		capture_committed();
 	}
 
+	// (see .claude/design/decisions/settings-window.md)
 	void settings_dialog::commit_resolution(screen_context& ctx)
 	{
 		const graphics_settings previous = ctx.graphics; // for the revert
@@ -368,7 +371,7 @@ namespace hb::client
 
 	void settings_dialog::layout_sound(const rect& area, int top_y, screen_context& ctx)
 	{
-		// [label] [slider] [box], controls right-aligned; the box is an ENABLED tick (checked = plays)
+		// [label] at the left edge, [slider][box] right-aligned; the box is an ENABLED tick (checked = plays)
 		int y = top_y + row_pad;
 		const int box_col = mute_column_width(ctx);
 		const int control_w = std::min(control_max_w, area.width - label_col) - box_col;
@@ -542,6 +545,7 @@ namespace hb::client
 		m_hover.update(step_seconds);
 	}
 
+	// (see .claude/design/decisions/dialog-base-and-routing.md)
 	void settings_dialog::render_cursor_overlay(renderer& target, screen_context& ctx)
 	{
 		// suppressed while a list is open: a hint would cover the options being read
@@ -580,6 +584,7 @@ namespace hb::client
 		return false;
 	}
 
+	// (see .claude/design/decisions/settings-window.md)
 	bool settings_dialog::route_open_dropdown(const event& incoming, screen_context& ctx)
 	{
 		// every catalog row, not just this page's: a list left open across a tab change still owns the events
@@ -773,6 +778,7 @@ namespace hb::client
 	}
 
 #ifdef DEF_CLAUDE_TESTING
+	// (see .claude/design/decisions/settings-window.md)
 	void settings_dialog::agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx)
 	{
 		// the FOOTER only: the rows are the front-end screen's catalog rows, inside a scroll clip a report

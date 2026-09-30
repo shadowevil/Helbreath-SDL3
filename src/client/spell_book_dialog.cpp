@@ -80,6 +80,7 @@ namespace hb::client
 		return strip_separator_thickness + strip_pad_top + m_circle_line + strip_pad_bottom;
 	}
 
+	// (see .claude/design/decisions/spell-book-and-shop-windows.md)
 	void spell_book_dialog::on_open(screen_context& ctx)
 	{
 		measure_metrics(ctx);
@@ -181,6 +182,7 @@ namespace hb::client
 		}
 	}
 
+	// (see .claude/design/decisions/spell-book-and-shop-windows.md)
 	void spell_book_dialog::begin_study(std::string title, std::vector<spell_book_entry> rows, bool auto_advance)
 	{
 		// a studying book is a shop and never arms (magic-shop.md 5c.1): drop whatever was lit
@@ -195,6 +197,7 @@ namespace hb::client
 		rebuild_visible();
 	}
 
+	// (see .claude/design/decisions/spell-book-and-shop-windows.md)
 	std::vector<std::string> spell_book_dialog::tab_labels() const
 	{
 #ifdef DEF_CLAUDE_TESTING
@@ -225,6 +228,7 @@ namespace hb::client
 		m_hover_seconds = 0.0;
 	}
 
+	// (see .claude/design/decisions/spell-book-and-shop-windows.md)
 	void spell_book_dialog::set_circle(int circle)
 	{
 		const int clamped = std::clamp(circle, first_circle, last_circle);

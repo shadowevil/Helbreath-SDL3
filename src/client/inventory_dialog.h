@@ -70,8 +70,6 @@ namespace hb::client
 		void begin_grab(std::uint64_t guid, int local_x, int local_y); // raise the item and hand it to the broker
 		void refresh_hover(const event& incoming, screen_context& ctx);
 
-		static constexpr std::string_view item_atlas_group = "sprites/item_atlases"; // the pack icons' hit masks
-
 		// placeholder for an item whose display_id the catalog cannot resolve: a small magenta square in its place.
 		static constexpr int missing_icon_size = 8;
 		static constexpr color missing_icon_color{255, 0, 255, 255};

@@ -178,13 +178,13 @@ adopted this workflow and ticket system, all on 2026-09-30:
 own your ticket system. They just own the source code for it. We sit on a version, the ticket system changes
 are now Ticket Masters to make and inform of updates"). The session `Ticket Master` makes all changes to the CLI,
 viewer, schema, skill and adoption procedure, and announces new versions. Our board, tickets, `config.json` and
-running viewer stay ours. We run the copy as of 2026-09-30 (unversioned) and move to a new version when Ticket
-Master announces one. Changes we want go to it, never into our copy alone. **A fault in the ticket tooling gets
+running viewer stay ours. We run **release 1.0.0** (tag `tickets-v1.0.0`; `release.py identify` 17/17 on
+2026-09-30, recorded in the skill's Settings table) and move to a new version when Ticket Master announces one. Changes we want go to it, never into our copy alone. **A fault in the ticket tooling gets
 no ticket on our board** (user, 2026-09-30: a ticket about the ticket tooling "is not necessary"): send it straight
 to Ticket Master. **Ticket Master keeps no board** (its user's ruling, 2026-09-30): a report to it is a plain
 message (seen vs expected, repro, version), recorded in its `BACKLOG.md` and confirmed in a line, with no id or
 path. Release 1.0.0 is our copy as of 10:40 on 2026-09-30 (skill sha256 f9967307..., confirmed by Ticket
-Master); record it here when the tag is announced. Until 1.1.0, read the skill's step 6 "as issues (steps 1-3)"
+Master). Until 1.1.0, read the skill's step 6 "as issues (steps 1-3)"
 as "send a message". Only the skill's Settings table is ours to edit; the text outside it must match the release.
 
 The rules (user, 2026-09-30):

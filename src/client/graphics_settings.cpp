@@ -14,8 +14,7 @@ namespace hb::client
 	{
 		// file-local JSON <-> enum mappings and resolution guards; no class in this file to own them
 
-		// Resolution guards: never below the 640x480 logical view, never absurdly large. Edited
-		// client.json values are clamped into this range so a bad edit can't produce a broken window.
+		// never below the 640x480 logical view nor absurdly large
 		constexpr int min_output_width = 640;
 		constexpr int min_output_height = 480;
 		constexpr int max_output_dimension = 16384;
@@ -122,8 +121,7 @@ namespace hb::client
 			                                  settings.mode);
 			settings.output_width = graphics.value("output_width", settings.output_width);
 			settings.output_height = graphics.value("output_height", settings.output_height);
-			// "fps_cap" and "refresh_rate" were the same knob under two names; the retired key is a one-way
-			// load-time fallback (never written back) (see decisions/rendering.md for why).
+			// the retired "fps_cap" key is a load-only fallback (see decisions/rendering.md)
 			settings.refresh_rate =
 				graphics.value("refresh_rate", graphics.value("fps_cap", settings.refresh_rate));
 			settings.vsync = graphics.value("vsync", settings.vsync);
@@ -131,16 +129,14 @@ namespace hb::client
 			                               settings.aspect);
 			settings.shadow = parse_shadow(graphics.value("shadow_mode", shadow_name(settings.shadow)),
 			                               settings.shadow);
-			// the retired "damage_numbers_sprite_font" key reads as a one-way fallback (same pattern as
-			// fps_cap above): the toggle outlived the sprite font it was named for. Only the new key is written back.
+			// the retired "damage_numbers_sprite_font" key is a load-only fallback, like fps_cap
 			settings.damage_numbers_decorative =
 				graphics.value("damage_numbers_decorative",
 				               graphics.value("damage_numbers_sprite_font", settings.damage_numbers_decorative));
 			settings.antialiasing = graphics.value("antialiasing", settings.antialiasing);
 			settings.tree_sway = graphics.value("tree_sway", settings.tree_sway);
 			settings.invisibility_ripple = graphics.value("invisibility_ripple", settings.invisibility_ripple);
-			// not read: the retired "light_screen_blend" key (.claude/design/plans/spells.md 4.79) is ignored
-			// on load and dropped on the next save (the graphics object is written back whole, not merged).
+			// the retired "light_screen_blend" key (spells.md 4.79) is ignored and dropped on the next save
 			settings.action_bar_scale = graphics.value("action_bar_scale", settings.action_bar_scale);
 			settings.ui_scale = graphics.value("ui_scale", settings.ui_scale);
 			settings.cursor_scale = graphics.value("cursor_scale", settings.cursor_scale);
@@ -156,8 +152,7 @@ namespace hb::client
 		{
 			settings.refresh_rate = 0; // 0 = uncapped
 		}
-		// "windowed implies stretch" is deliberately not forced here (it belongs where it is consumed,
-		// sdl_renderer::apply_settings) (see decisions/display-scaling.md for why).
+		// "windowed implies stretch" is left to sdl_renderer::apply_settings (see decisions/display-scaling.md)
 		settings.action_bar_scale =
 			std::clamp(settings.action_bar_scale, min_action_bar_scale, max_action_bar_scale);
 		settings.ui_scale = std::clamp(settings.ui_scale, min_ui_scale, max_ui_scale);
@@ -207,7 +202,7 @@ namespace hb::client
 			log::warning("could not write client config to {}", config_path.string());
 			return false;
 		}
-		file << document.dump(2) << '\n';
+		file << document.dump(config_json_indent) << '\n';
 		return true;
 	}
 

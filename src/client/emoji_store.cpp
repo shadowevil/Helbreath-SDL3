@@ -23,6 +23,8 @@ namespace hb::client::emoji_store
 		constexpr int max_codepoint = 0x10FFFF;
 		// Hex is 1..6 digits: fewer is empty, more cannot be a codepoint even before the range check.
 		constexpr std::size_t max_hex_digits = 6;
+		constexpr int hex_radix = 16;
+		constexpr int hex_letter_base = 10; // the value of 'A' / 'a'
 
 		// transparent hashing lets codepoint_for look up a string_view without allocating a key string -
 		// chat substitution runs it per candidate token in every line
@@ -49,9 +51,8 @@ namespace hb::client::emoji_store
 			return data;
 		}
 
-		// The lexical rule the future chat parser relies on to spot ":name:" in a line: lowercase ASCII
-		// letters, digits and underscores, nothing else. Anything looser and the parser could not tell a
-		// shortcode from an emoticon or a URL.
+		// lowercase ASCII letters, digits and underscores only, so the chat parser can tell a shortcode
+		// from an emoticon or a URL
 		[[nodiscard]] bool is_legal_shortcode(std::string_view shortcode)
 		{
 			if (shortcode.empty())
@@ -65,9 +66,8 @@ namespace hb::client::emoji_store
 			});
 		}
 
-		// Parses an uppercase (or lowercase - both are accepted, only the authored style is fixed) hex
-		// codepoint string. Deliberately hand-rolled rather than std::stoi: this must never throw, and a
-		// stray "0x" prefix or trailing text has to be a rejection rather than a silent partial parse.
+		// hand-rolled rather than std::stoi: it must never throw, and a "0x" prefix or trailing text is a
+		// rejection, not a partial parse
 		[[nodiscard]] bool parse_codepoint(std::string_view text, int& out)
 		{
 			if (text.empty() || text.size() > max_hex_digits)
@@ -84,17 +84,17 @@ namespace hb::client::emoji_store
 				}
 				else if (character >= 'A' && character <= 'F')
 				{
-					digit = character - 'A' + 10;
+					digit = character - 'A' + hex_letter_base;
 				}
 				else if (character >= 'a' && character <= 'f')
 				{
-					digit = character - 'a' + 10;
+					digit = character - 'a' + hex_letter_base;
 				}
 				else
 				{
 					return false;
 				}
-				value = value * 16 + digit;
+				value = value * hex_radix + digit;
 			}
 			if (value <= 0 || value > max_codepoint)
 			{
@@ -143,9 +143,7 @@ namespace hb::client::emoji_store
 				data.entries.push_back(shortcode_entry{shortcode, codepoint});
 			}
 
-			// The bake list: deduplicated (two shortcodes may share a glyph) and sorted, which is also what
-			// font's sparse constructor wants. Capping AFTER the sort keeps the kept set stable across
-			// re-orderings of the data file rather than dependent on authoring order.
+			// capped AFTER the sort, so the kept set does not depend on the file's authoring order
 			data.baked.reserve(data.entries.size());
 			for (const shortcode_entry& entry : data.entries)
 			{
@@ -180,8 +178,7 @@ namespace hb::client::emoji_store
 		}
 		try
 		{
-			// ignore_comments: emoji.json is authored by hand and groups its entries under // section
-			// headings, exactly like lang.json and the sound manifests.
+			// ignore_comments: emoji.json groups its entries under // section headings, like lang.json
 			return populate(nlohmann::json::parse(bytes.begin(), bytes.end(), nullptr, true, true), data);
 		}
 		catch (const std::exception& error)

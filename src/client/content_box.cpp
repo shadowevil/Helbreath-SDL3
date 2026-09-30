@@ -18,42 +18,76 @@
 
 namespace hb::client
 {
-	// This file implements free functions only (no class owns content-box drawing), so its file-local
-	// constants and helpers share ONE anonymous namespace rather than one per section.
 	namespace
 	{
+		// free functions only (no class owns content-box drawing), so the file-local constants share one namespace
 
-		// Layout choices (NOT slice geometry - those come from the frame sizes). Fractions of the relevant
-		// piece, kept here so the panel's proportions are tunable in one place. The absolute-px offsets were
-		// re-tuned when the chrome art was baked at 75% (the slice SIZES auto-scaled from the frames; these
-		// seating offsets are positioning, not scaling, so they were adjusted by hand).
+		// layout choices, not slice geometry (that comes from the frame sizes); the px offsets were hand-tuned
+		// when the chrome was baked at 75%
 		constexpr double two_pi = 6.283185307179586;     // one full turn, for fill_pie_sweep's hand angle
+		constexpr double half_turn = 0.5;                // a sweep past this is a reflex wedge
+		constexpr double pixel_centre = 0.5;             // a pixel is tested at its centre
 		constexpr int fill_overlap = 2;                  // px the fill extends under the border (no seam at the join)
 		constexpr int header1_drop = 3;                  // px header type 1 drops onto the box to close the gap
 		constexpr int header2_drop = 6;                  // px header type 2 drops onto the box to close the gap
-		// the writable parchment band within the ornate type-1 header frame (the rest is gold scrollwork), as
-		// fractions of the header frame measured from the baked art (ui_widgets cb_header1_*, source 188x131): the
-		// beige fill spans rows ~24..82 of the 131px-tall frame, and begins ~174/188 across each scrollwork cap end.
-		// The type-1 title centres in THIS band (not the full frame) and shrinks to fit its width.
+		// the ornate header's writable parchment band, as fractions of its baked frame (source 188x131: rows
+		// ~24..82, starting ~174/188 across each scrollwork cap); the type-1 title centres in this band
 		constexpr float header1_parchment_top_frac = 24.0f / 131.0f;
 		constexpr float header1_parchment_bottom_frac = 82.0f / 131.0f;
 		constexpr float header1_cap_parchment_frac = 174.0f / 188.0f;
+		constexpr int header1_text_margin = 6;           // breathing room inside the parchment band
 		constexpr int bottom_ornament_lift = 3;          // px the bottom ornament rises from sitting flush below
 		constexpr float label_width_fraction = 0.465f;   // label width as a fraction of the panel width (header 2; -25%)
 		constexpr int label_lift = 11;                   // px the label plate sits above the header's vertical centre
 		constexpr float label_drop_fraction = 0.25f;     // then drop it back down this fraction of its own height
-		constexpr int label_plate_height = 32;           // on-screen height of the 9-slice title plate (the 1px centre
-		                                                 // stretches to fill it; the decorative border rides the edges)
+		constexpr int label_plate_height = 32;           // on-screen height of the 9-slice title plate
 		constexpr int label_text_margin = 6;             // air between a title and the plate's decorative border, per side
+		// the parchment backs the plate inset from its edge, so the border's anti-aliased rim blends with the scene
+		constexpr int label_fill_inset = 1;
 		constexpr float close_recess_x_fraction = 24.0f / 45.0f; // recess centre as a fraction of the ornament
 		constexpr float close_recess_y_fraction = 22.0f / 55.0f; // size, so it tracks any rescaling of the art
 		constexpr int close_offset_x = 7;                // nudge the close button right
 		constexpr int close_offset_y = -2;               // and up
+		constexpr int standalone_plate_min_width = 180;  // a standalone title plate's narrowest width
+		constexpr int standalone_plate_padding = 70;     // the width it adds around its title
+		constexpr float unshrunk_scale = 0.999f;         // a header title at or above this draws unscaled
 
-		// button-state art frames sit consecutively per width (normal / hover / pressed; see asset_ids.h
-		// button_frame): these are the offsets from a width's normal frame to its hover and pressed frames.
+		// a tiled band extends one px under each piece that covers it, so a sub-pixel join never shows a hairline
+		constexpr int slice_underlap = 1;
+		constexpr int slice_underlap_both = slice_underlap * 2; // one px at each end of a tiled band
+
+		// nine_slice_frames positions
+		constexpr std::size_t slice_tl = 0;
+		constexpr std::size_t slice_t = 1;
+		constexpr std::size_t slice_tr = 2;
+		constexpr std::size_t slice_l = 3;
+		constexpr std::size_t slice_c = 4;
+		constexpr std::size_t slice_r = 5;
+		constexpr std::size_t slice_bl = 6;
+		constexpr std::size_t slice_b = 7;
+		constexpr std::size_t slice_br = 8;
+
+		// an 8-bit channel's full value, and round-to-nearest when a fraction is converted to one
+		constexpr float channel_full = 255.0f;
+		constexpr float channel_rounding = 0.5f;
+
+		// button-state frames sit consecutively per width (normal / hover / pressed; asset_ids.h button_frame)
 		constexpr std::size_t button_frame_hover_offset = 1;
 		constexpr std::size_t button_frame_pressed_offset = 2;
+
+		// the hint tooltip's chrome, matching the item tooltip's
+		constexpr int hint_pad_x = 8;
+		constexpr int hint_pad_y = 6;
+		constexpr int hint_wrap_width = 210;   // wrap column: wide enough for a sentence, narrow enough to scan
+		constexpr int hint_cursor_offset = 16; // offset from the cursor so the pointer never covers the text
+		constexpr int hint_corner_radius = 4;
+		constexpr color hint_fill_color{18, 16, 15, 230};
+		constexpr color hint_border_color{150, 138, 116, 245};
+		constexpr color hint_text_color{206, 202, 196, 255};
+		// gap between a label and its hint marker: tight, so the marker reads as attached to the word
+		constexpr int hint_marker_gap = 2;
+		// at or below this a scale is a caller error; map through 1.0 rather than divide by it
+		constexpr float min_overlay_scale = 0.001f;
 
 		// draws a sliced strip stretched into `dest` (edges, label middle, base fill)
 		void stretch(renderer& target, sprite& box, std::size_t frame, const rect& dest)
@@ -64,8 +98,7 @@ namespace hb::client
 			}
 		}
 
-		// draws a sliced strip TILED into `dest` - the header middle repeats its parchment at native scale
-		// instead of being smeared by stretching
+		// draws a sliced strip tiled into `dest`, so the header middle repeats at native scale instead of smearing
 		void tile(renderer& target, sprite& box, std::size_t frame, const rect& dest)
 		{
 			if (dest.width > 0 && dest.height > 0)
@@ -74,10 +107,8 @@ namespace hb::client
 			}
 		}
 
-		// the rect of the 3-slice label plate that rides header type 2's centre (assumes header type 2).
-		// `min_width` is the floor a title-bearing caller asks for (content_box_style::label_min_width): the plate
-		// keeps its default share of the panel until a title needs more, and then STRETCHES - it is 9-slice art, so
-		// a wider plate is a re-composition of the same slices, never a scaled bitmap.
+		// The label plate riding header type 2's centre. It keeps its default share of the panel until
+		// `min_width` asks for more, then stretches (9-slice, never a scaled bitmap).
 		void label_geometry(sprite& box, const rect& area, int min_width, rect& label)
 		{
 			const int header_h = box.get_frame(ui_widgets::cb_header2_left).logical_height();
@@ -88,9 +119,7 @@ namespace hb::client
 			const int caps = left_w + right_w; // the two decorative ends: the narrowest plate that still has a shape
 			const int default_w = static_cast<int>(static_cast<float>(area.width) * label_width_fraction);
 			int label_w = std::max({default_w, min_width, caps});
-			// A STRETCHED plate stops short of the header's own end caps - the plate rides the header, and those ends
-			// are what make the header read as one. It never clamps BELOW the plate the box would have drawn anyway,
-			// so a box that asked for no floor is bit-for-bit unchanged however wide its header caps are.
+			// a stretched plate stops short of the header's end caps, never below the default plate
 			const int header_caps = box.get_frame(ui_widgets::cb_header2_left).logical_width() +
 			                        box.get_frame(ui_widgets::cb_header2_right).logical_width();
 			label_w = std::min(label_w, std::max({default_w, caps, area.width - header_caps}));
@@ -100,8 +129,7 @@ namespace hb::client
 			label = rect{label_x, label_y, label_w, label_h};
 		}
 
-		// places the close button: its decorated ornament at the top-right corner, and the round X seated in
-		// the ornament's recess. Both rects are filled in.
+		// the close ornament at the top-right corner, and the round X seated in its recess
 		void close_geometry(sprite& box, const rect& area, rect& ornament, rect& button)
 		{
 			const int ornament_w = box.get_frame(ui_widgets::cb_close_ornament).logical_width();
@@ -116,8 +144,7 @@ namespace hb::client
 			              button_h};
 		}
 
-		// Horizontal inset of a `radius`-px rounded corner at `row` rows in from the top/bottom edge (a quarter
-		// circle): 0 along the straight edges, growing to `radius` at the very corner.
+		// the inset of a `radius`-px rounded corner `row` rows in from an edge: 0 on the straight, `radius` at the tip
 		int rounded_corner_inset(int row, int radius)
 		{
 			const int up = radius - row; // vertical distance from the arc centre (1..radius)
@@ -125,23 +152,11 @@ namespace hb::client
 			return radius - static_cast<int>(std::lround(chord));
 		}
 
-		// the hint tooltip's chrome, matching the item tooltip's (inventory_panel draws the same backing/border)
-		constexpr int hint_pad_x = 8;
-		constexpr int hint_pad_y = 6;
-		constexpr int hint_wrap_width = 210;   // wrap column: wide enough for a sentence, narrow enough to scan
-		constexpr int hint_cursor_offset = 16; // offset from the cursor so the pointer never covers the text
-		constexpr int hint_corner_radius = 4;
-		constexpr color hint_fill_color{18, 16, 15, 230};
-		constexpr color hint_border_color{150, 138, 116, 245};
-		constexpr color hint_text_color{206, 202, 196, 255};
-
-		// gap between a label's text and the marker flagging it as having a hover hint - tight, so the marker
-		// reads as attached to the word rather than as a separate item in the row
-		constexpr int hint_marker_gap = 2;
-
-		// Anything at or below this is not a scale anything can be drawn through; treat it as a caller error and
-		// map through 1.0 rather than dividing by it.
-		constexpr float min_overlay_scale = 0.001f;
+		// a 0..1 fraction as an 8-bit channel, rounded to nearest
+		std::uint8_t channel_of(float fraction)
+		{
+			return static_cast<std::uint8_t>(std::clamp(fraction, 0.0f, 1.0f) * channel_full + channel_rounding);
+		}
 
 	} // namespace
 
@@ -175,17 +190,14 @@ namespace hb::client
 		const int mid_w = area.width - left_w - right_w;
 		const int mid_h = area.height - top_h - bottom_h;
 
-		// fill the interior (stretched dark base, at the chosen opacity), extended slightly under the border
-		// so there is no seam between the fill and the frame; the border draws on top and hides the overlap
+		// the interior fill, extended under the border so no seam shows at the join
 		const rect fill_rect{ax + left_w - fill_overlap, ay + top_h - fill_overlap, mid_w + 2 * fill_overlap,
 		                     mid_h + 2 * fill_overlap};
 		if (fill_rect.width > 0 && fill_rect.height > 0)
 		{
-			const std::uint8_t fill_alpha =
-				static_cast<std::uint8_t>(std::clamp(style.fill_opacity, 0.0f, 1.0f) * 255.0f + 0.5f);
+			const std::uint8_t fill_alpha = channel_of(style.fill_opacity);
 			// a white tint leaves the dark base art unchanged; a darker tint multiplies it down (fill_darken)
-			const std::uint8_t fill_rgb =
-				static_cast<std::uint8_t>(std::clamp(1.0f - style.fill_darken, 0.0f, 1.0f) * 255.0f + 0.5f);
+			const std::uint8_t fill_rgb = channel_of(1.0f - style.fill_darken);
 			box.draw_tinted_scaled(target, ui_widgets::cb_base, fill_rect,
 			                       color{fill_rgb, fill_rgb, fill_rgb, fill_alpha});
 		}
@@ -222,34 +234,30 @@ namespace hb::client
 		}
 
 		// header: a 3-slice banner spanning the panel width, straddling the top edge
-		if (style.header == 1 || style.header == 2)
+		if (style.header == content_box_header_ornate || style.header == content_box_header_bar)
 		{
-			const std::size_t h_l = style.header == 2 ? ui_widgets::cb_header2_left : ui_widgets::cb_header1_left;
-			const std::size_t h_m = style.header == 2 ? ui_widgets::cb_header2_mid : ui_widgets::cb_header1_mid;
-			const std::size_t h_r = style.header == 2 ? ui_widgets::cb_header2_right : ui_widgets::cb_header1_right;
+			const bool bar = style.header == content_box_header_bar;
+			const std::size_t h_l = bar ? ui_widgets::cb_header2_left : ui_widgets::cb_header1_left;
+			const std::size_t h_m = bar ? ui_widgets::cb_header2_mid : ui_widgets::cb_header1_mid;
+			const std::size_t h_r = bar ? ui_widgets::cb_header2_right : ui_widgets::cb_header1_right;
 			const int hl_w = box.get_frame(h_l).logical_width();
 			const int hr_w = box.get_frame(h_r).logical_width();
 			const int hh = box.get_frame(h_l).logical_height();
 			const int hmid_w = area.width - hl_w - hr_w;
 			if (hmid_w >= 0) // panel wide enough for this header's fixed ends
 			{
-				const int hy = ay - hh + (style.header == 2 ? header2_drop : header1_drop);
-				// tile the middle FIRST, extended 1px UNDER each cap's inner edge, then draw the opaque caps on
-				// top: a sub-pixel snap gap at the mid/cap join then cannot let the backdrop show through, because
-				// the cap covers the underlap. (Same fix as draw_three_slice_h; tile at native scale, never stretch.)
+				const int hy = ay - hh + (bar ? header2_drop : header1_drop);
+				// the middle first, under each cap by the underlap, then the opaque caps over it (as draw_three_slice_h)
 				if (hmid_w > 0)
 				{
-					tile(target, box, h_m, rect{ax + hl_w - 1, hy, hmid_w + 2, hh});
+					tile(target, box, h_m, rect{ax + hl_w - slice_underlap, hy, hmid_w + slice_underlap_both, hh});
 				}
 				box.draw(target, h_l, ax, hy);
 				box.draw(target, h_r, axr - hr_w, hy);
 
-				// optional label plate over header type 2's centre - drawn with the HD 9-slice plate (lbl_*) that
-				// supersedes the legacy 3-slice cb_label_* (28-30). The 9-slice stretches its 1px centre across the
-				// whole plate (the parchment fill) and tiles the decorative border on top, so the bottom edge stays
-				// seated at any UI scale; the legacy caps were drawn at a fixed native height that no longer matched
-				// the plate, which left the bottom border misaligned at fractional UI scales.
-				if (style.header == 2 && style.show_label)
+				// the label plate over header type 2's centre, the HD 9-slice (lbl_*) that keeps its bottom edge
+				// seated at any UI scale
+				if (bar && style.show_label)
 				{
 					rect label;
 					label_geometry(box, area, style.label_min_width, label);
@@ -258,8 +266,7 @@ namespace hb::client
 			}
 		}
 
-		// the close button sits ABOVE everything (drawn last), replacing the top-right corner ornament - unless
-		// the caller defers it (a dialog draws it after its scroll view so the scrollbar passes BEHIND it)
+		// the close button draws last, over everything - unless the caller defers it past its scroll view
 		if (style.close_button && !style.defer_close_draw)
 		{
 			draw_content_box_close_button(target, box, area, style);
@@ -278,11 +285,11 @@ namespace hb::client
 		{
 			x_frame = ui_widgets::cb_close_disabled;
 		}
-		else if (style.close_state == 2)
+		else if (style.close_state == content_box_close_pressed)
 		{
 			x_frame = ui_widgets::cb_close_pressed;
 		}
-		else if (style.close_state == 1)
+		else if (style.close_state == content_box_close_hover)
 		{
 			x_frame = ui_widgets::cb_close_hover;
 		}
@@ -310,8 +317,7 @@ namespace hb::client
 		{
 			return 0;
 		}
-		// the text, the plate's two decorative caps and a margin either side. The cap widths come from the baked
-		// slices, so a re-baked plate moves this number on its own.
+		// the cap widths come from the baked slices, so a re-baked plate moves this on its own
 		const int left_w = box.get_frame(ui_widgets::lbl_tl).logical_width();
 		const int right_w = box.get_frame(ui_widgets::lbl_tr).logical_width();
 		return title_font.measure_text(title) + left_w + right_w + 2 * label_text_margin;
@@ -324,8 +330,7 @@ namespace hb::client
 		{
 			return 0;
 		}
-		// the inverse of the plate's own clamp above: leave the header's two end caps clear, so a panel sized by
-		// this gets the whole plate AND a header that still reads as one
+		// the inverse of label_geometry's clamp: the plate plus the header's two end caps
 		return plate + box.get_frame(ui_widgets::cb_header2_left).logical_width() +
 		       box.get_frame(ui_widgets::cb_header2_right).logical_width();
 	}
@@ -336,15 +341,10 @@ namespace hb::client
 		{
 			return;
 		}
-		const std::array<std::size_t, 9> frames{ui_widgets::lbl_tl, ui_widgets::lbl_t,  ui_widgets::lbl_tr,
-		                                        ui_widgets::lbl_l,  ui_widgets::lbl_c,  ui_widgets::lbl_r,
-		                                        ui_widgets::lbl_bl, ui_widgets::lbl_b,  ui_widgets::lbl_br};
-		// Back the decorative border with the parchment centre, inset 1px from the plate edge, then overlay the
-		// 9-slice border on top. The inset keeps the parchment behind the border's OPAQUE body but NOT behind its
-		// 1px anti-aliased outer rim: filling the whole plate put bright parchment behind that rim, which read as
-		// a light sliver against the darker scene at the plate's edges (worst on the right, at fractional UI
-		// scales). With the inset, the border's rim anti-aliases against the scene, as intended.
-		constexpr int label_fill_inset = 1;
+		const nine_slice_frames frames{ui_widgets::lbl_tl, ui_widgets::lbl_t,  ui_widgets::lbl_tr,
+		                               ui_widgets::lbl_l,  ui_widgets::lbl_c,  ui_widgets::lbl_r,
+		                               ui_widgets::lbl_bl, ui_widgets::lbl_b,  ui_widgets::lbl_br};
+		// the parchment centre behind the border's opaque body, inset clear of its anti-aliased rim
 		const rect fill{plate.x + label_fill_inset, plate.y + label_fill_inset,
 		                plate.width - 2 * label_fill_inset, plate.height - 2 * label_fill_inset};
 		if (fill.width > 0 && fill.height > 0)
@@ -362,10 +362,7 @@ namespace hb::client
 	void draw_content_box_title(renderer& target, sprite& box, const rect& area, font& title_font,
 	                            std::string_view title)
 	{
-		// THE PLATE STRETCHES TO THE TITLE, and this recomputes the same floor the caller hands
-		// draw_content_box rather than taking it as an argument - so the two agree by construction instead of by
-		// the caller remembering to pass it twice. A caller that set no floor keeps the narrow plate, and since
-		// plate and text are both centred on the panel the title still lands exactly where it always did.
+		// recomputes the floor the caller gave draw_content_box, so the two agree by construction
 		const rect label =
 			content_box_label_rect(box, area, content_box_title_plate_width(box, title_font, title));
 		const int left_w = box.get_frame(ui_widgets::lbl_tl).logical_width();
@@ -379,9 +376,7 @@ namespace hb::client
 			                     label.y + (label.height - line_h) / 2, ui_colors::title_on_label);
 			return;
 		}
-		// A title too long even for a fully stretched plate SHRINKS to fit, the same last resort the ornate
-		// header takes (draw_content_box_header1_title). The alternative is ink running off the parchment, where
-		// the dark title colour disappears into the header bar and reads as a clipped word.
+		// too long even for the stretched plate: shrink, as the ornate header does, rather than run off it
 		const float scale = static_cast<float>(inner) / static_cast<float>(text_w);
 		const float draw_w = static_cast<float>(text_w) * scale;
 		const float draw_h = static_cast<float>(line_h) * scale;
@@ -394,9 +389,7 @@ namespace hb::client
 	void draw_content_box_header1_title(renderer& target, sprite& box, const rect& area, font_cache& fonts,
 	                                    float title_height, std::string_view title)
 	{
-		// the ornate header straddles above the panel top edge; centre the title in its UPPER parchment band (the
-		// lower part is gold scrollwork, so the full-frame centre sat too low), and shrink it to fit the band's
-		// width if it would overflow into the scrollwork caps. The band extents come from the baked art.
+		// centred in the parchment band, not the whole frame (the rest is scrollwork), shrunk to its width
 		const hb::shared::sprite_sheet::sprite_frame cap = box.get_frame(ui_widgets::cb_header1_left);
 		const int header_h = cap.logical_height();
 		const int header_y = area.y - header_h + header1_drop;
@@ -404,11 +397,9 @@ namespace hb::client
 		                                                (header1_parchment_top_frac + header1_parchment_bottom_frac) /
 		                                                2.0f);
 		const int cap_inset = static_cast<int>(static_cast<float>(cap.logical_width()) * header1_cap_parchment_frac);
-		constexpr int text_margin = 6; // breathing room inside the parchment band
-		const int avail = std::max(1, area.width - 2 * cap_inset - text_margin);
+		const int avail = std::max(1, area.width - 2 * cap_inset - header1_text_margin);
 
-		// Read off the renderer's active scope rather than recomputed from settings, so a window opted OUT of
-		// the UI scale resolves to 1.0 instead of a scale it never applied.
+		// the renderer's active scope, so a window opted out of the UI scale resolves to 1.0
 		const float scope_scale = target.active_ui_scale();
 		int text_w = 0;
 		int line_height = 0;
@@ -423,10 +414,9 @@ namespace hb::client
 		const float line_h = static_cast<float>(line_height) * scale;
 		const float tx = static_cast<float>(area.x) + (static_cast<float>(area.width) - draw_w) / 2.0f;
 		const float ty = static_cast<float>(band_cy) - line_h / 2.0f;
-		// A shrunk title is post-scaled (density * shrink), a density no pinned face is baked at - resolve the
-		// draw atlas here rather than reuse the measure atlas, so a shrunk title is not nearest-sampled.
+		// a shrunk title draws from an atlas baked at its own density, not the measure atlas
 		font& draw_font = fonts.at(font_face::title, title_height, scope_scale * scale);
-		if (scale < 0.999f)
+		if (scale < unshrunk_scale)
 		{
 			draw_font.draw_text_scaled(target, title, tx, ty, scale, ui_colors::title_on_label);
 		}
@@ -441,7 +431,8 @@ namespace hb::client
 	                                 int center_x, int panel_top, int gap)
 	{
 		const int plate_h = content_box_label_height(box);
-		const int plate_w = std::max(180, title_font.measure_text(title) + 70);
+		const int plate_w =
+			std::max(standalone_plate_min_width, title_font.measure_text(title) + standalone_plate_padding);
 		const rect plate{center_x - plate_w / 2, panel_top - plate_h - gap, plate_w, plate_h};
 		draw_content_box_label(target, box, plate);
 		title_font.draw_text(target, title, plate.x + (plate.width - title_font.measure_text(title)) / 2,
@@ -478,29 +469,28 @@ namespace hb::client
 		}
 		const int lw = kit.get_frame(left).logical_width();
 		const int rw = kit.get_frame(right).logical_width();
-		// tile the middle FIRST, extended 1px UNDER each cap's inner edge, then draw the caps on top: a
-		// sub-pixel snap gap at the mid/cap join then can't let the backdrop show through, because the opaque
-		// cap covers the 1px underlap. (Repeat at native scale, never stretch.)
+		// the middle first, under each cap by the underlap, then the opaque caps over it (native scale, never stretched)
 		const int mid_w = dest.width - lw - rw;
 		if (mid_w > 0)
 		{
-			kit.draw_tiled(target, mid, rect{dest.x + lw - 1, dest.y, mid_w + 2, dest.height});
+			kit.draw_tiled(target, mid,
+			               rect{dest.x + lw - slice_underlap, dest.y, mid_w + slice_underlap_both, dest.height});
 		}
 		kit.draw(target, left, dest.x, dest.y);
 		kit.draw(target, right, dest.x + dest.width - rw, dest.y);
 	}
 
-	void draw_nine_slice(renderer& target, sprite& kit, const std::array<std::size_t, 9>& f, const rect& dest)
+	void draw_nine_slice(renderer& target, sprite& kit, const nine_slice_frames& f, const rect& dest)
 	{
 		if (dest.width <= 0 || dest.height <= 0)
 		{
 			return;
 		}
 		// corner sizes come from the corner frames; edges/centre tile to fill the gaps
-		const int lw = kit.get_frame(f[0]).logical_width();  // left column (tl/l/bl)
-		const int rw = kit.get_frame(f[2]).logical_width();  // right column (tr/r/br)
-		const int th = kit.get_frame(f[0]).logical_height(); // top row (tl/t/tr)
-		const int bh = kit.get_frame(f[6]).logical_height(); // bottom row (bl/b/br)
+		const int lw = kit.get_frame(f[slice_tl]).logical_width();  // left column (tl/l/bl)
+		const int rw = kit.get_frame(f[slice_tr]).logical_width();  // right column (tr/r/br)
+		const int th = kit.get_frame(f[slice_tl]).logical_height(); // top row (tl/t/tr)
+		const int bh = kit.get_frame(f[slice_bl]).logical_height(); // bottom row (bl/b/br)
 		const int ax = dest.x;
 		const int ay = dest.y;
 		const int axr = dest.x + dest.width;
@@ -508,31 +498,28 @@ namespace hb::client
 		const int mid_w = dest.width - lw - rw;
 		const int mid_h = dest.height - th - bh;
 
-		// Draw outward-in (centre, then edges, then corners on top), each band extended one px under the piece
-		// that covers it, as draw_three_slice_h does - otherwise sub-pixel rounding at a join shows a hairline.
-		constexpr int slice_underlap = 1;
-		constexpr int slice_underlap_both = slice_underlap * 2; // one px at each end of a tiled band
+		// outward-in: centre, then edges, then corners on top, each band under the piece that covers it
 		if (mid_w > 0 && mid_h > 0)
 		{
-			kit.draw_tiled(target, f[4], rect{ax + lw - slice_underlap, ay + th - slice_underlap,
-			                                  mid_w + slice_underlap_both, mid_h + slice_underlap_both});
+			kit.draw_tiled(target, f[slice_c], rect{ax + lw - slice_underlap, ay + th - slice_underlap,
+			                                        mid_w + slice_underlap_both, mid_h + slice_underlap_both});
 		}
 		if (mid_w > 0)
 		{
-			kit.draw_tiled(target, f[1], rect{ax + lw - slice_underlap, ay, mid_w + slice_underlap_both, th});
-			kit.draw_tiled(target, f[7],
+			kit.draw_tiled(target, f[slice_t], rect{ax + lw - slice_underlap, ay, mid_w + slice_underlap_both, th});
+			kit.draw_tiled(target, f[slice_b],
 			               rect{ax + lw - slice_underlap, ayb - bh, mid_w + slice_underlap_both, bh});
 		}
 		if (mid_h > 0)
 		{
-			kit.draw_tiled(target, f[3], rect{ax, ay + th - slice_underlap, lw, mid_h + slice_underlap_both});
-			kit.draw_tiled(target, f[5],
+			kit.draw_tiled(target, f[slice_l], rect{ax, ay + th - slice_underlap, lw, mid_h + slice_underlap_both});
+			kit.draw_tiled(target, f[slice_r],
 			               rect{axr - rw, ay + th - slice_underlap, rw, mid_h + slice_underlap_both});
 		}
-		kit.draw(target, f[0], ax, ay);             // tl
-		kit.draw(target, f[2], axr - rw, ay);       // tr
-		kit.draw(target, f[6], ax, ayb - bh);       // bl
-		kit.draw(target, f[8], axr - rw, ayb - bh); // br
+		kit.draw(target, f[slice_tl], ax, ay);
+		kit.draw(target, f[slice_tr], axr - rw, ay);
+		kit.draw(target, f[slice_bl], ax, ayb - bh);
+		kit.draw(target, f[slice_br], axr - rw, ayb - bh);
 	}
 
 	//-----------------------------------------------------------------------------
@@ -575,9 +562,7 @@ namespace hb::client
 		const int edge_x0 = area.x + r;                  // where the straight bottom run starts...
 		const int edge_x1 = area.x + area.width - r - 1; // ...and its last pixel
 		target.fill_rect(rect{edge_x0, area.y, area.width - 2 * r, 1}, line); // top
-		// THE BOTTOM EDGE, minus the mouth. The two posts THEMSELVES stay drawn - they are the corners the
-		// tail's own edges rise into - so what is removed is only the span strictly between them. A mouth
-		// outside the straight run, or an empty one, leaves the edge whole.
+		// the bottom edge minus the span strictly between the mouth posts (the posts stay: the tail rises into them)
 		const bool has_mouth = mouth_x1 - mouth_x0 >= 2 && mouth_x0 >= edge_x0 && mouth_x1 <= edge_x1;
 		if (has_mouth)
 		{
@@ -616,8 +601,7 @@ namespace hb::client
 		{
 			return;
 		}
-		// The SAME clamp fill_rounded_rect applies, so the two agree about the corner shape by construction
-		// rather than by two callers passing the same number.
+		// fill_rounded_rect's own clamp, so the corner shapes agree by construction
 		const int corner = std::clamp(radius, 0, std::min(area.width, area.height) / 2);
 		if (swept >= 1.0)
 		{
@@ -625,21 +609,18 @@ namespace hb::client
 			return;
 		}
 
-		// A half-plane test against the two bounding rays instead of an atan2 per pixel: cross(u, v) > 0 means v
-		// is clockwise of u in screen space (y down), matching hand direction with no sign flip. Up to a half
-		// turn the wedge is the intersection of the start-ray and hand-ray half-planes; past it (reflex) it is
-		// their union.
+		// half-plane tests against the start and hand rays instead of an atan2 per pixel (screen y down):
+		// their intersection up to a half turn, their union past it
 		const double angle = swept * two_pi;
 		const double hand_x = std::sin(angle);
 		const double hand_y = -std::cos(angle);
-		const bool reflex = swept > 0.5;
+		const bool reflex = swept > half_turn;
 		const double centre_x = static_cast<double>(area.x) + static_cast<double>(area.width) * 0.5;
 		const double centre_y = static_cast<double>(area.y) + static_cast<double>(area.height) * 0.5;
 
 		for (int row = 0; row < area.height; ++row)
 		{
-			// The rounded clip, one row at a time and from the SAME arc the rounded fill uses: 0 along the
-			// straight run, growing to `corner` at the very corner rows.
+			// the rounded clip, row by row, off the same arc the rounded fill uses
 			const int edge_row = std::min(row, area.height - 1 - row);
 			const int inset = edge_row < corner ? rounded_corner_inset(edge_row, corner) : 0;
 			const int first = inset;
@@ -648,7 +629,7 @@ namespace hb::client
 			{
 				continue;
 			}
-			const double point_y = static_cast<double>(area.y + row) + 0.5 - centre_y;
+			const double point_y = static_cast<double>(area.y + row) + pixel_centre - centre_y;
 			int run_start = -1; // the column the current inside-run began at, or -1 while outside
 			// one past the last column so a run that reaches the clip's right edge is flushed by the same branch
 			for (int col = first; col <= last; ++col)
@@ -656,7 +637,7 @@ namespace hb::client
 				bool inside = false;
 				if (col < last)
 				{
-					const double point_x = static_cast<double>(area.x + col) + 0.5 - centre_x;
+					const double point_x = static_cast<double>(area.x + col) + pixel_centre - centre_x;
 					const bool after_start = point_x >= 0.0;                              // cross(up, p)
 					const bool before_hand = point_x * hand_y - point_y * hand_x >= 0.0;  // cross(p, hand)
 					inside = reflex ? (after_start || before_hand) : (after_start && before_hand);
@@ -682,15 +663,13 @@ namespace hb::client
 
 	void draw_hint_marker(renderer& target, font& icon_font, int label_end_x, int y, const color& ink)
 	{
-		// TOP-aligned to the label's line, not centred on it: a small glyph riding the cap height reads as a
-		// superscript annotation on the word, where a centred one reads as a second, smaller word.
+		// top-aligned, so the glyph reads as a superscript on the word rather than a second word
 		icon_font.draw_icon(target, ui_icons::info, label_end_x + hint_marker_gap, y, ink);
 	}
 
 	overlay_bounds cursor_overlay_bounds(float overlay_scale, int cursor, int box_extent, int view_extent)
 	{
-		// Invert v -> cursor + (v - cursor) * scale for the two edges of the view: the box's top-left may run
-		// from where its NEAR edge maps to 0 up to where its FAR edge maps to view_extent.
+		// invert v -> cursor + (v - cursor) * scale for the view's two edges
 		const float scale = overlay_scale > min_overlay_scale ? overlay_scale : 1.0f;
 		const float anchor = static_cast<float>(cursor);
 		const float low = anchor + (0.0f - anchor) / scale;
@@ -723,15 +702,11 @@ namespace hb::client
 		}
 		const int box_w = widest + 2 * hint_pad_x;
 		const int box_h = static_cast<int>(lines.size()) * line_h + 2 * hint_pad_y;
-		// The room this box has, in the SAME logical space it is laid out in - which is the pre-image of the
-		// view when a scale-about-the-cursor scope is active (see cursor_overlay_bounds). Both the flip test
-		// and the clamp run against it, so the hint flips exactly where it would really leave the screen and
-		// then sits flush against the real edge instead of floating in from it.
+		// the room in the box's own logical space (cursor_overlay_bounds), so the flip and clamp meet the real edge
 		const float overlay_scale = target.active_ui_scale();
 		const overlay_bounds x_range = cursor_overlay_bounds(overlay_scale, mouse_x, box_w, ui_width);
 		const overlay_bounds y_range = cursor_overlay_bounds(overlay_scale, mouse_y, box_h, ui_height);
-		// prefer below-right of the cursor; flip to the other side when that would run off the view, so a hint
-		// on the bottom or right row is still fully readable rather than clipped
+		// prefer below-right of the cursor, flipping to the other side where that would run off the view
 		int box_x = mouse_x + hint_cursor_offset;
 		int box_y = mouse_y + hint_cursor_offset;
 		if (box_x > x_range.high)

@@ -22,6 +22,9 @@ namespace hb::client::spell_text
 	namespace
 	{
 
+		constexpr int milliseconds_per_second = 1000;
+		constexpr int tenths_per_unit = 10; // the one decimal a fractional duration shows
+
 		// lang.json id -> string; the translated value for the id (item_text's helper, same job)
 		std::string localized(std::string_view id)
 		{
@@ -165,9 +168,7 @@ namespace hb::client::spell_text
 		{
 			return {};
 		}
-		// every duration on the wire/cache is milliseconds; the tooltip shows seconds, whole where they
-		// divide and one decimal otherwise (a future 1500 ms rider must not round to "1 second")
-		constexpr int milliseconds_per_second = 1000;
+		// whole seconds where they divide, else one decimal, so 1500 ms never rounds to "1 second"
 		const int whole = milliseconds / milliseconds_per_second;
 		const int remainder = milliseconds % milliseconds_per_second;
 		std::string value;
@@ -178,10 +179,10 @@ namespace hb::client::spell_text
 		else
 		{
 			// one decimal, floored - the same direction every other rounding in a tooltip takes
-			value = std::to_string(whole) + "." + std::to_string(remainder / (milliseconds_per_second / 10));
+			const int tenths = remainder / (milliseconds_per_second / tenths_per_unit);
+			value = std::to_string(whole) + "." + std::to_string(tenths);
 		}
-		// SINGULAR and PLURAL are separate lang.json entries, not a suffixed "s": the plural rule is the
-		// translator's, and several languages do not form it by appending a letter.
+		// singular and plural are separate entries: the plural rule is the translator's, not a suffixed "s"
 		std::string text = localized(milliseconds == milliseconds_per_second ? "spell.duration.second"
 		                                                                    : "spell.duration.seconds");
 		inject(text, "{n}", value);
@@ -237,9 +238,7 @@ namespace hb::client::spell_text
 			}
 			else
 			{
-				// A value this build does not hold: the placeholder stays VERBATIM (4.29) rather than
-				// becoming a hole in the sentence, so an unresolved value is visible instead of silent.
-				// In a debug build it is also WRITTEN DOWN, once per name - see report_unbound_token.
+				// an unheld value stays VERBATIM (4.29); a debug build also reports it once per name
 				push_prose(text.substr(open, close - open + 1));
 #ifdef DEF_CLAUDE_TESTING
 				report_unbound_token(name);
@@ -259,9 +258,8 @@ namespace hb::client::spell_text
 		{
 			return lines;
 		}
-		// Pass one: the sentence as WORDS, each carrying its run's emphasis and whether whitespace actually
-		// separated it from the word before. That second flag is what stops "{damage_min}-{damage_max}" from
-		// wrapping out as "3 - 8": a run boundary is not a word boundary, and only real whitespace is.
+		// Pass one: WORDS with their run's emphasis and whether real whitespace preceded them, so a run
+		// boundary ("{damage_min}-{damage_max}") never becomes a break. Local: nothing outside needs the type.
 		struct token
 		{
 			std::string_view text;
@@ -292,8 +290,7 @@ namespace hb::client::spell_text
 			}
 		}
 
-		// Pass two: greedy fill. A word is merged into the line's last run when the emphasis matches, so a
-		// line is drawn as few pieces as possible.
+		// Pass two: greedy fill, merging a word into the line's last run when the emphasis matches
 		std::vector<description_span> current;
 		int current_width = 0;
 		const auto append = [&current](std::string_view piece, bool emphasis)

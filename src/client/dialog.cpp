@@ -84,6 +84,7 @@ namespace hb::client
 		return scales_with_ui_scale() ? effective_ui_scale(ctx.graphics.ui_scale) : 1.0f;
 	}
 
+	// (see .claude/design/decisions/dialog-base-and-routing.md)
 	void dialog::panel_pivot(int& pivot_x, int& pivot_y) const
 	{
 		pivot_x = m_panel.x + m_panel.width / 2;
@@ -135,6 +136,7 @@ namespace hb::client
 		m_pages_built = true;
 	}
 
+	// (see .claude/design/decisions/dialog-base-and-routing.md)
 	void dialog::compute_layout(screen_context& ctx, rect& content_area, int& tabs_top)
 	{
 		if (!draws_content_box_chrome())
@@ -314,6 +316,7 @@ namespace hb::client
 		render_page_overlay(target, page, ctx);
 	}
 
+	// (see .claude/design/decisions/dialog-base-and-routing.md)
 	bool dialog::handle_event(const event& incoming_raw, screen_context& ctx)
 	{
 		ensure_pages();
@@ -596,6 +599,7 @@ namespace hb::client
 	}
 
 #ifdef DEF_CLAUDE_TESTING
+	// (see .claude/design/decisions/dialog-base-and-routing.md)
 	rect dialog::agent_footer_rect(screen_context& ctx)
 	{
 		rect content_area{};
@@ -614,6 +618,7 @@ namespace hb::client
 		return rect{content_area.x, content_area.y, content_area.width, page_header_height(active_page())};
 	}
 
+	// (see .claude/design/decisions/dialog-base-and-routing.md)
 	std::vector<agent_widget> dialog::agent_widgets(screen_context& ctx)
 	{
 		ensure_pages();
@@ -768,6 +773,7 @@ namespace hb::client
 		}
 	}
 
+	// (see .claude/design/decisions/dialog-base-and-routing.md)
 	void dialog_manager::remember_placement(const dialog& window)
 	{
 		if (window.m_opened)
@@ -793,6 +799,7 @@ namespace hb::client
 		return false;
 	}
 
+	// (see .claude/design/decisions/dialog-base-and-routing.md)
 	bool dialog_manager::deliver_drop(const drag_payload& payload, screen_context& ctx)
 	{
 		// the FRONT-MOST window under the cursor owns the drop: it takes it if it can, else the drop is rejected
@@ -863,6 +870,7 @@ namespace hb::client
 		return false;
 	}
 
+	// (see .claude/design/decisions/dialog-base-and-routing.md)
 	void dialog_manager::keep_grip_reachable(dialog& window, screen_context& ctx) const
 	{
 		if (m_drag_floor == no_drag_floor || window.is_capturing())
@@ -952,6 +960,7 @@ namespace hb::client
 		return nullptr;
 	}
 
+	// (see .claude/design/decisions/dialog-base-and-routing.md)
 	bool dialog_manager::handle_event(const event& incoming, screen_context& ctx)
 	{
 		m_ctx = &ctx; // keep the live context current so install() can pre-place a freshly-opened dialog
@@ -1057,7 +1066,7 @@ namespace hb::client
 	bool dialog_manager::route_escape(const event& incoming, screen_context& ctx, bool modal)
 	{
 		// Escape cancels a live item drag first, else closes the top-most window (one per press); with none open
-		// it returns false so the screen can act on it (leave the world)
+		// it returns false so the screen's own cancels see it (see .claude/design/decisions/in-game-screen.md)
 		if (m_broker.active())
 		{
 			m_broker.cancel();
@@ -1077,7 +1086,7 @@ namespace hb::client
 			}
 			if (!window->dismissable())
 			{
-				continue; // skip a persistent HUD widget (the minimap) so Escape can still leave the world
+				continue; // a persistent HUD widget (the minimap) never closes on Escape
 			}
 			window->request_close(); // close the top-most dismissable dialog
 			return true;
@@ -1191,6 +1200,7 @@ namespace hb::client
 		}
 	}
 
+	// (see .claude/design/decisions/dialog-base-and-routing.md)
 	void dialog_manager::render_tooltip_overlay(renderer& target, screen_context& ctx)
 	{
 		m_ctx = &ctx;

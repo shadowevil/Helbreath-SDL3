@@ -87,7 +87,7 @@ namespace hb::client
 
 		// --- the Sound page and the per-page renderers ---
 		void layout_sound(const rect& area, int top_y, screen_context& ctx);
-		// the sound rows' mute-checkbox column: box art + gap
+		// the sound rows' rightmost column for the enabled tick: box art + gap
 		[[nodiscard]] static int mute_column_width(screen_context& ctx);
 		// push the mixer into the sound engine + persist (the generated Sound page names its own applies)
 		void apply_sound_live(screen_context& ctx);
@@ -184,7 +184,7 @@ namespace hb::client
 		// the display's detected resolutions (width,height) backing the resolution row, built once at open
 		std::vector<std::pair<int, int>> m_resolutions;
 
-		// sound rows, indexed by sound_channel: master's mute is the GLOBAL gate; every change applies live
+		// sound rows, indexed by sound_channel: master's tick is the GLOBAL gate; every change applies live
 		slider m_master_volume;
 		toggle m_master_enabled;
 		std::array<slider, sound_channel_count> m_channel_volume;

@@ -154,6 +154,7 @@ namespace hb::client
 
 	shop_dialog::~shop_dialog() = default;
 
+	// (see .claude/design/decisions/spell-book-and-shop-windows.md)
 	void shop_dialog::set_stock(std::span<const shop_stock_entry> stock)
 	{
 		m_stock.assign(stock.begin(), stock.end());
@@ -838,6 +839,7 @@ namespace hb::client
 		}
 
 		// while an item is dragged over this Sell dialog, darken the list + name the drop clearly
+		// (see .claude/design/decisions/spell-book-and-shop-windows.md)
 		if ((item_drag_active() && cursor_over_panel(ctx)) || m_force_sell_cue)
 		{
 			target.fill_rect(area, drag_veil);

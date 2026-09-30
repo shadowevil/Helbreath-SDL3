@@ -2,9 +2,8 @@
 
 #include <cstddef>
 
-// Slot indices into the new-generation sprite paks. Order mirrors the assetc recipes
-// (working/reference/historical/projects/assetc/recipes/) - if a recipe changes, this header changes with it.
-// TODO: have assetc generate this header from the recipes so they can never drift.
+// Slot indices into the sprite paks, in the order the (retired) assetc recipes baked them; a re-bake that
+// reorders a sheet changes this header with it.
 
 namespace hb::client::ui_screens
 {
@@ -45,9 +44,7 @@ namespace hb::client::ui_widgets
 		inventory = 4,   // the in-game inventory panel background (the wooden chest, its own texture)
 		bigmap = 5,      // the big-map dialog chrome (parchment panel + blend overlay + 3-slice banner + close button)
 
-		// After the sheet consolidation each former per-widget sprite lives inside a merged sheet; these names
-		// resolve to that sheet so existing ui_widgets[NAME] lookups keep working (the frame enums below carry
-		// the new contiguous frame indices within the merged sheet).
+		// former per-widget sprites, now frames of a merged sheet: the names resolve to that sheet
 		content_box = ui_kit,
 		buttons = ui_kit,
 		steppers = ui_kit,
@@ -58,11 +55,8 @@ namespace hb::client::ui_widgets
 		player_marker = hud_set,
 	};
 
-	// The HD bake density for ui_widgets: every UI sprite is baked this many times denser than its on-screen
-	// (logical) footprint, and the client draws each frame at atlas / bake_density. The pak stays
-	// resolution-agnostic (original byte layout) - this constant, matching the recipe's top-level
-	// "bake_density", is the client's half of that contract and the one place the 640x480 mapping lives. Art
-	// whose source isn't this dense bakes upscaled (soft) - a deliberate flag for what to redraw at higher res.
+	// the HD bake density: every UI sprite is baked this much denser than its logical footprint and drawn at
+	// atlas / bake_density; matches the recipe's "bake_density", the one place the 640x480 mapping lives
 	inline constexpr float bake_density = 2.0f;
 
 	// the inventory panel sprite holds a single frame: the wooden chest-panel background
@@ -128,20 +122,13 @@ namespace hb::client::ui_widgets
 		hud_hunger_fill = 6,    // hunger (yellow) vertical fill, clipped bottom-to-top
 		hud_stance_peace = 7,   // stance toggle: peace mode (grey glow)
 		hud_stance_combat = 8,  // stance toggle: combat mode (red glow)
-		// stance toggle: combat WITH safe attack latched on (amber glow - the same sword, between the other
-		// two in temperature). Bound 2026-09-08; it sat unused for as long as safe attack had no indicator,
-		// and in_game_screen's stance blit is where the three-face mapping is stated.
-		hud_stance_safe = 9,
+		hud_stance_safe = 9,    // stance toggle: combat with safe attack latched (amber glow)
 		hud_status_area = 10,   // the decorative scrollwork inset over the wooden middle
-		// the exp bar, sliced into three layers: the background and gloss are always drawn full, only the
-		// green fill width-clips to progress (like the loading bar). NOTE: in the baked sheet frame 12 is the
-		// (near-transparent white) gloss strip and frame 13 is the opaque green fill - the reverse of the
-		// obvious reading - so the indices below are deliberately gloss=12, fill=13 to match the actual art.
+		// the exp bar's three layers; only the fill width-clips. Gloss=12, fill=13 match the baked art on purpose.
 		hud_exp_back = 11,  // black background bar (always full)
 		hud_exp_gloss = 12, // gloss highlight (always full)
 		hud_exp_fill = 13,  // green fill (the only layer the source width adjusts for)
-		// the 3x2 action-button grid sliced into its six individual cells (row-major), one frame per cell per
-		// state; the game draws cell frames at their grid positions (no hard-coded sheet slicing)
+		// the 3x2 action-button grid, one frame per cell (row-major) per state
 		hud_action_first = 14,         // normal cells 14..19
 		hud_action_hover_first = 20,   // hover cells 20..25
 		hud_action_pressed_first = 26, // pressed cells 26..31
@@ -158,10 +145,8 @@ namespace hb::client::ui_widgets
 		checkbox_check = 74, // the check mark, drawn over the box when checked
 	};
 
-	// frames within ui_kit for the bottom tab button (reference/tab_<state>.png), at ui_kit indices 75-83: a
-	// horizontal 3-slice per state n/h/s, sliced from the art's 9-patch guides (assetc "slice":"horizontal" -
-	// the 1px transparent guide columns are dropped). Composited like draw_content_box: blit the caps, TILE the
-	// 1px middle - never sliced in client code.
+	// frames within ui_kit for the bottom tab button, at indices 75-83: a baked horizontal 3-slice per state
+	// n/h/s (caps blit, the 1px middle tiles)
 	enum tab_frame : std::size_t
 	{
 		tab_n_left = 75, tab_n_mid = 76, tab_n_right = 77,
@@ -169,10 +154,8 @@ namespace hb::client::ui_widgets
 		tab_s_left = 81, tab_s_mid = 82, tab_s_right = 83,
 	};
 
-	// frames within ui_kit for the content scrollbar (reference/scrollbar_*.png), at ui_kit indices 84-110: a
-	// 9-slice thumb normal (84-92) + active/hover-down (93-101), over a 9-slice rail (102-110), tl,t,tr,l,c,r,bl,b,br
-	// order, sliced from the art's 9-patch guides (assetc "slice":"grid"). Composited like draw_content_box: blit
-	// corners, TILE the edges + centre - never sliced in client code.
+	// frames within ui_kit for the content scrollbar, at indices 84-110: baked 9-slices (tl,t,tr,l,c,r,bl,b,br)
+	// for the thumb normal (84-92) and active (93-101), over the rail (102-110)
 	enum scrollbar_frame : std::size_t
 	{
 		thumb_n_tl = 84, thumb_n_t = 85, thumb_n_tr = 86,
@@ -188,10 +171,8 @@ namespace hb::client::ui_widgets
 		rail_bl = 108, rail_b = 109, rail_br = 110,
 	};
 
-	// frames within ui_kit for the HD 9-slice title-label plate (working/HD Assets/label.png "slice":"grid"),
-	// at ui_kit indices 111-119 in tl,t,tr,l,c,r,bl,b,br order. The 1px centre (lbl_c) backs the plate (inset
-	// 1px so it stays behind the border's body, not its anti-aliased rim), then the decorative corners/edges
-	// overlay on top. This 9-slice REPLACED the legacy 3-slice label (formerly cb_label_*, removed from the kit).
+	// frames within ui_kit for the HD 9-slice title-label plate, at indices 111-119 (tl,t,tr,l,c,r,bl,b,br);
+	// lbl_c backs the plate, the border overlays it
 	enum label_frame : std::size_t
 	{
 		lbl_tl = 111, lbl_t = 112, lbl_tr = 113,
@@ -199,8 +180,7 @@ namespace hb::client::ui_widgets
 		lbl_bl = 117, lbl_b = 118, lbl_br = 119,
 	};
 
-	// frames within content_box (Citadel panel slices; see content_box.h / draw_content_box). The pak
-	// stores only the slices; the renderer derives all geometry from these frames' sizes.
+	// frames within content_box: only the slices; draw_content_box derives all geometry from their sizes
 	enum content_box_frame : std::size_t
 	{
 		cb_base = 0, // dark fill, stretched into the interior
@@ -231,8 +211,7 @@ namespace hb::client::ui_widgets
 		cb_corner_bl = 19,
 		cb_corner_br = 20,
 
-		// header type 1 (ornate): the 132px ends blit 1:1, the thin parchment mid strip stretches between
-		// them - contracts down to a ~264px-wide panel
+		// header type 1 (ornate): the 132px ends blit 1:1 and the mid strip fills between (a ~264px-wide minimum)
 		cb_header1_left = 21,
 		cb_header1_mid = 22,
 		cb_header1_right = 23,
@@ -244,9 +223,7 @@ namespace hb::client::ui_widgets
 
 		cb_bottom = 27, // bottom-center ornament, blit 1:1
 
-		// optional close button (replaces the top-right corner ornament): a decorated bracket plus the round X
-		// button in three states. (The legacy 3-slice label plate that was at 28-30 was removed - the HD 9-slice
-		// title-label plate lbl_* supersedes it - so the close frames moved down by 3.)
+		// optional close button (replaces the top-right corner ornament): the bracket plus the round X per state
 		cb_close_ornament = 28,
 		cb_close_normal = 29,
 		cb_close_hover = 30,
@@ -262,9 +239,8 @@ namespace hb::client::ui_widgets
 		loading_bar_gloss = 2, // the gloss overlay drawn on top
 	};
 
-	// frames within ui_kit for the Citadel UI-kit buttons (reference/buttons_<state>.png), at ui_kit indices
-	// 33-52: 5 widths (widest -> narrowest), each in four states (normal / hover / pressed / disabled). Baked
-	// alpha. Only the L width (n/h/p) and the XL width (n/h) are drawn today; the rest are staged variants.
+	// frames within ui_kit for the kit buttons, at indices 33-52: five widths, widest first, each in four
+	// states (normal / hover / pressed / disabled)
 	enum button_frame : std::size_t
 	{
 		kit_btn_xl_normal = 33, kit_btn_xl_hover = 34, kit_btn_xl_pressed = 35, kit_btn_xl_disabled = 36, // 118x18
@@ -275,23 +251,14 @@ namespace hb::client::ui_widgets
 	};
 }
 
-// The status-effect icon sheet (general.hba `sprites/status_icons/00`), drawn as the icon row above the
-// action bar: one shared backing plate plus one centred symbol per status, composited at draw time.
-// Every frame is a 91x120 cell; every symbol is centred on it to within half a pixel.
-//
-// EVERY MEMBER HERE IS NAMED FOR THE ART FILE, NEVER FOR THE STATUS - for four of the seventeen symbols
-// those are different words (the art names the SPELL, the status names its effect on the VICTIM: e.g.
-// `confuse_language` is status `babbling`, `inhibition_casting` is `inhibited`). status_icon_bar's
-// binding table is the ONLY place the two vocabularies meet; this split has already shipped two bugs by
-// being rediscovered rather than read - see the report for the full incident history.
+// The status icon sheet (`sprites/status_icons/00`): a backing plate plus a centred symbol per status. Members are
+// named for the art file, never the status; only status_icon_bar's table maps them (see decisions/status-display.md).
 namespace hb::client::status_icons
 {
 	enum frame : std::size_t
 	{
 		backing = 0, // the metal plate every occupied slot draws first; the symbol goes over it
-		// Symbols, alphabetical by authored file name (working/status_effect_icons/<name>.png); every one
-		// is bound in status_icon_bar's table. Members are INSERTED in file-name order, not appended, which
-		// is safe because every consumer names its frame through this enum (no index is written down).
+		// symbols in file-name order: inserted, not appended, since every consumer names its frame here
 		absolute_protection_from_magic = 1,
 		berserk = 2,
 		burning = 3, // world.db row `burn` - one status, see the binding table
@@ -304,27 +271,18 @@ namespace hb::client::status_icons
 		illusion = 10,
 		illusion_movement = 11,
 		immobile = 12, // shared with `paralyzed`; the binding table says why that is correct
-		inhibition_casting = 13, // no dedicated art before 2026-09-08 - see the report for why the two nearest
-		                         // candidates (the protection wards) were a wrong-symbol regression, not a fallback
+		inhibition_casting = 13, // the status is `inhibited`
 		invisibility = 14,
 		poisoned = 15,
 		protection_from_arrow = 16,
 		protection_from_magic = 17,
 	};
 
-	// The sheet's frame count, for reference only (nothing indexes this sheet by number - see the
-	// ordering note above). A 4-wide grid of 91x120 cells: eighteen frames occupy five rows, two spare.
+	// the sheet's frame count, for reference only: a 4-wide grid, eighteen frames in five rows
 	inline constexpr std::size_t frame_count = 18;
 
-	// The icon's on-screen (logical) HEIGHT, and the bake density that recovers it from the baked cell.
-	// Feeding this to load_group makes each frame report logical 21x28, so the row's geometry is DERIVED
-	// from the frames rather than restated as layout constants.
-	//
-	// The cell is baked at 91x120: the measured maximum draw size up to 1440p (never upscale; never
-	// downsample past ~2:1, since SDL_Renderer's LINEAR filter samples a fixed 2x2 texel neighbourhood
-	// regardless of shrink factor, so a too-dense bake shimmers rather than degrading gracefully). Full
-	// derivation, the bake recipe, and the four-symbol addition's reported cost (+25% raw / +31% compressed)
-	// are in the report filed for this sweep - see design/decisions for where it landed.
+	// The icon's logical height and the bake density that recovers it (each frame reports 21x28), so the row's
+	// geometry is derived from the frames. 91x120 is the measured max draw size to 1440p (see decisions/art-derivations.md).
 	inline constexpr int icon_base_logical_height = 24; // the height the row shipped at
 	inline constexpr int icon_growth_percent = 115;     // the user's +15% (2026-09-07)
 	inline constexpr int percent_whole = 100; // the divisor icon_growth_percent is a percentage OF
@@ -334,9 +292,7 @@ namespace hb::client::status_icons
 	inline constexpr int icon_cell_width = 91;   // the same cell's width, holding the authored 253:333 shape
 	inline constexpr float bake_density =
 		static_cast<float>(icon_cell_height) / static_cast<float>(icon_logical_height);
-	// The plate's CORNER ARC as a fraction of the cell's width, measured off the baked art (alpha-scanned,
-	// not guessed): ~25.4px radius, agreeing with the 253x333 bake's measured 0.277 fraction. The countdown
-	// pie clips to this so its wedge cannot paint the transparent corners the plate leaves.
+	// the plate's corner arc, alpha-scanned off the baked art, so the countdown pie never paints its corners
 	inline constexpr float plate_corner_radius_px = 25.4f;
 	inline constexpr float plate_corner_radius_fraction =
 		plate_corner_radius_px / static_cast<float>(icon_cell_width);

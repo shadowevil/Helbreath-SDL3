@@ -97,6 +97,14 @@ exp/gold and especially `sight_range`/`chase_distance` leash radii). Names ride 
 - **Login -> character select:** `archetype_presets` + `loc_archetype` (tiny). Served by the LOGIN server.
 - **World-enter:** `items`, `item_effects`, `creatures`, `maps` + `loc_item`/`loc_effect`/`loc_creature`/
   `loc_map`. Served by the WORLD server.
+- **As built (2026-09-30, from `content_cache.h`'s `cache_resources`; the lists above are the original plan):**
+  char-select now also carries `loc_map`, and world-enter is twelve resources (`items`, `creatures`, `npc_dialogue`,
+  `spells`, `status_effects` and the seven `loc_*` slices `loc_item`, `loc_effect`, `loc_map`, `loc_creature`,
+  `loc_dialogue`, `loc_spell`, `loc_status`). `loc_map` rides the LOGIN phase because the character-select cards
+  resolve each character's map to its localized name, so the map-name strings must be delivered before world-enter; it
+  stays in `world_enter` too so a direct-to-world debug path still gets it (an UNCHANGED handshake when already cached at
+  login). One list per phase serves both send sites and the startup disk-load, so the three cannot disagree about which
+  resources belong to which phase.
 
 ## wire simplifications this unlocks (once a resource caches)
 - `inventory_item` collapses to `{guid, item_id, quantity, location, pos_x/y/z}` - drops the enum-code block,
@@ -130,3 +138,18 @@ v1. They are thin projections; the exploit-sensitive mechanics stay server-only.
 - `teleport_atlas`: `{ map_id, src_x, src_y, dest_map_id }` - "where is the portal + which map it goes to,"
   for new-player navigation. Server-only: the exact `dest_x/dest_y` landing tile and any gating.
 Both are static, so they CACHE (not stream) - a local cache frees the server from streaming them per-interest.
+
+## client `content_cache`: what the code comments carried (filed 2026-09-30, wave 3 batch w3c3)
+
+- **A miss means NOT DELIVERED YET, never "absent", and the caller draws nothing rather than guessing.** The same rule for
+  `item_of` (a placeholder), `spell_of` and `status_effect_of` (nothing drawn): the gameplay messages carry only the id,
+  the cache is the only thing that can turn it into something drawable or readable, and a guessed row would be read as
+  fact. The one thing that looks past this is the by-name existence check and the count behind the status-key audit
+  (`status-display.md`), which run the lookup the other way round on purpose.
+- **Offerings and choices are re-sorted by their authored `sort_order`** when the NPC-dialogue views rebuild: the blob rows
+  arrive sorted by id, and the render order must be the authoring order, not the id order. The server rolls the greeting and
+  sends its id, so the client only ever looks a greeting up by id (`decisions/npc-dialogue.md`).
+- **The disk write flushes before it reports success**, so a disk-full or quota failure is observed at the write (the
+  stream's `good()`) rather than masked in the destructor after the function has already returned true. Cache files are
+  OPAQUE GUID-shaped names derived deterministically from the resource id, so the folder never advertises which file holds
+  what; the hash handshake already auto-corrects any edited file, so this only makes the file non-obvious to find.

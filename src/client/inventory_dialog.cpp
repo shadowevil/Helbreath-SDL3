@@ -28,6 +28,7 @@ namespace hb::client
 	{
 	}
 
+	// (see .claude/design/decisions/inventory-interaction.md)
 	void inventory_dialog::set_items(std::span<const panel_item> items)
 	{
 		// a dragged item's position is transient (not yet persisted), so it survives the per-frame re-feed
@@ -88,6 +89,7 @@ namespace hb::client
 		panel.draw(target, ui_widgets::inventory_background, m_panel.x, m_panel.y);
 	}
 
+	// (see .claude/design/decisions/inventory-interaction.md)
 	void inventory_dialog::draw_pack_item(renderer& target, screen_context& ctx, const panel_item& item, bool highlighted)
 	{
 		const int x = m_panel.x + item.pos_x;
@@ -163,7 +165,7 @@ namespace hb::client
 	void inventory_dialog::render_contents(renderer& target, int /*page*/, const rect& /*area*/, screen_context& ctx)
 	{
 		// the masks place the stack counts: load once per pass, not per stacked item
-		m_item_masks.ensure_loaded(ctx.archives, item_atlas_group);
+		m_item_masks.ensure_loaded(ctx.archives, item_catalog::item_atlas_group);
 		// back-to-front (low pos_z first); the dragged item is skipped - the broker draws it unclipped
 		std::vector<std::size_t> order;
 		order.reserve(m_items.size());
@@ -250,7 +252,7 @@ namespace hb::client
 		{
 			return 0;
 		}
-		m_item_masks.ensure_loaded(ctx.archives, item_atlas_group);
+		m_item_masks.ensure_loaded(ctx.archives, item_catalog::item_atlas_group);
 		std::vector<std::size_t> order(m_items.size());
 		std::iota(order.begin(), order.end(), static_cast<std::size_t>(0));
 		std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b)
@@ -295,6 +297,7 @@ namespace hb::client
 		return 0;
 	}
 
+	// (see .claude/design/decisions/inventory-interaction.md)
 	bool inventory_dialog::handle_page_event(const event& incoming, int /*page*/, screen_context& ctx)
 	{
 		switch (incoming.type)

@@ -207,7 +207,7 @@ namespace hb::client
 			log::warning("could not write client config to {}", config_path.string());
 			return false;
 		}
-		file << document.dump(2) << '\n';
+		file << document.dump(config_json_indent) << '\n';
 		return true;
 	}
 

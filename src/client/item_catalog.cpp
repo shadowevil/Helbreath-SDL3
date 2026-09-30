@@ -15,14 +15,10 @@
 
 namespace hb::client::item_catalog
 {
-	// Storage + parsing for the module: a free-function API (item_catalog.h) rather than a class, so this
-	// state has no class to be a private member of - the anonymous namespace is its only encapsulation and
-	// nothing outside this file ever needs to name it.
+	// A free-function API (item_catalog.h), not a class, so this state has no class to be a private member
+	// of; the anonymous namespace is its only encapsulation.
 	namespace
 	{
-
-		// the atlas sprite-slot order (ground=0, pack=1, equip=2) and slot count are the public contract in
-		// item_catalog.h, shared with the renderer; this file uses those constants directly.
 
 		struct catalog_store
 		{
@@ -153,11 +149,11 @@ namespace hb::client::item_catalog
 
 	bool verify(const asset_archives& archives)
 	{
-		std::array<int, atlas_sprite_count> atlas_frames{0, 0, 0};
-		const std::vector<loaded_sprite> atlas = archives.load_group("sprites/item_atlases");
+		std::array<int, atlas_sprite_count> atlas_frames{};
+		const std::vector<loaded_sprite> atlas = archives.load_group(item_atlas_group);
 		if (atlas.empty())
 		{
-			log::error("item catalog verify: cannot read atlas group 'sprites/item_atlases'");
+			log::error("item catalog verify: cannot read atlas group '{}'", item_atlas_group);
 			return false;
 		}
 		for (std::size_t s = 0; s < atlas.size() && s < atlas_sprite_count; ++s)
@@ -212,7 +208,7 @@ namespace hb::client::item_catalog
 			}
 			else if (checked_models.insert(display.model).second)
 			{
-				if (!archives.contains_group("sprites/items/" + display.model))
+				if (!archives.contains_group(std::string(model_group_prefix) + display.model))
 				{
 					missing_models.insert(display.model);
 				}
@@ -221,7 +217,8 @@ namespace hb::client::item_catalog
 
 		for (const std::string& model : missing_models)
 		{
-			log::warning("item catalog: model group missing for '{}' (expected sprites/items/{})", model, model);
+			log::warning("item catalog: model group missing for '{}' (expected {}{})", model, model_group_prefix,
+			             model);
 		}
 
 		log::info("item catalog ready: {} display(s) ({} model, {} icon-only); atlas ground={} pack={} equip={}",
@@ -247,12 +244,12 @@ namespace hb::client::item_catalog
 		const item_display* display = get(display_id);
 		if (display == nullptr)
 		{
-			return -1;
+			return no_frame;
 		}
 		const gendered_view* view = display->view_for(sex);
 		if (view == nullptr)
 		{
-			return -1;
+			return no_frame;
 		}
 		return equip_view ? view->equip_frame : view->pack_frame;
 	}

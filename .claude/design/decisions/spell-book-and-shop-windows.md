@@ -72,3 +72,30 @@ shop bullets are a handful of lines._
 - **The ware options rebuild only when the option set actually changed.** A rebuild resets the selection, and the
   test harness re-fed the same stock every frame where a real shop feeds it once; comparing keeps the player's
   selection either way. (`shop_dialog.cpp`.)
+
+## the tooltip text helpers (`spell_text`; filed 2026-09-30, wave 3 batch w3c3)
+
+_`spell_text` is the twin of `item_text` and serves the spell book row tooltip AND the status icon bar's tooltip. Its split
+of who owns which string is `plans/spells.md` 4.2 (an element name and a "why you cannot cast" reason are client chrome in
+`lang.json`; a spell's NAME and DESCRIPTION are server content through the cache, and nothing here ever names a spell)._
+
+- **A duration is milliseconds everywhere on the wire and the cache, and the tooltip shows seconds**: whole where they
+  divide, one decimal (floored, like every other rounding in a tooltip) otherwise, so a future 1500 ms rider never rounds
+  to "1 second". Singular and plural are SEPARATE `lang.json` entries, not an appended "s": the plural rule is the
+  translator's and several languages do not form it by appending a letter. A zero duration is "", so the row omits.
+- **Every line helper returns "" for a line to omit**, and the tooltip then omits it: no placeholder row, no printed zero.
+  The SPI row is "" for every spell but the resurrection line, so it simply never appears on the others. An element code this
+  client does not know returns "" too (Magic is element 0, a real element, so a known code always names itself, 4.73b).
+- **`insufficient_spirit` is its own lock, not a shared "a stat is too low"**, so the greyed row can say WHICH point to put
+  back; where both are violated INT ranks first (`in_game_screen`'s book build).
+- **A woven value is emphasised because it is DATA, not prose.** The sentence is server-authored and its numbers are values,
+  so the tooltip lifts the numbers out of the body grey (`desc_value_color`) rather than breaking the sentence into labelled
+  rows (4.29). The description is woven in a span list: prose and value runs, where an unheld value stays VERBATIM in
+  place (an un-delivered value reads as raw, like an un-localized name, instead of a silent hole in a sentence) and a debug
+  build writes it down once per name (`report_unbound_token`).
+- **The wrap works on WORDS that carry their run's emphasis and whether real whitespace separated them from the word before.**
+  That second flag is what stops `{damage_min}-{damage_max}` wrapping out as "3 - 8": a run boundary is not a word boundary,
+  only whitespace is. The fill is greedy and merges a word into the line's last run when the emphasis matches, so a line is
+  drawn as few pieces as possible, and a value split across the wrap keeps its emphasis on both halves. The measure is passed
+  in as a callback (the caller's own font at its own scale), so the wrap stays free of the draw; `measure_with` is the ONE
+  copy of the adapter that the book row tooltip and the status tooltip each used to build on their own.

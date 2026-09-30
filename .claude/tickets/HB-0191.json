@@ -1,0 +1,27 @@
+{
+  "id": "HB-0191",
+  "summary": "client.json section save and enum<->name tables repeated across game/graphics/sound settings",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "client",
+    "cleanup"
+  ],
+  "author": "client",
+  "created": "2026-09-30T17:33:56Z",
+  "updated": "2026-09-30T17:33:56Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/game_settings.cpp",
+      "src/client/graphics_settings.cpp",
+      "src/client/sound_settings.cpp"
+    ],
+    "tickets": [
+      "HB-0168"
+    ]
+  },
+  "body": "Found during coding-standards wave 3 (w3c3, HB-0168). The three client.json section loaders repeat the same code (as of 2026-09-30):\n\n- The read-modify-write save (open the file, parse with comments allowed, replace a corrupt file with an empty object, set one section, dump) appears three times: `save_game_settings` (`src/client/game_settings.cpp`), `save_graphics_settings` (`src/client/graphics_settings.cpp`) and `save_sound_settings` (`src/client/sound_settings.cpp`).\n- Each enum that travels as a string has a hand-written `parse_*` / `*_name` pair spelling every name twice (game_settings.cpp: stat_value_format, exp_value_format, fps_display, ground_names_mode; graphics_settings.cpp: window_mode, aspect_mode, shadow_mode), so a new value can be added to one half and not the other.\n- `nlohmann::json::parse(..., nullptr, true, true)` passes two bare booleans (allow_exceptions, ignore_comments) in all three files and in emoji_store.cpp / item_catalog.cpp.\n\nNot done in w3c3 because it adds a shared helper file (vcxproj + filters) and restructures three loaders, beyond a standards sweep.\n\nDone when: one helper owns the client.json section read-modify-write, each enum's names live in one table used by both directions, and the parse flags are named.\n"
+}

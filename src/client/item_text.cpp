@@ -15,6 +15,8 @@ namespace hb::client::item_text
 	namespace
 	{
 
+		constexpr int digits_per_group = 3; // thousands separators
+
 		// lang.json id -> string; the translated value for the id
 		std::string localized(std::string_view id)
 		{
@@ -30,10 +32,7 @@ namespace hb::client::item_text
 			}
 		}
 
-		// The trigger prefix for an effect line ("On use", "On hit", ...): a label for the shared effect_trigger enum
-		// code, looked up from lang.json. Because the trigger is a SHARED enum (shared/game/item.h) the client owns its
-		// label, exactly like the item.type.* / item.material.* codes - this is client UI chrome, not the server's
-		// effect description. `none` / unknown returns "".
+		// "On use", ...: a shared enum's label, so the client owns it like item.type.*; "" for none / unknown
 		std::string effect_trigger_label(int effect_type)
 		{
 			switch (static_cast<hb::shared::game::effect_trigger>(effect_type))
@@ -160,10 +159,7 @@ namespace hb::client::item_text
 	std::string effect_use_line(int effect_type, std::string_view effect_name,
 	                            std::string_view localized_description, int value1, int value2)
 	{
-		// "<trigger>: <description>". The TRIGGER label is the client's (a shared effect_trigger enum code, like
-		// item.type.*). The DESCRIPTION is server-authored: when the cache has delivered the effect's localized
-		// template (key 'effect.<name>.description', with {v1}/{v2}) we inject its two values; otherwise we show
-		// the effect's RAW internal name until the cache lands. No effect -> "".
+		// the cached 'effect.<name>.description' template with {v1}/{v2} injected, else the RAW internal name
 		if (effect_name.empty())
 		{
 			return {};
@@ -198,7 +194,7 @@ namespace hb::client::item_text
 		int seen = 0;
 		for (auto it = digits.rbegin(); it != digits.rend(); ++it)
 		{
-			if (seen != 0 && seen % 3 == 0)
+			if (seen != 0 && seen % digits_per_group == 0)
 			{
 				out.push_back(',');
 			}

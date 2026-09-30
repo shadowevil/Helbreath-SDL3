@@ -12,8 +12,8 @@ namespace hb::client
 
 	struct screen_context;
 
-	// The Level-Up window (from the Character sheet): stage point spends locally, then Apply sends the batch; the
-	// server's authoritative stats come back through set_state. No respec: - only unwinds points staged here.
+	// The Level-Up window: points stage locally, Apply sends the batch, set_state brings the server's answer back
+	// (see .claude/design/decisions/progression-and-stats.md)
 	class stat_allocate_dialog : public closable_dialog
 	{
 	public:

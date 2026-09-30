@@ -30,6 +30,7 @@ namespace hb::client
 		m_centred_on_open = false; // auto-centre the camera on the player on the first render with a live tile
 	}
 
+	// (see .claude/design/decisions/art-derivations.md)
 	rect bigmap_dialog::open_area_rect(screen_context& ctx) const
 	{
 		const hb::shared::sprite_sheet::sprite_frame panel =

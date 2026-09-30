@@ -16,9 +16,7 @@ namespace hb::client
 		percentage,  // "70%"      - current as a percent of maximum
 	};
 
-	// How the HUD experience-bar value text reads when shown (the format dropdown beside the show-exp toggle).
-	// Drawn centered over the exp bar (unlike the right-aligned HP/MP value). "next" is the experience the next
-	// level requires; "current" is the experience earned into the current level.
+	// How the HUD experience-bar value text reads when shown (drawn centered over the exp bar).
 	enum class exp_value_format : std::uint8_t
 	{
 		percentage,   // "42%"           - progress into the current level as a percent
@@ -59,21 +57,17 @@ namespace hb::client
 		       mode == fps_display::average_low || mode == fps_display::low;
 	}
 
-	// minimap LOD modes as an int (mirrors minimap_zoom in minimap.h): 0 full-out, 1 mid, 2 zoomed-in. Stored
-	// as an int here so this lightweight settings struct does not pull in the minimap (renderer) headers.
-	constexpr int default_minimap_zoom = 1; // minimap_zoom::mid
+	// minimap_zoom::mid as an int, so this struct does not pull in the minimap's renderer headers
+	constexpr int default_minimap_zoom = 1;
 
-	// How the Alt key reveals ground-item name labels: hold to show them only while held, or toggle on/off with
-	// each press (the Settings Game-tab dropdown picks between them).
+	// How the Alt key reveals ground-item name labels (the Settings Game-tab dropdown).
 	enum class ground_names_mode : std::uint8_t
 	{
 		hold,   // labels show only while Alt is held
 		toggle, // each Alt press flips the labels on/off
 	};
 
-	// Player-facing gameplay/UI preferences, the non-graphics counterpart to graphics_settings. Persisted to
-	// the "game" section of client.json (graphics owns the "graphics" section); a missing section falls back
-	// to these defaults. Read by the in-game HUD and the FPS counter; written by the settings dialog.
+	// Gameplay/UI preferences: the "game" section of client.json; a missing section means these defaults.
 	struct game_settings
 	{
 		// HUD vital-bar value text: whether the HP/MP bars show their numeric value, and in which format.
@@ -84,38 +78,27 @@ namespace hb::client
 		exp_value_format exp_format = exp_value_format::percentage;
 		// FPS read-out: which of the three lines (current / average / 1% low) the on-screen counter shows.
 		fps_display fps = fps_display::none;
-		// the corner minimap widget: shown when on AND the current map actually has minimap data. Toggled from the
-		// Game tab and by Ctrl+M.
+		// the corner minimap, shown when on AND the map has minimap data (Game tab, Ctrl+M)
 		bool show_minimap = true;
 		// how the Alt key reveals ground-item name labels (hold while pressed, or toggle on each press).
 		ground_names_mode ground_names = ground_names_mode::hold;
-		// whether to show a confirmation before dropping an item on the ground (the "Don't warn me before
-		// dropping items" Game-tab toggle stores its INVERSE: checked = warn_before_dropping false).
+		// confirm before dropping an item; the Game-tab "Don't warn me" box stores its inverse
 		bool warn_before_dropping = true;
-		// whether the shop's sell confirmation is skipped ("Skip this dialog" ticked on a sell confirm);
-		// persisted like the drop warning so the choice survives the session.
+		// "Skip this dialog" ticked on a shop sell confirm
 		bool shop_skip_sell_confirm = false;
-		// whether the chat log offers its bottom-right resize grip; off locks the log at its current size
-		// rather than snapping back to default (.claude/design/plans/completed/chat_system.md).
+		// the chat log's resize grip; off locks the current size (plans/completed/chat_system.md)
 		bool chat_resizable = true;
-		// The chat log's size in logical px, as the grip left it. 0 = never set (chat_overlay.h owns the
-		// default and bounds, and clamps this on load). Written when a resize drag ends, independent of
-		// chat_resizable above (turning resizing off still keeps the stored size at boot).
+		// the chat log's size in logical px as the grip left it; 0 = never set (chat_overlay.h clamps it)
 		int chat_log_width = 0;
 		int chat_log_height = 0;
-		// Safe attack mode, the Ctrl+A latch: true protects allies and the caster from your own area spells
-		// (.claude/design/plans/spells.md 4.58). Lives here (not in in_game_screen) so it survives a login;
-		// default false (see decisions/creatures-and-npcs/combat-ui-and-controls.md for the persistence history).
+		// the Ctrl+A latch sparing allies and the caster from your area spells (spells.md 4.58; see
+		// decisions/creatures-and-npcs/combat-ui-and-controls.md)
 		bool safe_attack = false;
 
-		// Studying with a teacher (.claude/design/plans/completed/magic-shop.md sect. 5c.1, PM amendment
-		// 2026-09-15): auto-advance to the next learnable circle when the current one runs out, reusing
-		// begin_study's opening scan. Session toggle in the study dialog's footer; default on.
+		// study auto-advances to the next learnable circle when one runs out (plans/completed/magic-shop.md 5c.1)
 		bool spell_study_auto_advance = true;
 
-		// --- dev-only (DEF_CLAUDE_TESTING) view-state, session-only (never persisted to client.json) ---
-		// The Settings Debug tab and the keyboard shortcuts both drive these; the in-game screen reads them
-		// each frame and applies the effects, so the tab and the keys stay a single source of truth.
+		// --- dev-only view-state, never persisted: the Debug tab and the keys both drive these ---
 		bool debug_perf = false;     // the on-screen performance overlay (draw cost + tile count)
 		bool debug_grid = false;     // the tile-boundary lattice (key g)
 		bool debug_path = false;     // the planned-path overlay (key p)
@@ -127,35 +110,25 @@ namespace hb::client
 		int debug_minimap_zoom = default_minimap_zoom; // minimap LOD mode (keys +/- and the wheel)
 		// the in-world light diagnostics: the ray toward the sun, its ground marker, and the text read-out
 		bool debug_light_overlay = false;
-		// shows the depth stamp over the world (red = tile row, green = column) so a wrong row is visible
-		// directly instead of only as lighting that looks subtly wrong
+		// the depth stamp over the world (red = tile row, green = column)
 		bool debug_depth_overlay = false;
-		// A/B gate for depth-aware light (default on, the shipping behaviour); off washes every light the
-		// pre-depth-compare way in the same frame. A request, not a guarantee: in_game_screen ands this with
-		// renderer::depth_lit_available() (see decisions/shadows/world-light.md for why an in-frame flip).
+		// A/B for depth-aware light, ANDed with renderer::depth_lit_available() (decisions/shadows/world-light.md)
 		bool debug_depth_lit = true;
-		// A/B for the over-expose layer (default on). Gates three features together (light shafts, every
-		// effect/spell core tier, channel cores), not just the buffer (see decisions/shadows/world-light.md).
+		// A/B for the over-expose layer and everything drawn into it (decisions/shadows/world-light.md)
 		bool debug_overexpose = true;
-		// A/B for cloud occlusion (default on): compares the shadow-mask multiply operator against the old
-		// alpha-blended shade (see decisions/shadows/sky-and-weather.md for what each leaves under a cloud).
+		// A/B for cloud occlusion: multiply vs the old alpha shade (decisions/shadows/sky-and-weather.md)
 		bool debug_cloud_occlusion = true;
-		// A/B gate for the lighting rework's ambient model (.claude/design/decisions/shadows/ambient-layer.md);
-		// compiled into release builds like the rest of this block, only the Debug-tab row and render branch
-		// are gated. Nothing reads this yet - it lands ahead of the change it will flip.
+		// A/B for the ambient model (decisions/shadows/ambient-layer.md); nothing reads it yet
 		bool debug_legacy_ambient = false;
 
 		// the run latch (Ctrl+R): walk vs run when no shift is held. Gameplay state, session-only.
 		bool run_toggle = false;
 	};
 
-	// Loads the "game" section from config_path (client.json). Never throws: a parse failure logs and falls
-	// back to defaults. Does not provision the file (graphics owns first-run creation).
+	// Never throws: a parse failure logs and returns defaults. Graphics owns first-run file creation.
 	[[nodiscard]] game_settings load_game_settings(const std::filesystem::path& config_path);
 
-	// Writes the settings into the "game" section of config_path, preserving every other section (the
-	// "graphics" block) via read-modify-write. Returns false on failure (logged). Only the persisted
-	// preferences are written; the session-only dev view-state above is never saved.
+	// Read-modify-write of the "game" section only; false on failure (logged). Dev view-state is never saved.
 	bool save_game_settings(const game_settings& settings, const std::filesystem::path& config_path);
 
 } // namespace hb::client

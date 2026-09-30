@@ -139,7 +139,7 @@ namespace hb::client
 		static constexpr std::string_view portraits_group = "sprites/npc_portraits";
 		// must match npc_portraits.json "bake_density", so a frame's footprint is recovered as atlas / density
 		static constexpr float portrait_bake_density = 2.0f;
-		static constexpr int content_pad = 5; // air past the content_box border slice (npc-dialogue.md sect. 2a)
+		static constexpr int content_pad = 5; // air past the content_box border slice (coding_standards/ui-kit.md)
 		static constexpr int portrait_frame_px = 2; // the bronze portrait frame's thickness
 		static constexpr int frame_line_px = 1;     // the frame's bronze edge lines
 
@@ -153,7 +153,7 @@ namespace hb::client
 		static constexpr int bar_role_gap = 10;            // gap between the name and the role text on the shared line
 		static constexpr int bar_role_baseline_nudge = 4;  // the smaller role font sits this far below the name's top
 
-		// typewriter beat (npc-dialogue.md sect. 9b): a silent hold, a quick reveal, a deliberately slow caret blink
+		// typewriter beat: a silent hold, a quick reveal, a slow caret (see .claude/design/decisions/npc-dialogue.md)
 		static constexpr double typewriter_hold_seconds = 0.5;
 		static constexpr double typewriter_chars_per_second = 60.0;
 		static constexpr int caret_blink_ms = 1000;

@@ -50,7 +50,7 @@ namespace hb::client
 
 	std::filesystem::path content_cache::path_of(net::cache_resource resource) const
 	{
-		return m_directory / (file_id(resource) + ".bin");
+		return m_directory / (file_id(resource) + std::string(cache_file_extension));
 	}
 
 	bool content_cache::is_localized(net::cache_resource resource)
@@ -82,12 +82,12 @@ namespace hb::client
 
 	std::string content_cache::file_id(net::cache_resource resource)
 	{
-		const std::string seed = "hb.cache.resource.v1." + std::to_string(static_cast<std::uint16_t>(resource));
+		const std::string seed = std::string(file_id_seed) + std::to_string(static_cast<std::uint16_t>(resource));
 		const std::uint64_t a = hb::shared::util::fnv1a_64(seed);
-		const std::uint64_t b = hb::shared::util::fnv1a_64(seed + ".salt");
-		return std::format("{:08x}-{:04x}-{:04x}-{:04x}-{:012x}", static_cast<std::uint32_t>(a >> 32),
-		                   static_cast<std::uint16_t>(a >> 16), static_cast<std::uint16_t>(a),
-		                   static_cast<std::uint16_t>(b >> 48), b & 0xffffffffffffULL);
+		const std::uint64_t b = hb::shared::util::fnv1a_64(seed + std::string(file_id_salt));
+		return std::format("{:08x}-{:04x}-{:04x}-{:04x}-{:012x}", static_cast<std::uint32_t>(a >> guid_first_shift),
+		                   static_cast<std::uint16_t>(a >> guid_second_shift), static_cast<std::uint16_t>(a),
+		                   static_cast<std::uint16_t>(b >> guid_fourth_shift), b & guid_last_mask);
 	}
 
 	std::optional<std::vector<std::uint8_t>> content_cache::read_file(const std::filesystem::path& path)
@@ -108,8 +108,7 @@ namespace hb::client
 			return false;
 		}
 		stream.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-		// force the close-time flush NOW, so a disk-full/quota failure is observed here (good() below) rather
-		// than masked in the destructor after we have already returned success
+		// flush now, so a disk-full failure shows in good() rather than being masked in the destructor
 		stream.flush();
 		return stream.good();
 	}
@@ -242,8 +241,7 @@ namespace hb::client
 			}
 		}
 
-		// the spell definitions, keyed by world.db spell id (every spell message on the wire carries the id and
-		// nothing else, so the book row, the tooltip numbers and the display_id the visuals play resolve here)
+		// the spell definitions, keyed by world.db spell id (the wire carries the id and nothing else)
 		m_spells.clear();
 		const auto spells = m_blobs.find(net::cache_resource::spells);
 		if (spells != m_blobs.end())
@@ -255,9 +253,7 @@ namespace hb::client
 			}
 		}
 
-		// the status catalog, keyed by world.db status_effects id. entity_status_effects carries nothing but
-		// that integer, so without this table the client cannot name a status, tint an icon or draw an aura -
-		// it is the resolution table and the only reason the aura draw can exist (.claude/design/plans/spells.md 4.39).
+		// the status catalog, keyed by world.db status_effects id: the only way to name, tint or aura a status (4.39)
 		m_status_effects.clear();
 		const auto statuses = m_blobs.find(net::cache_resource::status_effects);
 		if (statuses != m_blobs.end())
@@ -269,9 +265,7 @@ namespace hb::client
 			}
 		}
 
-		// the NPC dialogue views: offerings fanned out under their creature id, greetings/nodes by id, choices
-		// under their node id. The blob rows arrive sorted by id; offerings/choices re-sort by their authored
-		// sort_order so the render order is the authoring order, not the id order.
+		// the NPC dialogue views; offerings and choices re-sort from id order to their authored sort_order
 		m_npc_offerings.clear();
 		m_npc_greeting_by_id.clear();
 		m_talk_nodes.clear();
@@ -305,8 +299,7 @@ namespace hb::client
 			{
 				std::sort(choices.begin(), choices.end(), by_sort_order<net::npc_talk_choice_row>);
 			}
-			// the phase-verification breadcrumb: confirms the client PARSED the dialogue structure (not just
-			// stored its bytes) every time the derived views rebuild (startup load, handshake refresh, push).
+			// confirms the dialogue structure was parsed, not just stored, on every rebuild
 			hb::log::info("cache: npc dialogue parsed ({} offering(s), {} greeting(s), {} node(s), {} choice(s))",
 			              parsed.offerings.size(), parsed.greetings.size(), parsed.nodes.size(),
 			              parsed.choices.size());
@@ -340,9 +333,7 @@ namespace hb::client
 
 	bool content_cache::has_status_named(std::string_view internal_name) const
 	{
-		// A LINEAR SCAN, on purpose. The table is the whole status catalogue - seventeen rows today - and this
-		// runs once per cache rebuild, not per frame, so a second index keyed by name would be a permanently
-		// carried map to save a few dozen comparisons a session. See the header for what this is for.
+		// a linear scan on purpose: a handful of rows, once per rebuild, not worth a second index
 		return std::any_of(m_status_effects.begin(), m_status_effects.end(),
 		                   [internal_name](const auto& entry)
 		                   { return entry.second.internal_name == internal_name; });

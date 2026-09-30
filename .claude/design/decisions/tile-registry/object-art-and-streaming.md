@@ -97,3 +97,15 @@ the server.
 **Remaining (refinements, not blocking):** a server-side spatial bucket index (the AOI query is a
 linear scan for now); full Y-sort of objects against all entities (currently a player-row split);
 per-pak colorkey tuning for a few solid decals; animated/additive objects (deferred from v1).
+
+**Adding object art safely (filed 2026-09-30, wave 3 batch w3c3; from `src/client/object_display_ids.h`).** An object
+`display_id` is DERIVED BY ARITHMETIC from the cell its art was baked into (`object_sheet_cell_of`), not stored in any table,
+and the build-time tool that minted these ids (`assetc objreg`, above) is no longer in the tree, so nothing else in tracked
+source says what an id draws; `object_display_ids.h` is the durable record of the named ones and a name is added there when
+art is. **Append to the END of the LAST object sheet only.** Inserting earlier silently renumbers every later object, and
+`world.db` holds about 50,794 `gameobjects` rows that reference these ids by number; the arithmetic also assumes every
+earlier sheet is exactly full, so measure the frame counts before appending (1030 was the last id in use before the
+mailboxes: sheets 00-03 hold 256 each, 04 holds 6, then two mailbox frames took 1031 and 1032 - `art-derivations.md`). The
+per-id shadow and tree tables are generated from the data (`src/tools/scripts/gen_object_shadow_table.ps1`,
+`gen_object_tree_table.ps1`) and are sized to the last id they were generated for; an id past them takes the defaults.
+

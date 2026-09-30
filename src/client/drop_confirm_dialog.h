@@ -10,8 +10,8 @@ namespace hb::client
 
 	struct screen_context;
 
-	// The modal "drop this item?" confirm: message, "Don't ask again" checkbox, Drop / Cancel (the only way out).
-	// The outcome goes to the callback the in-game screen wires; the message is set after the dialog opens.
+	// The modal "drop this item?" confirm: message, "Don't ask again" checkbox, Drop / Cancel (the only way out),
+	// reporting to the in-game screen's callback (see .claude/design/decisions/dialog-base-and-routing.md)
 	class drop_confirm_dialog : public notification_dialog
 	{
 	public:

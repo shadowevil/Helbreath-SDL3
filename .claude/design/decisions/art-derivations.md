@@ -60,6 +60,14 @@ of column `-pivot_x`), so a placed mailbox hinges its shadow on the post. Two te
 rows on `default` at (132,38) / (136,38) were used to eyeball the art on 2026-09-08 and removed the
 same day.
 
+The display ids are past the two GENERATED per-id tables (`object_shadow_table.h`, `object_tree_table.h`, each sized 1031
+for ids 0..1030), so the mailboxes fall to the defaults, which are all correct for a post-mounted box: casts a shadow, is
+not a tree, and has no `light_emitters.json` entry (opt-in, so no entry means no light). If either table is regenerated it
+should grow to 1033 to cover the two ids explicitly. The cells the ids resolve to are restated as named constants with
+`static_assert`s (`object_sheet_cell_of` is not `constexpr`, so they restate its arithmetic rather than call it) so that a
+change to the baked sheet stride breaks the build THERE instead of silently re-pointing the art at some other object.
+(How to add object art safely: `tile-registry/object-art-and-streaming.md`.)
+
 ## hair tints (`client/appearance_colors.h`, `hair_tints`)
 
 The 1999 client tinted a green-toned base with signed additive shifts (`_GetHairColorRGB`, 5-bit add
@@ -75,3 +83,20 @@ The `bigmap.png` chrome is a 516 x 516 source-pixel frame. Its transparent inter
 438 x 438 at (40, 40), verified by a centre flood-fill. The dialog stores those source numbers and scales them to
 logical px at runtime by the panel sprite's baked `logical_width() / 516`. (Why it is re-derived every frame and how the
 feather overlay covers its edge: `map-windows.md`.)
+
+## skin and underwear tints (`client/appearance_colors.h`, `skin_tints`, `underwear_tints_*`)
+
+Both are multiply tints over a neutral base, applied at render time (appearance is data, never baked; the arrays are sized
+by the shared appearance counts so a value added without a tint is a compile error). **Skin**: the per-channel ratios
+measured between the `Wm`, `Ym` and `Bm` paks, which are frame-identical recolours of one body (June 2026 analysis), applied
+over the white-skin art. **Underwear**: the original's eight baked styles are exact single-hue brightness ramps (standard
+deviation 0.00), so each tint is the measured ratio times the recipe's `grayscale_base` reference and reproduces its ramp.
+Hair is the exception: additive in 1999 and matched by intent, see above.
+
+## the UI widget bake density (`client/asset_ids.h`, `ui_widgets::bake_density`)
+
+Every UI sprite is baked `bake_density` (2.0) times denser than its logical on-screen footprint and drawn at
+`atlas / bake_density`. The archive stays resolution-agnostic (the original byte layout); the constant, matching the recipe's
+top-level `bake_density`, is the client's half of that contract and the one place the 640x480 mapping lives. Art whose
+source is not that dense bakes UPSCALED (soft), which is a deliberate flag for what to redraw at a higher resolution, not a
+fault to hide.

@@ -111,6 +111,21 @@ _Size assessment (2026-09-29, documentation_standards sect. 1): KEPT WHOLE for n
   its emoji go together. The scaled draw makes text, emoji and the pen between them all ride the scale, so a mixed
   line stays one line; a say bubble belongs to a character and shrinks with its speaker when the camera zooms out.
 
+## the emoji data set (`emoji_store`; filed 2026-09-30, wave 3 batch w3c3)
+
+- **The set is DATA and codepoints are never characters.** `data/emoji.json` (in `general.hba`) is a flat map of
+  `:shortcode:` to a hex codepoint string, the one source for the atlas bake and for chat substitution, so no non-ASCII
+  appears in source or data. The face, the licensing and the bake-cap reasoning are `plans/completed/chat_system.md`
+  "emoji". The hex parse is hand-rolled, not `std::stoi`: it must never throw, and a stray `0x` prefix or trailing text is a
+  rejection, not a silent partial parse (upper and lower case are both accepted; only the authored style is fixed).
+- **The bake list is deduplicated (two shortcodes may share a glyph) and sorted (the sparse face constructor wants it
+  sorted), and the cap is applied AFTER the sort**, so the kept set stays stable across a reordering of the data file
+  instead of depending on authoring order. The cap, `max_baked_emoji` = 256, exists because the full colour face (1463
+  emoji) would need a texture in the tens of megabytes; 256 is far above any plausible authored set.
+- **A bad entry costs one emoji, never the set**: a malformed entry is skipped with a warning (one bad line must not cost
+  the player every other emoji), a missing file leaves the store empty and the client boots with no emoji, and a reload
+  replaces the whole set. An EMPTY bake list must be checked by the caller, since the sparse constructor throws on one.
+
 ## `font_cache`: sizes on demand, faces pinned, six faces
 
 - **Six shipped faces** (`font_face_count = 6`): the body face and its bold companion, the monochrome UI icon face,

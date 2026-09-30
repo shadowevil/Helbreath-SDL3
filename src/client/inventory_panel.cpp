@@ -28,6 +28,7 @@ namespace hb::client
 	}
 
 	// the LOOK is tooltip_style.h's, shared with the spell book (plans/spells.md 4.28); only the item's rows live here
+	// (see .claude/design/decisions/dialog-base-and-routing.md)
 	void inventory_panel::render_item_tooltip(renderer& target, screen_context& ctx, const panel_item& item)
 	{
 		const float overlay_scale = target.active_ui_scale();

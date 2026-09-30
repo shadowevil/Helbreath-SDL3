@@ -2,7 +2,7 @@
 
 _Part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`.
 Rationale moved out of `src/client/dialog.cpp` / `dialog.h` comments by the 2026-09-30 wave 3 sweep (batch w3c1,
-HB-0168). What the base IS (registry, drag broker, capability sub-bases, `dialog_id`) is
+HB-0168; 2026-09-30 batch w3c3 added the `content_box` compositing section and the tooltip enlargement bullet). What the base IS (registry, drag broker, capability sub-bases, `dialog_id`) is
 [`ui-window-system.md`](ui-window-system.md); the settings-page press gating is there too. This file is the WHY behind
 the base's behaviour._
 
@@ -69,6 +69,53 @@ The action bar and its floor are in `in-game-screen.md` (hit-test order follows 
   the bottom tabs it overlaps. A window with its own background draws no content-box X. (`dialog.cpp`.)
 - **A countdown line is ONE substituted `lang.json` entry with a `{}` placeholder**, not a concatenation, so a
   translation can put the number wherever its grammar does (the keep-or-revert confirm). (`dialog.cpp`.)
+
+## the kit's drawing primitives (`content_box`; filed 2026-09-30, wave 3 batch w3c3)
+
+_The kit composes chrome from PRE-BAKED slice frames and derives every measurement from their own sizes; slicing is
+never done client-side (`.claude/docs/coding_standards/ui-kit.md` sect. 14). What follows is why the compositing is
+shaped as it is._
+
+- **Tiled bands are drawn UNDER what covers them, and tiled at native scale, never stretched.** The middle of a 3-slice
+  is tiled FIRST, extended 1 px under each cap's inner edge, and the opaque caps go on top; a 9-slice draws outward-in
+  (centre, then edges, then corners) with each band extended one px under the piece that covers it
+  (`slice_underlap`). A sub-pixel snap at a join otherwise leaves a hairline the backdrop shows through. The panel's
+  dark interior fill extends slightly under the border for the same reason (`fill_overlap`), and the header's parchment
+  middle repeats at native scale instead of being smeared.
+- **The header label plate is the HD 9-slice (`lbl_*`), which replaced the legacy 3-slice `cb_label_*`.** The 9-slice
+  stretches its 1 px centre across the plate (the parchment) and tiles the decorative border on top, so the bottom edge
+  stays seated at any UI scale; the legacy caps were drawn at a fixed native height that no longer matched the plate and
+  left the bottom border misaligned at fractional scales. **The parchment backs the plate inset 1 px**
+  (`label_fill_inset`): behind the border's opaque body but NOT behind its 1 px anti-aliased outer rim, because filling
+  the whole plate put bright parchment behind the rim, which read as a light sliver against the darker scene (worst on
+  the right, at fractional scales). With the inset the rim anti-aliases against the scene, as intended.
+- **The title helpers recompute the plate's floor instead of taking it as an argument.** `draw_content_box_title` derives
+  the same `content_box_title_plate_width` that `draw_content_box` was handed, so the plate and the text agree by
+  construction rather than by a caller remembering to pass it twice; a caller that set no floor keeps the narrow plate
+  and, both being centred, the title lands where it always did. The plate's stretch leaves the header's own end caps
+  clear (they are what make the header read as one) and never clamps BELOW the plate the box would have drawn anyway, so a
+  box that asked for no floor is bit-for-bit unchanged. `content_box_title_panel_width` is the inverse: the panel width
+  that gets the whole plate AND a header that still reads as one. A title too long even for the stretched plate SHRINKS,
+  the same last resort the ornate header takes; the alternative is ink running off the parchment, where the dark title
+  colour vanishes into the header bar and reads as a clipped word. A shrunk title is post-scaled (density times shrink),
+  a density no pinned face is baked at, so the draw atlas is resolved at that density rather than reusing the measure
+  atlas (which would nearest-sample it).
+- **The ornate (type-1) header's title centres in its writable parchment band, not the frame.** The frame is gold
+  scrollwork over a beige band: rows about 24..82 of the 131 px-tall baked frame, starting about 174/188 across each
+  scrollwork cap (source 188x131; the fractions are in `content_box.cpp`). Centring on the full frame sat too low, and the
+  title shrinks to the band's width so it cannot run into the caps. The two 132 px ends blit 1:1 and only the thin
+  parchment strip stretches between them, which is why the ornate header contracts down to about a 264 px-wide panel and
+  no further.
+- **The hint marker is a real glyph, TOP-aligned after its label.** It is `ui_icons::info` from the icon face rather than
+  hand-drawn primitives, so it stays legible at any UI scale; it rides the label's cap height like a superscript
+  annotation on the word (a centred glyph reads as a second, smaller word), with a deliberately tight gap so it reads as
+  attached rather than as a separate item in the row. The width it takes after a label is exposed so a row can reserve the
+  space and size its hover rect before drawing.
+- **The hover-hint tooltip prefers below-right of the cursor and flips to the other side when that would leave the
+  view**, so a hint on the bottom or right row is still readable. The flip test and the clamp both run against the room
+  the box really has, which under a scale-about-the-cursor scope is the pre-image of the view (`cursor_overlay_bounds`,
+  below), so it flips exactly where it would leave the screen and then sits flush against the real edge instead of
+  floating in from it.
 
 ## seating, fitting and tiers: the small fixed windows
 
@@ -155,6 +202,19 @@ _From the 2026-09-30 wave 3 sweep of `drop_confirm_dialog`, `quantity_dialog`, `
 - **A tooltip clamps to the PRE-IMAGE of the view under the active scope** (`cursor_overlay_bounds`), not to the view
   itself. The overlay draws scaled about the cursor, so clamping to the raw view stops the box (1 - scale) x (its
   distance from the cursor) short of the real screen edge. (`inventory_panel::draw_item_tooltip`.)
+- **The tooltip is enlarged as a WHOLE, by one factor** (`tooltip_style::readability_scale`, 1.25: the original metrics
+  were hard to read at 100% UI scale). Every metric that defines the content box moves together, the text post-scales AND
+  the paddings, gaps and column widths, because scaling only the text would leave the description wrapping in an unchanged
+  column and make the tooltip taller and narrower rather than more readable. The integer metrics are enlarged at compile
+  time (every result is a constant, and the base value each came from stays readable in the source). **Two survive
+  un-enlarged, on purpose**: `cursor_offset`, because it is the clearance the CURSOR needs, not a property of the tooltip
+  (growing it would push the box from the pointer for nothing and clamp it against the view edge sooner), and
+  `corner_radius`, because the radius is chrome, so moving it changes the LOOK rather than the size (it is the same 4 the
+  settings hint rounds its identical backing by). The text atlases are bound in TWO passes, the first baking anything
+  missing, so the second is all hits and no lookup can evict a reference already handed out (`font_cache.h`), and a
+  row's display width and height come from shared helpers so the measure pass and the draw pass cannot round
+  differently: the measure decides the box, the draw fills it. The item and spell scales differ deliberately
+  (`plans/spells.md` 4.28).
 
 ## the agent-bridge widget report from a window
 

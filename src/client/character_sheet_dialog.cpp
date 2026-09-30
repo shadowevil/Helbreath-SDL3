@@ -50,6 +50,7 @@ namespace hb::client
 		}
 	}
 
+	// (see .claude/design/decisions/character-window-and-equip.md)
 	character_sheet_dialog::combat_derived character_sheet_dialog::compute_combat(const sheet_stats& s,
 	                                                                              std::span<const panel_item> items)
 	{
@@ -281,7 +282,7 @@ namespace hb::client
 	{
 		// the front-most worn piece whose OPAQUE on-doll art is under the point (a box test let the cape's
 		// cutout swallow clicks meant for the armour showing through it)
-		m_equip_masks.ensure_loaded(ctx.archives, "sprites/item_atlases", item_catalog::equip_atlas_sprite);
+		m_equip_masks.ensure_loaded(ctx.archives, item_catalog::item_atlas_group, item_catalog::equip_atlas_sprite);
 		const int sex = m_look.sex % game::appearance_sex_count;
 		std::uint64_t hit = 0;
 		int best_order = -1;
@@ -323,6 +324,7 @@ namespace hb::client
 		return doll_item_at(local_x, local_y, ctx);
 	}
 
+	// (see .claude/design/decisions/character-window-and-equip.md)
 	void character_sheet_dialog::begin_equip_drag(std::uint64_t guid, screen_context& ctx)
 	{
 		const panel_item* worn = nullptr;

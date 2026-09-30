@@ -16,13 +16,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <utility>
 
 namespace hb::client
 {
 
-	// The joined text of a message, for the agent journal only - a message is drawn row by row, so the
-	// line it came from exists nowhere else once the wrap has run.
 #ifdef DEF_CLAUDE_TESTING
 	std::string say_bubbles::message_text(const std::vector<say_row>& rows)
 	{
@@ -39,7 +38,6 @@ namespace hb::client
 	}
 #endif
 
-	// See the declaration (say_bubbles.h) for the crispness rationale.
 	void say_bubbles::draw_bubble_chrome(renderer& target, const std::vector<say_row>& rows,
 	                                     float speaker_center_x, float text_top, float last_row_top,
 	                                     int line_height, float scale)
@@ -56,13 +54,11 @@ namespace hb::client
 		const float half_text = static_cast<float>(widest) * scale / 2.0f;
 		const float pad_x = static_cast<float>(tooltip_style::pad_x) * scale;
 		const float pad_y = static_cast<float>(tooltip_style::pad_y) * scale;
-		// both edges are rounded independently and the extents derived FROM them, so a plate cannot gain or
-		// lose a pixel of width as its speaker slides across the view
+		// both edges round independently, so a plate never gains or loses a pixel as its speaker moves
 		const int left = static_cast<int>(std::lround(speaker_center_x - half_text - pad_x));
 		const int right = static_cast<int>(std::lround(speaker_center_x + half_text + pad_x));
 		const int top = static_cast<int>(std::lround(text_top - pad_y));
-		// the last row's whole LINE BOX, not the row pitch: a descender hangs below the pitch and would
-		// otherwise sit on the border
+		// the last row's whole line box, not the pitch, so a descender clears the border
 		const int bottom = static_cast<int>(
 			std::lround(last_row_top + static_cast<float>(line_height) * scale + pad_y));
 		const rect plate{left, top, right - left, bottom - top};
@@ -77,10 +73,7 @@ namespace hb::client
 		const int radius = scaled_metric(tooltip_style::corner_radius);
 		const int tail_half = scaled_metric(say_bubble_tail_half_width);
 		const int tail_height = scaled_metric(say_bubble_tail_height);
-		// THE TAIL TRACKS THE SPEAKER, not the plate's centre. The two coincide today - nothing shifts the
-		// block sideways - and writing it this way is what keeps the tail pointing at the character rather
-		// than at the middle of the text if an edge clamp is ever added. Clamped inside the STRAIGHT part of
-		// the bottom edge so the mouth never opens into a rounded corner.
+		// the tail tracks the speaker, not the plate's centre, clamped to the straight part of the bottom edge
 		const int mouth_low = plate.x + radius + tail_half;
 		const int mouth_high = plate.x + plate.width - 1 - radius - tail_half;
 		const bool has_tail = mouth_low <= mouth_high;
@@ -94,9 +87,7 @@ namespace hb::client
 		}
 		const int tail_x =
 			std::clamp(static_cast<int>(std::lround(speaker_center_x)), mouth_low, mouth_high);
-		// the tail's INTERIOR and its two edges, as horizontal runs BELOW the plate - it never overlaps the
-		// body, so the translucent fill blends once rather than twice and the tail cannot read as a darker
-		// patch hanging off a lighter box
+		// the tail as runs below the plate, never overlapping it, so the translucent fill blends only once
 		const int tail_top = plate.y + plate.height;
 		for (int row = 0; row < tail_height; ++row)
 		{
@@ -112,8 +103,7 @@ namespace hb::client
 			target.fill_rect(rect{tail_x - half, y, 1, 1}, tooltip_style::border_color);
 			target.fill_rect(rect{tail_x + half, y, 1, 1}, tooltip_style::border_color);
 		}
-		// ...and the body's outline LAST, OPENED at the mouth so no line is drawn across where the tail joins
-		// it. That is the detail that makes the two read as one shape instead of a triangle stuck on a box.
+		// the outline last, opened at the mouth, so tail and plate read as one shape
 		stroke_rounded_rect_open_bottom(target, plate, radius, tail_x - tail_half, tail_x + tail_half,
 		                                tooltip_style::border_color);
 	}
@@ -129,19 +119,13 @@ namespace hb::client
 
 	font& say_bubbles::face_for(bool cast) const
 	{
-		// A cast takes black_chancery, the same calligraphic face the spell book puts every spell name in
-		// (.claude/design/plans/spells.md 4.26) - pinned at screen density, which is the bubbles' own density.
+		// a cast takes the spell book's calligraphic face (spells.md 4.26), pinned at screen density
 		return cast ? m_context.font_damage : m_context.font_label;
 	}
 
 	font& say_bubbles::draw_face_for(bool cast, float glyph_scale) const
 	{
-		// The same face at the same LOGICAL size, baked at the density the glyphs land on. Asking the cache
-		// rather than minifying the pinned atlas is the whole "native resolution" half of the world-text
-		// rule: the glyph boxes are rasterized at the size they occupy on screen instead of a nearest-sampled
-		// atlas dropping rows out of them at the far zoom. The camera zoom takes five discrete values and each
-		// channel folds in one constant text scale, so this mints at most five sizes per face and the cache's
-		// LRU carries them.
+		// rasterized at the size it lands on rather than minified; five zoom steps mint at most five sizes a face
 		const font& measured = face_for(cast);
 		return m_context.fonts.at(cast ? font_face::damage : font_face::body, measured.get_pixel_height(),
 		                          glyph_scale);
@@ -150,11 +134,9 @@ namespace hb::client
 	std::vector<say_row> say_bubbles::wrap_message(const std::string& text, bool cast) const
 	{
 		font& face = face_for(cast);
-		// The bubbles draw OUTSIDE every scale scope, so the pinned screen-density colour emoji binding is
-		// exactly the atlas they want - no per-scale resolve here, unlike the chat block.
+		// the bubbles draw outside every scale scope, so the pinned emoji binding is the right atlas
 		font& emoji_face = m_context.font_emoji;
-		// every width on this path goes through the emoji-aware measure, so a say line carrying a
-		// ":shortcode:" wraps and centres on the glyph it will DRAW as rather than on its stored bytes
+		// emoji-aware, so a ":shortcode:" wraps and centres on the glyph it draws as
 		std::vector<std::string> wrapped =
 			emoji_text::wrap_hanging(face, emoji_face, text, say_bubble_max_width, say_bubble_max_width);
 
@@ -173,10 +155,15 @@ namespace hb::client
 	// the per-speaker queue
 	//============================================================================
 
+	std::vector<say_bubbles::speaker>::iterator say_bubbles::find_speaker(std::uint32_t speaker_id)
+	{
+		return std::find_if(m_speakers.begin(), m_speakers.end(),
+		                    [speaker_id](const speaker& who) { return who.id == speaker_id; });
+	}
+
 	say_bubbles::speaker& say_bubbles::speaker_for(std::uint32_t speaker_id)
 	{
-		const auto found = std::find_if(m_speakers.begin(), m_speakers.end(),
-		                                [speaker_id](const speaker& who) { return who.id == speaker_id; });
+		const auto found = find_speaker(speaker_id);
 		if (found != m_speakers.end())
 		{
 			return *found;
@@ -213,8 +200,7 @@ namespace hb::client
 			return;
 		}
 		std::vector<say_row> rows = wrap_message(line.text, false);
-		// the wrap never returns an empty vector, so "nothing drawable" is a row set that is all empty
-		// (a line of whitespace); the server already refuses those, this is the belt on the braces
+		// all-empty rows (whitespace); the server refuses those already, this is the belt on the braces
 		const bool drawable = std::any_of(rows.begin(), rows.end(),
 		                                  [](const say_row& row) { return !row.text.empty(); });
 		if (!drawable)
@@ -227,10 +213,7 @@ namespace hb::client
 		who.queue.push_back(bubble_message{std::move(rows)});
 		if (who.queue.size() > say_bubble_queue_limit)
 		{
-			// The drop unit is a WHOLE MESSAGE, so nobody ever sees half a sentence - and that is also why
-			// the one being spoken is never the victim: cutting it away mid-flow is exactly the half
-			// sentence this rule exists to prevent. So the oldest message that has not started goes
-			// instead, which is the front only when nothing is being spoken at all.
+			// drop a whole message, the oldest not yet started, so the one being spoken is never cut
 			const std::size_t victim = who.queue.size() > 1 ? 1 : 0;
 			who.queue.erase(who.queue.begin() + static_cast<std::ptrdiff_t>(victim));
 #ifdef DEF_CLAUDE_TESTING
@@ -262,10 +245,7 @@ namespace hb::client
 		text += say_bubble_cast_suffix; // the `!` is the renderer's, never the stored name (4.11)
 
 		speaker& who = speaker_for(caster_id);
-		// THE CAST LINE HAS ITS OWN SLOT AND ITS OWN CLOCK - it neither queues behind speech nor clears it
-		// (say_bubbles.h, announce_cast). It cannot be made late by a queue it is not in, which is the whole
-		// of what the original's _RemoveChatMsgListByObjectID was protecting; and leaving the speech alone is
-		// what lets a bubble outrank it on screen instead of erasing it.
+		// its own slot and clock: never late behind speech, never clearing it
 		who.cast_rows = wrap_message(text, true);
 		who.cast_seconds_left = say_bubble_cast_seconds;
 
@@ -288,16 +268,13 @@ namespace hb::client
 		{
 			return;
 		}
-		const auto found = std::find_if(m_speakers.begin(), m_speakers.end(),
-		                                [caster_id](const speaker& who) { return who.id == caster_id; });
+		const auto found = find_speaker(caster_id);
 		if (found == m_speakers.end())
 		{
 			return; // this caster has nothing up: a cancel arriving after the line aged out is normal
 		}
 		speaker& who = *found;
-		// ONLY THE CAST SLOT. Speech is a separate line on a separate clock and was never interrupted by the
-		// announcement, so there is nothing to resume - a bubble that was riding above the cast line simply
-		// settles back to its own place on the next frame.
+		// only the cast slot: speech was never interrupted, so a bubble riding above just settles back
 		who.cast_rows.clear();
 		who.cast_seconds_left = 0.0;
 		if (who.queue.empty())
@@ -310,9 +287,7 @@ namespace hb::client
 	{
 		for (speaker& who : m_speakers)
 		{
-			// TWO INDEPENDENT CLOCKS over one head. A cast line is retired on its own, shorter one (2s against
-			// speech's 6s) and neither ages the other - which is what makes the pair legible: the announcement
-			// goes when the spell has landed, the sentence stays for as long as a sentence takes to read.
+			// two independent clocks over one head; neither ages the other
 			if (who.cast_seconds_left > 0.0)
 			{
 				who.cast_seconds_left -= step_seconds;
@@ -326,8 +301,7 @@ namespace hb::client
 				continue;
 			}
 			who.seconds_left -= step_seconds;
-			// a long frame can retire more than one message, so the overshoot is carried rather than
-			// dropped: what the spec fixes is the seconds a message costs, not when it starts
+			// a long frame can retire several messages; the overshoot carries, so each costs its full seconds
 			while (who.seconds_left <= 0.0 && !who.queue.empty())
 			{
 				who.queue.pop_front();
@@ -356,8 +330,7 @@ namespace hb::client
 		{
 			return;
 		}
-		// a degenerate scale would collapse the block onto one invisible row; the caller's zoom is clamped,
-		// this is the belt on the braces
+		// a degenerate scale would collapse the block; the caller's zoom is clamped, this is the belt on the braces
 		world_scale = std::max(world_scale, min_world_text_scale);
 		font& emoji_face = m_context.font_emoji; // pinned at screen density - the bubbles' own density
 		for (speaker& who : m_speakers)
@@ -373,8 +346,7 @@ namespace hb::client
 			const bool anchored = anchor(who.id, center_x, foot_y);
 			if (anchored != who.anchored)
 			{
-				// EDGE-TRIGGERED, never per frame: a bubble that stops drawing looks exactly like one that
-				// timed out, and only this says which it was. Reporting it costs one bool per speaker.
+				// edge-triggered: tells a lost anchor apart from a line that timed out
 				who.anchored = anchored;
 #ifdef DEF_CLAUDE_TESTING
 				journal_record(journal_channel::chat_message, "say_anchor", [&](journal_fields& fields)
@@ -388,15 +360,9 @@ namespace hb::client
 			{
 				continue; // the viewer does not know this entity: draw nothing (the line still ages)
 			}
-			// ONE HOME FOR AN OVERHEAD LINE - say_bubble_foot_offset - and whichever block is alone takes it.
-			// The lift is a WORLD distance, so it holds its place over the head at any zoom.
+			// one home over the head, a world distance; a lone block takes it
 			const float home_row_top = foot_y - static_cast<float>(say_bubble_foot_offset) * world_scale;
-			// WHEN BOTH ARE UP, THE BUBBLE YIELDS THE HOME AND RISES (say_bubbles.h, say_bubble_cast_yield_gap):
-			// the spell name keeps the spot clear of the caster's head and the bubble stacks above it. The rise
-			// is the cast row's own depth, the gap, and the bubble's OWN chrome depth - measured off the live
-			// faces rather than assumed, so a descender or a swapped face cannot push one block into the other.
-			// A multi-row bubble needs nothing extra here: it grows UPWARD from this point, which is away from
-			// the spell name, never back down onto it.
+			// with both up, the cast line keeps the home and the bubble rises above it by the measured depths
 			const float say_row_top =
 				has_say && has_cast
 					? home_row_top - block_depth_below(true, world_scale)
@@ -424,8 +390,7 @@ namespace hb::client
 		{
 			return line_box; // bare text: the row's own box is the whole of it
 		}
-		// the plate's bottom padding and the tail that hangs under it, in the same units draw_bubble_chrome
-		// lays them out in - so this cannot disagree with what is actually drawn
+		// the plate's bottom padding and the tail, in draw_bubble_chrome's own units
 		return line_box
 		       + static_cast<float>(tooltip_style::pad_y + say_bubble_tail_height) * glyph_scale;
 	}
@@ -439,24 +404,12 @@ namespace hb::client
 		{
 			return;
 		}
-		// THE BLOCK'S OWN DENSITY, one per channel on top of the world scale: speech takes
-		// say_bubble_text_scale (1.0 today - see the constant) and a CAST line takes
-		// say_bubble_cast_text_scale (0.75). Everything the block is made of reads this one number - the
-		// glyphs, the row pitch, the row widths, and the plate's padding, radius and tail - so the whole
-		// thing is a single uniform scale of the authored layout rather than text that has outgrown its
-		// own chrome.
+		// one density for the whole block (glyphs, pitch, widths, plate), so it scales uniformly
 		const float glyph_scale = glyph_scale_for(cast, world_scale);
-		// The widths in `rows` were measured ONCE, through face_for, at the authored (unscaled) size. The
-		// atlas resolved here reports its metrics in the same LOGICAL units, so nothing moves and a zoom
-		// change never re-wraps a live bubble - which is what makes the bubble's COLUMN a world
-		// measurement too: the wrap is fixed in world terms and the whole block shrinks, rather than the
-		// text re-flowing every time the camera moves. The same holds for the two text scales: the
-		// column is applied at MEASURE time, so a bigger face makes the block wider, never taller in rows.
+		// widths were measured once in logical units, so a zoom change never re-wraps a live bubble
 		font& face = draw_face_for(cast, glyph_scale);
 		const color text_color = cast ? ui_colors::chat_cast : ui_colors::chat_say;
-		// the LAST row is pinned by the caller and the block grows UPWARD from it, exactly as the original
-		// stacked its lines - so a one-row line and a six-row one sit at the same height over the sprite
-		// instead of the whole block sliding down as it shortens.
+		// the last row is pinned and the block grows upward, so any row count sits at one height
 		const float row_pitch = static_cast<float>(say_bubble_line_height) * glyph_scale;
 		const float top = last_row_top - static_cast<float>(row_count - 1) * row_pitch;
 		if (!cast)
@@ -468,10 +421,7 @@ namespace hb::client
 		for (int index = 0; index < row_count; ++index)
 		{
 			const say_row& row = rows[static_cast<std::size_t>(index)];
-			// the channel's one colour over the original three-offset shadow - the shadow is kept even on
-			// the plate, because it is what holds the glyph edges apart from the scrim as well as from
-			// the world. An authored ":shortcode:" draws as its own colour glyph and takes neither
-			// (emoji_text.h).
+			// the original's three-offset shadow, kept on the plate too; an emoji glyph takes neither (emoji_text.h)
 			emoji_text::draw_shadowed_scaled(target, face, emoji_face, row.text,
 			                                 center_x - static_cast<float>(row.width) * glyph_scale / 2.0f,
 			                                 top + static_cast<float>(index) * row_pitch, glyph_scale,

@@ -10,22 +10,17 @@
 namespace hb::client::appearance
 {
 
-	// Character appearance colors - all measured from the original stage/source and applied DYNAMICALLY at
-	// render time (.claude/design/decisions.md: appearance is data, never baked). Array sizes are tied to the
-	// shared appearance counts: adding a value in shared/game/appearance.h without a tint here is a compile
-	// error, not an out-of-bounds read.
+	// Character appearance colours, measured from the original and applied at render time (appearance is
+	// data, never baked). Sized by the shared counts, so a value added without a tint is a compile error.
 
-	// Skin: multiply tints over the white-skin body paks. Measured per-channel ratios
-	// between Wm/Ym/Bm (frame-identical recolors; June 2026 analysis).
+	// skin: multiply tints over the white-skin body paks, the measured Wm/Ym/Bm per-channel ratios
 	inline constexpr std::array<color, hb::shared::game::appearance_skin_count> skin_tints = {{
 		{255, 255, 255, 255}, // white (base art)
 		{219, 191, 161, 255}, // yellow (x 0.86, 0.75, 0.63)
 		{140, 104, 61, 255},  // black (x 0.55, 0.41, 0.24)
 	}};
 
-	// Underwear: multiply tints over the grayscale-base underwear paks. The original's
-	// 8 baked styles are exact single-hue brightness ramps (stddev 0.00); these tints
-	// reproduce them: tint = measured ratio x the recipe's grayscale_base reference.
+	// underwear: multiply tints over the grayscale base, reproducing the original's eight single-hue ramps
 	inline constexpr std::array<color, hb::shared::game::appearance_underwear_color_count>
 		underwear_tints_male = {{
 		{130, 14, 14, 255},   // red
@@ -50,9 +45,7 @@ namespace hb::client::appearance
 		{215, 188, 212, 255}, // lavender
 	}};
 
-	// Hair: multiply tints over the grayscale hair masks - the same mechanism as skin and underwear (one
-	// uniform dynamic system). REMAKE-designed palette matching the original's additive _GetHairColorRGB
-	// shifts by INTENT rather than by formula (additive does not map onto multiply). Pure data: tune freely.
+	// hair: multiply tints over the grayscale masks; our palette matches 1999's additive shifts by intent
 	inline constexpr std::array<color, hb::shared::game::appearance_hair_color_count> hair_tints = {{
 		{140, 45, 38, 255},   // 0 dark red
 		{220, 125, 45, 255},  // 1 orange
@@ -72,9 +65,7 @@ namespace hb::client::appearance
 		{185, 165, 95, 255},  // 15 dark blonde
 	}};
 
-	// The three layer tints one appearance resolves to - the single lookup the world
-	// renderer, the panel dolls and the test tooling all share. Indices are wrapped
-	// defensively; the server rejects out-of-range values before they ever persist.
+	// the three layer tints one appearance resolves to, shared by every renderer; indices wrap defensively
 	struct appearance_tints
 	{
 		color skin;

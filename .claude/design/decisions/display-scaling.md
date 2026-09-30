@@ -158,3 +158,36 @@ _Moved from source comments by the 2026-09-28 short-comments sweep._
   forces itself out of that state before the renderer exists. A real player never launches minimized; an agent that
   wants it hidden can minimize right after launch, which the per-frame path handles safely. (The per-frame guard is
   filed above under "No presentation work while minimized".)
+
+## the user-facing scales, and how client.json is read and written (filed 2026-09-30, wave 3 batch w3c3)
+
+_From `graphics_settings.*`, `game_settings.h`, `sound_settings.h` comments._
+
+- **A slider's number is the USER value; what draws is that value times a REFERENCE factor**, because the art was baked
+  at a size that is not the size that plays best. The action bar is baked a touch large, so "100%" draws at 0.95
+  (`action_bar_scale_reference`); the dialog windows are baked larger than fits the 640x480 play area (they overflow
+  it), so "100%" draws at 0.75, a clean uniform 25% reduction that keeps a 100% default reading correctly
+  (`ui_scale_reference`); the cursor bake was twice as big as wanted, so "100%" draws at 0.5 and the slider runs 70-200%
+  (`cursor_scale_reference`). All three are applied at render only, with no re-bake: the sanctioned exception to "resize
+  art on the asset", because the USER drives each one live. The chat overlay rides the same `ui_scale` slider but takes its
+  OWN reference of 1.0 (`chat_scale_reference`), since it has no baked art and every number is authored directly in logical
+  px; say bubbles are outside all of this (they belong to a character in the world, like the HUD and the minimap).
+- **The applied value resolves through ONE helper per surface** (`effective_ui_scale`, `effective_action_bar_scale`,
+  `effective_chat_scale`, `effective_cursor_scale`), and the stored user value is clamped to the supported range first, so
+  the dialog render, the cursor-to-window mapping and the floating drag icon cannot drift out of lockstep. The UI-scale and
+  action-bar ceilings are 150%, not 200% (user, 2026-09-04 and 2026-09-08: the chat block with the picker open ran past the
+  view; the bar walked its status row off screen - both above), and the action-bar ceiling also bounds the status icon
+  sheet's bake (`art-derivations.md`), so moving that number invalidates the bake.
+- **`client.json` is read tolerantly and written by read-modify-write.** Each loader (`graphics`, `game`, `audio` sections)
+  never throws: a parse failure logs and falls back to defaults; only the graphics loader self-provisions a missing file
+  (first-run creation has one owner). Every writer merges into its own section and keeps the others, and writes only the
+  PERSISTED preferences: the session-only `DEF_CLAUDE_TESTING` view-state is never saved. A resolution, read or supplied by a
+  test override, is clamped into the supported range (never below the 640x480 logical view, never absurdly large), so a
+  hand-edited config can never produce a broken window.
+- **A retired key is a one-way load fallback and is never written back**: `fps_cap` folds into `refresh_rate`, and
+  `damage_numbers_sprite_font` into the decorative-script-face toggle (the toggle outlived the sprite font it was named for),
+  so an old file keeps its player's choice; `light_screen_blend` (4.79) is ignored outright. A key nothing reads drops off
+  the file on the next save, because the graphics object is written back whole rather than merged.
+- **`refresh_rate` 0 means "let the display keep its current rate"**, both the default and the fallback when the adapter
+  enumerates nothing for the chosen size; it only means anything in a fullscreen mode (a windowed client always runs at the
+  desktop's rate). The Settings window's revert of a bad pick is `settings-window.md`.

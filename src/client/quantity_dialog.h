@@ -12,8 +12,8 @@ namespace hb::client
 
 	struct screen_context;
 
-	// The modal "how many?" picker: a prompt, a numeric field between -/+ steppers, confirm / Cancel; the amount
-	// is clamped to [1, max]. General-purpose: configure() sets the prompt, max and confirm label per use.
+	// The modal "how many?" picker, a numeric field in [1, max] between -/+ steppers; configure() sets it up
+	// per use (see .claude/design/decisions/dialog-base-and-routing.md)
 	class quantity_dialog : public notification_dialog
 	{
 	public:

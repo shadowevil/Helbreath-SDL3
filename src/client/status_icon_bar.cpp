@@ -40,9 +40,7 @@ namespace hb::client
 		return true;
 	}
 
-	// The LOCAL clock, in the milliseconds duration_text speaks. Reads the aged copy, never the wire snapshot,
-	// so every surface that prints a time - tooltip, agent widget, woven {remaining} token - ticks off the
-	// same number the pie is drawn from and none of them can disagree.
+	// reads the aged copy, never the wire snapshot, so every printed time agrees with the pie
 	int status_icon_bar::remaining_ms_of(double remaining_seconds)
 	{
 		const double milliseconds = remaining_seconds * milliseconds_per_second;
@@ -71,10 +69,8 @@ namespace hb::client
 		{
 			return true; // an earlier entry this session loaded it
 		}
-		// smooth=true is redundant beside a bake density above 1 (load_group already forces LINEAR for HD
-		// art) and is passed anyway: this sheet is drawn at roughly a fourteenth of its baked size, so the
-		// sampling mode is the whole reason the dense bake is worth carrying and it should not be implicit.
-		if (!m_sheet.load_group(m_context.target, m_context.archives, "sprites/status_icons", 0, true,
+		// smooth stated outright: drawn at ~1/14 of its bake, the sampling is why the dense bake is worth carrying
+		if (!m_sheet.load_group(m_context.target, m_context.archives, icon_sheet_group, 0, true,
 		                        status_icons::bake_density))
 		{
 			log::warning("status icons: sprites/status_icons failed to load - the status row draws nothing");
@@ -87,10 +83,7 @@ namespace hb::client
 	                             std::span<const hb::shared::net::active_status_entry> statuses,
 	                             std::chrono::steady_clock::time_point received_at)
 	{
-		// THE PREVIOUS ROW IS THE CLOCK'S MEMORY. Held whole rather than copied into a side table: an id in
-		// here is an instance that was already on screen and keeps its ceiling, an id that is not is a NEW
-		// instance and takes this packet's remaining time as its full duration. That is the whole first-sight
-		// rule, and it needs no container of its own.
+		// the previous row is the clock's memory: an id already there keeps its ceiling, a new one starts fresh
 		const std::vector<slot> previous = std::move(m_slots);
 		m_slots.clear();
 		const auto previously_seen = [&previous](std::uint16_t status_effect_id) -> const slot*
@@ -110,9 +103,7 @@ namespace hb::client
 			return; // the sheet never loaded; draw nothing rather than dividing by a zero pitch below
 		}
 
-		// Split by the cache row's `positive` column. A status whose row has NOT been delivered is skipped
-		// entirely - content_cache's rule is that the caller draws nothing rather than guessing, and a
-		// guessed side would be worse than an absent icon.
+		// split by the cache row's `positive` column; a status whose row has not arrived is skipped, not guessed
 		std::vector<slot> left;  // positive
 		std::vector<slot> right; // negative
 		for (const hb::shared::net::active_status_entry& live : statuses)
@@ -127,25 +118,17 @@ namespace hb::client
 			made.entry = live;
 			made.positive = row->positive != 0;
 			made.has_symbol = bound_symbol(row->internal_name, made.symbol_frame);
-			// RE-SEED FROM THE SERVER: this packet's number is authoritative and replaces whatever the local
-			// clock had aged to. 0 on the wire means "no duration", which stays 0 here and draws no pie.
+			// the packet's number is authoritative and replaces the aged clock; 0 = no duration, no pie
 			const double fresh_seconds = static_cast<double>(live.remaining_ms) / milliseconds_per_second;
 			made.expires_at = received_at + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
 			                                   std::chrono::duration<double>(fresh_seconds));
 			made.remaining_seconds = fresh_seconds;
 			const slot* before = previously_seen(live.status_effect_id);
-			// RAISE-ONLY. A refresh policy that extends a live status pushes the ceiling up; nothing ever
-			// pulls it down, or the arc would jump back to full and lie about how long is left. No previous
-			// slot means a NEW instance, and first sight is its full duration.
+			// raise-only, so the arc never jumps back to full; a new instance's first sight is its full duration
 			made.ceiling_seconds = before == nullptr ? fresh_seconds
 			                                        : std::max(before->ceiling_seconds, fresh_seconds);
 #ifdef DEF_CLAUDE_TESTING
-			// THE DRIFT MEASUREMENT the local countdown exists to be judged on: how far the locally aged value
-			// had wandered from the authoritative one by the time a packet re-stated it. Only meaningful for a
-			// status that was ALREADY running and whose duration did not change - a refresh re-states the full
-			// duration and its difference is the refresh, not drift - so those are reported separately rather
-			// than averaged into one misleading number. It carries the one-way latency as a constant offset:
-			// the server computed remaining_ms before sending, the client is reading it now.
+			// the local clock's drift from a re-stated value (a refresh is reported apart); includes one-way latency
 			if (before != nullptr && before->ceiling_seconds > 0.0)
 			{
 				const double drift_ms = (before->remaining_seconds - fresh_seconds) * milliseconds_per_second;
@@ -158,12 +141,8 @@ namespace hb::client
 			(made.positive ? left : right).push_back(made);
 		}
 #ifdef DEF_CLAUDE_TESTING
-		// THE OTHER HALF OF THE DRIFT MEASUREMENT: an instance that was running and is NOT in this set has
-		// just been retired BY THE SERVER, on the server's own clock. Whatever our countdown reads at that
-		// instant is the whole client-side error over that status's entire life - it should be 0. The number
-		// carries two confounds worth naming rather than hiding: the one-way latency of the removal message,
-		// and however late the server's own expiry check runs after the true deadline. Both push it negative
-		// (we reach zero first), so a POSITIVE reading here would be the interesting one.
+		// a running instance absent now was retired by the server: our countdown's reading is its lifetime error
+		// (latency and a late expiry check both push it negative, so a positive reading is the interesting one)
 		for (const slot& past : previous)
 		{
 			if (past.ceiling_seconds <= 0.0)
@@ -175,8 +154,7 @@ namespace hb::client
 			                                     { return live.status_effect_id == past.entry.status_effect_id; });
 			if (still_here == statuses.end())
 			{
-				// read the deadline HERE rather than trusting the cached per-frame value: update() ran before
-				// the network pump this frame, so that copy is up to one frame stale against the packet
+				// read the deadline here: update() ran before the network pump, so the cached value is a frame stale
 				const double left_on_our_clock =
 					std::chrono::duration<double>(past.expires_at - received_at).count();
 				log::debug("status clock: id {} retired by server with {:.1f} ms still on the local clock "
@@ -187,32 +165,25 @@ namespace hb::client
 		}
 #endif
 
-		// Ordered by id so the row is DETERMINISTIC: the wire list's order is the server's business and a
-		// reshuffle there must not make the icons swap places under the player's cursor.
+		// ordered by id, so a reshuffled wire list never swaps icons under the cursor
 		const auto by_id = [](const slot& a, const slot& b)
 		{ return a.entry.status_effect_id < b.entry.status_effect_id; };
 		std::sort(left.begin(), left.end(), by_id);
 		std::sort(right.begin(), right.end(), by_id);
 
-		// The two anchors are the BAR'S OWN EDGES. Positives grow inward from the left one, negatives inward
-		// from the right one, and each may consume up to half the bar before it has to wrap.
+		// anchored on the bar's own edges; each side may take half the bar before it wraps
 		const int side_w = bar_area.width / side_width_divisor;
 		const int bar_left = bar_area.x;
 		const int bar_right = bar_area.x + bar_area.width;
 		const int pitch = icon_w + icon_gap;
 		const int row_pitch = icon_h + icon_gap;
-		// n icons span n*pitch - icon_gap (the last one carries no trailing gap), so this is the largest n
-		// that still fits the side. At least one, or a side narrower than a single icon would divide to zero
-		// and wrap every icon onto a row of its own.
+		// n icons span n*pitch - icon_gap; at least one, so a side narrower than an icon still packs
 		const int per_row = std::max(1, (side_w + icon_gap) / pitch);
-		// ROW 0 IS THE BOTTOM ROW, sitting just above the bar; later rows stack UPWARD, away from it.
+		// row 0 sits just above the bar; later rows stack upward
 		const auto row_y_for = [&bar_area, icon_h, row_pitch](int row)
 		{ return bar_area.y - bar_gap - icon_h - row * row_pitch; };
 
-		// One placement rule for both sides, mirrored by `leftward`. `column` is the icon's distance from its
-		// side's anchor in slots, and it keeps counting past `per_row` on the LAST allowed row - that is the
-		// deliberate overflow: pack past the side rather than drop a status. It is unreachable at the current
-		// art size (16 a row, 32 statuses on the wire) and is here so it stays unreachable if either changes.
+		// one rule for both sides, mirrored by `leftward`; the last row keeps packing rather than drop a status
 		const auto place = [&](std::vector<slot>& side, bool leftward)
 		{
 			for (std::size_t i = 0; i < side.size(); ++i)
@@ -239,24 +210,18 @@ namespace hb::client
 		sprite& sheet = m_sheet[0];
 		for (const slot& which : m_slots)
 		{
-			// The plate and the symbol take the SAME destination rect. That is the whole payoff of the
-			// authored canvas alignment: every symbol is centred on its 253x333 cell to within half a pixel,
-			// so one uniform bake factor kept them centred and the draw needs no per-symbol offset.
+			// plate and symbol share one rect: every symbol is centred on its cell, so no per-symbol offset
 			const rect dest = to_screen(which.area);
 			sheet.draw_scaled(target, status_icons::backing, dest);
 			if (which.has_symbol)
 			{
 				sheet.draw_scaled(target, which.symbol_frame, dest);
 			}
-			// THE COUNTDOWN PIE, over both layers, and only where there is a duration to count. A status that
-			// holds until it is removed draws NO pie at all rather than a wheel pinned at full: a dial that
-			// never moves reads as a broken widget, where a clean icon reads as "this one has no clock".
+			// the countdown pie, only where there is a duration (a dial that never moves reads as broken)
 			if (which.ceiling_seconds > 0.0)
 			{
 				const double spent = 1.0 - which.remaining_seconds / which.ceiling_seconds;
-				// The clip radius comes from the DESTINATION width, so it tracks the action-bar scale and the
-				// window resolution the same way the plate itself does - a radius measured once in logical px
-				// would leave a bare corner at 1.9x and over-eat the plate at 0.475x.
+				// the clip radius follows the destination width, so it tracks the bar scale like the plate
 				const int corner = static_cast<int>(std::lround(
 					static_cast<float>(dest.width) * status_icons::plate_corner_radius_fraction));
 				fill_pie_sweep(target, dest, spent, corner, ui_colors::status_pie_veil);
@@ -266,9 +231,7 @@ namespace hb::client
 
 	int status_icon_bar::slot_at(int hud_local_x, int hud_local_y) const
 	{
-		// Walked in REVERSE, back to front. The pitch is fixed and rows wrap, so nothing normally overlaps -
-		// but the deliberate last-row overflow (see layout) can push one side's icons under the other's, and
-		// picking the last DRAWN is picking the one on top, which is the one the cursor is actually pointing at.
+		// back to front: the last-row overflow can overlap, and the last drawn is the one on top
 		for (std::size_t i = m_slots.size(); i > 0; --i)
 		{
 			if (m_slots[i - 1].area.contains(hud_local_x, hud_local_y))
@@ -281,9 +244,7 @@ namespace hb::client
 
 	void status_icon_bar::update(double step_seconds, int hovered)
 	{
-		// Countdowns read the wall-clock deadline unconditionally, not `step_seconds` (the fixed sim step, which
-		// drops surplus time on a hang - see the class banner). A slot past its deadline holds at 0 and draws a
-		// full veil rather than vanishing, until the server actually removes it.
+		// countdowns read the wall-clock deadline, not step_seconds; a slot past it holds at 0 until the server removes it
 		const auto now = std::chrono::steady_clock::now();
 		for (slot& which : m_slots)
 		{
@@ -313,17 +274,24 @@ namespace hb::client
 		{
 			return {};
 		}
-		// The RAW internal name is the fallback, per the localization-by-origin rule: server-authored
-		// content that has no localization row shows raw on purpose, so the gap stays visible.
+		// the raw internal name is the fallback: un-localized server content shows raw on purpose
 		return m_context.content.localization().resolve(loc::ns_status_effect, row->internal_name,
 		                                                loc::field_name, row->internal_name);
 	}
 
+	std::string status_icon_bar::with_count(std::string_view lang_id, const std::string& count)
+	{
+		std::string text(lang::get(lang_id));
+		if (const std::size_t at = text.find(count_token); at != std::string::npos)
+		{
+			text.replace(at, count_token.size(), count);
+		}
+		return text;
+	}
+
 	std::vector<std::pair<std::string, std::string>> status_icon_bar::description_values(const slot& which) const
 	{
-		// The tokens a STATUS description may weave; an unlisted token renders VERBATIM rather than vanishing.
-		// {status_duration} is deliberately NOT offered - it means the AUTHORED full duration in a spell
-		// description, where the client only ever holds the REMAINING time here.
+		// an unlisted token renders verbatim; {status_duration} (the authored full duration) is not known here
 		std::vector<std::pair<std::string, std::string>> values;
 		const hb::shared::net::status_effect_cache_row* row =
 			m_context.content.status_effect_of(which.entry.status_effect_id);
@@ -333,22 +301,16 @@ namespace hb::client
 		}
 		values.emplace_back("remaining", spell_text::duration_text(remaining_ms_of(which.remaining_seconds)));
 		values.emplace_back("defense_bonus", std::to_string(row->defense_bonus));
-		// PERCENT STOPPED, not percent taken (world.db 0078 renamed the column with its meaning inverted).
+		// percent stopped, not percent taken (world.db 0078 inverted the column's meaning)
 		values.emplace_back("magic_protection_pct", std::to_string(row->magic_protection_pct));
 		values.emplace_back("stacks", std::to_string(static_cast<int>(which.entry.stacks)));
-		// {tick_min}/{tick_max} (spells.md 4.78): the instance's own roll band, not the catalogue row's, so it
-		// rides the wire entry. Bound only when both magnitude and tick_ms are set, or the band would describe
-		// damage that never lands; unbound renders verbatim rather than a quietly-wrong "1 to 0".
+		// the instance's own roll band (spells.md 4.78), bound only when it ticks damage at all
 		if (which.entry.magnitude > 0 && which.entry.tick_ms > 0)
 		{
 			values.emplace_back("tick_min", std::to_string(hb::shared::game::status_tick_roll_min));
 			values.emplace_back("tick_max", std::to_string(which.entry.magnitude));
 		}
-		// {arrow_protection_pct} is deliberately unbound: world.db 0078 moved protections into
-		// status_effect_damage_modifiers per damage type, and the cache blob only projects the `magic` row
-		// (cache_service::load_status_effects), so `arrow` never reaches the client. A bound 0 would read as
-		// "protecting by nothing"; the raw token stays visibly broken instead until the blob carries per-aspect
-		// rows (a client+server packet change).
+		// {arrow_protection_pct} stays unbound (visibly raw): the status cache blob carries only the magic row
 		return values;
 	}
 
@@ -366,9 +328,7 @@ namespace hb::client
 			return;
 		}
 
-		// The ITEM tooltip's look and its three post-scales: a status is a plain named thing with a
-		// sentence, not a spell title, so it takes the body_bold hierarchy rather than the calligraphic one.
-		// Every colour, padding, radius and gap comes from tooltip_style.h.
+		// the item tooltip's look (body_bold hierarchy): a status is a named thing with a sentence, not a spell title
 		const float overlay_scale = target.active_ui_scale();
 		const ts::fonts faces = ts::bind_fonts(m_context, overlay_scale, font_face::body_bold,
 		                                       ts::item_name_scale, ts::item_stat_scale, ts::item_desc_scale);
@@ -378,30 +338,21 @@ namespace hb::client
 
 		const content_localization& strings = m_context.content.localization();
 		const std::string display_name = status_name(which);
-		// NO FALLBACK SENTENCE. A status with no authored description shows no description block at all -
-		// an invented line would read as content and hide the gap the raw-interim rule exists to expose.
+		// no fallback sentence: an invented line would hide the gap the raw-interim rule exposes
 		const std::string display_desc =
 			strings.resolve(loc::ns_status_effect, row->internal_name, loc::field_description, "");
 
-		// LISTED rows: the live countdown, and the stack count only where stacking is actually in play.
+		// the live countdown, and the stack count only where stacking is in play
 		std::string remaining_str;
 		if (const std::string text = spell_text::duration_text(remaining_ms_of(which.remaining_seconds));
 		    !text.empty())
 		{
-			remaining_str = std::string(lang::get("status.tooltip.remaining"));
-			if (const std::size_t at = remaining_str.find("{n}"); at != std::string::npos)
-			{
-				remaining_str.replace(at, 3, text);
-			}
+			remaining_str = with_count("status.tooltip.remaining", text);
 		}
 		std::string stacks_str;
 		if (which.entry.stacks > 1)
 		{
-			stacks_str = std::string(lang::get("status.tooltip.stacks"));
-			if (const std::size_t at = stacks_str.find("{n}"); at != std::string::npos)
-			{
-				stacks_str.replace(at, 3, std::to_string(static_cast<int>(which.entry.stacks)));
-			}
+			stacks_str = with_count("status.tooltip.stacks", std::to_string(static_cast<int>(which.entry.stacks)));
 		}
 
 		const std::vector<std::pair<std::string, std::string>> values = description_values(which);
@@ -448,20 +399,17 @@ namespace hb::client
 		}
 		if (has_desc)
 		{
-			box_h += 2 * ts::section_gap + 1 + static_cast<int>(lines.size()) * line_h; // gap + divider + gap
+			box_h += 2 * ts::section_gap + ts::divider_thickness + static_cast<int>(lines.size()) * line_h;
 		}
 		box_h += ts::pad_y;
 		const int box_w = content_w + 2 * ts::pad_x;
 
-		// Anchored near the cursor and clamped to the UI view through the same helper the item and spell
-		// tooltips place themselves with. The HUD draws outside any UI-scale scope, so overlay_scale is 1.0
-		// here and this degrades to the plain clamp - which is exactly what it is meant to do.
+		// clamped like the item and spell tooltips; outside any UI-scale scope this is the plain clamp
 		const overlay_bounds x_range =
 			cursor_overlay_bounds(overlay_scale, m_context.mouse_x, box_w, m_context.target.ui_width());
 		const overlay_bounds y_range = cursor_overlay_bounds(overlay_scale, m_context.mouse_y, box_h, view_height);
 		const int box_x = std::clamp(m_context.mouse_x + ts::cursor_offset, x_range.low, x_range.high);
-		// The row sits ABOVE the bar and the cursor is therefore near the bottom of the view, so the box
-		// prefers to go UP from the pointer; the clamp still has the final say.
+		// the row sits near the view's bottom, so the box prefers to go up from the pointer
 		const int box_y = std::clamp(m_context.mouse_y - box_h - ts::cursor_offset, y_range.low, y_range.high);
 
 		const rect box{box_x, box_y, box_w, box_h};
@@ -495,8 +443,8 @@ namespace hb::client
 		if (has_desc)
 		{
 			y += ts::section_gap;
-			target.fill_rect(rect{text_x, y, box_w - 2 * ts::pad_x, 1}, ts::divider_color);
-			y += 1 + ts::section_gap;
+			target.fill_rect(rect{text_x, y, box_w - 2 * ts::pad_x, ts::divider_thickness}, ts::divider_color);
+			y += ts::divider_thickness + ts::section_gap;
 			for (const std::vector<spell_text::description_span>& line : lines)
 			{
 				float x = static_cast<float>(text_x);
@@ -522,9 +470,7 @@ namespace hb::client
 		for (std::size_t i = 0; i < m_slots.size(); ++i)
 		{
 			const slot& which = m_slots[i];
-			// The label is the name EXACTLY as the tooltip resolves it, so an un-localized status reports
-			// raw the same way it draws. The value carries the polarity and the live countdown, which is
-			// what a test actually asserts on ("is poison on the right, and is it ticking down?").
+			// named as the tooltip resolves it; the value carries polarity and the live countdown
 			const std::string label = status_name(which);
 			std::string value = which.positive ? "positive" : "negative";
 			if (const std::string text = spell_text::duration_text(remaining_ms_of(which.remaining_seconds));
@@ -532,9 +478,7 @@ namespace hb::client
 			{
 				value.append(", ").append(text);
 			}
-			// THE PIE'S OWN TWO NUMBERS, so a test can assert the wedge without reading pixels: the ceiling
-			// this instance was first seen with, and the swept fraction drawn from it. "no timer" is the
-			// third state and says so outright rather than reporting a 0 that could be read as "just expired".
+			// the pie's own numbers, so a test asserts the wedge without pixels; "no timer" is not a 0
 			if (which.ceiling_seconds > 0.0)
 			{
 				const double spent = std::clamp(1.0 - which.remaining_seconds / which.ceiling_seconds, 0.0, 1.0);

@@ -10,7 +10,7 @@ namespace hb::client
 	struct screen_context;
 
 	// The "entering the world" popup (or its failure notice); NORMAL-tier so Escape still reaches the screen
-	// behind it to bail to character select. No controls - the screen owns its lifetime.
+	// behind it (see .claude/design/decisions/dialog-base-and-routing.md)
 	class entering_dialog : public dialog
 	{
 	public:

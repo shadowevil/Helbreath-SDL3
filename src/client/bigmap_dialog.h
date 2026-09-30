@@ -11,8 +11,8 @@ namespace hb::client
 	struct screen_context;
 	class minimap;
 
-	// The near-full-screen world map as a chromeless dialog: its own parchment chrome, the minimap LOD zoomed and
-	// panned into the open area under a feather overlay, a name banner and close button. The screen feeds it.
+	// The near-full-screen world map: its own parchment chrome, the minimap LOD zoomed and panned into the open
+	// area under a feather overlay (see .claude/design/decisions/map-windows.md)
 	class bigmap_dialog : public dialog
 	{
 	public:

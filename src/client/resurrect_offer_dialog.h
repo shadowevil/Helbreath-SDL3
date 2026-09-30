@@ -11,8 +11,8 @@ namespace hb::client
 
 	struct screen_context;
 
-	// The resurrection question on the dead player's screen (spells.md 4.50 item 8): modal, left by Yes, No or the
-	// lapse, which closes it unanswered - a timeout is not a "no" (decisions/creatures-and-npcs/combat-identity-and-zones.md).
+	// The modal resurrection question (spells.md 4.50 item 8), left by Yes, No or an unanswered lapse
+	// (see .claude/design/decisions/dialog-base-and-routing.md)
 	class resurrect_offer_dialog : public notification_dialog
 	{
 	public:

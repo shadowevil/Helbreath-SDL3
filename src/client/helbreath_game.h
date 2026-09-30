@@ -99,7 +99,6 @@ namespace hb::client
 		static constexpr std::string_view ui_screens_group = "sprites/ui_screens";
 		static constexpr std::string_view ui_widgets_group = "sprites/ui_widgets";
 		static constexpr std::string_view objects_group = "sprites/objects";
-		static constexpr std::string_view item_atlases_group = "sprites/item_atlases";
 		static constexpr std::size_t first_group_slot = 0;
 		static constexpr bool smooth_backdrops = true; // ui_screens load LINEAR, the widget chrome NEAREST
 		static constexpr bool crisp_chrome = false;

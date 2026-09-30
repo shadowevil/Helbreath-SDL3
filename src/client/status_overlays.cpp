@@ -20,25 +20,81 @@ namespace hb::client
 {
 	namespace
 	{
-		// Every helper here takes nlohmann::json, which the header must not pull in (no other client header
-		// does), so this stays the anonymous namespace rather than private status_overlays members - the
-		// same reason item_catalog.cpp and sound_catalog.cpp keep their JSON loaders out of their headers.
+		// the loader's helpers take nlohmann::json, which no client header includes; its format constants sit with them
 
-		// The manifest packed inside effects.hba - one record per status that authors any presentation. It
-		// rides in effects.hba rather than general.hba because it is presentation for a status, alongside
-		// effects.json and spells.json, and because a record's natural neighbour is the aura sheet it describes.
 		constexpr std::string_view manifest_path = "data/statuses.json";
 
-		// The three spellings `aura_anchor` accepts. Anything else is a typo, and is reported rather than
-		// silently taken as the default - a status whose anchor was meant to be overhead and quietly is not
-		// looks exactly like the bug this field was added to fix.
+		// the `aura_anchor` spellings; anything else is reported rather than taken as the default
 		constexpr std::string_view anchor_ground = "ground";
 		constexpr std::string_view anchor_overhead = "overhead";
 		constexpr std::string_view anchor_body = "body";
 
-		// The authored spelling of a parsed anchor, for the load log - the same job spelling_of does for the
-		// model, and it exists for the same reason: with three values a ternary at the log site would print
-		// "ground" for two of them, so a record whose `body` anchor was mistyped would log as correct.
+		// the `blend` spellings (status_tint_model); an unknown one is reported rather than taken as alpha
+		constexpr std::string_view blend_alpha = "alpha";
+		constexpr std::string_view blend_additive = "additive";
+		constexpr std::string_view blend_replace = "replace";
+		constexpr std::string_view blend_composite = "composite";
+		constexpr std::string_view blend_translucent = "translucent";
+
+		// a `replace` record's signed per-channel offset, authored as [dr, dg, db] in 0-255 steps
+		constexpr std::size_t offset_channel_count = 3;
+		constexpr int min_channel_offset = -255;
+		constexpr int max_channel_offset = 255;
+
+		// out of range is a typo worth reporting, never clamped in silence
+		constexpr int min_body_alpha = 0;
+		constexpr int max_body_alpha = 255;
+
+		// the "ripple" block's ranges: under half a pixel no band ever shifts; past a fifth of a body the rows tear
+		constexpr float min_ripple_pixels = 0.5f;
+		constexpr float max_ripple_pixels = 8.0f;
+		constexpr float min_ripple_speed = 0.1f;
+		constexpr float max_ripple_speed = 10.0f;
+		constexpr float max_ripple_waves = 4.0f;
+		// the alpha shimmer's keys, retired by spells.md 4.80; named at boot so an author is not left expecting a pulse
+		constexpr std::array<std::string_view, 3> retired_shimmer_keys = {"shimmer_alpha", "shimmer_ms", "shimmer_beat"};
+
+		// "overlay" is [r, g, b, a] with alpha required (a silent 255 would flatten the entity to a cutout);
+		// "aura_tint" is [r, g, b], since the sheet's own alpha stays the sheet's
+		constexpr std::size_t overlay_channel_count = 4;
+		constexpr std::size_t aura_tint_channel_count = 3;
+		constexpr std::size_t channel_r = 0;
+		constexpr std::size_t channel_g = 1;
+		constexpr std::size_t channel_b = 2;
+		constexpr std::size_t channel_a = 3;
+
+		// fade defaults: the ramp out is longer, so an ending status does not draw the eye back to it
+		constexpr double default_fade_in_ms = 220.0;
+		constexpr double default_fade_out_ms = 380.0;
+		constexpr double min_fade_ms = 16.0; // one frame at 60 fps; the ramp rate is 1 / duration
+		constexpr double milliseconds_per_second = 1000.0;
+
+		// the "light" block's ranges
+		constexpr double max_light_intensity = 4.0; // spent as whole additive passes, so this bounds the draw cost
+		constexpr double min_light_radius = 4.0;
+		constexpr double max_light_radius = 480.0;  // six times a player's height - past this it is a street lamp
+		constexpr double max_light_lift = 240.0;
+		constexpr double min_light_flicker_ms = 100.0;
+		constexpr double max_light_flicker_ms = 10000.0;
+
+		// the "static" block's ranges: lengths are fractions of the body's height; roughness matches the beam's
+		constexpr int max_static_arcs = 16;
+		constexpr int max_static_forks = 6;
+		constexpr double min_static_fraction = 0.01;
+		constexpr double max_static_fraction = 2.0;
+		constexpr double max_static_spread = 0.9;
+		constexpr double min_static_roughness = 0.3;
+		constexpr double max_static_roughness = 0.9;
+		constexpr double max_static_branch_degrees = 150.0;
+		constexpr double min_static_width = 0.5;
+		constexpr double max_static_width = 24.0;
+		constexpr double min_static_flicker_ms = 20.0;
+		constexpr double max_static_flicker_ms = 2000.0;
+		constexpr double min_static_duty = 0.05;
+		constexpr int max_channel_value = 255;
+		constexpr double degrees_per_radian = 180.0 / std::numbers::pi;
+
+		// the authored spelling of a parsed anchor, for the load log
 		[[nodiscard]] std::string_view spelling_of(status_aura_anchor anchor)
 		{
 			switch (anchor)
@@ -53,24 +109,7 @@ namespace hb::client
 			return anchor_ground;
 		}
 
-		// The five spellings `blend` accepts, matching status_overlays.h's status_tint_model. `alpha` is the
-		// default and what a record authored before the others existed keeps; `replace`, `composite` and
-		// `translucent` are the three 1999 draw models. An unknown spelling is reported rather than silently
-		// taken as alpha, for the same reason a mistyped anchor is: the wrong one still draws something, and a
-		// status drawn by the wrong model looks like a bug in the model rather than a typo in the file.
-		constexpr std::string_view blend_alpha = "alpha";
-		constexpr std::string_view blend_additive = "additive";
-		constexpr std::string_view blend_replace = "replace";
-		constexpr std::string_view blend_composite = "composite";
-		constexpr std::string_view blend_translucent = "translucent";
-
-		// A `replace` record's signed per-channel offset, authored as [dr, dg, db] in 0-255 steps.
-		constexpr std::size_t offset_channel_count = 3;
-		constexpr int min_channel_offset = -255;
-		constexpr int max_channel_offset = 255;
-
-		// The authored spelling of a parsed model, for the load log - so a record's line says which of the five
-		// it actually landed on rather than which one it asked for.
+		// the authored spelling of a parsed model, for the load log
 		[[nodiscard]] std::string_view spelling_of(status_tint_model model)
 		{
 			switch (model)
@@ -89,87 +128,16 @@ namespace hb::client
 			return blend_alpha;
 		}
 
-		// The authored `body_alpha` range. It is an 8-bit alpha like every other in the client, so the bounds are
-		// the type's own; they are named because a value outside them is a typo worth reporting rather than
-		// clamping in silence - a "body_alpha": 1000 meant something the author will not get.
-		constexpr int min_body_alpha = 0;
-		constexpr int max_body_alpha = 255;
-
-		// THE "ripple" BLOCK'S AUTHORED RANGES (status_ripple). Out of range is reported and the key keeps its default,
-		// the policy every block here follows. The reach's floor is where a band first rounds to a shift at all: under
-		// half a pixel no offset ever leaves zero, and a ripple that never moves is a typo worth naming. Its ceiling is a
-		// fifth of a body's width, past which the rows tear apart rather than ripple, and the wavelength count stops
-		// where a body's bands would be a coarse share of every wave.
-		constexpr float min_ripple_pixels = 0.5f;
-		constexpr float max_ripple_pixels = 8.0f;
-		constexpr float min_ripple_speed = 0.1f;
-		constexpr float max_ripple_speed = 10.0f;
-		constexpr float max_ripple_waves = 4.0f;
-		// THE ALPHA SHIMMER'S KEYS, retired by spells.md 4.80 in favour of the ripple. Named at boot when a record still
-		// authors one rather than skipped in silence: an author who writes one expects the body to pulse, and would
-		// otherwise go looking for a draw fault that is not there.
-		constexpr std::array<const char*, 3> retired_shimmer_keys = {"shimmer_alpha", "shimmer_ms", "shimmer_beat"};
-
-		// An "overlay" is authored as [r, g, b, a]; alpha is required rather than defaulted, because it is the
-		// strength knob and a silent 255 would flatten the entity to a solid cutout.
-		constexpr std::size_t overlay_channel_count = 4;
-		// An "aura_tint" is [r, g, b] and has NO alpha: it is a colour-mod on the aura sheet, so the sheet's own
-		// alpha still decides how solid the ring is and a fourth channel would have nothing to mean.
-		constexpr std::size_t aura_tint_channel_count = 3;
-		constexpr std::size_t channel_r = 0;
-		constexpr std::size_t channel_g = 1;
-		constexpr std::size_t channel_b = 2;
-		constexpr std::size_t channel_a = 3;
-
-		// Fade defaults, in milliseconds, for an entry that authors none. The ramp OUT is the longer of the two
-		// on purpose: a status arriving is an event and wants to be noticed, while one ending is the absence of
-		// an event and should not draw the eye back to it.
-		constexpr double default_fade_in_ms = 220.0;
-		constexpr double default_fade_out_ms = 380.0;
-		// One frame at 60 fps. The ramp rate is 1 / duration, so a zero would divide by nothing; this is the
-		// floor every authored value is clamped up to, and it is already below the threshold of noticing.
-		constexpr double min_fade_ms = 16.0;
-		constexpr double milliseconds_per_second = 1000.0;
-
 		[[nodiscard]] std::uint8_t channel_of(const nlohmann::json& array, std::size_t index)
 		{
 			return array[index].get<std::uint8_t>();
 		}
 
-		// THE "light" BLOCK'S AUTHORED RANGES (status_light). Out of range is reported and the key keeps its
-		// default, the same policy body_alpha and the offsets follow: a number outside these was not a light anyone
-		// was reaching for, and clamping it would hide the typo behind a value that looks deliberate.
-		constexpr double max_light_intensity = 4.0; // spent as whole additive passes, so this bounds the draw cost
-		constexpr double min_light_radius = 4.0;
-		constexpr double max_light_radius = 480.0;  // six times a player's height - past this it is a street lamp
-		constexpr double max_light_lift = 240.0;
-		constexpr double min_light_flicker_ms = 100.0;
-		constexpr double max_light_flicker_ms = 10000.0;
-
-		// THE "static" BLOCK'S AUTHORED RANGES (static_spec). Lengths and the root ellipse are fractions of the
-		// body's height, so two bodies is already absurd; the roughness bounds are the ones spells.json's beam
-		// takes for the same knob.
-		constexpr int max_static_arcs = 16;
-		constexpr int max_static_forks = 6;
-		constexpr double min_static_fraction = 0.01;
-		constexpr double max_static_fraction = 2.0;
-		constexpr double max_static_spread = 0.9;
-		constexpr double min_static_roughness = 0.3;
-		constexpr double max_static_roughness = 0.9;
-		constexpr double max_static_branch_degrees = 150.0;
-		constexpr double min_static_width = 0.5;
-		constexpr double max_static_width = 24.0;
-		constexpr double min_static_flicker_ms = 20.0;
-		constexpr double max_static_flicker_ms = 2000.0;
-		constexpr double min_static_duty = 0.05;
-		constexpr int max_channel_value = 255;
-		constexpr double degrees_per_radian = 180.0 / std::numbers::pi;
-
 		// One optional number from a block, kept only when it is a number inside [low, high]. Anything else is
-		// reported by status, block and key, and `value` keeps what it had - its default.
+		// reported by status, block and key, and `value` keeps its default.
 		template <typename T>
-		void read_ranged(const nlohmann::json& block, const char* key, T low, T high, T& value, std::string_view name,
-		                 std::string_view group)
+		void read_ranged(const nlohmann::json& block, std::string_view key, T low, T high, T& value,
+		                 std::string_view name, std::string_view group)
 		{
 			const auto found = block.find(key);
 			if (found == block.end())
@@ -191,9 +159,8 @@ namespace hb::client
 			value = authored;
 		}
 
-		// One optional [r, g, b] from a block, opaque. Absent keeps `out`; malformed or out of range is reported and
-		// keeps it too.
-		void read_rgb(const nlohmann::json& block, const char* key, color& out, std::string_view name,
+		// One optional [r, g, b] from a block, opaque. Absent, malformed or out of range keeps `out`.
+		void read_rgb(const nlohmann::json& block, std::string_view key, color& out, std::string_view name,
 		              std::string_view group)
 		{
 			const auto found = block.find(key);
@@ -226,9 +193,7 @@ namespace hb::client
 			            static_cast<std::uint8_t>(channels[channel_b]), static_cast<std::uint8_t>(max_channel_value)};
 		}
 
-		// THE "light" BLOCK - see status_light. `tint` and `radius` are REQUIRED: a light with no colour or no reach is
-		// not a default anyone meant, and quietly supplying one would author a light nobody asked for. The returned
-		// light is disabled when the block is unusable or lights nothing.
+		// The "light" block: `tint` and `radius` are required. Disabled when unusable or when it lights nothing.
 		[[nodiscard]] status_light read_light(const nlohmann::json& block, std::string_view name)
 		{
 			constexpr std::string_view group = "light";
@@ -241,8 +206,7 @@ namespace hb::client
 			read_rgb(block, "tint", light.tint, name, group);
 			read_ranged(block, "intensity", 0.0, max_light_intensity, light.intensity, name, group);
 			read_ranged(block, "radius", min_light_radius, max_light_radius, light.radius, name, group);
-			// ROUND BY DEFAULT: a floor pool is foreshortened because the floor is seen at an angle, but a body stands
-			// up out of it, and a squashed pool would light the waist and leave the head in the dark
+			// round by default: a body stands up out of the floor, so a squashed pool would leave the head dark
 			light.radius_y = light.radius;
 			read_ranged(block, "radius_y", min_light_radius, max_light_radius, light.radius_y, name, group);
 			read_ranged(block, "lift", -max_light_lift, max_light_lift, light.lift, name, group);
@@ -255,8 +219,7 @@ namespace hb::client
 			return light;
 		}
 
-		// THE "static" BLOCK - see static_spec. Every key is optional and keeps static_spec's default when absent or
-		// unusable. True when the block leaves anything to draw.
+		// The "static" block: every key optional, keeping static_spec's default. True when it leaves anything to draw.
 		[[nodiscard]] bool read_static(const nlohmann::json& block, std::string_view name, static_spec& out)
 		{
 			constexpr std::string_view group = "static";
@@ -275,7 +238,7 @@ namespace hb::client
 			read_ranged(block, "branches", 0, max_static_forks, spec.branches, name, group);
 			read_ranged(block, "twigs", 0, max_static_forks, spec.twigs, name, group);
 			read_ranged(block, "branch_reach", min_static_fraction, max_static_fraction, spec.branch_reach, name, group);
-			// authored in DEGREES because that is what a person turning the dial thinks in; stored as radians
+			// authored in degrees, stored as radians
 			double branch_degrees = spec.branch_angle_radians * degrees_per_radian;
 			read_ranged(block, "branch_angle", 0.0, max_static_branch_degrees, branch_degrees, name, group);
 			spec.branch_angle_radians = branch_degrees / degrees_per_radian;
@@ -305,8 +268,7 @@ namespace hb::client
 			return spec.intensity > 0;
 		}
 
-		// THE "ripple" BLOCK - see status_ripple. `pixels` is REQUIRED: a ripple with no reach is not a default anyone
-		// meant, and supplying one would author a ripple nobody asked for. An unusable block leaves the ripple disabled.
+		// The "ripple" block: `pixels` is required. An unusable block leaves the ripple disabled.
 		[[nodiscard]] status_ripple read_ripple(const nlohmann::json& block, std::string_view name)
 		{
 			constexpr std::string_view group = "ripple";
@@ -320,6 +282,44 @@ namespace hb::client
 			read_ranged(block, "speed", min_ripple_speed, max_ripple_speed, ripple.speed, name, group);
 			read_ranged(block, "waves", 0.0f, max_ripple_waves, ripple.waves, name, group);
 			return ripple;
+		}
+
+		// the whole parsed record on one line; each optional part prints only when authored, so one lost to a
+		// typo or a range warning is visibly missing at boot
+		void log_record(std::string_view name, const status_overlay& entry)
+		{
+			const std::string tint_text =
+				entry.has_aura_tint ? std::format(" tint({},{},{})", entry.aura_tint.r, entry.aura_tint.g,
+				                                  entry.aura_tint.b)
+				                    : std::string{};
+			const std::string ripple_text =
+				entry.ripple.enabled()
+					? std::format(" ripple {:.2f} px x{:.2f} over {:.2f} wave(s)", entry.ripple.pixels,
+				                  entry.ripple.speed, entry.ripple.waves)
+					: std::string{};
+			const std::string aura_effect_text =
+				entry.aura_effect.empty() ? std::string{} : std::format(" sheet '{}'", entry.aura_effect);
+			const std::string light_text =
+				entry.light.enabled
+					? std::format(" light({},{},{}) x{:.2f} r{:.0f}/{:.0f} lift {:.0f} flicker {:.2f} @ {:.0f} ms",
+				                  entry.light.tint.r, entry.light.tint.g, entry.light.tint.b, entry.light.intensity,
+				                  entry.light.radius, entry.light.radius_y, entry.light.lift, entry.light.flicker,
+				                  entry.light.flicker_seconds * milliseconds_per_second)
+					: std::string{};
+			const std::string static_text =
+				entry.has_static
+					? std::format(" static {} arcs forks {}/{} reach {:.2f} a{} @ {:.0f} ms", entry.static_charge.arcs,
+				                  entry.static_charge.branches, entry.static_charge.twigs, entry.static_charge.reach,
+				                  entry.static_charge.intensity,
+				                  entry.static_charge.flicker_seconds * milliseconds_per_second)
+					: std::string{};
+			log::debug("status '{}': {} rgba({},{},{},{}) offset({},{},{}) body_alpha {} shadow {} "
+			           "priority {} fade {:.0f}/{:.0f} ms, aura {}{}{}{}{}{}",
+			           name, spelling_of(entry.model), entry.overlay.r, entry.overlay.g, entry.overlay.b,
+			           entry.overlay.a, entry.offset_r, entry.offset_g, entry.offset_b, entry.body_alpha,
+			           entry.casts_shadow, entry.priority, entry.fade_in_seconds * milliseconds_per_second,
+			           entry.fade_out_seconds * milliseconds_per_second, spelling_of(entry.aura_anchor),
+			           aura_effect_text, tint_text, ripple_text, light_text, static_text);
 		}
 
 	} // namespace
@@ -336,8 +336,7 @@ namespace hb::client
 		nlohmann::json doc;
 		try
 		{
-			// ignore_comments, matching effects.json and spells.json - the catalogue is hand-authored and
-			// wants explaining, and a single // must not take the whole file down with it.
+			// ignore_comments, matching effects.json and spells.json: the catalogue is hand-authored
 			doc = nlohmann::json::parse(bytes, nullptr, true, true);
 		}
 		catch (const nlohmann::json::exception& error)
@@ -348,7 +347,7 @@ namespace hb::client
 
 		for (const nlohmann::json& record : doc.value("statuses", nlohmann::json::array()))
 		{
-			// the key is world.db status_effects.internal_name - the same string the loc keys are built from
+			// status_effects.internal_name - the same string the loc keys are built from
 			const std::string name = record.value("status", std::string{});
 			if (name.empty())
 			{
@@ -356,10 +355,7 @@ namespace hb::client
 				continue;
 			}
 			status_overlay entry;
-			// THE OVERLAY IS OPTIONAL - a status may author only an aura anchor and no tint at all. A record
-			// that carries the key but not four channels is still a mistake and is called out, because a
-			// half-written colour is a typo rather than a choice; an absent key just leaves alpha 0, which the
-			// draw path already reads as "tints nothing".
+			// optional (a record may author only an aura), but a half-written colour is a typo
 			const auto found = record.find("overlay");
 			if (found != record.end())
 			{
@@ -371,7 +367,6 @@ namespace hb::client
 				entry.overlay = color{channel_of(*found, channel_r), channel_of(*found, channel_g),
 				                      channel_of(*found, channel_b), channel_of(*found, channel_a)};
 			}
-			// WHICH DRAW MODEL - see status_overlay::model and status_tint_model.
 			const std::string blend = record.value("blend", std::string{blend_alpha});
 			if (blend == blend_additive)
 			{
@@ -394,9 +389,7 @@ namespace hb::client
 				log::warning("statuses: '{}' names an unknown blend '{}' - kept at '{}'", name, blend,
 				             blend_alpha);
 			}
-			// THE `replace` OFFSET - [dr, dg, db], SIGNED, in 0-255 steps. Optional, because only one of the
-			// five models reads it; a record that authors it under another model is not an error either, since
-			// the numbers are inert there and deleting them would lose a tuning someone wrote down.
+			// the `replace` offset; inert (not an error) under another model, so a written tuning is kept
 			const auto offsets = record.find("offset");
 			if (offsets != record.end())
 			{
@@ -405,16 +398,15 @@ namespace hb::client
 					log::warning("statuses: '{}' authors a malformed offset (want [dr,dg,db]) - skipped", name);
 					continue;
 				}
-				const std::array<int, offset_channel_count> channels{(*offsets)[0].get<int>(), (*offsets)[1].get<int>(),
-				                                                     (*offsets)[2].get<int>()};
+				const std::array<int, offset_channel_count> channels{(*offsets)[channel_r].get<int>(),
+				                                                     (*offsets)[channel_g].get<int>(),
+				                                                     (*offsets)[channel_b].get<int>()};
 				bool in_range = true;
 				for (const int channel : channels)
 				{
 					if (channel < min_channel_offset || channel > max_channel_offset)
 					{
-						// out of range is REPORTED AND DROPPED rather than clamped, exactly as body_alpha is:
-						// a number outside the channel range was not a shift the author was reaching for, and
-						// clamping it would hide the typo behind a value that looks deliberate
+						// reported and dropped, never clamped: the clamp would hide the typo
 						log::warning("statuses: '{}' authors offset channel {} outside {}..{} - offset dropped",
 						             name, channel, min_channel_offset, max_channel_offset);
 						in_range = false;
@@ -423,16 +415,13 @@ namespace hb::client
 				}
 				if (in_range)
 				{
-					entry.offset_r = channels[0];
-					entry.offset_g = channels[1];
-					entry.offset_b = channels[2];
+					entry.offset_r = channels[channel_r];
+					entry.offset_g = channels[channel_g];
+					entry.offset_b = channels[channel_b];
 				}
 			}
-			// DOES THE BODY STILL CAST ITS SHADOW - 1999 drops it while invisible (Game.cpp:8615).
 			entry.casts_shadow = record.value("casts_shadow", true);
-			// HOW SOLID THE ENTITY IS DRAWN under it. Out of range is reported and DROPPED back to opaque
-			// rather than clamped: a number outside 0-255 was not a strength the author was reaching for, and
-			// clamping 1000 to 255 would hide the typo behind exactly the value that looks correct.
+			// out of range is reported and dropped back to opaque, never clamped
 			const int authored_body_alpha = record.value("body_alpha", static_cast<int>(opaque_body_alpha));
 			if (authored_body_alpha < min_body_alpha || authored_body_alpha > max_body_alpha)
 			{
@@ -443,10 +432,7 @@ namespace hb::client
 			{
 				entry.body_alpha = static_cast<std::uint8_t>(authored_body_alpha);
 			}
-			// THE RIPPLE (status_ripple, spells.md 4.80), which replaced the alpha shimmer. ONLY THE VEIL RIPPLES: a
-			// ripple moves the rows of the body it is drawn on, so a treatment that rippled beneath a veil that also
-			// did would need two ripples composed on one body - a decision nobody has taken. Refused by name at boot
-			// rather than drawn some way nobody chose.
+			// only the veil ripples: two ripples composed on one body is a decision nobody has taken
 			if (const auto ripple_found = record.find("ripple"); ripple_found != record.end())
 			{
 				entry.ripple = read_ripple(*ripple_found, name);
@@ -457,7 +443,7 @@ namespace hb::client
 					entry.ripple = status_ripple{};
 				}
 			}
-			for (const char* retired : retired_shimmer_keys)
+			for (const std::string_view retired : retired_shimmer_keys)
 			{
 				if (record.find(retired) != record.end())
 				{
@@ -479,17 +465,8 @@ namespace hb::client
 				log::warning("statuses: '{}' names an unknown aura_anchor '{}' - kept at '{}'", name, anchor,
 				             anchor_ground);
 			}
-			// THE CLIENT'S OWN AURA SHEET, for a status the server named none for - see
-			// status_overlay::aura_effect. Taken as authored and NOT validated against effects.json here: this
-			// loader runs at boot with no renderer and no effect catalogue to ask, and the draw path already
-			// warns by name, exactly once, for an effect id it cannot find (in_game_screen::aura_art_of). Two
-			// checks for one fault would report a typo twice and still only fix it once.
+			// not validated here (no effect catalogue at boot); the draw path warns once for an unknown id
 			entry.aura_effect = record.value("aura_effect", std::string{});
-			// THE AURA'S OWN COLOUR-MOD, three channels and no alpha: it is a colour-mod on a sheet, not a
-			// layer laid over one, so there is no strength knob to author - the sheet's own alpha is still
-			// the sheet's. Optional, and absent on every status but the one that shares its ring with
-			// another (see status_overlay::aura_tint). A malformed value is called out and skipped rather
-			// than half-applied, exactly as `overlay` is.
 			const auto tint_found = record.find("aura_tint");
 			if (tint_found != record.end())
 			{
@@ -501,17 +478,14 @@ namespace hb::client
 				{
 					entry.has_aura_tint = true;
 					entry.aura_tint = color{channel_of(*tint_found, channel_r), channel_of(*tint_found, channel_g),
-					                        channel_of(*tint_found, channel_b), 255};
+					                        channel_of(*tint_found, channel_b),
+					                        static_cast<std::uint8_t>(max_channel_value)};
 				}
 			}
-			// THE TWO ADDITIONS - a LIGHT the treatment throws (status_light) and STATIC ELECTRICITY over the body
-			// (static_spec). Both optional, and each absent on every record but the one that needs it.
 			if (const auto light_found = record.find("light"); light_found != record.end())
 			{
 				entry.light = read_light(*light_found, name);
-				// A LIGHT RIDES THE BODY TREATMENT'S FADE (status_overlay_fade::light), so a record with no
-				// treatment never wins either layer and its light would never shine. Said once, here, at boot, rather
-				// than left as a light that silently never appears.
+				// a light rides the body treatment's fade, so without a treatment it would never shine
 				if (entry.light.enabled && !entry.treats_body())
 				{
 					log::warning("statuses: '{}' authors a light but no body treatment for it to ride - ignored",
@@ -523,26 +497,10 @@ namespace hb::client
 			{
 				entry.has_static = read_static(*static_found, name, entry.static_charge);
 			}
-			// AN AURA TINT COUNTS AS AUTHORING SOMETHING. Without it in this test a record that tints only the
-			// ring - which is exactly what a status sharing another's sheet wants - would be reported as empty
-			// and dropped, and the shared aura would then be indistinguishable from the one it borrows.
-			//
-			// AND SO DOES AN AURA SHEET, for the same reason and a sharper one: naming the sheet is the ENTIRE
-			// content of a record for a status the server gave no display_id and that wants no tint, and such
-			// a record can sit at the default `ground` anchor quite legitimately. Without this clause it would
-			// trip every other test here, be reported as empty, and be dropped - leaving the status with no
-			// aura and a warning blaming the author for correct data.
-			// STATIC counts as well: electrocuted authors nothing BUT its sparks, and without this clause it would
-			// be reported as empty and dropped. A light cannot stand alone (it was refused above without a
-			// treatment), so it needs no clause of its own.
+			// a record authoring nothing is always a mistake; an aura tint, an aura sheet or static each counts
 			if (!entry.treats_body() && !entry.has_aura_tint && entry.aura_effect.empty() &&
 			    entry.aura_anchor == status_aura_anchor::ground && !entry.has_static)
 			{
-				// A record that authors NOTHING is the one shape that is always a mistake: it changes no
-				// pixel, and the file exists for nothing else. Say which status rather than dropping it
-				// quietly, because a status with no visible treatment is otherwise indistinguishable from a
-				// status whose entry was never read. TREATS_BODY, not overlay.a: a record that only makes the
-				// entity translucent still changes every pixel of it and is not empty.
 				log::warning("statuses: '{}' authors no body treatment and no aura anchor - skipped", name);
 				continue;
 			}
@@ -552,50 +510,7 @@ namespace hb::client
 			entry.fade_out_seconds =
 				std::max(min_fade_ms, record.value("fade_out_ms", default_fade_out_ms)) / milliseconds_per_second;
 			m_overlays.insert_or_assign(name, entry);
-			// THE WHOLE RECORD ON ONE LINE, aura tint included. It is the only way to confirm from a running
-			// client that an authored value actually arrived, and a record whose ONLY content is an aura tint
-			// (absolute_magic_protection) read as an empty entry until the tint was printed here.
-			const std::string tint_text =
-				entry.has_aura_tint ? std::format(" tint({},{},{})", entry.aura_tint.r, entry.aura_tint.g,
-				                                  entry.aura_tint.b)
-				                    : std::string{};
-			// The ripple prints only when there IS one, so the line stays readable for the records that author
-			// none - and so a record that was MEANT to ripple and lost its reach to a range warning is visibly
-			// missing it here rather than reading as a zero somebody typed.
-			const std::string ripple_text =
-				entry.ripple.enabled()
-					? std::format(" ripple {:.2f} px x{:.2f} over {:.2f} wave(s)", entry.ripple.pixels,
-				                  entry.ripple.speed, entry.ripple.waves)
-					: std::string{};
-			// The client-authored sheet prints only when there IS one, so the line stays as it was for every
-			// status whose aura arrives on the wire - and so a record that was MEANT to name a sheet and lost
-			// it to a typo in the KEY (`aura_effects`, say) is visibly missing it here at boot, which is the
-			// one fault neither this loader nor the draw path can otherwise see.
-			const std::string aura_effect_text =
-				entry.aura_effect.empty() ? std::string{} : std::format(" sheet '{}'", entry.aura_effect);
-			// The light and the static print only when authored, for the same reason the sheet and the ripple
-			// do: a record that was MEANT to carry one and lost it to a range warning is visibly missing it here.
-			const std::string light_text =
-				entry.light.enabled
-					? std::format(" light({},{},{}) x{:.2f} r{:.0f}/{:.0f} lift {:.0f} flicker {:.2f} @ {:.0f} ms",
-				                  entry.light.tint.r, entry.light.tint.g, entry.light.tint.b, entry.light.intensity,
-				                  entry.light.radius, entry.light.radius_y, entry.light.lift, entry.light.flicker,
-				                  entry.light.flicker_seconds * milliseconds_per_second)
-					: std::string{};
-			const std::string static_text =
-				entry.has_static
-					? std::format(" static {} arcs forks {}/{} reach {:.2f} a{} @ {:.0f} ms", entry.static_charge.arcs,
-				                  entry.static_charge.branches, entry.static_charge.twigs, entry.static_charge.reach,
-				                  entry.static_charge.intensity,
-				                  entry.static_charge.flicker_seconds * milliseconds_per_second)
-					: std::string{};
-			log::debug("status '{}': {} rgba({},{},{},{}) offset({},{},{}) body_alpha {} shadow {} "
-			           "priority {} fade {:.0f}/{:.0f} ms, aura {}{}{}{}{}{}",
-			           name, spelling_of(entry.model), entry.overlay.r, entry.overlay.g, entry.overlay.b,
-			           entry.overlay.a, entry.offset_r, entry.offset_g, entry.offset_b, entry.body_alpha,
-			           entry.casts_shadow, entry.priority, entry.fade_in_seconds * milliseconds_per_second,
-			           entry.fade_out_seconds * milliseconds_per_second, spelling_of(entry.aura_anchor),
-			           aura_effect_text, tint_text, ripple_text, light_text, static_text);
+			log_record(name, entry);
 		}
 		log::info("statuses: loaded {} status presentation record(s)", m_overlays.size());
 		return true;

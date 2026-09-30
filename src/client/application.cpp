@@ -11,6 +11,7 @@
 
 #include <charconv>
 #include <chrono>
+#include <optional>
 #include <string_view>
 #include <thread>
 #include <utility>
@@ -19,8 +20,8 @@
 namespace hb::client
 {
 
-	// Asset root resolution (decisions.md: runtime variable, never compile-time): explicit override ->
-	// the working directory when it holds asset content -> walk upward to the repo root's bin/client deploy.
+	// override -> the working directory when it holds data/ -> walk up to the repo's bin/client deploy
+	// (a runtime variable, never compile-time: decisions/hard-rules.md)
 	std::filesystem::path application::resolve_asset_root(const std::filesystem::path& override_path)
 	{
 		namespace fs = std::filesystem;
@@ -28,8 +29,7 @@ namespace hb::client
 		{
 			return override_path;
 		}
-		// data/ (the .hba archive set) is the bootstrap-critical marker of an asset root - the client
-		// reads everything from data/*.hba now, so a deployed bin/client no longer has a loose fonts/ tree
+		// data/ (the .hba archive set) marks an asset root
 		if (fs::exists(fs::current_path() / "data"))
 		{
 			return fs::current_path();
@@ -61,28 +61,28 @@ namespace hb::client
 		{
 			const std::string_view argument{argv[i]};
 			// the flag's value is the next argument; a missing one warns and skips the flag
-			const auto next_value = [&]() -> const char*
+			const auto next_value = [&]() -> std::optional<std::string_view>
 			{
 				if (i + 1 >= argc)
 				{
 					log::warning("{} requires a value", argument);
-					return nullptr;
+					return std::nullopt;
 				}
-				return argv[++i];
+				return std::string_view{argv[++i]};
 			};
 			if (argument == "--asset-root")
 			{
-				if (const char* value = next_value())
+				if (const auto value = next_value())
 				{
-					config.asset_root = value;
+					config.asset_root = *value;
 				}
 			}
 #ifdef DEF_CLAUDE_TESTING
 			else if (argument == "--start-screen")
 			{
-				if (const char* value = next_value())
+				if (const auto value = next_value())
 				{
-					config.start_screen = value;
+					config.start_screen = *value;
 				}
 			}
 			else if (argument == "--no-agent-bridge")
@@ -91,10 +91,9 @@ namespace hb::client
 			}
 			else if (argument == "--agent-bridge-port")
 			{
-				if (const char* raw = next_value())
+				if (const auto next = next_value())
 				{
-					const std::string_view value{raw};
-					constexpr int max_tcp_port = 65535;
+					const std::string_view value = *next;
 					int parsed = 0;
 					const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), parsed);
 					if (error == std::errc{} && end == value.data() + value.size() && parsed > 0 && parsed <= max_tcp_port)
@@ -135,9 +134,7 @@ namespace hb::client
 		          hb::shared::source_clean() ? "clean" : "dirty working tree, build id is a fingerprint");
 
 #ifdef DEF_CLAUDE_TESTING
-		// Bring the event journal up HERE rather than at its first append: its t_ms clock starts on
-		// construction, and constructing it now also installs the log observer before the asset load, so
-		// warnings raised during loading are recorded from the first line.
+		// constructed here so its clock starts now and its log observer records the asset load's warnings
 		agent_journal& journal = agent_journal::get();
 #endif
 
@@ -155,13 +152,11 @@ namespace hb::client
 #else
 		const std::string_view boot_screen;
 #endif
-		// the persist callback saves the live settings to client.json; the application owns the path, so
-		// screens can toggle a graphics setting (e.g. camera zoom) and persist it without touching file IO
+		// the persist callbacks save the live settings to client.json, whose path the application owns
 		auto persist_settings = [this]() { save_graphics_settings(m_config.graphics, m_config.config_path); };
 		auto persist_game = [this]() { save_game_settings(m_config.game, m_config.config_path); };
 		auto persist_sound = [this]() { save_sound_settings(m_config.sound, m_config.config_path); };
-		// applies a live resolution / window-mode change to the real window (the app owns it); the loop below
-		// then notices the output-size change and re-applies presentation + re-bakes fonts.
+		// applies a live resolution / window-mode change; the loop below then sees the new output size
 		auto apply_display = [this]() { m_window.apply_display(m_config.graphics); };
 		if (!m_game.initialize(m_renderer, asset_root, boot_screen, m_config.graphics, std::move(persist_settings),
 		                       m_config.game, std::move(persist_game), std::move(apply_display), m_config.sound,
@@ -171,8 +166,7 @@ namespace hb::client
 			return 1;
 		}
 #ifdef DEF_CLAUDE_TESTING
-		// bring up the external-agent command bridge (the MCP server connects here): enabled by default in
-		// debug builds, disabled with --no-agent-bridge.
+		// the MCP server connects here
 		if (m_config.agent_bridge_enabled)
 		{
 			m_bridge.start(static_cast<std::uint16_t>(m_config.agent_bridge_port));
@@ -184,8 +178,7 @@ namespace hb::client
 		double accumulator_seconds = 0.0;
 		std::int64_t frames_rendered = 0;
 
-		// track the output size so a fullscreen toggle / resolution change re-applies presentation and
-		// re-bakes fonts at the new scale (the window is never freely resized, so this only fires on toggles)
+		// tracked so a fullscreen toggle or resolution change re-applies presentation (see below)
 		int last_output_w = 0, last_output_h = 0;
 		m_renderer.get_output_size(last_output_w, last_output_h);
 		bool last_fullscreen = m_window.is_fullscreen();
@@ -198,8 +191,7 @@ namespace hb::client
 		while (running)
 		{
 #ifdef DEF_CLAUDE_TESTING
-			// stamp the journal's frame counter before the frame's work, so every event appended during
-			// this frame carries this frame's number and correlates with a screenshot taken from it
+			// stamped first, so every event appended this frame carries this frame's number
 			journal.begin_frame();
 #endif
 			events.clear();
@@ -224,9 +216,8 @@ namespace hb::client
 				}
 			}
 
-			// A fullscreen toggle or resolution change re-applies the presentation and re-bakes fonts at the
-			// new scale; the fullscreen flag is watched alongside the output size since a same-size toggle
-			// still needs the rebuild (see decisions/display-scaling.md for the minimized-crash history).
+			// re-apply presentation and re-bake fonts on a size or fullscreen change, never while minimized
+			// (see decisions/display-scaling.md)
 			int output_w = 0, output_h = 0;
 			m_renderer.get_output_size(output_w, output_h);
 			const bool fullscreen_now = m_window.is_fullscreen();
@@ -286,8 +277,7 @@ namespace hb::client
 				m_renderer.present();
 			}
 
-			// When vsync is on it paces the loop; when off, honour the game's own refresh_rate (uncapped if
-			// 0), which is what the retired fps_cap setting migrates into on load.
+			// vsync paces the loop when on; otherwise refresh_rate does (0 = uncapped)
 			if (!has_drawable_area)
 			{
 				// nothing else paces a minimized window once present() is skipped

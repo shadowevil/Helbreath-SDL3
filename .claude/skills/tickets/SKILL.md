@@ -24,6 +24,7 @@ marked *(guidance)* are practice, not rules.
 | Scratch for body files | `working/.claude-working/<role>/` |
 | Backup before editing an existing file (PM only) | `src/tools/scripts/backup.ps1 save -Label <task> -Files <ticket json paths>` |
 | Peer boards | `hba-workshop` (HBA Workbench), `hba-lib` (the `.hba` library), `Schemata` (the database library), `Ticket Master` (owns the ticket system's source code; see sect. 5a); `tickets.md` sect. 5a |
+| Ticket system version | 1.0.0 |
 
 **Adopting it in another project.** Copy the skill, the CLI, the viewer files and a store, then set:
 - `config.json`: prefix, first number, name;
