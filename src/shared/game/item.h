@@ -86,7 +86,7 @@ namespace hb::shared::game
 		return sex_restriction == static_cast<int>(sex_requirement::any) || sex_restriction == wearer_sex + 1;
 	}
 
-	// Where an owned item instance lives (player.db player_items.location).
+	// Where an owned item instance lives (hb_player player_items.location).
 	enum class item_location : std::uint8_t
 	{
 		inventory = 0,

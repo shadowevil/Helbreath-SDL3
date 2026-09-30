@@ -10,6 +10,7 @@
 #include "shared/util/hash.h"
 #include "shared/util/log.h"
 #include "shared/util/self_test.h"
+#include "shared/util/units.h"
 
 #include <algorithm>
 #include <array>
@@ -36,9 +37,6 @@ namespace hb::shared::net
 		using row_view = hb::shared::db::row_set::row_view;
 		using outcome_column = spell_outcome_columns;
 		using status_column = status_effect_columns;
-
-		// a sweep's read time is logged in milliseconds
-		inline constexpr double milliseconds_per_second = 1000.0;
 
 		// resource ids from first_localized_cache_resource on are the per-locale localization slices (protocol.h)
 		[[nodiscard]] constexpr bool is_localized(cache_resource resource)
@@ -305,7 +303,7 @@ namespace hb::shared::net
 			std::int32_t status_ms = 0; // the first `apply_status` row's duration_ms
 			// that same apply_status row's magnitude when its status really ticks (rider_tick_band), else the zero band
 			hb::shared::game::magnitude_band status_tick;
-			// THE ONE HOP A FIELD SPELL NEEDS (world.db 0093/0094; .claude/design/plans/ground_fields.md 7): its numbers,
+			// THE ONE HOP A FIELD SPELL NEEDS (legacy world 0093/0094; .claude/design/plans/ground_fields.md 7): its numbers,
 			// rider included, live on the payload set its place_field row names
 			std::int32_t field_duration_ms = 0; // the place_field row's own duration_ms = the field's LIFETIME
 			hb::shared::game::magnitude_band field_magnitude;   // the PAYLOAD set's headline band, applied EACH TICK
@@ -430,10 +428,10 @@ namespace hb::shared::net
 			return tooltips;
 		}
 
-		// THE DAMAGE-TYPE MODEL'S TWO PROJECTIONS (world.db 0112; spells.md 4.73b): derived with the same shared walk
+		// THE DAMAGE-TYPE MODEL'S TWO PROJECTIONS (legacy world 0112; spells.md 4.73b): derived with the same shared walk
 		// spell_service uses, and silent, since these loaders re-run on every recheck.
 
-		// world.db `aspects` as code -> parent (0 = a root). Empty on a database without the table.
+		// hb_world `aspects` as code -> parent (0 = a root). Empty on a database without the table.
 		[[nodiscard]] std::unordered_map<int, int> load_aspect_parents(cache_catalog_reader& world)
 		{
 			std::unordered_map<int, int> parents;
@@ -533,7 +531,7 @@ namespace hb::shared::net
 				row.behaviour = static_cast<std::uint16_t>(cell_int(record, spell_columns::behaviour));
 				row.target_kind = static_cast<std::uint16_t>(cell_int(record, spell_columns::target_kind));
 				row.area_shape = static_cast<std::uint16_t>(cell_int(record, spell_columns::area_shape));
-				// the displayed element is DERIVED (world.db 0112; spells.md 4.73b); `spells.element` is read only below 0112
+				// the displayed element is DERIVED (legacy world 0112; spells.md 4.73b); `spells.element` is read only below 0112
 				const auto declared = declared_by_spell.find(static_cast<int>(cell_int(record, spell_columns::id)));
 				row.element = project_spell_element(
 					aspect_parents, declared != declared_by_spell.end() ? declared->second : nothing_declared,
@@ -583,7 +581,7 @@ namespace hb::shared::net
 		}
 
 		// ONE status_effects RECORD PROJECTED ONTO ITS CACHE ROW, kept apart so self_test_status_effect_projection can
-		// drive it; magic_protection_pct arrives looked up (world.db 0078 moved it).
+		// drive it; magic_protection_pct arrives looked up (legacy world 0078 moved it).
 		[[nodiscard]] status_effect_cache_row project_status_effect_row(const row_view record,
 		                                                                int magic_protection_pct)
 		{
@@ -597,11 +595,11 @@ namespace hb::shared::net
 			row.magic_protection_pct = static_cast<std::uint16_t>(
 				std::clamp(magic_protection_pct, hb::shared::game::magic_protection_pct_none,
 				           hb::shared::game::magic_protection_pct_immune));
-			// THE THREE ILLUSION FLAGS (world.db 0101 / 0103 / 0106; spells.md 4.50 items 25-28), normalized to 0/1. A NULL
+			// THE THREE ILLUSION FLAGS (legacy world 0101 / 0103 / 0106; spells.md 4.50 items 25-28), normalized to 0/1. A NULL
 			// reads 0, which is already the neutral "nobody is deceived".
 			row.disguises_factions = static_cast<std::uint8_t>(cell_int(record, status_column::disguises_factions) != 0 ? 1 : 0);
 			row.inverts_movement = static_cast<std::uint8_t>(cell_int(record, status_column::inverts_movement) != 0 ? 1 : 0);
-			// The same argument a third time (world.db 0106): a boolean whose neutral value is its type's zero
+			// The same argument a third time (legacy world 0106): a boolean whose neutral value is its type's zero
 			// needs no presence test, and 0 here means "nobody's identity is masked".
 			row.masks_identity = static_cast<std::uint8_t>(cell_int(record, status_column::masks_identity) != 0 ? 1 : 0);
 			return row;
@@ -611,7 +609,7 @@ namespace hb::shared::net
 		// Sorted by id.
 		[[nodiscard]] std::vector<status_effect_cache_row> load_status_effects(cache_catalog_reader& world)
 		{
-			// the magic protection, gathered first from status_effect_damage_modifiers (world.db 0078); only that one row
+			// the magic protection, gathered first from status_effect_damage_modifiers (legacy world 0078); only that one row
 			// travels, keyed on `elemental` from 0112 (magic_protection_type).
 			const int magic_protection_key = static_cast<int>(magic_protection_type(load_aspect_parents(world)));
 			std::unordered_map<int, int> magic_protection_by_status;
@@ -711,7 +709,7 @@ namespace hb::shared::net
 		log::info("cache: serving {} resource(s) across {} locale(s) - {} entr(y/ies), {} byte(s), read in "
 		          "{:.1f} ms ({} statement(s), {} localization row(s))",
 		          m_owned.size(), m_locales.size(), m_entries.size(), total_bytes(),
-		          loaded.read_seconds * milliseconds_per_second, loaded.statements, loaded.localization_rows);
+		          loaded.read_seconds * units::milliseconds_per_second, loaded.statements, loaded.localization_rows);
 		return true;
 	}
 
@@ -850,7 +848,7 @@ namespace hb::shared::net
 	{
 		hb::shared::util::self_test_checks check;
 
-		// which row is Magic Protection (world.db 0112; spells.md 4.73b): pinned in both directions
+		// which row is Magic Protection (legacy world 0112; spells.md 4.73b): pinned in both directions
 		{
 			namespace game = hb::shared::game;
 			const std::unordered_map<int, int> parents_0112 = {
@@ -908,7 +906,7 @@ namespace hb::shared::net
 		check(mirrored.inverts_movement == 1 && mirrored.disguises_factions == 0 &&
 		          mirrored.masks_identity == 0,
 		      "status projection: a seeded inverts_movement reaches the cache row, and only it");
-		// world.db 0106, pinned in isolation like the other two
+		// legacy world 0106, pinned in isolation like the other two
 		const status_effect_cache_row masked = project_status_effect_row(
 			seeded({{"disguises_factions", 0}, {"inverts_movement", 0}, {"masks_identity", 1}})[0],
 			protection_none);
@@ -926,7 +924,7 @@ namespace hb::shared::net
 		check(honest.disguises_factions == 0 && honest.inverts_movement == 0 && honest.masks_identity == 0,
 		      "status projection: an explicitly 0 illusion column stays 0");
 
-		// A value world.db's CHECK forbids but an older database can still hold. The wire field is a boolean;
+		// A value hb_world's CHECK forbids but an older database can still hold. The wire field is a boolean;
 		// anything non-zero must arrive as exactly 1 rather than travelling as itself.
 		const status_effect_cache_row odd = project_status_effect_row(
 			seeded({{"disguises_factions", 2}, {"inverts_movement", -1}, {"masks_identity", 7}})[0],
@@ -989,7 +987,7 @@ namespace hb::shared::net
 		namespace game = hb::shared::game;
 		hb::shared::util::self_test_checks check;
 
-		// the spell row's displayed element (world.db 0112; spells.md 4.73b): derived from the declared types, so Magic
+		// the spell row's displayed element (legacy world 0112; spells.md 4.73b): derived from the declared types, so Magic
 		// Missile's stale column (2) must not put it under Lightning
 		{
 			const int elemental = static_cast<int>(game::damage_type::elemental);
@@ -1060,7 +1058,7 @@ namespace hb::shared::net
 			return outcome(ordinal, kind,
 			               {{"magnitude_min", min}, {"magnitude_max", max}, {"magnitude_bonus", bonus}});
 		};
-		// THE STATUS CATALOGUE'S TICK INTERVALS AS world.db AUTHORS THEM for the three statuses the shipped riders
+		// THE STATUS CATALOGUE'S TICK INTERVALS AS hb_world AUTHORS THEM for the three statuses the shipped riders
 		// land: a chill that never ticks, and a poison and a burn that tick every second.
 		constexpr int chill_id = 1;
 		constexpr int poison_id = 6;
@@ -1127,7 +1125,7 @@ namespace hb::shared::net
 		check(bonused.magnitude.magnitude_min == 3 && bonused.magnitude.magnitude_max == 9 &&
 		          bonused.magnitude.magnitude_bonus == 2,
 		      "spell tooltip: magnitude_bonus rides apart from the range and is never folded into it");
-		// Great Heal as world.db 0113 authors it: 12-32 on Spirit at 4.04545% per point is 109-291 at Spirit 200
+		// Great Heal as legacy world 0113 authors it: 12-32 on Spirit at 4.04545% per point is 109-291 at Spirit 200
 		constexpr double spirit_heal_rate = 4.04545;
 		constexpr int great_heal_min = 12;
 		constexpr int great_heal_max = 32;
@@ -1205,7 +1203,7 @@ namespace hb::shared::net
 		check(unordered.magnitude.magnitude_min == 30,
 		      "spell tooltip: the walk orders by `ordinal`, so the caller's row order cannot change it");
 
-		// the one hop, in its two shapes after world.db 0113: Poison Cloud's payload is only venom, Fire Wall's strikes
+		// the one hop, in its two shapes after legacy world 0113: Poison Cloud's payload is only venom, Fire Wall's strikes
 		// and burns; every number is checked against the one it could be mistaken for
 		constexpr int cloud_spell_set = 37;
 		constexpr int cloud_payload_set = 43;

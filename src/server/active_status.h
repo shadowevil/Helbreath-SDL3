@@ -10,16 +10,16 @@ namespace hb::server
 	struct status_source
 	{
 		std::uint32_t caster_id = 0; // who applied it: kill credit, PvP attribution, and the id every tick names
-		int spell_id = 0;            // world.db spells(id) whose outcome applied it; 0 = not a spell
+		int spell_id = 0;            // hb_world spells(id) whose outcome applied it; 0 = not a spell
 		std::uint32_t cast_id = 0;   // the cast that applied it, or that PLACED the field that did; 0 = no cast
 		std::uint32_t field_id = 0;  // the ground field whose tick applied it; 0 = applied directly
 	};
 
-	// One state on an entity - a freeze, a poison, a haste, a concealment - naming a world.db status_effects row.
+	// One state on an entity - a freeze, a poison, a haste, a concealment - naming a hb_world status_effects row.
 	// Lives only on client_session/npc; not persisted, cleared on logout (plans/spell_effects.md sect. 7).
 	struct active_status
 	{
-		int status_effect_id = 0;      // world.db status_effects(id)
+		int status_effect_id = 0;      // hb_world status_effects(id)
 		int magnitude = 0;             // the payload this instance carries (a poison's level, for example)
 		int stacks = 1;                // >= 1; only a `stack` reapply_policy ever raises it
 		// World-loop seconds; 0.0 is the sentinel for indefinite (never compare directly - use

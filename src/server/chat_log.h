@@ -132,10 +132,6 @@ namespace hb::server
 		// a comfortable single-record reservation, so a typical line never reallocates
 		static constexpr std::size_t chat_log_record_reserve_bytes = 320;
 
-		// --- JSON escaping: outside this window a byte becomes a \u escape, keeping one line one record ---
-		static constexpr std::uint8_t json_printable_min = 0x20;
-		static constexpr std::uint8_t json_printable_max = 0x7E;
-
 		// --- gzip framing around hb::shared::util::deflate's ZLIB stream ---
 		static constexpr std::uint8_t gzip_magic_first = 0x1F;
 		static constexpr std::uint8_t gzip_magic_second = 0x8B;
@@ -152,7 +148,6 @@ namespace hb::server
 		static constexpr std::uint32_t crc32_seed = 0xFFFFFFFFu;
 		static constexpr std::size_t crc32_table_size = 256;
 		static constexpr std::uint32_t byte_mask = 0xFFu;
-		static constexpr int bits_per_byte = 8;
 
 		struct utc_stamp
 		{

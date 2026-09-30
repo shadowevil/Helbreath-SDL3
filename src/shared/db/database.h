@@ -42,6 +42,9 @@ namespace hb::shared::db
 	// (Richer comparisons arrive when a system needs them.)
 	using where = std::map<std::string, value>;
 
+	// A table, column or schema name as MySQL SQL text: the one quoting of an identifier the facade and hb_schema share.
+	[[nodiscard]] std::string quote_name(std::string_view name);
+
 	// A column's position in row_set::columns(). With an explicit column list it is the list's own position;
 	// after a SELECT * it is resolved by name once (row_set::column / find_column), before the rows are read.
 	using column_index = std::size_t;

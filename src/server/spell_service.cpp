@@ -295,7 +295,7 @@ namespace hb::server
 						             column);
 					}
 				}
-				// persists_through_death (world.db 0116; 4.79) is an error,
+				// persists_through_death (legacy world 0116; 4.79) is an error,
 				// not a warning: a server newer than its data must not run.
 				if (!status_columns.has("persists_through_death"))
 				{
@@ -334,17 +334,17 @@ namespace hb::server
 			status.blocks_attack = status_columns.integer(record, "blocks_attack") != 0;
 			status.blocks_cast = status_columns.integer(record, "blocks_cast") != 0;
 			status.blocks_pickup = status_columns.integer(record, "blocks_pickup") != 0;
-			// world.db 0096, read on the damage path rather than any action gate. Absent = 0 = unbreakable, the
+			// legacy world 0096, read on the damage path rather than any action gate. Absent = 0 = unbreakable, the
 			// safe direction - a pre-0096 hold keeps running to its stated expiry.
 			status.breaks_on_damage = status_columns.integer(record, "breaks_on_damage") != 0;
-			// world.db 0104, read at the two action sites rather than in status_gates. Absent = 0 = "acting ends
+			// legacy world 0104, read at the two action sites rather than in status_gates. Absent = 0 = "acting ends
 			// nothing", the pre-migration behaviour.
 			status.breaks_on_cast = status_columns.integer(record, "breaks_on_cast") != 0;
 			status.breaks_on_attack = status_columns.integer(record, "breaks_on_attack") != 0;
-			// world.db 0116 (plans/spells.md 4.79). Absent = 0 = does not persist, the ruling itself; the
+			// legacy world 0116 (plans/spells.md 4.79). Absent = 0 = does not persist, the ruling itself; the
 			// first-row check above already logged that as an error.
 			status.persists_through_death = status_columns.integer(record, "persists_through_death") != 0;
-			// world.db 0101 system-spell columns (4.50): defaults are the pre-migration behaviour;
+			// legacy world 0101 system-spell columns (4.50): defaults are the pre-migration behaviour;
 			// cast_success_modifier_pct is deliberately not read (no author since 0106).
 			status.jumbles_chat = status_columns.integer(record, "jumbles_chat") != 0;
 			status.hides_from_enemies = status_columns.integer(record, "hides_from_enemies") != 0;
@@ -376,7 +376,7 @@ namespace hb::server
 			m_statuses.emplace(status.id, std::move(status));
 		}
 
-		// Per-aspect damage modifiers (world.db 0078): a child table read after the statuses; a pre-0078 database
+		// Per-aspect damage modifiers (legacy world 0078): a child table read after the statuses; a pre-0078 database
 		// yields no rows, so every status keeps "no protection".
 		std::size_t dropped_modifiers = 0;
 		const hb::shared::db::row_set modifier_rows =
@@ -402,7 +402,7 @@ namespace hb::server
 				continue;
 			}
 			modifier.aspect = static_cast<game::damage_type>(aspect);
-			// Kept and named, not dropped (world.db 0112): a retired type
+			// Kept and named, not dropped (legacy world 0112): a retired type
 			// is inert, so this only fires on a hand-edited database.
 			if (game::is_retired_damage_type(modifier.aspect))
 			{
@@ -777,12 +777,12 @@ namespace hb::server
 			spell.target_kind = static_cast<int>(spell_columns.integer(record, "target_kind"));
 			spell.area_shape = static_cast<int>(spell_columns.integer(record, "area_shape"));
 			// Legacy display column - overwritten after this loop by display_element_of(aspects) once the
-			// damage model is seeded (world.db 0112; plans/spells.md 4.73b); survives as the unseeded fallback.
+			// damage model is seeded (legacy world 0112; plans/spells.md 4.73b); survives as the unseeded fallback.
 			spell.element = static_cast<int>(spell_columns.integer(record, "element"));
 			spell.category = static_cast<int>(spell_columns.integer(record, "category"));
 			spell.required_int = static_cast<int>(spell_columns.integer(record, "required_int"));
 			spell.required_level = static_cast<int>(spell_columns.integer(record, "required_level"));
-			// First requirement that is neither INT nor level (world.db 0096; plans/spells.md 4.50 item 8).
+			// First requirement that is neither INT nor level (legacy world 0096; plans/spells.md 4.50 item 8).
 			// Absent reads as 0 = no requirement, exactly what all shipped rows mean, so no boot warning fires.
 			spell.required_spirit = static_cast<int>(spell_columns.integer(record, "required_spirit"));
 			spell.mana_cost = static_cast<int>(spell_columns.integer(record, "mana_cost"));
@@ -830,7 +830,7 @@ namespace hb::server
 			spell.can_target_friendly = spell_columns.integer(record, "can_target_friendly") != 0;
 			spell.can_target_enemy = spell_columns.integer(record, "can_target_enemy") != 0;
 			spell.requires_wand = spell_columns.integer(record, "requires_wand") != 0;
-			// world.db 0081: an absent column reads 0 (REFUSED), the
+			// legacy world 0081: an absent column reads 0 (REFUSED), the
 			// column's default and the safe direction for an older database.
 			spell.castable_in_no_damage_zone = spell_columns.integer(record, "castable_in_no_damage_zone") != 0;
 
@@ -1580,7 +1580,7 @@ namespace hb::server
 			return check.ok();
 		}
 
-		// The contract, asked of the seeded forest by name - catches damage.h and world.db 0112 disagreeing,
+		// The contract, asked of the seeded forest by name - catches damage.h and legacy world 0112 disagreeing,
 		// since a drifted enum would still compile and read every row through the wrong name.
 		constexpr std::array<contracted_node, 9> contract = {{
 			{game::damage_type::earth, "earth", game::damage_type::elemental},
@@ -1611,7 +1611,7 @@ namespace hb::server
 		          .same_members(game::magic_pass_aspects()),
 		      "damage model seed: the SEEDED forest closes `magic` to exactly what a status tick carries");
 
-		// --- NAMED SPELLS, read from the catalog. Each names a SPELL rather than an id, which world.db 0060 made
+		// --- NAMED SPELLS, read from the catalog. Each names a SPELL rather than an id, which legacy world 0060 made
 		//     unstable by reseeding `spells` onto auto-increment ---
 		const auto carries = [&check, &spells](std::string_view spell_name, game::damage_type type, bool expected,
 		                                       std::string_view what)

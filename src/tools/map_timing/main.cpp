@@ -224,8 +224,7 @@ namespace hb::tools
 	}
 
 	// The client's split-group read: "<base>1", "<base>2", ... until the first missing number, or the plain
-	// folder when there is no "<base>1". A plain prefix match on the base finds none of them, because the
-	// sheets sit under "<base>1/NN", not "<base>/NN" - the mistake that made a default run decode 0 bytes.
+	// folder when there is no "<base>1" (a bare prefix match on the base finds none of them).
 	std::vector<std::string> map_timing::collect_split_group(const hb::hba::archive& mounted, const std::string& base)
 	{
 		std::vector<std::string> group;
@@ -323,7 +322,7 @@ namespace hb::tools
 		}
 		std::vector<double> warm(samples_ms.begin() + 1, samples_ms.end());
 		std::ranges::sort(warm);
-		return warm[warm.size() / 2];
+		return warm[warm.size() / median_divisor];
 	}
 
 	double map_timing::sample_set::warm_min() const

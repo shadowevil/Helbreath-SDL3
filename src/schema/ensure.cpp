@@ -7,12 +7,12 @@
 #include "shared/util/version.h"
 
 #include <schemata/core/error.h>
-#include <schemata/core/identifier.h>
 #include <schemata/driver/driver.h>
 #include <schemata/schema/differ.h>
 #include <schemata/schema/manage.h>
 #include <schemata/schema/migrate.h>
 #include <schemata/schema/snapshot.h>
+#include <schemata/sql/dialect.h>
 
 #include <algorithm>
 #include <chrono>
@@ -28,9 +28,9 @@ namespace hb::shared::schema
 	// The file-local steps of a free-function file: no class to hold them.
 	namespace
 	{
+		using hb::shared::db::quote_name;
 		using hb::shared::db::schema_kind;
-
-		constexpr schemata::Dialect dialect = schemata::Dialect::mysql;
+		using hb::shared::db::schema_name_max_length;
 
 		// Every schema's default collation (P4 brief): binary, as each model's table default.
 		constexpr std::string_view schema_collation = models::mysql_binary_collation;
@@ -40,16 +40,10 @@ namespace hb::shared::schema
 
 		// The destructive opt-in's copy: <name>__pd_<UTC stamp>, lowercase for lower_case_table_names = 1.
 		constexpr std::string_view backup_infix = "__pd_";
-		constexpr std::size_t schema_name_max_length = 64;
 
 		// How often a waiting server looks again, and how often it says it is still waiting.
 		constexpr std::chrono::seconds poll_interval{1};
 		constexpr std::chrono::seconds progress_interval{10};
-
-		std::string quote_name(std::string_view name)
-		{
-			return schemata::quote_identifier(name, dialect);
-		}
 
 		std::int64_t unix_now()
 		{

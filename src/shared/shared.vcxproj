@@ -118,6 +118,7 @@
     <ClInclude Include="net\protocol.h" />
     <ClInclude Include="net\tcp_socket.h" />
     <ClInclude Include="net\timing.h" />
+    <ClInclude Include="util\ascii.h" />
     <ClInclude Include="util\claude_testing.h" />
     <ClInclude Include="util\compression.h" />
     <ClInclude Include="util\config.h" />
@@ -129,6 +130,7 @@
     <ClInclude Include="util\rng.h" />
     <ClInclude Include="util\self_test.h" />
     <ClInclude Include="util\unix_time.h" />
+    <ClInclude Include="util\units.h" />
     <ClInclude Include="util\version.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

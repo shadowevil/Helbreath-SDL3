@@ -1,5 +1,7 @@
 #include "shared/net/protocol.h"
 
+#include "shared/util/units.h"
+
 #include <algorithm>
 #include <bit>
 #include <format>
@@ -28,7 +30,7 @@ namespace hb::shared::net
 	void payload_writer::write_u16(std::uint16_t value)
 	{
 		m_bytes.push_back(static_cast<std::uint8_t>(value & 0xff));
-		m_bytes.push_back(static_cast<std::uint8_t>(value >> bits_per_byte));
+		m_bytes.push_back(static_cast<std::uint8_t>(value >> units::bits_per_byte));
 	}
 
 	void payload_writer::write_u32(std::uint32_t value)
@@ -101,7 +103,7 @@ namespace hb::shared::net
 	{
 		const std::uint16_t low = read_u8();
 		const std::uint16_t high = read_u8();
-		return static_cast<std::uint16_t>(low | (high << bits_per_byte));
+		return static_cast<std::uint16_t>(low | (high << units::bits_per_byte));
 	}
 
 	std::uint32_t payload_reader::read_u32()
@@ -169,7 +171,7 @@ namespace hb::shared::net
 		{
 			return std::nullopt;
 		}
-		return static_cast<message_id>(received.payload[0] | (received.payload[1] << bits_per_byte));
+		return static_cast<message_id>(received.payload[0] | (received.payload[1] << units::bits_per_byte));
 	}
 
 	namespace
@@ -2117,7 +2119,7 @@ namespace hb::shared::net
 			// appended, so every field above keeps its offset
 			writer.write_u8(row.disguises_factions);
 			writer.write_u8(row.inverts_movement);
-			// the third flag appended too (world.db 0106): this row links into the world server, so both binaries must come
+			// the third flag appended too (legacy world 0106): this row links into the world server, so both binaries must come
 			// from one source state or the catalogue silently empties
 			writer.write_u8(row.masks_identity);
 		}

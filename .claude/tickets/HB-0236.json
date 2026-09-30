@@ -1,0 +1,27 @@
+{
+  "id": "HB-0236",
+  "summary": "hb_flow / bridge harness gaps from the wave 4a smoke test",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "backlog",
+  "tags": [
+    "tooling",
+    "bridge",
+    "test"
+  ],
+  "author": "test",
+  "created": "2026-09-30T22:57:05Z",
+  "updated": "2026-09-30T22:57:05Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/tools/agent_mcp/hb_driver"
+    ],
+    "tickets": [
+      "HB-0182",
+      "HB-0234"
+    ]
+  },
+  "body": "Found by the test agent during the wave 4a smoke test (2026-09-30, HB-0234):\n\n- **The `hb_flow.py` CLI and the MCP bridge cannot share a client.** The MCP server holds the client's single bridge socket, so `hb_flow player-tile` / `step` fail with \"bridge did not answer ping\" once the MCP has connected. The `hb_flow` MCP tool works. `agent_bridge_playbook.md`'s \"hb_flow ... --port N\" advice does not say this.\n- **Inconsistent CLI arguments:** `hb_flow login` takes `--identity`, but `enter` takes `--name` and rejects `--identity`. `step` needs `--dir`, not a positional direction.\n- **`--backup-dir` must be absolute**, and a relative one fails only after the argument parse.\n- **`hb_clients` auto-registered a stale `c1`** (port 8791, UNREACHABLE) as the default, so every call had to pass `client:\"t1\"`.\n- **The server-side chat filter is unreachable from the bridge**, because the client text box drops non-printable characters first. The agent's scratch raw wire client did the login / enter / chat-send handshake. It could become a tracked tool with a `chat` subcommand whose string writer can send raw bytes (today `write_string` hard-codes `.encode('ascii')`).\n- **Spell-cooldown timing is untestable** while every `hb_world.spells.cooldown_ms` is 0.\n"
+}

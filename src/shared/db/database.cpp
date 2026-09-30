@@ -21,16 +21,15 @@
 
 namespace hb::shared::db
 {
+	std::string quote_name(std::string_view name)
+	{
+		constexpr schemata::Dialect dialect = schemata::Dialect::mysql;
+		return schemata::quote_identifier(name, dialect);
+	}
+
 	// Helpers over schemata types the header only forward-declares: no class owns them.
 	namespace
 	{
-		constexpr schemata::Dialect dialect = schemata::Dialect::mysql;
-
-		std::string quote_name(std::string_view name)
-		{
-			return schemata::quote_identifier(name, dialect);
-		}
-
 		// The facade's value as schemata's, which is what schemata::bind_params takes.
 		schemata::Value to_schemata_value(const value& bound)
 		{

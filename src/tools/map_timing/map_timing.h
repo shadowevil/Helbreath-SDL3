@@ -17,10 +17,8 @@ namespace hb::tools
 	class map_timing
 	{
 	public:
-		// Arguments: [--asset-root <path>] [--map <name>] [--repeat N] [--archive <name>]
-		//              [--split-group <base> | --entry <folder>]
-		// --split-group measures "<base>1", "<base>2", ... as the client's tile_sheet_set reads them (the default);
-		// --entry measures one plain folder, exactly.
+		// [--asset-root <path>] [--map <name>] [--repeat N] [--archive <name>] [--split-group <base> | --entry <folder>]
+		// --split-group (default) reads "<base>1", "<base>2", ... like the client; --entry measures one folder.
 		static int run(const std::vector<std::string>& arguments);
 
 	private:
@@ -47,6 +45,8 @@ namespace hb::tools
 		// a warm figure needs at least one sample after the cold first one
 		static constexpr std::size_t min_samples_for_warm = 2;
 		static constexpr double percent_scale = 100.0;
+		// the median of a sorted run sits at half its length
+		static constexpr std::size_t median_divisor = 2;
 
 		struct sample_set
 		{

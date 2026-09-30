@@ -2,6 +2,7 @@
 
 #include "shared/util/compression.h"
 #include "shared/util/log.h"
+#include "shared/util/units.h"
 
 #include <algorithm>
 #include <cstring>
@@ -16,15 +17,13 @@ namespace hb::shared::game
 	namespace
 	{
 
-		// every multi-byte field is little-endian, assembled a byte at a time
-		constexpr int bits_per_byte = 8;
-
 		// fixed header: magic, version u16, flags u16, name, width u16, height u16, content_hash u64, section_count u16
 		constexpr std::size_t header_fixed_size = sizeof(map_magic) + sizeof(std::uint16_t) + sizeof(std::uint16_t) +
 		                                          map_internal_name_size + sizeof(std::uint16_t) + sizeof(std::uint16_t) +
 		                                          sizeof(std::uint64_t) + sizeof(std::uint16_t);
 
-		// FNV-1a 64-bit.
+		// FNV-1a 64 loop, but NOT util/hash.h's: this basis drops the standard one's last digit, and every .map
+		// header's content_hash was baked with it, so it stays (HB-0201).
 		constexpr std::uint64_t fnv_offset_basis = 1469598103934665603ull;
 		constexpr std::uint64_t fnv_prime = 1099511628211ull;
 
@@ -51,7 +50,7 @@ namespace hb::shared::game
 				T value = 0;
 				for (std::size_t k = 0; k < sizeof(T); ++k)
 				{
-					value |= static_cast<T>(static_cast<T>(m_data[m_position + k]) << (k * bits_per_byte));
+					value |= static_cast<T>(static_cast<T>(m_data[m_position + k]) << (k * units::bits_per_byte));
 				}
 				m_position += sizeof(T);
 				return value;
@@ -161,7 +160,7 @@ namespace hb::shared::game
 			for (std::size_t i = 0; i < tile_count; ++i)
 			{
 				plane[i] = static_cast<std::uint16_t>(raw[i * sizeof(std::uint16_t)]) |
-				           static_cast<std::uint16_t>(raw[i * sizeof(std::uint16_t) + 1] << bits_per_byte);
+				           static_cast<std::uint16_t>(raw[i * sizeof(std::uint16_t) + 1] << units::bits_per_byte);
 			}
 			return plane;
 		}
@@ -180,7 +179,7 @@ namespace hb::shared::game
 		for (const std::uint16_t value : tile_id)
 		{
 			feed(static_cast<std::uint8_t>(value & 0xff));
-			feed(static_cast<std::uint8_t>(value >> bits_per_byte));
+			feed(static_cast<std::uint8_t>(value >> units::bits_per_byte));
 		}
 		for (const std::uint8_t value : attributes)
 		{

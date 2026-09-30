@@ -11,7 +11,7 @@
 #
 # ON MYSQL (plan sect. 7). One invocation owns hb_verify_load_<UTC stamp>_{world,player,gamedata}: built cold by
 # the first bot count's pair, reused by every later count (the bots' accounts accumulate across the
-# ladder, as they did in the old player.db), and dropped at the end, on failure too. Every hb_verify_ schema
+# ladder, as they did in the old hb_player), and dropped at the end, on failure too. Every hb_verify_ schema
 # older than 24 h is swept first. There is no one-shot "migrate first" boot: the two servers start
 # TOGETHER (the world waits for player, which the login server ensures), and the old "world first, then
 # login" order would deadlock. -Fresh re-stages the run directory; the schemas are always fresh.

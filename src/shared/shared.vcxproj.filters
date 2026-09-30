@@ -185,6 +185,9 @@
     <ClInclude Include="net\timing.h">
       <Filter>engine</Filter>
     </ClInclude>
+    <ClInclude Include="util\ascii.h">
+      <Filter>engine</Filter>
+    </ClInclude>
     <ClInclude Include="util\claude_testing.h">
       <Filter>engine</Filter>
     </ClInclude>
@@ -216,6 +219,9 @@
       <Filter>engine</Filter>
     </ClInclude>
     <ClInclude Include="util\unix_time.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="util\units.h">
       <Filter>engine</Filter>
     </ClInclude>
     <ClInclude Include="util\version.h">

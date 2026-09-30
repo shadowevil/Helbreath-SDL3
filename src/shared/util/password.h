@@ -28,7 +28,6 @@ namespace hb::shared::password
 	inline constexpr std::size_t sha256_rounds = 64;
 	inline constexpr std::size_t sha256_length_field_bytes = sizeof(std::uint64_t);
 	inline constexpr std::size_t sha256_length_offset = sha256_block_bytes - sha256_length_field_bytes;
-	inline constexpr int bits_per_byte = 8;
 	// the first padding byte: a single 1 bit after the message (FIPS 180-4 5.1.1)
 	inline constexpr std::uint8_t sha256_pad_marker = 0x80;
 	// HMAC's key pads (RFC 2104)

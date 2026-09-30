@@ -8,6 +8,7 @@
 #include "shared/net/protocol.h"
 #include "shared/net/timing.h"
 #include "shared/util/unix_time.h"
+#include "shared/util/units.h"
 
 #include <chrono>
 #include <cstddef>
@@ -30,9 +31,9 @@ namespace hb::server::login
 
 	// Given to every inter-server round trip before the login server answers a waiting client on its own.
 	constexpr auto interserver_reply_window = std::chrono::milliseconds(
-		static_cast<std::int64_t>(hb::shared::net::interserver_request_timeout_seconds * milliseconds_per_second));
+		static_cast<std::int64_t>(hb::shared::net::interserver_request_timeout_seconds * hb::shared::units::milliseconds_per_second));
 
-	// Below this, a char-select cache could not have come from a seeded world.db (measured: 5 bytes
+	// Below this, a char-select cache could not have come from a seeded hb_world (measured: 5 bytes
 	// unseeded vs. 2829 seeded, dev-changelog.md) - reported rather than served silently.
 	constexpr std::size_t cache_suspiciously_small_bytes = 64;
 

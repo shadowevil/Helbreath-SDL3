@@ -10,7 +10,7 @@
 namespace hb::server
 {
 
-	// One top-level button of an NPC's interaction menu (world.db npc_offerings). kind/action values are the
+	// One top-level button of an NPC's interaction menu (hb_world npc_offerings). kind/action values are the
 	// shared/game/dialogue.h enums; each functional kind has its own typed key, enforced by the npc_offerings CHECKs.
 	struct npc_offering
 	{
@@ -23,7 +23,7 @@ namespace hb::server
 		int sort_order = 0;
 	};
 
-	// One rollable opener (world.db npc_greetings); the server picks one id when an interaction opens.
+	// One rollable opener (hb_world npc_greetings); the server picks one id when an interaction opens.
 	struct npc_greeting
 	{
 		int id = 0;
@@ -31,14 +31,14 @@ namespace hb::server
 		std::string internal_name; // localization 'dialogue.<internal_name>.body'
 	};
 
-	// One conversation node (world.db npc_talk_nodes).
+	// One conversation node (hb_world npc_talk_nodes).
 	struct npc_talk_node
 	{
 		int id = 0;
 		std::string internal_name; // localization 'dialogue.<internal_name>.body'
 	};
 
-	// One button inside a node (world.db npc_talk_choices); branches to next_node_id or closes.
+	// One button inside a node (hb_world npc_talk_choices); branches to next_node_id or closes.
 	struct npc_talk_choice
 	{
 		int id = 0;
@@ -49,7 +49,7 @@ namespace hb::server
 		int sort_order = 0;
 	};
 
-	// Loads the NPC dialogue authoring tables from world.db and answers the conversation handlers' lookups.
+	// Loads the NPC dialogue authoring tables from hb_world and answers the conversation handlers' lookups.
 	// Read-only, like creature_service; per-player conversation state lives on the world_runtime session.
 	class dialogue_service
 	{

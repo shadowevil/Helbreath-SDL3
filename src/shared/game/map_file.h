@@ -52,7 +52,7 @@ namespace hb::shared::game
 			farm = 0x02,     // farmable ground
 			water = 0x04,    // water tile (baked from the original floor-id water rule)
 			nodamage = 0x08, // no combat damage on this tile (teleport/waypoint pads, shrine interiors). The
-			                 // per-MAP damage_allowed flag (world.db) covers whole buildings; this is per-tile.
+			                 // per-MAP damage_allowed flag (hb_world) covers whole buildings; this is per-tile.
 			                 // Authored by the map compiler later; the runtime gate is in place now.
 		};
 	}

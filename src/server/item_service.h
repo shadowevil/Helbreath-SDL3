@@ -10,7 +10,7 @@
 namespace hb::server
 {
 
-	// A base item definition (world.db items + localization), referenced by owned instances (player_items) via
+	// A base item definition (hb_world items + localization), referenced by owned instances (player_items) via
 	// item_id. display_id points at the client's display catalog and is never server-validated. Loaded once at boot.
 	struct item_definition
 	{
@@ -23,7 +23,7 @@ namespace hb::server
 		int item_sub_type = 0;
 		bool is_equippable = false;
 		int max_stack = 1; // 1 = no stacking; N = stack to N; -1 = unlimited
-		// melee damage range for a WEAPON (world.db items.damage_min/max). When this item is the equipped weapon,
+		// melee damage range for a WEAPON (hb_world items.damage_min/max). When this item is the equipped weapon,
 		// the attack roll uses [damage_min, damage_max] instead of the bare-hand range. 0/0 for non-weapons.
 		int damage_min = 0;
 		int damage_max = 0;
@@ -48,7 +48,7 @@ namespace hb::server
 		std::unordered_map<std::string, std::string> descriptions; // locale -> description
 	};
 
-	// A use-effect definition (world.db item_effects), addressed by its item_effect enum code. The cooldown
+	// A use-effect definition (hb_world item_effects), addressed by its item_effect enum code. The cooldown
 	// lives here, not on the item, so two items sharing an effect share one cooldown.
 	struct effect_definition
 	{
@@ -65,12 +65,12 @@ namespace hb::server
 		int effect_id = 0;
 	};
 
-	// Loads base item definitions and their localized text from world.db and answers lookups by id. Read-only;
-	// owned per-character instances live in player.db, loaded by world_runtime at login.
+	// Loads base item definitions and their localized text from hb_world and answers lookups by id. Read-only;
+	// owned per-character instances live in hb_player, loaded by world_runtime at login.
 	class item_service
 	{
 	public:
-		// Loads world.db items + item_effects, then attaches text from the unified localization table. Returns
+		// Loads hb_world items + item_effects, then attaches text from the unified localization table. Returns
 		// false only on a hard failure (an empty items table is fine).
 		[[nodiscard]] bool load(hb::shared::db::database& world);
 

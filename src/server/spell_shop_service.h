@@ -11,10 +11,10 @@ namespace hb::server
 
 	class spell_service;
 
-	// spell_shops / spell_shop_spells arrived as world.db 0118 (plans/completed/magic-shop.md sect. 6). No
+	// spell_shops / spell_shop_spells arrived as legacy world 0118 (plans/completed/magic-shop.md sect. 6). No
 	// schema-number constant here - under Schemata the migration history numbers data, not structure.
 
-	// One spell shop (world.db spell_shops). An NPC links to it through an npc_offerings row with
+	// One spell shop (hb_world spell_shops). An NPC links to it through an npc_offerings row with
 	// kind = offering_kind::spell_shop and spell_shop_id = this id.
 	struct spell_shop_definition
 	{
@@ -22,7 +22,7 @@ namespace hb::server
 		std::string internal_name; // authoring/logs only - the book's title is client chrome
 	};
 
-	// One spell a spell shop lists (world.db spell_shop_spells). Price and for-sale live on the spell itself
+	// One spell a spell shop lists (hb_world spell_shop_spells). Price and for-sale live on the spell itself
 	// (spells.learn_cost / spells.buyable) - a per-shop price override would be a future column.
 	struct spell_shop_listing
 	{
@@ -32,7 +32,7 @@ namespace hb::server
 		int sort_order = 0;
 	};
 
-	// Loads the spell shop authoring tables from world.db and answers lookups. Read-only, shaped like
+	// Loads the spell shop authoring tables from hb_world and answers lookups. Read-only, shaped like
 	// shop_service; which spell shop a session has open lives on the world_runtime session.
 	class spell_shop_service
 	{

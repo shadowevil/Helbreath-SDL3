@@ -48,8 +48,8 @@ namespace hb::server
 		                           // until the cache localizes it via key creature.<internal_name>.name
 
 		// template / spawner identity (for persistence and respawn accounting)
-		int creature_id = 0; // -> world.db creatures template
-		int spawn_id = 0;    // -> world.db creature_spawns that owns this instance
+		int creature_id = 0; // -> hb_world creatures template
+		int spawn_id = 0;    // -> hb_world creature_spawns that owns this instance
 
 		// Conjured by a spell (spells.md 4.50 item 7): spawn_id 0, never persisted. Keyed by CHARACTER id so a relog
 		// keeps the pet (find_session_by_character); 0 = not a summon (decisions/server-tuning.md).
@@ -89,7 +89,7 @@ namespace hb::server
 		int attack_delay_ms = 1000; // minimum time between this creature's strikes (its ATime, from the template)
 
 		// A step glides one tile over step_interval, then rests step_pause before the next; the total equals
-		// the original ATime cadence (world.db move_delay_ms).
+		// the original ATime cadence (hb_world move_delay_ms).
 		double step_interval = 0.0;      // the walk-slide duration; always set from action_duration(walk) at
 		                                 // spawn/resume (0 here is a deliberate "must be set" sentinel)
 		double step_pause = 0.0;         // rest on the tile after arriving, before the next step (>= one tick)

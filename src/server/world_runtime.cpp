@@ -10,9 +10,11 @@
 #include "shared/game/spell.h"
 #include "shared/net/ports.h"
 #include "shared/net/timing.h"
+#include "shared/util/ascii.h"
 #include "shared/util/log.h"
 #include "shared/util/precise_sleep.h"
 #include "shared/util/self_test.h"
+#include "shared/util/units.h"
 
 #include <algorithm>
 #include <array>
@@ -96,6 +98,7 @@ namespace hb::server
 	// Wall-clock time: every timestamp this file persists is whole Unix seconds; the monotonic loop clock
 	// (`now`) is a different clock and is never persisted.
 	namespace unix_time = hb::shared::util;
+	namespace units = hb::shared::units;
 
 	// The wire's stat count and the shared formula's are one fact: the client indexes this array with
 	// primary_stat_of to compute its tooltip bands (spells.md 4.74).
@@ -916,11 +919,11 @@ namespace hb::server
 		{
 			log::warning("world: tick hitch - {:.0f} ms of work before servicing clients (sim {:.0f} ms, "
 			             "cache recheck {:.0f} ms, sky {:.0f} ms, resolvers {:.0f} ms, persistence {:.0f} ms)",
-			             service_lag * milliseconds_per_second, m_phase_sim_seconds * milliseconds_per_second,
-			             m_phase_cache_seconds * milliseconds_per_second,
-			             m_phase_sky_seconds * milliseconds_per_second,
-			             m_phase_resolver_seconds * milliseconds_per_second,
-			             m_phase_persistence_seconds * milliseconds_per_second);
+			             service_lag * units::milliseconds_per_second, m_phase_sim_seconds * units::milliseconds_per_second,
+			             m_phase_cache_seconds * units::milliseconds_per_second,
+			             m_phase_sky_seconds * units::milliseconds_per_second,
+			             m_phase_resolver_seconds * units::milliseconds_per_second,
+			             m_phase_persistence_seconds * units::milliseconds_per_second);
 		}
 
 		std::vector<hb::shared::net::message> received;
@@ -1287,8 +1290,8 @@ namespace hb::server
 			log::debug("move too fast: object {} seq {} - now {:.3f}, ready at {:.3f} (short by {:.0f} ms), "
 			           "floor {:.0f} ms, speed scale {:.3f}, last step {:.3f}",
 			           session.entity.id(), request.sequence, now, session.move_ready_at_seconds,
-			           (session.move_ready_at_seconds - now) * milliseconds_per_second,
-			           move_floor * milliseconds_per_second, move_gates.speed_scale,
+			           (session.move_ready_at_seconds - now) * units::milliseconds_per_second,
+			           move_floor * units::milliseconds_per_second, move_gates.speed_scale,
 			           session.last_move_seconds);
 			reject(hb::shared::net::move_reject_reason::too_fast);
 			return;
@@ -2180,9 +2183,9 @@ namespace hb::server
 		const std::string line = std::format(
 			"world save ({}): {:.1f} ms on the tick for {} statement(s) - {} player statement(s) queued in {:.1f} ms, "
 			"{} moved creature(s) queued in {:.1f} ms{}",
-			trigger, total_seconds * milliseconds_per_second, player_statements + creatures, player_statements,
-			(players_done - started) * milliseconds_per_second, creatures,
-			(finished - players_done) * milliseconds_per_second, hitch ? " - HITCH" : "");
+			trigger, total_seconds * units::milliseconds_per_second, player_statements + creatures, player_statements,
+			(players_done - started) * units::milliseconds_per_second, creatures,
+			(finished - players_done) * units::milliseconds_per_second, hitch ? " - HITCH" : "");
 		if (hitch)
 		{
 			log::warning("{}", line);
@@ -2383,7 +2386,7 @@ namespace hb::server
 			return;
 		}
 		// 3. MID-SWING: the full swing duration (is the blow in flight?), not handle_attack's graced floor.
-		if (now - session.last_attack_seconds < static_cast<double>(m_combat.attack_swing_ms) / milliseconds_per_second)
+		if (now - session.last_attack_seconds < static_cast<double>(m_combat.attack_swing_ms) / units::milliseconds_per_second)
 		{
 			return;
 		}
@@ -3761,7 +3764,7 @@ namespace hb::server
 		// Swing floor: the swing duration less a grace, so a client-paced swing always lands (600 - 150 = 450 ms,
 		// the 1999 floor); a slowing status stretches it. Too soon is dropped silently.
 		const double swing_floor_seconds =
-			std::max(0.0, static_cast<double>(m_combat.attack_swing_ms) / milliseconds_per_second -
+			std::max(0.0, static_cast<double>(m_combat.attack_swing_ms) / units::milliseconds_per_second -
 			                  attack_swing_grace_seconds) *
 			attack_gates.speed_scale;
 		if (now - session.last_attack_seconds < swing_floor_seconds)
@@ -3864,7 +3867,7 @@ namespace hb::server
 			spend_move_budget(session, now, move_floor_of(session));
 			log::debug("move ok (dash): object {} -> ({},{})", session.entity.id(), step_x, step_y);
 			// Still arriving for the swing's duration, so creatures cannot strike it mid-lunge.
-			session.settled_at_seconds = now + static_cast<double>(m_combat.attack_swing_ms) / milliseconds_per_second;
+			session.settled_at_seconds = now + static_cast<double>(m_combat.attack_swing_ms) / units::milliseconds_per_second;
 			broadcast_move(session);
 			reach = hand_melee_reach_tiles; // now adjacent to the target
 		}
@@ -3983,7 +3986,7 @@ namespace hb::server
 		const double varied_ms =
 			static_cast<double>(subject.attack_delay_ms) - m_roll.range(0, creature_attack_variance_ms);
 		subject.next_attack_time = now +
-		                           std::max(creature_attack_min_seconds, varied_ms / milliseconds_per_second) *
+		                           std::max(creature_attack_min_seconds, varied_ms / units::milliseconds_per_second) *
 		                               gates_of(subject.statuses).speed_scale;
 		// face the victim so the swing reads correctly on observers
 		const game::direction face = game::direction_from_delta(victim.tile_x() - subject.entity.tile_x(),
@@ -4554,7 +4557,7 @@ namespace hb::server
 			return; // a corpse is not something to be set on (and an id that resolved to nothing is not either)
 		}
 		const double floor_seconds =
-			static_cast<double>(m_combat.spells.summon_retarget_delay_ms) / milliseconds_per_second;
+			static_cast<double>(m_combat.spells.summon_retarget_delay_ms) / units::milliseconds_per_second;
 		for (npc& summon : m_npcs)
 		{
 			if (summon.dead || !summon.is_summon())
@@ -4798,7 +4801,7 @@ namespace hb::server
 		// duration_ms 0 means the default lifetime, never forever (see decisions/server-tuning.md).
 		const int lifetime_ms = outcome.duration_ms > 0 ? outcome.duration_ms
 		                                                : m_combat.spells.summon_default_lifetime_ms;
-		const double lifetime = static_cast<double>(lifetime_ms) / milliseconds_per_second;
+		const double lifetime = static_cast<double>(lifetime_ms) / units::milliseconds_per_second;
 		instance.expires_at_seconds = now + lifetime;
 		// Never persisted, or every reboot would restore it (see decisions/server-tuning.md, summoner_character_id).
 		m_npcs.push_back(std::move(instance));
@@ -4826,7 +4829,7 @@ namespace hb::server
 		const bool replaced = target.resurrect_offer_caster_id != 0 &&
 		                      now < target.resurrect_offer_expires_seconds;
 		const int offer_ms = m_combat.spells.resurrect_offer_ms;
-		const double offer_seconds = static_cast<double>(offer_ms) / milliseconds_per_second;
+		const double offer_seconds = static_cast<double>(offer_ms) / units::milliseconds_per_second;
 		target.resurrect_offer_caster_id = caster.entity.id();
 		target.resurrect_offer_caster_name = caster.name;
 		target.resurrect_offer_expires_seconds = now + offer_seconds;
@@ -5064,7 +5067,7 @@ namespace hb::server
 		namespace game = hb::shared::game;
 
 		status_gates gates;
-		// One running product of speed factors (1.0 normal; world.db 0078), starting at normal.
+		// One running product of speed factors (1.0 normal; legacy world 0078), starting at normal.
 		double composed = game::speed_modifier_factor_normal;
 		for (const active_status& live : statuses)
 		{
@@ -5090,7 +5093,7 @@ namespace hb::server
 		running.blocks_attack = running.blocks_attack || status.blocks_attack;
 		running.blocks_cast = running.blocks_cast || status.blocks_cast;
 		running.blocks_pickup = running.blocks_pickup || status.blocks_pickup;
-		// Two more permissions (world.db 0101), folded the same way.
+		// Two more permissions (legacy world 0101), folded the same way.
 		running.concealed = running.concealed || status.hides_from_enemies;
 		running.inverts_movement = running.inverts_movement || status.inverts_movement;
 		// All-OR is not the rule for a future quantity field: a percentage sums, a factor multiplies with one
@@ -5190,7 +5193,7 @@ namespace hb::server
 		namespace game = hb::shared::game;
 
 		// Protections multiply what they let through (two 30s leave 0.49); 100 leaves 0.0, reported as immune.
-		// One pass by aspect membership over the load-time closure (world.db 0112); the list is sparse.
+		// One pass by aspect membership over the load-time closure (legacy world 0112); the list is sparse.
 		double scale = 1.0;
 		for (const active_status& live : statuses)
 		{
@@ -5215,7 +5218,7 @@ namespace hb::server
 	{
 		namespace game = hb::shared::game;
 
-		// The inversion (world.db 0078): a row says what is stopped, callers need what gets through.
+		// The inversion (legacy world 0078): a row says what is stopped, callers need what gets through.
 		const int protection =
 			std::clamp(protection_pct, game::magic_protection_pct_none, game::magic_protection_pct_immune);
 		return running * static_cast<double>(game::magic_protection_pct_immune - protection) / percent_full;
@@ -5384,7 +5387,7 @@ namespace hb::server
 			const auto spell_id = static_cast<int>(row.spell_id);
 			if (m_spells.definition_of(spell_id) == nullptr)
 			{
-				// The key to spells removes a row whose spell left world.db, so this spell exists but was skipped at
+				// The key to spells removes a row whose spell left hb_world, so this spell exists but was skipped at
 				// load. The row is kept (player data is never destroyed for a content fault) and not served.
 				log::warning("spells: character {} holds spell id {}, which the spell catalog did not load - kept in "
 				             "the book table, not served",
@@ -5519,7 +5522,7 @@ namespace hb::server
 		session.cast_target_id = 0; // no aim yet - it arrives on spell_release_request
 		session.cast_tile_x = session.entity.tile_x();
 		session.cast_tile_y = session.entity.tile_y();
-		session.cast_resolve_seconds = now + static_cast<double>(spell->cast_ms) / milliseconds_per_second;
+		session.cast_resolve_seconds = now + static_cast<double>(spell->cast_ms) / units::milliseconds_per_second;
 		session.cast_id = m_next_cast_id++;
 		// No aim yet: the reported facing, wrapped to 0-7, until the release brings a real aim.
 		session.entity.set_direction(request.direction);
@@ -5913,7 +5916,7 @@ namespace hb::server
 		// No concealment break here, deliberately: it moved to the wind-up (handle_spell_arm).
 
 		// 9. The success roll, the one gate that spends the cast. A fizzle costs no mana (1999). Mastery defaults
-		//    to 100 until skills land; no status shifts the roll since world.db 0106.
+		//    to 100 until skills land; no status shifts the roll since legacy world 0106.
 		const int success_chance = std::clamp(spell_mastery_default +
 		                                          (session.stats.intelligence - spell_int_roll_floor) /
 		                                              spell_int_roll_divisor,
@@ -5945,7 +5948,7 @@ namespace hb::server
 		           aimed_entity_id != 0 ? std::format("entity {}", aimed_entity_id)
 		                                : std::format("the sent tile ({}, {})", static_cast<int>(request.tile_x),
 		                                              static_cast<int>(request.tile_y)),
-		           static_cast<int>(std::max(0.0, session.cast_resolve_seconds - now) * milliseconds_per_second));
+		           static_cast<int>(std::max(0.0, session.cast_resolve_seconds - now) * units::milliseconds_per_second));
 	}
 
 	void world_runtime::handle_spell_cancel(client_session& session, const hb::shared::net::spell_cancel_request&)
@@ -6468,7 +6471,7 @@ namespace hb::server
 		if (spell.cooldown_ms > 0)
 		{
 			session.spell_cooldown_until[spell.id] =
-				now + static_cast<double>(spell.cooldown_ms) / milliseconds_per_second;
+				now + static_cast<double>(spell.cooldown_ms) / units::milliseconds_per_second;
 		}
 
 		// The schedule, not the outcome: one application per (outcome, tile) stamped with its wire beat's
@@ -6933,7 +6936,7 @@ namespace hb::server
 			while (!pending.abandoned && pending.next < pending.applications.size())
 			{
 				const scheduled_application& application = pending.applications[pending.next];
-				if (now < pending.started_at + application.offset_ms / milliseconds_per_second)
+				if (now < pending.started_at + application.offset_ms / units::milliseconds_per_second)
 				{
 					break; // sorted by offset, so the first one that is not due ends the drain
 				}
@@ -7110,7 +7113,7 @@ namespace hb::server
 			note_victim(std::format("{} resurrect OFFERED to player {} ('{}'), {:.0f}s to answer", tile_label,
 			                        body->entity.id(), body->name,
 			                        static_cast<double>(m_combat.spells.resurrect_offer_ms) /
-			                            milliseconds_per_second));
+			                            units::milliseconds_per_second));
 			return;
 		}
 
@@ -7275,7 +7278,7 @@ namespace hb::server
 				// default's "no resolver" never fires on it; the beat was emitted at schedule time.
 				break;
 			default:
-				// Only satiate_hunger (item-only) or a newer world.db's code reach here, both refused by the boot
+				// Only satiate_hunger (item-only) or a newer hb_world's code reach here, both refused by the boot
 				// validator; the tile-level kinds return before the loop.
 				log::debug("spells: '{}' outcome {} kind {} has no resolver", spell.spell_name, outcome.id,
 				           outcome.kind);
@@ -7326,7 +7329,7 @@ namespace hb::server
 			                     : splash_scaled_magnitude(rolled_output, outcome.splash_damage_pct);
 		const int grazed = graze_paid(splashed, occupancy_share);
 		// Magic mitigation (spells.md 4.39): statuses only, never armour, rounded with no floor so an authored
-		// 100 is total immunity (world.db 0078).
+		// 100 is total immunity (legacy world 0078).
 		const std::vector<active_status>& victim_statuses =
 			victim_player != nullptr ? victim_player->statuses : victim_npc->statuses;
 		// The same aspect set on the victim's side (0112): one ward row on an element covers every spell of it.
@@ -8013,7 +8016,7 @@ namespace hb::server
 		// (joins the loop). Clamped at 0: a cell can be read just past expiry.
 		const auto to_ms = [](double seconds)
 		{
-			return static_cast<std::uint32_t>(std::max(0.0, seconds) * milliseconds_per_second);
+			return static_cast<std::uint32_t>(std::max(0.0, seconds) * units::milliseconds_per_second);
 		};
 		message.age_ms = to_ms(now - cell.placed_at);
 		message.remaining_ms = to_ms(cell.expires_at - now);
@@ -8204,10 +8207,10 @@ namespace hb::server
 		field.spell_id = spell.id;
 		field.spell_name = spell.spell_name;
 		field.element = spell.element;
-		// The type set, snapshotted (world.db 0112); `element` is only the display colour.
+		// The type set, snapshotted (legacy world 0112); `element` is only the display colour.
 		field.aspects = spell.aspects;
 		field.field_group = outcome.field_group;
-		field.tick_interval = static_cast<double>(outcome.tick_ms) / milliseconds_per_second;
+		field.tick_interval = static_cast<double>(outcome.tick_ms) / units::milliseconds_per_second;
 		// Snapshots, as pending_cast's: a brand earned mid-life must not change who a later tick may strike.
 		field.caster_stats = caster.stats;
 		field.caster_identity = game::identity_of_player(caster.entity);
@@ -8229,7 +8232,7 @@ namespace hb::server
 			cell.x = tile.x;
 			cell.y = tile.y;
 			cell.placed_at = now;
-			cell.expires_at = now + static_cast<double>(outcome.duration_ms) / milliseconds_per_second +
+			cell.expires_at = now + static_cast<double>(outcome.duration_ms) / units::milliseconds_per_second +
 			                  static_cast<double>(m_roll.range(field_jitter_min_seconds, field_jitter_max_seconds));
 			// First tick one interval in, so crossing a wall does not cost a tick per cell stepped on.
 			cell.next_tick_at = now + cell_tick_interval;
@@ -8457,7 +8460,7 @@ namespace hb::server
 							break;
 						default:
 							// Every other kind is refused as a field payload at boot (field_payload_fault), so only a
-							// newer world.db reaches here. Debug level: a field would repeat it every tick.
+							// newer hb_world reaches here. Debug level: a field would repeat it every tick.
 							log::debug("fields: field {} '{}' payload outcome {} kind {} has no resolver",
 							           field.field_id, field.spell_name, outcome.id,
 							           outcome_kind_name(outcome.kind));
@@ -8492,7 +8495,7 @@ namespace hb::server
 			direct ? rolled : splash_scaled_magnitude(rolled, outcome.splash_damage_pct);
 		const std::vector<active_status>& victim_statuses =
 			victim_player != nullptr ? victim_player->statuses : victim_npc->statuses;
-		// The field's own aspect snapshot (world.db 0112): the placing spell may have changed since.
+		// The field's own aspect snapshot (legacy world 0112): the placing spell may have changed since.
 		const double magic_scale = catalog_protection_scale(m_spells, victim_statuses, field.aspects);
 		const bool immune = !resisted && magic_scale <= 0.0;
 		const int amount = protection_scaled_damage(splashed, magic_scale);
@@ -8610,7 +8613,7 @@ namespace hb::server
 			                        outcome.ordinal, outcome.status_effect_id));
 			return;
 		}
-		// A corpse takes no status: a Fire Wall's damage (ordinal 1) comes before its burn (ordinal 2, world.db 0113).
+		// A corpse takes no status: a Fire Wall's damage (ordinal 1) comes before its burn (ordinal 2, legacy world 0113).
 		const bool alive = victim_player != nullptr ? !victim_player->dead : !victim_npc->dead;
 		if (!alive)
 		{
@@ -8623,7 +8626,7 @@ namespace hb::server
 		// A ward that stops the cloud stops its affliction rider (user, 2026-09-08: poison landed under Absolute
 		// Magic Protection). Asked here, as on the beat resolver; boons still land.
 		const bool affliction = outcome_harms_subject(outcome.kind, !status->positive);
-		// The field's snapshot set, as the damage case (world.db 0112).
+		// The field's snapshot set, as the damage case (legacy world 0112).
 		const double magic_scale = catalog_protection_scale(m_spells, list, field.aspects);
 		if (affliction && protection_blocks_status(magic_scale))
 		{
@@ -8786,7 +8789,7 @@ namespace hb::server
 		}
 
 		// The indefinite sentinel, never `now + 0` (a deadline already past); see active_status::expires_at.
-		const double expires_at = duration_ms > 0 ? now + static_cast<double>(duration_ms) / milliseconds_per_second
+		const double expires_at = duration_ms > 0 ? now + static_cast<double>(duration_ms) / units::milliseconds_per_second
 		                                          : status_indefinite_expiry;
 		const double status_tick_seconds = status_tick_seconds_of(tick_ms);
 		const auto found = std::find_if(statuses.begin(), statuses.end(), [&status](const active_status& live)
@@ -8809,7 +8812,7 @@ namespace hb::server
 	double world_runtime::status_tick_seconds_of(int tick_ms)
 	{
 		// A row's milliseconds to loop seconds; 0 or less is not periodic.
-		return tick_ms > 0 ? static_cast<double>(tick_ms) / milliseconds_per_second : 0.0;
+		return tick_ms > 0 ? static_cast<double>(tick_ms) / units::milliseconds_per_second : 0.0;
 	}
 
 	std::uint32_t world_runtime::status_tick_wire_ms(double tick_seconds)
@@ -8820,7 +8823,7 @@ namespace hb::server
 		{
 			return 0;
 		}
-		return static_cast<std::uint32_t>(std::clamp<std::int64_t>(std::llround(tick_seconds * milliseconds_per_second), 0,
+		return static_cast<std::uint32_t>(std::clamp<std::int64_t>(std::llround(tick_seconds * units::milliseconds_per_second), 0,
 		                                                            std::numeric_limits<std::uint32_t>::max()));
 	}
 
@@ -8832,7 +8835,7 @@ namespace hb::server
 
 	int world_runtime::landed_status_magnitude(int authored_max, int scaled)
 	{
-		// An authored magnitude never lands below the tick minimum (world.db 0115, spells.md 4.78): a 0 never
+		// An authored magnitude never lands below the tick minimum (legacy world 0115, spells.md 4.78): a 0 never
 		// ticks and would overwrite a live poison. No authored magnitude stays 0, the wire's "none".
 		if (authored_max <= 0)
 		{
@@ -9138,7 +9141,7 @@ namespace hb::server
 			// untimed (no countdown pie); stated explicitly rather than reached by arithmetic.
 			const double remaining = live.expires_at <= status_indefinite_expiry
 			                             ? 0.0
-			                             : std::max(0.0, live.expires_at - now) * milliseconds_per_second;
+			                             : std::max(0.0, live.expires_at - now) * units::milliseconds_per_second;
 			entry.remaining_ms = static_cast<std::uint64_t>(remaining);
 			entry.stacks = static_cast<std::uint8_t>(std::clamp(live.stacks, 1, max_wire_stacks));
 			// The live magnitude each tick rolls against (spells.md 4.78), fixed at landing; 0 is "none".
@@ -9223,7 +9226,7 @@ namespace hb::server
 	void world_runtime::tick_status_effects(double now)
 	{
 		// One sweep over entities that carry a status. Due ticks are gathered, then applied: a killing tick
-		// sheds the vector being walked (burn has no floor, world.db 0088).
+		// sheds the vector being walked (burn has no floor, legacy world 0088).
 		std::vector<due_status_tick> due;
 
 		// A periodic tick announces itself (user, 2026-09-07: poison damage was invisible) as a landed spell_hit
@@ -9993,7 +9996,7 @@ namespace hb::server
 		const item_definition* def = m_items.definition_of(item_id);
 		if (def == nullptr)
 		{
-			// Not loaded: refused. The buyback_history key to items removes a row whose item left world.db, so
+			// Not loaded: refused. The buyback_history key to items removes a row whose item left hb_world, so
 			// this is defence in depth, and a sale is never destroyed for it.
 			return;
 		}
@@ -10446,7 +10449,7 @@ namespace hb::server
 		for (const char raw : trimmed)
 		{
 			const auto byte = static_cast<std::uint8_t>(raw);
-			if (byte < chat_printable_min || byte > chat_printable_max)
+			if (byte < hb::shared::ascii::printable_first || byte > hb::shared::ascii::printable_last)
 			{
 				log::debug("chat dropped from '{}': byte 0x{:02x} is outside printable ASCII", session.name,
 				           static_cast<std::uint8_t>(byte));
@@ -10862,7 +10865,7 @@ namespace hb::server
 			instance.entity.action_duration(static_cast<std::uint8_t>(game::creature_action::walk));
 		instance.step_pause = std::max(
 			min_step_pause_seconds,
-			static_cast<double>(tmpl.move_delay_ms) / milliseconds_per_second - instance.step_interval);
+			static_cast<double>(tmpl.move_delay_ms) / units::milliseconds_per_second - instance.step_interval);
 	}
 
 	npc world_runtime::roll_creature(const creature_spawn_def& spawn, const creature_template& tmpl, int x,
@@ -10946,7 +10949,7 @@ namespace hb::server
 				const double delay =
 					static_cast<double>(m_roll.range(spawn.respawn_delay_ms,
 					                                 spawn.respawn_delay_ms + respawn_jitter_ms)) /
-					milliseconds_per_second;
+					units::milliseconds_per_second;
 				m_spawn_respawn_time[spawn.id] = now + delay;
 				continue;
 			}
@@ -11574,7 +11577,7 @@ namespace hb::server
 		{
 			const double cut = std::min(regen_interval_cut_limit, cfg.interval_cut_max * interval_frac);
 			const double base_ms = static_cast<double>(m_roll.range(cfg.interval_min_ms, cfg.interval_max_ms));
-			return std::max(regen_interval_floor_seconds, base_ms * (1.0 - cut) / milliseconds_per_second);
+			return std::max(regen_interval_floor_seconds, base_ms * (1.0 - cut) / units::milliseconds_per_second);
 		};
 		if (last == 0.0) // seed on the first visit so a fresh enter waits a full interval before its first tick
 		{
@@ -11695,7 +11698,7 @@ namespace hb::server
 			const std::size_t rebuilt_count = rebuilt.resources.size();
 			const std::size_t statements = rebuilt.statements;
 			const std::size_t localization_rows = rebuilt.localization_rows;
-			const double read_milliseconds = rebuilt.read_seconds * milliseconds_per_second;
+			const double read_milliseconds = rebuilt.read_seconds * units::milliseconds_per_second;
 			const std::vector<hb::shared::net::cache_update> updates =
 				m_cache.apply_rebuild_all(std::move(rebuilt), std::string(hb::shared::net::cache_default_locale));
 			// each changed resource goes to every connected client, which re-parses it like a cache_sync refresh
@@ -11743,11 +11746,11 @@ namespace hb::server
 		}
 		log::info("world: game port listening on port {} (bound to {})", m_game_port, m_bind_address);
 
-		// Build the creature population from world.db spawns, resuming persisted instances (the NPC gap noted
+		// Build the creature population from hb_world spawns, resuming persisted instances (the NPC gap noted
 		// by the user on 2026-06-14 is closed).
 		spawn_npcs(gamedata);
 
-		// resume persisted ground items; not regenerable from world.db, so a wiped gamedata starts clean
+		// resume persisted ground items; not regenerable from hb_world, so a wiped gamedata starts clean
 		load_ground_items(gamedata);
 
 		// The boot reads end here: from the loop on, every database call is a persistence job (db_off_tick P4).

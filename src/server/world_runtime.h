@@ -53,7 +53,7 @@ namespace hb::server
 	// dropped line gets a chat_rejected notice back. In the header because a fresh session starts full.
 	inline constexpr double chat_rate_period_seconds = 2.0;
 	inline constexpr int chat_rate_burst = 3;
-	// Upper bound of Confuse Language's per-line jumble seed (world.db 0101): the range of a nonce, not a
+	// Upper bound of Confuse Language's per-line jumble seed (legacy world 0101): the range of a nonce, not a
 	// tunable - the spell's balance lives in its duration and status columns.
 	inline constexpr int chat_jumble_seed_max = 1'000'000;
 
@@ -221,7 +221,6 @@ namespace hb::server
 		static constexpr int armor_wear_per_hit = 1;  // durability shaved off one worn piece per hit taken
 
 		// --- spell resolution ---
-		static constexpr double milliseconds_per_second = 1000.0;
 		static constexpr int max_wire_stacks = 255;   // entity_status_effects.stacks is a u8
 		static constexpr double percent_full = 100.0; // magic_protection_pct divisor
 		static constexpr int spell_mastery_default = 100; // no skill system yet; mastery 100 means nothing fizzles
@@ -248,8 +247,6 @@ namespace hb::server
 
 		// --- chat ---
 		static constexpr std::string_view chat_trim_bytes = " \t\r\n\v\f";
-		static constexpr std::uint8_t chat_printable_min = 0x20; // space; the printable ASCII window of a chat line
-		static constexpr std::uint8_t chat_printable_max = 0x7E; // '~'
 
 		// --- faction-home revive maps (internal map names) ---
 		static constexpr std::string_view aresden_home_map = hb::shared::game::aresden_faction_name;
@@ -461,7 +458,7 @@ namespace hb::server
 			bool teleport_pending = false;
 			map_teleport pending_teleport{};
 			double teleport_resolve_seconds = 0.0;
-			// Owned items loaded from player.db at entry, held in wire shape so a snapshot is a copy; queued back to
+			// Owned items loaded from hb_player at entry, held in wire shape so a snapshot is a copy; queued back to
 			// player_items as drop/pickup/equip change it.
 			std::vector<hb::shared::net::inventory_item> inventory;
 			// player_items.usage_count by guid, loaded at entry and counted here, so a use never reads the row
@@ -500,7 +497,7 @@ namespace hb::server
 			std::vector<aggression_mark> aggressors;
 
 			// --- spells (.claude/design/plans/spells.md) ---
-			// The book as world.db spell ids (4.14/4.17: vanished spells' rows deleted, unmet ones kept).
+			// The book as hb_world spell ids (4.14/4.17: vanished spells' rows deleted, unmet ones kept).
 			std::vector<int> known_spells;
 			// A cast in flight, in two steps (spells.md 4.32): arm starts the wind-up, release aims and fires. The
 			// arm never expires (4.35); every way out is cancel_cast, the involuntary ones with cast_interrupted.
@@ -538,12 +535,12 @@ namespace hb::server
 			std::uint32_t id = 0;             // the causer's object id (0 = nothing caused this)
 		};
 
-		// A live item on a world tile (gamedata.db ground_items); only the top of a tile's z stack renders or is taken.
+		// A live item on a world tile (hb_gamedata ground_items); only the top of a tile's z stack renders or is taken.
 		// Ownership is a CHARACTER id (standards wave, 2026-09-16), set with owner_protect_until or not at all.
 		struct ground_item
 		{
 			std::uint32_t instance_id = 0; // ground_instance_id (durable + wire id)
-			int item_id = 0;               // world.db items(id)
+			int item_id = 0;               // hb_world items(id)
 			int display_id = 0;            // resolved from the item definition (the wire icon)
 			std::string item_name;         // internal name, resolved from the definition (the Alt label / future cache)
 			std::string map_name;
@@ -597,7 +594,7 @@ namespace hb::server
 			int spell_id = 0;
 			std::string spell_name;    // internal name, for the log line
 			int element = 0;           // hb::shared::game::damage_element, stamped onto every spell_hit
-			// What every tick carries (world.db 0112; spells.md 4.73b): the placing spell's closure, snapshotted -
+			// What every tick carries (legacy world 0112; spells.md 4.73b): the placing spell's closure, snapshotted -
 			// `element` is a lossy projection and spell_id can move on a reseed, so neither rebuilds it.
 			hb::shared::game::aspect_set aspects = hb::shared::game::magic_pass_aspects();
 			int field_group = 0;       // the (map, tile, field_group) "one per tile" key
@@ -1273,7 +1270,7 @@ namespace hb::server
 			bool blocks_attack = false;
 			bool blocks_cast = false;
 			bool blocks_pickup = false;
-			// Every member is a permission again since world.db 0106 dropped cast_success_modifier_pct.
+			// Every member is a permission again since legacy world 0106 dropped cast_success_modifier_pct.
 
 			// Hidden from enemies (Invisibility #32, spells.md 4.50 item 20): an OR, read by the entity streamer.
 			bool concealed = false;
@@ -1593,7 +1590,7 @@ namespace hb::server
 		// including the deliberate 0/none cast_id, spell_id and element. Pure.
 		[[nodiscard]] static bool self_test_status_tick_readout();
 		// The roll and the tooltip are one formula (spells.md 4.74): every roll of a band against the client's band
-		// from the cache row through the real codec, plus Great Heal's and Heal's figures from world.db 0113.
+		// from the cache row through the real codec, plus Great Heal's and Heal's figures from legacy world 0113.
 		[[nodiscard]] static bool self_test_outcome_magnitude_scaling();
 		// The chain of command (spells.md 4.74): a field's status names the field's caster, and its tick's spell_hit
 		// names that caster; the status also records the field, the placing cast and the spell.
@@ -1620,10 +1617,10 @@ namespace hb::server
 		// The four action gates' composition (spells.md 4.50 items 15, 16, 19): an OR per gate, independent of the
 		// others and of the speed factor. The only way to reach a two-status case at all.
 		[[nodiscard]] static bool self_test_status_gate_composition();
-		// Breaks-on-damage (world.db 0096) reads a health delta three ways: harm breaks, a heal and a zero delta do
+		// Breaks-on-damage (legacy world 0096) reads a health delta three ways: harm breaks, a heal and a zero delta do
 		// not; and the same blow that breaks Hold Person leaves Paralyze standing.
 		[[nodiscard]] static bool self_test_damage_break_rule();
-		// The two action-break columns (world.db 0104) as the whole 3x3 grid of cause against column, plus the
+		// The two action-break columns (legacy world 0104) as the whole 3x3 grid of cause against column, plus the
 		// default row (breaks on nothing) and cast independent of attack.
 		[[nodiscard]] static bool self_test_action_break_rules();
 		// An indefinite status (user, 2026-09-08): the 0.0 sentinel never expires, a timed one still does, and
@@ -1638,9 +1635,9 @@ namespace hb::server
 		// a world_enter_request is received; other traffic does not push it out.
 		[[nodiscard]] static bool self_test_pre_entry_timeout();
 		// Berserk's output factor (spells.md 4.50 item 18): 1.0 is the identity, boons compound as a product, and
-		// there is no floor. The shipped-row block reads world.db and SKIPS, warned, when the seed is absent.
+		// there is no floor. The shipped-row block reads hb_world and SKIPS, warned, when the seed is absent.
 		[[nodiscard]] static bool self_test_damage_output_composition(const spell_service& spells);
-		// The 4.73b acceptance identity over the shipped catalog (world.db 0112): no player-visible damage number
+		// The 4.73b acceptance identity over the shipped catalog (legacy world 0112): no player-visible damage number
 		// moved, each half pinned by name over every spell. SKIPS, logged, without all four statuses.
 		[[nodiscard]] static bool self_test_damage_type_model(const spell_service& spells);
 		// The no-damage-zone truth table (spells.md 4.57), whose row that matters is offensive + zone forbids +
@@ -1917,7 +1914,7 @@ namespace hb::server
 
 		// --- a status that ends because of something that happened to or by its carrier ---
 
-		// Three causes, three columns (world.db 0096 damage; 0104 cast, attack), authored per status. Each fires
+		// Three causes, three columns (legacy world 0096 damage; 0104 cast, attack), authored per status. Each fires
 		// when the world can SEE the act: a committed swing, an incantation starting, a blow landing.
 		enum class status_break_cause : std::uint8_t
 		{
@@ -1945,7 +1942,7 @@ namespace hb::server
 		// one does.
 		bool break_statuses_on_attack(std::vector<active_status>& statuses) const;
 
-		// --- a status that outlives its carrier's death (spells.md 4.79; world.db 0116) ---
+		// --- a status that outlives its carrier's death (spells.md 4.79; legacy world 0116) ---
 
 		// Does this row survive its carrier's death? Only one flagged persists_through_death; an unknown row does
 		// not. Death is the end of every status, not a fourth break cause. Pure.
@@ -2080,7 +2077,7 @@ namespace hb::server
 		// Routes a validated line: say to every observer of the speaker, faction to the speaker's side plus every
 		// traveler. Returns the recipient count for the moderation log.
 		[[nodiscard]] int broadcast_chat(const client_session& speaker, const hb::shared::net::chat_message& line);
-		// Scrambles one line (Confuse Language #42; world.db 0101): pure and seeded, so one broadcast jumbles once.
+		// Scrambles one line (Confuse Language #42; legacy world 0101): pure and seeded, so one broadcast jumbles once.
 		// Length and spaces survive (as in 1999, Game.cpp:9730), every other byte a lowercase letter.
 		[[nodiscard]] static std::string jumble_chat_text(std::string_view text, std::uint32_t seed);
 		// Refill this player's chat bucket for the elapsed time and take one token. False when the bucket is

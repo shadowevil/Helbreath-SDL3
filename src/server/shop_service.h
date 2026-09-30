@@ -9,7 +9,7 @@
 namespace hb::server
 {
 
-	// One shop's capability set (world.db shops): which of the Buy / Sell / Repair tabs it offers. An NPC
+	// One shop's capability set (hb_world shops): which of the Buy / Sell / Repair tabs it offers. An NPC
 	// links to a shop through an npc_offerings row with kind = offering_kind::shop and shop_id = this id.
 	struct shop_definition
 	{
@@ -20,7 +20,7 @@ namespace hb::server
 		bool can_repair = false;
 	};
 
-	// One buyable listing of a shop (world.db shop_items); the unit price lives on the item definition
+	// One buyable listing of a shop (hb_world shop_items); the unit price lives on the item definition
 	// (items.buy_price) - a per-shop override is a future column.
 	struct shop_item
 	{
@@ -30,7 +30,7 @@ namespace hb::server
 		int sort_order = 0;
 	};
 
-	// Loads the shop authoring tables from world.db and answers lookups. Read-only, mirroring
+	// Loads the shop authoring tables from hb_world and answers lookups. Read-only, mirroring
 	// dialogue_service; per-player shop state lives on the world_runtime session.
 	class shop_service
 	{

@@ -22,7 +22,7 @@ namespace hb::server
 {
 
 	// The server-owned sky: a global day-night clock plus a weather sim per map. The server decides, clients only
-	// render; state survives restarts via a periodic gamedata.db checkpoint (decisions/shadows/sky-and-weather.md).
+	// render; state survives restarts via a periodic hb_gamedata checkpoint (decisions/shadows/sky-and-weather.md).
 
 	// Named once so the weight array, the band table in sky_service.cpp and every roll agree - they used to
 	// carry a bare 4 and 5 in five places, any one of which disagreeing would read out of bounds.
@@ -39,7 +39,7 @@ namespace hb::server
 		double dwell_min_seconds = 180.0; // the hold at a reached goal before a new roll
 		double dwell_max_seconds = 600.0;
 		double clock_push_seconds = 2.0;   // how often the clock is re-sent to every client
-		double checkpoint_seconds = 30.0;  // sky state -> gamedata.db this often (crash tolerance)
+		double checkpoint_seconds = 30.0;  // sky state -> hb_gamedata this often (crash tolerance)
 		// goal-roll band weights (any non-negative scale; zero disables a band); the band each entry names is
 		// listed beside cloud_band_count / weather_band_count above
 		std::array<double, cloud_band_count> cloud_weights = {30.0, 30.0, 25.0, 15.0};

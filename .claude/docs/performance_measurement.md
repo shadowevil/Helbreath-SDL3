@@ -68,6 +68,11 @@ Run it from the repo root; it finds `bin/client` itself:
 
 (`--entry sprites/tiles1` measures only the first part of the group.)
 
+Full arguments: `[--asset-root <path>] [--map <name>] [--repeat N] [--archive <name>] [--split-group <base> |
+--entry <folder>]`. Filed from the code comments, 2026-09-30: the split-group read walks `<base>1`, `<base>2`,
+... until the first missing number, falling back to the plain folder when there is no `<base>1`; a bare prefix
+match on `<base>` finds nothing, because the sheets sit under `<base>1/NN`, not `<base>/NN`.
+
 ## The second instrument: server latency against player count
 
 `src/tools/load_probe` (`load_probe.exe`, Debug-only under `DEF_CLAUDE_TESTING`) driven by

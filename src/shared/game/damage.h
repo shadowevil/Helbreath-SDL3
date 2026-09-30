@@ -10,7 +10,7 @@
 namespace hb::shared::game
 {
 
-	// WHAT A DAMAGE HIT IS MADE OF (spells.md 4.73b; world.db 0112): a SET of types, and a modifier row keys on one;
+	// WHAT A DAMAGE HIT IS MADE OF (spells.md 4.73b; legacy world 0112): a SET of types, and a modifier row keys on one;
 	// the hidden `elemental` makes "any element" one row. Codes are stable and never reissued - the next is 20.
 	enum class damage_type : std::uint16_t
 	{
@@ -18,13 +18,13 @@ namespace hb::shared::game
 		// --- THE FIVE ELEMENTS, every one a child of `elemental`. 1-4 are damage_element's codes, and that is
 		//     load-bearing: a spell displays as its element's code, with Magic mapped to 0 ---
 		earth = 1,
-		lightning = 2, // `air` until world.db 0112 - every spell genuinely filed under air was lightning
+		lightning = 2, // `air` until legacy world 0112 - every spell genuinely filed under air was lightning
 		fire = 3,
-		ice = 4,       // `water` until world.db 0112 - every spell genuinely filed under water was ice
+		ice = 4,       // `water` until legacy world 0112 - every spell genuinely filed under water was ice
 		// --- PHYSICAL, the base of every hit that was not cast ---
 		physical = 5,
 		magic = 6,     // the fifth element and the DEFAULT one: what a spell naming no other element is
-		// --- RETIRED BY world.db 0112 (spells.md 4.73b): kept declared so no code is reissued; nothing produces them,
+		// --- RETIRED BY legacy world 0112 (spells.md 4.73b): kept declared so no code is reissued; nothing produces them,
 		// and spell_service warns about any modifier row keyed on one ---
 		retired_poison = 7,   // folded into `earth` (poison and impact now share it - 4.73's recorded merge)
 		retired_electric = 8, // folded into `lightning`
@@ -38,7 +38,7 @@ namespace hb::shared::game
 		retired_burn = 14,    // folded into `fire`
 		retired_ice = 15,     // 0111's sub-element under `water`; the element itself is now `ice` (4)
 		// 16 `stone` and 17 `force` were reserved by 4.63 and are never reissued either, hence 20 next
-		// --- APPENDED BY world.db 0112 ---
+		// --- APPENDED BY legacy world 0112 ---
 		melee = 18,     // every swing in the game - world_runtime's three melee sites carry melee_pass_aspects()
 		elemental = 19, // THE HIDDEN GROUP over the five elements (see the opening paragraph); never displayed
 	};
@@ -56,7 +56,7 @@ namespace hb::shared::game
 	                                                            damage_type::lightning, damage_type::fire,
 	                                                            damage_type::ice};
 
-	// IS THIS A CODE world.db 0112 RETIRED? A row keyed on one matches nothing, and the loader says so.
+	// IS THIS A CODE legacy world 0112 RETIRED? A row keyed on one matches nothing, and the loader says so.
 	[[nodiscard]] constexpr bool is_retired_damage_type(damage_type type)
 	{
 		switch (type)
@@ -190,7 +190,7 @@ namespace hb::shared::game
 		return carried;
 	}
 
-	// IS THE 4.73b MODEL SEEDED? True when the hidden `elemental` group exists; below world.db 0112 it does not.
+	// IS THE 4.73b MODEL SEEDED? True when the hidden `elemental` group exists; below legacy world 0112 it does not.
 	template <typename parent_lookup>
 	[[nodiscard]] constexpr bool damage_model_seeded(const parent_lookup& parent_of)
 	{
@@ -218,7 +218,7 @@ namespace hb::shared::game
 		return false; // the hidden group alone names no element
 	}
 
-	// THE MAGIC ELEMENT'S HIT, {magic, elemental}: a spell declaring no element, every spell below world.db 0112,
+	// THE MAGIC ELEMENT'S HIT, {magic, elemental}: a spell declaring no element, every spell below legacy world 0112,
 	// and a periodic status tick. A code constant, since the fallback must exist when the data does not.
 	[[nodiscard]] constexpr aspect_set magic_pass_aspects()
 	{
@@ -261,7 +261,7 @@ namespace hb::shared::game
 		return damage_element::magic;
 	}
 
-	// WHAT IS WIRED (world.db 0112): melee sites carry melee_pass_aspects(), spells their declared closure, status
+	// WHAT IS WIRED (legacy world 0112): melee sites carry melee_pass_aspects(), spells their declared closure, status
 	// ticks magic_pass_aspects(); unreached: `arrow`, `melee` as a rule key, and a weapon's second hit.
 
 } // namespace hb::shared::game

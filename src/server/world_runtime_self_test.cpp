@@ -621,7 +621,7 @@ namespace hb::server
 		hb::shared::util::self_test_checks check;
 
 		// Rows 4.50 items 15, 16, 19 as data: Hold Person and Paralyze set blocks_move only, Inhibition Casting
-		// blocks_cast. Names are the shipped ones (world.db 0097); nothing reads them.
+		// blocks_cast. Names are the shipped ones (legacy world 0097); nothing reads them.
 		status_effect_definition hold_person;
 		hold_person.internal_name = "immobile";
 		hold_person.blocks_move = true;
@@ -631,7 +631,7 @@ namespace hb::server
 		paralyze.internal_name = "paralyzed";
 		paralyze.blocks_move = true;
 		// blocks_attack is deliberately 0 (SQL agent, 2026-09-08): the hold pair is gate-identical and differs only in
-		// duration and breaks_on_damage (world.db 0096).
+		// duration and breaks_on_damage (legacy world 0096).
 
 		status_effect_definition inhibition;
 		inhibition.internal_name = "inhibited";
@@ -691,7 +691,7 @@ namespace hb::server
 		check(fold({&hold_person, &berserk}).blocks_move && fold({&berserk, &hold_person}).blocks_move,
 		      "gates: a boon folded over a hold cannot release it, in either order");
 
-		// The world.db 0101 columns. cast_success_modifier_pct (folded with +=) is gone since 0106 moved Confusion to
+		// The legacy world 0101 columns. cast_success_modifier_pct (folded with +=) is gone since 0106 moved Confusion to
 		// disguises_factions; the fold is now uniformly OR, argued on fold_action_gates.
 		status_effect_definition invisibility;
 		invisibility.internal_name = "invisibility";
@@ -871,7 +871,7 @@ namespace hb::server
 	{
 		hb::shared::util::self_test_checks check;
 
-		// Three causes against three columns (world.db 0104): pins a copy-paste that would read as "invisibility is
+		// Three causes against three columns (legacy world 0104): pins a copy-paste that would read as "invisibility is
 		// flaky". status_breaks_on maps cause to column, not WHEN it fires (the cast break moved to handle_spell_arm).
 		status_effect_definition on_damage;
 		on_damage.breaks_on_damage = true;
@@ -894,7 +894,7 @@ namespace hb::server
 		          status_breaks_on(on_attack, status_break_cause::attack),
 		      "action breaks: breaks_on_attack answers the attack cause (the swing committed) and ONLY it");
 
-		// The default row breaks on nothing, as an unmigrated world.db and every pre-0104 status do.
+		// The default row breaks on nothing, as an unmigrated hb_world and every pre-0104 status do.
 		const status_effect_definition unbreakable;
 		check(!status_breaks_on(unbreakable, status_break_cause::damage) &&
 		          !status_breaks_on(unbreakable, status_break_cause::cast) &&
@@ -1169,7 +1169,7 @@ namespace hb::server
 			return composed;
 		};
 
-		// The fixture names nothing: it was `berserk = 1.5` while world.db 0099 moved that row to 2.0 (1999 iAP_SM *=
+		// The fixture names nothing: it was `berserk = 1.5` while legacy world 0099 moved that row to 2.0 (1999 iAP_SM *=
 		// 2) and the test kept passing; this is just "a boon above 1.0", the shipped row is read from the catalog.
 		constexpr double boost = 1.5;
 
@@ -1437,7 +1437,7 @@ namespace hb::server
 		check(!zone_refuses_spell(support, true, false), "zone: a support spell is allowed inside a zone");
 		check(!zone_refuses_spell(support, true, true), "zone: an exempt support spell is allowed inside");
 
-		// The row that did not work: castable_in_no_damage_zone was migrated (world.db 0081) and seeded on eleven rows
+		// The row that did not work: castable_in_no_damage_zone was migrated (legacy world 0081) and seeded on eleven rows
 		// yet read nowhere, so Cancellation could not be cast in a town; only this self-test reaches the rule.
 		check(!zone_refuses_spell(offensive, true, true),
 		      "zone: an EXEMPT offensive spell is allowed inside a no-damage zone");
@@ -1459,7 +1459,7 @@ namespace hb::server
 		const auto near = [](double value, double expected) { return std::abs(value - expected) < tolerance; };
 
 		// The real fold, not a fixture's copy: a restated (100 - pct) / 100
-		// would be a second copy of the inversion (the world.db 0078 trap).
+		// would be a second copy of the inversion (the legacy world 0078 trap).
 		const auto scale_of = [](std::initializer_list<int> protections)
 		{
 			double composed = 1.0;
@@ -1693,7 +1693,7 @@ namespace hb::server
 
 		using hb::shared::net::notice_code;
 
-		// Resurrection's real numbers (world.db 0102) and Botfighter's stats, because the bug is here: three
+		// Resurrection's real numbers (legacy world 0102) and Botfighter's stats, because the bug is here: three
 		// requirements answered with one code, so a 200 INT caster was told INT was insufficient when SPIRIT was short.
 		constexpr int resurrection_int = 100;
 		constexpr int resurrection_level = 0;
@@ -1896,7 +1896,7 @@ namespace hb::server
 		constexpr std::size_t row_bytes = u16_bytes + i32_bytes;                                       // 6
 		constexpr std::size_t learn_request_bytes = message_id_bytes + u32_bytes + u16_bytes;          // 8
 
-		// Gandalf's seeded offering and shop (world.db 0118), a creature guid, and the catalogue's top price
+		// Gandalf's seeded offering and shop (legacy world 0118), a creature guid, and the catalogue's top price
 		constexpr std::uint32_t npc_guid = 70'001;
 		constexpr std::uint32_t offering_id = 3'980;
 		constexpr std::uint32_t spell_shop_id = 1;
@@ -2168,7 +2168,7 @@ namespace hb::server
 			return quoted.min == lowest && quoted.max == highest;
 		};
 
-		constexpr double spirit_heal_rate = 4.04545; // world.db 0113, Heal and Great Heal
+		constexpr double spirit_heal_rate = 4.04545; // legacy world 0113, Heal and Great Heal
 		constexpr double magic_rate_1999 = 0.33333;  // the 1999 MAG/3.3 every other scaled row carries
 		constexpr int spirit_200 = 200;
 		constexpr int great_heal_min = 12;
@@ -2472,10 +2472,10 @@ namespace hb::server
 		constexpr std::uint32_t caster_id = 4501;
 		constexpr std::uint32_t victim_id = 4502;
 		constexpr std::int64_t caster_character_id = 78;
-		constexpr int poison_spell_id = 31;         // world.db spells: poison
-		constexpr int poison_cloud_spell_id = 37;   // world.db spells: poison_cloud
-		constexpr int poison_status_id = 6;         // world.db status_effects: poison, an affliction
-		constexpr int defense_shield_status_id = 2; // world.db status_effects: defense_shield, a boon
+		constexpr int poison_spell_id = 31;         // hb_world spells: poison
+		constexpr int poison_cloud_spell_id = 37;   // hb_world spells: poison_cloud
+		constexpr int poison_status_id = 6;         // hb_world status_effects: poison, an affliction
+		constexpr int defense_shield_status_id = 2; // hb_world status_effects: defense_shield, a boon
 		constexpr std::uint32_t poison_cast_id = 9160;
 		constexpr std::uint32_t answer_cast_id = 9161;
 		constexpr std::uint32_t placing_cast_id = 9162;
@@ -2614,11 +2614,11 @@ namespace hb::server
 		// instance; entries go through build_status_effects and the real codec so an unmoved field fails here.
 		constexpr std::uint32_t object_id = 536876601;
 		constexpr double now = 400.0;
-		constexpr int defense_shield_status_id = 2; // world.db status_effects: defense_shield, a ward with no tick
-		constexpr int poison_status_id = 6;         // world.db status_effects: poison, default_tick_ms 1000
-		constexpr int burn_status_id = 7;           // world.db status_effects: burn, default_tick_ms 1000
-		constexpr int wide_status_id = 9001;        // no world.db row: an entry for the field widths alone
-		constexpr int poison_magnitude = 12;        // Poison's own applied roll (world.db 0115, section 1)
+		constexpr int defense_shield_status_id = 2; // hb_world status_effects: defense_shield, a ward with no tick
+		constexpr int poison_status_id = 6;         // hb_world status_effects: poison, default_tick_ms 1000
+		constexpr int burn_status_id = 7;           // hb_world status_effects: burn, default_tick_ms 1000
+		constexpr int wide_status_id = 9001;        // no hb_world row: an entry for the field widths alone
+		constexpr int poison_magnitude = 12;        // Poison's own applied roll (legacy world 0115, section 1)
 		constexpr int burn_magnitude = 10;          // Fire Wall's burn
 		constexpr int wide_magnitude = 70000;       // wider than a u16, so a narrowed writer or reader shows
 		constexpr int poison_tick_ms = 1000;
@@ -2716,12 +2716,12 @@ namespace hb::server
 	{
 		hb::shared::util::self_test_checks check;
 
-		// A magnitude-authoring status never lands below 1 (SQL agent, 2026-09-10; 4.78, world.db 0115): the cast graze
+		// A magnitude-authoring status never lands below 1 (SQL agent, 2026-09-10; 4.78, legacy world 0115): the cast graze
 		// has no floor, so a sliver of Burn landed at 0, never ticked, and on overwrite cured the first cast.
 		constexpr std::uint32_t first_caster_id = 4701;
 		constexpr std::uint32_t second_caster_id = 4702;
-		constexpr int poison_status_id = 6;      // world.db status_effects: poison; the overwrite step is driven directly
-		constexpr int burn_magnitude = 10;       // every burn source's roll (world.db 0115, section 1)
+		constexpr int poison_status_id = 6;      // hb_world status_effects: poison; the overwrite step is driven directly
+		constexpr int burn_magnitude = 10;       // every burn source's roll (legacy world 0115, section 1)
 		constexpr int poison_magnitude = 12;     // Poison's roll
 		constexpr int cloud_kill_magnitude = 18; // Cloud Kill's and Mass Poison's
 		constexpr double sliver_share = 0.02;    // a body barely on the tile: 10 x 0.02 and 12 x 0.02 both round to 0
@@ -2764,9 +2764,9 @@ namespace hb::server
 		namespace game = hb::shared::game;
 
 		// A re-cast keeps the strongest and longest (user, 2026-09-10; 4.81): `overwrite` let a weak re-cast lighten
-		// poison or burn (world.db 0117 moves both to `strongest`). Rows are synthetic.
-		constexpr int poison_status_id = 6;            // world.db status_effects: poison (its policy is set below)
-		constexpr int seeded_strongest_code = 4;       // the integer world.db 0117 writes into reapply_policy
+		// poison or burn (legacy world 0117 moves both to `strongest`). Rows are synthetic.
+		constexpr int poison_status_id = 6;            // hb_world status_effects: poison (its policy is set below)
+		constexpr int seeded_strongest_code = 4;       // the integer legacy world 0117 writes into reapply_policy
 		constexpr int unnamed_policy_code = 5;         // one past the last named policy
 		constexpr int negative_policy_code = -1;
 		constexpr int wraps_onto_refuse_code = 256;    // a u8 cast lands it on refuse (0)
@@ -3001,15 +3001,15 @@ namespace hb::server
 	{
 		hb::shared::util::self_test_checks check;
 
-		// Death clears every status except one flagged persists_through_death (user, 2026-09-10; 4.79; world.db 0116).
+		// Death clears every status except one flagged persists_through_death (user, 2026-09-10; 4.79; legacy world 0116).
 		// Driven: shed_statuses_at_death, which the kills call; flagged rows are synthetic.
 		constexpr std::uint32_t player_id = 4601;
 		constexpr std::uint32_t creature_id = 536876700;
 		constexpr std::uint32_t caster_id = 4602;
-		constexpr int defense_shield_status_id = 2;  // world.db status_effects: defense_shield, a ward
-		constexpr int poison_status_id = 6;          // world.db status_effects: poison, periodic
-		constexpr int lasting_mark_status_id = 9101; // no world.db row: a PERIODIC status flagged to persist
-		constexpr int lasting_ward_status_id = 9102; // no world.db row: a ward flagged to persist
+		constexpr int defense_shield_status_id = 2;  // hb_world status_effects: defense_shield, a ward
+		constexpr int poison_status_id = 6;          // hb_world status_effects: poison, periodic
+		constexpr int lasting_mark_status_id = 9101; // no hb_world row: a PERIODIC status flagged to persist
+		constexpr int lasting_ward_status_id = 9102; // no hb_world row: a ward flagged to persist
 		constexpr int vanished_status_id = 9103;     // no row at all: a status whose catalog row went away
 		constexpr int poison_magnitude = 12;
 		constexpr int lasting_mark_magnitude = 5;
@@ -3463,7 +3463,7 @@ namespace hb::server
 		constexpr int caster_y = 10;
 		constexpr int aim_x = 12;
 		constexpr int aim_y = 10;
-		constexpr int wide_range = 13; // the seeded cast_range_tiles of all but one spell in world.db
+		constexpr int wide_range = 13; // the seeded cast_range_tiles of all but one spell in hb_world
 		const auto decide = [](int target_x, int target_y, int range)
 		{ return resolve_aim_tolerance(aim_x, aim_y, target_x, target_y, caster_x, caster_y, range); };
 

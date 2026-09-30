@@ -21,9 +21,6 @@ namespace hb::shared::db
 	// schema_names_problem's helpers: a free function has no class to hold them.
 	namespace
 	{
-		// MySQL's identifier limit, in bytes for the [a-z0-9_] names admitted here.
-		constexpr std::size_t schema_name_max_length = 64;
-
 		// A verify name leaves room for its DEV destructive-opt-in copy: 64 - 5 - 16 = 43.
 		constexpr std::size_t verify_name_max_length = 43;
 

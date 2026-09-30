@@ -5,6 +5,7 @@
 
 #include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <memory>
@@ -43,6 +44,9 @@ namespace hb::shared::db
 		std::string player;
 		std::string gamedata;
 	};
+
+	// MySQL's identifier limit, in bytes for the [a-z0-9_] schema names admitted here.
+	inline constexpr std::size_t schema_name_max_length = 64;
 
 	// How long a server waits for a schema another server owns before refusing to start. Must exceed a
 	// cold world seed and stay under the dev supervisor's crash-loop window (C2, Q4).

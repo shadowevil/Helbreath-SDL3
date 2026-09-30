@@ -1,7 +1,7 @@
 {
   "id": "HB-0208",
   "summary": "Printable ASCII bounds (0x20..0x7E) declared three times: chat filter, chat log JSON, password check",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
@@ -11,17 +11,18 @@
   ],
   "author": "server",
   "created": "2026-09-30T19:08:48Z",
-  "updated": "2026-09-30T19:08:48Z",
+  "updated": "2026-09-30T22:46:43Z",
   "links": {
     "commits": [],
     "files": [
       "src/server/world_runtime.h",
       "src/server/chat_log.h",
-      "src/loginserver/accounts.h"
+      "src/loginserver/accounts.h",
+      "src/shared/util/ascii.h"
     ],
     "tickets": [
       "HB-0168"
     ]
   },
-  "body": "The printable ASCII window (0x20 space .. 0x7E '~') is declared three times on the server side (measured 2026-09-30, w3s2):\n\n- `src/server/world_runtime.h` `chat_printable_min` / `chat_printable_max` (u8) - the chat line filter\n- `src/server/chat_log.h:136-137` `json_printable_min` / `json_printable_max` (u8) - the chat log's JSON escaper\n- `src/loginserver/accounts.h` `password_printable_min` / `password_printable_max` (char) - password validation; its old comment said it is \"the same two bounds the chat path states\"\n\nOne shared pair (e.g. in `shared/util`) with each site keeping its own name only if its meaning could diverge. No behaviour change.\n"
+  "body": "The printable ASCII window (0x20 space .. 0x7E '~') is declared three times on the server side (measured 2026-09-30, w3s2):\n\n- `src/server/world_runtime.h` `chat_printable_min` / `chat_printable_max` (u8) - the chat line filter\n- `src/server/chat_log.h:136-137` `json_printable_min` / `json_printable_max` (u8) - the chat log's JSON escaper\n- `src/loginserver/accounts.h` `password_printable_min` / `password_printable_max` (char) - password validation; its old comment said it is \"the same two bounds the chat path states\"\n\nOne shared pair (e.g. in `shared/util`) with each site keeping its own name only if its meaning could diverge. No behaviour change.\n\n## Done 2026-09-30 (server agent, wave 4a)\n\nOne pair: `hb::shared::ascii::printable_first` (0x20) / `printable_last` (0x7E), std::uint8_t, in the new `src/shared/util/ascii.h`. Replaced `world_runtime.h` chat_printable_min/max (u8), `chat_log.h` json_printable_min/max (u8) and `accounts.h` password_printable_min/max (char ' ' / '~'). The password pair was `char`, not u8: the comparison `char >= u8` promotes both sides to int with the same 32 / 126 bounds, so every char value (a negative signed char included) is judged exactly as before. The three meanings do not diverge: each is \"printable ASCII\"; a site whose policy changes (e.g. chat admitting UTF-8) would stop using the window, not move it. Sites: world_runtime.cpp chat filter, chat_log.cpp append_escaped, accounts.cpp is_valid_password. Builds 0 warnings; self-test 912 ok; handoff PASS.\n"
 }

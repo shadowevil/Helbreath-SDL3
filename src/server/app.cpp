@@ -260,9 +260,9 @@ namespace hb::server
 			check(world_runtime::self_test_status_reapply_strongest(), "strongest reapply: a re-cast keeps the strongest and the longest");
 			// spells.md 4.50 items 15, 16, 19.
 			check(world_runtime::self_test_status_gate_composition(), "status action gate composition");
-			// world.db 0096, the column separating Hold Person from Paralyze.
+			// legacy world 0096, the column separating Hold Person from Paralyze.
 			check(world_runtime::self_test_damage_break_rule(), "status breaks-on-damage rule");
-			// world.db 0104. Pins the column-to-cause wiring, not when a cause is raised (a call-site fact nothing
+			// legacy world 0104. Pins the column-to-cause wiring, not when a cause is raised (a call-site fact nothing
 			// guards); breaks_on_cast moved to wind-up 2026-09-08 (decisions/world-self-test.md).
 			check(world_runtime::self_test_action_break_rules(), "status breaks-on-cast / breaks-on-attack rules");
 			check(world_runtime::self_test_indefinite_status_lifetime(), "indefinite status lifetime and reapply");
@@ -287,7 +287,7 @@ namespace hb::server
 			// spells.md 4.73b acceptance identity: the model re-keyed a ward and moved a swing's type, and this
 			// pins that no player-visible damage number moved.
 			check(world_runtime::self_test_damage_type_model(spells), "damage type model acceptance identity");
-			// spells.castable_in_no_damage_zone (world.db 0081) is unreachable in play: no compiled map carries
+			// spells.castable_in_no_damage_zone (legacy world 0081) is unreachable in play: no compiled map carries
 			// a nodamage tile.
 			check(world_runtime::self_test_no_damage_zone_gate(), "spell no-damage-zone gate and its exemption");
 			// The poison-cloud bug (spells.md; a ward blocked the damage but let the rider land anyway).
@@ -315,7 +315,7 @@ namespace hb::server
 			// spells.md 4.50 item 4; the `none` outcome kind was relaxed to unblock one spell and must stay
 			// conditional, not re-tightened away.
 			check(spell_service::self_test_outcome_validator(), "spell outcome boot validator table");
-			// world.db 0112; spells.md 4.73b, driven with synthetic forests.
+			// legacy world 0112; spells.md 4.73b, driven with synthetic forests.
 			check(spell_service::self_test_aspect_closure(), "damage type model closure, rules and bounds");
 			// `spells.element` still reads pre-4.73 codes on purpose - a naive tidy-up deriving display from the
 			// column would put Magic Missile back under Lightning.
@@ -468,7 +468,7 @@ namespace hb::server
 			return 1;
 		}
 
-		// world.db migration 0055. The boot validator drops any outcome row missing a reference its kind
+		// legacy world 0055. The boot validator drops any outcome row missing a reference its kind
 		// needs, so a mis-authored spell is caught here rather than at cast time.
 		spell_service spells;
 		if (!spells.load(world))
@@ -476,7 +476,7 @@ namespace hb::server
 			return 1;
 		}
 
-		// Load the spell shops (world.db 0118; .claude/design/plans/completed/magic-shop.md sect. 6). AFTER the spell
+		// Load the spell shops (legacy world 0118; .claude/design/plans/completed/magic-shop.md sect. 6). AFTER the spell
 		// catalog, because a listing naming a spell the catalog lacks is dropped here rather than offered.
 		spell_shop_service spell_shops;
 		if (!spell_shops.load(world, spells))
@@ -584,7 +584,7 @@ namespace hb::server
 		}
 
 		// the server-owned sky: the global day-night clock + a weather sim per loaded map, resumed
-		// from gamedata.db so restarts (and crashes, via the periodic checkpoint) keep the same sky
+		// from hb_gamedata so restarts (and crashes, via the periodic checkpoint) keep the same sky
 		const sky_config sky_settings = parse_sky_config(config.value("sky", nlohmann::json::object()));
 		sky_service sky(sky_settings);
 		// A map whose teleports lead to exactly one other map is a building, whose weather reference is that

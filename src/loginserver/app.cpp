@@ -22,6 +22,7 @@
 #include "shared/util/password.h"
 #include "shared/util/self_test.h"
 #include "shared/util/unix_time.h"
+#include "shared/util/units.h"
 #include "shared/util/version.h"
 
 #include <array>
@@ -39,6 +40,7 @@ namespace hb::server::login
 {
 
 	namespace unix_time = hb::shared::util;
+	namespace units = hb::shared::units;
 
 	// run()'s helpers: free functions no other file calls, so app.h declares run() and its data types only.
 	namespace
@@ -118,7 +120,7 @@ namespace hb::server::login
 			return now > deadline;
 		}
 
-		// True when a world.db-derived cache is too small to have come from a seeded database. Split out of
+		// True when a hb_world-derived cache is too small to have come from a seeded database. Split out of
 		// warn_if_cache_looks_unseeded so the self-test can pin the boundary.
 		[[nodiscard]] bool cache_looks_unseeded(std::size_t total_bytes)
 		{
@@ -136,10 +138,10 @@ namespace hb::server::login
 			}
 			log::warning("login: tick hitch - {:.0f} ms of work in one pass (world poll {:.0f} ms, clients {:.0f} ms, "
 			             "world work {:.0f} ms, cache recheck {:.0f} ms, world flush {:.0f} ms)",
-			             total_seconds * milliseconds_per_second, phases.world_poll * milliseconds_per_second,
-			             phases.clients * milliseconds_per_second, phases.world_work * milliseconds_per_second,
-			             phases.cache_recheck * milliseconds_per_second,
-			             phases.world_flush * milliseconds_per_second);
+			             total_seconds * units::milliseconds_per_second, phases.world_poll * units::milliseconds_per_second,
+			             phases.clients * units::milliseconds_per_second, phases.world_work * units::milliseconds_per_second,
+			             phases.cache_recheck * units::milliseconds_per_second,
+			             phases.world_flush * units::milliseconds_per_second);
 		}
 
 		// Authorizes the request and mints a single-use ticket for the world preload; answers nothing here -
@@ -535,13 +537,13 @@ namespace hb::server::login
 			return check.ok();
 		}
 
-		// Guards a silent failure: an unseeded world.db yields three empty-but-valid-hash blobs, so every hash
+		// Guards a silent failure: an unseeded hb_world yields three empty-but-valid-hash blobs, so every hash
 		// check passes and the client keeps its built-ins forever with nothing in the log to say why.
 		bool self_test_cache_cold_start()
 		{
 			hb::shared::util::self_test_checks check;
 
-			constexpr std::size_t measured_unseeded_bytes = 5;   // 3 entries, empty blobs, from an unseeded world.db
+			constexpr std::size_t measured_unseeded_bytes = 5;   // 3 entries, empty blobs, from an unseeded hb_world
 			constexpr std::size_t measured_seeded_bytes = 2829;  // the same 3 entries from a seeded one
 
 			check(cache_looks_unseeded(0), "cache cold start: a cache with no bytes at all is reported");
@@ -557,7 +559,7 @@ namespace hb::server::login
 		}
 #endif
 
-		// Says so when the char-select cache looks like it was built from an unseeded world.db, so a cold start is
+		// Says so when the char-select cache looks like it was built from an unseeded hb_world, so a cold start is
 		// never silent (tester, 2026-09-17).
 		void warn_if_cache_looks_unseeded(const hb::shared::net::cache_service& cache)
 		{
@@ -585,7 +587,7 @@ namespace hb::server::login
 			const std::size_t rebuilt_count = rebuilt.resources.size();
 			const std::size_t statements = rebuilt.statements;
 			const std::size_t localization_rows = rebuilt.localization_rows;
-			const double read_milliseconds = rebuilt.read_seconds * milliseconds_per_second;
+			const double read_milliseconds = rebuilt.read_seconds * units::milliseconds_per_second;
 			const std::vector<hb::shared::net::cache_update> refreshed =
 				cache.apply_rebuild_all(std::move(rebuilt), std::string(hb::shared::net::cache_default_locale));
 			for (const hb::shared::net::cache_update& update : refreshed)
@@ -770,7 +772,7 @@ namespace hb::server::login
 
 		hb::shared::net::cache_service login_cache;
 		// loc_map is served in the LOGIN phase too (not only by the world server) so the character-select
-		// screen can show localized map names; the strings live in the same world.db localization table.
+		// screen can show localized map names; the strings live in the same hb_world localization table.
 		const std::array owned = {hb::shared::net::cache_resource::archetype_presets,
 		                          hb::shared::net::cache_resource::loc_archetype,
 		                          hb::shared::net::cache_resource::loc_map};

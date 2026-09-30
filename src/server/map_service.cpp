@@ -296,7 +296,7 @@ namespace hb::server
 			const std::string* dest_name = name_of(dest_map_id);
 			if (dest_name == nullptr)
 			{
-				// the FK makes this unreachable while world.db holds its constraints; never warp into a guess
+				// the FK makes this unreachable while hb_world holds its constraints; never warp into a guess
 				log::warning("map service: teleport at ({},{}) on '{}' leads to map id {}, which world.db lacks "
 				             "(dropped)", teleport.x, teleport.y, name, dest_map_id);
 				continue;

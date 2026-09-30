@@ -5,7 +5,7 @@
 namespace hb::shared::game
 {
 
-	// The spell system's shared enum codes, assigned by world.db 0055 and STABLE (wire, cache blob, database); a new
+	// The spell system's shared enum codes, assigned by legacy world 0055 and STABLE (wire, cache blob, database); a new
 	// value takes the next number. Never displayed raw: labels come from lang.json (spells.md 4.2).
 
 	// THE CAST-RANGE FLOOR: a spell reaches at least the 4:3 view (20x15 tiles, corner ~12.2), applied as a FLOOR in
@@ -13,7 +13,7 @@ namespace hb::shared::game
 	constexpr int spell_view_range_tiles = 13;
 
 	// THE PROTECTION CONVENTION (user, 2026-09-07; spells.md 4.39): how much a victim is protected against one
-	// aspect - 0 none, 100 immune. Inverted and renamed in world.db 0078; absence always means no protection.
+	// aspect - 0 none, 100 immune. Inverted and renamed in legacy world 0078; absence always means no protection.
 	constexpr int magic_protection_pct_none = 0;   // protects against nothing - the default everywhere
 	constexpr int magic_protection_pct_immune = 100; // total immunity, and only ever when authored outright
 
@@ -27,7 +27,7 @@ namespace hb::shared::game
 	// never one factor, so two slows never equal paralysis. No ceiling on the increase side.
 	constexpr double speed_modifier_factor_composed_minimum = 0.25;
 	// Damage has no such hazard and a genuine meaning at zero ("deals nothing"), so its floor is 0.0 and the
-	// world.db CHECK is >= 0 rather than > 0. The asymmetry between the two is deliberate, not an oversight.
+	// hb_world CHECK is >= 0 rather than > 0. The asymmetry between the two is deliberate, not an oversight.
 	constexpr double damage_modifier_factor_floor = 0.0;
 	// the damage factor bounds a column on the per-aspect modifier table (damage.h), read by world_runtime's
 	// status_damage_output_scale (Berserk, spells.md 4.50 item 18)
@@ -64,7 +64,7 @@ namespace hb::shared::game
 	};
 
 	// THE ELEMENT A PAYLOAD DISPLAYS AS: the 1999 Attr codes, renamed by spells.md 4.73b and never renumbered. 0 IS
-	// MAGIC; derived from the damage types from world.db 0112 on (damage.h display_element_of).
+	// MAGIC; derived from the damage types from legacy world 0112 on (damage.h display_element_of).
 	enum class damage_element : std::uint8_t
 	{
 		magic = 0,
@@ -99,7 +99,7 @@ namespace hb::shared::game
 		summon = 9,
 		teleport = 10,
 		resurrect = 11,
-		// place a persistent ground field (.claude/design/plans/ground_fields.md; world.db 0093): the only outcome with
+		// place a persistent ground field (.claude/design/plans/ground_fields.md; legacy world 0093): the only outcome with
 		// a lifetime, carrying shape, cadence and a payload set; inert while field_shape is 0
 		place_field = 12,
 		// return a target's HP and MP to the CASTER ALONE (Scan, spells.md 4.60): reads state and changes nothing;
@@ -122,7 +122,7 @@ namespace hb::shared::game
 		left_area = 2,   // it is still burning; it simply left this observer's interest area - no outro
 	};
 
-	// WHICH VITAL POOL an outcome moves (world.db 0058; spells.md 4.38 gap 1). `heal` is HP-only and ignores it, so
+	// WHICH VITAL POOL an outcome moves (legacy world 0058; spells.md 4.38 gap 1). `heal` is HP-only and ignores it, so
 	// restore_pool with pool = hp is a deliberate redundancy.
 	enum class stat_pool : std::uint16_t
 	{
@@ -151,7 +151,7 @@ namespace hb::shared::game
 		refresh = 1,   // keep the magnitude, extend the expiry
 		overwrite = 2, // replace magnitude, expiry, cadence and source outright (the 1999 poison)
 		stack = 3,     // add a stack (up to max_stacks) and refresh the expiry
-		// keep the HIGHER magnitude and the LATER expiry (spells.md 4.81; world.db 0117); stacks untouched
+		// keep the HIGHER magnitude and the LATER expiry (spells.md 4.81; legacy world 0117); stacks untouched
 		strongest = 4,
 	};
 

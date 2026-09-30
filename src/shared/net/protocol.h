@@ -944,7 +944,7 @@ namespace hb::shared::net
 		static constexpr message_id id = message_id::shop_sell_request;
 
 		std::uint32_t npc_guid = 0;
-		std::uint64_t guid = 0;     // player.db player_items.guid of the item to sell
+		std::uint64_t guid = 0;     // hb_player player_items.guid of the item to sell
 		std::uint32_t quantity = 0; // how many of the stack to sell; 0 (or over the stack) = the whole stack
 
 		[[nodiscard]] message serialize() const;
@@ -957,7 +957,7 @@ namespace hb::shared::net
 		static constexpr message_id id = message_id::shop_buyback_request;
 
 		std::uint32_t npc_guid = 0;
-		std::uint64_t buyback_id = 0; // gamedata.db buyback_history.id (from shop_open / shop_state)
+		std::uint64_t buyback_id = 0; // hb_gamedata buyback_history.id (from shop_open / shop_state)
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<shop_buyback_request> deserialize(const message& received);
@@ -1027,7 +1027,7 @@ namespace hb::shared::net
 		static constexpr message_id id = message_id::spell_shop_open;
 
 		std::uint32_t npc_guid = 0;
-		std::uint32_t spell_shop_id = 0;   // world.db spell_shops.id
+		std::uint32_t spell_shop_id = 0;   // hb_world spell_shops.id
 		std::vector<spell_shop_row> spells; // <= max_spell_shop_rows, u16 count, 6 bytes each
 
 		[[nodiscard]] message serialize() const;
@@ -1164,7 +1164,7 @@ namespace hb::shared::net
 	// server-authority fields left out. Sorted by id in the blob.
 	struct item_cache_row
 	{
-		std::uint16_t id = 0;             // world.db items(id) - the key inventory_item/ground_item reference
+		std::uint16_t id = 0;             // hb_world items(id) - the key inventory_item/ground_item reference
 		std::string item_name;            // internal name (loc_item key + raw fallback)
 		std::uint16_t display_id = 0;     // client display catalog id (the icon to draw)
 		std::uint16_t equip_position = 0; // equip_position enum
@@ -1193,14 +1193,14 @@ namespace hb::shared::net
 	// by id. TRAP: area_*_tiles is the client's preview; the resolver reads spell_outcomes.radius.
 	struct spell_cache_row
 	{
-		std::uint16_t id = 0;             // world.db spells(id) - what every gameplay message references
+		std::uint16_t id = 0;             // hb_world spells(id) - what every gameplay message references
 		std::string spell_name;           // internal name (loc_spell key + raw fallback)
 		std::string display_id;           // client display catalog key (data/spells.json is STRING-keyed)
 		std::uint16_t behaviour = 0;      // spell_behaviour: 0 here means the client cannot render it at all
 		std::uint16_t target_kind = 0;    // spell_target: decides the cursor and what a click means
 		std::uint16_t area_shape = 0;     // spell_area: decides the ground preview under the cursor
 		// damage_element: tints the BOOK ROW only (a hit's number uses spell_hit.element); 0 IS magic. Derived from
-		// the declared damage types from world.db 0112 on (damage.h display_element_of).
+		// the declared damage types from legacy world 0112 on (damage.h display_element_of).
 		std::uint16_t element = 0;
 		std::uint16_t category = 0;       // spell_category: support | offensive | defensive
 		std::uint16_t required_int = 0;   // book gating (DISPLAY only - the server enforces it)
@@ -1237,7 +1237,7 @@ namespace hb::shared::net
 	// gameplay stats stay server-only. Sorted by id.
 	struct creature_cache_row
 	{
-		std::uint16_t id = 0;         // world.db creatures(id) - the template id entity_appeared references
+		std::uint16_t id = 0;         // hb_world creatures(id) - the template id entity_appeared references
 		std::uint16_t display_id = 0; // entity_registry art handle (the sprite to draw)
 		std::string internal_name;    // template internal name (loc_creature key + raw fallback)
 	};
@@ -1246,19 +1246,19 @@ namespace hb::shared::net
 	// the gates (blocks_move / blocks_cast / speed) stay server-only. Sorted by id.
 	struct status_effect_cache_row
 	{
-		std::uint16_t id = 0;      // world.db status_effects(id) - what entity_status_effects carries
+		std::uint16_t id = 0;      // hb_world status_effects(id) - what entity_status_effects carries
 		std::string internal_name; // internal name (loc_status key 'status_effect.<name>.name' + raw fallback)
 		std::string display_id;    // client display catalog key for the AURA art ("" = no aura is drawn)
 		std::uint8_t positive = 0; // 1 = a boon, 0 = an affliction (tints the icon; never a gameplay decision)
 		// display copies of the two numbers a player can see: flat defense (items.defense units) and the percent of a
-		// spell stopped (0 none, 100 immune; inverted in world.db 0078, keyed on `elemental` from 0112)
+		// spell stopped (0 none, 100 immune; inverted in legacy world 0078, keyed on `elemental` from 0112)
 		std::int32_t defense_bonus = 0;
 		std::uint16_t magic_protection_pct = 0;
 		// the illusion flags ride the VIEWER, not the wire (.claude/design/decisions/wire-protocol.md sect. 5): each
-		// mirrors a world.db status_effects column and fools only its own player; 0 = nobody is deceived
+		// mirrors a hb_world status_effects column and fools only its own player; 0 = nobody is deceived
 		std::uint8_t disguises_factions = 0; // 1 = every entity the carrier sees reads as the carrier's faction
 		std::uint8_t inverts_movement = 0;   // 1 = the carrier's own walk goal is mirrored through them
-		// Illusion is a strict superset of Confusion's faction lie (world.db 0106, spells.md 4.65): display-only, and
+		// Illusion is a strict superset of Confusion's faction lie (legacy world 0106, spells.md 4.65): display-only, and
 		// read by nothing server-side
 		std::uint8_t masks_identity = 0; // 1 = every OTHER entity the carrier sees wears the carrier's look,
 		                                 //     and no name is drawn over any of them
@@ -1269,7 +1269,7 @@ namespace hb::shared::net
 	struct npc_offering_row // one top-level button of an NPC's interaction menu
 	{
 		std::uint32_t id = 0;
-		std::uint16_t creature_id = 0; // world.db creatures(id) - the template the offering belongs to
+		std::uint16_t creature_id = 0; // hb_world creatures(id) - the template the offering belongs to
 		std::uint8_t kind = 0;         // offering_kind (1 talk, 2 shop, 3 quest, 4 repair, 5 spell shop)
 		// id into the kind's data (0 = none), DERIVED by the cache loader from the one typed key matching `kind`
 		std::uint32_t ref_id = 0;
@@ -1408,7 +1408,7 @@ namespace hb::shared::net
 		std::uint8_t direction = 0;
 		hb::shared::game::appearance look{};  // players: the layered appearance
 		std::uint16_t display_id = 0;         // creatures: the entity_registry art handle
-		std::uint16_t creature_id = 0;        // creatures: the world.db creatures TEMPLATE id (0 for players); it
+		std::uint16_t creature_id = 0;        // creatures: the hb_world creatures TEMPLATE id (0 for players); it
 		                                      // keys the creatures cache, which disambiguates shared art
 		std::uint16_t attack_delay_ms = 0;    // creatures: the swing speed (its attack ATime); the client times
 		                                      // its attack ANIMATION to this so a slow creature swings slowly. 0
@@ -1629,7 +1629,7 @@ namespace hb::shared::net
 		std::int16_t x = 0;                    // tile position
 		std::int16_t y = 0;
 		std::uint16_t z = 0;                    // per-tile stack layer; top (highest z) is the rendered/pickable one
-		std::uint32_t item_id = 0;             // world.db items(id) - the definition the client resolves from the cache
+		std::uint32_t item_id = 0;             // hb_world items(id) - the definition the client resolves from the cache
 		std::uint32_t owner_id = 0;            // owning OBJECT id while the owner is online (0 = nobody / free / offline)
 		std::uint64_t owner_protect_until = 0; // UTC epoch ms; before it, only owner_id may pick up (fade + gate)
 		std::uint32_t quantity = 1;            // stack quantity of this single instance (u32 so gold reaches millions)
@@ -1668,7 +1668,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::drop_item_request;
 
-		std::uint64_t guid = 0;      // player.db player_items.guid of the item to drop
+		std::uint64_t guid = 0;      // hb_player player_items.guid of the item to drop
 		std::uint32_t quantity = 0;  // how many to drop (0 = the whole stack); clamped server-side to [1, stack]
 
 		[[nodiscard]] message serialize() const;
@@ -1728,8 +1728,8 @@ namespace hb::shared::net
 	// where it lives and its panel spot.
 	struct inventory_item
 	{
-		std::uint64_t guid = 0;    // player.db player_items.guid (durable instance id)
-		std::uint32_t item_id = 0; // world.db items(id) - the definition the client resolves from the items cache
+		std::uint64_t guid = 0;    // hb_player player_items.guid (durable instance id)
+		std::uint32_t item_id = 0; // hb_world items(id) - the definition the client resolves from the items cache
 		std::uint32_t quantity = 1; // stack size (u32 so gold reaches millions - the comma display expects it)
 		std::uint8_t location = 0; // item_location enum: 0 inventory, 1 equipped, 2 storage
 		std::int16_t pos_x = 0;    // inventory-panel-relative position (free-floating layout)
@@ -1759,7 +1759,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::inventory_move_request;
 
-		std::uint64_t guid = 0;  // player.db player_items.guid of the dragged item
+		std::uint64_t guid = 0;  // hb_player player_items.guid of the dragged item
 		std::int16_t pos_x = 0;  // new inventory-panel-relative position
 		std::int16_t pos_y = 0;
 		std::uint8_t pos_z = 1;  // new draw layer (a grab raises the item to the front of the stack)
@@ -1774,7 +1774,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::equip_request;
 
-		std::uint64_t guid = 0; // player.db player_items.guid of the item to equip
+		std::uint64_t guid = 0; // hb_player player_items.guid of the item to equip
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<equip_request> deserialize(const message& received);
@@ -1786,7 +1786,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::unequip_request;
 
-		std::uint64_t guid = 0; // player.db player_items.guid of the equipped item to take off
+		std::uint64_t guid = 0; // hb_player player_items.guid of the equipped item to take off
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<unequip_request> deserialize(const message& received);
@@ -1798,7 +1798,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::use_item_request;
 
-		std::uint64_t guid = 0; // player.db player_items.guid of the item to use
+		std::uint64_t guid = 0; // hb_player player_items.guid of the item to use
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<use_item_request> deserialize(const message& received);
@@ -1905,7 +1905,7 @@ namespace hb::shared::net
 	{
 		static constexpr message_id id = message_id::spell_arm_request;
 
-		std::uint16_t spell_id = 0; // world.db spells(id), from the client's own cache row
+		std::uint16_t spell_id = 0; // hb_world spells(id), from the client's own cache row
 		std::uint8_t direction = 0; // the caster's facing at ARM time (0-7); there is no aim to face yet
 
 		[[nodiscard]] message serialize() const;
@@ -2045,7 +2045,7 @@ namespace hb::shared::net
 	// are DISPLAY HINTS - the next entity_status_effects and each tick's spell_hit are the truth.
 	struct active_status_entry
 	{
-		std::uint16_t status_effect_id = 0; // world.db status_effects(id)
+		std::uint16_t status_effect_id = 0; // hb_world status_effects(id)
 		std::uint64_t remaining_ms = 0;     // milliseconds left; no saturation at any reachable duration
 		std::uint8_t stacks = 1;
 		std::int32_t magnitude = 0;         // applied and stat-scaled; 0 = none (spells.md 4.78)
@@ -2075,7 +2075,7 @@ namespace hb::shared::net
 		std::uint32_t field_id = 0;      // the placement all these cells belong to (shared by its cells)
 		std::int16_t x = 0;              // tile position of this one cell
 		std::int16_t y = 0;
-		std::uint16_t spell_id = 0;      // world.db spells(id) - the client resolves display_id from its cache
+		std::uint16_t spell_id = 0;      // hb_world spells(id) - the client resolves display_id from its cache
 		// how long this cell has already burned: 0 = placed now (play the intro), else enter mid-loop at this offset
 		std::uint32_t age_ms = 0;
 		// A DISPLAY HINT, NEVER A TIMER: ground_field_vanished says when a cell dies. u32 on purpose (spells.md 4.41).

@@ -16,14 +16,14 @@
 namespace hb::server
 {
 
-	// The 1999 client's controller cadence (ms/tile), what an unmigrated world.db ramps at; NOT the column's
+	// The 1999 client's controller cadence (ms/tile), what an unmigrated hb_world ramps at; NOT the column's
 	// default (40, user's number 2026-09-06 - spells.md 4.45), so an old database keeps its old pacing.
 	inline constexpr int spell_beat_step_fallback_ms = 80;
 	// The wire ceiling (spell_beat::offset_ms is a u16); an authored beat_step_ms above this is clamped at load.
 	inline constexpr int max_beat_offset_ms = std::numeric_limits<std::uint16_t>::max();
 
 	// What an outcome DRAWS, apart from what it does (spell_outcomes.emits_beats; spells.md 4.42). The values
-	// are world.db's, never renumbered; an unknown one repairs to per_tile at load.
+	// are hb_world's, never renumbered; an unknown one repairs to per_tile at load.
 	enum class beat_draw_mode : std::uint8_t
 	{
 		none = 0,
@@ -54,10 +54,10 @@ namespace hb::server
 	// construction, and the resolver never enters the multi-strike path for it.
 	inline constexpr int strike_count_single = 1;
 	inline constexpr int scatter_radius_none = 0;
-	// THE PER-STRIKE STAGGER (world.db spell_outcomes.strike_step_ms). 0 = every strike is due at its own
+	// THE PER-STRIKE STAGGER (hb_world spell_outcomes.strike_step_ms). 0 = every strike is due at its own
 	// tile's distance ramp and nothing else, which is exactly the volley 4.48 shipped with.
 	inline constexpr int strike_step_none_ms = 0;
-	// THE PER-STRIKE HIT CAP (world.db spell_outcomes.max_hits_per_target_per_strike). 0 = uncapped, the same
+	// THE PER-STRIKE HIT CAP (hb_world spell_outcomes.max_hits_per_target_per_strike). 0 = uncapped, the same
 	// convention spells.max_hits_per_target_per_tick / _total already use.
 	inline constexpr int hits_per_strike_uncapped = 0;
 	// Most sub-strikes one outcome may author, derived from max_spell_beats (one beat per strike, 4.48);
@@ -67,7 +67,7 @@ namespace hb::server
 	// Multi-strike: strike_count strikes land within `scatter_radius`, rolled once per cast; the damaged area is
 	// the box max(scatter_radius, radius) (PM 2026-09-07), each splash clipped into it.
 
-	// Persistent ground fields (world.db 0093; ground_fields.md 7): the shape a place_field row lays. It
+	// Persistent ground fields (legacy world 0093; ground_fields.md 7): the shape a place_field row lays. It
 	// INVERTS Magic.cfg's Value11 (1 = rect, 2 = wall), so never name it off that.
 	enum class ground_field_shape : std::uint8_t
 	{
@@ -106,7 +106,7 @@ namespace hb::server
 	inline constexpr int splash_damage_pct_none = 0;
 	inline constexpr int splash_damage_pct_full = 100;
 	// The pre-migration fallback, deliberately NOT the column's default (50): 100 is the arithmetic identity,
-	// so an unmigrated world.db keeps behaving as it did rather than silently halving every area spell.
+	// so an unmigrated hb_world keeps behaving as it did rather than silently halving every area spell.
 	inline constexpr int splash_damage_pct_fallback = splash_damage_pct_full;
 	// The floor a non-zero splash rounds up to, so a small roll at a low percentage cannot read as "no splash".
 	// Applies only when both the roll and the percentage are already above zero.
@@ -143,7 +143,7 @@ namespace hb::server
 		return direct || splash_damage_pct >= splash_damage_pct_full;
 	}
 
-	// One entry of a spell's outcome set (world.db spell_outcomes): what actually happens, to whom, for how
+	// One entry of a spell's outcome set (hb_world spell_outcomes): what actually happens, to whom, for how
 	// much. Named, typed fields rather than value1..valueN, unlike the 1999 file's overloaded m_sValue4.
 	struct spell_outcome_def
 	{
@@ -174,16 +174,16 @@ namespace hb::server
 		// Read from `emits_beats`, named for the mode so a stale boolean read fails to compile. Presentation only:
 		// it never gates application.
 		beat_draw_mode beat_mode = beat_draw_mode::per_tile;
-		// Multi-strike (world.db 0072; spells.md 4.48), read together through is_multi_strike(), never apart.
+		// Multi-strike (legacy world 0072; spells.md 4.48), read together through is_multi_strike(), never apart.
 		int strike_count = strike_count_single;   // >= 1 (schema CHECK), clamped to max_strike_count at load
 		int scatter_radius = scatter_radius_none; // >= 0 (schema CHECK), tiles, a half-extent
-		// ms added per strike in roll order, on top of the distance ramp (world.db 0073, user 2026-09-07); 0 is the
+		// ms added per strike in roll order, on top of the distance ramp (legacy world 0073, user 2026-09-07); 0 is the
 		// old derived stagger (see decisions/server-tuning.md).
 		int strike_step_ms = strike_step_none_ms; // >= 0 (schema CHECK), clamped to max_beat_offset_ms at load
-		// A non-impact tile's share of the impact roll (world.db 0084, user 2026-09-07): 100 identity, 0 impact
+		// A non-impact tile's share of the impact roll (legacy world 0084, user 2026-09-07): 100 identity, 0 impact
 		// only. Damage only; composes with the occupancy graze (spells.md 4.4b).
 		int splash_damage_pct = splash_damage_pct_fallback; // 0..100 (schema CHECK), clamped again at load
-		// Persistent ground fields (world.db migration 0093; ground_fields.md 7): read by outcome_kind::place_field
+		// Persistent ground fields (legacy world 0093; ground_fields.md 7): read by outcome_kind::place_field
 		// only; all five default to "not a field", the state every pre-0093 row carries.
 		ground_field_shape field_shape = ground_field_shape::none;
 		// Full tile counts, not half-extents (spells.md 4.49). On a wall, field_width is cells across the cast and
@@ -205,12 +205,12 @@ namespace hb::server
 		return outcome.strike_count > strike_count_single || outcome.scatter_radius > scatter_radius_none;
 	}
 
-	// One spell (world.db spells + its outcome set): whether it may be cast, its cost, sequencing and effect.
+	// One spell (hb_world spells + its outcome set): whether it may be cast, its cost, sequencing and effect.
 	// Its look is the client's data/spells.json via display_id, never validated here.
 	struct spell_definition
 	{
-		// An ARBITRARY key, not the 1999 magic number (spells.md 4.40; world.db 0060), so nothing hardcodes one.
-		// It is also the durable key: player.db character_spells.spell_id stores it, so an id is never reused.
+		// An ARBITRARY key, not the 1999 magic number (spells.md 4.40; legacy world 0060), so nothing hardcodes one.
+		// It is also the durable key: hb_player character_spells.spell_id stores it, so an id is never reused.
 		int id = 0;
 		std::string spell_name;     // canonical internal name, lowercase (localization key + raw fallback)
 		std::string display_id;     // client display catalog key; VISUAL ONLY
@@ -219,14 +219,14 @@ namespace hb::server
 		int behaviour = 0;          // hb::shared::game::spell_behaviour - which resolver runs
 		int target_kind = 0;        // hb::shared::game::spell_target
 		int area_shape = 0;         // hb::shared::game::spell_area
-		// hb::shared::game::damage_element for every spell_hit and field: derived from aspects on world.db 0112+
+		// hb::shared::game::damage_element for every spell_hit and field: derived from aspects on legacy world 0112+
 		// (display_element_of); `spells.element` only when the damage model is unseeded.
 		int element = 0;
 		int category = 0;           // hb::shared::game::spell_category
 
 		int required_int = 0;       // INT gates LEARNING; this is the cast-time backstop
 		int required_level = 0;
-		// First requirement beyond INT and level (world.db 0096; spells.md 4.50 item 8), 0 = none. Not on the
+		// First requirement beyond INT and level (legacy world 0096; spells.md 4.50 item 8), 0 = none. Not on the
 		// spell cache row yet: a known gap needing a client wire change.
 		int required_spirit = 0;
 		int mana_cost = 0;
@@ -237,9 +237,9 @@ namespace hb::server
 
 		int cast_ms = 0;            // wind-up; the caster is rooted for it
 		int cooldown_ms = 0;
-		// spells.duration_ms is retired and not loaded (world.db 0093): a field's lifetime is the outcome's.
+		// spells.duration_ms is retired and not loaded (legacy world 0093): a field's lifetime is the outcome's.
 
-		// Beat ramp: ms of schedule per tile from the caster (world.db 0066; spells.md 4.45); the damage deadline
+		// Beat ramp: ms of schedule per tile from the caster (legacy world 0066; spells.md 4.45); the damage deadline
 		// comes from it. 0 = no ramp, the pre-beat instant resolution.
 		int beat_step_ms = spell_beat_step_fallback_ms;
 
@@ -259,7 +259,7 @@ namespace hb::server
 		int max_hits_per_target_per_tick = 0; // 0 = uncapped
 		int max_hits_per_target_total = 0;    // 0 = uncapped
 		// Most hits ONE strike (4.48) may land on ONE target, restarting each strike; composes with the caps above
-		// (world.db 0073; the user's rule, see decisions/server-tuning.md).
+		// (legacy world 0073; the user's rule, see decisions/server-tuning.md).
 		int max_hits_per_target_per_strike = hits_per_strike_uncapped; // 0 = uncapped
 		bool retarget_each_tick = true;       // resolve the target set FRESH at each tick
 
@@ -267,14 +267,14 @@ namespace hb::server
 		bool can_target_friendly = false;
 		bool can_target_enemy = true;
 		bool requires_wand = true;
-		// Is this spell allowed in a no-damage zone, whatever its outcomes (world.db 0081; spells.md 4.57/4.57a)?
+		// Is this spell allowed in a no-damage zone, whatever its outcomes (legacy world 0081; spells.md 4.57/4.57a)?
 		// Defaults false, so an unmigrated database refuses rather than admits.
 		bool castable_in_no_damage_zone = false;
 
 		std::vector<spell_outcome_def> outcomes; // sorted by ordinal, then by id
 
-		// What a hit carries: the declared aspect and its ancestors, closed once at load (world.db 0112; spells.md
-		// 4.73b). Defaults to magic, as on a pre-0112 world.db.
+		// What a hit carries: the declared aspect and its ancestors, closed once at load (legacy world 0112; spells.md
+		// 4.73b). Defaults to magic, as on a pre-0112 hb_world.
 		hb::shared::game::aspect_set aspects = hb::shared::game::magic_pass_aspects();
 
 		// localized text by locale (unified localization table, 'spell.<spell_name>.name' / '.description').
@@ -283,7 +283,7 @@ namespace hb::server
 		std::unordered_map<std::string, std::string> descriptions;
 	};
 
-	// One node of the damage-type forest (world.db `aspects`, nine rows since 0112: `physical` and `elemental`
+	// One node of the damage-type forest (hb_world `aspects`, nine rows since 0112: `physical` and `elemental`
 	// the roots). The parent is the one column with a mechanism behind it.
 	struct aspect_node
 	{
@@ -291,11 +291,11 @@ namespace hb::server
 		int parent_id = 0; // 0 = a root (nullable column; NULL also reads as damage_type::none)
 	};
 
-	// world.db schema carrying status_effects.persists_through_death (plans/spells.md 4.79); below it every
+	// hb_world schema carrying status_effects.persists_through_death (plans/spells.md 4.79); below it every
 	// status reads as not persisting, which is the ruling's own default.
 	inline constexpr int persists_through_death_world_schema = 116;
 
-	// One entry of the status catalog (world.db status_effects). A row that only combines the GATE columns
+	// One entry of the status catalog (hb_world status_effects). A row that only combines the GATE columns
 	// is DATA needing no code - blocks_move + blocks_cast IS Paralyze, tick + damage_floor_hp IS Poison.
 	struct status_effect_definition
 	{
@@ -310,19 +310,19 @@ namespace hb::server
 		bool blocks_attack = false;
 		bool blocks_cast = false;
 		bool blocks_pickup = false;
-		// Ends when the carrier takes a harmful blow (world.db 0096; spells.md 4.50 item 15): what separates Hold
+		// Ends when the carrier takes a harmful blow (legacy world 0096; spells.md 4.50 item 15): what separates Hold
 		// Person from Paralyze.
 		bool breaks_on_damage = false;
-		// Ends when the carrier begins an incantation, at handle_spell_arm's wind-up (world.db 0104; user,
+		// Ends when the carrier begins an incantation, at handle_spell_arm's wind-up (legacy world 0104; user,
 		// 2026-09-08, moved from the spend). Separate from breaks_on_attack on purpose.
 		bool breaks_on_cast = false;
 		// Ends when the carrier commits an attack, a peace-stance or no-damage-zone swing included - the opposite
 		// of breaks_on_damage, which reads a zero delta as nothing.
 		bool breaks_on_attack = false;
-		// Survives its carrier's death (world.db 0116; spells.md 4.79), never a logout; read only by
+		// Survives its carrier's death (legacy world 0116; spells.md 4.79), never a logout; read only by
 		// status_survives_death. Defaults false, the ruling: every status clears at death.
 		bool persists_through_death = false;
-		// Gates on older systems (world.db 0101; spells.md 4.50 items 20/22/27), all safe by default.
+		// Gates on older systems (legacy world 0101; spells.md 4.50 items 20/22/27), all safe by default.
 
 		// Scrambles chat, read per recipient at delivery (Confuse Language #42; spells.md 4.50 item 22).
 		bool jumbles_chat = false;
@@ -332,7 +332,7 @@ namespace hb::server
 		// Reverses the carrier's movement controls (Illusion Movement #77/#95): a client input flag the server
 		// cannot enforce, loaded and read by nothing here.
 		bool inverts_movement = false;
-		// Speed factor (world.db 0078): 1.0 normal, 0.5 half speed; status_gates converts it back to an
+		// Speed factor (legacy world 0078): 1.0 normal, 0.5 half speed; status_gates converts it back to an
 		// action-time multiplier.
 		double speed_modifier_factor = hb::shared::game::speed_modifier_factor_normal;
 		int damage_floor_hp = 0;    // 1 = its own ticks never kill (poison's rule)
@@ -341,7 +341,7 @@ namespace hb::server
 		int defense_bonus = 0;      // flat, same unit as items.defense; SUMS across live statuses
 		std::string display_id;     // the AURA art key; VISUAL ONLY, never validated here (like spells.display_id)
 
-		// What this status does to a damage pass of one aspect (world.db 0078): sparse, an absent entry means the
+		// What this status does to a damage pass of one aspect (legacy world 0078): sparse, an absent entry means the
 		// default, and a vector since the damage path reads zero or one.
 		struct damage_modifier
 		{
@@ -355,12 +355,12 @@ namespace hb::server
 		std::vector<damage_modifier> damage_modifiers;
 	};
 
-	// Loads the spell and status catalogs from world.db and answers lookups, read-only after load. Its boot
+	// Loads the spell and status catalogs from hb_world and answers lookups, read-only after load. Its boot
 	// validator drops a row whose kind lacks a reference it needs; an `unimplemented` behaviour is kept.
 	class spell_service
 	{
 	public:
-		// Loads world.db spells + spell_outcomes + status_effects, then attaches 'spell.*' text from the
+		// Loads hb_world spells + spell_outcomes + status_effects, then attaches 'spell.*' text from the
 		// unified localization table. Returns false only on a hard failure; an empty catalog is fine (logged).
 		[[nodiscard]] bool load(hb::shared::db::database& world);
 
@@ -370,7 +370,7 @@ namespace hb::server
 		[[nodiscard]] const spell_definition* definition_of_name(std::string_view spell_name) const;
 		[[nodiscard]] const status_effect_definition* status_of(int status_effect_id) const;
 		// By internal NAME, a boot-time linear scan, so a self-test reads the shipped row rather than a literal
-		// (world.db 0099 moved Berserk's factor under one).
+		// (legacy world 0099 moved Berserk's factor under one).
 		[[nodiscard]] const status_effect_definition* status_of_name(std::string_view internal_name) const;
 		// One outcome set in (ordinal, id) order, or nullptr: for ground fields (ground_fields.md 7), which
 		// snapshot it at placement so a content edit cannot retarget a placed hazard.
@@ -380,13 +380,13 @@ namespace hb::server
 		[[nodiscard]] std::size_t status_count() const { return m_statuses.size(); }
 		[[nodiscard]] std::size_t aspect_count() const { return m_aspects.size(); } // nodes in the damage-type forest
 		// Did the loader find the 4.73b model seeded (does `aspects` hold the hidden `elemental` group)? False
-		// on any world.db below 0112 - every spell then falls back to magic_pass_aspects().
+		// on any hb_world below 0112 - every spell then falls back to magic_pass_aspects().
 		[[nodiscard]] bool damage_model_seeded() const { return m_damage_model_seeded; }
 		// Every spell, read-only, for the damage-model self-tests: "Magic Protection reduces every damaging
 		// spell" is a claim over all of them, and a hand-picked sample cannot make it.
 		[[nodiscard]] const std::unordered_map<int, spell_definition>& definitions() const { return m_spells; }
 
-		// Closes a declared aspect set over its ancestors (world.db 0112; spells.md 4.73b), depth-bounded since
+		// Closes a declared aspect set over its ancestors (legacy world 0112; spells.md 4.73b), depth-bounded since
 		// parent_id cannot forbid cycles. Shared with cache_service so both name the same element.
 		[[nodiscard]] static hb::shared::game::aspect_set aspect_closure(
 			const std::unordered_map<int, aspect_node>& forest, const std::vector<int>& declared);
@@ -421,7 +421,7 @@ namespace hb::server
 			hb::shared::game::damage_element element = hb::shared::game::damage_element::magic;
 			std::string_view what;
 		};
-		// self_test_seeded_aspect_sets' contract rows: a code, its internal name and its parent in world.db 0112.
+		// self_test_seeded_aspect_sets' contract rows: a code, its internal name and its parent in legacy world 0112.
 		struct contracted_node
 		{
 			hb::shared::game::damage_type type = hb::shared::game::damage_type::none;
@@ -450,7 +450,7 @@ namespace hb::server
 		std::unordered_map<int, spell_definition> m_spells;             // by spells.id
 		std::unordered_map<std::string, int> m_by_name;                 // spell_name -> spells.id
 		std::unordered_map<int, status_effect_definition> m_statuses;   // by status_effects.id
-		// The damage-type forest (world.db `aspects`), kept past load only for the boot line and the self-test.
+		// The damage-type forest (hb_world `aspects`), kept past load only for the boot line and the self-test.
 		std::unordered_map<int, aspect_node> m_aspects;                 // by aspects.id (= damage_type)
 		// The gate the loader took: true when `aspects` holds the hidden `elemental` group. False means every
 		// spell carries magic_pass_aspects() and the boot logged that as an error.

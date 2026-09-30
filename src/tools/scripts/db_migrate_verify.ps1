@@ -9,7 +9,7 @@
 # frozen NNNN_*.sql chain in stage/server/db/<kind>/), and then runs its `data/` migrations from the newest
 # `-- baseline` file onward - their history is Schemata's own `__schemata_migrations`. The cross-schema
 # references are REAL foreign keys (X1-X11, X13). There is no `PRAGMA user_version` any more, and no
-# SQLite chain can reach a MySQL schema, so the old "upgrade an OLD-shape player.db" step is gone.
+# SQLite chain can reach a MySQL schema, so the old "upgrade an OLD-shape hb_player" step is gone.
 #
 # WHAT EACH STEP PROVES
 #

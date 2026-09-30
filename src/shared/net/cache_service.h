@@ -97,7 +97,7 @@ namespace hb::shared::net
 		// one. The caller sends each to every connected client that handles cache_update.
 		[[nodiscard]] std::vector<cache_update> apply_rebuild_all(rebuilt_set rebuilt, const std::string& push_locale);
 
-		// What the loaded entries add up to - DIAGNOSTICS ONLY, so a server that read an unseeded world.db can say so
+		// What the loaded entries add up to - DIAGNOSTICS ONLY, so a server that read an unseeded hb_world can say so
 		// (loginserver/app.cpp's cold-start check).
 		[[nodiscard]] std::size_t total_bytes() const;
 		[[nodiscard]] std::size_t entry_count() const { return m_entries.size(); }

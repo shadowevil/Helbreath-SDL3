@@ -5,6 +5,7 @@
 #include "shared/net/tcp_socket.h"
 #include "shared/net/timing.h"
 #include "shared/util/log.h"
+#include "shared/util/units.h"
 
 #include <chrono>
 #include <utility>
@@ -17,7 +18,7 @@ namespace hb::server::login
 
 	std::chrono::milliseconds world_link::to_milliseconds(double seconds)
 	{
-		return std::chrono::milliseconds(static_cast<std::int64_t>(seconds * milliseconds_per_second));
+		return std::chrono::milliseconds(static_cast<std::int64_t>(seconds * hb::shared::units::milliseconds_per_second));
 	}
 
 	world_link::world_link(std::string host, std::uint16_t port)

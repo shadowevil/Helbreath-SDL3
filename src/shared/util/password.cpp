@@ -1,6 +1,7 @@
 #include "shared/util/password.h"
 
 #include "shared/util/log.h"
+#include "shared/util/units.h"
 
 #include <algorithm>
 #include <bit>
@@ -63,7 +64,7 @@ namespace hb::shared::password
 			std::uint32_t word = 0;
 			for (std::size_t k = 0; k < sha256_word_bytes; ++k)
 			{
-				word = (word << bits_per_byte) | bytes[k];
+				word = (word << units::bits_per_byte) | bytes[k];
 			}
 			return word;
 		}
@@ -72,7 +73,7 @@ namespace hb::shared::password
 		{
 			for (std::size_t k = 0; k < sha256_word_bytes; ++k)
 			{
-				bytes[k] = static_cast<std::uint8_t>(word >> ((sha256_word_bytes - 1 - k) * bits_per_byte));
+				bytes[k] = static_cast<std::uint8_t>(word >> ((sha256_word_bytes - 1 - k) * units::bits_per_byte));
 			}
 		}
 
@@ -157,7 +158,7 @@ namespace hb::shared::password
 
 		sha256_digest sha256_finish(sha256_state& state)
 		{
-			const std::uint64_t bit_length = state.total_bytes * bits_per_byte;
+			const std::uint64_t bit_length = state.total_bytes * units::bits_per_byte;
 			const std::uint8_t pad_one = sha256_pad_marker;
 			sha256_update(state, std::span<const std::uint8_t>(&pad_one, 1));
 			const std::uint8_t zero = 0;
@@ -168,7 +169,7 @@ namespace hb::shared::password
 			std::array<std::uint8_t, sha256_length_field_bytes> length_bytes{};
 			for (std::size_t i = 0; i < sha256_length_field_bytes; ++i)
 			{
-				length_bytes[i] = static_cast<std::uint8_t>(bit_length >> ((sha256_length_field_bytes - 1 - i) * bits_per_byte));
+				length_bytes[i] = static_cast<std::uint8_t>(bit_length >> ((sha256_length_field_bytes - 1 - i) * units::bits_per_byte));
 			}
 			// bypass total_bytes accounting for the length block itself
 			for (const std::uint8_t byte : length_bytes)
@@ -342,7 +343,7 @@ namespace hb::shared::password
 			const std::uint32_t word = source();
 			for (std::size_t k = 0; k < sizeof(std::uint32_t); ++k)
 			{
-				salt[i + k] = static_cast<std::uint8_t>(word >> (k * bits_per_byte));
+				salt[i + k] = static_cast<std::uint8_t>(word >> (k * units::bits_per_byte));
 			}
 		}
 		return to_hex(salt);

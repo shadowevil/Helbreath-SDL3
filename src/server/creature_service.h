@@ -10,7 +10,7 @@
 namespace hb::server
 {
 
-	// A creature gameplay template (world.db creatures). display_id is the entity_registry art handle
+	// A creature gameplay template (hb_world creatures). display_id is the entity_registry art handle
 	// (never the PK), so several templates may reuse one art; stats are rolled per spawned instance.
 	struct creature_template
 	{
@@ -46,7 +46,7 @@ namespace hb::server
 		int regen_tick = 1000;
 	};
 
-	// Where a creature spawns (world.db creature_spawns): a home anchor, a spawn/roam rectangle, a
+	// Where a creature spawns (hb_world creature_spawns): a home anchor, a spawn/roam rectangle, a
 	// population cap and a respawn delay. map_id is resolved to the map's internal_name at load.
 	struct creature_spawn_def
 	{
@@ -66,19 +66,19 @@ namespace hb::server
 		int facing = spawn_facing_random; // fixed spawn facing 0-7 (4 = south), or random (monster default)
 	};
 
-	// One weighted candidate in a multi spawner's pool (world.db creature_spawn_members).
+	// One weighted candidate in a multi spawner's pool (hb_world creature_spawn_members).
 	struct spawn_member
 	{
 		int creature_id = 0;
 		int weight = 1;
 	};
 
-	// Loads creature templates and their map spawns from world.db and answers template lookups; the read-only
+	// Loads creature templates and their map spawns from hb_world and answers template lookups; the read-only
 	// definition layer, the creature analog of map_service. The live population lives in world_runtime.
 	class creature_service
 	{
 	public:
-		// Loads all creatures and active creature_spawns from world.db. Spawns whose creature_id has no
+		// Loads all creatures and active creature_spawns from hb_world. Spawns whose creature_id has no
 		// template, or whose map_id is unknown, are skipped (logged). Returns false only on a hard failure.
 		[[nodiscard]] bool load(hb::shared::db::database& world);
 

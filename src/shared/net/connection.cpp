@@ -1,6 +1,7 @@
 #include "shared/net/connection.h"
 
 #include "shared/util/log.h"
+#include "shared/util/units.h"
 
 #include <array>
 #include <cstring>
@@ -30,7 +31,7 @@ namespace hb::shared::net
 
 		const auto payload_size = static_cast<std::uint16_t>(outgoing.payload.size());
 		m_outbound.push_back(static_cast<std::uint8_t>(payload_size & 0xff));
-		m_outbound.push_back(static_cast<std::uint8_t>(payload_size >> bits_per_byte));
+		m_outbound.push_back(static_cast<std::uint8_t>(payload_size >> units::bits_per_byte));
 		m_outbound.push_back(protocol_version);
 		m_outbound.push_back(frame_flags_none);
 		m_outbound.insert(m_outbound.end(), outgoing.payload.begin(), outgoing.payload.end());
@@ -117,7 +118,7 @@ namespace hb::shared::net
 		{
 			const std::uint8_t* header = m_inbound.data() + consumed;
 			const std::uint16_t payload_size =
-				static_cast<std::uint16_t>(header[0] | (header[1] << bits_per_byte));
+				static_cast<std::uint16_t>(header[0] | (header[1] << units::bits_per_byte));
 			const std::uint8_t version = header[2];
 
 			if (version != protocol_version)

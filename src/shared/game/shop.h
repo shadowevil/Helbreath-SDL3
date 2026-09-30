@@ -9,7 +9,7 @@ namespace hb::shared::game
 	// Shop economy rules (.claude/design/plans/completed/shop-dialog.md), shared so the price the player sees is the
 	// price the server debits.
 
-	// the Gold currency item's world.db items(id): the wallet every shop transaction debits/credits. The
+	// the Gold currency item's hb_world items(id): the wallet every shop transaction debits/credits. The
 	// client also resolves the coin icon for price readouts from this id through the items cache.
 	inline constexpr int gold_item_id = 12;
 

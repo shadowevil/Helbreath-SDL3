@@ -5,18 +5,18 @@
 namespace hb::shared::game
 {
 
-	// NPC dialogue enums (.claude/design/decisions/npc-dialogue.md), authored in world.db and carried in the cache
+	// NPC dialogue enums (.claude/design/decisions/npc-dialogue.md), authored in hb_world and carried in the cache
 	// blob, so STABLE - never renumber.
 
 	// What an NPC's top-level offering button does (quest and repair reserved). Each functional kind has its own
-	// typed key in world.db npc_offerings; the cache wire carries ONE ref_id derived from the matching column.
+	// typed key in hb_world npc_offerings; the cache wire carries ONE ref_id derived from the matching column.
 	enum class offering_kind : std::uint8_t
 	{
 		talk = 1,
 		shop = 2,
 		quest = 3,
 		repair = 4,
-		// the Wizard Tower magic shop (.claude/design/plans/completed/magic-shop.md sect. 6): spell_shop_id names world.db
+		// the Wizard Tower magic shop (.claude/design/plans/completed/magic-shop.md sect. 6): spell_shop_id names hb_world
 		// spell_shops.id, and the client opens it with spell_shop_open_request, never through the item shop's path
 		spell_shop = 5,
 	};

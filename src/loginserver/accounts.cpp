@@ -2,6 +2,7 @@
 
 #include "shared/game/item.h"
 #include "shared/game/spawn.h"
+#include "shared/util/ascii.h"
 #include "shared/util/log.h"
 #include "shared/util/password.h"
 #include "shared/util/unix_time.h"
@@ -38,7 +39,7 @@ namespace hb::server::login
 		}
 		return std::all_of(password.begin(), password.end(),
 		                   [](char character)
-		                   { return character >= password_printable_min && character <= password_printable_max; });
+		                   { return character >= hb::shared::ascii::printable_first && character <= hb::shared::ascii::printable_last; });
 	}
 
 	bool account_service::is_valid_email(const std::string& email)

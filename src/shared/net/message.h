@@ -6,8 +6,7 @@
 namespace hb::shared::net
 {
 
-	// the little-endian codec's shifts: a u16 is two bytes, a u32 two u16 halves, a u64 two u32 halves
-	inline constexpr int bits_per_byte = 8;
+	// the little-endian codec's wider shifts (a byte's is units::bits_per_byte): a u32 is two u16 halves, a u64 two u32
 	inline constexpr int bits_per_u16 = 16;
 	inline constexpr int bits_per_u32 = 32;
 

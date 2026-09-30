@@ -37,7 +37,7 @@ namespace hb::server
 		int y = 0;
 	};
 
-	// One world.db maps row's identity: the integer key the databases store, and the internal name the runtime
+	// One hb_world maps row's identity: the integer key the databases store, and the internal name the runtime
 	// is keyed by. Ids are converted to names only at load and save, so no tick pays for a lookup.
 	struct map_identity
 	{
@@ -66,7 +66,7 @@ namespace hb::server
 		[[nodiscard]] bool load(const std::filesystem::path& maps_dir, hb::shared::db::database& world);
 
 		// The catalog both ways; an inactive map still resolves, so resolve_spawn refuses a stored reference to it
-		// rather than losing it here. nullopt / nullptr when not in world.db.
+		// rather than losing it here. nullopt / nullptr when not in hb_world.
 		[[nodiscard]] std::optional<std::int64_t> id_of(std::string_view map_name) const;
 		[[nodiscard]] const std::string* name_of(std::int64_t map_id) const;
 
@@ -123,21 +123,21 @@ namespace hb::server
 
 		struct loaded_map
 		{
-			std::int64_t id = 0;                      // world.db maps.id
+			std::int64_t id = 0;                      // hb_world maps.id
 			hb::shared::game::map_data data;
 			std::vector<spawn_point> initial_points;  // ordered by point_index
 			std::vector<map_object_instance> objects; // static objects on this map (streamed to clients in AOI)
 			std::vector<map_teleport> teleports;      // teleport tiles on this map (server-authoritative warps)
-			bool damage_allowed = true;               // world.db maps.damage_allowed (false = safe zone/building)
+			bool damage_allowed = true;               // hb_world maps.damage_allowed (false = safe zone/building)
 		};
 
-		// world.db gameobjects.object_id is streamed verbatim as display_id; assigns each a server instance id.
+		// hb_world gameobjects.object_id is streamed verbatim as display_id; assigns each a server instance id.
 		void load_map_objects(loaded_map& entry, hb::shared::db::database& world);
 
-		// Each dest_map_id resolves through the catalog; a teleport to an id world.db lacks is dropped (logged).
+		// Each dest_map_id resolves through the catalog; a teleport to an id hb_world lacks is dropped (logged).
 		void load_map_teleports(loaded_map& entry, const std::string& name, hb::shared::db::database& world);
 
-		// Whether world.db has applied required_world_seed or a later data migration; logs the refusal by name.
+		// Whether hb_world has applied required_world_seed or a later data migration; logs the refusal by name.
 		[[nodiscard]] static bool has_id_form_content(const hb::shared::db::database& world);
 
 		// Chebyshev AOI scan shared by objects and teleports, since both carry their own x/y tile.

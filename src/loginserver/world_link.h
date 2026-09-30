@@ -16,8 +16,6 @@
 namespace hb::server::login
 {
 
-	inline constexpr double milliseconds_per_second = 1000.0;
-
 	// Outstanding inter-server requests and replies, keyed by what the wire echoes back. Socket-free so the self-test
 	// drives every race; accept_reply needs a registered key and take() is single-use, so stale replies miss.
 	template <typename key_type, typename value_type>

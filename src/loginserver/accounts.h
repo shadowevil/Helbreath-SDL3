@@ -31,7 +31,7 @@ namespace hb::server::login
 		std::int64_t character_id = -1;
 	};
 
-	// Account and character operations against player.db. Server authoritative: every rule is enforced here
+	// Account and character operations against hb_player. Server authoritative: every rule is enforced here
 	// regardless of what the client validated.
 	class account_service
 	{
@@ -71,10 +71,6 @@ namespace hb::server::login
 		answer_delete(const delete_character_prep& prep, hb::shared::net::delete_character_result result);
 
 	private:
-		// The printable ASCII window a password may be written in, byte for byte (the chat path's same two bounds).
-		static constexpr char password_printable_min = ' ';
-		static constexpr char password_printable_max = '~';
-
 		// -1 when the name/password pair does not match a stored account
 		[[nodiscard]] std::int64_t verify_credentials(const std::string& name,
 		                                              const std::string& password);

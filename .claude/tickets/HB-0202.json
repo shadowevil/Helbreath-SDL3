@@ -1,7 +1,7 @@
 {
   "id": "HB-0202",
   "summary": "bits_per_byte declared in three shared headers/files; consolidate into one byte-order header",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
@@ -11,17 +11,18 @@
   ],
   "author": "server",
   "created": "2026-09-30T18:26:07Z",
-  "updated": "2026-09-30T18:26:07Z",
+  "updated": "2026-09-30T22:46:43Z",
   "links": {
     "commits": [],
     "files": [
       "src/shared/net/message.h",
       "src/shared/util/password.h",
-      "src/shared/game/map_file.cpp"
+      "src/shared/game/map_file.cpp",
+      "src/shared/util/units.h"
     ],
     "tickets": [
       "HB-0168"
     ]
   },
-  "body": "w3s1 (HB-0168) named the bits-per-byte shift in three separate places:\n\n- `hb::shared::net::bits_per_byte` (net/message.h, alongside bits_per_u16/u32)\n- `hb::shared::password::bits_per_byte` (util/password.h)\n- a file-local one in game/map_file.cpp's anonymous namespace\n\nEach is 8, so behaviour is the same. The duplicates exist because no small shared byte-order header exists, and adding one needs a shared.vcxproj entry plus a filter. Consolidate them into e.g. `src/shared/util/byte_order.h`, possibly with a little-endian read/write helper that map_file.cpp's `read_le<T>` and the net codec could share.\n"
+  "body": "w3s1 (HB-0168) named the bits-per-byte shift in three separate places:\n\n- `hb::shared::net::bits_per_byte` (net/message.h, alongside bits_per_u16/u32)\n- `hb::shared::password::bits_per_byte` (util/password.h)\n- a file-local one in game/map_file.cpp's anonymous namespace\n\nEach is 8, so behaviour is the same. The duplicates exist because no small shared byte-order header exists, and adding one needs a shared.vcxproj entry plus a filter. Consolidate them into e.g. `src/shared/util/byte_order.h`, possibly with a little-endian read/write helper that map_file.cpp's `read_le<T>` and the net codec could share.\n\n## Done 2026-09-30 (server agent, wave 4a)\n\nOne definition: `hb::shared::units::bits_per_byte` (int 8) in the new `src/shared/util/units.h` (shared.vcxproj + engine filter). All four copies were int 8 with one meaning and are gone: `net/message.h` (namespace), `util/password.h` (namespace), `game/map_file.cpp` (anonymous namespace), and a fourth the ticket missed, `server/chat_log.h` (private static, the CRC/gzip byte shifts). 16 use sites now read `units::bits_per_byte` (connection.cpp 2, protocol.cpp 3, password.cpp 5, map_file.cpp 3, chat_log.cpp 3). No read_le/write helper was added (a behaviour-adjacent refactor, not asked). Debug + Release solution builds 0 warnings; world self-test 912 ok; handoff_verify PASS.\n"
 }

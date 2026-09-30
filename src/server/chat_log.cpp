@@ -1,8 +1,10 @@
 #include "chat_log.h"
 
 #include "shared/net/protocol.h"
+#include "shared/util/ascii.h"
 #include "shared/util/compression.h"
 #include "shared/util/log.h"
+#include "shared/util/units.h"
 
 #include <array>
 #include <exception>
@@ -37,7 +39,8 @@ namespace hb::server
 			{
 				out += escape;
 			}
-			else if (byte < json_printable_min || byte > json_printable_max)
+			// outside printable ASCII a byte becomes a \u escape, keeping one line one record
+			else if (byte < hb::shared::ascii::printable_first || byte > hb::shared::ascii::printable_last)
 			{
 				out += std::format("\\u{:04x}", byte);
 			}
@@ -162,7 +165,7 @@ namespace hb::server
 			for (std::size_t index = 0; index < crc32_table_size; ++index)
 			{
 				std::uint32_t value = static_cast<std::uint32_t>(index);
-				for (int bit = 0; bit < bits_per_byte; ++bit)
+				for (int bit = 0; bit < hb::shared::units::bits_per_byte; ++bit)
 				{
 					value = (value & 1u) != 0u ? (crc32_polynomial ^ (value >> 1)) : (value >> 1);
 				}
@@ -174,7 +177,7 @@ namespace hb::server
 		std::uint32_t crc = crc32_seed;
 		for (const std::uint8_t byte : bytes)
 		{
-			crc = table[(crc ^ byte) & byte_mask] ^ (crc >> bits_per_byte);
+			crc = table[(crc ^ byte) & byte_mask] ^ (crc >> hb::shared::units::bits_per_byte);
 		}
 		return crc ^ crc32_seed;
 	}
@@ -183,7 +186,7 @@ namespace hb::server
 	{
 		for (std::size_t index = 0; index < gzip_field_bytes; ++index)
 		{
-			out.push_back(static_cast<std::uint8_t>((value >> (index * bits_per_byte)) & byte_mask));
+			out.push_back(static_cast<std::uint8_t>((value >> (index * hb::shared::units::bits_per_byte)) & byte_mask));
 		}
 	}
 
