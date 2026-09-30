@@ -1,15 +1,13 @@
--- player.db DEV FIXTURE - eight brand-new characters for the multi-client player-sync + PvP test.
+-- hb_player DEV FIXTURE - eight brand-new characters for the multi-client player-sync + PvP test.
 -- NOT A MIGRATION. DEV ONLY - these credentials must never exist in TEST or PROD.
 --
--- This file lives in stage/server/db/dev/, which is not a data-migration directory. database::open
--- (shared/db/database.cpp) runs only <assets_dir>/db/<database>/data/ (db::migrations_dir), and
--- only for the three databases the servers name, so db/dev/ is never scanned, never checksummed and
--- never recorded. The deploy copies it to
--- bin/server/db/dev/ purely so it sits beside the databases it is run against. It has no NNNN
--- number and takes no `-- release:` header for the same reason. Authored against sql_release
--- 0.0.2-alpha, and brought up to the 2026-09-16 schema standards (STRICT tables, NULL for unset,
--- criminal_count, engagement written here); retargeted from botprobe to wave2test against sql_release
--- 0.1.2-alpha (2026-09-28). It is run BY HAND; the command is at the bottom of this header.
+-- This file lives in stage/server/db/dev/, which is not a data-migration directory. hb_schema runs only
+-- <assets_dir>/db/<database>/data/ (src/schema/data_migrations.h, migrations_dir), so db/dev/ is never
+-- scanned, never checksummed and never recorded. It has no NNNN number and takes no `-- release:`
+-- header for the same reason. Authored against sql_release 0.0.2-alpha, brought up to the 2026-09-16
+-- schema standards (NULL for unset, criminal_count, engagement written here), retargeted from botprobe
+-- to wave2test against sql_release 0.1.2-alpha (2026-09-28), and rewritten for MySQL in plan phase P6
+-- (2026-09-30). It is run BY HAND; the command is at the bottom of this header.
 --
 -- WHAT IT IS FOR
 -- Verifying that player state - movement, animation, attack swings, peace/combat stance, death,
@@ -88,17 +86,17 @@
 -- columns deliberately LEFT TO THEIR DEFAULT. The one exception is engagement, below:
 --
 --   accounts            SET  name, password_hash, password_salt, email, created_at
---                       DEFAULTED  id (AUTOINCREMENT), last_login_at (NULL - never logged in)
+--                       DEFAULTED  id (AUTO_INCREMENT), last_login_at (NULL - never logged in)
 --   characters          SET  account_id, name, sex, skin, hair_style, hair_color, underwear_color,
 --                            strength, vitality, dexterity, intelligence, magic, spirit, agility,
 --                            unspent_stat_points, charisma, created_at
 --                            + engagement (1) - the one column the login server does not write
---                       DEFAULTED  id (AUTOINCREMENT), level (1), hunger (100),
+--                       DEFAULTED  id (AUTO_INCREMENT), level (1), hunger (100),
 --                            faction (0 traveler), criminal_count (0),
 --                            cur_hp / cur_mp / cur_sp (NULL "not stored yet" - the server derives
 --                            full pools), experience (0)
 --   character_position  SET  character_id, map_id, x, y, direction
---                       (map_id = world.db's maps(id) for 'default', looked up by name)
+--                       (map_id = hb_world's maps(id) for 'default', looked up by name)
 --
 -- faction stays absent from the INSERT and is assigned by a SEPARATE UPDATE in step 5, exactly as
 -- player_chat_faction_fixture.sql does it. That is not squeamishness about a column: keeping the
@@ -112,7 +110,7 @@
 -- combat leg of this test unreachable. It used to be forced by a companion dev script,
 -- player_force_combatant_engagement.sql, whose AFTER INSERT trigger flipped EVERY character in the
 -- database to combatant, real-path ones included. That script was deleted on 2026-09-16: a trigger
--- rewriting the whole table was a posture on the database, not a fixture, and a player.db built
+-- rewriting the whole table was a posture on the database, not a fixture, and an hb_player built
 -- fresh from the model never carries it. This file now asks for exactly what the test needs, for
 -- exactly its own eight characters.
 --   (The posture used to be player.db migration 0012. It is NOT a migration any more and never
@@ -127,7 +125,7 @@
 -- world-enter stat-cap check and the unspent-point reconcile both pass without correcting anything.
 --
 -- THEY ALL LAND ON ONE TILE, STACKED
--- map 'default' has exactly ONE initial point, (134,37) facing 4/south (world.db map_spawn_points,
+-- map 'default' has exactly ONE initial point, (134,37) facing 4/south (hb_world map_spawn_points,
 -- map_id 1 - verified, it is the only row for that map). map_service::resolve_spawn does not check
 -- occupancy for a player spawn - only movement does (world_runtime::tile_occupied) - so all eight
 -- arrive on that single tile on top of each other. That is co-located in the strongest sense, but
@@ -138,7 +136,7 @@
 --
 -- AND THE TILE ALLOWS DAMAGE, WHICH IS NOT A SAFE ASSUMPTION. handle_attack zeroes a swing when the
 -- MAP forbids damage or when the attacker's or the target's own TILE is a no-damage pad, and it does
--- so silently - the animation still plays. Both were checked rather than assumed: world.db maps says
+-- so silently - the animation still plays. Both were checked rather than assumed: hb_world maps says
 -- 'default' is active with damage_allowed = 1, and default.map carries ZERO tiles with the
 -- map_flags::nodamage bit set anywhere in its 170x170 attribute plane. Nothing about the spawn tile
 -- can turn a PvP hit into a no-op.
@@ -180,7 +178,7 @@
 -- traveler - and it extends here. revive_destination() maps faction to a home map: aresden -> 'aresden',
 -- elvine -> 'elvine', traveler -> the starting map. Three paths use it, all of which write the new
 -- position through:
---   - REVIVE warps to the home map's initial point (both towns are active in world.db, so it
+--   - REVIVE warps to the home map's initial point (both towns are active in hb_world, so it
 --     resolves for real - there is no fallback to 'default' to save us).
 --   - THE RECALL SPELL warps to a RANDOM one of the home town's spawn points (5 each for aresden and
 --     elvine), so it also scatters within the town. This is recall_player(), the same function the
@@ -201,7 +199,7 @@
 -- it is self-restoring and needs no re-park.
 --
 -- WHAT A BRAND COSTS, BEYOND THE BRAND
--- Also worth knowing before the criminal leg: world.db places a guard_aresden / guard_elvine spawn
+-- Also worth knowing before the criminal leg: hb_world places a guard_aresden / guard_elvine spawn
 -- one tile diagonally off EVERY town spawn point (aresden guards at (141,50) (69,127) (171,146)
 -- (141,206) (117,246) against spawn points (140,49) (68,125) (170,145) (140,205) (116,245); elvine
 -- likewise). Those guards are faction 3 / 4, aggressive, sight range 8, and compute_relationship's
@@ -250,16 +248,18 @@
 -- and nothing in this file may ever be run against either.
 --
 -- REQUIRES the 'wave2test' account to exist (it is the password source) while any of the eight
--- accounts is still missing, and FAILS LOUDLY otherwise, before any player.db row is written - the
+-- accounts is still missing, and FAILS LOUDLY otherwise, before any hb_player row is written - the
 -- botprobe version inserted nothing and said nothing, which is how its breakage went unseen. The
--- guard's named CHECKs are the error message the runner raises (sqlite3.IntegrityError):
+-- guard is a TEMPORARY table whose named CHECKs are the error message: MySQL refuses its row with
+-- ERROR 3819 "Check constraint '<name>' is violated", mysql.exe stops, and the open transaction is
+-- rolled back with the session:
 --   sync_password_source_missing_nothing_was_changed   no 'wave2test' account to copy from - create
 --                                                      account wave2test / wavetest1 through the
 --                                                      client first (.claude/docs/agent_bridge_playbook.md)
 --   sync_name_taken_elsewhere_nothing_was_changed      a SyncProbeN already belongs to an account
---                                                      other than its syncaccNN (names are unique, NOCASE)
+--                                                      other than its syncaccNN (names are unique, case-insensitively)
 --   sync_starting_map_missing_from_world_nothing_was_changed
---                                                      world.db has no map 'default' to start them on
+--                                                      hb_world has no map 'default' to start them on
 -- Once all eight accounts exist the source is no longer read, so a re-run still repairs faction and
 -- engagement even if wave2test has since gone.
 --
@@ -285,10 +285,9 @@
 -- TO RE-PARK THEM BETWEEN TEST RUNS - after a death, a Recall-spell cast or a brand has scattered or
 -- marked them. Run it with the eight OUT of the world, or their next save will overwrite it. (-1,-1)
 -- is the use-initial-point sentinel, the same value this file writes, so it re-resolves to 'default'
--- (134,37) rather than pinning a hard-coded tile. world.db must be attached as `w`, exactly as the
--- runner below attaches it:
+-- (134,37) rather than pinning a hard-coded tile:
 --   UPDATE character_position
---     SET map_id = (SELECT id FROM w.maps WHERE internal_name = 'default'), x = -1, y = -1, direction = 4
+--     SET map_id = (SELECT id FROM hb_world.maps WHERE internal_name = 'default'), x = -1, y = -1, direction = 4
 --     WHERE character_id IN (SELECT id FROM characters WHERE name LIKE 'SyncProbe%');
 --   UPDATE characters SET criminal_count = 0 WHERE name LIKE 'SyncProbe%' AND criminal_count <> 0;
 -- Neither statement is in the body of this file on purpose: both MOVE or UNMARK a character, which is
@@ -303,39 +302,36 @@
 -- characters first is safe: character_position, character_spells and player_items all hang off
 -- characters ON DELETE CASCADE and go with them - including every row the gear fixture wrote.
 --
--- HOW TO RUN IT (from the repo root, in Git Bash; bare `python`, and the servers may stay up). The
--- trailing backslashes are Bash line continuations - in PowerShell, paste it as ONE line instead:
---   python -c "import sqlite3,pathlib; \
---     s=pathlib.Path('stage/server/db/dev/player_multi_client_sync_fixture.sql').read_text(encoding='utf-8'); \
---     c=sqlite3.connect('file:bin/server/data/player.db',uri=True,timeout=30,isolation_level=None); \
---     c.execute('PRAGMA busy_timeout = 30000'); c.execute('PRAGMA foreign_keys = ON'); \
---     c.execute('ATTACH DATABASE ? AS w', ('file:bin/server/data/world.db?mode=ro',)); \
---     c.executescript('BEGIN IMMEDIATE;'+s+';COMMIT;'); c.close()"
--- The runner supplies the transaction (a character and its position row must land together, the
--- same rule accounts.cpp follows), the busy timeout (the servers hold the database open in WAL
--- mode), foreign_keys = ON, which the position row's reference relies on, and world.db attached
--- READ-ONLY as `w` (uri=True is what makes mode=ro mean read-only): the position row stores the
--- starting map's world.db maps(id), looked up there by name and never written here as a literal
--- (integer keys, MySQL plan phase P1, 2026-09-29). A runner that did not attach it fails on
--- "no such table: w.maps" before any write.
+-- HOW TO RUN IT (PowerShell, from the repo root; the servers may stay up):
+--   . .\src\tools\scripts\db_schemas.ps1
+--   Invoke-HbMysql -Schema hb_player -InputFile stage\server\db\dev\player_multi_client_sync_fixture.sql
+-- The file is its own transaction (START TRANSACTION ... COMMIT): a character and its position row
+-- land together, the same rule accounts.cpp follows. Invoke-HbMysql takes the credentials from
+-- bin/server/worldserver.json and throws with mysql.exe's error text, which names the refusing CHECK.
+-- The position row stores the starting map's hb_world maps(id), looked up by name and never written
+-- as a literal (integer keys, MySQL plan phase P1); hb_world is the world schema's name in every
+-- channel (a scratch run substitutes its own hb_verify_ name), and it is only read.
 --
--- AND VERIFY IT - one line, works in either shell. Expect faction 3,3,3,4,4,4,0,0 in name order;
--- engagement 1 on all eight; criminal_count 0; cur_hp None (not stored yet) until the character's
--- first save; map/x/y default/-1/-1, the sentinel; and 6 items each once the gear fixture has run:
---   python -c "import sqlite3; c=sqlite3.connect('bin/server/data/player.db'); c.execute('ATTACH ? AS w', ('bin/server/data/world.db',)); print(*c.execute('''SELECT c.name, c.faction, c.engagement, c.criminal_count, c.cur_hp, m.internal_name, p.x, p.y, (SELECT count(*) FROM player_items pi WHERE pi.character_id = c.id) FROM characters c JOIN character_position p ON p.character_id = c.id LEFT JOIN w.maps m ON m.id = p.map_id WHERE c.name LIKE 'SyncProbe%' ORDER BY c.name'''), sep=chr(10))"
+-- AND VERIFY IT. Expect faction 3,3,3,4,4,4,0,0 in name order; engagement 1 on all eight;
+-- criminal_count 0; cur_hp NULL (not stored yet) until the character's first save; map/x/y
+-- default/-1/-1, the sentinel; and 6 items each once the gear fixture has run:
+--   Invoke-HbMysql -Schema hb_player -Query "SELECT c.name, c.faction, c.engagement, c.criminal_count, c.cur_hp, m.internal_name, p.x, p.y, (SELECT count(*) FROM player_items pi WHERE pi.character_id = c.id) FROM characters c JOIN character_position p ON p.character_id = c.id LEFT JOIN hb_world.maps m ON m.id = p.map_id WHERE c.name LIKE 'SyncProbe%' ORDER BY c.name"
 
--- 0. The roster, named once. A TEMP table lives in the connection's temp database, so it touches
---    neither player.db's schema nor its migration history, and it dies with the connection.
+START TRANSACTION;
+
+-- 0. The roster, named once. A TEMPORARY table lives in this session only, so it touches neither
+--    hb_player's schema nor its migration history.
 --    faction is hb::shared::game::faction (shared/game/entity.h): 0 traveler, 3 aresden, 4 elvine.
 --    1 (neutral) and 2 (enemy) are creature-only and are never written to a player row.
---    Both names are NOCASE, matching accounts.name and characters.name, so every comparison below
---    agrees whichever side it is read from.
-CREATE TEMP TABLE sync_roster (
-	account_name TEXT NOT NULL COLLATE NOCASE PRIMARY KEY,
-	character_name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+--    Both names take the collation of accounts.name and characters.name (case-insensitive), so every
+--    comparison below compares like with like; MySQL refuses a comparison of two columns whose
+--    collations differ.
+CREATE TEMPORARY TABLE sync_roster (
+	account_name VARCHAR(10) COLLATE utf8mb4_0900_as_ci NOT NULL PRIMARY KEY,
+	character_name VARCHAR(10) COLLATE utf8mb4_0900_as_ci NOT NULL UNIQUE,
 	hair_color INTEGER NOT NULL,
 	faction INTEGER NOT NULL CHECK (faction IN (0, 3, 4))
-) STRICT;
+);
 INSERT INTO sync_roster (account_name, character_name, hair_color, faction) VALUES
 	('syncacc01', 'SyncProbe1', 12, 3),  -- red         Aresden
 	('syncacc02', 'SyncProbe2',  1, 3),  -- orange      Aresden
@@ -347,9 +343,20 @@ INSERT INTO sync_roster (account_name, character_name, hair_color, faction) VALU
 	('syncacc08', 'SyncProbe8',  7, 0);  -- black       TRAVELER (immune, both ways)
 
 -- 1. Fail loudly (see REQUIRES in the header): every CHECK's name is its error message, and nothing
---    in player.db is written yet. missing_accounts counts roster accounts not created yet; the
---    password source only matters while that is non-zero.
-CREATE TEMP TABLE sync_guard (
+--    in hb_player is written yet. missing_accounts counts roster accounts not created yet; the
+--    password source only matters while that is non-zero. One statement per count: MySQL cannot open
+--    a TEMPORARY table twice in one statement.
+SET @sync_missing_accounts = (
+	SELECT count(*) FROM sync_roster r
+	WHERE NOT EXISTS (SELECT 1 FROM accounts a WHERE a.name = r.account_name));
+SET @sync_source_count = (SELECT count(*) FROM accounts WHERE name = 'wave2test');
+SET @sync_taken_elsewhere = (
+	SELECT count(*) FROM characters c
+	JOIN sync_roster r ON r.character_name = c.name
+	JOIN accounts a ON a.id = c.account_id
+	WHERE a.name <> r.account_name);
+SET @sync_start_map_id = (SELECT id FROM hb_world.maps WHERE internal_name = 'default');
+CREATE TEMPORARY TABLE sync_guard (
 	id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
 	missing_accounts INTEGER NOT NULL,
 	source_count INTEGER NOT NULL,
@@ -359,26 +366,18 @@ CREATE TEMP TABLE sync_guard (
 		CHECK (missing_accounts = 0 OR source_count = 1),
 	CONSTRAINT sync_name_taken_elsewhere_nothing_was_changed CHECK (taken_elsewhere = 0),
 	CONSTRAINT sync_starting_map_missing_from_world_nothing_was_changed CHECK (start_map_count = 1)
-) STRICT;
-INSERT INTO sync_guard (id, missing_accounts, source_count, taken_elsewhere, start_map_count)
-	SELECT 1,
-		(SELECT count(*) FROM sync_roster r
-		 WHERE NOT EXISTS (SELECT 1 FROM accounts a WHERE a.name = r.account_name)),
-		(SELECT count(*) FROM accounts WHERE name = 'wave2test'),
-		(SELECT count(*) FROM characters c
-		 JOIN sync_roster r ON r.character_name = c.name
-		 JOIN accounts a ON a.id = c.account_id
-		 WHERE a.name <> r.account_name),
-		(SELECT count(*) FROM w.maps WHERE internal_name = 'default');
-DROP TABLE temp.sync_guard;
+);
+INSERT INTO sync_guard (id, missing_accounts, source_count, taken_elsewhere, start_map_count) VALUES
+	(1, @sync_missing_accounts, @sync_source_count, @sync_taken_elsewhere,
+	 IF(@sync_start_map_id IS NULL, 0, 1));
+DROP TEMPORARY TABLE sync_guard;
 
 -- 2. The eight accounts, in the shape account_service::create writes: name, hash, salt, email and
 --    created_at, with the row id and last_login_at left to the schema. The hash and salt come from
 --    wave2test, so the password is wave2test's (wavetest1) rather than anything computed here.
---    ORDER BY keeps the AUTOINCREMENT ids in roster order.
+--    ORDER BY keeps the AUTO_INCREMENT ids in roster order.
 INSERT INTO accounts (name, password_hash, password_salt, email, created_at)
-	SELECT r.account_name, src.password_hash, src.password_salt, 'sync@test.local',
-	       CAST(strftime('%s', 'now') AS INTEGER)
+	SELECT r.account_name, src.password_hash, src.password_salt, 'sync@test.local', UNIX_TIMESTAMP()
 	FROM sync_roster r
 	CROSS JOIN accounts src
 	WHERE src.name = 'wave2test'
@@ -397,20 +396,19 @@ INSERT INTO characters
 	 unspent_stat_points, charisma, created_at, engagement)
 	SELECT a.id, r.character_name, 0, 0, 0, r.hair_color, 0,
 	       16, 12, 12, 10, 10, 10, 10,
-	       0, 10, CAST(strftime('%s', 'now') AS INTEGER), 1
+	       0, 10, UNIX_TIMESTAMP(), 1
 	FROM sync_roster r
 	JOIN accounts a ON a.name = r.account_name
 	WHERE NOT EXISTS (SELECT 1 FROM characters c WHERE c.name = r.character_name)
 	ORDER BY r.account_name;
 
 -- 4. The starting-position row every character must have before the world server can read it
---    (0003_character_position.sql states the rule; accounts.cpp writes the pair in one
---    transaction). The starting map with the (-1,-1) use-initial-point sentinel and direction 4 -
---    hb::shared::game::starting_map_name / position_use_initial_point / default_spawn_direction,
---    the map stored as world.db's id for that name. Faction plays no part in this: handle_preload
---    resolves the spawn from this row alone.
+--    (accounts.cpp writes the pair in one transaction). The starting map with the (-1,-1)
+--    use-initial-point sentinel and direction 4 - hb::shared::game::starting_map_name /
+--    position_use_initial_point / default_spawn_direction, the map stored as hb_world's id for that
+--    name. Faction plays no part in this: handle_preload resolves the spawn from this row alone.
 INSERT INTO character_position (character_id, map_id, x, y, direction)
-	SELECT c.id, (SELECT m.id FROM w.maps m WHERE m.internal_name = 'default'), -1, -1, 4
+	SELECT c.id, @sync_start_map_id, -1, -1, 4
 	FROM sync_roster r
 	JOIN characters c ON c.name = r.character_name
 	JOIN accounts a ON a.id = c.account_id AND a.name = r.account_name
@@ -424,21 +422,15 @@ INSERT INTO character_position (character_id, map_id, x, y, direction)
 --    exact (character, its own syncaccNN) pair, so it can only ever touch characters this file owns.
 --    Safe against a live server: nothing writes characters.faction back, so this cannot be undone by
 --    a save (it IS ignored by a session already in the world until that character logs out and back
---    in).
---
---    The roster's names are COLLATE NOCASE like characters.name and accounts.name, and that is
---    load-bearing: SQLite resolves a comparison by the LEFT operand's collation, and with a BINARY
---    roster column the WHERE and the SET subquery would disagree about a row spelled 'syncprobe3' -
---    the WHERE would select it, the SET would find no roster row and write NULL into a NOT NULL
---    column, rolling the whole transaction back.
-UPDATE characters
-	SET faction = (SELECT r.faction FROM sync_roster r WHERE r.character_name = characters.name),
-	    engagement = 1
-	WHERE EXISTS (
-		SELECT 1 FROM sync_roster r
-		JOIN accounts a ON a.name = r.account_name
-		WHERE r.character_name = characters.name
-		  AND a.id = characters.account_id
-		  AND (characters.faction IS NOT r.faction OR characters.engagement IS NOT 1));
+--    in). <=> is MySQL's NULL-safe equality.
+UPDATE characters c
+	JOIN sync_roster r ON r.character_name = c.name
+	JOIN accounts a ON a.id = c.account_id AND a.name = r.account_name
+	SET c.faction = r.faction,
+	    c.engagement = 1
+	WHERE NOT (c.faction <=> r.faction)
+	   OR NOT (c.engagement <=> 1);
 
-DROP TABLE temp.sync_roster;
+DROP TEMPORARY TABLE sync_roster;
+
+COMMIT;

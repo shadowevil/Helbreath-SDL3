@@ -1,10 +1,8 @@
 #include "minimap.h"
 
-#include "asset_archives.h"
+#include "minimap_cache.h"
 #include "panel.h"
 #include "sprite.h"
-
-#include "shared/util/log.h"
 
 #include <algorithm>
 #include <cmath>
@@ -12,48 +10,32 @@
 
 namespace hb::client
 {
-	bool minimap::load(renderer& target, const asset_archives& archives, std::string_view prefix,
+	bool minimap::load(renderer& target, minimap_cache& cache, std::string_view prefix,
 	                   const hb::shared::game::map_data& map)
 	{
-		m_levels.clear();
+		m_cache = &cache;
+		m_pyramid = nullptr;
 		m_map = nullptr;
 		m_view_mode = minimap_zoom::mid;
 		if (map.width <= 0 || map.height <= 0)
 		{
 			return false;
 		}
-
-		// interior maps have no minimap group - the archive hands back an empty vector; leave empty, draw no-ops.
-		const std::vector<loaded_sprite> levels = archives.load_group(prefix);
-
-		// Sprite 0 is the full-view level (the largest, e.g. 2096); the big map uses it for crisp close-in zoom,
-		// the corner widget indexes above it (m_widget_base). Every level arrives already decoded to RGBA8.
-		for (std::size_t i = 0; i < levels.size(); ++i)
-		{
-			const loaded_sprite& source = levels[i];
-			if (source.empty())
-			{
-				hb::log::warning("minimap: level {} is empty in group '{}'", i, std::string(prefix));
-				m_levels.clear();
-				return false;
-			}
-			lod_level level;
-			level.sheet = target.create_texture(source.rgba.data(), source.width, source.height);
-			level.width = source.width;
-			level.height = source.height;
-			m_levels.push_back(std::move(level));
-		}
-
-		if (m_levels.empty())
+		// interior maps have no minimap group - the cache hands back nullptr; leave empty, draw no-ops
+		m_pyramid = cache.acquire(target, prefix);
+		if (m_pyramid == nullptr)
 		{
 			return false;
 		}
-		// the corner widget keeps its original three levels (the ones above the full-view level 0). When only one
-		// level loaded, there is no full-view level to skip, so the widget uses level 0.
-		m_widget_base = m_levels.size() > 1 ? 1 : 0;
+		// the corner widget keeps its three levels above the full-view level 0; with one level it uses level 0
+		m_widget_base = level_count() > 1 ? 1 : 0;
 		m_map = &map;
-		hb::log::info("minimap: {} level(s) from group '{}'", m_levels.size(), std::string(prefix));
 		return true;
+	}
+
+	std::size_t minimap::level_count() const
+	{
+		return m_pyramid != nullptr ? m_pyramid->levels.size() : 0;
 	}
 
 	std::size_t minimap::level_for(minimap_zoom mode) const
@@ -63,46 +45,55 @@ namespace hb::client
 		case minimap_zoom::zoomed_in:
 			return m_widget_base; // finest level the corner widget uses (the full-view level 0 sits below it)
 		case minimap_zoom::full_out:
-			return m_levels.size() - 1; // coarsest - the whole map at widget size
+			return level_count() - 1; // coarsest - the whole map at widget size
 		case minimap_zoom::mid:
 		default:
 			// middle level, strictly between the widget's finest (m_widget_base) and coarsest (size-1)
-			return m_widget_base + (m_levels.size() - 1 - m_widget_base) / 2;
+			return m_widget_base + (level_count() - 1 - m_widget_base) / 2;
 		}
 	}
 
 	double minimap::finest_px_per_tile() const
 	{
-		if (m_map == nullptr || m_levels.empty() || m_map->width <= 0)
+		if (m_map == nullptr || level_count() == 0 || m_map->width <= 0)
 		{
 			return 0.0;
 		}
-		return static_cast<double>(m_levels[0].width) / m_map->width; // level 0 is the highest-resolution view
+		// level 0 is the highest-resolution view; its size is known from the archive before it is decoded
+		const std::size_t finest = m_pyramid->full_view_failed ? m_widget_base : 0;
+		return static_cast<double>(m_pyramid->levels[finest].width) / m_map->width;
 	}
 
 	void minimap::draw_view(renderer& target, const rect& dest_rect, double view_left_tile, double view_top_tile,
 	                        double view_tiles_w, double view_tiles_h, sprite* marker, int player_tile_x,
 	                        int player_tile_y, double marker_angle_degrees, std::size_t marker_frame)
 	{
-		if (m_map == nullptr || m_levels.empty() || view_tiles_w <= 0.0 || view_tiles_h <= 0.0)
+		if (m_map == nullptr || level_count() == 0 || view_tiles_w <= 0.0 || view_tiles_h <= 0.0)
 		{
 			return;
 		}
+		// the big map is the full view's only reader, so its first draw is where that level is decoded
+		static_cast<void>(m_cache->ensure_full_view(target, *m_pyramid));
+		const std::vector<minimap_pyramid::level>& levels = m_pyramid->levels;
 		const double requested_px_per_tile =
 			std::min(dest_rect.width / view_tiles_w, dest_rect.height / view_tiles_h);
 		// pick the COARSEST LOD whose native px/tile still covers the requested scale (so we downscale, never
-		// upscale-blur, with the least bandwidth); fall back to the finest (level 0) when even it is below the
-		// request - i.e. zoomed in past the sharpest level.
-		std::size_t chosen = 0;
-		for (std::size_t i = m_levels.size(); i-- > 0;)
+		// upscale-blur, with the least bandwidth); fall back to the finest when even it is below the request.
+		// A level without a texture (a full view that would not decode) is skipped.
+		std::size_t chosen = m_widget_base;
+		for (std::size_t i = levels.size(); i-- > 0;)
 		{
+			if (levels[i].sheet == nullptr)
+			{
+				continue;
+			}
 			chosen = i;
-			if (static_cast<double>(m_levels[i].width) / m_map->width >= requested_px_per_tile)
+			if (static_cast<double>(levels[i].width) / m_map->width >= requested_px_per_tile)
 			{
 				break;
 			}
 		}
-		const lod_level& level = m_levels[chosen];
+		const minimap_pyramid::level& level = levels[chosen];
 		const double ppt_x = static_cast<double>(level.width) / m_map->width;   // level px per tile
 		const double ppt_y = static_cast<double>(level.height) / m_map->height;
 		// the requested view as source pixels in this level + the dest-per-source scale
@@ -167,7 +158,7 @@ namespace hb::client
 	void minimap::draw(renderer& target, const rect& widget_rect, int player_tile_x, int player_tile_y,
 	                   sprite* marker, double marker_angle_degrees, std::size_t marker_frame)
 	{
-		if (m_map == nullptr || m_levels.empty())
+		if (m_map == nullptr || level_count() == 0)
 		{
 			return; // no pak for this map (e.g. an interior): draw nothing at all, not an empty framed box
 		}
@@ -175,7 +166,11 @@ namespace hb::client
 		target.fill_rect(widget_rect, frame_background);
 
 		{
-			const lod_level& level = m_levels[level_for(m_view_mode)];
+			const minimap_pyramid::level& level = m_pyramid->levels[level_for(m_view_mode)];
+			if (level.sheet == nullptr)
+			{
+				return;
+			}
 
 			// Player's pixel position within this level (level pixels), and a window of up to the widget
 			// size centered on it, clamped to the level bounds. The single clamped window gives the whole

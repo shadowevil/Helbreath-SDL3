@@ -138,8 +138,8 @@ MANIFEST = [
 FOOTER = (
     BAR + "\nSCOPE - developer note\n" + BAR + "\n\n"
     "This file covers the CLIENT binary. The server and tools are separate programs with their own\n"
-    "dependency sets and would need their own notices if distributed. (SQLite, public domain, and\n"
-    "the MySQL client library with its OpenSSL 3 DLLs are used by the server only.)\n"
+    "dependency sets and would need their own notices if distributed. (The MySQL client library\n"
+    "with its OpenSSL 3 DLLs is used by the server only.)\n"
     "\n"
     "Nothing else is vendored under external/ that the client does not link. Re-check if that\n"
     "ever changes.\n"

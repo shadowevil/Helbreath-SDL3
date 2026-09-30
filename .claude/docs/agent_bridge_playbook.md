@@ -177,6 +177,20 @@ over 8 clients:
 **Restart the MCP host to get `hb_clients` / `hb_parallel`** - project MCP servers load their tool
 list at Claude Code session start.
 
+## 2b. Reusable flows (`hb_driver`, `hb_flow.py`)
+
+Do not write a scratch driver. Import `src/tools/agent_mcp/hb_driver` or run the CLI `python
+src/tools/agent_mcp/hb_flow.py <flow> --port N` (`--help` lists the flows; the README section "Reusable
+flows" lists the API). With the MCP host, the `hb_flow` tool runs the same flows on a registered client.
+- `running.launch_client(port)` launches the debug exe from its existing path with stdout and stderr to
+  null (otherwise the Bash tool hangs), mutes through `client.json`, and on any exit stops only that PID and
+  restores `client.json` and `remembered_account.txt` byte-identical.
+- Identities (account + password) live in a JSON file under `working/` and are never printed.
+- Enter-world readiness is `screen_changed {to: in_game_screen}` plus `get_state.object_id`, never
+  `window_closed entering` (it fires up to 83 ms before the in-game screen is active).
+- Traps the flows already handle: Enter on character select enters the world, so never press it to dismiss
+  a message; editing the login account field deletes `bin/client/remembered_account.txt`.
+
 ## 3. The tools (26)
 
 `hb_ping`, `hb_get_state`, `hb_probe`, `hb_widgets`, `hb_screenshot {name?}`,
@@ -352,6 +366,9 @@ tile/creature (or the right button). Screen centre always maps to the player's o
 **Camera is player-locked:** a fixed screen pixel maps to a DIFFERENT tile once the player moves. Do
 NOT reuse a screen coordinate across moves - re-`hb_probe` or re-screenshot each time. (Spamming a
 fixed pixel chases a scrolling target and walks past things.)
+
+**The tile pitch is not 32 logical px square:** measured 34 x 25.5 at `ui_width` 853 (2026-09-30). Aim
+with `hb_driver`'s `world.aim_tile`, which probes.
 
 ## 5. End-to-end: log in -> world -> combat
 
@@ -599,18 +616,17 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   and say in your report that you did. Passwords are hashed, so an existing account's cannot be recovered.
   Never touch `ShadowEvil` if it exists - it is the user's. The hand-run fixtures in
   `stage/server/db/dev/` (`player_test_kit_fixture.sql`, `player_chat_faction_fixture.sql`,
-  `player_multi_client_sync_fixture.sql`, `..._gear_fixture.sql`) are still SQLite syntax and do not run
-  on MySQL until P5 converts them, so their kits (Wave2Test's level, gear and gold; the Corwin / Isolde /
-  Sigrun factions; the SyncProbe characters) are not available yet either. A new character has no faction
-  (faction selection is unbuilt and `characters.faction` has no writer), so a test that needs one has to
-  wait for the converted fixtures.
+  `player_multi_client_sync_fixture.sql`, `..._gear_fixture.sql`) are MySQL since P6 (2026-09-30), run with
+  `Invoke-HbMysql -Schema hb_player -InputFile <file>`. They need `wave2test` / `Wave2Test` created through
+  the client first, and refuse by name without it. A new character has no faction (faction selection is
+  unbuilt and `characters.faction` has no writer), so a faction test uses the faction fixture.
 - **Shops are a walk away.** Every interactable NPC (`tom`, `gandalf`, `shopkeeper_weapon`, `marta`)
   lives on an interior; the town map's spawns are all `interactable=0`. Route from the spawn:
   `default` -> `arefarm` via tiles (80-82,75-76), then `arefarm` -> `bsmith_1f` via (73-75,86-87)
   (`hb_world.map_teleports`, which references maps by id - see the Server DBs bullet).
 - **Faction tests:** faction was a hand-placed fixture (`player_chat_faction_fixture.sql`: two Elvine and
   one Aresden character on one account, two of a side on purpose - a lone member only ever sees its own
-  echo). That fixture is SQLite-era and not converted (P5), so a faction test is `unverified` until it is.
+  echo). It is MySQL since P6 and runs like the others.
 - **Attack target:** the `training_dummy` near the town spawn - measured at (141,35) on 2026-09-03 and
   near (138,37) on 2026-09-28. It is the wooden post, not the pale figure beside it (that is you).
 - **A first-character-sensitive behaviour needs that character in its OWN `hb_text` call.** A
@@ -648,8 +664,8 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   slot0 (136,142), slot1 (319,142), slot2 (502,142), slot3 (136,222). The same trap makes
   `hb_parallel`'s `clients` + shared `steps` shorthand wrong for anything with a coordinate in it -
   use the `groups` form and give each client its own measured point.
-- **Server DBs:** MySQL schemas `hb_world`, `hb_player`, `hb_gamedata` (2026-09-29; the old
-  `bin/server/data/*.db` SQLite files are unused). Read them with `Invoke-HbMysql` from
+- **Server DBs:** MySQL schemas `hb_world`, `hb_player`, `hb_gamedata` (2026-09-29; the old SQLite
+  files are archived under `working/reference/historical/databases/`). Read them with `Invoke-HbMysql` from
   `src/tools/scripts/db_schemas.ps1`, SELECT only - `environment.md` sect. 5. There is no WAL trap any
   more. Every map and spell reference is an INTEGER id (`gamedata` `spawned_creatures` stores no map;
   `map_teleports` uses `source_map_id` / `dest_map_id`), so `where map = 'default'` finds no such column -

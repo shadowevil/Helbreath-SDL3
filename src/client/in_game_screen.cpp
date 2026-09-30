@@ -24,6 +24,7 @@
 #include "tile_sheet_set.h"
 #include "ui_colors.h"  // element_color - the palette a spell's damage number is tinted from
 #include "ui_effects.h" // make_glow (the shared radial falloff every soft light draws with)
+#include "world_assets.h"
 
 #include "shared/game/animation.h" // ms_per_second: every spell number on the wire is milliseconds
 #include "shared/game/creature.h"
@@ -545,7 +546,10 @@ namespace hb::client
 	                               std::uint16_t world_port, std::string ticket, std::string character)
 		: screen(context), m_character(std::move(character)),
 		  m_camera(view_width, view_height, character_anchor_x, character_anchor_y, tile_pixels),
-		  m_hitmask(context.archives, context.entity_registry), m_effects(context.effects)
+		  m_portrait(context.world.portrait), m_status_overlays(context.world.statuses),
+		  m_soft_glow(context.world.lights.soft_glow), m_channel_glow(context.world.lights.channel_glow),
+		  m_cone_glows(context.world.lights.cone_glows), m_beam_ladder(context.world.lights.beam_ladder),
+		  m_hitmask(context.world.hitmask), m_effects(context.effects)
 	{
 		m_context.audio.play_ambiance_bed(""); // entering the world ends the shared menu ambiance bed
 		m_camera.follow(m_player); // the view tracks the local player by default
@@ -695,8 +699,8 @@ namespace hb::client
 		m_stats.defense_k = static_cast<int>(spawn.defense_k);
 		m_stats.defense_cap_pct = static_cast<int>(spawn.defense_cap_pct);
 		// Warm the wind-up clip so its first cast does not pay the decode.
-		static_cast<void>(m_context.audio.sound_length_seconds(
-			sound_bindings::character(sound_bindings::character_sound::cast, m_player.look().sex)));
+		m_context.audio.preload(
+			sound_bindings::character(sound_bindings::character_sound::cast, m_player.look().sex));
 		// time the player's swing animation + pacing to the server's authoritative swing speed, so the
 		// animation lasts exactly one swing and the client never swings faster than a hit can land
 		m_player.set_attack_swing_seconds(static_cast<double>(spawn.attack_swing_ms) / game::ms_per_second);
@@ -864,15 +868,20 @@ namespace hb::client
 			// Tile sheets decode lazily, only inside this scope; a decode escaping it is reported as a fault.
 			const tile_sheet_load_scope load_scope;
 
-			const std::filesystem::path map_path =
-				m_context.asset_root / "data" / "maps" / (m_map_name + ".map");
+			const std::filesystem::path map_path = map_file_path(m_context.asset_root, m_map_name);
 #ifdef DEF_CLAUDE_TESTING
 			const auto load_t0 = std::chrono::steady_clock::now();
 #endif
-			m_map = hb::shared::game::load_map(map_path);
-			// the tile sheet group's directory for the atlas: frames + dimensions, no pixels yet (the minimap
-			// loads its own pre-baked group separately)
-			tile_sheet_set sheets(m_context.archives, "sprites/tiles");
+			// the map the Start click's prefetch already read, else read it now
+			tile_sheet_cache& sheets = m_context.world.tiles;
+			if (std::optional<hb::shared::game::map_data> prefetched = sheets.take_prefetched_map(map_path))
+			{
+				m_map = std::move(*prefetched);
+			}
+			else
+			{
+				m_map = hb::shared::game::load_map(map_path);
+			}
 
 			// An active holiday re-skins building-interior ground; its overlay loads once and is reused across maps.
 			if (m_active_holiday != hb::shared::game::holiday::none && m_loaded_holiday != m_active_holiday)
@@ -892,6 +901,7 @@ namespace hb::client
 			const auto load_t1 = std::chrono::steady_clock::now();
 #endif
 			m_map_ready = m_tiles.build(m_context.target, sheets, m_map.tile_id, overlay_sheets, overlay_cells);
+			sheets.trim(); // the atlas holds its copy now, so the cache may drop what is over its budget
 #ifdef DEF_CLAUDE_TESTING
 			const auto load_t2 = std::chrono::steady_clock::now();
 			const auto as_ms = [](auto from, auto to)
@@ -912,7 +922,7 @@ namespace hb::client
 			// update() applies the pin every frame, so warping between environments just works
 			m_map_light = map_environment::light_of(m_map_name);
 			// point the minimap at this map's pre-baked LOD pyramid group (missing -> empty, no-op draw)
-			m_minimap.load(m_context.target, m_context.archives, "sprites/minimaps/" + m_map_name, m_map);
+			m_minimap.load(m_context.target, m_context.world.minimaps, "sprites/minimaps/" + m_map_name, m_map);
 			// The map's theme by internal-name prefix (the original's rule); an already-playing track does not restart.
 			m_context.audio.play_music(sound_bindings::music_for_map(m_map_name));
 		}
@@ -2580,11 +2590,16 @@ namespace hb::client
 		m_dialogs.register_dialog(dialog_id::spell_book, [this]() { return make_spell_book_dialog(); });
 		// effects.hba -> the spell list + playback; a failure empties the catalogue, so it is reported.
 		// The effect catalogue and lightmaps are loaded on the loading screen, never at map entry (user ruling).
-		m_spells.load(m_context.archives);  // data/spells.json (inside effects.hba) -> the Magic tab + casting
+		// data/spells.json (inside effects.hba) -> the Magic tab + casting; parsed once per session
+		m_spells.load(m_context.archives, m_context.world.spells);
 		m_spells.preload(m_context.target, m_context.archives); // load the effects the spells compose, up front
 		// data/statuses.json (the same archive): the colour each status casts over the entity carrying it.
 		// Nothing to preload - the overlay reuses the silhouette bakes the depth stamp already keeps warm.
-		static_cast<void>(m_status_overlays.load(m_context.archives));
+		if (!m_context.world.statuses_loaded)
+		{
+			m_context.world.statuses_loaded = true;
+			static_cast<void>(m_status_overlays.load(m_context.archives));
+		}
 		// general.hba -> the status icon row above the action bar. A failure leaves the row drawing nothing
 		// (it warns for itself), which costs the icons but never the screen.
 		static_cast<void>(m_status_icons.load());

@@ -28,7 +28,6 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <Import Project="$(SolutionDir)src\props\common.props" />
   <Import Project="$(SolutionDir)external\nlohmann_json\nlohmann_json.props" />
-  <Import Project="$(SolutionDir)external\sqlite\sqlite.props" />
   <Import Project="$(SolutionDir)external\schemata\schemata.props" />
   <Import Project="$(SolutionDir)external\stb\stb.props" />
   <ItemDefinitionGroup>
@@ -80,12 +79,6 @@
       <BasicRuntimeChecks Condition="'$(Configuration)'=='Debug'">Default</BasicRuntimeChecks>
       <SupportJustMyCode Condition="'$(Configuration)'=='Debug'">false</SupportJustMyCode>
       <DebugInformationFormat Condition="'$(Configuration)'=='Debug'">ProgramDatabase</DebugInformationFormat>
-    </ClCompile>
-    <ClCompile Include="$(SolutionDir)external\sqlite\sqlite3.c">
-      <!-- vendored third-party amalgamation; relaxed warnings here, never via
-           in-source pragmas (coding standards) -->
-      <WarningLevel>Level1</WarningLevel>
-      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>

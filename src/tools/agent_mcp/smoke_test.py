@@ -163,6 +163,8 @@ class fake_bridge(threading.Thread):
             return {"id": rid, "ok": True, "result": {
                 "satisfied": False, "state": {"screen": "login_screen"},
                 "cursor": 42, "dropped": 0, "events": []}}
+        if cmd == "get_state":
+            return {"id": rid, "ok": True, "result": {"screen": "login_screen", "transitioning": False}}
         if cmd == "journal_config":
             return {"id": rid, "ok": True, "result": {
                 "channels": {"audio.sound": False, "client.warnings": True}, "capacity": 4096}}
@@ -327,6 +329,20 @@ check("an empty batch is rejected", empty["result"].get("isError") is True, empt
 toomany = rpc("tools/call", {"name": "hb_batch", "arguments": {
     "steps": [{"tool": "hb_ping", "arguments": {}}] * (agent_mcp.BATCH_MAX_STEPS + 1)}})
 check("an over-long batch is rejected", toomany["result"].get("isError") is True, toomany)
+
+print("  -- hb_flow (hb_driver over this server's own connection) --")
+check("tool hb_flow is listed", "hb_flow" in tools, sorted(tools))
+flow = rpc("tools/call", {"name": "hb_flow", "arguments": {"flow": "wait_screen", "screen": "login_screen"}})
+text = flow["result"]["content"][0]["text"]
+check("hb_flow runs a flow over the server's own bridge connection",
+      not flow["result"].get("isError") and "flow 'wait_screen' ok" in text and "login_screen" in text, text)
+badflow = rpc("tools/call", {"name": "hb_flow", "arguments": {"flow": "no_such_flow"}})
+check("an unknown flow is a named error", badflow["result"].get("isError") is True
+      and "unknown flow" in badflow["result"]["content"][0]["text"], badflow)
+noident = rpc("tools/call", {"name": "hb_flow", "arguments": {"flow": "login"}})
+check("a flow missing its identity_file says so", noident["result"].get("isError") is True
+      and "identity_file" in noident["result"]["content"][0]["text"], noident)
+check("hb_flow is not allowed inside hb_batch", "hb_flow" not in agent_mcp.BATCH_ALLOWED)
 
 cfg = rpc("tools/call", {"name": "hb_journal_config",
                          "arguments": {"channels": {"audio.sound": False}}})

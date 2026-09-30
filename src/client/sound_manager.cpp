@@ -19,7 +19,10 @@
 #include <random>
 #include <string>
 #include <system_error>
+#include <type_traits>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace hb::client
 {
@@ -69,12 +72,45 @@ namespace hb::client
 			in = 1,
 		};
 
-		// one mixing voice: a miniaudio sound reading a shared decoded clip through its own buffer
-		// cursor. The ma_ objects are live only while in_use.
+		// A decoded one-shot in the cache; an empty clip negative-caches a file that failed to load.
+		struct cached_clip
+		{
+			audio::pcm_clip clip;
+			std::uint64_t last_used = 0;
+			int live_voices = 0; // voices reading its samples; never evicted while any are
+		};
+
+		// A miniaudio data source decoding an OGG as it plays. miniaudio casts the source to its base, so the
+		// base comes first and the type stays standard-layout.
+		struct stream_source
+		{
+			ma_data_source_base base{};
+			audio::ogg_stream* decoder = nullptr; // owned by the source_binding
+		};
+		static_assert(std::is_standard_layout_v<stream_source>, "miniaudio reads the source as its base");
+
+		// What a voice reads from: a cached clip through its own buffer cursor, or a stream it owns alone.
+		// Live only while the owning slot is in_use.
+		struct source_binding
+		{
+			ma_audio_buffer buffer{};
+			cached_clip* clip = nullptr;                // the pinned clip while buffer is live
+			std::unique_ptr<audio::ogg_stream> decoder; // the stream's decoder
+			std::unique_ptr<stream_source> stream;      // live when the sound streams
+
+			[[nodiscard]] ma_data_source* source()
+			{
+				return stream != nullptr ? static_cast<ma_data_source*>(&stream->base)
+				                         : static_cast<ma_data_source*>(&buffer);
+			}
+		};
+
+		// one mixing voice: a miniaudio sound reading a cached clip or a stream. The ma_ objects are live
+		// only while in_use.
 		struct voice_slot
 		{
 			ma_sound sound{};
-			ma_audio_buffer buffer{};
+			source_binding binding;
 			bool in_use = false;
 			bool looping = false;
 			bool positional = false;
@@ -100,7 +136,7 @@ namespace hb::client
 		struct music_slot
 		{
 			ma_sound sound{};
-			ma_audio_buffer buffer{};
+			source_binding binding;
 			bool in_use = false;
 			std::string track_id;
 			double fade = 0.0;                 // 0..1 crossfade multiplier
@@ -118,7 +154,11 @@ namespace hb::client
 		double listener_y = 0.0;
 		std::array<voice_slot, voice_budget> voices{};
 		std::array<music_slot, music_slot_count> music{};
-		std::unordered_map<std::string, audio::pcm_clip> clips;        // path -> decoded PCM (empty = failed)
+		std::unordered_map<std::string, cached_clip> clips;            // path -> decoded one-shot
+		std::size_t clip_bytes = 0;                                    // decoded bytes resident in clips
+		std::uint64_t clip_clock = 0;                                  // LRU stamp source
+		std::unordered_map<std::string, double> lengths;               // path -> seconds, from headers
+		std::string desired_music;                                     // the track asked for, audible or not
 		std::unordered_map<std::string, std::uint64_t> last_trigger;   // sound id -> last start (ms)
 		std::unordered_map<std::string, std::size_t> round_robin;      // sound id -> next variation index
 		std::minstd_rand rng{std::random_device{}()};
@@ -143,29 +183,234 @@ namespace hb::client
 		// clip cache
 		//-----------------------------------------------------------------------------
 
-		// The decoded PCM for a manifest-relative path, decoded from the archive on first use and kept resident.
-		// A failure is negative-cached so it is not retried (and re-logged) every trigger; nullptr then.
-		const audio::pcm_clip* ensure_clip(const std::string& relative_path, sound_channel channel)
+		// The file's compressed bytes from the archive set; empty when it is missing.
+		[[nodiscard]] std::vector<std::uint8_t> read_file(const std::string& entry) const
+		{
+			return archives != nullptr ? archives->read_data(entry) : std::vector<std::uint8_t>{};
+		}
+
+		// The decoded PCM for a manifest-relative path, decoded from the archive on first use and kept up to
+		// the cache budget. A failure is negative-cached so it is not retried (and re-logged); nullptr then.
+		cached_clip* ensure_clip(const std::string& relative_path, sound_channel channel)
 		{
 			const auto found = clips.find(relative_path);
 			if (found != clips.end())
 			{
-				return found->second.empty() ? nullptr : &found->second;
+				found->second.last_used = ++clip_clock;
+				return found->second.clip.empty() ? nullptr : &found->second;
 			}
 			const std::string entry = sound_catalog::archive_entry(channel, relative_path);
 			audio::pcm_clip clip;
-			const std::vector<std::uint8_t> bytes = archives != nullptr ? archives->read_data(entry)
-			                                                            : std::vector<std::uint8_t>{};
-			if (!audio::decode_ogg_bytes(bytes, clip, entry))
+			if (!audio::decode_ogg_bytes(read_file(entry), clip, entry))
 			{
-				clips.emplace(relative_path, audio::pcm_clip{}); // negative-cache the failure
+				clips.emplace(relative_path, cached_clip{}); // negative-cache the failure
 				return nullptr;
 			}
 			log::info("sound loaded: {} ({} ch, {} Hz, {:.2f} s)", relative_path, clip.channels,
 			          clip.sample_rate, clip.seconds());
-			const auto [inserted, unused] = clips.emplace(relative_path, std::move(clip));
+			clip_bytes += clip.bytes();
+			const auto [inserted, unused] = clips.emplace(relative_path, cached_clip{std::move(clip), ++clip_clock, 0});
 			static_cast<void>(unused);
+			trim_clips(inserted->second);
 			return &inserted->second;
+		}
+
+		// Evicts least-recently-used clips no voice is reading until the cache fits its budget; `keep` stays.
+		void trim_clips(const cached_clip& keep)
+		{
+			while (clip_bytes > clip_cache_budget_bytes)
+			{
+				auto oldest = clips.end();
+				for (auto it = clips.begin(); it != clips.end(); ++it)
+				{
+					const cached_clip& candidate = it->second;
+					if (&candidate == &keep || candidate.live_voices > 0 || candidate.clip.empty())
+					{
+						continue;
+					}
+					if (oldest == clips.end() || candidate.last_used < oldest->second.last_used)
+					{
+						oldest = it;
+					}
+				}
+				if (oldest == clips.end())
+				{
+					return; // everything left is playing; a later load trims again
+				}
+				log::debug("sound evicted: {}", oldest->first);
+				clip_bytes -= oldest->second.clip.bytes();
+				clips.erase(oldest);
+			}
+		}
+
+		// A clip's length in seconds: the cached clip's, else its header's (read once and kept).
+		double clip_length(const std::string& relative_path, sound_channel channel)
+		{
+			const auto cached = clips.find(relative_path);
+			if (cached != clips.end() && !cached->second.clip.empty())
+			{
+				return cached->second.clip.seconds();
+			}
+			const auto known = lengths.find(relative_path);
+			if (known != lengths.end())
+			{
+				return known->second;
+			}
+			const std::string entry = sound_catalog::archive_entry(channel, relative_path);
+			const double seconds = audio::ogg_length_seconds(read_file(entry), entry);
+			lengths.emplace(relative_path, seconds);
+			return seconds;
+		}
+
+		//-----------------------------------------------------------------------------
+		// sources
+		//-----------------------------------------------------------------------------
+
+		// Music and ambiance loops stream: they are long, and decoding one whole stalls the game thread.
+		[[nodiscard]] static bool streams(sound_channel channel, bool looping)
+		{
+			return channel == sound_channel::music || (looping && channel == sound_channel::ambiance);
+		}
+
+		// The stream callbacks run on the audio thread, which alone touches the decoder once it plays.
+		static ma_result stream_read(ma_data_source* source, void* frames_out, ma_uint64 frame_count,
+		                             ma_uint64* frames_read)
+		{
+			stream_source& stream = *static_cast<stream_source*>(source);
+			const std::uint64_t produced = stream.decoder->read(static_cast<std::int16_t*>(frames_out), frame_count);
+			if (frames_read != nullptr)
+			{
+				*frames_read = produced;
+			}
+			return produced == 0 ? MA_AT_END : MA_SUCCESS;
+		}
+
+		static ma_result stream_seek(ma_data_source* source, ma_uint64 frame_index)
+		{
+			stream_source& stream = *static_cast<stream_source*>(source);
+			return stream.decoder->seek(frame_index) ? MA_SUCCESS : MA_BAD_SEEK;
+		}
+
+		static ma_result stream_format(ma_data_source* source, ma_format* format, ma_uint32* channels,
+		                               ma_uint32* sample_rate, ma_channel* channel_map, size_t channel_map_cap)
+		{
+			const stream_source& stream = *static_cast<stream_source*>(source);
+			*format = ma_format_s16;
+			*channels = stream.decoder->channels();
+			*sample_rate = stream.decoder->sample_rate();
+			if (channel_map != nullptr)
+			{
+				ma_channel_map_init_standard(ma_standard_channel_map_default, channel_map, channel_map_cap,
+				                             stream.decoder->channels());
+			}
+			return MA_SUCCESS;
+		}
+
+		static ma_result stream_cursor(ma_data_source* source, ma_uint64* cursor)
+		{
+			*cursor = static_cast<stream_source*>(source)->decoder->cursor_frames();
+			return MA_SUCCESS;
+		}
+
+		static ma_result stream_length(ma_data_source* source, ma_uint64* length)
+		{
+			*length = static_cast<stream_source*>(source)->decoder->length_frames();
+			return *length == 0 ? MA_NOT_IMPLEMENTED : MA_SUCCESS;
+		}
+
+		static const ma_data_source_vtable stream_vtable;
+
+		// Opens the file as a stream into `binding`, keeping its length for sound_length_seconds.
+		bool bind_stream(source_binding& binding, const std::string& relative_path, sound_channel channel)
+		{
+			const auto failed = clips.find(relative_path);
+			if (failed != clips.end() && failed->second.clip.empty())
+			{
+				return false; // negative-cached
+			}
+			const std::string entry = sound_catalog::archive_entry(channel, relative_path);
+			auto decoder = std::make_unique<audio::ogg_stream>();
+			if (!decoder->open(read_file(entry), entry))
+			{
+				clips.emplace(relative_path, cached_clip{});
+				return false;
+			}
+			auto stream = std::make_unique<stream_source>();
+			ma_data_source_config config = ma_data_source_config_init();
+			config.vtable = &stream_vtable;
+			if (ma_data_source_init(&config, &stream->base) != MA_SUCCESS)
+			{
+				log::warning("stream source init failed for '{}'", relative_path);
+				return false;
+			}
+			stream->decoder = decoder.get();
+			const double seconds =
+				static_cast<double>(decoder->length_frames()) / static_cast<double>(decoder->sample_rate());
+			lengths[relative_path] = seconds;
+			log::debug("sound streaming: {} ({} ch, {} Hz, {:.2f} s)", relative_path, decoder->channels(),
+			           decoder->sample_rate(), seconds);
+			binding.decoder = std::move(decoder);
+			binding.stream = std::move(stream);
+			return true;
+		}
+
+		// Points `binding` at the cached clip, pinning it while the voice plays.
+		bool bind_clip(source_binding& binding, const std::string& relative_path, sound_channel channel,
+		               std::string_view id)
+		{
+			cached_clip* cached = ensure_clip(relative_path, channel);
+			if (cached == nullptr)
+			{
+				return false;
+			}
+			const audio::pcm_clip& clip = cached->clip;
+			ma_audio_buffer_config buffer_config = ma_audio_buffer_config_init(
+				ma_format_s16, clip.channels, clip.frame_count, clip.samples.data(), nullptr);
+			buffer_config.sampleRate = clip.sample_rate;
+			if (ma_audio_buffer_init(&buffer_config, &binding.buffer) != MA_SUCCESS)
+			{
+				log::warning("audio buffer init failed for '{}'", id);
+				return false;
+			}
+			binding.clip = cached;
+			++cached->live_voices;
+			return true;
+		}
+
+		bool bind_source(source_binding& binding, const std::string& relative_path, sound_channel channel,
+		                 bool looping, std::string_view id)
+		{
+			if (streams(channel, looping))
+			{
+				return bind_stream(binding, relative_path, channel);
+			}
+			return bind_clip(binding, relative_path, channel, id);
+		}
+
+		// Only after the sound reading it is uninitialized: the audio thread has let go of it by then.
+		static void release_binding(source_binding& binding)
+		{
+			if (binding.stream != nullptr)
+			{
+				ma_data_source_uninit(&binding.stream->base);
+				binding.stream.reset();
+				binding.decoder.reset();
+				return;
+			}
+			if (binding.clip != nullptr)
+			{
+				ma_audio_buffer_uninit(&binding.buffer);
+				--binding.clip->live_voices;
+				binding.clip = nullptr;
+			}
+		}
+
+		// Whether the music channel can be heard under the live settings; an inaudible track is not decoded.
+		[[nodiscard]] bool music_audible() const
+		{
+			return !settings.master_muted && !settings.muted(sound_channel::music) &&
+			       volume_fraction(settings.master_volume) > 0.0f &&
+			       volume_fraction(settings.volume(sound_channel::music)) > 0.0f;
 		}
 
 		//-----------------------------------------------------------------------------
@@ -271,7 +516,7 @@ namespace hb::client
 				return;
 			}
 			ma_sound_uninit(&slot.sound);
-			ma_audio_buffer_uninit(&slot.buffer);
+			release_binding(slot.binding);
 			slot.in_use = false;
 			slot.stopping = false;
 			++slot.generation; // outstanding handles to this slot are now stale
@@ -284,7 +529,7 @@ namespace hb::client
 				return;
 			}
 			ma_sound_uninit(&slot.sound);
-			ma_audio_buffer_uninit(&slot.buffer);
+			release_binding(slot.binding);
 			slot.in_use = false;
 			slot.track_id.clear();
 			slot.fade = 0.0;
@@ -428,8 +673,9 @@ namespace hb::client
 					return -1;
 				}
 			}
-			const audio::pcm_clip* clip = ensure_clip(select_path(def), def.channel);
-			if (clip == nullptr)
+			const std::string& path = select_path(def);
+			// a one-shot that cannot load must not steal a voice first
+			if (!streams(def.channel, looping) && ensure_clip(path, def.channel) == nullptr)
 			{
 				return -1;
 			}
@@ -443,13 +689,8 @@ namespace hb::client
 				return -1;
 			}
 			voice_slot& slot = voices[static_cast<std::size_t>(index)];
-
-			ma_audio_buffer_config buffer_config = ma_audio_buffer_config_init(
-				ma_format_s16, clip->channels, clip->frame_count, clip->samples.data(), nullptr);
-			buffer_config.sampleRate = clip->sample_rate;
-			if (ma_audio_buffer_init(&buffer_config, &slot.buffer) != MA_SUCCESS)
+			if (!bind_source(slot.binding, path, def.channel, looping, def.id))
 			{
-				log::warning("audio buffer init failed for '{}'", def.id);
 				return -1;
 			}
 			// the 2D pan/attenuation is ours, never miniaudio's 3D spatializer; pitch only when jitter needs it
@@ -458,9 +699,9 @@ namespace hb::client
 			{
 				flags |= MA_SOUND_FLAG_NO_PITCH;
 			}
-			if (ma_sound_init_from_data_source(&engine, &slot.buffer, flags, nullptr, &slot.sound) != MA_SUCCESS)
+			if (ma_sound_init_from_data_source(&engine, slot.binding.source(), flags, nullptr, &slot.sound) != MA_SUCCESS)
 			{
-				ma_audio_buffer_uninit(&slot.buffer);
+				release_binding(slot.binding);
 				log::warning("voice init failed for '{}'", def.id);
 				return -1;
 			}
@@ -553,25 +794,16 @@ namespace hb::client
 				free_slot = cut;
 			}
 
-			const audio::pcm_clip* clip = ensure_clip(def.path, def.channel);
-			if (clip == nullptr)
-			{
-				return;
-			}
 			music_slot& slot = music[static_cast<std::size_t>(free_slot)];
-			ma_audio_buffer_config buffer_config = ma_audio_buffer_config_init(
-				ma_format_s16, clip->channels, clip->frame_count, clip->samples.data(), nullptr);
-			buffer_config.sampleRate = clip->sample_rate;
-			if (ma_audio_buffer_init(&buffer_config, &slot.buffer) != MA_SUCCESS)
+			if (!bind_source(slot.binding, def.path, def.channel, true, def.id))
 			{
-				log::warning("audio buffer init failed for music '{}'", def.id);
 				return;
 			}
-			if (ma_sound_init_from_data_source(&engine, &slot.buffer,
+			if (ma_sound_init_from_data_source(&engine, slot.binding.source(),
 			                                   MA_SOUND_FLAG_NO_SPATIALIZATION | MA_SOUND_FLAG_NO_PITCH, nullptr,
 			                                   &slot.sound) != MA_SUCCESS)
 			{
-				ma_audio_buffer_uninit(&slot.buffer);
+				release_binding(slot.binding);
 				log::warning("music voice init failed for '{}'", def.id);
 				return;
 			}
@@ -671,6 +903,12 @@ namespace hb::client
 				refresh_music(slot);
 			}
 		}
+	};
+
+	const ma_data_source_vtable sound_manager::impl::stream_vtable{
+		&impl::stream_read, &impl::stream_seek, &impl::stream_format, &impl::stream_cursor, &impl::stream_length,
+		nullptr, // looping is the data source base's: it seeks back to the start at the end
+		0,
 	};
 
 	//=============================================================================
@@ -814,8 +1052,17 @@ namespace hb::client
 		{
 			return 0.0;
 		}
-		const audio::pcm_clip* clip = m_impl->ensure_clip(def->path, def->channel);
-		return clip != nullptr ? clip->seconds() : 0.0;
+		return m_impl->clip_length(def->path, def->channel);
+	}
+
+	void sound_manager::preload(std::string_view sound_id)
+	{
+		const sound_catalog::sound_def* def = sound_catalog::get(sound_id);
+		if (def == nullptr || !m_impl->ready || impl::streams(def->channel, def->loop))
+		{
+			return;
+		}
+		static_cast<void>(m_impl->ensure_clip(def->path, def->channel));
 	}
 
 	void sound_manager::play_ambiance_bed(std::string_view sound_id)
@@ -836,9 +1083,10 @@ namespace hb::client
 		m_ambiance_bed_length = 0.0;
 		if (!sound_id.empty())
 		{
-			// cache the length up front so advance_ambiance_bed knows when to fire the loop crossfade.
-			m_ambiance_bed_length = sound_length_seconds(sound_id);
+			// the length tells advance_ambiance_bed when to fire the loop crossfade; opening the stream
+			// first leaves it cached, so the file is read once
 			m_ambiance_bed = play_loop(sound_id, ambiance_crossfade_seconds);
+			m_ambiance_bed_length = sound_length_seconds(sound_id);
 		}
 	}
 
@@ -880,6 +1128,7 @@ namespace hb::client
 			log::debug("music track not declared: {}", track_id);
 			return;
 		}
+		m_impl->desired_music = std::string(track_id);
 		if (!m_impl->ready)
 		{
 			return;
@@ -891,10 +1140,22 @@ namespace hb::client
 				return; // already the current track
 			}
 		}
+		if (!m_impl->music_audible())
+		{
+			fade_out_music();
+			log::debug("music '{}' deferred until the music channel is audible", track_id);
+			return;
+		}
 		m_impl->start_music(*def);
 	}
 
 	void sound_manager::stop_music()
+	{
+		m_impl->desired_music.clear();
+		fade_out_music();
+	}
+
+	void sound_manager::fade_out_music()
 	{
 		for (impl::music_slot& slot : m_impl->music)
 		{
@@ -903,6 +1164,29 @@ namespace hb::client
 				slot.direction = impl::fade_direction::out;
 			}
 		}
+	}
+
+	void sound_manager::sync_music_to_settings()
+	{
+		if (!m_impl->ready)
+		{
+			return;
+		}
+		if (!m_impl->music_audible())
+		{
+			// nothing is heard, so nothing decodes: the wanted track restarts once the channel is audible
+			for (impl::music_slot& slot : m_impl->music)
+			{
+				m_impl->release_music(slot);
+			}
+			return;
+		}
+		if (m_impl->desired_music.empty())
+		{
+			return;
+		}
+		const std::string track_id = m_impl->desired_music;
+		play_music(track_id);
 	}
 
 	void sound_manager::play_ui_click()
@@ -943,6 +1227,7 @@ namespace hb::client
 		{
 			m_impl->refresh_all(); // live: currently-playing voices adopt the new mix immediately
 		}
+		sync_music_to_settings();
 		log::debug("audio settings applied: master {}{}, ambiance {}{}, effect {}{}, music {}{}, ui {}{}",
 		           settings.master_volume, settings.master_muted ? " (muted)" : "",
 		           settings.volume(sound_channel::ambiance),

@@ -150,6 +150,11 @@ pre,
 	border-color: var(--border);
 }
 
+/* The refresh icon turns green while the live-update stream is connected. */
+.icon-button.live {
+	color: #89d185;
+}
+
 .icon-button svg {
 	width: 16px;
 	height: 16px;
@@ -495,7 +500,8 @@ select {
 	color: var(--text-strong);
 }
 
-.st-open { --pill: #3794ff; }
+/* TODO (stored as open) is gray at the user's request. */
+.st-open { --pill: #9d9d9d; }
 .st-in_progress { --pill: #007acc; }
 .st-blocked { --pill: #f14c4c; }
 .st-done { --pill: #89d185; }

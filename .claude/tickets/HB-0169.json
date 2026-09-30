@@ -1,0 +1,24 @@
+{
+  "id": "HB-0169",
+  "summary": "hb_player carries two InnoDB-made FK indexes the model does not declare",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [
+    "sql",
+    "database"
+  ],
+  "author": "sql",
+  "created": "2026-09-30T13:50:57Z",
+  "updated": "2026-09-30T13:50:57Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/schema/models/player_model.cpp",
+      "src/schema/models/models.h"
+    ],
+    "tickets": []
+  },
+  "body": "Measured 2026-09-30 on the live DEV `hb_player` (information_schema.STATISTICS): `player_items` and\n`character_spells` each hold an index NO model declares, `FK_player_items_characters_character_id_account_id`\nand `FK_character_spells_characters_character_id_account_id` over `(character_id, account_id)`.\n\nCause: InnoDB needs every column of a foreign key as an index prefix, in order, and creates such an index\nitself (named after the key) when no declared one has them. The composite keys `(character_id, account_id)\n-> characters(id, account_id)` have only `idx_player_items_character (character_id)` and\n`UX_character_spells_character_id_spell_id (character_id, spell_id)` beside them, so InnoDB made its own.\n`hb_gamedata.buyback_history` does it right (`idx_buyback_history_character (character_id, account_id)`),\nso it has no stray index.\n\n`table_builder::check_foreign_keys_indexed` (src/schema/models/models.h) checks the LEADING column only,\nwhich is why the model passes. Fix: declare `(character_id, account_id)` indexes in player_model.cpp (for\nplayer_items, widen `idx_player_items_character`), and tighten the builder check to \"every key column, in\norder, as an index prefix\" so it matches InnoDB. A model change: the fingerprint moves, and whether Schemata\nadopts or rebuilds InnoDB's own index must be measured on a copy first. Also ask whether Schemata's differ\nshould report an undeclared index at all (it reports none today).\n"
+}

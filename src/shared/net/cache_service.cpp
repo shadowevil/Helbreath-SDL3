@@ -140,7 +140,7 @@ namespace hb::shared::net
 				presets.push_back(std::move(preset));
 			}
 			// sort by name BEFORE applying the cap, so the surviving subset (and thus the hash) is deterministic no
-			// matter what order SQLite scanned the rows in - a truncate-before-sort would pick a scan-order-dependent
+			// matter what order MySQL returned the rows in - a truncate-before-sort would pick a scan-order-dependent
 			// subset and hash differently across runs/machines for identical data.
 			std::sort(presets.begin(), presets.end(),
 			          [](const archetype_preset& a, const archetype_preset& b) { return a.name < b.name; });
@@ -1384,7 +1384,7 @@ namespace hb::shared::net
 		check(damage_first.magnitude.magnitude_min == 30 && damage_first.magnitude.magnitude_max == 40,
 		      "spell tooltip: a damage row at the lower ordinal wins over a heal below it");
 		// The rows handed over in DESCENDING ordinal. "First" has to mean the table's first, not the caller's,
-		// or the answer would depend on the order SQLite happened to return - which no test of a sorted input
+		// or the answer would depend on the order MySQL happened to return - which no test of a sorted input
 		// can see.
 		const spell_tooltip_numbers unordered =
 			scan({band(2, game::outcome_kind::heal, 4, 12, 0), band(1, game::outcome_kind::damage, 30, 40, 0)});

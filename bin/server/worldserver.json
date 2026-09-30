@@ -99,11 +99,6 @@
                                      "gamedata":  "hb_gamedata"
                                  }
                  },
-    "databases":  {
-                      "gamedata":  "data/gamedata.db",
-                      "player":  "data/player.db",
-                      "world":  "data/world.db"
-                  },
     "experience":  {
                        "max_level":  160,
                        "points_per_level":  3,

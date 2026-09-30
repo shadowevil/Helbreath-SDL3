@@ -78,6 +78,33 @@ namespace hb::client
 				log::error("asset archives: failed to mount {}: {}", path.string(), error.what());
 			}
 		}
+
+		// after every mount is in place, since the directory borrows them by address
+		for (const hb::hba::archive& mount : m_mounts)
+		{
+			for (const hb::hba::entry* item : mount.entries())
+			{
+				m_directory.push_back({item->path, &mount, item});
+			}
+		}
+		// stable, so a path two mounts share keeps mount order and the later mount still wins a group slot
+		std::stable_sort(m_directory.begin(), m_directory.end(),
+		                 [](const directory_entry& left, const directory_entry& right)
+		                 { return left.path < right.path; });
+	}
+
+	std::span<const asset_archives::directory_entry> asset_archives::entries_under(std::string_view prefix) const
+	{
+		const std::string dir = std::string(prefix) + "/";
+		const auto first = std::lower_bound(m_directory.begin(), m_directory.end(), std::string_view(dir),
+		                                    [](const directory_entry& entry, std::string_view key)
+		                                    { return entry.path < key; });
+		auto last = first;
+		while (last != m_directory.end() && last->path.starts_with(dir))
+		{
+			++last;
+		}
+		return {first, last};
 	}
 
 	std::vector<std::uint8_t> sprite_sheet_slot::materialize_pixels() const
@@ -127,18 +154,15 @@ namespace hb::client
 		std::vector<group_hit> hits;
 		std::int32_t max_index = -1;
 
-		for (const hb::hba::archive& mount : m_mounts)
+		for (const directory_entry& entry : entries_under(prefix))
 		{
-			for (const hb::hba::entry* item : mount.entries())
+			const std::int32_t index = sprite_group_entry_index(entry.path, dir);
+			if (index < 0)
 			{
-				const std::int32_t index = sprite_group_entry_index(item->path, dir);
-				if (index < 0)
-				{
-					continue;
-				}
-				hits.push_back({index, &mount, item});
-				max_index = std::max(max_index, index);
+				continue;
 			}
+			hits.push_back({index, entry.archive, entry.item});
+			max_index = std::max(max_index, index);
 		}
 
 		if (max_index < 0)
@@ -219,18 +243,7 @@ namespace hb::client
 
 	bool asset_archives::contains_group(std::string_view prefix) const
 	{
-		const std::string dir = std::string(prefix) + "/";
-		for (const hb::hba::archive& mount : m_mounts)
-		{
-			for (const hb::hba::entry* item : mount.entries())
-			{
-				if (item->path.size() > dir.size() && item->path.compare(0, dir.size(), dir) == 0)
-				{
-					return true;
-				}
-			}
-		}
-		return false;
+		return !entries_under(prefix).empty();
 	}
 
 	bool asset_archives::contains(std::string_view path) const

@@ -20,7 +20,6 @@
 #include "shared/util/database_config.h"
 #include "shared/util/log.h"
 #include "shared/util/password.h"
-#include "shared/util/precise_sleep.h"
 #include "shared/util/self_test.h"
 #include "shared/util/unix_time.h"
 #include "shared/util/version.h"
@@ -257,7 +256,7 @@ namespace hb::server::login
 			return response;
 		}
 
-		// One answer per waiting enter-game, once per tick. Queued and flushed here, not left for the next
+		// One answer per waiting enter-game, once per loop pass. Queued and flushed here, not left for the next
 		// tick's client pass, because it is the last thing this request needed.
 		void service_enter_game_requests(std::vector<login_client_session>& clients, login_services& services,
 		                                        login_world_work& work, unix_time::unix_millis now)
@@ -333,7 +332,7 @@ namespace hb::server::login
 			}
 		}
 
-		// One answer per waiting delete, once per tick. Same shape as the enter-game pass above; the difference is
+		// One answer per waiting delete, once per loop pass. Same shape as the enter-game pass above; the difference is
 		// that every path that is not a plain "absent" is a refusal, and each keeps its own reason in the log.
 		void service_delete_requests(std::vector<login_client_session>& clients, login_services& services,
 		                                    login_world_work& work, unix_time::unix_millis now)
@@ -819,7 +818,8 @@ namespace hb::server::login
 		login_services services{accounts, world, login_cache, world_address, world_game_port};
 		login_world_work world_work;
 
-		// login traffic is rare and bursty; 20 ticks per second is plenty
+		// The longest the loop sleeps with nothing to read: timed work (deadlines, timeouts, the cache sweep, the
+		// world link's retries) runs at least this often. A message from a client or the world ends the sleep early.
 		constexpr auto tick_interval = std::chrono::milliseconds(50);
 		constexpr int max_accepts_per_tick = 16;
 
@@ -830,6 +830,8 @@ namespace hb::server::login
 		std::uint64_t next_client_id = 1;
 		double last_cache_sweep_seconds = 0.0; // since process start, so the first sweep is one interval in
 		const auto started = std::chrono::steady_clock::now();
+
+		hb::shared::net::socket_wait_set waiting;
 
 		bool running = true;
 		while (running)
@@ -938,7 +940,18 @@ namespace hb::server::login
 				running = false;
 				continue;
 			}
-			hb::shared::util::precise_sleep_until(tick_start + tick_interval);
+
+			// Sleep on the sockets, not the clock: a request or a world reply that lands during the sleep is
+			// handled by the next pass at once instead of waiting out the rest of the tick.
+			waiting.clear();
+			waiting.add(listener);
+			world.watch(waiting);
+			for (const login_client_session& client : clients)
+			{
+				client.conn.watch(waiting);
+			}
+			const auto time_left = tick_start + tick_interval - std::chrono::steady_clock::now();
+			static_cast<void>(waiting.wait(std::chrono::ceil<std::chrono::milliseconds>(time_left)));
 		}
 
 		log::info("login server shutting down ({} client(s) open)", clients.size());

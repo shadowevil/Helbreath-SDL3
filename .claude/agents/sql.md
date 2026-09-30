@@ -71,9 +71,8 @@ Messages are a working channel, never a record: anything that must survive the t
   them is enforced by the cross-schema foreign keys below (since 2026-09-29), no longer by server code.
 - **Every table has a primary key** (user rule, 2026-09-16). Schemata's `validate()` refuses a
   model table without one, so a keyless table cannot reach a database.
-- **No key column is ever NULL, whatever SQLite allows** (user rule, 2026-09-16). That covers every
-  primary-key column and every column of a unique key (`.unique()`, `unique_index`). SQLite implies
-  NOT NULL only for the `INTEGER PRIMARY KEY` rowid alias, and a UNIQUE column accepts any number
+- **No key column is ever NULL** (user rule, 2026-09-16). Every primary-key column and every column of
+  a unique key (`.unique()`, `unique_index`) is stated NOT NULL - a MySQL UNIQUE index admits any number
   of NULLs, so the constraint is always stated, never assumed. Schemata's `validate()` refuses a
   nullable primary-key column; `table_builder` refuses a nullable unique-key column.
 - **NULL means unset; 0 is only ever a real state** (user rule, 2026-09-16). A value that is
@@ -97,10 +96,10 @@ Messages are a working channel, never a record: anything that must survive the t
   every reference is an integer id, and MySQL's AUTO_INCREMENT does not hand an id out twice. What
   still holds is the model's own rule: a map's or a spell's id is never reassigned to different
   content, since the key would hold and silently re-point a saved character. `hb_world` is ensured
-  first, and the seed's merge may fail on a row a player still holds - which is correct. The world
-  server's boot reference sweep (`src/server/reference_sweep.*`, its comments still saying the keys do
-  not exist) and the models' `autoincrement()` helper are still in the code; the plan's sect. 3 has P5
-  delete them.
+  first, and the seed's merge may fail on a row a player still holds - which is correct. P5 deleted the
+  boot reference sweep and `autoincrement()`. Retiring world content a player still holds (an item, a
+  map; X1/X2 NO ACTION) takes a data migration that first moves or removes the players' rows, or the
+  seed's merge fails - which is correct (plan risk R9).
 - **Only world's data must survive a change** (user rule, 2026-09-16): "anything in the
   user-space is temporary, so can be lost". `hb_player` and `hb_gamedata` hold disposable data and may
   be dropped and rebuilt from the models instead of migrated (in DEV, dropping the schema is the rebuild:

@@ -235,7 +235,15 @@ class bridge_client:
 		wait_for passes its own, longer, one. Raises RuntimeError on transport failure or timeout so
 		callers can surface a friendly message rather than an unhandled socket error.
 		"""
-		deadline = BRIDGE_TIMEOUT_SECONDS if timeout is None else timeout
+		return self.submit(cmd, args).wait(timeout)
+
+	def submit(self, cmd, args=None):
+		"""Send one command WITHOUT waiting and return a pending_reply to collect it later.
+
+		The line is on the socket when this returns, so a wait_for submitted here and an action sent
+		after it reach the client in that order - the "register the wait, then act" pattern that a
+		blocking request cannot express (hb_driver uses it). Raises RuntimeError on transport failure.
+		"""
 		event = threading.Event()
 		slot = [event, None]
 		message_id = None
@@ -254,19 +262,36 @@ class bridge_client:
 					self._slots.pop(message_id, None)
 			self._drop(str(error))
 			raise RuntimeError("bridge transport error: {}".format(error))
+		return pending_reply(self, cmd, message_id, slot)
 
-		if not event.wait(deadline):
-			with self._slots_lock:
-				self._slots.pop(message_id, None)
-			raise RuntimeError("bridge did not answer '{}' within {:g}s".format(cmd, deadline))
-		reply = slot[1]
-		if reply is None:
-			raise RuntimeError("bridge reply was lost")
-		return reply
+	def _abandon(self, message_id):
+		with self._slots_lock:
+			self._slots.pop(message_id, None)
 
 	def shutdown(self):
 		"""Close the socket for good (a client being forgotten). Safe to call twice."""
 		self._drop("client forgotten")
+
+
+class pending_reply:
+	"""A command already on the wire whose reply has not been collected yet (bridge_client.submit)."""
+
+	def __init__(self, bridge, cmd, message_id, slot):
+		self._bridge = bridge
+		self._cmd = cmd
+		self._message_id = message_id
+		self._slot = slot
+
+	def wait(self, timeout=None):
+		"""The reply dict. Same deadline and errors as bridge_client.request."""
+		deadline = BRIDGE_TIMEOUT_SECONDS if timeout is None else timeout
+		if not self._slot[0].wait(deadline):
+			self._bridge._abandon(self._message_id)
+			raise RuntimeError("bridge did not answer '{}' within {:g}s".format(self._cmd, deadline))
+		reply = self._slot[1]
+		if reply is None:
+			raise RuntimeError("bridge reply was lost")
+		return reply
 
 
 # --- stdout: one writer, one lock --------------------------------------------------------------
@@ -1254,6 +1279,40 @@ TOOLS = [
 		               "so observe it with hb_journal_drain / hb_screenshot after a short hb_wait.",
 		"inputSchema": {"type": "object", "properties": {}},
 	},
+	{
+		"name": "hb_flow",
+		"description": "Run one whole hb_driver FLOW (src/tools/agent_mcp/hb_driver) on this client in ONE call - "
+		               "each walks the UI by widget id, waits on the game (never a blind sleep) and proves where "
+		               "it landed, or fails saying where it stopped. Flows: main_menu, mute / unmute (front-end "
+		               "Settings > Sound > Master; refuses a logged-in client unless leave_session), "
+		               "create_account / login / create_character / delete_character (need identity_file: an "
+		               "hb_driver identity JSON under working/, made with `hb_flow.py identity-new`; the password "
+		               "never appears in a reply), select / enter (name), switch, logout, player_tile, step "
+		               "(direction n..nw), click_tile (x, y), time_entry (Start -> first confirmed move, from "
+		               "character select), wait_screen (screen). Launch/stop and the guarded position write are "
+		               "library/CLI only. Blocks until the flow ends; returns its result as JSON.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"flow": {"type": "string", "description": "which flow (see the description)"},
+				"identity_file": {"type": "string", "description": "absolute path of an hb_driver identity JSON"},
+				"name": {"type": "string", "description": "character name"},
+				"preset": {"type": "string", "description": "create_character: archetype label or index"},
+				"appearance": {"type": "object", "description": "create_character: {gender|skin|hair_style|"
+				                                                "hair_color|underwear: value}"},
+				"direction": {"type": "string", "description": "step: n ne e se s sw w nw"},
+				"x": {"type": "integer", "description": "click_tile: world tile x"},
+				"y": {"type": "integer", "description": "click_tile: world tile y"},
+				"screen": {"type": "string", "description": "wait_screen: screen id, e.g. login_screen"},
+				"client_json": {"type": "string", "description": "mute/unmute: client.json to verify"},
+				"leave_session": {"type": "boolean", "description": "mute/unmute: log out first if logged in"},
+				"capture_logs": {"type": "boolean", "description": "time_entry: read the server/client logs "
+				                                                   "(default true)"},
+				"timeout_s": {"type": "number", "description": "per-step timeout (default 20)"},
+			},
+			"required": ["flow"],
+		},
+	},
 ]
 
 # Every tool takes the same optional client selector, added here rather than hand-copied into 21
@@ -2003,6 +2062,27 @@ def run_clients(arguments):
 	                  "default.".format(action))
 
 
+def run_flow_tool(arguments, target):
+	"""hb_flow: one hb_driver flow over THIS server's connection to the client (a client accepts one).
+
+	Imported on first use, so a fault in hb_driver can never stop the server or its other tools. The
+	running module is registered as `agent_mcp` first: hb_driver imports agent_mcp for bridge_client,
+	and without the alias that would load a second copy of this file (with its own registry).
+	"""
+	sys.modules.setdefault("agent_mcp", sys.modules[__name__])
+	try:
+		from hb_driver import mcp_flows
+	except Exception as error:  # a broken library must not break the server
+		return tool_error("hb_driver could not be loaded: {}".format(error))
+	flow = str(arguments.get("flow", ""))
+	try:
+		result = mcp_flows.run(arguments, target.bridge)
+	except Exception as error:
+		return tool_error("{}flow '{}' failed: {}".format(label(target), flow, error))
+	text = json.dumps(result, indent=2, sort_keys=True, ensure_ascii=True, default=str)
+	return {"content": text_content(headed(target, "flow '{}' ok\n{}".format(flow, text)))}
+
+
 def append_tapped_errors(client, outcome):
 	"""Fold any errors that occurred on this client during this call into its own result."""
 	events = client.tap.collect()
@@ -2125,6 +2205,9 @@ def dispatch_tool(name, arguments, target=None):
 		if error:
 			return tool_error(error)
 		return {"content": text_content(headed(target, format_wait_for(result)))}
+
+	if name == "hb_flow":
+		return run_flow_tool(arguments, target)
 
 	if name == "hb_reload_pivots":
 		args = {}

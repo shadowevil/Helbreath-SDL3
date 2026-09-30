@@ -1,39 +1,38 @@
--- player.db DEV FIXTURE - the in-game test kit for Wave2Test. NOT A MIGRATION.
+-- hb_player DEV FIXTURE - the in-game test kit for Wave2Test. NOT A MIGRATION.
 --
--- This file lives in stage/server/db/dev/, which is not a data-migration directory. database::open
--- (shared/db/database.cpp) runs only <assets_dir>/db/<database>/data/ (db::migrations_dir), and
--- only for the three databases the servers name, so db/dev/ is never scanned, never checksummed and
--- never recorded. It has no NNNN number and takes no `-- release:` header for the same reason.
--- Authored against sql_release 0.1.2-alpha, to the 2026-09-16 schema standards (STRICT, NULL for
--- unset, Unix-second timestamps, the (character_id, account_id) keys), and moved to integer keys in
--- MySQL plan phase P1 (2026-09-29: character_spells.spell_id). It is run BY HAND; the command is at
--- the bottom of this header.
+-- This file lives in stage/server/db/dev/, which is not a data-migration directory. hb_schema runs only
+-- <assets_dir>/db/<database>/data/ (src/schema/data_migrations.h, migrations_dir), so db/dev/ is never
+-- scanned, never checksummed and never recorded. It has no NNNN number and takes no `-- release:`
+-- header for the same reason. Authored against sql_release 0.1.2-alpha, to the 2026-09-16 schema
+-- standards (NULL for unset, Unix-second timestamps, the (character_id, account_id) keys), moved to
+-- integer keys in MySQL plan phase P1 and rewritten for MySQL in P6 (2026-09-30). It is run BY HAND;
+-- the command is at the bottom of this header.
 --
 -- WHY IT EXISTS
--- The 2026-09-16 rebuild of player.db wiped the kitted 'botprobe' account, and with it every
--- character the older fixtures in this directory name. The only test login left is account
--- 'wave2test' / character 'Wave2Test', a Warrior preset the test agent created through the client:
--- level 1, no items, no gold, no spells, no unspent points. That left about a third of the in-game
--- checks unverifiable (user decision 2026-09-28: "seed a fixture character"). This file kits that
--- one character so items, equip, spells, stats, sell and repair can all be exercised again.
--- The other fixtures now hang off the same login: player_chat_faction_fixture.sql adds the three
--- factioned characters to this account, and the SyncProbe accounts copy its password. This file
--- touches Wave2Test alone and never those characters, so the order they run in does not matter.
+-- The 2026-09-16 rebuild wiped the kitted 'botprobe' account, and the MySQL switch (2026-09-29) built
+-- hb_player empty. The test login is account 'wave2test' / character 'Wave2Test', a Warrior preset
+-- created through the client: level 1, no items, no gold, no spells, no unspent points. That leaves
+-- about a third of the in-game checks unverifiable (user decision 2026-09-28: "seed a fixture
+-- character"). This file kits that one character so items, equip, spells, stats, sell and repair can
+-- all be exercised. player_chat_faction_fixture.sql adds three factioned characters to the same
+-- account and the SyncProbe accounts copy its password; this file touches Wave2Test alone, so the
+-- order they run in does not matter.
 --
 -- WHY IT IS NOT A MIGRATION
--- player.db ships no rows: its schema is code (player_model.cpp) and the file is disposable (user
--- rule 2026-09-16), so a migration naming one character would do nothing on a fresh database and,
--- anywhere real, would hand gold and levels to whoever claimed the name. The account and character
--- are NOT minted here either: the login server owns password hashing (a per-account salt plus a
--- server-side pepper), which a fixture must never reimplement. So it kits an EXISTING character,
+-- hb_player ships no rows: its schema is code (src/schema/models/player_model.cpp) and its data is
+-- disposable (user rule 2026-09-16), so a migration naming one character would do nothing on a fresh
+-- schema and, anywhere real, would hand gold and levels to whoever claimed the name. The account and
+-- character are NOT minted here either: the login server owns password hashing (a per-account salt plus
+-- a server-side pepper), which a fixture must never reimplement. So it kits an EXISTING character,
 -- found by account name AND character name, and refuses to run without one (see FAILS LOUDLY).
 --
--- THE KIT - item ids are world.db items(id), read from the dev world.db at authoring. Spells are
--- NAMED here (world.db spells.spell_name) and resolved to their spells(id) in-SQL at run time, through
--- world.db attached read-only as `w`, so no spell id is ever written into this file. Bag coordinates follow the real mint path's fan
--- (world_runtime.cpp next_bag_slot: x 157 + ((slot % 5) - 2) * 16, y 125 + ((slot / 5) - 2) * 16,
--- pos_z one above the bag's highest), i.e. eight things picked up in a row and three of them then
--- worn - equipping flips `location` only and keeps the bag coordinates, exactly as handle_equip does.
+-- THE KIT - item ids are hb_world items(id), read from the dev world at authoring; the cross-schema key
+-- player_items.item_id -> hb_world.items(id) refuses a wrong one. Spells are NAMED here (hb_world
+-- spells.spell_name) and resolved to their spells(id) at run time, so no spell id is written into this
+-- file. Bag coordinates follow the real mint path's fan (world_runtime.cpp next_bag_slot: x 157 +
+-- ((slot % 5) - 2) * 16, y 125 + ((slot / 5) - 2) * 16, pos_z one above the bag's highest), i.e. eight
+-- things picked up in a row and three of them then worn - equipping flips `location` only and keeps the
+-- bag coordinates, exactly as handle_equip does.
 --
 --   slot item                  qty    where      durability  what it makes checkable
 --   0    1  dagger             1      EQUIPPED   1000/1000   armed swing; tooltip DAMAGE (3-6) and
@@ -66,12 +65,9 @@
 --   recall            circle 1  req int 20   warps to a random spawn of the faction-home town
 --                                            (outcome set 63, 15 mana; recall_player)
 -- recall is here because it is the ONLY way to recall now (Escape only cancels, spells.md 4.50 item 6)
--- and it needs verifying in game. It used to be a separate grant, player_recall_spell_fixture.sql,
--- which this kit's spell reset would have wiped on every run; that file is retired and its grant lives
--- here. Its gates, read from world.db spells: required_int 20 (26 clears it), required_level 0,
--- required_spirit 0. Wave2Test is a traveler and a traveler's home is the starting map, so a cast
--- lands on 'default' at its single spawn point (134,37), beside the training dummy - the quick way back
--- from the shop interiors, and a destination that cannot scatter the tester.
+-- and it needs verifying in game. Its gates, read from hb_world spells: required_int 20 (26 clears it),
+-- required_level 0, required_spirit 0. Wave2Test is a traveler and a traveler's home is the starting
+-- map, so a cast lands on 'default' at its single spawn point (134,37), beside the training dummy.
 -- Deliberately not granted: the wizard tower still sells every other spell, so buying one is testable
 -- (int 26 affords create_food, magic_missile, energy_bolt, arrow_protection, fire_ball, ...).
 --
@@ -89,8 +85,8 @@
 -- DURABILITY IS STORED AS A NUMBER, NOT NULL. The real mint path (grant_item) writes the
 -- definition's max_durability, and the world-enter loader writes that same number back over any
 -- NULL - so a NULL kit row would read as "drifted" after the very first login and be re-minted on
--- every run. The shield's 350 has to state a number against max 1000 anyway. The verify command
--- prints world.db's max_durability beside every row.
+-- every run. The shield's 350 has to state a number against max 1000 anyway. The verify query
+-- prints hb_world's max_durability beside every row.
 --
 -- RE-RUNNABLE: IT RESETS TO THE KIT, AND A KITTED CHARACTER IS LEFT BYTE-FOR-BYTE ALONE.
 --   * Items: if the character's player_items rows are exactly the kit (same count, and every kit row
@@ -98,18 +94,18 @@
 --     Otherwise EVERY player_items row of that character is deleted and the kit re-minted - so a run
 --     after a test session (things sold, bought, eaten, repaired, worn down) restores the kit rather
 --     than stacking a second one. Account storage (character_id NULL) is never touched.
---   * Spells: the same rule on the set {heal, stamina_recovery, defense_shield, recall} - a spell learned at
---     the tower during testing is removed again, so learning stays testable.
+--   * Spells: the same rule on the set {heal, stamina_recovery, defense_shield, recall} - a spell
+--     learned at the tower during testing is removed again, so learning stays testable.
 --   * The character row: one UPDATE, guarded so it writes only when a kit column differs.
 -- A second run on a kitted character therefore changes no row, guid or timestamp.
 --
--- FAILS LOUDLY. If account 'wave2test' has no character 'Wave2Test' the first statement after the
--- lookup violates the CHECK named wave2test_character_missing_nothing_was_changed, the runner raises
--- sqlite3.IntegrityError with that name, and the transaction is abandoned before any player.db row
--- was written. Create the account and character through the client first
--- (.claude/docs/agent_bridge_playbook.md), then run this. A kit spell that world.db does not hold
--- violates kit_spell_missing_from_world_nothing_was_changed the same way, and a runner that did not
--- attach world.db fails on "no such table: w.spells", also before any write.
+-- FAILS LOUDLY, BEFORE ANY hb_player ROW IS WRITTEN. Each guard is a TEMPORARY table whose named CHECK
+-- is the error message: MySQL refuses the guard's row with ERROR 3819 "Check constraint '<name>' is
+-- violated", mysql.exe stops, and the open transaction is rolled back with the session.
+--   wave2test_character_missing_nothing_was_changed  account 'wave2test' has no character 'Wave2Test'
+--                                                    - create them through the client first
+--                                                    (.claude/docs/agent_bridge_playbook.md), then run.
+--   kit_spell_missing_from_world_nothing_was_changed a kit spell hb_world does not hold.
 --
 -- APPLY CONDITIONS. No server has to stop and none needs a restart, but WAVE2TEST MUST BE OUT OF
 -- THE WORLD. handle_world_enter loads the stats, the bag and the spell book once into the session,
@@ -119,55 +115,50 @@
 -- running: check worldserver.log for a 'player entered' of Wave2Test with no later leave, and for a
 -- stray client or python probe still holding it. Log in AFTER the run.
 --
--- CROSS-DATABASE NOTE. Items sold during testing sit in gamedata.db buyback_history for this
--- character and survive a re-kit; buying one back simply adds it to the bag. That is harmless. This
--- file writes player.db only; world.db is attached READ-ONLY (mode=ro) for the spell lookup.
+-- CROSS-SCHEMA NOTE. Items sold during testing sit in hb_gamedata buyback_history for this character
+-- and survive a re-kit; buying one back simply adds it to the bag. That is harmless. This file writes
+-- hb_player only; hb_world is read for the spell lookup and never written.
 --
 -- TO REMOVE THE KIT (leaves the account, character, level and stats in place):
 --   DELETE FROM player_items WHERE character_id = (SELECT id FROM characters WHERE name = 'Wave2Test');
 --   DELETE FROM character_spells WHERE character_id = (SELECT id FROM characters WHERE name = 'Wave2Test');
 --
--- HOW TO RUN IT (from the repo root, in Git Bash; bare `python`). The trailing backslashes are Bash
--- line continuations - in PowerShell, paste it as ONE line instead:
---   python -c "import sqlite3,pathlib; \
---     s=pathlib.Path('stage/server/db/dev/player_test_kit_fixture.sql').read_text(encoding='utf-8'); \
---     c=sqlite3.connect('file:bin/server/data/player.db',uri=True,timeout=30,isolation_level=None); \
---     c.execute('PRAGMA busy_timeout = 30000'); c.execute('PRAGMA foreign_keys = ON'); \
---     c.execute('ATTACH DATABASE ? AS w', ('file:bin/server/data/world.db?mode=ro',)); \
---     c.executescript('BEGIN IMMEDIATE;'+s+';COMMIT;'); c.close()"
--- The runner supplies the transaction (the reset and the re-mint land together or not at all), the
--- busy timeout (the servers hold the database open in WAL mode), foreign_keys = ON, which the
--- account_id references and the (character_id, account_id) keys into characters rely on, and
--- world.db attached read-only as `w` (uri=True is what makes mode=ro mean read-only).
+-- HOW TO RUN IT (PowerShell, from the repo root; the servers may stay up):
+--   . .\src\tools\scripts\db_schemas.ps1
+--   Invoke-HbMysql -Schema hb_player -InputFile stage\server\db\dev\player_test_kit_fixture.sql
+-- The file is its own transaction (START TRANSACTION ... COMMIT): the reset and the re-mint land
+-- together or not at all. Invoke-HbMysql takes the credentials from bin/server/worldserver.json and
+-- throws with mysql.exe's error text, which names the refusing CHECK. hb_world is named in the SQL: it
+-- is the world schema's name in every channel (a scratch run substitutes its own hb_verify_ name).
 --
--- AND VERIFY IT - one line, works in either shell. Expect 8 item rows (3 at location 1), the
--- shield at 350 of 1000, the four spells, and level 8 / int 26 / unspent 5:
---   python -c "import sqlite3; c=sqlite3.connect('bin/server/data/player.db'); c.execute('ATTACH ? AS w', ('bin/server/data/world.db',)); print(*c.execute('''SELECT pi.guid, pi.item_id, i.item_name, pi.quantity, pi.location, pi.pos_x, pi.pos_y, pi.pos_z, pi.current_durability, i.max_durability FROM player_items pi JOIN characters ch ON ch.id = pi.character_id JOIN w.items i ON i.id = pi.item_id WHERE ch.name = 'Wave2Test' ORDER BY pi.pos_z'''), *c.execute('''SELECT cs.spell_id, s.spell_name FROM character_spells cs JOIN characters ch ON ch.id = cs.character_id JOIN w.spells s ON s.id = cs.spell_id WHERE ch.name = 'Wave2Test' ORDER BY 2'''), *c.execute('''SELECT level, strength, vitality, dexterity, intelligence, magic, spirit, agility, unspent_stat_points, experience, hunger, cur_hp, cur_mp, cur_sp FROM characters WHERE name = 'Wave2Test' '''), sep=chr(10))"
+-- AND VERIFY IT. Expect 8 item rows (3 at location 1), the shield at 350 of 1000, the four spells,
+-- and level 8 / int 26 / unspent 5:
+--   Invoke-HbMysql -Schema hb_player -Query "SELECT pi.guid, pi.item_id, i.item_name, pi.quantity, pi.location, pi.pos_x, pi.pos_y, pi.pos_z, pi.current_durability, i.max_durability FROM player_items pi JOIN characters ch ON ch.id = pi.character_id JOIN hb_world.items i ON i.id = pi.item_id WHERE ch.name = 'Wave2Test' ORDER BY pi.pos_z; SELECT cs.spell_id, s.spell_name FROM character_spells cs JOIN characters ch ON ch.id = cs.character_id JOIN hb_world.spells s ON s.id = cs.spell_id WHERE ch.name = 'Wave2Test' ORDER BY 2; SELECT level, strength, vitality, dexterity, intelligence, magic, spirit, agility, unspent_stat_points, experience, hunger, cur_hp, cur_mp, cur_sp FROM characters WHERE name = 'Wave2Test'"
 
--- 1. The target, looked up by account AND character name (both columns are COLLATE NOCASE). A TEMP
---    table lives in the connection's temp database and dies with it; it never touches player.db.
-CREATE TEMP TABLE kit_target (
-	character_id INTEGER NOT NULL PRIMARY KEY,
-	account_id INTEGER NOT NULL
-) STRICT;
-INSERT INTO kit_target (character_id, account_id)
-	SELECT c.id, c.account_id
+START TRANSACTION;
+
+-- 1. The target, looked up by account AND character name (both columns are case-insensitive,
+--    utf8mb4_0900_as_ci). NULL when either is missing; the guard below refuses that.
+SET @kit_account_id = NULL;
+SET @kit_character_id = NULL;
+SELECT c.account_id, c.id
+	INTO @kit_account_id, @kit_character_id
 	FROM characters c
 	JOIN accounts a ON a.id = c.account_id
 	WHERE a.name = 'wave2test'
 	  AND c.name = 'Wave2Test';
 
 -- 2. Fail loudly when the character is missing: the CHECK's name is the error message, and nothing
---    in player.db has been written yet.
-CREATE TEMP TABLE kit_guard (
-	id INTEGER NOT NULL PRIMARY KEY,
+--    in hb_player has been written yet. A TEMPORARY table lives in this session only.
+CREATE TEMPORARY TABLE kit_guard (
+	id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
 	target_count INTEGER NOT NULL,
 	CONSTRAINT wave2test_character_missing_nothing_was_changed CHECK (target_count = 1)
-) STRICT;
-INSERT INTO kit_guard (id, target_count) SELECT 1, count(*) FROM kit_target;
+);
+INSERT INTO kit_guard (id, target_count) VALUES (1, IF(@kit_character_id IS NULL, 0, 1));
 
 -- 3. The kit, one row per bag slot in mint order (see THE KIT in the header).
-CREATE TEMP TABLE kit_items (
+CREATE TEMPORARY TABLE kit_items (
 	slot INTEGER NOT NULL PRIMARY KEY,
 	item_id INTEGER NOT NULL,
 	quantity INTEGER NOT NULL,
@@ -176,7 +167,7 @@ CREATE TEMP TABLE kit_items (
 	pos_y INTEGER NOT NULL,
 	pos_z INTEGER NOT NULL,
 	current_durability INTEGER NOT NULL
-) STRICT;
+);
 INSERT INTO kit_items (slot, item_id, quantity, location, pos_x, pos_y, pos_z, current_durability) VALUES
 	(0,  1,     1, 1, 125,  93, 1, 1000), -- dagger, wielded
 	(1,  2,     1, 1, 141,  93, 2,  350), -- wooden_shield, worn and worn down: Repair's work
@@ -187,97 +178,90 @@ INSERT INTO kit_items (slot, item_id, quantity, location, pos_x, pos_y, pos_z, c
 	(6, 10,    10, 0, 141, 109, 7,    0), -- slime_jelly x10, the sellable stack
 	(7, 12, 10000, 0, 157, 109, 8,    0); -- gold
 
--- The spell book, by name; each name resolved to world.db's spells(id). A name world.db does not hold
--- stays NULL, and the guard after it refuses the run by name.
-CREATE TEMP TABLE kit_spells (
-	spell_name TEXT NOT NULL PRIMARY KEY,
-	spell_id INTEGER
-) STRICT;
+-- The spell book, by name; each name resolved to hb_world's spells(id). A name hb_world does not hold
+-- stays NULL, and the guard after it refuses the run by name. The collation is spells.spell_name's, so
+-- the join compares like with like.
+CREATE TEMPORARY TABLE kit_spells (
+	spell_name VARCHAR(64) COLLATE utf8mb4_0900_bin NOT NULL PRIMARY KEY,
+	spell_id INTEGER NULL
+);
 INSERT INTO kit_spells (spell_name) VALUES
 	('heal'),
 	('stamina_recovery'),
 	('defense_shield'),
 	('recall');
-UPDATE kit_spells
-	SET spell_id = (SELECT s.id FROM w.spells s WHERE s.spell_name = kit_spells.spell_name);
+UPDATE kit_spells k
+	JOIN hb_world.spells s ON s.spell_name = k.spell_name
+	SET k.spell_id = s.id;
 
-CREATE TEMP TABLE kit_spell_guard (
+CREATE TEMPORARY TABLE kit_spell_guard (
 	id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
 	unresolved INTEGER NOT NULL,
 	CONSTRAINT kit_spell_missing_from_world_nothing_was_changed CHECK (unresolved = 0)
-) STRICT;
+);
 INSERT INTO kit_spell_guard (id, unresolved)
 	SELECT 1, count(*) FROM kit_spells WHERE spell_id IS NULL;
 
 -- 4. Drift, decided ONCE before anything is written: 0 when the character already holds exactly the
 --    kit, 1 otherwise. Kit rows differ pairwise by item_id, so "same count and every kit row matched"
---    is an exact one-to-one match.
-CREATE TEMP TABLE kit_drift (
-	id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
-	items_drifted INTEGER NOT NULL CHECK (items_drifted IN (0, 1)),
-	spells_drifted INTEGER NOT NULL CHECK (spells_drifted IN (0, 1))
-) STRICT;
-INSERT INTO kit_drift (id, items_drifted, spells_drifted)
-	SELECT 1,
-		CASE WHEN (SELECT count(*) FROM player_items pi WHERE pi.character_id = t.character_id)
-		            = (SELECT count(*) FROM kit_items)
-		      AND NOT EXISTS (
-		            SELECT 1 FROM kit_items k
-		            WHERE NOT EXISTS (
-		                SELECT 1 FROM player_items pi
-		                WHERE pi.character_id = t.character_id
-		                  AND pi.account_id = t.account_id
-		                  AND pi.item_id = k.item_id
-		                  AND pi.quantity = k.quantity
-		                  AND pi.location = k.location
-		                  AND pi.pos_x = k.pos_x
-		                  AND pi.pos_y = k.pos_y
-		                  AND pi.pos_z = k.pos_z
-		                  AND pi.current_durability IS k.current_durability
-		                  AND pi.usage_count = 0))
-		     THEN 0 ELSE 1 END,
-		CASE WHEN (SELECT count(*) FROM character_spells cs WHERE cs.character_id = t.character_id)
-		            = (SELECT count(*) FROM kit_spells)
-		      AND NOT EXISTS (
-		            SELECT 1 FROM kit_spells k
-		            WHERE NOT EXISTS (
-		                SELECT 1 FROM character_spells cs
-		                WHERE cs.character_id = t.character_id
-		                  AND cs.account_id = t.account_id
-		                  AND cs.spell_id = k.spell_id))
-		     THEN 0 ELSE 1 END
-	FROM kit_target t;
+--    is an exact one-to-one match. One statement per count: MySQL cannot open a TEMPORARY table twice
+--    in one statement.
+SET @kit_item_count = (SELECT count(*) FROM kit_items);
+SET @kit_held_items = (SELECT count(*) FROM player_items WHERE character_id = @kit_character_id);
+SET @kit_unmatched_items = (
+	SELECT count(*) FROM kit_items k
+	WHERE NOT EXISTS (
+		SELECT 1 FROM player_items pi
+		WHERE pi.character_id = @kit_character_id
+		  AND pi.account_id = @kit_account_id
+		  AND pi.item_id = k.item_id
+		  AND pi.quantity = k.quantity
+		  AND pi.location = k.location
+		  AND pi.pos_x = k.pos_x
+		  AND pi.pos_y = k.pos_y
+		  AND pi.pos_z = k.pos_z
+		  AND pi.current_durability <=> k.current_durability
+		  AND pi.usage_count = 0));
+SET @kit_items_drifted = IF(@kit_held_items = @kit_item_count AND @kit_unmatched_items = 0, 0, 1);
+
+SET @kit_spell_count = (SELECT count(*) FROM kit_spells);
+SET @kit_held_spells = (SELECT count(*) FROM character_spells WHERE character_id = @kit_character_id);
+SET @kit_unmatched_spells = (
+	SELECT count(*) FROM kit_spells k
+	WHERE NOT EXISTS (
+		SELECT 1 FROM character_spells cs
+		WHERE cs.character_id = @kit_character_id
+		  AND cs.account_id = @kit_account_id
+		  AND cs.spell_id = k.spell_id));
+SET @kit_spells_drifted = IF(@kit_held_spells = @kit_spell_count AND @kit_unmatched_spells = 0, 0, 1);
 
 -- 5. Items: on drift, clear the character's rows and re-mint the kit. Account storage
 --    (character_id NULL) is not the character's and is never matched here.
 DELETE FROM player_items
-	WHERE character_id = (SELECT character_id FROM kit_target)
-	  AND (SELECT items_drifted FROM kit_drift) = 1;
+	WHERE character_id = @kit_character_id
+	  AND @kit_items_drifted = 1;
 INSERT INTO player_items
 	(account_id, character_id, item_id, quantity, location, pos_x, pos_y, pos_z,
 	 current_durability, obtained_when, last_updated)
-	SELECT t.account_id, t.character_id, k.item_id, k.quantity, k.location, k.pos_x, k.pos_y, k.pos_z,
-	       k.current_durability,
-	       CAST(strftime('%s', 'now') AS INTEGER),
-	       CAST(strftime('%s', 'now') AS INTEGER)
-	FROM kit_target t
-	CROSS JOIN kit_items k
-	WHERE (SELECT items_drifted FROM kit_drift) = 1
+	SELECT @kit_account_id, @kit_character_id, k.item_id, k.quantity, k.location, k.pos_x, k.pos_y, k.pos_z,
+	       k.current_durability, UNIX_TIMESTAMP(), UNIX_TIMESTAMP()
+	FROM kit_items k
+	WHERE @kit_items_drifted = 1
 	ORDER BY k.slot;
 
 -- 6. Spells: the same rule on the spell book.
 DELETE FROM character_spells
-	WHERE character_id = (SELECT character_id FROM kit_target)
-	  AND (SELECT spells_drifted FROM kit_drift) = 1;
+	WHERE character_id = @kit_character_id
+	  AND @kit_spells_drifted = 1;
 INSERT INTO character_spells (account_id, character_id, spell_id)
-	SELECT t.account_id, t.character_id, k.spell_id
-	FROM kit_target t
-	CROSS JOIN kit_spells k
-	WHERE (SELECT spells_drifted FROM kit_drift) = 1
+	SELECT @kit_account_id, @kit_character_id, k.spell_id
+	FROM kit_spells k
+	WHERE @kit_spells_drifted = 1
 	ORDER BY k.spell_name;
 
 -- 7. The character: level 8, int 26, 5 unspent (the arithmetic is in THE STAT BLOCK), hunger 50 and
---    cur_hp 30 so the consumables show, full MP / SP. Written only when a column differs.
+--    cur_hp 30 so the consumables show, full MP / SP. Written only when a column differs; <=> is
+--    MySQL's NULL-safe equality.
 UPDATE characters
 	SET level = 8,
 	    experience = 0,
@@ -293,15 +277,15 @@ UPDATE characters
 	    cur_hp = 30,
 	    cur_mp = NULL,
 	    cur_sp = NULL
-	WHERE id = (SELECT character_id FROM kit_target)
-	  AND (level IS NOT 8 OR experience IS NOT 0
-	       OR strength IS NOT 16 OR vitality IS NOT 12 OR dexterity IS NOT 12 OR intelligence IS NOT 26
-	       OR magic IS NOT 10 OR spirit IS NOT 10 OR agility IS NOT 10 OR unspent_stat_points IS NOT 5
-	       OR hunger IS NOT 50 OR cur_hp IS NOT 30 OR cur_mp IS NOT NULL OR cur_sp IS NOT NULL);
+	WHERE id = @kit_character_id
+	  AND NOT (level <=> 8 AND experience <=> 0
+	           AND strength <=> 16 AND vitality <=> 12 AND dexterity <=> 12 AND intelligence <=> 26
+	           AND magic <=> 10 AND spirit <=> 10 AND agility <=> 10 AND unspent_stat_points <=> 5
+	           AND hunger <=> 50 AND cur_hp <=> 30 AND cur_mp <=> NULL AND cur_sp <=> NULL);
 
-DROP TABLE temp.kit_drift;
-DROP TABLE temp.kit_spell_guard;
-DROP TABLE temp.kit_spells;
-DROP TABLE temp.kit_items;
-DROP TABLE temp.kit_guard;
-DROP TABLE temp.kit_target;
+DROP TEMPORARY TABLE kit_spell_guard;
+DROP TEMPORARY TABLE kit_spells;
+DROP TEMPORARY TABLE kit_items;
+DROP TEMPORARY TABLE kit_guard;
+
+COMMIT;

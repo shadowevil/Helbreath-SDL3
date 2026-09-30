@@ -222,8 +222,9 @@ schema alone.
 
 World content is data, not a script's output: it rides in the data migrations in
 `stage/server/db/world/data/`, and `extract_world_seed.py` writes a new one from a live `hb_world`
-(`stage/server/db/world/data/README.md`). The `stage/server/db/dev/*_fixture.sql` files are still
-SQLite syntax and do not run on MySQL until P5 converts them.
+(`stage/server/db/world/data/README.md`). The hand-run dev fixtures `stage/server/db/dev/*_fixture.sql` are MySQL (P6, 2026-09-30): each is its
+own transaction, run with `Invoke-HbMysql -Schema hb_player -InputFile <file>`, and its header says what
+it needs and what it refuses.
 
 For anything in the client, the agent bridge is the only route - see `agent_bridge_playbook.md`. It can
 log in, walk, fight, read state, drive a drag, click a control BY NAME (`hb_widgets` /
@@ -259,8 +260,8 @@ Invoke-HbMysql -Query 'SELECT id, internal_name FROM maps ORDER BY id' -Schema '
 It runs `mysql.exe` (from `C:\Program Files\MySQL\MySQL Server 8.4\bin`, else `PATH`), takes the
 credentials from the json `database` block (or `HB_DB_USER` / `HB_DB_PASSWORD`), and passes the password
 through the child process's environment, never a command line. Anyone but the owner (PM or `sql`) issues
-read-only SELECTs. There are no `-wal` / `-shm` sidecars, no `sqlite3`, and no file to copy, so the
-stale-file reading is gone; a query on the wrong schema is not, so always name `-Schema`. Snapshots before
+read-only SELECTs. There is no file to copy; a query on the wrong schema is still possible, so always
+name `-Schema`. Snapshots before
 hand work are `src/tools/scripts/db_snapshot.ps1` (`mysqldump` into a `.claude/.backups` set).
 
 **What is in them.** `hb_world` holds the game's authored content (maps, creatures, items, spells, the
@@ -277,8 +278,9 @@ python src/tools/scripts/extract_world_seed.py --hash --mysql hb_world --config 
 the schema, start them, and they recreate it from the models; only `hb_world`'s rows matter and they come
 back from the seed. `--allow-destructive-schema` (DEV only) is the other route, for a model change that
 loses data: the world server applies it to `hb_world` and `hb_gamedata`, the login server to `hb_player`,
-and each first copies the schema to `<schema>__pd_<UTC>z`. The SQLite files under `bin/server/data/*.db`
-still sit on disk, unused, until P6 deletes them, and the json `databases` key is ignored with a warning.
+and each first copies the schema to `<schema>__pd_<UTC>z`. The SQLite files the switch retired are
+archived under `working/reference/historical/databases/` (P6, 2026-09-30); a json still carrying the old
+`databases` block loads and the block is ignored.
 
 **The servers embed the schema library** (`hb_schema`, `src/schema/`): the world server ensures `hb_world`
 and `hb_gamedata`, the login server `hb_player`, in the cold-start order world -> player -> gamedata with

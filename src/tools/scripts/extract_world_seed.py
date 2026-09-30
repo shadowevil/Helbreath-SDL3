@@ -1,58 +1,49 @@
-"""extract_world_seed.py - regenerate world.db's seed data migration from a live world.db.
+"""extract_world_seed.py - regenerate the world schema's seed data migration from a live MySQL schema.
 
-world.db is the one database of the three that ships CONTENT: creatures, spells, maps, items, the
-dialogue tree, the localization strings. gamedata.db is runtime state the world regenerates and
-player.db is user data, and neither is ever seeded. The SCHEMA is code now (src/shared/db/models/),
-so the only thing left for a migration to carry is the rows - and this writes them.
+The world schema (hb_world) is the one of the three that ships CONTENT: creatures, spells, maps, items,
+the dialogue tree, the localization strings. hb_gamedata is runtime state the world regenerates and
+hb_player is user data, and neither is ever seeded. The SCHEMA is code (src/schema/models/), so the
+only thing left for a migration to carry is the rows - and this writes them.
 
 WHY A SCRIPT RATHER THAN A HAND-WRITTEN FILE. There are fifty thousand of them. The seed is a
 DERIVED artifact of whatever the live world currently holds, so the way to change it is to change
-the live database and re-extract, not to hand-edit an INSERT.
+the live schema and re-extract, not to hand-edit an INSERT.
 
-    python src/tools/scripts/extract_world_seed.py --out stage/server/db/world/data/NNNN_<name>.sql
-    python src/tools/scripts/extract_world_seed.py --out <that same file> --replace
-    python src/tools/scripts/extract_world_seed.py --hash
-    python src/tools/scripts/extract_world_seed.py --hash-names
-    python src/tools/scripts/extract_world_seed.py --db <path> --out <path> --release 0.2.0-alpha
-    python src/tools/scripts/extract_world_seed.py --dialect mysql --out stage/server/db/world/data/NNNN_<name>.sql
-    python src/tools/scripts/extract_world_seed.py --hash --mysql <schema>
+    python src/tools/scripts/extract_world_seed.py --mysql hb_world --out stage/server/db/world/data/NNNN_<name>.sql
+    python src/tools/scripts/extract_world_seed.py --mysql hb_world --out <that same file> --replace
+    python src/tools/scripts/extract_world_seed.py --mysql hb_world --hash
+    python src/tools/scripts/extract_world_seed.py --mysql hb_world --hash-names
+    python src/tools/scripts/extract_world_seed.py --mysql <schema> --out <path> --release 0.2.0-alpha
 
-MYSQL (plan .claude/design/plans/mysql_transition.md sect. 5.3 and 5.7). Two additions, and the
-defaults are unchanged, so nothing that ran before behaves differently:
+READING (plan .claude/design/plans/mysql_transition.md sect. 5.3 and 5.7). --mysql <schema> is the
+source, and the only one (the SQLite reader went with P6): one pymysql session inside START
+TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY, so every table is the same moment. Rows are sorted
+here by primary key (text by its UTF-8 bytes, numbers by value), never by the server's collation, so
+the hash is the one every seed header has recorded since the first. Credentials:
+--mysql-user/--mysql-password, else HB_DB_USER/HB_DB_PASSWORD, else the "database" block of --config.
+An hb_verify_ schema's session runs sql_log_bin = 0.
 
-  * --mysql <schema>  read the content from a MySQL schema instead of --db: one pymysql session,
-                      START TRANSACTION WITH CONSISTENT SNAPSHOT, the SAME literal() and
-                      content_hash(). Rows are sorted here by primary key (text by its UTF-8 bytes,
-                      which is SQLite's BINARY order), never by the server's collation, so a MySQL
-                      copy of the content prints exactly the SQLite file's --hash. Credentials:
-                      --mysql-user/--mysql-password, else HB_DB_USER/HB_DB_PASSWORD, else the
-                      "database" block of --config. An hb_verify_ schema's session runs sql_log_bin = 0.
-  * --dialect mysql   write the MERGE form rather than delete-first, because a MySQL world is
-                      pointed at by real keys from player and gamedata (X1-X13), so emptying items
-                      or maps would fail or cascade: (1) gameobjects, referenced by nothing, is
-                      emptied; (2) every table is merged parents first with INSERT ... AS new ON
-                      DUPLICATE KEY UPDATE, a self-referencing table (aspects) in topological
-                      order; (3) the rows the seed no longer states are deleted children first
-                      (NOT IN the stated keys). Backtick identifiers; a backslash in a value is
-                      REFUSED rather than escaped, so the seed never depends on
-                      NO_BACKSLASH_ESCAPES; statements split under schemata's split_script(text,
-                      Dialect::mysql) rules (no DELIMITER, every ';' outside a literal ends one).
-                      The update list includes the primary key: a stated row that misses on its
-                      id but hits another row's unique name MOVES that row to the stated id (ON
-                      UPDATE NO ACTION makes it fail loudly if anything points at it) rather than
-                      silently overwriting it under its old id.
+WRITING: THE MERGE FORM. A world schema is pointed at by real keys from player and gamedata (X1-X13),
+so emptying items or maps would fail or cascade: (1) gameobjects, referenced by nothing, is emptied;
+(2) every table is merged parents first with INSERT ... AS new ON DUPLICATE KEY UPDATE, a
+self-referencing table (aspects) in topological order; (3) the rows the seed no longer states are
+deleted children first (NOT IN the stated keys). Backtick identifiers; a backslash in a value is
+REFUSED rather than escaped, so the seed never depends on NO_BACKSLASH_ESCAPES; statements split
+under schemata's split_script(text, Dialect::mysql) rules (no DELIMITER, every ';' outside a literal
+ends one). The update list includes the primary key: a stated row that misses on its id but hits
+another row's unique name MOVES that row to the stated id (ON UPDATE NO ACTION makes it fail loudly if
+anything points at it) rather than silently overwriting it under its old id.
 
 THE OUTPUT IS A BASELINE (stage/server/db/world/data/README.md). It carries a `-- baseline` header
-line and is written DELETE-FIRST: every content table is emptied, children first, and then refilled,
-parents first. So it states the whole of world.db's content, rows that were removed included, and
-database::open runs only the newest baseline and whatever follows it - the older seeds stay on
-disk as history and are never replayed.
+line and states the whole of the world's content, rows that were removed included; hb_schema runs
+only the newest baseline and whatever follows it - the older seeds stay on disk as history and are
+never replayed.
 
 APPEND-ONLY STILL APPLIES, AND IT BITES HERE. A migration that has run anywhere is frozen: schemata
-records a checksum of its statements and refuses one whose bytes have changed since, which is the
-only enforcement the rule has. So re-extracting over a seed that has already been applied does not
-quietly update anybody - it stops every database that ran it from opening. There is therefore NO
-default output file, and this script REFUSES to overwrite an existing one unless told to:
+records a hash of its bytes and refuses one that has changed since, which is the only enforcement the
+rule has. So re-extracting over a seed that has already been applied does not quietly update anybody
+- it stops every server that ran it from starting. There is therefore NO default output file, and
+this script REFUSES to overwrite an existing one unless told to:
 
   * --out <NNNN_*>  the file to write - the next unused number for a content refresh after the
                     previous seed has shipped.
@@ -61,17 +52,16 @@ default output file, and this script REFUSES to overwrite an existing one unless
                     (.claude/docs/team_workflow.md: tune on the live rows, write ONE migration at
                     the end).
 
-  * --hash          write nothing; print the CONTENT HASH of --db and exit. The hash is taken after
-                    the shape mapping below, over sorted column names, so an old-shape and a
-                    new-shape database holding the same content hash the same - which is how to
-                    confirm a live database has not changed since a seed was extracted from it (the
-                    seed's header records the hash it was written from). Since P1 that is the ID
-                    form: map references are integer ids.
+  * --hash          write nothing; print the CONTENT HASH of the schema and exit. The hash is taken
+                    after the shape mapping below, over sorted column names, so an old-shape and a
+                    new-shape schema holding the same content hash the same - which is how to confirm
+                    a live schema has not changed since a seed was extracted from it (the seed's
+                    header records the hash it was written from). Since P1 that is the ID form: map
+                    references are integer ids.
   * --hash-names    the same hash over the NAME form: every map reference that became an id
-                    (MAP_REFERENCES) is mapped back to its legacy name column and maps.internal_name.
-                    An old-shape, a carried and a new-shape database holding the same content all
-                    print the same value, and on an old-shape file it equals the pre-P1 --hash - so
-                    it is the round-trip proof of the int-key reshape (mysql_transition.md 5.7).
+                    (MAP_REFERENCES) is mapped back to its legacy name column and maps.internal_name,
+                    which equals the pre-P1 --hash of the same content - the round-trip proof of the
+                    int-key reshape (mysql_transition.md 5.7).
 
 THE SHAPE MAPPING. A seed is written in the shape of the CURRENT model (world_model.cpp), and the
 database it is extracted from may be older than that. Each table whose shape has moved has an
@@ -93,23 +83,16 @@ adapter here, and a new baseline extracted through it (README.md in the data dir
 
 FIVE PROPERTIES THE OUTPUT HAS TO HAVE, and each one is a bug if it lapses:
 
-  * COMPLETE. Delete-first, so the file alone decides what the tables hold.
+  * COMPLETE. Every stated row is merged and every unstated row deleted, so the file alone decides
+    what the tables hold.
   * BATCHED. schemata refuses "A; B" in one statement string, but one INSERT with a few hundred
     VALUES tuples is one statement, so 50,794 gameobjects need not be 50,794 strings.
-  * DETERMINISTIC. Every table is read ORDER BY its primary key, so re-extracting after a content
+  * DETERMINISTIC. Every table is sorted by its primary key, so re-extracting after a content
     change produces a diff you can read rather than a reshuffle.
-  * FK-SAFE. Foreign keys are enforced while it runs, and an immediate key is checked at the end of
-    each STATEMENT. So tables are emptied children first and filled parents first, and a table that
-    references ITSELF (aspects) must fit in one INSERT statement, whatever order its rows are in -
-    the script refuses one that does not.
-  * CONSISTENT. The source is copied with SQLite's backup API into memory first and every table is
-    read from that copy, so the seed is one moment of the database even if something writes to it
-    while this runs.
-
-READING THE DATABASE. Opened read-only through a file: URI so the -wal and -shm sidecars are
-honoured. A copied FILE, or immutable=1, silently returns stale data (.claude/docs/environment.md
-sect. 5); the backup API reads through the WAL like any other connection, which is why it is the
-copy this script takes.
+  * FK-SAFE. InnoDB checks a key per ROW, so tables are merged parents first and deleted children
+    first, and a self-referencing table's rows are ordered parents first (parents_first).
+  * CONSISTENT. One READ ONLY transaction with a consistent snapshot, so the seed is one moment of
+    the schema even if something writes to it while this runs.
 
 ENCODING. The file is written UTF-8 explicitly, because localization rows are prose and the seed is
 DATA rather than source - the ASCII-only rule governs this script's console output, which is
@@ -122,15 +105,10 @@ import io
 import json
 import os
 import re
-import sqlite3
 import sys
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
-DEFAULT_DB = os.path.join(REPO, "bin", "server", "data", "world.db")
 DEFAULT_CONFIG = os.path.join(REPO, "bin", "server", "worldserver.json")
-
-DIALECT_SQLITE = "sqlite"
-DIALECT_MYSQL = "mysql"
 
 # The verify prefix (plan sect. 7): a session on one of these runs with sql_log_bin = 0 (user Q7).
 VERIFY_SCHEMA_PREFIX = "hb_verify_"
@@ -138,10 +116,10 @@ VERIFY_SCHEMA_PREFIX = "hb_verify_"
 # Schemata's own bookkeeping tables, whatever the engine.
 SCHEMATA_TABLE_PREFIX = "__schemata_"
 
-# MySQL column types read back as each Python type; anything else stops the MySQL reader, because
-# literal() would render it differently from the SQLite value it stands for.
+# MySQL column types read back as each Python type; anything else stops the reader, because
+# literal() would render it differently from the value every recorded hash was taken over.
 MYSQL_INTEGER_TYPES = {"tinyint", "smallint", "mediumint", "int", "bigint"}
-# DOUBLE only: a single-precision FLOAT reads back as a different number than SQLite's binary64 REAL.
+# DOUBLE only: a single-precision FLOAT reads back as a different number than the binary64 the hash renders.
 MYSQL_REAL_TYPES = {"double"}
 
 # The DEV server (plan sect. 6) when neither a flag nor --config names one.
@@ -159,14 +137,12 @@ MYSQL_TEXT_TYPES = {"char", "varchar", "tinytext", "text", "mediumtext", "longte
 MYSQL_BLOB_TYPES = {"binary", "varbinary", "tinyblob", "blob", "mediumblob", "longblob"}
 
 # Rows per INSERT statement. High enough that fifty thousand rows are a few hundred statements
-# rather than fifty thousand, low enough that no single statement is megabytes of text and that
-# SQLITE_MAX_COMPOUND_SELECT (500 by default, and the ceiling on a multi-row VALUES list) is not
-# approached.
+# rather than fifty thousand, low enough that no single statement is megabytes of text.
 ROWS_PER_STATEMENT = 250
 
-# PARENTS BEFORE CHILDREN - the fill order; the delete order is its reverse. Foreign keys are on, so
+# PARENTS BEFORE CHILDREN - the merge order; the delete order is its reverse. Foreign keys are on, so
 # a child row inserted before its parent is refused. This order is the topological one for
-# world.db's keys; a new table goes after everything it references. Tables NOT listed here are
+# the world schema's keys; a new table goes after everything it references. Tables NOT listed here are
 # extracted afterwards in name order, with a warning - that is how a table added to the schema and
 # forgotten here shows up.
 TABLE_ORDER = [
@@ -200,12 +176,11 @@ TABLE_ORDER = [
     "spell_shop_spells",
 ]
 
-# Bookkeeping about THIS DATABASE, never content: the migration history, and the cache of migration
-# file bytes database::open last accepted. Seeding either into another database would claim
-# migrations that never ran there.
-EXCLUDED = {"schema_migrations", "data_migration_checksums", "sqlite_sequence", "database_environment"}
+# Bookkeeping about THIS SCHEMA, never content: the legacy migration history and the environment
+# stamp. Seeding either into another schema would claim history or a channel it does not have.
+EXCLUDED = {"schema_migrations", "database_environment"}
 
-# The header line database::open recognises (src/shared/db/database.h, baseline_marker).
+# The header line hb_schema recognises (src/schema/data_migrations.h, baseline_marker).
 BASELINE_MARKER = "-- baseline"
 
 # offering_kind (src/shared/game/dialogue.h) -> the typed column its reference moved to.
@@ -247,15 +222,6 @@ def sql_release():
     major, minor, patch, maturity = match.groups()
     suffix = "" if maturity == "stable" else "-" + maturity
     return "%s.%s.%s%s" % (major, minor, patch, suffix)
-
-
-def read_only_uri(path):
-    escaped = os.path.abspath(path).replace("\\", "/").replace("?", "%3f").replace("#", "%23")
-    return "file:" + escaped + "?mode=ro"
-
-
-def quote_identifier(name):
-    return '"' + name.replace('"', '""') + '"'
 
 
 def literal(value):
@@ -383,7 +349,7 @@ def adapt_map_references(source, table, columns, rows):
         has_name = name_column in columns
         has_id = id_column in columns
         if not has_name and not has_id:
-            sys.exit("%s holds neither %s nor %s - not a world.db this script knows" % (table, name_column, id_column))
+            sys.exit("%s holds neither %s nor %s - not a world schema this script knows" % (table, name_column, id_column))
         if source.form == FORM_ID:
             if has_name and has_id:
                 sys.exit("%s holds both %s and %s - carried but not rebuilt (half-migrated), refusing; "
@@ -445,63 +411,11 @@ ADAPTERS = {
 }
 
 
-def primary_key_columns(connection, table):
-    rows = connection.execute('PRAGMA table_info("%s")' % table).fetchall()
-    keyed = [r for r in rows if r["pk"]]
-    keyed.sort(key=lambda r: r["pk"])
-    if keyed:
-        return [r["name"] for r in keyed]
-    return [r["name"] for r in rows]
-
-
-def read_table(source, table):
-    """(columns, rows) in source.form's shape, ordered by primary key."""
-    connection = source.connection
-    columns = [r["name"] for r in connection.execute('PRAGMA table_info("%s")' % table).fetchall()]
-    keys = primary_key_columns(connection, table)
-    order = ", ".join(quote_identifier(c) for c in keys)
-    rows = connection.execute(
-        'SELECT %s FROM "%s" ORDER BY %s'
-        % (", ".join(quote_identifier(c) for c in columns), table, order)
-    ).fetchall()
-    rows = [tuple(r) for r in rows]
-    return adapt(source, table, columns, rows)
-
-
 def adapt(source, table, columns, rows):
     adapter = ADAPTERS.get(table)
     if adapter:
         columns, rows = adapter(source, table, columns, rows)
     return columns, rows
-
-
-def sqlite_maps(connection):
-    return lambda: connection.execute("SELECT id, internal_name FROM maps").fetchall()
-
-
-def collect_tables(connection, form):
-    """[(table, columns, rows)] in fill order, read in `form`. The connection needs
-    row_factory = sqlite3.Row; it may be a snapshot or a connection inside a transaction."""
-    source = shape_source(sqlite_maps(connection), form, connection)
-    return [(table,) + read_table(source, table) for table in ordered_tables(connection)]
-
-
-def sqlite_self_references(connection, table):
-    """[(column, referenced column)] for every key the table points at itself with."""
-    return [(key["from"], key["to"])
-            for key in connection.execute('PRAGMA foreign_key_list("%s")' % table).fetchall()
-            if key["table"] == table]
-
-
-def sqlite_primary_keys(connection, tables):
-    return {table: primary_key_columns(connection, table) for table, _c, _r in tables}
-
-
-def sqlite_inbound_references(connection, table):
-    """Every table of this database with a key that points at `table` (itself excluded)."""
-    return sorted({other for other in ordered_tables(connection, quiet=True) if other != table and any(
-        key["table"] == table
-        for key in connection.execute('PRAGMA foreign_key_list("%s")' % other).fetchall())})
 
 
 def mysql_credentials(args):
@@ -524,7 +438,7 @@ def mysql_credentials(args):
 
 
 def mysql_value(value, data_type, table, column):
-    """A MySQL value as the Python value SQLite returns for the same content, or a refusal."""
+    """A MySQL value as the Python value the content hash renders, or a refusal."""
     if value is None:
         return None
     if data_type in MYSQL_INTEGER_TYPES and isinstance(value, int):
@@ -535,12 +449,12 @@ def mysql_value(value, data_type, table, column):
         return value.decode("utf-8") if isinstance(value, (bytes, bytearray)) else value
     if data_type in MYSQL_BLOB_TYPES:
         return bytes(value)
-    sys.exit("%s.%s is MySQL %s (%s) - no SQLite counterpart this reader can hash the same"
+    sys.exit("%s.%s is MySQL %s (%s) - a type this reader cannot hash the same as every recorded seed"
              % (table, column, data_type, type(value).__name__))
 
 
 def binary_order_key(value):
-    """SQLite's BINARY order: text compares by its UTF-8 bytes, numbers by value."""
+    """Byte order: text compares by its UTF-8 bytes, numbers by value - the order every recorded hash used."""
     return value.encode("utf-8") if isinstance(value, str) else value
 
 
@@ -644,27 +558,6 @@ def content_hash(tables):
     return digest.hexdigest()
 
 
-def snapshot(path):
-    """One consistent in-memory copy of the database, taken through the backup API."""
-    source = sqlite3.connect(read_only_uri(path), uri=True)
-    memory = sqlite3.connect(":memory:")
-    source.backup(memory)
-    source.close()
-    memory.row_factory = sqlite3.Row
-    return memory
-
-
-def ordered_tables(connection, quiet=False):
-    present = [
-        r[0]
-        for r in connection.execute(
-            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' "
-            "AND name NOT LIKE '__schemata_%' ORDER BY name"
-        ).fetchall()
-    ]
-    return order_present([t for t in present if t not in EXCLUDED], quiet)
-
-
 def order_present(present, quiet=False):
     """The content tables present, in TABLE_ORDER (fill order), unknown ones appended with a warning."""
     ordered = [t for t in TABLE_ORDER if t in present]
@@ -678,51 +571,6 @@ def order_present(present, quiet=False):
                   % table)
     ordered.extend(missing)
     return ordered
-
-
-def write_seed(out_path, release, digest, name_digest, tables, self_referencing):
-    with open(out_path, "w", encoding="utf-8", newline="\n") as out:
-        out.write("-- release: %s\n" % release)
-        out.write("%s\n" % BASELINE_MARKER)
-        out.write("-- content sha256: %s\n" % digest)
-        out.write("-- content sha256 (name form): %s\n" % name_digest)
-        out.write("-- world.db seed: every row of the authored content, extracted from the live\n")
-        out.write("-- database by src/tools/scripts/extract_world_seed.py. DO NOT HAND-EDIT - change\n")
-        out.write("-- the live database and re-extract into a NEW file, or the next extraction\n")
-        out.write("-- reverts the edit.\n")
-        out.write("--\n")
-        out.write("-- A BASELINE: it states the whole of the content, so database::open runs it and\n")
-        out.write("-- what follows it, and never the older data migrations beside it. DELETE-FIRST:\n")
-        out.write("-- every content table is emptied, children first, and refilled, parents first.\n")
-        out.write("-- The ids are written out, so every id another database points at survives.\n")
-        out.write("--\n")
-        out.write("-- The schema itself is NOT here. It is code (src/shared/db/models/world_model.cpp)\n")
-        out.write("-- and schemata builds it before this runs, so this file carries rows and nothing\n")
-        out.write("-- else. The content hash is extract_world_seed.py --hash of the database it was\n")
-        out.write("-- taken from; the name form is --hash-names, the same content with every map\n")
-        out.write("-- id mapped back to its name (the P1 int-key round-trip proof).\n\n")
-
-        out.write("-- 1. empty every content table, children first\n")
-        for table, _columns, _rows in reversed(tables):
-            out.write("DELETE FROM %s;\n" % quote_identifier(table))
-        out.write("\n-- 2. refill, parents first\n\n")
-
-        for table, columns, rows in tables:
-            out.write("-- %s: %d row(s)\n" % (table, len(rows)))
-            if not rows:
-                out.write("\n")
-                continue
-            if table in self_referencing and len(rows) > ROWS_PER_STATEMENT:
-                sys.exit("%s references itself and has %d rows - more than one INSERT statement, "
-                         "so a child could be checked before its parent exists" % (table, len(rows)))
-            column_list = ", ".join(quote_identifier(c) for c in columns)
-            for start in range(0, len(rows), ROWS_PER_STATEMENT):
-                batch = rows[start:start + ROWS_PER_STATEMENT]
-                out.write("INSERT INTO %s (%s) VALUES\n" % (quote_identifier(table), column_list))
-                tuples = ["\t(%s)" % ", ".join(literal(v) for v in r) for r in batch]
-                out.write(",\n".join(tuples))
-                out.write(";\n")
-            out.write("\n")
 
 
 def row_key(row, key_positions):
@@ -864,10 +712,9 @@ def write_merge_seed(out_path, release, digest, name_digest, tables, primary_key
 
 
 def main():
-    parser = argparse.ArgumentParser(description="regenerate world.db's seed data migration")
-    parser.add_argument("--db", default=DEFAULT_DB, help="world.db to extract from")
-    parser.add_argument("--mysql", default=None, metavar="SCHEMA",
-                        help="read the content from this MySQL schema instead of --db")
+    parser = argparse.ArgumentParser(description="regenerate the world schema's seed data migration")
+    parser.add_argument("--mysql", required=True, metavar="SCHEMA",
+                        help="the MySQL schema to read the content from, e.g. hb_world")
     parser.add_argument("--mysql-host", default=None)
     parser.add_argument("--mysql-port", default=None, type=int)
     parser.add_argument("--mysql-user", default=None)
@@ -875,8 +722,6 @@ def main():
                         help="prefer HB_DB_PASSWORD or --config; a flag shows in the process list")
     parser.add_argument("--config", default=DEFAULT_CONFIG,
                         help="json whose \"database\" block supplies host/port/user/password")
-    parser.add_argument("--dialect", choices=[DIALECT_SQLITE, DIALECT_MYSQL], default=DIALECT_SQLITE,
-                        help="the seed's SQL: sqlite (delete-first, the default) or mysql (merge form)")
     parser.add_argument("--out", default=None, help="migration file to write (required unless --hash)")
     parser.add_argument(
         "--release",
@@ -901,8 +746,6 @@ def main():
     )
     args = parser.parse_args()
 
-    if not args.mysql and not os.path.exists(args.db):
-        sys.exit("no world.db at %s" % args.db)
     hash_only = args.hash or args.hash_names
     if not hash_only:
         if not args.out:
@@ -919,36 +762,22 @@ def main():
                 % args.out
             )
 
-    if args.mysql:
-        source = mysql_source(mysql_credentials(args), args.mysql)
-        label = "mysql %s" % args.mysql
-        collect = source.collect
-        self_references_of = source.self_references
-        inbound_of = source.inbound_references
-        keys_of = source.primary_keys
-        close = source.close
-    else:
-        connection = snapshot(args.db)
-        label = args.db
-        collect = lambda form: collect_tables(connection, form)
-        self_references_of = lambda table: sqlite_self_references(connection, table)
-        inbound_of = lambda table: sqlite_inbound_references(connection, table)
-        keys_of = lambda tables: sqlite_primary_keys(connection, tables)
-        close = connection.close
+    source = mysql_source(mysql_credentials(args), args.mysql)
+    label = "mysql %s" % args.mysql
 
     if args.hash_names:
-        tables = collect(FORM_NAME)
-        close()
+        tables = source.collect(FORM_NAME)
+        source.close()
         report(tables, "content sha256 (name form)", label)
         return
 
-    tables = collect(FORM_ID)
-    self_references = {table: self_references_of(table) for table, _c, _r in tables}
+    tables = source.collect(FORM_ID)
+    self_references = {table: source.self_references(table) for table, _c, _r in tables}
     self_references = {table: refs for table, refs in self_references.items() if refs}
-    primary_keys = keys_of(tables)
-    inbound = {table: inbound_of(table) for table in MERGE_DELETE_FIRST}
-    name_digest = None if args.hash else content_hash(collect(FORM_NAME))
-    close()
+    primary_keys = source.primary_keys(tables)
+    inbound = {table: source.inbound_references(table) for table in MERGE_DELETE_FIRST}
+    name_digest = None if args.hash else content_hash(source.collect(FORM_NAME))
+    source.close()
 
     digest = report(tables, "content sha256", label)
     if args.hash:
@@ -957,17 +786,12 @@ def main():
 
     release = args.release if args.release else sql_release()
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
-    if args.dialect == DIALECT_MYSQL:
-        for table, referrers in inbound.items():
-            if referrers:
-                sys.exit("%s is emptied whole by the merge form, but %s point at it - it has to be "
-                         "merged instead (drop it from MERGE_DELETE_FIRST)" % (table, ", ".join(referrers)))
-        statements = write_merge_seed(args.out, release, digest, name_digest, tables, primary_keys,
-                                      self_references)
-        print("%d statement(s), %d bytes -> %s" % (statements, os.path.getsize(args.out), args.out))
-        return
-    write_seed(args.out, release, digest, name_digest, tables, set(self_references))
-    print("%d bytes -> %s" % (os.path.getsize(args.out), args.out))
+    for table, referrers in inbound.items():
+        if referrers:
+            sys.exit("%s is emptied whole by the merge form, but %s point at it - it has to be "
+                     "merged instead (drop it from MERGE_DELETE_FIRST)" % (table, ", ".join(referrers)))
+    statements = write_merge_seed(args.out, release, digest, name_digest, tables, primary_keys, self_references)
+    print("%d statement(s), %d bytes -> %s" % (statements, os.path.getsize(args.out), args.out))
 
 
 def report(tables, label, db_path):

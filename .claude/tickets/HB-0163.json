@@ -1,7 +1,7 @@
 {
   "id": "HB-0163",
   "summary": "Per-screen state is rebuilt on every map entry (hitmask, glow bake, data files, sheet scan)",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "client",
   "created": "2026-09-30T12:47:20Z",
-  "updated": "2026-09-30T12:47:20Z",
+  "updated": "2026-09-30T15:05:13Z",
   "links": {
     "commits": [],
     "files": [],
@@ -20,5 +20,5 @@
       "HB-0156"
     ]
   },
-  "body": "State that could be built once per session is rebuilt every time the in-game screen is built:\n\n| item | Debug | Release | status |\n|---|---|---|---|\n| Hitmask rebuild after spawn (lives on the screen, not the session) | 57-78 ms | ~8 ms | replica |\n| Glow bake after spawn | 24-26 ms | 10 ms | replica |\n| Screen constructor re-parses `spells.json` and `statuses.json` | ~55 ms | ~2-5 ms | Debug measured, Release estimate |\n| Sheet directory scan re-sorts ~3,600 archive entries several times | - | - | seen in profile |\n| Portrait | ~4 ms | - | measured |\n\nThe data-file saving only shows once HB-0156 lands, because today it runs inside the fade.\n\n**Done when:** each item is cached for the session, with before and after numbers.\n\nInvestigation 2026-09-30 (client agent, no code changed). Report: `working/.claude-working/client/map_entry_investigation.md`. Replica = a scratch copy of the client's load path built with the client's own Debug/Release flags, pinned to performance cores; its Debug numbers match the real client within 5-7% on atlas and minimap over 77 maps.\n"
+  "body": "State that could be built once per session is rebuilt every time the in-game screen is built:\n\n| item | Debug | Release | status |\n|---|---|---|---|\n| Hitmask rebuild after spawn (lives on the screen, not the session) | 57-78 ms | ~8 ms | replica |\n| Glow bake after spawn | 24-26 ms | 10 ms | replica |\n| Screen constructor re-parses `spells.json` and `statuses.json` | ~55 ms | ~2-5 ms | Debug measured, Release estimate |\n| Sheet directory scan re-sorts ~3,600 archive entries several times | - | - | seen in profile |\n| Portrait | ~4 ms | - | measured |\n\nThe data-file saving only shows once HB-0156 lands, because today it runs inside the fade.\n\n**Done when:** each item is cached for the session, with before and after numbers.\n\nInvestigation 2026-09-30 (client agent, no code changed). Report: `working/.claude-working/client/map_entry_investigation.md`. Replica = a scratch copy of the client's load path built with the client's own Debug/Release flags, pinned to performance cores; its Debug numbers match the real client within 5-7% on atlas and minimap over 77 maps.\n\n## Results 2026-09-30 (client agent, awaiting PM build and test)\n\n**What changed**\n- A session-lived `world_assets` (`src/client/world_assets.h`), owned by `helbreath_game` and reached through `screen_context::world`, now builds each item once per session:\n  - the entity hitmask;\n  - the glow bakes (soft glow, channel strip, beam ladder, cone masks);\n  - the parsed `spells.json` catalog and `statuses.json`;\n  - the status icon sheet;\n  - the portrait compositor.\n- `in_game_screen` holds references into it.\n- `asset_archives` builds a merged, sorted directory index once. `load_group_slots`, `load_split_group_slots` and `contains_group` now binary-search it instead of re-sorting `archive::entries()` on every call.\n\n**Measured, Debug**\n- The world reply median went from ~183 to ~117 ms, because the screen constructor no longer parses JSON before it connects.\n- \"map read + sheet directory\" went from ~11.9 to 3.7-5.5 ms.\n- The revisit median went from 569 to 443 ms, and the first-entry median from 1312 to 1098 ms.\n\n**Release**\n- The tile directory takes 0.23-0.36 ms (replica).\n- Hitmask ~8 ms, glow ~10 ms and JSON ~2-5 ms are paid once per session instead of on every entry (derived from the investigation's replica).\n\nThe whole-entry before/after table, per step, is in HB-0153.\n\n## Verification 2026-09-30 (test agent)\n\nRevisit times are flat across the maps once a session has built the per-session assets: 182-185 ms Start -> first confirmed move on `default`, `wrhus_2f` and `aresdend1` in all three rounds (HB-0153 table). `default` is the slowest of the three ordinary maps only when it is the session's first entry (271 ms in round 1, 197-207 ms when another map came first), which fits the once-per-session build. Screenshots of `default` first entry and revisit are pixel-identical. Not measured separately: the hitmask, glow bake and JSON parse times themselves.\n\n## Closed 2026-09-30 (PM)\n\nVerified by the whole-entry numbers: revisit 182.5 ms median against 270 ms, the floor being the fade plus two frames. Per-item before numbers are in the investigation above; after the change each item is built once per session in world_assets.\n"
 }

@@ -61,6 +61,8 @@ Messages are a working channel, never a record: anything that must survive the t
 - The MCP agent bridge is the ONLY client testing surface. Do not add capture flags, env hooks,
   scripted specs or standalone dev screens; hang new capability off the bridge, wrapped in
   `DEF_CLAUDE_TESTING`.
+- Drive the client through the tracked flows (`src/tools/agent_mcp/hb_driver`, CLI `hb_flow.py`;
+  playbook sect. 2b), never a scratch driver script.
 - **Never blanket-kill `client.exe`** - a running one may be the user testing. Stop only PIDs you
   launched. One `.hba` open at a time in the Workbench; close it with the `quit` tool.
 - ASCII only, tabs, Allman braces, `std::unique_ptr` only, all output through `hb::log`.

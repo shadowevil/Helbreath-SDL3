@@ -32,7 +32,7 @@ namespace hb::client
 		// directory only: each sheet's pixels decode on its first decoded() call
 	}
 
-	void tile_sheet_set::report_late_decode(std::size_t sprite_index, const sprite_sheet_slot& slot) const
+	void report_late_tile_decode(std::string_view group, std::size_t sprite_index, const sprite_sheet_slot& slot)
 	{
 		if (tile_sheet_load_scope::active())
 		{
@@ -40,15 +40,15 @@ namespace hb::client
 		}
 		// a decode inside a frame is a hitch: report it, sized from the slot geometry before any read
 		const std::int64_t kilobytes = static_cast<std::int64_t>(slot.width) * slot.height * rgba_bytes_per_pixel /
-		                               bytes_per_kilobyte;
+		                               late_decode_bytes_per_kilobyte;
 		hb::log::warning("tile sheet {} of '{}' is being decoded outside a map load ({} KB read inside a "
 		                 "frame) - load cost has moved into gameplay",
-		                 sprite_index, m_base_prefix, kilobytes);
+		                 sprite_index, group, kilobytes);
 #ifdef DEF_CLAUDE_TESTING
 		// a typed journal event too, so an agent waits on this fault rather than matching log text
 		journal_record(journal_channel::client_warnings, "sheet_decode_late", [&](journal_fields& fields)
 		{
-			fields.add("group", m_base_prefix).add("sheet", sprite_index).add("kilobytes", kilobytes);
+			fields.add("group", group).add("sheet", sprite_index).add("kilobytes", kilobytes);
 		});
 #endif
 	}
@@ -77,7 +77,7 @@ namespace hb::client
 			sheet.failed = true;
 			return nullptr;
 		}
-		report_late_decode(sprite_index, source);
+		report_late_tile_decode(m_base_prefix, sprite_index, source);
 
 		try
 		{

@@ -68,6 +68,12 @@ namespace hb::shared::net
 			return m_socket.wait_ready(has_pending_outbound(), wake, timeout);
 		}
 
+		// Adds this connection to a wait: readable data, or send space while flushed bytes are still queued.
+		void watch(socket_wait_set& waiting) const
+		{
+			waiting.add(m_socket, has_pending_outbound());
+		}
+
 		void close();
 
 	private:

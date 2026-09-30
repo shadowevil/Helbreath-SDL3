@@ -129,6 +129,10 @@ This is the whole job, so it is spelled out.
 - **The MCP bridge** (`mcp__helbreath-client__hb_*`) - drives a running DEBUG client. Only answers
   while one is up, and accepts **one connection at a time**. The playbook has a raw-socket fallback
   for when the tools were not loaded at session start.
+- **`hb_driver` / `hb_flow.py`** (`src/tools/agent_mcp/`) - the tracked flows for launch, mute, account,
+  login, characters, enter, switch, move, entry timing, and the guarded position write (playbook sect. 2b).
+  Use them instead of a scratch `drv.py`. A gap in them is a harness finding, not a reason to fork a
+  private copy.
 - **The verify scripts** (`src/tools/scripts/`), each standing up throwaway MySQL schemas
   (`hb_verify_<tag>_<UTC stamp>_<kind>`, created and dropped by the run, swept after 24 hours) and
   exiting non-zero on failure: `db_migrate_verify.ps1`, `world_boot_verify.ps1`,
@@ -140,8 +144,8 @@ This is the whole job, so it is spelled out.
   there is - do it before anything elaborate.
 - **The server databases** (MySQL, 2026-09-29): schemas `hb_world`, `hb_player`, `hb_gamedata` on
   `127.0.0.1:3306`. Dot-source `src/tools/scripts/db_schemas.ps1` and run
-  `Invoke-HbMysql -Query "SELECT ..." -Schema hb_player` - read-only SELECTs only. The old
-  `bin/server/data/*.db` files are unused.
+  `Invoke-HbMysql -Query "SELECT ..." -Schema hb_player` - read-only SELECTs only. SQLite is gone
+  (P6, 2026-09-30); there are no `.db` files.
 
 # Traps that have already produced wrong conclusions
 
@@ -197,7 +201,8 @@ This is the whole job, so it is spelled out.
   the test agent may `UPDATE hb_player.character_position` (map_id, x, y, direction) for ITS OWN throwaway test
   character only, with a `db_snapshot.ps1 save` of `hb_player` first, the character logged out AND its logout save
   landed (re-read the row before writing), and the write re-read afterwards. No other table, no other character,
-  no INSERT/DELETE.
+  no INSERT/DELETE. `player_db.write_position` (`hb_driver`) enforces every one of these conditions; use it
+  rather than a hand `UPDATE`.
 - A practice `dummy` at about tile **(136,33)** near the town spawn, attackable. The town map (`default`)
   also has ~120 aggressive slimes, which kill a level 1 character in about 50 s.
 - **Peace stance deals ZERO damage** and plays a bow motion; only combat stance lands hits. Toggle

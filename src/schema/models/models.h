@@ -29,9 +29,9 @@ namespace hb::shared::schema::models
 	// schemata::read_column, which takes the type the MODEL declares. A column missing from the model is therefore a column that cannot be
 	// read correctly - which is the right pressure, since the model is meant to BE the schema.
 
-	// The one collation these schemas name. Declared as an alias because collation names do not
-	// correspond across engines; `NOCASE` is what SQLite calls it.
+	// The case-insensitive collation these schemas name, as a model alias; declare_collations() maps it.
 	inline constexpr std::string_view nocase_collation = "nocase";
+	inline constexpr std::string_view mysql_nocase_collation = "utf8mb4_0900_as_ci";
 
 	// Key text sizes no wire constant gives (C2a, plan sect. 2.1); measured maxima with room to spare.
 	// spells.spell_name, every internal_name, archetype_presets.code (longest today: 25).
@@ -53,23 +53,18 @@ namespace hb::shared::schema::models
 	// 0, -1 or '' standing in for it. A 0 or -1 that names a real state (items.effect_id = 0 "no
 	// effect", creature_spawns.facing = -1 "random") is a value, not a sentinel, and stays NOT NULL.
 	//
-	// EVERY TABLE IS STRICT (user decision, 2026-09-16), and the builder makes that the default rather
-	// than something a table remembers to ask for: a STRICT table refuses a value of the wrong storage
-	// class from ANY writer - a fixture, a hand-typed UPDATE, a script - where an ordinary SQLite table
-	// would keep 'abc' in an INTEGER column and hand it back later as a silent 0.
-	//
 	// THE BINDING SCHEMA STANDARDS (user, 2026-09-16; `.claude/agents/sql.md`, Binding rules):
 	//   1. Every table has a primary key.
-	//   2. No key column is ever NULL, whatever SQLite allows - every primary-key column, and every
-	//      column named by unique() or unique_index().
+	//   2. No key column is ever NULL - every primary-key column, and every column named by unique() or
+	//      unique_index().
 	//   3. Every foreign-key column is indexed: it is the leftmost column of some index, of a unique
 	//      key, or of the primary key.
 	//   4. Every on/off flag carries flag() - CHECK (<column> IN (0, 1)).
 	//   5. Every stored timestamp is INTEGER Unix seconds; a duration carries its unit in its name.
 	// Schemata's Model::validate() already refuses a table with no primary key and a nullable
 	// primary-key column, which covers (1) and the primary-key half of (2); not duplicated here. It does
-	// NOT refuse a nullable UNIQUE column, since that is legal SQL in general - SQLite lets any number of
-	// NULLs past a UNIQUE constraint - so the unique-key half of (2) is this project's own rule, and so is
+	// NOT refuse a nullable UNIQUE column, since that is legal SQL in general - a MySQL UNIQUE index lets
+	// any number of NULLs past it - so the unique-key half of (2) is this project's own rule, and so is
 	// (3). table_builder::take() checks both. (4) and (5) are about what a column MEANS, which no builder
 	// can see; they are held by review.
 	class table_builder
@@ -78,12 +73,11 @@ namespace hb::shared::schema::models
 		explicit table_builder(std::string name)
 		{
 			m_table.name = std::move(name);
-			m_table.strict = true;
 		}
 
 		// -- column declaration. Each appends a column and makes it the one the modifiers below act on.
 
-		// Every integer column is a SIGNED 64-bit integer, which is what SQLite stores. A column that
+		// Every integer column is a SIGNED 64-bit integer (BIGINT). A column that
 		// refuses negatives says so with check("<column> >= 0") - the same clause its CREATE TABLE
 		// carries - rather than by being declared unsigned.
 		table_builder& integer(std::string name)
@@ -134,15 +128,8 @@ namespace hb::shared::schema::models
 			return *this;
 		}
 
-		// A single-column UNIQUE.
-		//
-		// The legacy chain wrote every UNIQUE INSIDE a CREATE TABLE, which SQLite backs with an automatic
-		// index (sqlite_autoindex_<table>_N) that cannot be dropped while the constraint stands. schemata
-		// matches a model's uniqueness against that index by its columns, so a table that still has one
-		// keeps it until something rebuilds the table. A table BUILT or REBUILT from this model - every
-		// table since the 2026-09-16 STRICT pass - carries the same guarantee as a separate
-		// `CREATE UNIQUE INDEX UX_<table>_<column>` instead: equal enforcement, and the collation the index
-		// compares under is the column's own, so a NOCASE column stays case-insensitively unique either way.
+		// A single-column UNIQUE, built as the unique index UX_<table>_<column>. The index compares under
+		// the column's own collation, so a nocase() column is unique case-insensitively.
 		table_builder& unique()
 		{
 			last().unique = true;
@@ -152,11 +139,8 @@ namespace hb::shared::schema::models
 		// A CHECK on this column, as raw SQL: the expression alone, without the CHECK keyword or its
 		// parentheses - "ordinal >= 1", never "CHECK (ordinal >= 1)".
 		//
-		// COPIED FROM THE STORED CREATE TABLE, NOT FROM THE MIGRATION FILES. A file's CREATE TABLE may
-		// belong to a table that was rebuilt since, and a guard table's CHECK is an assertion that never
-		// reached a real table; `sqlite_master` is what the database actually enforces. schemata
-		// compares the expression on its normalised tokens, so spacing, quoting and keyword case do not
-		// have to match the stored text - only the rule does.
+		// schemata compares the expression on its normalised tokens, so spacing, quoting and keyword case
+		// do not have to match the text the server stores - only the rule does.
 		//
 		// `.check()` holds ONE expression per column. Two rules on the same column may be AND-joined
 		// into that one expression, or split into a column check here plus a table_check() below - since
@@ -170,21 +154,8 @@ namespace hb::shared::schema::models
 		// in one of those shapes has to be declared in that same shape.
 		// None does today: every column in the three databases carries at most one CHECK clause.
 		//
-		// `<column> >= 0` on an integer is ALSO how schemata spells an unsigned column on SQLite, and
-		// its reader, having no model, takes every such clause back as one. rc.4 widened the differ's rule:
-		// the model now decides what `x >= 0` means wherever it appears, including inside a table_check()
-		// or folded into a larger AND, and a signed member declaring the same CHECK shows no drift there
-		// too, not only as a plain column check.
-		// The hazard, measured: a signed member whose model declares NO check, against a stored plain
-		// column `CHECK (x >= 0)`, is reported as widening - `[   widening] rebuild table 't' (alter
-		// column 't.x': uint64 -> int64 (drops the CHECK that kept it unsigned))` - and a DEFAULT
-		// ensure_schema() APPLIES it, dropping the CHECK; widening is not destructive, so it needs no
-		// opt-in. The same rule written as a table constraint, or folded into a conjunction, is left alone
-		// when the model omits it - only the plain column-level form triggers the rebuild. So every stored
-		// column-level `>= 0` CHECK must be declared in the model: a guard added in SQL and forgotten here
-		// is silently dropped at startup. All 40 such columns in world.db declare theirs today.
-		//
-		// A rule naming a second column is not a column's: it goes through table_check() below.
+		// Every CHECK the schema carries is declared here: the model is the schema, and a rule added in SQL
+		// alone is not part of it. A rule naming a second column goes through table_check() below.
 		table_builder& check(std::string expression)
 		{
 			last().check = std::move(expression);
@@ -205,8 +176,8 @@ namespace hb::shared::schema::models
 			return *this;
 		}
 
-		// VARCHAR(n) on MySQL, required on every key, unique or indexed text column (plan sect. 2.1).
-		// STRICT SQLite keeps TEXT and does not enforce it, so the writer refuses longer values.
+		// VARCHAR(n), required on every key, unique or indexed text column (plan sect. 2.1). The server's
+		// writers refuse a longer value before it is sent (C2a).
 		table_builder& max_length(int length)
 		{
 			last().max_length = length;
@@ -306,8 +277,7 @@ namespace hb::shared::schema::models
 			                       std::move(referenced_columns), on_delete);
 		}
 
-		// An index the schema created with CREATE INDEX. Never the index SQLite makes for a PRIMARY
-		// KEY: that one is the key, not a separate object, and key() already says it.
+		// A secondary index. Never the primary key's own: key() already says that one.
 		table_builder& index(std::string name, std::vector<std::string> columns)
 		{
 			m_table.indexes.push_back(schemata::Index{std::move(name), std::move(columns), false});
@@ -388,7 +358,7 @@ namespace hb::shared::schema::models
 				{
 					throw std::runtime_error(
 						"table '" + m_table.name + "' column '" + column.name +
-						"' is unique() and null(): SQLite lets any number of NULLs past a UNIQUE, "
+						"' is unique() and null(): a UNIQUE index lets any number of NULLs past it, "
 						"so a unique key column may never be nullable");
 				}
 			}
@@ -407,7 +377,7 @@ namespace hb::shared::schema::models
 					{
 						throw std::runtime_error(
 							"table '" + m_table.name + "' unique_index '" + index.name + "' names column '" +
-							column_name + "', which is null(): SQLite lets any number of NULLs past a UNIQUE, "
+							column_name + "', which is null(): a UNIQUE index lets any number of NULLs past it, "
 							"so a unique key column may never be nullable");
 					}
 				}
@@ -419,8 +389,8 @@ namespace hb::shared::schema::models
 		// whole child table to enforce the key - which is quadratic the day somebody deletes a parent's
 		// rows in bulk, and invisible until then.
 		//
-		// The leading column is enough: SQLite probes the child with the key's columns in order, and an
-		// index that starts with the first of them narrows the probe to the rows that can match.
+		// This checks the leading column only. InnoDB needs ALL the key's columns as an index prefix and
+		// creates one itself, named after the key, when no declared index has them.
 		void check_foreign_keys_indexed() const
 		{
 			for (const schemata::ForeignKey& key : m_table.foreign_keys)
@@ -469,13 +439,12 @@ namespace hb::shared::schema::models
 
 	// Declares the collation aliases these schemas use, and the table default. Called by each model
 	// before it adds a table, because a model naming a collation it has not mapped is refused by
-	// validate(). nocase on MySQL is utf8mb4_0900_as_ci - case-insensitive, accent-sensitive like NOCASE
+	// validate(). nocase is utf8mb4_0900_as_ci - case-insensitive and accent-sensitive
 	// (plan sect. 2.2). Every other text column takes the table default, binary: without it MySQL gives
-	// a table utf8mb4_0900_ai_ci whatever the schema's own default is. The SQLite line stays until P6.
+	// a table utf8mb4_0900_ai_ci whatever the schema's own default is.
 	inline void declare_collations(schemata::Model& model)
 	{
-		model.collation(nocase_collation, schemata::Dialect::sqlite, "NOCASE");
-		model.collation(nocase_collation, schemata::Dialect::mysql, "utf8mb4_0900_as_ci");
+		model.collation(nocase_collation, schemata::Dialect::mysql, mysql_nocase_collation);
 		model.collation(binary_collation, schemata::Dialect::mysql, mysql_binary_collation);
 		model.default_collation(binary_collation);
 	}

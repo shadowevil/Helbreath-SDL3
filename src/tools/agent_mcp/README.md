@@ -61,10 +61,63 @@ batch/injection harnesses; any new testing capability hangs off the bridge rathe
 | `hb_kill_player` | ask the SERVER to kill the character being played (the only way to reach a death-gated behaviour) |
 | `hb_clients` `{action?,client?,port?,host?,ports?}` | list / discover / register / forget clients, or set which one an omitted selector means |
 | `hb_parallel` `{groups}` or `{clients,steps}` | release several clients from one barrier so they act at the same moment |
+| `hb_flow` `{flow, identity_file?, name?, preset?, direction?, x?, y?, screen?, ...}` | run one whole `hb_driver` flow (log in, create a character, enter, step, switch, time an entry, ...) over this server's own connection - see "Reusable flows" below |
 
 **Use `hb_batch` by default for anything longer than one action.** The bridge answers each command
 within a frame (~16ms), so the cost of driving the client is the number of TOOL CALLS, not the number
 of actions - ten clicks in one batch are effectively free next to ten separate calls.
+
+## Reusable flows (`hb_driver`, `hb_flow.py`)
+
+Do not write a scratch driver. `hb_driver/` is the tracked, parameterized library of the flows every
+agent used to rebuild. It drives the client over the same wire as this server and shares this server's
+`bridge_client`. It adds nothing to the client. `hb_flow.py` is a thin CLI over it, and the `hb_flow`
+tool runs the in-session flows through the MCP server.
+
+| module | what it gives you |
+|---|---|
+| `bridge` | `session(port)` / `session.connect(port)`: `call`, `submit`, every primitive, `wait_for` (ANY), `wait_for_then` (the wait is registered BEFORE the action), `wait_screen`, `wait_widget`, `wait_event`, `journal_clock`, `drain_journal` (non-consuming, oldest first) |
+| `client_process` | `client_process(port, exe, ...)`: launch from the EXISTING exe path (the bridge is checked by its log string, so a Release exe is refused), `wait_bridge`, `stop` (its own PID only), window restore; `stop_recorded(pid_file)` for PIDs a previous process launched |
+| `client_files` | `client_files_guard`: byte copies of `client.json` and `remembered_account.txt`, restored byte-identical and checked by SHA-256; `premute(client_json)` |
+| `identity` | `new_identity(path)` / `load_identity` / `delete_identity`: a throwaway account, password and characters in a JSON file under `working/`. Only `public()` output is ever printed (the password masked) |
+| `flows` | `go_to_main_menu`, `set_master_mute`, `create_account`, `log_in`, `create_character`, `select_character`, `delete_character`, `enter_world`, `switch_character`, `log_out`, `quit_client` |
+| `world` | `player_tile`, `calibrate`, `aim_tile`, `click_tile`, `step`, `time_entry` |
+| `server_logs` | `log_watch`, `wait_logout_saved` (save queued, then session closed, then persistence batch) |
+| `player_db` | `read_position`, and `write_position` under every `test.md` guard |
+| `running` | `launch_client(port)`: a context manager that saves the files, mutes through `client.json`, launches, and on ANY exit stops that PID and then restores the files |
+
+```python
+import sys; sys.path.insert(0, r"<repo>\src\tools\agent_mcp")
+from hb_driver import flows, identity, running, world
+ident = identity.new_identity(r"<repo>\working\.claude-working\<role>\ident.json")
+with running.launch_client(port=8799, exe=r"<repo>\build\bin\x64\debug\client.exe") as run:
+	flows.create_account(run.session, ident)
+	flows.log_in(run.session, ident)
+	name = flows.create_character(run.session, ident, preset="Warrior")["name"]
+	flows.enter_world(run.session, name)
+	world.step(run.session, "e")
+```
+
+`python src/tools/agent_mcp/hb_flow.py --help` lists the CLI flows. Every state that must outlive one
+CLI call lives in a file under `working/`: the identity, the pid file, the client-file backup and the
+logout proof. Tests:
+- `python src/tools/agent_mcp/hb_driver_selftest.py` runs the library against an in-process fake client;
+- `smoke_test.py` covers the `hb_flow` tool.
+
+How the flows handle the traps that cost earlier runs time:
+- **Modal messages** ("Account created", "name taken") are invisible to the bridge. While one is up, the
+  page's widgets report disabled. It is dismissed with a click on a point no widget covers. Enter is never
+  used: on character select, Enter enters the world. The refusal reason is read from `loginserver.log`.
+- **Master mute** is found by id on the front-end Settings screen (`settings.cat_*sound*`, then
+  `settings.*master*_enabled`, whose value `on` means sound plays). The in-game Settings window reports
+  no setting rows (HB-0158). The flow SETS the state rather than toggling it.
+- **Entering the world**: the ready marker is `screen_changed {to: in_game_screen}`, followed by
+  `object_id` in `get_state`. The spawn may land before the screen swap or after it (HB-0156).
+- **Tiles are aimed by probe.** The pitch is measured by bisecting tile boundaries, not assumed: 34 x 25.5
+  logical px at 853x480, measured 2026-09-30. A point on the HUD, on your own sprite or on a creature is
+  never clicked.
+- **A character is selected by its card label**, with one click at most. A second click on the same card
+  is a double-click, and that enters the world.
 
 ## Driving several clients
 

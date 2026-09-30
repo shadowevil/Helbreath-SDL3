@@ -3,7 +3,9 @@
 #include "shared/util/log.h"
 
 #include <array>
+#include <thread>
 #include <utility>
+#include <vector>
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -545,6 +547,61 @@ namespace hb::shared::net
 			closesocket(to_native(m_handle));
 			m_handle = invalid_socket_handle;
 		}
+	}
+
+	void socket_wait_set::clear()
+	{
+		m_entries.clear();
+	}
+
+	void socket_wait_set::add(const tcp_socket& socket, bool want_write)
+	{
+		if (!socket.is_open())
+		{
+			return;
+		}
+		// a pending connect reports success as writable
+		m_entries.push_back({socket.m_handle, want_write || socket.m_connecting});
+	}
+
+	void socket_wait_set::add(const tcp_listener& listener)
+	{
+		if (!listener.is_open())
+		{
+			return;
+		}
+		m_entries.push_back({listener.m_handle, false});
+	}
+
+	bool socket_wait_set::wait(std::chrono::milliseconds timeout) const
+	{
+		if (timeout < std::chrono::milliseconds::zero())
+		{
+			timeout = std::chrono::milliseconds::zero();
+		}
+		if (m_entries.empty())
+		{
+			std::this_thread::sleep_for(timeout);
+			return false;
+		}
+
+		std::vector<WSAPOLLFD> polled;
+		polled.reserve(m_entries.size());
+		for (const entry& watched : m_entries)
+		{
+			WSAPOLLFD item{};
+			item.fd = to_native(watched.handle);
+			item.events = watched.want_write ? (POLLRDNORM | POLLWRNORM) : POLLRDNORM;
+			polled.push_back(item);
+		}
+		const int ready = ::WSAPoll(polled.data(), static_cast<ULONG>(polled.size()), static_cast<INT>(timeout.count()));
+		if (ready < 0)
+		{
+			log::error("socket wait failed (winsock error {})", WSAGetLastError());
+			std::this_thread::sleep_for(timeout);
+			return false;
+		}
+		return ready > 0;
 	}
 
 } // namespace hb::shared::net

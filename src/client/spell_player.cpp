@@ -147,7 +147,20 @@ namespace hb::client
 		return def.jitter.span(def.count) + widest_emitter;
 	}
 
-	bool spell_player::load(asset_archives& archives)
+	bool spell_player::load(asset_archives& archives, catalog& shared)
+	{
+		if (!shared.parsed)
+		{
+			shared.parsed = true;
+			shared.usable = parse_manifest(archives, shared);
+		}
+		// the screen keeps its own copy: live instances point into it and order-mode layers advance it
+		m_defs = shared.defs;
+		m_list = shared.list;
+		return shared.usable;
+	}
+
+	bool spell_player::parse_manifest(asset_archives& archives, catalog& out)
 	{
 		const std::vector<std::uint8_t> bytes = archives.read_data(manifest_path);
 		if (bytes.empty())
@@ -639,11 +652,11 @@ namespace hb::client
 			{
 				def.impact = parse_group(record.at("impact"), false);
 			}
-			m_list.push_back(spell_entry{def.id});
-			m_defs.emplace(def.id, std::move(def));
+			out.list.push_back(spell_entry{def.id});
+			out.defs.emplace(def.id, std::move(def));
 		}
-		log::info("spells: loaded {} spell(s) from {}", m_list.size(), manifest_path);
-		return !m_list.empty();
+		log::info("spells: loaded {} spell(s) from {}", out.list.size(), manifest_path);
+		return !out.list.empty();
 	}
 
 	void spell_player::preload(renderer& target, asset_archives& archives)

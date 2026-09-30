@@ -3,6 +3,9 @@
 How work is divided, dispatched and reported on this project. This is binding: it governs who
 may change what, how the specialists coordinate, and how a change set reaches the changelogs.
 
+A project-neutral version of this workflow, for other repositories to adopt, is `portable_workflow.md`
+(user, 2026-09-30); this file and `CLAUDE.md` govern here.
+
 ## The team
 
 | Role | Agent id | Owns |
@@ -68,7 +71,9 @@ The PM alone:
   library, we should build a report to send to the agent"): the R-number in
   `plans/mysql_transition/schemata_requirements.md`, and a self-contained report (the ask, the measurement, the
   verbatim errors, the version, whether source had to be read) in `plans/mysql_transition/schemata_reports/`,
-  handed to the user as a copiable block to send. Gaps are never filled on our side (`sql.md`). **A Schemata
+  handed to the user as a copiable block to send. Since 2026-09-30 a requirement goes instead as a ticket to the
+  `Schemata` session, once it has adopted the ticket system (`tickets.md` sect. 5a). It replies with its ticket id
+  and path, which are recorded beside the R-number. Gaps are never filled on our side (`sql.md`). **A Schemata
   limitation is measured against raw MySQL** (user rule, 2026-09-29: "If we come across a limitation like that of
   Schemata, we need to clearly identify the issue if we can do it faster with raw MySql libraries. We want to make
   sure we help optimize Schemata allowing us to write less code"): the report carries the same work done with

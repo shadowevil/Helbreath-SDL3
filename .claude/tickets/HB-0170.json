@@ -1,0 +1,23 @@
+{
+  "id": "HB-0170",
+  "summary": "Character-select slot order rests on an unstated row order (no ORDER BY)",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "server",
+    "database"
+  ],
+  "author": "sql",
+  "created": "2026-09-30T13:51:05Z",
+  "updated": "2026-09-30T13:51:05Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/loginserver/accounts.cpp"
+    ],
+    "tickets": []
+  },
+  "body": "`account_service::characters_of` (src/loginserver/accounts.cpp) reads an account's characters with\n`select_rows(..., {{\"account_id\", id}}, character_slot_count)` and no ORDER BY, and the client draws slot i\nfrom row i. On MySQL the order is whatever InnoDB returns: today that is id ascending, because the plan uses\n`idx_characters_account`, whose entries carry the primary key after account_id - but nothing guarantees it,\nand with the LIMIT a different plan could also change WHICH four characters are returned.\n\nFound while rewriting `stage/server/db/dev/player_chat_faction_fixture.sql` for MySQL (P6), whose header\ndepends on the slot order being creation order. Suggested: an explicit `ORDER BY id` (if the facade's\nselect_rows cannot express an order, that is a layer extension for sql, and possibly a Schemata requirement).\n"
+}

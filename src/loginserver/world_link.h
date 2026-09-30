@@ -123,13 +123,22 @@ namespace hb::server::login
 	public:
 		world_link(std::string host, std::uint16_t port);
 
-		// ONCE PER TICK, BEFORE the pending requests are serviced. Never blocks. Dials only until the first hb_schema
+		// ONCE PER LOOP PASS, BEFORE the pending requests are serviced. Never blocks. Dials only until the first hb_schema
 		// verdict (so a mismatch shows at boot); after that the senders below dial on demand.
 		void poll(hb::shared::util::unix_millis now);
 
-		// ONCE PER TICK, AFTER dispatch and the pending service have queued their requests: one coalesced send,
-		// the same one-flush-per-tick shape the rest of the net layer follows.
+		// ONCE PER LOOP PASS, AFTER dispatch and the pending service have queued their requests: one coalesced send,
+		// the same one-flush-per-pass shape the rest of the net layer follows.
 		void flush(hb::shared::util::unix_millis now);
+
+		// Adds the link's socket, when there is one, to the loop's wait so a reply from the world ends the wait.
+		void watch(hb::shared::net::socket_wait_set& waiting) const
+		{
+			if (m_connection.has_value())
+			{
+				m_connection->watch(waiting);
+			}
+		}
 
 		// Bumped every time the link is lost or replaced, so a request on an older generation can be refused
 		// immediately instead of sitting out its whole deadline.

@@ -13,8 +13,9 @@
 namespace hb::client
 {
 
-	class asset_archives;
+	class minimap_cache;
 	class sprite;
+	struct minimap_pyramid;
 
 	// Minimap zoom modes, zoomed-out -> zoomed-in. The +/- keys (and the mouse wheel over the widget)
 	// cycle between them. Each maps to one LOD level of the per-map minimap pak: full_out shows the whole
@@ -36,10 +37,10 @@ namespace hb::client
 	class minimap
 	{
 	public:
-		// Loads the per-map pyramid archive group ("<prefix>/NN") and decodes its minimap levels to textures.
-		// map must outlive the minimap (the in-world screen owns both). A missing/empty group leaves the minimap
-		// empty (a safe no-op draw) - this never throws out of the spawn path. Resets to the default zoom.
-		bool load(renderer& target, const asset_archives& archives, std::string_view prefix,
+		// Points the minimap at the map's cached pyramid ("<prefix>/NN"), uploading the corner levels on a first
+		// visit. map and cache must outlive the minimap. A missing/empty group leaves it empty (a safe no-op
+		// draw) - this never throws out of the spawn path. Resets to the default zoom.
+		bool load(renderer& target, minimap_cache& cache, std::string_view prefix,
 		          const hb::shared::game::map_data& map);
 
 		// Draws the minimap into widget_rect for the player's tile. No-op while empty. When `marker` is
@@ -71,21 +72,15 @@ namespace hb::client
 		void set_zoom(minimap_zoom mode) { m_view_mode = mode; }
 
 		[[nodiscard]] bool is_empty() const { return m_map == nullptr; }
-		// the loaded map's tile dimensions (0 when empty) - the big map converts its tile-space camera with these.
+		// The loaded map's tile dimensions (0 when empty) - the big map converts its tile-space camera with these.
 		[[nodiscard]] int map_tiles_w() const { return m_map != nullptr ? m_map->width : 0; }
 		[[nodiscard]] int map_tiles_h() const { return m_map != nullptr ? m_map->height : 0; }
 
 	private:
-		struct lod_level
-		{
-			std::unique_ptr<texture> sheet;
-			int width = 0;
-			int height = 0;
-		};
-
-		// The m_levels index for a zoom mode. m_levels[0] is the finest minimap level (most zoomed in),
-		// back() is the coarsest (the whole map at widget size).
+		// The pyramid level index for a zoom mode. Level 0 is the finest (most zoomed in), the last the coarsest
+		// (the whole map at widget size).
 		[[nodiscard]] std::size_t level_for(minimap_zoom mode) const;
+		[[nodiscard]] std::size_t level_count() const;
 
 		static constexpr color frame_background{0, 0, 0, 255};
 		static constexpr color player_marker_color{255, 80, 80, 255};
@@ -93,9 +88,10 @@ namespace hb::client
 		static constexpr int player_marker_size = player_marker_half * 2 + 1; // fallback dot side, logical px
 
 		const hb::shared::game::map_data* m_map = nullptr; // non-owning; the in-world screen owns it
-		std::vector<lod_level> m_levels;                   // finest -> coarsest (index 0 = the full-view level)
-		// the m_levels index of the finest level the CORNER widget uses; the full-view level 0 (loaded for the big
-		// map) sits below it, so the corner widget's zoom modes index from here and stay visually unchanged.
+		minimap_cache* m_cache = nullptr;                  // non-owning; the session owns it
+		minimap_pyramid* m_pyramid = nullptr;              // non-owning, into m_cache; valid until its next acquire
+		// the index of the finest level the CORNER widget uses; the full-view level 0 (the big map's, decoded on
+		// its first draw) sits below it, so the corner widget's zoom modes index from here.
 		std::size_t m_widget_base = 0;
 		minimap_zoom m_view_mode = minimap_zoom::mid;
 	};

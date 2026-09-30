@@ -1,15 +1,14 @@
--- player.db DEV FIXTURE - equipment for the eight SyncProbe characters. NOT A MIGRATION.
+-- hb_player DEV FIXTURE - equipment for the eight SyncProbe characters. NOT A MIGRATION.
 -- DEV ONLY. Companion to player_multi_client_sync_fixture.sql, which mints the eight and assigns
 -- their factions (SyncProbe1..3 Aresden, 4..6 Elvine, 7..8 traveler); this arms them. RUN IT SECOND,
 -- and have all eight OUT of the world when it runs.
 --
--- This file lives in stage/server/db/dev/, which is not a data-migration directory. database::open
--- (shared/db/database.cpp) runs only <assets_dir>/db/<database>/data/ (db::migrations_dir), and
--- only for the three databases the servers name, so db/dev/ is never scanned, never checksummed and
--- never recorded. It has no NNNN number and takes no
--- `-- release:` header for the same reason. Authored against sql_release 0.0.2-alpha, and brought up
--- to the 2026-09-16 schema standards (STRICT tables, Unix-second timestamps, NULL for an
--- uninitialised durability). It is run BY HAND; the command is at the bottom of this header.
+-- This file lives in stage/server/db/dev/, which is not a data-migration directory. hb_schema runs only
+-- <assets_dir>/db/<database>/data/ (src/schema/data_migrations.h, migrations_dir), so db/dev/ is never
+-- scanned, never checksummed and never recorded. It has no NNNN number and takes no `-- release:`
+-- header for the same reason. Authored against sql_release 0.0.2-alpha, brought up to the 2026-09-16
+-- schema standards (Unix-second timestamps, NULL for an uninitialised durability), and rewritten for
+-- MySQL in plan phase P6 (2026-09-30). It is run BY HAND; the command is at the bottom of this header.
 --
 -- WHY IT EXISTS
 -- The real creation path grants NOTHING: loginserver/accounts.cpp writes no player_items row, so the
@@ -66,9 +65,9 @@
 -- HAND-SEEDED and are NOT evidence of anything - their (40,40)+34 grid matches no formula in the
 -- server. They were excluded from the comparison.
 --
--- TIMESTAMPS ARE UNIX SECONDS (schema standard, 2026-09-16), CAST(strftime('%s', 'now') AS
--- INTEGER). Both columns were milliseconds until then, and this file wrote whole seconds times 1000;
--- the schema moved both to seconds, and this file with it.
+-- TIMESTAMPS ARE UNIX SECONDS (schema standard, 2026-09-16), UNIX_TIMESTAMP(). Both columns were
+-- milliseconds until then, and this file wrote whole seconds times 1000; the schema moved both to
+-- seconds, and this file with it.
 --
 -- WHICH ITEMS, AND WHY THESE
 -- Every item used here is one a REAL character in the dev database already has EQUIPPED, which is
@@ -144,16 +143,16 @@
 -- is a separate, independent way to name which of the eight a given doll is.
 --
 -- DURABILITY IS NULL, AND THAT IS NOT A SHORTCUT. current_durability NULL means "never
--- initialised", which the server reads as full: the definition's max_durability in world.db items, a
--- CROSS-DATABASE value this connection cannot join to. This file used to hard-code that number -
--- 1000 for the seven equippables, 0 for slime_jelly - which stayed right only while world.db agreed.
--- NULL says "fresh" without repeating a number another database owns. The verify command at the
--- bottom prints each definition's max_durability beside the row anyway.
+-- initialised", which the server reads as full: the definition's max_durability in hb_world items.
+-- This file used to hard-code that number - 1000 for the seven equippables, 0 for slime_jelly - which
+-- stayed right only while the world agreed. NULL says "fresh" without repeating a number another
+-- schema owns. The verify query at the bottom prints each definition's max_durability beside the row.
 --
 -- RUN IT AFTER player_multi_client_sync_fixture.sql - it grants to characters, so the characters
 -- must exist, each on its own syncaccNN account. If any of the eight is missing it FAILS LOUDLY
--- before writing anything: the runner raises sqlite3.IntegrityError naming the CHECK
--- sync_characters_missing_run_the_sync_fixture_first. (Until 2026-09-28 it inserted nothing and said
+-- before writing anything: MySQL refuses the guard's row with ERROR 3819 naming the CHECK
+-- sync_characters_missing_run_the_sync_fixture_first, mysql.exe stops, and the open transaction is
+-- rolled back with the session. (Until 2026-09-28 it inserted nothing and said
 -- nothing, which is how the loss of botprobe - the sync fixture's password source - went unseen.)
 --
 -- RUN IT BEFORE THE EIGHT LOG IN. The world server loads the whole inventory into the session at
@@ -177,31 +176,30 @@
 -- characters first is safe, because player_items and character_position both hang off characters
 -- ON DELETE CASCADE and go with them - including every row this file wrote.
 --
--- HOW TO RUN IT (from the repo root, in Git Bash; bare `python`, and the servers may stay up). The
--- trailing backslashes are Bash line continuations - in PowerShell, paste it as ONE line instead:
---   python -c "import sqlite3,pathlib; \
---     s=pathlib.Path('stage/server/db/dev/player_multi_client_sync_gear_fixture.sql').read_text(encoding='utf-8'); \
---     c=sqlite3.connect('bin/server/data/player.db',timeout=30,isolation_level=None); \
---     c.execute('PRAGMA busy_timeout = 30000'); c.execute('PRAGMA foreign_keys = ON'); \
---     c.executescript('BEGIN IMMEDIATE;'+s+';COMMIT;'); c.close()"
--- The runner supplies the transaction (a character's kit lands whole or not at all), the busy
--- timeout (the servers hold the database open in WAL mode) and foreign_keys = ON, which the
--- account_id reference and the (character_id, account_id) key into characters rely on.
+-- HOW TO RUN IT (PowerShell, from the repo root; the servers may stay up):
+--   . .\src\tools\scripts\db_schemas.ps1
+--   Invoke-HbMysql -Schema hb_player -InputFile stage\server\db\dev\player_multi_client_sync_gear_fixture.sql
+-- The file is its own transaction (START TRANSACTION ... COMMIT): a character's kit lands whole or not
+-- at all. Invoke-HbMysql takes the credentials from bin/server/worldserver.json and throws with
+-- mysql.exe's error text, which names the refusing CHECK. The account_id reference, the
+-- (character_id, account_id) key into characters and the item_id key into hb_world items hold every
+-- row it writes.
 --
--- AND VERIFY IT - one line, works in either shell. Expect 48 rows, SIX per character: four at
--- location 1 and two at location 0, every current_durability None (full), printed beside the
--- max_durability the world.db definition carries:
---   python -c "import sqlite3; c=sqlite3.connect('bin/server/data/player.db'); c.execute('ATTACH ? AS w', ('bin/server/data/world.db',)); print(*c.execute('''SELECT ch.name, pi.item_id, i.item_name, pi.quantity, pi.location, pi.pos_x, pi.pos_y, pi.pos_z, pi.current_durability, i.max_durability, pi.usage_count FROM player_items pi JOIN characters ch ON ch.id = pi.character_id JOIN w.items i ON i.id = pi.item_id WHERE ch.name LIKE 'SyncProbe%' ORDER BY ch.name, pi.pos_z'''), sep=chr(10))"
+-- AND VERIFY IT. Expect 48 rows, SIX per character: four at location 1 and two at location 0, every
+-- current_durability NULL (full), printed beside the max_durability the hb_world definition carries:
+--   Invoke-HbMysql -Schema hb_player -Query "SELECT ch.name, pi.item_id, i.item_name, pi.quantity, pi.location, pi.pos_x, pi.pos_y, pi.pos_z, pi.current_durability, i.max_durability, pi.usage_count FROM player_items pi JOIN characters ch ON ch.id = pi.character_id JOIN hb_world.items i ON i.id = pi.item_id WHERE ch.name LIKE 'SyncProbe%' ORDER BY ch.name, pi.pos_z"
 
--- 0. The roster: who gets what. A TEMP table lives in the connection's temp database, so it touches
---    neither player.db's schema nor its migration history, and it dies with the connection.
---    Names are NOCASE, matching characters.name and accounts.name.
-CREATE TEMP TABLE sync_gear (
-	character_name TEXT NOT NULL COLLATE NOCASE PRIMARY KEY,
-	account_name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+START TRANSACTION;
+
+-- 0. The roster: who gets what. A TEMPORARY table lives in this session only, so it touches neither
+--    hb_player's schema nor its migration history. Both names take the collation of characters.name
+--    and accounts.name (case-insensitive), so every comparison compares like with like.
+CREATE TEMPORARY TABLE sync_gear (
+	character_name VARCHAR(10) COLLATE utf8mb4_0900_as_ci NOT NULL PRIMARY KEY,
+	account_name VARCHAR(10) COLLATE utf8mb4_0900_as_ci NOT NULL UNIQUE,
 	worn_item_id INTEGER NOT NULL, -- kit slot 3, equipped
 	bag_item_id INTEGER NOT NULL   -- kit slot 4, in the bag
-) STRICT;
+);
 INSERT INTO sync_gear (character_name, account_name, worn_item_id, bag_item_id) VALUES
 	('SyncProbe1', 'syncacc01', 16,  2),  -- wears wizard_hat,    spare wooden_shield
 	('SyncProbe2', 'syncacc02', 15,  5),  -- wears cape,          spare longboots
@@ -213,12 +211,12 @@ INSERT INTO sync_gear (character_name, account_name, worn_item_id, bag_item_id) 
 	('SyncProbe8', 'syncacc08',  2, 16);  -- wears wooden_shield, spare wizard_hat
 
 -- 1. Fail loudly when any of the eight is missing from its own account: the CHECK's name is the
---    error message, and nothing in player.db has been written yet.
-CREATE TEMP TABLE sync_gear_guard (
+--    error message, and nothing in hb_player has been written yet.
+CREATE TEMPORARY TABLE sync_gear_guard (
 	id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
 	missing_characters INTEGER NOT NULL,
 	CONSTRAINT sync_characters_missing_run_the_sync_fixture_first CHECK (missing_characters = 0)
-) STRICT;
+);
 INSERT INTO sync_gear_guard (id, missing_characters)
 	SELECT 1, count(*)
 	FROM sync_gear g
@@ -227,19 +225,19 @@ INSERT INTO sync_gear_guard (id, missing_characters)
 		JOIN accounts a ON a.id = c.account_id
 		WHERE c.name = g.character_name
 		  AND a.name = g.account_name);
-DROP TABLE temp.sync_gear_guard;
+DROP TEMPORARY TABLE sync_gear_guard;
 
 -- 2. Eligibility, resolved ONCE and only once: keep a roster entry only if that character owns
 --    nothing at all. Doing this here rather than as a NOT EXISTS on each insert is what makes the
 --    file re-runnable - a per-insert guard would see the rows the previous insert had just written
 --    and stop after the first item. The target is then pinned to (character id, account id), so the
 --    six inserts below can only ever reach the eight this file names.
-CREATE TEMP TABLE sync_gear_target (
-	character_id INTEGER NOT NULL PRIMARY KEY,
-	account_id INTEGER NOT NULL,
+CREATE TEMPORARY TABLE sync_gear_target (
+	character_id BIGINT NOT NULL PRIMARY KEY,
+	account_id BIGINT NOT NULL,
 	worn_item_id INTEGER NOT NULL,
 	bag_item_id INTEGER NOT NULL
-) STRICT;
+);
 INSERT INTO sync_gear_target (character_id, account_id, worn_item_id, bag_item_id)
 	SELECT c.id, c.account_id, g.worn_item_id, g.bag_item_id
 	FROM sync_gear g
@@ -253,9 +251,7 @@ INSERT INTO sync_gear_target (character_id, account_id, worn_item_id, bag_item_i
 INSERT INTO player_items
 	(account_id, character_id, item_id, quantity, location, pos_x, pos_y, pos_z,
 	 current_durability, obtained_when, last_updated)
-	SELECT t.account_id, t.character_id, 1, 1, 1, 125, 93, 1, NULL,
-	       CAST(strftime('%s', 'now') AS INTEGER),
-	       CAST(strftime('%s', 'now') AS INTEGER)
+	SELECT t.account_id, t.character_id, 1, 1, 1, 125, 93, 1, NULL, UNIX_TIMESTAMP(), UNIX_TIMESTAMP()
 	FROM sync_gear_target t
 	ORDER BY t.character_id;
 
@@ -263,9 +259,7 @@ INSERT INTO player_items
 INSERT INTO player_items
 	(account_id, character_id, item_id, quantity, location, pos_x, pos_y, pos_z,
 	 current_durability, obtained_when, last_updated)
-	SELECT t.account_id, t.character_id, 6, 1, 1, 141, 93, 2, NULL,
-	       CAST(strftime('%s', 'now') AS INTEGER),
-	       CAST(strftime('%s', 'now') AS INTEGER)
+	SELECT t.account_id, t.character_id, 6, 1, 1, 141, 93, 2, NULL, UNIX_TIMESTAMP(), UNIX_TIMESTAMP()
 	FROM sync_gear_target t
 	ORDER BY t.character_id;
 
@@ -273,9 +267,7 @@ INSERT INTO player_items
 INSERT INTO player_items
 	(account_id, character_id, item_id, quantity, location, pos_x, pos_y, pos_z,
 	 current_durability, obtained_when, last_updated)
-	SELECT t.account_id, t.character_id, 7, 1, 1, 157, 93, 3, NULL,
-	       CAST(strftime('%s', 'now') AS INTEGER),
-	       CAST(strftime('%s', 'now') AS INTEGER)
+	SELECT t.account_id, t.character_id, 7, 1, 1, 157, 93, 3, NULL, UNIX_TIMESTAMP(), UNIX_TIMESTAMP()
 	FROM sync_gear_target t
 	ORDER BY t.character_id;
 
@@ -284,9 +276,7 @@ INSERT INTO player_items
 INSERT INTO player_items
 	(account_id, character_id, item_id, quantity, location, pos_x, pos_y, pos_z,
 	 current_durability, obtained_when, last_updated)
-	SELECT t.account_id, t.character_id, t.worn_item_id, 1, 1, 173, 93, 4, NULL,
-	       CAST(strftime('%s', 'now') AS INTEGER),
-	       CAST(strftime('%s', 'now') AS INTEGER)
+	SELECT t.account_id, t.character_id, t.worn_item_id, 1, 1, 173, 93, 4, NULL, UNIX_TIMESTAMP(), UNIX_TIMESTAMP()
 	FROM sync_gear_target t
 	ORDER BY t.character_id;
 
@@ -295,9 +285,7 @@ INSERT INTO player_items
 INSERT INTO player_items
 	(account_id, character_id, item_id, quantity, location, pos_x, pos_y, pos_z,
 	 current_durability, obtained_when, last_updated)
-	SELECT t.account_id, t.character_id, t.bag_item_id, 1, 0, 189, 93, 5, NULL,
-	       CAST(strftime('%s', 'now') AS INTEGER),
-	       CAST(strftime('%s', 'now') AS INTEGER)
+	SELECT t.account_id, t.character_id, t.bag_item_id, 1, 0, 189, 93, 5, NULL, UNIX_TIMESTAMP(), UNIX_TIMESTAMP()
 	FROM sync_gear_target t
 	ORDER BY t.character_id;
 
@@ -308,11 +296,11 @@ INSERT INTO player_items
 INSERT INTO player_items
 	(account_id, character_id, item_id, quantity, location, pos_x, pos_y, pos_z,
 	 current_durability, obtained_when, last_updated)
-	SELECT t.account_id, t.character_id, 10, 20, 0, 125, 109, 6, NULL,
-	       CAST(strftime('%s', 'now') AS INTEGER),
-	       CAST(strftime('%s', 'now') AS INTEGER)
+	SELECT t.account_id, t.character_id, 10, 20, 0, 125, 109, 6, NULL, UNIX_TIMESTAMP(), UNIX_TIMESTAMP()
 	FROM sync_gear_target t
 	ORDER BY t.character_id;
 
-DROP TABLE temp.sync_gear_target;
-DROP TABLE temp.sync_gear;
+DROP TEMPORARY TABLE sync_gear_target;
+DROP TEMPORARY TABLE sync_gear;
+
+COMMIT;

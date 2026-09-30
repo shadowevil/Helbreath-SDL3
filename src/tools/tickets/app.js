@@ -3,7 +3,8 @@
 	"use strict";
 
 	var status_order = ["open", "in_progress", "blocked", "done", "wont_do"];
-	var status_labels = { open: "Open", in_progress: "In progress", blocked: "Blocked", done: "Done", wont_do: "Won't do" };
+	// "open" is stored; the user asked to see it as TODO (2026-09-30).
+	var status_labels = { open: "TODO", in_progress: "In progress", blocked: "Blocked", done: "Done", wont_do: "Won't do" };
 	var severity_order = ["critical", "high", "medium", "low"];
 	var severity_labels = { critical: "Critical", high: "High", medium: "Medium", low: "Low" };
 	var active_statuses = ["open", "in_progress", "blocked"];
@@ -136,6 +137,27 @@
 			.catch(function (error) {
 				show_problems(["Could not load /api/tickets: " + error.message]);
 			});
+	}
+
+	/* Live updates: the server pushes the ticket folder's version on connect and whenever a file
+	   changes; a new version reloads. A reconnect after sleep compares too, so nothing is missed. */
+	var live_version = null;
+
+	function connect_live() {
+		if (!window.EventSource) {
+			return;
+		}
+		var source = new EventSource("/api/events");
+		source.addEventListener("tickets", function (event) {
+			if (live_version !== null && event.data !== live_version) {
+				load();
+			}
+			live_version = event.data;
+			$("refresh-button").classList.add("live");
+		});
+		source.addEventListener("error", function () {
+			$("refresh-button").classList.remove("live");
+		});
 	}
 
 	function show_problems(problems) {
@@ -636,6 +658,7 @@
 			}
 		});
 		load();
+		connect_live();
 	}
 
 	init();

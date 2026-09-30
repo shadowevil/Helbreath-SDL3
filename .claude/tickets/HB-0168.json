@@ -1,0 +1,20 @@
+{
+  "id": "HB-0168",
+  "summary": "Coding-standards wave 3",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "cleanup"
+  ],
+  "author": "pm",
+  "created": "2026-09-30T13:32:12Z",
+  "updated": "2026-09-30T14:28:16Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "The third wave of the 2026-09-28 coding-standards sweep. It covers the roughly 20 user rules from that date:\n- scope indentation;\n- header organisation (pragma, then includes at the top; types and state in headers; aggregate headers);\n- modern types;\n- Visual Studio filters;\n- short comments;\n- string ownership.\n\nQueued behind the map-entry fixes and P6, as the user asked on 2026-09-30 (\"Fix these. Then begin the coding-standards wave 3\"). The wave-3 comment rationale waiting to be filed is `working/.claude-working/client/w3c1_rationale_to_file.txt`. Scope is set when the wave starts.\n\n**Carry into the wave (2026-09-30):** `src/client/client.vcxproj:69` still names `external\\sqlite\\sqlite3.c` as its example of a vendored source, but P6 deleted that file. It is a one-line comment fix for the client agent.\n"
+}

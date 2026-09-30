@@ -13,6 +13,7 @@
 #include "screen_manager.h"
 #include "sound_manager.h"
 #include "sprite.h"
+#include "world_assets.h" // the tile prefetch at the Start click
 
 #include "shared/game/localization.h" // ns_map / field_name (resolve the localized map name on the card)
 #include "shared/net/protocol.h"
@@ -415,6 +416,12 @@ namespace hb::client
 			return;
 		}
 		m_overlay.show_busy(lang::get("entergame.title"), lang::get("world.entering"));
+		// the saved map's tile sheets start decoding now, under the login round trip
+		const std::string& map_name = characters[static_cast<std::size_t>(m_selected_slot)].map_name;
+		if (!map_name.empty())
+		{
+			m_context.world.tiles.prefetch_map(map_file_path(m_context.asset_root, map_name));
+		}
 	}
 
 	std::string_view character_select_screen::pending_title_id() const

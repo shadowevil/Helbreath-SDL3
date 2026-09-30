@@ -114,13 +114,15 @@ namespace hb::client
 			m_bed = invalid_voice_handle;
 		}
 		m_track_id = std::string(track_id);
-		m_track_length = track_id.empty() ? 0.0 : audio.sound_length_seconds(track_id);
+		m_track_length = 0.0;
 		m_elapsed = 0.0;
 		if (track_id.empty())
 		{
 			return; // an empty target just fades the bed to silence
 		}
+		// the stream opens first and leaves its length cached, so the file is read once
 		m_bed = audio.play_loop(track_id, bed_crossfade_seconds);
+		m_track_length = audio.sound_length_seconds(track_id);
 		// the fresh voice comes in at its effective gain, so a swap indoors or mid-weather never blares
 		const float gain = effective_bed_gain();
 		if (m_bed != invalid_voice_handle && gain < 1.0f)

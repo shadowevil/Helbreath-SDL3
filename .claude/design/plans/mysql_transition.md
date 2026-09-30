@@ -601,6 +601,19 @@ delete"; the P3-rc10 snapshots went to `sqlite_snapshots_2026-09-29.zip` the sam
 confirmed every test passes for MySQL migration" - every verify script, load_measure Debug + Release, and a test
 agent session including items, spells and the delete cascade. Verify: a clean build
 with no SQLite symbol in either exe (`dumpbin /symbols` or a link without the lib); all verify scripts. Size M.
+**P6 BUILT 2026-09-30** (user go-ahead: "Fix these"; ticket HB-0167). The gate's load_measure was not run: the user
+put it on hold (2026-09-29). Everything else went as written above:
+- **sql:** the backend is gone from `src/shared/db` and `src/schema`; `database_config` silently ignores an old
+  `databases` block; the four fixtures are MySQL; `extract_world_seed.py` reads MySQL only and its output is
+  byte-identical to `0004`.
+- **server:** SQLite-as-current comments corrected.
+- **PM:** `external/sqlite/`, `sch_sqlite[d].lib` and `schemata/sqlite.h` deleted, with the props, vcxproj, notices,
+  refresh and readme rewired; 19 `bin/server/data*` files archived (`sqlite_final_2026-09-30.zip`, sha256-verified
+  per file) and removed; `databases` blocks dropped from both jsons.
+- **One deviation, agreed by the PM:** removing `Table::strict` and the `Dialect::sqlite` collation changes all
+  three model fingerprints. 0 DDL on copies of the live schemas; new world `a78f6c7cac4c4756` / gamedata
+  `4118225ac8e985d9` / player `0d1e87134921bacb`. Schemata gap R44
+  (`schemata_reports/2026-09-30-p6-fingerprint.md`); the dev pair re-records on its first boot on the P6 build.
 Deferred (user, 2026-09-29, "whatever the most optimized path is"): making the `hb_schema` hash independent of the
 checkout path - 6 absolute librarian member names remain after `/experimental:deterministic`; when worktree-parallel
 work starts, pick the cheapest QUALITY fix (user: "It needs to be performant and reliable") - relative object paths

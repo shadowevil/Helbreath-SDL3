@@ -64,8 +64,11 @@ namespace hb::client
 		{
 			std::string id;
 		};
-		// Load data/spells.json. False if the file is absent/empty.
-		bool load(asset_archives& archives);
+		// The parsed data/spells.json, kept by the session so a new screen does not parse it again.
+		struct catalog;
+		// Takes the spells from `shared`, parsing data/spells.json into it on first use. False if the file is
+		// absent/empty.
+		bool load(asset_archives& archives, catalog& shared);
 		// Preload the effects every spell composes (so each per-frame draw is a pure lookup). Call after load().
 		void preload(renderer& target, asset_archives& archives);
 		[[nodiscard]] const std::vector<spell_entry>& spells() const { return m_list; }
@@ -662,6 +665,18 @@ namespace hb::client
 		std::vector<live_fx> m_live;
 		// Every cosmetic random draw. Consumption is data-dependent, so a new draw in one spell shifts others.
 		mutable std::mt19937 m_rng{rng_seed};
+
+		// Parses data/spells.json into `out`; false if the file is absent, broken or lists no spell.
+		[[nodiscard]] bool parse_manifest(asset_archives& archives, catalog& out);
+
+	public:
+		struct catalog
+		{
+			std::unordered_map<std::string, spell_def> defs;
+			std::vector<spell_entry> list; // authored order
+			bool parsed = false;           // attempted once, whatever the outcome
+			bool usable = false;
+		};
 	};
 
 } // namespace hb::client

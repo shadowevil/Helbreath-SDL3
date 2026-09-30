@@ -4,6 +4,7 @@
 
 #include "shared/util/claude_testing.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -75,16 +76,21 @@ namespace hb::client
 		// Fades to silence over seconds, then releases - a gentler, any-length stop() for beds.
 		void fade_out_and_stop(voice_handle handle, double seconds);
 
-		// The decoded length of a cataloged clip in seconds (decode-on-demand, cached like playback);
-		// 0 when the id is unknown or fails to decode. The ambient director uses it to schedule rotation.
+		// A cataloged clip's length in seconds, read from its header (never a decode) and cached; 0 when the
+		// id is unknown or unreadable. The ambient director uses it to schedule rotation.
 		[[nodiscard]] double sound_length_seconds(std::string_view sound_id);
+
+		// Decodes a one-shot into the clip cache now, so its first trigger does not pay for it. Streamed
+		// sounds (music, ambiance loops) have nothing to preload.
+		void preload(std::string_view sound_id);
 
 		// The persistent ambiance BED, owned here so it survives screen changes: the same id keeps playing,
 		// a different one crossfades, "" fades it out (the in-world screen ends the menu bed that way).
 		void play_ambiance_bed(std::string_view sound_id);
 
 		// The music player: one looping track at a time (music.json ids), crossfading on change; replaying
-		// the current track is a no-op.
+		// the current track is a no-op. While the music channel is inaudible the track is remembered, not
+		// decoded, and starts when apply_settings makes it audible.
 		void play_music(std::string_view track_id);
 		void stop_music();
 
@@ -108,6 +114,10 @@ namespace hb::client
 		// are never stolen.
 		static constexpr int voice_budget = 32;
 		static constexpr int music_slot_count = 2; // current track + the one fading out
+
+		// Decoded one-shots kept resident: 32 MiB is about six minutes of 44.1 kHz mono, far past the
+		// effects a busy fight sounds at once. A clip a voice is playing is never evicted.
+		static constexpr std::size_t clip_cache_budget_bytes = std::size_t{32} * 1024 * 1024;
 
 		// Fades. stop() matches the screen-fade feel; the bed swap is >= 1 s so it is inaudible; the floor
 		// guards the ramp divide against a zero duration; the step cap keeps a stalled frame from leaping.
@@ -156,6 +166,11 @@ namespace hb::client
 		// Loops the ambiance bed with a CROSSFADE instead of a hard seam: shortly before a pass ends, a fresh
 		// pass fades in over the old one fading out. Advanced each frame from update().
 		void advance_ambiance_bed(double frame_seconds);
+
+		// Fades every music deck out, leaving the wanted track as it is.
+		void fade_out_music();
+		// Drops the music decks while the music channel is inaudible, and starts the wanted track once it is.
+		void sync_music_to_settings();
 
 		// All miniaudio state, so only sound_manager.cpp compiles the (very large) miniaudio header.
 		struct impl;

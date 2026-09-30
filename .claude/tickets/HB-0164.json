@@ -1,7 +1,7 @@
 {
   "id": "HB-0164",
   "summary": "Decoded audio is cached forever with no size limit",
-  "status": "open",
+  "status": "blocked",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
@@ -12,7 +12,7 @@
   ],
   "author": "client",
   "created": "2026-09-30T12:47:20Z",
-  "updated": "2026-09-30T12:47:20Z",
+  "updated": "2026-09-30T15:05:13Z",
   "links": {
     "commits": [],
     "files": [],
@@ -20,5 +20,5 @@
       "HB-0154"
     ]
   },
-  "body": "Decoded sound and music stay in memory for the whole session with no limit. `rain_building_02` alone is **49.5 MB** decoded. Streaming (HB-0154) would remove most of this; if a cache stays, it needs a size cap and eviction.\n\n**Done when:** decoded audio memory is bounded, with the bound measured.\n\nInvestigation 2026-09-30 (client agent, no code changed). Report: `working/.claude-working/client/map_entry_investigation.md`. Replica = a scratch copy of the client's load path built with the client's own Debug/Release flags, pinned to performance cores; its Debug numbers match the real client within 5-7% on atlas and minimap over 77 maps.\n"
+  "body": "Decoded sound and music stay in memory for the whole session with no limit. `rain_building_02` alone is **49.5 MB** decoded. Streaming (HB-0154) would remove most of this; if a cache stays, it needs a size cap and eviction.\n\n**Done when:** decoded audio memory is bounded, with the bound measured.\n\nInvestigation 2026-09-30 (client agent, no code changed). Report: `working/.claude-working/client/map_entry_investigation.md`. Replica = a scratch copy of the client's load path built with the client's own Debug/Release flags, pinned to performance cores; its Debug numbers match the real client within 5-7% on atlas and minimap over 77 maps.\n\n## Results 2026-09-30 (client agent, awaiting PM build and test)\n\n**What changed**\n- The decoded clip cache now holds only one-shots. It is bounded at **32 MiB** (`sound_manager::clip_cache_budget_bytes`, about six minutes of 44.1 kHz mono), evicted least-recently-used.\n- A clip that a live voice is reading is pinned and never evicted, since its buffer points into the samples.\n- Failed files stay negative-cached, so they are not retried.\n\n**What streams instead:** music and ambiance loops (HB-0154) hold only their compressed file plus decoder state per playing voice. The largest file is 10.6 MB (`daytime_ambiance_01`). `rain_building_02` goes from 49.5 MB decoded to its 4.0 MB file while it plays.\n\n**The bound:** 32 MiB of decoded one-shots, plus the compressed bytes of the streams playing at that moment. A single one-shot larger than the budget stays until it is unpinned and the next load trims.\n\nThe whole-entry before/after table, per step, is in HB-0153.\n\n## Verification 2026-09-30 (test agent)\n\nWorking set of the Debug client (tasklist / `GetProcessMemoryInfo`): 537 MB at the account screen, 566 MB after the first entry, 266-363 MB over the other entries of a session (the first-entry figure includes start-up allocations). Idle in `default` for 120 s, twice: run 2 (clean sampler) 306,592 KB -> 306,792 KB, commit 913,864 KB -> 913,840 KB; run 1 296,228 KB -> 305,380 KB with a +9 MB step near 85 s that run 2 did not repeat (run 1 spawned `tasklist` every 10 s, so its process-level noise is not conclusive). Streams held only their compressed file: `rain_03.ogg` and `daytime_ambiance_02.ogg` were playing at once. The 32 MiB clip-cache bound itself was not exercised (no way to force eviction from the bridge), so the bound is unverified; only the absence of growth at idle is.\n\n## Status 2026-09-30 (PM)\n\nBlocked: the 32 MiB bound cannot be exercised over the bridge. Idle memory is flat (306.6 -> 306.8 MB over 120 s) and streams hold only compressed files, but eviction itself is unverified. Unblocks with a bridge readout of the clip-cache size (HB-0180).\n"
 }

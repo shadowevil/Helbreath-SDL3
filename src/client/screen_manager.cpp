@@ -118,6 +118,11 @@ namespace hb::client
 		{
 			m_current->poll_network();
 		}
+		// the successor reads its own socket under the fade-out, so a reply already here is not held behind it
+		if (m_phase == fade_phase::out && m_pending != nullptr)
+		{
+			m_pending->poll_network();
+		}
 	}
 
 	void screen_manager::close_network()

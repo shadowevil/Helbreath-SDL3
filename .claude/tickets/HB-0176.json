@@ -1,0 +1,23 @@
+{
+  "id": "HB-0176",
+  "summary": "Ticket tooling still hard-wired to Helbreath (schema, viewer, port collision)",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "tooling"
+  ],
+  "author": "pm",
+  "created": "2026-09-30T14:30:36Z",
+  "updated": "2026-09-30T14:59:38Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/tools/tickets/serve.py",
+      "src/tools/tickets/app.js"
+    ],
+    "tickets": []
+  },
+  "body": "The ticket tooling is meant to be reusable by other projects: hba-workshop and hba-lib adopted it on 2026-09-30. `config.json` now holds the id prefix, first number and store name for the CLI. Several things are still hard-wired to Helbreath (found by the skill review, 2026-09-30):\n\n- **`ticket.schema.json`**: the id and `links.tickets` patterns are `^HB-[0-9]{4,}$`, the title says \"Helbreath ticket\", and the `owner_area` / `author` enums are Helbreath's team.\n- **`app.js`**:\n  - the id regexes `/\\bHB-\\d{4,}\\b/g` and `/^#(HB-\\d{4,})$/`, so links and `#id` selection break for another prefix;\n  - the theme key `hb-tickets-theme`;\n  - the brand text \".claude/tickets\" and \"Helbreath Tickets\".\n- **`index.html`, `manifest.webmanifest` and `make_icons.py`**: \"Helbreath Tickets\", \"HB Tickets\" and the \"HB\" icon.\n- **`serve.py`**: `default_port = 18480` and `service_marker = \"helbreath-tickets\"` are fixed. **Two projects on one machine collide.** The second `serve.py` answers \"already serving\" against the first project's viewer, exits 0, and the user sees the wrong board. This matters now, because hba-workshop and hba-lib run on this PC.\n\n**Ask:** move the prefix, name, port and service marker into `config.json`; serve them to the page through `/api/tickets`; and derive the schema's id pattern check from the prefix.\n\n**Done when:** a copy of the tooling with a different `config.json` validates, serves on its own port with its own marker, links its own ids, and never mistakes another project's viewer for its own.\n\n**Skill review nits, 2026-09-30:** the adoption checklist in `.claude/skills/tickets/SKILL.md` should also name the vendored `external/marked` and `external/dompurify` that `serve.py` loads, and re-baking the icons with `make_icons.py`. Its Settings row for agent briefs should allow \"none\". Fold both in when this ticket lands. That skill edit needs its own review.\n\nFinding (2026-09-30): the viewer's \"on the LAN\" list prints every private IPv4, including host-only Hyper-V adapters (vEthernet WSL 192.168.144.1, Default Switch 172.29.208.1). Those subnets are re-picked per boot / WSL start and are unreachable from the phone; they confused the user. Only the default-route adapter (External Switch, 192.168.1.9) is the real LAN. Fix: print the default-route address only, or label the rest host-only.\n"
+}

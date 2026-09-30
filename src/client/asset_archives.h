@@ -7,6 +7,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -67,6 +68,12 @@ namespace hb::client
 		// so a partial set still boots and only the missing content renders empty.
 		explicit asset_archives(const std::filesystem::path& data_dir);
 
+		// Pinned in place: slots and the merged directory borrow the mounts by address.
+		asset_archives(const asset_archives&) = delete;
+		asset_archives& operator=(const asset_archives&) = delete;
+		asset_archives(asset_archives&&) = delete;
+		asset_archives& operator=(asset_archives&&) = delete;
+
 		// The ordered, gap-preserving sprite list of group "<prefix>" (empty when it holds nothing). EAGER:
 		// every sheet decodes here; use load_group_slots only for a known subset asked for during a load.
 		[[nodiscard]] std::vector<loaded_sprite> load_group(std::string_view prefix) const;
@@ -97,6 +104,14 @@ namespace hb::client
 		static constexpr auto category_names = std::to_array<std::string_view>(
 			{"general", "items", "entities", "tiles", "sounds", "minimaps", "effects"});
 
+		// One mounted entry in the merged directory; a path held by two mounts appears once per mount.
+		struct directory_entry
+		{
+			std::string_view path; // borrows the entry's own path
+			const hb::hba::archive* archive = nullptr;
+			const hb::hba::entry* item = nullptr;
+		};
+
 		// One direct "<prefix>/NN" entry found while scanning a group.
 		struct group_hit
 		{
@@ -104,6 +119,9 @@ namespace hb::client
 			const hb::hba::archive* archive = nullptr;
 			const hb::hba::entry* item = nullptr;
 		};
+
+		// The entries under "<prefix>/" in the merged directory, by path then mount order.
+		[[nodiscard]] std::span<const directory_entry> entries_under(std::string_view prefix) const;
 
 		// Builds one slot from an entry's META alone - no pixel read.
 		[[nodiscard]] static sprite_sheet_slot describe_sprite(const hb::hba::archive& archive,
@@ -114,6 +132,9 @@ namespace hb::client
 
 		// Built once, in the constructor, and never mutated afterwards - sprite_sheet_slot::source borrows into it.
 		std::vector<hb::hba::archive> m_mounts;
+		// Every mount's entries merged and sorted once, so a group scan is a range lookup rather than a walk
+		// of every archive (whose entries() sorts on each call).
+		std::vector<directory_entry> m_directory;
 	};
 
 } // namespace hb::client

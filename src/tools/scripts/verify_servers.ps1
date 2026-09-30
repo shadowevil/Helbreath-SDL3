@@ -66,7 +66,7 @@ function New-VerifyDatabaseBlock {
 }
 
 function Write-VerifyServerConfig {
-	<# A server json: -Settings (ordered) plus the "database" block. No "databases" SQLite paths. #>
+	<# A server json: -Settings (ordered) plus the "database" block. #>
 	param(
 		[Parameter(Mandatory)][string]$Path,
 		[Parameter(Mandatory)]$Settings,

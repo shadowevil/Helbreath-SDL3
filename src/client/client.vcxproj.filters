@@ -238,6 +238,9 @@
     <ClCompile Include="minimap.cpp">
       <Filter>helbreath\hud</Filter>
     </ClCompile>
+    <ClCompile Include="minimap_cache.cpp">
+      <Filter>helbreath\hud</Filter>
+    </ClCompile>
     <ClCompile Include="minimap_dialog.cpp">
       <Filter>helbreath\dialogs</Filter>
     </ClCompile>
@@ -317,6 +320,12 @@
       <Filter>engine</Filter>
     </ClCompile>
     <ClCompile Include="tile_atlas.cpp">
+      <Filter>engine</Filter>
+    </ClCompile>
+    <ClCompile Include="worker_pool.cpp">
+      <Filter>engine</Filter>
+    </ClCompile>
+    <ClCompile Include="tile_sheet_cache.cpp">
       <Filter>engine</Filter>
     </ClCompile>
     <ClCompile Include="ui_controls.cpp">
@@ -624,6 +633,12 @@
     <ClInclude Include="minimap.h">
       <Filter>helbreath\hud</Filter>
     </ClInclude>
+    <ClInclude Include="minimap_cache.h">
+      <Filter>helbreath\hud</Filter>
+    </ClInclude>
+    <ClInclude Include="world_assets.h">
+      <Filter>helbreath\world</Filter>
+    </ClInclude>
     <ClInclude Include="minimap_dialog.h">
       <Filter>helbreath\dialogs</Filter>
     </ClInclude>
@@ -694,6 +709,12 @@
       <Filter>engine\assets</Filter>
     </ClInclude>
     <ClInclude Include="tile_atlas.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="worker_pool.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="tile_sheet_cache.h">
       <Filter>engine</Filter>
     </ClInclude>
     <ClInclude Include="tile_sheet_set.h">

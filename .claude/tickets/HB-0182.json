@@ -1,0 +1,22 @@
+{
+  "id": "HB-0182",
+  "summary": "Bridge playbook gaps: client stdout hang, shared client.log, capture sizes",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "docs",
+    "bridge",
+    "test"
+  ],
+  "author": "pm",
+  "created": "2026-09-30T15:05:44Z",
+  "updated": "2026-09-30T15:05:44Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "Test-harness notes from the 2026-09-30 map-entry run, for agent_bridge_playbook.md.\n\n- Launching the client from a script without redirecting stdout and stderr hangs the Bash tool until timeout: the client also logs to stdout. Launch with both redirected to null.\n- Two clients share client.log; per-client logs or a pid tag would keep runs apart.\n- char_select Log Out goes to the main menu, not the login screen.\n- Menu-screen screenshots are 1440x1080 while in-world captures are 1920x1080.\n\n**Done when:** the playbook says the first two, and the last two are either fixed or documented as intended.\n"
+}

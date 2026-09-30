@@ -110,6 +110,7 @@ namespace hb::client
 		m_entities.emplace(target, *m_assets);
 		m_creatures.emplace(target, *m_assets, m_entity_registry);
 		m_content_cache.emplace(asset_root / cache_directory);
+		m_world_assets.emplace(*m_assets, m_entity_registry);
 #ifdef DEF_CLAUDE_TESTING
 		// the live pivot reload derives its default watch directory from the runtime root (pivot_reload.h)
 		m_pivot_reload.configure(asset_root);
@@ -132,7 +133,8 @@ namespace hb::client
 			                                        dialog_faces->title,
 			                                        [this]() { retarget_dialog_fonts(); },
 			                                        *m_sound_manager, sound_cfg, std::move(persist_sound),
-			                                        [this, &sound_cfg]() { m_sound_manager->apply_settings(sound_cfg); }, m_loading_stages});
+			                                        [this, &sound_cfg]() { m_sound_manager->apply_settings(sound_cfg); }, m_loading_stages,
+			                                        *m_world_assets});
 		m_screen_manager.set_context(*m_screen_context);
 
 		build_loading_stages(target);

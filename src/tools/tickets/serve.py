@@ -8,10 +8,12 @@
 A plain start answers at once when our server already holds the port; otherwise it starts itself
 DETACHED (no console window, survives the calling shell) and records its PID in
 build/tickets/serve.pid. VIEW ONLY: GET on a fixed route table, nothing else; tickets are read fresh
-from .claude/tickets on every /api/tickets request. Rules: .claude/docs/tickets.md.
+from .claude/tickets on every /api/tickets request, and /api/events pushes a version to open pages
+whenever a ticket file changes. Rules: .claude/docs/tickets.md.
 """
 
 import argparse
+import hashlib
 import http.server
 import ipaddress
 import json
@@ -43,6 +45,13 @@ local_bind = "127.0.0.1"
 service_marker = "helbreath-tickets"
 health_path = "/api/health"
 health_timeout_seconds = 1.5
+events_path = "/api/events"
+# How often a live page's stream checks the ticket folder for edits.
+watch_poll_seconds = 1.0
+# A comment line this often keeps an idle stream open and finds pages that have gone away.
+heartbeat_seconds = 15.0
+# The browser waits this long before reconnecting a dropped stream.
+reconnect_ms = 3000
 # A detached start is ready within a second on this machine; wait up to this before giving up.
 start_wait_seconds = 8.0
 start_poll_seconds = 0.2
@@ -89,8 +98,15 @@ def utc_now():
 
 def log_line(text):
 	os.makedirs(state_dir, exist_ok=True)
+	line = "{} {}".format(utc_now(), text)
 	with open(log_path, "a", encoding="utf-8", newline="\n") as handle:
-		handle.write("{} {}\n".format(utc_now(), text))
+		handle.write(line + "\n")
+	# Echoed too, so a foreground run (a Claude background task) shows its traffic live.
+	if sys.stdout is not None:
+		try:
+			print(line.encode("ascii", "replace").decode("ascii"), flush=True)
+		except (OSError, ValueError):
+			pass
 
 
 def tickets_payload():
@@ -101,6 +117,21 @@ def tickets_payload():
 		tags = {}
 		problems.append("tags.json: unreadable ({})".format(error))
 	return {"generated": utc_now(), "tags": tags, "tickets": tickets, "problems": problems}
+
+
+def tickets_version():
+	"""A digest of every file's name, size and mtime in the ticket folder: it changes whenever a ticket does."""
+	entries = []
+	try:
+		with os.scandir(ticket_store.tickets_dir) as scan:
+			for entry in scan:
+				if entry.is_file():
+					stat = entry.stat()
+					entries.append("{}|{}|{}".format(entry.name, stat.st_size, stat.st_mtime_ns))
+	except OSError:
+		return "unreadable"
+	entries.sort()
+	return hashlib.sha1("\n".join(entries).encode("utf-8")).hexdigest()
 
 
 class viewer_handler(http.server.BaseHTTPRequestHandler):
@@ -122,10 +153,41 @@ class viewer_handler(http.server.BaseHTTPRequestHandler):
 		body = json.dumps(value, ensure_ascii=False).encode("utf-8")
 		self.send_body(200, body, "application/json; charset=utf-8", "no-store")
 
+	def stream_events(self):
+		"""Server-sent events: a 'tickets' event carrying the folder version on connect and on every change."""
+		self.send_response(200)
+		self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+		self.send_header("Cache-Control", "no-store")
+		self.send_header("X-Content-Type-Options", "nosniff")
+		self.send_header("Content-Security-Policy", content_security_policy)
+		self.end_headers()
+		last_version = None
+		quiet_seconds = 0.0
+		try:
+			self.wfile.write("retry: {}\n\n".format(reconnect_ms).encode("ascii"))
+			while True:
+				version = tickets_version()
+				if version != last_version:
+					self.wfile.write("event: tickets\ndata: {}\n\n".format(version).encode("ascii"))
+					last_version = version
+					quiet_seconds = 0.0
+				elif quiet_seconds >= heartbeat_seconds:
+					self.wfile.write(b": keep-alive\n\n")
+					quiet_seconds = 0.0
+				self.wfile.flush()
+				time.sleep(watch_poll_seconds)
+				quiet_seconds += watch_poll_seconds
+		except OSError:
+			# The page closed or the network dropped; the browser reconnects on its own.
+			return
+
 	def do_GET(self):
 		path = self.path.split("?", 1)[0].split("#", 1)[0]
 		if path == "/api/tickets":
 			self.send_json(tickets_payload())
+			return
+		if path == events_path:
+			self.stream_events()
 			return
 		if path == health_path:
 			self.send_json({"service": service_marker, "pid": os.getpid(), "bind": self.server.bind_address})
@@ -335,6 +397,8 @@ def stop():
 
 def run_foreground(port, bind_address):
 	server = viewer_server(bind_address, port)
+	# Recorded here too, so --stop and the idempotent start also know a foreground run.
+	write_pid_file(os.getpid(), port, bind_address)
 	log_line("serving on {}:{} (pid {})".format(bind_address, port, os.getpid()))
 	if sys.stdout is not None:
 		try:
@@ -349,6 +413,7 @@ def run_foreground(port, bind_address):
 	finally:
 		server.server_close()
 		log_line("stopped (pid {})".format(os.getpid()))
+		remove_pid_file()
 	return 0
 
 

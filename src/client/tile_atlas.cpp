@@ -1,5 +1,7 @@
 #include "tile_atlas.h"
 
+#include "tile_sheet_cache.h" // sheets_used_by
+
 #include "shared/game/tile_registry.h"
 #include "shared/util/log.h"
 
@@ -9,8 +11,8 @@
 
 namespace hb::client
 {
-	bool tile_atlas::build(renderer& target, tile_sheet_set& sheets,
-	                       const std::vector<std::uint16_t>& used_tile_ids, tile_sheet_set* override_sheets,
+	bool tile_atlas::build(renderer& target, tile_sheet_source& sheets,
+	                       const std::vector<std::uint16_t>& used_tile_ids, tile_sheet_source* override_sheets,
 	                       const std::unordered_map<std::uint16_t, hb::shared::game::tile_sheet_cell>* override_cells)
 	{
 		using hb::shared::game::tile_pixels; // the shared 32px tile cell size (tile_registry.h)
@@ -34,6 +36,8 @@ namespace hb::client
 				return true;
 			}
 
+			request_sheets(ids, sheets, override_sheets, override_cells);
+
 			// a near-square grid of cells with no padding: nearest-neighbor blits never bleed
 			const int count = static_cast<int>(ids.size());
 			const int columns = static_cast<int>(std::ceil(std::sqrt(static_cast<double>(count))));
@@ -51,7 +55,7 @@ namespace hb::client
 				const std::uint16_t id = ids[slot];
 
 				// the main tile pak, unless an active variant overlay covers this tile_id
-				tile_sheet_set* source_sheets = &sheets;
+				tile_sheet_source* source_sheets = &sheets;
 				hb::shared::game::tile_sheet_cell cell = hb::shared::game::tile_sheet_cell_of(id);
 				if (override_sheets != nullptr && override_cells != nullptr)
 				{
@@ -113,6 +117,37 @@ namespace hb::client
 		{
 			hb::log::error("tile atlas: build failed: {}", error.what());
 			return false;
+		}
+	}
+
+	void tile_atlas::request_sheets(
+		const std::vector<std::uint16_t>& ids, tile_sheet_source& sheets, tile_sheet_source* override_sheets,
+		const std::unordered_map<std::uint16_t, hb::shared::game::tile_sheet_cell>* override_cells)
+	{
+		// every sheet the atlas will read is asked for up front, so the decodes run side by side
+		std::vector<std::uint16_t> main_ids;
+		std::vector<std::size_t> override_indices;
+		main_ids.reserve(ids.size());
+		for (const std::uint16_t id : ids)
+		{
+			if (override_sheets != nullptr && override_cells != nullptr)
+			{
+				const auto overridden = override_cells->find(id);
+				if (overridden != override_cells->end())
+				{
+					override_indices.push_back(overridden->second.sprite);
+					continue;
+				}
+			}
+			main_ids.push_back(id);
+		}
+		sheets.request(sheets_used_by(main_ids));
+		if (override_sheets != nullptr && !override_indices.empty())
+		{
+			std::sort(override_indices.begin(), override_indices.end());
+			override_indices.erase(std::unique(override_indices.begin(), override_indices.end()),
+			                       override_indices.end());
+			override_sheets->request(override_indices);
 		}
 	}
 

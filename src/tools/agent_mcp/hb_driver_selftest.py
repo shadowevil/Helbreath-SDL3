@@ -1,0 +1,922 @@
+"""Self-test for hb_driver and hb_flow.py against an in-process FAKE client - no game, no servers.
+
+The fake speaks the bridge wire (newline JSON, one connection at a time, wait_for answered by a
+later frame) and plays the parts of the client the flows lean on: screens with fades, modal
+overlays that disable the page's widgets (busy, then a message dismissed by a click), the widget
+ids and values the real screens report, a journal with seq / frame / t_ms, probes with a
+non-square tile pitch, click-to-move with move_request / move_confirm, and client.json persisted
+on a mute change. It checks the LIBRARY's logic, not the client's side of the contract - only a
+live run does that (.claude/docs/agent_bridge_playbook.md).
+
+Run from anywhere:  python src/tools/agent_mcp/hb_driver_selftest.py
+Scratch goes under working/.claude-working/hb_driver_selftest/ and is deleted at the end.
+Exits non-zero on any failure.
+"""
+
+import json
+import math
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+
+here = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, here)
+
+from hb_driver import bridge  # noqa: E402
+from hb_driver import client_files  # noqa: E402
+from hb_driver import client_process  # noqa: E402
+from hb_driver import common  # noqa: E402
+from hb_driver import flows  # noqa: E402
+from hb_driver import identity  # noqa: E402
+from hb_driver import player_db  # noqa: E402
+from hb_driver import server_logs  # noqa: E402
+from hb_driver import world  # noqa: E402
+
+scratch = os.path.join(common.repo_root, "working", ".claude-working", "hb_driver_selftest")
+failures = []
+
+frame_s = 0.01
+busy_frames = 6
+fade_frames = 3
+move_answer_frames = 3
+out_w, out_h = 1920, 1080
+world_ui_width = 853
+presets = ["Archer", "Battlemage", "Mage", "Support", "Warrior"]
+
+
+def check(label, condition, detail=""):
+	if condition:
+		print("  PASS  {}".format(label))
+	else:
+		print("  FAIL  {}  {}".format(label, str(detail)[:400]))
+		failures.append(label)
+
+
+def expect_error(label, action, needle):
+	try:
+		action()
+	except common.flow_error as error:
+		check(label, needle in str(error), error)
+		return
+	check(label, False, "no error raised")
+
+
+def widget(wid, kind, x, y, w, h, label="", value=None, enabled=True):
+	out = {"id": wid, "kind": kind, "x": x, "y": y, "w": w, "h": h, "label": label, "enabled": enabled}
+	if value is not None:
+		out["value"] = value
+	return out
+
+
+class fake_client:
+	"""Enough of the client for the flows. All state is guarded by one lock."""
+
+	def __init__(self, client_json, login_log, world_log):
+		self.lock = threading.RLock()
+		self.client_json = client_json
+		self.login_log = login_log
+		self.world_log = world_log
+		self.started = time.monotonic()
+		self.frame = 0
+		self.seq = 0
+		self.events = []
+		self.waits = []
+		self.screen = "main_menu_screen"
+		self.pending_screen = None
+		self.fade = 0
+		self.overlay = None           # {"kind": busy|message, "left": frames, "then": fn, "dismiss": fn}
+		self.fields = {}
+		self.focus = None
+		self.muted = False
+		self.sound_selected = False
+		self.accounts = {}
+		self.characters = {}          # account -> [names]
+		self.account = None
+		self.selected = 0
+		self.delete_panel = False
+		self.create = {}
+		self.dialog_open = False
+		self.dialog_page = 1          # opens on Graphics: switch_character must be found via tab0
+		self.character = None
+		self.player = (134, 37)
+		self.path = []
+		self.move_wait = 0
+		self.creature_tile = None
+		self.quit = False
+		self.spawned = False
+		self.spawn_after_swap = False
+		self.spawn_in = 0
+		self.next_character_id = 100
+		self.character_ids = {}
+		for path in (login_log, world_log):
+			open(path, "w").close()
+		self.persist()
+
+	# --- plumbing ---
+
+	def now_ms(self):
+		return int((time.monotonic() - self.started) * 1000)
+
+	def record(self, channel, event_type, **data):
+		self.seq += 1
+		self.events.append({"seq": self.seq, "t_ms": self.now_ms(), "frame": self.frame, "channel": channel,
+		                    "type": event_type, "data": data})
+
+	def log(self, path, text):
+		stamp = time.strftime("%Y-%m-%d %H:%M:%S") + ".{:03d}".format(int(time.time() * 1000) % 1000)
+		with open(path, "a") as handle:
+			handle.write("[{}] [INFO] {}\n".format(stamp, text))
+
+	def persist(self):
+		with open(self.client_json, "w") as handle:
+			json.dump({"audio": {"master_muted": self.muted}}, handle)
+
+	def set_screen(self, name):
+		self.pending_screen = name
+		self.fade = fade_frames
+
+	def ui_width(self):
+		return world_ui_width if self.screen == "in_game_screen" else 640
+
+	def state(self):
+		out = {"screen": self.screen, "transitioning": self.fade > 0}
+		if self.screen == "in_game_screen":
+			out["character"] = self.character
+			if self.spawned:
+				out["object_id"] = 33
+		return out
+
+	# --- widgets ---
+
+	def widgets(self):
+		live = self.overlay is None and self.fade == 0
+		s = self.screen
+		out = []
+		if s == "main_menu_screen":
+			for i, wid in enumerate(("login", "new_account", "settings", "exit")):
+				out.append(widget("main_menu." + wid, "button", 270, 200 + 40 * i, 100, 20, wid, enabled=live))
+		elif s == "login_screen":
+			out.append(widget("login.account", "text_field", 231, 225, 177, 18, value=self.fields.get("login.account", ""), enabled=live))
+			out.append(widget("login.password", "text_field", 231, 267, 177, 18, value="*" * len(self.fields.get("login.password", "")), enabled=live))
+			out.append(widget("login.login", "button", 238, 334, 73, 19, enabled=live))
+			out.append(widget("login.return", "button", 327, 334, 73, 19, enabled=live))
+		elif s == "account_create_screen":
+			for i, key in enumerate(("account", "password", "confirm", "email")):
+				value = self.fields.get("account_create." + key, "")
+				shown = "*" * len(value) if key in ("password", "confirm") else value
+				out.append(widget("account_create." + key, "text_field", 380, 146 + 48 * i, 160, 18, value=shown, enabled=live))
+			for i, key in enumerate(("create", "clear", "cancel")):
+				out.append(widget("account_create." + key, "button", 340 + 86 * i, 372, 70, 20, enabled=live))
+		elif s == "settings_screen":
+			out.append(widget("settings.back", "button", 20, 440, 60, 20))
+			out.append(widget("settings.cat_general", "list_item", 20, 60, 100, 20, value="off" if self.sound_selected else "on"))
+			out.append(widget("settings.cat_sound", "list_item", 20, 84, 100, 20, value="on" if self.sound_selected else "off"))
+			if self.sound_selected:
+				out.append(widget("settings.sound_master", "slider", 300, 60, 200, 20, value="25"))
+				out.append(widget("settings.sound_master_enabled", "checkbox", 510, 60, 20, 20, value="off" if self.muted else "on"))
+		elif s == "character_select_screen":
+			names = self.characters.get(self.account, [])
+			page = live and not self.delete_panel
+			if self.delete_panel:
+				out.append(widget("char_select.delete_yes", "button", 250, 300, 60, 20, enabled=live))
+				out.append(widget("char_select.delete_no", "button", 330, 300, 60, 20, enabled=live))
+			for slot in range(4):
+				name = names[slot] if slot < len(names) else ""
+				out.append(widget("char_select.slot{}".format(slot), "slot", 100 + 183 * (slot % 3), 100 + 80 * (slot // 3), 80, 80,
+				                  name, "on" if slot == self.selected else "off", page and bool(name)))
+			for i, key in enumerate(("start", "new", "delete", "change_password", "log_out")):
+				out.append(widget("char_select." + key, "button", 40 + 124 * i, 437, 64, 20, enabled=page))
+		elif s == "character_create_screen":
+			out.append(widget("char_create.name", "text_field", 200, 110, 90, 18, value=self.fields.get("char_create.name", ""), enabled=live))
+			out.append(widget("char_create.gender_next", "button", 300, 150, 10, 12, value=str(self.create.get("gender", 0)), enabled=live))
+			for i, label in enumerate(presets):
+				out.append(widget("char_create.preset{}".format(i), "button", 40 + 80 * i, 420, 70, 20, label, enabled=live))
+			ready = bool(self.fields.get("char_create.name")) and self.create.get("preset") is not None
+			out.append(widget("char_create.create", "button", 400, 440, 60, 20, enabled=live and ready))
+			out.append(widget("char_create.cancel", "button", 490, 440, 60, 20, enabled=live))
+		elif s == "in_game_screen":
+			out.append(widget("hud.settings", "button", 800, 450, 30, 25))
+			if self.dialog_open:
+				out.append(widget("settings.title", "grip", 300, 80, 250, 20))
+				for tab in range(5):
+					out.append(widget("settings.tab{}".format(tab), "tab", 300 + 50 * tab, 100, 48, 18, value="on" if tab == self.dialog_page else "off"))
+				if self.dialog_page == 0:
+					out.append(widget("settings.switch_character", "button", 320, 380, 100, 20))
+					out.append(widget("settings.logout", "button", 440, 380, 80, 20))
+		return {"ui_width": self.ui_width(), "ui_height": 480, "widgets": out}
+
+	def activate(self, wid):
+		"""A widget click (by id or resolved from a point), in the screen's own terms."""
+		s = self.screen
+		if not wid.endswith(("account", "password", "confirm", "email", ".name")):
+			self.record("ui.button", "button_activated", via="ui_click")
+		if wid.startswith(("login.account", "login.password", "account_create.account", "account_create.password",
+		                   "account_create.confirm", "account_create.email", "char_create.name")):
+			self.focus = wid
+		elif wid == "main_menu.login":
+			self.set_screen("login_screen")
+		elif wid == "main_menu.new_account":
+			self.fields = {}
+			self.set_screen("account_create_screen")
+		elif wid == "main_menu.settings":
+			self.sound_selected = False
+			self.set_screen("settings_screen")
+		elif wid == "main_menu.exit":
+			self.set_screen("exit_screen")
+		elif wid == "login.return" or wid == "account_create.cancel" or wid == "settings.back":
+			self.set_screen("main_menu_screen")
+		elif wid == "settings.cat_sound":
+			self.sound_selected = True
+		elif wid == "settings.sound_master_enabled":
+			self.muted = not self.muted
+			self.persist()
+		elif wid == "login.login":
+			account = self.fields.get("login.account", "")
+			password = self.fields.get("login.password", "")
+
+			def done():
+				if self.accounts.get(account) == password:
+					self.log(self.login_log, "login ok: '{}' (0 characters)".format(account))
+					self.account = account
+					self.selected = 0
+					self.overlay = None
+					self.set_screen("character_select_screen")
+				else:
+					self.log(self.login_log, "login rejected (bad credentials) for '{}'".format(account))
+					self.overlay = {"kind": "message", "dismiss": None}
+			self.overlay = {"kind": "busy", "left": busy_frames, "then": done}
+		elif wid == "account_create.create":
+			account = self.fields.get("account_create.account", "")
+
+			def done():
+				if account in self.accounts:
+					self.log(self.login_log, "account create rejected (name taken): '{}'".format(account))
+					self.overlay = {"kind": "message", "dismiss": None}
+				else:
+					self.accounts[account] = self.fields.get("account_create.password", "")
+					self.log(self.login_log, "account created: '{}' (id {})".format(account, len(self.accounts)))
+					self.overlay = {"kind": "message", "dismiss": lambda: self.set_screen("main_menu_screen")}
+			self.overlay = {"kind": "busy", "left": busy_frames, "then": done}
+		elif wid == "char_select.log_out":
+			self.set_screen("main_menu_screen")
+		elif wid.startswith("char_select.slot"):
+			self.selected = int(wid[len("char_select.slot"):])
+		elif wid == "char_select.new":
+			self.fields = {}
+			self.create = {}
+			self.set_screen("character_create_screen")
+		elif wid == "char_select.delete":
+			self.delete_panel = True
+		elif wid == "char_select.delete_no":
+			self.delete_panel = False
+		elif wid == "char_select.delete_yes":
+			name = self.characters[self.account][self.selected]
+
+			def done():
+				self.characters[self.account].remove(name)
+				self.log(self.login_log, "character deleted: '{}' (id 1, account 1) - 0 ground item(s) freed".format(name))
+				self.delete_panel = False
+				self.selected = 0
+				self.overlay = {"kind": "message", "dismiss": None}
+			self.overlay = {"kind": "busy", "left": busy_frames, "then": done}
+		elif wid == "char_select.start":
+			name = self.characters[self.account][self.selected]
+
+			def done():
+				self.overlay = None
+				self.character = name
+				self.spawned = False
+				self.set_screen("in_game_screen")
+				self.record("ui.window", "window_opened", window="entering")
+				if not self.spawn_after_swap:
+					self.spawn()  # HB-0156: the world reply is drained during the fade
+			self.overlay = {"kind": "busy", "left": busy_frames, "then": done}
+		elif wid == "char_create.gender_next":
+			self.create["gender"] = (self.create.get("gender", 0) + 1) % 2
+		elif wid.startswith("char_create.preset"):
+			self.create["preset"] = int(wid[len("char_create.preset"):])
+		elif wid == "char_create.cancel":
+			self.set_screen("character_select_screen")
+		elif wid == "char_create.create":
+			name = self.fields.get("char_create.name", "")
+
+			def done():
+				taken = any(name in names for names in self.characters.values())
+				if taken:
+					self.log(self.login_log, "character create rejected (invalid input): '{}'".format(name))
+					self.overlay = {"kind": "message", "dismiss": None}
+				else:
+					self.characters.setdefault(self.account, []).append(name)
+					self.character_ids[name] = self.next_character_id
+					self.next_character_id += 1
+					self.log(self.login_log, "character created: '{}' (id {}, account 1)".format(name, self.character_ids[name]))
+					self.overlay = {"kind": "message", "dismiss": lambda: self.set_screen("character_select_screen")}
+			self.overlay = {"kind": "busy", "left": busy_frames, "then": done}
+		elif wid == "hud.settings":
+			self.dialog_open = not self.dialog_open
+		elif wid.startswith("settings.tab"):
+			self.dialog_page = int(wid[len("settings.tab"):])
+		elif wid in ("settings.switch_character", "settings.logout"):
+			cid = self.character_ids.get(self.character, 1)
+			self.log(self.world_log, "save queued: character {} -> 'default' ({},{}) dir 4 - 3 statement(s)".format(cid, *self.player))
+			self.log(self.world_log, "client session closed (0 session(s))")
+			self.log(self.world_log, "persistence: batch 3 statement(s) in 1 unit(s)")
+			self.dialog_open = False
+			self.set_screen("character_select_screen" if wid == "settings.switch_character" else "main_menu_screen")
+
+	def point_click(self, x, y):
+		if self.overlay is not None:
+			if self.overlay["kind"] == "message":
+				dismiss = self.overlay.get("dismiss")
+				self.overlay = None
+				if dismiss:
+					dismiss()
+			return
+		if self.screen == "in_game_screen":
+			for item in self.widgets()["widgets"]:
+				if item["x"] <= x <= item["x"] + item["w"] and item["y"] <= y <= item["y"] + item["h"]:
+					self.activate(item["id"])
+					return
+			detail = self.probe_detail(x, y)
+			if detail.get("on_hud") or detail.get("on_self_sprite"):
+				return
+			self.path = [tuple(detail["walk_goal_tile"])]
+			return
+		for item in self.widgets()["widgets"]:
+			if item["x"] <= x <= item["x"] + item["w"] and item["y"] <= y <= item["y"] + item["h"] and item["enabled"]:
+				self.activate(item["id"])
+				return
+
+	def probe_detail(self, x, y):
+		if self.screen != "in_game_screen":
+			return {}
+		detail = {"player_tile": list(self.player), "combat_stance": False}
+		if y > 440:
+			detail["on_hud"] = True
+			return detail
+		pitch_x = 32 * world_ui_width / 640.0
+		tile = (self.player[0] + math.floor((x - world_ui_width / 2 + pitch_x / 2) / pitch_x),
+		        self.player[1] + math.floor((y - 240 + 16) / 32.0))
+		detail.update({"on_hud": False, "world_tile": list(tile), "walk_goal_tile": list(tile)})
+		# the player's sprite covers its own tile and the one north of it
+		if tile in (self.player, (self.player[0], self.player[1] - 1)) and (y - 240) % 32 < 20:
+			detail.update({"identifiable": True, "is_player": True, "on_self_sprite": True, "self_hides_pick": True})
+		if self.creature_tile and tile == self.creature_tile:
+			detail.update({"identifiable": True, "creature_id": 7, "attackable": True})
+		return detail
+
+	# --- frame ---
+
+	def tick(self):
+		with self.lock:
+			self.frame += 1
+			if self.overlay and self.overlay["kind"] == "busy":
+				self.overlay["left"] -= 1
+				if self.overlay["left"] <= 0:
+					self.overlay["then"]()
+			if self.fade > 0:
+				self.fade -= 1
+				if self.fade == fade_frames // 2 + 1 and self.pending_screen:
+					previous = self.screen
+					self.screen = self.pending_screen
+					self.pending_screen = None
+					self.on_enter_screen(previous)
+					self.record("ui.screen", "screen_changed", **{"from": previous, "to": self.screen})
+			if self.spawn_in > 0:
+				self.spawn_in -= 1
+				if self.spawn_in == 0:
+					self.spawn()
+			if self.screen == "exit_screen" and self.fade == 0:
+				self.quit = True
+			if self.path:
+				self.move_wait += 1
+				if self.move_wait == 1:
+					target = self.path[0]
+					step = (self.player[0] + (target[0] > self.player[0]) - (target[0] < self.player[0]),
+					        self.player[1] + (target[1] > self.player[1]) - (target[1] < self.player[1]))
+					self.record("state.player", "player_moved", from_x=self.player[0], from_y=self.player[1],
+					            to_x=step[0], to_y=step[1], direction=3, running=False, predicted=True)
+					self.record("net.packet", "packet_out", message="move_request", bytes=12)
+					self.player = step
+				elif self.move_wait >= move_answer_frames:
+					self.record("net.packet", "packet_in", message="move_confirm", bytes=8)
+					self.move_wait = 0
+					if self.player == self.path[0]:
+						self.path = []
+			return self.settle()
+
+	def on_enter_screen(self, previous):
+		if self.screen == "in_game_screen" and self.spawn_after_swap:
+			self.spawn_in = fade_frames
+
+	def spawn(self):
+		self.record("net.packet", "packet_in", message="world_enter_response", bytes=90)
+		self.record("state.map", "map_changed", **{"from": "", "to": "default", "x": self.player[0], "y": self.player[1], "reason": "entry"})
+		self.record("ui.window", "window_closed", window="entering", via="dismissed")
+		self.spawned = True
+
+	def settle(self):
+		replies = []
+		for wait in list(self.waits):
+			matched = None
+			for index, condition in enumerate(wait["conditions"]):
+				if "state" in condition:
+					if self.state().get(condition["state"]) == condition["equals"]:
+						matched = {"index": index, "condition": condition, "observed": condition["equals"]}
+						break
+					continue
+				for event in self.events:
+					if event["seq"] < wait["scan"]:
+						continue
+					if not (event["channel"] == condition["channel"] or event["channel"].startswith(condition["channel"] + ".")):
+						continue
+					if condition.get("type") and condition["type"] != event["type"]:
+						continue
+					if all(event["data"].get(k) == v for k, v in (condition.get("match") or {}).items()):
+						matched = {"index": index, "condition": condition, "event": event}
+						break
+				if matched:
+					break
+			if matched or time.monotonic() >= wait["deadline"]:
+				result = {"satisfied": matched is not None, "state": self.state(), "cursor": self.seq + 1, "dropped": 0,
+				          "events": [e for e in self.events if e["seq"] >= wait["scan"]]}
+				if matched:
+					result["matched"] = matched
+				replies.append((wait["conn"], {"id": wait["id"], "ok": True, "result": result}))
+				self.waits.remove(wait)
+		return replies
+
+	# --- commands ---
+
+	def command(self, conn, request):
+		cmd = request.get("cmd")
+		args = request.get("args") or {}
+		rid = request.get("id")
+		with self.lock:
+			if cmd == "wait_for":
+				self.waits.append({"id": rid, "conn": conn, "conditions": args["conditions"], "scan": self.seq + 1,
+				                   "deadline": time.monotonic() + args["timeout_ms"] / 1000.0})
+				return None
+			try:
+				result = self.run(cmd, args)
+			except KeyError as error:
+				return {"id": rid, "ok": False, "error": str(error)}
+			if isinstance(result, str):
+				return {"id": rid, "ok": False, "error": result}
+			return {"id": rid, "ok": True, "result": result}
+
+	def run(self, cmd, args):
+		if cmd == "ping":
+			return {"pong": True, "build": "0.0.0-selftest"}
+		if cmd == "get_state":
+			return self.state()
+		if cmd == "widgets":
+			return self.widgets()
+		if cmd == "widget_click":
+			found = next((w for w in self.widgets()["widgets"] if w["id"] == args["id"]), None)
+			if found is None:
+				return "unknown widget id: " + args["id"]
+			if not found["enabled"]:
+				return "widget is disabled: " + args["id"]
+			self.activate(args["id"])
+			return {"id": args["id"], "x": found["x"] + found["w"] // 2, "y": found["y"] + found["h"] // 2}
+		if cmd == "click":
+			x, y = args["x"], args["y"]
+			if args.get("space") == "window":
+				x, y = x * self.ui_width() / out_w, y * 480.0 / out_h
+			self.point_click(x, y)
+			return {}
+		if cmd == "set_text":
+			if self.focus is None:
+				return {}
+			self.fields[self.focus] = args["value"][:10]
+			return {}
+		if cmd == "probe_point":
+			return {"logical": [args["x"], args["y"]], "ui_width": self.ui_width(), "output_size": [out_w, out_h],
+			        "window_size": [out_w, out_h], "detail": self.probe_detail(args["x"], args["y"])}
+		if cmd == "journal_query":
+			events = [e for e in self.events if e["seq"] > args.get("after_seq", 0)
+			          and ("before_seq" not in args or e["seq"] < args["before_seq"])]
+			if args.get("channels"):
+				events = [e for e in events if any(e["channel"] == c or e["channel"].startswith(c + ".") for c in args["channels"])]
+			events = list(reversed(events))
+			limit = args.get("max", 200)
+			page = events[:limit]
+			result = {"live": not any(k in args for k in ("after_seq", "before_seq")), "now_ms": self.now_ms(),
+			          "newest_seq": self.seq, "events": page, "more_older": len(events) > limit, "raw": len(page)}
+			if result["more_older"]:
+				result["older_before_seq"] = page[-1]["seq"]
+			return result
+		return "unknown cmd: " + str(cmd)
+
+
+class fake_server:
+	"""One connection at a time, like the client; a frame thread settles waits."""
+
+	def __init__(self, game):
+		self.game = game
+		self.listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+		self.listener.bind(("127.0.0.1", 0))
+		self.listener.listen(4)
+		self.port = self.listener.getsockname()[1]
+		self.conns = []
+		self.stopped = False
+		threading.Thread(target=self.accept_loop, daemon=True).start()
+		threading.Thread(target=self.frame_loop, daemon=True).start()
+
+	def send(self, conn, reply):
+		try:
+			conn.sendall((json.dumps(reply) + "\n").encode("utf-8"))
+		except OSError:
+			pass
+
+	def accept_loop(self):
+		while not self.stopped:
+			try:
+				conn, _ = self.listener.accept()
+			except OSError:
+				return
+			self.serve(conn)  # sequential: a second connection waits, as with the real client
+
+	def serve(self, conn):
+		buffer = b""
+		while not self.stopped:
+			try:
+				chunk = conn.recv(65536)
+			except OSError:
+				break
+			if not chunk:
+				break
+			buffer += chunk
+			while b"\n" in buffer:
+				line, _, buffer = buffer.partition(b"\n")
+				if line.strip():
+					reply = self.game.command(conn, json.loads(line))
+					if reply is not None:
+						self.send(conn, reply)
+			if self.game.quit:
+				break
+		conn.close()
+
+	def frame_loop(self):
+		while not self.stopped:
+			for conn, reply in self.game.tick():
+				self.send(conn, reply)
+			time.sleep(frame_s)
+
+	def stop(self):
+		self.stopped = True
+		self.listener.close()
+
+
+class fake_db:
+	"""The four statement shapes player_db issues, over dicts."""
+
+	def __init__(self):
+		self.accounts = {1: "hbdaccount", 2: "ShadowEvil"}
+		self.characters = {"Hbdchar": (100, 1), "Owned": (200, 2)}
+		self.positions = {100: [1, 134, 37, 4], 200: [1, 10, 10, 4]}
+		self.maps = {1: "default", 77: "wrhus_2f"}
+		self.updates = 0
+
+	def query(self, sql, schema):
+		match = re.search(r"WHERE c\.name = '(\w+)'", sql)
+		if match:
+			row = self.characters.get(match.group(1))
+			return [[str(row[0]), str(row[1]), self.accounts[row[1]]]] if row else []
+		match = re.search(r"FROM maps WHERE id = (\d+)", sql)
+		if match:
+			number = int(match.group(1))
+			return [[str(number), self.maps[number]]] if number in self.maps else []
+		match = re.search(r"FROM maps WHERE internal_name = '(\w+)'", sql)
+		if match:
+			return [[str(k), v] for k, v in self.maps.items() if v == match.group(1)]
+		match = re.search(r"FROM character_position WHERE character_id = (\d+)", sql)
+		if match:
+			return [[str(v) for v in self.positions[int(match.group(1))]]]
+		match = re.search(r"SET map_id = (\d+), x = (-?\d+), y = (-?\d+), direction = (\d+) WHERE character_id = (\d+)", sql)
+		if match:
+			values = [int(v) for v in match.groups()]
+			self.positions[values[4]] = values[:4]
+			self.updates += 1
+			return []
+		raise AssertionError("unexpected sql: " + sql)
+
+
+# ------------------------------------------------------------------------------------------ tests
+
+def test_units():
+	print("units")
+	check("valid_name accepts 3..10 alnum", identity.valid_name("abc") and identity.valid_name("a1b2c3d4e5"))
+	check("valid_name refuses 11 chars / symbols / the user's account",
+	      not identity.valid_name("a" * 11) and not identity.valid_name("ab-c") and not identity.valid_name("ShadowEvil"))
+	names = [identity.random_name("hbd") for _ in range(50)]
+	check("random names are valid and 10 long", all(identity.valid_name(n) and len(n) == 10 for n in names), names[:3])
+	check("random names differ", len(set(names)) == len(names))
+	password = identity.random_password()
+	check("password is 10 printable alnum", len(password) == 10 and password.isalnum(), password)
+	expect_error("identity file outside working/ is refused",
+	             lambda: identity.new_identity(os.path.join(common.repo_root, "ident.json")), "working")
+	expect_error("identity file must be absolute", lambda: identity.new_identity("ident.json"), "absolute")
+
+	path = os.path.join(scratch, "ident_unit.json")
+	made = identity.new_identity(path, characters=2)
+	shown = made.public()
+	check("public() masks the password", shown["password"] == "*" * 10 and made.password not in json.dumps(shown))
+	check("two character names reserved, not created",
+	      len(made.characters) == 2 and not any(c["created"] for c in made.characters))
+	expect_error("new_identity refuses to overwrite", lambda: identity.new_identity(path), "exists")
+	check("load_identity round-trips", identity.load_identity(path).account == made.account)
+	check("created_character false before creation", not made.created_character(made.characters[0]["name"]))
+	check("delete_identity removes the file", identity.delete_identity(path) and not os.path.exists(path))
+
+	fake_exe = os.path.join(scratch, "fake_debug.exe")
+	with open(fake_exe, "wb") as handle:
+		handle.write(b"MZ....agent bridge: listening on %s:%d....")
+	fake_release = os.path.join(scratch, "fake_release.exe")
+	with open(fake_release, "wb") as handle:
+		handle.write(b"MZ....nothing here....")
+	check("exe_has_bridge sees the debug marker", client_process.exe_has_bridge(fake_exe))
+	check("exe_has_bridge refuses a release exe", not client_process.exe_has_bridge(fake_release))
+	expect_error("pick_client_exe refuses a bridgeless exe", lambda: client_process.pick_client_exe(fake_release), "bridge")
+	process = client_process.client_process(8799, exe=fake_exe)
+	line = process.command_line()
+	check("an exe outside bin/client gets --asset-root bin/client",
+	      "--asset-root" in line and line[line.index("--asset-root") + 1] == common.client_dir, line)
+	check("the command line carries the port and the start screen",
+	      line[-2:] == ["--agent-bridge-port", "8799"] and "--start-screen" in line, line)
+
+	pid_file = os.path.join(scratch, "pids.txt")
+	client_process.record_pid(pid_file, 999999, 8799)
+	check("pid file round-trips", client_process.recorded_pids(pid_file) == [(999999, 8799)])
+	report = client_process.stop_recorded(pid_file)
+	check("a recorded pid that no longer runs is reported gone, nothing killed",
+	      report == [{"pid": 999999, "port": 8799, "action": "already gone"}], report)
+	expect_error("stop refuses a pid it did not launch", lambda: client_process.stop_recorded(pid_file, pid=4), "only PIDs")
+
+
+def test_client_files():
+	print("client_files_guard")
+	json_path = os.path.join(scratch, "files", "client.json")
+	absent_path = os.path.join(scratch, "files", "remembered_account.txt")
+	os.makedirs(os.path.dirname(json_path), exist_ok=True)
+	original = b'{\r\n  "audio": {"master_muted": false}\r\n}\r\n'
+	with open(json_path, "wb") as handle:
+		handle.write(original)
+	backup = os.path.join(scratch, "files_backup")
+	with client_files.client_files_guard([json_path, absent_path], backup) as guard:
+		with open(json_path, "w") as handle:
+			handle.write('{"audio": {"master_muted": true}}')
+		with open(absent_path, "w") as handle:
+			handle.write("hbdsomeone")
+	check("restored byte-identical (CRLF kept)", client_files.read_bytes(json_path) == original)
+	check("a file that did not exist is removed again", not os.path.exists(absent_path))
+	check("the report proves both by hash", all(row["ok"] for row in guard.report), guard.report)
+	with open(json_path, "w") as handle:
+		handle.write("changed after")
+	restored = client_files.restore_from_backup(backup)
+	check("restore_from_backup (a crashed run) also restores", client_files.read_bytes(json_path) == original, restored)
+	expect_error("a backup dir outside working/ is refused",
+	             lambda: client_files.client_files_guard([json_path], os.path.join(common.repo_root, "x")).save(), "working")
+
+
+def test_logs():
+	print("server_logs")
+	log_path = os.path.join(scratch, "world.log")
+	with open(log_path, "w") as handle:
+		handle.write("[2026-09-30 09:00:00.000] [INFO] old line before the mark\n")
+	watch = server_logs.log_watch(log_path)
+	lines = [
+		"[2026-09-30 09:00:01.000] [DEBUG] save queued: character 9 -> 'default' (134,37) dir 4 - 3 statement(s)",
+		"[2026-09-30 09:00:01.500] [INFO] world save (periodic): 0.7 ms",
+		"[2026-09-30 09:00:02.000] [DEBUG] persistence: batch 3 statement(s)",
+		"[2026-09-30 09:00:05.000] [DEBUG] save queued: character 9 -> 'wrhus_2f' (56,36) dir 2 (dead -> revived state) - 3 statement(s)",
+		"[2026-09-30 09:00:05.001] [INFO] client session closed (0 session(s))",
+		"[2026-09-30 09:00:05.030] [DEBUG] persistence: batch 3 statement(s) in 1 unit(s)",
+	]
+	with open(log_path, "a") as handle:
+		handle.write("\n".join(lines) + "\n")
+	proof = server_logs.logout_save(watch.records(), 9)
+	check("a periodic save (no session close) is not a logout proof; the logout save is",
+	      proof and (proof["map"], proof["x"], proof["y"], proof["direction"]) == ("wrhus_2f", 56, 36, 2), proof)
+	check("another character has no proof", server_logs.logout_save(watch.records(), 10) is None)
+	check("records before the mark are not read", all("old line" not in r["text"] for r in watch.records()))
+	record = server_logs.parse_line(lines[0])
+	check("log time parses to ms", record and record["wall_ms"] % 1000 == 0 and record["level"] == "DEBUG")
+	expect_error("wait_logout_saved times out cleanly", lambda: server_logs.wait_logout_saved(watch, 10, 0.2), "no logout save")
+
+
+def test_position_guard():
+	print("player_db write_position guard")
+	db = fake_db()
+	path = os.path.join(scratch, "ident_db.json")
+	ident = identity.identity(path, {"account": "hbdaccount", "password": "x" * 10, "account_created": True,
+	                                 "characters": [{"name": "Hbdchar", "created": True}, {"name": "Owned", "created": True}]})
+	ident.save()
+	backups = os.path.join(scratch, "backups")
+	saved_backups = common.backups_dir
+	common.backups_dir = backups
+	try:
+		os.makedirs(os.path.join(backups, "20260930-000000-unit", "mysql"), exist_ok=True)
+		with open(os.path.join(backups, "20260930-000000-unit", "mysql", "hb_player.sql"), "w") as handle:
+			handle.write("-- dump")
+		log_path = os.path.join(scratch, "world_db.log")
+		with open(log_path, "w") as handle:
+			handle.write("")
+		watch = server_logs.log_watch(log_path)
+		with open(log_path, "a") as handle:
+			handle.write("[2026-09-30 09:00:05.000] [DEBUG] save queued: character 100 -> 'default' (134,37) dir 4 - 3 statement(s)\n"
+			             "[2026-09-30 09:00:05.001] [INFO] client session closed (0 session(s))\n"
+			             "[2026-09-30 09:00:05.030] [DEBUG] persistence: batch 3 statement(s)\n")
+		proof = server_logs.wait_logout_saved(watch, 100, 1.0)
+		base = dict(logout_proof=proof, snapshot_set="20260930-000000-unit")
+		expect_error("refused: a character another account owns",
+		             lambda: player_db.write_position(db, ident, "Owned", "wrhus_2f", 56, 36, **base), "belongs to account")
+		expect_error("refused: a character not created by this tooling",
+		             lambda: player_db.write_position(db, ident, "Nobody", "wrhus_2f", 56, 36, **base), "not created")
+		expect_error("refused: no logout proof",
+		             lambda: player_db.write_position(db, ident, "Hbdchar", "wrhus_2f", 56, 36, snapshot_set="20260930-000000-unit"),
+		             "logout_proof")
+		expect_error("refused: no snapshot",
+		             lambda: player_db.write_position(db, ident, "Hbdchar", "wrhus_2f", 56, 36, logout_proof=proof), "snapshot")
+		expect_error("refused: a snapshot set with no hb_player dump",
+		             lambda: player_db.write_position(db, ident, "Hbdchar", "wrhus_2f", 56, 36, logout_proof=proof,
+		                                              snapshot_set="20260930-999999-none"), "no hb_player dump")
+		db.positions[100] = [1, 135, 37, 4]
+		expect_error("refused: the row differs from the logged save",
+		             lambda: player_db.write_position(db, ident, "Hbdchar", "wrhus_2f", 56, 36, **base), "does not equal")
+		db.positions[100] = [1, 134, 37, 4]
+		check("no UPDATE was issued by any refusal", db.updates == 0)
+		result = player_db.write_position(db, ident, "Hbdchar", "wrhus_2f", 56, 36, **base)
+		check("the guarded write lands and is re-read", result["after"]["map"] == "wrhus_2f"
+		      and (result["after"]["x"], result["after"]["y"]) == (56, 36) and db.updates == 1, result)
+		with open(log_path, "a") as handle:
+			handle.write("[2026-09-30 09:00:09.000] [INFO] player entered: 'Hbdchar' (object 5) at (56,36) on 'wrhus_2f' [hp 1/1]\n")
+		db.positions[100] = [1, 134, 37, 4]
+		expect_error("refused: the character entered the world after its logout save",
+		             lambda: player_db.write_position(db, ident, "Hbdchar", "default", 1, 1, **base), "entered the world")
+	finally:
+		common.backups_dir = saved_backups
+
+
+def test_flows():
+	print("flows against the fake client")
+	files = os.path.join(scratch, "fake_bin")
+	os.makedirs(files, exist_ok=True)
+	game = fake_client(os.path.join(files, "client.json"), os.path.join(files, "login.log"), os.path.join(files, "world.log"))
+	server = fake_server(game)
+	saved_paths = (common.login_log_path, common.world_log_path, common.client_log_path)
+	common.login_log_path, common.world_log_path = game.login_log, game.world_log
+	common.client_log_path = os.path.join(files, "client.log")
+	open(common.client_log_path, "w").close()
+	try:
+		sess = bridge.session.connect(server.port, timeout_s=5)
+		check("connect answers ping", sess.ping().get("pong") is True)
+
+		# wait_for_then registers the wait BEFORE acting, so an instant event is not missed
+		game.screen = "character_select_screen"
+		outcome, _ = sess.wait_for_then([bridge.event_condition("ui.button", "button_activated")], 2000,
+		                                "widget_click", {"id": "char_select.log_out"})
+		check("wait_for_then catches the event its own action caused", outcome.satisfied, outcome.raw)
+		sess.wait_screen("main_menu_screen", 5)
+		outcome = sess.wait_for([bridge.state_condition("screen", "nowhere")], 200)
+		check("a wait_for timeout is a result, not an error", outcome.satisfied is False)
+		expect_error("wait_screen names where it is stuck", lambda: sess.wait_screen("nowhere", 0.3), "main_menu_screen")
+
+		ident = identity.new_identity(os.path.join(scratch, "ident_flow.json"), characters=1)
+		mute = flows.set_master_mute(sess, True, client_json=game.client_json)
+		check("mute clicks the master tick by id and client.json follows", mute["clicked"] and game.muted
+		      and common.read_json_file(game.client_json)["audio"]["master_muted"] is True, mute)
+		again = flows.set_master_mute(sess, True, client_json=game.client_json)
+		check("mute SETS the state: already muted means no click", again["clicked"] is False and game.muted, again)
+
+		created = flows.create_account(sess, ident)
+		check("create_account ends on the main menu with the account made", sess.screen() == "main_menu_screen"
+		      and ident.account in game.accounts and identity.load_identity(ident.path).data["account_created"], created)
+		check("the login log line is returned", created["log"] and "account created" in created["log"], created)
+		expect_error("a second create is refused with the login server's reason",
+		             lambda: flows.create_account(sess, ident), "name taken")
+		check("after a refusal the flow cancelled back to the main menu", sess.screen() == "main_menu_screen")
+
+		bad = identity.identity(os.path.join(scratch, "ident_bad.json"),
+		                        {"account": ident.account, "password": "wrongpass1"})
+		expect_error("a bad password is reported from the login log", lambda: flows.log_in(sess, bad), "bad credentials")
+		logged = flows.log_in(sess, ident)
+		check("log_in from the LOGIN screen reaches character select", sess.screen() == "character_select_screen", logged)
+
+		name = ident.characters[0]["name"]
+		made = flows.create_character(sess, ident, preset="warrior", appearance={"gender": 1})
+		check("create_character picks the preset by label and ends on character select",
+		      made["preset"] == "Warrior" and name in game.characters[ident.account], made)
+		check("the identity marks it created", identity.load_identity(ident.path).created_character(name))
+		second = ident.add_character()["name"]
+		flows.create_character(sess, ident, second, preset=0)
+		picked = flows.select_character(sess, second)
+		check("select_character finds the card by name and confirms it", picked["slot"] == 1 and game.selected == 1, picked)
+		expect_error("select_character refuses a name not on the account",
+		             lambda: flows.select_character(sess, "Nobody"), "no character")
+
+		entered = flows.enter_world(sess, name)
+		check("enter_world selects by name, waits for the spawn, confirms the character",
+		      entered["character"] == name and sess.screen() == "in_game_screen", entered)
+		expect_error("mute refuses a logged-in client", lambda: flows.set_master_mute(sess, False), "logged in")
+
+		view = world.calibrate(sess)
+		check("calibration measures the non-square pitch", abs(view.pitch_x - 42.66) < 3 and abs(view.pitch_y - 32) < 3,
+		      view.as_dict())
+		moved = world.step(sess, "e")
+		check("step e: move_confirm and arrival", moved["outcome"] == "move_confirm" and moved["arrived"]
+		      and game.player == (135, 37), moved)
+		north = world.step(sess, "n")
+		check("step n avoids the self-sprite pixel and still arrives", north["outcome"] == "move_confirm"
+		      and game.player == (135, 36), north)
+		game.creature_tile = (137, 36)
+		far = world.click_tile(sess, (138, 36))
+		check("click_tile walks several tiles", far["arrived"] and game.player == (138, 36), far)
+		expect_error("a tile under the HUD / off the view is refused, not clicked",
+		             lambda: world.aim_tile(sess, (138, 60)), "no clickable point")
+
+		switched = flows.switch_character(sess)
+		check("switch_character opens Settings, finds System, lands on character select",
+		      switched["screen"] == "character_select_screen", switched)
+		watch_world = server_logs.log_watch(game.world_log)
+		flows.enter_world(sess, name)
+		flows.switch_character(sess)
+		proof = server_logs.wait_logout_saved(watch_world, game.character_ids[name], 3)
+		check("the logout save is proven from the world log", proof["x"] == 138 and proof["map"] == "default", proof)
+
+		game.spawn_after_swap = True  # the pre-HB-0156 order must work too
+		timing = world.time_entry(sess, name, capture_logs=True)
+		game.spawn_after_swap = False
+		points = timing["points_ms"]
+		check("time_entry reports A, D, G, closed, H, J in order and a total",
+		      timing["outcome"] == "move_confirm" and timing["total_ms"] is not None
+		      and points["A_start_click"] <= points["D_entering_opened"] <= points["entering_closed"]
+		      <= points["H_move_request"] <= points["J_move_answer"], timing)
+		check("time_entry clicked one tile east through window space",
+		      timing["click"]["space"] == "window" and timing["moved"]["to"][0] == timing["moved"]["from"][0] + 1, timing)
+
+		flows.log_out(sess)
+		check("log_out from the world reaches the main menu", sess.screen() == "main_menu_screen")
+		flows.log_in(sess, ident)
+		deleted = flows.delete_character(sess, ident, second)
+		check("delete_character removes a character this tooling made", second not in game.characters[ident.account], deleted)
+		expect_error("delete refuses a character this tooling did not make",
+		             lambda: flows.delete_character(sess, ident, "Stranger"), "refused")
+		unmute = flows.set_master_mute(sess, False, client_json=game.client_json, leave_session=True)
+		check("unmute with leave_session logs out first, then plays", not game.muted and unmute["clicked"], unmute)
+		sess.close()
+
+		print("CLI against the fake client")
+		cli = [sys.executable, os.path.join(here, "hb_flow.py")]
+		run = subprocess.run(cli + ["state", "--port", str(server.port)], capture_output=True, text=True, timeout=60)
+		check("hb_flow.py state prints JSON", run.returncode == 0 and json.loads(run.stdout)["screen"] == "main_menu_screen",
+		      run.stdout + run.stderr)
+		ident_cli = os.path.join(scratch, "ident_cli.json")
+		run = subprocess.run(cli + ["identity-new", "--file", ident_cli], capture_output=True, text=True, timeout=60)
+		shown = json.loads(run.stdout) if run.returncode == 0 else {}
+		secret = identity.load_identity(ident_cli).password if os.path.exists(ident_cli) else "?"
+		check("identity-new prints the identity with the password masked",
+		      shown.get("password") == "*" * 10 and secret not in run.stdout, run.stdout + run.stderr)
+		run = subprocess.run(cli + ["create-account", "--port", str(server.port), "--identity", ident_cli],
+		                     capture_output=True, text=True, timeout=60)
+		check("hb_flow.py create-account works end to end", run.returncode == 0 and secret not in run.stdout,
+		      run.stdout + run.stderr)
+		run = subprocess.run(cli + ["login", "--port", str(server.port), "--identity", os.path.join(common.repo_root, "x.json")],
+		                     capture_output=True, text=True, timeout=60)
+		check("a CLI failure is ERROR on stderr and exit 1", run.returncode == 1 and run.stderr.startswith("ERROR:"),
+		      run.stdout + run.stderr)
+		run = subprocess.run(cli + ["--help"], capture_output=True, text=True, timeout=60)
+		check("--help lists the flows", run.returncode == 0 and "time-entry" in run.stdout and "position-write" in run.stdout)
+	finally:
+		common.login_log_path, common.world_log_path, common.client_log_path = saved_paths
+		server.stop()
+
+
+def main():
+	if os.path.isdir(scratch):
+		shutil.rmtree(scratch)
+	os.makedirs(scratch)
+	try:
+		test_units()
+		test_client_files()
+		test_logs()
+		test_position_guard()
+		test_flows()
+	finally:
+		shutil.rmtree(scratch, ignore_errors=True)
+	print("")
+	if failures:
+		print("{} FAILURE(S): {}".format(len(failures), ", ".join(failures)))
+		return 1
+	print("all checks passed")
+	return 0
+
+
+if __name__ == "__main__":
+	sys.exit(main())

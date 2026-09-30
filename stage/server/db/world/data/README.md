@@ -22,7 +22,7 @@ anything in this directory runs (a file may ask to run before the schema pass in
 A seed is **generated, not hand-written**, from the live database:
 
 ```
-python src/tools/scripts/extract_world_seed.py --out stage/server/db/world/data/NNNN_<name>.sql
+python src/tools/scripts/extract_world_seed.py --mysql hb_world --out stage/server/db/world/data/NNNN_<name>.sql
 ```
 
 Change the LIVE database and re-extract. Hand-editing a seed works exactly until the next extraction
@@ -43,9 +43,9 @@ file stays on disk, untouched (its header is still read, for the lint), and is n
 - a database that already ran older files runs the baseline next, which replaces their rows.
 
 Its header also records `-- content sha256:`, the content hash of the database it was extracted from.
-`extract_world_seed.py --db <file> --hash` prints the same hash for any world.db, and `--hash --mysql
-<schema>` the same for a MySQL schema, so "has the live content changed since this seed was taken?" is
-one command. A seed extracted after
+`extract_world_seed.py --mysql <schema> --hash` prints the same hash for any schema holding that content,
+so "has the live content changed since this seed was taken?" is one command (the script reads MySQL
+only since P6; the SQLite reader is gone). A seed extracted after
 the integer-key reshape also records `-- content sha256 (name form):`, the same content with every map
 id written back as its name (`--hash-names`): it equals the old shape's `--hash`, which is how the
 reshape was proven to keep every row.

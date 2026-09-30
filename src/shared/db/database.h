@@ -283,7 +283,7 @@ namespace hb::shared::db
 	// never write it (.claude/docs/versioning/database_versioning.md).
 	//
 	// A HISTORICAL RECORD, NOT A LIVE LEDGER. The 139-file .sql chain (118 world, 13 player, 8 gamedata)
-	// that built the SQLite schemas was retired, and a MySQL schema is built from the model, so this
+	// that built the first schemas was retired, and a schema is now built from the model, so this
 	// table holds exactly one synthetic row saying which legacy version the model reproduces - kept
 	// because callers still ask "how far did the legacy chain get". A schema change is a change to the
 	// MODEL, fingerprinted by schemata in `__schemata_meta`; a data migration is recorded in

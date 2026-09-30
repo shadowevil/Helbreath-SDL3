@@ -25,8 +25,6 @@ namespace hb::shared::config
 	inline constexpr std::string_view database_password_key = "password";
 	inline constexpr std::string_view database_schemas_key = "schemas";
 	inline constexpr std::string_view database_ready_wait_key = "ready_wait_seconds";
-	// The SQLite paths block P4 replaced; still in the json until P6, read by nothing.
-	inline constexpr std::string_view legacy_databases_key = "databases";
 
 	// TEST and PROD take their credentials from these alone; the file may not carry any.
 	inline constexpr std::string_view database_user_variable = "HB_DB_USER";

@@ -75,9 +75,6 @@
     <ClCompile Include="util\password.cpp">
       <Filter>engine</Filter>
     </ClCompile>
-    <ClCompile Include="$(SolutionDir)external\sqlite\sqlite3.c">
-      <Filter>engine</Filter>
-    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="db\cell_readers.h">

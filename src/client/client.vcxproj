@@ -46,8 +46,9 @@
       <AdditionalIncludeDirectories>$(SolutionDir)src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
-      <!-- shared/net uses winsock; link deps are declared here, never via #pragma comment. -->
-      <AdditionalDependencies>ws2_32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <!-- shared/net uses winsock, shared/util/precise_sleep winmm; link deps are declared here, never via
+           #pragma comment. -->
+      <AdditionalDependencies>ws2_32.lib;winmm.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
@@ -64,12 +65,18 @@
       <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <!-- Ogg Vorbis decoder: miniaudio has no vorbis backend, so stb_vorbis is compiled
-         as its own C TU and called through an extern "C" seam. Relaxed warnings per the
-         same third-party convention as external\sqlite\sqlite3.c. -->
+         as its own C TU; ogg_decode.cpp takes its declarations with STB_VORBIS_HEADER_ONLY.
+         Relaxed warnings per the third-party convention. Optimized even in Debug: an unoptimized
+         decoder costs seconds per long clip and stalls the game thread (HB-0164). /O2 conflicts
+         with /ZI, /RTC1 and /JMC, so those drop to /Zi and off for this file alone. -->
     <ClCompile Include="$(SolutionDir)external\stb\include\stb\stb_vorbis.c">
       <WarningLevel>Level1</WarningLevel>
       <SDLCheck>false</SDLCheck>
       <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <Optimization Condition="'$(Configuration)'=='Debug'">MaxSpeed</Optimization>
+      <BasicRuntimeChecks Condition="'$(Configuration)'=='Debug'">Default</BasicRuntimeChecks>
+      <SupportJustMyCode Condition="'$(Configuration)'=='Debug'">false</SupportJustMyCode>
+      <DebugInformationFormat Condition="'$(Configuration)'=='Debug'">ProgramDatabase</DebugInformationFormat>
     </ClCompile>
     <ClCompile Include="camera.cpp" />
     <ClCompile Include="character_create_screen.cpp" />
@@ -126,6 +133,7 @@
     <ClCompile Include="main.cpp" />
     <ClCompile Include="main_menu_screen.cpp" />
     <ClCompile Include="minimap.cpp" />
+    <ClCompile Include="minimap_cache.cpp" />
     <ClCompile Include="minimap_dialog.cpp" />
     <ClCompile Include="ogg_decode.cpp" />
     <ClCompile Include="overlay.cpp" />
@@ -153,6 +161,7 @@
     <ClCompile Include="settings_screen.cpp" />
     <ClCompile Include="sprite_collection.cpp" />
     <ClCompile Include="tile_atlas.cpp" />
+    <ClCompile Include="tile_sheet_cache.cpp" />
     <ClCompile Include="ui_controls.cpp" />
     <ClCompile Include="ui_icons.cpp" />
     <ClCompile Include="tile_sheet_set.cpp" />
@@ -173,6 +182,7 @@
       <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <ClCompile Include="window.cpp" />
+    <ClCompile Include="worker_pool.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="account_create_screen.h" />
@@ -268,6 +278,7 @@
     <ClInclude Include="login_screen.h" />
     <ClInclude Include="main_menu_screen.h" />
     <ClInclude Include="minimap.h" />
+    <ClInclude Include="minimap_cache.h" />
     <ClInclude Include="minimap_dialog.h" />
     <ClInclude Include="object_shadow_table.h" />
     <ClInclude Include="ogg_decode.h" />
@@ -292,10 +303,13 @@
     <ClInclude Include="sprite_collection.h" />
     <ClInclude Include="stb_config.h" />
     <ClInclude Include="tile_atlas.h" />
+    <ClInclude Include="tile_sheet_cache.h" />
     <ClInclude Include="tile_sheet_set.h" />
     <ClInclude Include="tile_variant.h" />
     <ClInclude Include="window.h" />
+    <ClInclude Include="world_assets.h" />
     <ClInclude Include="world_connection.h" />
+    <ClInclude Include="worker_pool.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="$(SolutionDir)src\shared\shared.vcxproj">

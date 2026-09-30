@@ -50,8 +50,8 @@ namespace hb::shared::game
 	// CODES ARE STABLE AND ARE NEVER RENUMBERED OR REISSUED: they are stored in world.db (aspects.id,
 	// spell_aspects, status_effect_damage_modifiers.damage_type) and 1-4 ride the wire as damage_element. A new
 	// type takes the next free number - 20 - and is APPENDED, never inserted. There is deliberately no
-	// upper-bound CHECK on the column (world.db 0055's rule: SQLite cannot relax one without a table rebuild),
-	// so a ceiling here would make every new type a rebuild. world.db 0112 is the authority for the numbers
+	// upper-bound CHECK on the column (world.db 0055's rule), so a ceiling
+	// here would make every new type a schema change. world.db 0112 is the authority for the numbers
 	// because it is the thing that persists them; an enum here that disagreed would be a database read through
 	// the wrong names, which is why spell_service's seeded self-test asks the forest for each code BY NAME.
 	//
@@ -242,7 +242,7 @@ namespace hb::shared::game
 	// the client-cache projection share one bound as well as one walk.
 	//
 	// NOT A TUNABLE, AND DELIBERATELY NOT IN combat_config. It exists so that something cannot go wrong -
-	// SQLite refuses self-parenting with a CHECK but cannot express "no cycles", so one bad row could
+	// A CHECK cannot express "no cycles" in MySQL, so one bad row could
 	// otherwise hang the boot loop - and a number whose only job is to bound a loop is not a balance dial.
 	//
 	// GROWTH IS LOUD, NOT SILENT: spell_service walks the forest once at boot and names, by type, any chain

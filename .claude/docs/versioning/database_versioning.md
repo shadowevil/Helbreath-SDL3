@@ -49,7 +49,7 @@ The chain no longer moves, so:
 
 | | Where it comes from | What it means |
 | --- | --- | --- |
-| **Schema identity** | the model's fingerprint, kept by Schemata in `__schemata_meta` | which model the schema was last aligned to. There is no schema version NUMBER |
+| **Schema identity** | the model's fingerprint, kept by Schemata in `__schemata_meta` | which model the schema was last aligned to. There is no schema version NUMBER. Removing a model line only another dialect used still changes it (Schemata R44): one full read of the live schema and a re-record on the next boot, 0 DDL (measured in P6 on copies of the live schemas) |
 | **Legacy baseline** | `legacy_schema_baseline(kind)`, `src/schema/data_migrations.cpp` - world 118, gamedata 8, player 13 | FROZEN. The last number of the retired chain; the version a model-built schema claims to reproduce |
 | **Release version** | the `-- release:` line in a data migration | the SIGNIFICANCE of the change - which hand-assigned **SQL** release it shipped in |
 
@@ -212,10 +212,9 @@ what you actually need.
 
 ## Upgrading an old-shape database
 
-There is no upgrade path from a SQLite file: no SQLite chain can reach a MySQL schema. A schema built
-from an older model on MySQL is handled by the schema pass and the destructive opt-in above. The SQLite
-files under `bin/server/data/*.db` are unused and stay on disk until P6 deletes them, and the json
-`databases` key is ignored with a warning.
+There is no upgrade path from a SQLite file; the retired files are archived under
+`working/reference/historical/databases/` (P6, 2026-09-30). A schema built from an older model is handled
+by the schema pass and the destructive opt-in above.
 
 ## Verifying
 
@@ -253,5 +252,5 @@ and re-lints every release header. The helpers the scripts share are `db_schemas
   refused on its statements' checksum (so a comment-only edit was accepted), and no record of a migration's
   release (upstream requirement R20).
 - The MySQL switch (P4) replaced all of that: `hb_schema` owns the schema work, the stamp and the copy;
-  the runtime facade `shared/db` only reads and writes rows; the plan's sect. 3 lists what P5 and P6 still
-  delete (the boot reference sweep, `autoincrement()`, the SQLite libraries and files).
+  the runtime facade `shared/db` only reads and writes rows; P5 deleted the boot reference sweep and
+  `autoincrement()`; P6 (2026-09-30) removed the SQLite backend, libraries and files.

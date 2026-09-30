@@ -1498,7 +1498,8 @@ namespace hb::client
 		double m_hud_pulse_phase = 0.0;
 		double m_hud_pulse = 0.0;
 		dialog_manager m_dialogs;       // in-game dialog windows (Settings, Character, and the inventory)
-		portrait_compositor m_portrait; // the character head portrait drawn inside the HUD portrait ring
+		// the character head portrait drawn inside the HUD portrait ring (the session's, world_assets.h)
+		portrait_compositor& m_portrait;
 		// The bag and equipped items, rebuilt wholesale from each inventory_update.
 		std::vector<panel_item> m_owned_items;
 		std::vector<panel_item> m_equipped_items;
@@ -1762,26 +1763,26 @@ namespace hb::client
 		spell_player m_spells{m_effects};
 		std::string m_cast_spell_id; // the armed spell display_id (empty = no spell armed)
 		// data/statuses.json: per-status colour and aura anchor, keyed on internal_name.
-		status_overlays m_status_overlays;
+		status_overlays& m_status_overlays; // the session's, parsed once
 		// The key audit's watermark: the cache generation the last audit ran against (0 = never).
 		std::uint64_t m_status_key_audit_generation = 0;
 		// the weather's ground probe: maps a view pixel to "is there walkable ground here?" - rain
 		// streaks, splashes, and lightning patches show over walkable tiles only
 		[[nodiscard]] ground_probe rain_ground_probe() const;
 		// The baked radial falloff: a lamp's field, the focus light, and a source's halo and core.
-		std::unique_ptr<texture> m_soft_glow;
+		std::unique_ptr<texture>& m_soft_glow; // this and the bakes below are the session's (light_bakes)
 		// the strip a path emitter's ribbon is drawn with: bright on the axis, fading either side
-		std::unique_ptr<texture> m_channel_glow;
+		std::unique_ptr<texture>& m_channel_glow;
 		// scratch for the channel ribbon's thinned spine, kept between frames so a bolt allocates nothing
 		std::vector<world_point> m_channel_spine;
 		// The mitred normals, a member so a bolt's draw allocates nothing.
 		std::vector<world_point> m_channel_normals;
 		// Projection cone masks, one per (angle, softness, tier shape); the facing rotates the quad.
-		std::map<int, std::unique_ptr<texture>> m_cone_glows;
+		std::map<int, std::unique_ptr<texture>>& m_cone_glows;
 		// One cone mask at one tier's curve (a beam rung or cone_field_bucket); null only for a 360-degree emitter.
 		[[nodiscard]] const texture* cone_glow_for(renderer& target, const light_emitter& emitter, int tier_bucket);
 		// The beam ladder: the plateau is quantised into a few textures, since it cannot ride as a uniform.
-		std::vector<std::unique_ptr<texture>> m_beam_ladder;
+		std::vector<std::unique_ptr<texture>>& m_beam_ladder;
 		// This frame's depth-sorted renderables, shared by the shadow and sprite passes; never read across frames.
 		std::vector<draw_item> m_draw_items;
 		// The frame's resolved worn lists (draw_item::worn_index), pooled to keep capacity across frames.
@@ -1870,7 +1871,7 @@ namespace hb::client
 		minimap m_minimap;
 
 		// Pixel-perfect entity hit-testing with cached masks; also yields the silhouette top for labels.
-		entity_hitmask m_hitmask;
+		entity_hitmask& m_hitmask; // the session's: a kind's masks are built once, not per entry
 		// The entity under the cursor (0 = none); always m_cursor_pick.id.
 		std::uint32_t m_hovered_creature_id = 0;
 		// THE frame's pick (see cursor_pick above). Resolved once per simulation step by update_cursor_pick,

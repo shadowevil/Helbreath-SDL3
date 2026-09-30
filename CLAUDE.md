@@ -215,14 +215,19 @@ behind the four asset/UI-kit rules above; read it before drawing UI or touching 
 
 ## tickets (user rules, 2026-09-29)
 
-- **Tickets are JSON files in `.claude/tickets/`**, edited with `src/tools/tickets/tickets.py`, viewed in the
+- **Tickets are JSON files in `.claude/tickets/`**, edited with `src/tools/tickets/tickets.py` through the
+  `tickets` project skill (`.claude/skills/tickets/`: read, file, update, close, file on a peer board), viewed in the
   local ticket site (VS-styled, mobile-friendly; the user reads it on their phone). How to file and update:
   `.claude/docs/tickets.md`.
 - **Start the ticket service whenever you are asked to do work** (user rule, 2026-09-29: "start the ticket
-  service whenever requested to do work"): at the start of a work request, run
-  `python src/tools/tickets/serve.py` (idempotent: it exits at once, printing the URLs, when already serving;
-  otherwise it starts itself detached), and give the user its URL if they have not seen it this session. Never
-  stop it at the end of a task.
+  service whenever requested to do work"): at the start of a work request, if this session has no ticket-viewer
+  background task, run `python src/tools/tickets/serve.py --stop` then `python -u src/tools/tickets/serve.py
+  --foreground` **as a background task** (user, 2026-09-30: "the viewer should run in your background tasks so I
+  can monitor it and see it's running"), and give the user its URL if they have not seen it this session. Never
+  stop it at the end of a task. The plain detached start (`serve.py` alone) is the fallback outside a session.
+- **Ticket status tracks the work** (user rule, 2026-09-30: "make sure we are changing the status of tickets so
+  I can see what is actively being worked on"): `in_progress` when work is dispatched or started, `blocked`
+  with the reason, `done` with evidence. Work with no ticket gets one when it starts. Detail: `tickets.md` sect. 5.
 
 ## findings, and work that is not ours
 

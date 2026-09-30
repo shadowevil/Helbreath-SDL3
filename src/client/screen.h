@@ -35,6 +35,7 @@ namespace hb::client
 	class sound_manager;
 	struct game_settings;
 	struct sound_settings;
+	struct world_assets;
 
 	// Standard screen fade (user rule, .claude/design/decisions.md): 0.10 out + 0.10 in, tuned down from 0.25.
 	inline constexpr double standard_screen_fade_seconds = 0.10;
@@ -121,6 +122,9 @@ namespace hb::client
 
 		// the ordered bulk-load phases the loading screen runs; empty in contexts with no load
 		const std::vector<loading_stage>& loading_stages;
+
+		// session-lived world state the in-world screen reuses across entries (world_assets.h)
+		world_assets& world;
 
 		// Per-frame input state the game keeps current.
 		int mouse_x = initial_mouse_x;

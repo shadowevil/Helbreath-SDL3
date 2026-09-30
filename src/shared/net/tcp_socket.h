@@ -5,6 +5,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace hb::shared::net
 {
@@ -76,6 +77,8 @@ namespace hb::shared::net
 		std::uintptr_t m_handle = invalid_socket_handle;
 	};
 
+	class socket_wait_set;
+
 	// Non-blocking TCP socket. All Winsock usage is isolated to the .cpp (.claude/design/decisions.md:
 	// proprietary APIs stay behind shared/net); the handle is stored opaquely so this header
 	// pulls in no platform headers.
@@ -129,6 +132,7 @@ namespace hb::shared::net
 
 	private:
 		friend class tcp_listener;
+		friend class socket_wait_set;
 
 		std::uintptr_t m_handle = invalid_socket_handle;
 		bool m_connecting = false;
@@ -159,7 +163,38 @@ namespace hb::shared::net
 		void close();
 
 	private:
+		friend class socket_wait_set;
+
 		std::uintptr_t m_handle = invalid_socket_handle;
+	};
+
+	// One wait over many sockets, so a single-threaded server loop wakes when any peer has news instead of on its
+	// next tick. Built fresh each pass (clear, add, wait); it holds handles, never ownership, and the sockets must
+	// outlive the wait. Backed by WSAPoll, so the socket count has no 64-handle ceiling.
+	class socket_wait_set
+	{
+	public:
+		void clear();
+
+		// Wakes on readable data, an orderly close or an error. want_write also wakes on freed send space; a
+		// socket still connecting always watches for the settled handshake. A closed socket is ignored.
+		void add(const tcp_socket& socket, bool want_write);
+
+		// Wakes when a connection waits to be accepted.
+		void add(const tcp_listener& listener);
+
+		// Blocks until a watched socket is ready or `timeout` passes. true = at least one is ready; false = the
+		// timeout passed, nothing is watched, or the wait itself failed (the timeout is then slept out).
+		[[nodiscard]] bool wait(std::chrono::milliseconds timeout) const;
+
+	private:
+		struct entry
+		{
+			std::uintptr_t handle = invalid_socket_handle;
+			bool want_write = false;
+		};
+
+		std::vector<entry> m_entries;
 	};
 
 } // namespace hb::shared::net

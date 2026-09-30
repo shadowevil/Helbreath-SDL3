@@ -31,11 +31,11 @@ namespace hb::shared::schema
 	inline constexpr std::string_view before_schema_phase = "before_schema";
 
 	// <assets_root>/db/<database_key>/data - where a kind's data migrations live. The .sql files one level up
-	// are the retired SQLite chain: history, never replayed, never edited.
+	// are the retired legacy chain: history, never replayed, never edited.
 	[[nodiscard]] std::filesystem::path migrations_dir(const std::filesystem::path& assets_root,
 	                                                   hb::shared::db::schema_kind kind);
 
-	// The legacy schema version each model reproduces - the point the SQLite .sql chain was retired
+	// The legacy schema version each model reproduces - the point the legacy .sql chain was retired
 	// (118 / 13 / 8). FROZEN: written once into schema_migrations on a schema with no history, so
 	// database::migration_history() answers the same number everywhere.
 	[[nodiscard]] int legacy_schema_baseline(hb::shared::db::schema_kind kind);

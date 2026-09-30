@@ -12,6 +12,9 @@
 - A shop purchase, sale, buy-back, repair or spell purchase now always takes the gold and gives the item together, never just one of the two.
 - Switching character or logging out no longer flashes a "connection lost" message.
 - Losing the connection now dims the game behind a centred "Connection Lost" message with an OK button, instead of a gray screen with the message in the corner.
+- Entering the world is much faster: the map, its minimap and your character's interface are prepared in the background while you log in, and revisiting a map is almost instant.
+- Long music and ambient sounds no longer freeze the game for a moment when they first play.
+- Logging in to the world no longer waits on the login server's internal clock, shaving a noticeable pause off every entry.
 
 **Changed**
 - A character can no longer be deleted while it is still in the game world, or while the game world cannot be reached.

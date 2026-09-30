@@ -88,7 +88,9 @@ enforcement - still open; (4) login<->world channel auth hardening (shared secre
 
 The login server never blocks its serve loop on the world server: presence and enter-game preload
 are asynchronous request/reply pairs correlated by the `query_id`/`ticket` the wire already echoes,
-and the connect is non-blocking. A failed connect is retried no sooner than every 2 s
+and the connect is non-blocking. Since 2026-09-30 (HB-0155) the loop waits on its sockets
+(`socket_wait_set`, WSAPoll) for at most the 50 ms interval, so a request or a world reply is handled on arrival
+instead of at the next tick: grant latency after the world answers fell from ~45 ms to ~2 ms. A failed connect is retried no sooner than every 2 s
 (`world_link::reconnect_interval_seconds`), deliberately coarse: the link is only dialled because a
 client request needs it, so one request's reply window buys two or three attempts rather than one per
 50 ms tick - which, against a refused port, would print a winsock error line twenty times a second for

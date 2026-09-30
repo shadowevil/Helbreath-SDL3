@@ -737,8 +737,8 @@ SCOPE - developer note
 ==============================================================================
 
 This file covers the CLIENT binary. The server and tools are separate programs with their own
-dependency sets and would need their own notices if distributed. (SQLite, public domain, and
-the MySQL client library with its OpenSSL 3 DLLs are used by the server only.)
+dependency sets and would need their own notices if distributed. (The MySQL client library
+with its OpenSSL 3 DLLs is used by the server only.)
 
 Nothing else is vendored under external/ that the client does not link. Re-check if that
 ever changes.

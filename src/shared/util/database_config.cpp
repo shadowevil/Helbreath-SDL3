@@ -285,11 +285,6 @@ namespace hb::shared::config
 	std::optional<hb::shared::db::database_config> load_database_config(const nlohmann::json& config,
 	                                                                    std::string_view config_file)
 	{
-		if (config.contains(legacy_databases_key))
-		{
-			log::warning("{}: the '{}' SQLite paths are ignored - the '{}' block is used", config_file,
-			             legacy_databases_key, database_block_key);
-		}
 		hb::shared::db::database_config parsed;
 		const std::string problem = read_database_config(config, hb::shared::channel(), environment_variable, parsed);
 		if (!problem.empty())
@@ -313,6 +308,9 @@ namespace hb::shared::config
 		constexpr std::string_view env_password = "s3cret";
 		constexpr std::int64_t custom_wait_seconds = 45;
 		constexpr std::int64_t port_too_large = 65536;
+		// The SQLite paths block the MySQL switch retired; an older json may still carry it.
+		constexpr std::string_view retired_paths_key = "databases";
+		constexpr std::string_view retired_world_path = "data/world.db";
 
 		const environment_reader no_environment = environment_with({});
 		const environment_reader service_environment = environment_with(
@@ -335,6 +333,14 @@ namespace hb::shared::config
 		      "database config: the DEV default block parses to root/root on hb_world / hb_player / hb_gamedata");
 		check(hb::shared::db::schema_names_problem(dev.schemas).empty(),
 		      "database config: the default live names pass the facade's name guard");
+
+		// An older json still carrying the retired "databases" paths block loads; nothing reads that block.
+		nlohmann::json with_retired_block = config_of(dev_block);
+		with_retired_block[std::string(retired_paths_key)] = nlohmann::json{{"world", retired_world_path}};
+		hb::shared::db::database_config retired;
+		check(parses(with_retired_block, build_channel::dev, no_environment, retired) &&
+		          retired.schemas.world == dev.schemas.world,
+		      "database config: a json still carrying the retired 'databases' block loads and ignores it");
 
 		// TEST / PROD defaults carry no credentials at all, and the same live names (the server is the channel).
 		for (const build_channel channel : {build_channel::test, build_channel::prod})

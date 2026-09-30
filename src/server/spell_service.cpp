@@ -387,7 +387,7 @@ namespace hb::server
 			const auto owner = m_statuses.find(static_cast<int>(modifier_columns.integer(record, "status_effect_id")));
 			if (owner == m_statuses.end())
 			{
-				// a modifier for a status that is not in the catalog resolves nothing; SQLite's foreign key
+				// a modifier for a status that is not in the catalog resolves nothing; the database's foreign key
 				// already forbids it, so this is a completeness check rather than an expected path.
 				++dropped_modifiers;
 				continue;
@@ -958,7 +958,7 @@ namespace hb::server
 				{
 					log::warning("spells: damage type '{}' (id {}) names a parent chain reaching id {}, which is "
 					             "not in the forest - the ancestors past it are lost, so a modifier row on one of "
-					             "them will not catch this type. SQLite's foreign key should have refused this",
+					             "them will not catch this type. The database's foreign key should have refused this",
 					             node.internal_name, id, current);
 				}
 				else if (depth >= game::max_aspect_parent_depth)
@@ -1477,7 +1477,7 @@ namespace hb::server
 		      "damage model: a declared type with no forest is refused as a spell's type - nothing proves it is an "
 		      "element");
 
-		// A hostile parent chain terminates. SQLite cannot express "no cycles" in a CHECK, so no seeded row can
+		// A hostile parent chain terminates. A CHECK cannot express "no cycles" in MySQL, so no seeded row can
 		// produce either case below; an unbounded walk would hang the boot.
 		constexpr int hostile_a = 200;
 		constexpr int hostile_b = 201;

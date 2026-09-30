@@ -492,3 +492,21 @@ identical to today's, and takes within ~2x of the raw floor (under ~30 ms Releas
 and agrees with `read_schema(...).tables` on names.
 Our side once it ships: `count_tables` (`src/schema/ensure.cpp`) uses `list_tables`; every live read
 (`ensure_schema` past the fingerprint fast path, `verify_schema`) gets ~8x faster with no change on our side.
+
+## Added 2026-09-30, from P6 (discard SQLite)
+
+**R44 - `Model::fingerprint()` hashes lines the target dialect never emits (low, correctness of an identity).**
+Schemata's own documentation (`model/model.h`) says the fingerprint "excludes anything that does not reach the
+database", but on MySQL it includes `Table::strict` (documented as "Nothing on the MySQL family") and collation
+mappings declared for other dialects (`Dialect::sqlite`). Measured on `v0.1.0-rc.11` in our P6 (2026-09-30), from
+the live world fingerprint `71341c2d1ca4adf8`: removing `strict` alone gave `a78f6c7c...`, and removing the SQLite
+collation mapping alone gave `ec0c49c5...`. Either removal changed all three schemas' fingerprints (world, gamedata,
+player), although each emits 0 DDL on MySQL; this was proven on copies of the live schemas, 0 statements each. Cost
+per affected schema on the next boot: one full live-schema read plus a `__schemata_meta` rewrite, about 0.3 s extra
+on world here (0.64 s against 0.35 s to world ready). Only the documentation was read, not the source.
+Ask: the fingerprint covers only what the target dialect emits, so adding or removing a line that affects only
+another dialect leaves it unchanged. Acceptance: a model differing only in `strict` or in another dialect's
+collation mapping fingerprints identically on MySQL, and any change that alters MySQL DDL still changes it.
+Our side: nothing to change; we took the one-time re-record in P6 (new fingerprints world `a78f6c7cac4c4756`,
+gamedata `4118225ac8e985d9`, player `0d1e87134921bacb`).
+Filed: Schemata `SCH-0002` (2026-09-30), `C:\Users\ShadowEvil\source\entityframeworkcpp\.claude\tickets\SCH-0002.json`.

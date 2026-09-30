@@ -15,6 +15,7 @@
 #include "shadow.h"
 #include "sound_manager.h"
 #include "sprite_collection.h"
+#include "world_assets.h"
 
 #include "shared/game/entity_registry.h"
 
@@ -148,6 +149,8 @@ namespace hb::client
 		client_session m_session;
 		// server-authored static content, with its files under asset_root/cache
 		std::optional<content_cache> m_content_cache;
+		// session-lived world state the in-world screens share (world_assets.h)
+		std::optional<world_assets> m_world_assets;
 		// the sound engine; its device init is non-fatal
 		std::optional<sound_manager> m_sound_manager;
 		// render() pumps the audio on real elapsed time, independent of the fixed sim step

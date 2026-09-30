@@ -27,8 +27,7 @@ so keep it honest - it is the difference between a complete notices file and a f
 | miniaudio     | single header (vendored)  | Public Domain **or** MIT-0 | client | `miniaudio/include/miniaudio.h` |
 | nlohmann_json | single header (vendored)  | MIT                      | client   | `nlohmann_json/include/nlohmann/json.hpp` |
 | hba           | prebuilt (our own lib)    | ours; links **zstd** (BSD-3-Clause) | client | `hba/include/hba/*.h`, `hba/lib/x64/<config>/hba.lib + zstd.lib` |
-| sqlite        | amalgamation (vendored)   | Public Domain            | server   | `sqlite/…` |
-| schemata      | prebuilt (our own lib)    | ours; links nothing third-party | server | `schemata/include/schemata/**`, `schemata/lib/x64/<config>/sch_core[d].lib + sch_sqlite[d].lib + sch_mysql[d].lib` |
+| schemata      | prebuilt (our own lib)    | ours; links nothing third-party | server | `schemata/include/schemata/**`, `schemata/lib/x64/<config>/sch_core[d].lib + sch_mysql[d].lib` |
 | mysql         | prebuilt (Oracle, 8.4.8)  | GPL-2.0 + Universal FOSS Exception; bundles OpenSSL 3 (Apache-2.0) | server | `mysql/include/*.h`, `mysql/lib/x64/libmysql.lib + libmysql.dll + libssl-3-x64.dll + libcrypto-3-x64.dll` |
 | marked        | minified JS (vendored, 18.0.14) | MIT                | nothing (ticket viewer) | `marked/marked.umd.min.js`, `marked/LICENSE`, `marked/refresh.md` |
 | dompurify     | minified JS (vendored, 3.4.16)  | MPL-2.0 **or** Apache-2.0 (taken as Apache-2.0) | nothing (ticket viewer) | `dompurify/purify.min.js`, `dompurify/LICENSE`, `dompurify/refresh.md` |
@@ -39,17 +38,13 @@ is no `<lib>.props`, because no `.vcxproj` consumes them - and neither is in the
 `refresh.md` records the pin, the source URL and the sha256 (checked against cdnjs's SRI on download).
 
 `schemata` is our own library from a separate repository, vendored prebuilt exactly as `hba` is, and
-pinned to tag `v0.1.0-rc.11`. Two things about it differ from every other row here:
+pinned to tag `v0.1.0-rc.11`. One thing about it differs from every other row here:
 
-- **Two backends are built, SQLite and MySQL.** Schemata picks its backend at LINK time, not with a
-  preprocessor switch, so an archive contributes only what the program references. `sch_mariadb` is
+- **One backend is vendored, MySQL** (SQLite was discarded in MySQL plan P6, 2026-09-30). Schemata picks
+  its backend at LINK time, not with a preprocessor switch. `sch_mariadb` is
   never built: upstream refuses both MySQL-family archives in one binary. `sch_mysql` needs
   `external/mysql` (Oracle's C client, `mysql/refresh.md`), whose DLLs reach `bin/server` through
   `deploy_assets.ps1 -Side server`, never the shared build output the client deploy copies from.
-- **It does NOT bring its own SQLite.** Schemata vendors none; its build compiled *our*
-  `external/sqlite/sqlite3.c` into a separate `sqlite3_amalgamation.lib` that is deliberately not
-  vendored, because `shared.vcxproj` already compiles that same TU. So a project importing
-  `schemata.props` must also import `sqlite.props` (directly, or by linking `shared`).
 
 Its archives carry a `d` debug postfix, so `schemata.props` selects the file names per
 configuration rather than relying on the directory alone the way `hba.props` does.

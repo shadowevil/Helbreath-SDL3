@@ -189,7 +189,7 @@ namespace hb::client
 		[[nodiscard]] std::string status_name(const slot& which) const;
 
 		screen_context& m_context;
-		sprite_collection m_sheet{"status_icons"};
+		sprite_collection& m_sheet; // the session's sheet (world_assets.h), loaded once
 		std::vector<slot> m_slots;
 		int m_timed_slot = -1;
 		double m_hover_seconds = 0.0;

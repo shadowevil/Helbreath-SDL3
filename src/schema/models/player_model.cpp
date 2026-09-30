@@ -129,8 +129,8 @@ namespace hb::shared::schema::models
 				t.integer("unspent_stat_points").defaults("0");
 				t.references("account_id", "accounts", "id", schemata::ReferentialAction::no_action);
 				t.index("idx_characters_account", {"account_id"});
-				// The parent key of every (character_id, account_id) reference below. SQLite refuses a
-				// composite foreign key whose parent columns carry no unique key of exactly that shape.
+				// The parent key of every (character_id, account_id) reference below. A composite foreign key
+				// needs a unique key over exactly its parent columns.
 				t.unique_index("UX_characters_id_account_id", {"id", "account_id"});
 				model.add_table(t.take());
 			}

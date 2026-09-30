@@ -9,6 +9,7 @@
 #include "spell_text.h" // weave / wrap_spans / duration_text - the SHARED description substituter
 #include "tooltip_style.h"
 #include "ui_colors.h" // status_pie_veil - the countdown wedge's shade
+#include "world_assets.h" // the session-held icon sheet
 
 #include "shared/game/localization.h"   // the 'status_effect.<entity>.<field>' key shape
 #include "shared/game/spell_magnitude.h" // status_tick_roll_min - the low end of every tick's roll
@@ -48,7 +49,8 @@ namespace hb::client
 		return static_cast<int>(std::clamp(milliseconds, 0.0, max_remaining_ms));
 	}
 
-	status_icon_bar::status_icon_bar(screen_context& context) : m_context(context)
+	status_icon_bar::status_icon_bar(screen_context& context)
+		: m_context(context), m_sheet(context.world.status_icon_sheet)
 	{
 	}
 
@@ -65,6 +67,10 @@ namespace hb::client
 
 	bool status_icon_bar::load()
 	{
+		if (m_sheet.slot_count() > 0)
+		{
+			return true; // an earlier entry this session loaded it
+		}
 		// smooth=true is redundant beside a bake density above 1 (load_group already forces LINEAR for HD
 		// art) and is passed anyway: this sheet is drawn at roughly a fourteenth of its baked size, so the
 		// sampling mode is the whole reason the dense bake is worth carrying and it should not be implicit.

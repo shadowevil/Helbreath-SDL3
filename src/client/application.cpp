@@ -6,6 +6,7 @@
 
 #include "shared/net/tcp_socket.h"
 #include "shared/util/log.h"
+#include "shared/util/precise_sleep.h"
 #include "shared/util/version.h"
 
 #include <charconv>
@@ -306,7 +307,8 @@ namespace hb::client
 				}
 				else
 				{
-					std::this_thread::sleep_until(next_frame_deadline);
+					// a plain sleep_until wakes on the 15.6 ms timer quantum, which held menus at ~40 fps
+					hb::shared::util::precise_sleep_until(next_frame_deadline);
 				}
 			}
 		}
