@@ -174,8 +174,20 @@ adopted this workflow and ticket system, all on 2026-09-30:
 - **Schemata**, the database library (session `Schemata`, prefix `SCH-`). Our R-numbered requirements go to it
   as tickets, and `schemata_requirements.md` records its ticket id beside each R-number.
 
+**Ticket Master owns the ticket system's source code; we own our ticket system** (user, 2026-09-30: "you still
+own your ticket system. They just own the source code for it. We sit on a version, the ticket system changes
+are now Ticket Masters to make and inform of updates"). The session `Ticket Master` makes all changes to the CLI,
+viewer, schema, skill and adoption procedure, and announces new versions. Our board, tickets, `config.json` and
+running viewer stay ours. We run the copy as of 2026-09-30 (unversioned) and move to a new version when Ticket
+Master announces one. Changes we want go to it, never into our copy alone. **A fault in the ticket tooling gets
+no ticket on our board** (user, 2026-09-30: a ticket about the ticket tooling "is not necessary"): send it straight
+to Ticket Master. **Ticket Master keeps no board** (its user's ruling, 2026-09-30): a report to it is a plain
+message (seen vs expected, repro, version), recorded in its `BACKLOG.md` and confirmed in a line, with no id or
+path. Release 1.0.0 is our copy as of 10:40 on 2026-09-30; record it here when Ticket Master announces the tag.
+
 The rules (user, 2026-09-30):
-- **Send the ticket to that project's session.** `ListAgents` lists it as a peer (`hba-workshop`, `hba-lib`, `Schemata`); reach it
+- **Send the ticket to that project's session.** `ListAgents` lists it as a peer (`hba-workshop`, `hba-lib`, `Schemata`,
+  `Ticket Master`); reach it
   with `SendMessage`. Ask it to file the issue on its own board on our behalf. Supply no ticket number.
 - **Keep the scope simple:** one fault per request, stated with:
   - what we saw against what we expected;

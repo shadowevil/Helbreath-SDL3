@@ -10,10 +10,8 @@ namespace hb::client
 	struct screen_context;
 	class minimap;
 
-	// The corner minimap as a draggable chromeless dialog: it draws the framed minimap (the map content with the
-	// decorative frame on top) as its own panel, zooms on a wheel over it, and SNAPS to the nearest screen corner
-	// when released, so the player can park it in any corner. The screen owns the minimap engine + map data (and
-	// the +/- key / Settings-tab zoom) and feeds the live player position + facing each frame.
+	// The corner minimap as a draggable chromeless dialog that zooms on the wheel and snaps to the nearest screen
+	// corner on release. The screen owns the minimap and feeds the player position + facing each frame.
 	class minimap_dialog : public dialog
 	{
 	public:
@@ -44,25 +42,18 @@ namespace hb::client
 		void on_window_drag_end() override; // snap to the nearest corner
 
 	private:
-		// Places m_panel so the dialog's SCALED footprint sits flush in the given corner. The base scales the
-		// window about its centre by the UI scale, so the logical panel edge is NOT the rendered edge - this
-		// offsets by (frame/2)*(scale-1) so the on-screen minimap meets the window edge with no gap.
+		// seats the SCALED footprint flush in a corner (the window scales about its centre, so offset by the scale)
 		void snap_to_corner(bool to_right, bool to_bottom);
-
-		// Re-resolves the currently-occupied corner from the panel centre and re-flushes the widget there against
-		// the live ui_width/scale. Called every non-drag frame (layout_page) so the dock tracks window-metric
-		// changes - teleports, resolution switches, fullscreen toggles - instead of drifting off a stale position,
-		// and on drag release so the drop snaps to the nearest corner.
+		// re-flushes the corner the panel centre occupies, per non-drag frame and on drag release
 		void reseat_in_corner();
 
-		static constexpr int view_height = 480;  // the in-game UI view is 480 tall; its width fills the window
 		static constexpr int frame_size = 168;   // the framed minimap widget (ui_widgets::minimap_frame art)
 		static constexpr int border = 13;        // the frame's border thickness; the map shows in the inner hole
 		static constexpr int overlap = 2;        // grow the map under the frame's inner edge so there is no seam
-		static constexpr int content_inset = border - overlap;              // 11
-		static constexpr int content_size = frame_size - 2 * content_inset; // 146
+		static constexpr int content_inset = border - overlap;
+		static constexpr int content_size = frame_size - 2 * content_inset;
 		static constexpr int corner_margin = 0;  // flush to the corner (the classic minimap seats flush)
-		static constexpr int default_ui_width = 640; // pre-first-frame default, before on_open reads the real width
+		static constexpr int default_ui_width = dialog_classic_view_width; // until on_open reads the real width
 		static constexpr double degrees_per_facing_step = 45.0; // 8 facings, 45 deg each
 
 		minimap* m_minimap = nullptr; // non-owning; the screen owns it (it loads the per-map LOD pyramid)

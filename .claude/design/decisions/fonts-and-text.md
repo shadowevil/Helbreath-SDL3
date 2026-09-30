@@ -221,6 +221,12 @@ _Size assessment (2026-09-29, documentation_standards sect. 1): KEPT WHOLE for n
   entries) so dialog text renders sharp when the dialog windows scale down, rather than a downscaled copy of the
   full-size atlas. Logical metrics match the originals, so dialog layout is unchanged; only sharpness differs. The UI
   scale change re-bakes them IN PLACE and the references stay valid.
+- **Where the density product shows up (index, 2026-09-30).** Draw density is the PRODUCT of every scale between the atlas and
+  the pixel, so each surface's size-cache chain differs. HUD numbers: glyph fit x action-bar scale, no UI scale, because the
+  HUD is outside any scope (`hud-bar.md`). Dialog text: screen x effective UI scale, the `dialog_font_*` set. A tooltip or
+  hint: the dialog-density face, its scope being its window's (the 1.33x fault, `dialog-base-and-routing.md`). The inventory
+  count badge and the shop's drag-to-sell cue: scope x post-scale, both in the chain (`inventory-interaction.md`,
+  `spell-book-and-shop-windows.md`). The big map: screen density, because it opts out of the UI scale (`map-windows.md`).
 
 
 ## the shipped faces, their licences, and the boot pins (`helbreath_game.cpp`)

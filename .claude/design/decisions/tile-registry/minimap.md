@@ -39,3 +39,5 @@ whole machinery was deleted and replaced with a thin pak viewer.
   client deploy (those run-side copies ARE gitignored). Verified on `default` (full / mid / max-zoom
   captures) and the end-to-end client enter; only the 47 exterior maps have paks (interiors degrade to no
   minimap).
+
+_Update 2026-09-30: the full-screen pan/zoom map named above as a future view is BUILT (`bigmap_dialog`). Its camera, the engine's `draw_view` and the corner dialog's corner snap are `map-windows.md`._

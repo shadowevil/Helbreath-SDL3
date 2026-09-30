@@ -10,11 +10,8 @@ namespace hb::client
 
 	struct screen_context;
 
-	// A modal "drop this item?" confirmation: a message, a "Don't ask again" checkbox, and Drop / Cancel
-	// buttons. The outcome (whether the drop was confirmed, and the checkbox state) is delivered through the
-	// callback the in-game screen wires at registration; the per-drop message is set after the dialog opens.
-	// A notification_dialog, so it is modal (dims + blocks the screen) and has no close (X) button - the two
-	// buttons are the only way out.
+	// The modal "drop this item?" confirm: message, "Don't ask again" checkbox, Drop / Cancel (the only way out).
+	// The outcome goes to the callback the in-game screen wires; the message is set after the dialog opens.
 	class drop_confirm_dialog : public notification_dialog
 	{
 	public:
@@ -40,10 +37,21 @@ namespace hb::client
 		static constexpr int btn_h = 17;
 		static constexpr int btn_gap = 12;
 		static constexpr int checkbox_h = 18;
+		static constexpr int message_lines = 2;         // sized for the worst case: the message is set after open
+		static constexpr int content_top_pad = 6;
+		static constexpr int message_line_gap = 2;      // extra px between wrapped message lines
+		static constexpr int message_to_checkbox_gap = 8;
+		static constexpr int checkbox_to_button_gap = 6;
+		static constexpr int btn_bottom_pad = 4;
+		static constexpr int checkbox_side_inset = 8;   // the checkbox row's inset from each side of the content
+		static constexpr int checkbox_label_gap = 8;    // between the checkbox art and its label
+		static constexpr int placeholder_width = 240;   // the size minted with, before on_open fits it
+		static constexpr int placeholder_height = 140;
+		static constexpr int placeholder_content_h = 100;
 
 		std::string m_message;
 		std::function<void(bool, bool)> m_on_result;
-		int m_content_h = 100; // fitted in on_open (message + checkbox + buttons); drives page_content_height + size
+		int m_content_h = placeholder_content_h; // fitted in on_open (message + checkbox + buttons); drives page_content_height + size
 		rect m_drop_rect{};
 		rect m_cancel_rect{};
 		rect m_checkbox_rect{};

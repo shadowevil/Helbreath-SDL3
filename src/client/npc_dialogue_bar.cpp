@@ -37,7 +37,7 @@ namespace hb::client
 		}
 		// LINEAR HD: dense art, UI-sized frames (same load the dialog test screen uses)
 		m_portraits_loaded = m_portraits.load_group(m_context.target, m_context.archives,
-		                                            "sprites/npc_portraits", 0, true, portrait_bake_density);
+		                                            portraits_group, 0, true, portrait_bake_density);
 		if (!m_portraits_loaded)
 		{
 			hb::log::warning("npc dialogue: npc_portraits.pak failed to load - conversations show no face");
@@ -135,60 +135,7 @@ namespace hb::client
 			body_entity.empty() ? std::string{}
 			                    : strings.resolve(loc::ns_dialogue, body_entity, loc::field_body, body_entity);
 
-		// the button row: the offerings (menu) or the node's choices, PLUS the always-present client Leave.
-		// Offering CATEGORY labels are client chrome (lang.json); choice labels are server content (cache).
-		std::vector<bar_button> specs;
-		if (m_state == state::menu)
-		{
-			for (const hb::shared::net::npc_offering_row& offering : content.offerings_of(m_creature_id))
-			{
-				// talk, shop and spell_shop are the functional offering kinds; the rest (quest) stay hidden
-				// until their slices land, rather than showing dead buttons. (offering_kind::repair is retired -
-				// repair is a SHOP capability flag now, .claude/design/plans/completed/shop-dialog.md.) A spell shop opens the
-				// player's own spell book in its study mode (.claude/design/plans/completed/magic-shop.md sect. 5c.1).
-				const auto kind = static_cast<hb::shared::game::offering_kind>(offering.kind);
-				std::string_view label_id;
-				switch (kind)
-				{
-				case hb::shared::game::offering_kind::talk:
-					label_id = "npc.action.talk";
-					break;
-				case hb::shared::game::offering_kind::shop:
-					label_id = "npc.action.shop";
-					break;
-				case hb::shared::game::offering_kind::spell_shop:
-					label_id = "npc.action.spell_shop";
-					break;
-				default:
-					break;
-				}
-				if (label_id.empty())
-				{
-					continue;
-				}
-				bar_button button;
-				button.label = std::string(lang::get(label_id));
-				button.action = button_action::offering;
-				button.id = offering.id;
-				specs.push_back(std::move(button));
-			}
-		}
-		else
-		{
-			for (const hb::shared::net::npc_talk_choice_row& choice : content.choices_of(m_node_id))
-			{
-				bar_button button;
-				button.label = strings.resolve(loc::ns_dialogue, choice.internal_name, loc::field_label,
-				                               choice.internal_name);
-				button.action = button_action::choice;
-				button.id = choice.id;
-				specs.push_back(std::move(button));
-			}
-		}
-		bar_button leave;
-		leave.label = std::string(lang::get("npc.action.leave"));
-		leave.action = button_action::leave;
-		specs.push_back(std::move(leave));
+		std::vector<bar_button> specs = resolve_button_specs();
 
 		// adopt + mark the layout dirty only on an actual change, so the once-measured layout survives the
 		// per-update refresh; a NEW body (state change or live localization push) re-arms the typewriter
@@ -216,6 +163,60 @@ namespace hb::client
 		{
 			m_button_specs = std::move(specs);
 		}
+	}
+
+	std::string_view npc_dialogue_bar::offering_label_id(hb::shared::game::offering_kind kind)
+	{
+		// hidden kinds (quest) wait for their slices rather than show dead buttons; repair is a shop flag now
+		switch (kind)
+		{
+		case hb::shared::game::offering_kind::talk: return "npc.action.talk";
+		case hb::shared::game::offering_kind::shop: return "npc.action.shop";
+		case hb::shared::game::offering_kind::spell_shop: return "npc.action.spell_shop";
+		default: return {};
+		}
+	}
+
+	std::vector<npc_dialogue_bar::bar_button> npc_dialogue_bar::resolve_button_specs() const
+	{
+		// offering labels are client chrome (lang.json); choice labels are server content (the cache)
+		const content_cache& content = m_context.content;
+		const content_localization& strings = content.localization();
+		std::vector<bar_button> specs;
+		if (m_state == state::menu)
+		{
+			for (const hb::shared::net::npc_offering_row& offering : content.offerings_of(m_creature_id))
+			{
+				const std::string_view label_id =
+					offering_label_id(static_cast<hb::shared::game::offering_kind>(offering.kind));
+				if (label_id.empty())
+				{
+					continue;
+				}
+				bar_button button;
+				button.label = std::string(lang::get(label_id));
+				button.action = button_action::offering;
+				button.id = offering.id;
+				specs.push_back(std::move(button));
+			}
+		}
+		else
+		{
+			for (const hb::shared::net::npc_talk_choice_row& choice : content.choices_of(m_node_id))
+			{
+				bar_button button;
+				button.label = strings.resolve(loc::ns_dialogue, choice.internal_name, loc::field_label,
+				                               choice.internal_name);
+				button.action = button_action::choice;
+				button.id = choice.id;
+				specs.push_back(std::move(button));
+			}
+		}
+		bar_button leave;
+		leave.label = std::string(lang::get("npc.action.leave"));
+		leave.action = button_action::leave;
+		specs.push_back(std::move(leave));
+		return specs;
 	}
 
 	void npc_dialogue_bar::ensure_layout(renderer& target, int anchor_bottom)
@@ -251,7 +252,7 @@ namespace hb::client
 		if (m_portraits_loaded && face_slot >= 0)
 		{
 			const hb::shared::sprite_sheet::sprite_frame face =
-				m_portraits[static_cast<std::size_t>(face_slot * 2 + 1)].get_frame(0);
+				m_portraits[face_sprite_of(face_slot)].get_frame(0);
 			med_w = static_cast<int>(std::lround(static_cast<float>(med_h) * face.logical_width()
 			                                     / face.logical_height()));
 		}
@@ -271,9 +272,7 @@ namespace hb::client
 		const int name_h = m_context.font_title.get_line_height();
 		const int line_h = body.get_line_height();
 
-		// size each button to the smallest kit frame that fits its label (the art draws at NATIVE size and
-		// draw_kit_button centres the label on the rect, so the rect MUST be a frame's own size - never a
-		// stretched one). Long choice labels climb m -> l -> xl.
+		// each button is the smallest kit frame (m -> l -> xl) that fits its label: the art draws at native size
 		layout.buttons = m_button_specs;
 		static constexpr std::array<std::size_t, 3> kit_frames = {
 			ui_widgets::kit_btn_m_normal, ui_widgets::kit_btn_l_normal, ui_widgets::kit_btn_xl_normal};
@@ -318,8 +317,7 @@ namespace hb::client
 		layout.name_y = interior_y;
 		layout.msg_y = layout.name_y + name_h + bar_name_gap;
 
-		// the buttons on one row, right-aligned along the bottom of the interior (bottoms aligned - the kit
-		// frames differ by a pixel in height)
+		// one row, right-aligned along the interior bottom (bottoms aligned: the kit frames differ by a pixel)
 		int bx = interior_right - row_w;
 		const int row_bottom = interior_y + content_h;
 		for (bar_button& button : layout.buttons)
@@ -359,51 +357,57 @@ namespace hb::client
 			{
 				m_pressed_button = button_index_at(incoming.x, incoming.y);
 			}
-			// every world click is consumed while the conversation is open (the world stays visible but
-			// not clickable; the HUD and dialogs were offered the event before us)
+			// every world click is consumed while open (the HUD and dialogs were offered it first)
 			return true;
 		case event_type::mouse_button_up:
-		{
-			if (incoming.button != mouse_button::left)
-			{
-				return true;
-			}
-			const int released = m_pressed_button;
-			m_pressed_button = -1;
-			if (released < 0 || released != button_index_at(incoming.x, incoming.y))
-			{
-				return true; // pressed elsewhere, or dragged off the button before release
-			}
-			const bar_button& button = m_layout.buttons[static_cast<std::size_t>(released)];
-			m_context.audio.play_ui_click();
-			switch (button.action)
-			{
-			case button_action::offering:
-				if (on_offering)
-				{
-					on_offering(m_npc_guid, button.id);
-				}
-				break;
-			case button_action::choice:
-				if (on_choice)
-				{
-					on_choice(m_npc_guid, button.id);
-				}
-				break;
-			case button_action::leave:
-				if (on_leave)
-				{
-					on_leave(m_npc_guid);
-				}
-				close(); // snappy local close; the server's npc_interact_end is then a no-op
-				break;
-			default:
-				break;
-			}
-			return true;
-		}
+			return handle_release(incoming);
 		default:
 			return false; // keys pass through (the owner handles Escape-to-leave)
+		}
+	}
+
+	bool npc_dialogue_bar::handle_release(const event& incoming)
+	{
+		if (incoming.button != mouse_button::left)
+		{
+			return true;
+		}
+		const int released = m_pressed_button;
+		m_pressed_button = -1;
+		if (released < 0 || released != button_index_at(incoming.x, incoming.y))
+		{
+			return true; // pressed elsewhere, or dragged off the button before release
+		}
+		m_context.audio.play_ui_click();
+		activate(m_layout.buttons[static_cast<std::size_t>(released)]);
+		return true;
+	}
+
+	void npc_dialogue_bar::activate(const bar_button& button)
+	{
+		switch (button.action)
+		{
+		case button_action::offering:
+			if (on_offering)
+			{
+				on_offering(m_npc_guid, button.id);
+			}
+			break;
+		case button_action::choice:
+			if (on_choice)
+			{
+				on_choice(m_npc_guid, button.id);
+			}
+			break;
+		case button_action::leave:
+			if (on_leave)
+			{
+				on_leave(m_npc_guid);
+			}
+			close(); // snappy local close; the server's npc_interact_end is then a no-op
+			break;
+		default:
+			break;
 		}
 	}
 
@@ -415,9 +419,7 @@ namespace hb::client
 		}
 		m_typewriter.update(step_seconds);
 		m_caret_seconds += step_seconds;
-		// re-resolve the displayed strings only when the content cache actually changed (a live localization
-		// push bumps its generation), so an open conversation still re-localizes without rebuilding every
-		// string and button every frame.
+		// re-resolve only when a live cache push bumped the generation, not every frame
 		if (m_context.content.generation() != m_last_content_generation)
 		{
 			refresh_content();
@@ -430,10 +432,12 @@ namespace hb::client
 		const rect outer{inner.x - portrait_frame_px, inner.y - portrait_frame_px,
 		                 inner.width + 2 * portrait_frame_px, inner.height + 2 * portrait_frame_px};
 		target.fill_rect(outer, frame_dark);
-		target.fill_rect(rect{outer.x, outer.y, outer.width, 1}, frame_bronze);
-		target.fill_rect(rect{outer.x, outer.y + outer.height - 1, outer.width, 1}, frame_bronze);
-		target.fill_rect(rect{outer.x, outer.y, 1, outer.height}, frame_bronze);
-		target.fill_rect(rect{outer.x + outer.width - 1, outer.y, 1, outer.height}, frame_bronze);
+		target.fill_rect(rect{outer.x, outer.y, outer.width, frame_line_px}, frame_bronze);
+		target.fill_rect(rect{outer.x, outer.y + outer.height - frame_line_px, outer.width, frame_line_px},
+		                 frame_bronze);
+		target.fill_rect(rect{outer.x, outer.y, frame_line_px, outer.height}, frame_bronze);
+		target.fill_rect(rect{outer.x + outer.width - frame_line_px, outer.y, frame_line_px, outer.height},
+		                 frame_bronze);
 	}
 
 	void npc_dialogue_bar::draw_portrait_contained(renderer& target, std::size_t sprite_index,
@@ -441,8 +445,7 @@ namespace hb::client
 	{
 		sprite& portrait = m_portraits[sprite_index];
 		const hb::shared::sprite_sheet::sprite_frame frame = portrait.get_frame(0);
-		// contain-fit: scale by the more constraining axis so the WHOLE face fits inside dest, then centre
-		// it - nothing is ever cropped (the cover-crop alternative sliced heads off)
+		// contain-fit, centred: the whole face always shows (a cover-crop sliced heads off)
 		const float fit_x = static_cast<float>(dest.width) / static_cast<float>(frame.logical_width());
 		const float fit_y = static_cast<float>(dest.height) / static_cast<float>(frame.logical_height());
 		const float scale = std::min(fit_x, fit_y);
@@ -473,8 +476,7 @@ namespace hb::client
 		draw_portrait_frame(target, m_layout.medallion);
 		if (m_portraits_loaded && m_layout.face_slot >= 0)
 		{
-			draw_portrait_contained(target, static_cast<std::size_t>(m_layout.face_slot * 2 + 1),
-			                        m_layout.medallion);
+			draw_portrait_contained(target, face_sprite_of(m_layout.face_slot), m_layout.medallion);
 		}
 
 		// name + role share the first line
@@ -509,7 +511,7 @@ namespace hb::client
 			msg_y += line_h;
 		}
 		const bool caret_on =
-			(static_cast<int>(m_caret_seconds * 1000.0) % (2 * caret_blink_ms)) < caret_blink_ms;
+			(static_cast<int>(m_caret_seconds * milliseconds_per_second) % (2 * caret_blink_ms)) < caret_blink_ms;
 		if (caret_on)
 		{
 			target.fill_rect(rect{caret_x, caret_y, caret_width, line_h - caret_height_inset},
@@ -534,10 +536,7 @@ namespace hb::client
 		{
 			return; // no conversation: nothing is drawn, so nothing is reported
 		}
-		// Named by WHAT THE BUTTON DOES plus its ordinal within that action, never by its row position: the
-		// row order comes from the server's offering / choice list and shifts with the node, while
-		// "the second offering" is what a script actually means. The Leave button is a client fixture and
-		// takes the bare name.
+		// named by action + ordinal, never row position (the server's order shifts with the node); Leave is bare
 		int offerings = 0;
 		int choices = 0;
 		for (const bar_button& button : m_layout.buttons)

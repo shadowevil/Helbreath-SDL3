@@ -11,11 +11,8 @@ namespace hb::client
 
 	struct screen_context;
 
-	// THE RESURRECTION QUESTION (.claude/design/plans/spells.md 4.50 item 8), shown only on the DEAD player's
-	// screen. A notification_dialog (modal, no close X): the two buttons and the lapse are the only ways out.
-	// The lapse is a client-owned display countdown off expires_ms (a hint, not the authority); it closes the
-	// dialog without answering, since a timeout is the absence of an answer, not a "no"
-	// (see decisions/creatures-and-npcs/combat-identity-and-zones.md).
+	// The resurrection question on the dead player's screen (spells.md 4.50 item 8): modal, left by Yes, No or the
+	// lapse, which closes it unanswered - a timeout is not a "no" (decisions/creatures-and-npcs/combat-identity-and-zones.md).
 	class resurrect_offer_dialog : public notification_dialog
 	{
 	public:
@@ -45,19 +42,20 @@ namespace hb::client
 
 	private:
 		void answer(bool accept, screen_context& ctx);
-		// Re-fits the panel to the current message. Called from on_open and from every set_offer, because the
-		// message only exists after the offer arrives and a longer caster name wraps to another line.
+		// re-fits the panel to the message, which only exists once an offer arrives (a long name wraps further)
 		void fit(screen_context& ctx);
 
-		// The button row is the widest fixed element, exactly as on the drop confirmation. message_lines is how
-		// many wrapped lines the panel is sized for: two is what the question needs with a name of any
-		// reasonable length; a third would leave a blank band under every ordinary offer.
+		// the button row is the widest fixed element; two message lines fit any reasonable caster name
 		static constexpr int button_w = 74; // kit_btn_l
 		static constexpr int button_h = 17;
 		static constexpr int button_gap = 12;
 		static constexpr int message_lines = 2;
 		static constexpr int content_pad = 6;
 		static constexpr int countdown_gap = 4;
+		static constexpr int message_line_gap = 2;         // extra px between wrapped message lines
+		static constexpr int placeholder_width = 240;      // the size minted with, before fit() sizes it
+		static constexpr int placeholder_height = 140;
+		static constexpr int placeholder_content_h = 100;
 		static constexpr double milliseconds_per_second = 1000.0;
 
 		std::string m_message;                // the composed question (caster name already woven in)
@@ -65,7 +63,7 @@ namespace hb::client
 		std::uint32_t m_caster_id = 0;
 		double m_remaining = 0.0;             // seconds left on the DISPLAY countdown (0 = lapsed / not set)
 		bool m_answered = false;              // an answer is on the wire: the lapse must not fire behind it
-		int m_content_h = 100;                // fitted in fit(); drives page_content_height + the panel size
+		int m_content_h = placeholder_content_h; // fitted in fit(); drives page_content_height + the panel size
 		rect m_yes_rect{};
 		rect m_no_rect{};
 		bool m_yes_hover = false;

@@ -26,7 +26,7 @@ namespace hb::client
 		const hb::shared::sprite_sheet::sprite_frame panel =
 			ctx.ui_widgets[ui_widgets::bigmap].get_frame(ui_widgets::bigmap_panel);
 		set_size(panel.logical_width(), panel.logical_height());
-		center_in(ctx.target.ui_width(), ui_view_height - action_bar_height);
+		center_in(ctx.target.ui_width(), dialog_view_height - action_bar_height);
 		m_centred_on_open = false; // auto-centre the camera on the player on the first render with a live tile
 	}
 
@@ -54,10 +54,7 @@ namespace hb::client
 	void bigmap_dialog::draw_header_banner(renderer& target, screen_context& ctx, const std::string& text) const
 	{
 		sprite& chrome = ctx.ui_widgets[ui_widgets::bigmap];
-		// this dialog opts out of the UI scale (scales_with_ui_scale() == false), so it renders at the SCREEN
-		// density - hence the screen-density face, not dialog_font_bold. Glyph atlases are NEAREST-sampled: text
-		// is only crisp when its bake density equals the density it is drawn at, and the dialog set (baked at
-		// screen * effective_ui_scale) would never match here at any UI-scale setting.
+		// unscaled, so the screen-density face: bake density must equal draw density (decisions/fonts-and-text.md)
 		font& f = ctx.font_bold;
 		const hb::shared::sprite_sheet::sprite_frame left = chrome.get_frame(ui_widgets::bigmap_header_left);
 		const hb::shared::sprite_sheet::sprite_frame right = chrome.get_frame(ui_widgets::bigmap_header_right);
@@ -87,13 +84,12 @@ namespace hb::client
 			if (!m_centred_on_open)
 			{
 				m_zoom_px_per_tile = fit_zoom(open_area); // open fully zoomed out (whole map)
-				m_centre_tile_x = m_player_x + 0.5;
-				m_centre_tile_y = m_player_y + 0.5;
+				m_centre_tile_x = m_player_x + tile_centre;
+				m_centre_tile_y = m_player_y + tile_centre;
 				m_centred_on_open = true;
 			}
 			clamp_camera(open_area);
-			// the live map LOD scaled + panned into the open area (the sanctioned live transform), with the player
-			// marker; then the feather overlay ON TOP, filling the open area, to blend the map into the frame.
+			// the map LOD zoomed + panned into the open area with the marker, then the feather overlay on top
 			const double view_w_tiles = open_area.width / m_zoom_px_per_tile;
 			const double view_h_tiles = open_area.height / m_zoom_px_per_tile;
 			m_minimap->draw_view(target, open_area, m_centre_tile_x - view_w_tiles / 2.0,
@@ -101,8 +97,6 @@ namespace hb::client
 			                     &ctx.ui_widgets[ui_widgets::player_marker], m_player_x, m_player_y,
 			                     static_cast<double>(m_facing) * degrees_per_facing_step,
 			                     ui_widgets::hud_player_marker);
-			// the feather overlay drawn AT the map area (grown 1px past it on every side), blending the rendered map
-			// seamlessly into the bigmap frame and covering the sub-pixel AA seam at the hole's edge.
 			const rect overlay_dest{open_area.x - overlay_bleed, open_area.y - overlay_bleed,
 			                        open_area.width + overlay_bleed * 2, open_area.height + overlay_bleed * 2};
 			chrome.draw_scaled(target, ui_widgets::bigmap_overlay, overlay_dest);
@@ -129,14 +123,14 @@ namespace hb::client
 				clamp_camera(open_area);
 				return true;
 			}
-			m_close_state = close_rect.contains(incoming.x, incoming.y) ? 1 : 0;
+			m_close_state = close_rect.contains(incoming.x, incoming.y) ? close_state::hover : close_state::normal;
 			return false;
 		}
 		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left)
 		{
 			if (close_rect.contains(incoming.x, incoming.y))
 			{
-				m_close_state = 2;
+				m_close_state = close_state::pressed;
 				return true;
 			}
 			if (open_area.contains(incoming.x, incoming.y))
@@ -150,11 +144,11 @@ namespace hb::client
 		}
 		if (incoming.type == event_type::mouse_button_up && incoming.button == mouse_button::left)
 		{
-			if (m_close_state == 2 && close_rect.contains(incoming.x, incoming.y))
+			if (m_close_state == close_state::pressed && close_rect.contains(incoming.x, incoming.y))
 			{
 				request_close();
 			}
-			m_close_state = 0;
+			m_close_state = close_state::normal;
 			m_panning = false;
 			return true;
 		}
@@ -171,13 +165,13 @@ namespace hb::client
 	{
 		if (m_minimap == nullptr)
 		{
-			return 1.0;
+			return unfitted_zoom;
 		}
 		const int tw = m_minimap->map_tiles_w();
 		const int th = m_minimap->map_tiles_h();
 		if (tw <= 0 || th <= 0)
 		{
-			return 1.0;
+			return unfitted_zoom;
 		}
 		return std::min(open_area.width / static_cast<double>(tw), open_area.height / static_cast<double>(th));
 	}
@@ -198,8 +192,7 @@ namespace hb::client
 		const double half_h = (open_area.height / m_zoom_px_per_tile) / 2.0;
 		const double tw = m_minimap != nullptr ? m_minimap->map_tiles_w() : 0.0;
 		const double th = m_minimap != nullptr ? m_minimap->map_tiles_h() : 0.0;
-		// when the map is smaller than the view on an axis (fully zoomed out), pin the centre to the map centre;
-		// otherwise clamp so the half-view never leaves the map.
+		// a map smaller than the view on an axis pins to its centre; otherwise the half-view never leaves the map
 		m_centre_tile_x = (tw <= 2.0 * half_w) ? tw / 2.0 : std::clamp(m_centre_tile_x, half_w, tw - half_w);
 		m_centre_tile_y = (th <= 2.0 * half_h) ? th / 2.0 : std::clamp(m_centre_tile_y, half_h, th - half_h);
 	}

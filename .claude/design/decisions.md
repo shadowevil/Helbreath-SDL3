@@ -55,6 +55,25 @@ Status words: **SETTLED** = decided, not necessarily coded. **BUILT** = in the g
 - **in-game screen** - BUILT - the clock, casting, warp, the spell wire, input, the Illusion client half,
   sound, the draw list and remote entity record, and the dev instruments; read before touching
   `in_game_screen.*` (93 KB, split proposed). -> [`decisions/in-game-screen.md`](decisions/in-game-screen.md)
+- **the dialog base** - BUILT - why the base window behaves as it does: the scale scope and its two coordinate spaces,
+  the drag floor and drop ownership, chrome (the stretching title plate), input routing (wheel, release, raise,
+  occluded hover), tooltips (their face density and clamp) and the widget report, plus how the small fixed windows
+  seat, fit and pick a tier (modal or normal); read before changing `dialog.cpp` routing, a window's scale handling or
+  a confirm/notice window. The registry and drag broker themselves are `ui-window-system.md`.
+  -> [`decisions/dialog-base-and-routing.md`](decisions/dialog-base-and-routing.md)
+- **spell book and shop windows** - BUILT - the constraints and incidents behind `spell_book_dialog` and
+  `shop_dialog` that the spells and shop plans do not record; read before editing either window.
+  -> [`decisions/spell-book-and-shop-windows.md`](decisions/spell-book-and-shop-windows.md)
+- **settings window and catalog** - BUILT - the IN-GAME Settings window's own rules (five staged display rows and the
+  keep-or-revert confirm, the Refresh Rate revert bug HB-0187, externally flipped rows mirrored in, the hint pipeline,
+  the footer-only widget report) and the catalog's binding rules (captureless lambdas, scales stored as values, "don't
+  warn me" rows stored inverse, Debug last); read before editing `settings_dialog.*` or `settings_catalog.*`. Why the
+  catalog exists and the front-end screen are `ui-window-system.md`.
+  -> [`decisions/settings-window.md`](decisions/settings-window.md)
+- **map windows** - BUILT - the big map's camera and non-blocking overlay, why it draws at screen density, the feather
+  seam, the corner minimap dialog's live-metrics corner snap, and the engine's level choice and `draw_view`; read before
+  editing `bigmap_dialog.*`, `minimap_dialog.*` or `minimap.*`. The pyramid pak is `tile-registry/minimap.md`.
+  -> [`decisions/map-windows.md`](decisions/map-windows.md)
 - **HUD bar** - BUILT - geometry, fill easing, number-atlas density, the stance toggle and the status row.
   -> [`decisions/hud-bar.md`](decisions/hud-bar.md)
 - **chat overlay** - BUILT - what the log deliberately does not do, the input line, the emoji picker,
@@ -193,7 +212,8 @@ Status words: **SETTLED** = decided, not necessarily coded. **BUILT** = in the g
     `item_id`) plus boot cache, login load and the full-snapshot inventory push.
     -> [`decisions/item-data-model.md`](decisions/item-data-model.md)
   - BUILT 2026-06-28 - inventory interaction: pixel-perfect hit-testing, grab-raises-to-front,
-    hold-to-inspect tooltip, and free drag persisted only on release.
+    hold-to-inspect tooltip, and free drag persisted only on release; plus (2026-09-30) the chest window's
+    stack-count badge and drag lifecycle traps.
     -> [`decisions/inventory-interaction.md`](decisions/inventory-interaction.md)
   - BUILT 2026-06-28 - the Character window as a dialog-system window, the equip/unequip path, and
     the live HUD portrait with circle clipping.
@@ -212,7 +232,8 @@ Status words: **SETTLED** = decided, not necessarily coded. **BUILT** = in the g
   wire, and point reconciliation.
   -> [`decisions/progression-and-stats.md`](decisions/progression-and-stats.md)
 - **npc dialogue, slice 1** - BUILT 2026-07-05 - the server-owned conversation, ids-only on the
-  wire, all display text delivered through the content cache, and the client dialogue bar.
+  wire, all display text delivered through the content cache, and the client dialogue bar (2026-09-30: which
+  offerings show, the contain-fit face, the bar's widget report).
   -> [`decisions/npc-dialogue.md`](decisions/npc-dialogue.md)
 - **sound system** - BUILT 2026-07-07 - miniaudio engine, OGG as the one format, four channels plus
   master, the voice budget and per-sound cap, the ported 1999 positional model, and everything as

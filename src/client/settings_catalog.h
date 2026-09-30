@@ -7,11 +7,8 @@
 #include <utility>
 #include <vector>
 
-// The shared declaration of what settings exist and how each one reaches the live config (id, control
-// kind, label, order, category, and the read/write binding plus its apply side effects), so the in-game
-// Settings dialog and the front-end Settings screen cannot drift apart again (see decisions/
-// ui-window-system.md for the drift history). Sound is deliberately absent: its rows are generated per
-// channel from lang.json at runtime, so they cannot sit in a constexpr table.
+// What settings exist and how each binds to the live config, shared by both Settings surfaces so they cannot
+// drift (decisions/ui-window-system.md). Sound rows are generated per channel at runtime, so they are absent.
 namespace hb::client
 {
 
@@ -42,12 +39,7 @@ namespace hb::client::settings_catalog
 		info,
 	};
 
-	// A named section within a category - an explicit heading drawn above its rows, so a surface draws a
-	// heading whenever the section changes from the previous entry. A plain label rather than an enum,
-	// since sections are presentation and adding one should not mean touching a type.
-
-	// Stable identity for one setting. The VALUE is never persisted - settings serialise by their own
-	// names in client.json - so these may be reordered freely; they exist to bind a row to a control.
+	// binds a row to a control; never persisted (client.json keys by name), so it may be reordered freely
 	enum class setting_id : std::uint16_t
 	{
 		// --- graphics ---
@@ -107,15 +99,12 @@ namespace hb::client::settings_catalog
 		count,
 	};
 
-	// The window_mode dropdown's option indices, named because two other rows' availability (resolution,
-	// aspect) depends on the pick and a surface must be able to ask without re-deriving the option order.
+	// the window_mode dropdown's option indices: the resolution and aspect rows' availability depends on the pick
 	constexpr int window_mode_option_windowed = 0;
 	constexpr int window_mode_option_borderless = 1;
 	constexpr int window_mode_option_exclusive = 2;
 
-	// The live display lists the two runtime-option rows are built from. The catalog never sees a renderer
-	// (see apply_flags): the surface queries the display and hands the raw values in here. Empty spans are
-	// legal - a surface with no display rows in play simply leaves them unset.
+	// the live display lists the surface hands in (the catalog never sees a renderer); empty spans are legal
 	struct runtime_options
 	{
 		// (width, height) pairs, in the order the resolution dropdown lists them
@@ -124,9 +113,7 @@ namespace hb::client::settings_catalog
 		std::span<const int> refresh_rates;
 	};
 
-	// The live settings a binding reads and writes. Deliberately NOT one merged struct: graphics / game /
-	// audio each persist to their own section of client.json and are owned by the application, not by this
-	// table - a surface simply passes the three it already holds (see screen_context).
+	// the live settings a binding reads and writes: three references, since each persists to its own section
 	struct settings_bundle
 	{
 		graphics_settings& graphics;
@@ -135,10 +122,8 @@ namespace hb::client::settings_catalog
 		runtime_options display{};
 	};
 
-	// The value of one setting in the single shape every control speaks: a toggle is a bool, a dropdown is
-	// the index of its option, a slider is a float. A tagged struct rather than std::variant so it stays
-	// trivially copyable and usable from the constexpr binding table. `none` means "no value to show": a
-	// read that cannot resolve one leaves the control where it is.
+	// one setting's value in every control's shape (bool / option index / float); a tagged class, not a variant,
+	// so it stays constexpr-usable. `none` = no value: the control stays where it is.
 	class setting_value
 	{
 	public:
@@ -188,9 +173,8 @@ namespace hb::client::settings_catalog
 		float m_number = 0.0f;
 	};
 
-	// The side effects a change asks its surface to run once the write itself has landed (the write is
-	// always a plain field assignment). A surface runs them in one fixed order (see run_applies): window,
-	// fonts, display, audio, then the persists.
+	// the side effects a surface runs after a write, in run_applies' fixed order: window, fonts, display, audio,
+	// then the persists
 	enum class apply_flags : std::uint8_t
 	{
 		none = 0,
@@ -213,9 +197,7 @@ namespace hb::client::settings_catalog
 		return (static_cast<std::uint8_t>(set) & static_cast<std::uint8_t>(one)) != 0;
 	}
 
-	// The binding itself. Captureless lambdas, so these stay plain function pointers and the whole table
-	// stays constexpr - no allocation, no std::function, and a row that reads one field and writes another
-	// is visible on the same line as its label.
+	// captureless-lambda function pointers, so the whole table stays constexpr with no allocation
 	using read_fn = setting_value (*)(const settings_bundle&);
 	using write_fn = void (*)(settings_bundle&, setting_value);
 	// A dropdown whose options come from the live display rather than the static table (see options_for).
@@ -223,52 +205,40 @@ namespace hb::client::settings_catalog
 
 	struct entry
 	{
-		setting_id id;
-		kind control;
+		setting_id id{};
+		kind control{};
 		// lang.json id, not text - resolve with lang::get, so both surfaces show the same wording.
 		std::string_view label;
 		// lang.json id for the hover hint; empty suppresses it (the System read-outs, which explain themselves).
 		std::string_view hint;
-		// lang.json id for the heading this row sits under; EMPTY means no heading (a category whose
-		// rows are all one unnamed group, like System's read-outs)
+		// lang.json id of the heading drawn when the section changes; empty = no heading (System's read-outs)
 		std::string_view section;
-		// --- the binding: which live field this row IS -------------------------------------------------
-		// Reads the field into the control's shape / writes the control's value back. Both null for the
-		// System read-outs, which are not settings at all (they resolve from the session and the renderer).
+
+		// the binding: both null for the System read-outs, which are not settings
 		read_fn read = nullptr;
 		write_fn write = nullptr;
 		// What the surface must run after a write for the change to take effect (and be remembered).
 		apply_flags on_change = apply_flags::none;
-		// Non-null only for a dropdown whose list is built from the live display (resolution, refresh
-		// rate); everything else uses options_for's static list.
+		// only for a dropdown built from the live display (resolution, refresh rate); else options_for's list
 		option_list_fn options = nullptr;
 		// draw a small "Preview" button after the control (the scale rows, which are easier to judge live)
 		bool has_preview = false;
 	};
 
-	// Every entry of a category, in display order and grouped by section. Empty for `sound` (generated)
-	// and, in release builds, for `debug`.
+	// a category's entries in display order, grouped by section; empty for sound and, in release, debug
 	[[nodiscard]] std::span<const entry> entries_of(category which);
 
-	// The catalog row for one id, or nullptr when the id has none in this build (the Debug rows outside
-	// DEF_CLAUDE_TESTING).
-	[[nodiscard]] const entry* entry_of(setting_id which);
-
-	// The lang.json ids of a dropdown's options, in the order the control lists them. The index is the
-	// value: option i maps to the i-th enum value/preset, so these may never be reordered without moving
-	// the matching preset table (see the .cpp). Empty for a non-dropdown or a runtime-built list (the
-	// resolution and refresh-rate lists, reached through the entry's own `options` instead).
+	// a dropdown's option lang ids; the index IS the value, so never reorder without the matching preset table.
+	// Empty for a non-dropdown or a runtime-built list.
 	[[nodiscard]] std::span<const std::string_view> options_for(setting_id which);
 
-	// A dropdown's option TEXT, ready for the control: the row's runtime list when it has one, otherwise
-	// options_for resolved through lang. One call, so a caller never has to know which kind a row is.
+	// a dropdown's option text: the runtime list when the row has one, else options_for through lang
 	[[nodiscard]] std::vector<std::string> option_texts(const entry& def, const runtime_options& display);
 
 	// The category's own heading / tab label, as a lang.json id.
 	[[nodiscard]] std::string_view label_of(category which);
 
-	// Categories a build actually shows, in DISPLAY ORDER (System, Graphics, Game, Sound, Debug) -
-	// omits Debug outside DEF_CLAUDE_TESTING.
+	// the categories this build shows, in display order (Debug only under DEF_CLAUDE_TESTING)
 	[[nodiscard]] std::span<const category> active_categories();
 
 } // namespace hb::client::settings_catalog

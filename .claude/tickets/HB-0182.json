@@ -12,11 +12,11 @@
   ],
   "author": "pm",
   "created": "2026-09-30T15:05:44Z",
-  "updated": "2026-09-30T15:05:44Z",
+  "updated": "2026-09-30T15:52:30Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "Test-harness notes from the 2026-09-30 map-entry run, for agent_bridge_playbook.md.\n\n- Launching the client from a script without redirecting stdout and stderr hangs the Bash tool until timeout: the client also logs to stdout. Launch with both redirected to null.\n- Two clients share client.log; per-client logs or a pid tag would keep runs apart.\n- char_select Log Out goes to the main menu, not the login screen.\n- Menu-screen screenshots are 1440x1080 while in-world captures are 1920x1080.\n\n**Done when:** the playbook says the first two, and the last two are either fixed or documented as intended.\n"
+  "body": "Test-harness notes from the 2026-09-30 map-entry run, for agent_bridge_playbook.md.\n\n- Launching the client from a script without redirecting stdout and stderr hangs the Bash tool until timeout: the client also logs to stdout. Launch with both redirected to null.\n- Two clients share client.log; per-client logs or a pid tag would keep runs apart.\n- char_select Log Out goes to the main menu, not the login screen.\n- Menu-screen screenshots are 1440x1080 while in-world captures are 1920x1080.\n\n**Done when:** the playbook says the first two, and the last two are either fixed or documented as intended.\n\n## More gaps 2026-09-30 (test agent, wave 3 smoke)\n\n- A widget can act differently on a split hb_mouse_down / hb_mouse_up than on an atomic hb_click (HB-0189); close-button checks should include a held press.\n- The PowerShell tool refuses Remove-Item under .claude* ('protected path') even for literal paths; scratch there is deleted with Bash rm. Worth a line in environment.md sect. 1.\n- hb_screenshot has no scale/crop: 62 captures came to 179 MB of reads; hb_batch rejects hb_find and fails the whole batch before running a step.\n- MCP and CLI flows share one client socket: switching needs hb_clients forget/register.\n"
 }

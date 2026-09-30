@@ -77,9 +77,8 @@ namespace hb::client
 		const std::vector<minimap_pyramid::level>& levels = m_pyramid->levels;
 		const double requested_px_per_tile =
 			std::min(dest_rect.width / view_tiles_w, dest_rect.height / view_tiles_h);
-		// pick the COARSEST LOD whose native px/tile still covers the requested scale (so we downscale, never
-		// upscale-blur, with the least bandwidth); fall back to the finest when even it is below the request.
-		// A level without a texture (a full view that would not decode) is skipped.
+		// the COARSEST decoded LOD that still covers the requested scale (downscale, never upscale-blur), else
+		// the finest; a level with no texture (a full view that would not decode) is skipped
 		std::size_t chosen = m_widget_base;
 		for (std::size_t i = levels.size(); i-- > 0;)
 		{
@@ -146,10 +145,9 @@ namespace hb::client
 		                        static_cast<int>(std::lround(dw)), static_cast<int>(std::lround(dh))});
 		if (marker != nullptr)
 		{
-			// the player tile -> on-screen px through the SAME (clamped) level->dest mapping, so the marker sits
-			// exactly on its tile even when the map is letterboxed.
-			const int mx = static_cast<int>(std::lround(dx + ((player_tile_x + 0.5) * ppt_x - sx) * dpx));
-			const int my = static_cast<int>(std::lround(dy + ((player_tile_y + 0.5) * ppt_y - sy) * dpy));
+			// the same clamped level->dest mapping, so the marker sits on its tile even when letterboxed
+			const int mx = static_cast<int>(std::lround(dx + ((player_tile_x + tile_centre) * ppt_x - sx) * dpx));
+			const int my = static_cast<int>(std::lround(dy + ((player_tile_y + tile_centre) * ppt_y - sy) * dpy));
 			marker->draw_rotated(target, marker_frame, mx, my, marker_angle_degrees);
 		}
 		target.pop_clip();
@@ -172,13 +170,10 @@ namespace hb::client
 				return;
 			}
 
-			// Player's pixel position within this level (level pixels), and a window of up to the widget
-			// size centered on it, clamped to the level bounds. The single clamped window gives the whole
-			// behaviour: a level the size of the widget shows the whole map (marker rides to the player);
-			// a finer level shows a player-centered window that slides, and the marker only leaves the
-			// center when the window hits a map edge.
-			const double player_px = (player_tile_x + 0.5) * level.width / m_map->width;
-			const double player_py = (player_tile_y + 0.5) * level.height / m_map->height;
+			// a widget-size window centred on the player, clamped to the level: the one clamp gives the whole map
+			// at widget size and the sliding view with the marker off-centre only at an edge
+			const double player_px = (player_tile_x + tile_centre) * level.width / m_map->width;
+			const double player_py = (player_tile_y + tile_centre) * level.height / m_map->height;
 			const int window_w = std::min(widget_rect.width, level.width);
 			const int window_h = std::min(widget_rect.height, level.height);
 			const int source_x = std::clamp(static_cast<int>(std::lround(player_px - window_w / 2.0)), 0,
@@ -186,8 +181,7 @@ namespace hb::client
 			const int source_y = std::clamp(static_cast<int>(std::lround(player_py - window_h / 2.0)), 0,
 			                                level.height - window_h);
 			const rect source{source_x, source_y, window_w, window_h};
-			// 1:1 into the widget, centered (letterboxed when the window is smaller than the widget, e.g.
-			// a non-square map's whole-map level).
+			// 1:1 into the widget, centred (letterboxed when a non-square map's window is the smaller)
 			const rect dest{widget_rect.x + (widget_rect.width - window_w) / 2,
 			                widget_rect.y + (widget_rect.height - window_h) / 2, window_w, window_h};
 

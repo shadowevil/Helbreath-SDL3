@@ -20,18 +20,18 @@ namespace hb::client
 		: notification_dialog(dialog_id::drop_confirm, std::string(lang::get("world.drop_confirm_title"))),
 		  m_on_result(std::move(on_result))
 	{
-		set_size(240, 140);  // a placeholder; on_open fits the panel to its content
-		center_in(640, 480); // re-centred to the live window in on_open
+		set_size(placeholder_width, placeholder_height);
+		center_in(dialog_classic_view_width, dialog_view_height); // re-centred to the live window in on_open
 	}
 
 	void drop_confirm_dialog::on_open(screen_context& ctx)
 	{
-		// fit the panel to the content: room for up to a two-line message, the checkbox row, and the button row
-		// (the button row is the widest fixed element). The message is set after open, so size for the worst case.
+		// fit the message, the checkbox row and the button row (the widest fixed element)
 		const int line = ctx.dialog_font_regular.get_line_height();
-		m_content_h = 6 + 2 * line + 8 + checkbox_h + 6 + 17 + 4; // pad + 2 msg lines + gap + checkbox + gap + button
+		m_content_h = content_top_pad + message_lines * line + message_to_checkbox_gap + checkbox_h +
+		              checkbox_to_button_gap + btn_h + btn_bottom_pad;
 		set_content_size(btn_w * 2 + btn_gap, m_content_h, ctx);
-		center_in(ctx.target.ui_width(), 480); // centre on the whole window (the ctor centred in the 640 default)
+		center_in(ctx.target.ui_width(), dialog_view_height); // the whole window (the ctor centred in 640)
 	}
 
 	int drop_confirm_dialog::page_content_height(int /*page*/) const
@@ -41,22 +41,23 @@ namespace hb::client
 
 	void drop_confirm_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& /*ctx*/)
 	{
-		const int by = area.y + area.height - btn_h - 4;
+		const int by = area.y + area.height - btn_h - btn_bottom_pad;
 		const int bx = area.x + (area.width - (btn_w * 2 + btn_gap)) / 2;
 		m_drop_rect = rect{bx, by, btn_w, btn_h};
 		m_cancel_rect = rect{bx + btn_w + btn_gap, by, btn_w, btn_h};
 		// the "Don't ask again" checkbox row sits just above the buttons, left-aligned in the content
-		m_checkbox_rect = rect{area.x + 8, by - checkbox_h - 6, area.width - 16, checkbox_h};
+		m_checkbox_rect = rect{area.x + checkbox_side_inset, by - checkbox_h - checkbox_to_button_gap,
+		                       area.width - 2 * checkbox_side_inset, checkbox_h};
 	}
 
 	void drop_confirm_dialog::render_contents(renderer& target, int /*page*/, const rect& area, screen_context& ctx)
 	{
 		font& body = ctx.dialog_font_regular;
-		int y = area.y + 6;
+		int y = area.y + content_top_pad;
 		for (const std::string& line : body.wrap_text(m_message, area.width))
 		{
 			body.draw_text_centered(target, line, area.x, area.width, y, ui_colors::panel_body);
-			y += body.get_line_height() + 2;
+			y += body.get_line_height() + message_line_gap;
 		}
 
 		// the "Don't ask again" checkbox: the kit box + check (frames shared by the settings toggles), label right
@@ -68,7 +69,7 @@ namespace hb::client
 		{
 			kit.draw(target, ui_widgets::checkbox_check, m_checkbox_rect.x, box_y);
 		}
-		const int text_x = m_checkbox_rect.x + box.logical_width() + 8;
+		const int text_x = m_checkbox_rect.x + box.logical_width() + checkbox_label_gap;
 		const int text_y =
 			m_checkbox_rect.y + (m_checkbox_rect.height - ctx.dialog_font_label.get_line_height()) / 2;
 		ctx.dialog_font_label.draw_text_shadowed(target, lang::get("world.drop_confirm_dont_ask"), text_x, text_y,

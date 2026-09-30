@@ -279,6 +279,16 @@ Status 2026-09-29: rc.11 (`fed066f9`) ships R25-R28. R25/R26/R27 are adopted (th
 `prepare_cached`, 256 statements, 300 s idle). R28 is shipped but unusable by us until R29. Report:
 `schemata_reports/2026-09-29-rc11.md`.
 
+Status 2026-09-30: Schemata released rc.13 (`dd56111`; rc.12 `18797b3` is its upgrade baseline). Its notice lists
+R32 (row filters + the COUNT/MAX/ORDER/LIMIT addendum), R33, R34, R38, R39, R40, R41 and R42 as delivered; R44 is
+`SCH-0002`, targeted for rc.14 (it moves every fingerprint once). rc.12 (per Schemata, 2026-09-30) shipped R29
+(`BulkOptions::schema`), R30 (columns follow `default_collation`; one full read after upgrading), R31, R35 (row
+probes classify a new CHECK/FK/collation move), R36 (FK rename in place), R37 and R43 (one read per catalog view, plus
+`list_tables`). **Open: only R44.** Not yet vendored: we still run rc.11 (HB-0183; rc.11 -> rc.13 directly is a
+tested upgrade path; read both CHANGELOG "Upgrading from" sections). Upgrade notes that bite us: rebuild against the new headers (new
+driver virtuals); R39 hashes must match our loader's (`FileHash::fnv1a64` or a `hash_function`) or every recorded
+data migration is refused as edited.
+
 **R29 - bulk writes must be able to target a schema (high; blocks our use of R28).** rc.11's `insert_rows` /
 `upsert_rows` / `insert_many` / `upsert_many` write only into the session's default schema: `bulk.cpp:589` quotes
 the table as one identifier. Our facade keeps every session on `information_schema` and qualifies each table.

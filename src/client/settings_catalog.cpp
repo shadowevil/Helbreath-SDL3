@@ -23,18 +23,15 @@ namespace hb::client::settings_catalog
 	{
 		// file-local binding table and its lang.json section/option ids; no class in this file to own them
 
-		// Labels are lang.json ids, not text, so both surfaces show the same wording. Entries are stored
-		// grouped by section and in display order - a surface draws a heading whenever the section changes.
+		// entries are stored grouped by section, in display order
 		constexpr std::string_view section_display = "settings.section_display";
 		constexpr std::string_view section_interface = "settings.section_interface";
 		constexpr std::string_view section_quality = "settings.section_quality";
 		constexpr std::string_view section_numeric = "settings.section_numeric";
 		constexpr std::string_view section_confirmations = "settings.section_confirmations";
 
-		// --- the side-effect sets the rows below carry --------------------------------------------------
-		// Named once so a row declares an intent ("this one live-applies") rather than re-spelling a bitmask,
-		// and so a whole class of rows can be read at a glance down the table.
-		// A renderer re-apply then a save: what every cheap graphics row does the moment it changes.
+		// --- the side-effect sets the rows carry, named so a row states an intent ---------------------------
+		// a renderer re-apply then a save: what every cheap graphics row does the moment it changes
 		constexpr apply_flags live_graphics = apply_flags::reapply_display | apply_flags::persist_graphics;
 		// A save alone - for a row the draw path reads live every frame, so there is nothing to re-apply.
 		constexpr apply_flags save_graphics = apply_flags::persist_graphics;
@@ -46,12 +43,9 @@ namespace hb::client::settings_catalog
 		// Dev view-state: flipped live and deliberately never persisted (it must not leak into client.json).
 		constexpr apply_flags session_only = apply_flags::none;
 
-		// --- index <-> value tables -----------------------------------------------------------------------
-		// These sit beside the option-id lists they decode: option i means the i-th entry here.
+		// --- index <-> value tables: option i means the i-th entry ----------------------------------------
 
-		// the UI-scale dropdown presets (the action-bar and cursor scales use sliders instead); 100% = native.
-		// Stops at 150% - max_ui_scale's ceiling (graphics_settings.h) - so a stale 1.75/2.0 from an older
-		// config clamps down and lands on this list's last option.
+		// the UI-scale presets, up to max_ui_scale (150%): an older config's 1.75 / 2.0 lands on the last one
 		constexpr std::array<float, 5> ui_scale_presets = {0.5f, 0.75f, 1.0f, 1.25f, 1.5f};
 
 		// the stored refresh rate meaning "leave the display at whatever rate it is running" (option 0)
@@ -60,14 +54,11 @@ namespace hb::client::settings_catalog
 #ifdef DEF_CLAUDE_TESTING
 		// the dev Debug-tab camera-zoom dropdown presets (the quarter steps the 'z' key cycles through)
 		constexpr std::array<float, 5> camera_zoom_presets = {1.0f, 1.25f, 1.5f, 1.75f, 2.0f};
-		// how many minimap LOD choices that row offers - the stored value is a plain int (it is also driven by
-		// the +/- keys and the wheel), so the row clamps it into the options it actually lists
+		// the minimap LOD choices the row offers; the stored int (also stepped by +/- and the wheel) is clamped in
 		constexpr int debug_minimap_option_count = 3;
 #endif
 
-		// The index of the preset closest to a stored float. A scale is stored as the VALUE, not the option,
-		// so a config written by hand (or by an older build with a different preset list) still lands on the
-		// nearest offered choice instead of falling back to the first.
+		// the preset nearest a stored float: a scale is stored as its value, so any config lands on a choice
 		template <std::size_t N>
 		int nearest_index_float(const std::array<float, N>& table, float value)
 		{
@@ -85,12 +76,10 @@ namespace hb::client::settings_catalog
 			return best;
 		}
 
-		// --- runtime option lists -------------------------------------------------------------------------
-		// Resolution and refresh-rate have no static option list: the surface hands the raw display values
-		// in (runtime_options) and these turn them into option text.
+		// --- runtime option lists: the display values the surface hands in, as option text ----------------
 
-		// a human label for a resolution, e.g. "1920 x 1080 (16:9)" - the aspect tag names the common ratios and
-		// falls back to the reduced w:h for anything unusual.
+		// e.g. "1920 x 1080 (16:9)": the aspect tag names the common ratios, else the reduced w:h. The 16:10 and
+		// 21:9 tests can never match a gcd-reduced pair (HB-0184)
 		std::string resolution_label(int width, int height)
 		{
 			const int divisor = std::max(1, std::gcd(width, height));
@@ -137,11 +126,7 @@ namespace hb::client::settings_catalog
 			return out;
 		}
 
-		// --- the table ------------------------------------------------------------------------------------
-		// Each row carries its label, its control, its hint, its section AND its binding, so a mismatch is
-		// visible on one line instead of living in three files. The read/write pairs are CAPTURELESS lambdas,
-		// which convert to plain function pointers - the table stays constexpr, with no allocation and no
-		// std::function anywhere.
+		// --- the table: label, control, hint, section AND binding on one row, so a mismatch shows ---------
 
 		constexpr std::array<entry, 13> graphics_entries{{
 			{setting_id::resolution, kind::dropdown, "settings.row_resolution", "settings.hint_resolution",
@@ -190,8 +175,7 @@ namespace hb::client::settings_catalog
 			 },
 			 display_mode_change},
 
-			// Aspect is its own setting rather than being folded into the window mode. The player's pick is
-			// stored as-is; "windowed implies stretch" is applied by the renderer, not written back here.
+			// stored as picked: the renderer, not this row, applies "windowed implies stretch"
 			{setting_id::aspect_ratio, kind::dropdown, "settings.row_aspect_ratio", "settings.hint_aspect_ratio",
 			 section_display,
 			 [](const settings_bundle& values) { return setting_value::from_index(static_cast<int>(values.graphics.aspect)); },
@@ -266,25 +250,21 @@ namespace hb::client::settings_catalog
 			 },
 			 live_graphics},
 
-			// the world draw reads the flag every frame, so nothing renderer-side re-applies - the re-apply here is
-			// what persists the choice
+			// read live by the world draw; the re-apply here is what persists it
 			{setting_id::tree_sway, kind::toggle, "settings.row_tree_sway", "settings.hint_tree_sway",
 			 section_quality,
 			 [](const settings_bundle& values) { return setting_value::from_bool(values.graphics.tree_sway); },
 			 [](settings_bundle& values, setting_value chosen) { values.graphics.tree_sway = chosen.as_bool(); },
 			 live_graphics},
 
-			// BESIDE TREE SWAY, and the same shape (.claude/design/plans/spells.md 4.80): the body draw reads the flag every
-			// frame. It turns an invisible body's RIPPLE on and off and nothing else - the translucency is the
-			// status's, so an unticked box still draws an invisible ally faint and steady.
+			// the invisible body's RIPPLE only (plans/spells.md 4.80): unticked, an invisible ally still draws faint
 			{setting_id::invisibility_ripple, kind::toggle, "settings.row_invisibility_ripple",
 			 "settings.hint_invisibility_ripple", section_quality,
 			 [](const settings_bundle& values) { return setting_value::from_bool(values.graphics.invisibility_ripple); },
 			 [](settings_bundle& values, setting_value chosen) { values.graphics.invisibility_ripple = chosen.as_bool(); },
 			 live_graphics},
 
-			// The floating damage numbers' face: ticked = the decorative script (the 1999 look), unticked =
-			// the plain bold UI font. Replaces an undocumented 'u' hotkey that silently persisted this field.
+			// the damage numbers' face: ticked = the 1999 decorative script, unticked = the plain bold UI font
 			{setting_id::ornate_damage_numbers, kind::toggle, "settings.row_ornate_damage_numbers",
 			 "settings.hint_ornate_damage_numbers", section_quality,
 			 [](const settings_bundle& values) {
@@ -323,8 +303,7 @@ namespace hb::client::settings_catalog
 			 },
 			 save_game},
 
-			// The chat log's resize grip. The overlay reads this live every frame, so there is nothing to
-			// re-apply - just save it. Turning it OFF locks the current size rather than resetting it.
+			// the chat log's resize grip, read live; turning it off locks the current size rather than resetting it
 			{setting_id::chat_resizable, kind::toggle, "settings.row_chat_resizable",
 			 "settings.hint_chat_resizable", section_interface,
 			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.chat_resizable); },
@@ -355,9 +334,7 @@ namespace hb::client::settings_catalog
 			 },
 			 save_game},
 
-			// Both confirmation rows are phrased as "don't warn me", so the CHECKED box means the warning is
-			// off - the drop row stores the inverse of the field it binds, which is precisely the kind of
-			// mismatch that belongs on the row itself rather than in a handler two files away.
+			// phrased "don't warn me", so the drop row stores the INVERSE of the field it binds
 			{setting_id::dont_warn_drop, kind::toggle, "settings.row_dont_warn_drop", "settings.hint_dont_warn_drop",
 			 section_confirmations,
 			 [](const settings_bundle& values) { return setting_value::from_bool(!values.game.warn_before_dropping); },
@@ -371,8 +348,7 @@ namespace hb::client::settings_catalog
 			 save_game},
 		}};
 
-		// System is all read-outs of one kind: no headings, no hints, no binding - a read-out is not a
-		// setting, and what it shows comes from the session and the renderer, not the config.
+		// read-outs only: no headings, hints or binding (they come from the session and the renderer)
 		constexpr std::array<entry, 6> system_entries{{
 			{setting_id::info_local_time, kind::info, "settings.info_local_time"},
 			{setting_id::info_server_time, kind::info, "settings.info_server_time"},
@@ -383,8 +359,7 @@ namespace hb::client::settings_catalog
 		}};
 
 #ifdef DEF_CLAUDE_TESTING
-		// The dev diagnostics. Every row here is SESSION-ONLY (session_only = no applies, no save) except the
-		// shadow copy, which is the same real graphics setting the Graphics tab carries and behaves like it.
+		// the dev diagnostics: every row session-only except the shadow copy of the real graphics setting
 		constexpr std::array<entry, 17> debug_entries{{
 			{setting_id::debug_perf, kind::toggle, "settings.row_debug_perf", "settings.hint_debug_perf", {},
 			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.debug_perf); },
@@ -420,8 +395,7 @@ namespace hb::client::settings_catalog
 			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.run_toggle); },
 			 [](settings_bundle& values, setting_value chosen) { values.game.run_toggle = chosen.as_bool(); },
 			 session_only},
-			// the SAME setting as the Graphics row, repeated here for a quick side-by-side - so it shares that
-			// row's binding and its applies rather than holding a second copy that could drift
+			// the SAME setting as the Graphics row, repeated for a side-by-side, with that row's binding and applies
 			{setting_id::debug_shadow, kind::dropdown, "settings.row_debug_shadow", "settings.hint_debug_shadow", {},
 			 [](const settings_bundle& values) { return setting_value::from_index(static_cast<int>(values.graphics.shadow)); },
 			 [](settings_bundle& values, setting_value chosen) {
@@ -480,11 +454,8 @@ namespace hb::client::settings_catalog
 		}};
 #endif
 
-		// --- dropdown option lists -------------------------------------------------------------------------
-		// lang.json ids, in the order the control lists them. The INDEX is the value (option i -> the i-th enum
-		// value or preset), so these are ordered to match the tables above that decode them.
-		// window_mode: windowed / borderless fullscreen / EXCLUSIVE fullscreen. Only the last takes the
-		// monitor over (window::apply_display_mode); the aspect is its own setting now, not folded in here.
+		// --- dropdown option lists: the INDEX is the value, so each matches the table that decodes it ----
+		// window_mode: windowed / borderless / EXCLUSIVE (only that one takes the monitor over)
 		constexpr std::array<std::string_view, 3> window_mode_options{
 			{"settings.opt_window_windowed", "settings.opt_window_borderless", "settings.opt_window_exclusive"}};
 		// aspect_mode: letterbox / stretch ("widescreen")
@@ -527,8 +498,7 @@ namespace hb::client::settings_catalog
 		              "the minimap row clamps its stored LOD into this list");
 #endif
 
-		// Display order. DEBUG MUST STAY LAST: release drops it by shortening this span rather than holding
-		// a second list, so moving it would silently ship the dev tab.
+		// display order; DEBUG STAYS LAST: release drops it by shortening this span, so moving it ships the dev tab
 		constexpr std::array<category, 5> all_categories{
 			{category::system, category::graphics, category::game, category::sound, category::debug}};
 		static_assert(all_categories.back() == category::debug,
@@ -563,34 +533,20 @@ namespace hb::client::settings_catalog
 	{
 		switch (which)
 		{
-		case setting_id::window_mode:
-			return window_mode_options;
-		case setting_id::aspect_ratio:
-			return aspect_options;
-		case setting_id::shadows:
-			return shadow_options;
-		case setting_id::ui_scale:
-			return ui_scale_options;
-		case setting_id::stat_format:
-			return stat_format_options;
-		case setting_id::exp_format:
-			return exp_format_options;
-		case setting_id::fps_readout:
-			return fps_readout_options;
-		case setting_id::ground_names:
-			return ground_names_options;
+		case setting_id::window_mode: return window_mode_options;
+		case setting_id::aspect_ratio: return aspect_options;
+		case setting_id::shadows: return shadow_options;
+		case setting_id::ui_scale: return ui_scale_options;
+		case setting_id::stat_format: return stat_format_options;
+		case setting_id::exp_format: return exp_format_options;
+		case setting_id::fps_readout: return fps_readout_options;
+		case setting_id::ground_names: return ground_names_options;
 #ifdef DEF_CLAUDE_TESTING
-		// the Debug shadow row is the SAME setting as the Graphics one, repeated for quick comparison, so it
-		// shares its list rather than holding a second copy that could drift
-		case setting_id::debug_shadow:
-			return shadow_options;
-		case setting_id::debug_zoom:
-			return debug_zoom_options;
-		case setting_id::debug_minimap:
-			return debug_minimap_options;
+		case setting_id::debug_shadow: return shadow_options; // the Graphics row's setting, so its list
+		case setting_id::debug_zoom: return debug_zoom_options;
+		case setting_id::debug_minimap: return debug_minimap_options;
 #endif
-		default:
-			return {}; // not a dropdown, or a list the display supplies at runtime
+		default: return {}; // not a dropdown, or a list the display supplies at runtime
 		}
 	}
 
@@ -612,18 +568,12 @@ namespace hb::client::settings_catalog
 	{
 		switch (which)
 		{
-		case category::system:
-			return "settings.tab_system";
-		case category::graphics:
-			return "settings.tab_graphics";
-		case category::game:
-			return "settings.tab_game";
-		case category::sound:
-			return "settings.tab_sound";
-		case category::debug:
-			return "settings.tab_debug";
-		default:
-			return {};
+		case category::system: return "settings.tab_system";
+		case category::graphics: return "settings.tab_graphics";
+		case category::game: return "settings.tab_game";
+		case category::sound: return "settings.tab_sound";
+		case category::debug: return "settings.tab_debug";
+		default: return {};
 		}
 	}
 

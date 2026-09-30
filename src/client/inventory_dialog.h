@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace hb::client
@@ -15,14 +16,8 @@ namespace hb::client
 
 	struct screen_context;
 
-	// The in-game inventory window, as a chromeless dialog in the dialog system. It draws its OWN panel (the
-	// wooden chest sprite) in render_background and free-floats the owned items on it in render_contents - the
-	// same pixel-perfect hover + grab/drag + double-click-to-equip the standalone panel had. Being a dialog, the
-	// manager owns its focus / z-order / window-drag (the whole chest is the drag band) and, later, the
-	// cross-window item broker. Coordinates live in the dialog's UNSCALED logical space: the base scales the
-	// window about its centre and pre-maps events, so item positions are just panel-relative logical pixels (no
-	// self-scaling, unlike the former inventory_panel). The owner feeds items each frame (set_items) and is told
-	// of a finished move / a double-click-equip through handlers.
+	// The in-game inventory: its own chest panel with the items free-floating on it in unscaled panel space
+	// (pixel-perfect hover, drag, double-click to use / equip); the owner feeds items and hears the outcomes.
 	class inventory_dialog : public dialog, public item_drop_target
 	{
 	public:
@@ -40,8 +35,7 @@ namespace hb::client
 
 		void on_open(screen_context& ctx) override; // size to the chest sprite + centre, BEFORE the first render
 
-		// item_drop_target: the bag accepts a worn item dragged off the doll (-> unequip); a same-bag move is NOT
-		// an "accept" (it is a local reposition the source handles), so it is refused here.
+		// item_drop_target: takes a worn item off the doll (-> unequip); a same-bag move is a local reposition, refused
 		[[nodiscard]] bool can_accept_drop(const drag_payload& payload, int local_x, int local_y) const override;
 		bool accept_drop(const drag_payload& payload, int local_x, int local_y, screen_context& ctx) override;
 
@@ -61,33 +55,38 @@ namespace hb::client
 		void update(double step_seconds) override;
 
 	private:
-		// The guid of the front-most item whose silhouette (within the hit margin) the panel-local point lands on,
-		// or 0. Front-to-back (highest pos_z, later index breaks ties), broad-phase rect gate then per-pixel mask.
+		// the front-most item whose silhouette (plus the hit margin) the panel-local point lands on, or 0
 		std::uint64_t item_at(int local_x, int local_y, screen_context& ctx);
-		// draws one pack icon at its panel-relative position, with an optional faint additive highlight; shared by
-		// the clipped body pass and the unclipped dragged-item overlay so neither copy-pastes the draw.
+		// one pack icon at its panel-relative position, with an optional faint additive highlight
 		void draw_pack_item(renderer& target, screen_context& ctx, const panel_item& item, bool highlighted);
+		// the stack count just below the icon's opaque art, right-aligned to a fraction of its width
+		void draw_stack_count(renderer& target, screen_context& ctx, const panel_item& item, int frame, int x, int y);
 
-		static constexpr int view_height = 480; // the in-game UI view is 480 tall; its width fills the window
+		// the page events, one per mouse action
+		bool handle_mouse_down(const event& incoming, screen_context& ctx);
+		bool handle_mouse_move(const event& incoming, screen_context& ctx);
+		bool handle_mouse_up(const event& incoming, screen_context& ctx);
+		void use_or_equip(std::uint64_t guid); // a double-click: a consumable is used, an equippable equipped
+		void begin_grab(std::uint64_t guid, int local_x, int local_y); // raise the item and hand it to the broker
+		void refresh_hover(const event& incoming, screen_context& ctx);
+
+		static constexpr std::string_view item_atlas_group = "sprites/item_atlases"; // the pack icons' hit masks
 
 		// placeholder for an item whose display_id the catalog cannot resolve: a small magenta square in its place.
 		static constexpr int missing_icon_size = 8;
 		static constexpr color missing_icon_color{255, 0, 255, 255};
 
-		// hover/grab detection extends this many pixels (Chebyshev) past the icon's silhouette, so small items are
-		// easier to grab (the broad-phase rect gate and the pixel mask both honour it).
+		// hover/grab reach this many px (Chebyshev) past the icon's silhouette, so small items are easier to grab
 		static constexpr int item_hit_margin = 4;
 
 		// the raise-to-front ceiling: pos_z rides the wire as a u8, so a grab's bump caps here.
 		static constexpr int item_pos_z_max = 255;
 
-		// the stack-count badge sits JUST BELOW the icon art, right-aligned to this fraction of the art's width so
-		// it tucks under the item and any longer count flows leftward. gap is the px between the art bottom and the
-		// count's top.
+		// the stack count right-aligns to this fraction of the art's width, so a longer count flows leftward
 		static constexpr float stack_count_width_fraction = 0.8f;
-		static constexpr int stack_count_below_gap = 1;
-		// the badge uses the 11px label font scaled up ~2px (to ~13px) for readability on the icon.
-		static constexpr float stack_count_font_scale = 13.0f / 11.0f;
+		static constexpr int stack_count_below_gap = 1;               // px between the art bottom and the count
+		static constexpr float stack_count_font_scale = 13.0f / 11.0f; // the 11px label font read at ~13px
+		static constexpr float stack_count_shadow_offset = 1.0f;       // the hand-drawn drop shadow, logical px
 
 		std::vector<panel_item> m_items; // a copy fed by the owner each frame (a live drag mutates this copy)
 		int m_wearer_sex = 0;

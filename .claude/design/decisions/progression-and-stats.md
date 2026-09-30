@@ -97,3 +97,22 @@ pushed over its per-stat cap rejects the WHOLE request and re-sends the unchange
 staged UI reverts. A validated batch is applied, the pool drawn down, then the max pools are recomputed
 from the new stats; `current` is PRESERVED (a bigger max never tops a player up) and is clamped down only
 if a max ever shrank - which a spend never causes, but the clamp keeps the invariant regardless.
+
+## the Level-Up window, client side (2026-09-30 wave 3, batch w3c1)
+
+_Moved from `stat_allocate_dialog.cpp` / `.h` comments (HB-0168). The server half is `handle_allocate_stats` above._
+
+- **The window stages, the server decides.** The Level-Up window (opened from the Character sheet's button; a movable,
+  closable, NORMAL-tier window) stages spends locally: `+` adds a point from the unspent pool onto a stat, `-` refunds a
+  point staged THIS session, never one already committed. Only the whole batch crosses the wire (`allocate_stats_request`),
+  and the server's authoritative stats come back through `set_state`, so a rejected batch simply re-syncs.
+- **No respec in the UI.** `-` only unwinds staged points. The wire carries signed deltas for the future, and the UI does
+  not offer it yet, so `-` is enabled only while a point is staged on that stat; `+` while points remain and the stat is
+  below the cap.
+- **Staging is independent of the authoritative state.** The owner feeds the seven attributes, the pool and the per-stat
+  cap every frame; a live level-up or a post-Apply re-sync updates the numbers without disturbing a stage in progress. Any
+  staged spend that no longer fits the authoritative pool (a partly rejected batch, a moved cap) is dropped, so the UI can
+  never submit more than the server would accept.
+- **Click amounts come from the held modifiers**: none = 1, Shift = 10, Ctrl = 5, Ctrl+Shift = all (the whole remaining
+  pool for `+`, every staged point on that stat for `-`). A left click stages that amount at once. The middle button
+  stages 1 immediately and auto-repeats +1 every 100 ms while held (`update`), ignoring modifiers.

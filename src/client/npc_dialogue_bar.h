@@ -6,6 +6,8 @@
 #include "ui_colors.h" // role_color, frame_bronze, frame_dark
 #include "ui_typewriter.h"
 
+#include "shared/game/dialogue.h" // offering_kind
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -17,12 +19,8 @@
 namespace hb::client
 {
 
-	// The in-world NPC conversation bar (.claude/design/decisions/npc-dialogue.md): a non-modal bottom panel - drawn
-	// with the shared content-box kit - that shows the talking NPC's face medallion, name + role, the
-	// current message with a typewriter reveal, and a row of kit buttons (the server-provided offerings
-	// or choices plus an always-present client Leave). Owned by in_game_screen, which routes the wire to
-	// open_menu/show_node/close and forwards input while the bar is active. All server text resolves
-	// through the content cache by id; the bar itself never receives display text from the wire.
+	// The in-world NPC conversation bar (decisions/npc-dialogue.md): face medallion, name + role, a typewritten
+	// message and the offering / choice buttons plus Leave. All server text resolves through the cache by id.
 	class npc_dialogue_bar
 	{
 	public:
@@ -43,27 +41,15 @@ namespace hb::client
 		std::function<void(std::uint32_t npc_guid, std::uint32_t choice_id)> on_choice;
 		std::function<void(std::uint32_t npc_guid)> on_leave;
 
-		// Handles one input event while active. Returns true when consumed; the owner swallows every other
-		// world click itself (the world is visible but not clickable behind an open conversation).
+		// true when consumed; the world stays visible but not clickable behind an open conversation
 		bool handle_event(const event& incoming);
 		void update(double step_seconds);
-		// Draws the bar with its BOTTOM edge at anchor_bottom (the owner passes the HUD action bar's top
-		// minus a margin, so the panel always rides just above the bar at any HUD scale / window width).
+		// anchor_bottom is the bar's BOTTOM edge: the owner passes just above the HUD action bar
 		void render(renderer& target, int anchor_bottom);
 
 #ifdef DEF_CLAUDE_TESTING
-		// Agent-bridge WIDGET DISCOVERY (agent_widget.h): the bottom-row buttons - the server's offerings
-		// (Talk / Shop / ...) or a node's choices, plus the always-present client Leave. These are plain kit
-		// buttons, not an item grid, so they belong in the report exactly as a dialog's do; without them an
-		// open conversation looked like an empty screen carrying only the 7 HUD cells, and a harness had to
-		// measure them off a screenshot.
-		//
-		// Reported from the CACHED layout rather than re-measured: the rects are already in LOGICAL SCREEN
-		// space (rebuild_layout seats the panel from renderer::ui_width), and the layout is what
-		// button_index_at hit-tests, so a report and a click cannot disagree. The bridge pumps after the
-		// frame's render, so the cache is this frame's. `live` is the owner's verdict on whether input can
-		// reach the bar at all (a modal window swallows every event) - drawn but dead is what `enabled` is
-		// for, and the bar cannot see the dialog stack from here.
+		// the bridge's widget report of the button row, from the same cached layout the clicks hit-test;
+		// `live` is the owner's verdict on whether input can reach the bar (a modal swallows every event)
 		void agent_widgets(std::vector<agent_widget>& out, bool live) const;
 #endif
 
@@ -92,8 +78,7 @@ namespace hb::client
 			std::uint32_t id = 0; // offering/choice id (unused for leave)
 		};
 
-		// The whole measured bar for one (content, width, anchor) combination. Rebuilt only when any of
-		// those change (measure once, not per frame); hover state never rebuilds it.
+		// the measured bar for one (content, width, anchor): rebuilt only when one of those changes
 		struct bar_layout
 		{
 			rect panel{};
@@ -107,9 +92,13 @@ namespace hb::client
 			std::vector<bar_button> buttons;
 		};
 
-		// Re-resolves every displayed string from the content cache / lang and rebuilds the buttons; called
-		// on each state change and once per update so a live cache push re-localizes the open conversation.
+		// re-resolves every displayed string and the buttons, on a state change or a live cache push
 		void refresh_content();
+		[[nodiscard]] std::vector<bar_button> resolve_button_specs() const; // the offerings or choices, then Leave
+		// the lang id of a functional offering's label; empty for a kind that stays hidden (quest)
+		[[nodiscard]] static std::string_view offering_label_id(hb::shared::game::offering_kind kind);
+		bool handle_release(const event& incoming);
+		void activate(const bar_button& button); // fire the clicked button's action
 		// the index of the bottom-row button under (x,y), or -1 - shared by hover / press / release hit-testing
 		[[nodiscard]] int button_index_at(int x, int y) const;
 		// (Re)measures m_layout for the current content at this anchor/width; cheap no-op when nothing changed.
@@ -120,16 +109,20 @@ namespace hb::client
 		// contain-fit draw of one portrait sprite into dest (whole figure visible, centred, clipped)
 		void draw_portrait_contained(renderer& target, std::size_t sprite_index, const rect& dest);
 		void draw_portrait_frame(renderer& target, const rect& inner) const;
+		// the face sprite of a portrait slot (the pak's baked cast order is body, face per slot)
+		[[nodiscard]] static std::size_t face_sprite_of(int slot)
+		{
+			return static_cast<std::size_t>(slot * sprites_per_portrait + face_sprite_offset);
+		}
 		// lazy-loads npc_portraits.pak on the first open (not every player meets an NPC every session)
 		void ensure_portraits();
 
-		// The face medallion art slots inside npc_portraits.pak, keyed by the creature template's INTERNAL
-		// name (body at slot*2, face at slot*2+1 - the pak's baked cast order). A pure client art mapping:
-		// which creature IS interactable comes from the server's dialogue cache, this only picks its picture.
+		// the npc_portraits.pak slots by creature INTERNAL name: a client art mapping only (who is interactable is
+		// the server's dialogue cache)
 		struct portrait_entry
 		{
 			std::string_view internal_name;
-			int slot;
+			int slot = 0;
 		};
 		static constexpr std::array<portrait_entry, 7> portrait_slots = {{
 			{"gail", 0},
@@ -141,13 +134,14 @@ namespace hb::client
 			{"william", 6},
 		}};
 
-		// the portraits pak is baked HD (npc_portraits.json "bake_density"); load_pak must be told the same
-		// density so each frame's on-screen footprint is recovered as atlas / density
+		static constexpr int sprites_per_portrait = 2; // body, face
+		static constexpr int face_sprite_offset = 1;
+		static constexpr std::string_view portraits_group = "sprites/npc_portraits";
+		// must match npc_portraits.json "bake_density", so a frame's footprint is recovered as atlas / density
 		static constexpr float portrait_bake_density = 2.0f;
-		// extra breathing room past the content_box frame's own border slice (ported from the dialog test
-		// screen's polished bar treatment; see .claude/design/decisions/npc-dialogue.md section 2a)
-		static constexpr int content_pad = 5;
-		static constexpr int portrait_frame_px = 2; // the bronze portrait frame's line thickness
+		static constexpr int content_pad = 5; // air past the content_box border slice (npc-dialogue.md sect. 2a)
+		static constexpr int portrait_frame_px = 2; // the bronze portrait frame's thickness
+		static constexpr int frame_line_px = 1;     // the frame's bronze edge lines
 
 		// bar geometry (the test screen's polished values, unchanged)
 		static constexpr int bar_edge_margin = 14;         // gap from the window's left/right edges
@@ -159,11 +153,11 @@ namespace hb::client
 		static constexpr int bar_role_gap = 10;            // gap between the name and the role text on the shared line
 		static constexpr int bar_role_baseline_nudge = 4;  // the smaller role font sits this far below the name's top
 
-		// typewriter beat (.claude/design/decisions/npc-dialogue.md section 9b): a silent hold, then a quick
-		// reveal; the caret blinks SLOWLY (1000ms on / 1000ms off - deliberately calmer than the test screen's 560)
+		// typewriter beat (npc-dialogue.md sect. 9b): a silent hold, a quick reveal, a deliberately slow caret blink
 		static constexpr double typewriter_hold_seconds = 0.5;
 		static constexpr double typewriter_chars_per_second = 60.0;
 		static constexpr int caret_blink_ms = 1000;
+		static constexpr double milliseconds_per_second = 1000.0;
 		static constexpr int caret_width = 6;
 		static constexpr int caret_height_inset = 2; // the caret block is the line height minus this
 
@@ -202,8 +196,7 @@ namespace hb::client
 		int m_layout_width = 0;
 		int m_layout_anchor = 0;
 
-		// the content-cache generation last folded into the resolved strings; update() re-resolves only when it
-		// advances (a live localization push), not every frame
+		// the content-cache generation the strings were resolved against; update() re-resolves when it advances
 		std::uint64_t m_last_content_generation = 0;
 	};
 

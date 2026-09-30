@@ -1,0 +1,26 @@
+{
+  "id": "HB-0187",
+  "summary": "Settings display revert leaves the Refresh Rate dropdown showing the reverted-away rate",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "client",
+    "ui",
+    "bug"
+  ],
+  "author": "client",
+  "created": "2026-09-30T15:31:33Z",
+  "updated": "2026-09-30T15:31:33Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/settings_dialog.cpp"
+    ],
+    "tickets": [
+      "HB-0168"
+    ]
+  },
+  "body": "Found during coding-standards wave 3 (w3c2, HB-0168); recorded in code as a preserved latent bug.\n`settings_dialog::reset_display_controls` (`src/client/settings_dialog.cpp`, the display-change REVERT path)\nre-seeds every staged display dropdown from the live config EXCEPT the refresh-rate row, then records the\ndropdowns' picks as committed.\n\nEffect: after a display change is reverted (the keep-or-revert confirm times out, or the player picks Revert),\nthe config's refresh rate is restored, but the Refresh Rate dropdown keeps showing the reverted-away rate - and\nbecause that pick is captured as committed, Apply does not show as pending, so the dropdown silently disagrees\nwith the live setting until the window is rebuilt.\n\nThe skip was carried over from the hand-written code the catalog binding replaced (\"Preserved exactly; it is a\nlatent bug, not a design\"). Not fixed in w3c2 (no behaviour change allowed).\n\nDone when: the revert re-seeds the refresh-rate row too (drop the `!= refresh_rate` skip), verified over the bridge\nby staging a rate change, reverting, and reading the dropdown's value.\n"
+}

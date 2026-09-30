@@ -68,3 +68,10 @@ blue (0,0,22), 5 dark blue (-5,-5,15), 6 mauve (15,-5,16), 7 black (-6,-6,-6), 8
 10 (-10,3,10), 11 (10,3,20), 12 (21,3,3), 13 (3,3,25), 14 (3,11,3), 15 (6,8,0). Additive brightening does
 not map onto a multiply, so the shipped `hair_tints` match each entry's INTENT rather than a formula
 conversion.
+
+## the big map frame's open area (`client/bigmap_dialog.h`) - BUILT
+
+The `bigmap.png` chrome is a 516 x 516 source-pixel frame. Its transparent interior, where the live map renders, is
+438 x 438 at (40, 40), verified by a centre flood-fill. The dialog stores those source numbers and scales them to
+logical px at runtime by the panel sprite's baked `logical_width() / 516`. (Why it is re-derived every frame and how the
+feather overlay covers its edge: `map-windows.md`.)

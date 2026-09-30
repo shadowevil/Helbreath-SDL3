@@ -90,3 +90,31 @@ _Moved verbatim (condensed) from `world_runtime.cpp`'s `handle_equip`/`handle_un
   `location` back and leave the coordinates untouched. Rewriting the coordinates here is what used to dump
   a displaced piece to the bag's top-left corner. `handle_unequip` follows the identical rule for the same
   reason: the bag coordinates survived the whole time the item was worn.
+
+## rationale filed from the Character sheet code (2026-09-30 wave 3, batch w3c1)
+
+_Moved from `character_sheet_dialog.cpp` / `.h` comments (HB-0168)._
+
+- **Defense reads "65 (+15)" while a status adds to it.** An active status moves defence too (`plans/spells.md` 4.39 /
+  4.41): a Defense Shield adds a flat bonus in the SAME unit as `items.defense`, and the server adds it the same way, so
+  the sheet folds it into the Defense total AND into the Damage Reduction the total drives. It is also shown SEPARATELY,
+  so the player sees where the extra came from and notices when it lapses. A shield the sheet does not count is a sheet
+  that lies, which is why the number rides on the status cache row (`status_effect_cache_row::defense_bonus`) at all.
+  The signed format also covers a subtracting affliction ("(-5)", not "(+-5)"). 0 = nothing active, and the sheet reads as
+  before. The worn total is kept beside the buff so the two stay separate terms.
+- **The Combat column mirrors the server's formulas, so the sheet shows the numbers the server rolls.** Damage is
+  `round(roll * (1 + str_frac))`, `str_frac` ramping linearly 0..(`str_damage_bonus_bp`/1000) across `stat_base`..
+  `stat_cap` (the same as `handle_attack`); Damage Reduction is `min(cap, defense / (defense + k))`. The inputs are server
+  config streamed at world-enter (`hand_damage_*`, `attack_swing_ms` for Attack Speed and DPS, `defense_k`,
+  `defense_cap_pct`). The equipped weapon's range replaces the bare-hand range (the first worn weapon with a real range
+  wins, as on the server); every worn piece's defense is summed, non-armor carrying 0, and anything else worn does not
+  change the roll range.
+- **The dialog is recreated on every open, so the owner persists the two stat-column categories.** The owner feeds the
+  last choice in and the change handler reports every switch back. This fixed the "dropdown resets on close/open" bug.
+  Defaults are Attributes and Combat; the index is clamped in case the category list shrank since the choice was made.
+- **A worn-item drag never mutates the sheet's item list.** The server is authoritative: the item stays drawn in its
+  slot or on the doll until the resnapshot removes it, a drop on nothing leaves it equipped, and there is no snap-back to
+  do. The bag's `accept_drop` issues the unequip.
+- **The floating icon's grab offset includes the frame pivot.** A worn item is not grabbed at a free-float offset like a
+  bag item; the broker draws `pack.draw(frame, cursor - grab)` and `draw` adds the frame pivot on top, so the offset must
+  carry the pivot for the icon's CENTRE (not its frame origin) to sit under the cursor.

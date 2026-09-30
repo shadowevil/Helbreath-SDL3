@@ -24,8 +24,8 @@ namespace hb::client
 		                      std::string(lang::get("world.resurrect_offer_title"))),
 		  m_on_answer(std::move(on_answer))
 	{
-		set_size(240, 140);  // a placeholder; fit() sizes the panel to its content once the offer arrives
-		center_in(640, 480); // re-centred to the live window in fit()
+		set_size(placeholder_width, placeholder_height);
+		center_in(dialog_classic_view_width, dialog_view_height); // re-centred to the live window in fit()
 	}
 
 	void resurrect_offer_dialog::fit(screen_context& ctx)
@@ -34,9 +34,7 @@ namespace hb::client
 		m_content_h = content_pad + message_lines * line + countdown_gap + line + content_pad + button_h +
 		              content_pad;
 		set_content_size(button_w * 2 + button_gap, m_content_h, ctx);
-		// centre on the WHOLE window, never the 4:3 world view: this is a screen-anchored prompt and the
-		// constructor could only centre in the 640 default.
-		center_in(ctx.target.ui_width(), 480);
+		center_in(ctx.target.ui_width(), dialog_view_height); // the whole window, not the 4:3 world view
 	}
 
 	void resurrect_offer_dialog::on_open(screen_context& ctx)
@@ -95,7 +93,7 @@ namespace hb::client
 		for (const std::string& line : body.wrap_text(m_message, area.width))
 		{
 			body.draw_text_centered(target, line, area.x, area.width, y, ui_colors::panel_body);
-			y += body.get_line_height() + 2;
+			y += body.get_line_height() + message_line_gap;
 		}
 
 		// the countdown as one substituted sentence, not a number glued to a label (lets translation reorder it);

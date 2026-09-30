@@ -25,9 +25,7 @@ namespace hb::client
 
 	void revive_dialog::on_open(screen_context& ctx)
 	{
-		// centre in the live window width before the first render (the in-game screen fills the window, so centre
-		// against ui_width rather than a fixed 640, which would sit left of centre when the window is wide)
-		center_in(ctx.target.ui_width(), view_height);
+		center_in(ctx.target.ui_width(), dialog_view_height); // the live width, before the first render (no flash)
 	}
 
 	int revive_dialog::page_content_height(int /*page*/) const
@@ -81,8 +79,7 @@ namespace hb::client
 	void revive_dialog::agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx)
 	{
 		static_cast<void>(ctx);
-		// This window has no close button and ignores Escape, so Revive is the ONLY way out of the dead
-		// state short of leaving the world - which makes it the one control a death test cannot do without.
+		// with no close button and Escape ignored, Revive is a death test's only way out short of leaving the world
 		add_widget(out, "revive", widget_kind::button, lang::get("world.revive"), m_revive_rect);
 	}
 #endif

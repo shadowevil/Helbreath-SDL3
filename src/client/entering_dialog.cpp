@@ -19,9 +19,7 @@ namespace hb::client
 
 	void entering_dialog::on_open(screen_context& ctx)
 	{
-		// centre in the live window width BEFORE the first render (no flash). The connecting screen fills the
-		// window, so centre against ui_width rather than a fixed 640 (which would sit left of centre when wide).
-		center_in(ctx.target.ui_width(), connecting_view_height);
+		center_in(ctx.target.ui_width(), dialog_view_height); // the live width, before the first render (no flash)
 	}
 
 	int entering_dialog::page_content_height(int /*page*/) const

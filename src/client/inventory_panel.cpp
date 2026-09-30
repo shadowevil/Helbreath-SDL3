@@ -2,6 +2,7 @@
 
 #include "content_box.h" // fill_rounded_rect / stroke_rounded_rect (the shared tooltip chrome)
 #include "content_cache.h"
+#include "dialog.h" // dialog_view_height
 #include "font.h"
 #include "font_cache.h"
 #include "item_text.h"
@@ -18,38 +19,33 @@
 
 namespace hb::client
 {
-	// The item tooltip's LOOK is the shared one - tooltip_style.h owns every colour, padding, radius and
-	// post-scale, because the spell book draws the same strip at the same numbers (.claude/design/plans/spells.md
-	// 4.28). What stays here is what is ITEM-specific: which rows exist, in what order, and what they say.
-	// The rounded chrome (fill_rounded_rect / stroke_rounded_rect) is the SHARED kit helper in content_box.h -
-	// the settings hint tooltip draws the same backing, so it lives in one place rather than per surface.
-	void inventory_panel::draw_item_tooltip(renderer& target, screen_context& ctx, const panel_item& item)
+	void inventory_panel::draw_stat_line(renderer& target, font& stat_font, const std::string& text, int text_x, int& y,
+	                                     int stat_h, const color& text_color)
 	{
-		constexpr int view_height = 480; // the in-game UI view is 480 tall; its width fills the window
+		stat_font.draw_text_scaled(target, text, static_cast<float>(text_x), static_cast<float>(y),
+		                           tooltip_style::item_stat_scale, text_color);
+		y += stat_h;
+	}
+
+	// the LOOK is tooltip_style.h's, shared with the spell book (plans/spells.md 4.28); only the item's rows live here
+	void inventory_panel::render_item_tooltip(renderer& target, screen_context& ctx, const panel_item& item)
+	{
 		const float overlay_scale = target.active_ui_scale();
-		// the item's ONE deviation from the spell tooltip's binding: the name is the bold BODY face, which
-		// has a real weight to carry the hierarchy (tooltip_style.h)
+		// the item's one deviation from the spell tooltip: the name is the bold BODY face (tooltip_style.h)
 		const tooltip_style::fonts faces =
 			tooltip_style::bind_fonts(ctx, overlay_scale, font_face::body_bold, tooltip_style::item_name_scale,
 		                              tooltip_style::item_stat_scale, tooltip_style::item_desc_scale);
 		font& name_font = faces.name;
 		font& stat_font = faces.stat;
 		font& body_font = faces.desc;
-		const auto scaled_w = [](font& f, std::string_view text, float scale)
-		{ return tooltip_style::scaled_width(f, text, scale); };
-		const auto scaled_h = [](font& f, float scale) { return tooltip_style::scaled_height(f, scale); };
 
-		// localized stat strings (empty when the code is none/unknown); "type - subtype" collapses to whichever
-		// it has
+		// localized stat strings (empty when the code is none/unknown); "type - subtype" collapses to whichever it has
 		const std::string type_str = item_text::type_name(item.item_type);
 		const std::string sub_str = item_text::sub_type_name(item.item_sub_type);
 		const std::string material_str = item_text::material_name(item.material_type);
 		const std::string equip_str = item_text::equip_position_name(item.equip_position);
-		// server-authored text resolved through the content cache (.claude/design/plans/partial/cache-system.md): the item NAME and
-		// DESCRIPTION by key 'item.<internal>.name' / '.description', and the effect's localized template by
-		// 'effect.<internal>.description'. Each falls back to the raw internal name / interim placeholder when the
-		// cache has not delivered it, so un-localized content stays visibly raw. Resolved every render, so a live
-		// cache push (cache_update) re-localizes the tooltip on the next frame with no inventory re-send.
+		// server-authored text through the content cache (plans/partial/cache-system.md), raw when not delivered;
+		// resolved every render, so a live cache push re-localizes the next frame
 		namespace loc = hb::shared::game::localization;
 		const content_localization& strings = ctx.content.localization();
 		const std::string display_name = strings.resolve(loc::ns_item, item.name, loc::field_name, item.name);
@@ -59,8 +55,7 @@ namespace hb::client
 			item.effect_name.empty()
 				? std::string{}
 				: strings.resolve(loc::ns_effect, item.effect_name, loc::field_description, std::string_view{});
-		// the use-effect line: "<trigger>: <description>" - the localized template with {v1}/{v2} injected when the
-		// cache has it, else the raw internal effect name (item_text handles the fallback).
+		// "<trigger>: <description>" from the cached template, else the raw effect name
 		const std::string effect_str = item_text::effect_use_line(item.effect_type, item.effect_name, effect_template,
 		                                                          item.effect_value1, item.effect_value2);
 		// the weapon-damage / armor-defense lines (empty for the wrong item type); shown in the stat section
@@ -111,33 +106,34 @@ namespace hb::client
 		}
 
 		// measure each row's display width and find the content column
-		const int name_w = has_name ? scaled_w(name_font, display_name, tooltip_style::item_name_scale) : 0;
-		const int type_line_w = scaled_w(stat_font, type_line, tooltip_style::item_stat_scale);
-		const int material_w = scaled_w(stat_font, material_str, tooltip_style::item_stat_scale);
+		const int name_w =
+			has_name ? tooltip_style::scaled_width(name_font, display_name, tooltip_style::item_name_scale) : 0;
+		const int type_line_w = tooltip_style::scaled_width(stat_font, type_line, tooltip_style::item_stat_scale);
+		const int material_w = tooltip_style::scaled_width(stat_font, material_str, tooltip_style::item_stat_scale);
 		int stat_row_w = type_line.empty() ? material_w : type_line_w;
 		if (!type_line.empty() && !material_str.empty())
 		{
 			stat_row_w = type_line_w + tooltip_style::stat_gap + material_w;
 		}
-		const int equip_w = scaled_w(stat_font, equip_str, tooltip_style::item_stat_scale);
-		const int effect_w = scaled_w(stat_font, effect_str, tooltip_style::item_stat_scale);
-		const int damage_w = scaled_w(stat_font, damage_str, tooltip_style::item_stat_scale);
-		const int defense_w = scaled_w(stat_font, defense_str, tooltip_style::item_stat_scale);
-		const int durability_w = scaled_w(stat_font, durability_str, tooltip_style::item_stat_scale);
-		const int gender_w = scaled_w(stat_font, gender_str, tooltip_style::item_stat_scale);
-		const int qty_w = scaled_w(stat_font, qty_str, tooltip_style::item_stat_scale);
+		const int equip_w = tooltip_style::scaled_width(stat_font, equip_str, tooltip_style::item_stat_scale);
+		const int effect_w = tooltip_style::scaled_width(stat_font, effect_str, tooltip_style::item_stat_scale);
+		const int damage_w = tooltip_style::scaled_width(stat_font, damage_str, tooltip_style::item_stat_scale);
+		const int defense_w = tooltip_style::scaled_width(stat_font, defense_str, tooltip_style::item_stat_scale);
+		const int durability_w = tooltip_style::scaled_width(stat_font, durability_str, tooltip_style::item_stat_scale);
+		const int gender_w = tooltip_style::scaled_width(stat_font, gender_str, tooltip_style::item_stat_scale);
+		const int qty_w = tooltip_style::scaled_width(stat_font, qty_str, tooltip_style::item_stat_scale);
 		int desc_w = 0;
 		for (const std::string& line : lines)
 		{
-			desc_w = std::max(desc_w, scaled_w(body_font, line, tooltip_style::item_desc_scale));
+			desc_w = std::max(desc_w, tooltip_style::scaled_width(body_font, line, tooltip_style::item_desc_scale));
 		}
 		const int content_w = std::min(std::max({name_w, stat_row_w, equip_w, effect_w, damage_w, defense_w,
 		                                         durability_w, gender_w, desc_w, qty_w}),
 		                               tooltip_style::max_content_width);
 
-		const int name_h = scaled_h(name_font, tooltip_style::item_name_scale);
-		const int stat_h = scaled_h(stat_font, tooltip_style::item_stat_scale);
-		const int line_h = scaled_h(body_font, tooltip_style::item_desc_scale);
+		const int name_h = tooltip_style::scaled_height(name_font, tooltip_style::item_name_scale);
+		const int stat_h = tooltip_style::scaled_height(stat_font, tooltip_style::item_stat_scale);
+		const int line_h = tooltip_style::scaled_height(body_font, tooltip_style::item_desc_scale);
 
 		int box_h = tooltip_style::pad_y;
 		if (has_name)
@@ -152,7 +148,7 @@ namespace hb::client
 		}
 		if (has_desc)
 		{
-			box_h += 2 * tooltip_style::section_gap + 1 + static_cast<int>(lines.size()) * line_h; // gap + divider + gap
+			box_h += 2 * tooltip_style::section_gap + divider_thickness + static_cast<int>(lines.size()) * line_h;
 		}
 		if (has_qty)
 		{
@@ -161,12 +157,10 @@ namespace hb::client
 		box_h += tooltip_style::pad_y;
 		const int box_w = content_w + 2 * tooltip_style::pad_x;
 
-		// anchor near the cursor, clamped to the UI view. The bounds are the pre-image of the view under the
-		// active scale-about-cursor scope (see cursor_overlay_bounds), so the box reaches the real screen edge
-		// instead of stopping (1 - scale) x (distance from the cursor) short of it.
+		// near the cursor, clamped to the view's pre-image under the scale-about-cursor scope (cursor_overlay_bounds)
 		const overlay_bounds x_range =
 			cursor_overlay_bounds(overlay_scale, ctx.mouse_x, box_w, ctx.target.ui_width());
-		const overlay_bounds y_range = cursor_overlay_bounds(overlay_scale, ctx.mouse_y, box_h, view_height);
+		const overlay_bounds y_range = cursor_overlay_bounds(overlay_scale, ctx.mouse_y, box_h, dialog_view_height);
 		const int box_x = std::clamp(ctx.mouse_x + tooltip_style::cursor_offset, x_range.low, x_range.high);
 		const int box_y = std::clamp(ctx.mouse_y + tooltip_style::cursor_offset, y_range.low, y_range.high);
 
@@ -203,52 +197,41 @@ namespace hb::client
 			}
 			if (has_equip)
 			{
-				stat_font.draw_text_scaled(target, equip_str, static_cast<float>(text_x), static_cast<float>(y),
-				                           tooltip_style::item_stat_scale, tooltip_style::stat_color);
-				y += stat_h;
+				draw_stat_line(target, stat_font, equip_str, text_x, y, stat_h, tooltip_style::stat_color);
 			}
 			if (has_damage)
 			{
-				stat_font.draw_text_scaled(target, damage_str, static_cast<float>(text_x), static_cast<float>(y),
-				                           tooltip_style::item_stat_scale, tooltip_style::stat_color);
-				y += stat_h;
+				draw_stat_line(target, stat_font, damage_str, text_x, y, stat_h, tooltip_style::stat_color);
 			}
 			if (has_defense)
 			{
-				stat_font.draw_text_scaled(target, defense_str, static_cast<float>(text_x), static_cast<float>(y),
-				                           tooltip_style::item_stat_scale, tooltip_style::stat_color);
-				y += stat_h;
+				draw_stat_line(target, stat_font, defense_str, text_x, y, stat_h, tooltip_style::stat_color);
 			}
 			if (has_durability)
 			{
-				// red when broken (0): the item is unusable until repaired at a blacksmith
-				stat_font.draw_text_scaled(target, durability_str, static_cast<float>(text_x), static_cast<float>(y),
-				                           tooltip_style::item_stat_scale,
-				                           item_broken ? ui_colors::requirement_unmet : tooltip_style::stat_color);
-				y += stat_h;
+				// red when broken: unusable until repaired
+				draw_stat_line(target, stat_font, durability_str, text_x, y, stat_h,
+				               item_broken ? ui_colors::requirement_unmet : tooltip_style::stat_color);
 			}
 			if (has_gender)
 			{
-				// draw the restriction RED when the current player cannot wear it (a sex the player is not), so an
-				// un-equippable garment reads as blocked; normal stat color when the player matches (or sex unknown).
+				// red when the player cannot wear it (normal when they can, or the sex is unknown)
 				const bool blocked = ctx.wearer_sex >= 0 &&
 				                     !hb::shared::game::sex_can_wear(item.sex_restriction, ctx.wearer_sex);
-				stat_font.draw_text_scaled(target, gender_str, static_cast<float>(text_x), static_cast<float>(y),
-				                           tooltip_style::item_stat_scale, blocked ? ui_colors::requirement_unmet : tooltip_style::stat_color);
-				y += stat_h;
+				draw_stat_line(target, stat_font, gender_str, text_x, y, stat_h,
+				               blocked ? ui_colors::requirement_unmet : tooltip_style::stat_color);
 			}
 			if (has_effect)
 			{
-				stat_font.draw_text_scaled(target, effect_str, static_cast<float>(text_x), static_cast<float>(y),
-				                           tooltip_style::item_stat_scale, tooltip_style::effect_color);
-				y += stat_h;
+				draw_stat_line(target, stat_font, effect_str, text_x, y, stat_h, tooltip_style::effect_color);
 			}
 		}
 		if (has_desc)
 		{
 			y += tooltip_style::section_gap;
-			target.fill_rect(rect{text_x, y, box_w - 2 * tooltip_style::pad_x, 1}, tooltip_style::divider_color);
-			y += 1 + tooltip_style::section_gap;
+			target.fill_rect(rect{text_x, y, box_w - 2 * tooltip_style::pad_x, divider_thickness},
+			                 tooltip_style::divider_color);
+			y += divider_thickness + tooltip_style::section_gap;
 			for (const std::string& line : lines)
 			{
 				body_font.draw_text_scaled(target, line, static_cast<float>(text_x), static_cast<float>(y),
@@ -267,11 +250,6 @@ namespace hb::client
 		}
 	}
 
-	void inventory_panel::render_item_tooltip(renderer& target, screen_context& ctx, const panel_item& item)
-	{
-		draw_item_tooltip(target, ctx, item); // the shared tooltip look, reused by the Character window
-	}
-
 	void inventory_panel::render_held_tooltip(renderer& target, screen_context& ctx,
 	                                          std::span<const panel_item> items, std::uint64_t held_guid)
 	{
@@ -283,7 +261,7 @@ namespace hb::client
 		{
 			if (item.guid == held_guid)
 			{
-				draw_item_tooltip(target, ctx, item);
+				render_item_tooltip(target, ctx, item);
 				return;
 			}
 		}

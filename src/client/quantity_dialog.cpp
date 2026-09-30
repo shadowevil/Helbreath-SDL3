@@ -24,8 +24,8 @@ namespace hb::client
 	{
 		m_field.set_digits_only(true);
 		m_boxes.add(m_field);
-		set_size(210, 150);  // a placeholder; on_open fits the panel to its content
-		center_in(640, 480); // re-centred to the live window in on_open
+		set_size(placeholder_width, placeholder_height);
+		center_in(dialog_classic_view_width, dialog_view_height); // re-centred to the live window in on_open
 	}
 
 	void quantity_dialog::configure(std::string prompt, int max, std::string confirm_label)
@@ -49,7 +49,7 @@ namespace hb::client
 		m_content_h = pad_y + prompt_h + gap_prompt_field + field_h + gap_field_hint + hint_h + gap_hint_buttons +
 		              btn_h + pad_y;
 		set_content_size(btn_w * 2 + btn_gap, m_content_h, ctx);
-		center_in(ctx.target.ui_width(), 480);
+		center_in(ctx.target.ui_width(), dialog_view_height);
 		m_boxes.activate(0); // focus the field so typing lands immediately
 	}
 
@@ -89,11 +89,11 @@ namespace hb::client
 	void quantity_dialog::render_contents(renderer& target, int /*page*/, const rect& area, screen_context& ctx)
 	{
 		font& body = ctx.dialog_font_regular;
-		int y = area.y + 6;
+		int y = area.y + pad_y;
 		for (const std::string& line : body.wrap_text(m_prompt, area.width))
 		{
 			body.draw_text_centered(target, line, area.x, area.width, y, ui_colors::panel_body);
-			y += body.get_line_height() + 2;
+			y += body.get_line_height() + prompt_line_gap;
 		}
 
 		// the -/+ steppers (ui_kit frames, hover-lit) either side of the numeric field
@@ -126,7 +126,7 @@ namespace hb::client
 			{
 				continue;
 			}
-			value = value * 10 + (character - '0');
+			value = value * decimal_radix + (character - '0');
 			if (value >= m_max)
 			{
 				return m_max;
@@ -141,6 +141,56 @@ namespace hb::client
 		m_field.set_value(std::to_string(value));
 	}
 
+	void quantity_dialog::finish(bool confirmed, int quantity)
+	{
+		if (m_on_result)
+		{
+			m_on_result(confirmed, quantity);
+		}
+		request_close();
+	}
+
+	bool quantity_dialog::handle_mouse_down(const event& incoming, screen_context& ctx)
+	{
+		if (incoming.button != mouse_button::left)
+		{
+			return false;
+		}
+		if (m_minus_rect.contains(incoming.x, incoming.y))
+		{
+			set_value(current_value() - 1);
+			return true;
+		}
+		if (m_plus_rect.contains(incoming.x, incoming.y))
+		{
+			set_value(current_value() + 1);
+			return true;
+		}
+		if (m_confirm_rect.contains(incoming.x, incoming.y))
+		{
+			ctx.audio.play_ui_click();
+			finish(true, current_value());
+			return true;
+		}
+		if (m_cancel_rect.contains(incoming.x, incoming.y))
+		{
+			ctx.audio.play_ui_click();
+			finish(false, 0);
+			return true;
+		}
+		return m_boxes.handle_event(incoming); // otherwise a click in the field focuses it / places the caret
+	}
+
+	bool quantity_dialog::handle_key_down(const event& incoming)
+	{
+		if (incoming.key == key_code::enter)
+		{
+			finish(true, current_value());
+			return true;
+		}
+		return m_boxes.handle_event(incoming); // backspace / arrows / etc.
+	}
+
 	bool quantity_dialog::handle_page_event(const event& incoming, int /*page*/, screen_context& ctx)
 	{
 		switch (incoming.type)
@@ -153,54 +203,11 @@ namespace hb::client
 			m_boxes.handle_event(incoming); // let the field extend a drag-selection
 			return false;
 		case event_type::mouse_button_down:
-			if (incoming.button != mouse_button::left)
-			{
-				return false;
-			}
-			if (m_minus_rect.contains(incoming.x, incoming.y))
-			{
-				set_value(current_value() - 1);
-				return true;
-			}
-			if (m_plus_rect.contains(incoming.x, incoming.y))
-			{
-				set_value(current_value() + 1);
-				return true;
-			}
-			if (m_confirm_rect.contains(incoming.x, incoming.y))
-			{
-				ctx.audio.play_ui_click();
-				if (m_on_result)
-				{
-					m_on_result(true, current_value());
-				}
-				request_close();
-				return true;
-			}
-			if (m_cancel_rect.contains(incoming.x, incoming.y))
-			{
-				ctx.audio.play_ui_click();
-				if (m_on_result)
-				{
-					m_on_result(false, 0);
-				}
-				request_close();
-				return true;
-			}
-			return m_boxes.handle_event(incoming); // otherwise a click in the field focuses it / places the caret
+			return handle_mouse_down(incoming, ctx);
 		case event_type::mouse_button_up:
 			return m_boxes.handle_event(incoming);
 		case event_type::key_down:
-			if (incoming.key == key_code::enter)
-			{
-				if (m_on_result)
-				{
-					m_on_result(true, current_value());
-				}
-				request_close();
-				return true;
-			}
-			return m_boxes.handle_event(incoming); // backspace / arrows / etc.
+			return handle_key_down(incoming);
 		case event_type::text_input:
 			return m_boxes.handle_event(incoming); // typed digits (filtered to 0-9 by the field)
 		default:
@@ -212,8 +219,7 @@ namespace hb::client
 	void quantity_dialog::agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx)
 	{
 		static_cast<void>(ctx);
-		// the field carries the amount, so it is the one worth reading back after a stepper click; the
-		// steppers go inert at the range ends, which is where a stuck test would otherwise be left guessing
+		// the field carries the amount a stepper click changed; the steppers report inert at the range ends
 		const int value = current_value();
 		add_widget_value(out, "amount", widget_kind::text_field, m_prompt, m_field_rect,
 		                 field_value(m_field.get_value(), m_field.is_masked()));

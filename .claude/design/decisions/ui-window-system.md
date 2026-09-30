@@ -38,9 +38,11 @@ DRAG BROKER (`drag_broker`, owned by the manager): the cross-window item drag. A
 on grab (a `drag_payload`: item guid/display/pack_frame/equip_position, a `drag_source_kind`, and the source
 `dialog_id`); the broker owns the floating icon - drawn across every window at the live UI scale about the
 cursor, between the under-hud pass and the HUD - while the held-item tooltip stays with the source. On
-release the manager hands the payload to the front-most window under the cursor that opts into drops (an
-`item_drop_target` capability, discovered via a virtual `dialog::as_drop_target()` - no RTTI - with the
-cursor mapped into that window's space), else a registered world-drop seam, else snap-back. BINDING coord
+release the manager hands the payload to the front-most window under the cursor, which owns it: if it opts
+into drops (an `item_drop_target` capability, discovered via a virtual `dialog::as_drop_target()` - no RTTI -
+with the cursor mapped into that window's space) and accepts, it takes it; otherwise the drop is rejected there
+and never falls through to a window it covers (`dialog-base-and-routing.md`). Only a release over NO window
+reaches a registered world-drop seam; a rejected drop snaps back. BINDING coord
 rule: the broker reads the cursor from `screen_context.mouse_x/mouse_y` (raw UI space) and the icon scales by
 `clamp_ui_scale(ctx.graphics.ui_scale)` - NEVER from `handle_page_event`'s event coords, which are already
 mapped into a specific window and would double-transform. The inventory is both a source and a target (a
@@ -75,7 +77,7 @@ _Moved from source comments by the 2026-09-29 rationale pass._
 - **A dropdown's popup draws UNCLIPPED above other content**: the owner draws `render_closed()` inline but calls
   `render_popup()` last and routes events to `handle_event()` (which serves the open popup first). `captures_point` lets the
   owner keep ONE dropdown open by closing the others a click is not on. A disabled dropdown renders grey with no caret
-  and ignores clicks (e.g. the resolution while in fullscreen). A long list shows at most 14 rows before scrolling.
+  and ignores clicks (e.g. the resolution in borderless fullscreen, which fills the desktop at its own size; windowed and exclusive use it). A long list shows at most 14 rows before scrolling.
 - **Sliders snap to discrete steps** so they carry the same preset values the old dropdown did but read as a track.
 - **A settings checkbox row sits at the row's RIGHT edge with the label left** so every control shares one right margin
   and the eye runs down a single column - a left-hand checkbox would be the one thing breaking it. The whole row is
@@ -86,6 +88,9 @@ _Moved from source comments by the 2026-09-29 rationale pass._
 
 
 ## the front-end Settings screen vs the in-game window (2026-09-29 pass, `settings_screen.*`, `settings_controls.cpp`)
+
+_The in-game window's own rules (staged rows, the revert bug, the hint pipeline, the footer-only report) and the catalog's
+binding rules are `settings-window.md`._
 
 - **One catalog, one control bank, two surfaces with different POLICY.** Both surfaces build a control per catalog row,
   seed it and write it back through the row's OWN read/write pair (`settings_catalog.h`); this screen carries no member per

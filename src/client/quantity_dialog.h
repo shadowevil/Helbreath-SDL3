@@ -12,21 +12,16 @@ namespace hb::client
 
 	struct screen_context;
 
-	// A modal "how many?" amount picker: a prompt line, a numeric field (type a value) flanked by -/+ stepper
-	// buttons, and confirm / Cancel buttons. The amount is clamped to [1, max]. General-purpose - a stack DROP
-	// today (inventory -> world), a panel-to-panel transfer later - so configure() sets the prompt, the max, and
-	// the confirm-button label per use, and the outcome (confirmed + the chosen amount) is delivered through the
-	// callback wired at registration. A notification_dialog, so it is modal (dims + blocks) with no X button.
+	// The modal "how many?" picker: a prompt, a numeric field between -/+ steppers, confirm / Cancel; the amount
+	// is clamped to [1, max]. General-purpose: configure() sets the prompt, max and confirm label per use.
 	class quantity_dialog : public notification_dialog
 	{
 	public:
 		explicit quantity_dialog(font& field_font);
 
-		// prompt = the message line; max = the stack size (the picker's range is [1, max]); confirm_label = the OK
-		// button text (e.g. "Drop"). Resets the field to `max` (the whole stack).
+		// max = the stack size (the range is [1, max]); confirm_label = the OK text. Resets the field to max.
 		void configure(std::string prompt, int max, std::string confirm_label);
-		// The completion callback, set per-open by the owner so ONE instance serves drop / sell / future transfers.
-		// Invoked (confirmed, amount) on OK/Enter and (false, 0) on Cancel.
+		// set per open, so one instance serves every use: (true, amount) on OK / Enter, (false, 0) on Cancel
 		void set_on_result(std::function<void(bool confirmed, int quantity)> on_result);
 
 		void on_open(screen_context& ctx) override;
@@ -47,6 +42,9 @@ namespace hb::client
 	private:
 		[[nodiscard]] int current_value() const; // the field parsed + clamped to [1, m_max]
 		void set_value(int value);                // clamp to [1, m_max] + write it back into the field
+		bool handle_mouse_down(const event& incoming, screen_context& ctx);
+		bool handle_key_down(const event& incoming);
+		void finish(bool confirmed, int quantity); // deliver the outcome and close
 
 		// panel geometry, shared by on_open (fitting) and layout_page (placing) so the two never drift apart
 		static constexpr std::size_t field_max_digits = 6; // field capacity; the VALUE is clamped to [1, max]
@@ -62,12 +60,17 @@ namespace hb::client
 		static constexpr int gap_prompt_field = 6;
 		static constexpr int gap_field_hint = 3;
 		static constexpr int gap_hint_buttons = 10;
+		static constexpr int prompt_line_gap = 2; // extra px between wrapped prompt lines
+		static constexpr int decimal_radix = 10;  // the field is parsed as base-10 digits
+		static constexpr int placeholder_width = 210; // the size minted with, before on_open fits it
+		static constexpr int placeholder_height = 150;
+		static constexpr int placeholder_content_h = 100;
 
 		std::function<void(bool, int)> m_on_result;
 		std::string m_prompt;
 		std::string m_confirm_label;
 		int m_max = 1;
-		int m_content_h = 100; // computed in on_open to fit the rows; drives page_content_height + the panel size
+		int m_content_h = placeholder_content_h; // computed in on_open to fit the rows; drives page_content_height + the panel size
 
 		text_box m_field;
 		text_box_group m_boxes;

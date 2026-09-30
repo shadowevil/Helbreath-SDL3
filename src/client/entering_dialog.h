@@ -9,9 +9,8 @@ namespace hb::client
 
 	struct screen_context;
 
-	// The "entering the world" popup, switched to an error notice on a refused entry or a dropped link.
-	// NORMAL-tier (not modal) so Escape still reaches the connecting/failed screen to bail to character select.
-	// It carries no controls - the screen owns its lifetime.
+	// The "entering the world" popup (or its failure notice); NORMAL-tier so Escape still reaches the screen
+	// behind it to bail to character select. No controls - the screen owns its lifetime.
 	class entering_dialog : public dialog
 	{
 	public:
@@ -31,7 +30,6 @@ namespace hb::client
 		bool handle_page_event(const event& /*incoming*/, int /*page*/, screen_context& /*ctx*/) override { return false; }
 
 	private:
-		static constexpr int connecting_view_height = 480; // the UI view is 480 tall; the popup centres in it
 		static constexpr int popup_width = 380;            // wide enough for the failure notice to wrap to a few lines
 		static constexpr int popup_height = 128;
 		// the body region the message centres within - kept below the chrome-inset viewport so it never scrolls

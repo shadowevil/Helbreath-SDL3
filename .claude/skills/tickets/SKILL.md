@@ -23,14 +23,14 @@ marked *(guidance)* are practice, not rules.
 | Viewer | `python src/tools/tickets/serve.py --stop`, then `python -u src/tools/tickets/serve.py --foreground` as a session background task |
 | Scratch for body files | `working/.claude-working/<role>/` |
 | Backup before editing an existing file (PM only) | `src/tools/scripts/backup.ps1 save -Label <task> -Files <ticket json paths>` |
-| Peer boards | `hba-workshop` (HBA Workbench), `hba-lib` (the `.hba` library), `Schemata` (the database library); `tickets.md` sect. 5a |
+| Peer boards | `hba-workshop` (HBA Workbench), `hba-lib` (the `.hba` library), `Schemata` (the database library), `Ticket Master` (owns the ticket system's source code; see sect. 5a); `tickets.md` sect. 5a |
 
 **Adopting it in another project.** Copy the skill, the CLI, the viewer files and a store, then set:
 - `config.json`: prefix, first number, name;
 - in `ticket.schema.json`: the id and link-ticket patterns (they must match the prefix), the title, and the
   `owner_area` / `author` enums for that team;
-- in the viewer: brand text, id regexes, port and service marker (ticket HB-0176 tracks moving these into
-  `config.json`);
+- in the viewer: brand text, id regexes, port and service marker (moving these into `config.json` is asked of
+  the source owner, if Settings names one);
 - this Settings table.
 
 ## Before any write
@@ -122,6 +122,11 @@ Skip this section if Settings lists no peer boards. For a fault in a tool or lib
    it here (the Write section) with `--author pm` and a body line naming the sender. Then reply with exactly our
    ticket id and the ABSOLUTE path of its JSON (`<store>/<id>.json`; a peer cannot resolve a path relative to
    our repo), nothing more.
+6. **The ticket system's source code belongs to `Ticket Master`**, if Settings lists it. We own our board and
+   run a version of its code. Send changes we want in the CLI, viewer, schema or this skill to it as issues
+   (steps 1-3), never as edits to our copy alone, and file no ticket on our own board for a fault in the
+   ticket tooling. When it announces a new version, take it as a whole (a skill
+   change goes through review) and record the version we now run.
 
 ## Agents
 

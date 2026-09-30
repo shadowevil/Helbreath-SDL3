@@ -1,0 +1,23 @@
+{
+  "id": "HB-0183",
+  "summary": "Vendor Schemata rc.13 (R29-R43 delivered)",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [
+    "sql",
+    "database"
+  ],
+  "author": "pm",
+  "created": "2026-09-30T15:25:24Z",
+  "updated": "2026-09-30T15:25:34Z",
+  "links": {
+    "commits": [],
+    "files": [
+      ".claude/design/plans/mysql_transition/schemata_requirements.md"
+    ],
+    "tickets": []
+  },
+  "body": "Schemata v0.1.0-rc.13 (dd56111) was released 2026-09-30; we vendor rc.11 (fed066f9).\n\nrc.13 delivers our R32 (row filters + COUNT/MAX/ORDER/LIMIT), R33 (string_view reads), R34 (writes by name with a schema target), R38 (backup inside the ensure lock), R39 (data migrations from a directory), R40 (deadlock type), R41 (ValidateOptions) and R42 (retire_table). Status of R29-R31, R35-R37, R43 asked of Schemata.\n\n**Work:** rebuild the prebuilt libs per external/schemata/refresh.md (MySQL only), re-vendor, rebuild (new driver virtuals), check for new name clashes, then adopt what replaces our own code (R34 writes by name, R39 loader with a matching hash so recorded migrations are not refused as edited, R40 in the retry policy) as separate follow-ups.\n\n**Done when:** both configurations build, the four verify scripts pass, the dev pair boots with 'fingerprint unchanged' on all three schemas, and schemata_requirements.md records the adoption.\n\n## Schemata answer 2026-09-30\n\nrc.12 shipped R29 (BulkOptions::schema - unblocks our bulk/upsert to-dos), R30 (columns follow default_collation; one full read after upgrading), R31, R35, R36, R37 and R43; all carried in rc.13. Only R44 (SCH-0002, rc.14) is open. rc.11 -> rc.13 directly is a tested path; read both CHANGELOG 'Upgrading from rc.11' and 'from rc.12' sections. Expect one full schema read on the first boot (R30's fingerprint tag moves), so the done-when 'fingerprint unchanged' applies from the second boot.\n"
+}
