@@ -12,9 +12,8 @@
 namespace hb::client
 {
 
-	// A small fixed pool of background threads running queued jobs in submission order. Jobs must not touch
-	// the renderer; results go back to the game thread through the job's own synchronisation. Destruction
-	// drops unstarted jobs and joins after the running ones finish.
+	// A fixed pool of threads running jobs in submission order; jobs never touch the renderer and hand results
+	// back through their own synchronisation. Destruction drops unstarted jobs and joins the running ones.
 	class worker_pool
 	{
 	public:

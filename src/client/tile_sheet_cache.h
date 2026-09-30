@@ -23,9 +23,8 @@ namespace hb::client
 	// The distinct main-group sheets the given tile ids live on (tile id 0, none, uses no sheet).
 	[[nodiscard]] std::vector<std::size_t> sheets_used_by(std::span<const std::uint16_t> tile_ids);
 
-	// The session's main tile sheet group: its directory read once, sheets decoded on worker threads and kept
-	// across map entries up to a byte budget. A map's sheets can be decoded before the map is entered.
-	// Everything but the decode itself runs on the game thread.
+	// The session's main tile sheets: decoded on workers (optionally before the map is entered) and kept across
+	// map entries up to a byte budget; everything but the decode runs on the game thread.
 	class tile_sheet_cache final : public tile_sheet_source
 	{
 	public:

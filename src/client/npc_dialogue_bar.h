@@ -66,6 +66,7 @@ namespace hb::client
 		{
 			offering,
 			choice,
+			back, // local: a talk root climbs back to the offering menu (no wire message)
 			leave,
 		};
 
@@ -95,6 +96,9 @@ namespace hb::client
 		// re-resolves every displayed string and the buttons, on a state change or a live cache push
 		void refresh_content();
 		[[nodiscard]] std::vector<bar_button> resolve_button_specs() const; // the offerings or choices, then Leave
+		// true when the current node is the entry node of one of this NPC's talk offerings
+		[[nodiscard]] bool at_talk_root() const;
+		void return_to_menu(); // the talk root's Back: the offering menu again, same rolled greeting
 		// the lang id of a functional offering's label; empty for a kind that stays hidden (quest)
 		[[nodiscard]] static std::string_view offering_label_id(hb::shared::game::offering_kind kind);
 		bool handle_release(const event& incoming);
@@ -162,6 +166,10 @@ namespace hb::client
 		static constexpr int caret_height_inset = 2; // the caret block is the line height minus this
 
 		static constexpr int button_label_pad = 8; // a kit button label keeps at least this much air per side
+
+		// client chrome labels (lang.json); choice labels are server content and never come from here
+		static constexpr std::string_view back_label_id = "npc.action.back";
+		static constexpr std::string_view leave_label_id = "npc.action.leave";
 
 		static constexpr color role_color = ui_colors::gold_label;
 		static constexpr color frame_bronze{125, 92, 52, 255};

@@ -11,13 +11,8 @@ namespace hb::client
 	class renderer;
 	struct screen_context;
 
-	// Sits inside the dialog_manager and owns the one in-flight item drag. When any dialog begins a drag it
-	// populates the broker; the broker then owns the floating icon (drawn at the live UI scale about the cursor,
-	// across every window, AFTER the dialog stack) and, on release, asks the manager to deliver the payload to
-	// the front-most opted-in drop target under the cursor - or, failing that, the world-drop seam - else
-	// reports a snap-back. It never touches dialogs directly: targets accept via item_drop_target and the source
-	// snaps itself back. The cursor is always read from screen_context (raw UI space), never from event coords
-	// (those are pre-mapped into a particular window and would be wrong here).
+	// The one in-flight item drag, owned by the dialog_manager: the floating icon, then delivery to the front
+	// drop target, else the world-drop seam, else snap-back (decisions/ui-window-system.md, drag broker).
 	class drag_broker
 	{
 	public:
@@ -41,9 +36,8 @@ namespace hb::client
 		// via its cancel_drag() and clears the broker. No drop callback fires.
 		void cancel();
 
-		// FUTURE SEAM: the in-game screen sets this; the broker calls it when a drop lands on no dialog target. It
-		// drops the payload on the player's current tile. Adding the ground protocol later touches ONLY that
-		// handler - never the broker or any dialog. Empty / returning false => no world fallback (snap-back).
+		// The world-drop seam (set by the in-game screen): a drop on no dialog lands on the player's tile.
+		// Empty / returning false => snap-back.
 		void set_world_drop_handler(std::function<bool(const drag_payload&)> handler)
 		{
 			m_world_drop = std::move(handler);

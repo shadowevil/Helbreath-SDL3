@@ -36,10 +36,8 @@ namespace hb::client
 		// Number of loaded slots (= sprite/action-sheet count of the group). 0 before load_group.
 		[[nodiscard]] std::size_t slot_count() const { return m_slots.size(); }
 
-		// Loads a pak GROUP ("<prefix>/NN") into consecutive slots from first_slot, gaps kept as empty
-		// slots; false when the group is absent. `smooth` samples LINEAR (scale-to-fill backdrops).
-		// render_density > 1 marks HD art baked that much denser than its on-screen size: this is the ONLY
-		// place the HD->logical mapping lives.
+		// Loads a pak GROUP ("<prefix>/NN") into slots from first_slot, gaps kept; false if absent. `smooth` is
+		// LINEAR; render_density > 1 marks denser HD art (the ONLY place the HD->logical mapping lives).
 		[[nodiscard]] bool load_group(renderer& target, const asset_archives& archives,
 		                              std::string_view prefix, std::size_t first_slot = 0,
 		                              bool smooth = false, float render_density = native_render_density);

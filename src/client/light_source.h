@@ -121,8 +121,7 @@ namespace hb::client
 		}
 
 		// --- shadows ---
-		// The per-caster projection. Sun shadows carry time_strength and moon shadows the inverse; the
-		// stronger light wins, and at the handover both are faint.
+		// The per-caster projection: sun carries time_strength, moon the inverse; the stronger wins.
 		[[nodiscard]] shadow_projection projection_at(double caster_world_x, double caster_world_y) const
 		{
 			const double sun_strength = m_time_strength;

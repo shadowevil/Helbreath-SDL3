@@ -2,31 +2,18 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string_view>
 
 namespace hb::client
 {
 
-	// COMPILED SHADERS LIVE IN CODE - no shader files to ship, load, or keep in step with the binary (user
-	// rule, 2026-07-29). SDL takes precompiled bytecode rather than source, so the bytes are embedded and the
-	// HLSL they came from sits beside them as a comment: the source is what a human edits, the bytes are what
-	// ships, and keeping the two in separate files would put them out of step the first time either changed.
-	//
-	// ONE SOURCE, MANY FORMATS. The game targets Windows first but is meant to carry no more OS ties than it
-	// has to, and bytecode is inherently per-API: D3D12 takes DXIL, Vulkan takes SPIR-V, Metal takes MSL - and
-	// the SAME HLSL compiles to all three. So a shader is stored as a TABLE of (format, bytes) and the loader
-	// picks whichever format the device reports supporting. No preprocessor branches, no per-OS build, and a
-	// backend with no matching blob degrades to "shaders unavailable" instead of failing.
-	//
-	// ONLY DXIL IS POPULATED TODAY, and that is a toolchain gap rather than a design one: the Windows SDK
-	// ships dxc built WITHOUT SPIR-V codegen (it reports "SPIR-V CodeGen not available"), and the Vulkan SDK
-	// build of the same compiler is what emits it. Supporting Vulkan or Metal is therefore adding a row to
-	// the table, not restructuring anything.
-	//
-	// REGENERATE (Windows SDK, nothing vendored):
-	//   dxc -T ps_6_0 -E main -Fo out.dxil in.hlsl
-	// from C:/Program Files (x86)/Windows Kits/10/bin/<version>/x64/dxc.exe.
-	// For SPIR-V, the Vulkan SDK build of dxc:
-	//   dxc -T ps_6_0 -E main -spirv -fvk-use-dx-layout -Fo out.spv in.hlsl
+	// Compiled shaders live in code: each is a (format, bytes) table, its HLSL source and build commands beside
+	// it as strings (decisions/renderer-contract.md, backend selection; plans/partial/lighting-rework.md).
+	inline constexpr std::string_view dxil_build_command = "dxc -T ps_6_0 -E main -Fo out.dxil in.hlsl";
+	// the Vulkan SDK's dxc (the Windows SDK build has no SPIR-V codegen); SDL_shadercross's flags keep SDL_GPU's sets
+	inline constexpr std::string_view spirv_build_command =
+		"dxc -T ps_6_0 -E main -spirv -fspv-flatten-resource-arrays -fspv-preserve-bindings "
+		"-fspv-preserve-interface -Fo out.spv in.hlsl";
 
 	// Which bytecode dialect a blob holds. Deliberately NOT SDL_GPUShaderFormat, so this header stays free of
 	// any SDL dependency; the renderer maps across at the single place that has to care.
@@ -39,44 +26,34 @@ namespace hb::client
 
 	struct shader_blob
 	{
-		shader_format format;
-		const std::uint8_t* code;
-		std::size_t size;
+		shader_format format = shader_format::dxil;
+		const std::uint8_t* code = nullptr;
+		std::size_t size = 0;
 	};
 
-	// ---- HLSL SOURCE ----------------------------------------------------------------------------------
-	// // PIPELINE PROBE - deliberately obvious, so "is the shader running" is answerable by looking.
-	// //
-	// // SDL_GPU's HLSL binding convention for a FRAGMENT shader (SDL_CreateGPURenderState):
-	// //   textures  t[n], space2      samplers s[n], space2      uniforms b[n], space3
-	// // SDL's own renderer occupies texture 0 with the sprite being drawn; anything bound through
-	// // SDL_GPURenderStateCreateInfo::sampler_bindings follows it from t1 upward.
-	// //
-	// // The vertex stage is SDL's, so the interpolants are whatever its renderer emits: clip position, a
-	// // per-vertex colour (this is where colour-mod and alpha arrive), and one texture coordinate.
-	//
-	// Texture2D<float4> sprite_texture : register(t0, space2);
-	// SamplerState sprite_sampler : register(s0, space2);
-	//
-	// struct pixel_input
-	// {
-	// 	float4 position : SV_Position;
-	// 	float4 color : COLOR0;
-	// 	float2 texcoord : TEXCOORD0;
-	// };
-	//
-	// float4 main(pixel_input input) : SV_Target0
-	// {
-	// 	float4 texel = sprite_texture.Sample(sprite_sampler, input.texcoord) * input.color;
-	// 	// the probe: push everything hard toward green while KEEPING alpha, so the shape still reads and
-	// 	// only the colour says whether this ran
-	// 	return float4(texel.r * 0.2, saturate(texel.g * 2.5), texel.b * 0.2, texel.a);
-	// }
-	// ---- END HLSL ------------------------------------------------------------------------------------
+	inline constexpr std::string_view light_probe_hlsl = R"hlsl(
+// SDL_GPU fragment bindings: textures t[n] and samplers s[n] in space2, uniforms b[n] in space3; SDL's
+// renderer holds t0 (the sprite), SDL_GPURenderStateCreateInfo::sampler_bindings follow from t1.
+Texture2D<float4> sprite_texture : register(t0, space2);
+SamplerState sprite_sampler : register(s0, space2);
 
-	// A pipeline PROBE: tints everything hard green while keeping alpha, so "did the shader run" is
-	// answered by looking rather than inferred. Not shipped behaviour - it exists to prove the
-	// HLSL -> bytecode -> SDL_CreateGPUShader -> SDL_CreateGPURenderState chain end to end.
+struct pixel_input
+{
+	float4 position : SV_Position;
+	float4 color : COLOR0;
+	float2 texcoord : TEXCOORD0;
+};
+
+float4 main(pixel_input input) : SV_Target0
+{
+	float4 texel = sprite_texture.Sample(sprite_sampler, input.texcoord) * input.color;
+	// the probe: hard green, alpha kept, so the shape still reads and the colour says whether this ran
+	return float4(texel.r * 0.2, saturate(texel.g * 2.5), texel.b * 0.2, texel.a);
+}
+)hlsl";
+
+	// A pipeline PROBE (hard green, alpha kept): proves HLSL -> bytecode -> SDL_CreateGPUShader ->
+	// SDL_CreateGPURenderState end to end by looking. Not shipped behaviour.
 	inline constexpr std::uint8_t light_probe_dxil[] = {
 		0x44, 0x58, 0x42, 0x43, 0x7d, 0x30, 0xff, 0x68, 0xf6, 0x07, 0xf4, 0x18,
 		0xd4, 0x2e, 0x26, 0xc6, 0x1c, 0x4d, 0xcd, 0x58, 0x01, 0x00, 0x00, 0x00,
@@ -429,87 +406,56 @@ namespace hb::client
 		{shader_format::dxil, light_probe_dxil, sizeof(light_probe_dxil)},
 	};
 
-	// ---- HLSL SOURCE ----------------------------------------------------------------------------------
-	// // DEPTH-AWARE LIGHT. A light must not reach pixels belonging to sprites that sort IN FRONT of it -
-	// // which is the defect the light layer cannot fix on its own: it composites once over a finished frame,
-	// // so a character standing between the camera and a lamp is lit as though lit from the front.
-	// //
-	// // SDL_GPU's HLSL binding convention for a FRAGMENT shader (SDL_CreateGPURenderState):
-	// //   textures  t[n], space2      samplers s[n], space2      uniforms b[n], space3
-	// // SDL's own renderer occupies texture 0 with the sprite being drawn; anything bound through
-	// // SDL_GPURenderStateCreateInfo::sampler_bindings follows it from t1 upward.
-	//
-	// Texture2D<float4> light_texture : register(t0, space2);
-	// SamplerState light_sampler : register(s0, space2);
-	// Texture2D<float4> depth_texture : register(t1, space2);
-	// SamplerState depth_sampler : register(s1, space2);
-	//
-	// // SLOT 1, NOT 0. SDL's own renderer pushes its fragment constants (colour scale, texture type) at
-	// // fragment uniform slot 0 for every draw, so a custom state that also uses 0 reads SDL's constants as its
-	// // own parameters - which silently produced garbage texel coordinates and killed every light it touched.
-	// cbuffer light_params : register(b1, space3)
-	// {
-	// 	float2 depth_texel;  // 1 / depth target size: turns a pixel position into a UV
-	// 	float light_row;     // this light's own tile row, in the stamp's view-relative units
-	// 	float row_softness;  // tile rows the cut ramps over, so an edge is not a hard cliff
-	// };
-	//
-	// struct pixel_input
-	// {
-	// 	float4 position : SV_Position;
-	// 	float4 color : COLOR0;
-	// 	float2 texcoord : TEXCOORD0;
-	// };
-	//
-	// float4 main(pixel_input input) : SV_Target0
-	// {
-	// 	float4 texel = light_texture.Sample(light_sampler, input.texcoord) * input.color;
-	//
-	// 	// The stamp is in SCREEN space, so it is sampled by PIXEL POSITION rather than by this quad's own
-	// 	// texcoord - the glow's uv says where we are on the glow, not where we are in the world.
-	// 	float2 depth_uv = input.position.xy * depth_texel;
-	// 	float4 stamp = depth_texture.Sample(depth_sampler, depth_uv);
-	//
-	// 	// ALPHA IS COVERAGE. Zero means nothing was stamped here, i.e. ground - which always takes the light,
-	// 	// because a floor pool lying in front of its own lamp IS the pool rather than an error to cull.
-	// 	float coverage = stamp.a;
-	// 	if (coverage > 0.0)
-	// 	{
-	// 		// the stamp blends onto a transparent target, so its colour arrives PREMULTIPLIED by coverage
-	// 		//
-	// 		// SIXTEEN BITS, NOT EIGHT: red is the whole tile row, green the FRACTION of a row within it. A
-	// 		// row alone is an integer, so a walking character's depth jumped a whole step at each tile
-	// 		// boundary and the occlusion snapped on and off instead of fading (user report). The fraction is
-	// 		// what makes the comparison continuous, so the ramp below has something to ramp over.
-	// 		float sprite_row = (stamp.r / coverage) * 255.0 + (stamp.g / coverage);
-	// 		// ROW ONLY, deliberately. The world sorts y-major then x, but the x half is a draw-order
-	// 		// tie-break among things at the same depth - treating a neighbour one column over as "in front"
-	// 		// would cut light between sprites standing side by side. That is also why green is free to carry
-	// 		// the fraction instead of the column.
-	// 		float ahead = sprite_row - light_row;
-	// 		// Weighted by coverage so a partial occluder attenuates in proportion: a tree canopy dims the
-	// 		// light it stands in front of instead of punching a lamp-shaped hole out of it.
-	// 		float blocked = saturate(ahead / max(row_softness, 0.001)) * coverage;
-	// 		// RGB ONLY. These draws are additive (dst += src.rgb * src.a), so scaling alpha as well would
-	// 		// square the attenuation.
-	// 		texel.rgb *= (1.0 - blocked);
-	// 	}
-	// 	return texel;
-	// }
-	// ---- END HLSL ------------------------------------------------------------------------------------
+	inline constexpr std::string_view light_depth_hlsl = R"hlsl(
+// DEPTH-AWARE LIGHT: no light on pixels of sprites that sort IN FRONT of it (plans/partial/lighting-rework-design.md
+// sect. 1c, depth stamp encoding). Bindings as light_probe_hlsl: t/s in space2, b in space3.
+Texture2D<float4> light_texture : register(t0, space2);
+SamplerState light_sampler : register(s0, space2);
+Texture2D<float4> depth_texture : register(t1, space2);
+SamplerState depth_sampler : register(s1, space2);
 
-	// The DEPTH-AWARE light shader: it multiplies a light's own draw down wherever the depth stamp says
-	// a sprite in FRONT of that light occupies the pixel. See the source above for the rules.
-	//
-	// REGENERATE. DXIL, from the Windows SDK:
-	//   dxc -T ps_6_0 -E main -Fo out.dxil in.hlsl
-	// SPIR-V, from the VULKAN SDK's dxc (the Windows SDK build has no SPIR-V codegen). The flags are
-	// SDL_shadercross's own, and they matter: without them the bindings SDL_GPU expects are not what
-	// comes out. Verify with spirv-dis - fragment textures must land in DESCRIPTOR SET 2 (each sampler
-	// sharing its texture's binding, which is the combined-image-sampler form SDL binds) and uniform
-	// buffers in SET 3.
-	//   dxc -T ps_6_0 -E main -spirv -fspv-flatten-resource-arrays -fspv-preserve-bindings \
-	//       -fspv-preserve-interface -Fo out.spv in.hlsl
+// SLOT 1, NOT 0: SDL pushes its own fragment constants at slot 0 (plans/partial/lighting-rework.md, SDL gotchas)
+cbuffer light_params : register(b1, space3)
+{
+	float2 depth_texel;  // 1 / depth target size: turns a pixel position into a UV
+	float light_row;     // this light's own tile row, in the stamp's view-relative units
+	float row_softness;  // tile rows the cut ramps over, so an edge is not a hard cliff
+};
+
+struct pixel_input
+{
+	float4 position : SV_Position;
+	float4 color : COLOR0;
+	float2 texcoord : TEXCOORD0;
+};
+
+float4 main(pixel_input input) : SV_Target0
+{
+	float4 texel = light_texture.Sample(light_sampler, input.texcoord) * input.color;
+
+	// the stamp is SCREEN space: sampled by pixel position, not by this glow quad's own texcoord
+	float2 depth_uv = input.position.xy * depth_texel;
+	float4 stamp = depth_texture.Sample(depth_sampler, depth_uv);
+
+	// alpha is coverage: zero is ground, which always takes the light (a pool in front of its lamp IS the pool)
+	float coverage = stamp.a;
+	if (coverage > 0.0)
+	{
+		// premultiplied by coverage; red is the whole tile row, green the fraction within it (smooth, not snapping)
+		float sprite_row = (stamp.r / coverage) * 255.0 + (stamp.g / coverage);
+		// row only: the x half of the sort is a tie-break, so side-by-side sprites never cut each other's light
+		float ahead = sprite_row - light_row;
+		// weighted by coverage, so a partial occluder (a canopy) dims the light rather than punching a hole
+		float blocked = saturate(ahead / max(row_softness, 0.001)) * coverage;
+		// RGB only: these draws are additive, so scaling alpha too would square the attenuation
+		texel.rgb *= (1.0 - blocked);
+	}
+	return texel;
+}
+)hlsl";
+
+	// The DEPTH-AWARE light shader: a light's draw is multiplied down wherever the depth stamp says a sprite in
+	// FRONT of it holds the pixel. Build: dxil_build_command / spirv_build_command above.
 	inline constexpr std::uint8_t light_depth_spirv[] = {
 		0x03, 0x02, 0x23, 0x07, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x0e, 0x00,
 		0x50, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x11, 0x00, 0x02, 0x00,
@@ -1125,9 +1071,8 @@ namespace hb::client
 		0x55, 0xf0, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00,
 	};
 
-	// SPIR-V FIRST: it is the format of the backend this client prefers, and only one row can ever match
-	// a given device anyway. The DXIL row is kept because the table is the whole point - a backend with
-	// no matching blob degrades to "shaders unavailable" rather than failing.
+	// SPIR-V first, the preferred backend's format (one row matches a device); a device with no matching row
+	// degrades to "shaders unavailable" rather than failing.
 	inline constexpr shader_blob light_depth_blobs[] = {
 		{shader_format::spirv, light_depth_spirv, sizeof(light_depth_spirv)},
 		{shader_format::dxil, light_depth_dxil, sizeof(light_depth_dxil)},

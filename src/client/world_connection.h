@@ -22,9 +22,8 @@
 namespace hb::client
 {
 
-	// The persistent world-server connection: open for the whole in-world session (unlike the one-shot
-	// server_request), closed by leaving the world. A network thread owns the socket and does every read and
-	// write the moment the socket or the game has something; the game thread only hands messages over.
+	// The world-server connection for the whole in-world session (unlike the one-shot server_request): a network
+	// thread owns the socket and does every read and write; the game thread only hands messages over.
 	class world_connection
 	{
 	public:

@@ -96,8 +96,7 @@ namespace hb::client
 		void preload_lights(renderer& target, asset_archives& archives);
 
 		// --- live instances ------------------------------------------------------------------------------
-		// A looping preview of `id` at a world point. override_blend forces a blend for this cast; nullopt
-		// uses the effect's own. No-op for an unknown id.
+		// A looping preview of `id` at a world point (override_blend nullopt = the effect's own; unknown id no-ops).
 		void spawn(std::string_view id, double world_x, double world_y, std::optional<blend_mode> override_blend,
 		           renderer& target, asset_archives& archives);
 		// Play an effect ONCE, then retire. total_seconds > 0 paces the whole animation to fill that long;

@@ -14,6 +14,7 @@
 - Losing the connection now dims the game behind a centred "Connection Lost" message with an OK button, instead of a gray screen with the message in the corner.
 - Entering the world is much faster: the map, its minimap and your character's interface are prepared in the background while you log in, and revisiting a map is almost instant.
 - Long music and ambient sounds no longer freeze the game for a moment when they first play.
+- While talking to a shopkeeper, "(back)" now takes you all the way back to Talk, Shop and Leave, so you no longer have to walk away and click them again to reach the shop.
 - Logging in to the world no longer waits on the login server's internal clock, shaving a noticeable pause off every entry.
 
 **Changed**

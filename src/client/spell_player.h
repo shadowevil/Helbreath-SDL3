@@ -27,17 +27,15 @@ namespace hb::client
 
 	class asset_archives;
 
-	// The client-side magic layer: data-driven spells (data/spells.json) composing the baked effects into
-	// projectiles, impacts and bolts. The client owns how a spell looks; the server owns what it does
-	// (schema: .claude/design/effects/schema.md).
+	// Data-driven spells (data/spells.json) composing baked effects into projectiles, impacts and bolts: the
+	// client owns how a spell looks, the server what it does (.claude/design/effects/schema.md).
 	class spell_player
 	{
 	public:
 		explicit spell_player(effect_player& effects) : m_effects(effects) {}
 
 		// --- sound: hooks, so the spell layer decides WHEN and the screen owns the mixer -----------------
-		// An empty id is a no-op and an unset hook is silence. A LOOP (a ground field's crackle,
-		// .claude/design/plans/spells.md 4.82) hands back the mixer's own voice handle.
+		// Empty id = no-op, unset hook = silence; a LOOP (a field's crackle, plans/spells.md 4.82) returns a voice.
 		using sound_loop = std::uint32_t;
 		static constexpr sound_loop no_sound_loop = 0;
 		// What a one-shot does at its voice cap (mirrors sound_manager's voice_cap_policy). An IMPACT restarts
@@ -58,8 +56,7 @@ namespace hb::client
 		void set_sound_hooks(sound_hooks hooks) { m_sound_hooks = std::move(hooks); }
 
 		// --- the catalogue -------------------------------------------------------------------------------
-		// A spell's display_id and nothing else: its NAME is server content resolved through the content
-		// cache by this id (spells.md 4.2), so an un-localized book reads the raw id.
+		// A spell's display_id only: the NAME is server content resolved through the cache (spells.md 4.2).
 		struct spell_entry
 		{
 			std::string id;
@@ -78,26 +75,20 @@ namespace hb::client
 		[[nodiscard]] bool has_end_burst(std::string_view spell_id) const;
 
 		// --- casting -------------------------------------------------------------------------------------
-		// A LOCAL cast from ground point `from` toward `to`, facing `dir`. launch_height lifts a bolt off the
-		// ground at the origin, tapering to the target, without changing its depth.
+		// A LOCAL cast from `from` toward `to`, facing `dir`; launch_height lifts a bolt at the origin, tapering.
 		void cast(std::string_view spell_id, hb::shared::game::direction dir, double from_x, double from_y,
 		          double to_x, double to_y, double launch_height);
-		// When each beat of a server-resolved cast LANDS, one for one with `offsets_ms`. A travelling spell
-		// keeps the wire's arrivals exactly (spells.md 4.44); one that appears at its tile is compressed
-		// (scale only, never shift) into its authored volley span and dithered by one jitter step.
+		// When each beat of a server-resolved cast LANDS, one per `offsets_ms`: travelling spells keep the wire's
+		// arrivals, appearing ones are scaled into the authored volley span and dithered (spells.md 4.44).
 		[[nodiscard]] std::vector<double> beat_delays(std::string_view spell_id,
 		                                              const std::vector<int>& offsets_ms) const;
-		// ONE beat of a server-resolved cast: one authored shot landing on the tile at (to_x, to_y)
-		// `delay_seconds` from now (an ARRIVAL). The server owns the footprint, so the spell's count/spread
-		// and every layer's tile-space emitter (`along_path`, `tiles`) are suppressed; what places art WITHIN
-		// the tile survives (schema.md 6). `variant` is the beat's look; `play_launch_sound` marks the first
-		// beat; `cast_id` folds that cast's coincident impact sounds.
+		// ONE server-resolved beat: one shot ARRIVING at (to_x, to_y) in `delay_seconds`, tile-space emitters
+		// suppressed (the server owns the footprint, schema.md 6); `cast_id` folds coincident impact sounds.
 		void cast_beat(std::string_view spell_id, hb::shared::game::direction dir, double from_x, double from_y,
 		               double to_x, double to_y, double launch_height, double delay_seconds, int variant,
 		               bool play_launch_sound, std::uint32_t cast_id);
-		// A resolve of EXACTLY ONE BEAT plays the full AUTHORED VOLLEY around it: one beat means "the art is
-		// the whole picture" (user, 2026-09-06). cast()'s footprint on cast_beat()'s clock. block_*_tiles
-		// size it to the server's damage footprint (spells.md 4.33); 0 keeps the authored spread.
+		// A one-beat resolve plays the full AUTHORED VOLLEY: cast()'s footprint on cast_beat()'s clock, sized by
+		// block_*_tiles to the server's damage footprint (0 = authored spread; spells.md 4.33).
 		void cast_volley_beat(std::string_view spell_id, hb::shared::game::direction dir, double from_x,
 		                      double from_y, double to_x, double to_y, double launch_height,
 		                      double delay_seconds, int variant, bool play_launch_sound,
@@ -113,11 +104,8 @@ namespace hb::client
 		// return to the menu leaves no crackle playing.
 		void clear();
 
-		// --- persistent ground fields (.claude/design/plans/ground_fields.md 8) --------------------------
-		// A server-owned cell: ONE message is ONE tile, one instance per impact layer; the layer's own tile
-		// pattern is not replayed (spells.md 4.33). `age_ms` 0 plays the opening stage, else it joins the
-		// repeating stage mid-loop; `remaining_ms` is a clamped DISPLAY HINT (staged.md 10). A cell on a tile
-		// already burning that effect ADOPTS it (staged.md 10a); a duplicate cell id is ignored.
+		// --- persistent ground fields (plans/ground_fields.md 8; effects/staged.md 10, 10a) ------------
+		// One server cell = one tile (age_ms 0 opens, else joins mid-loop); a burning tile ADOPTS, a dup id is ignored.
 		void place_field_cell(std::uint32_t cell_id, std::uint32_t field_id, std::string_view spell_id,
 		                      double world_x, double world_y, std::uint32_t age_ms,
 		                      std::uint32_t remaining_ms);
@@ -170,6 +158,8 @@ namespace hb::client
 		// pass for an empty mask. May say true on a frame the draw skips; never false on one it draws.
 		[[nodiscard]] bool world_sprite_casts_shadow(std::size_t index) const;
 
+		static constexpr std::size_t json_pair_size = 2; // an authored [x, y] / [a, b] step or offset
+
 	private:
 		// --- constants -----------------------------------------------------------------------------------
 		static constexpr std::string_view manifest_path = "data/spells.json";
@@ -203,6 +193,8 @@ namespace hb::client
 
 		// Bolt shape and phases.
 		static constexpr int max_bolt_forks = 6;
+		static constexpr std::size_t bolt_path_endpoints = 2; // a channel's start and end: the least a segment needs
+		static constexpr std::size_t min_fork_path_points = bolt_path_endpoints + 1; // a fork roots at an interior point
 		static constexpr double fork_alpha = 0.6;         // branches are dimmer than the main channel
 		static constexpr double fork_reach = 0.45;        // how far down the remaining drop a branch gets
 		static constexpr double fork_spread = 60.0;       // px a branch may wander sideways from straight down
@@ -244,8 +236,7 @@ namespace hb::client
 		static constexpr std::uint64_t local_cast_key_base = std::uint64_t{1} << 32;
 
 		// --- authored data -------------------------------------------------------------------------------
-		// A random spread of an emitter's spawn points, as a FRACTION of the effect's own sprite radius.
-		// Elliptical (2:1) so it lands ACROSS the isometric ground.
+		// A random 2:1 elliptical spread of spawn points, as a FRACTION of the effect's own sprite radius.
 		struct scatter_spec
 		{
 			bool enabled = false;
@@ -357,16 +348,14 @@ namespace hb::client
 			jitter_spec jitter; // per-instance start delay; shifts the WHOLE instance (projectile + impact)
 		};
 
-		// How a cast picks among a group's layers:
-		//   all - every layer together; single - the first; order - round-robin across casts;
-		//   random - an independent pick per shot; random_cast - one random pick for the whole cast
+		// How a cast picks among a group's layers
 		enum class layer_mode
 		{
-			all,
-			single,
-			order,
-			random,
-			random_cast,
+			all,         // every layer together
+			single,      // the first
+			order,       // round-robin across casts
+			random,      // an independent pick per shot
+			random_cast, // one random pick for the whole cast
 		};
 
 		// One resolved step of a layer's playback: an absolute frame window and how long it runs. A repeating
@@ -395,8 +384,7 @@ namespace hb::client
 			std::optional<color> tint;                      // sprite colour-mod override (nullopt = the effect's own)
 			double spawn_height = 0.0;                       // px the effect is lifted off the ground (0 = on it).
 			                                                // A projectile layer >0 overrides the cast launch height.
-			// Seconds to fall from spawn_height under constant acceleration, on its own clock (staged.md 10f).
-			// 0 = a projectile's lift tapers across its flight and an impact holds it.
+			// Seconds to fall from spawn_height, accelerating, on its own clock (0 = no fall; staged.md 10f).
 			double fall_seconds = 0.0;
 			// How long the LAST frame is held once the window has played ("hold_last_ms") - Earthworm Strike's
 			// closed mouth (user, 2026-09-08). Per layer, so the rest of the burst does not outstay it.
@@ -439,8 +427,7 @@ namespace hb::client
 		};
 
 		// --- live state ----------------------------------------------------------------------------------
-		// One LIVE effect instance - the flat unit the world pass draws. A projectile retires on arrival; an
-		// impact waits out its start_delay, then plays its window once.
+		// One LIVE instance the world pass draws: a projectile retires on arrival, an impact plays its window once.
 		struct live_fx
 		{
 			const effect_layer* layer = nullptr; // config (stable; into m_defs)
@@ -508,8 +495,7 @@ namespace hb::client
 		};
 
 		// --- playback: the ONE description every consumer reads (staged.md 10) ---------------------------
-		// The layer's total on-screen time. `hold_override` (negative = authored) is explicit at every call
-		// so no consumer can answer differently.
+		// The layer's total on-screen time; `hold_override` (negative = authored) is explicit at every call.
 		[[nodiscard]] double layer_total_seconds(const effect_layer& layer, double hold_override) const;
 		// The absolute sheet frame at `life`, or nullopt once finished.
 		[[nodiscard]] std::optional<int> layer_frame_at(const effect_layer& layer, double life,
@@ -536,8 +522,7 @@ namespace hb::client
 		[[nodiscard]] static double round_up_to_cycles(double seconds, double cycle);
 
 		// --- one per tile (staged.md 10a) ----------------------------------------------------------------
-		// The live instance of `layer`'s EFFECT on that tile, or nullptr - matched on the effect, so a Fire
-		// Wall across a Fire Pillar finds it.
+		// The live instance of `layer`'s EFFECT on that tile, or nullptr (by effect: a Fire Wall finds a Fire Pillar).
 		[[nodiscard]] live_fx* find_tile_instance(const effect_layer& layer, double world_x, double world_y);
 		// If this effect already burns on that tile, hand it to THIS layer and report true (spawn nothing).
 		[[nodiscard]] bool refresh_tile_instance(const effect_layer& layer, int layer_order, double world_x,
@@ -551,8 +536,7 @@ namespace hb::client
 		}
 
 		// --- placement -----------------------------------------------------------------------------------
-		// One [a, b] whole-tile step as ground pixels: as-is in world space, `a` forward + `b` right in facing
-		// space. Shared by the emitter pattern and the volley spread.
+		// One [a, b] tile step as ground pixels (world space as-is; facing space `a` forward, `b` right).
 		static void tile_step_offset(const std::pair<int, int>& step, hb::shared::game::direction dir,
 		                             bool facing_space, double& off_x, double& off_y);
 		// An area-uniform random point in a 2:1 elliptical ground ring; radii in PIXELS (inner 0 = a disk).
@@ -577,9 +561,8 @@ namespace hb::client
 		{
 			return layer.position.along_path || !layer.position.tiles.empty();
 		}
-		// Instances a layer's emitter lays: one per anchor, or per tile of a pattern, unless `count` says
-		// otherwise; capped. With server_owns_footprint a footprint layer's count goes with its pattern. The
-		// spawn path and the cast lock share it so they cannot drift.
+		// Instances a layer's emitter lays (per anchor or pattern tile unless `count` says otherwise, capped);
+		// the spawn path and the cast lock share it. server_owns_footprint drops a footprint layer's count.
 		[[nodiscard]] static int layer_instance_count(const effect_layer& layer,
 		                                              bool server_owns_footprint = false);
 		// The longest the cast streams: the volley jitter span plus the widest reachable emitter span.
@@ -589,26 +572,21 @@ namespace hb::client
 		[[nodiscard]] static std::vector<const effect_layer*> all_layers(const layer_group& group);
 
 		// --- composing a cast ----------------------------------------------------------------------------
-		// The authored volley: `count` shots over the spread, each through spawn_shot. The one implementation
-		// behind cast() and cast_volley_beat(), so the dev Magic page stays the oracle (spells.md 4.33a).
+		// The authored volley (`count` shots through spawn_shot), shared by cast() and cast_volley_beat() (spells.md 4.33a).
 		void play_volley(const spell_def& def, const std::string& journal_id, std::string_view spell_id,
 		                 hb::shared::game::direction dir, double from_x, double from_y, double to_x,
 		                 double to_y, double launch_height, double base_delay, int variant,
 		                 bool delay_is_arrival, bool play_launch_sound, double block_width_tiles,
 		                 double block_height_tiles, std::uint64_t cast_key);
-		// Lay ONE shot: its projectile layers, then the impacts they cause, with all the timing between. Used
-		// by every cast path so none can drift below the aim. `delay` is a launch stagger, or an ARRIVAL when
-		// delay_is_arrival (the flight is then fitted to it, spells.md 4.44); server_owns_footprint (cast_beat
-		// only) suppresses the layers' tile patterns.
+		// Lay ONE shot (projectiles, then their impacts) for every cast path. `delay` is a launch stagger, or an
+		// ARRIVAL the flight is fitted to (spells.md 4.44); server_owns_footprint drops tile patterns.
 		void spawn_shot(const spell_def& def, int shot_index, hb::shared::game::direction dir, double from_x,
 		                double from_y, double shot_to_x, double shot_to_y, bool reaim, double delay,
 		                double launch_height, int proj_pick, int impact_pick, std::string_view impact_sound,
 		                std::string_view launch_sound, std::uint64_t cast_key, bool delay_is_arrival = false,
 		                bool server_owns_footprint = false);
-		// Spawn one layer's emitter instances into m_live. `flight` is a projectile's travel (0 for an
-		// impact); sound_on_first goes on the first instance only. server_owns_footprint suppresses the
-		// tile-space placement (Earth Shock Wave: 200 sprites for 20 beats, user 2026-09-08) and keeps the
-		// look - offsets, scatter, jitter, a cluster count (spells.md 4.33).
+		// Spawn one layer's instances into m_live (`flight` 0 = impact). server_owns_footprint drops tile-space
+		// placement but keeps offsets, scatter, jitter and a cluster count (spells.md 4.33).
 		void spawn_layer_instances(const effect_layer& layer, int layer_order, bool is_projectile,
 		                           hb::shared::game::direction dir,
 		                           double from_x, double from_y, double to_x, double to_y, double flight,

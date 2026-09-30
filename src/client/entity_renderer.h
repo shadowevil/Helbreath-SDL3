@@ -63,9 +63,8 @@ namespace hb::client
 			static_cast<void>(alpha);
 		}
 
-		// --- worn equipment ---
-		// The worn gear OVER the body, at the body's (action, frame), in slot layer order. `facing` (0-7) decides
-		// what hides behind the body instead; `alpha` fades the set with a corpse. The base no-ops.
+		// --- worn equipment: the gear OVER the body at its (action, frame), in slot layer order ---
+		// `facing` (0-7) decides what hides behind the body instead; `alpha` fades a corpse's set. Base no-ops.
 		virtual void draw_equipment(const hb::shared::game::appearance& look, std::span<const equipped_visual> worn,
 		                            std::uint8_t action, std::size_t frame, int x, int y, std::uint8_t facing,
 		                            std::uint8_t alpha)
@@ -97,8 +96,7 @@ namespace hb::client
 		}
 
 		// --- shadow and footprint ---
-		// The projected shadow at the foot anchor, BEFORE the body, along the caller's projection. A no-op when
-		// the mode is off or the projection strength is zero.
+		// The projected shadow at the foot anchor, BEFORE the body (no-op when off or at zero strength).
 		virtual void draw_shadow(const hb::shared::game::entity& subject, int x, int y, shadow_mode mode,
 		                         const shadow_projection& projection) = 0;
 
@@ -108,9 +106,8 @@ namespace hb::client
 		                             std::span<const equipped_visual> worn, int x, int y, const color& tint,
 		                             tint_blend blend) = 0;
 
-		// --- the self-composite draws (status_overlays.h, status_tint_model::self_composite) ---
-		// Each REPLACES its counterpart, re-drawing every layer ADDITIVELY in its own art right after it, so the
-		// draw order occludes. `alpha` fades the opaque half only (spells.md 4.50 item 20).
+		// --- the self-composite draws (status_tint_model::self_composite; spells.md 4.50 item 20) ---
+		// Each REPLACES its counterpart, re-drawing each layer ADDITIVELY right after it; `alpha` fades the opaque half.
 		virtual void draw_self_composite(const hb::shared::game::entity& subject, int x, int y,
 		                                 std::uint8_t alpha, const color& modulate) = 0;
 
@@ -134,8 +131,7 @@ namespace hb::client
 		}
 
 		// --- setup ---
-		// Feeds a streamed entity its art's real per-action frame counts (call once after constructing it).
-		// The base no-ops; creature_renderer reads the loaded pak.
+		// Feeds a new streamed entity its art's per-action frame counts (creature_renderer reads the pak).
 		virtual void configure_entity(hb::shared::game::entity& subject)
 		{
 			static_cast<void>(subject);

@@ -2588,9 +2588,8 @@ namespace hb::client
 		// shop's capability flags and every action routes back over the wire.
 		m_dialogs.register_dialog(dialog_id::shop, [this]() { return make_shop_dialog(); });
 		m_dialogs.register_dialog(dialog_id::spell_book, [this]() { return make_spell_book_dialog(); });
-		// effects.hba -> the spell list + playback; a failure empties the catalogue, so it is reported.
-		// The effect catalogue and lightmaps are loaded on the loading screen, never at map entry (user ruling).
-		// data/spells.json (inside effects.hba) -> the Magic tab + casting; parsed once per session
+		// data/spells.json (effects.hba) -> casting, parsed once per session; a failure empties the catalogue and
+		// is reported. Effects and lightmaps load on the loading screen, never at map entry (user ruling).
 		m_spells.load(m_context.archives, m_context.world.spells);
 		m_spells.preload(m_context.target, m_context.archives); // load the effects the spells compose, up front
 		// data/statuses.json (the same archive): the colour each status casts over the entity carrying it.

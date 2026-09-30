@@ -165,8 +165,11 @@ is lit as though lit from the front. Keep per-pixel; add depth.
 **The renderer moved to the `gpu` backend** to make that possible: it is the only one publishing an
 SDL_GPUDevice, so the only one that can take a fragment shader (`SDL_GPURenderState`). Probed and logged
 at startup - it supports render targets and all three custom blend modes, exactly as D3D11 did, and adds
-shaders. Device is D3D12, accepting DXIL and DXBC; `dxc` in the Windows SDK compiles HLSL to both DXIL and
-SPIR-V, so the toolchain needs nothing vendored. `HB_RENDER_DRIVER` overrides the choice for a trial.
+shaders. Device is D3D12, accepting DXIL and DXBC; `HB_RENDER_DRIVER` overrides the choice for a trial.
+*Corrected 2026-09-30 (HB-0213): the Windows SDK's `dxc` compiles DXIL ONLY - it has no SPIR-V codegen, which
+needs the Vulkan SDK's build - and the default backend is now Vulkan, not D3D12 (`lighting-rework.md`, "THE
+BACKEND MOVED TO VULKAN"). The build commands and the blob table are `renderer-contract.md`, "Compiled shaders
+live in code".*
 
 ## 1c. GROUND LIGHT IS TWO TIERS, AND DEPTH IS A STAMP NOT A REORDER (2026-07-29)
 
@@ -203,7 +206,8 @@ sprites masks nothing - making order actually occlude would mean compositing inc
 passes instead of one. The shader route needs no access to the list:
 1. **Stamp a depth target.** Each pixel holds the sort row of whatever is drawn there; the ground seeds it,
    sprites overwrite. Encode `(tile_y, tile_x)` relative to the view origin into one comparable scalar
-   across two channels - the sort is y-major then x, exactly the rule the user stated.
+   across two channels - the sort is y-major then x, exactly the rule the user stated. *(As built this is NOT
+   `(tile_y, tile_x)`: the two channels are the row and the fraction of a row - see "as built" below.)*
 2. **Compare in each light's fragment shader.** Every pool is already its own draw and the emitter already
    carries its depth, so the shader drops pixels whose depth is in front. One compare, no per-light uniform
    explosion.
@@ -218,6 +222,26 @@ needs the upright footprint.
 Open, and the thing most likely to look wrong first: what a PARTIALLY occluding sprite does. A tree canopy
 between the camera and a lamp is not a wall, and hard-cutting the glow at its silhouette will read as a
 lamp-shaped hole in the light.
+
+**The depth compare, as built** (filed 2026-09-30, w3c4, from the comments cut from `light_shaders.h`; the HLSL
+there, `light_depth_hlsl`, is the source of truth and `renderer-contract.md` has the renderer side):
+- **The stamp is 16-bit: red = the whole tile row (biased against the view origin), green = the FRACTION of a row**
+  (`in_game_screen::depth_tint_for`), not the column. A row alone is an integer, so a walking character's depth
+  jumped a whole step at each tile boundary and the occlusion snapped on and off instead of fading (user report);
+  the fraction makes the compare continuous, so the softness ramp has something to ramp over.
+- **Row only, deliberately.** The world sorts y-major then x, but the x half is a draw-order tie-break among things
+  at the same depth: treating a neighbour one column over as "in front" would cut light between sprites standing
+  side by side. It is also why green is free to carry the fraction instead of the column.
+- **Alpha is coverage and the colour arrives premultiplied by it**, because the stamp blends onto a transparent
+  target; the shader divides red and green back out. Zero coverage means nothing was stamped, i.e. ground, which
+  always takes the light.
+- **The stamp is sampled by PIXEL POSITION** (`position.xy * depth_texel`), not by the glow quad's texcoord: it is in
+  screen space, and the glow's uv says where we are on the glow, not where we are in the world.
+- **A partial occluder attenuates in proportion, which answers the paragraph above:** the blocked share is
+  `saturate((sprite_row - light_row) / row_softness) * coverage`, so a tree canopy dims the light it stands in
+  front of instead of punching a lamp-shaped hole out of it.
+- **The attenuation scales RGB only.** These draws are additive (`dst += src.rgb * src.a`), so scaling alpha as
+  well would square the attenuation.
 
 **`light_field` is now vestigial.** Section 1b's correction removed its purpose - per-sprite sampling would
 make lighting coarser than the per-pixel it already has - and its only caller is the debug read-out. It was
@@ -789,8 +813,8 @@ the authored intensity, the cast's fade and the flicker, and by nothing else.
 
 Everything above is computed once, at load.
 
-**Correction (2026-07-27):** "the loading screen absorbs it" is not true of the current code. Effect art
-loads in `in_game_screen`'s CONSTRUCTOR, i.e. per world entry, which already re-decodes about 21 MB of
+**Correction (2026-07-27; since BUILT, see 10a):** "the loading screen absorbs it" was not true of the code
+that day. Effect art loaded in `in_game_screen`'s CONSTRUCTOR, i.e. per world entry, which already re-decodes about 21 MB of
 sheet RGBA every time you enter from character select. The mask bake lands in that same blocking window
 and an explicit preload loop forces every mask effect through it there, so nothing bakes mid-cast. Moving
 effect art onto a real loading stage is a four-file refactor (`in_game_screen`, `spell_player`, `screen.h`,
@@ -1269,10 +1293,15 @@ them depends on the map or the session.
 Expected payoff is not just tidiness - it should visibly shorten character-select to in-world, which today
 carries the whole effect decode plus the mask bake in a frozen frame.
 
-DEFERRED by the user until the lighting system is complete, so that the bake's cost is settled before the
-work moves it. Recorded here so it is not lost: it wants effect art hoisting to `helbreath_game` and a
-real loading stage, which is a refactor across roughly four files and touches the loading screen's
-progress reporting.
+DEFERRED by the user until the lighting system was complete, so that the bake's cost is settled before the
+work moves it. It wanted effect art hoisting to `helbreath_game` and a real loading stage, a refactor across
+roughly four files that touches the loading screen's progress reporting.
+
+**BUILT (checked against the code 2026-09-30, w3c4):** `helbreath_game.cpp`'s `loading.step_effects` stage runs
+`effect_player::load` and `preload_lights` under the progress bar, so neither the catalogue nor the lightmap bake
+runs on map entry or at a first cast. What `in_game_screen`'s constructor still does is the spell layer's own
+`spells.json` parse and `spell_player::preload`, which loads the effect sheets those spells compose (not
+re-measured here, so whether that is worth hoisting too is open). The rule is also recorded in `decisions/client-architecture.md` (the loading screen).
 
 ## 10b. A derived light must BLEED past its own shape (user 2026-07-28)
 

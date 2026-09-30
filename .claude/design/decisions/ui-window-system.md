@@ -49,8 +49,10 @@ mapped into a specific window and would double-transform. The inventory is both 
 same-bag drop self-guards to a local reposition; an equip-slot drop unequips); the Character window is a drag
 source on its equip slots AND the doll figure (a press arms, a small move promotes; the bag's `accept_drop`
 issues the unequip via the existing `unequip_request` - no new protocol). A modal appearing mid-drag cancels
-cleanly. The world ground-drop is a deliberate FUTURE seam: `in_game_screen::drop_item_on_player_tile` is the
-sole edit site for adding the `drop_item_request{guid}` protocol + server handler later.
+cleanly. The world ground-drop is BUILT (checked against the code 2026-09-30, w3c4): the broker's world-drop seam is
+`in_game_screen::drop_item_on_player_tile`, which refuses while dead, over a window or offline, runs the drop-warning
+and quantity-picker chain (`in-game-screen.md`), and sends `drop_item_request` (`perform_drop`); the broker and the
+dialogs never knew about the ground protocol - only that handler does.
 
 ## rationale filed from code (2026-09-28)
 

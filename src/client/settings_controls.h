@@ -30,16 +30,8 @@ namespace hb::client
 		[[nodiscard]] bool has_control() const { return tog != nullptr || drop != nullptr || sld != nullptr; }
 	};
 
-	// The CONTROLS for every setting the catalog declares, owned in one place instead of as a member per
-	// setting on each Settings surface.
-	//
-	// Both surfaces used to carry the same thirty-odd control members, the same forty-case switch to find
-	// the one a row meant, and the same fifty-odd constructor lines seeding them - three hand-maintained
-	// lists per surface for one table. The bank builds a control per row, seeds it through the row's own
-	// read(), and hands it back by id; a surface keeps only its LAYOUT, which is genuinely its own.
-	//
-	// The Sound rows are not here: they are generated per channel rather than declared (see
-	// settings_catalog.h), so each surface still owns those controls directly.
+	// The CONTROLS for every catalog setting, one per row seeded through its read() and handed back by id; a
+	// surface keeps only its layout and its per-channel Sound rows (decisions/ui-window-system.md).
 	class settings_control_bank
 	{
 	public:
@@ -47,9 +39,8 @@ namespace hb::client
 		// from `values` - options first, then the value the row's read() resolves.
 		void build(const settings_catalog::settings_bundle& values);
 
-		// The rows of one category, in catalog order, each paired with its control. Info rows are included
-		// with no control (a surface draws them as read-outs); a row whose control kind produced no widget
-		// is logged once and skipped, so a declared-but-unbound setting is visible rather than missing.
+		// One category's rows in catalog order with their controls (info rows have none); a row whose control
+		// kind produced no widget is logged once and skipped.
 		[[nodiscard]] std::vector<bound_setting> rows_of(settings_catalog::category which) const;
 
 		// The row for one id, for the few places a surface must address a specific setting (the display
@@ -75,26 +66,17 @@ namespace hb::client
 
 	// The control's current value in the catalog's shape (what a change writes back).
 	[[nodiscard]] settings_catalog::setting_value control_value(const bound_setting& row);
-	// config -> control, through the row's read(). A read with no value (a stored resolution the display no
-	// longer lists) leaves the control alone.
+	// config -> control, through the row's read(); a read with no value leaves the control alone.
 	void load_control(const bound_setting& row, const settings_catalog::settings_bundle& values);
-	// control -> config, through the row's write(). The write is a plain field assignment; the side effects
-	// are the row's on_change flags, which the caller runs through run_applies.
+	// control -> config, through the row's write(); its side effects are on_change flags for run_applies.
 	void store_control(const bound_setting& row, settings_catalog::settings_bundle& values);
 
-	// Performs the side effects a row declares, in ONE fixed order: make the change real (window, fonts,
-	// renderer, mixer), then remember it (the per-section saves). Callbacks a context does not carry are
-	// skipped, exactly as the hand-written apply helpers did.
+	// A row's declared side effects in ONE order: make it real (window, fonts, renderer, mixer), then save;
+	// callbacks the context does not carry are skipped (decisions/ui-window-system.md).
 	void run_applies(screen_context& ctx, settings_catalog::apply_flags flags);
 
-	// --- the section heading bands ---------------------------------------------------------------------
-	// A section heading is a LEVEL ABOVE its rows, so it is set apart three ways rather than just spaced:
-	// its own band, a rule under it across the content, and its rows indented beneath it.
-	//
-	// The two surfaces size that band DIFFERENTLY today - the in-game window's is tighter than the
-	// full-screen page's - and nobody knows whether the drift was deliberate. Identical output beats
-	// consistent code, so the walk below takes the band as a PARAMETER and each surface keeps exactly the
-	// numbers it uses now; unifying them is a separate decision.
+	// --- the section heading bands (its own band, a rule, indented rows) -------------------------------
+	// Each surface passes its own metrics: the two sizes differ today and unifying them is a separate decision.
 	struct section_metrics
 	{
 		int heading_h = 0; // band the heading text + its rule occupy
@@ -103,20 +85,13 @@ namespace hb::client
 		int indent = 0;    // how far a section's rows sit in from its heading
 	};
 
-	// The one part of the band both surfaces already agree on. A heading is drawn in the PALE parchment ink
-	// and its rows in gold: two different hues, not two weights of the same one, so the grouping reads at a
-	// glance instead of on inspection.
+	// The part both surfaces agree on: a heading in PALE parchment ink over gold rows, two hues so it reads.
 	inline constexpr color section_heading_color = ui_colors::panel_body;
 	inline constexpr color section_rule_color{86, 74, 58, 200}; // a dim warm rule, the heading's underline
 	inline constexpr int section_rule_thickness = 1;
 
-	// The walk both Settings surfaces lay a category's rows out with: a plain stack, with a heading band
-	// inserted wherever the section changes.
-	//
-	// It is shared because each surface ran this accumulation THREE times - once to measure the scroll
-	// extent, once to position the controls, once to draw them - and all three must agree to the pixel, or a
-	// row lands outside the extent that reserved it and becomes unreachable. That was six hand-kept copies
-	// of one loop; this is the loop, once.
+	// The row stack both Settings surfaces lay out, a heading band wherever the section changes; measure,
+	// position and draw all run this one walk so they agree to the pixel.
 	class section_band_walk
 	{
 	public:
@@ -156,15 +131,12 @@ namespace hb::client
 	// after a different pause on each surface would read as a bug rather than as a delay.
 	inline constexpr double hint_dwell_seconds = 0.45;
 
-	// The dwell clock behind a row's hover hint: a hint shows only once the cursor has RESTED on the same
-	// label, so hints do not strobe as the mouse crosses a page. Both surfaces carried the same three
-	// members and the same ten lines of timing; this is them, once.
+	// The dwell clock behind a row's hover hint: it shows only once the cursor has RESTED on one label, so
+	// hints do not strobe as the mouse crosses a page.
 	class hover_dwell
 	{
 	public:
-		// The hint the cursor is over THIS pass (empty = none). Each surface resolves it where it knows the
-		// cursor in its own space - during layout on the front-end page, during render inside the in-game
-		// window - so this only records it.
+		// The hint the cursor is over THIS pass (empty = none), resolved by each surface in its own space.
 		void set_candidate(std::string_view hint) { m_candidate = hint; }
 		[[nodiscard]] std::string_view candidate() const { return m_candidate; }
 
@@ -180,9 +152,8 @@ namespace hb::client
 		double m_seconds = 0.0;
 	};
 
-	// --- the display lists the two runtime-option rows are built from ------------------------------------
-	// VALUES only: the option TEXT and the initial pick both come from the catalog row's own binding when the
-	// bank builds its control, so both of these must run BEFORE build().
+	// --- the display lists the two runtime-option rows are built from (run BEFORE build()) -------------
+	// VALUES only: the option text and initial pick come from the catalog row's own binding.
 
 	// What the adapter enumerates, plus the CURRENT output when it is missing from that list - so a size the
 	// adapter did not report stays selectable. Sorted, like the adapter's own list.
@@ -192,10 +163,8 @@ namespace hb::client
 	// bounded by the monitor, so nothing here is filtered against it.
 	[[nodiscard]] std::vector<int> detect_refresh_rates(const renderer& target);
 
-	// The System page's local clock read-out, "YYYY-MM-DD  HH:MM:SS" in LOCAL time. Both Settings surfaces
-	// show the same line and both had their own copy of the formatting; a clock that reads differently in the
-	// window than on the page is a bug with no cause worth having. Not a lang.json string: it is a numeric
-	// timestamp, and its separators are the format, not prose.
+	// The System page's clock read-out, "YYYY-MM-DD  HH:MM:SS" LOCAL, shared by both surfaces; a numeric
+	// format, not prose, so not a lang.json string.
 	[[nodiscard]] std::string local_time_string();
 
 } // namespace hb::client

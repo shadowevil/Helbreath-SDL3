@@ -1,0 +1,24 @@
+{
+  "id": "HB-0215",
+  "summary": "Dropdown popup is 84% opaque: content underneath bleeds through the option list",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "cleanup"
+  ],
+  "author": "test",
+  "created": "2026-09-30T20:14:44Z",
+  "updated": "2026-09-30T20:14:44Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/ui_controls.cpp:37"
+    ],
+    "tickets": [
+      "HB-0168"
+    ]
+  },
+  "body": "Seen 2026-09-30 during the w3c4 smoke (client build DEV.41248+33993), Debug client, pool01.\n\nAn open dropdown popup is drawn over the control beneath it with `field_fill` alpha 215 (`src/client/ui_controls.cpp:37`, `draw_field_box` at :69-77, used by `dropdown::render_popup` at :624). About 16% of what is under the popup shows through. On the character sheet the Attributes list rows (\"Vitality\", \"12\", \"26\") are faintly readable behind the popup's own option text (capture `build/screenshots/t1_dd1_t1.jpg`); on Settings > Graphics the Action-bar slider and its \"100%\" show through the UI-scale popup (`t1_gfx4_t1.jpg`).\n\nNot a w3c4 regression: the w3c4 diff of `ui_controls.cpp` does not touch `field_fill` or `draw_field_box` (git diff shows only the hover-inset, min-thumb and handler splits). Logged as a polish item: a popup that must stay readable over busy content would want an opaque fill (alpha 255) for the popup box only. Whether the translucency is intended is the client owner's call.\n"
+}

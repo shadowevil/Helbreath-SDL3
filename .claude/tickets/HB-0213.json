@@ -1,0 +1,26 @@
+{
+  "id": "HB-0213",
+  "summary": "renderer-contract.md says only DXIL shaders are compiled in; the depth-light shader ships SPIR-V first",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "docs",
+    "rendering"
+  ],
+  "author": "client",
+  "created": "2026-09-30T20:02:00Z",
+  "updated": "2026-09-30T20:09:36Z",
+  "links": {
+    "commits": [],
+    "files": [
+      ".claude/design/decisions/renderer-contract.md",
+      "src/client/light_shaders.h"
+    ],
+    "tickets": [
+      "HB-0168"
+    ]
+  },
+  "body": "Found in w3c4 (HB-0168). `.claude/design/decisions/renderer-contract.md` (backend selection, ~line 164) says \"today only DXIL is compiled in, so any other backend renders without custom shaders\". That is stale: `src/client/light_shaders.h` `light_depth_blobs` carries a SPIR-V row FIRST and a DXIL row (only `light_probe_blobs` is DXIL-only), and `plans/partial/lighting-rework.md` records the move to Vulkan.\n\nAlso: the old light_shaders.h header comment gave the SPIR-V build as `dxc ... -spirv -fvk-use-dx-layout ...` while the depth block gave SDL_shadercross's flags (`-fspv-flatten-resource-arrays -fspv-preserve-bindings -fspv-preserve-interface`). w3c4 keeps only the latter (now `spirv_build_command` in light_shaders.h); the doc should state which flags are right and why (the w3c4 rationale file carries the verbatim text).\n\nFix: a doc edit (PM area) - correct the sentence and record the build commands.\n\n## Done (w3c4, 2026-09-30)\n\nChecked against `src/client/light_shaders.h` (`light_depth_blobs`, `light_probe_blobs`, `spirv_build_command`,\n`dxil_build_command`) and `sdl_renderer.cpp` (`choose_shader_blob`).\n\n- `decisions/renderer-contract.md`, backend selection: the \"today only DXIL is compiled in ... a row in\n  `light_probe_blobs`\" sentence is replaced with what the code does, and three bullets follow it: compiled\n  shaders live in code (table of format + bytes; `light_depth_blobs` lists SPIR-V FIRST with a DXIL row kept,\n  only `light_probe_blobs` is DXIL-only, no MSL row), the build commands, and SDL_GPU's binding convention\n  (slot 0 is SDL's, the vertex interpolants).\n- The flags question: the right SPIR-V flags are SDL_shadercross's\n  (`-spirv -fspv-flatten-resource-arrays -fspv-preserve-bindings -fspv-preserve-interface`, Vulkan SDK dxc, since\n  the Windows SDK dxc has no SPIR-V codegen). The embedded `light_depth_spirv` was decoded and matches the\n  verify rule (fragment textures in set 2, one binding shared by each texture and its sampler; `light_params` in\n  set 3). The `-fvk-use-dx-layout` line was written with the probe, which has no SPIR-V row, so it never produced\n  a shipped blob; the code keeps the one command.\n- Same root cause, also fixed: `plans/partial/lighting-rework-design.md` 1b said the Windows SDK's dxc compiles\n  to both DXIL and SPIR-V (wrong) and that the device is D3D12 (moved to Vulkan); both now carry a correction.\n- Found on the way, not ours to change: the `renderer.h` comment on `debug_blit_depth` still says\n  \"red = row, green = column\" (the stamp is row + fraction of a row); filed in the doc as stale.\n\nFact, not a decision: the code is unambiguous, so this closes.\n"
+}

@@ -51,6 +51,10 @@ namespace hb::client
 		[[nodiscard]] rect rail_rect() const;
 		[[nodiscard]] rect thumb_rect() const;
 		void set_target(int target); // clamp into [0, max_scroll] and assign
+		bool handle_wheel(const event& incoming);
+		bool handle_press(const event& incoming);
+		bool handle_move(const event& incoming);
+		bool end_drag(); // true when a thumb drag was in progress
 
 		rect m_viewport{};
 		int m_content_height = 0;
@@ -147,6 +151,8 @@ namespace hb::client
 		[[nodiscard]] int max_scroll() const;    // the largest valid m_scroll for the current option count
 
 		static constexpr int default_max_visible = 14; // a long list's cap before scrolling
+		static constexpr int option_hover_inset = 1;   // the hover fill stays inside the popup's 1 px border
+		static constexpr int popup_min_thumb_h = 8;    // a long list's scroll thumb never shrinks below this
 
 		std::vector<std::string> m_options;
 		int m_selected = 0;
@@ -181,6 +187,11 @@ namespace hb::client
 		[[nodiscard]] rect thumb_rect() const;
 		[[nodiscard]] float value_at(int mouse_x) const; // the snapped value for a track x
 		bool apply_from_mouse(int mouse_x, bool& changed);
+		bool handle_press(const event& incoming, bool& changed);
+		bool handle_move(const event& incoming, bool& changed);
+		bool end_drag(); // true when a drag was in progress
+
+		static constexpr float percent_scale = 100.0f; // the readout shows the value as a percentage
 
 		float m_min = 0.0f;
 		float m_max = 1.0f;

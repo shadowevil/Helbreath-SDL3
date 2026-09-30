@@ -44,7 +44,8 @@ Status words: **SETTLED** = decided, not necessarily coded. **BUILT** = in the g
   -> [`decisions/rendering.md`](decisions/rendering.md)
 - **the renderer contract** - BUILT - the blend vocabulary, the light layers and why they are shaped so,
   the depth stamp and its failure handling, presentation and mouse mapping, backend choice and the vsync
-  present-mode finding; read before adding a renderer method, blend or light layer.
+  present-mode finding, the compiled-shader tables and their build commands; read before adding a renderer
+  method, blend or light layer, or before regenerating a shader blob.
   -> [`decisions/renderer-contract.md`](decisions/renderer-contract.md)
 - **fonts and text** - BUILT - glyph atlases, pixel-snapped placement, drop shadow and wrap; `font_cache`'s
   six faces (pinned vs lazy, size keys), the emoji atlas, the text box, the shipped faces and licences

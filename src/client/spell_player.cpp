@@ -30,7 +30,7 @@ namespace hb::client
 			{
 				for (const nlohmann::json& step : *ts)
 				{
-					if (step.is_array() && step.size() >= 2)
+					if (step.is_array() && step.size() >= spell_player::json_pair_size)
 					{
 						tiles.emplace_back(step[0].get<int>(), step[1].get<int>());
 					}
@@ -231,7 +231,7 @@ namespace hb::client
 		{
 			// legacy single "spawn_offset": [x, y] -> one anchor
 			if (const auto off = block.find("spawn_offset");
-			    off != block.end() && off->is_array() && off->size() >= 2)
+			    off != block.end() && off->is_array() && off->size() >= json_pair_size)
 			{
 				pos.offsets = {{(*off)[0].get<double>(), (*off)[1].get<double>()}};
 			}
@@ -245,7 +245,7 @@ namespace hb::client
 				pos.offsets.clear();
 				for (const nlohmann::json& o : *offs)
 				{
-					if (o.is_array() && o.size() >= 2)
+					if (o.is_array() && o.size() >= json_pair_size)
 					{
 						pos.offsets.emplace_back(o[0].get<double>(), o[1].get<double>());
 					}
@@ -295,7 +295,7 @@ namespace hb::client
 				}
 				end.anchor = e->value("anchor", std::string("target")) == "caster" ? cast_anchor::caster
 				                                                                   : cast_anchor::target;
-				if (const auto off = e->find("offset"); off != e->end() && off->is_array() && off->size() >= 2)
+				if (const auto off = e->find("offset"); off != e->end() && off->is_array() && off->size() >= json_pair_size)
 				{
 					end.offset_x = (*off)[0].get<double>();
 					end.offset_y = (*off)[1].get<double>();
@@ -963,7 +963,7 @@ namespace hb::client
 		const world_point a = beam_point(spec.from, fx);
 		const world_point b = beam_point(spec.to, fx);
 		build_bolt_path(fx.bolt_path, a, b, spec.splits, spec.wander, spec.roughness, rng);
-		if (fx.bolt_path.size() < 3)
+		if (fx.bolt_path.size() < min_fork_path_points)
 		{
 			return; // too short to hang a fork off
 		}
@@ -972,7 +972,7 @@ namespace hb::client
 		std::uniform_real_distribution<double> unit01(0.0, 1.0);
 		for (int f = 0; f < std::clamp(spec.forks, 0, max_bolt_forks); ++f)
 		{
-			const std::size_t at = static_cast<std::size_t>(unit01(rng) * (fx.bolt_path.size() - 2)) + 1;
+			const std::size_t at = static_cast<std::size_t>(unit01(rng) * (fx.bolt_path.size() - bolt_path_endpoints)) + 1;
 			const world_point root = fx.bolt_path[at];
 			// head off at an angle, covering a fraction of the remaining drop
 			const double remain_x = b.x - root.x;
@@ -2213,7 +2213,7 @@ namespace hb::client
 		// (.claude/design/effects/effect-light.md)
 		if (fx.layer->beam.enabled)
 		{
-			if (fx.bolt_path.size() < 2)
+			if (fx.bolt_path.size() < bolt_path_endpoints)
 			{
 				return false; // no channel this frame (between flickers, or already dead)
 			}
@@ -2409,9 +2409,8 @@ namespace hb::client
 	bool spell_player::world_sprite_casts_shadow(std::size_t index) const
 	{
 		const live_fx& fx = m_live[index];
-		// draw_world_shadow's own first tests, in its order, ending in the flag its draw_effect_shadow calls
-		// test. A beam layer names no effect and falls out here, exactly as in the draw; there is
-		// deliberately no beam test of its own. A sheet that failed to load is the one thing it cannot see.
+		// draw_world_shadow's own first tests in its order (a beam names no effect and falls out, as in the
+		// draw); only a sheet that failed to load is invisible to it.
 		if (fx.layer == nullptr || fx.layer->effect.empty())
 		{
 			return false;

@@ -88,9 +88,8 @@ namespace hb::client
 		// a different one crossfades, "" fades it out (the in-world screen ends the menu bed that way).
 		void play_ambiance_bed(std::string_view sound_id);
 
-		// The music player: one looping track at a time (music.json ids), crossfading on change; replaying
-		// the current track is a no-op. While the music channel is inaudible the track is remembered, not
-		// decoded, and starts when apply_settings makes it audible.
+		// One looping track (music.json id), crossfading on change; replaying it no-ops. While the channel is
+		// inaudible the track is only remembered, and starts when apply_settings makes it audible.
 		void play_music(std::string_view track_id);
 		void stop_music();
 

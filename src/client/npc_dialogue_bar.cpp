@@ -211,12 +211,47 @@ namespace hb::client
 				button.id = choice.id;
 				specs.push_back(std::move(button));
 			}
+			// answer nodes carry their own data-authored "(back)" to the root; the root climbs to the menu here
+			if (at_talk_root())
+			{
+				bar_button back;
+				back.label = std::string(lang::get(back_label_id));
+				back.action = button_action::back;
+				specs.push_back(std::move(back));
+			}
 		}
 		bar_button leave;
-		leave.label = std::string(lang::get("npc.action.leave"));
+		leave.label = std::string(lang::get(leave_label_id));
 		leave.action = button_action::leave;
 		specs.push_back(std::move(leave));
 		return specs;
+	}
+
+	bool npc_dialogue_bar::at_talk_root() const
+	{
+		if (m_state != state::node)
+		{
+			return false;
+		}
+		const auto talk_kind = static_cast<std::uint8_t>(hb::shared::game::offering_kind::talk);
+		for (const hb::shared::net::npc_offering_row& offering : m_context.content.offerings_of(m_creature_id))
+		{
+			if (offering.kind == talk_kind && offering.ref_id == m_node_id)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	void npc_dialogue_bar::return_to_menu()
+	{
+		// the server keeps the conversation at the root node; Talk, Shop and Leave are all valid from there
+		m_state = state::menu;
+		m_node_id = 0;
+		m_hover_button = -1;
+		m_pressed_button = -1;
+		refresh_content();
 	}
 
 	void npc_dialogue_bar::ensure_layout(renderer& target, int anchor_bottom)
@@ -399,6 +434,9 @@ namespace hb::client
 				on_choice(m_npc_guid, button.id);
 			}
 			break;
+		case button_action::back:
+			return_to_menu();
+			break;
 		case button_action::leave:
 			if (on_leave)
 			{
@@ -549,6 +587,9 @@ namespace hb::client
 				break;
 			case button_action::choice:
 				id += "choice" + std::to_string(choices++);
+				break;
+			case button_action::back:
+				id += "back";
 				break;
 			case button_action::leave:
 			default:

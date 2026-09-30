@@ -104,10 +104,14 @@ _Size assessment (2026-09-29, documentation_standards sect. 1): KEPT WHOLE for n
   trade than a name. It is a backend question, not per-frame: skipping stamps on a false per-frame answer would
   mean a stamp never got produced and the path could never come back. False -> the pre-shader path, which is the
   right degradation for a feature that only ever REMOVES light (the frame is over-lit, not unlit).
-- **`draw_depth_debug` exists because a buffer whose whole job is to hold a number nobody sees can be wrong for a
-  week.** Red = tile row, green = column, transparent = ground.
+- **The debug viewer (`debug_blit_depth`, now; once `draw_depth_debug`) exists because a buffer whose whole job is to
+  hold a number nobody sees can be wrong for a week.** Its legend "red = row, green = column" (here once, and still
+  in the `renderer.h` comment) is stale: the stamp is red = whole tile row (biased against the view origin), green =
+  the FRACTION of a row, alpha = coverage, transparent = ground (`lighting-rework-design.md` 1c, "as built").
 - **The probe shader (`set_shader_probe`) answers "does the custom-shader chain work end to end" by LOOKING** (it
-  tints hard green), so per-pixel lighting starts from a proven pipeline rather than a hopeful one.
+  tints hard green), so per-pixel lighting starts from a proven pipeline rather than a hopeful one. Its blob is
+  DXIL-only, so on the default Vulkan backend it reports "no embedded blob matches", and nothing calls it today
+  (`lighting-rework.md`, gotcha 3): it is a bring-up tool, not a live check.
 
 ## presentation and input mapping
 
@@ -161,10 +165,37 @@ _Size assessment (2026-09-29, documentation_standards sect. 1): KEPT WHOLE for n
   exactly what varies, so they are probed at startup and logged - the alternative is noticing three maps in that
   the lighting looks wrong. The OFFSCREEN video driver selects the SOFTWARE renderer, so a headless capture tests
   a different backend from the one a player runs. Blend support is only reported when a mode is applied to
-  something, hence a scratch texture. The shader blob is chosen from what the device accepts (today only DXIL is
-  compiled in, so any other backend renders without custom shaders, which is a capability report, not an error);
-  supporting another format is a row in `light_probe_blobs`, not a branch. A shader's sampler count must match
-  its declarations exactly or creation fails.
+  something, hence a scratch texture. The shader blob is chosen from what the device accepts
+  (`sdl_renderer::choose_shader_blob`); a device with no matching row renders without custom shaders, which is a
+  capability report, not an error, and supporting another format is a row in the table, not a branch (next
+  bullet). A shader's sampler count must match its declarations exactly or creation fails.
+- **Compiled shaders live in code** (`light_shaders.h`; user rule 2026-07-29). SDL takes precompiled bytecode, not
+  source, so each shader is a table of `(format, bytes)` rows with its HLSL source and build commands beside it as
+  strings: nothing to ship or load, and no second file to drift from the binary. Bytecode is per API (D3D12 DXIL,
+  Vulkan SPIR-V, Metal MSL) but ONE HLSL source compiles to all three, so there is no preprocessor branch and no
+  per-OS build. **As built (2026-09-30):** `light_depth_blobs` lists SPIR-V FIRST (the preferred Vulkan backend's
+  format; only one row can ever match a device) and keeps a DXIL row for the day SDL_GPU's D3D12 can build the
+  pipeline (`lighting-rework.md`, "THE BACKEND MOVED TO VULKAN"); only `light_probe_blobs` is DXIL-only. No MSL row
+  yet. The earlier "only DXIL is compiled in" (here, and in the header) was the toolchain gap before SPIR-V landed.
+- **Shader build commands** (`dxil_build_command`, `spirv_build_command` in `light_shaders.h`). DXIL comes from the
+  Windows SDK's `dxc` (`dxc -T ps_6_0 -E main -Fo out.dxil in.hlsl`). That build has NO SPIR-V codegen ("SPIR-V
+  CodeGen not available"); SPIR-V needs the VULKAN SDK's `dxc`, with SDL_shadercross's flags:
+  `-spirv -fspv-flatten-resource-arrays -fspv-preserve-bindings -fspv-preserve-interface`. **Those flags are the
+  right ones**: without them the bindings SDL_GPU expects are not what comes out. Verify any regenerated blob with
+  `spirv-dis`: fragment textures land in DESCRIPTOR SET 2, each sampler sharing its texture's binding (the
+  combined-image-sampler form SDL binds), and uniform buffers in SET 3. The embedded `light_depth_spirv` was decoded
+  on 2026-09-30 and matches: light texture + sampler set 2 binding 0, depth texture + sampler set 2 binding 1,
+  `light_params` set 3 binding 1. The other SPIR-V line the header once carried (`-spirv -fvk-use-dx-layout`,
+  written with the probe) was never used for a shipped blob - the probe has no SPIR-V row - and is not the
+  recipe; the code keeps one SPIR-V command.
+- **SDL_GPU's fragment-shader binding convention** (what the HLSL declares; the SPIR-V above is its set form):
+  textures `t[n]` and samplers `s[n]` in `space2`, uniforms `b[n]` in `space3`. SDL's own renderer holds texture 0
+  for the sprite being drawn, so anything bound through `SDL_GPURenderStateCreateInfo::sampler_bindings` follows
+  from `t1`. **Fragment uniform slot 0 is SDL's** (its colour scale and texture type, pushed on every draw), so a
+  custom state must use slot 1: a shader that also used 0 read SDL's constants as its own parameters, which
+  silently produced garbage texel coordinates and killed every light it touched (`lighting-rework.md` gotcha 1).
+  The vertex stage is SDL's too, so the interpolants are whatever its renderer emits: clip position, a per-vertex
+  colour (where colour-mod and alpha arrive) and one texture coordinate - the fragment input struct mirrors that.
 - **SDL's own log stays routed into ours** - a message printed to a log nobody collects is no message.
 - **Vsync on a GPU backend is a swapchain PRESENT MODE, not a flag.** Measured on the D3D12 device:
   `SDL_SetRenderVSync` returns true and reads back the value it was given while the swapchain keeps presenting on

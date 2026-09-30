@@ -128,8 +128,7 @@ namespace hb::client
 		                                               rect& out) const = 0;
 
 		// --- world layer (sub-pixel smooth scrolling) ---
-		// Captures the world to an off-screen target; end_world_layer composites it shifted by a sub-pixel
-		// offset. UI must be drawn after end_world_layer, never inside the layer.
+		// Captures the world off-screen for end_world_layer to composite; UI is drawn after it, never inside.
 		virtual void begin_world_layer(int view_width, int view_height) = 0;
 		// Composites the world layer shifted by (offset_x, offset_y), each in [0,1), and restores the window.
 		virtual void end_world_layer(float offset_x, float offset_y) = 0;
@@ -211,15 +210,13 @@ namespace hb::client
 		virtual void begin_shadow_mask() = 0;
 		virtual void end_shadow_mask() = 0;
 
-		// --- the second light layer: over-exposure ---
-		// A BLACK buffer accumulated additively and ADDED after the multiply, so light can exceed the painted
-		// colour. Only the part of a contributor above 1.0 comes here; fills never do.
+		// --- the second light layer: over-exposure (a contributor's part above 1.0; fills never) ---
+		// A BLACK buffer accumulated additively and ADDED after the multiply, so light can exceed the paint.
 		virtual void begin_overexpose_layer() = 0;
 		virtual void end_overexpose_layer() = 0;
 
 		// --- the depth stamp: each sprite pixel's sort row, sampled by the light compare ---
-		// True if and only if the depth buffer is now the render target; stamp only then.
-		// end_depth_stamp is safe to call unconditionally.
+		// True iff the depth buffer is now the target (stamp only then); end_depth_stamp is always safe.
 		[[nodiscard]] virtual bool begin_depth_stamp() = 0;
 		virtual void end_depth_stamp() = 0;
 

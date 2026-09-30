@@ -622,9 +622,8 @@ namespace hb::client
 		// the two tiers partition the light instead of paying for everything past 1.0 twice.
 		const double spill_total = std::min(total, 1.0);
 
-		// THE GLOW, BUILT HERE: the weight map drawn at growing size about its centre, weights 1/(k+1)
-		// normalised to spill_total. Growth is in pixels and foreshortened 2:1 on the ground; an airborne
-		// source (by its derived height) spreads circular.
+		// THE GLOW: the weight map drawn at growing size about its centre, weights 1/(k+1) normalised to
+		// spill_total; growth is foreshortened 2:1 on the ground, circular for an airborne source.
 		const double base_height = resolved.height > 0.0 ? resolved.height : art.light.height_pixels;
 		const double airborne = std::clamp(base_height / effect_pool_airborne_height, 0.0, 1.0);
 		const auto vertical_rate =
