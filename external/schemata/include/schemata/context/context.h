@@ -14,8 +14,10 @@
 #include <schemata/context/pool.h>
 #include <schemata/core/converter.h>
 #include <schemata/core/error.h>
+#include <schemata/core/identifier.h>
 #include <schemata/driver/driver.h>
 #include <schemata/model/model.h>
+#include <schemata/query/bulk.h>
 #include <schemata/query/query.h>
 #include <schemata/query/tracker.h>
 #include <schemata/schema/differ.h>
@@ -243,6 +245,41 @@ public:
         tracker_.forget(entity);
     }
 
+    /// Insert many entities with multi-row statements, on this context's
+    /// connection and inside whatever transaction it is in.
+    ///
+    /// Bypasses the change tracker, and reads no generated key back: see
+    /// `BulkOptions` for both, for how the rows are cut into statements, and
+    /// for the transaction a call runs in -- one of its own, or under a
+    /// savepoint in a `Scope` already open.
+    template <detail::EntityRange R>
+    std::int64_t insert_many(const R& entities, const BulkOptions& options = {}) {
+        return schemata::insert_many(*connection_, *model_, entities, options);
+    }
+
+    /// Insert many entities, or overwrite the rows already there under their
+    /// key. See `schemata::upsert_many()`.
+    template <detail::EntityRange R>
+    std::int64_t upsert_many(const R& entities, const BulkOptions& options = {}) {
+        return schemata::upsert_many(*connection_, *model_, entities, options);
+    }
+
+    /// Insert rows of values into a table, the model checking one it holds.
+    /// See `schemata::insert_rows()`.
+    std::int64_t insert_rows(std::string_view table, const std::vector<std::string>& columns,
+                             const std::vector<std::vector<Value>>& rows,
+                             const BulkOptions&                     options = {}) {
+        return schemata::insert_rows(*connection_, *model_, table, columns, rows, options);
+    }
+
+    /// Insert rows of values, or overwrite the rows already there under their
+    /// key. See `schemata::upsert_rows()`.
+    std::int64_t upsert_rows(std::string_view table, const std::vector<std::string>& columns,
+                             const std::vector<std::vector<Value>>& rows,
+                             const BulkOptions&                     options = {}) {
+        return schemata::upsert_rows(*connection_, *model_, table, columns, rows, options);
+    }
+
     /// Apply every pending change.
     ///
     /// Opens a transaction of its own unless one is already open on this
@@ -293,7 +330,11 @@ public:
     ///
     /// These three keep the two in step. `connection().savepoint()` still
     /// exists and still works; it simply does not know about the tracker.
+    ///
+    /// An empty name, or one holding a NUL, is refused by all three with
+    /// `query_build_error` before anything is sent.
     void savepoint(std::string name) {
+        detail::require_quotable(name, "the savepoint name");
         require_transaction("savepoint()");
         connection_->savepoint(name);
         // Re-taking a name moves it, exactly as the engines do.
@@ -304,6 +345,7 @@ public:
     /// Return to a savepoint, putting the work staged since it back to
     /// pending.
     void rollback_to(const std::string& name) {
+        detail::require_quotable(name, "the savepoint name");
         require_transaction("rollback_to()");
         const auto mark = find_savepoint(name);
         connection_->rollback_to(name);
@@ -317,6 +359,7 @@ public:
 
     /// Release a savepoint. What it held stays part of the transaction.
     void release_savepoint(const std::string& name) {
+        detail::require_quotable(name, "the savepoint name");
         require_transaction("release_savepoint()");
         connection_->release_savepoint(name);
         forget_savepoints_after(name);

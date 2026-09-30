@@ -15,22 +15,46 @@
 namespace hb::shared::net
 {
 
-	// HOW LONG A LIVE world.db EDIT MAY TAKE TO REACH A CLIENT (.claude/design/plans/partial/cache-system.md,
-	// force-push). It is the period of a FULL sweep, not the period of a call: the sweep is sliced one resource
-	// per pass (recheck_next below), so a server calls the recheck this often divided by its resource count and
-	// no single tick pays for the whole set. Measured before slicing, a whole-set recheck cost 110-260 ms on
-	// the world loop thread in a Debug build with no clients and no NPC load - a stall every five seconds, big
-	// enough to bunch a walking player's steps into a burst the movement gate then refused.
-	//
-	// SHARED BY BOTH SERVERS because both now sweep: the world server for the in-world resources, and the login
-	// server for the char-select resources it derives from the same world.db (a cold start could otherwise read
-	// an unseeded world.db once and serve near-empty blobs for the life of the process).
-	inline constexpr double cache_recheck_interval_seconds = 5.0;
+	// HOW LONG A LIVE hb_world EDIT MAY TAKE TO REACH A CLIENT: the period of one whole sweep, on each server's
+	// reader thread (db_off_tick P5). The user, 2026-09-29: "cache update is very seldom going to happen, and if
+	// it needs to happen on demand it will be an admin command to update everyones cache. So cache only needs to
+	// be checked efficiently every 60 seconds or so". Shared by both servers; the login server's sweep is also
+	// its cold-start recovery.
+	inline constexpr double cache_recheck_interval_seconds = 60.0;
+
+	// A REBUILD'S READS OF hb_world, WITH ANY FAILURE REMEMBERED. The facade clears last_failure() at every
+	// call, so a check after the last SELECT alone misses an earlier one, whose empty blob would then be pushed
+	// as the new truth.
+	class cache_catalog_reader
+	{
+	public:
+		explicit cache_catalog_reader(hb::shared::db::database& world);
+
+		// database::select, counted, and a failure recorded.
+		[[nodiscard]] std::vector<hb::shared::db::row> select(const std::string& table,
+		                                                      const std::vector<std::string>& columns,
+		                                                      const hb::shared::db::where& condition);
+
+		[[nodiscard]] bool failed() const
+		{
+			return m_failed;
+		}
+		[[nodiscard]] std::size_t statements() const
+		{
+			return m_statements;
+		}
+
+	private:
+		hb::shared::db::database& m_world;
+		bool m_failed = false;
+		std::size_t m_statements = 0;
+	};
 
 	// Server-side authority for the client cache (.claude/design/plans/partial/cache-system.md). At load it reads each resource
 	// it OWNS from world.db, serializes it to canonical bytes, and hashes them (shared/util/hash.h); it answers
-	// a client's cache_sync_request with UNCHANGED or the fresh bytes, and a periodic recheck() re-reads the
-	// data and yields a cache_update for every resource whose hash changed (the force-push path). Both the login
+	// a client's cache_sync_request with UNCHANGED or the fresh bytes, and a sweep (rebuild_all on a reader
+	// thread, apply_rebuild_all on the owner) yields a cache_update for every resource whose hash changed (the
+	// force-push path). Both the login
 	// server (char-select resources) and the world server (in-world resources) own an instance, each configured
 	// with the subset of resources it serves. Serialization lives here only; the client re-hashes the exact
 	// bytes it stored and never re-serializes, so the two sides cannot disagree on the hashed bytes.
@@ -49,31 +73,10 @@ namespace hb::shared::net
 		// the response never silently drops an entry.
 		[[nodiscard]] cache_sync_response handle(const cache_sync_request& request) const;
 
-		// Re-reads ONE owned resource from world.db, re-hashes it, and returns a ready-to-send cache_update if
-		// its hash CHANGED since the last pass over it (localized resources are rebuilt for every locale and
-		// pushed as push_locale's bytes). The force-push driver sends each returned update to every connected
-		// client.
-		//
-		// ONE RESOURCE PER CALL, ROUND-ROBIN, and that is the whole point of the shape. This used to re-read,
-		// re-serialize and re-hash the ENTIRE owned set in a single call on the world loop's own thread, which
-		// measured 110-260 ms in a Debug build with nothing else running - a stall the loop then paid every
-		// five seconds, long enough to bunch a walking player's steps into a burst the anti-speedhack gate
-		// refused (user report 2026-09-08, and the fault that put the tick-hitch warning in world_runtime).
-		// Sliced, the same sweep costs the same total and no single tick pays more than one resource's share.
-		//
-		// Call it every (the freshness you want) / recheck_resource_count() seconds: the full set is covered
-		// once per that many calls, so the staleness bound is unchanged from a whole-set recheck on the same
-		// period.
-		[[nodiscard]] std::vector<cache_update> recheck_next(hb::shared::db::database& world,
-		                                                     const std::string& push_locale);
-
-		// How many calls to recheck_next() cover the whole owned set once.
-		[[nodiscard]] std::size_t recheck_resource_count() const { return m_owned.size(); }
-
-		// recheck_next IN TWO HALVES, for a server that reads on another thread (the world server's persistence
-		// worker, db_off_tick P2): next_recheck_resource() and locales() are taken on the owning thread, rebuild()
-		// runs wherever `world` belongs and touches nothing of this service, and apply_rebuild() swaps the result
-		// in on the owning thread, returning the update to push when the resource's hash moved.
+		// THE SWEEP, IN TWO HALVES (db_off_tick P5): owned() and locales() are copied on the owning thread,
+		// rebuild_all() runs on the reader thread that owns `world` and touches nothing of this service, and
+		// apply_rebuild_all() swaps the result in on the owning thread. Every owned resource is rebuilt in one
+		// pass, and every loc_* resource from ONE localization read per locale.
 		struct resource_entry
 		{
 			std::vector<std::uint8_t> bytes;
@@ -85,13 +88,30 @@ namespace hb::shared::net
 			// (locale, entry); a structure resource has one, under the empty locale
 			std::vector<std::pair<std::string, resource_entry>> entries;
 		};
-		// The resource the next slice covers; advances the round-robin cursor. nullopt when nothing is owned.
-		[[nodiscard]] std::optional<cache_resource> next_recheck_resource();
-		[[nodiscard]] const std::vector<std::string>& locales() const { return m_locales; }
-		[[nodiscard]] static rebuilt_resource rebuild(hb::shared::db::database& world, cache_resource resource,
-		                                              std::span<const std::string> locales);
-		[[nodiscard]] std::optional<cache_update> apply_rebuild(rebuilt_resource rebuilt,
-		                                                        const std::string& push_locale);
+		struct rebuilt_set
+		{
+			std::vector<rebuilt_resource> resources;
+			// Every read succeeded. An untrusted set is never swapped in: a failed read built an empty blob.
+			bool trusted = false;
+			// What the sweep cost, for its log line.
+			std::size_t statements = 0;
+			std::size_t localization_rows = 0;
+			double read_seconds = 0.0;
+		};
+		[[nodiscard]] const std::vector<cache_resource>& owned() const
+		{
+			return m_owned;
+		}
+		[[nodiscard]] const std::vector<std::string>& locales() const
+		{
+			return m_locales;
+		}
+		[[nodiscard]] static rebuilt_set rebuild_all(hb::shared::db::database& world,
+		                                             std::span<const cache_resource> owned,
+		                                             std::span<const std::string> locales);
+		// One ready-to-send update per resource whose hash moved, carrying push_locale's bytes for a localized
+		// one. The caller sends each to every connected client that handles cache_update.
+		[[nodiscard]] std::vector<cache_update> apply_rebuild_all(rebuilt_set rebuilt, const std::string& push_locale);
 
 		// What the loaded entries add up to. DIAGNOSTICS ONLY: a caller weighs them against what a seeded
 		// database should produce, so a server that read world.db before it was seeded can say so instead of
@@ -138,18 +158,13 @@ namespace hb::shared::net
 		// copy is current" - rests on the two never being set apart.
 		[[nodiscard]] static resource_entry make_entry(std::vector<std::uint8_t> bytes);
 
-		// reads + serializes + hashes every owned resource/locale into a fresh map. ONE caller: load(). It is
-		// NOT what recheck_next uses - that walks one resource per pass and compares hashes in place, which is
-		// the whole point of the slicing (a whole-set rebuild cost 110-260 ms on the loop thread).
-		[[nodiscard]] entry_map build(hb::shared::db::database& world) const;
+		// Swaps one rebuilt resource in; the update to push when its hash moved.
+		[[nodiscard]] std::optional<cache_update> apply_rebuild(rebuilt_resource rebuilt,
+		                                                        const std::string& push_locale);
 
 		entry_map m_entries;
 		std::vector<cache_resource> m_owned;
 		std::vector<std::string> m_locales;
-		// where the next recheck_next() picks up in m_owned. Wraps; reset by load(), which rebuilds everything
-		// anyway. A cursor rather than a timestamp per resource because the order is fixed and the only
-		// property that matters is that every resource comes round once per sweep.
-		std::size_t m_recheck_cursor = 0;
 	};
 
 } // namespace hb::shared::net

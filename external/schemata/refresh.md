@@ -13,18 +13,18 @@ refresh these archives, update the pinned commit below in the same change set.
 | | |
 |---|---|
 | Source | `https://github.com/shadowevil/schemata` (locally `source/entityframeworkcpp`) |
-| Tag | `v0.1.0-rc.10` |
-| Commit | `1da362e9d1d90e8822693d94b4e19ead7bc9dc9d` |
+| Tag | `v0.1.0-rc.11` |
+| Commit | `fed066f9c192359f2f2182804af9648bf8909ece` |
 | Version | Schemata 0.1.0 (CMake reports the release without its `-rc` suffix) |
 | Backends | `sch_sqlite` + `sch_mysql` (MySQL client from `external/mysql`) |
 | Built with | MSVC 19.51.36257.0, Windows SDK 10.0.26100.0, x64 |
-| Previously | `v0.1.0-rc.8` (`8f169a9c`, 2026-09-29), `v0.1.0-rc.7` (`2f62d209`, 2026-09-29), `v0.1.0-rc.5` (`3419710f`), `v0.1.0-rc.4` (`a0c07d0`) and `v0.1.0-rc.3` (`fbbbb1a`), 2026-09-16; `v0.1.0-rc.1` (`09900071`), 2026-09-15 |
+| Previously | `v0.1.0-rc.10` (`1da362e9`, 2026-09-29), `v0.1.0-rc.8` (`8f169a9c`, 2026-09-29), `v0.1.0-rc.7` (`2f62d209`, 2026-09-29), `v0.1.0-rc.5` (`3419710f`), `v0.1.0-rc.4` (`a0c07d0`) and `v0.1.0-rc.3` (`fbbbb1a`), 2026-09-16; `v0.1.0-rc.1` (`09900071`), 2026-09-15 |
 
 The tags are annotated, so a tag object's own SHA is not the commit's. Pin the TAG when
 re-fetching, never a branch, and confirm what it peels to before building:
 
 ```bash
-git -C <schemata> rev-parse "v0.1.0-rc.10^{commit}"   # expect 1da362e9d1d90e8822693d94b4e19ead7bc9dc9d
+git -C <schemata> rev-parse "v0.1.0-rc.11^{commit}"   # expect fed066f9c192359f2f2182804af9648bf8909ece
 ```
 
 Run that in Git Bash, not PowerShell - PowerShell mangles `^{commit}` and will hand you the
@@ -35,8 +35,8 @@ upstream repo is usually mid-work) cannot leak into the archives. The build tree
 repo's throw-away `build/` - writes outside the project are refused (CLAUDE.md), so not `$TEMP`:
 
 ```bash
-mkdir -p build/sv/src   # a fresh directory per refresh (build/sv10 for rc.10): deletes are never recursive
-git -C <schemata> archive "v0.1.0-rc.10" | tar -x -C build/sv/src
+mkdir -p build/sv11/src   # a fresh directory per refresh (build/sv<NN> for rc.<NN>): deletes are never recursive
+git -C <schemata> archive "v0.1.0-rc.11" | tar -x -C build/sv11/src
 ```
 
 and pass that `src` directory as `<schemata>` below.
@@ -50,26 +50,28 @@ driver is compiled against `external/mysql`'s headers and import library, named 
 through `MySQLClient_ROOT` because our layout (`lib/x64`) is not the one its finder searches.
 
 ```powershell
-$sv = "build\sv"
+$repo = "<repo>"            # absolute: the cmake -D paths below must be absolute
+$sv = "$repo\build\sv11"   # the same directory the archive was extracted under
 New-Item -ItemType Directory -Force "$sv\sqlite-amalg" | Out-Null
-Copy-Item external\sqlite\sqlite3.c                 "$sv\sqlite-amalg\"
-Copy-Item external\sqlite\include\sqlite\sqlite3.h  "$sv\sqlite-amalg\"
+Copy-Item "$repo\external\sqlite\sqlite3.c"                "$sv\sqlite-amalg\"
+Copy-Item "$repo\external\sqlite\include\sqlite\sqlite3.h" "$sv\sqlite-amalg\"
 
 cmake -S "$sv\src" -B "$sv\b" -G "Visual Studio 18 2026" -A x64 `
   -D SCHEMATA_BUILD_MYSQL=ON -D SCHEMATA_BUILD_MARIADB=OFF `
   -D SCHEMATA_BUILD_TESTS=OFF -D SCHEMATA_BUILD_SCAFFOLD=OFF -D SCHEMATA_BUILD_EXAMPLES=OFF `
-  -D SCHEMATA_SQLITE_AMALGAMATION="<repo>\$sv\sqlite-amalg" `
-  -D MySQLClient_INCLUDE_DIR="<repo>\external\mysql\include" `
-  -D MySQLClient_LIBRARY="<repo>\external\mysql\lib\x64\libmysql.lib"
+  -D SCHEMATA_SQLITE_AMALGAMATION="$sv\sqlite-amalg" `
+  -D MySQLClient_INCLUDE_DIR="$repo\external\mysql\include" `
+  -D MySQLClient_LIBRARY="$repo\external\mysql\lib\x64\libmysql.lib"
 
-cmake --build "$sv\b" --config Debug   --target sch_sqlite sch_mysql
-cmake --build "$sv\b" --config Release --target sch_sqlite sch_mysql
+# /nodeReuse:false: no MSBuild node outlives the build to lock files or skew a later timing
+cmake --build "$sv\b" --config Debug   --target sch_sqlite sch_mysql -- /nodeReuse:false /m
+cmake --build "$sv\b" --config Release --target sch_sqlite sch_mysql -- /nodeReuse:false /m
 ```
 
 **Keep the build directory short.** MSBuild's FileTracker expands 8.3 short names back to their full
 length before writing its `.tlog` files, so a build directory nested deep under a long path runs past
 260 characters inside CMake's own compiler probe and configure fails with
-`error FTK1011: could not create the new file tracking log file`. `build\sv\b` is short enough; a
+`error FTK1011: could not create the new file tracking log file`. `build\sv11\b` is short enough; a
 session scratch directory was not (2026-09-16).
 
 Configure must print these three lines. Read them rather than assuming - a `skipped` line means

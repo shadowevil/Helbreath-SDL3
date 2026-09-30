@@ -36,7 +36,7 @@ namespace hb::server::login
 		double world_poll = 0.0;     // settling the world link and routing its replies
 		double clients = 0.0;        // accepts, reads, request handling (accounts, PBKDF2), flushes
 		double world_work = 0.0;     // enter-game and delete requests waiting on the world server
-		double cache_recheck = 0.0;  // the char-select cache's sliced recheck (database reads, hashing)
+		double cache_recheck = 0.0;  // asking the cache reader for a sweep, and swapping a finished one in
 		double world_flush = 0.0;    // the link's one coalesced send
 
 		[[nodiscard]] double total() const

@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 
@@ -33,6 +34,79 @@ struct PoolOptions {
 
     /// How long `acquire()` waits for one to come free before giving up.
     std::chrono::milliseconds checkout_timeout{5000};
+
+    /// Skip the liveness check for a connection returned less than this long
+    /// ago.
+    ///
+    /// The check is `is_alive()`, which on MySQL and MariaDB is a ping: one
+    /// round trip on every checkout. Zero, the default, pings every one. A
+    /// connection skipped this way that the server has closed after all --
+    /// killed, or the server restarted -- fails on its first statement, as a
+    /// held lease would; what the check exists for, the `wait_timeout` of a
+    /// quiet night, is hours long.
+    std::chrono::milliseconds validate_after{0};
+
+    /// After the factory fails, how long `acquire()` refuses to try it again.
+    ///
+    /// While the server is down every attempt waits out the connect timeout,
+    /// so a caller retrying in a loop spends all its time connecting. Inside
+    /// this window an `acquire()` that would have to open a connection
+    /// rethrows, at once, the exception the factory threw -- its type,
+    /// dialect, native code and SQLSTATE as they were; an idle connection is
+    /// still handed out. Zero, the default, tries every time.
+    ///
+    /// It is the same failure, rethrown: each caller inside the window gets
+    /// the one failure, no connect is attempted for it, and a log of those
+    /// callers shows the original error repeated, with the message of the
+    /// attempt that failed rather than of a new one.
+    std::chrono::milliseconds connect_backoff{0};
+
+    /// Reset the session on every return. True by default.
+    ///
+    /// False keeps what the borrower left on the connection -- temporary
+    /// tables, user variables, session variables, and prepared statements,
+    /// the statement cache's among them -- and only rolls back a transaction
+    /// still open. It saves the reset's round trips (see
+    /// `Lease::release()`) and is what lets a statement cache outlive a
+    /// lease. It is for a pool whose every borrower is code that changes no
+    /// session state it does not also put back.
+    ///
+    /// The default schema is such state. A `USE` sent through `execute()`
+    /// empties the statement cache; a switch the library cannot see -- a
+    /// `USE` inside a stored procedure or a multi-statement string,
+    /// `mysql_select_db()` on a raw handle -- has to be followed by
+    /// `clear_statement_cache()`, or the next borrower's cached statements
+    /// read the schema before it.
+    ///
+    /// DDL empties it too. DDL sent through one lease empties that
+    /// connection's cache at once, and every other connection's at its first
+    /// checkout after that lease is returned: a lease that returns with its
+    /// connection's `schema_changes_seen()` moved moves the pool on. Until
+    /// then the others go on as they were, so code that keeps a lease -- or a
+    /// `Context` over one -- after DDL and wants them current sooner returns
+    /// it, or calls `ConnectionPool::clear_statement_caches()`. DDL the
+    /// factory runs as it opens a connection -- a CREATE TABLE IF NOT EXISTS,
+    /// an `ensure_schema()` or a migration -- moves the pool on as it opens,
+    /// and the new connection, which cached nothing before it, is not emptied
+    /// for it. CREATE and DROP TEMPORARY TABLE count, so borrowers that make
+    /// a temporary table per request empty every connection's cache each
+    /// time. DDL the pool cannot see -- from another process, a migration
+    /// tool or a connection opened without the pool, run by a factory that
+    /// then fails (throws or returns nothing), or inside a `CALL`, a compound
+    /// statement, an `EXECUTE` or a later statement of a multi-statement string
+    /// -- has to be followed by `ConnectionPool::clear_statement_caches()`, or
+    /// a column renamed there keeps its old name in statements cached here.
+    /// With this true none of that arises: the reset empties the cache on
+    /// every return.
+    bool reset_session_on_return = true;
+
+    /// The statement cache each connection the pool opens gets. Off by
+    /// default. See `driver::Connection::prepare_cached()`, which says why a
+    /// switch of schema or DDL the library cannot see must be followed by
+    /// `clear_statement_cache()` -- for a pool, by
+    /// `ConnectionPool::clear_statement_caches()` -- and, above, what a pool
+    /// that keeps sessions does with the DDL it can see.
+    driver::StatementCacheOptions statement_cache{};
 };
 
 /// A pool of database connections, safe to share between threads.
@@ -46,7 +120,16 @@ struct PoolOptions {
 /// correct rather than merely convenient: MySQL closes an idle connection
 /// after `wait_timeout` (eight hours by default) without telling anyone, so
 /// a pool that handed one back unchecked would fail on the first statement
-/// after a quiet night.
+/// after a quiet night. On checkout only: a lease held for hours is not
+/// checked again, and is subject to the same `wait_timeout` -- hold one for a
+/// unit of work, not for the life of a thread.
+///
+/// What it costs, on MySQL and MariaDB: a checkout of an idle connection is
+/// one round trip, the ping (`PoolOptions::validate_after` skips it for one
+/// returned recently); opening a new one is the handshake. A return is the
+/// reset described on `Lease::release()`. When the factory fails nothing is
+/// remembered unless `PoolOptions::connect_backoff` says so: the next
+/// `acquire()` tries again, and waits out the connect timeout again.
 ///
 /// The pool itself is thread-safe. A `Connection` is not, which is the whole
 /// point: a lease gives one thread exclusive use of one connection.
@@ -97,6 +180,15 @@ public:
         /// among them -- all go, and the character set the options asked for
         /// is applied again afterwards.
         ///
+        /// On MySQL and MariaDB that costs, per return: a `ROLLBACK` where a
+        /// transaction is open (and a `DO 0` first when the last statement
+        /// failed, to read the status flags afresh); the reset itself, one
+        /// round trip; the character set, one more; and one more for each of
+        /// `MySqlOptions::init_statements`. Every server-side prepared
+        /// statement goes with the reset, so a statement cache is emptied on
+        /// every return -- `PoolOptions::reset_session_on_return` = false keeps
+        /// the session, and the cache with it.
+        ///
         /// SQLite has no session to reset, and there the promise stops at what
         /// the driver itself set: the busy timeout and `foreign_keys`. A
         /// `PRAGMA` a borrower changed (`journal_mode`, `synchronous`,
@@ -118,11 +210,19 @@ public:
         friend class ConnectionPool;
         struct State;
 
-        Lease(std::shared_ptr<State> state, std::unique_ptr<driver::Connection> connection);
+        Lease(std::shared_ptr<State> state, std::unique_ptr<driver::Connection> connection,
+              std::uint64_t generation);
 
         std::shared_ptr<State>              state_;
         std::unique_ptr<driver::Connection> connection_;
         bool                                poisoned_ = false;
+
+        /// The pool's generation the connection's statement cache had caught
+        /// up with when it was handed out.
+        std::uint64_t generation_ = 0;
+
+        /// The connection's `schema_changes_seen()` when it was handed out.
+        std::uint64_t schema_changes_ = 0;
     };
 
     /// Take a connection, opening one if the pool is below `max_size`.
@@ -145,6 +245,19 @@ public:
 
     /// Close every idle connection. Leased ones are closed when returned.
     void close_idle();
+
+    /// Empty every connection's statement cache, each at its next checkout --
+    /// the ones idle now and the ones leased out alike.
+    ///
+    /// For DDL the pool cannot see: made from outside it -- another process,
+    /// a migration tool, a connection opened without the pool -- or hidden
+    /// from `driver::changes_schema()` behind another keyword, inside a
+    /// `CALL`, a compound statement, an `EXECUTE` or a later statement of a
+    /// multi-statement string. A statement prepared before a column was
+    /// renamed keeps its old name; see `driver::Connection::prepare_cached()`.
+    /// A lease already held keeps its cache until it is returned and taken
+    /// again; call its own `clear_statement_cache()` for that.
+    void clear_statement_caches();
 
 private:
     std::shared_ptr<Lease::State> state_;

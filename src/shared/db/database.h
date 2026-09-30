@@ -4,7 +4,6 @@
 
 #include <cstdint>
 #include <map>
-#include <memory>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -17,6 +16,7 @@ namespace schemata
 
 namespace schemata::driver
 {
+	class CachedStatement;
 	class Statement;
 }
 
@@ -215,8 +215,9 @@ namespace hb::shared::db
 		// `<schema>`.`<table>`, quoted for MySQL.
 		[[nodiscard]] std::string qualified(const std::string& table) const;
 
-		// A statement prepared on the live connection, or nullptr after logging why not.
-		[[nodiscard]] std::unique_ptr<schemata::driver::Statement> prepare(const std::string& sql);
+		// A statement for `sql` from the live connection's statement cache (one Prepare per SQL text, then
+		// only Executes), or an empty one after logging why not. Given back to the cache when it goes.
+		[[nodiscard]] schemata::driver::CachedStatement prepare(const std::string& sql);
 
 		// Binds every field of the maps to `statement`, in order; false after logging and recording the
 		// failure (invalid: nothing was sent). Defined in database.cpp, its only user.

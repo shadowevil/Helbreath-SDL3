@@ -4,6 +4,7 @@
 #include "shared/util/version.h"
 
 #include <schemata/core/error.h>
+#include <schemata/driver/driver.h>
 #include <schemata/model/model.h>
 #include <schemata/mysql.h>
 
@@ -46,6 +47,16 @@ namespace hb::shared::db
 
 		// While the server is down, a reopen is tried no more often than this.
 		constexpr std::chrono::seconds reopen_interval{5};
+
+		// Schemata's statement cache (R27, rc.11): one Prepare per SQL text, then only Executes. Every facade
+		// statement is fully qualified and the session never leaves information_schema, so a kept statement
+		// never runs against the wrong schema. Bounded because MySQL's max_prepared_stmt_count (16382 by
+		// default) is shared by every connection to the server: a few connections per process at this bound
+		// stay far inside it, and a shape past it is simply prepared again.
+		constexpr std::size_t cached_statements_max = 256;
+
+		// A statement unused this long is closed on the server at the next cached call.
+		constexpr std::chrono::seconds cached_statement_idle{300};
 
 		// MySQL's identifier limit, in bytes for the [a-z0-9_] names admitted here.
 		constexpr std::size_t schema_name_max_length = 64;
@@ -349,6 +360,8 @@ namespace hb::shared::db
 		try
 		{
 			m_native = schemata::mysql(options_for(m_config));
+			// A reopened connection is a new native one, so its cache starts empty and is turned on again.
+			m_native->set_statement_cache({.max_statements = cached_statements_max, .max_idle = cached_statement_idle});
 		}
 		catch (const schemata::error& failure)
 		{

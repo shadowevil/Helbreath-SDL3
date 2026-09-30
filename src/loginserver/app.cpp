@@ -1,6 +1,7 @@
 #include "app.h"
 
 #include "accounts.h"
+#include "cache_reader.h"
 #include "schema_identity.h"
 #include "world_link.h"
 
@@ -24,10 +25,8 @@
 #include "shared/util/unix_time.h"
 #include "shared/util/version.h"
 
-#include <algorithm>
 #include <array>
 #include <chrono>
-#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -127,14 +126,6 @@ namespace hb::server::login
 		[[nodiscard]] bool cache_looks_unseeded(std::size_t total_bytes)
 		{
 			return total_bytes < cache_suspiciously_small_bytes;
-		}
-
-		// Derived (not authored) so adding a resource cannot quietly stretch the freshness promise; 0
-		// resources yields the whole interval.
-		[[nodiscard]] double cache_recheck_slice_interval(std::size_t resource_count)
-		{
-			return hb::shared::net::cache_recheck_interval_seconds /
-			       static_cast<double>(std::max<std::size_t>(1, resource_count));
 		}
 
 		// One warning when a pass spent hitch-threshold time on work: every client waits behind it, and the
@@ -555,7 +546,6 @@ namespace hb::server::login
 
 			constexpr std::size_t measured_unseeded_bytes = 5;   // 3 entries, empty blobs, from an unseeded world.db
 			constexpr std::size_t measured_seeded_bytes = 2829;  // the same 3 entries from a seeded one
-			constexpr std::size_t resources_served = 3;
 
 			check(cache_looks_unseeded(0), "cache cold start: a cache with no bytes at all is reported");
 			check(cache_looks_unseeded(measured_unseeded_bytes),
@@ -565,15 +555,6 @@ namespace hb::server::login
 			check(cache_looks_unseeded(cache_suspiciously_small_bytes - 1) &&
 			          !cache_looks_unseeded(cache_suspiciously_small_bytes),
 			      "cache cold start: the floor itself is big enough to pass (strictly under it is not)");
-
-			// the sliced recheck: however many resources are owned, the whole set comes round once per interval
-			constexpr double cadence_tolerance_seconds = 1e-9; // doubles divide inexactly, so equality is not owed
-			const double slice = cache_recheck_slice_interval(resources_served);
-			check(slice > 0.0 && std::fabs(slice * static_cast<double>(resources_served) -
-			                               hb::shared::net::cache_recheck_interval_seconds) < cadence_tolerance_seconds,
-			      "cache recheck cadence: one slice per resource covers the whole set in exactly one interval");
-			check(cache_recheck_slice_interval(0) == hb::shared::net::cache_recheck_interval_seconds,
-			      "cache recheck cadence: an empty cache yields the whole interval rather than dividing by zero");
 
 			return check.ok();
 		}
@@ -592,6 +573,37 @@ namespace hb::server::login
 			             "rechecked every {:.0f}s and recovers on its own; clients keep their built-ins until then",
 			             cache.total_bytes(), cache.entry_count(),
 			             hb::shared::net::cache_recheck_interval_seconds);
+		}
+
+		// A finished sweep, on the loop: swapped in, and logged with what it cost. Nothing is pushed - the
+		// char-select screen does not handle cache_update, so a refresh reaches a client at its next
+		// cache_sync_request.
+		void apply_cache_sweep(hb::shared::net::cache_service& cache, hb::shared::net::cache_service::rebuilt_set rebuilt)
+		{
+			if (!rebuilt.trusted)
+			{
+				log::warning("cache: char-select sweep dropped - a catalog read failed on the reader (logged above); "
+				             "the cache keeps what it had");
+				return;
+			}
+			const std::size_t rebuilt_count = rebuilt.resources.size();
+			const std::size_t statements = rebuilt.statements;
+			const std::size_t localization_rows = rebuilt.localization_rows;
+			const double read_milliseconds = rebuilt.read_seconds * milliseconds_per_second;
+			const std::vector<hb::shared::net::cache_update> refreshed =
+				cache.apply_rebuild_all(std::move(rebuilt), std::string(hb::shared::net::cache_default_locale));
+			for (const hb::shared::net::cache_update& update : refreshed)
+			{
+				log::info("cache: char-select resource {} re-read from hb_world (hash {:016x}, {} byte(s))",
+				          update.resource, update.server_hash, update.bytes.size());
+			}
+			log::info("cache: char-select sweep - {} resource(s) rebuilt on the reader in {:.1f} ms ({} statement(s), "
+			          "{} localization row(s)), {} changed",
+			          rebuilt_count, read_milliseconds, statements, localization_rows, refreshed.size());
+			if (!refreshed.empty())
+			{
+				warn_if_cache_looks_unseeded(cache);
+			}
 		}
 
 		void dispatch(std::uint64_t client_id, hb::shared::net::connection& client,
@@ -775,6 +787,12 @@ namespace hb::server::login
 			// ONE READ IS NOT ENOUGH, and this is where that used to be assumed. The loop below rechecks it.
 			warn_if_cache_looks_unseeded(login_cache);
 		}
+		// The recheck's reader: its own thread and connection, so the loop never runs a catalog read (P5).
+		cache_reader char_select_reader(*database_settings);
+		if (!char_select_reader.start())
+		{
+			return 1;
+		}
 
 		// link to the world server's internal channel, and the endpoint handed to admitted
 		// clients (the world's address + its client-facing game port)
@@ -813,7 +831,7 @@ namespace hb::server::login
 		// handed out in accept order and never reused, so a request waiting on the world server can name the
 		// client that asked for it across ticks (login_client_session::id). Never 0.
 		std::uint64_t next_client_id = 1;
-		double last_cache_recheck_seconds = 0.0;
+		double last_cache_sweep_seconds = 0.0; // since process start, so the first sweep is one interval in
 		const auto started = std::chrono::steady_clock::now();
 
 		bool running = true;
@@ -898,27 +916,17 @@ namespace hb::server::login
 			service_delete_requests(clients, services, world_work, now);
 			phases.world_work = lap.take();
 
-			// Cold-start recovery: re-reads and re-hashes one resource per pass. Nothing is pushed - char-select
-			// screens don't handle cache_update, so a refresh reaches the client via its next cache_sync_request.
-			if (world_db.is_open() && login_cache.recheck_resource_count() > 0)
+			// The periodic sweep (also the cold-start recovery): the reader reads and hashes, the loop only asks
+			// and swaps the finished set in.
+			if (!login_cache.owned().empty() &&
+			    tick_now_seconds - last_cache_sweep_seconds >= hb::shared::net::cache_recheck_interval_seconds)
 			{
-				const double cache_slice_interval_seconds =
-					cache_recheck_slice_interval(login_cache.recheck_resource_count());
-				if (tick_now_seconds - last_cache_recheck_seconds >= cache_slice_interval_seconds)
-				{
-					last_cache_recheck_seconds = tick_now_seconds;
-					const std::vector<hb::shared::net::cache_update> refreshed =
-						login_cache.recheck_next(world_db, std::string(hb::shared::net::cache_default_locale));
-					for (const hb::shared::net::cache_update& update : refreshed)
-					{
-						log::info("cache: char-select resource {} re-read from world.db (hash {:016x}, {} byte(s))",
-						          update.resource, update.server_hash, update.bytes.size());
-					}
-					if (!refreshed.empty())
-					{
-						warn_if_cache_looks_unseeded(login_cache);
-					}
-				}
+				last_cache_sweep_seconds = tick_now_seconds;
+				char_select_reader.request_sweep(login_cache);
+			}
+			if (std::optional<hb::shared::net::cache_service::rebuilt_set> swept = char_select_reader.take_result())
+			{
+				apply_cache_sweep(login_cache, std::move(*swept));
 			}
 
 			phases.cache_recheck = lap.take();
@@ -937,6 +945,7 @@ namespace hb::server::login
 		}
 
 		log::info("login server shutting down ({} client(s) open)", clients.size());
+		char_select_reader.stop();
 		clients.clear();
 		listener.close();
 		hb::shared::net::tcp_socket::shutdown();

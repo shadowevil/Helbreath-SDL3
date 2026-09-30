@@ -181,23 +181,23 @@ namespace hb::shared::db
 		return false;
 	}
 
-	std::unique_ptr<schemata::driver::Statement> database::prepare(const std::string& sql)
+	schemata::driver::CachedStatement database::prepare(const std::string& sql)
 	{
 		schemata::driver::Connection* live = m_owner.usable();
 		if (live == nullptr)
 		{
 			log::error("{}: no live database connection", schema_name());
-			return nullptr;
+			return {};
 		}
 		try
 		{
-			return live->prepare(sql);
+			return live->prepare_cached(sql);
 		}
 		catch (const schemata::error& failure)
 		{
 			m_owner.note_failure(failure, connection::failure_point::reading);
 			log::error("{}: prepare failed: {}", schema_name(), failure.what());
-			return nullptr;
+			return {};
 		}
 	}
 
@@ -212,8 +212,8 @@ namespace hb::shared::db
 		const std::string sql =
 			std::format("INSERT INTO {} ({}) VALUES ({})", qualified(table), join_names(values, ", ", ""), marks);
 
-		const std::unique_ptr<schemata::driver::Statement> statement = prepare(sql);
-		if (statement == nullptr || !bind(*statement, table, values))
+		const schemata::driver::CachedStatement statement = prepare(sql);
+		if (!statement || !bind(*statement, table, values))
 		{
 			return -1;
 		}
@@ -242,8 +242,8 @@ namespace hb::shared::db
 			sql += std::format(" WHERE {}", join_names(condition, " AND ", " = ?"));
 		}
 
-		const std::unique_ptr<schemata::driver::Statement> statement = prepare(sql);
-		if (statement == nullptr || !bind(*statement, table, values, condition))
+		const schemata::driver::CachedStatement statement = prepare(sql);
+		if (!statement || !bind(*statement, table, values, condition))
 		{
 			return -1;
 		}
@@ -271,8 +271,8 @@ namespace hb::shared::db
 			sql += std::format(" WHERE {}", join_names(condition, " AND ", " = ?"));
 		}
 
-		const std::unique_ptr<schemata::driver::Statement> statement = prepare(sql);
-		if (statement == nullptr || !bind(*statement, table, condition))
+		const schemata::driver::CachedStatement statement = prepare(sql);
+		if (!statement || !bind(*statement, table, condition))
 		{
 			return -1;
 		}
@@ -321,8 +321,8 @@ namespace hb::shared::db
 		}
 
 		std::vector<row> results;
-		const std::unique_ptr<schemata::driver::Statement> statement = prepare(sql);
-		if (statement == nullptr || !bind(*statement, table, condition))
+		const schemata::driver::CachedStatement statement = prepare(sql);
+		if (!statement || !bind(*statement, table, condition))
 		{
 			return results;
 		}
@@ -381,8 +381,8 @@ namespace hb::shared::db
 		{
 			sql += std::format(" WHERE {}", join_names(condition, " AND ", " = ?"));
 		}
-		const std::unique_ptr<schemata::driver::Statement> statement = prepare(sql);
-		if (statement == nullptr || !bind(*statement, table, condition))
+		const schemata::driver::CachedStatement statement = prepare(sql);
+		if (!statement || !bind(*statement, table, condition))
 		{
 			return -1;
 		}
@@ -407,8 +407,8 @@ namespace hb::shared::db
 	{
 		m_owner.begin_call();
 		const std::string sql = std::format("SELECT MAX({}) FROM {}", quote_name(column), qualified(table));
-		const std::unique_ptr<schemata::driver::Statement> statement = prepare(sql);
-		if (statement == nullptr)
+		const schemata::driver::CachedStatement statement = prepare(sql);
+		if (!statement)
 		{
 			return -1;
 		}

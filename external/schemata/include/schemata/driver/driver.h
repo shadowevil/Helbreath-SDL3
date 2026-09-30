@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -52,6 +53,33 @@ enum class StatementKind : unsigned char {
 
 /// Classify `sql` by its leading keyword.
 [[nodiscard]] StatementKind statement_kind(std::string_view sql) noexcept;
+
+/// Whether `sql` is a `USE`, read as `statement_kind()` reads its keyword.
+///
+/// A statement prepared on the MySQL family keeps the default schema it was
+/// prepared under, so a connection switching schema empties its statement
+/// cache; see `Connection::prepare_cached()`.
+[[nodiscard]] bool switches_schema(std::string_view sql) noexcept;
+
+/// Whether `sql` is an ALTER, CREATE, DROP, RENAME or TRUNCATE, read as
+/// `statement_kind()` reads its keyword.
+///
+/// A statement prepared on the MySQL family keeps the names its columns had
+/// when it was prepared, so a connection sending DDL empties its statement
+/// cache; see `Connection::prepare_cached()`. Narrower than
+/// `StatementKind::schema`, which counts GRANT, LOCK TABLES, FLUSH and the rest
+/// of what commits implicitly: none of those renames a column.
+[[nodiscard]] bool changes_schema(std::string_view sql) noexcept;
+
+/// Whether `sql` is a SELECT, TABLE or VALUES statement: true when its first
+/// keyword, past whitespace and comments, is one of the three. A `WITH ...
+/// SELECT` or a parenthesised SELECT is not one.
+///
+/// What a driver may send a second time when the first run's result could
+/// not be read. Nothing in one writes to a table, but the server has run it
+/// once already, so it runs twice: a SELECT that assigns a user variable,
+/// calls a function that writes, or takes `GET_LOCK()` does that twice.
+[[nodiscard]] bool is_select(std::string_view sql) noexcept;
 
 /// How a statement the engine refused left the transaction it ran in.
 ///
@@ -124,9 +152,19 @@ public:
     /// compiled plan. Bindings are cleared.
     virtual void reset() = 0;
 
+    /// Whether the most recent `step()` threw.
+    ///
+    /// Cleared by the next `step()` that returns. A statement cache closes a
+    /// statement that failed rather than keeping it: the error may have left
+    /// it in a state no later caller should inherit.
+    [[nodiscard]] bool failed() const noexcept { return failed_; }
+
     // -- results ----------------------------------------------------------
 
     [[nodiscard]] virtual int         column_count() const      = 0;
+    /// On the MySQL family, the name the column had when the statement was
+    /// prepared; see `Connection::prepare_cached()` for one renamed since,
+    /// by this connection or by another.
     [[nodiscard]] virtual std::string column_name(int index) const = 0;
 
     [[nodiscard]] virtual bool         is_null(int index) const    = 0;
@@ -148,6 +186,82 @@ protected:
     static void after_statement(Connection& connection, std::string_view sql);
     [[nodiscard]] static std::string_view after_failed_statement(Connection& connection,
                                                                  TransactionEnding ending) noexcept;
+
+    /// For a driver's `step()`: set on the way in, cleared on the way out, so
+    /// that a step which throws leaves it set. See `failed()`.
+    void set_failed(bool failed) noexcept { failed_ = failed; }
+
+private:
+    bool failed_ = false;
+};
+
+/// How a connection keeps statements prepared between uses.
+///
+/// Off unless `max_statements` is set. See `Connection::prepare_cached()`.
+struct StatementCacheOptions {
+    /// Most statements kept prepared at once; the least recently used goes
+    /// first. Zero turns the cache off and closes what it holds.
+    ///
+    /// Each one is a server-side object on the MySQL family, counted against
+    /// `max_prepared_stmt_count` -- a limit across every connection to the
+    /// server, 16382 by default -- so this times the connections a process
+    /// holds is what it can take of that.
+    std::size_t max_statements = 0;
+
+    /// How long a statement may go unused before it is closed. Checked
+    /// whenever the connection is next asked for a cached statement, when the
+    /// pool hands it out, and on `evict_idle_statements()`; a connection that
+    /// is never used again holds its statements until it closes.
+    std::chrono::seconds max_idle{300};
+};
+
+class Connection;
+
+/// A statement lent by a connection's cache, given back when this goes.
+///
+/// Used as the `unique_ptr` from `prepare()` is: `stmt->bind(...)`,
+/// `stmt->step()`, `*stmt`. On destruction the statement is reset -- its
+/// parameters cleared, anything unread discarded -- and kept for the next
+/// caller of the same SQL; where that fills the cache, the least recently
+/// used goes instead. It is closed rather than kept where the cache is off
+/// or gone, was emptied while this was lent, or already holds the same SQL;
+/// where its last `step()` threw; and where it is given back while an
+/// exception unwinds past it. It must not outlive the connection that lent
+/// it, as no statement may.
+class CachedStatement {
+public:
+    CachedStatement() = default;
+    ~CachedStatement();
+
+    CachedStatement(CachedStatement&& other) noexcept;
+    CachedStatement& operator=(CachedStatement&& other) noexcept;
+
+    CachedStatement(const CachedStatement&)            = delete;
+    CachedStatement& operator=(const CachedStatement&) = delete;
+
+    [[nodiscard]] Statement& operator*() const { return *statement_; }
+    [[nodiscard]] Statement* operator->() const { return statement_.get(); }
+    [[nodiscard]] Statement* get() const noexcept { return statement_.get(); }
+    explicit operator bool() const noexcept { return statement_ != nullptr; }
+
+private:
+    friend class Connection;
+    CachedStatement(Connection* owner, std::unique_ptr<Statement> statement, std::string sql,
+                    std::uint64_t generation) noexcept;
+
+    void give_back() noexcept;
+
+    Connection*                owner_ = nullptr;
+    std::unique_ptr<Statement> statement_;
+    std::string                sql_;
+
+    /// The cache's generation when this was lent; one emptied since has moved
+    /// on, and takes nothing back from before.
+    std::uint64_t generation_ = 0;
+
+    /// `std::uncaught_exceptions()` when this was lent. More at give-back
+    /// means an exception is unwinding past the statement.
+    int unwinding_ = 0;
 };
 
 /// A live connection to one database.
@@ -186,6 +300,114 @@ public:
 
     [[nodiscard]] virtual std::unique_ptr<Statement> prepare(std::string_view sql) = 0;
 
+    /// The most parameters one statement may bind on this connection.
+    ///
+    /// SQLite's `SQLITE_LIMIT_VARIABLE_NUMBER` as this handle has it: 32766
+    /// from 3.32, 999 before that and wherever a build lowered it. 65,535 on
+    /// the MySQL family, whose protocol counts a statement's parameters in two
+    /// bytes. What the multi-row writes of `<schemata/query/bulk.h>` size a
+    /// statement by. A driver that does not say answers 999, the least any of
+    /// the three has had.
+    [[nodiscard]] virtual std::size_t max_parameters() const { return 999; }
+
+    /// A prepared statement for `sql`, from this connection's cache.
+    ///
+    /// With the cache on, the first call for a piece of SQL prepares it and
+    /// every later one reuses it: one Execute per run on the MySQL family,
+    /// rather than a Prepare, an Execute and a Close. Keyed by the exact
+    /// text. A statement still lent out when the same SQL is asked for again
+    /// -- a query run inside the loop over another's rows -- is not shared;
+    /// the second caller gets one of its own. With the cache off this is
+    /// `prepare()`.
+    ///
+    /// Every statement Schemata runs for a query, a save or `execute_sql()`
+    /// comes through here, so turning the cache on is all it takes.
+    ///
+    /// A statement prepared on the MySQL family keeps the default schema it
+    /// was prepared under, and runs against it after a `USE`. So the cache is
+    /// emptied whenever the connection switches schema where the library can
+    /// see it: a `USE` sent through `execute()`, and every call aimed at
+    /// another schema. One it cannot see -- a `USE` inside a stored
+    /// procedure or a multi-statement string, `mysql_select_db()` on a raw
+    /// handle -- has to be followed by `clear_statement_cache()`, or cached
+    /// statements go on reading the schema before it.
+    ///
+    /// A statement kept this way runs again against its tables as they are
+    /// then, which another connection may have changed; DDL through this one
+    /// empties the cache, below. On the MySQL family a result that changed
+    /// its number of columns since the statement was prepared -- a column
+    /// added under `SELECT *` -- cannot be read through it, and by the time
+    /// the server says so it has run the statement. One that `is_select()` is
+    /// prepared again and sent again, so it runs twice: a SELECT that assigns
+    /// a user variable, calls a function that writes, or takes `GET_LOCK()`
+    /// does that twice. Anything else fails, run once, with an error saying
+    /// the server ran it, and the statement is left fit to run again.
+    ///
+    /// A column renamed since the statement was prepared, with the number of
+    /// columns unchanged, cannot be seen by the statement: both MySQL-family
+    /// clients take a column's new type from the execute but keep its
+    /// prepared name, so `column_name()` gives the old one, and `from_sql()`,
+    /// which maps by that name, would read two columns that swapped names
+    /// into each other's fields. So the cache is also emptied by DDL sent
+    /// through this connection -- an ALTER, CREATE, DROP, RENAME or TRUNCATE
+    /// (`changes_schema()`), through `execute()` or a prepared statement, on
+    /// every engine -- which covers `ensure_schema()` and `migrate()`. CREATE
+    /// and DROP TEMPORARY TABLE are DDL too, so code that makes a temporary
+    /// table per request empties the whole cache each time -- on SQLite as
+    /// well, which would not need it.
+    ///
+    /// `changes_schema()` reads only the first keyword, so DDL behind another
+    /// one is not seen: inside a stored procedure (`CALL`) or a compound
+    /// statement (`BEGIN NOT ATOMIC ... END`), in a server-side prepared
+    /// statement run by `EXECUTE` or MariaDB's `EXECUTE IMMEDIATE`, or in a
+    /// later statement of a multi-statement string. Nor is DDL from another
+    /// connection: a statement cached here before it keeps its old column
+    /// names, while a changed number of columns or type is caught by the
+    /// driver as above. Follow any of these with `clear_statement_cache()`,
+    /// or with `ConnectionPool::clear_statement_caches()` for every
+    /// connection of a pool. A pool left at its default
+    /// `reset_session_on_return = true` empties the cache on every return, so
+    /// there it lasts one lease at most; set to false, DDL sent through one
+    /// lease empties the other connections' caches, each at its first
+    /// checkout after that lease is returned -- code that keeps the lease, or
+    /// a `Context` over it, and wants them current sooner returns it or calls
+    /// `ConnectionPool::clear_statement_caches()`; see
+    /// `schema_changes_seen()`.
+    [[nodiscard]] CachedStatement prepare_cached(std::string_view sql);
+
+    /// Turn the statement cache on, resize it, or turn it off.
+    ///
+    /// Emptied on `reset_session()` -- on the MySQL family the server drops
+    /// every prepared statement then anyway -- and gone with the connection,
+    /// so one opened to replace a dead one starts empty and prepares afresh.
+    /// Shrinking closes the least recently used; `max_statements` = 0 closes
+    /// them all.
+    void set_statement_cache(const StatementCacheOptions& options);
+
+    /// Statements kept prepared and not lent out right now.
+    [[nodiscard]] std::size_t cached_statements() const noexcept;
+
+    /// Close the cached statements unused for longer than the cache's
+    /// `max_idle`. The pool calls this on every checkout.
+    void evict_idle_statements() noexcept;
+
+    /// Close every cached statement, keeping the cache's settings. One lent
+    /// out now is closed when it is given back, rather than kept.
+    void clear_statement_cache() noexcept;
+
+    /// How many times this connection has emptied its statement cache for DDL
+    /// it ran (`changes_schema()`), whether the cache is on or not. Not moved
+    /// by a `USE`, which changes this session alone, nor by
+    /// `clear_statement_cache()` or `reset_session()`.
+    ///
+    /// Other connections to the same server keep what they cached before the
+    /// DDL. A pool that keeps sessions across a return compares this at the
+    /// lease's start and end, and where it moved has every other connection
+    /// empty its cache at its first checkout after that lease is returned.
+    [[nodiscard]] std::uint64_t schema_changes_seen() const noexcept {
+        return schema_changes_seen_;
+    }
+
     /// Run a statement that returns no rows.
     ///
     /// For DDL and bookkeeping only. Everything carrying a value goes
@@ -197,6 +419,22 @@ public:
     [[nodiscard]] virtual std::int64_t affected_rows() const = 0;
 
     /// Value generated for the most recent identity insert.
+    ///
+    /// What it answers otherwise is each engine's own:
+    ///
+    /// - MySQL and MariaDB: the C API's `mysql_insert_id()`, not SQL's
+    ///   `LAST_INSERT_ID()`. An insert that gives an AUTO_INCREMENT column a
+    ///   value of its own answers that value; a multi-row insert answers the
+    ///   first value generated; an insert into a table with no AUTO_INCREMENT
+    ///   column answers 0, and so does an UPDATE after any insert.
+    /// - SQLite: `sqlite3_last_insert_rowid()`, the rowid of the last row
+    ///   inserted into a rowid table. An explicit INTEGER PRIMARY KEY value is
+    ///   that rowid, and is answered; a table keyed on anything else still has
+    ///   a rowid, and answers it; a multi-row insert answers the last row's. A
+    ///   WITHOUT ROWID table, and a statement that inserts nothing, leave it
+    ///   where it was.
+    ///
+    /// So read it straight after the insert, on the connection that ran it.
     [[nodiscard]] virtual std::int64_t last_insert_id() const = 0;
 
     // -- transactions -----------------------------------------------------
@@ -359,6 +597,11 @@ public:
     /// committed and the `ROLLBACK TO` fails with "SAVEPOINT does not exist"
     /// having undone nothing. That divergence is the server's, and it is
     /// left intact here rather than papered over -- these are the raw calls.
+    ///
+    /// The name is the caller's, quoted as an identifier. An empty one, or
+    /// one holding a NUL, is refused with `query_build_error` before anything
+    /// is sent (`detail::require_quotable()`, which a driver of one's own
+    /// calls too).
     virtual void savepoint(std::string_view name)    = 0;
     virtual void release_savepoint(std::string_view name) = 0;
     virtual void rollback_to(std::string_view name)  = 0;
@@ -399,6 +642,10 @@ protected:
     [[nodiscard]] virtual std::optional<bool> server_in_transaction() const {
         return std::nullopt;
     }
+
+    // A driver empties the statement cache first thing in its destructor,
+    // with `clear_statement_cache()`, while the handle its statements need in
+    // order to close is still open.
 
     /// Forget any transaction this connection believed it had.
     ///
@@ -447,6 +694,16 @@ protected:
 
 private:
     friend class Statement;
+    friend class CachedStatement;
+
+    struct StatementCache;
+    // Out of line, so a driver's constructor -- which may have to destroy
+    // this member -- never needs the definition.
+    struct StatementCacheDeleter {
+        void operator()(StatementCache* cache) const noexcept;
+    };
+    void keep_statement(std::string sql, std::unique_ptr<Statement> statement,
+                        std::uint64_t generation) noexcept;
 
     // Puts the session's default schema back after a call aimed at another.
     // `USE` is session state rather than transactional, so it is let past a
@@ -458,6 +715,10 @@ private:
     bool            in_transaction_         = false;
     std::uint64_t   transaction_generation_ = 0;
     TransactionLoss loss_                   = TransactionLoss::none;
+    std::uint64_t   schema_changes_seen_    = 0;
+
+    /// Null until `set_statement_cache()` turns it on.
+    std::unique_ptr<StatementCache, StatementCacheDeleter> statement_cache_;
 };
 
 inline void Statement::before_statement(Connection& connection) {

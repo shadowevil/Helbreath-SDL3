@@ -162,6 +162,8 @@ namespace hb::server
 		// What a world-save log line names as its cause.
 		static constexpr std::string_view save_trigger_periodic = "periodic";
 		static constexpr std::string_view save_trigger_shutdown = "shutdown";
+		// What a cache sweep log line names as its cause.
+		static constexpr std::string_view cache_sweep_trigger_periodic = "periodic";
 
 		// --- movement anti-speedhack budget ---
 		static constexpr double min_move_interval_seconds = 0.18; // sustained-rate floor between two accepted steps
@@ -2068,12 +2070,13 @@ namespace hb::server
 
 		[[nodiscard]] std::size_t population() const;
 
-		// Force-push driver (cache-system.md phase 4): enqueues the next resource's rebuild as a read job on the
-		// cache reader (db_off_tick sect. 7), one in flight at a time, paced by cache_recheck_interval_seconds.
-		void recheck_cache(double now);
-		// The job's completion, on the tick: swaps the rebuilt resource in and pushes it to every client if its
-		// hash moved.
-		void apply_cache_rebuild(hb::shared::net::cache_service::rebuilt_resource rebuilt);
+		// THE ONE WAY THE WORLD CACHE IS REFRESHED (db_off_tick P5): every owned resource rebuilt on the cache
+		// reader, and each one whose hash moved pushed to every client. The periodic sweep calls it; an on-demand
+		// "update everyone's cache" command would call it too. One sweep in flight: a call meanwhile runs one more
+		// after it lands. `reason` names the trigger in the log.
+		void refresh_cache(std::string_view reason);
+		// The sweep's completion, on the tick: swaps the set in and pushes what changed.
+		void apply_cache_sweep(hb::shared::net::cache_service::rebuilt_set rebuilt, const std::string& reason);
 
 		// --- injected services (owned by app.cpp; outlive this runtime) ---
 		hb::shared::net::cache_service m_cache; // world-enter cache authority (loc_item/effect/map/creature)
@@ -2131,10 +2134,11 @@ namespace hb::server
 		double m_last_world_save_seconds = 0.0; // monotonic time of the last periodic world save
 		double m_last_respawn_seconds = 0.0;    // monotonic time of the last respawn refill pass
 		double m_last_sim_seconds = 0.0;        // monotonic time of the last simulation step (gated to tick_interval)
-		double m_last_cache_recheck_seconds = 0.0; // monotonic time of the last cache SLICE (one resource of the
-		                                           // force-push sweep; see cache_service::recheck_next)
-		double m_last_clock_push_seconds = 0.0;    // monotonic time of the last world_clock broadcast
-		bool m_cache_recheck_in_flight = false;    // a rebuild job is queued; the next slice waits for it
+		double m_last_cache_sweep_seconds = 0.0; // monotonic time of the last periodic cache sweep
+		double m_last_clock_push_seconds = 0.0;  // monotonic time of the last world_clock broadcast
+		bool m_cache_sweep_in_flight = false;    // a sweep job is queued on the cache reader
+		// A refresh asked for while a sweep was in flight, by this reason; it runs once that sweep lands.
+		std::optional<std::string> m_cache_sweep_follow_up;
 		// What the last tick spent per phase before servicing clients, in seconds, for the hitch warning in
 		// service_clients; 0 for a phase that did not run.
 		double m_phase_sim_seconds = 0.0;

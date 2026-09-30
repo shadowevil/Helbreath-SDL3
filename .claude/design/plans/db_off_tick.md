@@ -1,6 +1,6 @@
 # Moving the world server's database work off the game loop - design
 
-Status: P0-P3 BUILT 2026-09-29 (results under their phases); P3 follow-up (loss window, recheck reader) next. User decisions in sect. 7. Follows the MySQL switch
+Status: P0-P5 BUILT 2026-09-29 (results under their phases); P5's row reader (C9, sql) is the one piece left. User decisions in sect. 7. Follows the MySQL switch
 (`mysql_transition.md` P4); the user, on the P4 perf gate: "Then we should probably move it off of the game loop".
 
 Server agent, 2026-09-29. Design only: nothing in the tree was changed. Line numbers are from the working
@@ -498,9 +498,23 @@ buy-back row newest first, worn durability and a spell learned 0.23 s before log
 without duplicates, second login and delete-in-world and delete-while-entering refused.
 
 **P5 - cheaper change detection (sql C8/C9; server).** Recheck only resources whose tables moved; one
-localization read per sweep; the login server's recheck as a job. Verify: recheck worker time per sweep
-(logged) drops to one small SELECT when nothing changed; an hb_world edit still reaches a connected client
-within 5 s.
+localization read per sweep; the login server's recheck as a job.
+**Revised by the user (2026-09-29)** after the sql design (checksum per table via a new Schemata call R29,
+~3 ms per probe): "cache update is very seldom going to happen, and if it needs to happen on demand it will be
+an admin command to update everyones cache. So cache only needs to be checked efficiently every 60 seconds or
+so 'maybe'". So P5 is: the recheck interval goes 5 s -> ~60 s (named constant); an admin-triggered refresh
+rebuilds and pushes every resource at once; one localization read per sweep for all `loc_*` resources; the
+login server's recheck on its own reader. The admin trigger waits: "There is no admin command system yet. And
+won't be for a good minute" (user) - P5 only leaves a single rebuild-everything function for it to call. No change marks, no trigger/revision table, and R29 is not filed.
+Row reader (C9): the user ruled a column-indexed row type in our facade on Schemata's `driver::Statement` is
+composition, OK to build (sql) - it replaces the per-row `std::map<std::string, value>`. Verify: each sweep
+logs its reader time; an hb_world edit reaches a connected client within about 60 s.
+**Result (2026-09-29, server).** Built as revised. World sweep 16 statements / 448 localization rows, 11.6 ms
+Release / 146-174 ms Debug on the reader (was 264 statements and 37,632 rows a minute on the 5 s slices); login
+2 statements on its own reader, 2.0 ms Release. An `hb_world` edit of `localization` and `items` reached an
+in-world probe 58.5 s (Debug) / 58.8 s (Release) later. The login server swaps without pushing (char-select has
+no `cache_update` handler), so a char-select client sees the change at its next sync. Fixed on the way: a
+rebuild whose earlier SELECT failed could push an empty blob. The row reader (C9) is still to build (sql).
 
 ---
 

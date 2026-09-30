@@ -274,3 +274,54 @@ Acceptance: N rows go in ceil(N / chunk) statements, each within both limits; an
 the named columns and leaves the others; both dialects produce equivalent results.
 Our side once it ships: the facade exposes `insert_many` / `upsert_many` / `upsert` over it (C3/C4 of
 `plans/db_off_tick.md`); until then the writer batches single-row statements inside one transaction.
+
+Status 2026-09-29: rc.11 (`fed066f9`) ships R25-R28. R25/R26/R27 are adopted (the facade prepares through
+`prepare_cached`, 256 statements, 300 s idle). R28 is shipped but unusable by us until R29. Report:
+`schemata_reports/2026-09-29-rc11.md`.
+
+**R29 - bulk writes must be able to target a schema (high; blocks our use of R28).** rc.11's `insert_rows` /
+`upsert_rows` / `insert_many` / `upsert_many` write only into the session's default schema: `bulk.cpp:589` quotes
+the table as one identifier. Our facade keeps every session on `information_schema` and qualifies each table.
+Measured (MySQL 8.4.8, session default `information_schema`): all six forms fail - inserts with
+`connection_error ... Access denied ... to database 'information_schema' (mysql 1044)`, upserts with
+`query_error ... SHOW INDEX FROM ...: Unknown table 'SPAWNED_CREATURES' in information_schema (mysql 1109)`. The
+only way through is `USE`, which empties the statement cache (3 -> 0).
+Ask: a schema target (physical name or binding alias) on the four calls or in `BulkOptions`, with the semantics
+R19 gave the schema calls.
+Acceptance: an upsert of 4,700 rows into `other_schema.t` from a session defaulted elsewhere succeeds, the
+statement cache keeps its entries, and the default schema is unchanged afterwards.
+Our side once it ships: the writer's replay rule becomes `upsert_rows` with empty `update_columns`, consecutive
+same-table ops become one call, and the boot population and world save become one upsert each (measured on rc.11
+with a test-only default schema: 4,700 rows 824 ms row-by-row -> 108 ms `upsert_rows`, Release).
+
+**R30 - a healed table default leaves its columns on the old collation, and nothing reports it (medium).** After
+rc.11's `alter_table_collation`, 13 text columns (e.g. `accounts.email`, `password_hash`, `password_salt`,
+`schema_migrations.*`) stayed `utf8mb4_0900_ai_ci`, where a fresh build of the same model gives
+`utf8mb4_0900_bin`. The healed and the fresh schemas record the same fingerprint and `verify_schema` reports no
+drift, so nothing reads them again. We rebuilt hb_player/hb_gamedata instead (disposable data).
+Ask: `verify_schema` reports a column whose effective collation differs from what the model gives it (declared,
+or inherited from the table default), and `ensure_schema` can bring it in line (an explicit, reported op).
+Acceptance: an rc.10-built schema healed by ensure ends with the same column collations as a fresh build.
+
+**R31 - privilege errors on a statement are raised as `connection_error` (medium).** `mysql_driver.cpp:98-110`
+maps 1044/1045/1049 to `connection_error` whatever raised them. A 1044 on a `prepare` therefore reads as a lost
+connection: our facade reconnects and the persistence worker would retry for ever.
+Ask: raise these as `connection_error` only on connect/authentication; on a statement, raise a query error that
+keeps the native code.
+Acceptance: a `prepare` refused with 1044 raises a non-connection error carrying 1044, and the connection stays
+usable.
+
+**R32 - reads by table and column name for a model without C++ entities (low).** The query builder resolves
+columns only through member pointers (`model.h:24-53`, `expr.h:88-90`), so our facade writes its own SELECT
+text (`database.cpp:294-374`) with equality-only filters.
+Ask: the read counterpart of `insert_rows` - named columns, `=`, `<>`, `<`, `<=`, `>`, `>=`, IN, IS NULL,
+AND/OR, a `starts_with(column, prefix)` that escapes `%`/`_`, chosen columns, a schema target.
+Measured: a prefix read of localization is a PRIMARY range scan of 128 rows vs 448 (0.22 vs 0.37-0.43 ms).
+
+**R33 - string_view text access and a streaming typed read without entities (low).** `get_string` always copies;
+reading a row of a model without entities builds a `Value` per cell. Measured: the spells cache slice, 6,631
+cells / 271 rows, 50-110 ms client time in Debug.
+Ask: a `std::string_view` text accessor valid until the next `step()`, and a per-row callback read with column
+positions resolved once per statement.
+Our side meanwhile (user ruling 2026-09-29, composition): a column-indexed row type built on
+`driver::Statement`.

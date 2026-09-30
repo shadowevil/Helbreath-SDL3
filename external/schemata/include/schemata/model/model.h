@@ -393,6 +393,11 @@ public:
     /// entity to read a row into. Its foreign keys name `referenced_table`
     /// and `referenced_columns` themselves, since there is no entity type to
     /// resolve them from.
+    ///
+    /// A key may name `ForeignKey::referenced_schema` too: a key into another
+    /// schema, by alias, bound through `DiffOptions::schema_bindings` and held
+    /// to the same rules as one `EntityBuilder::references` declares --
+    /// MySQL only.
     Model& add_table(Table table);
 
     [[nodiscard]] const Table* find(std::type_index entity) const;
@@ -423,10 +428,18 @@ public:
     /// the table is created `COLLATE=` that, and so is every column in it that
     /// does not name a collation of its own, including one added later.
     ///
-    /// Only what Schemata creates. A table already there keeps its default
-    /// and its columns keep theirs: a column that declares no collation is
-    /// never compared, and re-collating one is a rebuild of every index on
-    /// it, which is a change to ask for per column with `collation()`.
+    /// Every table of the model: one created gets it, and one already there
+    /// under another default is reported by `verify_schema()` and given it by
+    /// `ensure_schema()` -- `ALTER TABLE ... COLLATE=`, which changes the
+    /// default and nothing else. Columns keep theirs: a column that declares
+    /// no collation is never compared, and re-collating one is a rebuild of
+    /// every index on it, which is a change to ask for per column with
+    /// `collation()`.
+    ///
+    /// Not Schemata's own `__schemata_meta` and `__schemata_migrations`,
+    /// which stay under utf8mb4's own default whatever the model or the
+    /// database says: their keys are binary or fixed ASCII, compared by the
+    /// library, and no collation changes an answer they give.
     ///
     /// Must be a `utf8mb4_` collation, mapped for each server the model runs
     /// on; `validate()` says so. SQLite has no table default and ignores it.
@@ -446,6 +459,10 @@ public:
     /// names, types, nullability, keys, indexes and foreign keys; excludes
     /// anything that does not reach the database, such as which C++ member a
     /// column maps to.
+    ///
+    /// A key into another schema is hashed by its alias, never by the schema
+    /// the alias is bound to, so this is what `recorded_fingerprint()` reads
+    /// back after `ensure_schema()` in every environment.
     [[nodiscard]] std::string fingerprint() const;
 
     /// Check the model for problems that would otherwise surface as a failed

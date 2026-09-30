@@ -35,6 +35,10 @@ enum class OperationKind {
     /// Drop a CHECK the model retired, MySQL family only. SQLite rebuilds the
     /// table instead. See `EntityBuilder::retire_check`.
     drop_check,
+
+    /// Set a table's default collation to the model's, MySQL family only.
+    /// See `Model::default_collation`.
+    alter_table_collation,
 };
 
 [[nodiscard]] std::string_view to_string(OperationKind kind) noexcept;
@@ -140,6 +144,11 @@ struct SchemaBinding {
         : name(name_), model(model_) {}
 
     /// The schema's name on the server.
+    ///
+    /// Quoted into the `REFERENCES` of a key into the schema, so a name that
+    /// cannot be an identifier -- one holding a NUL, say -- is refused with
+    /// `schema_error` by `ensure_schema()` and `verify_schema()` before the
+    /// schema is read.
     std::string name;
 
     /// The model that schema is ensured from, when the caller has it.
@@ -200,6 +209,9 @@ struct DiffOptions {
     /// servers take it in opposite directions -- MySQL waits for ever, MariaDB
     /// fails at once -- so a computed timeout that slipped below zero would
     /// behave differently on each.
+    ///
+    /// The lock is the one `migrate()` takes, and its name is given there, for
+    /// an operator asking the server who holds it.
     int lock_timeout_seconds = 30;
 
     /// Where each schema alias the model's foreign keys name lives, for this
@@ -215,6 +227,16 @@ struct DiffOptions {
     /// The schema a key refers into has to be there before the key can be: on
     /// a first build, ensure the schemas in the order their keys run -- the one
     /// referenced first -- and drop them in the reverse.
+    ///
+    /// `ensure_schema()` records the bindings its model's keys used in
+    /// `__schemata_meta`, as their own row beside the fingerprint -- which
+    /// they never reach -- and trusts the fingerprint only while both match:
+    /// a schema aligned with `world` bound to one name is not aligned with it
+    /// bound to another. Where the server folds names
+    /// (`lower_case_table_names` non-zero) the names are recorded lower-cased,
+    /// as the server compares them, so `World_X` on one run and `world_x` on
+    /// the next is one binding; where it compares names as written, they are
+    /// two.
     SchemaBindings schema_bindings{};
 
     /// The schema to work on, when it is not the session's own: a physical
@@ -225,7 +247,10 @@ struct DiffOptions {
     /// session's default schema is what it was afterwards -- `SELECT
     /// DATABASE()` answers the same before and after. A schema the server
     /// does not have is refused by name. MySQL and MariaDB only, and the
-    /// connection needs a default schema of its own to go back to.
+    /// connection needs a default schema of its own to go back to -- MySQL
+    /// cannot put a session back to having none. Any schema will do: a
+    /// process that creates every schema it uses may connect with
+    /// `information_schema` as its default.
     std::string schema{};
 };
 

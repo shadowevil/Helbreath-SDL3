@@ -383,6 +383,13 @@ and put that ahead of `build\generated` in the consumers; check `build_id_genera
   `hb_widgets`; `hb_wait_for` on `state screen` dumps a 20-line font-cache block per wait; `hb_probe` cannot hit an
   NPC because its hit point sits above the tile centre; an open big map silently swallows world clicks.
 
+### 5j. `world_boot_verify -Configuration Release` can never pass (found 2026-09-29, PM)
+
+`--run-seconds` is parsed only under `DEF_CLAUDE_TESTING` (`src/server/app.cpp:386`, `src/loginserver/app.cpp:706`),
+so a Release pair ignores it, runs until the 600 s timeout and the script FAILs. Measured on the rc.11 + P5 Release
+build: both servers booted clean (serving, 4,684 creatures landed, hello agreed, no ERROR), then timed out. Fix
+(project): either drop the Release option, or in Release stop the pair itself after it reports SERVING.
+
 ---
 
 ## 6. What the pass BUILT (for context - no action needed)

@@ -62,13 +62,14 @@ either, so a server-side entity that had ever stepped reported `is_sliding()` tr
 for the rest of its life. The incident that exposed the missing clock (a resurrected player streaming
 `running = 0`, user report 2026-09-09) is in `world-self-test.md` and `world-objects/movement-and-pathfinding.md`.
 
-## the cache recheck: one resource per pass
+## the cache recheck: one whole sweep a minute, off the loop
 
-`recheck_cache` re-reads ONE world-enter cache resource per call (`cache_service::recheck_next`), so no single
-tick pays for the whole sweep and the total cost is what it always was. The slice interval is DERIVED from the
-resource count rather than authored, so the FRESHNESS promise (`cache_recheck_interval_seconds`) is the thing
-that is configured and adding a cache resource cannot quietly stretch it (`max(1)` guards a service with nothing
-loaded; the recheck is then a no-op). A changed resource is pushed to every connected client (entered or on the
+Superseded 2026-09-29 (db_off_tick P5): the recheck no longer slices one resource per pass. Every
+`cache_recheck_interval_seconds` (60 s; user: "cache only needs to be checked efficiently every 60 seconds or
+so") each server rebuilds its whole set on its own "cache reader" thread and connection, with one localization
+read per locale, and the loop only swaps the finished result in, so no tick pays for the read at all. The world
+does it through `world_runtime::refresh_cache(reason)`, the single call a future admin command will use; the
+login server through `cache_reader::request_sweep`. On the world a changed resource is pushed to every connected client (entered or on the
 loading screen) and re-parsed exactly as a `cache_sync_response` refresh would be. The driver is on the
 loop rather than a server console command because the dev servers run headless under the supervisor (no
 interactive console). Design: `plans/partial/cache-system.md` phase 4.

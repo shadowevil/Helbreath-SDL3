@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <initializer_list>
 #include <map>
 #include <optional>
@@ -30,6 +31,9 @@ namespace hb::shared::net
 		using hb::shared::db::cell_int;
 		using hb::shared::db::cell_real;
 		using hb::shared::db::cell_text;
+
+		// a sweep's read time is logged in milliseconds
+		inline constexpr double milliseconds_per_second = 1000.0;
 
 		// resource ids >= 10 are the per-locale localization slices (structure resources are 1..9); mirrors the
 		// numbering in the cache_resource enum (protocol.h).
@@ -58,38 +62,45 @@ namespace hb::shared::net
 			}
 		}
 
-		// all localization rows for one namespace + locale, sorted by key so the serialized bytes (and thus the
-		// hash) are stable across runs and machines. The structured DB layer has no LIKE, so this reads the locale's
-		// rows and filters by the '<namespace>.' prefix in C++ (the table is a few hundred rows).
-		[[nodiscard]] std::vector<localization_row> load_localization_rows(hb::shared::db::database& world,
-		                                                                  std::string_view name_space,
-		                                                                  const std::string& locale)
+		// one locale's localization rows, keyed by namespace (the key's segment before its first '.').
+		using localization_by_namespace = std::unordered_map<std::string, std::vector<localization_row>>;
+
+		// ONE READ of a locale's localization rows for every loc_* resource (db_off_tick P5; each resource used
+		// to read all of them). Each namespace's rows are sorted by key, so the bytes and hash are stable.
+		[[nodiscard]] localization_by_namespace load_localization(cache_catalog_reader& world,
+		                                                          const std::string& locale, std::size_t& rows_read)
 		{
-			std::vector<localization_row> rows;
-			const std::string prefix = std::string(name_space) + ".";
-			for (const hb::shared::db::row& record :
-			     world.select("localization", {"key", "text"}, {{"locale", locale}}))
+			localization_by_namespace grouped;
+			const std::vector<hb::shared::db::row> records =
+				world.select("localization", {"key", "text"}, {{"locale", locale}});
+			rows_read += records.size();
+			for (const hb::shared::db::row& record : records)
 			{
 				std::string key = cell_text(record, "key");
-				if (key.size() < prefix.size() || key.compare(0, prefix.size(), prefix) != 0)
+				const std::size_t separator = key.find('.');
+				if (separator == std::string::npos || separator == 0)
 				{
-					continue;
+					continue; // no namespace, so no resource serves it
 				}
+				std::string name_space = key.substr(0, separator);
 				localization_row row;
 				row.key = std::move(key);
 				row.text = cell_text(record, "text");
-				rows.push_back(std::move(row));
+				grouped[std::move(name_space)].push_back(std::move(row));
 			}
-			std::sort(rows.begin(), rows.end(),
-			          [](const localization_row& a, const localization_row& b) { return a.key < b.key; });
-			return rows;
+			for (auto& [name_space, rows] : grouped)
+			{
+				std::sort(rows.begin(), rows.end(),
+				          [](const localization_row& a, const localization_row& b) { return a.key < b.key; });
+			}
+			return grouped;
 		}
 
 		// the creation archetype presets (code + seven stats), validated against the creation rules and sorted by
 		// name for a stable hash. This is the former login-server loader, moved here so the presets now travel the
 		// cache instead of a bespoke login-response field. A malformed row is logged + skipped so a bad edit cannot
 		// ship a broken preset; the name rides raw (localization is the loc_archetype resource's job).
-		[[nodiscard]] std::vector<archetype_preset> load_archetype_presets(hb::shared::db::database& world)
+		[[nodiscard]] std::vector<archetype_preset> load_archetype_presets(cache_catalog_reader& world)
 		{
 			constexpr int base = character_stat_base;
 			constexpr int span_points = character_creation_points;
@@ -143,7 +154,7 @@ namespace hb::shared::net
 		// the item DEFINITIONS the client cache carries (display + enum codes + effect), with each item's effect
 		// internal name baked in from item_effects so the client resolves the effect line without a second table.
 		// Sorted by id for a stable hash. Server-authority columns (max_usage, is_equippable) are not projected.
-		[[nodiscard]] std::vector<item_cache_row> load_items(hb::shared::db::database& world)
+		[[nodiscard]] std::vector<item_cache_row> load_items(cache_catalog_reader& world)
 		{
 			std::unordered_map<int, std::string> effect_names; // item_effects.id -> effect_name
 			for (const hb::shared::db::row& record : world.select("item_effects", {"id", "effect_name"}, {}))
@@ -195,7 +206,7 @@ namespace hb::shared::net
 
 		// the creature TEMPLATES the client cache carries (template id -> art display_id + internal name). Sorted by
 		// id for a stable hash. Gameplay stats (hp/damage/aggro/...) are server-only and not projected.
-		[[nodiscard]] std::vector<creature_cache_row> load_creatures(hb::shared::db::database& world)
+		[[nodiscard]] std::vector<creature_cache_row> load_creatures(cache_catalog_reader& world)
 		{
 			std::vector<creature_cache_row> rows;
 			for (const hb::shared::db::row& record :
@@ -216,7 +227,7 @@ namespace hb::shared::net
 		// consistent snapshot). Every list is sorted by id so the blob bytes - and thus the hash - are stable
 		// across runs and machines. Display text is NOT here (it is the loc_dialogue slice); internal_name rides
 		// so the client can build the 'dialogue.*' localization keys.
-		[[nodiscard]] npc_dialogue_cache load_npc_dialogue(hb::shared::db::database& world)
+		[[nodiscard]] npc_dialogue_cache load_npc_dialogue(cache_catalog_reader& world)
 		{
 			npc_dialogue_cache data;
 			for (const hb::shared::db::row& record :
@@ -494,7 +505,7 @@ namespace hb::shared::net
 		// timer, and spell_service already says at boot - once - everything that could be wrong with the forest.
 
 		// world.db `aspects` as code -> parent (0 = a root). Empty on a database without the table.
-		[[nodiscard]] std::unordered_map<int, int> load_aspect_parents(hb::shared::db::database& world)
+		[[nodiscard]] std::unordered_map<int, int> load_aspect_parents(cache_catalog_reader& world)
 		{
 			std::unordered_map<int, int> parents;
 			for (const hb::shared::db::row& record : world.select("aspects", {}, {}))
@@ -569,7 +580,7 @@ namespace hb::shared::net
 		//      carry a 3 for Blizzard and they are NOT the same number.
 		//
 		// Sorted by id for a stable hash.
-		[[nodiscard]] std::vector<spell_cache_row> load_spells(hb::shared::db::database& world)
+		[[nodiscard]] std::vector<spell_cache_row> load_spells(cache_catalog_reader& world)
 		{
 			// SELECT * RATHER THAN A NAMED COLUMN LIST, for the reason load_status_effects states below: naming a
 			// column a not-yet-migrated world.db does not have makes the WHOLE select fail, which would empty every
@@ -735,7 +746,7 @@ namespace hb::shared::net
 		//
 		// The GATE columns are deliberately not projected: they are permissions and the server is their only
 		// authority. Sorted by id for a stable hash.
-		[[nodiscard]] std::vector<status_effect_cache_row> load_status_effects(hb::shared::db::database& world)
+		[[nodiscard]] std::vector<status_effect_cache_row> load_status_effects(cache_catalog_reader& world)
 		{
 			// THE MAGIC PROTECTION, GATHERED FIRST, because it no longer lives on status_effects: world.db 0078
 			// moved every protection into status_effect_damage_modifiers, keyed by (status_effect_id, damage_type),
@@ -779,7 +790,7 @@ namespace hb::shared::net
 
 		// serialize one locale-free STRUCTURE resource to its canonical bytes (each has its own loader + codec).
 		// Returns an empty blob for an unknown structure resource (never happens with the registered owned set).
-		[[nodiscard]] std::vector<std::uint8_t> serialize_structure(hb::shared::db::database& world,
+		[[nodiscard]] std::vector<std::uint8_t> serialize_structure(cache_catalog_reader& world,
 		                                                            cache_resource resource)
 		{
 			switch (resource)
@@ -804,28 +815,21 @@ namespace hb::shared::net
 		return entry;
 	}
 
-	cache_service::entry_map cache_service::build(hb::shared::db::database& world) const
+	cache_catalog_reader::cache_catalog_reader(hb::shared::db::database& world) : m_world(world)
 	{
-		entry_map entries;
-		for (const cache_resource resource : m_owned)
-		{
-			if (!is_localized(resource))
-			{
-				// a locale-free STRUCTURE resource: one blob, stored under the empty locale
-				entries.emplace(std::make_pair(resource, std::string()),
-				                make_entry(serialize_structure(world, resource)));
-				continue;
-			}
+	}
 
-			const std::string_view name_space = namespace_of(resource);
-			for (const std::string& locale : m_locales)
-			{
-				const std::vector<localization_row> rows = load_localization_rows(world, name_space, locale);
-				entries.emplace(std::make_pair(resource, locale),
-				                make_entry(serialize_localization_blob(rows)));
-			}
+	std::vector<hb::shared::db::row> cache_catalog_reader::select(const std::string& table,
+	                                                              const std::vector<std::string>& columns,
+	                                                              const hb::shared::db::where& condition)
+	{
+		++m_statements;
+		std::vector<hb::shared::db::row> rows = m_world.select(table, columns, condition);
+		if (m_world.last_failure().kind != hb::shared::db::failure_kind::none)
+		{
+			m_failed = true;
 		}
-		return entries;
+		return rows;
 	}
 
 	bool cache_service::load(hb::shared::db::database& world, std::span<const cache_resource> owned,
@@ -833,11 +837,26 @@ namespace hb::shared::net
 	{
 		m_owned.assign(owned.begin(), owned.end());
 		m_locales.assign(locales.begin(), locales.end());
-		m_entries = build(world);
-		m_recheck_cursor = 0; // everything is fresh as of now, so the sweep starts from the top
+		m_entries.clear();
+		rebuilt_set loaded = rebuild_all(world, m_owned, m_locales);
+		if (!loaded.trusted)
+		{
+			log::warning("cache: a catalog read failed while loading (logged above) - serving what was read until "
+			             "the next sweep, in {:.0f}s",
+			             cache_recheck_interval_seconds);
+		}
+		for (rebuilt_resource& resource : loaded.resources)
+		{
+			for (auto& [locale, entry] : resource.entries)
+			{
+				m_entries.emplace(std::make_pair(resource.resource, locale), std::move(entry));
+			}
+		}
 
-		log::info("cache: serving {} resource(s) across {} locale(s) - {} entr(y/ies), {} byte(s)",
-		          m_owned.size(), m_locales.size(), m_entries.size(), total_bytes());
+		log::info("cache: serving {} resource(s) across {} locale(s) - {} entr(y/ies), {} byte(s), read in "
+		          "{:.1f} ms ({} statement(s), {} localization row(s))",
+		          m_owned.size(), m_locales.size(), m_entries.size(), total_bytes(),
+		          loaded.read_seconds * milliseconds_per_second, loaded.statements, loaded.localization_rows);
 		return true;
 	}
 
@@ -878,60 +897,66 @@ namespace hb::shared::net
 		return response;
 	}
 
-	std::vector<cache_update> cache_service::recheck_next(hb::shared::db::database& world,
-	                                                      const std::string& push_locale)
+	cache_service::rebuilt_set cache_service::rebuild_all(hb::shared::db::database& world,
+	                                                      std::span<const cache_resource> owned,
+	                                                      std::span<const std::string> locales)
+	{
+		const auto started = std::chrono::steady_clock::now();
+		cache_catalog_reader reader(world);
+		rebuilt_set rebuilt;
+
+		// every locale's rows, read once, before any loc_* resource is built from them
+		std::unordered_map<std::string, localization_by_namespace> localization;
+		if (std::any_of(owned.begin(), owned.end(), is_localized))
+		{
+			for (const std::string& locale : locales)
+			{
+				localization.emplace(locale, load_localization(reader, locale, rebuilt.localization_rows));
+			}
+		}
+
+		const std::vector<localization_row> no_rows;
+		rebuilt.resources.reserve(owned.size());
+		for (const cache_resource resource : owned)
+		{
+			rebuilt_resource built;
+			built.resource = resource;
+			if (!is_localized(resource))
+			{
+				built.entries.emplace_back(std::string(), make_entry(serialize_structure(reader, resource)));
+				rebuilt.resources.push_back(std::move(built));
+				continue;
+			}
+			// ALL OF A RESOURCE'S LOCALES TOGETHER, so `changed` means its data moved in any of them.
+			const std::string name_space(namespace_of(resource));
+			for (const std::string& locale : locales)
+			{
+				const localization_by_namespace& grouped = localization[locale];
+				const auto rows = grouped.find(name_space);
+				built.entries.emplace_back(
+					locale, make_entry(serialize_localization_blob(rows != grouped.end() ? rows->second : no_rows)));
+			}
+			rebuilt.resources.push_back(std::move(built));
+		}
+
+		rebuilt.trusted = !reader.failed();
+		rebuilt.statements = reader.statements();
+		rebuilt.read_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+		return rebuilt;
+	}
+
+	std::vector<cache_update> cache_service::apply_rebuild_all(rebuilt_set rebuilt, const std::string& push_locale)
 	{
 		std::vector<cache_update> updates;
-		const std::optional<cache_resource> resource = next_recheck_resource();
-		if (!resource.has_value())
+		for (rebuilt_resource& resource : rebuilt.resources)
 		{
-			return updates;
-		}
-		std::optional<cache_update> update = apply_rebuild(rebuild(world, *resource, m_locales), push_locale);
-		if (update.has_value())
-		{
-			updates.push_back(std::move(*update));
+			std::optional<cache_update> update = apply_rebuild(std::move(resource), push_locale);
+			if (update.has_value())
+			{
+				updates.push_back(std::move(*update));
+			}
 		}
 		return updates;
-	}
-
-	std::optional<cache_resource> cache_service::next_recheck_resource()
-	{
-		if (m_owned.empty())
-		{
-			return std::nullopt;
-		}
-		if (m_recheck_cursor >= m_owned.size())
-		{
-			m_recheck_cursor = 0; // owned set shrank under us (only load() can do that); start the sweep over
-		}
-		const cache_resource resource = m_owned[m_recheck_cursor];
-		m_recheck_cursor = (m_recheck_cursor + 1) % m_owned.size();
-		return resource;
-	}
-
-	cache_service::rebuilt_resource cache_service::rebuild(hb::shared::db::database& world, cache_resource resource,
-	                                                       std::span<const std::string> locales)
-	{
-		// ALL OF THE RESOURCE'S LOCALES ARE REBUILT TOGETHER, even though only push_locale's bytes are ever
-		// sent. That is not tidiness: `changed` has to mean "this resource's data moved", and a sweep that
-		// rebuilt one locale at a time could find a non-pushed locale changed and then push the OTHER locale's
-		// stale bytes - the whole-set recheck this replaces could not, because it rebuilt everything before it
-		// pushed anything. The slice is a resource, so that property survives.
-		rebuilt_resource rebuilt;
-		rebuilt.resource = resource;
-		if (!is_localized(resource))
-		{
-			rebuilt.entries.emplace_back(std::string(), make_entry(serialize_structure(world, resource)));
-			return rebuilt;
-		}
-		const std::string_view name_space = namespace_of(resource);
-		for (const std::string& locale : locales)
-		{
-			const std::vector<localization_row> rows = load_localization_rows(world, name_space, locale);
-			rebuilt.entries.emplace_back(locale, make_entry(serialize_localization_blob(rows)));
-		}
-		return rebuilt;
 	}
 
 	std::optional<cache_update> cache_service::apply_rebuild(rebuilt_resource rebuilt, const std::string& push_locale)

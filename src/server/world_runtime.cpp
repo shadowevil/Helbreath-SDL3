@@ -131,7 +131,7 @@ namespace hb::server
 		  m_bind_address(std::move(bind_address)), m_interserver_port(interserver_port), m_game_port(game_port),
 		  m_max_players(max_players)
 	{
-		// The world-enter cache the client hash-validates against (plans/partial/cache-system.md); recheck_cache
+		// The world-enter cache the client hash-validates against (plans/partial/cache-system.md); refresh_cache
 		// re-hashes it on a timer. NPCs are in-world content, so the world server owns npc_dialogue.
 		const std::array cache_owned = {
 			hb::shared::net::cache_resource::items, hb::shared::net::cache_resource::creatures,
@@ -11655,72 +11655,78 @@ namespace hb::server
 		}
 	}
 
-	void world_runtime::recheck_cache(double now)
+	void world_runtime::refresh_cache(std::string_view reason)
 	{
-		static_cast<void>(now);
-		if (m_cache_recheck_in_flight)
+		if (m_cache_sweep_in_flight)
 		{
-			return; // one rebuild at a time: a backed-up worker never gathers a pile of them
-		}
-		const std::optional<hb::shared::net::cache_resource> resource = m_cache.next_recheck_resource();
-		if (!resource.has_value())
-		{
+			m_cache_sweep_follow_up = std::string(reason); // at most one waits: a stalled reader gathers no pile
 			return;
 		}
-		// One resource per slice, read and hashed on the reader thread (the Debug build spent 50-110 ms of the tick
-		// materialising rows, db_off_tick 1.4), never on the writer, where the writes queued behind it (sect. 7).
-		// It reads hb_world, which this process never writes after boot, so it needs no place in the write order:
-		// each autocommit SELECT sees what the tools last committed. The read uses values only; its completion
-		// runs here.
-		const std::vector<std::string> locales = m_cache.locales();
-		const hb::shared::net::cache_resource wanted = *resource;
-		m_cache_recheck_in_flight = true;
+		// The whole owned set, read and hashed on the reader thread, never on the tick (50-110 ms of Debug row
+		// materialising, db_off_tick 1.4) or the writer (sect. 7). hb_world is never written by this process after
+		// boot, so the sweep needs no place in the write order. The job copies values only; `this` is only copied
+		// into the completion, which runs on the tick (R5).
+		m_cache_sweep_in_flight = true;
 		m_cache_reader.enqueue(read_job{
 			std::string(job_cache_recheck),
-			[this, wanted, locales](hb::shared::db::connection& connection) -> persistence_completion
+			[this, owned = m_cache.owned(), locales = m_cache.locales(),
+			 trigger = std::string(reason)](hb::shared::db::connection& connection) -> persistence_completion
 			{
-				// R5 review (db_off_tick P3): `this` is only copied into the completion, never dereferenced here, and
-				// completions run on the tick alone - pump() or a drain run() or ~world_runtime() performs, while
-				// this runtime is whole. The job's reads use the reader's own connection and copied values.
 				using hb::shared::net::cache_service;
-				cache_service::rebuilt_resource rebuilt;
-				bool trusted = false;
+				cache_service::rebuilt_set rebuilt; // untrusted until a rebuild returns
 				try
 				{
-					rebuilt = cache_service::rebuild(connection.view(hb::shared::db::schema_kind::world), wanted,
-					                                 locales);
-					// A read that failed built an empty blob, which must not be pushed as the new truth.
-					trusted = connection.last_failure().kind == hb::shared::db::failure_kind::none;
+					rebuilt = cache_service::rebuild_all(connection.view(hb::shared::db::schema_kind::world), owned,
+					                                     locales);
 				}
 				catch (const std::exception& failure)
 				{
-					log::error("cache: rebuilding resource {} failed: {}", static_cast<int>(wanted), failure.what());
+					log::error("cache: {} sweep failed on the reader: {}", trigger, failure.what());
 				}
-				if (!trusted)
-				{
-					return [this] { m_cache_recheck_in_flight = false; };
-				}
-				return [this, rebuilt = std::move(rebuilt)]() mutable { apply_cache_rebuild(std::move(rebuilt)); };
+				return [this, rebuilt = std::move(rebuilt), trigger]() mutable
+				{ apply_cache_sweep(std::move(rebuilt), trigger); };
 			}});
 	}
 
-	void world_runtime::apply_cache_rebuild(hb::shared::net::cache_service::rebuilt_resource rebuilt)
+	void world_runtime::apply_cache_sweep(hb::shared::net::cache_service::rebuilt_set rebuilt,
+	                                      const std::string& reason)
 	{
-		m_cache_recheck_in_flight = false;
-		const std::optional<hb::shared::net::cache_update> update =
-			m_cache.apply_rebuild(std::move(rebuilt), std::string(hb::shared::net::cache_default_locale));
-		if (!update.has_value())
+		m_cache_sweep_in_flight = false;
+		if (!rebuilt.trusted)
 		{
-			return; // the common case: no data edit since the last pass, nothing to push
+			log::warning("cache: {} sweep dropped - a catalog read failed on the reader (logged above); nothing "
+			             "swapped or pushed",
+			             reason);
 		}
-		// push the changed resource to every connected client, which re-parses it like a cache_sync refresh
-		const hb::shared::net::message serialized = update->serialize();
-		for (client_session& client : m_clients)
+		else
 		{
-			client.conn.queue_message(serialized);
+			const std::size_t rebuilt_count = rebuilt.resources.size();
+			const std::size_t statements = rebuilt.statements;
+			const std::size_t localization_rows = rebuilt.localization_rows;
+			const double read_milliseconds = rebuilt.read_seconds * milliseconds_per_second;
+			const std::vector<hb::shared::net::cache_update> updates =
+				m_cache.apply_rebuild_all(std::move(rebuilt), std::string(hb::shared::net::cache_default_locale));
+			// each changed resource goes to every connected client, which re-parses it like a cache_sync refresh
+			for (const hb::shared::net::cache_update& update : updates)
+			{
+				const hb::shared::net::message serialized = update.serialize();
+				for (client_session& client : m_clients)
+				{
+					client.conn.queue_message(serialized);
+				}
+				log::info("cache: pushed resource {} (hash {:016x}) to {} client(s)", update.resource,
+				          update.server_hash, m_clients.size());
+			}
+			log::info("cache: {} sweep - {} resource(s) rebuilt on the reader in {:.1f} ms ({} statement(s), {} "
+			          "localization row(s)), {} changed",
+			          reason, rebuilt_count, read_milliseconds, statements, localization_rows, updates.size());
 		}
-		log::info("cache: pushed resource {} (hash {:016x}) to {} client(s)", update->resource, update->server_hash,
-		          m_clients.size());
+		if (m_cache_sweep_follow_up.has_value())
+		{
+			const std::string follow_up = std::move(*m_cache_sweep_follow_up);
+			m_cache_sweep_follow_up.reset();
+			refresh_cache(follow_up);
+		}
 	}
 
 	int world_runtime::run(hb::shared::db::database& player, hb::shared::db::database& gamedata, double run_seconds)
@@ -11757,6 +11763,8 @@ namespace hb::server
 		const auto started = std::chrono::steady_clock::now();
 		// seed the periodic-save timer so the first world save happens one interval in, not immediately
 		m_last_world_save_seconds = std::chrono::duration<double>(started.time_since_epoch()).count();
+		// and the cache sweep: the constructor's load is fresh, so the first sweep is one interval in
+		m_last_cache_sweep_seconds = m_last_world_save_seconds;
 		bool running = true;
 		while (running)
 		{
@@ -11813,15 +11821,12 @@ namespace hb::server
 				m_phase_sim_seconds = monotonic_seconds() - sim_started;
 			}
 
-			// One cache resource per pass; the slice interval is derived from the resource count.
-			const double cache_slice_interval_seconds =
-				hb::shared::net::cache_recheck_interval_seconds /
-				static_cast<double>(std::max<std::size_t>(1, m_cache.recheck_resource_count()));
-			if (now - m_last_cache_recheck_seconds >= cache_slice_interval_seconds)
+			// The periodic whole-set sweep; the tick only enqueues it (the reader reads, the completion pushes).
+			if (now - m_last_cache_sweep_seconds >= hb::shared::net::cache_recheck_interval_seconds)
 			{
 				const double cache_started = monotonic_seconds();
-				recheck_cache(now); // force-push the next cache resource if its world.db data changed
-				m_last_cache_recheck_seconds = now;
+				refresh_cache(cache_sweep_trigger_periodic);
+				m_last_cache_sweep_seconds = now;
 				m_phase_cache_seconds = monotonic_seconds() - cache_started;
 			}
 

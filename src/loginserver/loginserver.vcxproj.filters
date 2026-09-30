@@ -18,6 +18,9 @@
     <ClCompile Include="app.cpp">
       <Filter>application</Filter>
     </ClCompile>
+    <ClCompile Include="cache_reader.cpp">
+      <Filter>engine</Filter>
+    </ClCompile>
     <ClCompile Include="main.cpp" />
     <ClCompile Include="schema_identity.cpp">
       <Filter>application</Filter>
@@ -32,6 +35,9 @@
     </ClInclude>
     <ClInclude Include="app.h">
       <Filter>application</Filter>
+    </ClInclude>
+    <ClInclude Include="cache_reader.h">
+      <Filter>engine</Filter>
     </ClInclude>
     <ClInclude Include="schema_identity.h">
       <Filter>application</Filter>

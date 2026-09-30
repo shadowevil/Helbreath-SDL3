@@ -47,6 +47,7 @@
   <ItemGroup>
     <ClCompile Include="accounts.cpp" />
     <ClCompile Include="app.cpp" />
+    <ClCompile Include="cache_reader.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="schema_identity.cpp" />
     <ClCompile Include="world_link.cpp" />
@@ -54,6 +55,7 @@
   <ItemGroup>
     <ClInclude Include="accounts.h" />
     <ClInclude Include="app.h" />
+    <ClInclude Include="cache_reader.h" />
     <ClInclude Include="schema_identity.h" />
     <ClInclude Include="world_link.h" />
   </ItemGroup>
