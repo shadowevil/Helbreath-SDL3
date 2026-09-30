@@ -1,0 +1,21 @@
+{
+  "id": "HB-0139",
+  "summary": "World tick hitches of 60-110 ms in the sim phase",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "server",
+    "performance"
+  ],
+  "author": "test",
+  "created": "2026-09-29T00:00:00Z",
+  "updated": "2026-09-30T04:48:57Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "From `cleanup_backlog.md` 5h (P5 live test, 2026-09-29): world tick hitches of 60-110 ms in the `sim` phase (nine\nbetween 21:21:18 and 21:22:26, Debug) while one client stood in town among the slimes; `cache recheck 0 ms` in each,\nso not P5 - unmeasured.\n\nMeasure Debug and Release (`.claude/docs/performance_measurement.md`) before quoting either number.\n"
+}

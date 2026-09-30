@@ -212,6 +212,8 @@ This is the whole job, so it is spelled out.
 
 # Reporting
 
+**Findings become tickets** (user, 2026-09-29): file what you find as tickets with evidence using `src/tools/tickets/tickets.py` (`.claude/docs/tickets.md`) and name the ids in your report; never set a ticket `done` and never hand-edit ticket JSON.
+
 End with:
 
 1. **What you verified and how** - the actual sequence you drove or the command you ran.

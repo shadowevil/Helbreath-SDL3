@@ -1,0 +1,23 @@
+{
+  "id": "HB-0107",
+  "summary": "New-account password field: no hint of the 10-character limit",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "client",
+    "ui"
+  ],
+  "author": "test",
+  "created": "2026-09-29T00:00:00Z",
+  "updated": "2026-09-30T04:48:57Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/shared/net/protocol.h:240"
+    ],
+    "tickets": []
+  },
+  "body": "From `cleanup_backlog.md` 5h (P5 live test, 2026-09-29): the new-account password field accepted 12 characters but\nshowed 10 asterisks, and the client agent confirmed the same night that the password was silently cut to 10\n(its 12-character test password was stored as 10), with no hint to the player.\n\n### Current code\nReading only: the field's `password_max` is `account_password_size = 10` (`protocol.h:240`), so input should now\ncap at 10 - the silent truncation looks fixed, but that has not been checked in the running client, and there is\nstill no hint of the limit.\n\n**Done when:** a live check confirms typing stops at 10, and the screen says the limit.\n"
+}

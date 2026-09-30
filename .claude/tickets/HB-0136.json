@@ -1,0 +1,23 @@
+{
+  "id": "HB-0136",
+  "summary": "Potion heal log line printed when HP is already full",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "server",
+    "game"
+  ],
+  "author": "test",
+  "created": "2026-09-29T00:00:00Z",
+  "updated": "2026-09-30T04:48:57Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/server/world_runtime.cpp:2640-2646"
+    ],
+    "tickets": []
+  },
+  "body": "From `cleanup_backlog.md` 5h (P3 live test, 2026-09-29): a potion's `healed 33 -> hp 78/78` log line appeared when HP\nwas already full - possibly misleading.\n\n### Current code\n`apply_heal_item_effect` (`world_runtime.cpp:2640-2646`) always logs the rolled `amount` and the resulting HP, even at\nfull HP. Log the amount actually applied.\n"
+}

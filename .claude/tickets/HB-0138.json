@@ -1,0 +1,23 @@
+{
+  "id": "HB-0138",
+  "summary": "Login tick hitches (176 ms, 80 ms) and two connect/disconnect pairs per login",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "server",
+    "performance"
+  ],
+  "author": "test",
+  "created": "2026-09-29T00:00:00Z",
+  "updated": "2026-09-30T04:48:57Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0100"
+    ]
+  },
+  "body": "From `cleanup_backlog.md` 5h (MySQL P5 session, 2026-09-29): login tick hitches of 176 ms (first login) and 80 ms, and\ntwo client connect/disconnect pairs logged for one login. Unmeasured beyond the log lines; the login-socket journal\nticket would make the client side visible.\n\nMeasure Debug and Release (`.claude/docs/performance_measurement.md`) before quoting either number.\n"
+}

@@ -4,6 +4,10 @@
 Sections 1, 2a, 3a, 4b, 4c, 4d, 4e, 4f and all of 5 are DONE. Open: 2b, 3b, 4a, section 8, and the
 client half of 4b - all client-side or a standing question, listed in section 10.**
 
+**2026-09-29: every finding still open here is now a ticket (HB-0100..HB-0150, `.claude/docs/tickets.md`); each
+entry below carries its ticket id, and section 12 is the full map, including what the code showed was already
+fixed. This file is the history and the reasoning; the tickets are the live state - update those, not this.**
+
 The user asked on 2026-09-08 for a review, dedupe and simplify pass over the **entire** project, not
 just recent changes. It ran as three specialist passes - server (`src/server`, `src/loginserver`,
 `src/shared`), SQL (`stage/server/db`, `src/shared/db`) and client (`src/client`, assets). This file is
@@ -87,6 +91,8 @@ the one thing the checksum cannot see.
 
 ### 2a. `hunger_percent_per_stamina` - the two defaults disagree
 
+*FIXED (checked 2026-09-29): both defaults are 0.05 (`app.cpp` `default_config()`, `combat_config.h`). Not ticketed.*
+
 `app.cpp`'s `default_config()` says **0.1**. `combat_config.h` says **0.05**, with a dated comment
 explaining the halving ("because passive regen now also charges hunger"). The live
 `bin/server/worldserver.json` has 0.05.
@@ -96,6 +102,8 @@ wrong. Reading: `combat_config.h` is canon and `app.cpp` was not updated. Left a
 fresh-install behaviour.
 
 ### 2b. `cell_int` vs `std::get<>` - a defensible split that is written down nowhere
+
+*Not ticketed (2026-09-29): a standing design question, not a task; the header now states the split (5k).*
 
 `src/shared/db/cell_readers.h` claimed *"server services share it instead of re-declaring it."* False:
 `world_runtime.cpp` (`as_int64`, ~90 row reads), `map_service.cpp` (`as_int`) and `loginserver/accounts.cpp`
@@ -147,6 +155,8 @@ never a guard, and the file has grown well past it. Corrected 2026-09-15.)
 
 ### 3b. `in_game_screen.cpp` - start with the spell client, NOT the testing block
 
+*Ticket: HB-0108.*
+
 The client measured every seam against its 121 file-private symbols:
 
 | candidate | lines | must become shared |
@@ -185,6 +195,8 @@ nested types. Nothing above touches it.
 
 ### 4a. 72 dead keys in `data/lang.json` (13% of 565)
 
+*Ticket: HB-0111 (2026-09-29: the `charsheet.*` group is in use again, so that row no longer holds).*
+
 Three retired features left their strings behind. **None carries an explanatory comment**, so by the
 rule above they are findings, not deletions.
 
@@ -200,6 +212,8 @@ rule above they are findings, not deletions.
 filenames, a `std::format` prefix).
 
 ### 4b. `tile_registry` / `object_registry` - dead CLASSES, not just unused
+
+*Tickets: HB-0109 (the client's include swaps), HB-0110 (the dead classes).*
 
 **No C++ caller anywhere in `src/`.** Every client include of those headers is for the *free* parts
 (`tile_pixels`, `tile_registry::none`, `tile_sheet_cell_of`, `object_sheet_cell_of`). Grepping for
@@ -217,6 +231,8 @@ Both headers also describe the append-only registration pipeline in the present 
 registers anything any more.
 
 ### 4c. `gamedata.spawned_creatures` - four dead columns, a flag nothing sets, an unusable index
+
+*Ticket: HB-0146 (the `dead` read). The four columns and the index were dropped by gamedata 0008.*
 
 4,709 rows.
 
@@ -256,21 +272,21 @@ that does not exist.**
 
 ### 4f. Smaller items
 
-- **`archetype_presets.lang_id`** - five rows holding `archetype.warrior` etc. Unread and mechanically
+- **`archetype_presets.lang_id`** (FIXED: dropped by world 0108) - five rows holding `archetype.warrior` etc. Unread and mechanically
   derivable: the column is `code` with a fixed prefix, and the client resolves names through
   `loc_archetype` keyed `archetype.<code>.name`.
-- **`faction_count`** (`src/shared/game/entity.h:28`) - unused **and** unexplained. Wants either
+- **`faction_count`** (`src/shared/game/entity.h:28`) - **HB-0150** - unused **and** unexplained. Wants either
   `holiday_count`'s one-line note or removal.
-- **`shop_dialog`'s three dead `DEF_CLAUDE_TESTING` hooks** - `preview_confirm`, `preview_repair_item`,
+- **`shop_dialog`'s three dead `DEF_CLAUDE_TESTING` hooks** (**HB-0112**) - `preview_confirm`, `preview_repair_item`,
   `set_force_sell_cue` have zero callers, and their comments claim a bridge-capture capability that does
   not exist (no bridge command reaches them). Residue of the retired capture harness. **Open question:
   wire them to the bridge, or delete them?**
-- **Ten unused-and-unexplained client symbols**, listed in the client pass: `entry_level_dy`,
+- **Ten unused-and-unexplained client symbols** (**HB-0113**), listed in the client pass: `entry_level_dy`,
   `creature_name_color`, `male_sex`, `chat_picker_pad_right`, `parchment_ink`, `parchment_value_ink`,
   and the member functions `item_catalog::get_by_model`, `map_environment::listed_count`,
   `dialog_manager::is_registered`, `light_emitters::find_tile`, `light_emitters::any_tile_lights`,
   `sound_manager::device_ready`, `sound_bindings::creature_count`/`event_count`.
-- **Character select with no character: `Start` and `Delete Character` still report enabled** (test agent,
+- **Character select with no character: `Start` and `Delete Character` still report enabled** (**HB-0104**; test agent,
   2026-09-29, P4 session). Deferred by the user, with the fix decided: "darkening the sprite would make it look
   disabled and not take any action when clicked" - both buttons draw darkened and ignore clicks while the selected
   slot is empty. Client work.
@@ -284,11 +300,15 @@ evidence every other change rests on.
 
 ### 5a. `db_migrate_verify.ps1` tests one of three databases
 
+*FIXED (checked 2026-09-29): it covers world, player and gamedata, plus the X1-X13 cross-schema checks.*
+
 It boots the **login** server, whose config declares `databases = { player = ... }` only. It exercises
 12 player migrations. The 106 world and 7 gamedata migrations are staged into the test dir and **never
 opened**. It exits 0 having proved nothing about `world.db`.
 
 ### 5b. `world_boot_verify.ps1` reports PASS on a server that never served
+
+*FIXED (checked 2026-09-29): its own ports (18192/18292/18392), asserts the post-bind `listening` line, fails on ERROR.*
 
 Two independent findings on 2026-09-08 explain each other:
 
@@ -306,6 +326,8 @@ never opens a listener. Clean by luck of the code path, not by design.)
 
 ### 5c. The runner detects an EDITED migration but not a DELETED one
 
+*Ticket: HB-0143 (now a Schemata requirement).*
+
 `reconcile_history` warns when a file's checksum differs from what was recorded. It cannot notice a
 file that is **gone** - deleted migrations never enter `steps`, so their history rows are compared
 against nothing. **Deleting a migration is the more destructive half of the append-only violation and
@@ -317,6 +339,8 @@ not mention it.
 
 ### 5d. The header lint is weaker than the runner
 
+*FIXED (checked 2026-09-29): the lint reads only the leading comment block.*
+
 `db_migrate_verify.ps1` matches `-- release:` **anywhere** in the file. `parse_release_declaration`
 accepts it only in the **leading** comment block. So a file with the header below its first statement
 passes the lint and is recorded `unspecified`. Anchor the lint to the leading block.
@@ -325,6 +349,8 @@ Cheap static lints it could add without booting anything: `NNNN` gaps and duplic
 dirs, and a leading-block `-- release:`. All three are clean today.
 
 ### 5e. No server change can be tested against a real client without deploying to the live pair
+
+*Ticket: HB-0145.*
 
 `src/client/server_request.cpp:13` uses `127.0.0.1` with a compile-time
 `hb::shared::net::login_server_port` (18100). The live login server holds 18100, so a parallel stack on
@@ -341,29 +367,30 @@ this during db_off_tick P2). Fixed: it now stops only processes whose `Path` is 
 
 Filed as tickets for the next patch (user, 2026-09-29): login-socket journalling (T1), arrival time on every
 received message (T2), modal popups in `hb_widgets` (T3) and a walk-to-tile command (T4) - `plans/next_patch.md`.
+Those are now HB-0100..HB-0103; every other bullet below carries its own ticket id (2026-09-29).
 
-- A minimized client window makes `hb_screenshot` return stale frames with no error; `hb_get_state` or the
+- **HB-0118** A minimized client window makes `hb_screenshot` return stale frames with no error; `hb_get_state` or the
   screenshot reply should carry the window state.
-- `hb_clients discover` kept a stale, unreachable `t1` (port 8795) that became the default client.
-- `hb_batch` returns only a `saved:` path, never the screenshot inline - one extra call per look.
-- In a monster field `entity_moved`/`entity_stopped` overflow the journal (487 rows / 70 s, 15,916 evicted);
+- **HB-0120** (discover half fixed) `hb_clients discover` kept a stale, unreachable `t1` (port 8795) that became the default client.
+- **HB-0119** `hb_batch` returns only a `saved:` path, never the screenshot inline - one extra call per look.
+- **HB-0121** In a monster field `entity_moved`/`entity_stopped` overflow the journal (487 rows / 70 s, 15,916 evicted);
   a per-object last-position read would make client-vs-DB position checks cheap.
-- The town map's 120 aggressive slimes kill a level 1 warrior in ~50 s - matters for combat test setups.
-- A dialog on top swallows `hb_click_widget` clicks on covered widgets and still returns ok; an unknown
+- **HB-0131** The town map's 120 aggressive slimes kill a level 1 warrior in ~50 s - matters for combat test setups.
+- **HB-0122, HB-0123, HB-0124, HB-0103, HB-0129** A dialog on top swallows `hb_click_widget` clicks on covered widgets and still returns ok; an unknown
   widget id aborts a whole `hb_batch` with partial state; inventory/dialog item slots have no widget ids
   (screenshot pixels only); click-to-move reaches ~9x4 tiles, so crossing a town is ~40 clicks (an
   auto-walk-to-tile command would remove it); a second client's bridge takes ~10 s to be discoverable.
-- (P5 live test) Only the world socket is journalled: login/char-select traffic (`cache_sync_request` at login)
+- **HB-0100, HB-0125** (P5 live test) Only the world socket is journalled: login/char-select traffic (`cache_sync_request` at login)
   is invisible, so a login-side check needs screenshots plus log hashes; a `net.packet` channel for the login
   socket would fix it. `hb_wait_for` with `since:0` returns the whole journal trail (596 lines, over the tool's
   token cap) - omit `since`.
-- (MySQL P5 session) Modal popups ("Account created!", "Character created", "The character has been deleted.") are
+- **HB-0102, HB-0125, HB-0120, HB-0103, HB-0131** (MySQL P5 session) Modal popups ("Account created!", "Character created", "The character has been deleted.") are
   not in `hb_widgets` - a synthetic `modal.ok` id would fix it; `hb_wait_for` on a busy channel returns 260+ trail
   lines (a `trail: false` option); `hb_clients` keeps re-registering a stale `c1` after `forget`; no "click tile
   (x,y)" projection helper (tile pitch differs per axis, ~76 x 55 px at 1920x1080), which makes long walks costly;
   the magic shop (Gandalf, `wzdtwr_1`) is 220+ tiles through slime-dense aresden, so a spell-learn test needs a
   seeded teleport or safe route.
-- (P5 live test, tooling) `Invoke-HbMysql` is documented SELECT-only but runs an UPDATE without complaint - a
+- **HB-0130** (P5 live test, tooling) `Invoke-HbMysql` is documented SELECT-only but runs an UPDATE without complaint - a
   read-only guard plus a separate write helper would be safer; backticks around the reserved `key` column are
   eaten inside a PowerShell double-quoted string (use an alias, `l.key`).
 
@@ -386,35 +413,39 @@ and put that ahead of `build\generated` in the consumers; check `build_id_genera
 
 ### 5h. Game findings from the P3 live test (2026-09-29) - unrouted
 
-- Monsters drop no gold or items: `creature_service.cpp` loads `gold_min`/`gold_max` and nothing grants them.
-- Selling meat at the smithy (quantity prompt -> Sell) did nothing and logged no `shop audit` line - a silent
+*Every bullet is now a ticket (2026-09-29), id at the start of each.*
+
+- **HB-0132** Monsters drop no gold or items: `creature_service.cpp` loads `gold_min`/`gold_max` and nothing grants them.
+- **HB-0133** Selling meat at the smithy (quantity prompt -> Sell) did nothing and logged no `shop audit` line - a silent
   refusal or a bug, unverified which.
-- Dragging a stack onto another of the same item does not merge them (they overlap); stacks merge only on pickup.
-- A stackable's `current_durability` NULL becomes 0 after a load and save (gold) - probably harmless.
-- A potion's `healed 33 -> hp 78/78` log line appeared when HP was already full - possibly misleading.
-- (P4 live test) Consuming from a stack resets its `usage_count` to 0 (seeded 1 -> 0 on the first use) - intended?
-- (P4 live test) Marta refused to buy bread and meat with an `action_notice` and no server log line.
-- (P4 live test) After a refused enter, every char-select widget shows disabled, the dialog's dismiss path included.
-- (P4 live test, bridge) Modal notices ("Could not enter the world", "Character could not be deleted") are not in
+- **HB-0134** Dragging a stack onto another of the same item does not merge them (they overlap); stacks merge only on pickup.
+- **HB-0135** A stackable's `current_durability` NULL becomes 0 after a load and save (gold) - probably harmless.
+- **HB-0136** A potion's `healed 33 -> hp 78/78` log line appeared when HP was already full - possibly misleading.
+- **HB-0137** (P4 live test) Consuming from a stack resets its `usage_count` to 0 (seeded 1 -> 0 on the first use) - intended?
+- **HB-0133** (P4 live test) Marta refused to buy bread and meat with an `action_notice` and no server log line.
+- **HB-0102** (P4 live test) After a refused enter, every char-select widget shows disabled, the dialog's dismiss path included.
+- **HB-0102, HB-0126, HB-0127, HB-0128** (P4 live test, bridge) Modal notices ("Could not enter the world", "Character could not be deleted") are not in
   `hb_widgets`; `hb_wait_for` on `state screen` dumps a 20-line font-cache block per wait; `hb_probe` cannot hit an
   NPC because its hit point sits above the tile centre; an open big map silently swallows world clicks.
-- (MySQL P5 session, 2026-09-29) The bag's gold label loses its leading digit: 5000 reads "000", 4820 "820",
+- **HB-0105** (MySQL P5 session, 2026-09-29) The bag's gold label loses its leading digit: 5000 reads "000", 4820 "820",
   4920 "920" (confirmed against `player_items`). The gold sat at seeded position (10,10) on the bag's left edge, so
   it may be clipping for an item placed there - unproven either way; seeded (10,10)/(40,10)/(70,10) items also draw
   on the bag's top clasp. Client.
-- (MySQL P5 session) After deleting an account's last character, char-select's `hb_widgets` still reports Start and
+- **HB-0104** (MySQL P5 session) After deleting an account's last character, char-select's `hb_widgets` still reports Start and
   Delete Character enabled and slot0 on over an empty list (widget values only; not clicked). Client.
-- (MySQL P5 session) The connection-lost dialog is centred horizontally but its centre sits ~26 px above the screen
+- **HB-0106** (MySQL P5 session) The connection-lost dialog is centred horizontally but its centre sits ~26 px above the screen
   middle at 1920x1080 (likely centred in the view above the HUD band, `dialog_view_height`) - confirm intended.
-- (MySQL P5 session) Login tick hitches of 176 ms (first login) and 80 ms, and two client connect/disconnect pairs
+- **HB-0138** (MySQL P5 session) Login tick hitches of 176 ms (first login) and 80 ms, and two client connect/disconnect pairs
   logged for one login.
-- (P5 live test) World tick hitches of 60-110 ms in the `sim` phase (nine between 21:21:18 and 21:22:26, Debug)
+- **HB-0139** (P5 live test) World tick hitches of 60-110 ms in the `sim` phase (nine between 21:21:18 and 21:22:26, Debug)
   while one client stood in town among the slimes; `cache recheck 0 ms` in each, so not P5 - unmeasured.
-- (P5 live test) The new-account password field accepts 12 characters but shows 10 asterisks. Confirmed by the
+- **HB-0107** (P5 live test) The new-account password field accepts 12 characters but shows 10 asterisks. Confirmed by the
   client agent the same night: the field silently cuts a password to 10 characters (its 12-character test
   password was stored as 10), with no hint to the player.
 
 ### 5l. `db_snapshot.ps1` guards and restores (found 2026-09-29, sql P5 audit X5/X6) - PM
+
+*Tickets: HB-0141 (the guard), HB-0142 (the orphan check).*
 
 - Lines 41 and 112 refuse an `hb_prod_*` restore target, but since 2026-09-29 PROD's schemas are `hb_world` etc.
   on another MySQL server: the guard matches nothing, and PROD protection is now "which server", not "which name".
@@ -423,10 +454,14 @@ and put that ahead of `build\generated` in the consumers; check `build_id_genera
 
 ### 5k. `cell_readers.h` header comment is stale (found 2026-09-29, server agent) - sql
 
+*FIXED (checked 2026-09-29): the header now describes the `row_set` readers on hb_world and states the split.*
+
 It still describes the map-per-row readers and SQLite storage classes; since 4f43272 the readers take a
 `row_set` row plus a column position, on MySQL. Fix with the next sql touch of `src/shared/db`.
 
 ### 5j. `world_boot_verify -Configuration Release` can never pass (found 2026-09-29, PM)
+
+*Ticket: HB-0140.*
 
 `--run-seconds` is parsed only under `DEF_CLAUDE_TESTING` (`src/server/app.cpp:386`, `src/loginserver/app.cpp:706`),
 so a Release pair ignores it, runs until the 600 s timeout and the script FAILs. Measured on the rc.11 + P5 Release
@@ -482,6 +517,8 @@ Worth recording, because a findings list read alone gives a false impression.
 ---
 
 ## 8. Two focused tasks that are not review work
+
+*Tickets: HB-0114 (the renderer wrappers), HB-0115 (the light loops), both `target_patch: backlog`.*
 
 Both were identified, deliberately left, and are one-sitting jobs for someone who can eyeball the
 result.
@@ -590,10 +627,45 @@ Every `
 exactly the violation the append-only rule exists to prevent, invisible because the backfill overwrote
 the evidence.
 
-**Proposed third detector, not built:** warn when a database's history is ENTIRELY backfilled, so nobody
+**Proposed third detector, not built (HB-0144):** warn when a database's history is ENTIRELY backfilled, so nobody
 quotes its checksums as proof of integrity. Cheap, and it closes the gap that made section 7 wrong.
 
 **The lesson worth keeping:** "the checksums match" is only evidence when the checksums were recorded at
 apply time. Ask whether a row is backfilled before treating it as proof - which is precisely what the
 new `db_migrate_verify.ps1` does, by asserting `backfilled` is 0 on a fresh database and 1 only in the
 phase that deliberately drops the table.
+
+---
+
+## 12. Ticket map (2026-09-29)
+
+Every open finding above became one ticket per distinct fault on 2026-09-29 (`.claude/docs/tickets.md`). Each
+was checked against the code that day; the ticket body carries the current `file:line`. The tickets are the
+live state from here on.
+
+| section | ticket(s) |
+|---|---|
+| 3b `in_game_screen.cpp` split | HB-0108 |
+| 4a dead `lang.json` keys | HB-0111 |
+| 4b client swaps / dead classes | HB-0109 / HB-0110 |
+| 4c + 10 `spawned_creatures.dead` read | HB-0146 |
+| 4f `faction_count`, shop hooks, unused symbols, empty-slot char-select | HB-0150, HB-0112, HB-0113, HB-0104 |
+| 5c deleted-migration detector | HB-0143 |
+| 5e client reaches only the live login server | HB-0145 |
+| 5g bridge gaps | HB-0100..HB-0103 (were T1-T4), HB-0118..HB-0125, HB-0129, HB-0130, HB-0131 |
+| 5h game findings | HB-0102, HB-0104..HB-0107, HB-0126..HB-0128, HB-0132..HB-0139 |
+| 5j Release verify | HB-0140 |
+| 5l `db_snapshot.ps1` | HB-0141, HB-0142 |
+| 8 renderer wrappers, light loops | HB-0114, HB-0115 |
+| 9 + 10 `client/units.h`, `str_damage_bonus_bp` | HB-0116, HB-0117 |
+| 10 held back: unknown combat keys, round-trip self-test, `static_assert`s | HB-0147, HB-0148, HB-0149 |
+| 11 entirely-backfilled warning | HB-0144 |
+
+**Not ticketed, and why** (checked 2026-09-29):
+
+- FIXED in code: 2a (both defaults 0.05), 3a (`world_runtime_self_test.cpp`), 4f `archetype_presets.lang_id`
+  (world 0108), 5a, 5b, 5d, 5k, the 5c `user_version` half (moot on MySQL), the 5g discover half, the 9
+  `shop-dialog.md` citations (all repointed; `in_game_screen.h:1585` and `world_runtime.h:459` still name the
+  file without a path), and probably the 5i `say_bubbles.cpp` C4189 (the local moved inside
+  `DEF_CLAUDE_TESTING` and is used - not recompiled to confirm).
+- 2b is a standing design question, and the rest of section 9 is "recorded, no action proposed".

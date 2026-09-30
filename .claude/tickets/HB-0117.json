@@ -1,0 +1,24 @@
+{
+  "id": "HB-0117",
+  "summary": "str_damage_bonus_bp is per-mille, not basis points",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "backlog",
+  "tags": [
+    "server",
+    "client",
+    "protocol"
+  ],
+  "author": "server",
+  "created": "2026-09-08T00:00:00Z",
+  "updated": "2026-09-30T04:48:57Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/shared/net/protocol.h:688"
+    ],
+    "tickets": []
+  },
+  "body": "From `cleanup_backlog.md` 9 and 10 (2026-09-08 review). `str_damage_bonus_bp` is per-mille (`1000 = +100%`), not\nbasis points. Renaming a wire field is a client + server contract change, agreed before either side is written.\n\n### Current code\nStill `std::uint16_t str_damage_bonus_bp = 1000;` at `protocol.h:688`; the comment at `:685` says `/1000`.\n"
+}

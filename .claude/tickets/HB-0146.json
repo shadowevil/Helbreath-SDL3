@@ -1,0 +1,26 @@
+{
+  "id": "HB-0146",
+  "summary": "spawn_npcs still reads spawned_creatures.dead, which nothing writes",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "server",
+    "database",
+    "cleanup"
+  ],
+  "author": "sql",
+  "created": "2026-09-08T00:00:00Z",
+  "updated": "2026-09-30T04:48:57Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/server/world_runtime.cpp:10737",
+      "src/server/world_runtime.cpp:10755",
+      "stage/server/db/gamedata/0008_retire_the_replaced_respawn_design.sql"
+    ],
+    "tickets": []
+  },
+  "body": "From `cleanup_backlog.md` 4c and 10 (2026-09-08 review). `dead` is read but never written - corpses are removed - so\nthe branch that skips dead rows cannot execute. Removing the read makes the column droppable with no coordination.\n\n### Current code\n- `world_runtime.cpp:10737` selects `dead_at` and `:10755` skips `if (as_int64(row.cell(dead_at)) != 0)`.\n- The four dead columns and the unusable index were dropped by gamedata migration\n  `0008_retire_the_replaced_respawn_design.sql` (`:186-189`), whose header (`:120`) says this one line of server code\n  is what keeps `dead`.\n- `gamedata_model.cpp:121` still declares `dead`; sql drops it after the server change lands.\n"
+}

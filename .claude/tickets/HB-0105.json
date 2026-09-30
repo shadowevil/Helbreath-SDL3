@@ -1,0 +1,25 @@
+{
+  "id": "HB-0105",
+  "summary": "Bag gold label loses its leading digit",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "client",
+    "ui",
+    "bug",
+    "game"
+  ],
+  "author": "test",
+  "created": "2026-09-29T00:00:00Z",
+  "updated": "2026-09-30T04:48:57Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/inventory_dialog.cpp:164-165"
+    ],
+    "tickets": []
+  },
+  "body": "From `cleanup_backlog.md` 5h (MySQL P5 session, 2026-09-29).\n\nThe bag's gold label loses its leading digit: 5000 reads \"000\", 4820 \"820\", 4920 \"920\" (confirmed against\n`player_items`). The gold sat at seeded position (10,10) on the bag's left edge, so it may be clipping for an item\nplaced there - unproven either way. Seeded (10,10)/(40,10)/(70,10) items also draw on the bag's top clasp.\n\n### Current code\nThe count badge is right-aligned and flows left (`inventory_dialog.cpp:164-165`) with no clamp to the panel or the\nart edge - consistent with the clipping theory, not yet proven.\n\n**Done when:** a stack's full count is readable wherever it sits in the bag.\n"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "HB-0135",
+  "summary": "A stackable's NULL current_durability becomes 0 after a load and save",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "server",
+    "database"
+  ],
+  "author": "test",
+  "created": "2026-09-29T00:00:00Z",
+  "updated": "2026-09-30T04:48:57Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/server/world_runtime.cpp"
+    ],
+    "tickets": []
+  },
+  "body": "From `cleanup_backlog.md` 5h (P3 live test, 2026-09-29): a stackable's `current_durability` NULL becomes 0 after a\nload and save (seen on gold) - probably harmless, but it is a silent rewrite of stored data. Not re-checked in code.\n"
+}

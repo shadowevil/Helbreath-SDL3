@@ -1,0 +1,25 @@
+{
+  "id": "HB-0149",
+  "summary": "static_assert tiles_per_sheet <= max_frames in tile_geometry.h",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "server",
+    "cleanup"
+  ],
+  "author": "server",
+  "created": "2026-09-08T00:00:00Z",
+  "updated": "2026-09-30T04:48:57Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/shared/game/tile_geometry.h:41"
+    ],
+    "tickets": [
+      "HB-0109"
+    ]
+  },
+  "body": "From `cleanup_backlog.md` 10, held back (2026-09-08). Two `static_assert`s in `tile_geometry.h` would make the\n`tiles_per_sheet <= max_frames` convention true instead of documented. The margin is zero - they are equal.\n\n### Current code\nNone; the comment at `tile_geometry.h:41` says the convention is kept by hand; `tiles_per_sheet = 1000` at `:43`.\n"
+}

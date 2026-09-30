@@ -1,0 +1,26 @@
+{
+  "id": "HB-0140",
+  "summary": "world_boot_verify -Configuration Release can never pass",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "tooling",
+    "test",
+    "bug"
+  ],
+  "author": "pm",
+  "created": "2026-09-29T00:00:00Z",
+  "updated": "2026-09-30T04:48:57Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/tools/scripts/world_boot_verify.ps1:30",
+      "src/server/app.cpp:388-398",
+      "src/loginserver/app.cpp:706-711"
+    ],
+    "tickets": []
+  },
+  "body": "From `cleanup_backlog.md` 5j (PM, 2026-09-29). `--run-seconds` is parsed only under `DEF_CLAUDE_TESTING`, so a\nRelease pair ignores it, runs until the 600 s timeout and the script FAILs. Measured on the rc.11 + P5 Release build:\nboth servers booted clean (serving, 4,684 creatures landed, hello agreed, no ERROR), then timed out.\n\n### Current code\n`src/server/app.cpp:388-398` and `src/loginserver/app.cpp:706-711` (`#ifdef DEF_CLAUDE_TESTING`);\n`world_boot_verify.ps1:30` / `:33` still offer `-Configuration Debug|Release`; the timeout is 600 s\n(`verify_servers.ps1:29`).\n\n**Fix (project):** either drop the Release option, or in Release stop the pair from the script after it reports\nSERVING.\n"
+}

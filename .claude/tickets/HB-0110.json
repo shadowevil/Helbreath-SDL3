@@ -1,0 +1,27 @@
+{
+  "id": "HB-0110",
+  "summary": "Retire the dead tile_registry / object_registry classes",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "server",
+    "cleanup"
+  ],
+  "author": "server",
+  "created": "2026-09-08T00:00:00Z",
+  "updated": "2026-09-30T04:48:57Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/shared/game/object_registry.cpp",
+      "src/shared/game/tile_registry.cpp",
+      "src/shared/shared.vcxproj:52"
+    ],
+    "tickets": [
+      "HB-0109"
+    ]
+  },
+  "body": "From `cleanup_backlog.md` 4b (2026-09-08 review). No C++ caller anywhere in `src/` uses the registry CLASSES; every\ninclude is for the free parts. `assetc`, the tool that wrote them, is gone; the `.json` files are read by three\nPowerShell scripts. So `object_registry.cpp` (144 lines) and `tile_registry.cpp` (130) compile into `shared.lib`\nwith no reader.\n\n**Do not merge them** - the useful change was the split into `tile_geometry.h` (done). What is left is a yes/no on\ndeleting the classes once the client no longer includes the heavy headers.\n\n### Current code\nBoth `.cpp` files still exist and are in `src/shared/shared.vcxproj:52` and `:55`. The headers' comments were\nrewritten to say nothing registers any more.\n"
+}

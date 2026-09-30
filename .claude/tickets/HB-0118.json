@@ -1,0 +1,25 @@
+{
+  "id": "HB-0118",
+  "summary": "hb_screenshot returns stale frames from a minimized window, with no error",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "client",
+    "bridge",
+    "bug"
+  ],
+  "author": "test",
+  "created": "2026-09-29T00:00:00Z",
+  "updated": "2026-09-30T04:48:57Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/helbreath_game.cpp:386-425",
+      "src/client/application.cpp:277"
+    ],
+    "tickets": []
+  },
+  "body": "From `cleanup_backlog.md` 5g (test agent, db_off_tick P2 verification, 2026-09-29).\n\nA minimized client window makes `hb_screenshot` return stale frames with no error, so a tester can take old pixels\nas evidence. `hb_get_state` or the screenshot reply should carry the window state.\n\n### Current code\n`agent_state_json()` (`helbreath_game.cpp:386-425`) has no window / minimized field; `application.cpp:277` and the\nplaybook only document the stale frame.\n"
+}

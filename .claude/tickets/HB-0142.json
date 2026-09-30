@@ -1,0 +1,25 @@
+{
+  "id": "HB-0142",
+  "summary": "db_snapshot.ps1: check for orphan rows after a restore",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "tooling",
+    "database"
+  ],
+  "author": "sql",
+  "created": "2026-09-29T00:00:00Z",
+  "updated": "2026-09-30T04:48:57Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/tools/scripts/db_snapshot.ps1:145"
+    ],
+    "tickets": [
+      "HB-0141"
+    ]
+  },
+  "body": "From `cleanup_backlog.md` 5l (sql P5 audit X6, 2026-09-29). A restore replays mysqldump's `SET FOREIGN_KEY_CHECKS=0`,\nso a restored set can hold rows no key checked (a player dump restored over a world that lost an item). Add an\norphan check after a restore.\n\n### Current code\nNo orphan or foreign-key check; `Restore-Snapshot` ends at line 145. `db_migrate_verify.ps1` already has the\ncross-schema key checks X1-X13 that such a check could reuse.\n"
+}

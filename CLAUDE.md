@@ -213,10 +213,21 @@ The full standards: `.claude/docs/coding_standards.md` - an index plus a quick-r
 take only the section you need. Section 14 (`coding_standards/ui-kit.md`) carries the mechanism
 behind the four asset/UI-kit rules above; read it before drawing UI or touching baked art.
 
+## tickets (user rules, 2026-09-29)
+
+- **Tickets are JSON files in `.claude/tickets/`**, edited with `src/tools/tickets/tickets.py`, viewed in the
+  local ticket site (VS-styled, mobile-friendly; the user reads it on their phone). How to file and update:
+  `.claude/docs/tickets.md`.
+- **Start the ticket service whenever you are asked to do work** (user rule, 2026-09-29: "start the ticket
+  service whenever requested to do work"): at the start of a work request, run
+  `python src/tools/tickets/serve.py` (idempotent: it exits at once, printing the URLs, when already serving;
+  otherwise it starts itself detached), and give the user its URL if they have not seen it this session. Never
+  stop it at the end of a task.
+
 ## findings, and work that is not ours
 
-There is no issue tracker on this project. Chat is the only channel, so a finding that is not written
-down is lost.
+Findings are filed as tickets (`.claude/docs/tickets.md`); chat is where they are reported, and a finding
+that is not written down is lost.
 
 - **Report a discrepancy the moment it is spotted**, even mid-task and even when it is not worth
   fixing now. Stale docs, a doc that disagrees with the code, a dead reference, a surprising
@@ -248,6 +259,7 @@ restructuring a doc.
 - `performance_measurement.md` - **read before optimizing anything or quoting a performance number**:
   Debug and Release must both be measured, and how to read the ratio between them.
 - `changelog_format.md` - read when writing the two changelogs.
+- `tickets.md` - read before filing, updating or closing a ticket.
 - `versioning/` - read before touching a version, a Build ID, or a migration's release header.
 - `documentation_standards.md` - read before adding or restructuring a doc.
 

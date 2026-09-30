@@ -1,0 +1,23 @@
+{
+  "id": "HB-0137",
+  "summary": "Consuming from a stack resets its usage_count to 0 - intended?",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "server",
+    "game"
+  ],
+  "author": "test",
+  "created": "2026-09-29T00:00:00Z",
+  "updated": "2026-09-30T04:48:57Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/server/world_runtime.cpp:2673-2698"
+    ],
+    "tickets": []
+  },
+  "body": "From `cleanup_backlog.md` 5h (P4 live test, 2026-09-29): consuming from a stack resets its `usage_count` to 0 (seeded\n1 -> 0 on the first use).\n\n### Current code\n`consume_item_usage` (`world_runtime.cpp:2673-2698`) writes `usage_count = 0` when a unit is spent from a stack; the\ncomment at `:2675` calls it harmless while every consumable has `max_usage` 1. Decide the intent; make it right for a\nfuture multi-use consumable.\n"
+}

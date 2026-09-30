@@ -1,0 +1,25 @@
+{
+  "id": "HB-0116",
+  "summary": "Universal constants declared per file (client/units.h decision)",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "backlog",
+  "tags": [
+    "client",
+    "cleanup"
+  ],
+  "author": "client",
+  "created": "2026-09-08T00:00:00Z",
+  "updated": "2026-09-30T04:48:57Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/application.h"
+    ],
+    "tickets": [
+      "HB-0108"
+    ]
+  },
+  "body": "From `cleanup_backlog.md` 9 and 10 (2026-09-08 review) - structural, needs a decision.\n\n`milliseconds_per_second` in five files (eight client files as of 2026-09-29), `two_pi` in three spelled three\nways, `rgba_bytes` in three plus a fourth spelling, `view_width`/`view_height` in five and fifteen while\n`application.h` already carries `native_width`/`native_height`. No obvious home; a `client/units.h` is a\nstructural decision.\n\n**Interacts with the spell-client split:** wherever `milliseconds_per_second` lands must be reachable from\n`in_game_screen_spells.cpp` - it is the single symbol that split needs.\n"
+}

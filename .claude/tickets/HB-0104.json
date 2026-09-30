@@ -1,0 +1,25 @@
+{
+  "id": "HB-0104",
+  "summary": "Char-select with no character: Start and Delete Character still enabled",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "client",
+    "ui",
+    "bug"
+  ],
+  "author": "test",
+  "created": "2026-09-29T00:00:00Z",
+  "updated": "2026-09-30T04:48:57Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/character_select_screen.cpp:865-866",
+      "src/client/character_select_screen.cpp:788-790"
+    ],
+    "tickets": []
+  },
+  "body": "From `cleanup_backlog.md` 4f (test agent, P4 session, 2026-09-29) and 5h (MySQL P5 session: after deleting an\naccount's last character, `hb_widgets` still reports Start and Delete Character enabled and slot0 `on` over an\nempty list).\n\n**Fix decided by the user** (deferred until now): \"darkening the sprite would make it look disabled and not take any\naction when clicked\" - both buttons draw darkened and ignore clicks while the selected slot is empty.\n\n### Current code\n- `character_select_screen.cpp:865-866` reports Start and Delete as `page_live`, with no empty-slot condition.\n- Only the slot widget itself is disabled when empty (`:858`).\n- The buttons are not drawn darkened (`:788-790`); clicking them shows `charselect.no_character` (`:312`, `:404`).\n\n**Done when:** with the selected slot empty, both buttons draw darkened, a click does nothing, and `hb_widgets`\nreports them disabled.\n"
+}

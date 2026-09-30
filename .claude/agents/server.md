@@ -105,6 +105,8 @@ decides each component's release when a new version branch is cut. Never edit an
 
 # Reporting
 
+**Findings become tickets** (user, 2026-09-29): file what you find in your area with `src/tools/tickets/tickets.py` (`.claude/docs/tickets.md`) and name the ticket id in your report; never hand-edit ticket JSON.
+
 When you finish, report back: what changed, any packet or schema dependency the other agents must
 match, and a short block of **dev-changelog bullets for the Server (login/world) section**
 (technical, terse, one sentence each, grouped under Fixed / Added / Changed / Removed). The

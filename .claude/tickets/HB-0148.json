@@ -1,0 +1,25 @@
+{
+  "id": "HB-0148",
+  "summary": "Round-trip self-test: parse_combat_config(default_config()) equals the defaults",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "server",
+    "test"
+  ],
+  "author": "server",
+  "created": "2026-09-08T00:00:00Z",
+  "updated": "2026-09-30T04:48:57Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/server/world_runtime_self_test.cpp:101-102"
+    ],
+    "tickets": [
+      "HB-0147"
+    ]
+  },
+  "body": "From `cleanup_backlog.md` 10, held back (2026-09-08). `parse_combat_config(default_config()[\"combat\"])` must equal a\ndefault-constructed `combat_config` field by field - the hunger-default mismatch (2a, since fixed) caught\nmechanically. It was held back only to protect a self-test count that no script ever checked, so land it whenever.\n\n### Current code\nNone exists; the nearest (`world_runtime_self_test.cpp:101-102`) parses an empty object, not `default_config()`.\n"
+}
