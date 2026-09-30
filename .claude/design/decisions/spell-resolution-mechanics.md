@@ -750,3 +750,39 @@ constant or key packer), and promoting a symbol just to follow them was rejected
   `apply_armor_wear`'s armor-only filter (`item-data-model.md`) exists because a melee blow lands on armor; a
   spell whose own spec says "an attack on players equipped items" has no reason to spare a worn weapon or
   shield. The floor-at-1 and never-grazed rules for this outcome are `item-data-model.md`'s.
+
+## the cast-range floor and the magnitude formula (filed 2026-09-30, HB-0168 wave 3)
+
+_From the comments cut out of `shared/game/spell.h` and `spell_magnitude.h`._
+
+- **A spell reaches at least as far as the player can see, and that is one rule, not 65 rows.** It is
+  `spell_view_range_tiles`, applied as a FLOOR (`max(loaded, floor)`), never an override, so
+  `spells.cast_range_tiles` stays meaningful for a spell deliberately SHORTER than the view (a touch spell, a
+  self-cast). **Why 13:** at the 4:3 baseline (640x480 logical, 32 px tiles) the view is 20x15 tiles, the farthest
+  visible tile is Chebyshev 10 across and the corner about 12.2; the client's own render radius records the
+  farthest corner at about 12.7, so 13 covers the visible area with a little margin.
+- **Known and deliberately not solved: "what you can see" depends on the resolution.** `renderer::ui_width()`
+  widens with the window aspect, so a 21:9 window sees further than 4:3 and the server cannot know the client's
+  window. The rule can only be honoured against the 4:3 baseline as ONE fixed server number; anything per-client
+  would let window size buy range.
+- **Applied in two places that MUST agree**: the catalog loader (`spell_service`, whose value the cast gate
+  enforces) and the spell cache projection (`cache_service`, which is what the client's book and ground preview
+  draw). Flooring only one reproduces the divergence a live mana edit produced on 2026-09-06, the book promising
+  one number while the gate enforces another.
+- **`behaviour` is read at one decision point** (the cast gate's "is it the `unimplemented` value" refusal; the
+  loader only logs it) and nothing dispatches on it. That is why most of the catalogue is `spell_behaviour`
+  "no bespoke geometry": the outcome set is applied at the aim point and each outcome row's own target and radius
+  decide its tiles. A spell needing a walk the outcome targets cannot express (the 1999 line walk) takes its own
+  value, as `ice_linear` does.
+- **The formula's order is why the bonus is its own column.** `scaled_magnitude` evaluates in exactly the order the
+  server's roll always did, so a double that rounds one way in the roll cannot round the other way in a tooltip;
+  it is seeded to reproduce the 1999 MAG/3.3 percent exactly, so no 1999 constant is read at runtime.
+- **The band helpers.** `scaled_band` (what a reader with this stat gets from one roll) gives the two ends scaled:
+  the formula never falls as the roll rises (a non-negative rate multiplies by at least 1), so the ends of the roll
+  are the ends of the payout and every roll between lands inside them. `status_tick_range` is what ONE tick of a
+  periodic status can take: the magnitude is rolled and scaled ONCE when the status lands and every tick then rolls
+  [`status_tick_roll_min`, magnitude], so the ceiling is the band's scaled top and the bottom is the tick floor.
+  It is {0, 0} when nothing ticks, in both ways that happens (a row with no `magnitude_max` lands with magnitude 0,
+  both resolvers gating on it; a magnitude that scales to 0 is skipped by the sweep). **Periodicity is not in the
+  band**: a band for a status that never ticks is zeroed by whoever builds it (`cache_service`), because the
+  function cannot see a tick interval. Wire and tooltip meaning: `decisions/wire-protocol.md` sect. 4.

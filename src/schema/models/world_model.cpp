@@ -1,33 +1,13 @@
 #include "schema/models/models.h"
 #include "shared/game/map_file.h"
 
-// world - authored content, and the only one of the three schemas that carries a seed
-//
-// Every table here is CONTENT: creatures, spells, maps, items, the dialogue tree, the
-// localization strings. Nothing in it is written by a running server, so it is the one
-// schema whose rows ship with it - stage/server/db/world/data/ holds the seed.
-//
-// THE CHECKS ARE AUTHORING GUARDS - a lowercase-only key, a flag that is 0 or 1, a count that
-// cannot be negative, a reference that belongs to one kind of row - and the seed data migration
-// has to satisfy every one of them. The 89 the legacy chain left behind (86 on a column, 3 over a
-// row; written by the spell-era migrations, 0055 onward) are all still here, joined by the ones
-// the 2026-09-16 standards added: an IN (0, 1) on every flag the chain left unguarded and the kind
-// guards on npc_offerings and spell_outcomes (no id floors: MySQL ER 3818, plan sect. 2.3).
-//
-// EVERY FOREIGN-KEY COLUMN LEADS AN INDEX (standard 3, models.h). The idx_<table>_<column> ones
-// were added by that same pass; idx_map_spawn_points_map is the chain's and keeps its name.
-//
-// EVERY REFERENCE IS AN INTEGER ID (MySQL plan phase P1, 2026-09-29). gameobjects and map_teleports
-// point at maps by id through real keys, and since P4 so do the player and gamedata schemas: their
-// keys into items, maps, spells, creatures and creature_spawns are real cross-schema foreign keys
-// (player_model.cpp, gamedata_model.cpp). This schema is therefore ensured FIRST, and the seed's
-// merge can fail on a row a player still holds - which is correct. A map's or a spell's id is still
-// NEVER reassigned to different content: the key would hold, and silently re-point a saved character.
-// The names (maps.internal_name, spells.spell_name) stay unique lookup names, referenced by nothing.
+// world - authored content, the one schema whose rows ship with it (seed: stage/server/db/world/data/); ensured first. A
+// map's or spell's id is never reassigned to other content: its key would silently re-point a saved character.
 
 namespace hb::shared::schema::models
 {
 
+	// Each model file has its own build(); the anonymous namespace keeps the three apart.
 	namespace
 	{
 
@@ -157,9 +137,8 @@ namespace hb::shared::schema::models
 
 			{
 				table_builder t("item_effects");
-				// Ids start at 1: items.effect_id = 0 is the real state "no effect", which is why that column
-				// is not a foreign key and why no row here may ever claim 0. Written explicitly by the seed, so
-				// key() and no rowid(): MySQL takes the CHECK (ER 3818 refuses one on AUTO_INCREMENT; C2 Q3).
+				// Ids start at 1: items.effect_id = 0 is the real state "no effect", so it is no foreign key. key()
+				// without rowid() lets the CHECK stand (ER 3818).
 				t.integer("id").key().check("id >= 1");
 				t.text("effect_name");
 				t.integer("cooldown_ms").defaults("0");
@@ -260,9 +239,8 @@ namespace hb::shared::schema::models
 				t.integer("creature_id");
 				// offering_kind (shared/game/dialogue.h): 1 talk, 2 shop, 3 quest, 4 repair, 5 spell_shop.
 				t.integer("kind").check("kind BETWEEN 1 AND 5");
-				// ONE TYPED REFERENCE PER KIND, replacing the untyped ref_id - a number that meant a talk
-				// node, a shop or a spell shop depending on `kind`, which no foreign key could guard. Each is
-				// set on every row of its own kind and NULL on every other (the six CHECKs below).
+				// One typed reference per kind, set on its own kind's rows and NULL on every other (the six CHECKs
+				// below).
 				t.integer("talk_node_id").null();
 				t.integer("shop_id").null();
 				t.integer("spell_shop_id").null();
@@ -393,9 +371,8 @@ namespace hb::shared::schema::models
 				t.integer("required_skill_level").defaults("0").check("required_skill_level >= 0");
 				t.table_check("ck_spell_outcomes_magnitude_range", "magnitude_max >= magnitude_min");
 				t.table_check("ck_spell_outcomes_tick_needs_duration", "tick_ms = 0 OR duration_ms > 0");
-				// Each reference belongs to the outcome kinds that read it (outcome_kind, shared/game/spell.h):
-				// 8 create_item, 6 apply_status and 7 remove_status, 9 summon, 12 place_field. One direction
-				// only - "NULL on every other kind" - exactly as npc_offerings.
+				// Each reference belongs to the outcome kinds that read it (outcome_kind, shared/game/spell.h: 8
+				// create_item, 6/7 status, 9 summon, 12 place_field); one direction only, as npc_offerings.
 				t.table_check("ck_spell_outcomes_item_only_on_create_item", "item_id IS NULL OR kind = 8");
 				t.table_check("ck_spell_outcomes_status_only_on_status_kinds",
 				              "status_effect_id IS NULL OR kind IN (6, 7)");
@@ -523,9 +500,8 @@ namespace hb::shared::schema::models
 				t.integer("damage_floor_hp").defaults("0").check("damage_floor_hp >= 0");
 				t.integer("defense_bonus").defaults("0");
 				t.integer("magic_damage_pct").defaults("100").check("magic_damage_pct >= 0");
-				// The client display catalog's look for the status, or NULL for a status with none of its
-				// own. It used to be '' standing in for "none"; NULL is what unset means (models.h).
-				// Its CHECK (display_id IS NULL OR display_id <> '') waits for Schemata R37 (plan sect. 2.7).
+				// The client display catalog's look for the status, or NULL for none. Its non-empty CHECK waits for
+				// Schemata R37 (.claude/design/plans/mysql_transition.md sect. 2.7).
 				t.text("display_id").null();
 				t.real("speed_modifier_factor").defaults("1.0").check("speed_modifier_factor > 0");
 				t.integer("breaks_on_damage").defaults("0").flag();

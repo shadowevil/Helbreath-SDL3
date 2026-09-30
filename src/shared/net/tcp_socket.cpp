@@ -20,6 +20,10 @@ namespace hb::shared::net
 
 		constexpr int listen_backlog = 16;
 
+		// Winsock 2.2, the version every supported Windows ships
+		constexpr int winsock_version_major = 2;
+		constexpr int winsock_version_minor = 2;
+
 		// A wake socket binds this port so the OS picks any free one: it only ever talks to itself.
 		constexpr u_short wake_any_free_port = 0;
 		// One byte is a whole wake; its value carries nothing.
@@ -88,7 +92,7 @@ namespace hb::shared::net
 	bool tcp_socket::startup()
 	{
 		WSADATA data{};
-		const int status = WSAStartup(MAKEWORD(2, 2), &data);
+		const int status = WSAStartup(MAKEWORD(winsock_version_major, winsock_version_minor), &data);
 		if (status != 0)
 		{
 			log::error("WSAStartup failed (winsock error {})", status);

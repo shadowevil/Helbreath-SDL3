@@ -11,16 +11,13 @@
 namespace hb::shared::game
 {
 
-	// Indexes compiled maps by their in-file internal name. At boot the server scans a
-	// directory of .map files, reading only each header (cheap), and builds name -> path.
-	// File names never matter - identity is the internal name in the header. A duplicate
-	// internal name across two files is fatal by design (.claude/design/decisions.md).
+	// Indexes compiled maps by the internal name in each header (file names never matter); a duplicate internal
+	// name is fatal by design (.claude/design/decisions.md).
 	class map_repository
 	{
 	public:
-		// Scans a directory for *.map and indexes them by internal name. Throws
-		// std::runtime_error on a duplicate internal name. A missing directory yields an
-		// empty repository (logged), not an error.
+		// Scans a directory for *.map and indexes them; throws std::runtime_error on a duplicate internal name, and a
+		// missing directory yields an empty repository (logged).
 		void scan(const std::filesystem::path& directory);
 
 		[[nodiscard]] bool contains(std::string_view internal_name) const;

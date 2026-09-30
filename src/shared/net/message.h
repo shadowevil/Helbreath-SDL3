@@ -6,9 +6,13 @@
 namespace hb::shared::net
 {
 
-	// How a message must be delivered. TCP gives reliable_ordered for free today; the class
-	// is recorded per message so the transport can be swapped later (.claude/design/decisions.md, wire
-	// strategy: API shaped as messages-with-delivery-class) without touching call sites.
+	// the little-endian codec's shifts: a u16 is two bytes, a u32 two u16 halves, a u64 two u32 halves
+	inline constexpr int bits_per_byte = 8;
+	inline constexpr int bits_per_u16 = 16;
+	inline constexpr int bits_per_u32 = 32;
+
+	// How a message must be delivered; recorded per message so the transport can change without touching call
+	// sites (.claude/design/decisions.md, wire strategy).
 	enum class delivery_class : std::uint8_t
 	{
 		reliable_ordered,

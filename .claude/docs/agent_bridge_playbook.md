@@ -191,6 +191,15 @@ flows" lists the API). With the MCP host, the `hb_flow` tool runs the same flows
 - Traps the flows already handle: Enter on character select enters the world, so never press it to dismiss
   a message; editing the login account field deletes `bin/client/remembered_account.txt`.
 
+**Test accounts (HB-0205).** Do not make an account per run: ask the PM (SendMessage to `main`: purpose, how
+long) for one of the pool's `pool01`..`pool10` (one kitted character each, `Pool01`..`Pool10`). The PM
+replies with the names; log in with `python src/tools/test_accounts/test_accounts.py password --account
+<name> --identity-file <working/... path>` then `hb_flow.py login --identity <that file>`, or from Python
+`test_accounts.identity_for("<name>")` - the password is never printed. Log out and tell the PM when done.
+The store `working/test_accounts/accounts.json` is gitignored and the PM's alone. PM side, for reference:
+`provision --pm` / `checkout --pm --by "<who: why>"` (kits it; the character must be logged out) /
+`release --pm --account <name>` / `kit --pm --account <name>`; `list` shows the leases.
+
 ## 3. The tools (26)
 
 `hb_ping`, `hb_get_state`, `hb_probe`, `hb_widgets`, `hb_screenshot {name?}`,

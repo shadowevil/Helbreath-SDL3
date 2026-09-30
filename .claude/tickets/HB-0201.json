@@ -1,0 +1,24 @@
+{
+  "id": "HB-0201",
+  "summary": "map_file.cpp re-implements FNV-1a 64 instead of util/hash.h fnv1a_64",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "server",
+    "cleanup"
+  ],
+  "author": "server",
+  "created": "2026-09-30T18:26:07Z",
+  "updated": "2026-09-30T18:26:07Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/shared/game/map_file.cpp",
+      "src/shared/util/hash.h"
+    ],
+    "tickets": []
+  },
+  "body": "`compute_map_content_hash` in `src/shared/game/map_file.cpp` carries its own FNV-1a 64 constants (`fnv_offset_basis`, `fnv_prime`) and loop. `src/shared/util/hash.h` already provides `fnv1a_64` as the one shared implementation.\n\nThe map content hash is persisted in .map headers and compared on load, so a swap must be byte-identical. That means feeding the same bytes: each tile_id little-endian, then the attribute bytes. Prove it against the stage maps before changing anything. This was left alone in w3s1 because it is a behaviour-adjacent change, not a standards one.\n"
+}

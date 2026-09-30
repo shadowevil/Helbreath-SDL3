@@ -1,27 +1,13 @@
 #include "schema/models/models.h"
 #include "shared/net/protocol.h"
 
-// player - accounts, characters and their belongings
-//
-// SCHEMA ONLY, AND NEVER A SEED. Nothing here ships rows, and a data migration that touches these
-// tables is a backfill, never a seed.
-//
-// DISPOSABLE WHILE THE PROJECT IS IN DEVELOPMENT (user rule, 2026-09-16: "anything in the
-// user-space is temporary, so can be lost"). A change to this model may be deployed by dropping the
-// schema and letting the login server build it fresh, not by migrating it - which is why the keys and
-// guards below can be exactly what the standards ask for without a path for existing rows. Only the
-// world schema's rows must survive a change.
-//
-// THIS SCHEMA POINTS INTO WORLD through real cross-schema keys (P4): character_position.map_id ->
-// maps(id), character_spells.spell_id -> spells(id), player_items.item_id -> items(id). So it is
-// ensured AFTER world, by the login server once the world server has built it.
-//
-// GAMEDATA POINTS IN HERE (buyback_history, ground_items.owner_character_id), so gamedata is
-// ensured after this one.
+// player - accounts, characters and their belongings: schema only, no seed, rebuilt by dropping it in development. Points
+// into world (ensured after it); gamedata points in here (.claude/design/plans/mysql_transition.md sect. 2.6).
 
 namespace hb::shared::schema::models
 {
 
+	// Each model file has its own build(); the anonymous namespace keeps the three apart.
 	namespace
 	{
 
@@ -74,9 +60,8 @@ namespace hb::shared::schema::models
 				t.integer("character_id");
 				// world spells(id). CASCADE: a spell removed from the world leaves every spell book (X3).
 				t.integer("spell_id");
-				// account_id is a REDUNDANT copy of the character's account, so the database ties the two:
-				// a row whose account is not its character's is refused, and deleting the character removes
-				// the row. The composite key replaces the old single-column key on character_id.
+				// account_id is a redundant copy of the character's account: the composite key refuses a row whose
+				// account is not its character's and cascades on delete.
 				t.references_composite({"character_id", "account_id"}, "characters", {"id", "account_id"},
 				                       schemata::ReferentialAction::cascade);
 				t.references("account_id", "accounts", "id", schemata::ReferentialAction::cascade);
@@ -117,9 +102,8 @@ namespace hb::shared::schema::models
 				// How many times the character has been branded criminal. Replaces the old is_criminal, which
 				// was a count in all but name - a flag cannot say "twice".
 				t.integer("criminal_count").defaults("0").check("criminal_count >= 0");
-				// The current pools, or NULL for "not stored yet": a character that has never been saved
-				// enters at full, derived from its stats. Was -1 standing in for that; NULL is what unset
-				// means (models.h).
+				// The current pools; NULL means "not stored yet" (a character never saved enters at full, derived from
+				// its stats), never a -1.
 				t.integer("cur_hp").null();
 				t.integer("cur_mp").null();
 				t.integer("cur_sp").null();

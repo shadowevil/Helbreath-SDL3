@@ -67,3 +67,9 @@ _Moved verbatim (condensed) from `world_runtime.cpp`'s Armor Break / `apply_armo
   a 25% bite off a 3-durability item must not round to 0 and make the spell look broken on the cheapest gear.
 - **`apply_armor_wear` collects the worn DESTRUCTIBLE defensive pieces (armor/clothing) and wears one at
   random on a landed hit**, so a full set spreads its damage instead of one boot being ground to dust alone.
+
+## sex restriction numbering (filed 2026-09-30, HB-0168 wave 3)
+
+`items.sex_restriction` (mirrored into the item cache; the server rejects a wrong-sex equip and the client blocks the
+attempt up front) is numbered (appearance sex + 1) for the restricted sexes (male appearance 0, female 1) with 0 =
+any, so the check is a plain compare against the wearer's appearance. From `shared/game/item.h`.

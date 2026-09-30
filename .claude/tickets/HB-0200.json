@@ -1,0 +1,22 @@
+{
+  "id": "HB-0200",
+  "summary": "scan.py over-reports: enumerators and member defaults as magic numbers, indexing as raw arrays, Win32-guarded types",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "tooling"
+  ],
+  "author": "server",
+  "created": "2026-09-30T18:26:07Z",
+  "updated": "2026-09-30T18:26:07Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0168"
+    ]
+  },
+  "body": "`working/.claude-working/pm/standards/scan.py` over-reports on src/shared (measured in w3s1, HB-0168):\n\n- **magic_number** counts enumerator values (`enemy = 2,`, ~182 hits in src/shared/{game,net,util}) and struct member defaults (`int max_expanded_nodes = 20000;`). Both are named by construction. Of the 262 remaining w3s1 hits, almost all are these, plus self-test fixture data and the per-action timing tables.\n- **raw_array** flags indexing into a std::array or std::vector (`return m_timings[action];`, `&m_entries[id - 1]`).\n- **ns_unindented** flags `#ifdef` at column 0 inside an indented namespace (util/log.cpp:18).\n- **win_types_outside_win32** flags DWORD/HANDLE/UINT inside `#ifdef _WIN32` blocks (util/log.cpp, util/precise_sleep.cpp). The standard allows them there.\n\nFixing these would make the before/after tables mean what they say.\n"
+}

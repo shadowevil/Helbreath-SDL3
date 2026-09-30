@@ -9,21 +9,36 @@
 namespace hb::shared::password
 {
 
-	// Password storage (.claude/design/decisions.md): PBKDF2-HMAC-SHA256, high iteration count,
-	// per-user random salt plus a server-side pepper from config. Stored hashes are
-	// self-describing: "pbkdf2sha256$<iterations>$<hex digest>", so the scheme can be
-	// upgraded per-account later. Plaintext is never stored.
+	// Password storage (.claude/design/decisions.md): PBKDF2-HMAC-SHA256 with a per-user salt and a config pepper,
+	// stored self-describing as "pbkdf2sha256$<iterations>$<hex digest>". Plaintext is never stored.
 
 	inline constexpr int pbkdf2_iterations = 100000;
 	inline constexpr std::size_t salt_bytes = 16;
 
-	// SHA-256 emits a 32-byte digest, and so does the HMAC-SHA256 the PBKDF2 fold XORs over - so all three
-	// functions below return exactly this, and so does every caller that holds one. Named here rather than
-	// spelled out at each signature: the length was written as a bare 32 in six places across the header, the
-	// implementation and the login server's session-proof cache, and one of those disagreeing with the rest
-	// would be a silent truncation of a credential comparison.
+	// SHA-256's (and so HMAC-SHA256's) digest length, named once so no credential comparison can silently truncate
 	inline constexpr std::size_t sha256_digest_bytes = 32;
 	using sha256_digest = std::array<std::uint8_t, sha256_digest_bytes>;
+
+	// SHA-256's shape (FIPS 180-4): 64-byte blocks of big-endian u32 words, an 8-word state, 64 rounds, and a
+	// message closed by its u64 bit length in the block's last 8 bytes
+	inline constexpr std::size_t sha256_block_bytes = 64;
+	inline constexpr std::size_t sha256_word_bytes = sizeof(std::uint32_t);
+	inline constexpr std::size_t sha256_block_words = sha256_block_bytes / sha256_word_bytes;
+	inline constexpr std::size_t sha256_state_words = sha256_digest_bytes / sha256_word_bytes;
+	inline constexpr std::size_t sha256_rounds = 64;
+	inline constexpr std::size_t sha256_length_field_bytes = sizeof(std::uint64_t);
+	inline constexpr std::size_t sha256_length_offset = sha256_block_bytes - sha256_length_field_bytes;
+	inline constexpr int bits_per_byte = 8;
+	// the first padding byte: a single 1 bit after the message (FIPS 180-4 5.1.1)
+	inline constexpr std::uint8_t sha256_pad_marker = 0x80;
+	// HMAC's key pads (RFC 2104)
+	inline constexpr std::uint8_t hmac_inner_pad = 0x36;
+	inline constexpr std::uint8_t hmac_outer_pad = 0x5c;
+	// lowercase hex: two digits per byte, four bits per digit
+	inline constexpr std::size_t hex_digits_per_byte = 2;
+	inline constexpr int hex_digit_bits = 4;
+	inline constexpr int hex_nibble_mask = (1 << hex_digit_bits) - 1;
+	inline constexpr int decimal_radix = 10;
 
 	// SHA-256 of arbitrary bytes (building block; also used by the future cache hashing).
 	[[nodiscard]] sha256_digest sha256(std::span<const std::uint8_t> data);

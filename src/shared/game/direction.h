@@ -5,9 +5,8 @@
 namespace hb::shared::game
 {
 
-	// Eight facing directions, 0-7 clockwise from north. The numbering matches the entity's stored
-	// direction index and the direction-major sprite layout (entity_action.h frame_index); 4 = south is
-	// the default ("face the camera"). y grows DOWN (south = +y), matching the map grid.
+	// Eight facings, 0-7 clockwise from north, in the sprite sheets' direction-major order; 4 = south ("face the
+	// camera"), and y grows DOWN.
 	enum class direction : std::uint8_t
 	{
 		north,
@@ -20,11 +19,14 @@ namespace hb::shared::game
 		north_west,
 	};
 
+	// direction_to turns diagonal only once the minor axis passes HALF the dominant one (the cardinal bias)
+	inline constexpr int diagonal_bias_divisor = 2;
+
 	// The tile step (dx, dy) for a direction; y grows down (south = +1).
 	struct tile_delta
 	{
-		int dx;
-		int dy;
+		int dx = 0;
+		int dy = 0;
 	};
 
 	constexpr tile_delta direction_delta(direction facing)
@@ -52,11 +54,8 @@ namespace hb::shared::game
 		}
 	}
 
-	// The direction of an EXACT single-tile step. dx/dy are each expected to be -1, 0 or +1 and not both
-	// zero (a pathfinder step is always to an 8-neighbour); the sign of each axis is taken so any non-unit
-	// delta still maps to the matching facing. Use this for stepping along a path - direction_to() is the
-	// cardinal-biased version for aiming a facing at a distant cursor, and would snap a diagonal step to a
-	// cardinal. Returns south for a zero delta (degenerate; callers should not step in that case).
+	// The facing of an EXACT single-tile step (each axis's sign is taken), for walking a path; direction_to would
+	// snap a diagonal step to a cardinal. South for a zero delta.
 	constexpr direction direction_from_delta(int dx, int dy)
 	{
 		const int sx = (dx > 0) - (dx < 0);
@@ -80,50 +79,48 @@ namespace hb::shared::game
 		return direction::south; // dx == dy == 0 (degenerate)
 	}
 
-	// The 8-way facing from one tile toward another. Cardinal-biased: a direction only goes diagonal when
-	// the minor axis exceeds HALF the dominant axis, so N/E/S/W own a ~53 deg wedge and the diagonals
-	// ~37 deg. That favors the common cardinal facings, which is the desired feel for a tile game (an even
-	// 45 deg split would compare against tan(22.5 deg) instead of /2). y grows down (dy > 0 = south).
-	// Returns south for a zero delta - callers (e.g. right-click facing) should keep the current facing
-	// when from == to rather than rely on this.
+	// The 8-way facing toward another tile, cardinal-biased (a diagonal only past half the dominant axis) for the
+	// tile-game feel; y grows down. South for a zero delta, so callers keep their facing then.
 	constexpr direction direction_to(int from_x, int from_y, int to_x, int to_y)
 	{
 		const int dx = to_x - from_x;
 		const int dy = to_y - from_y;
 		const int abs_dx = dx < 0 ? -dx : dx;
 		const int abs_dy = dy < 0 ? -dy : dy;
+		const int horizontal_slack = abs_dx / diagonal_bias_divisor;
+		const int vertical_slack = abs_dy / diagonal_bias_divisor;
 
 		if (abs_dx > abs_dy)
 		{
 			// horizontal dominant
 			if (dx > 0)
 			{
-				if (dy > abs_dx / 2)
+				if (dy > horizontal_slack)
 					return direction::south_east;
-				if (dy < -abs_dx / 2)
+				if (dy < -horizontal_slack)
 					return direction::north_east;
 				return direction::east;
 			}
-			if (dy > abs_dx / 2)
+			if (dy > horizontal_slack)
 				return direction::south_west;
-			if (dy < -abs_dx / 2)
+			if (dy < -horizontal_slack)
 				return direction::north_west;
 			return direction::west;
 		}
 		// vertical dominant (or zero)
 		if (dy > 0)
 		{
-			if (dx > abs_dy / 2)
+			if (dx > vertical_slack)
 				return direction::south_east;
-			if (dx < -abs_dy / 2)
+			if (dx < -vertical_slack)
 				return direction::south_west;
 			return direction::south;
 		}
 		if (dy < 0)
 		{
-			if (dx > abs_dy / 2)
+			if (dx > vertical_slack)
 				return direction::north_east;
-			if (dx < -abs_dy / 2)
+			if (dx < -vertical_slack)
 				return direction::north_west;
 			return direction::north;
 		}

@@ -1,0 +1,22 @@
+{
+  "id": "HB-0206",
+  "summary": "Periodic ERROR 'protocol version mismatch (got 84, expected 1)' on world and login logs every 312 s",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "bug"
+  ],
+  "author": "test",
+  "created": "2026-09-30T18:48:24Z",
+  "updated": "2026-09-30T18:48:24Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0168"
+    ]
+  },
+  "body": "Found by the wave-3 shared-batch smoke test (HB-0168), 2026-09-30.\n\nbin/server/worldserver.log and bin/server/loginserver.log carry ERROR lines every 312 s after the 13:29:37 restart, that no client of the test run produced:\n\n    worldserver.log 13:34:05.219, 13:34:05.260, 13:39:17.455, 13:39:17.457, 13:44:29.494, 13:44:29.496\n    loginserver.log 13:34:05.197, 13:39:17.452, 13:44:29.476\n    [ERROR] protocol version mismatch (got 84, expected 1) - dropping connection\n\nThe period (312 s) and the value 84 (0x54, ASCII 'T') look like a non-game liveness probe (the PM's health check?) writing a few bytes to the game/login ports, not a real client. A real client handshake was never refused in the run (login, enter, switch and re-enter all succeeded).\n\nQuestion for server/PM: if that is an expected probe, an unknown first byte on a port should log at WARN or debug, not ERROR, so \"no ERROR lines\" stays a usable smoke-test check; if it is not a known probe, find the source. Not a regression proof either way: no pre-change log was available to compare.\n"
+}

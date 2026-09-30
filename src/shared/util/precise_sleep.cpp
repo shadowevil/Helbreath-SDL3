@@ -10,10 +10,8 @@
 
 #include <mmsystem.h> // timeBeginPeriod/timeEndPeriod (fallback path only)
 
-// Link dependency winmm.lib (timeBeginPeriod/timeEndPeriod) is declared by consuming application
-// vcxprojs, never via #pragma comment (MSVC-only; link deps belong in build files - coding
-// standards). CreateWaitableTimerExW/SetWaitableTimer/WaitForSingleObject resolve through
-// kernel32.lib, already linked into every Windows executable by default.
+// Link dependency winmm.lib (timeBeginPeriod/timeEndPeriod) is declared by consuming vcxprojs, never via
+// #pragma comment; the waitable timer calls resolve through kernel32.lib.
 
 namespace hb::shared::util
 {
@@ -22,9 +20,7 @@ namespace hb::shared::util
 
 		constexpr std::int64_t hundred_ns_per_second = 10'000'000LL;
 
-		// The fallback timer resolution: as fine as timeBeginPeriod/timeEndPeriod can ask for (their floor is
-		// 1 ms), matching the accuracy precise_sleep_until promises when the high-resolution waitable timer is
-		// unavailable.
+		// the fallback timer resolution: timeBeginPeriod's 1 ms floor
 		constexpr UINT timer_resolution_ms = 1;
 
 		// One waitable timer per thread that calls precise_sleep_until, so the hot poll/tick loops
@@ -34,9 +30,8 @@ namespace hb::shared::util
 		public:
 			thread_timer()
 			{
-				// CREATE_WAITABLE_TIMER_HIGH_RESOLUTION (Windows 10 1803+) gives sub-millisecond wakeups.
-				// Older systems reject the flag - CreateWaitableTimerExW fails - so retry without it and let
-				// the caller raise the global timer resolution instead (see timer_resolution_guard below).
+				// CREATE_WAITABLE_TIMER_HIGH_RESOLUTION (Windows 10 1803+) wakes sub-millisecond; an older system rejects it, so
+				// retry without it and raise the global resolution instead (timer_resolution_guard)
 				m_handle = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
 				                                  TIMER_ALL_ACCESS);
 				if (m_handle != nullptr)
@@ -90,12 +85,8 @@ namespace hb::shared::util
 			bool m_high_resolution = false;
 		};
 
-		// Raises the process-wide timer resolution to 1 ms - the fallback for a system that rejected
-		// CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, since a plain waitable timer (and Sleep) both still wake
-		// only on the system timer interrupt period. Constructed at most once per process, the first time
-		// a thread's timer comes up without the high-resolution flag; a machine where every caller gets
-		// the flag never touches this at all. Restored (timeEndPeriod) when process statics unwind, so no
-		// global state survives past the process - never left elevated.
+		// Raises the process-wide timer resolution to 1 ms, the fallback when the high-resolution flag was rejected;
+		// made at most once per process and restored (timeEndPeriod) as statics unwind.
 		class timer_resolution_guard
 		{
 		public:

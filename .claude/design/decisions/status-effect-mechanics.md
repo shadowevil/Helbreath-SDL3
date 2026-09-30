@@ -352,3 +352,45 @@ player exactly as it slows a chilled creature.
   1.0 is normal, below is slower, above is faster) and every live status multiplies into it - starting at
   normal, so an entity carrying nothing (or only statuses that leave the column at its 1.0 default) composes
   to exactly normal.
+
+## the protection and factor conventions (filed 2026-09-30, HB-0168 wave 3)
+
+_From the comments cut out of `shared/game/spell.h`; the composition rules above say how rows fold, this says what
+a stored number MEANS._
+
+- **Protection convention** (user 2026-09-07: "magic_protection_pct, 100 = full immunity, 0 full damage" / "Same for
+  all"). The value is how much the victim is protected against ONE damage aspect: 0 takes the pass exactly as
+  rolled, 50 halves it, 100 is immunity. The bounds are shared constants because three files must agree on them:
+  the catalog loader (`spell_service`), the resolver (`world_runtime`) and the cache projection (`cache_service`,
+  which ships one of them to the tooltip).
+- **It meant the exact opposite until world `0078`, and it was renamed WITH the meaning, as a rule.** The old column
+  `magic_damage_pct` held the percent TAKEN (100 unchanged, 0 immunity). Anything that inverts and keeps its name is
+  read wrong by every comment around it and every future reader; the rename also made the deploy safe, since an old
+  binary cannot find the new name and a new one cannot find the old, so neither silently reads the other's numbers
+  under the other's meaning. `0078` then moved it off `status_effects` into `status_effect_damage_modifiers`, keyed
+  by (status, damage type), so a status protects against several aspects at different strengths and a new element
+  costs a row, not a column; `magic_protection_pct` and `arrow_protection_pct` never shipped as columns.
+- **No protection is the default on every path that can fail, and the inversion makes that free.** A status whose
+  row is missing, unreadable or out of range must protect against NOTHING, and an absent row (or an absent table on
+  an unmigrated world) already means exactly that. Under the old meaning the same absence meant blanket spell
+  immunity and had to be repaired on every path that could see it: the safe value and the failure value are now the
+  same, so there is nothing left to get wrong.
+- **Factor convention** (user 2026-09-07: "we should treat it as a floating percentage. 1.0 = default, no
+  reduction - 0.5 => 50% reduction. 1.5 => 50% increase"). A factor is a REAL where 1.0 is unchanged, below it less,
+  above it more; `speed_modifier_factor` and `damage_modifier_factor` are this shape. REAL is a deliberate
+  departure from the schema's integer-percentage convention (the user's instruction); it also removes the rounding
+  a percentage forces on a value like two-thirds. The speed and damage numbers are NOT protections: they have no
+  "immune" end to point 100 at.
+- **The unsafe default is back in a new place, which is why the floor constants exist rather than a bare 1.0 at
+  each site.** A protection's safe value is 0 and an absent row reads 0; a factor's safe value is 1.0 and an absent
+  column still reads 0.0, which is an infinite action time for speed and "deals nothing" for damage. So every load
+  path tests the column's PRESENCE and repairs it, as `magic_damage_pct` had to be before `0078`: never read a
+  factor with a bare `cell_real`.
+- **`speed_modifier_factor_floor` (0.01) is a floor, not a game rule.** world CHECKs `speed_modifier_factor > 0`
+  because a factor of 0 is an infinite action time and a division by zero a line later; a database older than that
+  CHECK can still hold one, so the loader clamps too. 0.01 is "a hundred times slower", far past anything authorable
+  as a slow with nothing sane between it and zero. Immobility is `blocks_move` / `blocks_attack`, never a factor of 0.
+- **The reapply set is closed and contiguous** (refuse through strongest): a code outside it is authoring, or a
+  schema that has run ahead of the code, and never a sixth behaviour; `spell_service::load` disables the status that
+  authors one (hard rule 9). Ask `is_known_reapply_policy` of the INTEGER before casting: the enum is a u8, so a cast
+  wraps 260 onto strongest and 256 onto refuse.

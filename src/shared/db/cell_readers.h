@@ -10,18 +10,8 @@
 namespace hb::shared::db
 {
 
-	// TOLERANT readers over a row_set, for AUTHORED CONTENT: the hb_world loaders (the creature, dialogue, item,
-	// shop, spell and spell shop services through server/named_columns.h, and net/cache_service). The column is
-	// resolved once, by row_set::find_column; nullopt - a column the set lacks, as a binary newer than its schema
-	// sees after a SELECT * - and a NULL both read as the type's zero.
-	//
-	// CHARACTER data deliberately does not use them: the player and runtime paths read with row_view's strict
-	// readers (database.h), which throw where these would hand back a zero that becomes a stat written straight
-	// back to hb_player on the next save. CONTENT = tolerant, CHARACTER = strict: pick the side by what the table
-	// holds, and do not convert a call site without saying why.
-	//
-	// A cell arrives as its MODEL column's type (schemata::read_column), so an integer column never yields a
-	// double; each numeric reader still takes the other type, which costs nothing.
+	// TOLERANT readers over a row_set, for AUTHORED CONTENT (the hb_world loaders): a missing column or a NULL reads as
+	// zero. CHARACTER data uses row_view's strict readers (database.h), which throw instead.
 	[[nodiscard]] inline std::int64_t cell_int(const row_set::row_view& r, std::optional<column_index> column)
 	{
 		if (!column || *column >= r.width())

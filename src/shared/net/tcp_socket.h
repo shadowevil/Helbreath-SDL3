@@ -79,9 +79,8 @@ namespace hb::shared::net
 
 	class socket_wait_set;
 
-	// Non-blocking TCP socket. All Winsock usage is isolated to the .cpp (.claude/design/decisions.md:
-	// proprietary APIs stay behind shared/net); the handle is stored opaquely so this header
-	// pulls in no platform headers.
+	// Non-blocking TCP socket. Winsock stays in the .cpp (.claude/design/decisions.md) and the handle is opaque,
+	// so this header pulls in no platform headers.
 	class tcp_socket
 	{
 	public:
@@ -96,9 +95,8 @@ namespace hb::shared::net
 		// then switches to non-blocking with TCP_NODELAY so per-frame IO never blocks.
 		bool connect(const std::string& host, std::uint16_t port);
 
-		// Starts a NON-BLOCKING connect so the frame loop never hitches: returns true
-		// when the attempt is underway; poll connect_poll() each tick for the outcome.
-		// (Name resolution is synchronous - use numeric addresses on hot paths.)
+		// Starts a NON-BLOCKING connect; poll connect_poll() each tick for the outcome. Name resolution is synchronous,
+		// so use numeric addresses on hot paths.
 		bool connect_begin(const std::string& host, std::uint16_t port);
 
 		// pending until the handshake settles; connected configures the socket for
@@ -168,9 +166,8 @@ namespace hb::shared::net
 		std::uintptr_t m_handle = invalid_socket_handle;
 	};
 
-	// One wait over many sockets, so a single-threaded server loop wakes when any peer has news instead of on its
-	// next tick. Built fresh each pass (clear, add, wait); it holds handles, never ownership, and the sockets must
-	// outlive the wait. Backed by WSAPoll, so the socket count has no 64-handle ceiling.
+	// One wait over many sockets, so a single-threaded loop wakes on any peer's news. Built fresh each pass; it
+	// holds handles, not ownership. WSAPoll-backed, so no 64-handle ceiling.
 	class socket_wait_set
 	{
 	public:

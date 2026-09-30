@@ -177,32 +177,32 @@ This is the whole job, so it is spelled out.
 
 # Fixtures
 
-- **There are no test logins** (2026-09-29, MySQL switch). `hb_player` was rebuilt empty, so `wave2test`
-  (`Wave2Test`, `Corwin`, `Isolde`, `Sigrun`) and `syncacc01`..`08` (`SyncProbe1`..`8`) no longer exist,
-  and neither does anything restored from `.claude/.backups` (a SQLite `player.db` cannot be loaded into
-  MySQL). **Make your own account over the New Account page** (or over the wire:
-  `account_create_request` / `character_create_request`) and say in your report that you did. Passwords
-  are hashed, so an existing account's cannot be recovered. Never touch `ShadowEvil` if it exists - it
-  is the user's.
-- **The fixtures in `stage/server/db/dev/` are still SQLite syntax** and do not run on MySQL until P5
-  converts them: `player_test_kit_fixture.sql`, `player_chat_faction_fixture.sql`,
-  `player_multi_client_sync_fixture.sql`, `player_multi_client_sync_gear_fixture.sql`. So the kitted
-  character, the hand-placed factions and the SyncProbe set are not available; a new character has no
-  faction (faction selection is unbuilt and `characters.faction` has no writer), and a test that needs a
-  faction, gear or gold is `unverified` until the converted fixtures land - say which capability was
-  missing.
-- **Gold and items cannot be earned** (2026-09-29): a new character starts with 0 `player_items` rows (gold
-  is item 12), and monsters drop nothing (`gold_min`/`gold_max` are loaded, never granted). A check that needs
-  gold or gear asks the PM for a seeded kit: the PM may seed one into `hb_player` for a throwaway test
-  character (standing user permission, 2026-09-29: "Yes, and stop asking"), with a `db_snapshot.ps1` set
-  first, guids far above the world's MAX+1 range, the character logged out, and every row listed in the
-  report as seeded, not earned. The tester never writes it.
+- **Request a pool account from the PM** (HB-0205, user rule 2026-09-30): SendMessage to `main` with the
+  purpose and how long. The PM checks one out (`pool01`..`pool10`, one character each, `Pool01`..`Pool10`),
+  which resets that character to the standard kit - level 8, int 26, 5 unspent points, dagger / shield /
+  boots worn, wizard hat, potions, meat, slime jelly, 10000 gold, and heal, stamina_recovery, defense_shield
+  and recall - and replies with the account and character names. The kit is seeded, not earned: say so in
+  the report. (Until 2026-09-30 each run made its own account; `hb_player` was rebuilt empty on 2026-09-29.)
+- **Read your entry's password read-only**, never print it: `python src/tools/test_accounts/test_accounts.py
+  password --account <name> --identity-file <your working/.claude-working/test/ path>` writes an hb_driver
+  identity file for `hb_flow.py --identity` (delete it with your scratch), or from Python
+  `test_accounts.identity_for("<name>")`. `list` / `show` print the pool masked. The store
+  (`working/test_accounts/accounts.json`) is the PM's alone: never write it, and never run `provision`,
+  `checkout`, `kit` or `release`.
+- **Leave the character logged out and tell the PM when you are done**, so it can be released. Make your own
+  account (New Account page) only when the PM says the pool is exhausted. Never touch `ShadowEvil` - it is the
+  user's.
+- A new character has no faction (faction selection is unbuilt), and the faction and SyncProbe fixtures in
+  `stage/server/db/dev/` are not wired to the pool: a test that needs a faction is `unverified` - say so.
+- **Gold and items cannot be earned** (2026-09-29): monsters drop nothing, so gold and gear come only from the
+  pool kit. Your `hb_player` rights are unchanged: SELECT only, plus the position exception below.
 - **One exception - the test character's position** (user decision, 2026-09-29, for the all-maps login timing):
   the test agent may `UPDATE hb_player.character_position` (map_id, x, y, direction) for ITS OWN throwaway test
   character only, with a `db_snapshot.ps1 save` of `hb_player` first, the character logged out AND its logout save
   landed (re-read the row before writing), and the write re-read afterwards. No other table, no other character,
   no INSERT/DELETE. `player_db.write_position` (`hb_driver`) enforces every one of these conditions; use it
-  rather than a hand `UPDATE`.
+  rather than a hand `UPDATE`. It refuses a pool character (shared, so not "created by this tooling"): a pool
+  run that needs a position moved asks the PM.
 - A practice `dummy` at about tile **(136,33)** near the town spawn, attackable. The town map (`default`)
   also has ~120 aggressive slimes, which kill a level 1 character in about 50 s.
 - **Peace stance deals ZERO damage** and plays a bow motion; only combat stance lands hits. Toggle

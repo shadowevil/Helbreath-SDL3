@@ -10,10 +10,8 @@
 namespace hb::shared::game
 {
 
-	// A player character. Owns the PLAYER action model (the 12-action entity_action set + its timing
-	// table, entity_action.h) - the generic entity base knows none of it. Player-specific rules (stats,
-	// stance handling, equipment effects on timing) live here too. Both client and server instantiate
-	// this same class for the same character.
+	// A player character: owns the PLAYER action model (entity_action.h) and the player-only rules; client and server
+	// instantiate the same class for the same character.
 	class player final : public entity
 	{
 	public:
@@ -30,11 +28,8 @@ namespace hb::shared::game
 
 		[[nodiscard]] bool is_combat_stance() const { return m_combat_stance; }
 
-		// Set the stance (false = peace, true = combat). Reflects IMMEDIATELY in the current pose - including
-		// mid-slide: a stand/walk swaps to the same-timing combat/peace variant via swap_action, so neither the
-		// tile slide nor the gait restarts (no delay on the user's toggle). A mid-attack toggle just sets the
-		// flag; the next stand/walk picks it up. Subsequent start_move/start_rest also honor it (walk_action /
-		// rest_action are stance-aware below).
+		// Set the stance (false = peace, true = combat), IMMEDIATELY: a stand/walk swaps to its same-timing variant
+		// (swap_action) without restarting the slide; mid-attack, the next stand/walk picks it up.
 		void set_combat_stance(bool combat)
 		{
 			m_combat_stance = combat;
@@ -58,24 +53,18 @@ namespace hb::shared::game
 		// peace <-> combat stance flip (mid-move safe; see set_combat_stance)
 		void toggle_stance() { set_combat_stance(!m_combat_stance); }
 
-		// PvP opt-in (player-only). civilian cannot initiate attacks on enemy-faction players; the relationship
-		// computation reads it (see relationship.h). Faction lives on the base entity; this and the criminal
-		// counter are the player-only identity state.
+		// PvP opt-in (player-only): a civilian cannot initiate attacks on enemy-faction players (relationship.h)
 		[[nodiscard]] engagement get_engagement() const { return m_engagement; }
 		void set_engagement(engagement value) { m_engagement = value; }
 
-		// criminal counter: > 0 means flagged (red nameplate; an open target anyone may attack; every entity
-		// reads back hostile to them - see relationship.h rule 0). Moved by the server ONLY: +1 for killing a
-		// protected player outside the mutual-combat window, -1 for each of the criminal's own deaths
-		// (world_runtime's judge_player_kill and kill_player). Clamped at 0.
+		// criminal counter: > 0 = flagged, and everything reads hostile to them (relationship.h rule 0). The server alone
+		// moves it (judge_player_kill, kill_player); clamped at 0.
 		[[nodiscard]] int get_criminal_count() const { return m_criminal_count; }
 		void set_criminal_count(int value) { m_criminal_count = std::max(0, value); }
 		[[nodiscard]] bool is_criminal() const { return m_criminal_count > 0; }
 
-		// Retime the melee swing animations (attack_peace + attack_combat) so one full swing lasts exactly
-		// `seconds` - the server's authoritative swing speed (eventually weapon/strength driven). The client
-		// calls this at enter so the swing animation matches the server's attack cadence and the player cannot
-		// visually swing faster than a hit can land. Other actions keep the default table timing.
+		// Retime both melee swing actions so one full swing lasts `seconds`, the server's authoritative swing speed, so
+		// the animation never outpaces a hit; other actions keep the default timing.
 		void set_attack_swing_seconds(double seconds)
 		{
 			if (seconds <= 0.0)
@@ -139,9 +128,7 @@ namespace hb::shared::game
 		bool m_combat_stance = false; // false = peace, true = combat (drives walk/rest action + the swing pose)
 		engagement m_engagement = engagement::civilian; // PvP opt-in (see get_engagement)
 		int m_criminal_count = 0;                        // > 0 = flagged; incremented only by killing a player
-		// per-INSTANCE timing: starts at the shared default table, then set_attack_swing_seconds re-times the
-		// swing actions to the server's authoritative swing speed (so it can vary per weapon later). Per-instance
-		// (not the static table) because the swing speed is character/weapon specific.
+		// per-INSTANCE timing: the default table, with the swing re-timed by set_attack_swing_seconds
 		std::array<action_timing, entity_action_count> m_timings = action_timings;
 	};
 

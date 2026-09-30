@@ -2,6 +2,7 @@
 
 #include "shared/game/amphis.h"
 #include "shared/game/creature.h"
+#include "shared/util/config.h"
 #include "shared/util/log.h"
 
 #include <nlohmann/json.hpp>
@@ -89,7 +90,7 @@ namespace hb::shared::game
 			std::filesystem::create_directories(path.parent_path(), ignored);
 		}
 		std::ofstream file(path, std::ios::trunc);
-		file << doc.dump(2) << '\n';
+		file << doc.dump(hb::shared::config::json_indent_spaces) << '\n';
 		if (file.fail())
 		{
 			log::error("entity registry: failed to write {}", path.string());

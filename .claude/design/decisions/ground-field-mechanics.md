@@ -178,3 +178,11 @@ old behaviour - it restores the exemption by another road, since a player is sam
 The gate uses `is_passable` (movement's own predicate, refusing blocked AND water). `is_walkable` taken
 literally put fire on water (a cell nothing can ever step onto) - the exact "hazard nobody can reach" fault the
 gate exists to prevent. `plans/ground_fields.md` section 9 named `is_walkable` until 2026-09-28; corrected.
+
+## `place_field` is a kind, not a flag (filed 2026-09-30, HB-0168 wave 3)
+
+It is the only outcome that places something with a LIFETIME, which is why it is an outcome kind and not a flag on
+`damage`: the row carries a SHAPE (`field_shape` / `field_width` / `field_height`), a LIFETIME and a CADENCE (its own
+`duration_ms` / `tick_ms`) and a REFERENCE to the outcome set applied at each cell on each tick
+(`field_outcome_set_id`). None of those mean anything on any other kind, and every one is inert while `field_shape` is
+0, which is what every row written before migration `0093` carries. (From `shared/game/spell.h`.)

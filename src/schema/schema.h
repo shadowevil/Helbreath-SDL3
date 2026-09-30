@@ -13,14 +13,8 @@ namespace schemata
 	class Model;
 }
 
-// hb_schema: the schema-change library both servers embed (MySQL plan P4, Q4). It holds the models, the
-// cross-schema bindings, the order the three schemas are built in, the data migrations, the drift checks
-// and the DEV destructive opt-in. The runtime facade (shared/db) only reads and writes rows; everything
-// that changes a schema's shape or content-by-migration happens here.
-//
-// Who ensures what: the WORLD server ensures world and gamedata, the LOGIN server ensures player. The keys
-// between the schemas make a cold start world -> player -> gamedata across the two processes, so each side
-// waits, bounded and logged by name, for the schema the other one owns.
+// hb_schema: the schema-change library both servers embed (models, bindings, build order, data migrations, drift checks).
+// The world server ensures world and gamedata, the login server player; each waits for the other.
 namespace hb::shared::schema
 {
 
@@ -62,11 +56,8 @@ namespace hb::shared::schema
 	// views. False after logging on any failure; nothing throws out of it.
 	[[nodiscard]] bool ensure_login_side(hb::shared::db::connection& shared, const side_options& options);
 
-	// A SECOND connection of a process whose first connection already ran its side's ensure (the world
-	// server's persistence worker, db_off_tick C1): attaches world, player and gamedata WITHOUT ensuring or
-	// migrating anything. Each must exist, be stamped for this channel and record this build's model
-	// fingerprint - read-only checks, nothing written. The name guard and credentials were checked by
-	// connection::open. Call it on the thread that owns `secondary`. False after logging.
+	// A SECOND connection of a process whose first already ensured (db_off_tick C1): attaches all three WITHOUT ensuring,
+	// after read-only stamp and fingerprint checks; call it on the thread that owns `secondary`.
 	[[nodiscard]] bool attach_ensured(hb::shared::db::connection& secondary);
 
 	// One non-blocking look at a schema (consistent reads only). For tests and the verify self-tests.
@@ -80,11 +71,8 @@ namespace hb::shared::schema
 	// Every validate(Dialect::mysql) problem in the three models, prefixed "world: " etc.; empty is clean.
 	[[nodiscard]] std::vector<std::string> mysql_model_problems();
 
-	// The facade's transaction guard against a live server: a second connection is opened with `shared`'s
-	// settings and killed through `shared`, and a guard whose begin then fails must refuse its statements
-	// until it goes (never autocommit them), after which the connection serves again; a nested guard is
-	// refused and leaves the outer one to commit. Reads the world stamp table only - writes nothing.
-	// `shared` is open with world attached. Logs "self-test ok:" / "self-test FAIL:" lines.
+	// The facade's transaction guard against a live server: a failed begin must refuse its statements until the guard
+	// goes, a nested guard is refused. `shared` has world attached; reads the stamp table only.
 	[[nodiscard]] bool self_test_failed_begin(hb::shared::db::connection& shared);
 #endif
 

@@ -6,20 +6,11 @@
 namespace hb::shared
 {
 
-	// Build and release identity, per .claude/docs/versioning/.
-	//
-	// Two halves that must not be confused: the release version below describes the SIGNIFICANCE of
-	// a release and is assigned by hand; the Build ID identifies the SOURCE STATE the binary was
-	// produced from and is generated at build time by src/tools/scripts/gen_build_id.ps1. The Build
-	// ID never appears in tracked source.
-	//
-	// Canonical display form (version_display.md):
-	//   Major.Minor.Patch[-alpha|-beta]:<CHANNEL>.<High>+<Low>   DEV and TEST
-	//   Major.Minor.Patch[-alpha|-beta]:<High>+<Low>             production, which omits its label
+	// Build and release identity (.claude/docs/versioning/): the hand-assigned release is SIGNIFICANCE, the generated
+	// Build ID is SOURCE STATE; display form in version_display.md.
 
-	// The independently versioned parts of the project. They ship together but change apart, so each
-	// carries its own hand-assigned release and there is no umbrella project version
-	// (.claude/docs/versioning/release_versioning.md; ownership in .claude/docs/team_workflow.md).
+	// The independently versioned parts; each carries its own hand-assigned release, with no umbrella project version
+	// (.claude/docs/versioning/release_versioning.md).
 	enum class component
 	{
 		client, // the game client and its assets
@@ -27,9 +18,8 @@ namespace hb::shared
 		sql,    // the databases: schema, migrations and seed data
 	};
 
-	// Development maturity. alpha while major systems are still changing, beta once they are
-	// established and work turns to testing and polish, stable drops the suffix from 1.0.0 on. Each
-	// component reaches its own maturity in its own time.
+	// Development maturity: alpha while major systems change, beta for testing and polish, stable (no suffix) from
+	// 1.0.0; per component.
 	enum class version_maturity
 	{
 		alpha,
@@ -37,9 +27,8 @@ namespace hb::shared
 		stable,
 	};
 
-	// A hand-assigned release (release_versioning.md). Major for overhauls, Minor for meaningful
-	// additions, Patch for fixes and maintenance; never incremented automatically, and never as a
-	// side effect of a change.
+	// A hand-assigned release (release_versioning.md): Major for overhauls, Minor for additions, Patch for fixes -
+	// never incremented automatically or as a side effect.
 	struct release
 	{
 		int major = 0;

@@ -6,10 +6,8 @@
 namespace hb::shared::util
 {
 
-	// The project's single pseudo-random generator, replacing the original's iDice rolling. mt19937_64 is
-	// high quality and fast - one instance per system that needs rolls (creature stat rolls, loot, ...).
-	// Deterministic given a seed (test-friendly); seed from a clock for production variety. Not
-	// thread-safe: each owner holds its own.
+	// The project's single pseudo-random generator (mt19937_64), replacing the original's iDice: one per system that
+	// rolls, deterministic given a seed, not thread-safe.
 	class rng
 	{
 	public:

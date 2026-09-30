@@ -10,25 +10,8 @@
 namespace hb::shared::game
 {
 
-	// Compiled map format "HBM1" (.claude/design/decisions.md, "map data & .map format"). Produced
-	// offline by assetc from the original .amd, consumed at runtime by this one shared
-	// reader (the server validates spawn positions against it; the client map renderer will
-	// later draw from it). Little-endian throughout.
-	//
-	// Layout:
-	//   [header]        magic "HBM1", format version, flags, internal name (32 bytes),
-	//                   width/height (u16), content hash (u64), section count (u16)
-	//   [section table] section_count x { id u16, flags u16, offset u32, stored u32, raw u32 }
-	//   [section data]  each section's bytes at its offset (deflate-compressed when its
-	//                   compression flag is set)
-	//
-	// Planar sections (structure-of-arrays, one value per tile, row-major, x fastest):
-	//   tile_id (u16), attributes (u8 flag bits), provenance (JSON text).
-	// The tile_id is a stable id from the tile registry (see tile_registry.h); it replaces the
-	// original (floor_id, floor_frame) pair - one value per tile, lossless via the registry,
-	// and the handle into the GPU tile atlas. No object plane, no teleport flag - those are
-	// split into server-owned sidecars at conversion time. Unknown section ids are skipped
-	// with a warning (forward compatible).
+	// Compiled map format "HBM1", little-endian (.claude/design/decisions/map-format.md): a header, a section table,
+	// then planar per-tile sections (tile_id, attributes, provenance); unknown section ids are skipped with a warning.
 
 	inline constexpr std::array<char, 4> map_magic = {'H', 'B', 'M', '1'};
 	inline constexpr std::uint16_t map_format_version = 2; // v2: single tile_id plane
@@ -59,9 +42,7 @@ namespace hb::shared::game
 		};
 	}
 
-	// Per-tile attribute flag bits in the compiled map. These are OUR named flags, baked at
-	// conversion time from the original .amd attribute byte plus the floor-id water rule -
-	// the 1999 magic numbers (0x80 blocked, floor_id==19 water) die in the converter.
+	// Per-tile attribute flag bits, OUR named flags baked at conversion; the 1999 magic numbers die in the converter.
 	namespace map_flags
 	{
 		enum bits : std::uint8_t
@@ -76,9 +57,8 @@ namespace hb::shared::game
 		};
 	}
 
-	// A fully loaded map: dimensions plus the two runtime planes. tile_id indexes the tile
-	// registry (0 = no tile); attributes carries the map_flags bits. Out-of-bounds queries
-	// report blocked (the world edge is a wall).
+	// A fully loaded map: dimensions plus the tile_id and attribute planes. Out-of-bounds reads as blocked (the world
+	// edge is a wall).
 	struct map_data
 	{
 		std::string internal_name;
@@ -113,9 +93,8 @@ namespace hb::shared::game
 			return (attributes[index(x, y)] & map_flags::water) != 0;
 		}
 
-		// A per-tile no-combat-damage pad (teleport/waypoint pads, shrine interiors). Out-of-bounds is not a
-		// no-damage tile (it is simply blocked). Combat resolution treats a swing whose attacker OR target tile
-		// is no-damage as a zero-damage swing (the animation still plays).
+		// A per-tile no-combat-damage pad: a swing whose attacker OR target tile is one deals zero damage (the animation
+		// still plays). Out of bounds is not one.
 		[[nodiscard]] bool is_nodamage(int x, int y) const
 		{
 			if (!in_bounds(x, y))
@@ -129,9 +108,8 @@ namespace hb::shared::game
 			return in_bounds(x, y) && !is_blocked(x, y);
 		}
 
-		// The MOVEMENT walkability rule: in-bounds AND not blocked AND not water. Our deviation from the
-		// 1999 model (which let water pass). Used identically by the client pathfinder/prediction and the
-		// server's move validation so reachability can never disagree between the two.
+		// The MOVEMENT walkability rule (in bounds, not blocked, not water - water passed in 1999), shared by the client's
+		// pathfinding and the server's move validation.
 		[[nodiscard]] bool is_passable(int x, int y) const
 		{
 			return in_bounds(x, y) && !is_blocked(x, y) && !is_water(x, y);
@@ -155,9 +133,8 @@ namespace hb::shared::game
 	// on any structural problem (magic/version/truncation/section size mismatch).
 	[[nodiscard]] map_data load_map(const std::filesystem::path& path);
 
-	// Stable 64-bit content hash over the raw (uncompressed) plane bytes, in section-id
-	// order: tile_id, attributes. Used for the header field and for cache verification at
-	// game-server join. FNV-1a, deterministic across platforms.
+	// Stable FNV-1a 64-bit content hash over the raw plane bytes in section-id order (tile_id, attributes): the
+	// header field and the join-time cache check.
 	[[nodiscard]] std::uint64_t compute_map_content_hash(const std::vector<std::uint16_t>& tile_id,
 	                                                     const std::vector<std::uint8_t>& attributes);
 

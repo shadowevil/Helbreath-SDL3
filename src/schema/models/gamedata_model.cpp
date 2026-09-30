@@ -1,22 +1,12 @@
 #include "schema/models/models.h"
 
-// gamedata - runtime state, regenerable from world
-//
-// SCHEMA ONLY, AND DELIBERATELY NO SEED. Every row in here is produced by a running world:
-// live creature instances, the sky, the clock, items on the ground, a shop's buy-back list.
-// A fresh gamedata schema is an EMPTY one, and the world respawns it from world's spawn
-// definitions on the next boot.
-//
-// DISPOSABLE (user rule, 2026-09-16). A change to this model may be deployed by dropping the schema
-// and letting the world server build it fresh, never by migrating it; only world's rows must survive.
-//
-// EVERY REFERENCE OUT OF HERE CROSSES A SCHEMA - into player (accounts, characters) or world (items,
-// creatures, spawns, maps) - and since P4 every one is a real cross-schema foreign key, by integer id.
-// This schema is ensured LAST, by the world server once the login server has built player.
+// gamedata - runtime state a running world produces: schema only, no seed, rebuilt by dropping it. Every reference out of
+// it is a cross-schema key by integer id; ensured LAST (.claude/design/plans/mysql_transition.md sect. 2.6).
 
 namespace hb::shared::schema::models
 {
 
+	// Each model file has its own build(); the anonymous namespace keeps the three apart.
 	namespace
 	{
 
@@ -37,9 +27,8 @@ namespace hb::shared::schema::models
 				t.integer("current_durability").null();
 				// Unix seconds.
 				t.integer("sold_at");
-				// A sale belongs to its character and account: removing either removes it (X4, X5); an item
-				// removed from the world takes its buy-back rows with it (X6). The composite key ties the
-				// redundant account_id to the character's (`.claude/agents/sql.md`, Binding rules).
+				// Removing the character, account or item removes the sale (X4-X6); the composite key ties the redundant
+				// account_id to the character's.
 				t.references_composite_in({"character_id", "account_id"}, "player", "characters",
 				                          {"id", "account_id"}, schemata::ReferentialAction::cascade);
 				t.references_in("account_id", "player", "accounts", "id", schemata::ReferentialAction::cascade);
@@ -75,9 +64,8 @@ namespace hb::shared::schema::models
 				              "(owner_character_id IS NULL) = (owner_protect_until IS NULL)");
 				t.references_in("item_id", "world", "items", "id", schemata::ReferentialAction::cascade);
 				t.references_in("map_id", "world", "maps", "id", schemata::ReferentialAction::cascade);
-				// NO ACTION, not SET NULL: SET NULL would break the owner/protection CHECK above (and MySQL
-				// refuses a CHECK on a SET NULL key's column, ER 3823). The server clears the owner in the
-				// same transaction that deletes a character (X9).
+				// NO ACTION, not SET NULL: SET NULL would break the owner CHECK (ER 3823); the server clears the owner
+				// when it deletes a character (X9).
 				t.references_in("owner_character_id", "player", "characters", "id",
 				                schemata::ReferentialAction::no_action);
 				t.index("idx_ground_items_map_id", {"map_id"});
@@ -103,9 +91,7 @@ namespace hb::shared::schema::models
 			}
 
 			{
-				// No map column: an instance is always on its spawn's map (world creature_spawns.map_id). The
-				// stored copy was redundant on every row and was dropped in P1 (2026-09-29). An instance goes
-				// with its spawn and with its creature (X10, X11).
+				// No map column: an instance is on its spawn's map, and goes with its spawn and its creature (X10, X11).
 				table_builder t("spawned_creatures");
 				t.integer("guid").key().rowid();
 				t.integer("spawn_id");

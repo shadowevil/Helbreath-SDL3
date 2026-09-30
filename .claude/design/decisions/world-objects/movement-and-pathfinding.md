@@ -29,7 +29,8 @@ extension of movement, streaming, teleport-adjacent concealment, or pathing) nee
   original; allows cutting past wall corners).
 - **Optimistic prediction** with the original's in-flight window (<=6 commands, re-issue at 5). On REJECT:
   snap predicted->server-confirmed tile, learn the blocking tile, re-path. **Snap (do not lerp) when the
-  position delta is > 1 tile** (teleport/warp and reject snap-back).
+  position delta is > 2 tiles** (teleport/warp and reject snap-back; the threshold and why are in
+  "The render slide" below).
 - **Re-path triggers (all three):** (1) PROACTIVE - re-validate the remaining path against known occupancy
   each step and re-path before ever requesting a tile we know is blocked; (2) REACTIVE - on a server
   REJECT for an obstacle we did not know about; (3) PERIODIC - while the mouse is held, re-path ~every 1 s
@@ -156,10 +157,10 @@ Current state, by layer:
   A\* back to spawn). Scales via dormancy culling (only NPCs near a player think), throttled re-path,
   and the node-capped A\*. Generalized `tile_occupied` covers players AND npcs; `stream_to` reconciles
   any subject into a client's interest set.
-- **Animation clock.** `entity` carries two clocks: `m_action_elapsed` (per-step slide) and a
+- **Animation clock.** `entity` carries three clocks (see "The render slide" below); this bullet is the animation one: `m_action_elapsed` and a
   CONTINUOUS `m_anim_elapsed` that advances every tick and resets only on a genuine action change
   (guard `next != m_action || !timing_of(next).loops`). `animation_step()` reads the continuous clock;
-  `move_progress()` reads the per-step one. This removed a per-tile-seam frame-0 re-hold (a run hitch).
+  `move_progress()` reads the slide clock. This removed a per-tile-seam frame-0 re-hold (a run hitch).
   Purely cosmetic and shared (the server never calls `animation_step`).
 
 **Movement - current caveats / follow-ups (not blocking).** (STALE, corrected 2026-09-29: creature spawning is enabled - see `creature-spawning.md` - and `entity_stopped` exists for creatures and, via `settle_stopped_players`, for players - see `server-loop-cadence.md`.) NPC spawning was formerly DISABLED to focus on single-player feel; the stopped-remote gap noted here is closed.
@@ -331,3 +332,60 @@ character's (-1,-1) "use initial spawn" sentinel into the real resolved tile on 
   nothing ever WROTE them, so a change made in-world (a criminal brand, an engagement flip) lived only until
   the session ended. The pools are always written as numbers - NULL is only ever the fresh-character state,
   and a saved session is never fresh.
+
+## The render slide, the clocks and the pathfinder (filed 2026-09-30)
+
+_What `entity.h`, `direction.h` and `pathfinding.h` carried before the comments were cut._
+
+- **Three clocks, not two** (`entity`). `m_slide_elapsed` / `m_slide_duration` are the render slide, which belongs to the
+  STEP and not to the action: only `start_move`, `slide_to`, `glide_to` and `start_lunge` restart it, so an action change
+  mid-step (the flinch on being hit, a stop commanded mid-tile) snaps the ANIMATION but never the position - the sprite
+  keeps gliding into the tile it is logically on; only `set_tile` (warp, spawn, the authoritative snap-back of a rejected
+  step) ends a slide outright. `m_action_elapsed` is the action's own clock and drives one-shot completion.
+  `m_anim_elapsed` is the animation phase, continuous within an action and reset only by a real change to a one-shot (the
+  1999 client's global frame counter), so a looping walk or run flows across tile seams.
+- **Every host of the state machine must call `advance()`**: nothing ticks itself. The client drives it from its frame
+  loop, the server from `world_runtime::advance_entities()` on the 20 tps tick. It was written as a guarantee before the
+  server made one such call, and the resulting fault was hunted on the client first: with no clock `m_action_finished` is
+  false for ever, every gate keyed on it stays shut (`player::can_start` refused every change once dying was set, pinning a
+  resurrected player in the dying action and zeroing the wire's `running` flag), and the render clock never moves, so
+  `is_sliding()` reads true and `move_progress()` 0.0 for the rest of that entity's life. (The history is in
+  `entity-kinds-and-art.md`; this is the symptom list a new host inherits.)
+- **A slide continues from where the entity is DRAWN**, never from the logical tile, so back-to-back steps never pop the
+  sprite forward first: the origin is fractional tile units (`slide_position_x/y`), and `slide_to` is the path that most
+  often begins a slide while the previous one is still on screen, since a remote's steps arrive on network cadence.
+  `glide_to` is the small rubber-band a rejected step produces - it corrects the logical tile but glides there from the
+  drawn position over its duration, leaving action and facing untouched (`set_tile` is the teleport and would snap the
+  sprite mid-stride for a half-tile correction, which read as a bug rather than a stumble).
+- **Snap vs glide, and catch-up** (`begin_slide`, `slide_snap_distance_tiles` = 2.0). Distance is CHEBYSHEV from the drawn position to the destination, so
+  one 8-way step is exactly 1.0 straight or diagonal; past 2.0 (the nominal tile plus one whole tile of accumulated lag)
+  the gap is a burst of buffered steps, a teleport or a desync, and gliding it would read as the sprite flying across the
+  map, so it snaps. Below that the slide keeps its NOMINAL duration however far it must travel, so a late entity moves
+  proportionally faster and drains the backlog instead of accumulating it (steps arriving every f of a step-time settle at
+  1/f tiles per slide; the excess is absorbed by the first slide allowed to run whole); 2.0 is therefore also the speed cap,
+  twice the gait.
+- **A dash (lunge)** is one tile travelled WHILE swinging (`start_lunge`): like `start_move` it jumps the logical tile and
+  begins the slide, but plays the attack action, and `m_lunging` makes the renderer pace the slide off the swing's frames
+  (an eased frame phase, `camera.cpp`) even though an attack is not a moving action; the flag clears on the next
+  `start_action`. Ending the swing ends the dash, so the remaining slide is resolved onto the destination tile rather than
+  handed to the linear clock, which sits at a different point on that curve; a step commanded mid-dash therefore seeds from
+  slightly BEHIND the drawn sprite, never ahead. `hold_action_frame` dwells the current action on one frame for extra
+  periods (the dash holds its down-strike so the hit reads), cleared by the next `start_action` and counted by
+  `action_duration`.
+- **`swap_action`** changes the action index WITHOUT resetting either clock, for actions sharing identical timing (the
+  peace and combat stance variants); the caller guarantees the timing matches, so a mid-slide stance toggle neither
+  restarts the tile's slide nor snaps the gait. `is_running()` is true only for a kind with a separate run gait
+  (`run_action() != walk_action()`), so a generic entity reusing the index the player uses for run never reports running.
+- **`direction_to` is cardinal-biased** (aiming a facing at a distant cursor): a direction goes diagonal only when the minor
+  axis exceeds HALF the dominant one, so N/E/S/W own about a 53 degree wedge and the diagonals about 37 (an even split
+  would compare against tan 22.5 degrees), the feel wanted for a tile game. `direction_from_delta` is the exact-step form for
+  walking a path (each axis by sign, a pathfinder step is always to an 8-neighbour): `direction_to` would snap a diagonal
+  step to a cardinal. A zero delta returns south in both; callers keep the current facing instead.
+- **The pathfinder** (`shared/game/pathfinding.h`): 8-connected A* with the octile heuristic, integer costs 10 / 14, and
+  FAITHFUL corner-cutting - a diagonal step does not need its two orthogonal neighbours open (the 1999 movement let
+  characters slip past wall corners). The result is the tiles to STEP THROUGH, excluding the start and ending at the goal;
+  with `allow_partial` and an unreachable goal it ends at the reachable tile nearest it; empty when already there or no
+  first step exists. The start tile is always treated as standable (the entity is there) whatever the oracle says. The
+  passability oracle is injected: the client backs it with the static map (in bounds, not blocked, not water - our
+  deviation) plus known dynamic blocks, the server with authoritative occupancy, so prediction and validation cannot hold
+  different reachability models.

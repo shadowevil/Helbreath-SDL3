@@ -8,15 +8,8 @@ namespace hb::shared::game
 	namespace
 	{
 
-		// A step covers exactly one tile, so a slide should never have much more than one tile to cover. Past
-		// this the gap is not animation jitter - it is a burst of buffered steps, a teleport, or a genuine
-		// desync - and gliding it would read as the sprite flying across the map, so it is snapped instead.
-		// Measured as CHEBYSHEV distance (max of the two axes) from where the entity is currently drawn to the
-		// destination, which makes one 8-way step exactly 1.0 whether it is straight or diagonal.
-		//
-		// 2.0 = the nominal tile plus one whole tile of accumulated lag. It doubles as the catch-up speed cap:
-		// a slide keeps its nominal duration however far it has to travel, so the sprite covers `distance` tiles
-		// in one step-time and can never move faster than 2x its gait before the snap takes over.
+		// A slide should never cover much more than one tile (Chebyshev, from where the entity is drawn); past this it
+		// is a backlog or a warp and snaps. 2.0 also caps catch-up at twice the gait.
 		constexpr double slide_snap_distance_tiles = 2.0;
 
 	} // namespace
@@ -29,9 +22,7 @@ namespace hb::shared::game
 
 	void entity::start_move(direction dir, bool running)
 	{
-		// A STEP IS slide_to WITH THE DESTINATION DERIVED FROM THE FACING, and nothing else - the two used to
-		// be two copies of the same seven lines, which is one edit away from a locally predicted step and a
-		// streamed remote's step pacing their slides differently.
+		// a step is slide_to with the destination derived from the facing, so predicted and streamed steps pace alike
 		const tile_delta delta = direction_delta(dir);
 		slide_to(static_cast<std::int16_t>(m_tile_x + delta.dx), static_cast<std::int16_t>(m_tile_y + delta.dy),
 		         dir, running);
@@ -39,9 +30,7 @@ namespace hb::shared::game
 
 	void entity::slide_to(std::int16_t to_x, std::int16_t to_y, direction dir, bool running)
 	{
-		// Read where the entity is DRAWN before anything below moves the tile: the new slide continues from
-		// that exact sub-tile position, so a step that starts before the previous one finished on screen does
-		// not pop forward onto the logical tile first.
+		// read where the entity is DRAWN before the tile moves, so the new slide continues from that sub-tile position
 		const double origin_x = slide_position_x();
 		const double origin_y = slide_position_y();
 		// logical tile jumps to the destination now (tile-true); the render slide catches up behind it
@@ -90,10 +79,8 @@ namespace hb::shared::game
 			end_slide(); // nothing to glide over, or a gap too big to be jitter: land on the tile now
 			return;
 		}
-		// Catch-up: the slide keeps the step's NOMINAL duration whatever distance it has to cover, so an
-		// entity that is behind travels proportionally faster and drains the backlog instead of accumulating
-		// it. Steps arriving every f of a step-time settle at 1/f tiles of travel per slide (f = 1 is the
-		// normal one tile), and the excess is absorbed by the first slide allowed to run its full duration.
+		// catch-up: the slide keeps the step's NOMINAL duration whatever the distance, so a lagging entity drains its
+		// backlog instead of accumulating it
 		m_slide_from_x = origin_x;
 		m_slide_from_y = origin_y;
 		m_slide_elapsed = 0.0;
@@ -135,12 +122,8 @@ namespace hb::shared::game
 		{
 			return false;
 		}
-		// The animation phase restarts only for ONE-SHOT actions (attack / hit / dying each replay from frame
-		// 0). Looping actions (stand / walk / run) keep a CONTINUOUS phase even across an action CHANGE, the
-		// way the 1999 client's single global frame counter did: a creature that steps walk -> stand (the
-		// deliberate on-tile rest) -> walk no longer snaps its legs back to frame 0 each tile, so the gait
-		// flows unbroken across the tile-hops. The per-STEP slide clock (m_action_elapsed) still resets below,
-		// so each tile is its own [0,1] slide - only the leg phase is made continuous.
+		// the animation phase restarts only for ONE-SHOT actions; looping ones keep a continuous leg phase across action
+		// changes, like 1999's global frame counter (the per-step slide clock still resets)
 		if (!action_timing_at(next).loops)
 		{
 			m_anim_elapsed = 0.0;
@@ -148,15 +131,10 @@ namespace hb::shared::game
 		m_action = next;
 		m_action_elapsed = 0.0;
 		m_action_finished = false;
-		// The RENDER SLIDE is deliberately left running: an action change mid-step (the flinch on being hit,
-		// a stop commanded mid-tile) snaps the animation but must not snap the position - the sprite keeps
-		// gliding into the tile it is logically already on. Only set_tile (warp / rejected step) snaps it.
+		// the RENDER SLIDE keeps running: an action change mid-step snaps the animation, never the position
 		if (m_lunging && is_sliding())
 		{
-			// A dash is the exception: the renderer paces its slide off the swing's frames, so ending the swing
-			// ends the dash. Resolve what it had left onto the destination tile rather than hand it to the
-			// linear clock, which sits at a different point on that curve. start_lunge re-seeds right after, so
-			// a dash beginning here still starts from where the entity was drawn.
+			// except a dash, whose slide is paced off the swing: ending the swing ends the dash onto its destination tile
 			end_slide();
 		}
 		m_lunging = false;   // a normal action change ends any dash lunge (the lunge sets this again right after)

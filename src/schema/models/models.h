@@ -13,21 +13,8 @@
 namespace hb::shared::schema::models
 {
 
-	// THE SCHEMA, AS CODE. One schemata Model per schema, and between them the only statement of what
-	// the three hold. hb_schema's ensure pipeline (src/schema/ensure.cpp) hands the matching model to
-	// schemata::ensure_schema, which builds every table that is missing and widens every column that
-	// has moved; anything destructive it refuses by name rather than applying
-	// (.claude/docs/versioning/, .claude/design/decisions.md server data architecture).
-	//
-	// WHERE THIS CAME FROM. These models were generated ONCE from the live dev databases, not from the
-	// 139 .sql migrations, because the live file is what a running server actually has - a chain of
-	// ALTERs replayed from scratch does not always land on the same bytes. From here on the model is
-	// the source of truth and is edited by hand; the .sql files stay in the tree as history and are
-	// never replayed.
-	//
-	// A COLUMN'S TYPE IS ALSO READ BACK THROUGH THIS. `database::select` reads each cell with
-	// schemata::read_column, which takes the type the MODEL declares. A column missing from the model is therefore a column that cannot be
-	// read correctly - which is the right pressure, since the model is meant to BE the schema.
+	// THE SCHEMA, AS CODE: one schemata Model per schema, edited by hand and never replayed from the legacy .sql chain. A
+	// column missing here cannot be read back: cells are typed by the model.
 
 	// The case-insensitive collation these schemas name, as a model alias; declare_collations() maps it.
 	inline constexpr std::string_view nocase_collation = "nocase";
@@ -44,29 +31,8 @@ namespace hb::shared::schema::models
 	inline constexpr std::string_view binary_collation = "bin";
 	inline constexpr std::string_view mysql_binary_collation = "utf8mb4_0900_bin";
 
-	// Builds one schemata::Table. Deliberately tiny and deliberately chainable: a table reads as one
-	// line per column, which is the only way 39 tables and 368 columns stay reviewable.
-	//
-	// EVERY COLUMN IS NOT NULL UNLESS null() FOLLOWS. That is the shape of these schemas - a nullable
-	// column is the rare exception - so the default is the common case and the exception is visible.
-	// NULL MEANS UNSET, and nothing else does: a column that can be genuinely absent is null(), never a
-	// 0, -1 or '' standing in for it. A 0 or -1 that names a real state (items.effect_id = 0 "no
-	// effect", creature_spawns.facing = -1 "random") is a value, not a sentinel, and stays NOT NULL.
-	//
-	// THE BINDING SCHEMA STANDARDS (user, 2026-09-16; `.claude/agents/sql.md`, Binding rules):
-	//   1. Every table has a primary key.
-	//   2. No key column is ever NULL - every primary-key column, and every column named by unique() or
-	//      unique_index().
-	//   3. Every foreign-key column is indexed: it is the leftmost column of some index, of a unique
-	//      key, or of the primary key.
-	//   4. Every on/off flag carries flag() - CHECK (<column> IN (0, 1)).
-	//   5. Every stored timestamp is INTEGER Unix seconds; a duration carries its unit in its name.
-	// Schemata's Model::validate() already refuses a table with no primary key and a nullable
-	// primary-key column, which covers (1) and the primary-key half of (2); not duplicated here. It does
-	// NOT refuse a nullable UNIQUE column, since that is legal SQL in general - a MySQL UNIQUE index lets
-	// any number of NULLs past it - so the unique-key half of (2) is this project's own rule, and so is
-	// (3). table_builder::take() checks both. (4) and (5) are about what a column MEANS, which no builder
-	// can see; they are held by review.
+	// Builds one schemata::Table, a chainable line per column. NOT NULL unless null() follows; NULL means unset, never a
+	// 0 or '' sentinel. Binding standards: .claude/agents/sql.md.
 	class table_builder
 	{
 	public:
@@ -77,9 +43,7 @@ namespace hb::shared::schema::models
 
 		// -- column declaration. Each appends a column and makes it the one the modifiers below act on.
 
-		// Every integer column is a SIGNED 64-bit integer (BIGINT). A column that
-		// refuses negatives says so with check("<column> >= 0") - the same clause its CREATE TABLE
-		// carries - rather than by being declared unsigned.
+		// Every integer column is a signed BIGINT; a column that refuses negatives says so with check("<column> >= 0").
 		table_builder& integer(std::string name)
 		{
 			return add(std::move(name), schemata::ColumnType::int64);
@@ -115,13 +79,8 @@ namespace hb::shared::schema::models
 			return *this;
 		}
 
-		// A LONE integer primary key the engine fills in when an insert leaves it out. Never on a composite
-		// key, and never on a TEXT key - the engine generates neither, and claiming it would have the differ
-		// see drift for ever.
-		//
-		// AUTO_INCREMENT on MySQL: InnoDB never hands an id out twice, and keeps its counter across
-		// restarts (8.0+); a key another schema points at is guarded by that key, not by the id. So never
-		// with check() (ER 3818); a key always written explicitly is key() alone (plan sect. 2.3).
+		// A LONE integer primary key the engine fills in (AUTO_INCREMENT): never composite, TEXT or with check() (ER
+		// 3818); an explicit key is key() alone (plans/mysql_transition.md sect. 2.3).
 		table_builder& rowid()
 		{
 			last().identity = true;
@@ -136,35 +95,15 @@ namespace hb::shared::schema::models
 			return *this;
 		}
 
-		// A CHECK on this column, as raw SQL: the expression alone, without the CHECK keyword or its
-		// parentheses - "ordinal >= 1", never "CHECK (ordinal >= 1)".
-		//
-		// schemata compares the expression on its normalised tokens, so spacing, quoting and keyword case
-		// do not have to match the text the server stores - only the rule does.
-		//
-		// `.check()` holds ONE expression per column. Two rules on the same column may be AND-joined
-		// into that one expression, or split into a column check here plus a table_check() below - since
-		// rc.4 either spelling here matches either spelling the table stores. It splits a CHECK at
-		// its top-level AND on both sides, and counts a declared CHECK as present once every one of its
-		// AND-split terms is found among the stored ones, so an AND-joined model expression compares
-		// equal to the same rule stored as two separate CHECK clauses, and the reverse compares equal
-		// too - a stored AND-joined CHECK against a column check plus a table_check(). Measured both
-		// ways, with no drift and 0 applied. BETWEEN, OR and NOT are NOT split: `x BETWEEN 0 AND 10`
-		// against `x >= 0 AND x <= 10` is a destructive rebuild in both directions, so a rule stored
-		// in one of those shapes has to be declared in that same shape.
-		// None does today: every column in the three databases carries at most one CHECK clause.
-		//
-		// Every CHECK the schema carries is declared here: the model is the schema, and a rule added in SQL
-		// alone is not part of it. A rule naming a second column goes through table_check() below.
+		// A CHECK on this column as raw SQL, expression only ("ordinal >= 1"); one per column, a rule over a second
+		// column is table_check(). Schemata splits top-level ANDs, not BETWEEN/OR/NOT.
 		table_builder& check(std::string expression)
 		{
 			last().check = std::move(expression);
 			return *this;
 		}
 
-		// An on/off flag: CHECK (<column> IN (0, 1)), the binding shape for every one of them. Spelled
-		// once here so no table can write `IN (1, 0)` or `BETWEEN 0 AND 1`, neither of which the differ
-		// would match against the other.
+		// An on/off flag: CHECK (<column> IN (0, 1)), the one binding spelling (the differ would not match `IN (1, 0)`).
 		table_builder& flag()
 		{
 			return check(last().name + " IN (0, 1)");
@@ -184,9 +123,8 @@ namespace hb::shared::schema::models
 			return *this;
 		}
 
-		// Raw SQL for the column default, emitted verbatim into CREATE TABLE. Schemata deliberately
-		// never DIFFS a default - engines rewrite them on the way in - so this decides what a fresh
-		// database gets and changes nothing about one that already exists.
+		// Raw SQL for the column default, verbatim into CREATE TABLE; schemata never diffs a default, so only a fresh
+		// database gets it.
 		table_builder& defaults(std::string sql)
 		{
 			last().default_sql = std::move(sql);
@@ -195,27 +133,16 @@ namespace hb::shared::schema::models
 
 		// -- table level.
 
-		// A CHECK over the row rather than one column: any rule that names a second column.
-		//
-		// `name` is written into a database this model builds (CONSTRAINT <name> CHECK (...)) and takes
-		// no part in matching - schemata recognises the rule by its expression - so a table whose stored
-		// CREATE TABLE carries the same rule unnamed, or on one of its columns, matches it as it is.
+		// A CHECK over the row rather than one column. `name` is written into a database this model builds and takes no
+		// part in matching: schemata recognises the rule by its expression.
 		table_builder& table_check(std::string name, std::string expression)
 		{
 			m_table.checks.push_back(schemata::TableCheck{std::move(name), std::move(expression)});
 			return *this;
 		}
 
-		// A foreign key. ON UPDATE is NO ACTION everywhere in these schemas, so it is not a parameter.
-		//
-		// THE NAME IS PART OF THE KEY ON MYSQL: schemata finds a live key by NAME there (by shape elsewhere), so
-		// renaming one here is a destructive drop + add until schemata R36 makes it a rename.
-		//
-		// Left empty, Model::add_table names a key itself since rc.7 (FK_<table>_<ref>_<first column>). This
-		// builder names it FK_<table>_<ref>_<every column>, the name every live key already carries; the two
-		// differ only on the three composite keys, and adopting schemata's waits for R36 (P5 audit A1). A name
-		// past 64 characters is shortened by schemata::generated_identifier(): 55 characters, `_` and eight
-		// hex digits of the whole name's hash, so two long names sharing a start still differ.
+		// A foreign key (ON UPDATE is NO ACTION everywhere). The NAME is part of the key on MySQL: a rename is a
+		// destructive drop + add until schemata R36. FK_<table>_<ref>_<columns>, shortened past 64 chars.
 		table_builder& references(std::string column, std::string referenced_table,
 		                          std::string referenced_column, schemata::ReferentialAction on_delete)
 		{
@@ -227,21 +154,8 @@ namespace hb::shared::schema::models
 			                       std::move(referenced_columns), on_delete);
 		}
 
-		// A foreign key over more than one column: `FOREIGN KEY (a, b) REFERENCES t (x, y)`.
-		//
-		// A DIFFERENT NAME, NOT AN OVERLOAD OF references(). Both would take four arguments whose first
-		// three convert from a braced list or a string literal, and MSVC refuses `references({"a", "b"},
-		// ...)` as ambiguous (C2668) - a braced list of two literals is also a valid std::string (the
-		// iterator-pair constructor). A name the call site cannot mistake removes the question.
-		//
-		// WHAT IT IS FOR HERE: a table carrying a REDUNDANT copy of a relationship - character_id AND
-		// account_id - ties the two together through the parent, `(character_id, account_id) ->
-		// characters(id, account_id)`, so the database refuses a row whose account is not the
-		// character's (`.claude/agents/sql.md`, Binding rules). The parent must hold a unique key over
-		// exactly those columns (unique_index), or MySQL refuses to create the key.
-		//
-		// A child row with a NULL in ANY of the columns is not checked at all - MATCH SIMPLE -
-		// which is what lets player_items keep account storage as character_id NULL.
+		// A foreign key over several columns, named apart since an overload of references() is ambiguous to MSVC (C2668).
+		// Ties a redundant character_id + account_id pair to the parent; a NULL column skips the check.
 		table_builder& references_composite(std::vector<std::string> columns, std::string referenced_table,
 		                                    std::vector<std::string> referenced_columns,
 		                                    schemata::ReferentialAction on_delete)
@@ -250,12 +164,8 @@ namespace hb::shared::schema::models
 			                       std::move(referenced_columns), on_delete);
 		}
 
-		// A foreign key into ANOTHER schema on the same MySQL server (schemata's rc.7 cross-schema keys),
-		// by the alias that schema is bound to when this one is ensured: the referenced kind's
-		// database_key, "world" or "player" - never a physical name, so the model fingerprints the same in
-		// the live hb_* schemas and in every hb_verify_* run. Named like references(). The referenced columns must be the
-		// other table's primary key or a unique index over exactly them; ensure.cpp binds the other model,
-		// so that is checked before the server is asked.
+		// A foreign key into ANOTHER schema by its bound alias ("world" or "player", never a physical name, so the
+		// fingerprint is the same in hb_* and hb_verify_*); ensure.cpp checks the referenced columns.
 		table_builder& references_in(std::string column, std::string schema_alias, std::string referenced_table,
 		                             std::string referenced_column, schemata::ReferentialAction on_delete)
 		{
@@ -284,10 +194,8 @@ namespace hb::shared::schema::models
 			return *this;
 		}
 
-		// A UNIQUE over more than one column - the table constraint `UNIQUE (a, b)` - or a unique index
-		// the schema created by name. Matched like unique() above: an existing table's constraint over
-		// the same columns IN THE SAME ORDER satisfies it, and a database this model builds gets a
-		// unique index under `name`. Composite names follow schemata's own UX_<table>_<column>... form.
+		// A UNIQUE over more than one column, or a unique index by name: an existing constraint over the same columns in
+		// the same order satisfies it.
 		table_builder& unique_index(std::string name, std::vector<std::string> columns)
 		{
 			m_table.indexes.push_back(schemata::Index{std::move(name), std::move(columns), true});
@@ -311,12 +219,8 @@ namespace hb::shared::schema::models
 			return *this;
 		}
 
-		// The shared body of references(), references_composite() and their _in forms. An empty
-		// `schema_alias` is a key into this schema.
-		//
-		// THE NAME IS PART OF THE KEY ON MYSQL - see references().
-		// A composite key's name joins every column, so it is the likeliest to pass 64 characters, and
-		// generated_identifier() shortens it the same deterministic way.
+		// The shared body of references(), references_composite() and their _in forms; an empty `schema_alias` is a key
+		// into this schema. The name is part of the key (see references()).
 		table_builder& add_foreign_key(std::vector<std::string> columns, std::string schema_alias,
 		                               std::string referenced_table, std::vector<std::string> referenced_columns,
 		                               schemata::ReferentialAction on_delete)
@@ -343,13 +247,8 @@ namespace hb::shared::schema::models
 			return m_table.columns.back();
 		}
 
-		// The unique-key half of the standard block above: a unique() column or a column named by
-		// unique_index() must never be nullable, in whichever order unique()/null() were called and
-		// regardless of whether the column was declared before or after the unique_index() call - this
-		// runs once the table is complete, not per call, so declaration order cannot dodge it.
-		//
-		// Schemata's own validate() already refuses a missing primary key and a nullable primary-key
-		// column, so neither is repeated here.
+		// The unique-key half of standard (2), checked once the table is complete so declaration order cannot dodge it;
+		// validate() already refuses a missing or nullable primary key.
 		void check_unique_columns_not_nullable() const
 		{
 			for (const schemata::Column& column : m_table.columns)
@@ -384,13 +283,8 @@ namespace hb::shared::schema::models
 			}
 		}
 
-		// Standard (3): a foreign key's leading column is the leftmost column of an index, of a unique
-		// key, or of the primary key. Without one, every DELETE or key change on the PARENT scans the
-		// whole child table to enforce the key - which is quadratic the day somebody deletes a parent's
-		// rows in bulk, and invisible until then.
-		//
-		// This checks the leading column only. InnoDB needs ALL the key's columns as an index prefix and
-		// creates one itself, named after the key, when no declared index has them.
+		// Standard (3): a foreign key's leading column must lead an index, unique key or the primary key, or a change to
+		// the parent scans the whole child table. Leading column only; InnoDB indexes the rest.
 		void check_foreign_keys_indexed() const
 		{
 			for (const schemata::ForeignKey& key : m_table.foreign_keys)
@@ -437,11 +331,8 @@ namespace hb::shared::schema::models
 		schemata::Table m_table;
 	};
 
-	// Declares the collation aliases these schemas use, and the table default. Called by each model
-	// before it adds a table, because a model naming a collation it has not mapped is refused by
-	// validate(). nocase is utf8mb4_0900_as_ci - case-insensitive and accent-sensitive
-	// (plan sect. 2.2). Every other text column takes the table default, binary: without it MySQL gives
-	// a table utf8mb4_0900_ai_ci whatever the schema's own default is.
+	// Declares the collation aliases and the table default (binary) every model needs before it adds a table; nocase is
+	// utf8mb4_0900_as_ci (plans/mysql_transition.md sect. 2.2).
 	inline void declare_collations(schemata::Model& model)
 	{
 		model.collation(nocase_collation, schemata::Dialect::mysql, mysql_nocase_collation);
@@ -449,9 +340,8 @@ namespace hb::shared::schema::models
 		model.default_collation(binary_collation);
 	}
 
-	// The legacy chain's history table, identical in all three schemas and so declared once. Written
-	// only by hb_schema (the synthetic baseline row); see shared/db/database.h, migration_table.
-	// applied_at is Unix seconds (standard 5).
+	// The legacy chain's history table, identical in all three schemas and written only by hb_schema
+	// (shared/db/database.h, migration_table); applied_at is Unix seconds.
 	[[nodiscard]] inline schemata::Table schema_migrations_table()
 	{
 		table_builder t("schema_migrations");
@@ -465,10 +355,8 @@ namespace hb::shared::schema::models
 		return t.take();
 	}
 
-	// The table every schema carries saying which build channel created it - DEV, TEST or PROD - so a
-	// server of one channel never adopts another's schema, whatever its name (P4 brief, "Names and
-	// config"). One row, ever, written when the schema is first ensured and compared on every ensure and
-	// every wait. key() and no rowid(), so MySQL takes the CHECK (ER 3818).
+	// The table every schema carries naming the channel that created it (DEV, TEST, PROD), so a server never adopts
+	// another channel's schema: one row; key() without rowid() lets the CHECK stand.
 	inline constexpr std::string_view environment_table = "database_environment";
 	inline constexpr std::int64_t environment_row_id = 1;
 

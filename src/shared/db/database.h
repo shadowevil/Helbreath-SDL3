@@ -46,9 +46,8 @@ namespace hb::shared::db
 	// after a SELECT * it is resolved by name once (row_set::column / find_column), before the rows are read.
 	using column_index = std::size_t;
 
-	// ROWS AS A TABLE, NOT AS MAPS (db_off_tick C9): the column names once, then every row's cells in column
-	// order in one flat vector, so a cell read is an index and a row allocates nothing of its own.
-	// database::select_rows fills one; a self-test may build one by hand (append).
+	// ROWS AS A TABLE, NOT AS MAPS (db_off_tick C9): column names once, every row's cells in one flat vector, so a cell
+	// read is an index. database::select_rows fills one; a self-test may build one by hand.
 	class row_set
 	{
 	public:
@@ -279,15 +278,8 @@ namespace hb::shared::db
 	// The kind's name for a log line: "connection_lost", ...
 	[[nodiscard]] std::string_view failure_kind_name(failure_kind kind);
 
-	// The legacy chain's history table, in every schema. WRITTEN ONLY BY hb_schema - call sites read it,
-	// never write it (.claude/docs/versioning/database_versioning.md).
-	//
-	// A HISTORICAL RECORD, NOT A LIVE LEDGER. The 139-file .sql chain (118 world, 13 player, 8 gamedata)
-	// that built the first schemas was retired, and a schema is now built from the model, so this
-	// table holds exactly one synthetic row saying which legacy version the model reproduces - kept
-	// because callers still ask "how far did the legacy chain get". A schema change is a change to the
-	// MODEL, fingerprinted by schemata in `__schemata_meta`; a data migration is recorded in
-	// `__schemata_migrations`. Neither lands here.
+	// The legacy chain's history table, in every schema: WRITTEN ONLY BY hb_schema, a historical record (one synthetic
+	// baseline row), not a live ledger (.claude/docs/versioning/database_versioning.md).
 	inline constexpr std::string_view migration_table = "schema_migrations";
 
 	// The description carried by that one synthetic row: this schema was built from the model rather
@@ -322,15 +314,8 @@ namespace hb::shared::db
 		bool backfilled = false;
 	};
 
-	// A VIEW OF ONE SCHEMA on one thread's MySQL connection (shared/db/connection.h), with the
-	// structured access layer every call site speaks (.claude/design/decisions.md, server data
-	// architecture): call sites never write SQL - they use insert / update / remove / select_rows / count
-	// with field maps and conditions, and every statement is built here with bound parameters. Every
-	// table is qualified `<schema>`.`<table>`, so nothing depends on the session's default schema.
-	//
-	// Constructed only by connection::attach, which hb_schema calls once the schema is ready; a server
-	// takes `database&` from connection::view(kind). Schemata reports failure by throwing; every method
-	// here catches at this boundary and keeps the bool / -1 contract the call sites were written against.
+	// A VIEW OF ONE SCHEMA on one connection, the access layer every call site speaks: no SQL outside it
+	// (.claude/design/decisions/server-data.md). Made only by connection::attach; failures keep the -1 / empty contract.
 	class database
 	{
 	public:
@@ -346,9 +331,8 @@ namespace hb::shared::db
 		database(const database&) = delete;
 		database& operator=(const database&) = delete;
 
-		// The generated id of an insert that leaves an AUTO_INCREMENT key out (characters.id,
-		// player_items.guid). After an insert that writes its key, or into a table without
-		// AUTO_INCREMENT, the value is not specified - test only for -1, which is failure.
+		// The generated id of an insert that leaves an AUTO_INCREMENT key out (characters.id, player_items.guid); after
+		// any other insert it is unspecified - test only for -1, which is failure.
 		std::int64_t insert(const std::string& table, const fields& values);
 
 		// Rows MATCHED (the connection sets CLIENT_FOUND_ROWS, so a row already holding the new values
@@ -358,29 +342,23 @@ namespace hb::shared::db
 		// Rows deleted, or -1 on failure.
 		std::int64_t remove(const std::string& table, const where& condition);
 
-		// The read, as one row_set (db_off_tick C9). Empty columns list selects *. Rows come back ORDERED BY
-		// the model table's primary key, in declaration order - MySQL guarantees no order without one. With a
-		// column list, column i of the set IS columns[i]; with an empty one (SELECT *), resolve each column by
-		// name once before the loop. Empty on none or on failure (the log says which; reads are not
-		// failure-branched at call sites).
+		// The read, as one row_set ordered by the model table's primary key. An empty columns list selects *: resolve
+		// each column by name once. Empty on none or on failure (the log says which).
 		[[nodiscard]] row_set select_rows(const std::string& table, const std::vector<std::string>& columns,
 		                                  const where& condition, int limit = 0);
 
 		[[nodiscard]] std::int64_t count(const std::string& table, const where& condition);
 
-		// The largest value of integer `column` over the whole table (SELECT MAX), for a server that
-		// numbers new rows itself from MAX + 1 at boot (db_off_tick C6, user decision Q5: one writer per
-		// table). 0 when the table has no row - every key it is meant for starts at 1 - and -1 on failure.
+		// SELECT MAX over an integer column, for a server numbering new rows from MAX + 1 at boot (db_off_tick C6, Q5): 0
+		// when the table is empty (keys start at 1), -1 on failure.
 		[[nodiscard]] std::int64_t max_of(const std::string& table, const std::string& column);
 
 		// The legacy .sql chain as this schema records it, oldest first: on a schema built from the model,
 		// the one synthetic baseline row (see migration_table). The wrong thing to gate new behaviour on.
 		[[nodiscard]] std::vector<applied_migration> migration_history();
 
-		// The DATA migrations this schema records as completely applied, as their ids (the file stem, e.g.
-		// "0004_seed_world_content"), in id order. The thing to gate on: a caller that needs a given data
-		// migration's rows refuses by name when its id is absent. Empty when the history cannot be read
-		// (logged).
+		// The data migrations this schema records as completely applied, as their ids (e.g. "0004_seed_world_content"),
+		// in id order: what a caller gates on. Empty when the history cannot be read (logged).
 		[[nodiscard]] std::vector<std::string> applied_data_migrations() const;
 
 		// Attached and the connection is open.
@@ -396,14 +374,8 @@ namespace hb::shared::db
 		// Why the most recent call on this view's connection failed (connection::last_failure).
 		[[nodiscard]] const failure& last_failure() const;
 
-		// RAII transaction on this view's CONNECTION: one guard spans all three schemas of that connection
-		// (C7: player + gamedata in one transaction), and there is one guard per connection at a time - a
-		// second guard, on any view of the same connection, is a nested begin, refused and logged. Another
-		// connection's guard is independent. Destruction without commit() rolls back.
-		//
-		// A BEGIN THAT FAILED REFUSES THE REST: until the guard goes, every call on its connection returns
-		// -1 / empty with the begin's failure ("the transaction never began: ..."), rather than run in
-		// autocommit where the guard could not roll it back. commit() is then false.
+		// RAII transaction on this view's CONNECTION: one guard per connection spans all three schemas, a second is
+		// refused; a failed begin refuses every call until the guard goes. Without commit() it rolls back.
 		class transaction
 		{
 		public:

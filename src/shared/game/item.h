@@ -5,14 +5,10 @@
 namespace hb::shared::game
 {
 
-	// The single source of truth for the item enum CODES stored in the databases (world.db items.*,
-	// player.db player_items.location). Client and server both include this so the integer columns mean the
-	// same thing on both sides. Values are explicit and STABLE - never
-	// renumber an existing one (the databases store the int); add new ones at the end.
+	// The single source of truth for the item enum CODES stored in the databases, shared by client and server.
+	// Values are STABLE - never renumber one; append new ones.
 
-	// The slot an item equips to. The numbering matches the original 1999 equip-position values AND the
-	// client paper-doll anchors, so a base item's equip_position both names its gameplay slot and tells the
-	// client where to anchor the equip overlay. 0 = not worn. New slots are added here as items need them.
+	// The slot an item equips to, numbered as the 1999 equip positions and the client paper-doll anchors; 0 = not worn.
 	enum class equip_position : std::uint8_t
 	{
 		none = 0,
@@ -74,10 +70,8 @@ namespace hb::shared::game
 		// sword, axe, bow, plate, ... added as items need them
 	};
 
-	// Whether a garment is restricted to one sex. Stored on world.db items.sex_restriction and mirrored into the
-	// item cache; the server rejects a wrong-sex equip and the client blocks the attempt up front. The numbering
-	// is (appearance sex + 1) for the restricted sexes so the check is a simple compare (male appearance = 0,
-	// female = 1). any = wearable by either.
+	// Whether a garment is restricted to one sex (items.sex_restriction), numbered appearance sex + 1 so the check is
+	// a compare; any = either.
 	enum class sex_requirement : std::uint8_t
 	{
 		any = 0,
@@ -100,18 +94,15 @@ namespace hb::shared::game
 		storage = 2,
 	};
 
-	// What CAUSES an item's effect to fire (world.db items.effect_type). The trigger stays on the ITEM,
-	// not the effect, because the same effect can fire differently per item. Only what is needed now;
-	// append as new triggers arrive. none = the item has no active effect.
+	// What CAUSES an item's effect to fire (items.effect_type), kept on the item since one effect may fire
+	// differently per item; none = no active effect.
 	enum class effect_trigger : std::uint8_t
 	{
 		none = 0,
 		on_use = 1, // double-click / explicit activation (a potion drunk, a scroll read)
 	};
 
-	// The dispatch code selecting WHICH effect an item runs (world.db items.effect_id, mirrored by the
-	// item_effects catalog id). Shared so the client can label it and the server can dispatch it; the
-	// value is STABLE - never renumber (the DB stores the int). 0 = no effect. Grown as effects arrive.
+	// WHICH effect an item runs (items.effect_id, the item_effects catalog id), STABLE; 0 = no effect.
 	enum class item_effect : std::uint8_t
 	{
 		none = 0,

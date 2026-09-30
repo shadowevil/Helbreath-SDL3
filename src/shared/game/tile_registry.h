@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <limits>
 #include <map>
 #include <optional>
 #include <string>
@@ -13,31 +14,8 @@
 namespace hb::shared::game
 {
 
-	// The tile registry: the stable source of truth that decoupled maps from the original
-	// sprite load order (.claude/design/decisions.md, "map tile registry"). Each distinct ground tile -
-	// a unique (original floor_id, frame) pair that resolves to a 32x32 sprite cell - got a
-	// stable, dense tile_id. Maps store tile_ids; this registry maps a tile_id back to its
-	// source art (pak/sprite/frame) so a tool can rebuild the runtime tile pak, and re-skinning
-	// tile art never touches a map.
-	//
-	// The registry is persisted (JSON) and was grown APPEND-ONLY, one map at a time: registering a
-	// map appended only the tiles it newly introduced; existing tile_ids never move. tile_id 0 is
-	// reserved as "no tile" (a map cell whose source sprite is not a 32x32 tile - e.g. a building
-	// part - is ignored and stored as 0, to be revisited when objects are tackled).
-	//
-	// NOTHING IN src/ REGISTERS ANYTHING ANY MORE, and the tense above says so deliberately. `assetc`,
-	// the tool that called get_or_add and wrote the JSON, is gone from src/tools/; the registry FILES it
-	// produced are still live art data, read now by the PowerShell asset scripts, and the .map files still
-	// store the tile_ids it assigned. So this class is the record of how those ids were minted and the code
-	// that would mint the next batch - kept for the day the bake returns, not because something calls it.
-	// Grep before assuming a caller: as of 2026-09-08 there is no C++ reference to tile_registry,
-	// tile_entry, get_or_add, find, entry_of, load or save anywhere in the tree
-	// (.claude/design/plans/cleanup_backlog.md 4b).
-	//
-	// THE LIVE HALF IS NOT HERE. tile_pixels, the sheet stride, tile_sheet_cell_of and the reserved id moved
-	// to shared/game/tile_geometry.h, which this header includes - so every existing includer of this file
-	// still sees all of them, and a renderer that wants only geometry can include that one instead and skip
-	// <filesystem>, <map>, <optional>, <string> and <vector>.
+	// The tile registry: stable, append-only tile_ids for each distinct 32x32 ground cell and its source art (0 = no
+	// tile). Nothing in src/ calls it any more (.claude/design/plans/cleanup_backlog.md 4b); see tile_geometry.h.
 
 	struct tile_entry
 	{
@@ -77,9 +55,12 @@ namespace hb::shared::game
 		[[nodiscard]] std::size_t size() const { return m_entries.size(); }
 
 	private:
+		// a lookup key holds the id in its high half and the u16 frame in its low bits
+		static constexpr int frame_bits = std::numeric_limits<std::uint16_t>::digits;
+
 		static std::uint32_t key_of(std::uint16_t floor_id, std::uint16_t frame)
 		{
-			return (static_cast<std::uint32_t>(floor_id) << 16) | frame;
+			return (static_cast<std::uint32_t>(floor_id) << frame_bits) | frame;
 		}
 
 		std::vector<tile_entry> m_entries; // index = tile_id - 1 (tile_id 0 is reserved)

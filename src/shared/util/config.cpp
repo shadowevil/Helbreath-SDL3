@@ -12,7 +12,7 @@ namespace hb::shared::config
 		if (!std::filesystem::exists(config_file))
 		{
 			std::ofstream out(config_file);
-			out << defaults.dump(2) << '\n';
+			out << defaults.dump(json_indent_spaces) << '\n';
 			if (out.fail())
 			{
 				log::error("could not write default config: {}", config_file.string());

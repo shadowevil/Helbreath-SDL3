@@ -8,13 +8,8 @@
 namespace hb::shared::util
 {
 
-	// FNV-1a 64-bit content hash - the shared cache-validation hash (.claude/design/plans/partial/cache-system.md). The server
-	// hashes a resource's canonical bytes; the client re-hashes the exact bytes it stored and sends that hash,
-	// so a mismatch means only that the content changed server-side or the client's file corrupted (both
-	// correctly trigger a resend). Non-cryptographic by design: a display-only, server-authored cache needs
-	// change + corruption detection, not tamper resistance (a client can only fool its own screen). It is one
-	// function in shared/, so the two sides can never disagree on how a byte sequence hashes. Deterministic,
-	// fast, dependency-free.
+	// FNV-1a 64-bit, the shared cache-validation hash (.claude/design/plans/partial/cache-system.md): change and
+	// corruption detection, deliberately not tamper resistance; one function, so both sides hash alike.
 	[[nodiscard]] inline std::uint64_t fnv1a_64(std::span<const std::byte> bytes)
 	{
 		constexpr std::uint64_t offset_basis = 0xcbf29ce484222325ULL;

@@ -17,9 +17,8 @@ namespace hb::shared::schema
 		std::string detail;
 	};
 
-	// Brings one schema this process OWNS in line with its model and data migrations, then attaches its
-	// view (C2 sect. 1.3): create -> stamp check -> (DEV opt-in: verify + backup) -> migrate before_schema
-	// -> ensure_schema -> stamp -> legacy baseline row -> migrate after_schema -> attach. False after logging.
+	// Brings one schema this process OWNS in line with its model and data migrations (C2 sect. 1.3): stamp check,
+	// before_schema migrations, ensure_schema, stamp, baseline row, after_schema migrations, attach. False after logging.
 	[[nodiscard]] bool ensure_owned(hb::shared::db::connection& shared, hb::shared::db::schema_kind kind,
 	                                const std::filesystem::path& assets_root, destructive_policy policy);
 
@@ -28,9 +27,8 @@ namespace hb::shared::schema
 	[[nodiscard]] bool wait_for(hb::shared::db::connection& shared, hb::shared::db::schema_kind kind,
 	                            const std::filesystem::path& assets_root, std::string_view owner);
 
-	// Attaches the view of a schema ANOTHER connection of this process already ensured (db_off_tick C1),
-	// after a read-only check: it exists, is stamped for this channel, and records this build's model
-	// fingerprint. Nothing is created, migrated or written. False after logging.
+	// Attaches the view of a schema ANOTHER connection of this process already ensured (db_off_tick C1), after a
+	// read-only check of its stamp and fingerprint. Nothing is written. False after logging.
 	[[nodiscard]] bool attach_checked(hb::shared::db::connection& secondary, hb::shared::db::schema_kind kind);
 
 	// One consistent look at a schema. Never throws.

@@ -12,11 +12,8 @@
 namespace hb::shared::game
 {
 
-	// Which team an entity belongs to. Carried by EVERY entity (the base field below); players are
-	// traveler/aresden/elvine, creatures are neutral/enemy or a town guard's aresden/elvine. The runtime
-	// relationship between two entities (friendly/neutral/enemy) is computed from this plus the player-only
-	// engagement/criminal state - see shared/game/relationship.h. Values are wire-stable (streamed as a
-	// byte), so never renumber them; they mirror .claude/design/combat_design.md section 1.
+	// Which team an entity belongs to (every entity carries one); relationships derive from it in relationship.h.
+	// Wire-stable byte values, never renumbered (.claude/design/combat_design.md sect. 1).
 	enum class faction : std::uint8_t
 	{
 		traveler = 0, // players only (unaffiliated newcomer; beginner PvP immunity)
@@ -33,40 +30,16 @@ namespace hb::shared::game
 	inline constexpr std::string_view aresden_faction_name = "aresden";
 	inline constexpr std::string_view elvine_faction_name = "elvine";
 
-	// A player's PvP opt-in (player-only state; creatures never carry it). Civilian cannot INITIATE attacks
-	// on enemy-faction players (it may still fight monsters and be attacked); combatant has opted in. Defined
-	// here (not in player.h) so relationship.h can read it without depending on the player class.
+	// A player's PvP opt-in (player-only): a civilian cannot INITIATE attacks on enemy-faction players. It lives
+	// here so relationship.h need not depend on player.
 	enum class engagement : std::uint8_t
 	{
 		civilian = 0,  // default: cannot initiate PvP on enemy-faction players
 		combatant = 1, // opted into PvP
 	};
 
-	// Generic base for everything that lives in the world - players, monsters, npcs. It carries only
-	// the logic common to ALL entities: identity, tile position, facing, the action state machine and
-	// the animation clock. It is deliberately KIND-AGNOSTIC: it stores the current action as an opaque
-	// index and asks the derived kind for the action model (how many actions, each action's timing,
-	// which action is rest/walk/run). No kind's action vocabulary or timing table is baked in here -
-	// the player's lives in player, a creature's in creature, etc. Pure simulation: no rendering, no
-	// sockets, so client and server compile the same state machine and their math can never disagree.
-	//
-	// Timing model: advance() accumulates real seconds; the current animation step derives from elapsed
-	// time over the action's frame period (from the kind's timing table). The server ticks at 20 tps
-	// (50 ms steps); the client at frame rate - both walk the same milliseconds, so an action finishes
-	// at the same moment on each side.
-	//
-	// THAT IS A PROMISE EACH SIDE HAS TO KEEP BY ACTUALLY CALLING advance(), and it is not free-standing:
-	// nothing here ticks itself. The client drives it from its frame loop; the server from
-	// world_runtime::advance_entities() on the 20 tps sim tick. It was written as a guarantee before the
-	// server made a single such call, and the sentence read true enough that the resulting bug was hunted on
-	// the client first: with no clock, m_action_finished is false forever, so every gate keyed on it stays
-	// shut (player::can_start refuses EVERY action change once dying is set, which silently pinned a
-	// resurrected player in the dying action and zeroed the wire's running flag on all their steps), and the
-	// render slide clock never moves either, so is_sliding() reads true and move_progress() 0.0 for the rest
-	// of that entity's life. A new host for this state machine keeps this promise or inherits all of that.
-	//
-	// Action model: the client starts actions optimistically and reports them; the server validates
-	// with can_start() and the same timing, and rejects with its authoritative state when invalid.
+	// Generic, KIND-AGNOSTIC base for every world entity (identity, tile, facing, the action state machine), shared
+	// by client and server. Nothing ticks itself: every host must call advance(), or every action gate stays shut.
 	class entity
 	{
 	public:
@@ -76,9 +49,8 @@ namespace hb::shared::game
 		std::uint32_t id() const { return m_id; }
 		void set_id(std::uint32_t value) { m_id = value; }
 
-		// Registry handle (entity_registry): WHICH registered entity kind this is - the server's wire id
-		// for "show entity N". 0 means "not a registry entity" (e.g. a player character). The renderer
-		// resolves this to the entity's art; the server references it on the wire.
+		// Registry handle (entity_registry): which registered kind this is, 0 for none (a player); the renderer
+		// resolves it to art.
 		std::uint16_t display_id() const { return m_display_id; }
 		void set_display_id(std::uint16_t value) { m_display_id = value; }
 
@@ -87,9 +59,7 @@ namespace hb::shared::game
 		faction get_faction() const { return m_faction; }
 		void set_faction(faction value) { m_faction = value; }
 
-		// Whether this entity can never be damaged (shop/quest keepers). Still targetable (a click can open a
-		// shop) and still solid - this only blocks damage. Server authoritative; streamed so the client can
-		// pick the friendly cursor/nameplate over a keeper. Most entities leave this false.
+		// Never damaged (shop/quest keepers) but still targetable and solid; streamed for the friendly cursor
 		bool is_invulnerable() const { return m_invulnerable; }
 		void set_invulnerable(bool value) { m_invulnerable = value; }
 
@@ -104,9 +74,7 @@ namespace hb::shared::game
 		// the DESTINATION (the original snaps logical position on the step; the slide is render-only).
 		std::int16_t tile_x() const { return m_tile_x; }
 		std::int16_t tile_y() const { return m_tile_y; }
-		// teleport/snap: place at a tile and DROP any render slide, so the entity appears there instantly.
-		// This is the deliberate snap path - a warp, a spawn, and the authoritative snap-back when the server
-		// rejects a predicted step.
+		// teleport/snap: place at a tile and DROP any render slide (a warp, a spawn, a rejected step's snap-back)
 		void set_tile(std::int16_t x, std::int16_t y)
 		{
 			m_tile_x = x;
@@ -114,16 +82,12 @@ namespace hb::shared::game
 			end_slide();
 		}
 
-		// Origin of the render slide, in FRACTIONAL tile units (== tile_x/y at rest). Fractional on purpose: a
-		// slide that begins while the previous one is still on screen starts from the CURRENT interpolated
-		// position rather than from the logical tile, so back-to-back steps never pop the sprite forward onto
-		// its tile before sliding on.
+		// Origin of the render slide in FRACTIONAL tiles (== tile_x/y at rest), so a slide begun mid-slide continues
+		// from where the sprite is drawn.
 		[[nodiscard]] double slide_from_x() const { return m_slide_from_x; }
 		[[nodiscard]] double slide_from_y() const { return m_slide_from_y; }
 
-		// Whether a render slide is still on screen. It runs on its OWN clock, independent of the action: a
-		// walk interrupted by a one-shot (the flinch on being hit) keeps gliding into its destination tile
-		// while the new animation snaps - animation snaps, position does not.
+		// Whether a render slide is on screen. It runs on its OWN clock: a flinch snaps the animation, not the position.
 		[[nodiscard]] bool is_sliding() const
 		{
 			return m_slide_duration > 0.0 && m_slide_elapsed < m_slide_duration;
@@ -133,19 +97,12 @@ namespace hb::shared::game
 		// the render slide starts from wherever the entity is currently DRAWN, and the walk/run clock restarts.
 		void start_move(direction dir, bool running);
 
-		// Slides to an ABSOLUTE destination tile, restarting the walk/run clock. For remote entities the
-		// server streams each step's destination directly, so this is driven by the authoritative tile rather
-		// than a local delta - and those steps arrive on network cadence, so this is the path that most often
-		// begins a slide while the previous one is still on screen.
+		// Slides to an ABSOLUTE destination tile, restarting the walk/run clock (remote entities, whose steps arrive on
+		// network cadence).
 		void slide_to(std::int16_t to_x, std::int16_t to_y, direction dir, bool running);
 
-		// Corrects the logical tile while keeping the SPRITE continuous: the render slide is re-seeded from
-		// wherever the entity is currently drawn and glides into the corrected tile over duration_seconds,
-		// leaving the ACTION and the facing untouched. This is the small authoritative rubber-band a rejected
-		// step produces - set_tile is the deliberate teleport and stays right for a warp, but it ends the
-		// slide outright, so a half-tile correction snapped the sprite mid-stride and read as a bug rather
-		// than a stumble. begin_slide still snaps by itself past its own distance ceiling, so a correction too
-		// large to be jitter can never be smeared across the map.
+		// Corrects the logical tile but keeps the SPRITE continuous, gliding from where it is drawn (a rejected step's
+		// rubber-band). begin_slide still snaps past its distance ceiling.
 		void glide_to(std::int16_t x, std::int16_t y, double duration_seconds)
 		{
 			const double origin_x = slide_position_x();
@@ -155,11 +112,8 @@ namespace hb::shared::game
 			begin_slide(origin_x, origin_y, duration_seconds);
 		}
 
-		// Starts a one-tile LUNGE in dir while playing `action` (the dash: the character travels one tile WHILE
-		// swinging, the original's blended attack-move). Like start_move it jumps the logical tile to the
-		// destination and begins the render slide, but it plays the given (attack) action instead of a walk
-		// gait, and flags m_lunging so the renderer paces the slide off the swing's frames even though an
-		// attack is not a "moving" action. The flag clears on the next start_action (e.g. the post-swing rest).
+		// Starts a one-tile LUNGE while playing `action` (the dash); like start_move, but m_lunging paces the slide off
+		// the swing's frames until the next start_action.
 		void start_lunge(direction dir, std::uint8_t action);
 
 		// Whether a dash lunge is sliding the entity across a tile (renderer interpolates slide_from -> tile
@@ -168,17 +122,14 @@ namespace hb::shared::game
 
 		[[nodiscard]] bool is_moving() const { return is_moving_action(m_action); }
 
-		// whether the entity is in its RUNNING gait (the wire "running" flag). Kinds with no separate
-		// run gait (run_action defaults to walk_action) are never running, so this stays correct when a
-		// generic entity reuses an action index the player happens to use for run.
+		// whether the entity is in its RUNNING gait (the wire flag); a kind with no run gait is never running
 		[[nodiscard]] bool is_running() const
 		{
 			return run_action() != walk_action() && m_action == run_action();
 		}
 
-		// Fraction [0,1] of the current slide completed, on the slide's OWN clock; extra_seconds lets the
-		// renderer sample a little past the last sim step (interpolation_alpha * step) for smooth sub-frame
-		// motion. 1.0 when no slide is in flight.
+		// Fraction [0,1] of the current slide on its own clock; extra_seconds samples past the last sim step for smooth
+		// motion. 1.0 with no slide.
 		[[nodiscard]] double move_progress(double extra_seconds = 0.0) const;
 
 		// the current action, an opaque index into THIS entity kind's action set
@@ -205,9 +156,8 @@ namespace hb::shared::game
 
 		bool action_finished() const { return m_action_finished; }
 
-		// Make the CURRENT action dwell on one frame for `extra_periods` extra frame-periods (the dash holds
-		// its down-strike frame so the hit reads with impact). Cleared by the next start_action; extra_periods
-		// 0 = no hold. Lengthens the action by that many periods (action_duration accounts for it).
+		// Dwell on one frame of the CURRENT action for extra_periods more frame-periods (the dash's down-strike);
+		// cleared by the next start_action.
 		void hold_action_frame(std::uint8_t frame, std::uint8_t extra_periods)
 		{
 			m_hold_frame = frame;
@@ -222,19 +172,12 @@ namespace hb::shared::game
 		// frame hold on the current action)
 		[[nodiscard]] double action_duration(std::uint8_t action) const;
 
-		// Number of action slots this entity KIND defines - its CLASS is the source of truth (shared by
-		// client and server, so they cannot drift). Usually the 5 canonical creature actions
-		// (stand/walk/attack/hit/dying), but an entity class may define fewer actually-used actions or
-		// MORE than 5; the standardized pak carries one action sheet per slot. Action indices are
+		// Number of action slots this entity KIND defines (its class is the source of truth); indices are
 		// 0 .. action_count()-1.
 		[[nodiscard]] virtual std::uint8_t action_count() const = 0;
 
-		// Injects the REAL per-action frames-per-direction read from the loaded art sheets (client-side,
-		// where the pak is available). Indexed by action id; a 0 entry or an absent action keeps that
-		// action's default. The base no-ops (kinds whose timing is baked - e.g. the player, matched to its
-		// own body pak - need nothing); a data-driven kind like creature applies the counts so frame_index
-		// strides by the real sheet width while holding each action's authored DURATION (so the server,
-		// which keeps the nominal table, still computes the identical step pacing).
+		// Injects the real per-action frames-per-direction from the loaded sheets (client-side); a 0 or absent entry
+		// keeps the default. Kinds with baked timing ignore it; the authored DURATION always holds.
 		virtual void set_sheet_frame_counts(const std::vector<std::uint8_t>& frames_per_direction)
 		{
 			static_cast<void>(frames_per_direction);
@@ -261,10 +204,8 @@ namespace hb::shared::game
 		[[nodiscard]] virtual bool can_start(std::uint8_t next) const;
 		virtual void on_action_finished() {}
 
-		// Swaps the current action index WITHOUT resetting the slide or animation clocks - for swapping
-		// between actions that share identical timing (the peace/combat stance variants), so a mid-slide
-		// stance toggle neither restarts the current tile's slide nor snaps the gait. The caller guarantees
-		// `next` has the same frame timing as the current action.
+		// Swaps the action index WITHOUT resetting the slide or animation clocks (the peace/combat stance variants); the
+		// caller guarantees identical timing.
 		void swap_action(std::uint8_t next)
 		{
 			if (next < action_count())
@@ -274,10 +215,8 @@ namespace hb::shared::game
 		}
 
 	private:
-		// Where the entity is drawn RIGHT NOW, in fractional tiles, on the slide's linear clock. Used to seed
-		// the next slide's origin so motion stays continuous across steps. Exact for every slide except a dash
-		// mid-swing, which the renderer draws on an eased frame phase instead (camera.cpp); a step commanded
-		// during a dash therefore seeds from slightly behind the drawn sprite rather than ahead of it.
+		// Where the entity is drawn NOW, in fractional tiles on the slide's linear clock - the next slide's origin. A
+		// dash mid-swing draws on an eased phase instead (camera.cpp).
 		[[nodiscard]] double slide_position_x() const;
 		[[nodiscard]] double slide_position_y() const;
 
@@ -307,13 +246,8 @@ namespace hb::shared::game
 		double m_slide_from_x = 0.0;
 		double m_slide_from_y = 0.0;
 		std::uint8_t m_action = 0; // action index 0 is the rest/stand action for every kind
-		// Three clocks. m_slide_elapsed/m_slide_duration are the render slide, which belongs to the STEP and
-		// not to the action: it is restarted by start_move/slide_to/start_lunge only, so an action change
-		// mid-step (a flinch) snaps the animation without snapping the position. m_action_elapsed is the
-		// action's own clock, driving one-shot completion. m_anim_elapsed is the animation phase: it runs
-		// CONTINUOUSLY within an action and resets only on a real action CHANGE to a one-shot (mirroring the
-		// 1999 client's global frame counter), so a looping walk/run cycle flows unbroken across tile seams
-		// instead of being re-snapped to frame 0 every step (which read as a per-tile hitch on run).
+		// Three clocks: the render slide (per STEP, restarted only by move/slide/lunge), the action's own clock
+		// (one-shot completion), and the animation phase (continuous across tile seams, reset on a one-shot).
 		double m_slide_elapsed = 0.0;
 		double m_slide_duration = 0.0; // 0 = no slide in flight (drawn on the logical tile)
 		double m_action_elapsed = 0.0;

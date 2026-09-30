@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <bit>
-#include <cstring>
 #include <format>
 
 namespace hb::shared::net
@@ -12,9 +11,8 @@ namespace hb::shared::net
 	// string is clamped to fit the prefix.
 	constexpr std::size_t max_length_prefixed_string = 0xffff;
 
-	// A cache blob prefixes its ROW count with a u16, so it can carry at most this many rows. A distinct name
-	// from max_length_prefixed_string (which caps a string's BYTES): the two just happen to share the u16 ceiling.
-	// Clamped on both the write and the read side, mirroring max_archetype_presets.
+	// A cache blob's u16 ROW count caps it at this many rows (distinct from a string's u16 byte cap); clamped on
+	// both sides.
 	constexpr std::size_t max_cache_rows = 0xffff;
 
 	payload_writer::payload_writer(message_id id)
@@ -30,13 +28,13 @@ namespace hb::shared::net
 	void payload_writer::write_u16(std::uint16_t value)
 	{
 		m_bytes.push_back(static_cast<std::uint8_t>(value & 0xff));
-		m_bytes.push_back(static_cast<std::uint8_t>(value >> 8));
+		m_bytes.push_back(static_cast<std::uint8_t>(value >> bits_per_byte));
 	}
 
 	void payload_writer::write_u32(std::uint32_t value)
 	{
 		write_u16(static_cast<std::uint16_t>(value & 0xffff));
-		write_u16(static_cast<std::uint16_t>(value >> 16));
+		write_u16(static_cast<std::uint16_t>(value >> bits_per_u16));
 	}
 
 	void payload_writer::write_i32(std::int32_t value)
@@ -47,7 +45,7 @@ namespace hb::shared::net
 	void payload_writer::write_u64(std::uint64_t value)
 	{
 		write_u32(static_cast<std::uint32_t>(value & 0xffffffffu));
-		write_u32(static_cast<std::uint32_t>(value >> 32));
+		write_u32(static_cast<std::uint32_t>(value >> bits_per_u32));
 	}
 
 	void payload_writer::write_fixed_string(std::string_view text, std::size_t field_size)
@@ -103,14 +101,14 @@ namespace hb::shared::net
 	{
 		const std::uint16_t low = read_u8();
 		const std::uint16_t high = read_u8();
-		return static_cast<std::uint16_t>(low | (high << 8));
+		return static_cast<std::uint16_t>(low | (high << bits_per_byte));
 	}
 
 	std::uint32_t payload_reader::read_u32()
 	{
 		const std::uint32_t low = read_u16();
 		const std::uint32_t high = read_u16();
-		return low | (high << 16);
+		return low | (high << bits_per_u16);
 	}
 
 	std::int32_t payload_reader::read_i32()
@@ -122,7 +120,7 @@ namespace hb::shared::net
 	{
 		const std::uint64_t low = read_u32();
 		const std::uint64_t high = read_u32();
-		return low | (high << 32);
+		return low | (high << bits_per_u32);
 	}
 
 	std::string payload_reader::read_fixed_string(std::size_t field_size)
@@ -132,10 +130,10 @@ namespace hb::shared::net
 			m_valid = false;
 			return {};
 		}
-		const auto* begin = reinterpret_cast<const char*>(m_payload.data() + m_position);
+		const auto first = m_payload.begin() + static_cast<std::ptrdiff_t>(m_position);
+		const auto last = first + static_cast<std::ptrdiff_t>(field_size);
 		m_position += field_size;
-		const std::size_t length = ::strnlen(begin, field_size);
-		return std::string(begin, length);
+		return std::string(first, std::find(first, last, std::uint8_t{0}));
 	}
 
 	std::string payload_reader::read_string()
@@ -146,9 +144,9 @@ namespace hb::shared::net
 			m_valid = false;
 			return {};
 		}
-		const auto* begin = reinterpret_cast<const char*>(m_payload.data() + m_position);
+		const auto first = m_payload.begin() + static_cast<std::ptrdiff_t>(m_position);
 		m_position += length;
-		return std::string(begin, length);
+		return std::string(first, first + static_cast<std::ptrdiff_t>(length));
 	}
 
 	std::vector<std::uint8_t> payload_reader::read_blob()
@@ -167,19 +165,17 @@ namespace hb::shared::net
 
 	std::optional<message_id> peek_message_id(const message& received)
 	{
-		if (received.payload.size() < 2)
+		if (received.payload.size() < message_id_size)
 		{
 			return std::nullopt;
 		}
-		return static_cast<message_id>(received.payload[0] | (received.payload[1] << 8));
+		return static_cast<message_id>(received.payload[0] | (received.payload[1] << bits_per_byte));
 	}
 
 	namespace
 	{
 
-		// The shared deserialize frame every message uses: the id check up front, the
-		// caller's field reads in the middle, the validity check at the end. Field order
-		// stays visible at each call site, declared once per message instead of twice.
+		// The deserialize frame every message shares: the id check, the caller's field reads, the validity check.
 		template <typename message_type, typename read_fields_type>
 		std::optional<message_type> read_message(const message& received, read_fields_type&& read_fields)
 		{
@@ -1201,9 +1197,7 @@ namespace hb::shared::net
 	// chat (.claude/design/plans/completed/chat_system.md)
 	//============================================================================
 
-	// The text is variable-length rather than a padded field: a chat_message is broadcast to everyone
-	// who may hear it, and a fixed 192-byte field would put ~180 wasted bytes on every recipient's wire
-	// for a typical line. The NAME stays a fixed field - it is a 1999-style capped value.
+	// chat text is variable-length (a padded field would waste bytes on every recipient); the name stays fixed
 
 	message chat_send_request::serialize() const
 	{
@@ -1363,9 +1357,7 @@ namespace hb::shared::net
 		writer.write_u8(direction);
 		writer.write_u16(aim_x);
 		writer.write_u16(aim_y);
-		// the variable-length tail follows the inventory_update precedent: a u16 count, then each element in
-		// declaration order. Both sides clamp to the same cap, so a malformed count cannot make either
-		// allocate without bound.
+		// the variable-length tail: a u16 count clamped to the same cap on both sides, then each beat in order
 		const std::size_t count = std::min(beats.size(), max_spell_beats);
 		writer.write_u16(static_cast<std::uint16_t>(count));
 		for (std::size_t i = 0; i < count; ++i)
@@ -1527,10 +1519,8 @@ namespace hb::shared::net
 		});
 	}
 
-	// ONE ENTRY IS NINETEEN BYTES, in this order: u16 status_effect_id, u64 remaining_ms, u8 stacks, i32 magnitude,
-	// u32 tick_ms. The last two were APPENDED by .claude/design/plans/spells.md 4.78, agreed with the client before either
-	// side was written. Reader order matches writer order top to bottom; a reader of the old eleven-byte layout walks
-	// off its entries' boundaries, which is why both sides move in one change set.
+	// ONE ENTRY IS 19 BYTES: u16 status_effect_id, u64 remaining_ms, u8 stacks, i32 magnitude, u32 tick_ms (the
+	// last two appended by spells.md 4.78); reader order matches writer order.
 	message entity_status_effects::serialize() const
 	{
 		payload_writer writer(id);
@@ -1568,15 +1558,8 @@ namespace hb::shared::net
 		});
 	}
 
-	// --- PERSISTENT GROUND FIELDS (.claude/design/plans/ground_fields.md 8) ---
-	//
-	// THE BYTE ORDER IS THE FROZEN CONTRACT and was agreed with the client agent before either side was
-	// written. Reader order matches writer order top to bottom; payload_writer is a flat byte stream with
-	// no alignment and no padding, so the order carries no arithmetic meaning and is not to be "tidied".
-	// 24 bytes appeared, 5 bytes vanished.
-	//
-	// x / y are declared std::int16_t and move as u16, exactly as ground_item_appeared's do - a tile
-	// coordinate is never negative in practice and the round-trip through the cast is lossless either way.
+	// PERSISTENT GROUND FIELDS (.claude/design/plans/ground_fields.md 8): the byte order is the frozen contract,
+	// reader order matching writer order; 24 bytes appeared, 5 vanished.
 	message ground_field_appeared::serialize() const
 	{
 		payload_writer writer(id);
@@ -1997,10 +1980,8 @@ namespace hb::shared::net
 	namespace
 	{
 
-		// ONE hb::shared::game::magnitude_band, in the order protocol.h's spell_cache_row contract states: the three
-		// i32 inputs, the stat as a u16, the floor as an i32, and the rate as the u64 BIT PATTERN of its double. The
-		// bit_cast is the point - the value a client reads back is the exact double the server rolls with, where a
-		// decimal or fixed-point form would round, and a tooltip one point off the roll is what the contract prevents.
+		// ONE magnitude_band: three i32 inputs, the stat as u16, the floor as i32, and the rate as the u64 bit pattern
+		// of its double, so the client reads back the exact value the server rolls with
 		void write_magnitude_band(payload_writer& writer, const hb::shared::game::magnitude_band& band)
 		{
 			writer.write_i32(band.magnitude_min);
@@ -2058,13 +2039,7 @@ namespace hb::shared::net
 			writer.write_u16(row.line_width_tiles);
 			writer.write_u16(row.tick_count);
 			writer.write_u16(row.tick_interval_ms);
-			// THE TOOLTIP BANDS (protocol.h, spell_cache_row: the contract block). This tail was REWRITTEN on
-			// 2026-09-10, not appended to - four pre-computed numbers became four bands of authored inputs and a u16
-			// rider duration joined them. So the blob's hash moves, every client refetches on its next handshake,
-			// and the world server exe and the client exe must be redeployed TOGETHER: a live server writing one
-			// layout while a client parses the other runs the reader off the end, and parse_spells_blob answers {} -
-			// an empty spell book with no error anywhere (the failure serialize_status_effects_blob records from
-			// 2026-09-08).
+			// the tooltip bands, rewritten 2026-09-10: the world server and the client must ship from one source state
 			write_magnitude_band(writer, row.tooltip_magnitude);
 			writer.write_u16(row.tooltip_status_ms);
 			write_magnitude_band(writer, row.tooltip_status_tick);
@@ -2139,17 +2114,11 @@ namespace hb::shared::net
 			writer.write_u8(row.positive);
 			writer.write_i32(row.defense_bonus);
 			writer.write_u16(row.magic_protection_pct);
-			// APPENDED, so every field above keeps the offset it had. The row grows by two bytes, the
-			// resource hash moves, and every client refetches the blob once through the existing cache
-			// handshake - no new message, no new resource, no version field on the row.
+			// appended, so every field above keeps its offset
 			writer.write_u8(row.disguises_factions);
 			writer.write_u8(row.inverts_movement);
-			// AND THE THIRD FLAG APPENDED THE SAME WAY (world.db 0106), for the same reason and with the
-			// same one cost: THIS ROW IS SHARED CODE THAT LINKS INTO THE WORLD SERVER, so widening it is a
-			// packet-contract change and not a client detail. On 2026-09-08 a client-only widening left a
-			// stale server writing narrow rows; the client's parser ran off the end, returned {}, and the
-			// whole status catalogue went from 18 rows to 0 with no error anywhere. Both binaries are built
-			// from one source state or the catalogue silently empties.
+			// the third flag appended too (world.db 0106): this row links into the world server, so both binaries must come
+			// from one source state or the catalogue silently empties
 			writer.write_u8(row.masks_identity);
 		}
 		return writer.take_bytes();

@@ -1,0 +1,22 @@
+{
+  "id": "HB-0196",
+  "summary": "Re-vendor hba.lib: HBA-0009 content-hash check (landed) + HBA-0008 zstd level 9",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "client"
+  ],
+  "author": "pm",
+  "created": "2026-09-30T17:55:42Z",
+  "updated": "2026-09-30T18:23:59Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "external/hba/refresh.md"
+    ],
+    "tickets": []
+  },
+  "body": "From hba-lib, 2026-09-30 (peer message, not yet acted on).\n\n- **HBA-0008 (landed, hba-lib master 0bf1538):** `hb::hba::default_zstd_level` 19 -> 9. Saves 11-15x faster, archives ~8-10% larger; no format or API change, and reads are unaffected. Matters only to code that SAVES archives with hb::hba. Optional re-vendor: rebuild hba-lib and re-take `build/bin/x64/{debug,release}/hba.lib` into `external/hba/` (see `external/hba/refresh.md`).\n- **HBA-0009 (open there):** the C++ reader does not check `content_hash` on unencrypted entries, so a corrupted data byte can read back wrong with no error. Our client reads clear entries, so this is a silent-corruption risk until it lands. hba-lib will announce the fix.\n\n**Done when:** HBA-0009 has landed and we have re-vendored hba.lib (picking up HBA-0008 with it), with a client launch and asset smoke on the new lib.\n\n## HBA-0009 landed 2026-09-30 (hba-lib master 9bd30a9)\n\n`archive::open()` and `archive::materialize()` now recompute XXH3-128 after decrypt/decompress and throw `std::runtime_error` (\"hba: content hash mismatch for <path> (corrupt entry)\") on a mismatch; no signature change, `archive.h` changed in comments only. Our loaders already handle runtime_error from these calls. Cost (hba-lib, general.hba 92 MB): Release open/mount within noise (~6 ms per 92 MB); **Debug load ~22-25% slower** - measure our Debug map entry before and after the re-vendor. Our test copies of general.hba and the spanned minimaps verify clean.\n\nTo take it: rebuild hba-lib, re-take build/bin/x64/{debug,release}/hba.lib AND zstd.lib per external/hba/refresh.md, in its own build slot after the wave-3 shared/server batches.\n"
+}

@@ -6,12 +6,8 @@
 namespace hb::shared::game
 {
 
-	// The active seasonal re-skin for the building-interior ground tiles (the Tile406-421 set used by
-	// warehouses, shops, blacksmiths, and the wizard tower). Shared client/server: the server decides
-	// which holiday is in effect and sends it; the client swaps those tiles to the matching overlay
-	// (stage/client/sprites/tiles_<tag>.pak), or draws the normal ground when it is `none`.
-	//
-	// Wire-serialized as its underlying uint8; values are stable - append new holidays, never renumber.
+	// The seasonal re-skin of the building-interior ground tiles (Tile406-421), decided by the server and drawn by
+	// the client from tiles_<tag>.pak. A wire u8: append, never renumber.
 	enum class holiday : std::uint8_t
 	{
 		none = 0,

@@ -9,25 +9,18 @@
 namespace hb::shared::net
 {
 
-	// Wire frame (.claude/design/decisions.md: framing + version on top of the 1999 payloads):
-	//   u16 payload_size (little-endian)
-	//   u8  protocol_version
-	//   u8  flags (reserved, zero)
-	//   payload_size bytes of payload
+	// Wire frame (.claude/design/decisions.md): u16 payload_size (little-endian), u8 protocol_version, u8 flags
+	// (reserved, zero), then payload_size bytes of payload.
 	inline constexpr std::size_t frame_header_size = 4;
 	inline constexpr std::uint8_t protocol_version = 1;
 	inline constexpr std::uint8_t frame_flags_none = 0;
 
-	// Generous cap pending the protocol once-over (original packets are far smaller). A frame announcing more
-	// than this marks the stream corrupt and the connection is dropped. Raised to give the bundled cache
-	// handshake (all requested resources in one cache_sync_response - .claude/design/plans/partial/cache-system.md) ample headroom
-	// as content grows to hundreds of items/creatures; still far under the u16 frame-length ceiling (65535). If
-	// the bundle ever approaches this, per-resource delivery (one message per resource) is the documented fix.
+	// A frame announcing more than this marks the stream corrupt and drops the connection; sized for the bundled
+	// cache handshake, well under the u16 frame-length ceiling.
 	inline constexpr std::size_t max_payload_size = 48 * 1024;
 
-	// One framed, buffered TCP connection. Outbound messages coalesce into a single send per
-	// flush() call - the application/server tick calls flush() exactly once per tick
-	// (.claude/design/decisions.md: one coalesced send per tick).
+	// One framed, buffered TCP connection: outbound messages coalesce into one send per flush(), called once per
+	// tick (.claude/design/decisions.md).
 	class connection
 	{
 	public:

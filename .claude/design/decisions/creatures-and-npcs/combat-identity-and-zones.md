@@ -87,3 +87,34 @@ message and restarts its countdown rather than queueing - the newest caster is t
 standing over the body, and refusing a second offer would turn one cast on a corpse into a lock on it.
 `m_answered` is cleared on a replacement, or the next offer's buttons would be dead on arrival.
 _(Moved from source comments by the 2026-09-28 short-comments sweep.)_
+
+## why the relationship and permission rules read the way they do (filed 2026-09-30, HB-0168 wave 3)
+
+_From the comments cut out of `shared/game/relationship.{h,cpp}`; the mechanics are in the section above._
+
+- **Rule 0 is checked FIRST, ahead of even the invulnerable keeper: that ordering is the rule.** A criminal viewer has
+  no friends; the 1999 client's `_iGetFOE` returns the foe verdict on its first line before it looks at the target.
+  The ordering is what produces the consequence: reddening only the vulnerable entities would leave the shopkeepers
+  friendly and a criminal would still be served. Only players carry a criminal count, so an AI viewer (always a
+  creature) never takes the branch and creature target acquisition is untouched.
+- **The same faction never fights**: without it the catch-all `enemy` faction makes hostile monsters attack each
+  other and a same-faction guard read as a foe.
+- **A criminal attacker swings at any creature with safe mode ON, deliberately.** Rule 0 makes everything read hostile
+  to them and `allowed` ignores the mode, matching the original where a criminal's plain click attacked anything the
+  client drew as a foe (`_iGetFOE(...) >= 0` gates the click). The keeper check still runs first, so no criminal can
+  damage an invulnerable NPC.
+- **Relationship and permission are two questions.** The relationship answers "what is this to me" (cursor frame,
+  nameplate colour, AI default); the permission answers "may I swing at it", and they do not line up: a friendly is
+  attackable with safe attack off, a traveler reads neutral yet may never be attacked.
+- **`needs_force` stays three-way after 4.58.** Safe attack mode replaced the ANSWER to one third of the verdict, not
+  the verdict: `needs_force` names exactly the targets whose fate the player's safe mode decides, and without it
+  there is no way to say "protectable" apart from "hostile" and "never". The NAME outlived the held Ctrl because
+  renaming it is a shared-header rename the client's cursor code also reads and the meaning is unchanged.
+- **The two player-vs-player gates are symmetric on purpose** (a one-way immunity makes the immune side a griefer with
+  impunity): a traveler neither attacks nor is attacked by another player (creatures still damage them: PvP immunity,
+  not invulnerability); a civilian neither deals nor takes damage against an ENEMY-faction player, and a criminal is
+  exempt (an open target is open to everyone). Server-tunable (`worldserver.json` `combat.pvp`), both default ON,
+  neither touches creature combat.
+- **The `rules` argument defaults to the shipped defaults** so the client, which cannot see the server's config, gets
+  the same verdict for its cursor. If an operator turns a gate off the cursor may be a shade conservative: it is an
+  affordance and the server's refusal stays the authority. A non-player pair keeps the plain relationship rule.

@@ -5,13 +5,8 @@
 namespace hb::shared::game
 {
 
-	// What an entity looks like, as plain byte values - the same fields travel the
-	// wire verbatim (no bit-packing; the original's appearance words packed nibbles
-	// and capped every category at 15, which we deliberately leave behind).
-	//
-	// Future expansion (deliberately not implemented yet): equipment slots holding
-	// item ids resolved through the item visual map, per-slot color indices, and
-	// status-driven draw flags (invisible, frozen, hasted).
+	// What an entity looks like, as plain byte values that travel the wire verbatim (no 1999 nibble packing and its
+	// 15-per-category cap).
 	struct appearance
 	{
 		std::uint8_t sex = 0;             // 0 male, 1 female

@@ -1,20 +1,14 @@
 #pragma once
 
+#include <cstddef>
 #include <string>
 #include <string_view>
 
 namespace hb::shared::game::localization
 {
 
-	// The unified localization table (world.db `localization`) is a flat key -> text store: every key is a
-	// dotted, fully-qualified name '<identifier>.<entity>.<field>' - the IDENTIFIER is the content kind (item,
-	// effect, ...), the ENTITY the row's raw internal name (dagger, heal, ...), the FIELD which text of it
-	// (name, description). Internal names are snake_case (no dots), so the key parses unambiguously. There is no
-	// separate field column/enum: a new text kind is just a new field token, and a new content kind a new
-	// namespace - neither needs a schema or code change. The wire already carries the raw entity names, so the
-	// client builds a key (identifier + name + field) and does ONE cache lookup; a missing key falls back to the
-	// raw internal name. Server-authored content: this is the authoring home + the future cache source, NEVER
-	// resolved server-side onto the wire. See .claude/design/decisions.md "Localization splits by ORIGIN".
+	// The unified localization table: flat keys '<identifier>.<entity>.<field>', built by the client from the raw
+	// internal names on the wire; never resolved server-side (.claude/design/decisions.md, localization by ORIGIN).
 
 	// content namespaces (the KIND a key names)
 	inline constexpr std::string_view ns_item = "item";
@@ -33,12 +27,15 @@ namespace hb::shared::game::localization
 	inline constexpr std::string_view field_label = "label"; // dialogue: a talk choice's button caption
 	inline constexpr std::string_view field_role = "role";   // creature: an NPC's title line (rides loc_creature)
 
+	// a key's three parts are joined by two dots
+	inline constexpr std::size_t key_separator_count = 2;
+
 	// Builds a localization key '<identifier>.<entity>.<field>'.
 	[[nodiscard]] inline std::string key(std::string_view identifier, std::string_view entity,
 	                                     std::string_view field)
 	{
 		std::string result;
-		result.reserve(identifier.size() + entity.size() + field.size() + 2);
+		result.reserve(identifier.size() + entity.size() + field.size() + key_separator_count);
 		result.append(identifier).append(1, '.').append(entity).append(1, '.').append(field);
 		return result;
 	}

@@ -25,13 +25,8 @@ namespace hb::shared::game
 
 	relationship compute_relationship(const combatant_identity& viewer, const combatant_identity& target)
 	{
-		// Rule 0: a CRIMINAL VIEWER has no friends. Checked FIRST, ahead of even the invulnerable keeper -
-		// that ordering is the rule, not an accident. The 1999 client's _iGetFOE
-		// (working/reference/original/Client/Game.cpp:22477) returns the foe verdict on its own first line, before it
-		// looks at the target at all, and the ordering is what produces the consequence: reddening only the
-		// vulnerable entities would leave the shop keepers friendly, and a criminal would still be served.
-		// Only players ever carry a criminal count, so an AI viewer (always a creature) can never take this
-		// branch - creature target acquisition is untouched.
+		// Rule 0: a CRIMINAL VIEWER has no friends, checked FIRST - ahead of the keeper, so shops refuse them too - as
+		// 1999's _iGetFOE did (Client/Game.cpp:22477). Only players carry a criminal count.
 		if (viewer.criminal_count > 0)
 		{
 			return relationship::enemy;
@@ -46,9 +41,7 @@ namespace hb::shared::game
 		// Rule 2: the target is a CREATURE (monster, wildlife, or a town guard).
 		if (!target.is_player)
 		{
-			// SAME faction never fight (two enemy monsters, two same-town guards, an aresden player + an aresden
-			// guard). This is what stops the catch-all 'enemy' faction from making hostile monsters attack each
-			// other (and a same-faction guard from reading as a foe).
+			// the SAME faction never fights, which stops the catch-all `enemy` faction's monsters attacking each other
 			if (viewer.team == target.team)
 			{
 				return relationship::friendly;
@@ -121,14 +114,8 @@ namespace hb::shared::game
 			return attack_permission::forbidden;
 		}
 
-		// NOT a player-vs-player pair. Creature combat is completely untouched by the PvP gates below: it
-		// keeps the plain relationship rule - a hostile target is swung at freely, anything else is
-		// protectable and needs safe attack mode off. NOTE this inherits compute_relationship's rule 0: a
-		// CRIMINAL attacker swings at any creature with safe mode ON, because everything reads hostile to
-		// them and `allowed` ignores the mode entirely. That is deliberate and
-		// matches the original, where a criminal's plain left-click attacked anything the client drew as a foe
-		// (working/reference/original/Client/Game.cpp:31823, 31886, 32172 all gate the click on `_iGetFOE(...) >= 0`).
-		// The keeper check above still runs first, so no criminal can damage an invulnerable NPC.
+		// NOT a player pair: creature combat keeps the plain relationship rule, untouched by the PvP gates. A criminal
+		// reads everything hostile (rule 0), as in 1999 (Client/Game.cpp:31823); the keeper check above still wins.
 		if (!attacker.is_player || !target.is_player)
 		{
 			return compute_relationship(attacker, target) == relationship::enemy

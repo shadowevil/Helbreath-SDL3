@@ -7,23 +7,8 @@
 namespace hb::shared::util
 {
 
-	// WALL-CLOCK TIME AS THE DATABASES AND THE WIRE CARRY IT (standards wave, user decision 2026-09-16).
-	//
-	// EVERY TIMESTAMP A DATABASE STORES IS WHOLE SECONDS SINCE THE UNIX EPOCH, UTC - accounts.created_at and
-	// last_login_at, characters.created_at, player_items.obtained_when and last_updated, buyback_history.sold_at,
-	// ground_items.dropped_at / despawn_at / owner_protect_until. Before this wave player.db and gamedata.db mixed
-	// seconds and milliseconds column by column, and nothing but a comment said which a column held.
-	//
-	// THE WIRE KEEPS MILLISECONDS where it always carried them (ground_item_appeared.owner_protect_until), so the
-	// one conversion between the two lives here as well, and nowhere else.
-	//
-	// THESE ARE std::chrono TIME POINTS, NOT BARE INTEGERS, on purpose. C++20 defines system_clock as Unix time,
-	// so a sys_seconds IS a Unix-seconds instant - and the compiler refuses to hand one to something that wants
-	// milliseconds, a duration, or a steady_clock reading. The bare std::int64_t only exists at the two edges:
-	// the database column (to_db / unix_seconds_from_db) and the wire field (to_wire_millis).
-	//
-	// MILLISECONDS SURVIVE IN MEMORY ONLY: an in-memory cooldown (client_session::effect_cooldown_until_ms) and
-	// the `now` a whole-second deadline is computed from. Nothing persisted is ever a unix_millis.
+	// WALL-CLOCK TIME (user decision, 2026-09-16): every stored timestamp is whole UTC Unix SECONDS, the wire keeps
+	// milliseconds where it had them, and std::chrono types keep the two apart; bare integers only at the edges.
 	using unix_seconds = std::chrono::sys_seconds;
 	using unix_millis = std::chrono::sys_time<std::chrono::milliseconds>;
 
@@ -40,11 +25,8 @@ namespace hb::shared::util
 		return std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
 	}
 
-	// WHEN A WINDOW CLOSES, as a deadline is stored: the window of `length` opened at `start`, CEILED to the
-	// whole second. A deadline therefore never closes a window EARLIER than the length it was given - a
-	// 15 000 ms owner window lasts between 15 and 16 seconds, never 14.x. The rounding is always against
-	// ending early, because an item that despawns or unlocks a moment before its configured time is a bug a
-	// player can see, and one that lingers under a second longer is not.
+	// WHEN A WINDOW CLOSES, CEILED to the whole second, so a deadline never ends a window early (a 15 000 ms window
+	// lasts 15-16 s, never 14.x).
 	[[nodiscard]] constexpr unix_seconds deadline_after(unix_millis start, std::chrono::milliseconds length)
 	{
 		return std::chrono::ceil<std::chrono::seconds>(start + length);

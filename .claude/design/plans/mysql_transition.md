@@ -1,6 +1,6 @@
 # SQLite -> MySQL 8.4 - plan
 
-**Status: IN FLIGHT (2026-09-29) - P1 (integer keys), P2 (vendoring, Schemata rc.7 + MySQL 8.4.8 client) and P3 (MySQL-ready models) are built; P4 waits on Schemata R10-R14, R16, R17, R19.** Greenlit by the user 2026-09-28 ("lets start the transition
+**Status: IN FLIGHT (2026-09-29) - all six phases are built (P1 integer keys, P2 vendoring, P3 MySQL-ready models, P4 the switch, P5 the workarounds deleted, P6 SQLite discarded 2026-09-30; the P6 gate's `load_measure` was not run, user hold). Sect. 11 is what the built layer does and why.** Greenlit by the user 2026-09-28 ("lets start the transition
 into MySQL", then "Actually just plan it"). Branch: `dev-06-database-tooling`. Sort by the code, not by this
 line (`.claude/docs/documentation_standards.md` sect. 7).
 
@@ -14,7 +14,8 @@ dated snapshot (`documentation_standards.md` sect. 9).
 
 Contents: 0 measured baseline - 1 goals - 2 schema mapping - 3 what gets deleted - 4 Schemata upgrade and
 upstream gaps - 5 the runner under MySQL - 6 config and environments - 7 test and verify - 8 phases -
-9 risks and open questions - 10 discrepancies found while planning
+9 risks and open questions - 10 discrepancies found while planning - 11 as built (what the
+db and schema code comments carried)
 
 ## 0. Measured baseline (2026-09-29)
 
@@ -694,3 +695,118 @@ hash for any code change, no measurable build-time cost, and no new moving part 
   recorded the live values, and the live world.db hashes equal to the tracked 0002 seed (sect. 0).
 - `bin/server/loginserver.json` has no `gamedata` key; the login server falls back to its compiled default
   `data/gamedata.db`. It works only because both defaults agree. The P4 config block removes the fallback.
+
+## 11. As built: what the db and schema code comments carried (filed 2026-09-30, HB-0168 wave 3)
+
+Sect. 2-6 are the plan; this is what the built layer does and why, recovered from the comments cut out of
+`src/schema/**` and `src/shared/db/**`. The pipeline order, the data-migration headers and the `schema_migrations`
+table are `.claude/docs/versioning/database_versioning.md`; the binding schema standards are
+`.claude/agents/sql.md` "Binding rules". Neither is repeated here.
+
+### 11.1 The models (`src/schema/models/`)
+
+- **Generated ONCE from the live dev databases, not from the 139 legacy .sql files**: a chain of ALTERs replayed from
+  scratch does not always land on the same bytes the running server has. From then on the model is the source of
+  truth and is edited by hand; the .sql files stay as history and are never replayed.
+- **A column's type is also read back through the model.** `database::select_rows` reads each cell with
+  `schemata::read_column`, which takes the type the MODEL declares, so a column missing from the model cannot be
+  read correctly - deliberate pressure, since the model is meant to BE the schema. A column the live schema has and
+  the model does not is read as TEXT on purpose: a wrong int64 guess hands back a silent 0 a caller may write
+  straight back, where text makes the strict readers throw at the first row; the warning names what to add.
+- **`gamedata` ships schema only, no seed.** Every row is produced by a running world (creature instances, the sky,
+  the clock, items on the ground, buy-back); a fresh gamedata is empty and the world respawns it from its spawn
+  definitions. `player` is never seeded either: a data migration that touches it is a backfill. Only `world` is
+  content, and its seed is the data migration.
+- **Standards 1-3 are enforced, 4-5 are held by review.** `validate()` refuses no primary key and a nullable PK
+  column; `table_builder::take` refuses a nullable `unique()`/`unique_index` column and a foreign-key column that
+  leads no index, and runs once the table is complete so declaration order cannot dodge it. Flags carrying
+  `IN (0, 1)` and timestamps in Unix seconds are about what a column MEANS, which no builder can see. Why an FK
+  column must lead an index: without one every DELETE or key change on the PARENT scans the whole child table -
+  quadratic the day somebody deletes a parent's rows in bulk, and invisible until then. The check is on the leading
+  column only; InnoDB wants all the key's columns as a prefix and creates one itself, named after the key, when no
+  declared index has them.
+- **Identity (`rowid()`) only on a LONE integer primary key**: never composite, never TEXT - the engine generates
+  neither, and claiming it would make the differ see drift for ever. A key always written explicitly is `key()`
+  alone (sect. 2.3, ER 3818).
+- **CHECKs.** The model holds every CHECK; a rule added in SQL alone is not part of the schema. An expression is
+  compared on normalised tokens, so spacing, quoting and keyword case need not match the stored text. Since rc.4 a
+  CHECK is split at its top-level AND on both sides, so an AND-joined model expression equals the same rule stored as
+  two CHECKs and the reverse (measured both ways: no drift, 0 applied). BETWEEN, OR and NOT are NOT split:
+  `x BETWEEN 0 AND 10` against `x >= 0 AND x <= 10` is a destructive rebuild in both directions, so a rule stored in
+  such a shape is declared in that same shape. `flag()` spells `IN (0, 1)` once so no table writes `IN (1, 0)` or
+  `BETWEEN 0 AND 1`. A `table_check`'s name is written into a database the model builds and takes no part in matching
+  (Schemata recognises the rule by expression). `defaults()` is raw SQL for a FRESH build only: Schemata never diffs a
+  default, since engines rewrite them on the way in.
+- **Foreign keys.** ON UPDATE is NO ACTION everywhere (not a parameter). On MySQL the key's NAME is part of the key:
+  Schemata finds a live key by name, so a rename is a destructive drop + add until R36 makes it a rename (R36 shipped
+  in rc.12; we still run rc.11). The builder names a key `FK_<table>_<ref>_<every column>`, the name every live key
+  carries; Schemata's own form (rc.7, `FK_<table>_<ref>_<first column>`) differs only on the three composite keys,
+  and adopting it waits for R36 (P5 audit A1). A name past 64 characters is shortened by
+  `schemata::generated_identifier()` to 55 characters, `_` and eight hex digits of the whole name's hash, so two long
+  names sharing a start still differ; a composite key is the likeliest to pass 64.
+  - `references_composite` is a different NAME, not an overload of `references`: both would take four arguments that
+    convert from a braced list or a literal, and MSVC refuses `references({"a", "b"}, ...)` as ambiguous (C2668).
+  - A composite key to `characters(id, account_id)` needs the parent to hold a unique key over exactly those columns
+    (`unique_index`) or MySQL refuses to create it. MATCH SIMPLE: a child row with NULL in ANY column is not checked
+    at all, which is what lets `player_items` keep account storage as `character_id` NULL.
+  - A cross-schema key names the referenced schema by ALIAS, the referenced kind's `database_key` ("world" or
+    "player"), never a physical name, so the model fingerprints the same in the live `hb_*` schemas and in every
+    `hb_verify_*` run. The referenced columns must be the other table's primary key or a unique index over exactly
+    them; `ensure.cpp` binds the other model, so that is checked before the server is asked.
+  - A composite UNIQUE matches an existing constraint over the same columns IN THE SAME ORDER; one the model builds
+    is named in Schemata's `UX_<table>_<column>...` form.
+- **Unset is NULL, retired sentinels included**: `characters.cur_hp/cur_mp/cur_sp` NULL = "not stored yet" (a
+  character never saved enters at full, derived from its stats; was -1); `status_effects.display_id` NULL = no
+  display look (was `''`; its `display_id IS NULL OR display_id <> ''` CHECK waits for R37).
+- **World's CHECKs are authoring guards** the seed must satisfy: a lowercase-only key, a 0/1 flag, a non-negative
+  count, a reference that belongs to one kind of row. The legacy chain's CHECKs (spell-era migrations, 0055 onward)
+  all survived into the model, joined by the 2026-09-16 standards' `IN (0, 1)` on every unguarded flag and the kind
+  guards on `npc_offerings` and `spell_outcomes`; none floors an identity column (ER 3818). `spell_outcomes`
+  references belong to the kinds that read them, one direction only ("NULL on every other kind", as
+  `npc_offerings`): `item_id` to create_item (8), `status_effect_id` to apply_status / remove_status (6 / 7),
+  `creature_id` to summon (9), `field_outcome_set_id` to place_field (12).
+
+### 11.2 The connection and the facade (`src/shared/db/`)
+
+- **A session defaults to `information_schema`**: read-only and there before any schema of ours, so every statement
+  names its schema and an unqualified one fails loudly instead of writing somewhere. It is also why a kept prepared
+  statement can never run against the wrong schema.
+- **The statement cache is bounded** because `max_prepared_stmt_count` (16382 by default) is shared by every
+  connection to the server: a few connections per process at this bound stay far inside it, and a shape past it is
+  simply prepared again (R27, rc.11: 256 statements, 300 s idle).
+- **The schema name is `[a-z0-9_]` only** because `lower_case_table_names = 1` folds a schema name, so a capital would
+  be stored as something other than what the config says. TEST and PROD refuse `root` and missing credentials in the
+  facade as well as in the config parser (defence in depth).
+- **Failure keeps the old contract.** Schemata reports failure by throwing; every `database` method catches at that
+  boundary and keeps the `bool` / `-1` / empty contract the call sites were written against. `last_failure()` says
+  WHY, set by every call that fails and cleared by the next call on that connection (db_off_tick C5). The
+  transaction's fate is Schemata's own verdict (`transaction_loss`), never guessed here; a deadlock (1213) is told
+  apart by its native code because Schemata raises it as a plain `query_error`; "refused before sending" (inside a
+  transaction the server already ended, or a misuse) is the transaction's recorded loss. A guard's destructor has no
+  caller to hand a bool to: a lost connection is reopened by the next call, what already failed (a commit in doubt)
+  stays the recorded failure, and the destructor's is recorded only when nothing else was.
+- **One transaction guard per connection, spanning all three schemas** (player + gamedata in one transaction, C7). A
+  second guard on any view of the same connection is a nested begin, refused and logged; another connection's guard
+  is independent; destruction without `commit()` rolls back. **A BEGIN that failed refuses the rest**: until the guard
+  goes every call on its connection returns -1 / empty with "the transaction never began: ...", never autocommit,
+  where the guard could not roll it back; `commit()` is then false.
+- **Call sites never write SQL.** Every statement is built in `database` with bound parameters; names come from code,
+  never user input, and are quoted anyway, so a field map is not an injection surface. A view is one schema on one
+  thread's connection and is constructed only by `connection::attach` (hb_schema calls it once the schema is ready).
+- **Reads.** `select_rows` returns rows ORDERED BY the model table's primary key in declaration order (MySQL
+  guarantees no order without one); with a column list, column i of the set IS `columns[i]`, with an empty list
+  (SELECT *) resolve each column by name once before the loop; empty on none or on failure - the log says which, and
+  call sites do not branch on it. `insert` returns the generated id ONLY for an AUTO_INCREMENT key: after an insert
+  that writes its key, or into a table without one, the value is unspecified - test only for -1. `max(column)` is 0
+  for an empty table (every key it serves starts at 1) and -1 on failure; it serves a server that numbers new rows
+  from MAX + 1 at boot (db_off_tick Q5, one writer per table).
+- **Content is read tolerant, character data strict** (`cell_readers.h`): CONTENT (the hb_world loaders, `cache_service`)
+  reads a missing column or a NULL as the type's zero; the player and runtime paths use `row_view`'s strict readers,
+  which throw where a tolerant one would hand back a zero that becomes a stat written straight back to `hb_player` on
+  the next save. Pick the side by what the table holds and do not convert a call site without saying why.
+  Whether the split is right is still open (`plans/cleanup_backlog.md` 2b).
+- **`hb_schema` owns shape, the facade owns rows.** The DEV destructive opt-in's copy is backup policy, not schema
+  management: raw SQL, and only there (`ensure.cpp`, C2 Q5). `attach_ensured` is the second connection's entry (the
+  world server's persistence worker): it attaches world, player and gamedata WITHOUT ensuring or migrating, after
+  read-only checks that each exists, is stamped for this channel and records this build's model fingerprint - nothing
+  is created, migrated or written.

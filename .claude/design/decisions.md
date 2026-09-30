@@ -202,6 +202,10 @@ Status words: **SETTLED** = decided, not necessarily coded. **BUILT** = in the g
 - **spell catalog loader** - BUILT - what the boot validator tolerates, repairs, clamps or drops, the
   damage-type forest gating, and spell column notes; read before editing the spell load/validate path or
   adding a column. -> [`decisions/spell-catalog-loader.md`](decisions/spell-catalog-loader.md)
+- **the wire protocol** - BUILT 2026-09-30 - what `protocol.h`'s ids, cache rows and codes mean: dead and
+  inter-server ids, stable-code policy, the cache-blob widening rule, the spell tooltip bands, the status illusion
+  flags, the cast refusal codes; read before changing `protocol.h`, a cache row or a `notice_code`.
+  -> [`decisions/wire-protocol.md`](decisions/wire-protocol.md)
 - **the UI palette** - BUILT - why each `ui_colors.h` ink is its colour: chat channels and faction red,
   the scrollbars and the pill's states, the measured violet for Magic, the disabled-spell mix, the countdown veil.
   -> [`decisions/ui-palette.md`](decisions/ui-palette.md)

@@ -112,7 +112,7 @@ refuses and the spell book greys.
   elements under the second. The parent is the only column with any mechanism behind it - 0111 stores a DECLARED
   aspect, not a closure, so duplicating the parent relation into every spell row cannot drift from it. The
   closure is computed once at load (a hit's set never walks a parent on the damage path) and is depth-bounded at
-  `max_aspect_parent_depth`, since SQLite cannot express "no cycles" on `parent_id`; a dangling parent stops the
+  `max_aspect_parent_depth`, since a CHECK cannot express "no cycles" on `parent_id`; a dangling parent stops the
   walk. `cache_service` uses the same closure, so the catalog and the client cache cannot disagree on a spell's
   displayed element.
 - **The forest is trusted only if it IS the 4.73b forest** - gated on data (does `aspects` hold the hidden
@@ -133,6 +133,59 @@ refuses and the spell book greys.
   client gates its damage number on that value, so re-pointing it in SQL would have been a client change shipped
   from the wrong side. Every `spell_hit`, field and cache row follow it; `spells.element` is consulted only when
   the damage model is not seeded.
+
+- **What `damage.h` carried (filed 2026-09-30).** The model is `plans/spells.md` 4.73b; these are the code-level reasons
+  that header held and the comments cut from it no longer do.
+  - **Codes are stable and never reissued**: they are stored in `hb_world` (`aspects.id`, `spell_aspects`,
+    `status_effect_damage_modifiers.damage_type`) and 1-4 ride the wire as `damage_element`. A new type takes the next
+    free number, 20, and is APPENDED. There is deliberately no upper-bound CHECK on the column, so a ceiling in the enum
+    would turn every new type into a schema change; the seed is the authority for the numbers (an enum that disagreed
+    would be a database read through the wrong names, which is why the seeded self-test asks the forest for each code BY
+    NAME). Codes 7-17 are never reissued either (16 `stone` and 17 `force` were reserved by 4.63 and never declared).
+    The retired eight stay declared as `retired_*` (0112 deletes their rows, but 0111 persisted them and old logs name
+    them; the prefix also freed `ice` for code 4). Nothing produces them and nothing may key on them; a boot warning names
+    a modifier row that does.
+  - **Codes are never displayed raw**: the client turns one into a label through `damage.type.*` in lang.json, like item
+    types and factions - except `elemental`, which has no label because nothing shows it. The four displayed codes are
+    shared with `damage_element` and pinned by a `static_assert`, since at runtime both sides would still be valid enum
+    values if they drifted.
+  - **A hit's set is a fixed-capacity inline set** (`aspect_set`, 8 entries) so it is built on the damage path without an
+    allocation and copied into a snapshot (a pending cast, a placed field) by assignment. NOT a bitmask: that would cap
+    the type code space, which the no-CHECK rule keeps open, to save an AND a two-entry scan already wins. The capacity
+    bounds the HIT, not the vocabulary; every set built today has two entries. Order is insertion order and means
+    nothing (membership is the only question), so `same_members` is the only honest equality. `add` is idempotent and
+    returns false only when the set was FULL and the type dropped, which a loader must say aloud (a silently truncated
+    set is a protection that stops working for no visible reason); `add_all` is the union, and is the double-dip guard as
+    a set operation (several declared elements accumulate their closures without counting `elemental` twice).
+  - **The parent walk is bounded by shape** (`max_aspect_parent_depth`, 4): not a tunable and not in `combat_config`,
+    because its only job is to stop a loop a CHECK cannot prevent (MySQL cannot express "no cycles" on `parent_id`), so
+    one bad row cannot hang the boot. Growth is loud: boot names, by type, any chain that reaches it. It stays under the
+    set capacity so one declared type's chain cannot fill a hit's set by itself and silently drop a second element. `add`
+    de-duplicates, so a cycle adds nothing after its first lap; a chain deeper than the bound loses only the ancestors past
+    it; a code missing from the forest still carries ITSELF and has no ancestors (`parent_of` is empty for an unknown
+    code, 0 for a root; NULL `parent_id` reads 0). One template walk serves the catalog and the cache projection.
+  - **`is_elemental_pass` has three terms and the third is not redundant**: `elemental` proves the closure went through
+    the group, no `physical` is the one-direction rule, and one of the five elements is what stops a row declaring the
+    hidden group by itself ({elemental} alone would pass the first two, match Magic Protection, and display as nothing a
+    player could name). A future sub-element under `fire` still passes, because its closure carries `fire`.
+  - **Three things carry exactly {magic, elemental}** - the judgement "this is Magic, the default element": a spell that
+    declares no element; every spell on a world below 0112, where the forest is not read (an 0111 database keys the ward
+    on `magic`, a 0112 one on `elemental`, and this set carries both, so the fallback cannot unprotect anybody); and a
+    PERIODIC STATUS TICK, which has no type of its own (`status_effects` has no type column, so a poison tick is still
+    halved by Magic Protection). When a status gains a type, only the value handed to that line moves. A melee swing
+    carries the SET {melee, physical}, never a bare `melee`: Berserk's row is on `physical`, so a bare `melee` would match
+    no row and the swing would silently stop doubling; there is no one-type form of either walk. Both are code constants
+    because the fallback must exist precisely when the data does not.
+  - **A spell declaring several elements displays its LOWEST code**: arbitrary, and said to be (nothing seeds two, a
+    display value has room for one, and boot warns about a spell whose display is lossy). Magic loses to any other
+    element, because Magic is what a spell is when it names no other.
+  - **Where a spell's set is read** (computed ONCE at boot into `spell_definition::aspects`, every declared element plus
+    its ancestors, with no floor): the beat resolver's damage arithmetic and its status-rider gate, and the ground field
+    tick's two equivalents - a field holds a SNAPSHOT of the set it was placed with.
+  - **Still unreached** (per the header, 2026-09-10, re-checked against `spell_service.cpp`): `arrow` is produced by
+    nothing (no ranged path; Arrow Protection's 50% is authored and catches nothing); `melee` is produced and keyed on by
+    nothing yet (carrying it makes a future melee-only rule one seed row); a SECOND HIT (an enchanted weapon's {fire,
+    elemental} after its {melee, physical}) is not built; retired codes are produced by nothing.
 
 ## column notes that are not obvious from the name
 

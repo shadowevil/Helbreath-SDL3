@@ -762,6 +762,13 @@ Inbound `0x00BB-0x00BF` + `0x00C6`, outbound `0x00C3-0x00C5`; the spec is `plans
   keeps reading the server's list), so a previewed Invisibility can be looked at over a real Berserk - the pairing
   4.76 is about - and it leaves the way a real status does because the fade's held colour carries the ebb.
 
+**The four numbers the packet means** (filed 2026-09-30, from `shared/game/day_cycle.h`): the day-night clock's
+parameterization is shared by the server that paces it and the client that renders it, because these four numbers
+define what the `world_clock` packet MEANS. They were once declared twice (the sky service's and the light source's
+own day start / end / span), agreeing only by authorship. Now that the client advances the clock LOCALLY between
+pushes, pacing each phase against these boundaries, a boundary moved on one side only would make the client DRIFT
+against the server instead of merely looking different.
+
 ## death, revive and combat sound (client, filed 2026-09-29)
 
 - **Dying breaks off a wind-up inline, not through `end_local_wind_up()`**, which settles the caster to a STAND pose

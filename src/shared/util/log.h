@@ -10,14 +10,8 @@
 namespace hb
 {
 
-	// Central logger - the only sanctioned output channel (.claude/docs/coding_standards.md, Logging).
-	// Writes to the console (when one is present) and to <application>.log in the working
-	// directory. Unhandled crashes are captured to runtime_error.log in the working directory,
-	// via report_crash() and an installed std::terminate handler.
-	//
-	// Call style mirrors std::format directly:
-	//   log::info("loaded {} sprites from {}", count, name);
-	//   log::error("connection lost: {}", reason);
+	// Central logger, the only sanctioned output channel: the console plus <application>.log, with crashes captured
+	// to runtime_error.log. Call it like std::format - log::info("loaded {} sprites", count).
 	class log
 	{
 	public:
@@ -32,11 +26,8 @@ namespace hb
 		log(const log&) = delete;
 		log& operator=(const log&) = delete;
 
-		// Opens <application_name>.log in the working directory (truncated each run) and
-		// installs the terminate handler. Call first thing in main(); logging before this
-		// still works but reaches the console only. built_component names which release a crash
-		// report should quote - the components are versioned separately
-		// (.claude/docs/versioning/release_versioning.md).
+		// Opens <application_name>.log (truncated each run) and installs the terminate handler; call it first in main().
+		// built_component names the release a crash report quotes (.claude/docs/versioning/release_versioning.md).
 		static void initialize(std::string_view application_name, shared::component built_component);
 
 		template <typename... Args>
@@ -67,27 +58,12 @@ namespace hb
 		// Called by entry-point catch blocks and the terminate handler.
 		static void report_crash(std::string_view what);
 
-		// A log observer: called for every line that passes the level filter, so something can carry
-		// log output somewhere else. The client's agent bridge registers one to fold warnings and
-		// errors into its event journal (.claude/design/plans/completed/agent_bridge_streaming.md); nothing else
-		// observes today. A raw pointer pair rather than std::function so an unset observer costs one
-		// null test and the header stays free of <functional>.
-		//
-		// Two properties an observer must be written against:
-		//  - it runs with the logger's own lock RELEASED, so observing does not deadlock the logger,
-		//    but an observer that logs a level it observes still recurses forever - do not log from it;
-		//  - it may be called from ANY thread, because any thread may log. A single-threaded consumer
-		//    (the bridge journal is main-thread) must stage the line under its own lock and drain it
-		//    where it belongs.
+		// A log observer, called for every line that passes the level filter (the client bridge journal uses it). It
+		// runs with the lock RELEASED and on ANY thread: never log from it, and stage lines under your own lock.
 		using observer_fn = void (*)(void* context, level entry_level, std::string_view message);
 
-		// Installs (or with a null observer, removes) the observer. One at a time: a second call
-		// replaces the first, so a consumer that installs one owns the slot.
-		//
-		// Removal is not a barrier: because the observer is invoked with the lock released, a call
-		// already in flight on another thread can still land just after set_observer(nullptr, ...)
-		// returns. An observer whose context has a shorter life than the process must therefore
-		// outlive its own deregistration - clear the observer, then keep the context alive.
+		// Installs (or with null, removes) the one observer. Removal is not a barrier - a call in flight may land after
+		// it - so an observer's context must outlive its deregistration.
 		static void set_observer(observer_fn observer, void* context);
 
 	private:

@@ -61,6 +61,19 @@ FIXED one at the user's direction - refuse to let any OTHER traffic push the dea
 socket trickling a byte every 19s stayed open forever under the idle-reset version, which is exactly
 the gap this fix exists to close.
 
+**The two deadlines are different timers, and the login one has the same shape** (filed 2026-09-30, from
+`shared/net/timing.h`). The preload reservation timeout covers the gap BEFORE the world socket exists: a slow client
+tearing down its login connection and opening a fresh world one, possibly across the internet, after which the world
+tick sweeps the expired reservation. The pre-entry deadline starts when `accept()` hands back the socket, so that gap
+is already closed and the ticket claimed (single-use); what it catches is what a reservation cannot see at all: a
+connection that opens and sends nothing (a scan, a stalled client, one abandoned before `world_enter_request`). It is
+FIXED FROM ACCEPT and only the RECEIPT of a `world_enter_request` stops the clock (`pre_entry_timed_out`), whether or
+not the request then succeeds (`handle_world_enter` decides that separately). Nothing legitimate needs it to make
+room: the client queues `cache_sync_request` and `world_enter_request` back to back as soon as the connect settles,
+so cache sync never delays the REQUEST's arrival. The login server's first-request deadline is the same
+fixed-from-accept shape for the same reason; a real client opens one connection per request and sends it the moment
+the connect settles, so none is close to it.
+
 ### self-test: safe attack mode self-skip, user-reported Cancellation bug (`src/server/app.cpp`)
 
 SAFE ATTACK MODE'S SELF-SKIP, which shipped testing the wrong question. It asked whether the SPELL

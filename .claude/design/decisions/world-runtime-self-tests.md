@@ -38,6 +38,14 @@ added and nothing noticed. **A test that stops being registered fails silently, 
 catching it means reading this file and `app.cpp`'s `run_self_test`, not trusting a number in a comment. Coverage
 is therefore stated by area, never as a total.
 
+**The reporter and its two prefixes are a contract** (filed 2026-09-30, from `shared/util/self_test.h`). One shared
+reporter serves every `--self-test` body in the tree (the pure-rule tests, the spell outcome validator, the cache row
+projection, the world server's own spawn and reservation test); each used to open with its own copy of the same
+eleven-line lambda, 26 identical copies across four files, so the one thing they all agreed on had 26 places to
+disagree from. The strings `self-test ok:` and `self-test FAIL:` are not a log style: `world_self_test_verify.ps1`
+greps the server log for them and counts, so changing either silently changes what that script measures, and a test
+that stops printing is indistinguishable from one that never ran.
+
 ## why these tests are pure
 
 The recurring justification is that the failure is invisible in play, so a self-test is the only thing that

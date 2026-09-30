@@ -17,6 +17,7 @@
 
 namespace hb::shared::schema
 {
+	// The file-local helpers of a free-function file: no class to hold them.
 	namespace
 	{
 		constexpr std::string_view db_subdir = "db";
@@ -30,24 +31,6 @@ namespace hb::shared::schema
 		constexpr int world_baseline = 118;
 		constexpr int gamedata_baseline = 8;
 		constexpr int player_baseline = 13;
-
-		// What a migration's leading comment block declares.
-		struct migration_header
-		{
-			std::string release_version{unspecified_release};
-			bool baseline = false;
-			bool before_schema = false;
-			// A phase line naming anything but before_schema - refused, never guessed.
-			std::string bad_phase;
-		};
-
-		struct migration_file
-		{
-			std::string id;          // the file stem, e.g. "0004_seed_world_content" - schemata's id
-			std::string description; // the text after the NNNN_ prefix
-			std::filesystem::path path;
-			migration_header header;
-		};
 
 		std::string_view trim(std::string_view text)
 		{
@@ -151,9 +134,8 @@ namespace hb::shared::schema
 			return true;
 		}
 
-		// Reads and splits one migration file for schemata - called by schemata only when the migration
-		// has to run. The bytes must still be the ones hashed at boot: a file changed in between is refused
-		// rather than run as something the history does not describe.
+		// Reads and splits one migration file, called by schemata only when it has to run; refuses bytes that changed
+		// since they were hashed at boot.
 		std::vector<std::string> load_statements(const std::filesystem::path& path, const std::string& expected)
 		{
 			std::string content;

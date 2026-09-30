@@ -25,6 +25,7 @@
 
 namespace hb::shared::schema
 {
+	// The file-local steps of a free-function file: no class to hold them.
 	namespace
 	{
 		using hb::shared::db::schema_kind;
@@ -200,9 +201,8 @@ namespace hb::shared::schema
 			}
 		}
 
-		// The DEV opt-in's copy of a schema before a destructive change: every base table, rows and all,
-		// into <name>__pd_<stamp>. CREATE TABLE ... LIKE carries no foreign keys, so the copy's tables fill
-		// in any order. Backup policy, not schema management: raw SQL, and only here (C2 Q5). Throws.
+		// The DEV opt-in's copy of a schema before a destructive change: <name>__pd_<stamp>, every base table with its
+		// rows. Raw SQL on purpose: backup policy, not schema management (C2 Q5). Throws.
 		std::string copy_before_destructive(schemata::driver::Connection& native, const std::string& schema)
 		{
 			const auto now = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
@@ -287,10 +287,8 @@ namespace hb::shared::schema
 				log::warning("{}: schema default collation changed to {}", name, schema_collation);
 			}
 
-			// 2. the stamp, BEFORE any write or migrate. The names are the same in every channel, so the stamp
-			// is the only thing that keeps a build off another channel's schema: a mismatch is refused, and so
-			// is a schema with tables and no stamp - it is never adopted. An EMPTY schema holds nothing to
-			// adopt, and is built as if it had just been created.
+			// 2. the stamp, BEFORE any write: names are the same in every channel, so only the stamp keeps a build off
+			// another channel's schema. A mismatch, or tables with no stamp, is refused; an empty schema is built as new.
 			bool fresh = database.created;
 			if (!fresh)
 			{

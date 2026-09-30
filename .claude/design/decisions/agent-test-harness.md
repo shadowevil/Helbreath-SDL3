@@ -126,3 +126,15 @@ _Moved from `screen.h` comments. All Debug/testing builds only (`DEF_CLAUDE_TEST
   listed per sheet, the rest are still counted (a wholesale re-authored sheet would otherwise hand the bridge a reply thousands of
   rows long). The report is built in `pivot_reload` so the watcher and the bridge command describe a reload identically.
 
+
+## log observer constraints (filed 2026-09-30, HB-0168 wave 3)
+
+_From `shared/util/log.h`, the hook the bridge folds warnings and errors into its journal through._
+
+- **An observer runs with the logger's own lock RELEASED**, so observing cannot deadlock the logger, but one that logs
+  a level it observes still recurses forever: never log from it. It may be called from ANY thread, because any thread
+  may log; a single-threaded consumer (the bridge journal is main-thread) stages the line under its own lock and
+  drains it where it belongs.
+- **Removal is not a barrier.** The observer is invoked with the lock released, so a call already in flight on another
+  thread can land just after `set_observer(nullptr, ...)` returns: an observer whose context has a shorter life than
+  the process must outlive its own deregistration (clear the observer, then keep the context alive).

@@ -234,3 +234,10 @@ localized string on the wire). So the raw VALUES ride the wire and the client co
 it is server-authored content, resolved through the client's content cache or shown raw.
 
 - **`clamp_ground_windows` pulls a resumed item's deadlines back to no later than "now plus the configured window" (server batch G4, 2026-09-28).** A config that shrank a window, or a system clock that moved backwards while the server was down, cannot leave an item unpickable or undespawnable for longer than one fresh drop would be; deadlines already inside the window are left exactly as stored. `ground_item_windows` (dropped_at floors, both deadlines ceil, `owned` false yields no protect deadline) and the clamp are pure and static so `self_test_ground_item_windows` drives them (`world-runtime-self-tests.md`).
+
+## repair cost (filed 2026-09-30, HB-0168 wave 3)
+
+The gold to fully restore an item is `ceil(missing / max * sell_price * repair_rate)` (`shared/game/shop.h`), and 0
+when the item is indestructible, already whole or worthless. A `sell_price <= 0` repairs for nothing, which the server
+REFUSES, so a valueless item simply cannot be repaired instead of being repaired for free. Fully broken therefore
+costs about half the sell value at the default rate.

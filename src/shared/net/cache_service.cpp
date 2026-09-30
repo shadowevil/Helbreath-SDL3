@@ -40,16 +40,14 @@ namespace hb::shared::net
 		// a sweep's read time is logged in milliseconds
 		inline constexpr double milliseconds_per_second = 1000.0;
 
-		// resource ids >= 10 are the per-locale localization slices (structure resources are 1..9); mirrors the
-		// numbering in the cache_resource enum (protocol.h).
+		// resource ids from first_localized_cache_resource on are the per-locale localization slices (protocol.h)
 		[[nodiscard]] constexpr bool is_localized(cache_resource resource)
 		{
-			return static_cast<std::uint16_t>(resource) >= 10;
+			return static_cast<std::uint16_t>(resource) >= first_localized_cache_resource;
 		}
 
-		// the localization key NAMESPACE a loc_* resource serves (the '<identifier>' segment of its keys). Mirrors
-		// the namespaces authored in the unified localization table (shared/game/localization.h). Empty for a
-		// non-localized resource.
+		// the localization key NAMESPACE a loc_* resource serves (the segment before its keys' first '.'); empty for a
+		// non-localized resource
 		[[nodiscard]] std::string_view namespace_of(cache_resource resource)
 		{
 			switch (resource)
@@ -101,10 +99,8 @@ namespace hb::shared::net
 			return grouped;
 		}
 
-		// the creation archetype presets (code + seven stats), validated against the creation rules and sorted by
-		// name for a stable hash. This is the former login-server loader, moved here so the presets now travel the
-		// cache instead of a bespoke login-response field. A malformed row is logged + skipped so a bad edit cannot
-		// ship a broken preset; the name rides raw (localization is the loc_archetype resource's job).
+		// the creation archetype presets, validated against the creation rules and sorted by name for a stable hash; a
+		// malformed row is logged and skipped. The name rides raw.
 		[[nodiscard]] std::vector<archetype_preset> load_archetype_presets(cache_catalog_reader& world)
 		{
 			constexpr int base = character_stat_base;
@@ -139,9 +135,7 @@ namespace hb::shared::net
 				}
 				presets.push_back(std::move(preset));
 			}
-			// sort by name BEFORE applying the cap, so the surviving subset (and thus the hash) is deterministic no
-			// matter what order MySQL returned the rows in - a truncate-before-sort would pick a scan-order-dependent
-			// subset and hash differently across runs/machines for identical data.
+			// sort by name BEFORE the cap, so the surviving subset (and its hash) does not depend on MySQL's row order
 			std::sort(presets.begin(), presets.end(),
 			          [](const archetype_preset& a, const archetype_preset& b) { return a.name < b.name; });
 			if (presets.size() > max_archetype_presets)
@@ -151,9 +145,8 @@ namespace hb::shared::net
 			return presets;
 		}
 
-		// the item DEFINITIONS the client cache carries (display + enum codes + effect), with each item's effect
-		// internal name baked in from item_effects so the client resolves the effect line without a second table.
-		// Sorted by id for a stable hash. Server-authority columns (max_usage, is_equippable) are not projected.
+		// the item DEFINITIONS the cache carries, each with its effect's internal name baked in; sorted by id.
+		// Server-authority columns are not projected.
 		[[nodiscard]] std::vector<item_cache_row> load_items(cache_catalog_reader& world)
 		{
 			using effect_columns = item_effect_columns;
@@ -227,10 +220,8 @@ namespace hb::shared::net
 			return rows;
 		}
 
-		// the NPC dialogue structure the client cache carries (offerings + greetings + talk nodes + choices, one
-		// consistent snapshot). Every list is sorted by id so the blob bytes - and thus the hash - are stable
-		// across runs and machines. Display text is NOT here (it is the loc_dialogue slice); internal_name rides
-		// so the client can build the 'dialogue.*' localization keys.
+		// the NPC dialogue structure (offerings, greetings, talk nodes, choices) as one snapshot, each list sorted by id
+		// for a stable hash; the display text is the loc_dialogue slice
 		[[nodiscard]] npc_dialogue_cache load_npc_dialogue(cache_catalog_reader& world)
 		{
 			npc_dialogue_cache data;
@@ -241,10 +232,8 @@ namespace hb::shared::net
 				row.id = static_cast<std::uint32_t>(cell_int(record, offering::id));
 				row.creature_id = static_cast<std::uint16_t>(cell_int(record, offering::creature_id));
 				row.kind = static_cast<std::uint8_t>(cell_int(record, offering::kind));
-				// THE WIRE'S ref_id IS THE ONE TYPED KEY THAT MATCHES `kind` (world.db split the single ref_id
-				// column into talk_node_id / shop_id / spell_shop_id, standards wave 2026-09-16). Copying only
-				// the matching column keeps the blob - and therefore the cache hash - byte-identical to what the
-				// old column produced.
+				// the wire's ref_id is the one typed key matching `kind`, which keeps the blob byte-identical to the old single
+				// ref_id column
 				std::optional<hb::shared::db::column_index> column;
 				switch (static_cast<hb::shared::game::offering_kind>(row.kind))
 				{
@@ -304,37 +293,20 @@ namespace hb::shared::net
 			return data;
 		}
 
-		// the widest status duration spell_cache_row::tooltip_status_ms and tooltip_field_status_ms can carry (both are
-		// u16). An authored duration above it is clamped rather than wrapped: a tooltip promising 65 s instead of 66 s
-		// is a small lie, one promising 0.5 s is a different spell.
+		// the widest duration the u16 tooltip status fields carry; a longer one is clamped, never wrapped
 		inline constexpr std::int32_t tooltip_status_ms_max = 0xffff;
 
-		// WHAT ONE OUTCOME SET LETS A TOOLTIP QUOTE. Factored out of the loader below - with the walk that fills
-		// it - so both can be driven with SYNTHETIC records and no database at all; that seam is what
-		// cache_service::self_test_spell_tooltip_projection pins.
+		// WHAT ONE OUTCOME SET LETS A TOOLTIP QUOTE, kept apart from the loader so self_test_spell_tooltip_projection
+		// can drive it with synthetic records
 		struct spell_tooltip_numbers
 		{
-			// THE SPELL'S HEADLINE BAND, and it is a MAGNITUDE rather than a damage - see spell_cache_row's contract
-			// block for the precedence rule. AS AUTHORED, which is the whole of spells.md 4.74: nothing here is scaled
-			// and the bonus stays in its own field, because the client computes each reader's own numbers from these
-			// inputs with the function the server rolls with. Folding the bonus in first - which this used to do - puts
-			// the formula's terms in the wrong order for every scaled row.
+			// the spell's headline MAGNITUDE band AS AUTHORED (spells.md 4.74): unscaled, the bonus in its own field
 			hb::shared::game::magnitude_band magnitude;
 			std::int32_t status_ms = 0; // the first `apply_status` row's duration_ms
-			// THAT SAME `apply_status` ROW'S MAGNITUDE, when the status it lands really ticks (rider_tick_band), and the
-			// zero band otherwise. One row feeds both, so {status_duration} and {status_tick_*} cannot describe two
-			// different statuses.
+			// that same apply_status row's magnitude when its status really ticks (rider_tick_band), else the zero band
 			hb::shared::game::magnitude_band status_tick;
-			// --- THE ONE HOP A FIELD SPELL NEEDS (world.db 0093/0094; ground_fields.md 7) ---
-			//
-			// A field spell's own set holds a single `place_field` row that carries NO magnitude of its own: the
-			// numbers a player stands in live one hop away, on the set named by `field_outcome_set_id`. That is
-			// exactly the distinction 0094 section 9 measured and worked around with literal prose, and following
-			// the reference is the fix it reported as a server change.
-			//
-			// AND THE RIDER TRAVELS THE HOP TOO (spells.md 4.74). After world.db 0113 a Poison Cloud's payload holds
-			// nothing BUT its venom and a Fire Wall's burns as well as striking, so the payload's `apply_status` row is
-			// most of what a field does - and {status_duration} reads the SPELL's own set, which never holds it.
+			// THE ONE HOP A FIELD SPELL NEEDS (world.db 0093/0094; .claude/design/plans/ground_fields.md 7): its numbers,
+			// rider included, live on the payload set its place_field row names
 			std::int32_t field_duration_ms = 0; // the place_field row's own duration_ms = the field's LIFETIME
 			hb::shared::game::magnitude_band field_magnitude;   // the PAYLOAD set's headline band, applied EACH TICK
 			std::int32_t field_status_ms = 0;                   // the PAYLOAD set's rider duration
@@ -345,18 +317,8 @@ namespace hb::shared::net
 			bool has_field = false;
 		};
 
-		// IS THIS THE KIND OF OUTCOME WHOSE MAGNITUDE A TOOLTIP MAY QUOTE?
-		//
-		// FOUR KINDS, ONE BAND, and the widening is the whole point: `damage` was the only kind read here until
-		// 2026-09-08, so a heal, a pool restore and a pool drain had no magnitude to show at all and a description
-		// written as "Restores {damage_min}-{damage_max} health" printed literal braces at the player. world.db
-		// migration 0059 recorded that gap in as many words and left five spells - Heal, Great Heal, Stamina
-		// Recovery, Great Stamina Recovery, Stamina Drain - authored as prose because of it.
-		//
-		// `place_field` IS DELIBERATELY NOT ON THIS LIST even though it is the fifth kind that could claim a
-		// magnitude. Its own magnitude columns are unread by the resolver and 0 on every authored row, and the
-		// numbers a field spell wants are its PAYLOAD's - a different quantity, on a different set, in a different
-		// unit (per tick, not per cast). It gets its own pair of fields rather than borrowing this one.
+		// IS THIS AN OUTCOME KIND WHOSE MAGNITUDE A TOOLTIP MAY QUOTE? Four kinds share one band; place_field stays out,
+		// since a field's numbers are its payload's, per tick.
 		[[nodiscard]] constexpr bool quotable_magnitude(hb::shared::game::outcome_kind kind)
 		{
 			namespace game = hb::shared::game;
@@ -368,9 +330,7 @@ namespace hb::shared::net
 		// loads the same column into status_effect_definition::default_tick_ms, which both resolvers fall back to.
 		using status_tick_lookup = std::unordered_map<int, int>;
 
-		// ONE ROW'S MAGNITUDE, AS AUTHORED: the six columns the server's roll reads, taken exactly as spell_service.cpp
-		// loads them into spell_outcome_def - no clamp and no default - so the band a tooltip computes from and the band
-		// the roll computes from are the same six numbers.
+		// ONE ROW'S MAGNITUDE AS AUTHORED: the six columns the server's roll reads, unclamped, as spell_service loads them
 		[[nodiscard]] hb::shared::game::magnitude_band band_of_record(const row_view record)
 		{
 			hb::shared::game::magnitude_band band;
@@ -383,17 +343,8 @@ namespace hb::shared::net
 			return band;
 		}
 
-		// THE PER-TICK BAND AN `apply_status` ROW LETS A TOOLTIP QUOTE - and the zero band unless a tick would really
-		// take something. Gated exactly as the server gates it, on all three of its conditions:
-		//
-		//   the status is in the catalogue - both resolvers skip a row naming one that is not;
-		//   the row authors a magnitude_max above 0 - both resolvers land the status with magnitude 0 otherwise, and the
-		//   status sweep never ticks a magnitude of 0;
-		//   the status TICKS - the row's own tick_ms, else the status's default_tick_ms, which is the fallback both
-		//   resolvers apply before apply_status turns it into a tick interval.
-		//
-		// A NON-PERIODIC STATUS CARRYING A MAGNITUDE is why the third condition exists. Nothing ever reads that
-		// magnitude, so quoting it "per tick" would promise a number that happens to nobody.
+		// THE PER-TICK BAND an apply_status row lets a tooltip quote: zero unless the status is catalogued, the row
+		// authors a magnitude_max above 0, and the status really ticks (row tick_ms, else default_tick_ms).
 		[[nodiscard]] hb::shared::game::magnitude_band rider_tick_band(const row_view record,
 		                                                               const status_tick_lookup& status_ticks)
 		{
@@ -411,14 +362,8 @@ namespace hb::shared::net
 			return band_of_record(record);
 		}
 
-		// WALK ONE OUTCOME SET AND ANSWER WHAT A TOOLTIP MAY QUOTE FROM IT. `records` may arrive in any order:
-		// it is ordered by `ordinal` here, so "first" means the same thing it means to a reader of the table, and
-		// a caller cannot change the answer by handing the rows over in a different order.
-		//
-		// FIRST-WINS, ACROSS ALL FOUR MAGNITUDE KINDS TOGETHER. A set holding both a `damage` row and a `heal` row
-		// - a drain that feeds the caster, say - shows whichever sits at the LOWER ordinal, and the author decides
-		// which by putting it first. The alternative (damage always wins) would make `ordinal` stop meaning what
-		// it says for one special case, and a single description cannot say "and also" anyway.
+		// WALK ONE OUTCOME SET, ordered by `ordinal`: first-wins across all four magnitude kinds, so the author picks
+		// by ordering rows.
 		[[nodiscard]] spell_tooltip_numbers scan_outcome_set(const std::vector<row_view>& records,
 		                                                     const status_tick_lookup& status_ticks)
 		{
@@ -446,10 +391,7 @@ namespace hb::shared::net
 				}
 				else if (kind == game::outcome_kind::place_field && !numbers.has_field)
 				{
-					// THE LIFETIME IS ON THIS ROW AND NEVER ON THE SPELL (spell_service.h says so of the column
-					// itself), so this duration_ms is the field's own and is NOT the `apply_status` duration above -
-					// Poison Cloud's cloud hangs for 30 s while the venom it leaves bites for 8 s. Reading one for
-					// the other is the mistake this branch exists to make impossible.
+					// the field's LIFETIME is on this row, never the spell, and is not the apply_status duration above
 					numbers.field_duration_ms = static_cast<std::int32_t>(cell_int(record, outcome_column::duration_ms));
 					numbers.field_payload_set_id = static_cast<int>(cell_int(record, outcome_column::field_outcome_set_id));
 					numbers.has_field = true;
@@ -458,9 +400,8 @@ namespace hb::shared::net
 			return numbers;
 		}
 
-		// EVERY SET'S TOOLTIP NUMBERS, WITH THE FIELD PAYLOAD HOP FOLLOWED. Two passes, and they cannot be one:
-		// a `place_field` row names a payload set that may be walked LATER than the set naming it, so the band to
-		// copy is not known until every set has been scanned once.
+		// EVERY SET'S TOOLTIP NUMBERS, the field payload hop followed. Two passes, since a payload set may be walked
+		// after the set naming it.
 		[[nodiscard]] std::unordered_map<int, spell_tooltip_numbers> project_spell_tooltips(
 			const std::map<int, std::vector<row_view>>& by_set, const status_tick_lookup& status_ticks)
 		{
@@ -470,10 +411,7 @@ namespace hb::shared::net
 			{
 				tooltips.emplace(set_id, scan_outcome_set(records, status_ticks));
 			}
-			// PASS TWO READS ONLY WHAT PASS ONE WROTE. Every field_* number is written here and no pass-one number is,
-			// so the copy cannot chain through a second field and the iteration order cannot change the answer.
-			// (The boot validator refuses a `place_field` inside a payload set anyway - a field that re-places
-			// itself every tick - but this holds without leaning on that.)
+			// pass two reads only what pass one wrote, so the copy cannot chain through a second field
 			for (auto& [set_id, numbers] : tooltips)
 			{
 				if (!numbers.has_field || numbers.field_payload_set_id == 0)
@@ -492,15 +430,8 @@ namespace hb::shared::net
 			return tooltips;
 		}
 
-		// --- THE DAMAGE-TYPE MODEL'S TWO PROJECTIONS INTO THE CACHE (world.db 0112; .claude/design/plans/spells.md 4.73b) ---
-		//
-		// A spell row's `element` and a status row's `magic_protection_pct` are both answers the model now gives,
-		// and both used to be read straight off a key that 0112 made stale. They are derived here with the SAME
-		// shared walk and the SAME gate spell_service uses (shared/game/damage.h), so the ink on a book row and the
-		// number in a ward's tooltip cannot disagree with what the server's resolver judges.
-		//
-		// SILENT on purpose, like every other projection in this file: these loaders re-run on the cache recheck
-		// timer, and spell_service already says at boot - once - everything that could be wrong with the forest.
+		// THE DAMAGE-TYPE MODEL'S TWO PROJECTIONS (world.db 0112; spells.md 4.73b): derived with the same shared walk
+		// spell_service uses, and silent, since these loaders re-run on every recheck.
 
 		// world.db `aspects` as code -> parent (0 = a root). Empty on a database without the table.
 		[[nodiscard]] std::unordered_map<int, int> load_aspect_parents(cache_catalog_reader& world)
@@ -527,11 +458,8 @@ namespace hb::shared::net
 			};
 		}
 
-		// WHAT ONE SPELL DISPLAYS AS, from its declared types - PURE, so self_test_spell_tooltip_projection can drive
-		// both kinds of forest with synthetic rows. On a seeded forest it is display_element_of the union of every
-		// declared ELEMENT's closure (a declaration that is not one is ignored, exactly as spell_service refuses it),
-		// so a spell with none is Magic. Below 0112 the forest is not trusted - its closures carry no `elemental` -
-		// and the row keeps the legacy `spells.element` column, byte for byte what it shipped before.
+		// WHAT ONE SPELL DISPLAYS AS, from its declared types (pure, for the self-test): on a seeded forest the display
+		// element of their closures, below 0112 the legacy `spells.element` column.
 		[[nodiscard]] std::uint16_t project_spell_element(const std::unordered_map<int, int>& parents,
 		                                                  const std::vector<int>& declared, std::int64_t legacy_element)
 		{
@@ -564,25 +492,11 @@ namespace hb::shared::net
 			                                                              : game::damage_type::magic;
 		}
 
-		// the SPELL definitions the client cache carries (.claude/design/plans/spells.md 4.32). Two things happen here
-		// that do not happen for any other resource, and both are the point:
-		//
-		//   1. The TOOLTIP bands are RESOLVED from the spell's outcome set at cache-build time - the first
-		//      magnitude-bearing outcome, the first `apply_status` outcome's duration and (when it ticks) its
-		//      magnitude, and for a field spell the lifetime, band and rider that live one hop away on its payload
-		//      set. Each band rides as its authored inputs, scaling included, so the client computes the READER'S own
-		//      range (spells.md 4.74) without ever holding an outcome row; splash magnitudes and the permission
-		//      columns still never reach it.
-		//   2. area_x_tiles / area_y_tiles are projected because they are the CLIENT'S ground preview.
-		//      spell_outcomes.radius - what the resolver actually reads - is deliberately NOT projected. Both
-		//      carry a 3 for Blizzard and they are NOT the same number.
-		//
-		// Sorted by id for a stable hash.
+		// the SPELL definitions the cache carries (spells.md 4.32): tooltip bands resolved from the outcome set at build
+		// time (4.74), and area_*_tiles as the client's preview, never spell_outcomes.radius. Sorted by id.
 		[[nodiscard]] std::vector<spell_cache_row> load_spells(cache_catalog_reader& world)
 		{
-			// NAMED COLUMNS, NOT SELECT *: the schema is built from the model (Schemata), so a binary and its
-			// database always agree on the columns and a row is read by position. The rows stay in `outcomes`
-			// and each set holds views of them, so nothing is copied.
+			// named columns, read by position (the schema is built from the model); each set holds views into `outcomes`
 			const row_set outcomes = world.select("spell_outcomes", column_list(outcome_column::names), {});
 			std::map<int, std::vector<row_view>> by_set;
 			for (const row_view record : outcomes)
@@ -619,9 +533,7 @@ namespace hb::shared::net
 				row.behaviour = static_cast<std::uint16_t>(cell_int(record, spell_columns::behaviour));
 				row.target_kind = static_cast<std::uint16_t>(cell_int(record, spell_columns::target_kind));
 				row.area_shape = static_cast<std::uint16_t>(cell_int(record, spell_columns::area_shape));
-				// THE DISPLAYED ELEMENT IS DERIVED, NOT READ (world.db 0112; spells.md 4.73b) - the projection of the
-				// spell's declared types, with Magic as 0. `spells.element` is consulted only below 0112, and 0112 leaves
-				// the column untouched precisely so a database that is behind still ships what it always shipped.
+				// the displayed element is DERIVED (world.db 0112; spells.md 4.73b); `spells.element` is read only below 0112
 				const auto declared = declared_by_spell.find(static_cast<int>(cell_int(record, spell_columns::id)));
 				row.element = project_spell_element(
 					aspect_parents, declared != declared_by_spell.end() ? declared->second : nothing_declared,
@@ -629,25 +541,18 @@ namespace hb::shared::net
 				row.category = static_cast<std::uint16_t>(cell_int(record, spell_columns::category));
 				row.required_int = static_cast<std::uint16_t>(cell_int(record, spell_columns::required_int));
 				row.required_level = static_cast<std::uint16_t>(cell_int(record, spell_columns::required_level));
-				// THE THIRD GATE. spell_service.cpp reads this same column at the cast gate; until it was projected
-				// the book had two of the three requirements and drew a spirit-gated spell as castable, which the
-				// gate then refused. Projected for the same reason required_int is - so the row can grey itself and
-				// say why - and enforced in exactly one place, which is still the server.
+				// the third gate, projected so the row can grey itself; spell_service.cpp enforces it
 				row.required_spirit = static_cast<std::uint16_t>(cell_int(record, spell_columns::required_spirit));
 				row.mana_cost = static_cast<std::int32_t>(cell_int(record, spell_columns::mana_cost));
 				row.learn_cost = static_cast<std::int32_t>(cell_int(record, spell_columns::learn_cost));
 				row.circle = static_cast<std::uint16_t>(cell_int(record, spell_columns::circle));
 				row.cast_ms = static_cast<std::uint16_t>(cell_int(record, spell_columns::cast_ms));
 				row.cooldown_ms = static_cast<std::uint16_t>(cell_int(record, spell_columns::cooldown_ms));
-				// THE CAST-RANGE FLOOR, the client's half of it. The cast GATE floors the same column with the same
-				// constant in server/spell_service.cpp; both must, or the book and ground preview promise a range
-				// the gate does not honour (or the reverse).
+				// the cast-range floor, the client's half: server/spell_service.cpp floors the same column with the same constant
 				row.cast_range_tiles = static_cast<std::uint16_t>(
 					std::max(static_cast<int>(cell_int(record, spell_columns::cast_range_tiles)),
 					         hb::shared::game::spell_view_range_tiles));
-				// THE VISIBLE FOOTPRINT, projected whole so the client can DERIVE its visual from the damage
-				// data instead of authoring a size of its own (spells.md 4.33). The line geometry has to travel
-				// or a corridor cannot be derived at all - area_x/area_y alone describe only the impact.
+				// the visible footprint, projected whole so the client derives its visual (spells.md 4.33), corridor included
 				row.area_x_tiles = static_cast<std::uint16_t>(cell_int(record, spell_columns::area_x_tiles));
 				row.area_y_tiles = static_cast<std::uint16_t>(cell_int(record, spell_columns::area_y_tiles));
 				row.line_start_tiles = static_cast<std::uint16_t>(cell_int(record, spell_columns::line_start_tiles));
@@ -662,9 +567,7 @@ namespace hb::shared::net
 					row.tooltip_status_ms = static_cast<std::uint16_t>(
 						std::clamp<std::int32_t>(found->second.status_ms, 0, tooltip_status_ms_max));
 					row.tooltip_status_tick = found->second.status_tick;
-					// THE FIELD BANDS STAY OFF THE HEADLINE. A field spell's own set has no magnitude-bearing row, so
-					// tooltip_magnitude is the zero band for all six and the client binds no {damage_min} for them -
-					// which is what keeps "per cast" and "per tick" from ever arriving under one token name.
+					// the field bands stay off the headline, so "per cast" and "per tick" never share a token
 					row.tooltip_field_duration_ms =
 						static_cast<std::uint32_t>(std::max<std::int32_t>(0, found->second.field_duration_ms));
 					row.tooltip_field_magnitude = found->second.field_magnitude;
@@ -679,14 +582,8 @@ namespace hb::shared::net
 			return rows;
 		}
 
-		// ONE world.db `status_effects` RECORD PROJECTED ONTO ITS CACHE ROW, factored out of the loader below so
-		// it can be driven with SYNTHETIC records and no database at all. That seam exists for a reason:
-		// cache_service::self_test_status_effect_projection pins it, and this projection is precisely the step
-		// the two illusion flags were missing from while every other hop on their path - the struct field, the
-		// codec, the column, the seeded row and the client's read - was present and correct.
-		//
-		// `magic_protection_pct` arrives ALREADY LOOKED UP because world.db 0078 moved it off this table onto
-		// status_effect_damage_modifiers; everything else is read straight off the record.
+		// ONE status_effects RECORD PROJECTED ONTO ITS CACHE ROW, kept apart so self_test_status_effect_projection can
+		// drive it; magic_protection_pct arrives looked up (world.db 0078 moved it).
 		[[nodiscard]] status_effect_cache_row project_status_effect_row(const row_view record,
 		                                                                int magic_protection_pct)
 		{
@@ -696,27 +593,12 @@ namespace hb::shared::net
 			row.display_id = cell_text(record, status_column::display_id); // NULL -> "" = no aura drawn
 			row.positive = static_cast<std::uint8_t>(cell_int(record, status_column::positive) != 0 ? 1 : 0);
 			row.defense_bonus = static_cast<std::int32_t>(cell_int(record, status_column::defense_bonus));
-			// clamped to the same range the resolver applies, so the number a tooltip shows and the number a
-			// hit is multiplied by can never disagree. SILENT here on purpose: an out-of-range row is warned
-			// about ONCE at boot by spell_service, and this loader re-runs on every cache recheck timer - the
-			// same fault repeated every few seconds would train the reader to ignore it.
+			// clamped to the resolver's range; silent, since spell_service warns once at boot and this re-runs every recheck
 			row.magic_protection_pct = static_cast<std::uint16_t>(
 				std::clamp(magic_protection_pct, hb::shared::game::magic_protection_pct_none,
 				           hb::shared::game::magic_protection_pct_immune));
-			// THE THREE ILLUSION FLAGS (world.db `inverts_movement` 0101, `disguises_factions` 0103,
-			// `masks_identity` 0106; spells.md 4.50 items 25-28). protocol.h says of each "Each mirrors a
-			// world.db status_effects column of the same name" - this is that mirror, and until it was written
-			// the fields shipped as their struct default 0 forever and all four Illusion spells landed
-			// completely inert.
-			//
-			// NO PRESENCE TEST, and that is an argument rather than an omission. cell_int answers 0 for a NULL
-			// - and 0 is exactly the neutral meaning of all three flags, "nobody is deceived". This is the same
-			// reasoning spell_service.cpp makes for its own boolean columns, and it is NOT the reasoning the FACTOR
-			// columns there get: a factor's neutral value is 1.0, which is not its type's zero. A boolean whose
-			// neutral value IS zero needs nothing.
-			//
-			// Normalized to 0/1 rather than passed through: world.db CHECKs both columns IN (0, 1), but the wire
-			// field is a boolean and a database older than a CHECK must not be able to put a 2 on it.
+			// THE THREE ILLUSION FLAGS (world.db 0101 / 0103 / 0106; spells.md 4.50 items 25-28), normalized to 0/1. A NULL
+			// reads 0, which is already the neutral "nobody is deceived".
 			row.disguises_factions = static_cast<std::uint8_t>(cell_int(record, status_column::disguises_factions) != 0 ? 1 : 0);
 			row.inverts_movement = static_cast<std::uint8_t>(cell_int(record, status_column::inverts_movement) != 0 ? 1 : 0);
 			// The same argument a third time (world.db 0106): a boolean whose neutral value is its type's zero
@@ -725,26 +607,12 @@ namespace hb::shared::net
 			return row;
 		}
 
-		// the STATUS catalog the client cache carries (.claude/design/plans/spells.md 4.39). This resource is what turns
-		// entity_status_effects' bare integer id into something a client can draw - before it existed the message
-		// was received and could not be interpreted at all.
-		//
-		// The GATE columns are deliberately not projected: they are permissions and the server is their only
-		// authority. Sorted by id for a stable hash.
+		// the STATUS catalog the cache carries (spells.md 4.39); the gate columns are permissions and stay server-only.
+		// Sorted by id.
 		[[nodiscard]] std::vector<status_effect_cache_row> load_status_effects(cache_catalog_reader& world)
 		{
-			// THE MAGIC PROTECTION, GATHERED FIRST, because it no longer lives on status_effects: world.db 0078
-			// moved every protection into status_effect_damage_modifiers, keyed by (status_effect_id, damage_type),
-			// so the one number this blob carries has to be looked up rather than read off the row.
-			//
-			// ONLY THE MAGIC PROTECTION ROW TRAVELS, and that is deliberate rather than a first cut. Widening the blob
-			// to per-type rows is a packet change that needs the client agent's agreement; the wire stays specific
-			// while the storage becomes general, and the day a Fire Protection exists the two sides design it together.
-			//
-			// WHICH ROW THAT IS MOVED IN world.db 0112 (spells.md 4.73b). Magic Protection and Absolute Magic
-			// Protection are keyed on the hidden `elemental` group now, not on `magic`, so reading `magic` here would
-			// have shipped both tooltips a 0 - "turning aside 0%" under a ward that halves every spell.
-			// magic_protection_type answers `elemental` on a seeded forest and `magic` below it.
+			// the magic protection, gathered first from status_effect_damage_modifiers (world.db 0078); only that one row
+			// travels, keyed on `elemental` from 0112 (magic_protection_type).
 			const int magic_protection_key = static_cast<int>(magic_protection_type(load_aspect_parents(world)));
 			std::unordered_map<int, int> magic_protection_by_status;
 			using modifier = status_effect_damage_modifier_columns;
@@ -982,11 +850,7 @@ namespace hb::shared::net
 	{
 		hb::shared::util::self_test_checks check;
 
-		// --- WHICH ROW IS MAGIC PROTECTION (world.db 0112; spells.md 4.73b) ---
-		//
-		// The tooltip number is read off ONE modifier row, and 0112 moved that row from `magic` to `elemental`.
-		// Reading the old key on a new database ships "0%" under a ward that halves every spell, and reading the
-		// new key on an old database does the same - so both directions are pinned.
+		// which row is Magic Protection (world.db 0112; spells.md 4.73b): pinned in both directions
 		{
 			namespace game = hb::shared::game;
 			const std::unordered_map<int, int> parents_0112 = {
@@ -1025,22 +889,13 @@ namespace hb::shared::net
 		};
 		constexpr int protection_none = hb::shared::game::magic_protection_pct_none;
 
-		// --- THE UNSET RECORD, WHICH IS THE WHOLE NO-PRESENCE-TEST ARGUMENT ---
-		//
-		// A flag that was never set is NULL (once, a column the database lacked). The projection must answer 0
-		// for all three, because 0 is not merely "the default" - it is the neutral BEHAVIOUR, "nobody is
-		// deceived". This is the assertion that says the reads are safe without a presence guard, and it is the
-		// line that would fail first if a later edit made either flag's neutral value something other than 0.
+		// the unset record: a never-set flag is NULL and must read 0, the neutral "nobody is deceived"
 		const status_effect_cache_row unmigrated = project_status_effect_row(seeded({})[0], protection_none);
 		check(unmigrated.disguises_factions == 0 && unmigrated.inverts_movement == 0 &&
 		          unmigrated.masks_identity == 0,
 		      "status projection: a record with every illusion flag unset reads 0 (the neutral meaning)");
 
-		// --- AND A SEEDED 1 REACHES THE ROW, WHICH IS THE BUG THIS TEST WAS WRITTEN FOR ---
-		//
-		// Pinned SEPARATELY per flag, in both directions, because the failure the loader actually had was not
-		// a wrong value - it was no read at all, and a single both-flags-set case would also pass if one of
-		// the two reads were later deleted or if both were wired to the same column.
+		// a seeded 1 reaches the row, pinned per flag and in both directions, since the fault was a missing read
 		const status_effect_cache_row disguise = project_status_effect_row(
 			seeded({{"disguises_factions", 1}, {"inverts_movement", 0}, {"masks_identity", 0}})[0],
 			protection_none);
@@ -1053,18 +908,13 @@ namespace hb::shared::net
 		check(mirrored.inverts_movement == 1 && mirrored.disguises_factions == 0 &&
 		          mirrored.masks_identity == 0,
 		      "status projection: a seeded inverts_movement reaches the cache row, and only it");
-		// world.db 0106. Pinned in isolation for the same reason the other two are - the failure this whole
-		// self-test exists for was a MISSING READ, and a case that set several flags at once would still pass
-		// with one of the reads deleted or two of them wired to the same column.
+		// world.db 0106, pinned in isolation like the other two
 		const status_effect_cache_row masked = project_status_effect_row(
 			seeded({{"disguises_factions", 0}, {"inverts_movement", 0}, {"masks_identity", 1}})[0],
 			protection_none);
 		check(masked.masks_identity == 1 && masked.disguises_factions == 0 && masked.inverts_movement == 0,
 		      "status projection: a seeded masks_identity reaches the cache row, and only it");
-		// THE SHAPE 0106 ACTUALLY SEEDS ON `illusion` (16), and the reason masks_identity is a second flag
-		// rather than a wider enum on the first: Illusion is a strict SUPERSET of Confusion (the 1999 notify
-		// strings, Client/Game.cpp:39302-39318), so the two flags must COMPOSE on one row. A projection that
-		// treated them as alternatives would pass every isolated case above and still break the actual seed.
+		// the shape 0106 seeds on `illusion` (16): the two flags must COMPOSE on one row (Illusion supersets Confusion)
 		const status_effect_cache_row illusion = project_status_effect_row(
 			seeded({{"disguises_factions", 1}, {"inverts_movement", 0}, {"masks_identity", 1}})[0],
 			protection_none);
@@ -1093,20 +943,8 @@ namespace hb::shared::net
 		check(protected_row.magic_protection_pct == hb::shared::game::magic_protection_pct_immune,
 		      "status projection: magic protection is still clamped to the resolver's range");
 
-		// --- THE LAST HOP: THE BYTES A CLIENT ACTUALLY PARSES ---
-		//
-		// The projection being right is only half the path. This runs the row through the same codec the cache
-		// blob uses and reads it back, so the three flags are pinned at their real offsets - appended after
-		// magic_protection_pct, three trailing u8 in declaration order (disguises_factions, inverts_movement,
-		// masks_identity). A codec edit that inserted a field ahead of them, or dropped one of the three
-		// reads, would leave the loader correct and the client still deceived by nothing.
-		//
-		// AND THE SIZE IS ASSERTED, not merely the values, because this row is SHARED CODE THAT LINKS INTO
-		// THE WORLD SERVER: widening it is a packet-contract change. On 2026-09-08 a client-only widening
-		// left the server writing narrow rows, the client's parser ran off the end and returned {}, and the
-		// status catalogue went from 18 rows to 0 with no error anywhere. A round trip alone cannot see that
-		// - both halves of it move together - so the byte count is written down here as the number the other
-		// side must parse.
+		// the last hop: the codec round trip pins the three flags at their offsets, and the row's exact byte count is
+		// asserted because this row links into the world server (a one-sided widening empties the catalogue).
 		status_effect_cache_row both = disguise;
 		both.inverts_movement = 1;
 		both.masks_identity = 1;
@@ -1151,11 +989,8 @@ namespace hb::shared::net
 		namespace game = hb::shared::game;
 		hb::shared::util::self_test_checks check;
 
-		// --- THE SPELL ROW'S DISPLAYED ELEMENT (world.db 0112; spells.md 4.73b) ---
-		//
-		// Derived from the declared types rather than read off `spells.element`, which 0112 leaves stale on purpose.
-		// The case that matters is Magic Missile: its column still reads 2 (once `air`, now lightning) while its
-		// declaration says Magic, and a projection that read the column would put it back under Lightning.
+		// the spell row's displayed element (world.db 0112; spells.md 4.73b): derived from the declared types, so Magic
+		// Missile's stale column (2) must not put it under Lightning
 		{
 			const int elemental = static_cast<int>(game::damage_type::elemental);
 			const int root = static_cast<int>(game::damage_type::none);
@@ -1273,11 +1108,7 @@ namespace hb::shared::net
 			       quoted.scale_percent_per == 0.0;
 		};
 
-		// --- THE FOUR MAGNITUDE KINDS, EACH ALONE, WHICH IS THE WIDENING ITSELF ---
-		//
-		// Pinned one kind per case rather than as a set, because the failure being guarded against is a kind
-		// silently dropping OFF the list: a single case holding all four would still pass with three of them
-		// deleted, and the symptom in game is a brace token printed at the player, not a wrong number.
+		// the four magnitude kinds, one per case, so a kind dropping off the list fails on its own
 		check(scan({band(1, game::outcome_kind::damage, 3, 9, 0)}).magnitude.magnitude_min == 3,
 		      "spell tooltip: a `damage` outcome feeds the headline band (the case that always worked)");
 		const spell_tooltip_numbers healed = scan({band(1, game::outcome_kind::heal, 4, 12, 0)});
@@ -1290,18 +1121,13 @@ namespace hb::shared::net
 		check(drained.has_magnitude && drained.magnitude.magnitude_min == 8 && drained.magnitude.magnitude_max == 18,
 		      "spell tooltip: a `drain_pool` outcome feeds the headline band (Stamina Drain's 8-18)");
 
-		// --- THE BAND RIDES AS AUTHORED: THE BONUS APART, AND NOTHING SCALED (spells.md 4.74) ---
-		//
-		// THIS CHECK USED TO ASSERT THE OPPOSITE - the bonus folded into both ends - and that fold was a real fault
-		// the moment a stat scaled the row. The server scales the ROLL and adds the bonus AFTER, so a band that
-		// arrived with the bonus inside it could not be scaled correctly by anyone.
+		// the band rides as authored (spells.md 4.74): the bonus apart and nothing scaled, since the server adds the
+		// bonus after scaling
 		const spell_tooltip_numbers bonused = scan({band(1, game::outcome_kind::damage, 3, 9, 2)});
 		check(bonused.magnitude.magnitude_min == 3 && bonused.magnitude.magnitude_max == 9 &&
 		          bonused.magnitude.magnitude_bonus == 2,
 		      "spell tooltip: magnitude_bonus rides apart from the range and is never folded into it");
-		// GREAT HEAL, AS world.db 0113 AUTHORS IT, and the figure that migration's own table promises: 12-32 scaled on
-		// Spirit at 4.04545% per point is 109-291 at Spirit 200. The band is built by this projection and computed by
-		// the shared function the server's roll calls, so the migration's figure, the tooltip and the roll agree.
+		// Great Heal as world.db 0113 authors it: 12-32 on Spirit at 4.04545% per point is 109-291 at Spirit 200
 		constexpr double spirit_heal_rate = 4.04545;
 		constexpr int great_heal_min = 12;
 		constexpr int great_heal_max = 32;
@@ -1325,11 +1151,7 @@ namespace hb::shared::net
 		check(at_spirit_0.min == great_heal_min && at_spirit_0.max == great_heal_max,
 		      "spell tooltip: the same band at Spirit 0 reads exactly as authored, 12-32");
 
-		// --- AND THE KINDS THAT MUST NOT FEED IT ---
-		//
-		// `place_field` is the one that matters. Its own magnitude columns are unread by the resolver and 0 on
-		// every authored row, but a row CAN carry them, and quoting them would put a number on a field spell
-		// that nothing in the game ever applies.
+		// the kinds that must not feed it: a place_field row's own magnitude is never applied, so never quoted
 		const spell_tooltip_numbers status_only = scan(
 			{outcome(1, game::outcome_kind::apply_status, {{"duration_ms", 8000}, {"magnitude_min", 12}})});
 		check(!status_only.has_magnitude && zero_band(status_only.magnitude) && status_only.status_ms == 8000,
@@ -1338,11 +1160,8 @@ namespace hb::shared::net
 		check(!placer_only.has_magnitude && zero_band(placer_only.magnitude),
 		      "spell tooltip: a `place_field` row's OWN magnitude is never the headline band");
 
-		// --- THE RIDER'S PER-TICK BAND, AND EVERY HALF OF ITS GATE (spells.md 4.74) ---
-		//
-		// Poison as Poison authors it - a ticking status, a magnitude, MAG-scaled - and then each way the gate must
-		// close: a status that never ticks, a row with no magnitude, a status the catalogue does not hold. Last, the
-		// one way it opens without the status's own interval: a row that authors its own tick_ms.
+		// the rider's per-tick band (spells.md 4.74): Poison as authored, each way the gate closes, then a row's own
+		// tick_ms opening it
 		constexpr int rider_ms = 8000;
 		constexpr int venom_magnitude = 12;
 		const auto rider = [&outcome](int status_id, int magnitude_max, int tick_ms)
@@ -1371,10 +1190,7 @@ namespace hb::shared::net
 		check(venom_ticks.min == game::status_tick_roll_min && venom_ticks.max == venom_magnitude,
 		      "spell tooltip: an unscaled venom of 12 ticks for 1 to 12, the tick floor to the magnitude");
 
-		// --- FIRST-WINS, BY ORDINAL, ACROSS KINDS ---
-		//
-		// Both directions, because a rule that only ever sees damage-then-heal would also be satisfied by
-		// "damage always wins" - which is the rule that was rejected.
+		// first-wins by ordinal across kinds, in both directions (else "damage always wins" would also pass)
 		const spell_tooltip_numbers heal_first =
 			scan({band(1, game::outcome_kind::heal, 4, 12, 0), band(2, game::outcome_kind::damage, 30, 40, 0)});
 		check(heal_first.magnitude.magnitude_min == 4 && heal_first.magnitude.magnitude_max == 12,
@@ -1383,20 +1199,14 @@ namespace hb::shared::net
 			scan({band(1, game::outcome_kind::damage, 30, 40, 0), band(2, game::outcome_kind::heal, 4, 12, 0)});
 		check(damage_first.magnitude.magnitude_min == 30 && damage_first.magnitude.magnitude_max == 40,
 		      "spell tooltip: a damage row at the lower ordinal wins over a heal below it");
-		// The rows handed over in DESCENDING ordinal. "First" has to mean the table's first, not the caller's,
-		// or the answer would depend on the order MySQL happened to return - which no test of a sorted input
-		// can see.
+		// rows in DESCENDING ordinal: "first" is the table's first, not the caller's
 		const spell_tooltip_numbers unordered =
 			scan({band(2, game::outcome_kind::heal, 4, 12, 0), band(1, game::outcome_kind::damage, 30, 40, 0)});
 		check(unordered.magnitude.magnitude_min == 30,
 		      "spell tooltip: the walk orders by `ordinal`, so the caller's row order cannot change it");
 
-		// --- THE ONE HOP, WHICH IS THE WHOLE SECOND HALF OF THIS TEST ---
-		//
-		// TWO AUTHORED SHAPES AFTER world.db 0113, because the hop now carries two different things. Poison Cloud's
-		// payload is NOTHING BUT its venom - the cloud is the applicator and the status is the damage - so it has a
-		// rider and no band at all. Fire Wall's payload strikes AND burns. Each placing row carries a 30 s lifetime
-		// and its own unread 99, and every number below is asserted against the one it could be mistaken for.
+		// the one hop, in its two shapes after world.db 0113: Poison Cloud's payload is only venom, Fire Wall's strikes
+		// and burns; every number is checked against the one it could be mistaken for
 		constexpr int cloud_spell_set = 37;
 		constexpr int cloud_payload_set = 43;
 		constexpr int wall_spell_set = 35;
@@ -1444,9 +1254,7 @@ namespace hb::shared::net
 		check(wall.field_status_ms == rider_ms && wall.field_status_tick.magnitude_max == burn_magnitude,
 		      "spell tooltip: a wall that strikes AND burns carries both - its strike band and its burn's tick band");
 
-		// THE REFERENCE POINTS BOTH WAYS, which is what makes the two passes necessary. A payload set with a
-		// HIGHER id than the set naming it is walked after it, so a single-pass projection would copy a band
-		// that had not been scanned yet - and would silently answer 0. The rider rides both directions too.
+		// the reference points both ways: a payload with a higher id is walked later, which is why there are two passes
 		outcome_cells second_rider = rider(poison_id, venom_magnitude, 0);
 		second_rider[outcome_column::ordinal] = static_cast<std::int64_t>(2);
 		std::map<int, std::vector<outcome_cells>> backward;
@@ -1470,9 +1278,7 @@ namespace hb::shared::net
 		          resolved_forward.at(2).field_status_tick.magnitude_max == venom_magnitude,
 		      "spell tooltip: a payload set with a HIGHER id than its placer resolves (the two-pass case)");
 
-		// A DANGLING REFERENCE. The boot validator drops such a row with a warning, so the cache must simply
-		// answer nothing rather than fault - and the duration must still be honest, because the row's lifetime
-		// is on the row itself and does not depend on the reference at all.
+		// a dangling reference answers no band and no crash, and the row's own lifetime stays honest
 		std::map<int, std::vector<outcome_cells>> dangling;
 		dangling[1] = {outcome(1, game::outcome_kind::place_field,
 		                       {{"duration_ms", 5000}, {"field_outcome_set_id", 404}})};
@@ -1483,17 +1289,8 @@ namespace hb::shared::net
 		          orphan.field_duration_ms == 5000,
 		      "spell tooltip: a payload reference to a set that is not there yields no band and no crash");
 
-		// --- THE LAST HOP: THE BYTES A CLIENT ACTUALLY PARSES ---
-		//
-		// The tail from tick_interval_ms onward was REWRITTEN on 2026-09-10 - four bands and a second rider duration -
-		// so this pins every band at its real offset and asserts the row's exact byte count. The count is the number
-		// the other side must parse, written down for the reason the status blob's is: on 2026-09-08 a widening that
-		// landed on one side only ran the reader off the end, parse returned {}, and a catalogue went to zero rows
-		// with no error anywhere. A round trip alone cannot see that, because both halves of it move together.
-		//
-		// EVERY BAND IS DISTINCT, so a reader that swapped two bands - or read one field of a band out of order - fails
-		// the comparison instead of reading back an identical neighbour. And the rate is not a finite binary fraction,
-		// so only a bit-exact encoding survives the equality below.
+		// the last hop: every band distinct and at its real offset, the rate bit-exact, and the row's exact byte count
+		// asserted (a one-sided widening empties the catalogue)
 		const auto distinct_band = [spirit_heal_rate](int seed)
 		{
 			game::magnitude_band made;
@@ -1529,9 +1326,8 @@ namespace hb::shared::net
 		wire.circle = 5;
 		wire.tick_count = 1;
 		const std::vector<std::uint8_t> blob = serialize_spells_blob({wire});
-		// u16 row count, then per row: 22 u16 (id, the eight requirement/classification fields, the eleven
-		// timing/geometry fields and the two status durations), two length-prefixed strings, 2 i32 (mana, learn),
-		// 1 u32 (the field lifetime) and 4 bands. A band is 4 i32 (min, max, bonus, floor), a u16 and a u64.
+		// u16 row count, then per row: 22 u16, two length-prefixed strings, 2 i32, 1 u32 (the field lifetime) and 4
+		// bands of 4 i32 + a u16 + a u64
 		constexpr std::size_t row_u16_count = 22;
 		constexpr std::size_t row_i32_count = 2;
 		constexpr std::size_t row_band_count = 4;

@@ -6,9 +6,8 @@
 namespace hb::shared::game
 {
 
-	// Shop economy rules (.claude/design/plans/completed/shop-dialog.md) - the single source shared by the client's price
-	// display and the server's authoritative charge, so the number the player sees is always the number
-	// the server debits.
+	// Shop economy rules (.claude/design/plans/completed/shop-dialog.md), shared so the price the player sees is the
+	// price the server debits.
 
 	// the Gold currency item's world.db items(id): the wallet every shop transaction debits/credits. The
 	// client also resolves the coin icon for price readouts from this id through the items cache.
@@ -32,9 +31,8 @@ namespace hb::shared::game
 		return static_cast<int>(std::lround(static_cast<double>(sale_value) * shop_buyback_markup));
 	}
 
-	// Gold to fully restore an item: ceil(missing/max * sell_price * repair_rate). 0 when the item is
-	// indestructible, already whole, or worthless (sell_price <= 0 repairs for nothing -> the server
-	// refuses, so a valueless item simply cannot be repaired rather than being repaired for free).
+	// Gold to fully restore an item: ceil(missing/max * sell_price * repair_rate); 0 when indestructible, whole or
+	// worthless (the server refuses a worthless one rather than repairing it free).
 	[[nodiscard]] inline int shop_repair_cost(int current_durability, int max_durability, int sell_price)
 	{
 		if (max_durability <= 0 || sell_price <= 0)

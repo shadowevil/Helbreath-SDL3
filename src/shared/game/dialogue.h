@@ -5,18 +5,11 @@
 namespace hb::shared::game
 {
 
-	// NPC dialogue enums (working/reference/historical/docs/plans/npc-dialogue.md) - the single source shared by the world.db loader,
-	// the cache codec, the server's conversation logic, and the client's dialogue bar. The numeric values
-	// are authored in world.db (npc_offerings.kind / npc_talk_choices.action) and ride the cache blob, so
-	// they are STABLE - never renumber.
+	// NPC dialogue enums (.claude/design/decisions/npc-dialogue.md), authored in world.db and carried in the cache
+	// blob, so STABLE - never renumber.
 
-	// What an NPC's top-level offering button does. talk, shop and spell_shop are functional; quest and
-	// repair are reserved rows a later slice will light up (new kinds = new values).
-	//
-	// EACH FUNCTIONAL KIND HAS ITS OWN TYPED KEY in world.db npc_offerings (standards wave, 2026-09-16):
-	// talk -> talk_node_id (npc_talk_nodes.id), shop -> shop_id (shops.id), spell_shop -> spell_shop_id
-	// (spell_shops.id). Exactly the column matching `kind` may be set and the other two are NULL; quest and
-	// repair set none. The cache wire still carries ONE ref_id, derived from the matching column.
+	// What an NPC's top-level offering button does (quest and repair reserved). Each functional kind has its own
+	// typed key in world.db npc_offerings; the cache wire carries ONE ref_id derived from the matching column.
 	enum class offering_kind : std::uint8_t
 	{
 		talk = 1,

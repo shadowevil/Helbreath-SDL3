@@ -3,6 +3,7 @@
 #include "shared/util/compression.h"
 #include "shared/util/log.h"
 
+#include <algorithm>
 #include <cstring>
 #include <format>
 #include <fstream>
@@ -15,10 +16,13 @@ namespace hb::shared::game
 	namespace
 	{
 
-		// Fixed header: magic(4) + version(2) + flags(2) + name(32) + width(2) + height(2) +
-		// content_hash(8) + section_count(2).
-		constexpr std::size_t header_fixed_size =
-			sizeof(map_magic) + 2 + 2 + map_internal_name_size + 2 + 2 + 8 + 2;
+		// every multi-byte field is little-endian, assembled a byte at a time
+		constexpr int bits_per_byte = 8;
+
+		// fixed header: magic, version u16, flags u16, name, width u16, height u16, content_hash u64, section_count u16
+		constexpr std::size_t header_fixed_size = sizeof(map_magic) + sizeof(std::uint16_t) + sizeof(std::uint16_t) +
+		                                          map_internal_name_size + sizeof(std::uint16_t) + sizeof(std::uint16_t) +
+		                                          sizeof(std::uint64_t) + sizeof(std::uint16_t);
 
 		// FNV-1a 64-bit.
 		constexpr std::uint64_t fnv_offset_basis = 1469598103934665603ull;
@@ -40,31 +44,17 @@ namespace hb::shared::game
 				m_position = offset;
 			}
 
-			[[nodiscard]] std::uint16_t read_u16()
+			template <typename T>
+			[[nodiscard]] T read_le()
 			{
-				require(m_position + 2 <= m_data.size(), "read past end of file");
-				const std::uint16_t value = static_cast<std::uint16_t>(m_data[m_position]) |
-				                            static_cast<std::uint16_t>(m_data[m_position + 1] << 8);
-				m_position += 2;
+				require(m_position + sizeof(T) <= m_data.size(), "read past end of file");
+				T value = 0;
+				for (std::size_t k = 0; k < sizeof(T); ++k)
+				{
+					value |= static_cast<T>(static_cast<T>(m_data[m_position + k]) << (k * bits_per_byte));
+				}
+				m_position += sizeof(T);
 				return value;
-			}
-
-			[[nodiscard]] std::uint32_t read_u32()
-			{
-				require(m_position + 4 <= m_data.size(), "read past end of file");
-				const std::uint32_t value = static_cast<std::uint32_t>(m_data[m_position]) |
-				                            (static_cast<std::uint32_t>(m_data[m_position + 1]) << 8) |
-				                            (static_cast<std::uint32_t>(m_data[m_position + 2]) << 16) |
-				                            (static_cast<std::uint32_t>(m_data[m_position + 3]) << 24);
-				m_position += 4;
-				return value;
-			}
-
-			[[nodiscard]] std::uint64_t read_u64()
-			{
-				const std::uint64_t low = read_u32();
-				const std::uint64_t high = read_u32();
-				return low | (high << 32);
 			}
 
 			[[nodiscard]] std::span<const std::uint8_t> read_bytes(std::size_t count)
@@ -77,13 +67,8 @@ namespace hb::shared::game
 
 			[[nodiscard]] std::string read_fixed_string(std::size_t count)
 			{
-				auto bytes = read_bytes(count);
-				std::size_t length = 0;
-				while (length < bytes.size() && bytes[length] != 0)
-				{
-					++length;
-				}
-				return std::string(reinterpret_cast<const char*>(bytes.data()), length);
+				const auto bytes = read_bytes(count);
+				return std::string(bytes.begin(), std::find(bytes.begin(), bytes.end(), std::uint8_t{0}));
 			}
 
 			void require(bool condition, std::string_view what) const
@@ -147,20 +132,20 @@ namespace hb::shared::game
 				throw std::runtime_error(std::format("{}: not an HBM1 map", path.filename().string()));
 			}
 
-			const std::uint16_t version = reader.read_u16();
+			const std::uint16_t version = reader.read_le<std::uint16_t>();
 			if (version != map_format_version)
 			{
 				throw std::runtime_error(std::format("{}: unsupported map version {}",
 				                                     path.filename().string(), version));
 			}
-			static_cast<void>(reader.read_u16()); // flags (reserved)
+			static_cast<void>(reader.read_le<std::uint16_t>()); // flags (reserved)
 
 			parsed_header parsed;
 			parsed.info.internal_name = reader.read_fixed_string(map_internal_name_size);
-			parsed.info.width = reader.read_u16();
-			parsed.info.height = reader.read_u16();
-			parsed.info.content_hash = reader.read_u64();
-			parsed.section_count = reader.read_u16();
+			parsed.info.width = reader.read_le<std::uint16_t>();
+			parsed.info.height = reader.read_le<std::uint16_t>();
+			parsed.info.content_hash = reader.read_le<std::uint64_t>();
+			parsed.section_count = reader.read_le<std::uint16_t>();
 
 			if (parsed.info.width <= 0 || parsed.info.height <= 0)
 			{
@@ -175,8 +160,8 @@ namespace hb::shared::game
 			std::vector<std::uint16_t> plane(tile_count);
 			for (std::size_t i = 0; i < tile_count; ++i)
 			{
-				plane[i] = static_cast<std::uint16_t>(raw[i * 2]) |
-				           static_cast<std::uint16_t>(raw[i * 2 + 1] << 8);
+				plane[i] = static_cast<std::uint16_t>(raw[i * sizeof(std::uint16_t)]) |
+				           static_cast<std::uint16_t>(raw[i * sizeof(std::uint16_t) + 1] << bits_per_byte);
 			}
 			return plane;
 		}
@@ -195,7 +180,7 @@ namespace hb::shared::game
 		for (const std::uint16_t value : tile_id)
 		{
 			feed(static_cast<std::uint8_t>(value & 0xff));
-			feed(static_cast<std::uint8_t>(value >> 8));
+			feed(static_cast<std::uint8_t>(value >> bits_per_byte));
 		}
 		for (const std::uint8_t value : attributes)
 		{
@@ -223,11 +208,11 @@ namespace hb::shared::game
 		std::vector<section_entry> sections(parsed.section_count);
 		for (section_entry& entry : sections)
 		{
-			entry.id = reader.read_u16();
-			entry.flags = reader.read_u16();
-			entry.offset = reader.read_u32();
-			entry.stored_size = reader.read_u32();
-			entry.raw_size = reader.read_u32();
+			entry.id = reader.read_le<std::uint16_t>();
+			entry.flags = reader.read_le<std::uint16_t>();
+			entry.offset = reader.read_le<std::uint32_t>();
+			entry.stored_size = reader.read_le<std::uint32_t>();
+			entry.raw_size = reader.read_le<std::uint32_t>();
 		}
 
 		map_data map;
@@ -261,7 +246,7 @@ namespace hb::shared::game
 			{
 			case map_section::tile_id:
 				reader.require(!have_tile_id, "duplicate tile_id section");
-				reader.require(raw.size() == tile_count * 2, "tile_id section wrong size");
+				reader.require(raw.size() == tile_count * sizeof(std::uint16_t), "tile_id section wrong size");
 				map.tile_id = unpack_u16_plane(raw, tile_count);
 				have_tile_id = true;
 				break;

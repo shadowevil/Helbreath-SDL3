@@ -16,18 +16,8 @@
 namespace hb::shared::game
 {
 
-	// The entity registry: the stable translation table the server uses to address an entity on the
-	// wire ("show entity <display_id> doing action <action_id>"), the direct analog of the tile and
-	// object registries. Each entity kind gets a dense, stable display_id (0-based - display_id 0 is a
-	// real entity, not a "none" sentinel); the client resolves a display_id to its art
-	// (sprites/entities/<internal_name>.pak) and the action id is the canonical creature_action.
-	//
-	// Persisted as JSON (stage/client/data/entity_registry.json) and stable: display_ids never move, so the
-	// server may reference them durably. The registry's ONLY job is the display_id -> pak mapping; from a
-	// display_id the renderer loads that pak and follows the uniform draw path. Everything else an entity
-	// needs (its action/sheet count, frame counts, pivots) is the pak's own business, read at load - not
-	// duplicated here. (Provenance - which 1999 mob the art came from - lives in the assetc recipe, not
-	// at runtime.)
+	// The entity registry: the stable display_id -> pak table the server addresses entities by (0-based, so 0 is a
+	// real entity), persisted in stage/client/data/entity_registry.json. Everything else is the pak's own business.
 	struct entity_entry
 	{
 		std::uint16_t display_id = 0; // dense stable id (0-based); the server's wire handle
@@ -40,9 +30,8 @@ namespace hb::shared::game
 		// Loads a registry file. A missing file yields an empty registry (not an error). Returns false
 		// only on a present-but-unreadable/invalid file.
 		[[nodiscard]] bool load(const std::filesystem::path& path);
-		// Loads the registry from an in-memory JSON blob (e.g. read from the client archive set). Empty
-		// bytes yield an empty registry (not an error), mirroring a missing file. Returns false only on
-		// present-but-invalid JSON.
+		// Loads the registry from an in-memory JSON blob; empty bytes give an empty registry, and only present-but-invalid
+		// JSON returns false.
 		[[nodiscard]] bool load_from_bytes(std::span<const std::uint8_t> bytes);
 		[[nodiscard]] bool save(const std::filesystem::path& path) const;
 
@@ -74,9 +63,7 @@ namespace hb::shared::game
 		std::unordered_map<std::string, std::uint16_t, string_hash, std::equal_to<>> m_by_name;
 	};
 
-	// Constructs the concrete entity subclass for a display_id: a dedicated class where one exists
-	// (e.g. amphis), otherwise a default creature carrying the display_id. This is where per-entity
-	// classes are wired in as they gain custom logic.
+	// Constructs the entity for a display_id: its dedicated class where one exists (amphis), else a plain creature
 	[[nodiscard]] std::unique_ptr<entity> make_entity(const entity_registry& registry,
 	                                                  std::uint16_t display_id);
 

@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <limits>
 #include <map>
 #include <optional>
 #include <string>
@@ -13,27 +14,8 @@
 namespace hb::shared::game
 {
 
-	// The object registry: the stable translation table for map objects, the direct analog of the
-	// tile registry (.claude/design/decisions.md, "Objects - future plan"). Each distinct map object - a
-	// unique (original object_id, frame) pair from the .amd object plane / the <name>.mapobj.json
-	// sidecars - got a stable, dense display_id. The world server stores and streams display_ids;
-	// this registry maps a display_id back to its source art (pak/sprite/frame) plus the per-frame
-	// cell size and pivot the renderer needs. Unlike tiles (uniform 32x32, opaque, no pivot),
-	// objects are variable-size, pivoted and colorkey-transparent, so size/pivot are persisted.
-	//
-	// Persisted (JSON) and grown APPEND-ONLY, one map at a time: registering a map's objects
-	// appended only the (object_id, frame) pairs it newly introduced; existing display_ids never
-	// move. display_id 0 is reserved as "no object". Shadow sprites were never registered - the
-	// original derived shadows at draw time and they carry no map placements.
-	//
-	// NOTHING IN src/ REGISTERS ANYTHING ANY MORE - see the same paragraph in tile_registry.h, which this
-	// header is the twin of. `assetc` wrote both JSON files and is gone; the files remain live art data read
-	// by the PowerShell asset scripts, and the display_ids in them are what world.db's gameobjects stream.
-	// As of 2026-09-08 there is no C++ reference to object_registry, object_entry, get_or_add, find or
-	// entry_of anywhere in the tree (.claude/design/plans/cleanup_backlog.md 4b).
-	//
-	// THE LIVE HALF IS NOT HERE. objects_per_sheet, object_sheet_cell and object_sheet_cell_of moved to
-	// shared/game/tile_geometry.h, which this header includes - so every existing includer still sees them.
+	// The object registry: stable, append-only display_ids for map objects with their art, size and pivot (0 = none).
+	// Nothing in src/ calls it any more (.claude/design/plans/cleanup_backlog.md 4b); the live geometry is tile_geometry.h.
 
 	struct object_entry
 	{
@@ -78,9 +60,12 @@ namespace hb::shared::game
 		[[nodiscard]] std::size_t size() const { return m_entries.size(); }
 
 	private:
+		// a lookup key holds the id in its high half and the u16 frame in its low bits
+		static constexpr int frame_bits = std::numeric_limits<std::uint16_t>::digits;
+
 		static std::uint32_t key_of(std::uint16_t object_id, std::uint16_t frame)
 		{
-			return (static_cast<std::uint32_t>(object_id) << 16) | frame;
+			return (static_cast<std::uint32_t>(object_id) << frame_bits) | frame;
 		}
 
 		std::vector<object_entry> m_entries; // index = display_id - 1 (display_id 0 is reserved)

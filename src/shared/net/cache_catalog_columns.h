@@ -12,10 +12,8 @@
 namespace hb::shared::net
 {
 
-	// THE COLUMNS EACH CATALOG READ SELECTS, AND WHERE THEY LAND IN THE ROW (db_off_tick P5 follow-up, C9).
-	// Every struct names one table's columns ONCE, in select order, and every member is that column's position
-	// worked out from the list at COMPILE time - a name that is not in the list does not build. The select is
-	// column_list(names), so column i of the row_set IS names[i] and a cell read is an index.
+	// THE COLUMNS EACH CATALOG READ SELECTS (db_off_tick P5, C9): each struct names a table's columns once, in select
+	// order, and each member is that column's compile-time position, so a cell read is an index.
 
 	// The position of `name` in `names`. In a constant expression, so a misspelt column is a compile error.
 	template <std::size_t count>

@@ -18,7 +18,7 @@ namespace hb::shared::password
 		// SHA-256 (FIPS 180-4)
 		//============================================================================
 
-		constexpr std::array<std::uint32_t, 64> sha_k = {
+		constexpr std::array<std::uint32_t, sha256_rounds> sha_k = {
 			0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
 			0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
 			0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
@@ -30,37 +30,72 @@ namespace hb::shared::password
 
 		struct sha256_state
 		{
-			std::array<std::uint32_t, 8> h = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
-			                                  0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
-			std::array<std::uint8_t, 64> block{};
+			std::array<std::uint32_t, sha256_state_words> h = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+			                                                   0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
+			std::array<std::uint8_t, sha256_block_bytes> block{};
 			std::size_t block_used = 0;
 			std::uint64_t total_bytes = 0;
 		};
 
+		// FIPS 180-4 4.1.2: the four rotate/shift mixes, their amounts fixed by the standard
+		[[nodiscard]] std::uint32_t small_sigma0(std::uint32_t x)
+		{
+			return std::rotr(x, 7) ^ std::rotr(x, 18) ^ (x >> 3);
+		}
+
+		[[nodiscard]] std::uint32_t small_sigma1(std::uint32_t x)
+		{
+			return std::rotr(x, 17) ^ std::rotr(x, 19) ^ (x >> 10);
+		}
+
+		[[nodiscard]] std::uint32_t big_sigma0(std::uint32_t x)
+		{
+			return std::rotr(x, 2) ^ std::rotr(x, 13) ^ std::rotr(x, 22);
+		}
+
+		[[nodiscard]] std::uint32_t big_sigma1(std::uint32_t x)
+		{
+			return std::rotr(x, 6) ^ std::rotr(x, 11) ^ std::rotr(x, 25);
+		}
+
+		[[nodiscard]] std::uint32_t load_big_endian_word(const std::uint8_t* bytes)
+		{
+			std::uint32_t word = 0;
+			for (std::size_t k = 0; k < sha256_word_bytes; ++k)
+			{
+				word = (word << bits_per_byte) | bytes[k];
+			}
+			return word;
+		}
+
+		void store_big_endian_word(std::uint32_t word, std::uint8_t* bytes)
+		{
+			for (std::size_t k = 0; k < sha256_word_bytes; ++k)
+			{
+				bytes[k] = static_cast<std::uint8_t>(word >> ((sha256_word_bytes - 1 - k) * bits_per_byte));
+			}
+		}
+
 		void sha256_compress(sha256_state& state, const std::uint8_t* block)
 		{
-			std::array<std::uint32_t, 64> w{};
-			for (int i = 0; i < 16; ++i)
+			std::array<std::uint32_t, sha256_rounds> w{};
+			for (std::size_t i = 0; i < sha256_block_words; ++i)
 			{
-				w[i] = (static_cast<std::uint32_t>(block[i * 4]) << 24) |
-				       (static_cast<std::uint32_t>(block[i * 4 + 1]) << 16) |
-				       (static_cast<std::uint32_t>(block[i * 4 + 2]) << 8) |
-				       static_cast<std::uint32_t>(block[i * 4 + 3]);
+				w[i] = load_big_endian_word(block + i * sha256_word_bytes);
 			}
-			for (int i = 16; i < 64; ++i)
+			// the message schedule (FIPS 180-4 6.2.2 step 1), its word offsets fixed by the standard
+			for (std::size_t i = sha256_block_words; i < sha256_rounds; ++i)
 			{
-				const std::uint32_t s0 = std::rotr(w[i - 15], 7) ^ std::rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
-				const std::uint32_t s1 = std::rotr(w[i - 2], 17) ^ std::rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
-				w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+				w[i] = w[i - 16] + small_sigma0(w[i - 15]) + w[i - 7] + small_sigma1(w[i - 2]);
 			}
 
 			auto [a, b, c, d, e, f, g, h] = state.h;
-			for (int i = 0; i < 64; ++i)
+			for (std::size_t i = 0; i < sha256_rounds; ++i)
 			{
-				const std::uint32_t s1 = std::rotr(e, 6) ^ std::rotr(e, 11) ^ std::rotr(e, 25);
+				const std::uint32_t s1 = big_sigma1(e);
 				const std::uint32_t ch = (e & f) ^ (~e & g);
 				const std::uint32_t temp1 = h + s1 + ch + sha_k[i] + w[i];
-				const std::uint32_t s0 = std::rotr(a, 2) ^ std::rotr(a, 13) ^ std::rotr(a, 22);
+				const std::uint32_t s0 = big_sigma0(a);
 				const std::uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
 				const std::uint32_t temp2 = s0 + maj;
 				h = g;
@@ -122,24 +157,24 @@ namespace hb::shared::password
 
 		sha256_digest sha256_finish(sha256_state& state)
 		{
-			const std::uint64_t bit_length = state.total_bytes * 8;
-			const std::uint8_t pad_one = 0x80;
+			const std::uint64_t bit_length = state.total_bytes * bits_per_byte;
+			const std::uint8_t pad_one = sha256_pad_marker;
 			sha256_update(state, std::span<const std::uint8_t>(&pad_one, 1));
 			const std::uint8_t zero = 0;
-			while (state.block_used != 56)
+			while (state.block_used != sha256_length_offset)
 			{
 				sha256_update(state, std::span<const std::uint8_t>(&zero, 1));
 			}
-			std::array<std::uint8_t, 8> length_bytes{};
-			for (int i = 0; i < 8; ++i)
+			std::array<std::uint8_t, sha256_length_field_bytes> length_bytes{};
+			for (std::size_t i = 0; i < sha256_length_field_bytes; ++i)
 			{
-				length_bytes[i] = static_cast<std::uint8_t>(bit_length >> (56 - i * 8));
+				length_bytes[i] = static_cast<std::uint8_t>(bit_length >> ((sha256_length_field_bytes - 1 - i) * bits_per_byte));
 			}
 			// bypass total_bytes accounting for the length block itself
 			for (const std::uint8_t byte : length_bytes)
 			{
 				state.block[state.block_used++] = byte;
-				if (state.block_used == 64)
+				if (state.block_used == sha256_block_bytes)
 				{
 					sha256_compress(state, state.block.data());
 					state.block_used = 0;
@@ -147,26 +182,22 @@ namespace hb::shared::password
 			}
 
 			sha256_digest digest{};
-			for (int i = 0; i < 8; ++i)
+			for (std::size_t i = 0; i < sha256_state_words; ++i)
 			{
-				digest[i * 4] = static_cast<std::uint8_t>(state.h[i] >> 24);
-				digest[i * 4 + 1] = static_cast<std::uint8_t>(state.h[i] >> 16);
-				digest[i * 4 + 2] = static_cast<std::uint8_t>(state.h[i] >> 8);
-				digest[i * 4 + 3] = static_cast<std::uint8_t>(state.h[i]);
+				store_big_endian_word(state.h[i], digest.data() + i * sha256_word_bytes);
 			}
 			return digest;
 		}
 
 		std::string to_hex(std::span<const std::uint8_t> bytes)
 		{
-			static constexpr std::array<char, 16> digits = {'0', '1', '2', '3', '4', '5', '6', '7',
-			                                                '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'};
+			static constexpr std::string_view digits = "0123456789abcdef";
 			std::string text;
-			text.reserve(bytes.size() * 2);
+			text.reserve(bytes.size() * hex_digits_per_byte);
 			for (const std::uint8_t byte : bytes)
 			{
-				text.push_back(digits[byte >> 4]);
-				text.push_back(digits[byte & 0x0f]);
+				text.push_back(digits[byte >> hex_digit_bits]);
+				text.push_back(digits[byte & hex_nibble_mask]);
 			}
 			return text;
 		}
@@ -179,23 +210,24 @@ namespace hb::shared::password
 				{
 					return character - '0';
 				}
+				// hex letters count on from the ten decimal digits
 				if (character >= 'a' && character <= 'f')
 				{
-					return character - 'a' + 10;
+					return character - 'a' + decimal_radix;
 				}
 				if (character >= 'A' && character <= 'F')
 				{
-					return character - 'A' + 10;
+					return character - 'A' + decimal_radix;
 				}
 				return -1;
 			};
 			std::vector<std::uint8_t> bytes;
-			if (text.size() % 2 != 0)
+			if (text.size() % hex_digits_per_byte != 0)
 			{
 				return bytes;
 			}
-			bytes.reserve(text.size() / 2);
-			for (std::size_t i = 0; i < text.size(); i += 2)
+			bytes.reserve(text.size() / hex_digits_per_byte);
+			for (std::size_t i = 0; i < text.size(); i += hex_digits_per_byte)
 			{
 				const int high = nibble(text[i]);
 				const int low = nibble(text[i + 1]);
@@ -204,7 +236,7 @@ namespace hb::shared::password
 					bytes.clear();
 					return bytes;
 				}
-				bytes.push_back(static_cast<std::uint8_t>((high << 4) | low));
+				bytes.push_back(static_cast<std::uint8_t>((high << hex_digit_bits) | low));
 			}
 			return bytes;
 		}
@@ -224,8 +256,8 @@ namespace hb::shared::password
 
 		hmac_states derive_hmac_states(std::span<const std::uint8_t> key)
 		{
-			std::array<std::uint8_t, 64> key_block{};
-			if (key.size() > 64)
+			std::array<std::uint8_t, sha256_block_bytes> key_block{};
+			if (key.size() > sha256_block_bytes)
 			{
 				const auto reduced = sha256(key);
 				std::memcpy(key_block.data(), reduced.data(), reduced.size());
@@ -235,12 +267,12 @@ namespace hb::shared::password
 				std::memcpy(key_block.data(), key.data(), key.size());
 			}
 
-			std::array<std::uint8_t, 64> inner_pad{};
-			std::array<std::uint8_t, 64> outer_pad{};
-			for (int i = 0; i < 64; ++i)
+			std::array<std::uint8_t, sha256_block_bytes> inner_pad{};
+			std::array<std::uint8_t, sha256_block_bytes> outer_pad{};
+			for (std::size_t i = 0; i < sha256_block_bytes; ++i)
 			{
-				inner_pad[i] = key_block[i] ^ 0x36;
-				outer_pad[i] = key_block[i] ^ 0x5c;
+				inner_pad[i] = key_block[i] ^ hmac_inner_pad;
+				outer_pad[i] = key_block[i] ^ hmac_outer_pad;
 			}
 
 			hmac_states states;
@@ -304,13 +336,14 @@ namespace hb::shared::password
 	{
 		std::random_device source;
 		std::array<std::uint8_t, salt_bytes> salt{};
-		for (std::size_t i = 0; i < salt.size(); i += 4)
+		// random_device yields 32-bit words; each fills four salt bytes, low byte first
+		for (std::size_t i = 0; i < salt.size(); i += sizeof(std::uint32_t))
 		{
 			const std::uint32_t word = source();
-			salt[i] = static_cast<std::uint8_t>(word);
-			salt[i + 1] = static_cast<std::uint8_t>(word >> 8);
-			salt[i + 2] = static_cast<std::uint8_t>(word >> 16);
-			salt[i + 3] = static_cast<std::uint8_t>(word >> 24);
+			for (std::size_t k = 0; k < sizeof(std::uint32_t); ++k)
+			{
+				salt[i + k] = static_cast<std::uint8_t>(word >> (k * bits_per_byte));
+			}
 		}
 		return to_hex(salt);
 	}
@@ -344,7 +377,7 @@ namespace hb::shared::password
 			{
 				return false;
 			}
-			iterations = iterations * 10 + (character - '0');
+			iterations = iterations * decimal_radix + (character - '0');
 		}
 
 		std::vector<std::uint8_t> salt = from_hex(salt_hex);

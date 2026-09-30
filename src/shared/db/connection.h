@@ -15,6 +15,7 @@
 namespace schemata
 {
 	class Model;
+	struct MySqlOptions;
 }
 
 namespace schemata::driver
@@ -55,35 +56,16 @@ namespace hb::shared::db
 		std::chrono::seconds ready_wait = default_ready_wait;
 	};
 
-	// The channel guard alone, for the parser's self-test; connection::open runs it first. Empty =
-	// admitted, otherwise the reason. Every channel admits the live set hb_world, hb_player, hb_gamedata; a
-	// DEV build also admits a verify set, hb_verify_<tag>_<kind> with one shared <tag> and <= 43 bytes each.
-	// Never a mix of the two. [a-z0-9_] only, <= 64 bytes. The channel itself is told apart by each
-	// schema's database_environment stamp (hb_schema), not by its name.
+	// The channel guard alone, for the parser's self-test (connection::open runs it first): empty = admitted, else the
+	// reason; live names everywhere, a DEV build also a verify set (.claude/design/plans/mysql_transition.md sect. 6).
 	[[nodiscard]] std::string schema_names_problem(const schema_names& names);
 
 	// What a connection is called in its log lines. The first one a server opens is the primary; a second
 	// one (the world server's persistence worker) passes its own name to open().
 	inline constexpr std::string_view primary_connection_name = "main";
 
-	// ONE THREAD'S CONNECTION TO MYSQL, and the views of the schemas on it.
-	//
-	// A process may hold several (db_off_tick C1, user decision 2026-09-29: owned connections, no pool),
-	// each OWNED BY ONE THREAD: the thread that opened it is the only one that may use it or its views, and
-	// a Debug build throws std::logic_error on any other (schemata's Connection is not thread-safe either).
-	// Each connection has its own session, its own transaction guard and its own views; nothing is shared
-	// between two of them. Its session defaults to information_schema - read-only, and there before any
-	// schema of ours - so every statement names its schema and nothing unqualified can land anywhere.
-	//
-	// LIVENESS IS HANDLED HERE, by schemata's documented single-connection pattern (mysql.h: is_alive(),
-	// then schemata::mysql() to replace); a server adds nothing. Before a statement, a connection idle for
-	// a minute is pinged; one that failed with a connection error, or does not answer, is reopened with the
-	// same options (the init statements run again on the new session) - but never inside an open
-	// transaction, which fails instead. While the server is down every call returns -1 / empty and logs,
-	// and a reopen is tried at most every few seconds. The facade never exits the process.
-	//
-	// WHY A CALL FAILED is last_failure(), set by every call that returns -1 / empty / false and cleared by
-	// the next call on this connection (C5). The -1 / empty contract is unchanged.
+	// ONE THREAD'S CONNECTION TO MYSQL, and the views of its schemas: only the thread that opened it may use it
+	// (.claude/design/plans/db_off_tick.md C1). It reopens itself; last_failure() says why a call failed.
 	class connection
 	{
 	public:
@@ -94,9 +76,8 @@ namespace hb::shared::db
 		connection(const connection&) = delete;
 		connection& operator=(const connection&) = delete;
 
-		// Guard -> connect. Logs user@host:port, never the password. False after logging. The calling
-		// thread becomes the connection's owner. `name` tells two connections of one process apart in the
-		// log; a second connection attaches its views with hb_schema's attach_ensured, never by ensuring.
+		// Guard -> connect; false after logging, never the password. The caller's thread becomes the owner; `name` marks
+		// the log lines, and a second connection attaches its views with attach_ensured.
 		[[nodiscard]] bool open(const database_config& config,
 		                        std::string_view name = primary_connection_name);
 		void close();
@@ -135,8 +116,7 @@ namespace hb::shared::db
 			nested,
 		};
 
-		// The one transaction guard on this connection. begin: logs any failure. commit: false after logging,
-		// and the guard stays open for end to roll back. end: rolls back whatever is still open, quietly, and
+		// The one transaction guard: commit is false after logging and leaves the guard open for end to roll back; end
 		// frees the slot.
 		[[nodiscard]] guard_start begin_transaction(const std::string& context);
 		[[nodiscard]] bool commit_transaction(const std::string& context);
@@ -175,6 +155,32 @@ namespace hb::shared::db
 		// "database", or "database (<name>)" for a connection that is not the primary.
 		[[nodiscard]] const std::string& log_prefix() const;
 
+		// Session settings: a read-only default schema, and timeouts longer than any statement sent.
+		static constexpr std::string_view session_default_schema = "information_schema";
+		static constexpr std::string_view connection_charset = "utf8mb4";
+		static constexpr std::uint32_t connect_timeout_seconds = 5;
+		static constexpr std::uint32_t read_timeout_seconds = 60;
+		static constexpr std::uint32_t write_timeout_seconds = 60;
+		static constexpr std::string_view lock_wait_statement = "SET SESSION lock_wait_timeout = 30";
+		static constexpr std::string_view no_binlog_statement = "SET SESSION sql_log_bin = 0";
+
+		// Liveness and reopen pacing; the statement cache stays small (max_prepared_stmt_count is server-wide).
+		static constexpr std::chrono::seconds idle_ping_after{60};
+		static constexpr std::chrono::seconds reopen_interval{5};
+		static constexpr std::size_t cached_statements_max = 256;
+		static constexpr std::chrono::seconds cached_statement_idle{300};
+
+		// Names and engine codes the connection tells apart.
+		static constexpr std::string_view root_user = "root";
+		static constexpr std::string_view log_prefix_base = "database";
+		static constexpr int deadlock_error_code = 1213;
+
+		[[nodiscard]] static failure_kind classify(const std::exception& thrown, bool writing_outside_guard,
+		                                           bool committing, const schemata::driver::Connection* native);
+		[[nodiscard]] static std::string credential_problem(const connection_settings& server);
+		[[nodiscard]] static schemata::MySqlOptions options_for(const database_config& config);
+		[[nodiscard]] static std::size_t slot(schema_kind kind);
+
 		// What the guard slot holds (database::transaction keeps it).
 		enum class guard_state
 		{
@@ -205,7 +211,7 @@ namespace hb::shared::db
 		std::chrono::steady_clock::time_point m_next_reopen{};
 
 		std::unique_ptr<schemata::driver::Connection> m_native;
-		std::array<std::unique_ptr<database>, 3> m_views;
+		std::array<std::unique_ptr<database>, schema_kind_count> m_views;
 	};
 
 } // namespace hb::shared::db

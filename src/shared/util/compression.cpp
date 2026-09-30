@@ -1,10 +1,7 @@
 #include "shared/util/compression.h"
 
-// stb's zlib codec is compiled here with INTERNAL linkage (STB_IMAGE_STATIC /
-// STB_IMAGE_WRITE_STATIC) so these symbols stay local to this object file and cannot
-// clash with the non-static stb implementations the client and assetc each compile for
-// their own image I/O. This file is built at a relaxed warning level via a per-file
-// setting in shared.vcxproj (third-party headers), never via in-source pragmas.
+// stb's zlib codec, compiled with INTERNAL linkage (STB_IMAGE_STATIC) so it cannot clash with the client's own
+// stb; the relaxed warning level is a per-file setting in shared.vcxproj, never a pragma.
 #define STB_IMAGE_STATIC
 #define STB_IMAGE_IMPLEMENTATION
 #include <stb/stb_image.h>

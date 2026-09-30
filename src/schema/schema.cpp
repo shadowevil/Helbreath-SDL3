@@ -18,6 +18,7 @@
 
 namespace hb::shared::schema
 {
+	// The file-local helpers of a free-function file: no class to hold them.
 	namespace
 	{
 		using hb::shared::db::schema_kind;

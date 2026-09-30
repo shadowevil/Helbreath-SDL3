@@ -21,6 +21,7 @@
 
 namespace hb::shared::db
 {
+	// Helpers over schemata types the header only forward-declares: no class owns them.
 	namespace
 	{
 		constexpr schemata::Dialect dialect = schemata::Dialect::mysql;
@@ -50,9 +51,8 @@ namespace hb::shared::db
 				bound);
 		}
 
-		// Binds every field of the maps, in order and in one call, to one statement: an update passes its
-		// SET fields, then its WHERE fields. schemata::bind_params does the binding, and refuses a NaN.
-		// Empty on success, else why (nothing was sent).
+		// Binds every field of the maps, in order, to one statement (an update: SET fields, then WHERE). Empty on
+		// success, else why; bind_params refuses a NaN.
 		template <class... maps>
 		std::string bind_fields(schemata::driver::Statement& statement, const maps&... values)
 		{
@@ -116,14 +116,8 @@ namespace hb::shared::db
 			return column->name;
 		}
 
-		// Joins quoted entry names with `separator`, giving each the same `suffix`:
-		//
-		//   join_names(values,    ", ",    "")       ->  `a`, `b`              a column list
-		//   join_names(values,    ", ",    " = ?")   ->  `a` = ?, `b` = ?      an UPDATE's SET
-		//   join_names(condition, " AND ", " = ?")   ->  `a` = ? AND `b` = ?   a WHERE
-		//
-		// Names come from code and are never user input, and are quoted anyway; every value goes through a
-		// bound parameter (bind_fields), which is what keeps a field map from becoming an injection surface.
+		// Joins quoted entry names with `separator`, each followed by `suffix`: `a`, `b` | `a` = ?, `b` = ? | `a` = ? AND
+		// `b` = ?. Names come from code and are quoted anyway; every value is a bound parameter (bind_fields).
 		template <class container>
 		std::string join_names(const container& entries, std::string_view separator, std::string_view suffix)
 		{
@@ -291,6 +285,7 @@ namespace hb::shared::db
 		}
 	}
 
+	// Defined here, not in the header, because it holds schemata types the header only forward-declares.
 	struct database::prepared_read
 	{
 		schemata::driver::CachedStatement statement;
@@ -346,9 +341,8 @@ namespace hb::shared::db
 				(modelled != nullptr) ? modelled->find_column(read.names.back()) : nullptr;
 			if (declared == nullptr)
 			{
-				// A column the schema has and the model does not. Read as text DELIBERATELY: a wrong guess of
-				// int64 hands back a silent 0 a caller may write straight back, where text makes the strict
-				// readers throw at the first row. The warning names what to add to the model.
+				// A column the model lacks is read as TEXT on purpose: a wrong int64 guess hands back a silent 0, where
+				// text makes the strict readers throw.
 				log::warning("{}: {}.{} is not in the model - reading it as text", schema_name(), table,
 				             read.names.back());
 				read.types.push_back(schemata::ColumnType::text);

@@ -10,17 +10,11 @@
 namespace hb::shared::game
 {
 
-	// --- WHAT A STAT-SCALED OUTCOME PAYS, AND THE ONE PLACE THAT ARITHMETIC LIVES (.claude/design/plans/spells.md 4.74) ---
-	//
-	// THE SERVER ROLLS WITH IT AND THE CLIENT'S TOOLTIP QUOTES WITH IT. A tooltip holding its own copy would
-	// disagree with the roll by construction the first time either one was edited - and a tooltip that disagreed
-	// with the roll is the exact lie 4.74 ends: Great Heal's book row read 12-32 while a Spirit-200 caster healed
-	// 109-291. world_runtime::roll_outcome_magnitude calls scaled_magnitude on every roll, and the client binds
-	// every stat-scaled tooltip token through scaled_band / status_tick_range, so no second copy exists to drift.
+	// WHAT A STAT-SCALED OUTCOME PAYS - the ONE copy of that arithmetic (.claude/design/plans/spells.md 4.74): the
+	// server's roll and the client's tooltip both call it, so the two cannot drift.
 
-	// The seven primary stats in their canonical order - str, vit, dex, int, mag, spi, agi. It is the order
-	// stat_code numbers them from 1, and the order the seven-stat array rides the wire in
-	// (protocol.h character_stat_count, which the world server asserts is this same number).
+	// The seven primary stats in canonical order (str, vit, dex, int, mag, spi, agi): stat_code's order from 1 and
+	// the wire's (protocol.h character_stat_count).
 	inline constexpr std::size_t primary_stat_count = 7;
 
 	// scale_percent_per is a PERCENT of the roll per point, so the arithmetic divides by this.
@@ -30,9 +24,8 @@ namespace hb::shared::game
 	// sweep, so it is the bottom of every per-tick band a tooltip quotes as well as the bottom of the roll itself.
 	inline constexpr int status_tick_roll_min = 1;
 
-	// ONE STAT-SCALED MAGNITUDE AS AUTHORED: a spell_outcomes row's range, bonus and scaling - UNSCALED, and with
-	// the bonus NOT folded into the range. It is the unit the spell cache row carries per tooltip band (protocol.h,
-	// spell_cache_row), and it only becomes numbers against somebody's stats.
+	// ONE STAT-SCALED MAGNITUDE AS AUTHORED: range, bonus and scaling, UNSCALED and with the bonus apart - the unit a
+	// spell cache row carries per tooltip band.
 	struct magnitude_band
 	{
 		int magnitude_min = 0;
@@ -62,14 +55,8 @@ namespace hb::shared::game
 		return stats[ordinal - 1];
 	}
 
-	// THE FORMULA. The roll, scaled by the stat above the floor and rounded half away from zero, then the bonus,
-	// never below 0:
-	//
-	//     lround(rolled * (1 + max(0, stat - scale_floor) * scale_percent_per / 100)) + magnitude_bonus
-	//
-	// THE ORDER IS WHY THE BONUS IS ITS OWN COLUMN. And the expression is evaluated in exactly the order the
-	// server's roll always evaluated it, so a double that rounds one way in the roll cannot round the other way in
-	// a tooltip. Seeded to reproduce the 1999 MAG/3.3 percent exactly, so no 1999 constant is read at runtime.
+	// THE FORMULA, in the server roll's own evaluation order (seeded to reproduce 1999's MAG/3.3 percent):
+	// lround(rolled * (1 + max(0, stat - scale_floor) * scale_percent_per / 100)) + magnitude_bonus, never below 0
 	[[nodiscard]] inline int scaled_magnitude(int rolled, const magnitude_band& band, int stat_value)
 	{
 		const int above_floor = std::max(0, stat_value - band.scale_floor);
@@ -81,23 +68,16 @@ namespace hb::shared::game
 		return std::max(0, rolled + band.magnitude_bonus);
 	}
 
-	// WHAT A READER WITH THIS STAT GETS FROM ONE ROLL OF THE BAND: its two ends, scaled. The formula never falls as
-	// the roll rises - a non-negative rate multiplies by at least 1 - so the ends of the roll are the ends of the
-	// payout, and every roll in between lands inside them.
+	// the two ends of one roll of the band for this stat; the formula never falls as the roll rises, so every roll
+	// lands between them
 	[[nodiscard]] inline magnitude_range scaled_band(const magnitude_band& band, int stat_value)
 	{
 		return {scaled_magnitude(band.magnitude_min, band, stat_value),
 		        scaled_magnitude(band.magnitude_max, band, stat_value)};
 	}
 
-	// WHAT ONE TICK OF A PERIODIC STATUS CAN TAKE when this band is the status's magnitude. The magnitude is rolled
-	// and scaled ONCE, when the status lands, and every tick then rolls [status_tick_roll_min, magnitude] - so the
-	// ceiling is the band's scaled top and the bottom is the tick floor.
-	//
-	// {0, 0} WHEN NOTHING TICKS, in both of the ways that happens: a row authoring no magnitude_max lands its status
-	// with magnitude 0 (both resolvers gate on magnitude_max before they roll), and a magnitude that scales to 0 is
-	// skipped by the sweep. PERIODICITY IS NOT IN THE BAND - a band for a status that never ticks is zeroed by
-	// whoever builds it (cache_service does), because this function cannot see a tick interval.
+	// What one tick of a periodic status can take: [status_tick_roll_min, the band's scaled top], or {0, 0} when
+	// nothing ticks. Periodicity is not in the band - its builder zeroes a non-ticking one (cache_service does).
 	[[nodiscard]] inline magnitude_range status_tick_range(const magnitude_band& band, int stat_value)
 	{
 		if (band.magnitude_max <= 0)

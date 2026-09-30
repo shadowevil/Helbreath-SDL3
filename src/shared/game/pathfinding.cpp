@@ -20,6 +20,12 @@ namespace hb::shared::game
 
 		// The 8 neighbour offsets (clockwise from north); diagonals are the ones with both axes non-zero.
 		constexpr int neighbour_count = 8;
+
+		// a diagonal step stands in for one step on each of two axes
+		constexpr int axes_per_diagonal = 2;
+
+		// a map key holds x in its high half and y in its low 32 bits
+		constexpr int key_y_bits = std::numeric_limits<std::uint32_t>::digits;
 		constexpr std::array<int, neighbour_count> neighbour_dx = {0, 1, 1, 1, 0, -1, -1, -1};
 		constexpr std::array<int, neighbour_count> neighbour_dy = {-1, -1, 0, 1, 1, 1, 0, -1};
 
@@ -28,18 +34,18 @@ namespace hb::shared::game
 			const int dx = std::abs(goal_x - x);
 			const int dy = std::abs(goal_y - y);
 			// D*(dx+dy) + (D2 - 2D)*min(dx,dy), with D=10, D2=14
-			return cost_orthogonal * (dx + dy) + (cost_diagonal - 2 * cost_orthogonal) * std::min(dx, dy);
+			return cost_orthogonal * (dx + dy) + (cost_diagonal - axes_per_diagonal * cost_orthogonal) * std::min(dx, dy);
 		}
 
 		// Pack/unpack an in-bounds tile into a 64-bit map key (all keyed tiles are walkable, hence >= 0).
 		[[nodiscard]] std::int64_t pack(int x, int y)
 		{
-			return (static_cast<std::int64_t>(x) << 32) | static_cast<std::int64_t>(static_cast<std::uint32_t>(y));
+			return (static_cast<std::int64_t>(x) << key_y_bits) | static_cast<std::int64_t>(static_cast<std::uint32_t>(y));
 		}
 
 		[[nodiscard]] tile_coord unpack(std::int64_t key)
 		{
-			return tile_coord{static_cast<int>(key >> 32),
+			return tile_coord{static_cast<int>(key >> key_y_bits),
 			                  static_cast<int>(static_cast<std::uint32_t>(key & 0xffffffffLL))};
 		}
 

@@ -18,124 +18,20 @@
 
 namespace hb::shared::db
 {
+	// schema_names_problem's helpers: a free function has no class to hold them.
 	namespace
 	{
-		// The schema every session defaults to (C2, Q1): read-only, and there before any schema of ours,
-		// so an unqualified statement fails loudly instead of writing somewhere.
-		constexpr std::string_view session_default_schema = "information_schema";
-
-		constexpr std::string_view connection_charset = "utf8mb4";
-
-		// A connection that cannot be made in this long is a server that is not there.
-		constexpr unsigned int connect_timeout_seconds = 5;
-
-		// Longer than any one statement the servers send, the seed's batches included; a statement that
-		// outlives it fails as a lost connection rather than hanging the server.
-		constexpr unsigned int read_timeout_seconds = 60;
-		constexpr unsigned int write_timeout_seconds = 60;
-
-		// Every session waits at most this long for a metadata or row lock, so no probe or write can sit
-		// behind another server's ensure for ever (C2 sect. 1.4).
-		constexpr std::string_view lock_wait_statement = "SET SESSION lock_wait_timeout = 30";
-
-		// Verify runs keep their throwaway schemas out of the binary log (P4 brief, user Q7).
-		constexpr std::string_view no_binlog_statement = "SET SESSION sql_log_bin = 0";
-
-		// A connection idle this long is pinged before it is used: MySQL drops idle sessions after
-		// wait_timeout, and a dead one is found here rather than by the statement that needed it.
-		constexpr std::chrono::seconds idle_ping_after{60};
-
-		// While the server is down, a reopen is tried no more often than this.
-		constexpr std::chrono::seconds reopen_interval{5};
-
-		// Schemata's statement cache (R27, rc.11): one Prepare per SQL text, then only Executes. Every facade
-		// statement is fully qualified and the session never leaves information_schema, so a kept statement
-		// never runs against the wrong schema. Bounded because MySQL's max_prepared_stmt_count (16382 by
-		// default) is shared by every connection to the server: a few connections per process at this bound
-		// stay far inside it, and a shape past it is simply prepared again.
-		constexpr std::size_t cached_statements_max = 256;
-
-		// A statement unused this long is closed on the server at the next cached call.
-		constexpr std::chrono::seconds cached_statement_idle{300};
-
 		// MySQL's identifier limit, in bytes for the [a-z0-9_] names admitted here.
 		constexpr std::size_t schema_name_max_length = 64;
 
-		// A verify name leaves room for its DEV destructive-opt-in copy, <name>__pd_<16-char stamp>, inside
-		// MySQL's 64: 64 - 5 - 16 = 43.
+		// A verify name leaves room for its DEV destructive-opt-in copy: 64 - 5 - 16 = 43.
 		constexpr std::size_t verify_name_max_length = 43;
 
-		// The LIVE schemas are named the same in every channel (user decision 2026-09-29): DEV, TEST and PROD
-		// are kept apart by running on separate MySQL servers, and by each schema's database_environment
-		// stamp - never by the name. hb_<database_key>.
+		// The live schemas are named hb_<database_key> in every channel.
 		constexpr std::string_view live_prefix = "hb_";
 
-		// A DEV verify run's throwaway set: hb_verify_<tag>_<stamp>_<kind>. Never admitted by TEST or PROD.
+		// A DEV verify run's throwaway set: hb_verify_<tag>_<stamp>_<kind>.
 		constexpr std::string_view verify_prefix = "hb_verify_";
-
-		constexpr std::string_view root_user = "root";
-
-		constexpr std::size_t kind_count = 3;
-
-		// The log prefix of the primary connection; any other is "database (<name>)".
-		constexpr std::string_view log_prefix_base = "database";
-
-		// ER_LOCK_DEADLOCK. Schemata raises a deadlock as a plain query_error (core/error.h, lock_timeout),
-		// so the engine's own number is what tells it apart; the transaction is gone and may be retried.
-		constexpr int deadlock_error_code = 1213;
-
-		using transaction_loss = schemata::driver::Connection::TransactionLoss;
-
-		// What a thrown failure means for the work that raised it (C5). The transaction's fate is schemata's
-		// own verdict (transaction_loss), never guessed here.
-		failure_kind classify(const std::exception& thrown, bool writing_outside_guard, bool committing,
-		                      const schemata::driver::Connection* native)
-		{
-			const transaction_loss loss = (native != nullptr) ? native->transaction_loss() : transaction_loss::none;
-			const bool in_doubt = committing && loss == transaction_loss::outcome_unknown;
-			if (dynamic_cast<const schemata::connection_error*>(&thrown) != nullptr)
-			{
-				// A COMMIT, or an autocommit write, whose reply died with the connection may have landed.
-				if (in_doubt || writing_outside_guard)
-				{
-					return failure_kind::commit_unknown;
-				}
-				return failure_kind::connection_lost;
-			}
-			if (dynamic_cast<const schemata::lock_timeout*>(&thrown) != nullptr)
-			{
-				return failure_kind::retryable;
-			}
-			const auto* engine = dynamic_cast<const schemata::database_error*>(&thrown);
-			if (engine != nullptr && engine->native_code() == deadlock_error_code)
-			{
-				return failure_kind::retryable;
-			}
-			if (dynamic_cast<const schemata::query_build_error*>(&thrown) != nullptr)
-			{
-				// Schemata refused before sending: inside a transaction the server had already ended, or a
-				// misuse. Which it was is the transaction's recorded loss.
-				if (loss == transaction_loss::rolled_back)
-				{
-					return failure_kind::retryable;
-				}
-				if (loss == transaction_loss::outcome_unknown)
-				{
-					return failure_kind::commit_unknown;
-				}
-				return failure_kind::invalid;
-			}
-			if (in_doubt)
-			{
-				return failure_kind::commit_unknown;
-			}
-			return failure_kind::refused;
-		}
-
-		std::size_t slot(schema_kind kind)
-		{
-			return static_cast<std::size_t>(kind);
-		}
 
 		bool all_verify(const schema_names& names)
 		{
@@ -143,8 +39,7 @@ namespace hb::shared::db
 			       names.gamedata.starts_with(verify_prefix);
 		}
 
-		// Lowercase letters, digits and underscores only: lower_case_table_names = 1 folds a schema name,
-		// so a capital would be stored as something other than what the config says.
+		// Lowercase letters, digits and underscores only: lower_case_table_names = 1 folds a schema name.
 		bool is_plain_name(std::string_view name)
 		{
 			return !name.empty() && std::ranges::all_of(name,
@@ -197,52 +92,100 @@ namespace hb::shared::db
 			stem = std::string(name.substr(0, name.size() - suffix.size()));
 			return {};
 		}
+	} // namespace
 
-		// TEST and PROD never connect as root, and never without credentials (defence in depth behind the
-		// server's parser, which reads them from the environment there).
-		std::string credential_problem(const connection_settings& server)
+	failure_kind connection::classify(const std::exception& thrown, bool writing_outside_guard, bool committing,
+	                                  const schemata::driver::Connection* native)
+	{
+		using transaction_loss = schemata::driver::Connection::TransactionLoss;
+		const transaction_loss loss = (native != nullptr) ? native->transaction_loss() : transaction_loss::none;
+		const bool in_doubt = committing && loss == transaction_loss::outcome_unknown;
+		if (dynamic_cast<const schemata::connection_error*>(&thrown) != nullptr)
 		{
-			if (hb::shared::channel() == hb::shared::build_channel::dev)
+			// A COMMIT, or an autocommit write, whose reply died with the connection may have landed.
+			if (in_doubt || writing_outside_guard)
 			{
-				return {};
+				return failure_kind::commit_unknown;
 			}
-			if (server.user.empty() || server.password.empty())
+			return failure_kind::connection_lost;
+		}
+		if (dynamic_cast<const schemata::lock_timeout*>(&thrown) != nullptr)
+		{
+			return failure_kind::retryable;
+		}
+		const auto* engine = dynamic_cast<const schemata::database_error*>(&thrown);
+		if (engine != nullptr && engine->native_code() == deadlock_error_code)
+		{
+			return failure_kind::retryable;
+		}
+		if (dynamic_cast<const schemata::query_build_error*>(&thrown) != nullptr)
+		{
+			// Schemata refused before sending: which case it was is the transaction's recorded loss.
+			if (loss == transaction_loss::rolled_back)
 			{
-				return std::format("a {} build needs a database user and password", hb::shared::channel_name());
+				return failure_kind::retryable;
 			}
-			if (server.user == root_user)
+			if (loss == transaction_loss::outcome_unknown)
 			{
-				return std::format("a {} build never connects as {}", hb::shared::channel_name(), root_user);
+				return failure_kind::commit_unknown;
 			}
+			return failure_kind::invalid;
+		}
+		if (in_doubt)
+		{
+			return failure_kind::commit_unknown;
+		}
+		return failure_kind::refused;
+	}
+
+	std::size_t connection::slot(schema_kind kind)
+	{
+		return static_cast<std::size_t>(kind);
+	}
+
+	// TEST and PROD never connect as root, and never without credentials.
+	std::string connection::credential_problem(const connection_settings& server)
+	{
+		if (hb::shared::channel() == hb::shared::build_channel::dev)
+		{
 			return {};
 		}
-
-		schemata::MySqlOptions options_for(const database_config& config)
+		if (server.user.empty() || server.password.empty())
 		{
-			schemata::MySqlOptions options;
-			options.host = config.server.host;
-			options.port = config.server.port;
-			options.user = config.server.user;
-			options.password = config.server.password;
-			options.database = std::string(session_default_schema);
-			options.charset = std::string(connection_charset);
-			options.found_rows = true;
-			options.connect_timeout_seconds = connect_timeout_seconds;
-			options.read_timeout_seconds = read_timeout_seconds;
-			options.write_timeout_seconds = write_timeout_seconds;
-			options.ssl_mode = schemata::SslMode::preferred;
-			options.init_statements.emplace_back(lock_wait_statement);
-			if (hb::shared::channel() == hb::shared::build_channel::dev && all_verify(config.schemas))
-			{
-				options.init_statements.emplace_back(no_binlog_statement);
-			}
-			return options;
+			return std::format("a {} build needs a database user and password", hb::shared::channel_name());
 		}
-	} // namespace
+		if (server.user == root_user)
+		{
+			return std::format("a {} build never connects as {}", hb::shared::channel_name(), root_user);
+		}
+		return {};
+	}
+
+	schemata::MySqlOptions connection::options_for(const database_config& config)
+	{
+		schemata::MySqlOptions options;
+		options.host = config.server.host;
+		options.port = config.server.port;
+		options.user = config.server.user;
+		options.password = config.server.password;
+		options.database = std::string(session_default_schema);
+		options.charset = std::string(connection_charset);
+		options.found_rows = true;
+		options.connect_timeout_seconds = connect_timeout_seconds;
+		options.read_timeout_seconds = read_timeout_seconds;
+		options.write_timeout_seconds = write_timeout_seconds;
+		options.ssl_mode = schemata::SslMode::preferred;
+		options.init_statements.emplace_back(lock_wait_statement);
+		if (hb::shared::channel() == hb::shared::build_channel::dev && all_verify(config.schemas))
+		{
+			options.init_statements.emplace_back(no_binlog_statement);
+		}
+		return options;
+	}
 
 	std::string schema_names_problem(const schema_names& names)
 	{
-		const std::array<std::pair<schema_kind, const std::string*>, kind_count> entries{{
+		const std::array<std::pair<schema_kind, const std::string*>, schema_kind_count> entries{{
 			{schema_kind::world, &names.world},
 			{schema_kind::player, &names.player},
 			{schema_kind::gamedata, &names.gamedata},
@@ -642,9 +585,7 @@ namespace hb::shared::db
 		}
 		catch (const schemata::error& failure)
 		{
-			// A destructor's path: no caller to hand a bool to. A lost connection is reopened by the next
-			// call now the guard is closed. What already failed (a commit in doubt) stays the recorded
-			// failure; this one is recorded only when nothing else was.
+			// A destructor's path, with no caller to tell: an earlier failure (a commit in doubt) stays the recorded one.
 			const hb::shared::db::failure earlier = m_failure;
 			note_failure(failure, failure_point::reading);
 			if (earlier.kind != failure_kind::none)
