@@ -47,6 +47,9 @@ namespace hb::client
 		// network socket at the full frame rate instead of waiting on the next sim tick. Default no-op.
 		virtual void poll_network() {}
 
+		// Called once at exit, BEFORE the socket layer shuts down, so network threads join cleanly. Default no-op.
+		virtual void close_network() {}
+
 		// Per-frame keyboard modifier state (polled by the application). Default no-op; the real game stores
 		// it for screens that need "held" modifiers (e.g. hold-shift-to-run).
 		virtual void set_input_modifiers(input_modifiers mods) { static_cast<void>(mods); }

@@ -44,6 +44,7 @@ namespace hb::client
 		void handle_event(const event& incoming) override;
 		void update(double step_seconds) override;
 		void poll_network() override;
+		void close_network() override;
 		void render(renderer& target, double interpolation_alpha) override;
 		void set_input_modifiers(input_modifiers mods) override;
 		void on_display_changed(float logical_scale) override;

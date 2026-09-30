@@ -2,6 +2,7 @@
 
 #include "shared/util/log.h"
 
+#include <array>
 #include <utility>
 
 #include <winsock2.h>
@@ -16,6 +17,13 @@ namespace hb::shared::net
 	{
 
 		constexpr int listen_backlog = 16;
+
+		// A wake socket binds this port so the OS picks any free one: it only ever talks to itself.
+		constexpr u_short wake_any_free_port = 0;
+		// One byte is a whole wake; its value carries nothing.
+		constexpr char wake_byte = 1;
+		// drain() reads queued wakes into a scratch buffer this size, one datagram per read.
+		constexpr std::size_t wake_drain_buffer_size = 16;
 
 		SOCKET to_native(std::uintptr_t handle)
 		{
@@ -306,6 +314,55 @@ namespace hb::shared::net
 		return {socket_result::error, 0};
 	}
 
+	io_readiness tcp_socket::wait_ready(bool want_write, const wake_signal* wake,
+	                                    std::chrono::milliseconds timeout) const
+	{
+		io_readiness seen;
+		if (!is_open())
+		{
+			seen.failed = true;
+			return seen;
+		}
+
+		const SOCKET native = to_native(m_handle);
+		const bool has_wake = wake != nullptr && wake->is_open();
+		fd_set readable;
+		fd_set writable;
+		fd_set failed;
+		FD_ZERO(&readable);
+		FD_ZERO(&writable);
+		FD_ZERO(&failed);
+		FD_SET(native, &readable);
+		if (has_wake)
+		{
+			FD_SET(to_native(wake->m_handle), &readable);
+		}
+		// a pending connect reports success as writable and, on Winsock, failure only as an exception
+		if (want_write || m_connecting)
+		{
+			FD_SET(native, &writable);
+		}
+		if (m_connecting)
+		{
+			FD_SET(native, &failed);
+		}
+
+		const auto whole_seconds = std::chrono::duration_cast<std::chrono::seconds>(timeout);
+		const auto remainder = std::chrono::duration_cast<std::chrono::microseconds>(timeout - whole_seconds);
+		timeval limit{static_cast<long>(whole_seconds.count()), static_cast<long>(remainder.count())};
+		const int ready = ::select(0, &readable, &writable, &failed, &limit);
+		if (ready < 0)
+		{
+			log::error("socket wait failed (winsock error {})", WSAGetLastError());
+			seen.failed = true;
+			return seen;
+		}
+		seen.readable = FD_ISSET(native, &readable) != 0;
+		seen.writable = FD_ISSET(native, &writable) != 0 || FD_ISSET(native, &failed) != 0;
+		seen.woken = has_wake && FD_ISSET(to_native(wake->m_handle), &readable) != 0;
+		return seen;
+	}
+
 	void tcp_socket::close()
 	{
 		if (is_open())
@@ -314,6 +371,76 @@ namespace hb::shared::net
 			m_handle = invalid_socket_handle;
 		}
 		m_connecting = false;
+	}
+
+	wake_signal::~wake_signal()
+	{
+		close();
+	}
+
+	bool wake_signal::open()
+	{
+		close();
+
+		const SOCKET native = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+		if (native == INVALID_SOCKET)
+		{
+			log::warning("wake socket creation failed (winsock error {})", WSAGetLastError());
+			return false;
+		}
+
+		// loopback only, so it never listens on a reachable interface; connected to itself, so signal() is a send
+		sockaddr_in address{};
+		address.sin_family = AF_INET;
+		address.sin_port = htons(wake_any_free_port);
+		address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+		int address_length = sizeof(address);
+		const bool ready =
+			::bind(native, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0 &&
+			getsockname(native, reinterpret_cast<sockaddr*>(&address), &address_length) == 0 &&
+			::connect(native, reinterpret_cast<const sockaddr*>(&address), address_length) == 0 &&
+			set_non_blocking(native);
+		if (!ready)
+		{
+			log::warning("wake socket setup failed (winsock error {})", WSAGetLastError());
+			closesocket(native);
+			return false;
+		}
+
+		m_handle = static_cast<std::uintptr_t>(native);
+		return true;
+	}
+
+	void wake_signal::signal()
+	{
+		if (!is_open())
+		{
+			return;
+		}
+		// a refused send means the queue is full, and a full queue already holds a wake
+		static_cast<void>(::send(to_native(m_handle), &wake_byte, sizeof(wake_byte), 0));
+	}
+
+	void wake_signal::drain()
+	{
+		if (!is_open())
+		{
+			return;
+		}
+		std::array<char, wake_drain_buffer_size> sink{};
+		while (::recv(to_native(m_handle), sink.data(), static_cast<int>(sink.size()), 0) > 0)
+		{
+			// every queued wake is the same news; read until the socket would block
+		}
+	}
+
+	void wake_signal::close()
+	{
+		if (is_open())
+		{
+			closesocket(to_native(m_handle));
+			m_handle = invalid_socket_handle;
+		}
 	}
 
 	tcp_listener::tcp_listener(tcp_listener&& other) noexcept

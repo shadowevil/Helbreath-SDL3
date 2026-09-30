@@ -455,7 +455,7 @@ absolute-path delete rule does not apply to it, but only names the script itself
 | `world_self_test_verify.ps1` | config with `.db` paths | config block only |
 | `handoff_verify.ps1` | "migrate once single-threaded so the two servers never race" (lines 84-96) | world server first (sole authority), then login; the one-shot migrate step goes |
 | `load_measure.ps1` | the same one-shot; a `database is locked` workaround (line 150) | both go; also the P4 performance gate (R2) |
-| `dev_grant_spell.ps1` | python sqlite3, spell BY NAME (lines 37-48) | pymysql, spell by id, one transaction |
+| `dev_grant_spell.ps1` | python sqlite3, spell BY NAME (lines 37-48) | DELETED at P5 (2026-09-29): the test kit grants spells, and the magic shop grants them in game |
 | `extract_world_seed.py` | reads SQLite, writes SQLite dialect | P4: reads SQLite or MySQL (`--mysql <schema>`), writes the merge form; P6: SQLite reader removed |
 | `stage/server/db/dev/*_fixture.sql` (4 files, 1,246 lines; `strftime`, `COLLATE NOCASE` TEMP tables, spells by name) | run by hand through python sqlite3 | rewritten for MySQL (`UNIX_TIMESTAMP()`, spell ids) by `sql` in P6; they are not migrations, so rewriting in place is allowed |
 | `gen_*_seed.ps1` (5 world generators) | write into the FROZEN chain files (sect. 10) | retired in P6; `extract_world_seed.py` is the only seed path |
@@ -574,6 +574,21 @@ INSERT/UPDATE/DELETE/SELECT builder, by-name row decoding, the data-migration di
 items of the 2026-09-29 33-finding audit). Each finding becomes an R-number and a Schemata report
 (`mysql_transition/schemata_reports/`), or is deleted; nothing is kept as our own gap-filler (user rule: "We should
 always lean on Schemata to fill gaps, not fill gaps ourselves").
+**C3 agreed (PM, 2026-09-29; drafts `working/.claude-working/{server/p5_inventory.md, sql/p5_contract.md,
+sql/p5_facade_audit.md}`).** Measured corrections to sect. 3: sell / buy-back / drop / pickup / `grant_spell` (and buy,
+repair) are already one atomic worker unit each (db_off_tick P3, 6dce964) and stay worker units; the login server's
+separate handles and the `schemas.h` / model header notes went in P4. What is left: delete the sweep
+(`reference_sweep.*`, its `app.cpp` call and self-test, dead `offering_reference_column`), then sql retires
+`database::select`; `delete_character` is ONE direct transaction on the login server - clear the ground item's owner
+AND protection window (X9; owner alone fails 3819, a still-owned item fails the delete with 1451), then delete the
+character; X4 and the player cascades remove position, items, spells and buy-backs (sect. 3 named X3/X5 - wrong);
+`item_service::load` warns on an unresolved `effect_id` without dropping the item; the dead `is_open()` guards go.
+User decisions (2026-09-29): **the three `npc_offerings` CHECKs apply now** through one PM-run DEV world boot with
+`--allow-destructive-schema` (R35 makes any new CHECK destructive); the `display_id <> ''` CHECK waits for R37 (a
+literal never verifies on MySQL); **`load_character_spells` keeps and warns** on a book row whose spell was skipped
+at load, instead of deleting it. `autoincrement()` removal is 0 ops on MySQL. Schemata-named foreign keys (audit A1)
+wait for R36 (a rename is destructive on MySQL); `read_schema` for the table count (A2) goes in now. Audit gaps filed
+as R34-R42 (`schemata_reports/2026-09-29-p5-audit.md`).
 
 **P6 - discard SQLite (PM, sql).** Once merged and verified, and after the user confirms: remove
 `external/sqlite/`, `sch_sqlite*`, the SQLite includes and props; remove the SQLite reader from

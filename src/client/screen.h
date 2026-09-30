@@ -160,6 +160,9 @@ namespace hb::client
 		// Once per rendered frame, so a networked screen pumps its socket at the full frame rate.
 		virtual void poll_network() {}
 
+		// At application exit, before the socket layer shuts down: stop any network thread and close sockets.
+		virtual void close_network() {}
+
 		// A screen that choreographs its own entrance or exit (the splash) overrides these to 0.
 		[[nodiscard]] virtual double fade_in_duration() const
 		{

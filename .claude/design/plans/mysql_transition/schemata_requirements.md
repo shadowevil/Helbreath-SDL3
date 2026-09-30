@@ -330,3 +330,131 @@ Addendum (2026-09-29, measured while building that row type): `schemata::Value` 
 `read_column`, then into the caller's own type. Copying cells out of `Value` is ~5 of 7.4 ms of the spells read
 in Debug (~0.4 ms Release); the share due to the second copy is unmeasured. Ask: a way to take a `Value`'s
 contents without copying (a move-out accessor or `take() &&`).
+
+Filed 2026-09-29 from the MySQL P5 facade audit (sql, read-only, tree 81ec50b, Schemata rc.11). Report:
+`schemata_reports/2026-09-29-p5-audit.md`.
+
+**R34 - UPDATE, DELETE and a key-returning single-row INSERT by table and column name, with a schema target (medium).**
+The write half of R32. Measured (read): our facade builds its own `INSERT`, `UPDATE ... SET ... WHERE` and `DELETE ...
+WHERE` text for every row write of the three schemas (`database.cpp:204-292`), because rc.11's `sql/dml.h` is
+entity-typed and key-addressed, and `insert_rows` (`query/bulk.h`) writes only into the session's default schema (R29)
+and never reads a generated key back ("Generated keys are not read back"), where our callers need the new
+`characters.id` / `player_items.guid`.
+Ask: `update_rows(connection, table, set, where, options)` returning rows MATCHED (as `found_rows` gives it) and
+`delete_rows(connection, table, where, options)` returning rows deleted, with `set` as column -> `Value` and `where`
+as R32's predicate; and `insert_row(connection, table, columns, values, options)` returning the generated key when the
+table has one (`std::optional<std::int64_t>`). `options` carries R29's schema target (physical name or binding alias).
+Every name through `quote_identifier`, every value bound.
+Acceptance: from a session defaulted to `information_schema`, `update_rows` on `other.t` with a two-column equality
+reports 1 matched for a row already holding the values; `delete_rows` removes exactly the matching rows (a cascaded
+child row is not counted, and that is documented); `insert_row` into an AUTO_INCREMENT table returns the new id and into
+a table without one returns nothing; the statement cache keeps its entries; both dialects.
+Our side once it ships: `database::insert/update/remove` become one call each; `join_names` / `qualified` go.
+
+**R32 addendum - the read by name also needs COUNT, MAX, ORDER BY and LIMIT (low).** Our facade reads
+`SELECT COUNT(*)` (`database.cpp:429-457`), `SELECT MAX(col)` (`:459-488`, the boot numbering of db_off_tick C6), and
+every select `ORDER BY` the model table's primary key with an optional `LIMIT` (`:312-327`; MySQL guarantees no order
+without one). Ask: `count_rows(connection, table, where, options)`, `max_of(connection, table, column, where,
+options)` (NULL on no row), and in the R32 read an order (default: the model's key, when a `Model` holding the table is
+passed) and a limit.
+
+**R35 - adding a CHECK (or a key) that every existing row satisfies is not destructive (high for any non-DEV world).**
+Measured on a copy of our world schema (10 `npc_offerings` rows, all satisfying the rule): removing one declared CHECK,
+clearing the fingerprint (as any model change does) and booting ordinarily: exit 1,
+`refusing to apply 1 destructive operation(s) ... - add CHECK (talk_node_id IS NULL OR kind = 1) to 'npc_offerings'`.
+`differ.cpp:1200-1206` **(source)** classes a new CHECK destructive unless the table already enforces it ("Rows
+already there may break a new rule"). The consequence for us: a new CHECK on a populated table can only be applied
+under the DEV-only `allow_destructive` opt-in, so a TEST or PROD world could never take one. The same holds for
+`add_foreign_key` (`:1729`, "can fail on existing orphan rows").
+Ask: before classifying, ask the table the way `needs_empty_table` already does: `SELECT 1 FROM t WHERE (<expr>) IS
+FALSE LIMIT 1` for a CHECK (a CHECK passes on UNKNOWN), an anti-join for a key. No offending row -> additive; offending
+rows -> destructive, and the refusal names the count or the first key. The window is safe: MySQL's `ALTER ... ADD`
+re-validates, so a row that arrives between the question and the ALTER makes the ALTER fail with the table unchanged.
+Acceptance: on MySQL 8.4 a CHECK every row satisfies is applied by a default `ensure_schema`; one row violating it
+refuses, naming the row count; the same for a foreign key with and without an orphan.
+Our side once it ships: P5's CHECKs need no opt-in boot; nothing to remove.
+
+**R36 - a foreign key that differs from the live one only by name is a rename (low).** Measured on a copy of our player
+schema: renaming one composite key to Schemata's own generated name and booting: exit 1, 3 destructive operations -
+drop the live key "(not in the model)", drop its InnoDB-made index "(not in the model)", add the model's key. On MySQL
+the differ finds a live key by name only (`differ.cpp:1652-1673` **(source)**), although it compares shape everywhere
+else (`foreign_key_matches`). It blocks us adopting Schemata's own FK names (W3) on a live schema.
+Ask: when no live key has the model's name but one has its exact shape (columns, schema, table, referenced columns,
+actions), emit one `ALTER TABLE t DROP FOREIGN KEY old, ADD CONSTRAINT new ...` classified additive (every row
+already satisfies the identical rule), and carry the constraint-backed index with it. As the differ already does for a
+CHECK "already enforced".
+Acceptance: a renamed key is one additive operation; `verify_schema` reports it as a rename; a second ensure is a no-op.
+
+**R37 - a CHECK holding a string literal never reads back as itself on MySQL (high for us; blocks a planned CHECK).**
+Measured on MySQL 8.4.8: `ALTER TABLE status_effects ADD CONSTRAINT CK_status_effects_display_id CHECK (display_id IS
+NULL OR display_id <> '')` is stored with `CHECK_CLAUSE` = `((\`display_id\` is null) or (\`display_id\` <>
+_utf8mb4\'\'))` - the quotes BACKSLASH-escaped (hex `...5F757466386D62345C275C272929`). **(source)** The reader takes
+`CHECK_CLAUSE` raw (`reader.cpp:1911-1953`) and `detail::tokenize` (`tokens.cpp`) has no backslash escape: `\` becomes
+a symbol, `'\'` a one-character string, so `without_introducers` (`check_expr.cpp:60`) keeps `_utf8mb4` (not followed
+by a string) and the normalised rule differs from the model's. So the declared CHECK reads as missing on every schema
+read: `verify_schema` reports it for ever, and `ensure_schema` re-proposes the add, which fails - measured, a second
+`ADD CONSTRAINT` of the same name is `ERROR 3822 ... Duplicate check constraint name 'CK_status_effects_display_id'` -
+on MySQL after the diff's earlier statements have committed. No test covers it: every MySQL CHECK round trip in
+`tests/mysql_family_tests.h` uses numbers; `test_check_expr.cpp:86` uses `_utf8mb4'live'` without the backslashes the
+server really returns. (The ENUM reader already handles the same escaping, `reader.cpp:144-205`.)
+Ask: undo MySQL's backslash escapes in `CHECK_CLAUSE` before tokenizing (or tokenize the MySQL family with backslash
+escapes), then drop introducers.
+Acceptance: on MySQL 8.4, `x <> ''`, `x IN ('a', 'b')`, `x <> 'it''s'` and `x <> 'a\\b'` each ensure, then verify with
+no drift and re-ensure with 0 statements.
+Our side meanwhile: the `status_effects.display_id` CHECK (plan sect. 2.7) waits; spelling it without a literal to get
+past this would be a workaround.
+
+**R38 - a copy of the schema before a destructive change, inside `ensure_schema`'s lock (medium).** Our DEV opt-in
+copies a schema before it lets `allow_destructive` through (`ensure.cpp:208-238`): hand-written `CREATE TABLE ...
+LIKE` + `INSERT ... SELECT *` per base table, into `<schema>__pd_<UTC stamp>`. Measured: 4.76 s for our world schema
+(30 tables, 50,794 rows in the largest). It is ours only because Schemata has no such step, and ours has three faults
+Schemata alone can fix: it runs after a separate `verify_schema` and before `ensure_schema` takes its `GET_LOCK`, so the
+diff that was copied for and the diff applied can differ; the tables are copied one statement each, not from one
+consistent snapshot; and the copy has no foreign keys (`LIKE` drops them), which is fine for a backup but undocumented.
+Ask: `DiffOptions::backup_before_destructive` (a name, or a suffix Schemata stamps) - when the diff about to be applied
+holds a destructive operation, copy every base table with its rows into that schema under the same lock, from one
+consistent read (`START TRANSACTION WITH CONSISTENT SNAPSHOT`), and return its name in `EnsureResult`; plus the copy on
+its own, `copy_schema(connection, from, to)`. A name past 64 characters is refused before anything runs.
+Acceptance: an ensure with a destructive diff and the option leaves a copy whose row counts equal the source's at the
+moment of the copy, taken under the lock; without a destructive operation nothing is copied.
+Our side once it ships: `copy_before_destructive` and the 43-character verify-name budget (`connection.cpp:64-66`) go.
+
+**R39 - data migrations loaded from a directory of `.sql` files (medium).** Measured (read): about 240 of the 321 lines in
+`data_migrations.cpp` do what any Schemata user with `.sql` migrations writes again: list `NNNN_<name>.sql`, refuse two
+files sharing a prefix, parse a leading comment block (`-- phase: before_schema`, a note line, `-- baseline`), hand over
+only the newest baseline onward (the rule `migrate.h` documents - "a project may squash its history into a baseline"
+- but does not implement), hash the file's bytes as `content_hash`, and in `load_statements` re-read the file, refuse it
+if its bytes changed since they were hashed, and `split_script` it.
+Ask: `migrations_from_directory(path, Dialect, DirectoryOptions)` returning `std::vector<Migration>`: file stem = id;
+a documented header block, with `-- phase:`, `-- baseline` and a caller-named note directive (ours is `-- release:`);
+an unknown `-- phase:` value refused naming the file; `origin` = the path; lazy load with the changed-on-disk refusal.
+The content hash must stay compatible with histories recorded under a caller's own hash (ours: FNV-1a 64 of the bytes,
+standard offset basis, 16 hex): a selectable hash function, or a move-over like the statements -> `content_hash` one.
+Acceptance: pointed at our `stage/server/db/world/data`, the loader yields the same ids, phases, notes and hashes
+`collect_data_migrations` does today, and a world schema that recorded `0004_seed_world_content` boots with no change.
+Our side once it ships: `collect_data_migrations` becomes one call; the header constants in `data_migrations.h` go.
+
+**R40 - a deadlock gets a type of its own (low).** Our retry policy has to know the engine's number: `connection.cpp:83-85,
+109-113` treats `database_error::native_code() == 1213` as retryable, because `core/error.h` keeps a deadlock a plain
+`query_error` ("It always takes the transaction with it") while a lock-wait timeout is `lock_timeout`.
+Ask: `class deadlock : public query_error` raised for MySQL/MariaDB 1213 (and SQLite's nearest, if any), or a
+`database_error::retryable()` that says "unchanged, this may succeed" for both.
+Acceptance: a forced InnoDB deadlock raises the type, native code 1213, and `transaction_loss()` = `rolled_back`.
+
+**R41 - opt-in validation: a nullable unique column, and a foreign key no declared index leads (low).** Our model
+builder refuses both itself (`models.h:406-495`), because `Model::validate` refuses a missing or nullable primary key
+but not a nullable UNIQUE column (legal SQL: any number of NULLs pass it) nor a key whose leading column leads no index
+the model declares (InnoDB then makes one silently, named after the key, which the model never mentions).
+Ask: `ValidateOptions { bool unique_columns_not_null; bool foreign_keys_indexed; }` (both off by default), each problem
+naming table, column and key.
+Acceptance: each rule on refuses its case on every dialect and passes the same model without it.
+Our side once it ships: the two checks in `table_builder::take()` go.
+
+**R42 - retiring a table the model no longer declares (low).** `DiffOptions::drop_extra_tables` is all or nothing (
+`differ.h:176-188`, off by default because "a database routinely holds tables that are none of Schemata's business"),
+and there is no per-table retirement like `retire_check`. We want to retire one table from all three schemas (the
+SQLite-era `schema_migrations`, finding D1); on `hb_world`, whose rows must survive, that leaves only a hand `DROP`.
+Ask: `Model::retire_table(name)` - dropped when present, classified destructive as a drop is, reported by
+`verify_schema` while present; hashed like a retired CHECK.
+Acceptance: a retired table is dropped by an opted-in ensure and nothing else is proposed; a model that never had it
+is unaffected.

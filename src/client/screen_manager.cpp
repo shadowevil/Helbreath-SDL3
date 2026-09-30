@@ -120,6 +120,18 @@ namespace hb::client
 		}
 	}
 
+	void screen_manager::close_network()
+	{
+		if (m_current != nullptr)
+		{
+			m_current->close_network();
+		}
+		if (m_pending != nullptr)
+		{
+			m_pending->close_network();
+		}
+	}
+
 	void screen_manager::render(renderer& target)
 	{
 		if (m_current == nullptr)

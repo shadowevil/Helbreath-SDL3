@@ -391,8 +391,16 @@ and put that ahead of `build\generated` in the consumers; check `build_id_genera
   NPC because its hit point sits above the tile centre; an open big map silently swallows world clicks.
 - (P5 live test) World tick hitches of 60-110 ms in the `sim` phase (nine between 21:21:18 and 21:22:26, Debug)
   while one client stood in town among the slimes; `cache recheck 0 ms` in each, so not P5 - unmeasured.
-- (P5 live test) The new-account password field accepts 12 characters but shows 10 asterisks; login accepted
-  the same 12, so whether the field truncates is unverified.
+- (P5 live test) The new-account password field accepts 12 characters but shows 10 asterisks. Confirmed by the
+  client agent the same night: the field silently cuts a password to 10 characters (its 12-character test
+  password was stored as 10), with no hint to the player.
+
+### 5l. `db_snapshot.ps1` guards and restores (found 2026-09-29, sql P5 audit X5/X6) - PM
+
+- Lines 41 and 112 refuse an `hb_prod_*` restore target, but since 2026-09-29 PROD's schemas are `hb_world` etc.
+  on another MySQL server: the guard matches nothing, and PROD protection is now "which server", not "which name".
+- A restore replays mysqldump's `SET FOREIGN_KEY_CHECKS=0`, so a restored set can hold rows no key checked (a
+  player dump restored over a world that lost an item). Add an orphan check after a restore.
 
 ### 5k. `cell_readers.h` header comment is stale (found 2026-09-29, server agent) - sql
 

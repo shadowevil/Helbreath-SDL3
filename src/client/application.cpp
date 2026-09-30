@@ -311,6 +311,7 @@ namespace hb::client
 			}
 		}
 
+		m_game.close_network();
 		hb::shared::net::tcp_socket::shutdown();
 		log::info("clean exit after {} frames", frames_rendered);
 		return 0;

@@ -6615,15 +6615,27 @@ namespace hb::client
 
 	void in_game_screen::leave_to_menu()
 	{
-		m_connection.close();
+		close_connection_on_purpose();
 		m_context.manager.set_screen<main_menu_screen>();
+	}
+
+	void in_game_screen::close_network()
+	{
+		close_connection_on_purpose();
 	}
 
 	void in_game_screen::switch_character()
 	{
 		// Drop the link and return to character select, still signed in.
-		m_connection.close();
+		close_connection_on_purpose();
 		m_context.manager.set_screen<character_select_screen>();
+	}
+
+	void in_game_screen::close_connection_on_purpose()
+	{
+		// The screen keeps polling through its fade-out; this marks the closed link as ours, not a drop.
+		m_connection_closed_on_purpose = true;
+		m_connection.close();
 	}
 
 	void in_game_screen::mark_local_player_dead()
@@ -8228,7 +8240,12 @@ namespace hb::client
 
 	void in_game_screen::poll_network()
 	{
-		// Probe the server clock and latency per frame; the reply is read next frame.
+		if (m_connection_closed_on_purpose)
+		{
+			return; // we left the world: nothing more arrives, and the closed link is not a lost one
+		}
+		// Probe the server clock and latency; the network thread stamps the send and the reply, so the ping
+		// is the wire round trip rather than whole frames.
 		if (m_connection.is_established()
 		    && (m_server_time_token == 0
 		        || std::chrono::duration<double>(std::chrono::steady_clock::now() - m_server_time_sent_at).count()
@@ -8237,8 +8254,9 @@ namespace hb::client
 			++m_server_time_token;
 			hb::shared::net::server_time_request request;
 			request.client_token = m_server_time_token;
-			m_connection.queue(request.serialize());
+			// stamped before the hand-over: the network thread may have written it by the time queue returns
 			m_server_time_sent_at = std::chrono::steady_clock::now();
+			m_connection.queue(request.serialize());
 		}
 
 		std::vector<hb::shared::net::message> received;
@@ -8998,15 +9016,29 @@ namespace hb::client
 					// extrapolates a live value); if the token matches our last probe, record the round-trip.
 					if (const auto reply = hb::shared::net::server_time_response::deserialize(incoming))
 					{
-						const auto reply_at = std::chrono::steady_clock::now();
+						// both stamps come off the network thread; a reply it did not time falls back to now
+						const auto timing = m_connection.probe_timing_of(reply->client_token);
+						const auto reply_at = timing.has_value() ? timing->read_at : std::chrono::steady_clock::now();
 						m_context.session.has_server_time = true;
 						m_context.session.server_unix_seconds = reply->unix_seconds;
 						m_context.session.server_synced_at = reply_at;
-						if (reply->client_token == m_server_time_token)
+						if (reply->client_token == m_server_time_token && timing.has_value())
 						{
 							m_context.session.has_server_ping = true;
 							m_context.session.server_ping_ms =
-								std::chrono::duration<double, std::milli>(reply_at - m_server_time_sent_at).count();
+								std::chrono::duration<double, std::milli>(timing->read_at - timing->written_at).count();
+#ifdef DEF_CLAUDE_TESTING
+							// how the probe's life splits: game-thread queue -> wire, the wire round trip, and
+							// wire -> this frame's drain (the part the ping no longer includes)
+							const auto micros = [](std::chrono::steady_clock::duration span)
+							{ return std::chrono::duration_cast<std::chrono::microseconds>(span).count(); };
+							journal_record(journal_channel::net_packet, "latency_probe", [&](journal_fields& fields)
+							{
+								fields.add("round_trip_us", micros(timing->read_at - timing->written_at))
+									.add("queue_to_write_us", micros(timing->written_at - m_server_time_sent_at))
+									.add("read_to_drain_us", micros(std::chrono::steady_clock::now() - timing->read_at));
+							});
+#endif
 						}
 					}
 				}

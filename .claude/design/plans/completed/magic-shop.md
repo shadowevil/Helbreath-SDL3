@@ -64,7 +64,7 @@ No circle holds more than eight spells, which is exactly the spell book's page o
 
 **The server can grant a spell, but nothing asks it to.** `world_runtime::grant_spell` exists to record a learned
 spell and send `spell_learned`, and nothing calls it. Today a spell reaches a character only through
-`src/tools/scripts/dev_grant_spell.ps1`, which writes `player.db` directly. There is no request message for
+`src/tools/scripts/dev_grant_spell.ps1` (deleted 2026-09-29, MySQL P5), which writes `player.db` directly. There is no request message for
 learning a spell. `spell_service` already loads `buyable` and `learn_cost`.
 
 **`spell_learned` has one refusal code.** It carries `spell_id` and a `spell_learn_result`

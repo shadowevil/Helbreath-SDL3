@@ -179,7 +179,8 @@ namespace hb::client
 
 		void handle_event(const event& incoming) override;
 		void update(double step_seconds) override;
-		void poll_network() override; // per-frame: send the latency probe + pump/dispatch the world socket
+		void poll_network() override; // per-frame: queue the latency probe + dispatch what the world socket read
+		void close_network() override; // stops the world connection's network thread before the socket layer goes
 		void render(renderer& target) override;
 		[[nodiscard]] bool fills_ui() const override { return true; } // the in-game UI fills the window (edge-anchored)
 		// Relationship-aware cursor frame: hourglass while warping, sword over an attackable creature, friendly/
@@ -1157,6 +1158,8 @@ namespace hb::client
 		// either party. The server is the real authority; this keeps the cursor and the click honest.
 		[[nodiscard]] bool zone_blocks_damage(const hb::shared::game::entity& target) const;
 		void leave_to_menu();
+		// Closes the world link on purpose (leaving the world), so the fade-out's polls do not report a drop.
+		void close_connection_on_purpose();
 		// Settings System-tab actions: revive at home, or return to character select (still signed in).
 		void revive_character();
 		void switch_character();
@@ -1332,6 +1335,7 @@ namespace hb::client
 #endif
 
 		world_connection m_connection;
+		bool m_connection_closed_on_purpose = false; // set by leaving the world; poll_network then stands down
 		std::string m_character;
 		phase m_phase = phase::connecting;
 
@@ -1832,7 +1836,7 @@ namespace hb::client
 
 		// World-server clock and latency probe, matched by token; results land in client_session.
 		std::uint32_t m_server_time_token = 0;
-		std::chrono::steady_clock::time_point m_server_time_sent_at{};
+		std::chrono::steady_clock::time_point m_server_time_sent_at{}; // paces the probe; the ping uses the wire stamps
 
 		// The action-bar scale applies at render time about the HUD's bottom-centre; children scale by the
 		// background's real (rounded) size so they stay in their grooves.

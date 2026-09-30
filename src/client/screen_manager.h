@@ -42,6 +42,7 @@ namespace hb::client
 		void handle_event(const event& incoming);
 		void update(double step_seconds);
 		void poll_network(); // the per-frame network pump, decoupled from update
+		void close_network(); // at exit: the current AND the pending screen close their sockets
 		void render(renderer& target);
 
 		[[nodiscard]] bool is_transitioning() const

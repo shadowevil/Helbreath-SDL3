@@ -10,11 +10,13 @@
 - Entering the world is a little faster, because your character is fully loaded before you arrive.
 - If the server crashes, at most a few hundredths of a second of your latest actions can be lost; items and gold are never duplicated.
 - A shop purchase, sale, buy-back, repair or spell purchase now always takes the gold and gives the item together, never just one of the two.
+- Switching character or logging out no longer flashes a "connection lost" message.
 
 **Changed**
 - A character can no longer be deleted while it is still in the game world, or while the game world cannot be reached.
 - The game now keeps its data on a MySQL database server instead of files next to the server.
 - While the database server is unreachable, new logins are turned away but players already in the game keep playing.
+- The ping shown in Settings is now your real connection latency instead of never reading below about 16 ms, and your actions are sent the moment you make them.
 - Updates to game text and item data on the server reach players within about a minute, without the server pausing to check for them.
 - All accounts, characters and items were reset by the database rebuild, reset again when the game's maps and spells were renumbered, and once more by the move to the new database server; the game world itself carried over unchanged.
 - The red that marks something you cannot use or afford is now the same shade in item tooltips, the spell book and the shop.

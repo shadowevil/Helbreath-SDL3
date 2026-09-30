@@ -222,6 +222,10 @@ Found by the same measurements; not decided, listed so they are not lost:
   and every pass reads every socket, so idle world CPU with 1000 connected bots rose from 46% to 80% of a core
   (Release, 2026-09-15; 100 idle bots 1.7% -> 5.1%). Readiness-based reads (one `WSAPoll` a pass) are the fix,
   and the second connection in sect. 3 doubles the cost until they land.
+- **DONE 2026-09-29 (user: "Thread it"):** the client's world connection runs on its own network thread
+  (`world_connection`, `select()` on the socket plus a loopback wake socket), and the probe is stamped there;
+  Debug localhost ping p50 17 ms -> 1.4 ms. Login/char-select traffic (`server_request`) stays one-shot. The
+  original finding follows.
 - **The CLIENT reads its socket once per rendered frame, which floors the ping it shows.** `in_game_screen::
   poll_network` queues the clock probe and pumps in the same call (`in_game_screen.cpp:10992`), so the reply can
   only be read on the NEXT frame's pump: the Settings System tab reads about one frame plus the real latency -

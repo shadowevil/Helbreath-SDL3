@@ -323,6 +323,11 @@ namespace hb::client
 		m_screen_manager.poll_network();
 	}
 
+	void helbreath_game::close_network()
+	{
+		m_screen_manager.close_network();
+	}
+
 	void helbreath_game::render(renderer& target, double interpolation_alpha)
 	{
 		// pump the audio engine once per rendered frame on real elapsed time (fades, positional mix, reaping)
@@ -394,6 +399,11 @@ namespace hb::client
 		if (identity.object_id != 0)
 		{
 			state["object_id"] = identity.object_id;
+		}
+		// the round trip the Settings System tab shows, flat so a wait_for condition can read it
+		if (m_session.has_server_ping)
+		{
+			state["server_ping_ms"] = m_session.server_ping_ms;
 		}
 		if (m_screen_context.has_value())
 		{

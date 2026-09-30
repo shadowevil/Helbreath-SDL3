@@ -258,6 +258,10 @@ what has actually bitten someone. All of it was measured 2026-09-03.
 - **To judge an action:** note the header's `newest_seq`, act, then read `after_seq` = that seq
   (measured: a ground click's `move_request` 31 ms after the noted `now_ms`), or
   `hb_wait_for {channel:"net.packet", type:"packet_out", match:{message:"<name>"}}`.
+- **Latency (2026-09-29, client network thread):** `hb_get_state` carries `server_ping_ms` in-world (the wire
+  round trip, stamped on the network thread), and each probe journals `net.packet` / `latency_probe` with
+  `round_trip_us`, `queue_to_write_us` and `read_to_drain_us` (the frame wait the ping no longer includes).
+  Only the world socket is journalled; login/char-select traffic is not.
 - **Hunting one packet:** read `channels:["net.packet"]` over the window (`from_ms`/`to_ms`) and filter
   on the nested `message` yourself - `types` matches `packet_in`/`packet_out`, never a message name.
   World heartbeats (`server_time_*`, `world_clock`) arrive about once a second, so page older with

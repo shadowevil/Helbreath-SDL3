@@ -84,7 +84,7 @@ adapter below that maps an old-shape row into the new shape and passes a new-sha
                    dest_map_id (P1, integer keys). Resolved against maps in the same snapshot,
                    BINARY-exact: a name that is missing, or matches only case-insensitively, stops
                    the extraction with the row named. A table holding both the name and the id
-                   column is CARRIED (carry_int_keys.py) but not yet rebuilt: the id form refuses it
+                   column is CARRIED (by the retired P1 carry) but not yet rebuilt: the id form refuses it
                    as half-migrated, the name form accepts it only when every id maps back to its
                    own row's name.
 
@@ -216,7 +216,7 @@ OFFERING_REFERENCE_COLUMNS = {
 }
 
 # The map references P1 moved from maps.internal_name to maps.id: table -> [(name column, id
-# column)]. carry_int_keys.py reads the same table, so the two can never disagree.
+# column)].
 MAP_REFERENCES = {
     "gameobjects": [("map", "map_id")],
     "map_teleports": [("source_map", "source_map_id"), ("dest_map", "dest_map_id")],

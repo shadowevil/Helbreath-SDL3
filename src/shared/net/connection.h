@@ -3,6 +3,7 @@
 #include "shared/net/message.h"
 #include "shared/net/tcp_socket.h"
 
+#include <chrono>
 #include <vector>
 
 namespace hb::shared::net
@@ -52,6 +53,19 @@ namespace hb::shared::net
 		[[nodiscard]] bool is_established() const
 		{
 			return m_socket.is_open() && !m_socket.is_connecting();
+		}
+
+		// true while flushed bytes are still waiting for the kernel to take them
+		[[nodiscard]] bool has_pending_outbound() const
+		{
+			return !m_outbound.empty();
+		}
+
+		// Blocks until there is something to receive, room for pending output, a settled handshake, a
+		// wake, or the timeout - for a caller that owns this connection on its own thread.
+		[[nodiscard]] io_readiness wait_ready(const wake_signal* wake, std::chrono::milliseconds timeout) const
+		{
+			return m_socket.wait_ready(has_pending_outbound(), wake, timeout);
 		}
 
 		void close();
