@@ -2,10 +2,15 @@
 
 #include "shared/db/schemas.h"
 
+#include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <map>
+#include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -35,6 +40,203 @@ namespace hb::shared::db
 	// A simple AND-combined equality condition set: where{{"name", name}, {"realm", 1}}.
 	// (Richer comparisons arrive when a system needs them.)
 	using where = std::map<std::string, value>;
+
+	// A column's position in row_set::columns(). With an explicit column list it is the list's own position;
+	// after a SELECT * it is resolved by name once (row_set::column / find_column), before the rows are read.
+	using column_index = std::size_t;
+
+	// ROWS AS A TABLE, NOT AS MAPS (db_off_tick C9): the column names once, then every row's cells in column
+	// order in one flat vector, so a cell read is an index and a row allocates nothing of its own.
+	// database::select_rows fills one; a self-test may build one by hand (append).
+	class row_set
+	{
+	public:
+		// One row: a view into its set, valid while the set lives and is not appended to.
+		class row_view
+		{
+		public:
+			// STRICT readers, for character data (cell_readers.h has the tolerant ones and the split): a NULL or
+			// a cell of another type throws std::bad_variant_access, a column past the row std::out_of_range.
+			[[nodiscard]] std::int64_t int64(column_index column) const
+			{
+				return std::get<std::int64_t>(cell(column));
+			}
+
+			[[nodiscard]] double real(column_index column) const
+			{
+				return std::get<double>(cell(column));
+			}
+
+			[[nodiscard]] const std::string& text(column_index column) const
+			{
+				return std::get<std::string>(cell(column));
+			}
+
+			[[nodiscard]] const std::vector<std::uint8_t>& blob(column_index column) const
+			{
+				return std::get<std::vector<std::uint8_t>>(cell(column));
+			}
+
+			[[nodiscard]] bool is_null(column_index column) const
+			{
+				return std::holds_alternative<std::nullptr_t>(cell(column));
+			}
+
+			[[nodiscard]] const value& cell(column_index column) const
+			{
+				if (column >= m_width)
+				{
+					throw std::out_of_range("row_set: column index past the row");
+				}
+				return m_first[column];
+			}
+
+			[[nodiscard]] std::size_t width() const
+			{
+				return m_width;
+			}
+
+		private:
+			friend class row_set;
+
+			row_view(const value* first, std::size_t width)
+				: m_first(first)
+				, m_width(width)
+			{
+			}
+
+			const value* m_first = nullptr;
+			std::size_t m_width = 0;
+		};
+
+		// Walks the rows in order, yielding a row_view each.
+		class iterator
+		{
+		public:
+			using iterator_category = std::forward_iterator_tag;
+			using value_type = row_view;
+			using difference_type = std::ptrdiff_t;
+
+			iterator() = default;
+
+			[[nodiscard]] row_view operator*() const
+			{
+				return (*m_set)[m_row];
+			}
+
+			iterator& operator++()
+			{
+				++m_row;
+				return *this;
+			}
+
+			iterator operator++(int)
+			{
+				iterator before = *this;
+				++m_row;
+				return before;
+			}
+
+			[[nodiscard]] bool operator==(const iterator& other) const = default;
+
+		private:
+			friend class row_set;
+
+			iterator(const row_set& set, std::size_t row)
+				: m_set(&set)
+				, m_row(row)
+			{
+			}
+
+			const row_set* m_set = nullptr;
+			std::size_t m_row = 0;
+		};
+
+		row_set() = default;
+
+		explicit row_set(std::vector<std::string> columns)
+			: m_columns(std::move(columns))
+		{
+		}
+
+		// Adds one row, its cells in column order; std::invalid_argument when the count is not the width.
+		void append(std::vector<value> cells)
+		{
+			if (cells.size() != m_columns.size())
+			{
+				throw std::invalid_argument("row_set: a row's cell count is not the column count");
+			}
+			m_cells.insert(m_cells.end(), std::make_move_iterator(cells.begin()), std::make_move_iterator(cells.end()));
+			++m_row_count;
+		}
+
+		[[nodiscard]] const std::vector<std::string>& columns() const
+		{
+			return m_columns;
+		}
+
+		// The position of `name`, or nullopt when the set has no such column (the tolerant readers take this).
+		[[nodiscard]] std::optional<column_index> find_column(std::string_view name) const
+		{
+			for (column_index at = 0; at < m_columns.size(); ++at)
+			{
+				if (m_columns[at] == name)
+				{
+					return at;
+				}
+			}
+			return std::nullopt;
+		}
+
+		// The position of `name`; std::out_of_range naming it when the set has no such column (strict).
+		[[nodiscard]] column_index column(std::string_view name) const
+		{
+			const std::optional<column_index> found = find_column(name);
+			if (!found)
+			{
+				throw std::out_of_range("row_set: no column " + std::string(name));
+			}
+			return *found;
+		}
+
+		[[nodiscard]] std::size_t size() const
+		{
+			return m_row_count;
+		}
+
+		[[nodiscard]] bool empty() const
+		{
+			return m_row_count == 0;
+		}
+
+		// Row `row`; std::out_of_range past the last.
+		[[nodiscard]] row_view operator[](std::size_t row) const
+		{
+			if (row >= m_row_count)
+			{
+				throw std::out_of_range("row_set: row index past the set");
+			}
+			return row_view(m_cells.data() + row * m_columns.size(), m_columns.size());
+		}
+
+		[[nodiscard]] iterator begin() const
+		{
+			return iterator(*this, 0);
+		}
+
+		[[nodiscard]] iterator end() const
+		{
+			return iterator(*this, m_row_count);
+		}
+
+	private:
+		// database::select_rows fills the cells in place, a row at a time, without a vector per row.
+		friend class database;
+
+		std::vector<std::string> m_columns;
+		std::vector<value> m_cells;
+		std::size_t m_row_count = 0;
+	};
 
 	// WHY A CALL FAILED (db_off_tick C5), for a caller with a retry policy - the persistence worker. Additive:
 	// every call still returns -1 / empty / false exactly as before, and this says which failure it was.
@@ -161,6 +363,12 @@ namespace hb::shared::db
 		[[nodiscard]] std::vector<row> select(const std::string& table, const std::vector<std::string>& columns,
 		                                      const where& condition, int limit = 0);
 
+		// The same read as select - same SQL, order, cell types and failure contract - as one row_set instead
+		// of a map per row (db_off_tick C9). With a column list, column i of the set IS columns[i]; with an
+		// empty one (SELECT *), resolve each column by name once before the loop.
+		[[nodiscard]] row_set select_rows(const std::string& table, const std::vector<std::string>& columns,
+		                                  const where& condition, int limit = 0);
+
 		[[nodiscard]] std::int64_t count(const std::string& table, const where& condition);
 
 		// The largest value of integer `column` over the whole table (SELECT MAX), for a server that
@@ -224,6 +432,12 @@ namespace hb::shared::db
 		template <class... maps>
 		[[nodiscard]] bool bind(schemata::driver::Statement& statement, const std::string& table,
 		                        const maps&... values);
+
+		// What select and select_rows share: the SELECT prepared and bound, and each result column's name
+		// and model type, resolved once per call. Defined in database.cpp (it holds schemata types).
+		struct prepared_read;
+		[[nodiscard]] prepared_read prepare_read(const std::string& table, const std::vector<std::string>& columns,
+		                                         const where& condition, int limit);
 
 		connection& m_owner;
 		schema_kind m_kind = schema_kind::world;

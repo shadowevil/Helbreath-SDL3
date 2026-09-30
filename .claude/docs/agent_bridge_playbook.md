@@ -377,7 +377,8 @@ The verified sequence (menu-screen coords are logical; in-world uses `space:"win
    hint turns green "Everything is set"). Click **Create** (434,438). A "character created" dialog
    appears - click it (e.g. 320,240) to return to char-select.
 4. **Enter world**: click the character slot (slot 0 = 136,142) then **Start** (72,447). Wait ~5 s for
-   the login->world handoff + map load; `hb_get_state` -> `in_game_screen`.
+   the login->world handoff + map load; `hb_get_state` -> `in_game_screen`. Back to char-select from the
+   world: `hb_click_widget hud.settings`, then `settings.switch_character` (Escape does nothing in-world).
 5. **Move**: left-click ground with `space:"window"`. Read position from the HUD ("Traveler Zone (x,y)")
    or `hb_probe` `player_tile`. The camera scrolls; the player stays centred.
 6. **Combat**: press **Tab** to enter combat stance (the HUD stance button turns RED). Probe to find the

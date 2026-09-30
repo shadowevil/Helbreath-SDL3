@@ -350,6 +350,13 @@ this during db_off_tick P2). Fixed: it now stops only processes whose `Path` is 
   widget id aborts a whole `hb_batch` with partial state; inventory/dialog item slots have no widget ids
   (screenshot pixels only); click-to-move reaches ~9x4 tiles, so crossing a town is ~40 clicks (an
   auto-walk-to-tile command would remove it); a second client's bridge takes ~10 s to be discoverable.
+- (P5 live test) Only the world socket is journalled: login/char-select traffic (`cache_sync_request` at login)
+  is invisible, so a login-side check needs screenshots plus log hashes; a `net.packet` channel for the login
+  socket would fix it. `hb_wait_for` with `since:0` returns the whole journal trail (596 lines, over the tool's
+  token cap) - omit `since`.
+- (P5 live test, tooling) `Invoke-HbMysql` is documented SELECT-only but runs an UPDATE without complaint - a
+  read-only guard plus a separate write helper would be safer; backticks around the reserved `key` column are
+  eaten inside a PowerShell double-quoted string (use an alias, `l.key`).
 
 ### 5i. RESOLVED 2026-09-29 - `build/generated` was shared by Debug and Release (found by the P4 server agent)
 
@@ -382,6 +389,10 @@ and put that ahead of `build\generated` in the consumers; check `build_id_genera
 - (P4 live test, bridge) Modal notices ("Could not enter the world", "Character could not be deleted") are not in
   `hb_widgets`; `hb_wait_for` on `state screen` dumps a 20-line font-cache block per wait; `hb_probe` cannot hit an
   NPC because its hit point sits above the tile centre; an open big map silently swallows world clicks.
+- (P5 live test) World tick hitches of 60-110 ms in the `sim` phase (nine between 21:21:18 and 21:22:26, Debug)
+  while one client stood in town among the slimes; `cache recheck 0 ms` in each, so not P5 - unmeasured.
+- (P5 live test) The new-account password field accepts 12 characters but shows 10 asterisks; login accepted
+  the same 12, so whether the field truncates is unverified.
 
 ### 5j. `world_boot_verify -Configuration Release` can never pass (found 2026-09-29, PM)
 

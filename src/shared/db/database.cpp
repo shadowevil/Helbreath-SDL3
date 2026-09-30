@@ -291,10 +291,16 @@ namespace hb::shared::db
 		}
 	}
 
-	std::vector<row> database::select(const std::string& table, const std::vector<std::string>& columns,
-	                                  const where& condition, int limit)
+	struct database::prepared_read
 	{
-		m_owner.begin_call();
+		schemata::driver::CachedStatement statement;
+		std::vector<std::string> names;
+		std::vector<schemata::ColumnType> types;
+	};
+
+	database::prepared_read database::prepare_read(const std::string& table, const std::vector<std::string>& columns,
+	                                               const where& condition, int limit)
+	{
 		const schemata::Table* modelled = m_model.find_table(table);
 
 		const std::string column_list = columns.empty() ? "*" : join_names(columns, ", ", "");
@@ -320,46 +326,60 @@ namespace hb::shared::db
 			sql += std::format(" LIMIT {}", limit);
 		}
 
-		std::vector<row> results;
-		const schemata::driver::CachedStatement statement = prepare(sql);
-		if (!statement || !bind(*statement, table, condition))
+		prepared_read read;
+		read.statement = prepare(sql);
+		if (!read.statement || !bind(*read.statement, table, condition))
 		{
-			return results;
+			read.statement = {};
+			return read;
 		}
 
 		// Names and types are resolved ONCE, not per row: schemata::read_column takes each column's type
 		// from the model.
-		const int column_count = statement->column_count();
-		std::vector<std::string> names;
-		std::vector<schemata::ColumnType> types;
-		names.reserve(static_cast<std::size_t>(column_count));
-		types.reserve(static_cast<std::size_t>(column_count));
+		const int column_count = read.statement->column_count();
+		read.names.reserve(static_cast<std::size_t>(column_count));
+		read.types.reserve(static_cast<std::size_t>(column_count));
 		for (int column = 0; column < column_count; ++column)
 		{
-			names.push_back(statement->column_name(column));
-			const schemata::Column* declared = (modelled != nullptr) ? modelled->find_column(names.back()) : nullptr;
+			read.names.push_back(read.statement->column_name(column));
+			const schemata::Column* declared =
+				(modelled != nullptr) ? modelled->find_column(read.names.back()) : nullptr;
 			if (declared == nullptr)
 			{
 				// A column the schema has and the model does not. Read as text DELIBERATELY: a wrong guess of
 				// int64 hands back a silent 0 a caller may write straight back, where text makes the strict
 				// readers throw at the first row. The warning names what to add to the model.
 				log::warning("{}: {}.{} is not in the model - reading it as text", schema_name(), table,
-				             names.back());
-				types.push_back(schemata::ColumnType::text);
+				             read.names.back());
+				read.types.push_back(schemata::ColumnType::text);
 				continue;
 			}
-			types.push_back(declared->type);
+			read.types.push_back(declared->type);
+		}
+		return read;
+	}
+
+	std::vector<row> database::select(const std::string& table, const std::vector<std::string>& columns,
+	                                  const where& condition, int limit)
+	{
+		m_owner.begin_call();
+		std::vector<row> results;
+		prepared_read read = prepare_read(table, columns, condition, limit);
+		if (!read.statement)
+		{
+			return results;
 		}
 
+		const std::size_t column_count = read.names.size();
 		try
 		{
-			while (statement->step())
+			while (read.statement->step())
 			{
 				row current;
-				for (int column = 0; column < column_count; ++column)
+				for (std::size_t column = 0; column < column_count; ++column)
 				{
-					const auto at = static_cast<std::size_t>(column);
-					current[names[at]] = to_facade_value(schemata::read_column(*statement, column, types[at]));
+					current[read.names[column]] = to_facade_value(
+						schemata::read_column(*read.statement, static_cast<int>(column), read.types[column]));
 				}
 				results.push_back(std::move(current));
 			}
@@ -369,6 +389,39 @@ namespace hb::shared::db
 			m_owner.note_failure(failure, connection::failure_point::reading);
 			log::error("{}: select from {} failed: {}", schema_name(), table, failure.what());
 			results.clear();
+		}
+		return results;
+	}
+
+	row_set database::select_rows(const std::string& table, const std::vector<std::string>& columns,
+	                              const where& condition, int limit)
+	{
+		m_owner.begin_call();
+		prepared_read read = prepare_read(table, columns, condition, limit);
+		if (!read.statement)
+		{
+			return {};
+		}
+
+		const std::size_t column_count = read.names.size();
+		row_set results(std::move(read.names));
+		try
+		{
+			while (read.statement->step())
+			{
+				for (std::size_t column = 0; column < column_count; ++column)
+				{
+					results.m_cells.push_back(to_facade_value(
+						schemata::read_column(*read.statement, static_cast<int>(column), read.types[column])));
+				}
+				++results.m_row_count;
+			}
+		}
+		catch (const std::exception& failure)
+		{
+			m_owner.note_failure(failure, connection::failure_point::reading);
+			log::error("{}: select from {} failed: {}", schema_name(), table, failure.what());
+			return {};
 		}
 		return results;
 	}
@@ -442,16 +495,24 @@ namespace hb::shared::db
 			return history;
 		}
 
-		for (const row& entry : select(std::string(migration_table), {}, {}))
+		const row_set rows = select_rows(std::string(migration_table), {}, {});
+		const std::optional<column_index> version = rows.find_column("version");
+		const std::optional<column_index> release_version = rows.find_column("release_version");
+		const std::optional<column_index> description = rows.find_column("description");
+		const std::optional<column_index> checksum = rows.find_column("checksum");
+		const std::optional<column_index> applied_at = rows.find_column("applied_at");
+		const std::optional<column_index> applied_by_build = rows.find_column("applied_by_build");
+		const std::optional<column_index> backfilled = rows.find_column("backfilled");
+		for (const row_set::row_view entry : rows)
 		{
 			applied_migration record;
-			record.version = static_cast<int>(cell_int(entry, "version"));
-			record.release_version = cell_text(entry, "release_version");
-			record.description = cell_text(entry, "description");
-			record.checksum = cell_text(entry, "checksum");
-			record.applied_at = cell_int(entry, "applied_at");
-			record.applied_by_build = cell_text(entry, "applied_by_build");
-			record.backfilled = cell_int(entry, "backfilled") != 0;
+			record.version = static_cast<int>(cell_int(entry, version));
+			record.release_version = cell_text(entry, release_version);
+			record.description = cell_text(entry, description);
+			record.checksum = cell_text(entry, checksum);
+			record.applied_at = cell_int(entry, applied_at);
+			record.applied_by_build = cell_text(entry, applied_by_build);
+			record.backfilled = cell_int(entry, backfilled) != 0;
 			history.push_back(std::move(record));
 		}
 		return history;

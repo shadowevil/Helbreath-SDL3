@@ -325,3 +325,8 @@ Ask: a `std::string_view` text accessor valid until the next `step()`, and a per
 positions resolved once per statement.
 Our side meanwhile (user ruling 2026-09-29, composition): a column-indexed row type built on
 `driver::Statement`.
+Addendum (2026-09-29, measured while building that row type): `schemata::Value` exposes its contents only as
+`const Storage&` (`core/value.h:53`, rc.11), so every text/blob cell is copied twice - by `get_string` inside
+`read_column`, then into the caller's own type. Copying cells out of `Value` is ~5 of 7.4 ms of the spells read
+in Debug (~0.4 ms Release); the share due to the second copy is unmeasured. Ask: a way to take a `Value`'s
+contents without copying (a move-out accessor or `take() &&`).
