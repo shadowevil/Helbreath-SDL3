@@ -189,8 +189,10 @@ This is the whole job, so it is spelled out.
   missing.
 - **Gold and items cannot be earned** (2026-09-29): a new character starts with 0 `player_items` rows (gold
   is item 12), and monsters drop nothing (`gold_min`/`gold_max` are loaded, never granted). A check that needs
-  gold or gear asks the PM for a seeded kit - writing into the dev schemas is the user's call each time - or
-  reports `unverified`.
+  gold or gear asks the PM for a seeded kit: the PM may seed one into `hb_player` for a throwaway test
+  character (standing user permission, 2026-09-29: "Yes, and stop asking"), with a `db_snapshot.ps1` set
+  first, guids far above the world's MAX+1 range, the character logged out, and every row listed in the
+  report as seeded, not earned. The tester never writes it.
 - A practice `dummy` at about tile **(136,33)** near the town spawn, attackable. The town map (`default`)
   also has ~120 aggressive slimes, which kill a level 1 character in about 50 s.
 - **Peace stance deals ZERO damage** and plays a bow motion; only combat stance lands hits. Toggle

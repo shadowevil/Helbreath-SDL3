@@ -376,6 +376,12 @@ and put that ahead of `build\generated` in the consumers; check `build_id_genera
 - Dragging a stack onto another of the same item does not merge them (they overlap); stacks merge only on pickup.
 - A stackable's `current_durability` NULL becomes 0 after a load and save (gold) - probably harmless.
 - A potion's `healed 33 -> hp 78/78` log line appeared when HP was already full - possibly misleading.
+- (P4 live test) Consuming from a stack resets its `usage_count` to 0 (seeded 1 -> 0 on the first use) - intended?
+- (P4 live test) Marta refused to buy bread and meat with an `action_notice` and no server log line.
+- (P4 live test) After a refused enter, every char-select widget shows disabled, the dialog's dismiss path included.
+- (P4 live test, bridge) Modal notices ("Could not enter the world", "Character could not be deleted") are not in
+  `hb_widgets`; `hb_wait_for` on `state screen` dumps a 20-line font-cache block per wait; `hb_probe` cannot hit an
+  NPC because its hit point sits above the tile centre; an open big map silently swallows world clicks.
 
 ---
 

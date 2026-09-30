@@ -94,6 +94,8 @@
 - 13 world self-tests cover the worker's ordering, batching, read-after-write, replay, refusal, outage and back-pressure rules without MySQL (872 checks).
 - db_off_tick P3: `persistence_player.{h,cpp}` builds the player write units, and `row_id_sequence` numbers `player_items.guid` and `buyback_history.id` from MAX+1 at boot (the world refuses to serve if that read fails).
 - Preload and presence barriers: a re-enter or a login-server presence check is answered only after the character's queued writes have landed.
+- `tcp_listener::listen` takes a dotted-IPv4 bind address (`inet_pton`); an invalid address fails the listen with an ERROR instead of falling back to any interface.
+- Persistence self-test: a read at the queue head runs without the linger while a write behind it still lingers from its own enqueue.
 - Self-test `self_test_async_preload` (10 checks): ordered reads, a lost-connection retry, ownership, nothing kept partial, and the claim carrying the character; the scripted persistence backend keeps a committed-row store.
 - Self-test `self_test_player_write_units`: id sequences, atomic shop units, refusal and replay, the barrier, the dirty-durability snapshot, stack bookkeeping and the creature HP-only save.
 - Debug-only (`DEF_CLAUDE_TESTING`): a per-transaction timing line in the persistence worker, and a `claude_testing_persistence` `{flush_linger_ms, max_ops_per_transaction, linger_anchor, cache_recheck_on_writer}` override in `worldserver.json` that logs a WARN when applied; a per-read-job run-time line.
@@ -109,6 +111,8 @@
 - The persistence writer defaults to a 20 ms flush linger measured from the oldest queued unit, with at most 100 statements per transaction (was 20 ms restarted per batch, 500), per the user's loss-window decision: p50 29 / p99 48 ms of acknowledged work at risk at ~300 shop actions/s (Debug).
 - db_off_tick P4: the preload is one ordered job on the persistence writer that reads the whole character (row, position, items with usage counts, spell book, buy-back pool) into a `stored_character` value (`persistence_character.{h,cpp}`); the reservation carries it and the world enter reads nothing from the database.
 - `world_runtime` and `sky_service` hold no database handle: `run()` passes the player and gamedata views to the boot steps only, so no loop code can reach the main connection; the `preload reserved` line reports item, spell and buy-back counts plus the read and queue times.
+- The login server and the world server (game and inter-server ports) bind their json `bind_address` and log the address they bound; the default stays `0.0.0.0`.
+- The persistence writer runs read jobs at the head of its queue without lingering (~20 ms off every login's preload); writes queued behind them linger from their own oldest unit.
 - Worn durability is a dirty snapshot flushed every 5 s, on save and at logout; a break is written at once. Item usage counts and the buy-back pool are held in the session from world enter instead of read per action.
 - Character delete is refused with `server_error` when the character is in the world, being entered, or the world server is unreachable or silent for 5 s, and each refusal logs its reason.
 - Character delete removes the character's buyback rows and clears its ground-item ownership in one gamedata transaction, then deletes the character by `(id, account_id)`.
@@ -146,6 +150,7 @@
 - The `npc_leave_request` comment claimed a Leave is "acknowledged either way"; a Leave naming another NPC, or with no conversation open, gets no reply, and the claim is gone.
 - `spell_shop_service.cpp`'s "See RATIONALE TO FILE" placeholder cites `decisions/server-data.md`, and `leveling.h`'s dead plan path points at `working/reference/historical/docs/plans/leveling-and-experience.md`.
 - Save batches no longer wait behind the cache recheck's read: the 160-240 ms tail in the P3 shop-spam measurement is gone (0 batches over 100 ms at linger 0 / cap 100, 2 at the old default).
+- Verify and load servers configured with `bind_address: 127.0.0.1` now listen on loopback only (netstat-checked), so a server launched from a new exe path no longer raises the Windows Firewall admin prompt.
 - A failed character read at preload refuses the login with `server_error`, where a failed item read at enter used to admit the player with an empty inventory.
 - A character already in the world can no longer be entered a second time from another session - the duplicate preload loaded its items beside the live copy (a duplication path); it is refused with `server_error`.
 - Repair no longer reads a removed item after paying emptied a gold stack, and shop buy/sell/buy-back/repair and spell learning, which were not transacted, each land whole or not at all.
@@ -216,7 +221,7 @@
 - The `hb_schema` library hash header is generated per configuration (`build/generated/<Configuration>/hb_schema/`, ahead of `build/generated` in both servers' include paths), so a server-only build of one configuration no longer compiles the other's hash and refuses its own login server.
 - `dev_servers.ps1` stops only the world/login servers running from `bin/server` at startup, so a dev-pair restart no longer kills an agent's `*_verify.ps1` instances on other ports.
 - `performance_measurement.md`: only a same-session A/B with one saved probe compares two builds (the unchanged P2 Debug world drifted 45 -> 636 ms at 100 walking within one day), and every arm is checked for build/client contention.
-- `test.md` says gold and items cannot be earned (a kit is PM-seeded with the user's OK, or the check is `unverified`), moves the dummy to ~(136,33) and notes the town's slimes; `cleanup_backlog.md` 5g/5h gain the P3 live test's bridge gaps and game findings.
+- `test.md` says gold and items cannot be earned (the PM seeds a kit for a throwaway test character under the user's standing permission, snapshot first, rows reported), moves the dummy to ~(136,33) and notes the town's slimes; `cleanup_backlog.md` 5g/5h gain the P3 live test's bridge gaps and game findings.
 - `agent_bridge_playbook.md` finds the character-create archetype preset by its `hb_widgets` id instead of a stale pixel position; `db_off_tick.md` records the P2 result, and `cleanup_backlog.md` gains the supervisor's kill-by-name (5f) and the bridge gaps the P2 test hit (5g).
 - `client.vcxproj` copies an explicit `SDL3.dll` item into `bin/client` instead of globbing `$(OutDir)*.dll` (the only non-system import per `dumpbin /dependents`), so a server-side DLL in the shared build output can no longer ship with the client.
 - `.gitattributes` pins `stage/server/db/**/*.sql` to LF: Schemata hashes a migration's file bytes, and with `core.autocrlf=true` a fresh clone or worktree would have checked `0004` out as CRLF and been refused at boot.

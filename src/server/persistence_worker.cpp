@@ -284,26 +284,49 @@ namespace hb::server
 			{
 				return false;
 			}
+			// A read at the head has no writes ahead of it to gather with, so it runs now: only the leading
+			// reads move, and whatever queued behind them keeps its own linger for the next call.
+			if (std::holds_alternative<read_job>(m_queue.front().body))
+			{
+				move_to_local_locked(leading_read_count_locked());
+				return true;
+			}
 			// Linger: gather more of the tick's work into this transaction, unless it is already full. The queue
 			// front is the oldest unit pending: the worker's own list is empty here.
 			const auto until = linger_end(m_settings, std::chrono::steady_clock::now(), m_queue.front().enqueued_at);
 			m_wake.wait_until(lock, until,
 			                  [this] { return m_queued_ops >= m_settings.max_ops_per_transaction || m_stopping; });
 		}
+		move_to_local_locked(m_queue.size());
+		return true;
+	}
+
+	std::size_t persistence_worker::leading_read_count_locked() const
+	{
+		std::size_t count = 0;
+		while (count < m_queue.size() && std::holds_alternative<read_job>(m_queue[count].body))
+		{
+			++count;
+		}
+		return count;
+	}
+
+	void persistence_worker::move_to_local_locked(std::size_t count)
+	{
 		// What moves to the worker's list stays counted for the tick until the next publish says otherwise.
-		if (!m_report.local_oldest.has_value() && !m_queue.empty())
+		if (!m_report.local_oldest.has_value() && count != 0)
 		{
 			m_report.local_oldest = m_queue.front().enqueued_at;
 		}
-		m_report.local_ops += m_queued_ops;
-		m_report.local_items += m_queue.size();
-		while (!m_queue.empty())
+		for (std::size_t moved = 0; moved < count; ++moved)
 		{
+			const std::size_t ops = op_count(m_queue.front());
+			m_report.local_ops += ops;
+			m_queued_ops -= ops;
 			m_local.push_back(std::move(m_queue.front()));
 			m_queue.pop_front();
 		}
-		m_queued_ops = 0;
-		return true;
+		m_report.local_items += count;
 	}
 
 	std::chrono::steady_clock::time_point persistence_worker::linger_end(const persistence_settings& settings,
@@ -909,6 +932,50 @@ namespace hb::server
 			}
 			check(worker.stats().committed_ops == capped.max_ops_per_transaction,
 			      "persistence capped linger: a full transaction commits without waiting out the linger");
+			worker.stop_and_drain();
+		}
+
+		// A read at the head does not linger; a write behind it still lingers from its own enqueue.
+		{
+			constexpr std::chrono::milliseconds long_linger{400};
+			constexpr std::chrono::milliseconds read_within{150};
+			constexpr std::chrono::milliseconds write_not_before{300};
+			constexpr std::chrono::seconds give_up{5};
+			constexpr std::size_t cap_never_reached = 1000;
+			persistence_settings lingering = fast;
+			lingering.flush_linger = long_linger;
+			lingering.anchor = linger_anchor::oldest_unit;
+			lingering.max_ops_per_transaction = cap_never_reached;
+			auto backend = std::make_unique<scripted_persistence_backend>(script{});
+			const scripted_persistence_backend& fake = *backend;
+			persistence_worker worker(std::move(backend), lingering);
+			check(worker.start(), "persistence read at the head: the worker starts");
+			bool read_ran = false;
+			const auto handed = std::chrono::steady_clock::now();
+			worker.enqueue(read_job{"head", [&read_ran](hb::shared::db::connection&)
+			                        {
+				                        return persistence_completion([&read_ran] { read_ran = true; });
+			                        }});
+			worker.enqueue(unit_of("w", 1, 1, false));
+			worker.pump();
+			while (!read_ran && std::chrono::steady_clock::now() - handed < give_up)
+			{
+				std::this_thread::sleep_for(std::chrono::milliseconds{1});
+				worker.pump();
+			}
+			const auto read_after = std::chrono::steady_clock::now() - handed;
+			check(read_ran && read_after < read_within,
+			      "persistence read at the head: a read at the head of the queue runs without waiting out the linger");
+			check(worker.stats().committed_ops == 0,
+			      "persistence read at the head: the write queued behind it has not been pulled forward");
+			while (worker.stats().committed_ops == 0 && std::chrono::steady_clock::now() - handed < give_up)
+			{
+				std::this_thread::sleep_for(std::chrono::milliseconds{1});
+				worker.pump();
+			}
+			const auto write_after = std::chrono::steady_clock::now() - handed;
+			check(fake.landed() == keys({1}) && write_after >= write_not_before,
+			      "persistence read at the head: the write behind it still lingers from its own enqueue");
 			worker.stop_and_drain();
 		}
 

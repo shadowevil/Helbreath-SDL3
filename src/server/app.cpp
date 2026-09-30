@@ -574,7 +574,8 @@ namespace hb::server
 			config.value("interserver_port", hb::shared::net::world_interserver_port);
 		const auto game_port = config.at("port").get<std::uint16_t>();
 		const auto max_players = config.at("max_players").get<std::size_t>();
-		log::info("game server configured: {}:{}", config.at("bind_address").get<std::string>(), game_port);
+		const auto bind_address = config.at("bind_address").get<std::string>();
+		log::info("game server configured: {}:{}", bind_address, game_port);
 
 		const combat_config combat = parse_combat_config(config.value("combat", nlohmann::json::object()));
 		const leveling_config leveling = parse_leveling_config(config.value("experience", nlohmann::json::object()));
@@ -615,7 +616,7 @@ namespace hb::server
 
 		world_runtime runtime(world, maps, creatures, items, dialogue, shops, spells, spell_shops, sky, chat,
 		                      persistence, recheck_worker, combat, leveling, ground, interserver_port, game_port,
-		                      max_players);
+		                      max_players, bind_address);
 		const int code = runtime.run(player, gamedata, run_seconds);
 
 		hb::shared::net::tcp_socket::shutdown();

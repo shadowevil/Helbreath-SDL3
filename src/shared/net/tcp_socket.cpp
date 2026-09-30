@@ -336,9 +336,19 @@ namespace hb::shared::net
 		close();
 	}
 
-	bool tcp_listener::listen(std::uint16_t port)
+	bool tcp_listener::listen(std::uint16_t port, std::string_view bind_address)
 	{
 		close();
+
+		sockaddr_in address{};
+		address.sin_family = AF_INET;
+		address.sin_port = htons(port);
+		const std::string bind_text(bind_address);
+		if (inet_pton(AF_INET, bind_text.c_str(), &address.sin_addr) != 1)
+		{
+			log::error("listen on port {} refused: bind address '{}' is not a dotted IPv4 address", port, bind_text);
+			return false;
+		}
 
 		const SOCKET native = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
 		if (native == INVALID_SOCKET)
@@ -347,19 +357,15 @@ namespace hb::shared::net
 			return false;
 		}
 
-		sockaddr_in address{};
-		address.sin_family = AF_INET;
-		address.sin_addr.s_addr = INADDR_ANY;
-		address.sin_port = htons(port);
 		if (::bind(native, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0)
 		{
-			log::error("bind to port {} failed (winsock error {})", port, WSAGetLastError());
+			log::error("bind to {}:{} failed (winsock error {})", bind_text, port, WSAGetLastError());
 			closesocket(native);
 			return false;
 		}
 		if (::listen(native, listen_backlog) != 0)
 		{
-			log::error("listen on port {} failed (winsock error {})", port, WSAGetLastError());
+			log::error("listen on {}:{} failed (winsock error {})", bind_text, port, WSAGetLastError());
 			closesocket(native);
 			return false;
 		}
@@ -371,7 +377,7 @@ namespace hb::shared::net
 		}
 
 		m_handle = static_cast<std::uintptr_t>(native);
-		log::info("listening on port {}", port);
+		log::info("listening on {}:{}", bind_text, port);
 		return true;
 	}
 

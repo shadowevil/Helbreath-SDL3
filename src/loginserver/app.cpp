@@ -792,15 +792,14 @@ namespace hb::server::login
 
 		const auto port = config.at("port").get<std::uint16_t>();
 		hb::shared::net::tcp_listener listener;
-		if (!listener.listen(port))
+		const auto bind_address = config.at("bind_address").get<std::string>();
+		if (!listener.listen(port, bind_address))
 		{
-			log::error("listen failed on port {}", port);
+			log::error("listen failed on {}:{}", bind_address, port);
 			hb::shared::net::tcp_socket::shutdown();
 			return 1;
 		}
-		// the listener binds every interface today; bind_address stays in the config
-		// for the future listen-on-address support, but is not echoed as if honored
-		log::info("login server listening on port {}", port);
+		log::info("login server listening on port {} (bound to {})", port, bind_address);
 
 		login_services services{accounts, world, login_cache, world_address, world_game_port};
 		login_world_work world_work;

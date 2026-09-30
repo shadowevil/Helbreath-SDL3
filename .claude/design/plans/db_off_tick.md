@@ -491,8 +491,11 @@ loads the whole character into `stored_character`; the claim carries it and the 
 `world_runtime`/`sky_service` hold no database handle, so a tick read is impossible by construction; every
 remaining read is boot-time. Preload read p50 3.5 ms Debug / 1.8 ms Release; queue wait p50 ~28 ms (the
 linger). Same-session A/B, LOGIN phase: Release flat (100: 30.2 -> 30.1 s; 250: 57.2 -> 58.1 s); Debug 250
-80.9 -> 57.1 s, one run, not attributed. No Schemata gap (C9 not needed: rows parse on the worker). Open: the
-writer lingers 20 ms even when the head job is a read (~20 ms per login).
+80.9 -> 57.1 s, one run, not attributed. No Schemata gap (C9 not needed: rows parse on the worker). The
+writer now runs a read at its queue head without lingering (~20 ms off each login). Live (test agent, seeded kit):
+all 7 checks verified - relogs match the DB (preload read 2.6-4.0 ms), sell -> relog 0.32 s later keeps the
+buy-back row newest first, worn durability and a spell learned 0.23 s before logout survive, 7 rapid relogs
+without duplicates, second login and delete-in-world and delete-while-entering refused.
 
 **P5 - cheaper change detection (sql C8/C9; server).** Recheck only resources whose tables moved; one
 localization read per sweep; the login server's recheck as a job. Verify: recheck worker time per sweep

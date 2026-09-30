@@ -172,6 +172,10 @@ namespace hb::server
 		// Waits for work (lingering after the first item), then moves the shared queue onto m_local.
 		// False when stopping with nothing left.
 		[[nodiscard]] bool take_work();
+		// How many read jobs sit at the head of the shared queue; the caller holds m_mutex.
+		[[nodiscard]] std::size_t leading_read_count_locked() const;
+		// Moves the first `count` queued items onto m_local, keeping the tick's report whole; the caller holds m_mutex.
+		void move_to_local_locked(std::size_t count);
 		// Processes m_local until it is empty or a batch must wait; returns the wait (zero = none).
 		[[nodiscard]] std::chrono::milliseconds process_local();
 		void run_read_job(read_job& job);

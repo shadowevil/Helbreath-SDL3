@@ -122,12 +122,14 @@ namespace hb::server
 	                             chat_log& chat, persistence_worker& persistence, persistence_worker& cache_reader,
 	                             const combat_config& combat,
 	                             const leveling_config& leveling, const ground_item_config& ground,
-	                             std::uint16_t interserver_port, std::uint16_t game_port, std::size_t max_players)
+	                             std::uint16_t interserver_port, std::uint16_t game_port, std::size_t max_players,
+	                             std::string bind_address)
 		: m_maps(maps), m_creatures(creatures),
 		  m_items(items), m_dialogue(dialogue), m_shops(shops), m_spells(spells), m_spell_shops(spell_shops),
 		  m_sky(sky), m_chat_log(chat), m_persistence(persistence), m_cache_reader(cache_reader),
-		  m_combat(combat), m_leveling(leveling), m_ground(ground), m_interserver_port(interserver_port),
-		  m_game_port(game_port), m_max_players(max_players)
+		  m_combat(combat), m_leveling(leveling), m_ground(ground),
+		  m_bind_address(std::move(bind_address)), m_interserver_port(interserver_port), m_game_port(game_port),
+		  m_max_players(max_players)
 	{
 		// The world-enter cache the client hash-validates against (plans/partial/cache-system.md); recheck_cache
 		// re-hashes it on a timer. NPCs are in-world content, so the world server owns npc_dialogue.
@@ -11728,20 +11730,20 @@ namespace hb::server
 		{
 			return 1;
 		}
-		if (!m_interserver_listener.listen(m_interserver_port))
+		if (!m_interserver_listener.listen(m_interserver_port, m_bind_address))
 		{
-			log::error("world: inter-server listen failed on port {}", m_interserver_port);
+			log::error("world: inter-server listen failed on {}:{}", m_bind_address, m_interserver_port);
 			return 1;
 		}
-		log::info("world: inter-server channel listening on port {}", m_interserver_port);
+		log::info("world: inter-server channel listening on port {} (bound to {})", m_interserver_port, m_bind_address);
 
-		if (!m_game_listener.listen(m_game_port))
+		if (!m_game_listener.listen(m_game_port, m_bind_address))
 		{
-			log::error("world: game listen failed on port {}", m_game_port);
+			log::error("world: game listen failed on {}:{}", m_bind_address, m_game_port);
 			m_interserver_listener.close();
 			return 1;
 		}
-		log::info("world: game port listening on port {}", m_game_port);
+		log::info("world: game port listening on port {} (bound to {})", m_game_port, m_bind_address);
 
 		// Build the creature population from world.db spawns, resuming persisted instances (the NPC gap noted
 		// by the user on 2026-06-14 is closed).

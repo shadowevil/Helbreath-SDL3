@@ -100,7 +100,8 @@ namespace hb::server
 		              spell_service& spells, spell_shop_service& spell_shops, sky_service& sky, chat_log& chat,
 		              persistence_worker& persistence, persistence_worker& cache_reader, const combat_config& combat,
 		              const leveling_config& leveling, const ground_item_config& ground,
-		              std::uint16_t interserver_port, std::uint16_t game_port, std::size_t max_players);
+		              std::uint16_t interserver_port, std::uint16_t game_port, std::size_t max_players,
+		              std::string bind_address);
 		// Drains both database workers while this runtime is whole: a completion holds `this`, so none may run
 		// after it is gone (risk R5). run() drains first on every normal path; this covers a throw out of run().
 		~world_runtime();
@@ -2096,6 +2097,7 @@ namespace hb::server
 
 		// --- construction parameters kept for reference, and the preload -> enter-game handoff ---
 		pending_entries m_pending;
+		std::string m_bind_address; // the interface both listeners bind (json bind_address)
 		std::uint16_t m_interserver_port = 0;
 		std::uint16_t m_game_port = 0;
 		std::size_t m_max_players = 0;

@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <string_view>
 
 namespace hb::shared::net
 {
@@ -29,6 +30,9 @@ namespace hb::shared::net
 	};
 
 	inline constexpr std::uintptr_t invalid_socket_handle = static_cast<std::uintptr_t>(-1);
+
+	// Bind address that accepts on every interface; the default of a listener that names none.
+	inline constexpr std::string_view any_bind_address = "0.0.0.0";
 
 	// Non-blocking TCP socket. All Winsock usage is isolated to the .cpp (.claude/design/decisions.md:
 	// proprietary APIs stay behind shared/net); the handle is stored opaquely so this header
@@ -94,7 +98,8 @@ namespace hb::shared::net
 		tcp_listener& operator=(const tcp_listener&) = delete;
 		~tcp_listener();
 
-		bool listen(std::uint16_t port);
+		// bind_address is a dotted IPv4; anything else fails the listen - it never falls back to any interface.
+		bool listen(std::uint16_t port, std::string_view bind_address = any_bind_address);
 
 		[[nodiscard]] bool is_open() const
 		{
