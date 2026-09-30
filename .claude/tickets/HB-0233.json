@@ -1,0 +1,26 @@
+{
+  "id": "HB-0233",
+  "summary": "backup.ps1 restore keeps old mtimes, so restored headers leave stale objects: the HB-0196 rollback builds linked 541e582-header objects against the old hba.lib",
+  "status": "wont_do",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "tooling",
+    "bug"
+  ],
+  "author": "client",
+  "created": "2026-09-30T22:31:25Z",
+  "updated": "2026-09-30T22:37:05Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/tools/scripts/backup.ps1:70"
+    ],
+    "tickets": [
+      "HB-0196",
+      "HB-0232"
+    ]
+  },
+  "body": "Found during the HB-0196 re-vendor (hba-lib cdf88b4), 2026-09-30, by the client agent.\n\n**What:** `backup.ps1 restore` puts a file back with `Copy-Item` (`src/tools/scripts/backup.ps1:70`, as of 2026-09-30), which keeps the SAVED file's LastWriteTime. A header restored that way is OLDER than the objects already compiled against the version being rolled back. MSBuild compares timestamps, so it never recompiles those objects. The Build ID changes every build, which rebuilds `shared.lib` and forces a relink. The result is objects compiled against the rolled-back headers, linked against the restored libraries.\n\n**Where it bit:** the HB-0196 rollback (set 20260930-152337-hb0196-hba) restored `external/hba` (July headers and libs, July mtimes). The builds after it - `build/bin/x64/release` at 4:26 PM, `build/bin/x64/debug` and `bin/client/client.exe` at 4:35 PM - carried 541e582-header objects (`hb::hba::entry` + 8 bytes `raw_size`) linked against the pre-541e582 `hba.lib`. Measured with the `map_timing` exes from those builds:\n\n| exe | result |\n|---|---|\n| map_timing Debug (4:35 PM) | exit 0xC0000005 before its first log line |\n| map_timing Release (4:26 PM) | reports tiles.hba as \"41 of **59** entries\" (the archive holds 63), then exit 0xC0000409 (/GS) in materialize |\n\n59 = 63 x old sizeof(entry) / new sizeof(entry): `archive::size()` is inline over `std::vector<entry>`. The Debug client from the same build was not run here; it shares the fault (asset_archives.cpp holds `std::vector<hb::hba::archive>` and walks entries).\n\n**Fixed for now:** the cdf88b4 vendoring wrote fresh headers, and both solution builds recompiled every hba consumer. `bin/client/client.exe` is a consistent build again (5:26 PM, 2026-09-30).\n\n**Ask (project tooling):** make a restore leave nothing stale. Either restore touches the restored files' LastWriteTime to now, or `restore` prints that a rebuild (not an incremental build) is needed when the set holds anything under `src/` or `external/`. The same trap applies to any copy that preserves mtimes into a build input (why the hba-lib export is extracted with `tar -x -m`).\n\n**Done when:** restoring a header set and running an incremental build recompiles the objects that include it (for example, restore an `external/hba/include` change, build, and check that `asset_archives.cpp` appears in the compile list).\n\nDuplicate of HB-0232 (same finding, filed by the PM a few minutes earlier). Tracked there.\n"
+}

@@ -12,7 +12,7 @@
 namespace hb::hba
 {
 
-inline constexpr int default_zstd_level = 9; // favour pack speed: level 19 is far slower for ~5% more ratio
+inline constexpr int default_zstd_level = 9; // writer default; the level is not part of the format (spec.md sect. 3)
 
 // --- zstd ---------------------------------------------------------------------------
 
