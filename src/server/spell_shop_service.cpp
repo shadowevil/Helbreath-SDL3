@@ -1,9 +1,9 @@
 #include "spell_shop_service.h"
 
+#include "named_columns.h"
 #include "service_util.h"
 #include "spell_service.h"
 
-#include "shared/db/cell_readers.h"
 #include "shared/net/protocol.h"
 #include "shared/util/log.h"
 
@@ -11,9 +11,6 @@
 
 namespace hb::server
 {
-
-	using hb::shared::db::cell_int;
-	using hb::shared::db::cell_text;
 
 	bool spell_shop_service::load(hb::shared::db::database& world, const spell_service& spells)
 	{
@@ -30,23 +27,27 @@ namespace hb::server
 			return true;
 		}
 
-		for (const hb::shared::db::row& row : world.select("spell_shops", {"id", "internal_name"}, {}))
+		const hb::shared::db::row_set spell_shops_rows = world.select_rows("spell_shops", {"id", "internal_name"}, {});
+		const named_columns spell_shops_columns(spell_shops_rows);
+		for (const hb::shared::db::row_set::row_view row : spell_shops_rows)
 		{
 			spell_shop_definition shop;
-			shop.id = static_cast<int>(cell_int(row, "id"));
-			shop.internal_name = cell_text(row, "internal_name");
+			shop.id = static_cast<int>(spell_shops_columns.integer(row, "id"));
+			shop.internal_name = spell_shops_columns.text(row, "internal_name");
 			m_shops.emplace(shop.id, std::move(shop));
 		}
 
 		std::size_t listing_count = 0;
-		for (const hb::shared::db::row& row :
-		     world.select("spell_shop_spells", {"id", "spell_shop_id", "spell_id", "sort_order"}, {}))
+		const hb::shared::db::row_set spell_shop_spells_rows =
+			world.select_rows("spell_shop_spells", {"id", "spell_shop_id", "spell_id", "sort_order"}, {});
+		const named_columns spell_shop_spells_columns(spell_shop_spells_rows);
+		for (const hb::shared::db::row_set::row_view row : spell_shop_spells_rows)
 		{
 			spell_shop_listing listing;
-			listing.id = static_cast<int>(cell_int(row, "id"));
-			listing.spell_shop_id = static_cast<int>(cell_int(row, "spell_shop_id"));
-			listing.spell_id = static_cast<int>(cell_int(row, "spell_id"));
-			listing.sort_order = static_cast<int>(cell_int(row, "sort_order"));
+			listing.id = static_cast<int>(spell_shop_spells_columns.integer(row, "id"));
+			listing.spell_shop_id = static_cast<int>(spell_shop_spells_columns.integer(row, "spell_shop_id"));
+			listing.spell_id = static_cast<int>(spell_shop_spells_columns.integer(row, "spell_id"));
+			listing.sort_order = static_cast<int>(spell_shop_spells_columns.integer(row, "sort_order"));
 			if (!m_shops.contains(listing.spell_shop_id))
 			{
 				log::warning("spell shops: listing {} references unknown spell shop {} (skipped)", listing.id,

@@ -30,10 +30,9 @@ namespace hb::shared::net
 	public:
 		explicit cache_catalog_reader(hb::shared::db::database& world);
 
-		// database::select, counted, and a failure recorded.
-		[[nodiscard]] std::vector<hb::shared::db::row> select(const std::string& table,
-		                                                      const std::vector<std::string>& columns,
-		                                                      const hb::shared::db::where& condition);
+		// database::select_rows, counted, and a failure recorded. Column i of the set is columns[i].
+		[[nodiscard]] hb::shared::db::row_set select(const std::string& table, const std::vector<std::string>& columns,
+		                                            const hb::shared::db::where& condition);
 
 		[[nodiscard]] bool failed() const
 		{

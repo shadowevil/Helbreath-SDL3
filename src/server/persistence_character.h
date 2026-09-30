@@ -11,6 +11,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -26,10 +27,29 @@ namespace hb::server
 	{
 	public:
 		virtual ~row_source() = default;
-		// Every row matching `condition`; nullopt when the read failed, which is never "no rows".
-		[[nodiscard]] virtual std::optional<std::vector<hb::shared::db::row>> select(
+		// Every row matching `condition`, column i being columns[i]; nullopt when the read failed, which is never
+		// "no rows".
+		[[nodiscard]] virtual std::optional<hb::shared::db::row_set> select(
 			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
 			const hb::shared::db::where& condition) = 0;
+	};
+
+	// One row of a character read, its cells taken STRICTLY by column name: a column the set lacks throws
+	// std::out_of_range, a NULL or another type in a NOT NULL reader std::bad_variant_access - character data must
+	// fail loudly, where a tolerant zero would become a stat written straight back on the next save
+	// (shared/db/cell_readers.h). The load turns either into read_failed.
+	class strict_row
+	{
+	public:
+		strict_row(const hb::shared::db::row_set& set, hb::shared::db::row_set::row_view row);
+
+		[[nodiscard]] std::int64_t integer(std::string_view column) const;
+		[[nodiscard]] std::optional<std::int64_t> nullable_integer(std::string_view column) const;
+		[[nodiscard]] const std::string& text(std::string_view column) const;
+
+	private:
+		const hb::shared::db::row_set& m_set;
+		hb::shared::db::row_set::row_view m_row;
 	};
 
 	// The worker's own connection, on the worker's thread.
@@ -38,7 +58,7 @@ namespace hb::server
 	public:
 		explicit connection_row_source(hb::shared::db::connection& connection);
 
-		[[nodiscard]] std::optional<std::vector<hb::shared::db::row>> select(
+		[[nodiscard]] std::optional<hb::shared::db::row_set> select(
 			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
 			const hb::shared::db::where& condition) override;
 
@@ -158,7 +178,8 @@ namespace hb::server
 		// an update merges its values into the matching rows, a remove erases them.
 		void apply(const write_op& op);
 
-		[[nodiscard]] std::optional<std::vector<hb::shared::db::row>> select(
+		// A column the stored row lacks reads as NULL, so a NOT NULL reader of it throws as a missing column did.
+		[[nodiscard]] std::optional<hb::shared::db::row_set> select(
 			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
 			const hb::shared::db::where& condition) override;
 

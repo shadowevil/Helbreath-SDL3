@@ -132,16 +132,16 @@ namespace hb::server::login
 	std::int64_t account_service::verify_credentials(const std::string& name,
 	                                                 const std::string& password)
 	{
-		const auto rows = m_player_db.select("accounts", {"id", "password_hash", "password_salt"},
-		                                     {{"name", name}}, 1);
+		const hb::shared::db::row_set rows =
+			m_player_db.select_rows("accounts", {"id", "password_hash", "password_salt"}, {{"name", name}}, 1);
 		if (rows.empty())
 		{
 			return -1;
 		}
-		const auto& row = rows.front();
-		const auto& hash = std::get<std::string>(row.at("password_hash"));
-		const auto& salt = std::get<std::string>(row.at("password_salt"));
-		const std::int64_t account_id = std::get<std::int64_t>(row.at("id"));
+		const hb::shared::db::row_set::row_view row = rows[0];
+		const std::string& hash = row.text(rows.column("password_hash"));
+		const std::string& salt = row.text(rows.column("password_salt"));
+		const std::int64_t account_id = row.int64(rows.column("id"));
 
 		// fast path: this process already proved this exact password the slow way
 		const auto proof = session_proof(password, salt, m_pepper);
@@ -165,34 +165,44 @@ namespace hb::server::login
 		// account layer needn't pull in the game enum.
 		constexpr std::int64_t location_equipped = 1;
 		std::vector<hb::shared::net::character_summary> characters;
-		const auto rows = m_player_db.select(
+		const hb::shared::db::row_set rows = m_player_db.select_rows(
 			"characters", {"id", "name", "sex", "skin", "hair_style", "hair_color", "underwear_color", "level"},
 			{{"account_id", account_id}}, static_cast<int>(hb::shared::net::character_slot_count));
+		const hb::shared::db::column_index id_at = rows.column("id");
+		const hb::shared::db::column_index name_at = rows.column("name");
+		const hb::shared::db::column_index sex_at = rows.column("sex");
+		const hb::shared::db::column_index skin_at = rows.column("skin");
+		const hb::shared::db::column_index hair_style_at = rows.column("hair_style");
+		const hb::shared::db::column_index hair_color_at = rows.column("hair_color");
+		const hb::shared::db::column_index underwear_color_at = rows.column("underwear_color");
+		const hb::shared::db::column_index level_at = rows.column("level");
 		characters.reserve(rows.size());
-		for (const auto& row : rows)
+		for (const hb::shared::db::row_set::row_view row : rows)
 		{
 			hb::shared::net::character_summary entry;
-			const std::int64_t char_id = std::get<std::int64_t>(row.at("id"));
-			entry.name = std::get<std::string>(row.at("name"));
-			entry.look.sex = static_cast<std::uint8_t>(std::get<std::int64_t>(row.at("sex")));
-			entry.look.skin = static_cast<std::uint8_t>(std::get<std::int64_t>(row.at("skin")));
-			entry.look.hair_style = static_cast<std::uint8_t>(std::get<std::int64_t>(row.at("hair_style")));
-			entry.look.hair_color = static_cast<std::uint8_t>(std::get<std::int64_t>(row.at("hair_color")));
-			entry.look.underwear_color =
-				static_cast<std::uint8_t>(std::get<std::int64_t>(row.at("underwear_color")));
-			entry.level = static_cast<std::uint16_t>(std::get<std::int64_t>(row.at("level")));
+			const std::int64_t char_id = row.int64(id_at);
+			entry.name = row.text(name_at);
+			entry.look.sex = static_cast<std::uint8_t>(row.int64(sex_at));
+			entry.look.skin = static_cast<std::uint8_t>(row.int64(skin_at));
+			entry.look.hair_style = static_cast<std::uint8_t>(row.int64(hair_style_at));
+			entry.look.hair_color = static_cast<std::uint8_t>(row.int64(hair_color_at));
+			entry.look.underwear_color = static_cast<std::uint8_t>(row.int64(underwear_color_at));
+			entry.level = static_cast<std::uint16_t>(row.int64(level_at));
 
 			// The character's current map as its raw internal name: player.db stores the id, world.db names it.
 			// Without world.db the name travels empty, which the select screen already shows as no map line.
 			if (m_world_db.is_open())
 			{
-				for (const auto& pos :
-				     m_player_db.select("character_position", {"map_id"}, {{"character_id", char_id}}, 1))
+				const hb::shared::db::row_set positions =
+					m_player_db.select_rows("character_position", {"map_id"}, {{"character_id", char_id}}, 1);
+				for (const hb::shared::db::row_set::row_view pos : positions)
 				{
-					const std::int64_t map_id = std::get<std::int64_t>(pos.at("map_id"));
-					for (const auto& map : m_world_db.select("maps", {"internal_name"}, {{"id", map_id}}, 1))
+					const std::int64_t map_id = pos.int64(positions.column("map_id"));
+					const hb::shared::db::row_set maps =
+						m_world_db.select_rows("maps", {"internal_name"}, {{"id", map_id}}, 1);
+					for (const hb::shared::db::row_set::row_view map : maps)
 					{
-						entry.map_name = std::get<std::string>(map.at("internal_name"));
+						entry.map_name = map.text(maps.column("internal_name"));
 					}
 				}
 			}
@@ -201,19 +211,19 @@ namespace hb::server::login
 			// Skipped when world.db is unavailable (dolls then carry no gear).
 			if (m_world_db.is_open())
 			{
-				const auto equipped = m_player_db.select(
+				const hb::shared::db::row_set equipped = m_player_db.select_rows(
 					"player_items", {"item_id"}, {{"character_id", char_id}, {"location", location_equipped}},
 					static_cast<int>(hb::shared::net::max_worn_items));
-				for (const auto& eq : equipped)
+				for (const hb::shared::db::row_set::row_view eq : equipped)
 				{
-					const std::int64_t item_id = std::get<std::int64_t>(eq.at("item_id"));
-					for (const auto& def :
-					     m_world_db.select("items", {"display_id", "equip_position"}, {{"id", item_id}}, 1))
+					const std::int64_t item_id = eq.int64(equipped.column("item_id"));
+					const hb::shared::db::row_set defs =
+						m_world_db.select_rows("items", {"display_id", "equip_position"}, {{"id", item_id}}, 1);
+					for (const hb::shared::db::row_set::row_view def : defs)
 					{
 						hb::shared::net::worn_item piece;
-						piece.display_id = static_cast<std::uint16_t>(std::get<std::int64_t>(def.at("display_id")));
-						piece.equip_position =
-							static_cast<std::uint8_t>(std::get<std::int64_t>(def.at("equip_position")));
+						piece.display_id = static_cast<std::uint16_t>(def.int64(defs.column("display_id")));
+						piece.equip_position = static_cast<std::uint8_t>(def.int64(defs.column("equip_position")));
 						entry.worn.push_back(piece);
 					}
 				}
@@ -304,7 +314,7 @@ namespace hb::server::login
 			           request.name, hb::shared::game::starting_map_name);
 			return result::server_error;
 		}
-		const auto starting_rows = m_world_db.select(
+		const hb::shared::db::row_set starting_rows = m_world_db.select_rows(
 			"maps", {"id"}, {{"internal_name", std::string(hb::shared::game::starting_map_name)}}, 1);
 		if (starting_rows.empty())
 		{
@@ -312,7 +322,7 @@ namespace hb::server::login
 			           hb::shared::game::starting_map_name);
 			return result::server_error;
 		}
-		const std::int64_t starting_map_id = std::get<std::int64_t>(starting_rows.front().at("id"));
+		const std::int64_t starting_map_id = starting_rows[0].int64(starting_rows.column("id"));
 
 		// The character row and its starting-position row are written atomically: a character
 		// must never exist without a position the world server can read.
@@ -380,8 +390,8 @@ namespace hb::server::login
 
 		// ownership: the character must belong to THIS account (closes the original's
 		// cross-account enter-game gap by construction)
-		const auto rows = m_player_db.select("characters", {"id"},
-		                                     {{"account_id", account_id}, {"name", request.character}}, 1);
+		const hb::shared::db::row_set rows = m_player_db.select_rows(
+			"characters", {"id"}, {{"account_id", account_id}, {"name", request.character}}, 1);
 		if (rows.empty())
 		{
 			log::info("enter-game rejected (not owner): '{}' on account '{}'", request.character,
@@ -391,7 +401,7 @@ namespace hb::server::login
 		}
 
 		prep.account_id = account_id;
-		prep.character_id = std::get<std::int64_t>(rows.front().at("id"));
+		prep.character_id = rows[0].int64(rows.column("id"));
 		prep.result = result::ok;
 		log::info("enter-game authorized: '{}' (id {}) for account '{}'", request.character,
 		          prep.character_id, request.account);
@@ -450,8 +460,8 @@ namespace hb::server::login
 		prep.account_id = account_id;
 
 		// scoped to the owning account so nobody deletes someone else's character
-		const auto rows =
-			m_player_db.select("characters", {"id"}, {{"account_id", account_id}, {"name", request.name}}, 1);
+		const hb::shared::db::row_set rows =
+			m_player_db.select_rows("characters", {"id"}, {{"account_id", account_id}, {"name", request.name}}, 1);
 		if (rows.empty())
 		{
 			log::info("character delete rejected (not found): '{}' on account '{}'", request.name,
@@ -459,7 +469,7 @@ namespace hb::server::login
 			prep.result = result::not_found;
 			return prep;
 		}
-		prep.character_id = std::get<std::int64_t>(rows.front().at("id"));
+		prep.character_id = rows[0].int64(rows.column("id"));
 		prep.result = result::ok;
 		return prep;
 	}

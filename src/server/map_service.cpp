@@ -48,24 +48,29 @@ namespace hb::server
 
 		// EVERY row, active or not: the catalog is built first, so a teleport into a later (or inactive) map
 		// resolves while the active maps below are still loading.
-		const auto map_rows = world.select("maps", {"id", "internal_name", "active", "damage_allowed"}, {});
-		for (const auto& map_row : map_rows)
+		const hb::shared::db::row_set map_rows =
+			world.select_rows("maps", {"id", "internal_name", "active", "damage_allowed"}, {});
+		const hb::shared::db::column_index map_id_at = map_rows.column("id");
+		const hb::shared::db::column_index map_name_at = map_rows.column("internal_name");
+		const hb::shared::db::column_index map_active_at = map_rows.column("active");
+		const hb::shared::db::column_index map_damage_allowed_at = map_rows.column("damage_allowed");
+		for (const hb::shared::db::row_set::row_view map_row : map_rows)
 		{
-			const auto map_id = std::get<std::int64_t>(map_row.at("id"));
-			const auto& name = std::get<std::string>(map_row.at("internal_name"));
+			const std::int64_t map_id = map_row.int64(map_id_at);
+			const std::string& name = map_row.text(map_name_at);
 			m_name_by_id.emplace(map_id, name);
 			m_id_by_name.emplace(name, map_id);
 		}
 
 		const bool serve_placements = has_id_form_content(world);
-		for (const auto& map_row : map_rows)
+		for (const hb::shared::db::row_set::row_view map_row : map_rows)
 		{
-			if (as_int(map_row.at("active")) == 0)
+			if (as_int(map_row.cell(map_active_at)) == 0)
 			{
 				continue;
 			}
-			const auto map_id = std::get<std::int64_t>(map_row.at("id"));
-			const auto name = std::get<std::string>(map_row.at("internal_name"));
+			const std::int64_t map_id = map_row.int64(map_id_at);
+			const std::string name = map_row.text(map_name_at);
 
 			if (!repository.contains(name))
 			{
@@ -86,15 +91,19 @@ namespace hb::server
 
 			// Spawn points, ordered by point_index (the access layer has no ORDER BY, so sort here).
 			std::vector<ordered_point> points;
-			const auto point_rows =
-				world.select("map_spawn_points", {"point_index", "x", "y", "direction"}, {{"map_id", map_id}});
-			for (const auto& point_row : point_rows)
+			const hb::shared::db::row_set point_rows =
+				world.select_rows("map_spawn_points", {"point_index", "x", "y", "direction"}, {{"map_id", map_id}});
+			const hb::shared::db::column_index point_index_at = point_rows.column("point_index");
+			const hb::shared::db::column_index point_x_at = point_rows.column("x");
+			const hb::shared::db::column_index point_y_at = point_rows.column("y");
+			const hb::shared::db::column_index point_direction_at = point_rows.column("direction");
+			for (const hb::shared::db::row_set::row_view point_row : point_rows)
 			{
 				ordered_point entry_point;
-				entry_point.index = as_int(point_row.at("point_index"));
-				entry_point.point.x = as_int(point_row.at("x"));
-				entry_point.point.y = as_int(point_row.at("y"));
-				entry_point.point.direction = as_int(point_row.at("direction"));
+				entry_point.index = as_int(point_row.cell(point_index_at));
+				entry_point.point.x = as_int(point_row.cell(point_x_at));
+				entry_point.point.y = as_int(point_row.cell(point_y_at));
+				entry_point.point.direction = as_int(point_row.cell(point_direction_at));
 				points.push_back(entry_point);
 			}
 			std::ranges::sort(points, {}, &ordered_point::index);
@@ -104,7 +113,7 @@ namespace hb::server
 			}
 
 			entry.id = map_id;
-			entry.damage_allowed = as_int(map_row.at("damage_allowed")) != 0;
+			entry.damage_allowed = as_int(map_row.cell(map_damage_allowed_at)) != 0;
 
 			if (serve_placements)
 			{
@@ -237,15 +246,19 @@ namespace hb::server
 	{
 		// object_id is streamed verbatim as display_id; the original sprite band id + frame were resolved
 		// away when the seed was built and never reach the server.
-		const auto rows = world.select("gameobjects", {"object_id", "x_pos", "y_pos"}, {{"map_id", entry.id}});
+		const hb::shared::db::row_set rows =
+			world.select_rows("gameobjects", {"object_id", "x_pos", "y_pos"}, {{"map_id", entry.id}});
+		const hb::shared::db::column_index object_id_at = rows.column("object_id");
+		const hb::shared::db::column_index x_at = rows.column("x_pos");
+		const hb::shared::db::column_index y_at = rows.column("y_pos");
 		entry.objects.reserve(rows.size());
-		for (const auto& row : rows)
+		for (const hb::shared::db::row_set::row_view row : rows)
 		{
 			map_object_instance object;
 			object.object_id = m_next_object_id++;
-			object.display_id = static_cast<std::uint16_t>(as_int(row.at("object_id")));
-			object.x = as_int(row.at("x_pos"));
-			object.y = as_int(row.at("y_pos"));
+			object.display_id = static_cast<std::uint16_t>(as_int(row.cell(object_id_at)));
+			object.x = as_int(row.cell(x_at));
+			object.y = as_int(row.cell(y_at));
 			entry.objects.push_back(object);
 		}
 	}
@@ -265,15 +278,21 @@ namespace hb::server
 	                                     hb::shared::db::database& world)
 	{
 		// dest_x/dest_y of -1 means "use the destination map's initial spawn point", resolved at warp time.
-		const auto rows = world.select("map_teleports", {"source_x", "source_y", "dest_map_id", "dest_x", "dest_y"},
-		                               {{"source_map_id", entry.id}});
+		const hb::shared::db::row_set rows =
+			world.select_rows("map_teleports", {"source_x", "source_y", "dest_map_id", "dest_x", "dest_y"},
+		                          {{"source_map_id", entry.id}});
+		const hb::shared::db::column_index source_x_at = rows.column("source_x");
+		const hb::shared::db::column_index source_y_at = rows.column("source_y");
+		const hb::shared::db::column_index dest_map_id_at = rows.column("dest_map_id");
+		const hb::shared::db::column_index dest_x_at = rows.column("dest_x");
+		const hb::shared::db::column_index dest_y_at = rows.column("dest_y");
 		entry.teleports.reserve(rows.size());
-		for (const auto& row : rows)
+		for (const hb::shared::db::row_set::row_view row : rows)
 		{
 			map_teleport teleport;
-			teleport.x = as_int(row.at("source_x"));
-			teleport.y = as_int(row.at("source_y"));
-			const auto dest_map_id = std::get<std::int64_t>(row.at("dest_map_id"));
+			teleport.x = as_int(row.cell(source_x_at));
+			teleport.y = as_int(row.cell(source_y_at));
+			const std::int64_t dest_map_id = row.int64(dest_map_id_at);
 			const std::string* dest_name = name_of(dest_map_id);
 			if (dest_name == nullptr)
 			{
@@ -283,8 +302,8 @@ namespace hb::server
 				continue;
 			}
 			teleport.dest_map = *dest_name;
-			teleport.dest_x = as_int(row.at("dest_x"));
-			teleport.dest_y = as_int(row.at("dest_y"));
+			teleport.dest_x = as_int(row.cell(dest_x_at));
+			teleport.dest_y = as_int(row.cell(dest_y_at));
 			entry.teleports.push_back(std::move(teleport));
 		}
 	}

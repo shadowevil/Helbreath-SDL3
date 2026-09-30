@@ -2836,12 +2836,25 @@ namespace hb::server
 		const unix_time::unix_millis now = unix_time::now_unix_millis();
 		const std::chrono::milliseconds lifetime{m_ground.lifetime_ms};
 		const std::chrono::milliseconds owner_protect{m_ground.owner_protect_ms};
-		for (const hb::shared::db::row& row : gamedata.select("ground_items", {}, {}))
+		const hb::shared::db::row_set ground_rows = gamedata.select_rows("ground_items", {}, {});
+		const hb::shared::db::column_index ground_instance_id_at = ground_rows.column("ground_instance_id");
+		const hb::shared::db::column_index item_id_at = ground_rows.column("item_id");
+		const hb::shared::db::column_index map_id_at = ground_rows.column("map_id");
+		const hb::shared::db::column_index x_at = ground_rows.column("x");
+		const hb::shared::db::column_index y_at = ground_rows.column("y");
+		const hb::shared::db::column_index z_at = ground_rows.column("z");
+		const hb::shared::db::column_index quantity_at = ground_rows.column("quantity");
+		const hb::shared::db::column_index current_durability_at = ground_rows.column("current_durability");
+		const hb::shared::db::column_index owner_character_id_at = ground_rows.column("owner_character_id");
+		const hb::shared::db::column_index dropped_at_at = ground_rows.column("dropped_at");
+		const hb::shared::db::column_index despawn_at_at = ground_rows.column("despawn_at");
+		const hb::shared::db::column_index owner_protect_until_at = ground_rows.column("owner_protect_until");
+		for (const hb::shared::db::row_set::row_view row : ground_rows)
 		{
 			ground_item item;
-			item.instance_id = static_cast<std::uint32_t>(as_int64(row.at("ground_instance_id")));
-			item.item_id = static_cast<int>(as_int64(row.at("item_id")));
-			const std::int64_t map_id = as_int64(row.at("map_id"));
+			item.instance_id = static_cast<std::uint32_t>(as_int64(row.cell(ground_instance_id_at)));
+			item.item_id = static_cast<int>(as_int64(row.cell(item_id_at)));
+			const std::int64_t map_id = as_int64(row.cell(map_id_at));
 			const std::string* map_name = m_maps.name_of(map_id);
 			if (map_name == nullptr)
 			{
@@ -2852,18 +2865,18 @@ namespace hb::server
 				continue;
 			}
 			item.map_name = *map_name;
-			item.x = static_cast<int>(as_int64(row.at("x")));
-			item.y = static_cast<int>(as_int64(row.at("y")));
-			item.z = static_cast<int>(as_int64(row.at("z")));
-			item.quantity = static_cast<int>(as_int64(row.at("quantity")));
-			if (const std::optional<std::int64_t> durability = as_nullable_int64(row.at("current_durability")))
+			item.x = static_cast<int>(as_int64(row.cell(x_at)));
+			item.y = static_cast<int>(as_int64(row.cell(y_at)));
+			item.z = static_cast<int>(as_int64(row.cell(z_at)));
+			item.quantity = static_cast<int>(as_int64(row.cell(quantity_at)));
+			if (const std::optional<std::int64_t> durability = as_nullable_int64(row.cell(current_durability_at)))
 			{
 				item.current_durability = static_cast<int>(*durability);
 			}
-			item.owner_character_id = as_nullable_int64(row.at("owner_character_id"));
-			item.dropped_at = unix_time::unix_seconds_from_db(as_int64(row.at("dropped_at")));
-			item.despawn_at = unix_time::unix_seconds_from_db(as_int64(row.at("despawn_at")));
-			if (const std::optional<std::int64_t> protect = as_nullable_int64(row.at("owner_protect_until")))
+			item.owner_character_id = as_nullable_int64(row.cell(owner_character_id_at));
+			item.dropped_at = unix_time::unix_seconds_from_db(as_int64(row.cell(dropped_at_at)));
+			item.despawn_at = unix_time::unix_seconds_from_db(as_int64(row.cell(despawn_at_at)));
+			if (const std::optional<std::int64_t> protect = as_nullable_int64(row.cell(owner_protect_until_at)))
 			{
 				item.owner_protect_until = unix_time::unix_seconds_from_db(*protect);
 			}
@@ -10724,19 +10737,32 @@ namespace hb::server
 		// dead ones hold no live slot, and the guid allocator is bumped past every stored id.
 		std::unordered_map<int, int> alive_per_spawn; // spawn_id -> count currently alive
 		std::size_t resumed = 0;
-		for (const hb::shared::db::row& row : gamedata.select("spawned_creatures", {}, {}))
+		const hb::shared::db::row_set creature_rows = gamedata.select_rows("spawned_creatures", {}, {});
+		const hb::shared::db::column_index guid_at = creature_rows.column("guid");
+		const hb::shared::db::column_index dead_at = creature_rows.column("dead");
+		const hb::shared::db::column_index spawn_id_at = creature_rows.column("spawn_id");
+		const hb::shared::db::column_index creature_id_at = creature_rows.column("creature_id");
+		const hb::shared::db::column_index max_hp_at = creature_rows.column("max_hp");
+		const hb::shared::db::column_index current_hp_at = creature_rows.column("current_hp");
+		const hb::shared::db::column_index max_mp_at = creature_rows.column("max_mp");
+		const hb::shared::db::column_index current_mp_at = creature_rows.column("current_mp");
+		const hb::shared::db::column_index defense_at = creature_rows.column("defense");
+		const hb::shared::db::column_index x_at = creature_rows.column("x");
+		const hb::shared::db::column_index y_at = creature_rows.column("y");
+		const hb::shared::db::column_index direction_at = creature_rows.column("direction");
+		for (const hb::shared::db::row_set::row_view row : creature_rows)
 		{
-			const auto guid = static_cast<std::uint32_t>(as_int64(row.at("guid")));
+			const auto guid = static_cast<std::uint32_t>(as_int64(row.cell(guid_at)));
 			if (guid >= m_next_creature_guid)
 			{
 				m_next_creature_guid = guid + 1;
 			}
-			if (as_int64(row.at("dead")) != 0)
+			if (as_int64(row.cell(dead_at)) != 0)
 			{
 				continue;
 			}
-			const int spawn_id = static_cast<int>(as_int64(row.at("spawn_id")));
-			const int creature_id = static_cast<int>(as_int64(row.at("creature_id")));
+			const int spawn_id = static_cast<int>(as_int64(row.cell(spawn_id_at)));
+			const int creature_id = static_cast<int>(as_int64(row.cell(creature_id_at)));
 			const creature_template* tmpl = m_creatures.template_of(creature_id);
 			const auto spawn_found = spawn_by_id.find(spawn_id);
 			if (tmpl == nullptr || spawn_found == spawn_by_id.end())
@@ -10750,17 +10776,17 @@ namespace hb::server
 			instance.map_name = spawn_found->second->map_name;
 			init_npc_from_template(instance, *tmpl, *spawn_found->second);
 			// the persisted instance state: rolled-once stats, and the home on its own persisted tile
-			instance.max_hp = static_cast<int>(as_int64(row.at("max_hp")));
-			instance.current_hp = static_cast<int>(as_int64(row.at("current_hp")));
-			instance.max_mp = static_cast<int>(as_int64(row.at("max_mp")));
-			instance.current_mp = static_cast<int>(as_int64(row.at("current_mp")));
-			instance.defense = static_cast<int>(as_int64(row.at("defense")));
-			instance.spawn_x = static_cast<int>(as_int64(row.at("x")));
-			instance.spawn_y = static_cast<int>(as_int64(row.at("y")));
+			instance.max_hp = static_cast<int>(as_int64(row.cell(max_hp_at)));
+			instance.current_hp = static_cast<int>(as_int64(row.cell(current_hp_at)));
+			instance.max_mp = static_cast<int>(as_int64(row.cell(max_mp_at)));
+			instance.current_mp = static_cast<int>(as_int64(row.cell(current_mp_at)));
+			instance.defense = static_cast<int>(as_int64(row.cell(defense_at)));
+			instance.spawn_x = static_cast<int>(as_int64(row.cell(x_at)));
+			instance.spawn_y = static_cast<int>(as_int64(row.cell(y_at)));
 			instance.entity.set_id(guid);
-			instance.entity.set_tile(static_cast<std::int16_t>(as_int64(row.at("x"))),
-			                         static_cast<std::int16_t>(as_int64(row.at("y"))));
-			instance.entity.set_direction(static_cast<std::uint8_t>(as_int64(row.at("direction"))));
+			instance.entity.set_tile(static_cast<std::int16_t>(as_int64(row.cell(x_at))),
+			                         static_cast<std::int16_t>(as_int64(row.cell(y_at))));
+			instance.entity.set_direction(static_cast<std::uint8_t>(as_int64(row.cell(direction_at))));
 			instance.entity.start_action(game::creature_action::stand);
 			instance.saved = save_image_of(instance); // the row as read: unchanged until it moves
 			m_npcs.push_back(std::move(instance));

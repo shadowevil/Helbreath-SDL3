@@ -8,89 +8,73 @@
 #include <cstddef>
 #include <exception>
 #include <string>
-#include <variant>
+#include <string_view>
 
 namespace hb::server
 {
 
 	namespace
 	{
-		using hb::shared::db::row;
+		using hb::shared::db::row_set;
 		using hb::shared::db::schema_kind;
 
-		// A NOT NULL integer cell. A missing column or another type throws, which the load turns into read_failed.
-		[[nodiscard]] std::int64_t integer_cell(const row& stored, const std::string& column)
-		{
-			return std::get<std::int64_t>(stored.at(column));
-		}
-
-		[[nodiscard]] std::optional<std::int64_t> nullable_integer_cell(const row& stored, const std::string& column)
-		{
-			const hb::shared::db::value& cell = stored.at(column);
-			if (std::holds_alternative<std::nullptr_t>(cell))
-			{
-				return std::nullopt;
-			}
-			return std::get<std::int64_t>(cell);
-		}
-
-		[[nodiscard]] stored_character_row parse_character_row(const row& stored)
+		[[nodiscard]] stored_character_row parse_character_row(const strict_row& stored)
 		{
 			stored_character_row parsed;
-			parsed.account_id = integer_cell(stored, "account_id");
-			parsed.name = std::get<std::string>(stored.at("name"));
-			parsed.sex = integer_cell(stored, "sex");
-			parsed.skin = integer_cell(stored, "skin");
-			parsed.hair_style = integer_cell(stored, "hair_style");
-			parsed.hair_color = integer_cell(stored, "hair_color");
-			parsed.underwear_color = integer_cell(stored, "underwear_color");
-			parsed.strength = integer_cell(stored, "strength");
-			parsed.vitality = integer_cell(stored, "vitality");
-			parsed.dexterity = integer_cell(stored, "dexterity");
-			parsed.intelligence = integer_cell(stored, "intelligence");
-			parsed.magic = integer_cell(stored, "magic");
-			parsed.spirit = integer_cell(stored, "spirit");
-			parsed.agility = integer_cell(stored, "agility");
-			parsed.unspent_stat_points = integer_cell(stored, "unspent_stat_points");
-			parsed.level = integer_cell(stored, "level");
-			parsed.hunger = integer_cell(stored, "hunger");
-			parsed.faction = integer_cell(stored, "faction");
-			parsed.engagement = integer_cell(stored, "engagement");
-			parsed.criminal_count = integer_cell(stored, "criminal_count");
-			parsed.cur_hp = nullable_integer_cell(stored, "cur_hp");
-			parsed.cur_mp = nullable_integer_cell(stored, "cur_mp");
-			parsed.cur_sp = nullable_integer_cell(stored, "cur_sp");
-			parsed.experience = integer_cell(stored, "experience");
+			parsed.account_id = stored.integer("account_id");
+			parsed.name = stored.text("name");
+			parsed.sex = stored.integer("sex");
+			parsed.skin = stored.integer("skin");
+			parsed.hair_style = stored.integer("hair_style");
+			parsed.hair_color = stored.integer("hair_color");
+			parsed.underwear_color = stored.integer("underwear_color");
+			parsed.strength = stored.integer("strength");
+			parsed.vitality = stored.integer("vitality");
+			parsed.dexterity = stored.integer("dexterity");
+			parsed.intelligence = stored.integer("intelligence");
+			parsed.magic = stored.integer("magic");
+			parsed.spirit = stored.integer("spirit");
+			parsed.agility = stored.integer("agility");
+			parsed.unspent_stat_points = stored.integer("unspent_stat_points");
+			parsed.level = stored.integer("level");
+			parsed.hunger = stored.integer("hunger");
+			parsed.faction = stored.integer("faction");
+			parsed.engagement = stored.integer("engagement");
+			parsed.criminal_count = stored.integer("criminal_count");
+			parsed.cur_hp = stored.nullable_integer("cur_hp");
+			parsed.cur_mp = stored.nullable_integer("cur_mp");
+			parsed.cur_sp = stored.nullable_integer("cur_sp");
+			parsed.experience = stored.integer("experience");
 			return parsed;
 		}
 
-		[[nodiscard]] stored_item parse_item(const row& stored)
+		[[nodiscard]] stored_item parse_item(const strict_row& stored)
 		{
 			stored_item parsed;
-			parsed.guid = integer_cell(stored, "guid");
-			parsed.item_id = integer_cell(stored, "item_id");
-			parsed.quantity = integer_cell(stored, "quantity");
-			parsed.location = integer_cell(stored, "location");
-			parsed.pos_x = integer_cell(stored, "pos_x");
-			parsed.pos_y = integer_cell(stored, "pos_y");
-			parsed.pos_z = integer_cell(stored, "pos_z");
-			parsed.current_durability = nullable_integer_cell(stored, "current_durability");
-			parsed.usage_count = integer_cell(stored, "usage_count");
+			parsed.guid = stored.integer("guid");
+			parsed.item_id = stored.integer("item_id");
+			parsed.quantity = stored.integer("quantity");
+			parsed.location = stored.integer("location");
+			parsed.pos_x = stored.integer("pos_x");
+			parsed.pos_y = stored.integer("pos_y");
+			parsed.pos_z = stored.integer("pos_z");
+			parsed.current_durability = stored.nullable_integer("current_durability");
+			parsed.usage_count = stored.integer("usage_count");
 			return parsed;
 		}
 
-		[[nodiscard]] buyback_pool_row parse_buyback(const row& stored)
+		[[nodiscard]] buyback_pool_row parse_buyback(const strict_row& stored)
 		{
 			buyback_pool_row parsed;
-			parsed.id = integer_cell(stored, "id");
-			parsed.item_id = static_cast<int>(integer_cell(stored, "item_id"));
-			parsed.quantity = static_cast<int>(integer_cell(stored, "quantity"));
-			parsed.sale_value = static_cast<int>(integer_cell(stored, "sale_value"));
-			if (const std::optional<std::int64_t> durability = nullable_integer_cell(stored, "current_durability"))
+			parsed.id = stored.integer("id");
+			parsed.item_id = static_cast<int>(stored.integer("item_id"));
+			parsed.quantity = static_cast<int>(stored.integer("quantity"));
+			parsed.sale_value = static_cast<int>(stored.integer("sale_value"));
+			if (const std::optional<std::int64_t> durability = stored.nullable_integer("current_durability"))
 			{
 				parsed.current_durability = static_cast<int>(*durability);
 			}
-			parsed.sold_at = integer_cell(stored, "sold_at");
+			parsed.sold_at = stored.integer("sold_at");
 			return parsed;
 		}
 
@@ -115,11 +99,12 @@ namespace hb::server
 			}
 			// The login server authenticated, but the world never trusts that blindly - and reads nothing more of
 			// another account's character.
-			if (integer_cell(character->front(), "account_id") != account_id)
+			const strict_row character_row(*character, (*character)[0]);
+			if (character_row.integer("account_id") != account_id)
 			{
 				return stored_character_status::not_owned;
 			}
-			loaded.row = parse_character_row(character->front());
+			loaded.row = parse_character_row(character_row);
 
 			const hb::shared::db::where by_character{{"character_id", character_id}};
 			const auto position = source.select(schema_kind::player, std::string(character_position_table),
@@ -130,9 +115,9 @@ namespace hb::server
 			}
 			if (!position->empty())
 			{
-				const row& stored = position->front();
-				loaded.position = stored_position{integer_cell(stored, "map_id"), integer_cell(stored, "x"),
-				                                  integer_cell(stored, "y"), integer_cell(stored, "direction")};
+				const strict_row stored(*position, (*position)[0]);
+				loaded.position = stored_position{stored.integer("map_id"), stored.integer("x"), stored.integer("y"),
+				                                  stored.integer("direction")};
 			}
 
 			const auto items = source.select(schema_kind::player, std::string(player_items_table),
@@ -144,9 +129,9 @@ namespace hb::server
 				return stored_character_status::read_failed;
 			}
 			loaded.items.reserve(items->size());
-			for (const row& stored : *items)
+			for (const row_set::row_view stored : *items)
 			{
-				loaded.items.push_back(parse_item(stored));
+				loaded.items.push_back(parse_item(strict_row(*items, stored)));
 			}
 
 			const auto spells =
@@ -155,9 +140,10 @@ namespace hb::server
 			{
 				return stored_character_status::read_failed;
 			}
-			for (const row& stored : *spells)
+			for (const row_set::row_view stored : *spells)
 			{
-				loaded.spells.push_back(stored_spell{integer_cell(stored, "id"), integer_cell(stored, "spell_id")});
+				const strict_row spell(*spells, stored);
+				loaded.spells.push_back(stored_spell{spell.integer("id"), spell.integer("spell_id")});
 			}
 
 			const auto buyback = source.select(
@@ -168,9 +154,9 @@ namespace hb::server
 			{
 				return stored_character_status::read_failed;
 			}
-			for (const row& stored : *buyback)
+			for (const row_set::row_view stored : *buyback)
 			{
-				loaded.buyback.push_back(parse_buyback(stored));
+				loaded.buyback.push_back(parse_buyback(strict_row(*buyback, stored)));
 			}
 			return stored_character_status::loaded;
 		}
@@ -181,11 +167,37 @@ namespace hb::server
 	{
 	}
 
-	std::optional<std::vector<hb::shared::db::row>> connection_row_source::select(
+	strict_row::strict_row(const hb::shared::db::row_set& set, hb::shared::db::row_set::row_view row)
+		: m_set(set)
+		, m_row(row)
+	{
+	}
+
+	std::int64_t strict_row::integer(std::string_view column) const
+	{
+		return m_row.int64(m_set.column(column));
+	}
+
+	std::optional<std::int64_t> strict_row::nullable_integer(std::string_view column) const
+	{
+		const hb::shared::db::column_index at = m_set.column(column);
+		if (m_row.is_null(at))
+		{
+			return std::nullopt;
+		}
+		return m_row.int64(at);
+	}
+
+	const std::string& strict_row::text(std::string_view column) const
+	{
+		return m_row.text(m_set.column(column));
+	}
+
+	std::optional<hb::shared::db::row_set> connection_row_source::select(
 		hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
 		const hb::shared::db::where& condition)
 	{
-		std::vector<hb::shared::db::row> rows = m_connection.view(schema).select(table, columns, condition);
+		hb::shared::db::row_set rows = m_connection.view(schema).select_rows(table, columns, condition);
 		// select clears the failure first, so a failure now is this read's own.
 		if (m_connection.last_failure().kind != hb::shared::db::failure_kind::none)
 		{
@@ -258,11 +270,11 @@ namespace hb::server
 		std::erase_if(rows, [&op](const hb::shared::db::row& existing) { return matches(existing, op.condition); });
 	}
 
-	std::optional<std::vector<hb::shared::db::row>> scripted_row_store::select(
+	std::optional<hb::shared::db::row_set> scripted_row_store::select(
 		hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
 		const hb::shared::db::where& condition)
 	{
-		std::vector<hb::shared::db::row> found;
+		hb::shared::db::row_set found(columns);
 		const auto held = m_tables.find(table_key{schema, table});
 		if (held == m_tables.end())
 		{
@@ -274,15 +286,14 @@ namespace hb::server
 			{
 				continue;
 			}
-			hb::shared::db::row projected;
+			std::vector<hb::shared::db::value> cells;
+			cells.reserve(columns.size());
 			for (const std::string& column : columns)
 			{
-				if (const auto cell = existing.find(column); cell != existing.end())
-				{
-					projected.emplace(column, cell->second);
-				}
+				const auto cell = existing.find(column);
+				cells.push_back(cell != existing.end() ? cell->second : hb::shared::db::value{nullptr});
 			}
-			found.push_back(std::move(projected));
+			found.append(std::move(cells));
 		}
 		return found;
 	}

@@ -138,10 +138,11 @@ namespace hb::server
 	{
 		m_references = references;
 		// resume the clock (a single row; id 1)
-		const auto clock_rows = gamedata.select("world_clock_state", {"time01"}, {{"id", std::int64_t{1}}});
+		const hb::shared::db::row_set clock_rows =
+			gamedata.select_rows("world_clock_state", {"time01"}, {{"id", std::int64_t{1}}});
 		if (!clock_rows.empty())
 		{
-			if (const auto* stored = std::get_if<double>(&clock_rows.front().at("time01")))
+			if (const auto* stored = std::get_if<double>(&clock_rows[0].cell(clock_rows.column("time01"))))
 			{
 				m_time01 = std::clamp(*stored, 0.0, 1.0);
 			}
@@ -157,14 +158,14 @@ namespace hb::server
 		{
 			map_sky sky;
 			sky.map_id = map.id;
-			const auto rows = gamedata.select(
+			const hb::shared::db::row_set rows = gamedata.select_rows(
 				"sky_state", {"clouds", "weather", "clouds_goal", "weather_goal"}, {{"map_id", map.id}});
 			if (!rows.empty())
 			{
-				const auto& row = rows.front();
+				const hb::shared::db::row_set::row_view row = rows[0];
 				const auto read = [&](std::string_view column, double fallback)
 				{
-					if (const auto* value = std::get_if<double>(&row.at(std::string(column))))
+					if (const auto* value = std::get_if<double>(&row.cell(rows.column(column))))
 					{
 						return std::clamp(*value, 0.0, 1.0);
 					}

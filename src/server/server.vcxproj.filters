@@ -105,6 +105,9 @@
     <ClInclude Include="map_service.h">
       <Filter>helbreath</Filter>
     </ClInclude>
+    <ClInclude Include="named_columns.h">
+      <Filter>engine</Filter>
+    </ClInclude>
     <ClInclude Include="npc.h">
       <Filter>helbreath</Filter>
     </ClInclude>

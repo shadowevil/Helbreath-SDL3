@@ -118,6 +118,7 @@
     <ClInclude Include="game\tile_registry.h" />
     <ClInclude Include="game\spawn.h" />
     <ClInclude Include="net\cache_service.h" />
+    <ClInclude Include="net\cache_catalog_columns.h" />
     <ClInclude Include="net\connection.h" />
     <ClInclude Include="net\message.h" />
     <ClInclude Include="net\ports.h" />

@@ -1,6 +1,7 @@
 #include "item_service.h"
 
-#include "shared/db/cell_readers.h"
+#include "named_columns.h"
+
 #include "shared/game/item.h"
 #include "shared/game/localization.h"
 #include "shared/util/log.h"
@@ -13,10 +14,6 @@
 namespace hb::server
 {
 
-	// The SQLite-storage-class-tolerant column readers live in shared/db, shared by every server service.
-	using hb::shared::db::cell_int;
-	using hb::shared::db::cell_text;
-
 	bool item_service::load(hb::shared::db::database& world)
 	{
 		namespace game = hb::shared::game;
@@ -26,22 +23,24 @@ namespace hb::server
 		// item + effect DEFINITIONS keyed by their own ids. Also index each by its internal NAME, since the
 		// unified localization table is keyed by a namespaced name ('item.<name>' / 'effect.<name>'), not by id.
 		std::unordered_map<std::string, int> item_by_name;
-		for (const hb::shared::db::row& row : world.select("items", {}, {}))
+		const hb::shared::db::row_set items_rows = world.select_rows("items", {}, {});
+		const named_columns items_columns(items_rows);
+		for (const hb::shared::db::row_set::row_view row : items_rows)
 		{
 			item_definition def;
-			def.id = static_cast<int>(cell_int(row, "id"));
-			def.item_name = cell_text(row, "item_name");
-			def.display_id = static_cast<int>(cell_int(row, "display_id"));
-			def.equip_position = static_cast<int>(cell_int(row, "equip_position"));
-			def.material_type = static_cast<int>(cell_int(row, "material_type"));
-			def.item_type = static_cast<int>(cell_int(row, "item_type"));
-			def.item_sub_type = static_cast<int>(cell_int(row, "item_sub_type"));
-			def.is_equippable = cell_int(row, "is_equippable") != 0;
-			def.max_stack = static_cast<int>(cell_int(row, "max_stack"));
-			def.damage_min = static_cast<int>(cell_int(row, "damage_min"));
-			def.damage_max = static_cast<int>(cell_int(row, "damage_max"));
-			def.defense = static_cast<int>(cell_int(row, "defense"));
-			def.sex_restriction = static_cast<int>(cell_int(row, "sex_restriction"));
+			def.id = static_cast<int>(items_columns.integer(row, "id"));
+			def.item_name = items_columns.text(row, "item_name");
+			def.display_id = static_cast<int>(items_columns.integer(row, "display_id"));
+			def.equip_position = static_cast<int>(items_columns.integer(row, "equip_position"));
+			def.material_type = static_cast<int>(items_columns.integer(row, "material_type"));
+			def.item_type = static_cast<int>(items_columns.integer(row, "item_type"));
+			def.item_sub_type = static_cast<int>(items_columns.integer(row, "item_sub_type"));
+			def.is_equippable = items_columns.integer(row, "is_equippable") != 0;
+			def.max_stack = static_cast<int>(items_columns.integer(row, "max_stack"));
+			def.damage_min = static_cast<int>(items_columns.integer(row, "damage_min"));
+			def.damage_max = static_cast<int>(items_columns.integer(row, "damage_max"));
+			def.defense = static_cast<int>(items_columns.integer(row, "defense"));
+			def.sex_restriction = static_cast<int>(items_columns.integer(row, "sex_restriction"));
 			// RULE: only armor or clothing carries defense. A weapon/consumable/resource with a non-zero defense is a
 			// mis-author - ignore it (zero it) and warn, so defense can never leak onto a non-defensive item.
 			const bool defensive = def.item_type == static_cast<int>(game::item_type::armor) ||
@@ -52,25 +51,27 @@ namespace hb::server
 				             def.item_type, def.defense);
 				def.defense = 0;
 			}
-			def.effect_id = static_cast<int>(cell_int(row, "effect_id"));
-			def.effect_value1 = static_cast<int>(cell_int(row, "effect_value1"));
-			def.effect_value2 = static_cast<int>(cell_int(row, "effect_value2"));
-			def.effect_type = static_cast<int>(cell_int(row, "effect_type"));
-			def.max_usage = static_cast<int>(cell_int(row, "max_usage"));
-			def.sell_price = static_cast<int>(cell_int(row, "sell_price"));
-			def.buy_price = static_cast<int>(cell_int(row, "buy_price"));
-			def.max_durability = std::max(0, static_cast<int>(cell_int(row, "max_durability")));
+			def.effect_id = static_cast<int>(items_columns.integer(row, "effect_id"));
+			def.effect_value1 = static_cast<int>(items_columns.integer(row, "effect_value1"));
+			def.effect_value2 = static_cast<int>(items_columns.integer(row, "effect_value2"));
+			def.effect_type = static_cast<int>(items_columns.integer(row, "effect_type"));
+			def.max_usage = static_cast<int>(items_columns.integer(row, "max_usage"));
+			def.sell_price = static_cast<int>(items_columns.integer(row, "sell_price"));
+			def.buy_price = static_cast<int>(items_columns.integer(row, "buy_price"));
+			def.max_durability = std::max(0, static_cast<int>(items_columns.integer(row, "max_durability")));
 			item_by_name.emplace(def.item_name, def.id);
 			m_definitions.emplace(def.id, std::move(def));
 		}
 
 		std::unordered_map<std::string, int> effect_by_name;
-		for (const hb::shared::db::row& row : world.select("item_effects", {}, {}))
+		const hb::shared::db::row_set item_effects_rows = world.select_rows("item_effects", {}, {});
+		const named_columns item_effects_columns(item_effects_rows);
+		for (const hb::shared::db::row_set::row_view row : item_effects_rows)
 		{
 			effect_definition eff;
-			eff.id = static_cast<int>(cell_int(row, "id"));
-			eff.effect_name = cell_text(row, "effect_name");
-			eff.cooldown_ms = static_cast<int>(cell_int(row, "cooldown_ms"));
+			eff.id = static_cast<int>(item_effects_columns.integer(row, "id"));
+			eff.effect_name = item_effects_columns.text(row, "effect_name");
+			eff.cooldown_ms = static_cast<int>(item_effects_columns.integer(row, "cooldown_ms"));
 			effect_by_name.emplace(eff.effect_name, eff.id);
 			m_effects.emplace(eff.id, std::move(eff));
 		}
@@ -80,9 +81,11 @@ namespace hb::server
 		namespace loc = game::localization;
 		std::size_t item_strings = 0;
 		std::size_t effect_strings = 0;
-		for (const hb::shared::db::row& row : world.select("localization", {}, {}))
+		const hb::shared::db::row_set localization_rows = world.select_rows("localization", {}, {});
+		const named_columns localization_columns(localization_rows);
+		for (const hb::shared::db::row_set::row_view row : localization_rows)
 		{
-			const std::string key = cell_text(row, "key");
+			const std::string key = localization_columns.text(row, "key");
 			const std::size_t first = key.find('.');
 			const std::size_t last = key.rfind('.');
 			if (first == std::string::npos || last == first)
@@ -93,8 +96,8 @@ namespace hb::server
 			const std::string_view identifier(key.c_str(), first);
 			const std::string entity = key.substr(first + 1, last - first - 1);
 			const std::string_view field(key.c_str() + last + 1, key.size() - last - 1);
-			std::string locale = cell_text(row, "locale");
-			std::string text = cell_text(row, "text");
+			std::string locale = localization_columns.text(row, "locale");
+			std::string text = localization_columns.text(row, "text");
 
 			if (identifier == loc::ns_item)
 			{

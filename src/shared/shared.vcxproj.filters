@@ -167,6 +167,9 @@
     <ClInclude Include="net\cache_service.h">
       <Filter>engine</Filter>
     </ClInclude>
+    <ClInclude Include="net\cache_catalog_columns.h">
+      <Filter>engine</Filter>
+    </ClInclude>
     <ClInclude Include="net\connection.h">
       <Filter>engine</Filter>
     </ClInclude>

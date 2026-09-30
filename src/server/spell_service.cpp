@@ -1,6 +1,7 @@
 #include "spell_service.h"
 
-#include "shared/db/cell_readers.h"
+#include "named_columns.h"
+
 #include "shared/game/localization.h"
 #include "shared/game/spell.h"
 #include "shared/net/protocol.h"
@@ -31,10 +32,6 @@ namespace hb::server
 	static_assert((2 * (max_line_splash_radius + 1) + 1) * (2 * (max_line_splash_radius + 1) + 1) >
 	                  static_cast<int>(hb::shared::net::max_spell_beats),
 	              "max_line_splash_radius must be the LARGEST such radius, or the ceiling is arbitrary");
-
-	using hb::shared::db::cell_int;
-	using hb::shared::db::cell_real;
-	using hb::shared::db::cell_text;
 
 	namespace game = hb::shared::game;
 
@@ -268,7 +265,9 @@ namespace hb::server
 		// Status catalog first so outcome references resolve. SELECT * tolerates unmigrated columns, so presence is
 		// checked and named in a boot warning (bug 0018: an absent column reads 0).
 		bool status_columns_checked = false;
-		for (const hb::shared::db::row& record : world.select("status_effects", {}, {}))
+		const hb::shared::db::row_set status_rows = world.select_rows("status_effects", {}, {});
+		const named_columns status_columns(status_rows);
+		for (const hb::shared::db::row_set::row_view record : status_rows)
 		{
 			if (!status_columns_checked)
 			{
@@ -280,7 +279,7 @@ namespace hb::server
 				      "jumbles_chat", "hides_from_enemies", "inverts_movement", "disguises_factions",
 				      "masks_identity", "breaks_on_cast", "breaks_on_attack"})
 				{
-					if (record.find(std::string(column)) == record.end())
+					if (!status_columns.has(column))
 					{
 						log::warning("spells: world.db status_effects has no '{}' column - every status reads "
 						             "it as its default and whatever it drives is inert until the migration "
@@ -298,7 +297,7 @@ namespace hb::server
 				}
 				// persists_through_death (world.db 0116; 4.79) is an error,
 				// not a warning: a server newer than its data must not run.
-				if (record.find("persists_through_death") == record.end())
+				if (!status_columns.has("persists_through_death"))
 				{
 					int schema = 0;
 					for (const hb::shared::db::applied_migration& step : world.migration_history())
@@ -313,13 +312,13 @@ namespace hb::server
 				}
 			}
 			status_effect_definition status;
-			status.id = static_cast<int>(cell_int(record, "id"));
-			status.internal_name = cell_text(record, "internal_name");
-			status.positive = cell_int(record, "positive") != 0;
-			status.exclusive_group = static_cast<int>(cell_int(record, "exclusive_group"));
+			status.id = static_cast<int>(status_columns.integer(record, "id"));
+			status.internal_name = status_columns.text(record, "internal_name");
+			status.positive = status_columns.integer(record, "positive") != 0;
+			status.exclusive_group = static_cast<int>(status_columns.integer(record, "exclusive_group"));
 			// Checked against the enum, not copied through (hard rule 9; plans/spells.md 4.81/3913) - a u8 cast
 			// used to wrap an unknown code onto a named policy. An unnamed policy now disables the whole status.
-			const std::int64_t authored_reapply_policy = cell_int(record, "reapply_policy");
+			const std::int64_t authored_reapply_policy = status_columns.integer(record, "reapply_policy");
 			if (!game::is_known_reapply_policy(authored_reapply_policy))
 			{
 				log::error("spells: status '{}' (id {}) authors reapply_policy {}, which names no policy (0 refuse, "
@@ -329,32 +328,32 @@ namespace hb::server
 				continue;
 			}
 			status.reapply_policy = static_cast<int>(authored_reapply_policy);
-			status.max_stacks = std::max(1, static_cast<int>(cell_int(record, "max_stacks")));
-			status.default_tick_ms = static_cast<int>(cell_int(record, "default_tick_ms"));
-			status.blocks_move = cell_int(record, "blocks_move") != 0;
-			status.blocks_attack = cell_int(record, "blocks_attack") != 0;
-			status.blocks_cast = cell_int(record, "blocks_cast") != 0;
-			status.blocks_pickup = cell_int(record, "blocks_pickup") != 0;
+			status.max_stacks = std::max(1, static_cast<int>(status_columns.integer(record, "max_stacks")));
+			status.default_tick_ms = static_cast<int>(status_columns.integer(record, "default_tick_ms"));
+			status.blocks_move = status_columns.integer(record, "blocks_move") != 0;
+			status.blocks_attack = status_columns.integer(record, "blocks_attack") != 0;
+			status.blocks_cast = status_columns.integer(record, "blocks_cast") != 0;
+			status.blocks_pickup = status_columns.integer(record, "blocks_pickup") != 0;
 			// world.db 0096, read on the damage path rather than any action gate. Absent = 0 = unbreakable, the
 			// safe direction - a pre-0096 hold keeps running to its stated expiry.
-			status.breaks_on_damage = cell_int(record, "breaks_on_damage") != 0;
+			status.breaks_on_damage = status_columns.integer(record, "breaks_on_damage") != 0;
 			// world.db 0104, read at the two action sites rather than in status_gates. Absent = 0 = "acting ends
 			// nothing", the pre-migration behaviour.
-			status.breaks_on_cast = cell_int(record, "breaks_on_cast") != 0;
-			status.breaks_on_attack = cell_int(record, "breaks_on_attack") != 0;
+			status.breaks_on_cast = status_columns.integer(record, "breaks_on_cast") != 0;
+			status.breaks_on_attack = status_columns.integer(record, "breaks_on_attack") != 0;
 			// world.db 0116 (plans/spells.md 4.79). Absent = 0 = does not persist, the ruling itself; the
 			// first-row check above already logged that as an error.
-			status.persists_through_death = cell_int(record, "persists_through_death") != 0;
+			status.persists_through_death = status_columns.integer(record, "persists_through_death") != 0;
 			// world.db 0101 system-spell columns (4.50): defaults are the pre-migration behaviour;
 			// cast_success_modifier_pct is deliberately not read (no author since 0106).
-			status.jumbles_chat = cell_int(record, "jumbles_chat") != 0;
-			status.hides_from_enemies = cell_int(record, "hides_from_enemies") != 0;
-			status.inverts_movement = cell_int(record, "inverts_movement") != 0;
+			status.jumbles_chat = status_columns.integer(record, "jumbles_chat") != 0;
+			status.hides_from_enemies = status_columns.integer(record, "hides_from_enemies") != 0;
+			status.inverts_movement = status_columns.integer(record, "inverts_movement") != 0;
 			// A factor's safe value is 1.0 but an absent column reads 0.0,
 			// so presence is tested and a missing column repairs to normal.
-			const auto factor_or_normal = [&record](std::string_view column, double normal) -> double
+			const auto factor_or_normal = [&record, &status_columns](std::string_view column, double normal) -> double
 			{
-				return record.find(std::string(column)) != record.end() ? cell_real(record, column) : normal;
+				return status_columns.has(column) ? status_columns.real(record, column) : normal;
 			};
 			const double authored_speed =
 				factor_or_normal("speed_modifier_factor", game::speed_modifier_factor_normal);
@@ -369,20 +368,23 @@ namespace hb::server
 			}
 			// NEITHER PROTECTION NOR THE DAMAGE FACTOR IS READ HERE, and that is not an omission: both moved off
 			// this table into status_effect_damage_modifiers, which is read once after this loop closes.
-			status.damage_floor_hp = static_cast<int>(cell_int(record, "damage_floor_hp"));
-			status.defense_bonus = static_cast<int>(cell_int(record, "defense_bonus"));
+			status.damage_floor_hp = static_cast<int>(status_columns.integer(record, "damage_floor_hp"));
+			status.defense_bonus = static_cast<int>(status_columns.integer(record, "defense_bonus"));
 			// NULL is "no aura" since the standards wave (it was ''), and cell_text reads NULL as "" - so memory keeps
 			// its one spelling of "none" while the column keeps its own. The boot reference sweep reports a stored ''.
-			status.display_id = cell_text(record, "display_id");
+			status.display_id = status_columns.text(record, "display_id");
 			m_statuses.emplace(status.id, std::move(status));
 		}
 
 		// Per-aspect damage modifiers (world.db 0078): a child table read after the statuses; a pre-0078 database
 		// yields no rows, so every status keeps "no protection".
 		std::size_t dropped_modifiers = 0;
-		for (const hb::shared::db::row& record : world.select("status_effect_damage_modifiers", {}, {}))
+		const hb::shared::db::row_set modifier_rows =
+			world.select_rows("status_effect_damage_modifiers", {}, {});
+		const named_columns modifier_columns(modifier_rows);
+		for (const hb::shared::db::row_set::row_view record : modifier_rows)
 		{
-			const auto owner = m_statuses.find(static_cast<int>(cell_int(record, "status_effect_id")));
+			const auto owner = m_statuses.find(static_cast<int>(modifier_columns.integer(record, "status_effect_id")));
 			if (owner == m_statuses.end())
 			{
 				// a modifier for a status that is not in the catalog resolves nothing; SQLite's foreign key
@@ -391,7 +393,7 @@ namespace hb::server
 				continue;
 			}
 			status_effect_definition::damage_modifier modifier;
-			const int aspect = static_cast<int>(cell_int(record, "damage_type"));
+			const int aspect = static_cast<int>(modifier_columns.integer(record, "damage_type"));
 			if (aspect <= static_cast<int>(game::damage_type::none))
 			{
 				// `none` is reserved and is never a modifier row - a row on it would silently match nothing,
@@ -411,7 +413,7 @@ namespace hb::server
 			}
 			// Clamped and said out loud (bug 0018's silent-clamp shape) - above 100 would flip the scale's sign
 			// and heal what it was hit by.
-			const int authored_protection = static_cast<int>(cell_int(record, "protection_pct"));
+			const int authored_protection = static_cast<int>(modifier_columns.integer(record, "protection_pct"));
 			modifier.protection_pct = std::clamp(authored_protection, game::magic_protection_pct_none,
 			                                     game::magic_protection_pct_immune);
 			if (authored_protection != modifier.protection_pct)
@@ -425,8 +427,8 @@ namespace hb::server
 			}
 			// Read by world_runtime's status_damage_output_scale; 0 is legal ("deals nothing"), only negative
 			// is an authoring error.
-			const double authored_factor = record.find("damage_modifier_factor") != record.end()
-				                               ? cell_real(record, "damage_modifier_factor")
+			const double authored_factor = modifier_columns.has("damage_modifier_factor")
+				                               ? modifier_columns.real(record, "damage_modifier_factor")
 				                               : game::damage_modifier_factor_normal;
 			modifier.damage_modifier_factor = std::max(authored_factor, game::damage_modifier_factor_floor);
 			if (authored_factor < game::damage_modifier_factor_floor)
@@ -450,14 +452,16 @@ namespace hb::server
 		std::map<int, std::vector<spell_outcome_def>> outcomes_by_set;
 		std::size_t dropped_outcomes = 0;
 		bool outcome_columns_checked = false;
-		for (const hb::shared::db::row& record : world.select("spell_outcomes", {}, {}))
+		const hb::shared::db::row_set outcome_rows = world.select_rows("spell_outcomes", {}, {});
+		const named_columns outcome_columns(outcome_rows);
+		for (const hb::shared::db::row_set::row_view record : outcome_rows)
 		{
 			// Column presence is checked, not value (SELECT * yields absent
 			// columns as 0), once on the first row, each named apart.
 			if (!outcome_columns_checked)
 			{
 				outcome_columns_checked = true;
-				if (record.find("emits_beats") == record.end())
+				if (!outcome_columns.has("emits_beats"))
 				{
 					log::warning("spells: world.db spell_outcomes has no 'emits_beats' column - every outcome "
 					             "draws one beat PER TILE (the visible default), so a splash authored to be "
@@ -465,8 +469,8 @@ namespace hb::server
 					             "per tile, until world.db migration 0063 is applied "
 					             "(.claude/design/plans/spells.md 4.42)");
 				}
-				if (record.find("strike_count") == record.end() ||
-				    record.find("scatter_radius") == record.end())
+				if (!outcome_columns.has("strike_count") ||
+				    !outcome_columns.has("scatter_radius"))
 				{
 					log::warning("spells: world.db spell_outcomes has no 'strike_count' / 'scatter_radius' "
 					             "columns - every outcome resolves as ONE strike at its aim with no scatter "
@@ -474,7 +478,7 @@ namespace hb::server
 					             "lands as a single point until world.db migration 0072 is applied "
 					             "(.claude/design/plans/spells.md 4.48)");
 				}
-				if (record.find("strike_step_ms") == record.end())
+				if (!outcome_columns.has("strike_step_ms"))
 				{
 					log::warning("spells: world.db spell_outcomes has no 'strike_step_ms' column - every "
 					             "volley keeps the DERIVED stagger, so its strikes are spread only by their "
@@ -482,14 +486,14 @@ namespace hb::server
 					             "beat of each other, until world.db migration 0073 is applied "
 					             "(.claude/design/plans/spells.md 4.48)");
 				}
-				if (record.find("splash_damage_pct") == record.end())
+				if (!outcome_columns.has("splash_damage_pct"))
 				{
 					log::warning("spells: world.db spell_outcomes has no 'splash_damage_pct' column - every "
 					             "tile of a damage outcome pays the FULL roll, with no direct-versus-splash "
 					             "falloff at all (exactly the pre-splash behaviour), until world.db migration "
 					             "0084 is applied");
 				}
-				if (record.find("field_shape") == record.end())
+				if (!outcome_columns.has("field_shape"))
 				{
 					log::warning("spells: world.db spell_outcomes has no 'field_shape' / 'field_width' / "
 					             "'field_height' / 'field_group' / 'field_outcome_set_id' columns - NO SPELL "
@@ -499,32 +503,32 @@ namespace hb::server
 				}
 			}
 			spell_outcome_def outcome;
-			outcome.id = static_cast<int>(cell_int(record, "id"));
-			outcome.ordinal = static_cast<int>(cell_int(record, "ordinal"));
-			outcome.kind = static_cast<int>(cell_int(record, "kind"));
-			outcome.target = static_cast<int>(cell_int(record, "target"));
-			outcome.pool = static_cast<int>(cell_int(record, "pool")); // migration 0058; 0 = none
-			outcome.radius = static_cast<int>(cell_int(record, "radius"));
-			outcome.chance_pct = static_cast<int>(cell_int(record, "chance_pct"));
-			outcome.roll_group = static_cast<int>(cell_int(record, "roll_group"));
-			outcome.roll_weight = static_cast<int>(cell_int(record, "roll_weight"));
-			outcome.magnitude_min = static_cast<int>(cell_int(record, "magnitude_min"));
-			outcome.magnitude_max = static_cast<int>(cell_int(record, "magnitude_max"));
-			outcome.magnitude_bonus = static_cast<int>(cell_int(record, "magnitude_bonus"));
-			outcome.scale_stat = static_cast<int>(cell_int(record, "scale_stat"));
-			outcome.scale_floor = static_cast<int>(cell_int(record, "scale_floor"));
-			outcome.scale_percent_per = cell_real(record, "scale_percent_per");
-			outcome.duration_ms = static_cast<int>(cell_int(record, "duration_ms"));
-			outcome.tick_ms = static_cast<int>(cell_int(record, "tick_ms"));
-			outcome.item_id = static_cast<int>(cell_int(record, "item_id"));                 // NULL reads as 0
-			outcome.status_effect_id = static_cast<int>(cell_int(record, "status_effect_id")); // NULL reads as 0
-			outcome.creature_id = static_cast<int>(cell_int(record, "creature_id"));           // NULL reads as 0
-			outcome.quantity = std::max(1, static_cast<int>(cell_int(record, "quantity")));
-			outcome.grants_experience = cell_int(record, "grants_experience") != 0;
+			outcome.id = static_cast<int>(outcome_columns.integer(record, "id"));
+			outcome.ordinal = static_cast<int>(outcome_columns.integer(record, "ordinal"));
+			outcome.kind = static_cast<int>(outcome_columns.integer(record, "kind"));
+			outcome.target = static_cast<int>(outcome_columns.integer(record, "target"));
+			outcome.pool = static_cast<int>(outcome_columns.integer(record, "pool")); // migration 0058; 0 = none
+			outcome.radius = static_cast<int>(outcome_columns.integer(record, "radius"));
+			outcome.chance_pct = static_cast<int>(outcome_columns.integer(record, "chance_pct"));
+			outcome.roll_group = static_cast<int>(outcome_columns.integer(record, "roll_group"));
+			outcome.roll_weight = static_cast<int>(outcome_columns.integer(record, "roll_weight"));
+			outcome.magnitude_min = static_cast<int>(outcome_columns.integer(record, "magnitude_min"));
+			outcome.magnitude_max = static_cast<int>(outcome_columns.integer(record, "magnitude_max"));
+			outcome.magnitude_bonus = static_cast<int>(outcome_columns.integer(record, "magnitude_bonus"));
+			outcome.scale_stat = static_cast<int>(outcome_columns.integer(record, "scale_stat"));
+			outcome.scale_floor = static_cast<int>(outcome_columns.integer(record, "scale_floor"));
+			outcome.scale_percent_per = outcome_columns.real(record, "scale_percent_per");
+			outcome.duration_ms = static_cast<int>(outcome_columns.integer(record, "duration_ms"));
+			outcome.tick_ms = static_cast<int>(outcome_columns.integer(record, "tick_ms"));
+			outcome.item_id = static_cast<int>(outcome_columns.integer(record, "item_id"));                 // NULL reads as 0
+			outcome.status_effect_id = static_cast<int>(outcome_columns.integer(record, "status_effect_id")); // NULL reads as 0
+			outcome.creature_id = static_cast<int>(outcome_columns.integer(record, "creature_id"));           // NULL reads as 0
+			outcome.quantity = std::max(1, static_cast<int>(outcome_columns.integer(record, "quantity")));
+			outcome.grants_experience = outcome_columns.integer(record, "grants_experience") != 0;
 			// Absent reads as per-tile drawing (0063/0069; 4.42); an unknown
 			// mode is repaired to per_tile so no outcome goes invisible.
-			const bool has_beat_mode = record.find("emits_beats") != record.end();
-			const int authored_beat_mode = has_beat_mode ? static_cast<int>(cell_int(record, "emits_beats"))
+			const bool has_beat_mode = outcome_columns.has("emits_beats");
+			const int authored_beat_mode = has_beat_mode ? static_cast<int>(outcome_columns.integer(record, "emits_beats"))
 			                                             : static_cast<int>(beat_draw_mode::per_tile);
 			outcome.beat_mode = is_known_beat_mode(authored_beat_mode) ? static_cast<beat_draw_mode>(authored_beat_mode)
 			                                                           : beat_draw_mode::per_tile;
@@ -541,9 +545,9 @@ namespace hb::server
 
 			// Multi-strike (0072; 4.48): strike_count floors at 1 and
 			// is capped, since the schema CHECK is only a lower bound.
-			const bool has_strike_count = record.find("strike_count") != record.end();
+			const bool has_strike_count = outcome_columns.has("strike_count");
 			const int authored_strike_count =
-				has_strike_count ? static_cast<int>(cell_int(record, "strike_count")) : strike_count_single;
+				has_strike_count ? static_cast<int>(outcome_columns.integer(record, "strike_count")) : strike_count_single;
 			outcome.strike_count = std::clamp(authored_strike_count, strike_count_single, max_strike_count);
 			if (authored_strike_count != outcome.strike_count)
 			{
@@ -555,9 +559,9 @@ namespace hb::server
 			// No upper clamp on scatter: it multiplies no list and
 			// off-map strikes are bounds-checked, so it cannot run away.
 			outcome.scatter_radius =
-				std::max(scatter_radius_none, static_cast<int>(cell_int(record, "scatter_radius")));
+				std::max(scatter_radius_none, static_cast<int>(outcome_columns.integer(record, "scatter_radius")));
 			// Absent reads as 0. Clamped to the wire's ceiling like beat_step_ms; the resolver also clamps the SUM.
-			const int authored_strike_step_ms = static_cast<int>(cell_int(record, "strike_step_ms"));
+			const int authored_strike_step_ms = static_cast<int>(outcome_columns.integer(record, "strike_step_ms"));
 			outcome.strike_step_ms = std::clamp(authored_strike_step_ms, strike_step_none_ms, max_beat_offset_ms);
 			if (authored_strike_step_ms != outcome.strike_step_ms)
 			{
@@ -600,9 +604,9 @@ namespace hb::server
 
 			// Presence-tested (0084) because 0 is a legal authored value;
 			// the fallback is 100 and the result is clamped to 0..100.
-			const bool has_splash_damage_pct = record.find("splash_damage_pct") != record.end();
+			const bool has_splash_damage_pct = outcome_columns.has("splash_damage_pct");
 			const int authored_splash_damage_pct =
-				has_splash_damage_pct ? static_cast<int>(cell_int(record, "splash_damage_pct"))
+				has_splash_damage_pct ? static_cast<int>(outcome_columns.integer(record, "splash_damage_pct"))
 				                      : splash_damage_pct_fallback;
 			outcome.splash_damage_pct =
 				std::clamp(authored_splash_damage_pct, splash_damage_pct_none, splash_damage_pct_full);
@@ -617,15 +621,15 @@ namespace hb::server
 
 			// Ground fields (0093; ground_fields.md 7): floored at 0 only; the cell-product bound is enforced at
 			// placement. An unknown field_shape is dropped by the validator below, never guessed.
-			const int authored_field_shape = static_cast<int>(cell_int(record, "field_shape"));
+			const int authored_field_shape = static_cast<int>(outcome_columns.integer(record, "field_shape"));
 			const bool field_shape_known = is_known_field_shape(authored_field_shape);
 			outcome.field_shape =
 				field_shape_known ? static_cast<ground_field_shape>(authored_field_shape) : ground_field_shape::none;
-			outcome.field_width = std::max(0, static_cast<int>(cell_int(record, "field_width")));
-			outcome.field_height = std::max(0, static_cast<int>(cell_int(record, "field_height")));
-			outcome.field_group = std::max(0, static_cast<int>(cell_int(record, "field_group")));
+			outcome.field_width = std::max(0, static_cast<int>(outcome_columns.integer(record, "field_width")));
+			outcome.field_height = std::max(0, static_cast<int>(outcome_columns.integer(record, "field_height")));
+			outcome.field_group = std::max(0, static_cast<int>(outcome_columns.integer(record, "field_group")));
 			// NULL reads as 0, which is the "no payload set" the validator refuses on a place_field row.
-			outcome.field_outcome_set_id = static_cast<int>(cell_int(record, "field_outcome_set_id"));
+			outcome.field_outcome_set_id = static_cast<int>(outcome_columns.integer(record, "field_outcome_set_id"));
 			if (authored_field_shape != static_cast<int>(ground_field_shape::none))
 			{
 				// A wall is a line (width alone); a rect is the product - computed the way the placer does.
@@ -650,7 +654,7 @@ namespace hb::server
 			if (!fault.empty())
 			{
 				log::warning("spells: outcome {} (set {}, ordinal {}) dropped - {}", outcome.id,
-				             cell_int(record, "set_id"), outcome.ordinal, fault);
+				             outcome_columns.integer(record, "set_id"), outcome.ordinal, fault);
 				++dropped_outcomes;
 				continue;
 			}
@@ -661,7 +665,7 @@ namespace hb::server
 				++dropped_outcomes;
 				continue;
 			}
-			outcomes_by_set[static_cast<int>(cell_int(record, "set_id"))].push_back(std::move(outcome));
+			outcomes_by_set[static_cast<int>(outcome_columns.integer(record, "set_id"))].push_back(std::move(outcome));
 		}
 		// Field gate's second half, cross-set so a separate pass: an invalid place_field row is dropped, not its
 		// payload. Read-only first, then erase, so a self-referencing set is never read mid-remove_if.
@@ -738,14 +742,16 @@ namespace hb::server
 		}
 
 		bool spell_columns_checked = false;
-		for (const hb::shared::db::row& record : world.select("spells", {}, {}))
+		const hb::shared::db::row_set spell_rows = world.select_rows("spells", {}, {});
+		const named_columns spell_columns(spell_rows);
+		for (const hb::shared::db::row_set::row_view record : spell_rows)
 		{
 			// Presence, not value - same reason as the status/outcome checks above: 0 is a legal beat_step_ms
 			// authoring choice, so the reader alone cannot tell "not migrated" from "authored flat".
 			if (!spell_columns_checked)
 			{
 				spell_columns_checked = true;
-				if (record.find("beat_step_ms") == record.end())
+				if (!spell_columns.has("beat_step_ms"))
 				{
 					log::warning("spells: world.db spells has no 'beat_step_ms' column - every spell keeps the "
 					             "OLD {} ms/tile ramp, so bolts stay slow and Blizzard's picture stays compressed "
@@ -754,7 +760,7 @@ namespace hb::server
 				}
 				// Absent reads as uncapped, same as every row authors today - said at boot anyway so a spell
 				// meant to cap its drops running uncapped is not a silent, unexplainable damage figure.
-				if (record.find("max_hits_per_target_per_strike") == record.end())
+				if (!spell_columns.has("max_hits_per_target_per_strike"))
 				{
 					log::warning("spells: world.db spells has no 'max_hits_per_target_per_strike' column - one "
 					             "strike may hit one target as many times as its own footprint covers them, "
@@ -763,34 +769,34 @@ namespace hb::server
 				}
 			}
 			spell_definition spell;
-			spell.id = static_cast<int>(cell_int(record, "id"));
-			spell.spell_name = cell_text(record, "spell_name");
-			spell.display_id = cell_text(record, "display_id");
-			spell.outcome_set_id = static_cast<int>(cell_int(record, "outcome_set_id")); // NULL reads as 0
-			spell.behaviour = static_cast<int>(cell_int(record, "behaviour"));
-			spell.target_kind = static_cast<int>(cell_int(record, "target_kind"));
-			spell.area_shape = static_cast<int>(cell_int(record, "area_shape"));
+			spell.id = static_cast<int>(spell_columns.integer(record, "id"));
+			spell.spell_name = spell_columns.text(record, "spell_name");
+			spell.display_id = spell_columns.text(record, "display_id");
+			spell.outcome_set_id = static_cast<int>(spell_columns.integer(record, "outcome_set_id")); // NULL reads as 0
+			spell.behaviour = static_cast<int>(spell_columns.integer(record, "behaviour"));
+			spell.target_kind = static_cast<int>(spell_columns.integer(record, "target_kind"));
+			spell.area_shape = static_cast<int>(spell_columns.integer(record, "area_shape"));
 			// Legacy display column - overwritten after this loop by display_element_of(aspects) once the
 			// damage model is seeded (world.db 0112; plans/spells.md 4.73b); survives as the unseeded fallback.
-			spell.element = static_cast<int>(cell_int(record, "element"));
-			spell.category = static_cast<int>(cell_int(record, "category"));
-			spell.required_int = static_cast<int>(cell_int(record, "required_int"));
-			spell.required_level = static_cast<int>(cell_int(record, "required_level"));
+			spell.element = static_cast<int>(spell_columns.integer(record, "element"));
+			spell.category = static_cast<int>(spell_columns.integer(record, "category"));
+			spell.required_int = static_cast<int>(spell_columns.integer(record, "required_int"));
+			spell.required_level = static_cast<int>(spell_columns.integer(record, "required_level"));
 			// First requirement that is neither INT nor level (world.db 0096; plans/spells.md 4.50 item 8).
 			// Absent reads as 0 = no requirement, exactly what all shipped rows mean, so no boot warning fires.
-			spell.required_spirit = static_cast<int>(cell_int(record, "required_spirit"));
-			spell.mana_cost = static_cast<int>(cell_int(record, "mana_cost"));
-			spell.circle = static_cast<int>(cell_int(record, "circle"));
-			spell.learnable = cell_int(record, "learnable") != 0;
-			spell.buyable = cell_int(record, "buyable") != 0;
-			spell.learn_cost = static_cast<int>(cell_int(record, "learn_cost"));
-			spell.cast_ms = static_cast<int>(cell_int(record, "cast_ms"));
-			spell.cooldown_ms = static_cast<int>(cell_int(record, "cooldown_ms"));
+			spell.required_spirit = static_cast<int>(spell_columns.integer(record, "required_spirit"));
+			spell.mana_cost = static_cast<int>(spell_columns.integer(record, "mana_cost"));
+			spell.circle = static_cast<int>(spell_columns.integer(record, "circle"));
+			spell.learnable = spell_columns.integer(record, "learnable") != 0;
+			spell.buyable = spell_columns.integer(record, "buyable") != 0;
+			spell.learn_cost = static_cast<int>(spell_columns.integer(record, "learn_cost"));
+			spell.cast_ms = static_cast<int>(spell_columns.integer(record, "cast_ms"));
+			spell.cooldown_ms = static_cast<int>(spell_columns.integer(record, "cooldown_ms"));
 			// spells.duration_ms is not read (retired by 0093). Beat ramp
 			// (0066): absent falls back to the 1999 cadence; clamped.
-			const bool has_beat_step = record.find("beat_step_ms") != record.end();
+			const bool has_beat_step = spell_columns.has("beat_step_ms");
 			const int authored_beat_step_ms = has_beat_step
-				                                  ? static_cast<int>(cell_int(record, "beat_step_ms"))
+				                                  ? static_cast<int>(spell_columns.integer(record, "beat_step_ms"))
 				                                  : spell_beat_step_fallback_ms;
 			spell.beat_step_ms = std::clamp(authored_beat_step_ms, 0, max_beat_offset_ms);
 			if (authored_beat_step_ms != spell.beat_step_ms)
@@ -803,30 +809,30 @@ namespace hb::server
 			}
 			// Floored at load to view range (seeded 9, floored to 13);
 			// cache_service.cpp floors the client's copy the same way.
-			spell.cast_range_tiles = std::max(static_cast<int>(cell_int(record, "cast_range_tiles")),
+			spell.cast_range_tiles = std::max(static_cast<int>(spell_columns.integer(record, "cast_range_tiles")),
 			                                  hb::shared::game::spell_view_range_tiles);
-			spell.area_x_tiles = static_cast<int>(cell_int(record, "area_x_tiles"));
-			spell.area_y_tiles = static_cast<int>(cell_int(record, "area_y_tiles"));
-			spell.line_start_tiles = static_cast<int>(cell_int(record, "line_start_tiles"));
-			spell.line_length_tiles = static_cast<int>(cell_int(record, "line_length_tiles"));
-			spell.line_width_tiles = static_cast<int>(cell_int(record, "line_width_tiles"));
-			spell.tick_count = std::max(1, static_cast<int>(cell_int(record, "tick_count")));
-			spell.tick_interval_ms = static_cast<int>(cell_int(record, "tick_interval_ms"));
-			spell.hits_per_tick = std::max(1, static_cast<int>(cell_int(record, "hits_per_tick")));
+			spell.area_x_tiles = static_cast<int>(spell_columns.integer(record, "area_x_tiles"));
+			spell.area_y_tiles = static_cast<int>(spell_columns.integer(record, "area_y_tiles"));
+			spell.line_start_tiles = static_cast<int>(spell_columns.integer(record, "line_start_tiles"));
+			spell.line_length_tiles = static_cast<int>(spell_columns.integer(record, "line_length_tiles"));
+			spell.line_width_tiles = static_cast<int>(spell_columns.integer(record, "line_width_tiles"));
+			spell.tick_count = std::max(1, static_cast<int>(spell_columns.integer(record, "tick_count")));
+			spell.tick_interval_ms = static_cast<int>(spell_columns.integer(record, "tick_interval_ms"));
+			spell.hits_per_tick = std::max(1, static_cast<int>(spell_columns.integer(record, "hits_per_tick")));
 			spell.max_hits_per_target_per_tick =
-				static_cast<int>(cell_int(record, "max_hits_per_target_per_tick"));
-			spell.max_hits_per_target_total = static_cast<int>(cell_int(record, "max_hits_per_target_total"));
+				static_cast<int>(spell_columns.integer(record, "max_hits_per_target_per_tick"));
+			spell.max_hits_per_target_total = static_cast<int>(spell_columns.integer(record, "max_hits_per_target_total"));
 			// migration 0073; floored, not clamped - a cap larger than one strike's footprint never binds.
 			spell.max_hits_per_target_per_strike = std::max(
-				hits_per_strike_uncapped, static_cast<int>(cell_int(record, "max_hits_per_target_per_strike")));
-			spell.retarget_each_tick = cell_int(record, "retarget_each_tick") != 0;
-			spell.can_target_self = cell_int(record, "can_target_self") != 0;
-			spell.can_target_friendly = cell_int(record, "can_target_friendly") != 0;
-			spell.can_target_enemy = cell_int(record, "can_target_enemy") != 0;
-			spell.requires_wand = cell_int(record, "requires_wand") != 0;
+				hits_per_strike_uncapped, static_cast<int>(spell_columns.integer(record, "max_hits_per_target_per_strike")));
+			spell.retarget_each_tick = spell_columns.integer(record, "retarget_each_tick") != 0;
+			spell.can_target_self = spell_columns.integer(record, "can_target_self") != 0;
+			spell.can_target_friendly = spell_columns.integer(record, "can_target_friendly") != 0;
+			spell.can_target_enemy = spell_columns.integer(record, "can_target_enemy") != 0;
+			spell.requires_wand = spell_columns.integer(record, "requires_wand") != 0;
 			// world.db 0081: an absent column reads 0 (REFUSED), the
 			// column's default and the safe direction for an older database.
-			spell.castable_in_no_damage_zone = cell_int(record, "castable_in_no_damage_zone") != 0;
+			spell.castable_in_no_damage_zone = spell_columns.integer(record, "castable_in_no_damage_zone") != 0;
 
 			if (spell.spell_name.empty())
 			{
@@ -879,9 +885,11 @@ namespace hb::server
 		// Damage-type model and every spell's hit set (0112; 4.73b), read after the spells. Trusted only if `aspects`
 		// holds the hidden `elemental` group (gated on data, not a schema number).
 		std::size_t dropped_aspects = 0;
-		for (const hb::shared::db::row& record : world.select("aspects", {}, {}))
+		const hb::shared::db::row_set aspects_rows = world.select_rows("aspects", {}, {});
+		const named_columns aspects_columns(aspects_rows);
+		for (const hb::shared::db::row_set::row_view record : aspects_rows)
 		{
-			const int id = static_cast<int>(cell_int(record, "id"));
+			const int id = static_cast<int>(aspects_columns.integer(record, "id"));
 			if (id <= static_cast<int>(game::damage_type::none))
 			{
 				// `none` is reserved and never a row - a code at or below it matches nothing a hit could carry.
@@ -889,8 +897,8 @@ namespace hb::server
 				continue;
 			}
 			aspect_node node;
-			node.internal_name = cell_text(record, "internal_name");
-			node.parent_id = static_cast<int>(cell_int(record, "parent_id")); // NULL reads as 0, also a root
+			node.internal_name = aspects_columns.text(record, "internal_name");
+			node.parent_id = static_cast<int>(aspects_columns.integer(record, "parent_id")); // NULL reads as 0, also a root
 			m_aspects.emplace(id, std::move(node));
 		}
 		if (dropped_aspects > 0)
@@ -990,10 +998,12 @@ namespace hb::server
 			// is what gets stored.
 			std::unordered_map<int, std::vector<int>> declared_by_spell;
 			std::size_t dropped_spell_aspects = 0;
-			for (const hb::shared::db::row& record : world.select("spell_aspects", {}, {}))
+			const hb::shared::db::row_set spell_aspects_rows = world.select_rows("spell_aspects", {}, {});
+			const named_columns spell_aspects_columns(spell_aspects_rows);
+			for (const hb::shared::db::row_set::row_view record : spell_aspects_rows)
 			{
-				const int spell_id = static_cast<int>(cell_int(record, "spell_id"));
-				const int aspect_id = static_cast<int>(cell_int(record, "aspect_id"));
+				const int spell_id = static_cast<int>(spell_aspects_columns.integer(record, "spell_id"));
+				const int aspect_id = static_cast<int>(spell_aspects_columns.integer(record, "aspect_id"));
 				if (m_spells.find(spell_id) == m_spells.end() || m_aspects.find(aspect_id) == m_aspects.end())
 				{
 					// A dropped-to-zero spell becomes Magic, the safe direction - Magic Protection still reaches it.
@@ -1103,9 +1113,11 @@ namespace hb::server
 		// are '<identifier>.<entity>.<field>' and internal names carry no dots, so the key splits at first+last.
 		namespace loc = game::localization;
 		std::size_t strings = 0;
-		for (const hb::shared::db::row& record : world.select("localization", {}, {}))
+		const hb::shared::db::row_set localization_rows = world.select_rows("localization", {}, {});
+		const named_columns localization_columns(localization_rows);
+		for (const hb::shared::db::row_set::row_view record : localization_rows)
 		{
-			const std::string key = cell_text(record, "key");
+			const std::string key = localization_columns.text(record, "key");
 			const std::size_t first = key.find('.');
 			const std::size_t last = key.rfind('.');
 			if (first == std::string::npos || last == first)
@@ -1125,8 +1137,8 @@ namespace hb::server
 				continue;
 			}
 			spell_definition& spell = m_spells.at(id->second);
-			std::string locale = cell_text(record, "locale");
-			std::string text = cell_text(record, "text");
+			std::string locale = localization_columns.text(record, "locale");
+			std::string text = localization_columns.text(record, "text");
 			if (field == loc::field_name)
 			{
 				spell.names.emplace(std::move(locale), std::move(text));

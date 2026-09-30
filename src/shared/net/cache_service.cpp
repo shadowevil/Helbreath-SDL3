@@ -6,6 +6,7 @@
 #include "shared/game/item.h"
 #include "shared/game/spell.h"
 #include "shared/game/spell_magnitude.h"
+#include "shared/net/cache_catalog_columns.h"
 #include "shared/util/hash.h"
 #include "shared/util/log.h"
 #include "shared/util/self_test.h"
@@ -31,6 +32,10 @@ namespace hb::shared::net
 		using hb::shared::db::cell_int;
 		using hb::shared::db::cell_real;
 		using hb::shared::db::cell_text;
+		using hb::shared::db::row_set;
+		using row_view = hb::shared::db::row_set::row_view;
+		using outcome_column = spell_outcome_columns;
+		using status_column = status_effect_columns;
 
 		// a sweep's read time is logged in milliseconds
 		inline constexpr double milliseconds_per_second = 1000.0;
@@ -71,12 +76,12 @@ namespace hb::shared::net
 		                                                          const std::string& locale, std::size_t& rows_read)
 		{
 			localization_by_namespace grouped;
-			const std::vector<hb::shared::db::row> records =
-				world.select("localization", {"key", "text"}, {{"locale", locale}});
+			const row_set records =
+				world.select("localization", column_list(localization_columns::names), {{"locale", locale}});
 			rows_read += records.size();
-			for (const hb::shared::db::row& record : records)
+			for (const row_view record : records)
 			{
-				std::string key = cell_text(record, "key");
+				std::string key = cell_text(record, localization_columns::key);
 				const std::size_t separator = key.find('.');
 				if (separator == std::string::npos || separator == 0)
 				{
@@ -85,7 +90,7 @@ namespace hb::shared::net
 				std::string name_space = key.substr(0, separator);
 				localization_row row;
 				row.key = std::move(key);
-				row.text = cell_text(record, "text");
+				row.text = cell_text(record, localization_columns::text);
 				grouped[std::move(name_space)].push_back(std::move(row));
 			}
 			for (auto& [name_space, rows] : grouped)
@@ -104,26 +109,21 @@ namespace hb::shared::net
 		{
 			constexpr int base = character_stat_base;
 			constexpr int span_points = character_creation_points;
-			static constexpr std::array<std::string_view, character_stat_count> stat_cols = {
-				"strength", "vitality", "dexterity", "intelligence", "magic", "spirit", "agility"};
-
-			std::vector<std::string> columns = {"code"};
-			for (const std::string_view col : stat_cols)
-			{
-				columns.emplace_back(col);
-			}
+			using columns = archetype_preset_columns;
+			static_assert(columns::names.size() == columns::first_stat + character_stat_count,
+			              "archetype_preset_columns holds the code and one column per stat");
 
 			std::vector<archetype_preset> presets;
-			for (const hb::shared::db::row& record : world.select("archetype_presets", columns, {}))
+			for (const row_view record : world.select("archetype_presets", column_list(columns::names), {}))
 			{
 				archetype_preset preset;
-				preset.name = cell_text(record, "code");
+				preset.name = cell_text(record, columns::code);
 
 				int sum = 0;
 				bool valid = !preset.name.empty();
 				for (std::size_t i = 0; i < character_stat_count; ++i)
 				{
-					const int value = static_cast<int>(cell_int(record, stat_cols[i]));
+					const int value = static_cast<int>(cell_int(record, columns::first_stat + i));
 					if (value < base || value > base + span_points)
 					{
 						valid = false;
@@ -156,35 +156,39 @@ namespace hb::shared::net
 		// Sorted by id for a stable hash. Server-authority columns (max_usage, is_equippable) are not projected.
 		[[nodiscard]] std::vector<item_cache_row> load_items(cache_catalog_reader& world)
 		{
+			using effect_columns = item_effect_columns;
+			using columns = item_columns;
+
 			std::unordered_map<int, std::string> effect_names; // item_effects.id -> effect_name
-			for (const hb::shared::db::row& record : world.select("item_effects", {"id", "effect_name"}, {}))
+			for (const row_view record : world.select("item_effects", column_list(effect_columns::names), {}))
 			{
-				effect_names.emplace(static_cast<int>(cell_int(record, "id")), cell_text(record, "effect_name"));
+				effect_names.emplace(static_cast<int>(cell_int(record, effect_columns::id)),
+				                     cell_text(record, effect_columns::effect_name));
 			}
 
 			std::vector<item_cache_row> rows;
-			for (const hb::shared::db::row& record : world.select("items", {}, {}))
+			for (const row_view record : world.select("items", column_list(columns::names), {}))
 			{
 				item_cache_row row;
-				row.id = static_cast<std::uint16_t>(cell_int(record, "id"));
-				row.item_name = cell_text(record, "item_name");
-				row.display_id = static_cast<std::uint16_t>(cell_int(record, "display_id"));
-				row.equip_position = static_cast<std::uint16_t>(cell_int(record, "equip_position"));
-				row.material_type = static_cast<std::uint16_t>(cell_int(record, "material_type"));
-				row.item_type = static_cast<std::uint16_t>(cell_int(record, "item_type"));
-				row.item_sub_type = static_cast<std::uint16_t>(cell_int(record, "item_sub_type"));
-				row.effect_id = static_cast<std::uint16_t>(cell_int(record, "effect_id"));
-				row.effect_type = static_cast<std::uint16_t>(cell_int(record, "effect_type"));
-				row.effect_value1 = static_cast<std::int32_t>(cell_int(record, "effect_value1"));
-				row.effect_value2 = static_cast<std::int32_t>(cell_int(record, "effect_value2"));
-				row.max_stack = static_cast<std::int16_t>(cell_int(record, "max_stack"));
-				row.damage_min = static_cast<std::uint16_t>(cell_int(record, "damage_min"));
-				row.damage_max = static_cast<std::uint16_t>(cell_int(record, "damage_max"));
-				row.defense = static_cast<std::uint16_t>(cell_int(record, "defense"));
-				row.sex_restriction = static_cast<std::uint8_t>(cell_int(record, "sex_restriction"));
-				row.sell_price = static_cast<std::int32_t>(cell_int(record, "sell_price"));
-				row.buy_price = static_cast<std::int32_t>(cell_int(record, "buy_price"));
-				row.max_durability = static_cast<std::uint16_t>(std::max<std::int64_t>(0, cell_int(record, "max_durability")));
+				row.id = static_cast<std::uint16_t>(cell_int(record, columns::id));
+				row.item_name = cell_text(record, columns::item_name);
+				row.display_id = static_cast<std::uint16_t>(cell_int(record, columns::display_id));
+				row.equip_position = static_cast<std::uint16_t>(cell_int(record, columns::equip_position));
+				row.material_type = static_cast<std::uint16_t>(cell_int(record, columns::material_type));
+				row.item_type = static_cast<std::uint16_t>(cell_int(record, columns::item_type));
+				row.item_sub_type = static_cast<std::uint16_t>(cell_int(record, columns::item_sub_type));
+				row.effect_id = static_cast<std::uint16_t>(cell_int(record, columns::effect_id));
+				row.effect_type = static_cast<std::uint16_t>(cell_int(record, columns::effect_type));
+				row.effect_value1 = static_cast<std::int32_t>(cell_int(record, columns::effect_value1));
+				row.effect_value2 = static_cast<std::int32_t>(cell_int(record, columns::effect_value2));
+				row.max_stack = static_cast<std::int16_t>(cell_int(record, columns::max_stack));
+				row.damage_min = static_cast<std::uint16_t>(cell_int(record, columns::damage_min));
+				row.damage_max = static_cast<std::uint16_t>(cell_int(record, columns::damage_max));
+				row.defense = static_cast<std::uint16_t>(cell_int(record, columns::defense));
+				row.sex_restriction = static_cast<std::uint8_t>(cell_int(record, columns::sex_restriction));
+				row.sell_price = static_cast<std::int32_t>(cell_int(record, columns::sell_price));
+				row.buy_price = static_cast<std::int32_t>(cell_int(record, columns::buy_price));
+				row.max_durability = static_cast<std::uint16_t>(std::max<std::int64_t>(0, cell_int(record, columns::max_durability)));
 				// RULE (mirrors item_service): only armor or clothing carries defense; zero it on any other type so the
 				// client never shows / sums defense on a non-defensive item.
 				if (row.item_type != static_cast<std::uint16_t>(hb::shared::game::item_type::armor) &&
@@ -209,13 +213,13 @@ namespace hb::shared::net
 		[[nodiscard]] std::vector<creature_cache_row> load_creatures(cache_catalog_reader& world)
 		{
 			std::vector<creature_cache_row> rows;
-			for (const hb::shared::db::row& record :
-			     world.select("creatures", {"id", "display_id", "internal_name"}, {}))
+			using columns = creature_columns;
+			for (const row_view record : world.select("creatures", column_list(columns::names), {}))
 			{
 				creature_cache_row row;
-				row.id = static_cast<std::uint16_t>(cell_int(record, "id"));
-				row.display_id = static_cast<std::uint16_t>(cell_int(record, "display_id"));
-				row.internal_name = cell_text(record, "internal_name");
+				row.id = static_cast<std::uint16_t>(cell_int(record, columns::id));
+				row.display_id = static_cast<std::uint16_t>(cell_int(record, columns::display_id));
+				row.internal_name = cell_text(record, columns::internal_name);
 				rows.push_back(std::move(row));
 			}
 			std::sort(rows.begin(), rows.end(),
@@ -230,64 +234,64 @@ namespace hb::shared::net
 		[[nodiscard]] npc_dialogue_cache load_npc_dialogue(cache_catalog_reader& world)
 		{
 			npc_dialogue_cache data;
-			for (const hb::shared::db::row& record :
-			     world.select("npc_offerings",
-			                  {"id", "creature_id", "kind", "talk_node_id", "shop_id", "spell_shop_id", "sort_order"}, {}))
+			using offering = npc_offering_columns;
+			for (const row_view record : world.select("npc_offerings", column_list(offering::names), {}))
 			{
 				npc_offering_row row;
-				row.id = static_cast<std::uint32_t>(cell_int(record, "id"));
-				row.creature_id = static_cast<std::uint16_t>(cell_int(record, "creature_id"));
-				row.kind = static_cast<std::uint8_t>(cell_int(record, "kind"));
+				row.id = static_cast<std::uint32_t>(cell_int(record, offering::id));
+				row.creature_id = static_cast<std::uint16_t>(cell_int(record, offering::creature_id));
+				row.kind = static_cast<std::uint8_t>(cell_int(record, offering::kind));
 				// THE WIRE'S ref_id IS THE ONE TYPED KEY THAT MATCHES `kind` (world.db split the single ref_id
 				// column into talk_node_id / shop_id / spell_shop_id, standards wave 2026-09-16). Copying only
 				// the matching column keeps the blob - and therefore the cache hash - byte-identical to what the
 				// old column produced. The same kind -> column rule lives in server/dialogue_service.cpp
 				// (offering_reference_column); shared/ cannot reach it, so the two are kept in step by hand.
-				std::string_view column;
+				std::optional<hb::shared::db::column_index> column;
 				switch (static_cast<hb::shared::game::offering_kind>(row.kind))
 				{
 				case hb::shared::game::offering_kind::talk:
-					column = "talk_node_id";
+					column = offering::talk_node_id;
 					break;
 				case hb::shared::game::offering_kind::shop:
-					column = "shop_id";
+					column = offering::shop_id;
 					break;
 				case hb::shared::game::offering_kind::spell_shop:
-					column = "spell_shop_id";
+					column = offering::spell_shop_id;
 					break;
 				default:
 					break; // quest / repair / unknown: no typed key, so the wire says 0 = none
 				}
-				row.ref_id = column.empty() ? 0 : static_cast<std::uint32_t>(cell_int(record, column)); // NULL -> 0
-				row.sort_order = static_cast<std::uint16_t>(cell_int(record, "sort_order"));
+				row.ref_id = static_cast<std::uint32_t>(cell_int(record, column)); // no column or NULL -> 0
+				row.sort_order = static_cast<std::uint16_t>(cell_int(record, offering::sort_order));
 				data.offerings.push_back(row);
 			}
-			for (const hb::shared::db::row& record :
-			     world.select("npc_greetings", {"id", "creature_id", "internal_name"}, {}))
+			using greeting = npc_greeting_columns;
+			for (const row_view record : world.select("npc_greetings", column_list(greeting::names), {}))
 			{
 				npc_greeting_row row;
-				row.id = static_cast<std::uint32_t>(cell_int(record, "id"));
-				row.creature_id = static_cast<std::uint16_t>(cell_int(record, "creature_id"));
-				row.internal_name = cell_text(record, "internal_name");
+				row.id = static_cast<std::uint32_t>(cell_int(record, greeting::id));
+				row.creature_id = static_cast<std::uint16_t>(cell_int(record, greeting::creature_id));
+				row.internal_name = cell_text(record, greeting::internal_name);
 				data.greetings.push_back(std::move(row));
 			}
-			for (const hb::shared::db::row& record : world.select("npc_talk_nodes", {"id", "internal_name"}, {}))
+			using node = npc_talk_node_columns;
+			for (const row_view record : world.select("npc_talk_nodes", column_list(node::names), {}))
 			{
 				npc_talk_node_row row;
-				row.id = static_cast<std::uint32_t>(cell_int(record, "id"));
-				row.internal_name = cell_text(record, "internal_name");
+				row.id = static_cast<std::uint32_t>(cell_int(record, node::id));
+				row.internal_name = cell_text(record, node::internal_name);
 				data.nodes.push_back(std::move(row));
 			}
-			for (const hb::shared::db::row& record : world.select(
-			         "npc_talk_choices", {"id", "node_id", "internal_name", "action", "next_node_id", "sort_order"}, {}))
+			using choice = npc_talk_choice_columns;
+			for (const row_view record : world.select("npc_talk_choices", column_list(choice::names), {}))
 			{
 				npc_talk_choice_row row;
-				row.id = static_cast<std::uint32_t>(cell_int(record, "id"));
-				row.node_id = static_cast<std::uint32_t>(cell_int(record, "node_id"));
-				row.internal_name = cell_text(record, "internal_name");
-				row.action = static_cast<std::uint8_t>(cell_int(record, "action"));
-				row.next_node_id = static_cast<std::uint32_t>(cell_int(record, "next_node_id")); // NULL reads as 0
-				row.sort_order = static_cast<std::uint16_t>(cell_int(record, "sort_order"));
+				row.id = static_cast<std::uint32_t>(cell_int(record, choice::id));
+				row.node_id = static_cast<std::uint32_t>(cell_int(record, choice::node_id));
+				row.internal_name = cell_text(record, choice::internal_name);
+				row.action = static_cast<std::uint8_t>(cell_int(record, choice::action));
+				row.next_node_id = static_cast<std::uint32_t>(cell_int(record, choice::next_node_id)); // NULL reads as 0
+				row.sort_order = static_cast<std::uint16_t>(cell_int(record, choice::sort_order));
 				data.choices.push_back(std::move(row));
 			}
 			std::sort(data.offerings.begin(), data.offerings.end(),
@@ -368,15 +372,15 @@ namespace hb::shared::net
 		// ONE ROW'S MAGNITUDE, AS AUTHORED: the six columns the server's roll reads, taken exactly as spell_service.cpp
 		// loads them into spell_outcome_def - no clamp and no default - so the band a tooltip computes from and the band
 		// the roll computes from are the same six numbers.
-		[[nodiscard]] hb::shared::game::magnitude_band band_of_record(const hb::shared::db::row& record)
+		[[nodiscard]] hb::shared::game::magnitude_band band_of_record(const row_view record)
 		{
 			hb::shared::game::magnitude_band band;
-			band.magnitude_min = static_cast<int>(cell_int(record, "magnitude_min"));
-			band.magnitude_max = static_cast<int>(cell_int(record, "magnitude_max"));
-			band.magnitude_bonus = static_cast<int>(cell_int(record, "magnitude_bonus"));
-			band.scale_stat = static_cast<hb::shared::game::stat_code>(cell_int(record, "scale_stat"));
-			band.scale_floor = static_cast<int>(cell_int(record, "scale_floor"));
-			band.scale_percent_per = cell_real(record, "scale_percent_per");
+			band.magnitude_min = static_cast<int>(cell_int(record, outcome_column::magnitude_min));
+			band.magnitude_max = static_cast<int>(cell_int(record, outcome_column::magnitude_max));
+			band.magnitude_bonus = static_cast<int>(cell_int(record, outcome_column::magnitude_bonus));
+			band.scale_stat = static_cast<hb::shared::game::stat_code>(cell_int(record, outcome_column::scale_stat));
+			band.scale_floor = static_cast<int>(cell_int(record, outcome_column::scale_floor));
+			band.scale_percent_per = cell_real(record, outcome_column::scale_percent_per);
 			return band;
 		}
 
@@ -391,15 +395,15 @@ namespace hb::shared::net
 		//
 		// A NON-PERIODIC STATUS CARRYING A MAGNITUDE is why the third condition exists. Nothing ever reads that
 		// magnitude, so quoting it "per tick" would promise a number that happens to nobody.
-		[[nodiscard]] hb::shared::game::magnitude_band rider_tick_band(const hb::shared::db::row& record,
+		[[nodiscard]] hb::shared::game::magnitude_band rider_tick_band(const row_view record,
 		                                                               const status_tick_lookup& status_ticks)
 		{
-			const auto status = status_ticks.find(static_cast<int>(cell_int(record, "status_effect_id")));
-			if (status == status_ticks.end() || cell_int(record, "magnitude_max") <= 0)
+			const auto status = status_ticks.find(static_cast<int>(cell_int(record, outcome_column::status_effect_id)));
+			if (status == status_ticks.end() || cell_int(record, outcome_column::magnitude_max) <= 0)
 			{
 				return {};
 			}
-			const int row_tick_ms = static_cast<int>(cell_int(record, "tick_ms"));
+			const int row_tick_ms = static_cast<int>(cell_int(record, outcome_column::tick_ms));
 			const int tick_ms = row_tick_ms > 0 ? row_tick_ms : status->second;
 			if (tick_ms <= 0)
 			{
@@ -416,34 +420,29 @@ namespace hb::shared::net
 		// - a drain that feeds the caster, say - shows whichever sits at the LOWER ordinal, and the author decides
 		// which by putting it first. The alternative (damage always wins) would make `ordinal` stop meaning what
 		// it says for one special case, and a single description cannot say "and also" anyway.
-		[[nodiscard]] spell_tooltip_numbers scan_outcome_set(const std::vector<hb::shared::db::row>& records,
+		[[nodiscard]] spell_tooltip_numbers scan_outcome_set(const std::vector<row_view>& records,
 		                                                     const status_tick_lookup& status_ticks)
 		{
 			namespace game = hb::shared::game;
 
-			std::vector<const hb::shared::db::row*> ordered;
-			ordered.reserve(records.size());
-			for (const hb::shared::db::row& record : records)
-			{
-				ordered.push_back(&record);
-			}
+			std::vector<row_view> ordered = records;
 			std::sort(ordered.begin(), ordered.end(),
-			          [](const hb::shared::db::row* a, const hb::shared::db::row* b)
-			          { return cell_int(*a, "ordinal") < cell_int(*b, "ordinal"); });
+			          [](const row_view a, const row_view b)
+			          { return cell_int(a, outcome_column::ordinal) < cell_int(b, outcome_column::ordinal); });
 
 			spell_tooltip_numbers numbers;
-			for (const hb::shared::db::row* record : ordered)
+			for (const row_view record : ordered)
 			{
-				const auto kind = static_cast<game::outcome_kind>(cell_int(*record, "kind"));
+				const auto kind = static_cast<game::outcome_kind>(cell_int(record, outcome_column::kind));
 				if (quotable_magnitude(kind) && !numbers.has_magnitude)
 				{
-					numbers.magnitude = band_of_record(*record);
+					numbers.magnitude = band_of_record(record);
 					numbers.has_magnitude = true;
 				}
 				else if (kind == game::outcome_kind::apply_status && !numbers.has_status)
 				{
-					numbers.status_ms = static_cast<std::int32_t>(cell_int(*record, "duration_ms"));
-					numbers.status_tick = rider_tick_band(*record, status_ticks);
+					numbers.status_ms = static_cast<std::int32_t>(cell_int(record, outcome_column::duration_ms));
+					numbers.status_tick = rider_tick_band(record, status_ticks);
 					numbers.has_status = true;
 				}
 				else if (kind == game::outcome_kind::place_field && !numbers.has_field)
@@ -452,8 +451,8 @@ namespace hb::shared::net
 					// itself), so this duration_ms is the field's own and is NOT the `apply_status` duration above -
 					// Poison Cloud's cloud hangs for 30 s while the venom it leaves bites for 8 s. Reading one for
 					// the other is the mistake this branch exists to make impossible.
-					numbers.field_duration_ms = static_cast<std::int32_t>(cell_int(*record, "duration_ms"));
-					numbers.field_payload_set_id = static_cast<int>(cell_int(*record, "field_outcome_set_id"));
+					numbers.field_duration_ms = static_cast<std::int32_t>(cell_int(record, outcome_column::duration_ms));
+					numbers.field_payload_set_id = static_cast<int>(cell_int(record, outcome_column::field_outcome_set_id));
 					numbers.has_field = true;
 				}
 			}
@@ -464,7 +463,7 @@ namespace hb::shared::net
 		// a `place_field` row names a payload set that may be walked LATER than the set naming it, so the band to
 		// copy is not known until every set has been scanned once.
 		[[nodiscard]] std::unordered_map<int, spell_tooltip_numbers> project_spell_tooltips(
-			const std::map<int, std::vector<hb::shared::db::row>>& by_set, const status_tick_lookup& status_ticks)
+			const std::map<int, std::vector<row_view>>& by_set, const status_tick_lookup& status_ticks)
 		{
 			std::unordered_map<int, spell_tooltip_numbers> tooltips;
 			tooltips.reserve(by_set.size());
@@ -508,12 +507,12 @@ namespace hb::shared::net
 		[[nodiscard]] std::unordered_map<int, int> load_aspect_parents(cache_catalog_reader& world)
 		{
 			std::unordered_map<int, int> parents;
-			for (const hb::shared::db::row& record : world.select("aspects", {}, {}))
+			for (const row_view record : world.select("aspects", column_list(aspect_columns::names), {}))
 			{
-				const int id = static_cast<int>(cell_int(record, "id"));
+				const int id = static_cast<int>(cell_int(record, aspect_columns::id));
 				if (id > static_cast<int>(hb::shared::game::damage_type::none))
 				{
-					parents.emplace(id, static_cast<int>(cell_int(record, "parent_id")));
+					parents.emplace(id, static_cast<int>(cell_int(record, aspect_columns::parent_id)));
 				}
 			}
 			return parents;
@@ -582,24 +581,21 @@ namespace hb::shared::net
 		// Sorted by id for a stable hash.
 		[[nodiscard]] std::vector<spell_cache_row> load_spells(cache_catalog_reader& world)
 		{
-			// SELECT * RATHER THAN A NAMED COLUMN LIST, for the reason load_status_effects states below: naming a
-			// column a not-yet-migrated world.db does not have makes the WHOLE select fail, which would empty every
-			// tooltip number in the catalogue instead of degrading one. The field columns arrived in 0093 and are
-			// exactly that case - absent on an older database, where cell_int answers 0, which is `field_shape` 0,
-			// "not a field", and the correct pre-migration answer.
-			std::map<int, std::vector<hb::shared::db::row>> by_set;
-			for (const hb::shared::db::row& record : world.select("spell_outcomes", {}, {}))
+			// NAMED COLUMNS, NOT SELECT *: the schema is built from the model (Schemata), so a binary and its
+			// database always agree on the columns and a row is read by position. The rows stay in `outcomes`
+			// and each set holds views of them, so nothing is copied.
+			const row_set outcomes = world.select("spell_outcomes", column_list(outcome_column::names), {});
+			std::map<int, std::vector<row_view>> by_set;
+			for (const row_view record : outcomes)
 			{
-				by_set[static_cast<int>(cell_int(record, "set_id"))].push_back(record);
+				by_set[static_cast<int>(cell_int(record, outcome_column::set_id))].push_back(record);
 			}
-			// WHICH STATUSES TICK, for the rider bands (rider_tick_band). Two NAMED columns, which is safe here and would
-			// not be for a newer one: world.db 0055 created status_effects with both, so no database this binary can
-			// open lacks either.
+			// WHICH STATUSES TICK, for the rider bands (rider_tick_band).
 			status_tick_lookup status_ticks;
-			for (const hb::shared::db::row& record : world.select("status_effects", {"id", "default_tick_ms"}, {}))
+			for (const row_view record : world.select("status_effects", column_list(status_tick_columns::names), {}))
 			{
-				status_ticks.emplace(static_cast<int>(cell_int(record, "id")),
-				                     static_cast<int>(cell_int(record, "default_tick_ms")));
+				status_ticks.emplace(static_cast<int>(cell_int(record, status_tick_columns::id)),
+				                     static_cast<int>(cell_int(record, status_tick_columns::default_tick_ms)));
 			}
 			const std::unordered_map<int, spell_tooltip_numbers> tooltips = project_spell_tooltips(by_set, status_ticks);
 
@@ -607,60 +603,60 @@ namespace hb::shared::net
 			// per rebuild beside the outcome rows, never per spell.
 			const std::unordered_map<int, int> aspect_parents = load_aspect_parents(world);
 			std::unordered_map<int, std::vector<int>> declared_by_spell;
-			for (const hb::shared::db::row& record : world.select("spell_aspects", {}, {}))
+			for (const row_view record : world.select("spell_aspects", column_list(spell_aspect_columns::names), {}))
 			{
-				declared_by_spell[static_cast<int>(cell_int(record, "spell_id"))].push_back(
-					static_cast<int>(cell_int(record, "aspect_id")));
+				declared_by_spell[static_cast<int>(cell_int(record, spell_aspect_columns::spell_id))].push_back(
+					static_cast<int>(cell_int(record, spell_aspect_columns::aspect_id)));
 			}
 			const std::vector<int> nothing_declared;
 
 			std::vector<spell_cache_row> rows;
-			for (const hb::shared::db::row& record : world.select("spells", {}, {}))
+			for (const row_view record : world.select("spells", column_list(spell_columns::names), {}))
 			{
 				spell_cache_row row;
-				row.id = static_cast<std::uint16_t>(cell_int(record, "id"));
-				row.spell_name = cell_text(record, "spell_name");
-				row.display_id = cell_text(record, "display_id");
-				row.behaviour = static_cast<std::uint16_t>(cell_int(record, "behaviour"));
-				row.target_kind = static_cast<std::uint16_t>(cell_int(record, "target_kind"));
-				row.area_shape = static_cast<std::uint16_t>(cell_int(record, "area_shape"));
+				row.id = static_cast<std::uint16_t>(cell_int(record, spell_columns::id));
+				row.spell_name = cell_text(record, spell_columns::spell_name);
+				row.display_id = cell_text(record, spell_columns::display_id);
+				row.behaviour = static_cast<std::uint16_t>(cell_int(record, spell_columns::behaviour));
+				row.target_kind = static_cast<std::uint16_t>(cell_int(record, spell_columns::target_kind));
+				row.area_shape = static_cast<std::uint16_t>(cell_int(record, spell_columns::area_shape));
 				// THE DISPLAYED ELEMENT IS DERIVED, NOT READ (world.db 0112; spells.md 4.73b) - the projection of the
 				// spell's declared types, with Magic as 0. `spells.element` is consulted only below 0112, and 0112 leaves
 				// the column untouched precisely so a database that is behind still ships what it always shipped.
-				const auto declared = declared_by_spell.find(static_cast<int>(cell_int(record, "id")));
+				const auto declared = declared_by_spell.find(static_cast<int>(cell_int(record, spell_columns::id)));
 				row.element = project_spell_element(
 					aspect_parents, declared != declared_by_spell.end() ? declared->second : nothing_declared,
-					cell_int(record, "element"));
-				row.category = static_cast<std::uint16_t>(cell_int(record, "category"));
-				row.required_int = static_cast<std::uint16_t>(cell_int(record, "required_int"));
-				row.required_level = static_cast<std::uint16_t>(cell_int(record, "required_level"));
+					cell_int(record, spell_columns::element));
+				row.category = static_cast<std::uint16_t>(cell_int(record, spell_columns::category));
+				row.required_int = static_cast<std::uint16_t>(cell_int(record, spell_columns::required_int));
+				row.required_level = static_cast<std::uint16_t>(cell_int(record, spell_columns::required_level));
 				// THE THIRD GATE. spell_service.cpp reads this same column at the cast gate; until it was projected
 				// the book had two of the three requirements and drew a spirit-gated spell as castable, which the
 				// gate then refused. Projected for the same reason required_int is - so the row can grey itself and
 				// say why - and enforced in exactly one place, which is still the server.
-				row.required_spirit = static_cast<std::uint16_t>(cell_int(record, "required_spirit"));
-				row.mana_cost = static_cast<std::int32_t>(cell_int(record, "mana_cost"));
-				row.learn_cost = static_cast<std::int32_t>(cell_int(record, "learn_cost"));
-				row.circle = static_cast<std::uint16_t>(cell_int(record, "circle"));
-				row.cast_ms = static_cast<std::uint16_t>(cell_int(record, "cast_ms"));
-				row.cooldown_ms = static_cast<std::uint16_t>(cell_int(record, "cooldown_ms"));
+				row.required_spirit = static_cast<std::uint16_t>(cell_int(record, spell_columns::required_spirit));
+				row.mana_cost = static_cast<std::int32_t>(cell_int(record, spell_columns::mana_cost));
+				row.learn_cost = static_cast<std::int32_t>(cell_int(record, spell_columns::learn_cost));
+				row.circle = static_cast<std::uint16_t>(cell_int(record, spell_columns::circle));
+				row.cast_ms = static_cast<std::uint16_t>(cell_int(record, spell_columns::cast_ms));
+				row.cooldown_ms = static_cast<std::uint16_t>(cell_int(record, spell_columns::cooldown_ms));
 				// THE CAST-RANGE FLOOR, the client's half of it. The cast GATE floors the same column with the same
 				// constant in server/spell_service.cpp; both must, or the book and ground preview promise a range
 				// the gate does not honour (or the reverse).
 				row.cast_range_tiles = static_cast<std::uint16_t>(
-					std::max(static_cast<int>(cell_int(record, "cast_range_tiles")),
+					std::max(static_cast<int>(cell_int(record, spell_columns::cast_range_tiles)),
 					         hb::shared::game::spell_view_range_tiles));
 				// THE VISIBLE FOOTPRINT, projected whole so the client can DERIVE its visual from the damage
 				// data instead of authoring a size of its own (spells.md 4.33). The line geometry has to travel
 				// or a corridor cannot be derived at all - area_x/area_y alone describe only the impact.
-				row.area_x_tiles = static_cast<std::uint16_t>(cell_int(record, "area_x_tiles"));
-				row.area_y_tiles = static_cast<std::uint16_t>(cell_int(record, "area_y_tiles"));
-				row.line_start_tiles = static_cast<std::uint16_t>(cell_int(record, "line_start_tiles"));
-				row.line_length_tiles = static_cast<std::uint16_t>(cell_int(record, "line_length_tiles"));
-				row.line_width_tiles = static_cast<std::uint16_t>(cell_int(record, "line_width_tiles"));
-				row.tick_count = static_cast<std::uint16_t>(cell_int(record, "tick_count"));
-				row.tick_interval_ms = static_cast<std::uint16_t>(cell_int(record, "tick_interval_ms"));
-				const auto found = tooltips.find(static_cast<int>(cell_int(record, "outcome_set_id")));
+				row.area_x_tiles = static_cast<std::uint16_t>(cell_int(record, spell_columns::area_x_tiles));
+				row.area_y_tiles = static_cast<std::uint16_t>(cell_int(record, spell_columns::area_y_tiles));
+				row.line_start_tiles = static_cast<std::uint16_t>(cell_int(record, spell_columns::line_start_tiles));
+				row.line_length_tiles = static_cast<std::uint16_t>(cell_int(record, spell_columns::line_length_tiles));
+				row.line_width_tiles = static_cast<std::uint16_t>(cell_int(record, spell_columns::line_width_tiles));
+				row.tick_count = static_cast<std::uint16_t>(cell_int(record, spell_columns::tick_count));
+				row.tick_interval_ms = static_cast<std::uint16_t>(cell_int(record, spell_columns::tick_interval_ms));
+				const auto found = tooltips.find(static_cast<int>(cell_int(record, spell_columns::outcome_set_id)));
 				if (found != tooltips.end())
 				{
 					row.tooltip_magnitude = found->second.magnitude;
@@ -692,15 +688,15 @@ namespace hb::shared::net
 		//
 		// `magic_protection_pct` arrives ALREADY LOOKED UP because world.db 0078 moved it off this table onto
 		// status_effect_damage_modifiers; everything else is read straight off the record.
-		[[nodiscard]] status_effect_cache_row project_status_effect_row(const hb::shared::db::row& record,
+		[[nodiscard]] status_effect_cache_row project_status_effect_row(const row_view record,
 		                                                                int magic_protection_pct)
 		{
 			status_effect_cache_row row;
-			row.id = static_cast<std::uint16_t>(cell_int(record, "id"));
-			row.internal_name = cell_text(record, "internal_name");
-			row.display_id = cell_text(record, "display_id"); // absent column / NULL -> "" = no aura drawn
-			row.positive = static_cast<std::uint8_t>(cell_int(record, "positive") != 0 ? 1 : 0);
-			row.defense_bonus = static_cast<std::int32_t>(cell_int(record, "defense_bonus"));
+			row.id = static_cast<std::uint16_t>(cell_int(record, status_column::id));
+			row.internal_name = cell_text(record, status_column::internal_name);
+			row.display_id = cell_text(record, status_column::display_id); // NULL -> "" = no aura drawn
+			row.positive = static_cast<std::uint8_t>(cell_int(record, status_column::positive) != 0 ? 1 : 0);
+			row.defense_bonus = static_cast<std::int32_t>(cell_int(record, status_column::defense_bonus));
 			// clamped to the same range the resolver applies, so the number a tooltip shows and the number a
 			// hit is multiplied by can never disagree. SILENT here on purpose: an out-of-range row is warned
 			// about ONCE at boot by spell_service, and this loader re-runs on every cache recheck timer - the
@@ -714,35 +710,25 @@ namespace hb::shared::net
 			// the fields shipped as their struct default 0 forever and all four Illusion spells landed
 			// completely inert.
 			//
-			// NO PRESENCE TEST, and that is an argument rather than an omission. The SELECT is a `*`, so a column
-			// a not-yet-migrated world.db lacks is simply absent from the record and cell_int answers 0 - and 0 is
-			// exactly the pre-migration meaning of both flags, "nobody is deceived". This is the same reasoning
-			// spell_service.cpp makes for its own four boolean columns, and it is NOT the reasoning the FACTOR
-			// columns there get: a factor's neutral value is 1.0, which is not its type's zero, so those are
-			// presence-tested. A boolean whose neutral value IS zero needs nothing.
+			// NO PRESENCE TEST, and that is an argument rather than an omission. cell_int answers 0 for a NULL
+			// - and 0 is exactly the neutral meaning of all three flags, "nobody is deceived". This is the same
+			// reasoning spell_service.cpp makes for its own boolean columns, and it is NOT the reasoning the FACTOR
+			// columns there get: a factor's neutral value is 1.0, which is not its type's zero. A boolean whose
+			// neutral value IS zero needs nothing.
 			//
 			// Normalized to 0/1 rather than passed through: world.db CHECKs both columns IN (0, 1), but the wire
 			// field is a boolean and a database older than a CHECK must not be able to put a 2 on it.
-			row.disguises_factions = static_cast<std::uint8_t>(cell_int(record, "disguises_factions") != 0 ? 1 : 0);
-			row.inverts_movement = static_cast<std::uint8_t>(cell_int(record, "inverts_movement") != 0 ? 1 : 0);
+			row.disguises_factions = static_cast<std::uint8_t>(cell_int(record, status_column::disguises_factions) != 0 ? 1 : 0);
+			row.inverts_movement = static_cast<std::uint8_t>(cell_int(record, status_column::inverts_movement) != 0 ? 1 : 0);
 			// The same argument a third time (world.db 0106): a boolean whose neutral value is its type's zero
-			// needs no presence test, and 0 here is the pre-migration meaning "nobody's identity is masked".
-			row.masks_identity = static_cast<std::uint8_t>(cell_int(record, "masks_identity") != 0 ? 1 : 0);
+			// needs no presence test, and 0 here means "nobody's identity is masked".
+			row.masks_identity = static_cast<std::uint8_t>(cell_int(record, status_column::masks_identity) != 0 ? 1 : 0);
 			return row;
 		}
 
 		// the STATUS catalog the client cache carries (.claude/design/plans/spells.md 4.39). This resource is what turns
 		// entity_status_effects' bare integer id into something a client can draw - before it existed the message
 		// was received and could not be interpreted at all.
-		//
-		// Read with SELECT * rather than a named column list ON PURPOSE: display_id / defense_bonus arrive in a
-		// migration, and naming a column that a not-yet-migrated world.db does not have makes the whole SELECT
-		// fail, which would empty the catalog instead of degrading one field. With * a missing column simply reads
-		// as its type's zero - which for a protection is "protects against nothing", the correct answer. It was
-		// not always: until world.db 0078 protection was a column holding percent of damage TAKEN, and that same
-		// zero advertised total spell immunity to every client, so it had to be repaired here before it could be
-		// shipped. The inversion deleted that repair rather than relocating it, and 0078 then moved the value out
-		// of this table entirely - see the lookup at the top of the function.
 		//
 		// The GATE columns are deliberately not projected: they are permissions and the server is their only
 		// authority. Sorted by id for a stable hash.
@@ -762,22 +748,24 @@ namespace hb::shared::net
 			// magic_protection_type answers `elemental` on a seeded forest and `magic` below it.
 			const int magic_protection_key = static_cast<int>(magic_protection_type(load_aspect_parents(world)));
 			std::unordered_map<int, int> magic_protection_by_status;
-			for (const hb::shared::db::row& record : world.select("status_effect_damage_modifiers", {}, {}))
+			using modifier = status_effect_damage_modifier_columns;
+			for (const row_view record : world.select("status_effect_damage_modifiers", column_list(modifier::names), {}))
 			{
-				if (static_cast<int>(cell_int(record, "damage_type")) != magic_protection_key)
+				if (static_cast<int>(cell_int(record, modifier::damage_type)) != magic_protection_key)
 				{
 					continue;
 				}
-				magic_protection_by_status[static_cast<int>(cell_int(record, "status_effect_id"))] =
-					static_cast<int>(cell_int(record, "protection_pct"));
+				magic_protection_by_status[static_cast<int>(cell_int(record, modifier::status_effect_id))] =
+					static_cast<int>(cell_int(record, modifier::protection_pct));
 			}
 
 			std::vector<status_effect_cache_row> rows;
-			for (const hb::shared::db::row& record : world.select("status_effects", {}, {}))
+			for (const row_view record : world.select("status_effects", column_list(status_column::names), {}))
 			{
 				// SPARSE: a status with no Magic Protection row protects against nothing, which is the default and the safe
 				// direction - never immunity.
-				const auto protection = magic_protection_by_status.find(static_cast<int>(cell_int(record, "id")));
+				const auto protection =
+					magic_protection_by_status.find(static_cast<int>(cell_int(record, status_column::id)));
 				rows.push_back(project_status_effect_row(record,
 				                                         protection != magic_protection_by_status.end()
 				                                             ? protection->second
@@ -819,12 +807,12 @@ namespace hb::shared::net
 	{
 	}
 
-	std::vector<hb::shared::db::row> cache_catalog_reader::select(const std::string& table,
-	                                                              const std::vector<std::string>& columns,
-	                                                              const hb::shared::db::where& condition)
+	hb::shared::db::row_set cache_catalog_reader::select(const std::string& table,
+	                                                     const std::vector<std::string>& columns,
+	                                                     const hb::shared::db::where& condition)
 	{
 		++m_statements;
-		std::vector<hb::shared::db::row> rows = m_world.select(table, columns, condition);
+		hb::shared::db::row_set rows = m_world.select_rows(table, columns, condition);
 		if (m_world.last_failure().kind != hb::shared::db::failure_kind::none)
 		{
 			m_failed = true;
@@ -1017,34 +1005,37 @@ namespace hb::shared::net
 			      "status projection: with no forest at all the tooltip reads the `magic` row, as before 0111");
 		}
 
-		// one synthetic status_effects record; `set` adds a column, and a column simply left out of the map is
-		// EXACTLY what world.db's SELECT * yields on a database the migration has not reached yet.
-		const auto seeded = [](std::initializer_list<std::pair<std::string_view, std::int64_t>> columns)
+		// one synthetic status_effects row, as a one-row set; the flags named are set, and a flag left out is
+		// NULL, which cell_int reads as 0 - what a column a database had not been migrated to yet used to read.
+		const auto seeded = [](std::initializer_list<std::pair<std::string_view, std::int64_t>> flags)
 		{
-			hb::shared::db::row record;
-			record["id"] = static_cast<std::int64_t>(17);
-			record["internal_name"] = std::string("illusion_movement");
-			record["display_id"] = std::string("aura_illusion");
-			record["positive"] = static_cast<std::int64_t>(0);
-			record["defense_bonus"] = static_cast<std::int64_t>(3);
-			for (const auto& [name, flag] : columns)
+			using columns = status_column;
+			row_set table(column_list(columns::names));
+			std::vector<hb::shared::db::value> cells(columns::names.size(), nullptr);
+			cells[columns::id] = static_cast<std::int64_t>(17);
+			cells[columns::internal_name] = std::string("illusion_movement");
+			cells[columns::display_id] = std::string("aura_illusion");
+			cells[columns::positive] = static_cast<std::int64_t>(0);
+			cells[columns::defense_bonus] = static_cast<std::int64_t>(3);
+			for (const auto& [name, flag] : flags)
 			{
-				record[std::string(name)] = flag;
+				cells[table.column(name)] = flag;
 			}
-			return record;
+			table.append(std::move(cells));
+			return table;
 		};
 		constexpr int protection_none = hb::shared::game::magic_protection_pct_none;
 
-		// --- THE PRE-MIGRATION RECORD, WHICH IS THE WHOLE NO-PRESENCE-TEST ARGUMENT ---
+		// --- THE UNSET RECORD, WHICH IS THE WHOLE NO-PRESENCE-TEST ARGUMENT ---
 		//
-		// Neither column exists on a world.db older than 0101 / 0103. The projection must answer 0 for both,
-		// because 0 is not merely "the default" - it is the pre-migration BEHAVIOUR, "nobody is deceived".
-		// This is the assertion that says the two reads are safe without a record.find() guard, and it is the
+		// A flag that was never set is NULL (once, a column the database lacked). The projection must answer 0
+		// for all three, because 0 is not merely "the default" - it is the neutral BEHAVIOUR, "nobody is
+		// deceived". This is the assertion that says the reads are safe without a presence guard, and it is the
 		// line that would fail first if a later edit made either flag's neutral value something other than 0.
-		const status_effect_cache_row unmigrated = project_status_effect_row(seeded({}), protection_none);
+		const status_effect_cache_row unmigrated = project_status_effect_row(seeded({})[0], protection_none);
 		check(unmigrated.disguises_factions == 0 && unmigrated.inverts_movement == 0 &&
 		          unmigrated.masks_identity == 0,
-		      "status projection: a record missing every illusion column reads 0 (the pre-migration meaning)");
+		      "status projection: a record with every illusion flag unset reads 0 (the neutral meaning)");
 
 		// --- AND A SEEDED 1 REACHES THE ROW, WHICH IS THE BUG THIS TEST WAS WRITTEN FOR ---
 		//
@@ -1052,13 +1043,13 @@ namespace hb::shared::net
 		// a wrong value - it was no read at all, and a single both-flags-set case would also pass if one of
 		// the two reads were later deleted or if both were wired to the same column.
 		const status_effect_cache_row disguise = project_status_effect_row(
-			seeded({{"disguises_factions", 1}, {"inverts_movement", 0}, {"masks_identity", 0}}),
+			seeded({{"disguises_factions", 1}, {"inverts_movement", 0}, {"masks_identity", 0}})[0],
 			protection_none);
 		check(disguise.disguises_factions == 1 && disguise.inverts_movement == 0 &&
 		          disguise.masks_identity == 0,
 		      "status projection: a seeded disguises_factions reaches the cache row, and only it");
 		const status_effect_cache_row mirrored = project_status_effect_row(
-			seeded({{"disguises_factions", 0}, {"inverts_movement", 1}, {"masks_identity", 0}}),
+			seeded({{"disguises_factions", 0}, {"inverts_movement", 1}, {"masks_identity", 0}})[0],
 			protection_none);
 		check(mirrored.inverts_movement == 1 && mirrored.disguises_factions == 0 &&
 		          mirrored.masks_identity == 0,
@@ -1067,7 +1058,7 @@ namespace hb::shared::net
 		// self-test exists for was a MISSING READ, and a case that set several flags at once would still pass
 		// with one of the reads deleted or two of them wired to the same column.
 		const status_effect_cache_row masked = project_status_effect_row(
-			seeded({{"disguises_factions", 0}, {"inverts_movement", 0}, {"masks_identity", 1}}),
+			seeded({{"disguises_factions", 0}, {"inverts_movement", 0}, {"masks_identity", 1}})[0],
 			protection_none);
 		check(masked.masks_identity == 1 && masked.disguises_factions == 0 && masked.inverts_movement == 0,
 		      "status projection: a seeded masks_identity reaches the cache row, and only it");
@@ -1076,12 +1067,12 @@ namespace hb::shared::net
 		// strings, Client/Game.cpp:39302-39318), so the two flags must COMPOSE on one row. A projection that
 		// treated them as alternatives would pass every isolated case above and still break the actual seed.
 		const status_effect_cache_row illusion = project_status_effect_row(
-			seeded({{"disguises_factions", 1}, {"inverts_movement", 0}, {"masks_identity", 1}}),
+			seeded({{"disguises_factions", 1}, {"inverts_movement", 0}, {"masks_identity", 1}})[0],
 			protection_none);
 		check(illusion.disguises_factions == 1 && illusion.masks_identity == 1,
 		      "status projection: illusion's disguises_factions and masks_identity compose on one row");
 		const status_effect_cache_row honest = project_status_effect_row(
-			seeded({{"disguises_factions", 0}, {"inverts_movement", 0}, {"masks_identity", 0}}),
+			seeded({{"disguises_factions", 0}, {"inverts_movement", 0}, {"masks_identity", 0}})[0],
 			protection_none);
 		check(honest.disguises_factions == 0 && honest.inverts_movement == 0 && honest.masks_identity == 0,
 		      "status projection: an explicitly 0 illusion column stays 0");
@@ -1089,7 +1080,7 @@ namespace hb::shared::net
 		// A value world.db's CHECK forbids but an older database can still hold. The wire field is a boolean;
 		// anything non-zero must arrive as exactly 1 rather than travelling as itself.
 		const status_effect_cache_row odd = project_status_effect_row(
-			seeded({{"disguises_factions", 2}, {"inverts_movement", -1}, {"masks_identity", 7}}),
+			seeded({{"disguises_factions", 2}, {"inverts_movement", -1}, {"masks_identity", 7}})[0],
 			protection_none);
 		check(odd.disguises_factions == 1 && odd.inverts_movement == 1 && odd.masks_identity == 1,
 		      "status projection: a non-zero illusion column normalizes to exactly 1");
@@ -1099,7 +1090,7 @@ namespace hb::shared::net
 		          disguise.display_id == "aura_illusion" && disguise.positive == 0 &&
 		          disguise.defense_bonus == 3,
 		      "status projection: the six pre-existing fields still project unchanged");
-		const status_effect_cache_row protected_row = project_status_effect_row(seeded({}), 250);
+		const status_effect_cache_row protected_row = project_status_effect_row(seeded({})[0], 250);
 		check(protected_row.magic_protection_pct == hb::shared::game::magic_protection_pct_immune,
 		      "status projection: magic protection is still clamped to the resolver's range");
 
@@ -1205,20 +1196,30 @@ namespace hb::shared::net
 			      "spell element: with no forest at all the row keeps its legacy spells.element");
 		}
 
-		// one synthetic spell_outcomes record. A column left out is EXACTLY what a SELECT * yields on a
-		// database the migration has not reached - cell_int answers 0 - so the outcomes below name only the
-		// columns they mean.
-		const auto outcome = [](int ordinal, game::outcome_kind kind,
-		                        std::initializer_list<std::pair<std::string_view, std::int64_t>> columns)
+		// one synthetic spell_outcomes row as its cells, every column 0 unless named, so the outcomes below name
+		// only the columns they mean. table_of turns rows into the set a projection reads.
+		using outcome_cells = std::vector<hb::shared::db::value>;
+		const row_set outcome_layout(column_list(outcome_column::names));
+		const auto outcome = [&outcome_layout](int ordinal, game::outcome_kind kind,
+		                                       std::initializer_list<std::pair<std::string_view, std::int64_t>> columns)
 		{
-			hb::shared::db::row record;
-			record["ordinal"] = static_cast<std::int64_t>(ordinal);
-			record["kind"] = static_cast<std::int64_t>(static_cast<int>(kind));
+			outcome_cells record(outcome_column::names.size(), static_cast<std::int64_t>(0));
+			record[outcome_column::ordinal] = static_cast<std::int64_t>(ordinal);
+			record[outcome_column::kind] = static_cast<std::int64_t>(static_cast<int>(kind));
 			for (const auto& [name, value] : columns)
 			{
-				record[std::string(name)] = value;
+				record[outcome_layout.column(name)] = value;
 			}
 			return record;
+		};
+		const auto table_of = [](const std::vector<outcome_cells>& rows)
+		{
+			row_set table(column_list(outcome_column::names));
+			for (const outcome_cells& one : rows)
+			{
+				table.append(one);
+			}
+			return table;
 		};
 		const auto band = [&outcome](int ordinal, game::outcome_kind kind, int min, int max, int bonus)
 		{
@@ -1233,8 +1234,39 @@ namespace hb::shared::net
 		constexpr int one_second_ms = 1000;
 		const status_tick_lookup shipped_ticks = {{chill_id, 0}, {poison_id, one_second_ms}, {burn_id, one_second_ms}};
 		const status_tick_lookup empty_catalogue;
-		const auto scan = [&shipped_ticks](const std::vector<hb::shared::db::row>& records)
-		{ return scan_outcome_set(records, shipped_ticks); };
+		const auto scan_against = [&table_of](const status_tick_lookup& ticks, const std::vector<outcome_cells>& rows)
+		{
+			const row_set table = table_of(rows);
+			std::vector<row_view> views;
+			for (std::size_t at = 0; at < table.size(); ++at)
+			{
+				views.push_back(table[at]);
+			}
+			return scan_outcome_set(views, ticks);
+		};
+		const auto scan = [&scan_against, &shipped_ticks](const std::vector<outcome_cells>& rows)
+		{ return scan_against(shipped_ticks, rows); };
+		// every set of a forest in one table, its rows grouped back by set id the way load_spells groups them
+		const auto project_forest = [&table_of, &shipped_ticks](const std::map<int, std::vector<outcome_cells>>& forest)
+		{
+			std::vector<outcome_cells> flat;
+			std::vector<int> owner;
+			for (const auto& [set_id, rows] : forest)
+			{
+				for (const outcome_cells& one : rows)
+				{
+					flat.push_back(one);
+					owner.push_back(set_id);
+				}
+			}
+			const row_set table = table_of(flat);
+			std::map<int, std::vector<row_view>> by_set;
+			for (std::size_t at = 0; at < table.size(); ++at)
+			{
+				by_set[owner[at]].push_back(table[at]);
+			}
+			return project_spell_tooltips(by_set, shipped_ticks);
+		};
 		const auto zero_band = [](const game::magnitude_band& quoted)
 		{
 			return quoted.magnitude_min == 0 && quoted.magnitude_max == 0 && quoted.magnitude_bonus == 0 &&
@@ -1277,12 +1309,12 @@ namespace hb::shared::net
 		constexpr int spirit_200 = 200;
 		constexpr int great_heal_min_at_spirit_200 = 109;
 		constexpr int great_heal_max_at_spirit_200 = 291;
-		hb::shared::db::row great_heal = outcome(
+		outcome_cells great_heal = outcome(
 			1, game::outcome_kind::heal,
 			{{"magnitude_min", great_heal_min},
 			 {"magnitude_max", great_heal_max},
 			 {"scale_stat", static_cast<std::int64_t>(game::stat_code::spirit)}});
-		great_heal["scale_percent_per"] = spirit_heal_rate;
+		great_heal[outcome_column::scale_percent_per] = spirit_heal_rate;
 		const spell_tooltip_numbers mending = scan({great_heal});
 		check(mending.magnitude.scale_stat == game::stat_code::spirit && mending.magnitude.scale_floor == 0 &&
 		          mending.magnitude.scale_percent_per == spirit_heal_rate,
@@ -1332,7 +1364,7 @@ namespace hb::shared::net
 		      "spell tooltip: a rider whose status never ticks quotes NO per-tick band, whatever magnitude it carries");
 		check(zero_band(scan({rider(poison_id, 0, 0)}).status_tick),
 		      "spell tooltip: a ticking rider with no magnitude_max quotes no per-tick band - it lands a magnitude of 0");
-		check(zero_band(scan_outcome_set({rider(poison_id, venom_magnitude, 0)}, empty_catalogue).status_tick),
+		check(zero_band(scan_against(empty_catalogue, {rider(poison_id, venom_magnitude, 0)}).status_tick),
 		      "spell tooltip: a rider naming a status the catalogue does not hold quotes no per-tick band");
 		check(scan({rider(chill_id, venom_magnitude, one_second_ms)}).status_tick.magnitude_max == venom_magnitude,
 		      "spell tooltip: a row's own tick_ms makes its rider periodic over a status that does not tick");
@@ -1379,21 +1411,20 @@ namespace hb::shared::net
 			return outcome(1, game::outcome_kind::place_field,
 			               {{"duration_ms", field_lifetime_ms},
 			                {"tick_ms", one_second_ms},
-			                {"field_shape", 1},
 			                {"field_outcome_set_id", payload_set},
 			                {"magnitude_min", 99},
 			                {"magnitude_max", 99}});
 		};
-		hb::shared::db::row wall_burn = rider(burn_id, burn_magnitude, 0);
-		wall_burn["ordinal"] = static_cast<std::int64_t>(2);
-		std::map<int, std::vector<hb::shared::db::row>> authored;
+		outcome_cells wall_burn = rider(burn_id, burn_magnitude, 0);
+		wall_burn[outcome_column::ordinal] = static_cast<std::int64_t>(2);
+		std::map<int, std::vector<outcome_cells>> authored;
 		authored[cloud_spell_set] = {placer(cloud_payload_set)};
 		authored[cloud_payload_set] = {rider(poison_id, venom_magnitude, 0)};
 		authored[wall_spell_set] = {placer(wall_payload_set)};
 		authored[wall_payload_set] = {band(1, game::outcome_kind::damage, wall_strike_min, wall_strike_max, 0),
 		                              wall_burn};
 		const std::unordered_map<int, spell_tooltip_numbers> projected =
-			project_spell_tooltips(authored, shipped_ticks);
+			project_forest(authored);
 		const spell_tooltip_numbers& cloud = projected.at(cloud_spell_set);
 		check(cloud.has_field && cloud.field_duration_ms == field_lifetime_ms,
 		      "spell tooltip: the field's LIFETIME is the place_field row's own duration_ms");
@@ -1417,24 +1448,24 @@ namespace hb::shared::net
 		// THE REFERENCE POINTS BOTH WAYS, which is what makes the two passes necessary. A payload set with a
 		// HIGHER id than the set naming it is walked after it, so a single-pass projection would copy a band
 		// that had not been scanned yet - and would silently answer 0. The rider rides both directions too.
-		hb::shared::db::row second_rider = rider(poison_id, venom_magnitude, 0);
-		second_rider["ordinal"] = static_cast<std::int64_t>(2);
-		std::map<int, std::vector<hb::shared::db::row>> backward;
+		outcome_cells second_rider = rider(poison_id, venom_magnitude, 0);
+		second_rider[outcome_column::ordinal] = static_cast<std::int64_t>(2);
+		std::map<int, std::vector<outcome_cells>> backward;
 		backward[9] = {outcome(1, game::outcome_kind::place_field,
-		                       {{"duration_ms", 12000}, {"field_shape", 1}, {"field_outcome_set_id", 2}})};
+		                       {{"duration_ms", 12000}, {"field_outcome_set_id", 2}})};
 		backward[2] = {band(1, game::outcome_kind::damage, 2, 8, 0), second_rider};
 		const std::unordered_map<int, spell_tooltip_numbers> resolved_backward =
-			project_spell_tooltips(backward, shipped_ticks);
+			project_forest(backward);
 		check(resolved_backward.at(9).field_magnitude.magnitude_min == 2 &&
 		          resolved_backward.at(9).field_magnitude.magnitude_max == 8 &&
 		          resolved_backward.at(9).field_status_tick.magnitude_max == venom_magnitude,
 		      "spell tooltip: a payload set with a LOWER id than its placer resolves, band and rider");
-		std::map<int, std::vector<hb::shared::db::row>> forward;
+		std::map<int, std::vector<outcome_cells>> forward;
 		forward[2] = {outcome(1, game::outcome_kind::place_field,
-		                      {{"duration_ms", 12000}, {"field_shape", 1}, {"field_outcome_set_id", 9}})};
+		                      {{"duration_ms", 12000}, {"field_outcome_set_id", 9}})};
 		forward[9] = {band(1, game::outcome_kind::damage, 2, 8, 0), second_rider};
 		const std::unordered_map<int, spell_tooltip_numbers> resolved_forward =
-			project_spell_tooltips(forward, shipped_ticks);
+			project_forest(forward);
 		check(resolved_forward.at(2).field_magnitude.magnitude_min == 2 &&
 		          resolved_forward.at(2).field_magnitude.magnitude_max == 8 &&
 		          resolved_forward.at(2).field_status_tick.magnitude_max == venom_magnitude,
@@ -1443,11 +1474,11 @@ namespace hb::shared::net
 		// A DANGLING REFERENCE. The boot validator drops such a row with a warning, so the cache must simply
 		// answer nothing rather than fault - and the duration must still be honest, because the row's lifetime
 		// is on the row itself and does not depend on the reference at all.
-		std::map<int, std::vector<hb::shared::db::row>> dangling;
+		std::map<int, std::vector<outcome_cells>> dangling;
 		dangling[1] = {outcome(1, game::outcome_kind::place_field,
-		                       {{"duration_ms", 5000}, {"field_shape", 1}, {"field_outcome_set_id", 404}})};
+		                       {{"duration_ms", 5000}, {"field_outcome_set_id", 404}})};
 		const std::unordered_map<int, spell_tooltip_numbers> resolved_dangling =
-			project_spell_tooltips(dangling, shipped_ticks);
+			project_forest(dangling);
 		const spell_tooltip_numbers& orphan = resolved_dangling.at(1);
 		check(zero_band(orphan.field_magnitude) && zero_band(orphan.field_status_tick) && orphan.field_status_ms == 0 &&
 		          orphan.field_duration_ms == 5000,

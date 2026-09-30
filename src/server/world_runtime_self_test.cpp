@@ -4258,9 +4258,9 @@ namespace hb::server
 			{
 			}
 
-			[[nodiscard]] std::optional<std::vector<db::row>> select(db::schema_kind schema, const std::string& table,
-			                                                         const std::vector<std::string>& columns,
-			                                                         const db::where& condition) override
+			[[nodiscard]] std::optional<db::row_set> select(db::schema_kind schema, const std::string& table,
+			                                                const std::vector<std::string>& columns,
+			                                                const db::where& condition) override
 			{
 				++m_reads;
 				if (table == m_failing_table)

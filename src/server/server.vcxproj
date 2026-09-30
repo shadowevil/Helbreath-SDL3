@@ -81,6 +81,7 @@
     <ClInclude Include="item_service.h" />
     <ClInclude Include="leveling.h" />
     <ClInclude Include="map_service.h" />
+    <ClInclude Include="named_columns.h" />
     <ClInclude Include="npc.h" />
     <ClInclude Include="pending_entries.h" />
     <ClInclude Include="persistence.h" />

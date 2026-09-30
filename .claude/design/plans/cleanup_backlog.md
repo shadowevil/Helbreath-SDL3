@@ -394,6 +394,11 @@ and put that ahead of `build\generated` in the consumers; check `build_id_genera
 - (P5 live test) The new-account password field accepts 12 characters but shows 10 asterisks; login accepted
   the same 12, so whether the field truncates is unverified.
 
+### 5k. `cell_readers.h` header comment is stale (found 2026-09-29, server agent) - sql
+
+It still describes the map-per-row readers and SQLite storage classes; since 4f43272 the readers take a
+`row_set` row plus a column position, on MySQL. Fix with the next sql touch of `src/shared/db`.
+
 ### 5j. `world_boot_verify -Configuration Release` can never pass (found 2026-09-29, PM)
 
 `--run-seconds` is parsed only under `DEF_CLAUDE_TESTING` (`src/server/app.cpp:386`, `src/loginserver/app.cpp:706`),

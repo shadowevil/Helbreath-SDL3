@@ -1,6 +1,6 @@
 # Moving the world server's database work off the game loop - design
 
-Status: P0-P5 BUILT 2026-09-29 (results under their phases); left: moving the server callers onto the row reader. User decisions in sect. 7. Follows the MySQL switch
+Status: P0-P5 BUILT 2026-09-29 (results under their phases); nothing left in this plan (retiring `database::select` rides on MySQL P5). User decisions in sect. 7. Follows the MySQL switch
 (`mysql_transition.md` P4); the user, on the P4 perf gate: "Then we should probably move it off of the game loop".
 
 Server agent, 2026-09-29. Design only: nothing in the tree was changed. Line numbers are from the working
@@ -516,8 +516,9 @@ in-world probe 58.5 s (Debug) / 58.8 s (Release) later. The login server swaps w
 no `cache_update` handler), so a char-select client sees the change at its next sync. Fixed on the way: a
 rebuild whose earlier SELECT failed could push an empty blob. Verified live the same evening (test, 5/5).
 Row reader (C9) built (sql): `row_set` / `database::select_rows` beside the old `select`; the spells read 43.5 ->
-8.0 ms Debug, 3.6 -> 1.25 ms Release, single-row reads unchanged. Moving the 64 server/login callers is the
-server agent's (cache_service first; `reference_sweep.cpp` excluded - MySQL P5 deletes it).
+8.0 ms Debug, 3.6 -> 1.25 ms Release, single-row reads unchanged. All server/login callers moved (server,
+same night): resource hashes byte-identical, the world sweep ~110 -> ~35 ms Debug. `database::select` is left
+only for `reference_sweep.cpp`, and sql retires it when MySQL P5 deletes that file.
 
 ---
 
