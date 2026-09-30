@@ -36,9 +36,8 @@ namespace hb::server::login
 	class account_service
 	{
 	public:
-		// world_db (read-only) resolves equipped item ids to display ids for the select-screen doll, map ids to
-		// names, and the starting map's id at creation; gamedata_db is written only by a character delete, which
-		// frees the character's ground items. All three views share one connection, all attached.
+		// world_db (read-only) resolves the doll's display ids, map names and the starting map; gamedata_db is written
+		// only by a character delete (its ground items). All three views share one attached connection.
 		account_service(hb::shared::db::database& player_db, hb::shared::db::database& world_db,
 		                hb::shared::db::database& gamedata_db, std::string pepper);
 
@@ -72,6 +71,10 @@ namespace hb::server::login
 		answer_delete(const delete_character_prep& prep, hb::shared::net::delete_character_result result);
 
 	private:
+		// The printable ASCII window a password may be written in, byte for byte (the chat path's same two bounds).
+		static constexpr char password_printable_min = ' ';
+		static constexpr char password_printable_max = '~';
+
 		// -1 when the name/password pair does not match a stored account
 		[[nodiscard]] std::int64_t verify_credentials(const std::string& name,
 		                                              const std::string& password);

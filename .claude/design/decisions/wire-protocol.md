@@ -285,7 +285,7 @@ messages - 9 entity streaming - 10 combat, items and vitals - 11 time - 12 trans
 - **`ground_field_appeared` / `_vanished`**: the byte order is the frozen contract (agreed with the client before either side was written;
   `payload_writer` is a flat stream with no padding, so the order is not to be "tidied"); tile coordinates are int16 moved as u16; `remaining_ms`
   is a display hint to size a hold stage (clamp, do not trust) and `caster_id` is presentation only (0 when the caster is gone - a field outlives
-  its caster). The appeared payload is 26 bytes and vanished 5 (the `protocol.cpp` comment still says 24).
+  its caster). The appeared payload is 26 bytes and vanished 5.
 
 ## 9. entity streaming
 

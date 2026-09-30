@@ -1,0 +1,26 @@
+{
+  "id": "HB-0209",
+  "summary": "wire-protocol.md sect. 8 still says the protocol.cpp ground_field comment reads 24 bytes (fixed to 26 in w3s2)",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "docs",
+    "protocol"
+  ],
+  "author": "server",
+  "created": "2026-09-30T19:08:55Z",
+  "updated": "2026-09-30T19:12:49Z",
+  "links": {
+    "commits": [],
+    "files": [
+      ".claude/design/decisions/wire-protocol.md"
+    ],
+    "tickets": [
+      "HB-0199",
+      "HB-0168"
+    ]
+  },
+  "body": "`.claude/design/decisions/wire-protocol.md` sect. 8 (line ~288) says the ground_field_appeared payload is 26 bytes and vanished 5 \"(the `protocol.cpp` comment still says 24)\". w3s2 (HB-0168) corrected that comment to 26 (`src/shared/net/protocol.cpp`, the `ground_field_appeared::serialize` header comment), so the parenthesis is now stale and can be dropped. Doc-only, one clause.\n\n## Done 2026-09-30 (PM)\n\nThe parenthetical is removed from wire-protocol.md sect. 8; the comment in protocol.cpp now says 26 appeared / 5 vanished (w3s2).\n"
+}

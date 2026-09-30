@@ -1,6 +1,6 @@
 # Moving the world server's database work off the game loop - design
 
-Status: P0-P5 BUILT 2026-09-29 (results under their phases); nothing left in this plan (retiring `database::select` rides on MySQL P5). User decisions in sect. 7. Follows the MySQL switch
+Status: P0-P5 BUILT 2026-09-29 (results under their phases); nothing left in this plan (`database::select` and `reference_sweep.cpp` are gone, MySQL P5/P6). User decisions in sect. 7. Follows the MySQL switch
 (`mysql_transition.md` P4); the user, on the P4 perf gate: "Then we should probably move it off of the game loop".
 
 Server agent, 2026-09-29. Design only: nothing in the tree was changed. Line numbers are from the working
@@ -517,8 +517,8 @@ no `cache_update` handler), so a char-select client sees the change at its next 
 rebuild whose earlier SELECT failed could push an empty blob. Verified live the same evening (test, 5/5).
 Row reader (C9) built (sql): `row_set` / `database::select_rows` beside the old `select`; the spells read 43.5 ->
 8.0 ms Debug, 3.6 -> 1.25 ms Release, single-row reads unchanged. All server/login callers moved (server,
-same night): resource hashes byte-identical, the world sweep ~110 -> ~35 ms Debug. `database::select` is left
-only for `reference_sweep.cpp`, and sql retires it when MySQL P5 deletes that file.
+same night): resource hashes byte-identical, the world sweep ~110 -> ~35 ms Debug. `database::select` was left
+only for `reference_sweep.cpp`, and sql retired it when MySQL P5 deleted that file (neither exists now).
 
 ---
 
@@ -549,4 +549,4 @@ User decisions (2026-09-29):
 the recheck on its own reader): per-batch 20/500 p50 44 / p99 68 ms; oldest-unit 20/100 p50 29 / p99 48 ms at
 ~1.5x the transactions; 0/100 p50 4 / p99 17 ms at ~10x. **Picked (user, 2026-09-29): oldest-unit 20 ms / cap
 100.** Remaining tail: MySQL-side COMMIT stalls of 50-190 ms, and no binlog fsync in the runs (R7).
-- Cache recheck (user, 2026-09-29): the recheck read gets its OWN reader connection, a third per world, so it never queues behind writes (every 160-240 ms max above was a 50-110 ms Debug recheck read on the FIFO worker). This widens C1's "two owned connections" to three; R6 (`max_connections`) notes the cost.
+- Cache recheck (user, 2026-09-29): the recheck read gets its OWN reader connection, a third per world, so it never queues behind writes (every 160-240 ms max above was a 50-110 ms Debug recheck read on the FIFO worker). This widens C1's "two owned connections" to three; R6 (`max_connections`) notes the cost. Why the reader may sit outside the write order: nothing in this process writes `hb_world` after boot (only the boot loaders and this reader touch it; grep 2026-09-30), and a read waits for nothing, so it has no linger. A runtime writer of `hb_world` would have to revisit that.

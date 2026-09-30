@@ -1,0 +1,22 @@
+{
+  "id": "HB-0210",
+  "summary": "306 code comments still name SQLite-era world.db / player.db / gamedata.db (MySQL schemas since 2026-09-29)",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "cleanup"
+  ],
+  "author": "pm",
+  "created": "2026-09-30T19:17:19Z",
+  "updated": "2026-09-30T19:17:19Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0168"
+    ]
+  },
+  "body": "Found by the w3s2 rationale filer, 2026-09-30, then measured by the PM.\n\nCode comments still name the SQLite-era database files (`world.db`, `player.db`, `gamedata.db`), but since the MySQL switch (2026-09-29) the databases are the `hb_world`, `hb_player` and `hb_gamedata` schemas. There are 306 hits across C++ sources: src/server 202, src/shared 65, src/client 30, src/loginserver 9, src/schema 0.\n\n126 of them have the form `world.db NNNN`, a legacy migration id. Those are a different case, because the 139 legacy `stage/server/db/<database>/NNNN_*.sql` files are frozen (versioning/database_versioning.md). Decide first whether a legacy-migration citation keeps the file name, or becomes `hb_world legacy NNNN`.\n\nExamples from the filer: src/server/map_service.h:40,69,126,131,134,137,140; world_runtime.h:464,503,541,546; loginserver/accounts.h:34; loginserver/app.h:35; server/sky_service.h:25,42.\n\n**Done when:** the citation form is decided, and a dry-run-reviewed script has rewritten the non-migration mentions per area (server/loginserver -> server agent, shared -> server/sql split, client -> client agent). Comments only.\n"
+}

@@ -3,13 +3,17 @@
 #include "shared/util/log.h"
 
 #include <exception>
+#include <string_view>
+#include <vector>
 
 int main(int argc, char** argv)
 {
 	hb::log::initialize("worldserver", hb::shared::component::server);
 	try
 	{
-		return hb::server::run(argc, argv);
+		// argv's char** stops at the C runtime boundary; run() takes views of it
+		const std::vector<std::string_view> arguments(argv, argv + argc);
+		return hb::server::run(arguments);
 	}
 	catch (const std::exception& error)
 	{

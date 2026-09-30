@@ -10,6 +10,7 @@
 
 #include "shared/db/database.h"
 #include "shared/game/damage.h"
+#include "shared/game/direction.h"
 #include "shared/game/item.h"
 #include "shared/game/player.h"
 #include "shared/game/relationship.h"
@@ -109,9 +110,8 @@ namespace hb::server
 		world_runtime(const world_runtime&) = delete;
 		world_runtime& operator=(const world_runtime&) = delete;
 
-		// Runs until run_seconds elapses (0 = run forever). Returns 0 on a clean exit, 1 if a
-		// listener could not be opened. `player` and `gamedata` are read by the boot steps before the loop and
-		// never after: every database call from the loop on is a persistence job.
+		// Runs until run_seconds elapses (0 = forever): 0 on a clean exit, 1 if a listener could not open. `player`
+		// and `gamedata` are read by the boot steps only; from the loop on, every database call is a persistence job.
 		[[nodiscard]] int run(hb::shared::db::database& player, hb::shared::db::database& gamedata,
 		                      double run_seconds);
 
@@ -236,6 +236,7 @@ namespace hb::server
 		// How far (Chebyshev tiles) a named target may have drifted and still pull the aim onto its new tile
 		// (spells.md 4.56) (see decisions/server-tuning.md).
 		static constexpr int spell_target_tolerance_tiles = 1;
+		static constexpr std::size_t plus_arm_count = 4; // a corridor step's 1999 plus: W, E, N, S
 
 		// --- spell diagnostics: tile/strike/field hashable keys ---
 		static constexpr int tile_key_shift = 16; // pack_tile_key: x in the high half, y in the low
@@ -257,6 +258,34 @@ namespace hb::server
 		// --- world-enter wire scaling ---
 		static constexpr double str_bonus_wire_scale = 1000.0; // str_damage_bonus_bp carries the fraction x1000
 		static constexpr int wire_u16_max = std::numeric_limits<std::uint16_t>::max(); // bound of a u16 wire field
+		// the milestones the boot logs the leveling curve at for review, before the last level below the cap
+		static constexpr std::array leveling_review_levels = {1, 5, 10, 20, 50, 100};
+		// every primary stat at its base: what the point reconcile subtracts to find the allocated points
+		static constexpr int stat_base_total =
+			static_cast<int>(hb::shared::net::character_stat_count) * hb::shared::net::character_stat_base;
+
+		// --- items ---
+		static constexpr auto equip_two_hand = static_cast<std::uint8_t>(hb::shared::game::equip_position::two_hand);
+		static constexpr auto equip_left_hand = static_cast<std::uint8_t>(hb::shared::game::equip_position::left_hand);
+		static constexpr auto equip_right_hand = static_cast<std::uint8_t>(hb::shared::game::equip_position::right_hand);
+		static constexpr auto trigger_on_use = static_cast<int>(hb::shared::game::effect_trigger::on_use);
+		static constexpr auto item_effect_none = static_cast<int>(hb::shared::game::item_effect::none);
+		static constexpr int unlimited_stack_cap = 1'000'000'000; // max_stack < 0 merges to this, clear of int overflow
+
+		// --- spawns, fields, chat and regen ---
+		static constexpr int default_spawn_facing = static_cast<int>(hb::shared::game::direction::south);
+		// Per-cell lifetime jitter of a field (1999, Game.cpp:25543), so a wall dies raggedly.
+		static constexpr int field_jitter_min_seconds = 1;
+		static constexpr int field_jitter_max_seconds = 4;
+		// jumble_chat_text draws from this with a tiny LCG (Numerical Recipes' 32-bit), not m_roll, so it stays pure.
+		static constexpr std::string_view jumble_alphabet = "abcdefghijklmnopqrstuvwxyz";
+		static constexpr std::uint32_t jumble_lcg_multiplier = 1664525U;
+		static constexpr std::uint32_t jumble_lcg_increment = 1013904223U;
+		static constexpr int jumble_lcg_high_bits_shift = 16; // an LCG's high bits are the good ones
+		// A regen weight ramps a stat from its base and level from 1, not across the stat range.
+		static constexpr int regen_stat_floor = hb::shared::net::character_stat_base;
+		static constexpr int regen_level_floor = 1;
+		static constexpr double regen_interval_floor_seconds = 0.5; // no regen tick ever comes sooner than this
 
 		// --- private helpers only this class's own methods call ---
 		[[nodiscard]] static double monotonic_seconds();
@@ -471,8 +500,7 @@ namespace hb::server
 			std::vector<aggression_mark> aggressors;
 
 			// --- spells (.claude/design/plans/spells.md) ---
-			// The book (player.db character_spells) as world.db spell ids: vanished spells' rows are deleted, unmet
-			// ones kept (4.14/4.17). Every id here resolves through spell_service::definition_of.
+			// The book as world.db spell ids (4.14/4.17: vanished spells' rows deleted, unmet ones kept).
 			std::vector<int> known_spells;
 			// A cast in flight, in two steps (spells.md 4.32): arm starts the wind-up, release aims and fires. The
 			// arm never expires (4.35); every way out is cancel_cast, the involuntary ones with cast_interrupted.
@@ -802,8 +830,7 @@ namespace hb::server
 		void resolve_pending_teleports(double now);
 
 		// --- persistence (write-behind since db_off_tick P3: the tick queues units and never waits) ---
-		// Queues an entered session's position, pools, identity, stats and worn durability as ONE atomic unit
-		// (disconnect, warp, brand, periodic save, shutdown). Returns the statements queued.
+		// Queues an entered session's whole saved state as ONE atomic unit; returns the statements queued.
 		std::size_t save_player(client_session& session);
 		// Queues an entered session's primary stats and unspent points alone (after a stat spend).
 		void persist_stats(const client_session& session);
@@ -825,8 +852,7 @@ namespace hb::server
 		// cannot number new rows and must not serve.
 		[[nodiscard]] bool seed_row_id_sequences(hb::shared::db::database& player, hb::shared::db::database& gamedata);
 
-		// --- the barriers (db_off_tick sect. 4.5): answer the login server only once every write queued before
-		// its question has landed ---
+		// --- the barriers (db_off_tick 4.5): answer login once every write queued before its question landed ---
 		// The live login link with this id, or nullptr once it closed.
 		[[nodiscard]] hb::shared::net::connection* find_peer(std::uint64_t link_id);
 		// Reads the whole character on the writer, in queue order, so a relog reads the rows its logout queued
@@ -1661,13 +1687,11 @@ namespace hb::server
 		// The whole-second ground windows (2026-09-16): dropped_at floors, both deadlines ceil, an exact second
 		// stays put, an unowned item has no protect deadline, and the load-time clamp.
 		[[nodiscard]] static bool self_test_ground_item_windows();
-		// Write-behind player units (db_off_tick P3): the id sequences, a shop buy's gold and items as one atomic
-		// unit that a refusal drops whole and a lost COMMIT replays once, the barrier verdict and its ordering, and
-		// a creature whose hp alone moved counted as dirty.
+		// Write-behind player units (db_off_tick P3): id sequences, a shop buy as one atomic unit (dropped whole,
+		// replayed once), the barrier verdict and order, and a creature dirty on hp alone.
 		[[nodiscard]] static bool self_test_player_write_units();
-		// The async preload (db_off_tick P4): a character read queued behind the character's writes sees them, a
-		// read queued ahead does not; another account's character reads nothing more; a failed read keeps nothing
-		// partial; the reservation carries the whole character to the claim.
+		// The async preload (db_off_tick P4): a read sees only the writes queued before it, a foreign or failed read
+		// keeps nothing, and the reservation carries the whole character to the claim.
 		[[nodiscard]] static bool self_test_async_preload();
 #endif
 
@@ -2069,10 +2093,8 @@ namespace hb::server
 
 		[[nodiscard]] std::size_t population() const;
 
-		// THE ONE WAY THE WORLD CACHE IS REFRESHED (db_off_tick P5): every owned resource rebuilt on the cache
-		// reader, and each one whose hash moved pushed to every client. The periodic sweep calls it; an on-demand
-		// "update everyone's cache" command would call it too. One sweep in flight: a call meanwhile runs one more
-		// after it lands. `reason` names the trigger in the log.
+		// THE ONE WAY THE WORLD CACHE IS REFRESHED (db_off_tick P5): rebuilt on the cache reader, each changed resource
+		// pushed to every client. One sweep in flight, a call meanwhile runs one more; `reason` names it in the log.
 		void refresh_cache(std::string_view reason);
 		// The sweep's completion, on the tick: swaps the set in and pushes what changed.
 		void apply_cache_sweep(hb::shared::net::cache_service::rebuilt_set rebuilt, const std::string& reason);
@@ -2114,8 +2136,7 @@ namespace hb::server
 		std::uint64_t m_next_link_id = 1; // login link ids (peer_session::link_id); 0 = none
 
 		// --- write-behind bookkeeping (db_off_tick P3) ---
-		// Every player unit and barrier takes the next serial; a character's last unit's serial is kept, so a
-		// barrier can tell whether anything of the character was queued behind it.
+		// Each player unit and barrier takes the next serial; a character's last one tells a barrier what queued after.
 		std::uint64_t m_write_serial = 0;
 		std::unordered_map<std::int64_t, std::uint64_t> m_character_last_write;
 		// Preload tickets waiting on their barrier; a preload_cancel removes one so its completion reserves nothing.

@@ -10,9 +10,8 @@
 namespace hb::server
 {
 
-	// THE PLAYER TABLES' STATEMENTS, as the tick queues them write-behind (.claude/design/plans/db_off_tick.md
-	// P3). Each builder names its table and key once, and every one is idempotent (sect. 4.6, risk R4): an
-	// insert carries its key as the replay check, an update writes absolute values, a remove is by key.
+	// THE PLAYER TABLES' STATEMENTS, queued write-behind (.claude/design/plans/db_off_tick.md P3). Each is
+	// idempotent (sect. 4.6): an insert carries its key as the replay check, an update is absolute, a remove by key.
 
 	// The tables, named once for the builders below and the boot seed of their id sequences.
 	inline constexpr std::string_view player_items_table = "player_items";

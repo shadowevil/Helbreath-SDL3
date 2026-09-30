@@ -13,16 +13,22 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace hb::server::login
 {
 
-	// Login server entry: config, databases, then the accept/tick loop.
-	int run(int argc, char** argv);
+	inline constexpr std::string_view login_config_file_name = "loginserver.json";
+	// The longest the loop sleeps with nothing to read, so timed work runs at least this often; a message from a
+	// client or the world ends the sleep early.
+	inline constexpr auto login_tick_interval = std::chrono::milliseconds(50);
+	inline constexpr int max_accepts_per_tick = 16;
+
+	// Login server entry: config, databases, then the accept/tick loop. `arguments` is argv, the exe first.
+	int run(const std::vector<std::string_view>& arguments);
 
 	// Given to every inter-server round trip before the login server answers a waiting client on its own.
-	constexpr double milliseconds_per_second = 1000.0;
 	constexpr auto interserver_reply_window = std::chrono::milliseconds(
 		static_cast<std::int64_t>(hb::shared::net::interserver_request_timeout_seconds * milliseconds_per_second));
 

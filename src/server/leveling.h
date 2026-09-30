@@ -8,6 +8,11 @@
 namespace hb::server
 {
 
+	// The range a hand-edited curve is clamped into, so a typo cannot flatten or explode the table.
+	inline constexpr double leveling_min_exponent = 0.1;
+	inline constexpr double leveling_max_exponent = 8.0;
+	inline constexpr double leveling_min_curve_factor = 0.01;
+
 	// Leveling (worldserver.json "experience"): bracket(L) = base * L^exponent * curve_factor; gained_factor scales
 	// kill rewards. `base` is a placeholder (working/reference/historical/docs/plans/leveling-and-experience.md).
 	struct leveling_config

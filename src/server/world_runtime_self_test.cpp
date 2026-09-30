@@ -4249,38 +4249,6 @@ namespace hb::server
 		using script = std::vector<scripted_persistence_backend::scripted_failure>;
 		hb::shared::util::self_test_checks check;
 
-		// A source over the store that counts its reads and fails one table, to see what a load asked for.
-		class probing_row_source final : public row_source
-		{
-		public:
-			probing_row_source(row_source& inner, std::string_view failing_table)
-				: m_inner(inner), m_failing_table(failing_table)
-			{
-			}
-
-			[[nodiscard]] std::optional<db::row_set> select(db::schema_kind schema, const std::string& table,
-			                                                const std::vector<std::string>& columns,
-			                                                const db::where& condition) override
-			{
-				++m_reads;
-				if (table == m_failing_table)
-				{
-					return std::nullopt;
-				}
-				return m_inner.select(schema, table, columns, condition);
-			}
-
-			[[nodiscard]] std::size_t reads() const
-			{
-				return m_reads;
-			}
-
-		private:
-			row_source& m_inner;
-			std::string m_failing_table;
-			std::size_t m_reads = 0;
-		};
-
 		constexpr std::int64_t account_id = 4;
 		constexpr std::int64_t stranger_account_id = 5;
 		constexpr std::int64_t character_id = 9;

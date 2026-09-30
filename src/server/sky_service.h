@@ -11,6 +11,8 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -52,10 +54,8 @@ namespace hb::server
 	public:
 		explicit sky_service(const sky_config& config);
 
-		// `references` maps a building (single door out) to its outdoor reference map; levels_of walks that
-		// chain so buildings inherit their town's weather. Each map's id is held from here on, so checkpoint_unit()
-		// writes sky_state by map_id with no lookup. `gamedata` is read (and a cold row written) here, at boot
-		// only.
+		// `references` maps a building to its outdoor reference map, so buildings inherit their town's weather; each
+		// map's id is held for checkpoint_unit(). Boot only: reads `gamedata` and writes any cold row.
 		void load(hb::shared::db::database& gamedata, const std::vector<map_identity>& maps,
 		          const std::unordered_map<std::string, std::string>& references = {});
 
@@ -109,10 +109,12 @@ namespace hb::server
 			bool dirty = false;
 		};
 
-		void step_level(level_state& level, const double* weights, std::size_t weight_count,
-		                const std::array<double, 2>* bands, double now_seconds, bool& moved);
-		[[nodiscard]] double roll_goal(const double* weights, std::size_t weight_count,
-		                               const std::array<double, 2>* bands);
+		// One goal-roll band's [low, high] range.
+		using goal_band = std::array<double, 2>;
+
+		void step_level(level_state& level, std::span<const double> weights, std::span<const goal_band> bands,
+		                double now_seconds, bool& moved);
+		[[nodiscard]] double roll_goal(std::span<const double> weights, std::span<const goal_band> bands);
 
 		// Rounds a phase duration onto the wire, clamping (loudly, once - this runs at construction) rather
 		// than letting a user-configured day_cycle_seconds wrap silently into a nonsense pace.
@@ -122,16 +124,20 @@ namespace hb::server
 		static constexpr double even_split_percent = 50.0; // the day/night split when both are configured zero
 		static constexpr int max_phase_steps_per_update = 8; // phase boundaries one update may cross after a stall
 		static constexpr double wire_level_max = 255.0; // a 0..1 level rides the wire as 0..255
+		// the u16 ceiling on a phase duration carried by world_clock (~18.2 hours per phase)
+		static constexpr double phase_seconds_wire_max = static_cast<double>(std::numeric_limits<std::uint16_t>::max());
+		static constexpr double goal_epsilon = 0.002; // a level counts as arrived at its goal within this (of 0..1)
+		static constexpr int max_reference_hops = 8;  // levels_of's cap on a building's reference chain; stops a cycle
 
 		// The goal-roll bands: a weighted pick chooses a band, then a uniform roll inside it. Ranges are
 		// fixed (the weights in worldserver.json are the tuning surface); they cover [0,1] contiguously.
-		static constexpr std::array<std::array<double, 2>, cloud_band_count> cloud_bands = {{
+		static constexpr std::array<goal_band, cloud_band_count> cloud_bands = {{
 			{0.00, 0.15}, // clear
 			{0.15, 0.45}, // light
 			{0.45, 0.75}, // cloudy
 			{0.75, 1.00}, // dense
 		}};
-		static constexpr std::array<std::array<double, 2>, weather_band_count> weather_bands = {{
+		static constexpr std::array<goal_band, weather_band_count> weather_bands = {{
 			{0.00, 0.15}, // none
 			{0.15, 0.40}, // drizzle
 			{0.40, 0.65}, // rainy

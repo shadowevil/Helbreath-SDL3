@@ -1559,7 +1559,7 @@ namespace hb::shared::net
 	}
 
 	// PERSISTENT GROUND FIELDS (.claude/design/plans/ground_fields.md 8): the byte order is the frozen contract,
-	// reader order matching writer order; 24 bytes appeared, 5 vanished.
+	// reader order matching writer order; 26 bytes appeared, 5 vanished.
 	message ground_field_appeared::serialize() const
 	{
 		payload_writer writer(id);

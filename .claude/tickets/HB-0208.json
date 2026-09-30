@@ -1,0 +1,27 @@
+{
+  "id": "HB-0208",
+  "summary": "Printable ASCII bounds (0x20..0x7E) declared three times: chat filter, chat log JSON, password check",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "cleanup",
+    "server"
+  ],
+  "author": "server",
+  "created": "2026-09-30T19:08:48Z",
+  "updated": "2026-09-30T19:08:48Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/server/world_runtime.h",
+      "src/server/chat_log.h",
+      "src/loginserver/accounts.h"
+    ],
+    "tickets": [
+      "HB-0168"
+    ]
+  },
+  "body": "The printable ASCII window (0x20 space .. 0x7E '~') is declared three times on the server side (measured 2026-09-30, w3s2):\n\n- `src/server/world_runtime.h` `chat_printable_min` / `chat_printable_max` (u8) - the chat line filter\n- `src/server/chat_log.h:136-137` `json_printable_min` / `json_printable_max` (u8) - the chat log's JSON escaper\n- `src/loginserver/accounts.h` `password_printable_min` / `password_printable_max` (char) - password validation; its old comment said it is \"the same two bounds the chat path states\"\n\nOne shared pair (e.g. in `shared/util`) with each site keeping its own name only if its meaning could diverge. No behaviour change.\n"
+}

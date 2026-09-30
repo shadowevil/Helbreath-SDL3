@@ -16,9 +16,8 @@
 namespace hb::server
 {
 
-	// WHAT THE PERSISTENCE WORKER DOES TO THE DATABASE, behind an interface so the self-test drives the queue,
-	// the batching and the failure policy with a scripted fake and no MySQL. Every call runs on the worker
-	// thread; the worker owns the policy, a backend only reports.
+	// What the persistence worker does to the database, behind an interface so the self-test scripts a fake with
+	// no MySQL. Every call runs on the worker thread; the worker owns the policy, a backend only reports.
 	class persistence_backend
 	{
 	public:
@@ -42,9 +41,8 @@ namespace hb::server
 		[[nodiscard]] virtual persistence_completion run_read(const read_work& work) = 0;
 	};
 
-	// The real backend: its own MySQL connection, opened on the worker thread and attached to the three
-	// schemas the main connection already ensured (hb_schema attach_ensured, db_off_tick C1). `name` tells the
-	// writer's connection from the reader's in the log ("database (cache reader)").
+	// The real backend: its own MySQL connection, opened on the worker thread and attached to the schemas the main
+	// connection ensured (db_off_tick C1). `name` tells the writer's connection from the reader's in the log.
 	class mysql_persistence_backend final : public persistence_backend
 	{
 	public:

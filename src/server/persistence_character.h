@@ -7,6 +7,7 @@
 #include "shared/db/schemas.h"
 #include "shared/util/claude_testing.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -18,9 +19,8 @@
 namespace hb::server
 {
 
-	// THE CHARACTER A PRELOAD HANDS THE WORLD ENTER (.claude/design/plans/db_off_tick.md P4). The preload job
-	// reads it on the writer, in queue order, and the reservation carries it to the claim, so the world enter
-	// reads nothing from the database. Every type here is a plain value (risk R5).
+	// THE CHARACTER A PRELOAD HANDS THE WORLD ENTER (.claude/design/plans/db_off_tick.md P4): read on the writer in
+	// queue order, so the enter reads nothing itself. Every type here is a plain value (risk R5).
 
 	// Where a character load reads from: the worker's connection, or the self-test's store.
 	class row_source
@@ -34,10 +34,8 @@ namespace hb::server
 			const hb::shared::db::where& condition) = 0;
 	};
 
-	// One row of a character read, its cells taken STRICTLY by column name: a column the set lacks throws
-	// std::out_of_range, a NULL or another type in a NOT NULL reader std::bad_variant_access - character data must
-	// fail loudly, where a tolerant zero would become a stat written straight back on the next save
-	// (shared/db/cell_readers.h). The load turns either into read_failed.
+	// One character row, cells taken STRICTLY by name: a missing column or a wrong type throws, since a tolerant zero
+	// would be saved straight back (shared/db/cell_readers.h). The load turns either into read_failed.
 	class strict_row
 	{
 	public:
@@ -162,9 +160,8 @@ namespace hb::server
 		double read_milliseconds = 0.0;
 	};
 
-	// Reads the whole character the world enter restores: the row, position, items, spell book and buy-back
-	// pool. Stops after the row when it is missing or another account's. Never throws: any failure, a malformed
-	// cell included, is read_failed.
+	// The whole character the world enter restores, stopping after a missing or foreign row. Never throws: any
+	// failure, a malformed cell included, is read_failed.
 	[[nodiscard]] stored_character load_stored_character(row_source& source, std::int64_t character_id,
 	                                                     std::int64_t account_id);
 
@@ -188,6 +185,38 @@ namespace hb::server
 		[[nodiscard]] static bool matches(const hb::shared::db::row& row, const hb::shared::db::where& condition);
 
 		std::map<table_key, std::vector<hb::shared::db::row>> m_tables;
+	};
+
+	// A source over another that counts its reads and fails one table, to see what a load asked for.
+	class probing_row_source final : public row_source
+	{
+	public:
+		probing_row_source(row_source& inner, std::string_view failing_table)
+			: m_inner(inner), m_failing_table(failing_table)
+		{
+		}
+
+		[[nodiscard]] std::optional<hb::shared::db::row_set> select(
+			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
+			const hb::shared::db::where& condition) override
+		{
+			++m_reads;
+			if (table == m_failing_table)
+			{
+				return std::nullopt;
+			}
+			return m_inner.select(schema, table, columns, condition);
+		}
+
+		[[nodiscard]] std::size_t reads() const
+		{
+			return m_reads;
+		}
+
+	private:
+		row_source& m_inner;
+		std::string m_failing_table;
+		std::size_t m_reads = 0;
 	};
 #endif
 

@@ -1135,6 +1135,9 @@ namespace hb::shared::net
 	// real content size (all localized text for a namespace is a few KB) while capping a malformed length.
 	inline constexpr std::size_t max_cache_blob_size = 1u << 20; // 1 MiB
 
+	// Every *_cache_row below links into the world server: widening one is a packet-contract change - append at the
+	// row's end, or rewrite and redeploy both exes together (.claude/design/decisions/wire-protocol.md sect. 3).
+
 	// The server-authored static resources the cache delivers. The u16 id is STABLE: structure resources in
 	// 1..9, per-locale localization slices in 10..19.
 	enum class cache_resource : std::uint16_t
@@ -1219,8 +1222,8 @@ namespace hb::shared::net
 		std::uint16_t line_width_tiles = 0;  // half-extent across the corridor (1 -> 3 wide)
 		std::uint16_t tick_count = 0;       // how many resolutions one cast produces (1 = the 1999 instant)
 		std::uint16_t tick_interval_ms = 0;
-		// the tooltip bands (spells.md 4.74): each rides as its authored inputs, in this order, and the client computes
-		// it for the viewer's stats with spell_magnitude.h (scaled_band / status_tick_range), as the server rolls.
+		// the tooltip bands ride as authored inputs, in this order; the client computes them for the viewer's stats with
+		// spell_magnitude.h, as the server rolls (.claude/design/decisions/wire-protocol.md sect. 4)
 		hb::shared::game::magnitude_band tooltip_magnitude;
 		std::uint16_t tooltip_status_ms = 0;
 		hb::shared::game::magnitude_band tooltip_status_tick;
@@ -1251,8 +1254,8 @@ namespace hb::shared::net
 		// spell stopped (0 none, 100 immune; inverted in world.db 0078, keyed on `elemental` from 0112)
 		std::int32_t defense_bonus = 0;
 		std::uint16_t magic_protection_pct = 0;
-		// the illusion flags ride the VIEWER, not the wire (spells.md 4.50 items 25-28): each mirrors a world.db
-		// status_effects column and fools only its own player; 0 = nobody is deceived
+		// the illusion flags ride the VIEWER, not the wire (.claude/design/decisions/wire-protocol.md sect. 5): each
+		// mirrors a world.db status_effects column and fools only its own player; 0 = nobody is deceived
 		std::uint8_t disguises_factions = 0; // 1 = every entity the carrier sees reads as the carrier's faction
 		std::uint8_t inverts_movement = 0;   // 1 = the carrier's own walk goal is mirrored through them
 		// Illusion is a strict superset of Confusion's faction lie (world.db 0106, spells.md 4.65): display-only, and
@@ -1686,8 +1689,8 @@ namespace hb::shared::net
 		item_broken = 7,      // equip/use rejected (or a worn piece just broke): 0 durability - repair it first
 		cannot_afford = 8,    // shop action rejected: not enough gold
 		not_sellable = 9,     // sell rejected: the item has no sale value (or is currency)
-		// spell cast refusals (spells.md 4.32), an extension of this enum. Anti-cheat refusals (a forged or unlearned
-		// spell id) are dropped silently and logged instead.
+		// spell cast refusals and the stat backstop (.claude/design/decisions/wire-protocol.md sect. 7). Anti-cheat
+		// refusals (a forged or unlearned spell id) are dropped silently and logged instead.
 		spell_not_known = 10,   // the character has not learned this spell
 		not_enough_mana = 11,   // mana_cost exceeds the current pool
 		spell_on_cooldown = 12, // this spell's cooldown has not elapsed

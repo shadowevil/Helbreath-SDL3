@@ -56,9 +56,8 @@ namespace hb::server
 		int dest_y = 0;
 	};
 
-	// Loads the active maps (world.db maps table, active = 1, each needing a compiled .map file) and answers
-	// spawn queries - the world server's authority for "is this a valid place to enter the world". It also
-	// holds the id <-> name catalog of EVERY maps row, active or not, which every map_id column resolves through.
+	// The active maps (each with a compiled .map file) and the authority on where a player may enter the world;
+	// also the id <-> name catalog of EVERY maps row, active or not, that each map_id column resolves through.
 	class map_service
 	{
 	public:
@@ -66,9 +65,8 @@ namespace hb::server
 		// map name in the files.
 		[[nodiscard]] bool load(const std::filesystem::path& maps_dir, hb::shared::db::database& world);
 
-		// The catalog, both directions, over every maps row (an inactive map still resolves, so a stored
-		// reference to one is refused later by resolve_spawn rather than lost here). nullopt / nullptr when the
-		// id or name is not in world.db.
+		// The catalog both ways; an inactive map still resolves, so resolve_spawn refuses a stored reference to it
+		// rather than losing it here. nullopt / nullptr when not in world.db.
 		[[nodiscard]] std::optional<std::int64_t> id_of(std::string_view map_name) const;
 		[[nodiscard]] const std::string* name_of(std::int64_t map_id) const;
 

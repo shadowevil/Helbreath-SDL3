@@ -14,6 +14,9 @@
 namespace hb::server
 {
 
+	// How far a regen weight map's shares may sum from 1.0 before the boot warns (evaluation clamps regardless).
+	inline constexpr double regen_weight_sum_epsilon = 0.001;
+
 	// The player's seven primary stats + level, mirroring the characters table columns
 	// (decisions/progression-and-stats.md on why Charisma was dropped for Spirit and Agility).
 	struct stat_block

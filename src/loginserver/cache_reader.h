@@ -18,9 +18,8 @@ namespace hb::server::login
 	// The reader's connection, as the log names it ("database (cache reader)").
 	inline constexpr std::string_view cache_reader_connection_name = "cache reader";
 
-	// THE LOGIN SERVER'S CACHE READER (db_off_tick P5): one thread with its own MySQL connection, opened on that
-	// thread and attached with hb_schema's attach_ensured, that rebuilds the char-select cache off the login
-	// loop. The loop hands it values and takes the finished set back; it never waits on a read.
+	// THE LOGIN SERVER'S CACHE READER (db_off_tick P5): its own thread and attached MySQL connection, rebuilding the
+	// char-select cache off the login loop, which hands it values, takes the set back and never waits.
 	class cache_reader
 	{
 	public:
@@ -34,8 +33,7 @@ namespace hb::server::login
 		[[nodiscard]] bool start();
 
 		// --- login loop only ---
-		// Asks for a whole-set sweep of what `cache` owns, copying its owned set and locales. One sweep runs
-		// at a time; a request while one runs is kept (the newest only) and runs after it.
+		// Sweeps what `cache` owns (its set and locales copied); one at a time, the newest request waiting its turn.
 		void request_sweep(const hb::shared::net::cache_service& cache);
 		// The newest finished sweep, once; nullopt while none has landed since the last take.
 		[[nodiscard]] std::optional<hb::shared::net::cache_service::rebuilt_set> take_result();

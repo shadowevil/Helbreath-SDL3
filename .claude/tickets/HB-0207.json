@@ -1,0 +1,27 @@
+{
+  "id": "HB-0207",
+  "summary": "milliseconds_per_second declared nine times (server, login, shared, client); consolidate in one shared header",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "cleanup",
+    "server"
+  ],
+  "author": "server",
+  "created": "2026-09-30T19:08:48Z",
+  "updated": "2026-09-30T19:08:48Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/server/world_runtime.h",
+      "src/loginserver/world_link.h",
+      "src/shared/net/cache_service.cpp"
+    ],
+    "tickets": [
+      "HB-0168"
+    ]
+  },
+  "body": "`milliseconds_per_second` (1000) is declared nine times across the tree (measured 2026-09-30, after w3s2 folded the login server's two copies into `world_link.h`):\n\n- server: `src/server/world_runtime.h:223` (private static), `src/loginserver/world_link.h` (namespace-scope, shared by the login app)\n- shared: `src/shared/net/cache_service.cpp:41` (file-scope, in a .cpp)\n- client: `font_cache.h:146`, `npc_dialogue_bar.h:160`, `resurrect_offer_dialog.h:59`, `status_icon_bar.h:123` (private statics), `status_overlays.cpp:70` (local), `spell_text.cpp:25` (local, `int`)\n\nThe same unit conversion has one meaning everywhere; a single `inline constexpr` in a shared header (`shared/util/unix_time.h` already owns the time units) would replace all of them. Cross-area: the client copies are the client agent's, the rest the server's. No behaviour change.\n"
+}

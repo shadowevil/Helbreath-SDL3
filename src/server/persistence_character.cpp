@@ -13,6 +13,7 @@
 namespace hb::server
 {
 
+	// load_stored_character's parsers and reads: it is a free function, so there is no class to hold them.
 	namespace
 	{
 		using hb::shared::db::row_set;

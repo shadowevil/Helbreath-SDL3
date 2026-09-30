@@ -37,11 +37,9 @@
 namespace hb::server
 {
 
-	// run()'s helpers: this file implements free functions only, and app.h exposes run() alone.
+	// run()'s helpers: free functions no other file calls, so app.h declares run() alone.
 	namespace
 	{
-
-		constexpr std::string_view config_file_name = "worldserver.json";
 
 		nlohmann::json default_config()
 		{
@@ -360,7 +358,7 @@ namespace hb::server
 
 	} // namespace
 
-	int run(int argc, char** argv)
+	int run(const std::vector<std::string_view>& arguments)
 	{
 		log::info("Helbreath World Server {}", hb::shared::version_string(hb::shared::component::server));
 		log::info("source state: {} ({})", hb::shared::commit_sha(),
@@ -374,9 +372,9 @@ namespace hb::server
 		// An OPERATOR flag (parsed in every build, not a test hook): honoured in DEV only, and hb_schema copies
 		// each schema before applying anything (schema/schema.h, destructive_policy).
 		bool allow_destructive_schema = false;
-		for (int i = 1; i < argc; ++i)
+		for (std::size_t i = 1; i < arguments.size(); ++i)
 		{
-			if (std::string_view(argv[i]) == "--allow-destructive-schema")
+			if (arguments[i] == "--allow-destructive-schema")
 			{
 				allow_destructive_schema = true;
 			}
@@ -386,26 +384,26 @@ namespace hb::server
 		double run_seconds = 0.0;
 		bool self_test = false;
 #ifdef DEF_CLAUDE_TESTING
-		for (int i = 1; i < argc; ++i)
+		for (std::size_t i = 1; i < arguments.size(); ++i)
 		{
-			const std::string arg = argv[i];
+			const std::string_view arg = arguments[i];
 			if (arg == "--self-test")
 			{
 				self_test = true;
 			}
-			else if (arg == "--run-seconds" && i + 1 < argc)
+			else if (arg == "--run-seconds" && i + 1 < arguments.size())
 			{
-				run_seconds = std::stod(argv[i + 1]);
+				run_seconds = std::stod(std::string(arguments[i + 1]));
 			}
 		}
 #else
 		static_cast<void>(self_test);
 #endif
 
-		const nlohmann::json config = hb::shared::config::load_or_create(config_file_name, default_config());
+		const nlohmann::json config = hb::shared::config::load_or_create(world_config_file_name, default_config());
 		const std::filesystem::path assets_dir = config.value("assets_dir", std::string("."));
 		const std::optional<hb::shared::db::database_config> database_settings =
-			hb::shared::config::load_database_config(config, config_file_name);
+			hb::shared::config::load_database_config(config, world_config_file_name);
 		if (!database_settings.has_value())
 		{
 			return 1;
@@ -512,9 +510,8 @@ namespace hb::server
 		// The write-behind worker (db_off_tick P2): its own connection, opened on its own thread once the main
 		// connection has ensured all three schemas. Declared before the runtime so it outlives it.
 		persistence_settings worker_settings{};
-		// The cache recheck's reader (db_off_tick sect. 7 "Cache recheck"): a third connection on its own thread,
-		// so a slow catalog read never holds a write back. It reads hb_world, which nothing in this process
-		// writes after boot, so it needs no place in the write order; a read waits for nothing, so no linger.
+		// The cache recheck's reader (db_off_tick sect. 7): its own connection and thread; hb_world is read-only
+		// after boot, so it needs no place in the write order, and no linger.
 		persistence_settings reader_settings{};
 		reader_settings.name = std::string(persistence_reader_name);
 		reader_settings.flush_linger = std::chrono::milliseconds::zero();

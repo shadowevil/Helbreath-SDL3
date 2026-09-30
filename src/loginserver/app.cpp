@@ -40,11 +40,9 @@ namespace hb::server::login
 
 	namespace unix_time = hb::shared::util;
 
-	// run()'s helpers: this file implements free functions only, and app.h exposes run() alone.
+	// run()'s helpers: free functions no other file calls, so app.h declares run() and its data types only.
 	namespace
 	{
-
-		constexpr std::string_view config_file_name = "loginserver.json";
 
 		nlohmann::json default_config()
 		{
@@ -574,9 +572,8 @@ namespace hb::server::login
 			             hb::shared::net::cache_recheck_interval_seconds);
 		}
 
-		// A finished sweep, on the loop: swapped in, and logged with what it cost. Nothing is pushed - the
-		// char-select screen does not handle cache_update, so a refresh reaches a client at its next
-		// cache_sync_request.
+		// A finished sweep, on the loop: swapped in and logged with its cost. Nothing is pushed - char select does not
+		// handle cache_update, so a client sees a refresh at its next cache_sync_request.
 		void apply_cache_sweep(hb::shared::net::cache_service& cache, hb::shared::net::cache_service::rebuilt_set rebuilt)
 		{
 			if (!rebuilt.trusted)
@@ -603,6 +600,14 @@ namespace hb::server::login
 			{
 				warn_if_cache_looks_unseeded(cache);
 			}
+		}
+
+		[[nodiscard]] hb::shared::net::account_create_response answer_account_create(
+			login_services& services, const hb::shared::net::account_create_request& request)
+		{
+			hb::shared::net::account_create_response response;
+			response.result = services.accounts.create(request);
+			return response;
 		}
 
 		void dispatch(std::uint64_t client_id, hb::shared::net::connection& client,
@@ -632,13 +637,9 @@ namespace hb::server::login
 				                            [&](const auto& request) { return services.cache.handle(request); });
 				break;
 			case message_id::account_create_request:
-				respond<account_create_request>(client, received, "account_create_request",
-				                                [&](const auto& request)
-				                                {
-					                                account_create_response response;
-					                                response.result = services.accounts.create(request);
-					                                return response;
-				                                });
+				respond<account_create_request>(
+					client, received, "account_create_request",
+					[&](const auto& request) { return answer_account_create(services, request); });
 				break;
 			case message_id::login_request:
 				respond<login_request>(client, received, "login_request",
@@ -657,12 +658,9 @@ namespace hb::server::login
 			case message_id::delete_character_request:
 				// ASYNCHRONOUS: nothing is answered here - service_delete_requests queues the verdict, so no other
 				// client waits behind this one (it used to wait 4.03 s - dev-changelog.md).
-				route_async_request<delete_character_request>(received, "delete_character_request",
-				                                              [&](const auto& request)
-				                                              {
-					                                              begin_delete_character(client_id, client, services, work,
-					                                                                     now, request);
-				                                              });
+				route_async_request<delete_character_request>(
+					received, "delete_character_request", [&](const auto& request)
+					{ begin_delete_character(client_id, client, services, work, now, request); });
 				break;
 			case message_id::enter_game_request:
 				// ASYNCHRONOUS, same reason and the same mechanism: service_enter_game_requests answers it.
@@ -678,7 +676,7 @@ namespace hb::server::login
 
 	} // namespace
 
-	int run(int argc, char** argv)
+	int run(const std::vector<std::string_view>& arguments)
 	{
 		log::info("Helbreath Login Server {}", hb::shared::version_string(hb::shared::component::server));
 		log::info("source state: {} ({})", hb::shared::commit_sha(),
@@ -692,9 +690,9 @@ namespace hb::server::login
 		// An OPERATOR flag (parsed in every build, not a test hook): honoured in DEV only, for the player schema
 		// this server ensures; hb_schema copies the schema before applying anything (schema/schema.h).
 		bool allow_destructive_schema = false;
-		for (int i = 1; i < argc; ++i)
+		for (std::size_t i = 1; i < arguments.size(); ++i)
 		{
-			if (std::string_view(argv[i]) == "--allow-destructive-schema")
+			if (arguments[i] == "--allow-destructive-schema")
 			{
 				allow_destructive_schema = true;
 			}
@@ -703,11 +701,11 @@ namespace hb::server::login
 		// "--run-seconds <n>": exit after n seconds (agent/test automation)
 		double run_seconds = 0.0;
 #ifdef DEF_CLAUDE_TESTING
-		for (int i = 1; i < argc - 1; ++i)
+		for (std::size_t i = 1; i + 1 < arguments.size(); ++i)
 		{
-			if (std::string(argv[i]) == "--run-seconds")
+			if (arguments[i] == "--run-seconds")
 			{
-				run_seconds = std::stod(argv[i + 1]);
+				run_seconds = std::stod(std::string(arguments[i + 1]));
 			}
 		}
 #endif
@@ -736,12 +734,12 @@ namespace hb::server::login
 		}
 #endif
 
-		const nlohmann::json config = hb::shared::config::load_or_create(config_file_name, default_config());
+		const nlohmann::json config = hb::shared::config::load_or_create(login_config_file_name, default_config());
 		const auto pepper = config.at("password_pepper").get<std::string>();
 		const auto max_connections = config.at("max_connections").get<std::size_t>();
 		const std::filesystem::path assets_dir = config.value("assets_dir", std::string("."));
 		const std::optional<hb::shared::db::database_config> database_settings =
-			hb::shared::config::load_database_config(config, config_file_name);
+			hb::shared::config::load_database_config(config, login_config_file_name);
 		if (!database_settings.has_value())
 		{
 			return 1;
@@ -817,11 +815,6 @@ namespace hb::server::login
 
 		login_services services{accounts, world, login_cache, world_address, world_game_port};
 		login_world_work world_work;
-
-		// The longest the loop sleeps with nothing to read: timed work (deadlines, timeouts, the cache sweep, the
-		// world link's retries) runs at least this often. A message from a client or the world ends the sleep early.
-		constexpr auto tick_interval = std::chrono::milliseconds(50);
-		constexpr int max_accepts_per_tick = 16;
 
 		std::vector<login_client_session> clients;
 		std::vector<hb::shared::net::message> received;
@@ -950,7 +943,7 @@ namespace hb::server::login
 			{
 				client.conn.watch(waiting);
 			}
-			const auto time_left = tick_start + tick_interval - std::chrono::steady_clock::now();
+			const auto time_left = tick_start + login_tick_interval - std::chrono::steady_clock::now();
 			static_cast<void>(waiting.wait(std::chrono::ceil<std::chrono::milliseconds>(time_left)));
 		}
 

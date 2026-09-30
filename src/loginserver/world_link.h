@@ -16,6 +16,8 @@
 namespace hb::server::login
 {
 
+	inline constexpr double milliseconds_per_second = 1000.0;
+
 	// Outstanding inter-server requests and replies, keyed by what the wire echoes back. Socket-free so the self-test
 	// drives every race; accept_reply needs a registered key and take() is single-use, so stale replies miss.
 	template <typename key_type, typename value_type>
@@ -115,9 +117,8 @@ namespace hb::server::login
 		std::vector<std::pair<key_type, value_type>> m_replies;
 	};
 
-	// The login server's link to the world server's internal channel. Asynchronous (it once stalled the login loop
-	// 4.03s behind one character delete, dev-changelog.md): poll() advances the connect and routes replies.
-	// Every new link opens with interserver_hello; the world must agree on the hb_schema hash (P4).
+	// The login server's asynchronous link to the world's internal channel: poll() advances the connect and routes
+	// replies, and each link opens with interserver_hello, agreeing the hb_schema hash (P4).
 	class world_link
 	{
 	public:
@@ -183,6 +184,8 @@ namespace hb::server::login
 		static constexpr double reconnect_interval_seconds = 2.0;
 		// The world answers the hello within the window a whole request gets, or the link is dropped.
 		static constexpr double hello_answer_timeout_seconds = hb::shared::net::interserver_request_timeout_seconds;
+		// A handshake not complete within a whole request's window is not one the request can wait for.
+		static constexpr double connect_settle_timeout_seconds = hb::shared::net::interserver_request_timeout_seconds;
 
 		std::string m_host;
 		std::uint16_t m_port = 0;

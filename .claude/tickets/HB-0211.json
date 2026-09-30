@@ -1,0 +1,20 @@
+{
+  "id": "HB-0211",
+  "summary": "Upgrade the ticket system to 1.1.0 (config-driven, in_review status)",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "docs"
+  ],
+  "author": "pm",
+  "created": "2026-09-30T19:21:01Z",
+  "updated": "2026-09-30T19:21:01Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "Ticket Master released ticket system 1.1.0 (tag tickets-v1.1.0) on 2026-09-30. It is config-driven and drop-in, adds the `in_review` status, and ships our B1, B8 and B11. Per tickets.md sect. 5a, we move to a new version when Ticket Master announces one.\n\nSteps are in C:/Users/ShadowEvil/source/master-ticket-site/ticket-system/docs/UPGRADING.md sect. 4; the changelog is CHANGELOG.md [1.1.0]. In short:\n1. Export 1.1.0 to scratch.\n2. Back up the tool folder, config.json, the schema, tickets.md and SKILL.md. Note the viewer <title> and the /api/health \"service\".\n3. Stop the 1.0.0 viewer before copying anything.\n4. Pin config.json to `{\"id_prefix\": \"HB-\", \"first_ticket_number\": 100, \"store_name\": \"Helbreath\", \"short_name\": \"HB Tickets\", \"viewer_port\": 18480, \"theme_key\": \"hb-tickets-theme\", \"server_version\": \"hb-tickets\"}`.\n5. Replace src/tools/tickets/ whole (lib/ included), then validate.\n6. Delete external/marked/ and external/dompurify/, with their rows and the note under them in external/readme.md. Deletes go by literal absolute file path.\n7. Run make_icons.py.\n8. Add in_review to the schema status enum.\n9. Merge the tickets.md rule changes (sect. 1, 4, 5a, 6).\n10. Take the 1.1.0 SKILL.md whole, fill in its Settings rows (version 1.1.0 and the new rows), and install it only after a read-only review.\n11. Verify: title and health service unchanged, validate passes, and `release.py identify` shows 1.1.0 with the skill settings-only.\n12. Commit, then tell Ticket Master.\n\nScheduled after coding-standards wave 3 (HB-0168) is committed, so the viewer restart and the skill review do not land mid-wave.\n"
+}

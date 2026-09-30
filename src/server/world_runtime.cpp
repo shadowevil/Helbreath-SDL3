@@ -151,7 +151,8 @@ namespace hb::server
 		m_levels.build(m_leveling);
 		hb::log::info("leveling: cap {}, curve base {:.1f} L^{:.2f} x{:.2f}, gained x{:.2f}", m_leveling.max_level,
 		              m_leveling.base, m_leveling.exponent, m_leveling.curve_factor, m_leveling.gained_factor);
-		const std::array curve_review_levels = {1, 5, 10, 20, 50, 100, m_leveling.max_level - 1};
+		std::vector<int> curve_review_levels(leveling_review_levels.begin(), leveling_review_levels.end());
+		curve_review_levels.push_back(m_leveling.max_level - 1);
 		for (const int level : curve_review_levels)
 		{
 			if (level >= 1 && level < m_leveling.max_level)
@@ -720,9 +721,7 @@ namespace hb::server
 
 		// Reconcile the point economy so base + allocated + unspent == earned; an over-allocated character keeps
 		// its stats with the pool clamped to 0 (no forced respec).
-		constexpr int base_total = static_cast<int>(hb::shared::net::character_stat_count) *
-		                           hb::shared::net::character_stat_base;
-		const int allocated = total_stats - base_total;
+		const int allocated = total_stats - stat_base_total;
 		const int earned = hb::shared::net::character_creation_points +
 		                   m_leveling.points_per_level * std::max(0, stats.level - 1);
 		const int reconciled_unspent = std::max(0, earned - allocated);
@@ -1924,8 +1923,8 @@ namespace hb::server
 	{
 		// Resolve the destination via spawn validation (-1 -> the map's initial point, facing south); an invalid
 		// one aborts. Returns whether the warp landed.
-		constexpr int default_facing = static_cast<int>(hb::shared::game::direction::south);
-		const auto spawn = m_maps.resolve_spawn(teleport.dest_map, teleport.dest_x, teleport.dest_y, default_facing);
+		const auto spawn =
+			m_maps.resolve_spawn(teleport.dest_map, teleport.dest_x, teleport.dest_y, default_spawn_facing);
 		if (!spawn)
 		{
 			log::warning("teleport aborted: '{}' -> {} ({},{}) is not a valid destination", session.name,
@@ -2080,9 +2079,8 @@ namespace hb::server
 		if (session.dead)
 		{
 			save_hp = session.max_hp;
-			constexpr int default_facing = static_cast<int>(hb::shared::game::direction::south);
 			const map_teleport home = revive_destination(session);
-			if (const auto spawn = m_maps.resolve_spawn(home.dest_map, home.dest_x, home.dest_y, default_facing))
+			if (const auto spawn = m_maps.resolve_spawn(home.dest_map, home.dest_x, home.dest_y, default_spawn_facing))
 			{
 				save_map = home.dest_map;
 				save_x = spawn->x;
@@ -2455,10 +2453,6 @@ namespace hb::server
 			return; // a dead player cannot change equipment - only revive
 		}
 		namespace game = hb::shared::game;
-		constexpr auto pos_two_hand = static_cast<std::uint8_t>(game::equip_position::two_hand);
-		constexpr auto pos_left_hand = static_cast<std::uint8_t>(game::equip_position::left_hand);
-		constexpr auto pos_right_hand = static_cast<std::uint8_t>(game::equip_position::right_hand);
-
 		// the worn SLOT is definitional (no longer on the slimmed inventory_item); resolve it from the item def
 		const auto equip_slot_of = [&](const hb::shared::net::inventory_item& item) -> std::uint8_t
 		{
@@ -2523,10 +2517,10 @@ namespace hb::server
 			}
 			const std::uint8_t occupied = equip_slot_of(item);
 			const bool same_slot = occupied == slot;
-			const bool two_hand_clash = (slot == pos_two_hand &&
-			                             (occupied == pos_left_hand || occupied == pos_right_hand)) ||
-			                            ((slot == pos_left_hand || slot == pos_right_hand) &&
-			                             occupied == pos_two_hand);
+			const bool two_hand_clash = (slot == equip_two_hand &&
+			                             (occupied == equip_left_hand || occupied == equip_right_hand)) ||
+			                            ((slot == equip_left_hand || slot == equip_right_hand) &&
+			                             occupied == equip_two_hand);
 			if (same_slot || two_hand_clash)
 			{
 				return_to_bag(item);
@@ -2571,14 +2565,10 @@ namespace hb::server
 	void world_runtime::handle_use_item(client_session& session, const hb::shared::net::use_item_request& request,
 	                                    double now)
 	{
-		namespace game = hb::shared::game;
 		if (session.dead)
 		{
 			return; // a dead player cannot drink/use items - only revive
 		}
-		constexpr auto on_use = static_cast<int>(game::effect_trigger::on_use);
-		constexpr auto no_effect = static_cast<int>(game::item_effect::none);
-
 		const auto found = find_inventory_item(session, request.guid);
 		if (found == session.inventory.end())
 		{
@@ -2587,7 +2577,7 @@ namespace hb::server
 			return;
 		}
 		const item_definition* def = m_items.definition_of(static_cast<int>(found->item_id));
-		if (def == nullptr || def->effect_type != on_use || def->effect_id == no_effect)
+		if (def == nullptr || def->effect_type != trigger_on_use || def->effect_id == item_effect_none)
 		{
 			// not a usable item (no on_use effect): the client should not have offered "use". Ignore silently.
 			return;
@@ -2671,9 +2661,8 @@ namespace hb::server
 	void world_runtime::consume_item_usage(client_session& session, hb::shared::net::inventory_item& item,
 	                                       const item_definition& def, unix_time::unix_seconds now)
 	{
-		// Count this activation against max_usage (<= 0 spends the unit every use), from the session's count
-		// (db_off_tick 3c: no read on the tick). usage_count is not carried through drop/pickup yet - harmless
-		// while every consumable is max_usage 1.
+		// Count this use against max_usage (<= 0 spends the unit each use) from the session, no read on the tick
+		// (db_off_tick 3c); the count does not survive drop/pickup yet, harmless while consumables are max_usage 1.
 		const std::uint64_t guid = item.guid; // copied first: the erase below invalidates `item`
 		const int usage_count = session.item_usage_counts[guid] + 1;
 		const bool unit_spent = def.max_usage <= 0 || usage_count >= def.max_usage;
@@ -3225,7 +3214,6 @@ namespace hb::server
 		// The merges into existing stacks, the leftover minted with a server-numbered guid, and the ground row's
 		// removal are one unit: a crash either moved the item into the bag or left it on the ground.
 		write_unit unit = atomic_unit(unit_pickup);
-		constexpr int unlimited_stack_cap = 1'000'000'000; // keeps the int arithmetic clear of overflow
 		int remaining = static_cast<int>(top->quantity);
 		if (def->max_stack != 1)
 		{
@@ -6096,10 +6084,9 @@ namespace hb::server
 			for (int arm = splash + 1; arm <= half_width; ++arm)
 			{
 				// The 1999 plus's arms in their pinned order (W, E, N, S); never direct, being off the walked line.
-				const std::array<hb::shared::game::tile_coord, 4> arm_tiles = {{{walked_x - arm, walked_y},
-				                                                                {walked_x + arm, walked_y},
-				                                                                {walked_x, walked_y - arm},
-				                                                                {walked_x, walked_y + arm}}};
+				const std::array<hb::shared::game::tile_coord, plus_arm_count> arm_tiles = {
+					{{walked_x - arm, walked_y}, {walked_x + arm, walked_y}, {walked_x, walked_y - arm},
+					 {walked_x, walked_y + arm}}};
 				for (const hb::shared::game::tile_coord& arm_tile : arm_tiles)
 				{
 					tiles.push_back(arm_tile);
@@ -8234,9 +8221,6 @@ namespace hb::server
 		const double cell_tick_interval = std::max(0.0, field.tick_interval);
 		m_ground_fields.push_back(std::move(field));
 
-		// Per-cell lifetime jitter of 1-4 s (1999, Game.cpp:25543), so a wall dies raggedly.
-		constexpr int field_jitter_min_seconds = 1;
-		constexpr int field_jitter_max_seconds = 4;
 		for (const game::tile_coord& tile : keep)
 		{
 			ground_field_cell cell;
@@ -10280,8 +10264,6 @@ namespace hb::server
 			return 0;
 		}
 		const std::int64_t now = unix_time::to_db(stamp); // row stamp, whole Unix seconds
-		// the same sane merge ceiling the pickup path uses for "unlimited" (max_stack < 0) items like gold
-		constexpr int unlimited_stack_cap = 1'000'000'000;
 		int remaining = quantity;
 
 		// top up existing bag stacks first (stackable definitions only), exactly like a pickup merge
@@ -10554,11 +10536,6 @@ namespace hb::server
 	std::string world_runtime::jumble_chat_text(std::string_view text, std::uint32_t seed)
 	{
 		// Not a tunable (hard rule 10): the duration and the jumbles_chat flag are the data; the alphabet is ASCII.
-		constexpr std::string_view alphabet = "abcdefghijklmnopqrstuvwxyz";
-		// A tiny LCG (Numerical Recipes' 32-bit), not m_roll, so this stays pure and a self-test can pin it.
-		constexpr std::uint32_t lcg_multiplier = 1664525U;
-		constexpr std::uint32_t lcg_increment = 1013904223U;
-		constexpr int lcg_high_bits_shift = 16; // an LCG's high bits are the good ones
 		std::string out;
 		out.reserve(text.size());
 		std::uint32_t state = seed;
@@ -10569,9 +10546,9 @@ namespace hb::server
 				out.push_back(c); // word boundaries survive - see the header note on why
 				continue;
 			}
-			state = state * lcg_multiplier + lcg_increment;
+			state = state * jumble_lcg_multiplier + jumble_lcg_increment;
 			// the low bit alternates every step and would draw every other letter from half the alphabet
-			out.push_back(alphabet[(state >> lcg_high_bits_shift) % alphabet.size()]);
+			out.push_back(jumble_alphabet[(state >> jumble_lcg_high_bits_shift) % jumble_alphabet.size()]);
 		}
 		return out;
 	}
@@ -10790,8 +10767,7 @@ namespace hb::server
 		}
 
 		// --- top each active spawn up to its limit with fresh rolls, persisted as ONE unit on the worker ---
-		// The rows land after the world already serves (db_off_tick 4.8); a crash before they do only means the
-		// next boot rolls those creatures fresh.
+		// The rows land after the world serves (db_off_tick 4.8); a crash first only means fresh rolls next boot.
 		write_unit fresh_rows;
 		fresh_rows.label = std::string(unit_boot_population);
 		fresh_rows.report = true;
@@ -11563,9 +11539,7 @@ namespace hb::server
 	double world_runtime::regen_weight_fraction(const regen_weights& weights, const stat_block& stats,
 	                                            int stat_cap_per, int max_level)
 	{
-		constexpr int stat_floor = hb::shared::net::character_stat_base;
 		// Level ramps 1..max_level, not across the stat range, which would leave level's share nearly unused.
-		constexpr int level_floor = 1;
 		double fraction = 0.0;
 		for (const auto& [term, share] : weights.terms)
 		{
@@ -11576,7 +11550,7 @@ namespace hb::server
 			}
 			// level is the one term that ramps between its own ends (see above)
 			const bool is_level = term == "level";
-			fraction += share * ramp_fraction(*value, is_level ? level_floor : stat_floor,
+			fraction += share * ramp_fraction(*value, is_level ? regen_level_floor : regen_stat_floor,
 			                                  is_level ? max_level : stat_cap_per);
 		}
 		// The shares should sum to 1.0 (parse warns); clamped anyway, since an unguarded cap is not a cap.
@@ -11596,7 +11570,6 @@ namespace hb::server
 		const double interval_frac =
 			regen_weight_fraction(cfg.interval, stats, m_combat.stat_cap_per, m_leveling.max_level);
 		// Roll a base wait in [interval_min, interval_max], then shorten it by the interval weights.
-		constexpr double regen_interval_floor_seconds = 0.5; // no regen tick ever comes sooner than this
 		const auto roll_interval = [&]() -> double
 		{
 			const double cut = std::min(regen_interval_cut_limit, cfg.interval_cut_max * interval_frac);
@@ -11683,10 +11656,8 @@ namespace hb::server
 			m_cache_sweep_follow_up = std::string(reason); // at most one waits: a stalled reader gathers no pile
 			return;
 		}
-		// The whole owned set, read and hashed on the reader thread, never on the tick (50-110 ms of Debug row
-		// materialising, db_off_tick 1.4) or the writer (sect. 7). hb_world is never written by this process after
-		// boot, so the sweep needs no place in the write order. The job copies values only; `this` is only copied
-		// into the completion, which runs on the tick (R5).
+		// The owned set is read and hashed on the reader thread, never the tick (db_off_tick 1.4) or the writer
+		// (sect. 7): hb_world is read-only after boot. The job copies values; the completion runs on the tick (R5).
 		m_cache_sweep_in_flight = true;
 		m_cache_reader.enqueue(read_job{
 			std::string(job_cache_recheck),

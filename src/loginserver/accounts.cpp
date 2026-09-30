@@ -1,5 +1,6 @@
 #include "accounts.h"
 
+#include "shared/game/item.h"
 #include "shared/game/spawn.h"
 #include "shared/util/log.h"
 #include "shared/util/password.h"
@@ -35,10 +36,6 @@ namespace hb::server::login
 		{
 			return false;
 		}
-		// The printable ASCII window a password may be written in, byte for byte - the same reading (and
-		// the same two bounds) the chat path states in world_runtime.cpp.
-		constexpr char password_printable_min = 32;  // space
-		constexpr char password_printable_max = 126; // '~'
 		return std::all_of(password.begin(), password.end(),
 		                   [](char character)
 		                   { return character >= password_printable_min && character <= password_printable_max; });
@@ -161,9 +158,6 @@ namespace hb::server::login
 
 	std::vector<hb::shared::net::character_summary> account_service::characters_of(std::int64_t account_id)
 	{
-		// location=1 == item_location::equipped (src/shared/game/item.h); kept as a local constant so the
-		// account layer needn't pull in the game enum.
-		constexpr std::int64_t location_equipped = 1;
 		std::vector<hb::shared::net::character_summary> characters;
 		const hb::shared::db::row_set rows = m_player_db.select_rows(
 			"characters", {"id", "name", "sex", "skin", "hair_style", "hair_color", "underwear_color", "level"},
@@ -205,7 +199,9 @@ namespace hb::server::login
 
 			// Dressed-doll gear: player_items (equipped) gives item ids, world items resolves each to a display_id.
 			const hb::shared::db::row_set equipped = m_player_db.select_rows(
-				"player_items", {"item_id"}, {{"character_id", char_id}, {"location", location_equipped}},
+				"player_items", {"item_id"},
+				{{"character_id", char_id},
+				 {"location", static_cast<std::int64_t>(hb::shared::game::item_location::equipped)}},
 				static_cast<int>(hb::shared::net::max_worn_items));
 			for (const hb::shared::db::row_set::row_view eq : equipped)
 			{
@@ -477,10 +473,8 @@ namespace hb::server::login
 	{
 		using result = hb::shared::net::delete_character_result;
 
-		// ONE transaction across player and gamedata (a guard is per connection). The ground items go first: their
-		// owner key to characters is NO ACTION and the row rule wants owner and window cleared together. The delete
-		// then cascades position, items, spells and buy-backs. Matched on (id, account_id), so a character id alone
-		// can never delete another account's row.
+		// ONE transaction across player and gamedata; ground items first (a NO ACTION owner key), then the delete
+		// cascades the rest. Matched on (id, account_id), so an id alone never deletes another account's row.
 		result verdict = result::server_error;
 		std::int64_t freed = 0;
 		{

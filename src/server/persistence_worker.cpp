@@ -17,26 +17,18 @@
 namespace hb::server
 {
 
-	namespace
-	{
-
-		constexpr std::string_view anchor_worker_wake = "worker_wake";
-		constexpr std::string_view anchor_oldest_unit = "oldest_unit";
-
-	} // namespace
-
 	std::string_view linger_anchor_name(linger_anchor anchor)
 	{
-		return anchor == linger_anchor::oldest_unit ? anchor_oldest_unit : anchor_worker_wake;
+		return anchor == linger_anchor::oldest_unit ? linger_anchor_oldest_unit_name : linger_anchor_worker_wake_name;
 	}
 
 	std::optional<linger_anchor> linger_anchor_from_name(std::string_view name)
 	{
-		if (name == anchor_worker_wake)
+		if (name == linger_anchor_worker_wake_name)
 		{
 			return linger_anchor::worker_wake;
 		}
-		if (name == anchor_oldest_unit)
+		if (name == linger_anchor_oldest_unit_name)
 		{
 			return linger_anchor::oldest_unit;
 		}

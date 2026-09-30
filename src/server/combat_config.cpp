@@ -66,9 +66,7 @@ namespace hb::server
 		[[nodiscard]] regen_weights read_regen_weights(const nlohmann::json& obj, const regen_weights& fallback,
 		                                               std::string_view pool, std::string_view axis)
 		{
-			// Shares are meant to sum to 1.0 (percentages of a cap); evaluation clamps regardless, but a bad sum is
-			// warned about once at boot rather than silently changing what the field means.
-			constexpr double regen_weight_sum_epsilon = 0.001;
+			// A bad sum is warned about once at boot rather than silently changing what the field means.
 			regen_weights weights;
 			weights.terms = read_terms(obj, fallback.terms);
 			double sum = 0.0;

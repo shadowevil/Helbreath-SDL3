@@ -13,10 +13,8 @@
 namespace hb::server
 {
 
-	// A row_set's columns by name, worked out ONCE per table, for the boot loaders that read a SELECT * (their
-	// content is tolerant: a column the set lacks reads as the type's zero, and has() tells the loader so). A cell
-	// read is one hash of a short name and an index - no map per row (db_off_tick C9) - so a loader reads as it
-	// did with hb::shared::db::cell_int(row, "name"), with the table's own `columns` in front of the row.
+	// A row_set's columns by name, resolved ONCE per table for the tolerant SELECT * boot loaders (a missing column
+	// reads as zero; has() says so). A cell read is one short-name hash, no map per row (db_off_tick C9).
 	class named_columns
 	{
 	public:

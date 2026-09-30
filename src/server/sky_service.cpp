@@ -23,8 +23,6 @@ namespace hb::server
 
 	std::uint16_t sky_service::to_wire_phase_seconds(double seconds, std::string_view phase)
 	{
-		// the u16 ceiling on a phase duration carried by world_clock (~18.2 hours per phase)
-		constexpr double phase_seconds_wire_max = static_cast<double>(std::numeric_limits<std::uint16_t>::max());
 		const double rounded = std::round(std::max(0.0, seconds));
 		if (rounded > phase_seconds_wire_max)
 		{
@@ -179,9 +177,8 @@ namespace hb::server
 			}
 			else
 			{
-				sky.clouds.goal = roll_goal(m_config.cloud_weights.data(), cloud_band_count, cloud_bands.data());
-				sky.weather.goal =
-					roll_goal(m_config.weather_weights.data(), weather_band_count, weather_bands.data());
+				sky.clouds.goal = roll_goal(m_config.cloud_weights, cloud_bands);
+				sky.weather.goal = roll_goal(m_config.weather_weights, weather_bands);
 				static_cast<void>(gamedata.insert("sky_state", {{"map_id", map.id},
 				                                                {"clouds", sky.clouds.value},
 				                                                {"weather", sky.weather.value},
@@ -250,10 +247,8 @@ namespace hb::server
 		for (auto& [name, sky] : m_maps)
 		{
 			bool moved = false;
-			step_level(sky.clouds, m_config.cloud_weights.data(), cloud_band_count, cloud_bands.data(), now_seconds,
-			           moved);
-			step_level(sky.weather, m_config.weather_weights.data(), weather_band_count, weather_bands.data(),
-			           now_seconds, moved);
+			step_level(sky.clouds, m_config.cloud_weights, cloud_bands, now_seconds, moved);
+			step_level(sky.weather, m_config.weather_weights, weather_bands, now_seconds, moved);
 			if (moved)
 			{
 				sky.dirty = true;
@@ -261,11 +256,9 @@ namespace hb::server
 		}
 	}
 
-	void sky_service::step_level(level_state& level, const double* weights, std::size_t weight_count,
-	                             const std::array<double, 2>* bands, double now_seconds, bool& moved)
+	void sky_service::step_level(level_state& level, std::span<const double> weights, std::span<const goal_band> bands,
+	                             double now_seconds, bool& moved)
 	{
-		// a level counts as arrived at its goal within this much (of the 0..1 range)
-		constexpr double goal_epsilon = 0.002;
 		if (std::abs(level.value - level.goal) <= goal_epsilon)
 		{
 			// arrived: rest here for the rolled dwell, then pick the next front
@@ -277,7 +270,7 @@ namespace hb::server
 			}
 			if (now_seconds >= level.dwell_until_seconds)
 			{
-				level.goal = roll_goal(weights, weight_count, bands);
+				level.goal = roll_goal(weights, bands);
 				level.dwell_until_seconds = 0.0;
 			}
 			return;
@@ -291,13 +284,13 @@ namespace hb::server
 		moved = true;
 	}
 
-	double sky_service::roll_goal(const double* weights, std::size_t weight_count,
-	                              const std::array<double, 2>* bands)
+	double sky_service::roll_goal(std::span<const double> weights, std::span<const goal_band> bands)
 	{
+		const std::size_t weight_count = weights.size();
 		double total = 0.0;
-		for (std::size_t i = 0; i < weight_count; ++i)
+		for (const double weight : weights)
 		{
-			total += weights[i];
+			total += weight;
 		}
 		if (total <= 0.0)
 		{
@@ -325,9 +318,8 @@ namespace hb::server
 	{
 		// A building inherits the weather of the first ancestor with no reference; the sim still runs on
 		// each map's own row. The hop cap stops any cycle.
-		constexpr int max_hops = 8;
 		std::string resolved(map_name);
-		for (int hop = 0; hop < max_hops; ++hop)
+		for (int hop = 0; hop < max_reference_hops; ++hop)
 		{
 			const auto ref = m_references.find(resolved);
 			if (ref == m_references.end() || ref->second == resolved)

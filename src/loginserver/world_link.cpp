@@ -17,7 +17,6 @@ namespace hb::server::login
 
 	std::chrono::milliseconds world_link::to_milliseconds(double seconds)
 	{
-		constexpr double milliseconds_per_second = 1000.0;
 		return std::chrono::milliseconds(static_cast<std::int64_t>(seconds * milliseconds_per_second));
 	}
 
@@ -53,9 +52,6 @@ namespace hb::server::login
 		// behind it is handled by the world only after the hello agreed.
 		m_connection->queue_message(hb::shared::net::interserver_hello{.schema_hash = std::string(schema_library_hash())}
 		                                .serialize());
-		// The same ceiling a reply gets: a handshake that has not completed within the window a whole
-		// request is allowed is not one the request can wait for.
-		constexpr double connect_settle_timeout_seconds = hb::shared::net::interserver_request_timeout_seconds;
 		m_connect_deadline = unix_time::deadline_after(now, to_milliseconds(connect_settle_timeout_seconds));
 		return true;
 	}
