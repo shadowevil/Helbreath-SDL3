@@ -1,6 +1,5 @@
 #include "shared/db/database.h"
 
-#include "shared/db/cell_readers.h"
 #include "shared/db/connection.h"
 #include "shared/util/log.h"
 
@@ -444,37 +443,6 @@ namespace hb::shared::db
 			log::error("{}: max of {}.{} failed: {}", schema_name(), table, column, failure.what());
 			return -1;
 		}
-	}
-
-	std::vector<applied_migration> database::migration_history()
-	{
-		std::vector<applied_migration> history;
-		if (!is_open())
-		{
-			return history;
-		}
-
-		const row_set rows = select_rows(std::string(migration_table), {}, {});
-		const std::optional<column_index> version = rows.find_column("version");
-		const std::optional<column_index> release_version = rows.find_column("release_version");
-		const std::optional<column_index> description = rows.find_column("description");
-		const std::optional<column_index> checksum = rows.find_column("checksum");
-		const std::optional<column_index> applied_at = rows.find_column("applied_at");
-		const std::optional<column_index> applied_by_build = rows.find_column("applied_by_build");
-		const std::optional<column_index> backfilled = rows.find_column("backfilled");
-		for (const row_set::row_view entry : rows)
-		{
-			applied_migration record;
-			record.version = static_cast<int>(cell_int(entry, version));
-			record.release_version = cell_text(entry, release_version);
-			record.description = cell_text(entry, description);
-			record.checksum = cell_text(entry, checksum);
-			record.applied_at = cell_int(entry, applied_at);
-			record.applied_by_build = cell_text(entry, applied_by_build);
-			record.backfilled = cell_int(entry, backfilled) != 0;
-			history.push_back(std::move(record));
-		}
-		return history;
 	}
 
 	std::vector<std::string> database::applied_data_migrations() const

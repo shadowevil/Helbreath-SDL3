@@ -340,20 +340,9 @@ namespace hb::shared::schema::models
 		model.default_collation(binary_collation);
 	}
 
-	// The legacy chain's history table, identical in all three schemas and written only by hb_schema
-	// (shared/db/database.h, migration_table); applied_at is Unix seconds.
-	[[nodiscard]] inline schemata::Table schema_migrations_table()
-	{
-		table_builder t("schema_migrations");
-		t.integer("version").key().rowid();
-		t.text("release_version");
-		t.text("description");
-		t.text("checksum");
-		t.integer("applied_at");
-		t.text("applied_by_build");
-		t.integer("backfilled").defaults("0").flag();
-		return t.take();
-	}
+	// The SQLite-era chain's history table, retired by every model (HB-0227): the history is Schemata's
+	// __schemata_migrations since P4, so ensure_schema drops it under the DEV destructive opt-in.
+	inline constexpr std::string_view retired_history_table = "schema_migrations";
 
 	// The table every schema carries naming the channel that created it (DEV, TEST, PROD), so a server never adopts
 	// another channel's schema: one row; key() without rowid() lets the CHECK stand.

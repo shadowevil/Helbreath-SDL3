@@ -18,7 +18,7 @@ namespace hb::shared::schema
 	};
 
 	// Brings one schema this process OWNS in line with its model and data migrations (C2 sect. 1.3): stamp check,
-	// before_schema migrations, ensure_schema, stamp, baseline row, after_schema migrations, attach. False after logging.
+	// before_schema migrations, ensure_schema, stamp, after_schema migrations, attach. False after logging.
 	[[nodiscard]] bool ensure_owned(hb::shared::db::connection& shared, hb::shared::db::schema_kind kind,
 	                                const std::filesystem::path& assets_root, destructive_policy policy);
 

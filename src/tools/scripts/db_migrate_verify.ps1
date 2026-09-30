@@ -5,8 +5,8 @@
 # THE SYSTEM THIS TESTS. Schema is code-first (Schemata, hb_schema library). The login server ensures
 # `player`; the world server ensures `world` and `gamedata`; each waits, bounded, for the other's. A fresh
 # schema is created at utf8mb4_0900_bin, stamped with the build channel (database_environment), BUILT FROM
-# THE C++ MODEL, given ONE synthetic `schema_migrations` row at the legacy baseline (the last number of the
-# frozen NNNN_*.sql chain in stage/server/db/<kind>/), and then runs its `data/` migrations from the newest
+# THE C++ MODEL, with the retired SQLite-era `schema_migrations` table absent (HB-0227), and then runs its
+# `data/` migrations from the newest
 # `-- baseline` file onward - their history is Schemata's own `__schemata_migrations`. The cross-schema
 # references are REAL foreign keys (X1-X11, X13). There is no `PRAGMA user_version` any more, and no
 # SQLite chain can reach a MySQL schema, so the old "upgrade an OLD-shape hb_player" step is gone.
@@ -19,7 +19,7 @@
 #      run, so the lint is the only thing that keeps it honest.
 #   2  build both servers.
 #   3  a cold pair boot on fresh hb_verify_ schemas: both SERVE with no ERROR, and all three are built from the
-#      model - collation, stamp, one baseline row, the data migrations derived from the files.
+#      model - collation, stamp, the retired SQLite-era schema_migrations table absent (HB-0227), the data migrations derived from the files.
 #   4  an unchanged reboot is a no-op: no DDL (table CREATE_TIMEs), no history row, no fingerprint change.
 #   5  the cross-schema keys: X1-X11 + X13 in information_schema.REFERENTIAL_CONSTRAINTS with the agreed
 #      ON DELETE and nothing else crossing schemas; one refused orphan insert per schema pair; one cascade
@@ -53,8 +53,8 @@
 #
 # Requires a debug/testing build: `--run-seconds` is wrapped in DEF_CLAUDE_TESTING.
 #
-# PORTS ARE DELIBERATELY NOT THE DEV SERVERS' PORTS (bug 0011): the dev pair holds 18100 / 18201 /
-# 18301. And every assertion that a boot succeeded is on a line printed AFTER the listeners bind, plus
+# PORTS ARE DELIBERATELY NOT THE DEV SERVERS' PORTS (bug 0011): the dev pair holds 12100 / 12201 /
+# 12301. And every assertion that a boot succeeded is on a line printed AFTER the listeners bind, plus
 # the absence of any ERROR line - the lines logged during construction cannot tell a serving server from
 # one that constructed and returned 1.
 
@@ -77,10 +77,10 @@ $worldExe = Join-Path $repoRoot ("build\bin\{0}\{1}\worldserver.exe" -f $platfor
 $assets = Join-Path $repoRoot 'stage'
 $testDir = Join-Path $repoRoot 'build\dbtest'
 
-# Ports chosen to miss the dev pair (18100 login, 18201 game, 18301 inter-server) - see the header.
-$loginPort = 18190
-$worldGamePort = 18291
-$worldInterserverPort = 18391
+# Ports chosen to miss the dev pair (12100 login, 12201 game, 12301 inter-server) - see the header.
+$loginPort = 12190
+$worldGamePort = 12291
+$worldInterserverPort = 12391
 
 # Latin-1 maps every byte to one char and back, so the CRLF fold below cannot alter any other byte.
 $byteTransparentCodePage = 28591
@@ -260,7 +260,7 @@ function Get-SchemaState([string]$schema) {
 	$state = @()
 	$state += Invoke-HbMysql -Connection $connection -Query ("SELECT TABLE_NAME, CREATE_TIME FROM information_schema.TABLES WHERE TABLE_SCHEMA = '$schema' " +
 		"ORDER BY TABLE_NAME")
-	foreach ($table in @('__schemata_meta', '__schemata_migrations', 'schema_migrations', 'database_environment')) {
+	foreach ($table in @('__schemata_meta', '__schemata_migrations', 'database_environment')) {
 		$exists = Invoke-VerifyScalar -Connection $connection -Query "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = '$schema' AND TABLE_NAME = '$table'"
 		if ([int]$exists -eq 1)
 		{
@@ -293,7 +293,6 @@ try {
 	Write-Output '[1/9] static lints - the frozen legacy chain and the live data migrations, all three schemas'
 
 	$kinds = @('player', 'world', 'gamedata')
-	$baselineFor = @{}      # legacy schema baseline = the last NNNN of the frozen chain
 	$legacyCountFor = @{}
 	$dataIdsFor = @{}       # data migration ids that a FRESH schema runs (newest baseline onward)
 	$chainHashes = @{}      # '<kind>/<file>' -> committed-form sha256, for the chain manifest check
@@ -328,7 +327,6 @@ try {
 		}
 		if ($sorted[0] -ne 1) { Fail "$kind does not start at 0001 (starts at $($sorted[0]))" }
 
-		$baselineFor[$kind] = $sorted[-1]
 		$legacyCountFor[$kind] = $files.Count
 
 		# The live data migrations: a shared NNNN prefix is refused by the loader, a header below the first
@@ -470,9 +468,9 @@ try {
 	Assert-Served ([pscustomobject]@{ timed_out = $false; exit = $pair.login_exit; log = $pair.login_log }) $loginListening 'login server, cold boot'
 	if (($pair.world_log + $pair.login_log) -match 'declares no') { Fail 'a migration was applied without a release declaration' }
 	foreach ($kind in $kinds) {
-		$problem = Get-VerifySchemaProblem -Schema $names.$kind -LegacyBaseline $baselineFor[$kind] -DataIds $dataIdsFor[$kind] -Connection $connection
+		$problem = Get-VerifySchemaProblem -Schema $names.$kind -DataIds $dataIdsFor[$kind] -Connection $connection
 		if ($null -ne $problem) { Fail $problem }
-		Write-Output ("      {0,-9} built from the model, baseline row at {1}, stamped {2}, {3} data migration(s) recorded" -f $kind, $baselineFor[$kind], $script:verify_expected_channel, $dataIdsFor[$kind].Count)
+		Write-Output ("      {0,-9} built from the model, stamped {1}, {2} data migration(s) recorded" -f $kind, $script:verify_expected_channel, $dataIdsFor[$kind].Count)
 	}
 
 	# -----------------------------------------------------------------------------------------------
@@ -557,7 +555,6 @@ try {
 	Invoke-HbMysql -Connection $connection -Schema $names.player -Query ("ALTER TABLE ``$driftTable`` ADD COLUMN ``$driftColumn`` BIGINT NULL; " +
 		"UPDATE ``$driftTable`` SET ``$driftColumn`` = 7; DELETE FROM __schemata_meta") | Out-Null
 	$historyBefore = @(Get-VerifyAppliedDataMigrations -Schema $names.player -Connection $connection) -join ','
-	$baselineBefore = @(Invoke-HbMysql -Connection $connection -Schema $names.player -Query 'SELECT * FROM schema_migrations ORDER BY version') -join "`n"
 	$rowsBefore = [int](Invoke-VerifyScalar -Connection $connection -Schema $names.player -Query "SELECT COUNT(*) FROM ``$driftTable``")
 	$hasColumn = "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = '{0}' AND TABLE_NAME = '$driftTable' AND COLUMN_NAME = '$driftColumn'"
 	$copyQuery = "SHOW DATABASES LIKE '$($names.player -replace '_', '\_')\_\_pd\_%'"
@@ -581,8 +578,7 @@ try {
 	$copyRows = [int](Invoke-VerifyScalar -Connection $connection -Query "SELECT COUNT(*) FROM ``$copy``.``$driftTable`` WHERE ``$driftColumn`` = 7")
 	if ($copyRows -ne $rowsBefore) { Fail "the copy holds $copyRows $driftTable row(s) with the old column, the schema had $rowsBefore" }
 	if ((@(Get-VerifyAppliedDataMigrations -Schema $names.player -Connection $connection) -join ',') -ne $historyBefore) { Fail 'the DEV opt-in rewrote the data migration history' }
-	if ((@(Invoke-HbMysql -Connection $connection -Schema $names.player -Query 'SELECT * FROM schema_migrations ORDER BY version') -join "`n") -ne $baselineBefore) { Fail 'the DEV opt-in rewrote the legacy baseline history' }
-	$problem = Get-VerifySchemaProblem -Schema $names.player -LegacyBaseline $baselineFor['player'] -DataIds $dataIdsFor['player'] -Connection $connection
+	$problem = Get-VerifySchemaProblem -Schema $names.player -DataIds $dataIdsFor['player'] -Connection $connection
 	if ($null -ne $problem) { Fail "after the DEV opt-in: $problem" }
 	Write-Output "      DEV opt-in: copied to $copy ($copyRows row(s), old shape), column dropped, history kept"
 	Remove-VerifySchemas -Names $copies -Connection $connection | ForEach-Object { Write-Output "      $_" }
@@ -641,7 +637,7 @@ try {
 	# -----------------------------------------------------------------------------------------------
 	$total = $legacyCountFor['player'] + $legacyCountFor['world'] + $legacyCountFor['gamedata']
 	Write-Output ''
-	Write-Output ("PASS: all three schemas built from the model at their legacy baselines - player {0}, world {1}, gamedata {2} ({3} frozen chain files linted), stamped, data migrations applied, reboot a no-op, {4} cross-schema keys enforced (orphans refused, cascade works), destructive drift refused then copied and applied under the DEV opt-in, edited migration refused, duplicate prefixes refused, names outside the admitted set refused before connecting" -f $baselineFor['player'], $baselineFor['world'], $baselineFor['gamedata'], $total, $crossSchemaKeys.Count)
+	Write-Output ("PASS: all three schemas built from the model ({0} frozen chain files linted), stamped, data migrations applied, reboot a no-op, {1} cross-schema keys enforced (orphans refused, cascade works), destructive drift refused then copied and applied under the DEV opt-in, edited migration refused, duplicate prefixes refused, names outside the admitted set refused before connecting" -f $total, $crossSchemaKeys.Count)
 	$exitCode = 0
 }
 catch {

@@ -281,42 +281,6 @@ namespace hb::shared::db
 	// The kind's name for a log line: "connection_lost", ...
 	[[nodiscard]] std::string_view failure_kind_name(failure_kind kind);
 
-	// The legacy chain's history table, in every schema: WRITTEN ONLY BY hb_schema, a historical record (one synthetic
-	// baseline row), not a live ledger (.claude/docs/versioning/database_versioning.md).
-	inline constexpr std::string_view migration_table = "schema_migrations";
-
-	// The description carried by that one synthetic row: this schema was built from the model rather
-	// than by replaying the chain, and the version beside it is the legacy version that model reproduces.
-	inline constexpr std::string_view baseline_description = "code_first_baseline";
-
-	// One row of the migration table.
-	struct applied_migration
-	{
-		// The legacy schema version (the NNNN of the last chain file this model reproduces).
-		int version = 0;
-
-		// The hand-assigned release current when the row was written
-		// (.claude/docs/versioning/release_versioning.md).
-		std::string release_version;
-
-		// baseline_description on the synthetic row.
-		std::string description;
-
-		// 16 lowercase hex digits, FNV-1a 64 of the MODEL's fingerprint the schema was built to.
-		std::string checksum;
-
-		// Unix seconds, UTC.
-		std::int64_t applied_at = 0;
-
-		// What wrote it, e.g. "0.1.2-alpha:DEV.40648+50811" - the SQL release current at the time plus the
-		// Build ID of the binary (.claude/docs/versioning/).
-		std::string applied_by_build;
-
-		// True on the synthetic row: its version is real, its clock and build are not facts about an
-		// application of that version.
-		bool backfilled = false;
-	};
-
 	// A VIEW OF ONE SCHEMA on one connection, the access layer every call site speaks: no SQL outside it
 	// (.claude/design/decisions/server-data.md). Made only by connection::attach; failures keep the -1 / empty contract.
 	class database
@@ -355,10 +319,6 @@ namespace hb::shared::db
 		// SELECT MAX over an integer column, for a server numbering new rows from MAX + 1 at boot (db_off_tick C6, Q5): 0
 		// when the table is empty (keys start at 1), -1 on failure.
 		[[nodiscard]] std::int64_t max_of(const std::string& table, const std::string& column);
-
-		// The legacy .sql chain as this schema records it, oldest first: on a schema built from the model,
-		// the one synthetic baseline row (see migration_table). The wrong thing to gate new behaviour on.
-		[[nodiscard]] std::vector<applied_migration> migration_history();
 
 		// The data migrations this schema records as completely applied, as their ids (e.g. "0004_seed_world_content"),
 		// in id order: what a caller gates on. Empty when the history cannot be read (logged).

@@ -74,7 +74,7 @@ namespace hb::shared::schema::models
 				model.add_table(t.take());
 			}
 
-			model.add_table(schema_migrations_table());
+			model.retire_table(retired_history_table);
 			model.add_table(database_environment_table());
 
 			{

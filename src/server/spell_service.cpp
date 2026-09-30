@@ -299,16 +299,11 @@ namespace hb::server
 				// not a warning: a server newer than its data must not run.
 				if (!status_columns.has("persists_through_death"))
 				{
-					int schema = 0;
-					for (const hb::shared::db::applied_migration& step : world.migration_history())
-					{
-						schema = std::max(schema, step.version);
-					}
-					log::error("spells: world.db is at schema {} and status_effects has no 'persists_through_death' "
-					           "column - this server needs world.db {} (.claude/design/plans/spells.md 4.79). Running "
+					log::error("spells: hb_world status_effects has no 'persists_through_death' "
+					           "column - this server needs hb_world {} (.claude/design/plans/spells.md 4.79). Running "
 					           "DEGRADED: every status is treated as not persisting, so a death clears every status - "
 					           "the ruling's own default, and what every row seeded before {} says anyway",
-					           schema, persists_through_death_world_schema, persists_through_death_world_schema);
+					           persists_through_death_world_schema, persists_through_death_world_schema);
 				}
 			}
 			status_effect_definition status;
@@ -918,21 +913,16 @@ namespace hb::server
 		{
 			// Below 0112 the forest is not read: every spell carries magic_pass_aspects() instead. An error - the
 			// server is newer than its data and every element-keyed rule is inert.
-			int schema = 0;
-			for (const hb::shared::db::applied_migration& step : world.migration_history())
-			{
-				schema = std::max(schema, step.version);
-			}
 			for (auto& [spell_id, spell] : m_spells)
 			{
 				spell.aspects = game::magic_pass_aspects();
 			}
-			log::error("spells: world.db is at schema {} and holds no `elemental` damage group - this server's "
-			           "damage model needs world.db {} (.claude/design/plans/spells.md 4.73b). Running DEGRADED: every "
+			log::error("spells: hb_world holds no `elemental` damage group - this server's "
+			           "damage model needs hb_world {} (.claude/design/plans/spells.md 4.73b). Running DEGRADED: every "
 			           "spell carries {{magic, elemental}} and shows its legacy spells.element, so Magic "
 			           "Protection still reduces every spell and Berserk still doubles every swing, but no "
 			           "element-keyed rule can match anything until the migration is applied",
-			           schema, game::damage_model_world_schema);
+			           game::damage_model_world_schema);
 		}
 		else
 		{

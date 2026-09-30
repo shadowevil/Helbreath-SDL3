@@ -66,8 +66,8 @@ try {
 
 	$settings = [ordered]@{
 		bind_address = '127.0.0.1'
-		# a port that misses the dev pair (18201): the self-test binds nothing today, but a copy of this config must not collide
-		port         = 18293
+		# a port that misses the dev pair (12201): the self-test binds nothing today, but a copy of this config must not collide
+		port         = 12293
 		max_players  = 50
 		assets_dir   = $testDir
 	}

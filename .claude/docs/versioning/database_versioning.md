@@ -20,7 +20,7 @@ A schema's content comes from three places, and only one of them is a versioned 
 | Layer | Where | Runs at boot? | Recorded in |
 | --- | --- | --- | --- |
 | **Schema** | the C++ models, `src/schema/models/{world,gamedata,player}_model.cpp` (+ `models.h`) | yes - built and healed by Schemata through `hb_schema` | `__schemata_meta` (a fingerprint of the model) |
-| **Legacy chain** | `stage/server/db/<db>/NNNN_*.sql` - 118 world, 13 player, 8 gamedata (139 files) | **no - frozen** | `schema_migrations` (one synthetic baseline row, below) |
+| **Legacy chain** | `stage/server/db/<db>/NNNN_*.sql` - 118 world, 13 player, 8 gamedata (139 files) | **no - frozen** | nothing - its `schema_migrations` table was retired (HB-0227, below) |
 | **Data migrations** | `stage/server/db/<db>/data/NNNN_*.sql` - seed content, backfills, renames | yes, from the newest `-- baseline` file onward | Schemata's `__schemata_migrations`, in each schema |
 
 - **The schema is code.** The model is the only statement of what the three schemas hold; it is edited
@@ -29,8 +29,7 @@ A schema's content comes from three places, and only one of them is a versioned 
   at `utf8mb4_0900_bin`, and the keys between the three schemas are real foreign keys
   (`references_in` in the models).
 - **The legacy `NNNN` chain is history.** It is never replayed, edited, renumbered or deleted, and
-  **nothing is appended to it any more** (`legacy_schema_baseline`, `src/schema/data_migrations.h`;
-  `migration_table`, database.h). Nothing reads it at run time. Two static checks keep it honest,
+  **nothing is appended to it any more**. Nothing reads it at run time. Two static checks keep it honest,
   `db_migrate_verify.ps1` step 1 (numbering from `0001`, no duplicate number, a `-- release:` header on
   every file, and a sha256 of every file against `src/tools/scripts/db_legacy_chain.sha256`, which catches
   an edited, added or deleted file by name) and `world_boot_verify.ps1`'s header re-lint.
@@ -50,7 +49,6 @@ The chain no longer moves, so:
 | | Where it comes from | What it means |
 | --- | --- | --- |
 | **Schema identity** | the model's fingerprint, kept by Schemata in `__schemata_meta` | which model the schema was last aligned to. There is no schema version NUMBER. Removing a model line only another dialect used still changes it (Schemata R44): one full read of the live schema and a re-record on the next boot, 0 DDL (measured in P6 on copies of the live schemas) |
-| **Legacy baseline** | `legacy_schema_baseline(kind)`, `src/schema/data_migrations.cpp` - world 118, gamedata 8, player 13 | FROZEN. The last number of the retired chain; the version a model-built schema claims to reproduce |
 | **Release version** | the `-- release:` line in a data migration | the SIGNIFICANCE of the change - which hand-assigned **SQL** release it shipped in |
 
 The `NNNN` prefix on a **data** migration is now only its ordering key and its unique id (the
@@ -96,9 +94,7 @@ For a schema it owns, `ensure_owned` does, in order:
    the recorded fingerprint already matches, the live schema is not even read. Logs
    `schema matches the model` or `schema brought in line with the model - N statement(s) applied`.
 6. **Stamp** the schema for this build's channel (`stamped for the DEV channel`), once, when it has none.
-7. **Baseline row** - one synthetic `schema_migrations` row, only when that table is empty
-   (`built from the model - recorded legacy schema baseline N`).
-8. **Data migrations, after the schema pass** (the default phase) - seeds and backfills.
+7. **Data migrations, after the schema pass** (the default phase) - seeds and backfills.
 
 It ends with `ready (DEV, model <fingerprint>, N data migration(s) recorded)`. Any failure logs and
 returns false; a server must not run on a schema that could not be brought into line.
@@ -182,33 +178,14 @@ advisory:
 - **Nothing enforces the frozen legacy chain at run time.** An edit to a `NNNN_*.sql` file there is
   caught only by the static check, against its stored checksum.
 
-## The `schema_migrations` table
+## The retired `schema_migrations` table
 
-Every schema carries this table, declared **once** in the models (`schema_migrations_table()`,
-models.h). It is **a historical record, not a live ledger**: it holds the legacy chain's number and
-nothing is ever appended to it again. What keeps it alive is that a schema built from the model has no
-chain, and several call sites ask "how far did the legacy chain get".
-
-| Column | Meaning |
-| --- | --- |
-| `version` | the legacy `NNNN` schema version, primary key |
-| `release_version` | the SQL release current when the baseline row was written |
-| `description` | `code_first_baseline` on the synthetic row |
-| `checksum` | FNV-1a 64, 16 lowercase hex digits, of the **model's fingerprint** on the baseline row |
-| `applied_at` | **Unix seconds, UTC** (INTEGER) |
-| `applied_by_build` | the SQL component's full version string at write time, e.g. `0.1.2-alpha:DEV.40648+50811` - its Build ID half identifies the source state that wrote it |
-| `backfilled` | 1 on the synthetic baseline row: its timestamp and build are not facts about an application |
-
-A schema built from the model holds **exactly one row**: `version` = `legacy_schema_baseline`,
-`description` = `code_first_baseline`, `backfilled` = 1. `record_baseline` (`src/schema/ensure.cpp`)
-writes it only when the table is empty. There is no `PRAGMA user_version` on MySQL and no old-runner
-history to keep, so no schema holds any other row.
-
-Reading it from code: `database::migration_history()` returns the rows oldest first as
-`applied_migration` values. Call sites never write to this table. The data migrations are read back
-through `database::applied_data_migrations()` (Schemata's `__schemata_migrations`), not through this
-table. Do not gate behaviour on `migration_history()` for anything added after the cutover - probe for
-what you actually need.
+Migration history is Schemata's `__schemata_migrations`, read back through
+`database::applied_data_migrations()`. The SQLite-era `schema_migrations` table (the legacy chain's number,
+plus one synthetic baseline row on a model-built schema) was **retired 2026-09-30 (HB-0227)**: nothing read
+it once the chain froze. Every model calls `retire_table("schema_migrations")`, so a DEV
+`--allow-destructive-schema` boot drops it after the `__pd_` copy, and an ordinary boot refuses by name while
+it is present. A fresh schema never has it, and the verify scripts assert it is absent.
 
 ## Upgrading an old-shape database
 
@@ -229,7 +206,7 @@ freshest precise description of the system.
 | --- | --- |
 | 1 | static lints of the frozen legacy chain (numbering, headers, the checksum manifest) and the live data migrations (unique prefix, leading-block headers, the only phase line), all three databases |
 | 2 | both servers build |
-| 3 | a cold pair boot on fresh schemas: both serve with no ERROR, and all three are built from the model - collation, stamp, one baseline row, the data-migration count derived from the files |
+| 3 | a cold pair boot on fresh schemas: both serve with no ERROR, and all three are built from the model - collation, stamp, the retired `schema_migrations` table absent, the data-migration count derived from the files |
 | 4 | an unchanged reboot is a no-op: no DDL, no new history row, no fingerprint change |
 | 5 | the cross-schema keys: X1-X11 and X13 in `information_schema.REFERENTIAL_CONSTRAINTS` with the agreed ON DELETE and nothing else crossing schemas; one refused orphan insert per schema pair; one cascade |
 | 6 | a destructive model drift in `player` is refused by name on an ordinary boot (schema untouched, no copy), and under the DEV opt-in applied after a `__pd_` copy that keeps the old shape and rows; the history is kept |
@@ -237,7 +214,7 @@ freshest precise description of the system.
 | 8 | two data migrations at one prefix abort the boot |
 | 9 | the name guard: a schema name outside the admitted set (the live three, or `hb_verify_*`) is refused before connecting |
 
-`src/tools/scripts/world_boot_verify.ps1` repeats the baseline and data-migration-count checks for all
+`src/tools/scripts/world_boot_verify.ps1` repeats the retired-table and data-migration-count checks for all
 three schemas against a world-server boot, checks the world content hashes to the value its seed states,
 and re-lints every release header. The helpers the scripts share are `db_schemas.ps1` and
 `verify_servers.ps1`; `db_snapshot.ps1` is the `mysqldump` snapshot tool for hand work.
@@ -251,6 +228,8 @@ and re-lints every release header. The helpers the scripts share are `db_schemas
   `VACUUM INTO ... .pre_destructive_<stamp>.bak` as the destructive opt-in's copy, an edited data migration
   refused on its statements' checksum (so a comment-only edit was accepted), and no record of a migration's
   release (upstream requirement R20).
+- The `schema_migrations` table itself (by then only the frozen chain's number and one synthetic baseline
+  row) was retired 2026-09-30 (HB-0227); history is `__schemata_migrations` alone.
 - The MySQL switch (P4) replaced all of that: `hb_schema` owns the schema work, the stamp and the copy;
   the runtime facade `shared/db` only reads and writes rows; P5 deleted the boot reference sweep and
   `autoincrement()`; P6 (2026-09-30) removed the SQLite backend, libraries and files.

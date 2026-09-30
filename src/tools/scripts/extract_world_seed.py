@@ -176,8 +176,9 @@ TABLE_ORDER = [
     "spell_shop_spells",
 ]
 
-# Bookkeeping about THIS SCHEMA, never content: the legacy migration history and the environment
-# stamp. Seeding either into another schema would claim history or a channel it does not have.
+# Bookkeeping about THIS SCHEMA, never content: schema_migrations is the retired history table that
+# pre-HB-0227 schemas and snapshots still carry; database_environment is the environment stamp.
+# Seeding either into another schema would claim history or a channel it does not have.
 EXCLUDED = {"schema_migrations", "database_environment"}
 
 # The header line hb_schema recognises (src/schema/data_migrations.h, baseline_marker).

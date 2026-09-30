@@ -271,10 +271,8 @@ declaration still applies, but is recorded as `unspecified` and logged as a warn
 Every applied data migration is recorded by Schemata in the schema's own history table,
 `__schemata_migrations`: the migration's id (the file stem), the release as its note, the Build ID as
 `applied_by`, and a `content_hash` of the file's bytes - an applied file whose bytes later change is
-refused, fatally. The `schema_migrations` table that exists in all three schemas is only the frozen
-legacy chain's record: one synthetic baseline row on a schema built from the models (columns `version`,
-`release_version`, `description`, `checksum`, `applied_at`, `applied_by_build`, `backfilled`), written
-by `hb_schema`, never appended to by a migration. See `.claude/docs/versioning/database_versioning.md`.
+refused, fatally. The SQLite-era `schema_migrations` table was retired 2026-09-30 (HB-0227); history is
+`__schemata_migrations` alone, and the verify scripts assert the old table is absent. See `.claude/docs/versioning/database_versioning.md`.
 
 ## Reporting and the changelogs
 

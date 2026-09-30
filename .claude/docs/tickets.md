@@ -124,8 +124,9 @@ python src/tools/tickets/serve.py --stop       stop the recorded server
 python src/tools/tickets/serve.py --foreground run in this console, Ctrl+C to stop
 ```
 
-- **Port 18480**, from `viewer_port` in `config.json`, clear of the game (login 18100, world 18201,
-  inter-server 18301) and the verify scripts' 181xx-183xx. The default bind is `0.0.0.0` so the user's phone
+- **Port 18480**, from `viewer_port` in `config.json`, inside the Master Ticket Site's scan range 18000-19000.
+  The game (login 12100, world 12201, inter-server 12301) and the verify scripts' 121xx-123xx stay out of that
+  range, so the scanner never probes them (moved from 18xxx 2026-09-30, HB-0206). The default bind is `0.0.0.0` so the user's phone
   on the same network can open it; it prints `http://127.0.0.1:18480/` and the LAN address the PC is reached on
   (the default-route adapter's).
 - **Every ticket system's port is in 18000-19000** (user rule, 2026-09-30: "all ticket system ports need to be

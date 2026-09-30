@@ -86,6 +86,7 @@
 
 - `data_migration_checksums`, the `sqlite3_complete` splitter, `VACUUM INTO` backups, `PRAGMA user_version`, the text-timestamp conversion and `database::open`/`close` (P4).
 - `database_config`'s retired `databases` key and its warning; a json still carrying the block loads and ignores it (new self-test check). SQLite-as-current comments and error text in `src/schema` and `src/shared/db`.
+- The SQLite-era `schema_migrations` table is retired in all three models with Schemata rc.14's `Model::retire_table` (HB-0227): `record_baseline`, `legacy_schema_baseline` and its frozen 118/13/8, `database::migration_history()`, `applied_migration`, `migration_table` and `baseline_description` are gone, and the history lives only in `__schemata_migrations`; an ordinary boot refuses by name while the table is present, a DEV `--allow-destructive-schema` boot drops it after the `__pd_` copy. Rehearsed on copies, then applied live 2026-09-30 18:43 (snapshot `hb0227-pre-retire`): fingerprints world `7923cbfbcce406ab`, player `481586df6419ad02`, gamedata `3c9b6b1036a80c54`, every other table and row unchanged, the next boot on the fast path.
 
 ### Server (login/world)
 
@@ -174,6 +175,8 @@
 - 232 code comments in the server, login and shared game/net/util code name the MySQL schemas (`hb_world` / `hb_player` / `hb_gamedata`) instead of the SQLite-era files, with legacy migration citations written as `legacy world NNNN`; the 43 log and self-test strings that still say `world.db` are HB-0235 (HB-0210).
 - `map_file.cpp`'s content-hash comment now says its FNV offset basis differs from `util/hash.h` (1469598103934665603, the standard basis missing its last digit) and that every `.map` header was baked with it - `fnv1a_64` matches 0 of the 79 stage maps, so the swap waits on HB-0201.
 - `util/hash.h`'s `fnv1a_64` takes an optional offset basis (default the standard one, output unchanged; basis and prime are named constants), and `map_file.cpp`'s `compute_map_content_hash` calls it with the legacy truncated basis every baked `.map` header uses instead of its own FNV loop - 79 of 79 stage maps re-hash to their stored value (HB-0201); the function has no caller yet (HB-0240).
+- Default ports moved out of 18000-19000, the Master Ticket Site's scan range (login 18100 -> 12100, world game 18201 -> 12201, inter-server 18301 -> 12301 in `shared/net/ports.h`, and in `bin/server/*.json`): the site's port scan was the unknown every-18-s connect and 5-minute `GET` that the servers logged as "protocol version mismatch (got 84)" (HB-0206).
+- The spell service's two degraded-schema errors (no `persists_through_death` column, no `elemental` damage group) no longer print the legacy schema version, which read the retired `schema_migrations` table and was always the frozen 118, and they say `hb_world` (HB-0227).
 
 **Fixed**
 - A deleted character's buyback rows no longer outlive it, where the next character of the same account could have inherited them.
@@ -380,6 +383,8 @@ Notes
 
 Summary: the branch was cut for database tooling and the networking split gave up the 06 number; Schemata was vendored prebuilt at `v0.1.0-rc.5`, all three databases take their schema from STRICT C++ models under the user's new key, NULL, time and relationship standards, world content ships as a baseline seed, and the servers gained a boot reference sweep and guarded character deletion; then the docs moved under `.claude/`, the user's 2026-09-28 coding standards were recorded with a log-only hook, and the first mechanical wave of them landed across client, server and shared code. (2026-09-28)
 - `src/tools/map_timing`: two multi-line comments cut to two lines (their detail filed into `performance_measurement.md`) and the median index uses a named `median_divisor`; `db_migrate_verify.ps1` / `load_measure.ps1` comments say `hb_player` instead of `player.db` (HB-0234, HB-0210).
+- The verify scripts' private port blocks follow the game ports to 121xx-123xx, and the agent briefs, `tickets.md` and `performance_measurement.md` name the new ports; the stale tracked `worldserver.json` at the repo root (last touched 2026-09-07, read by nothing since the servers run from `bin/server`) is retired (HB-0206).
+- `verify_servers.ps1`, `db_migrate_verify.ps1` and `world_boot_verify.ps1` assert the retired `schema_migrations` table is absent instead of checking its baseline row, `extract_world_seed.py` keeps excluding it for older snapshots, and the versioning docs, `team_workflow.md` and the sql brief describe `__schemata_migrations` as the only history (HB-0227).
 
 **Fixed**
 - `load_measure.ps1`: with `-Label`, a Release and a Debug run wrote the same `results-<label>.txt` and `-Fresh` wiped the previous run's file; results now go to `build/loadtest_results/results-<label>-<config>.txt`, outside the wiped test directory, and the table header names the configuration.

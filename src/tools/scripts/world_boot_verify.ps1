@@ -1,10 +1,10 @@
 # world_boot_verify.ps1 - auto-test for the map registry, spawn validation, the three schemas'
-# baselines and the world seed's content.
+# migration history and the world seed's content.
 #
 # Boots the world server against a fresh, isolated set of MySQL schemas, with an explicit config whose
 # assets_dir points at a staged server run dir. Confirms the world map registry seeds, the active map
 # ('default') loads from its compiled .map, the starting map's initial spawn point resolves to a valid
-# (walkable, in-bounds) tile, every schema is built from the model with its baseline, stamp and data
+# (walkable, in-bounds) tile, every schema is built from the model with its stamp and data
 # migrations recorded, and the world schema's CONTENT hashes to the value its seed's header states.
 # Reads the servers' log files rather than stdout. Exits non-zero on failure.
 #
@@ -19,7 +19,7 @@
 # THIS SCRIPT REPORTED PASS ON A SERVER THAT NEVER SERVED, from whenever it was written until
 # 2026-09-08. Two defects combined:
 #
-#   * It configured port 18201 and let interserver_port default to 18301 - the two ports the dev pair
+#   * It configured port 12201 and let interserver_port default to 12301 - the two ports the dev pair
 #     holds. Beside the running dev servers the test server could not bind (bug 0011).
 #   * EVERY LINE IT ASSERTED ON IS LOGGED DURING CONSTRUCTION, before run() binds anything. So the
 #     bind failed, run() returned 1, and every assertion still passed.
@@ -46,10 +46,10 @@ $loginExe = Join-Path $binDir 'loginserver.exe'
 $assets = Join-Path $repoRoot 'stage'
 $testDir = Join-Path $repoRoot 'build\worldtest'
 
-# Ports chosen to miss the dev pair (18100 / 18201 / 18301) and every other verify script.
-$loginPort = 18192
-$gamePort = 18292
-$interserverPort = 18392
+# Ports chosen to miss the dev pair (12100 / 12201 / 12301) and every other verify script.
+$loginPort = 12192
+$gamePort = 12292
+$interserverPort = 12392
 
 function Fail([string]$message) {
 	throw $message
@@ -136,10 +136,10 @@ try {
 	if ($log -notmatch "active map 'default' loaded") { Fail "active map 'default' not loaded from registry" }
 	if ($log -notmatch 'initial spawn \(134,37\) dir 4 is valid') { Fail 'starting spawn did not validate at (134,37)' }
 
-	Write-Output '[4/5] checking world + gamedata + player: baseline, stamp, collation, data migrations'
-	# Schema is code-first (Schemata): a fresh schema is built from the C++ model, records ONE synthetic
-	# legacy-history row at the baseline (the last legacy .sql number) and its environment stamp, then
-	# runs its data migrations from the newest `-- baseline` file onward. Expected values are derived from
+	Write-Output '[4/5] checking world + gamedata + player: stamp, collation, no retired table, data migrations'
+	# Schema is code-first (Schemata): a fresh schema is built from the C++ model with its environment
+	# stamp and no retired schema_migrations table (HB-0227), then runs its data migrations from the
+	# newest `-- baseline` file onward. Expected values are derived from
 	# the files, never hardcoded.
 	foreach ($kind in @('world', 'gamedata', 'player')) {
 		$chain = Join-Path $repoRoot "stage\server\db\$kind"
@@ -149,12 +149,11 @@ try {
 				Fail "$kind/$($step.Name) has no '-- release:' header in its LEADING comment block"
 			}
 		}
-		$baseline = Get-VerifyLegacyBaseline $chain
 		$ids = Get-VerifyDataMigrationIds $dataDir
 		$schema = $names.$kind
-		$problem = Get-VerifySchemaProblem -Schema $schema -LegacyBaseline $baseline -DataIds $ids -Connection $connection
+		$problem = Get-VerifySchemaProblem -Schema $schema -DataIds $ids -Connection $connection
 		if ($null -ne $problem) { Fail $problem }
-		Write-Output ("      {0,-9} built from the model, baseline row at {1}, stamped {2}, {3} data migration(s) recorded" -f $kind, $baseline, $script:verify_expected_channel, $ids.Count)
+		Write-Output ("      {0,-9} built from the model, stamped {1}, {2} data migration(s) recorded" -f $kind, $script:verify_expected_channel, $ids.Count)
 	}
 	if (($log + $run.login_log) -match 'declares no') { Fail 'a migration was applied without a release declaration' }
 
@@ -179,7 +178,7 @@ try {
 	}
 	Write-Output "      $($seed.id): $measured ($counts)"
 
-	Write-Output "PASS: world + login REACHED A SERVING STATE with no errors, registry seeded, 'default' active and loaded, initial spawn (134,37) valid, world/gamedata/player built from the model at their baselines, stamped and with their data migrations recorded, world content hash equals $($seed.id)'s header"
+	Write-Output "PASS: world + login REACHED A SERVING STATE with no errors, registry seeded, 'default' active and loaded, initial spawn (134,37) valid, world/gamedata/player built from the model, stamped and with their data migrations recorded, world content hash equals $($seed.id)'s header"
 	$exitCode = 0
 }
 catch {

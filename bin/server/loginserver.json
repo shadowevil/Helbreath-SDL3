@@ -14,5 +14,5 @@
   },
   "max_connections": 100,
   "password_pepper": "d052fc729362ef44422af62f637e30da",
-  "port": 18100
+  "port": 12100
 }

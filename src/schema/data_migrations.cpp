@@ -27,11 +27,6 @@ namespace hb::shared::schema
 		// The NNNN prefix every migration file name carries.
 		constexpr std::size_t version_prefix_digits = 4;
 
-		// The last legacy schema version each schema reached before the chain was retired. Frozen.
-		constexpr int world_baseline = 118;
-		constexpr int gamedata_baseline = 8;
-		constexpr int player_baseline = 13;
-
 		std::string_view trim(std::string_view text)
 		{
 			constexpr std::string_view blanks = " \t\r";
@@ -160,20 +155,6 @@ namespace hb::shared::schema
 	std::filesystem::path migrations_dir(const std::filesystem::path& assets_root, hb::shared::db::schema_kind kind)
 	{
 		return assets_root / db_subdir / hb::shared::db::database_key(kind) / data_subdir;
-	}
-
-	int legacy_schema_baseline(hb::shared::db::schema_kind kind)
-	{
-		switch (kind)
-		{
-		case hb::shared::db::schema_kind::world:
-			return world_baseline;
-		case hb::shared::db::schema_kind::gamedata:
-			return gamedata_baseline;
-		case hb::shared::db::schema_kind::player:
-			return player_baseline;
-		}
-		return 0;
 	}
 
 	std::string content_checksum(std::string_view data)

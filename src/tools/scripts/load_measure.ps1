@@ -67,11 +67,11 @@ $testDir = Join-Path $repoRoot 'build\loadtest'
 # outside $testDir, so -Fresh never wipes an earlier run's results
 $resultsDir = Join-Path $repoRoot 'build\loadtest_results'
 
-# PORTS THAT MISS THE DEV PAIR (18100 / 18201 / 18301) AND handoff_verify (18194 / 18294 / 18394), so this
+# PORTS THAT MISS THE DEV PAIR (12100 / 12201 / 12301) AND handoff_verify (12194 / 12294 / 12394), so this
 # runs beside either. A test that silently retargets the live servers is worse than one that fails (bug 0011).
-$loginPort = 18196
-$worldGamePort = 18296
-$worldInterserverPort = 18396
+$loginPort = 12196
+$worldGamePort = 12296
+$worldInterserverPort = 12396
 $maxPlayers = 2000
 $serverBackstopSeconds = 3600 # the servers' own --run-seconds, so a crashed script never leaves them up
 $pollMilliseconds = 200

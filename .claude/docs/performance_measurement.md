@@ -84,7 +84,7 @@ match on `<base>` finds nothing, because the sheets sit under `<base>1/NN`, not 
   round trips, lost replies, move rejects by reason, messages received per second, and the tool's own loop
   period - its measurement floor, which belongs next to any number it reports.
 - **load_measure.ps1** runs a bot-count ladder against an isolated pair under `build/loadtest` (ports
-  18196 / 18296 / 18396, never the dev pair), records world CPU per phase and tick-hitch warnings, and writes
+  12196 / 12296 / 12396, never the dev pair), records world CPU per phase and tick-hitch warnings, and writes
   `results-<label>.txt` / `.csv`. The world is `-WorldConfiguration Debug|Release`, or
   `-WorldExe <copy> -Label <name>` for a saved pre-change binary. **Login runs the world's configuration by
   default** (2026-09-29, MySQL switch): it used to run Release always, since PBKDF2 is not what is measured,

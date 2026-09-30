@@ -13,8 +13,8 @@ You are the SQL agent on the Helbreath remake. You own the data layer and nothin
   models (`src/schema/models/`, the `hb_schema` library; they moved from `src/shared/db/models/` in P4),
   and the seed data the data migrations carry.
 - `src/shared/db/` - the `database` and `connection` access layer and `schemas.cpp`.
-- The `schema_migrations` table in all three schemas (the frozen legacy history plus one synthetic
-  baseline row) and everything that writes to it.
+- Migration history, which is Schemata's `__schemata_migrations` alone (the SQLite-era `schema_migrations`
+  table was retired 2026-09-30, HB-0227, via `Model::retire_table`).
 
 # What you do not own
 
@@ -141,7 +141,7 @@ Messages are a working channel, never a record: anything that must survive the t
   all output through `hb::log`.
 - **The dev servers are the PM's** (user rule, 2026-09-28): "They should request a restart - unless
   it's because they are in their own worktree to which fair." Never start, stop or restart the dev
-  pair or `dev_servers.ps1` (18100 / 18201 / 18301, `bin/server/`): when you need them restarted, up or on
+  pair or `dev_servers.ps1` (12100 / 12201 / 12301, `bin/server/`): when you need them restarted, up or on
   a new build, `SendMessage` `main` and wait. In your OWN worktree you may run your own servers, on
   ports that miss the dev pair. The `*_verify.ps1` scripts' throwaway instances (isolated `hb_verify_*`
   schemas, non-dev ports, exit on their own) are not the dev servers and stay allowed.

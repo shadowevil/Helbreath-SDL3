@@ -52,12 +52,7 @@ namespace hb::shared::schema
 	[[nodiscard]] std::filesystem::path migrations_dir(const std::filesystem::path& assets_root,
 	                                                   hb::shared::db::schema_kind kind);
 
-	// The legacy schema version each model reproduces (118 / 13 / 8): FROZEN, written once as the synthetic
-	// schema_migrations row.
-	[[nodiscard]] int legacy_schema_baseline(hb::shared::db::schema_kind kind);
-
-	// FNV-1a 64 as 16 lowercase hex digits. A data migration's content_hash (its file's bytes), and the
-	// synthetic baseline row's checksum (the model fingerprint).
+	// FNV-1a 64 as 16 lowercase hex digits: a data migration's content_hash (its file's bytes).
 	[[nodiscard]] std::string content_checksum(std::string_view data);
 
 	// Every NNNN_<description>.sql in the kind's data directory from the newest baseline on, as schemata migrations

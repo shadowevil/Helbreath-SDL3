@@ -229,40 +229,6 @@ namespace hb::shared::schema
 			return copy;
 		}
 
-		// The one synthetic schema_migrations row a schema built from the model carries (database.h,
-		// migration_table), written only when the table is empty. `engine` is the connection's dialect, which the
-		// fingerprint is computed for.
-		bool record_baseline(hb::shared::db::database& view, schema_kind kind, schemata::Dialect engine)
-		{
-			const std::string table(hb::shared::db::migration_table);
-			const std::int64_t recorded = view.count(table, {});
-			if (recorded < 0)
-			{
-				return false;
-			}
-			if (recorded > 0)
-			{
-				return true;
-			}
-			const int baseline = legacy_schema_baseline(kind);
-			const hb::shared::db::fields row{
-				{"version", static_cast<std::int64_t>(baseline)},
-				{"release_version", std::string(hb::shared::release_version(hb::shared::component::sql))},
-				{"description", std::string(hb::shared::db::baseline_description)},
-				{"checksum", content_checksum(model_for(kind).fingerprint(engine))},
-				{"applied_at", unix_now()},
-				{"applied_by_build", std::string(hb::shared::version_string(hb::shared::component::sql))},
-				{"backfilled", std::int64_t{1}},
-			};
-			if (view.insert(table, row) < 0)
-			{
-				log::error("{}: cannot record the code-first baseline (legacy schema {})", view.schema_name(), baseline);
-				return false;
-			}
-			log::info("{}: built from the model - recorded legacy schema baseline {}", view.schema_name(), baseline);
-			return true;
-		}
-
 		// The body of ensure_owned; throws what schemata throws.
 		bool ensure_steps(hb::shared::db::connection& shared, schema_kind kind, const std::string& name,
 		                  const std::vector<schemata::Migration>& migrations, destructive_policy policy)
@@ -381,13 +347,7 @@ namespace hb::shared::schema
 				log::info("{}: stamped for the {} channel", name, channel);
 			}
 
-			// 7. the legacy baseline row.
-			if (!record_baseline(view, kind, native.dialect()))
-			{
-				return false;
-			}
-
-			// 8. seeds and backfills.
+			// 7. seeds and backfills.
 			run_migrations(native, name, migrations, schemata::MigrationPhase::after_schema);
 
 			log::info("{}: ready ({}, model {}, {} data migration(s) recorded)", name, channel,

@@ -300,26 +300,15 @@ function Get-VerifyDataMigrationIds([string]$DataDirectory) {
 	return , $ids
 }
 
-function Get-VerifyLegacyBaseline([string]$ChainDirectory) {
-	<# The last NNNN of the frozen legacy chain: the one synthetic schema_migrations row's version. #>
-	$legacy = @(Get-ChildItem -LiteralPath $ChainDirectory -Filter '*.sql' | Sort-Object Name)
-	if ($legacy.Count -eq 0) {
-		throw "no legacy migrations under $ChainDirectory"
-	}
-	return [int]($legacy[-1].Name.Substring(0, 4))
-}
-
 $script:verify_expected_collation = 'utf8mb4_0900_bin'
 $script:verify_expected_channel = 'DEV'
-$script:verify_baseline_description = 'code_first_baseline'
 
 function Get-VerifySchemaProblem {
 	<# What a schema built from the model must hold (c2_contract.md sect. 1.3, 3.2, 4.1): the default
-	collation, the environment stamp, ONE synthetic legacy baseline row, and exactly the expected data
+	collation, the environment stamp, no retired schema_migrations table, and exactly the expected data
 	migrations recorded in Schemata's history. $null when it holds, else the first problem. #>
 	param(
 		[Parameter(Mandatory)][string]$Schema,
-		[Parameter(Mandatory)][int]$LegacyBaseline,
 		[string[]]$DataIds = @(),
 		[Parameter(Mandatory)][hashtable]$Connection
 	)
@@ -340,26 +329,9 @@ function Get-VerifySchemaProblem {
 		return "$Schema environment stamp is ($($stamp[0] -replace "`t", ', ')), expected (1, $($script:verify_expected_channel), <unix seconds>)"
 	}
 
-	$rows = @(Invoke-HbMysql -Schema $Schema -Connection $Connection -Query ('SELECT version, release_version, description, checksum, applied_at, applied_by_build, backfilled ' +
-			'FROM schema_migrations ORDER BY version'))
-	if ($rows.Count -ne 1) {
-		return "$Schema schema_migrations holds $($rows.Count) row(s), expected the 1 synthetic baseline row"
-	}
-	$number, $release, $description, $checksum, $appliedAt, $build, $backfilled = $rows[0] -split "`t"
-	if ([int]$number -ne $LegacyBaseline) {
-		return "$Schema baseline row has version $number, expected $LegacyBaseline"
-	}
-	if ($description -ne $script:verify_baseline_description) {
-		return "$Schema baseline row description is '$description'"
-	}
-	if (-not $release -or $release -eq 'unspecified') {
-		return "$Schema baseline recorded release '$release'"
-	}
-	if ($checksum.Length -ne 16 -or -not $appliedAt -or $appliedAt -eq 'NULL' -or -not $build -or $build -eq 'NULL') {
-		return "$Schema baseline row is incomplete"
-	}
-	if ($backfilled -ne '1') {
-		return "$Schema baseline row is not marked backfilled"
+	$retired = Invoke-VerifyScalar -Connection $Connection -Query ("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = '$Schema' AND TABLE_NAME = 'schema_migrations'")
+	if ([int]$retired -ne 0) {
+		return "$Schema still holds the retired schema_migrations table (HB-0227)"
 	}
 
 	$applied = @(Get-VerifyAppliedDataMigrations -Schema $Schema -Connection $Connection)

@@ -108,7 +108,7 @@
                        "gained_factor":  1.0
                    },
     "max_players":  500,
-    "port":  18201,
+    "port":  12201,
     "sky":  {
                 "day_cycle_seconds":  3600,
                 "day_percent":  50,

@@ -68,7 +68,7 @@ Messages are a working channel, never a record: anything that must survive the t
 - ASCII only, tabs, Allman braces, `std::unique_ptr` only, all output through `hb::log`.
 - **The dev servers are the PM's** (user rule, 2026-09-28): "They should request a restart - unless
   it's because they are in their own worktree to which fair." Never start, stop or restart the dev
-  pair or `dev_servers.ps1` (18100 / 18201 / 18301, `bin/server/`): when you need them restarted, up or on
+  pair or `dev_servers.ps1` (12100 / 12201 / 12301, `bin/server/`): when you need them restarted, up or on
   a new build, `SendMessage` `main` and wait. In your OWN worktree you may run your own servers, on
   ports that miss the dev pair. The `*_verify.ps1` scripts' throwaway instances (isolated `hb_verify_*`
   schemas, non-dev ports, exit on their own) are not the dev servers and stay allowed.

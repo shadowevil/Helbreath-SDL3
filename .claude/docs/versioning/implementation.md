@@ -153,9 +153,7 @@ bumping one does not touch the others.
 Every accessor that returns a release takes the component it means -
 `release_version(component::client)`, `version_string(component::server)`. There is no no-argument
 form, deliberately: shared code that reports a version has to say whose. `log::initialize()` takes
-the component its executable is, so a crash report quotes the right release; `record_baseline`
-(`src/schema/ensure.cpp`) records the SQL release in the one `schema_migrations` baseline row of a schema
-built from the model, and every data migration Schemata applies records the SQL release as its note and the
+the component its executable is, so a crash report quotes the right release; every data migration Schemata applies records the SQL release as its note and the
 SQL component's version string (release plus Build ID) as `applied_by` in `__schemata_migrations`.
 
 The Build ID half is not per-component - see [`build_id.md`](build_id.md).

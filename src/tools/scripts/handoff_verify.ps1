@@ -32,7 +32,7 @@ $world = Join-Path $binDir 'worldserver.exe'
 $login = Join-Path $binDir 'loginserver.exe'
 $probe = Join-Path $binDir 'handoff_probe.exe'
 
-# PORTS THAT MISS THE DEV PAIR (18100 / 18201 / 18301). This script used to configure exactly those,
+# PORTS THAT MISS THE DEV PAIR (12100 / 12201 / 12301). This script used to configure exactly those,
 # so it could not run beside the running dev servers - bug 0011, filed 2026-09-05. It did not fail
 # cleanly either: on 2026-09-09 its own servers died with winsock 10048 and the probe then connected
 # to the LIVE login server, created 'probehero' and entered the real world. A verification script
@@ -41,9 +41,9 @@ $probe = Join-Path $binDir 'handoff_probe.exe'
 # The probe's port used to be a COMPILE-TIME CONSTANT (hb::shared::net::login_server_port), which is
 # why fixing the config alone was not enough - handoff_probe now takes it as argv[5], defaulting to
 # that same constant so every other caller is unchanged.
-$loginPort = 18194
-$worldGamePort = 18294
-$worldInterserverPort = 18394
+$loginPort = 12194
+$worldGamePort = 12294
+$worldInterserverPort = 12394
 # The servers' own backstop, so a crashed script never leaves them up; they are stopped explicitly.
 $serverBackstopSeconds = 900
 # The login server dials the world once both listen; the hello round trip is immediate.
