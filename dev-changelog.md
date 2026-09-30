@@ -192,6 +192,8 @@
 - `player_renderer`'s per-facing cape depth is a `cape_depth` enum table and its group names are constants shared with `entity_hitmask` (replacing `std::format`); `entity_hitmask`/`item_hitmask` share one alpha threshold and RGBA layout, and the creature/gear/corpse fade tint goes through one `untinted_fade()`.
 
 **Fixed**
+- The MCP agent bridge listener binds `127.0.0.1` (`agent_bridge::loopback_bind_address`) instead of all interfaces, so it never listens off-box or raises a Windows Firewall prompt (netstat-checked).
+- The Release build no longer warns C4189 in `say_bubbles.cpp`: the `current` local is declared inside the `DEF_CLAUDE_TESTING` block that uses it.
 - `application::run()` no longer keeps an unused `frame_start` local.
 - `stat_allocate_dialog`'s hover scan puts its two one-line `if` bodies on their own lines.
 

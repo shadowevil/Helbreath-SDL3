@@ -121,6 +121,9 @@ namespace hb::client
 		// A request "space" naming OUTPUT pixels read off a screenshot (mapped through output_to_logical).
 		static constexpr std::array<std::string_view, 3> output_space_names{"window", "output", "screenshot"};
 
+		// The bridge is a local test surface: loopback only, so it never listens off-box or trips the firewall.
+		static constexpr std::string_view loopback_bind_address = "127.0.0.1";
+
 		// The receive scratch buffer is drained repeatedly per poll, so a modest size is fine.
 		static constexpr std::size_t receive_chunk_bytes = 4096;
 		// Replies are tiny, so a bounded would_block spin drains them without ever hanging the frame.

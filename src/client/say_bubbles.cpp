@@ -189,10 +189,10 @@ namespace hb::client
 
 	void say_bubbles::show_front(speaker& who, double carry_seconds)
 	{
-		const bubble_message& current = who.queue.front();
 		who.seconds_left = say_bubble_seconds + carry_seconds;
 
 #ifdef DEF_CLAUDE_TESTING
+		const bubble_message& current = who.queue.front();
 		journal_record(journal_channel::chat_message, "say_message", [&](journal_fields& fields)
 		{
 			fields.add("speaker_id", who.id)

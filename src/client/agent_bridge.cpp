@@ -395,12 +395,12 @@ namespace hb::client
 
 	bool agent_bridge::start(std::uint16_t port)
 	{
-		if (!m_listener.listen(port))
+		if (!m_listener.listen(port, loopback_bind_address))
 		{
 			log::warning("agent bridge: could not listen on port {} - bridge disabled", port);
 			return false;
 		}
-		log::info("agent bridge: listening on port {} (debug testing hook)", port);
+		log::info("agent bridge: listening on {}:{} (debug testing hook)", loopback_bind_address, port);
 		return true;
 	}
 
