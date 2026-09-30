@@ -173,7 +173,7 @@ namespace hb::client
 		static constexpr int panel_width = 420;
 		static constexpr int panel_height = 392;
 
-		// the flat sale value (world.db items.sell_price default) when the sell resolver cannot price an item
+		// the flat sale value (hb_world items.sell_price default) when the sell resolver cannot price an item
 		static constexpr int default_sell_price = 100;
 		static constexpr int default_max_durability = 1000; // equippables carry 1000 durability for now
 

@@ -26,6 +26,7 @@ namespace hb::client
 {
 	namespace loc = hb::shared::game::localization;
 	namespace ts = tooltip_style;
+	namespace units = hb::shared::units;
 
 	bool status_icon_bar::bound_symbol(std::string_view internal_name, std::size_t& symbol_frame)
 	{
@@ -43,7 +44,7 @@ namespace hb::client
 	// reads the aged copy, never the wire snapshot, so every printed time agrees with the pie
 	int status_icon_bar::remaining_ms_of(double remaining_seconds)
 	{
-		const double milliseconds = remaining_seconds * milliseconds_per_second;
+		const double milliseconds = remaining_seconds * units::milliseconds_per_second;
 		return static_cast<int>(std::clamp(milliseconds, 0.0, max_remaining_ms));
 	}
 
@@ -119,7 +120,7 @@ namespace hb::client
 			made.positive = row->positive != 0;
 			made.has_symbol = bound_symbol(row->internal_name, made.symbol_frame);
 			// the packet's number is authoritative and replaces the aged clock; 0 = no duration, no pie
-			const double fresh_seconds = static_cast<double>(live.remaining_ms) / milliseconds_per_second;
+			const double fresh_seconds = static_cast<double>(live.remaining_ms) / units::milliseconds_per_second;
 			made.expires_at = received_at + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
 			                                   std::chrono::duration<double>(fresh_seconds));
 			made.remaining_seconds = fresh_seconds;
@@ -131,7 +132,7 @@ namespace hb::client
 			// the local clock's drift from a re-stated value (a refresh is reported apart); includes one-way latency
 			if (before != nullptr && before->ceiling_seconds > 0.0)
 			{
-				const double drift_ms = (before->remaining_seconds - fresh_seconds) * milliseconds_per_second;
+				const double drift_ms = (before->remaining_seconds - fresh_seconds) * units::milliseconds_per_second;
 				const bool refreshed = fresh_seconds > before->remaining_seconds + drift_refresh_threshold_seconds;
 				log::debug("status clock: id {} aged {:.3f}s server {:.3f}s {} {:.1f} ms", live.status_effect_id,
 				           before->remaining_seconds, fresh_seconds, refreshed ? "refreshed by" : "drift",
@@ -159,7 +160,7 @@ namespace hb::client
 					std::chrono::duration<double>(past.expires_at - received_at).count();
 				log::debug("status clock: id {} retired by server with {:.1f} ms still on the local clock "
 				           "(over a {:.1f}s life)",
-				           past.entry.status_effect_id, left_on_our_clock * milliseconds_per_second,
+				           past.entry.status_effect_id, left_on_our_clock * units::milliseconds_per_second,
 				           past.ceiling_seconds);
 			}
 		}
@@ -301,7 +302,7 @@ namespace hb::client
 		}
 		values.emplace_back("remaining", spell_text::duration_text(remaining_ms_of(which.remaining_seconds)));
 		values.emplace_back("defense_bonus", std::to_string(row->defense_bonus));
-		// percent stopped, not percent taken (world.db 0078 inverted the column's meaning)
+		// percent stopped, not percent taken (legacy world 0078 inverted the column's meaning)
 		values.emplace_back("magic_protection_pct", std::to_string(row->magic_protection_pct));
 		values.emplace_back("stacks", std::to_string(static_cast<int>(which.entry.stacks)));
 		// the instance's own roll band (spells.md 4.78), bound only when it ticks damage at all
@@ -407,7 +408,7 @@ namespace hb::client
 		// clamped like the item and spell tooltips; outside any UI-scale scope this is the plain clamp
 		const overlay_bounds x_range =
 			cursor_overlay_bounds(overlay_scale, m_context.mouse_x, box_w, m_context.target.ui_width());
-		const overlay_bounds y_range = cursor_overlay_bounds(overlay_scale, m_context.mouse_y, box_h, view_height);
+		const overlay_bounds y_range = cursor_overlay_bounds(overlay_scale, m_context.mouse_y, box_h, native_height);
 		const int box_x = std::clamp(m_context.mouse_x + ts::cursor_offset, x_range.low, x_range.high);
 		// the row sits near the view's bottom, so the box prefers to go up from the pointer
 		const int box_y = std::clamp(m_context.mouse_y - box_h - ts::cursor_offset, y_range.low, y_range.high);

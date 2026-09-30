@@ -5,6 +5,7 @@
 #include "ui_icons.h"
 
 #include "shared/util/log.h"
+#include "shared/util/units.h"
 
 #include <algorithm>
 #include <chrono>
@@ -41,7 +42,7 @@ namespace hb::client
 	double font_cache::elapsed_ms_since(std::chrono::steady_clock::time_point started)
 	{
 		return std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count()
-		       * milliseconds_per_second;
+		       * hb::shared::units::milliseconds_per_second;
 	}
 
 	std::string_view font_cache::face_name(font_face face)

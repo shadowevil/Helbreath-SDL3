@@ -272,7 +272,8 @@ the schema format, the `tickets` skill, this doc's template, the optional hooks,
 our board**: the tickets, their status, `config.json`, `tags.json`, our `owner_area` / `author` enums, the
 skill's Settings rows and the running viewer. Nobody else edits them.
 
-We run **release 1.2.0** (tag `tickets-v1.2.0`, upgraded 2026-09-30 under HB-0231; 1.1.0 under HB-0211), recorded in the skill's
+We run **release 1.2.1** (tag `tickets-v1.2.1`, 2026-09-30: only the optional hooks' self-test changed, so the skill's
+version row was the whole upgrade; 1.2.0 under HB-0231, 1.1.0 under HB-0211), recorded in the skill's
 Settings table. Before it we ran 1.0.0 (tag `tickets-v1.0.0`; `release.py identify` 17/17 on 2026-09-30).
 
 - **A fault in the ticket system, or a change we want in it, goes to Ticket Master as a plain message**, sent

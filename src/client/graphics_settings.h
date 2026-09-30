@@ -7,8 +7,6 @@
 namespace hb::client
 {
 
-	constexpr int config_json_indent = 2; // spaces per level, so client.json stays readable by hand
-
 	// How the window is presented; its size changes only through the resolution setting (user directive).
 	enum class window_mode : std::uint8_t
 	{

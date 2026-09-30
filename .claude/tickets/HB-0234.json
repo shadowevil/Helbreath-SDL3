@@ -1,7 +1,7 @@
 {
   "id": "HB-0234",
   "summary": "Coding-standards wave 4: shared constant consolidation, stale db names, src/tools",
-  "status": "in_progress",
+  "status": "done",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
@@ -10,7 +10,7 @@
   ],
   "author": "pm",
   "created": "2026-09-30T22:37:25Z",
-  "updated": "2026-09-30T22:37:25Z",
+  "updated": "2026-09-30T23:24:51Z",
   "links": {
     "commits": [],
     "files": [],
@@ -19,5 +19,5 @@
       "HB-0210"
     ]
   },
-  "body": "User 2026-09-30: \"run both, then start wave 4\". Wave 3 (HB-0168) left residue, and wave 4 is the mechanical cleanup the PM proposed:\n\n**4a (in parallel; the server agent holds the build slot):**\n- server agent: merge the duplicated shared constants (HB-0207 milliseconds_per_second, HB-0202 bits_per_byte, HB-0208 printable-ASCII bounds, HB-0201 map_file's FNV-1a vs util/hash.h, which is persisted, so prove it byte-identical). Also HB-0210's comment renames in src/server, src/loginserver and src/shared/{game,net,util}, and the unindented namespaces there (1 server, 1 shared).\n- sql agent: HB-0197 (duplicated quote_name / dialect / schema_name_max_length) and HB-0210 in src/shared/db. No build.\n- tools agent: sweep src/tools to the standards (2 long comments, 3 C strings, 4 raw arrays). src/tools/tickets is Ticket Master's product and is not touched. No build.\n\n**4b (after 4a):** the client agent does HB-0203 (use the shared JSON indent), HB-0116 (units.h decision), the client copies from HB-0207, HB-0210 in src/client, and the 3 unindented namespaces.\n\n**Done when:** every area builds, the verify scripts pass, a smoke test passes, the rationale is filed, and each consolidated ticket is closed.\n"
+  "body": "User 2026-09-30: \"run both, then start wave 4\". Wave 3 (HB-0168) left residue, and wave 4 is the mechanical cleanup the PM proposed:\n\n**4a (in parallel; the server agent holds the build slot):**\n- server agent: merge the duplicated shared constants (HB-0207 milliseconds_per_second, HB-0202 bits_per_byte, HB-0208 printable-ASCII bounds, HB-0201 map_file's FNV-1a vs util/hash.h, which is persisted, so prove it byte-identical). Also HB-0210's comment renames in src/server, src/loginserver and src/shared/{game,net,util}, and the unindented namespaces there (1 server, 1 shared).\n- sql agent: HB-0197 (duplicated quote_name / dialect / schema_name_max_length) and HB-0210 in src/shared/db. No build.\n- tools agent: sweep src/tools to the standards (2 long comments, 3 C strings, 4 raw arrays). src/tools/tickets is Ticket Master's product and is not touched. No build.\n\n**4b (after 4a):** the client agent does HB-0203 (use the shared JSON indent), HB-0116 (units.h decision), the client copies from HB-0207, HB-0210 in src/client, and the 3 unindented namespaces.\n\n**Done when:** every area builds, the verify scripts pass, a smoke test passes, the rationale is filed, and each consolidated ticket is closed.\n\n## Done 2026-09-30 (wave 4b, HB-0234)\n\nPM Release + Debug builds clean; dev pair restarted 18:10 on the build (fingerprints unchanged, 79 maps loaded); test agent smoke with pool01 passed: all screens laid out, minimap / entity + bag + equip picking / shadows / rain, Heal cast 1283 ms against cast_ms 1280, Defense Shield countdown 7.3 s over 7.296 s wall clock, Tom's dialogue and (back), a settings round trip keeping client.json's format, logout save read back. Evidence: `build/screenshots/hb0234_*.jpg`.\n"
 }

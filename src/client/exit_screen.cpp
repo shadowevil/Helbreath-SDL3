@@ -45,7 +45,7 @@ namespace hb::client
 		m_block_height = line_count * text_font.get_line_height() + (line_count - 1) * line_gap;
 		const int panel_width = max_width + 2 * (panel_frame + panel_pad_x);
 		const int panel_height = m_block_height + 2 * (panel_frame + panel_pad_y);
-		m_panel = rect{(view_width - panel_width) / 2, (view_height - panel_height) / 2, panel_width, panel_height};
+		m_panel = rect{(native_width - panel_width) / 2, (native_height - panel_height) / 2, panel_width, panel_height};
 	}
 
 	void exit_screen::quit_now()

@@ -80,7 +80,7 @@ namespace hb::client
 			}
 
 			std::vector<std::uint8_t> pixels(static_cast<std::size_t>(m_tile_w) * static_cast<std::size_t>(m_tile_h)
-			                                     * rgba_bytes,
+			                                     * rgba_bytes_per_pixel,
 			                                 0);
 			for (int y = 0; y < m_tile_h; ++y)
 			{
@@ -113,7 +113,7 @@ namespace hb::client
 					const float alpha = std::clamp(shaped * column_weight, 0.0f, 1.0f);
 					const std::size_t i =
 						(static_cast<std::size_t>(y) * static_cast<std::size_t>(m_tile_w) + static_cast<std::size_t>(x))
-						* rgba_bytes;
+						* rgba_bytes_per_pixel;
 					pixels[i + 0] = white_channel;
 					pixels[i + 1] = white_channel;
 					pixels[i + 2] = white_channel;

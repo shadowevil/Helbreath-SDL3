@@ -1,5 +1,6 @@
 #include "content_box.h"
 
+#include "angles.h" // two_pi - fill_pie_sweep's hand angle
 #include "asset_ids.h"
 #include "font.h"
 #include "font_cache.h" // the glyph-atlas size cache: a shrunk header title takes its atlas from here
@@ -24,7 +25,6 @@ namespace hb::client
 
 		// layout choices, not slice geometry (that comes from the frame sizes); the px offsets were hand-tuned
 		// when the chrome was baked at 75%
-		constexpr double two_pi = 6.283185307179586;     // one full turn, for fill_pie_sweep's hand angle
 		constexpr double half_turn = 0.5;                // a sweep past this is a reflex wedge
 		constexpr double pixel_centre = 0.5;             // a pixel is tested at its centre
 		constexpr int fill_overlap = 2;                  // px the fill extends under the border (no seam at the join)

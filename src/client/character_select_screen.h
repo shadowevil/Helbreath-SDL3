@@ -65,8 +65,6 @@ namespace hb::client
 		};
 
 		static constexpr color background_color{0, 0, 0, 255};
-		static constexpr int view_width = 640; // the logical view (the HD backdrop scales to fill it)
-		static constexpr int view_height = 480;
 		static constexpr int no_slot = -1;
 
 		// The character grid: 3 x 2 cards in a plain translucent panel with a title plate above. Each card is a
@@ -76,7 +74,7 @@ namespace hb::client
 		static constexpr int grid_rows = 2;
 
 		static constexpr int side_margin = 14;                         // panels use more of the screen width
-		static constexpr int panel_w = view_width - 2 * side_margin;   // 612
+		static constexpr int panel_w = native_width - 2 * side_margin; // 612
 		static constexpr float grid_fill_opacity = 0.75f;              // 25% transparent so the backdrop shows
 		static constexpr float panel_fill_darken = 0.50f;              // then darken the panel interior (50%)
 		static constexpr int title_gap = 2; // px the title plate sits above the grid panel's top edge
@@ -123,7 +121,7 @@ namespace hb::client
 		static constexpr int nav_button_gap = 6;
 		static constexpr int nav_button_y = 438;
 		static constexpr int nav_buttons_total = button_count * nav_button_w + (button_count - 1) * nav_button_gap;
-		static constexpr int nav_button_first_x = (view_width - nav_buttons_total) / 2;
+		static constexpr int nav_button_first_x = (native_width - nav_buttons_total) / 2;
 		static constexpr std::array<std::string_view, button_count> nav_button_ids{
 			"charselect.btn_start", "charselect.btn_new", "charselect.btn_delete", "charselect.btn_password",
 			"charselect.btn_logout"};
@@ -158,7 +156,7 @@ namespace hb::client
 		// the delete-confirm dialog: the name line and the question, vertically centred; Yes / No
 		static constexpr int delete_panel_w = 315;
 		static constexpr int delete_panel_h = 171;
-		static constexpr rect delete_area{(view_width - delete_panel_w) / 2, (view_height - delete_panel_h) / 2,
+		static constexpr rect delete_area{(native_width - delete_panel_w) / 2, (native_height - delete_panel_h) / 2,
 		                                  delete_panel_w, delete_panel_h};
 		static constexpr int delete_buttons_y =
 			delete_area.y + delete_area.height - dialog_button_bottom_margin - query_button_height;
@@ -171,8 +169,8 @@ namespace hb::client
 		// the change-password dialog: the account row, three password inputs, guidance lines; Change / Cancel
 		static constexpr int password_panel_w = 322;
 		static constexpr int password_panel_h = 255;
-		static constexpr rect password_area{(view_width - password_panel_w) / 2,
-		                                    (view_height - password_panel_h) / 2, password_panel_w,
+		static constexpr rect password_area{(native_width - password_panel_w) / 2,
+		                                    (native_height - password_panel_h) / 2, password_panel_w,
 		                                    password_panel_h};
 		static constexpr int password_label_x = password_area.x + 53;
 		static constexpr int password_value_x = password_area.x + 161;

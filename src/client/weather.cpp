@@ -8,7 +8,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <numbers>
 #include <vector>
 
 namespace hb::client
@@ -225,7 +224,7 @@ namespace hb::client
 			shaft.base_x = static_cast<float>(m_rng.range_real(0.0, cloud_pattern_period));
 			shaft.base_y = static_cast<float>(m_rng.range_real(0.0, cloud_pattern_period));
 			shaft.width = static_cast<float>(m_rng.range_real(shaft_width_min, shaft_width_max));
-			shaft.phase = static_cast<float>(m_rng.range_real(0.0, std::numbers::pi * 2.0));
+			shaft.phase = static_cast<float>(m_rng.range_real(0.0, two_pi));
 		}
 	}
 

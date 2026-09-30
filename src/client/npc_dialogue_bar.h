@@ -161,7 +161,6 @@ namespace hb::client
 		static constexpr double typewriter_hold_seconds = 0.5;
 		static constexpr double typewriter_chars_per_second = 60.0;
 		static constexpr int caret_blink_ms = 1000;
-		static constexpr double milliseconds_per_second = 1000.0;
 		static constexpr int caret_width = 6;
 		static constexpr int caret_height_inset = 2; // the caret block is the line height minus this
 

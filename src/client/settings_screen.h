@@ -72,8 +72,6 @@ namespace hb::client
 		};
 
 		static constexpr color background_color{0, 0, 0, 255};
-		static constexpr int view_width = 640;
-		static constexpr int view_height = 480;
 		static constexpr float round_to_nearest = 0.5f;
 		static constexpr std::uint8_t scrim_opacity = 150; // a dim veil so the panels read over the busy backdrop
 		static constexpr color scrim_color{6, 8, 12, scrim_opacity};

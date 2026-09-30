@@ -16,6 +16,10 @@ namespace hb::client
 
 	struct graphics_settings; // graphics_settings.h - applied via apply_settings()
 
+	// the 1999 640x480 game view, rendered 1:1 (see decisions/rendering.md)
+	inline constexpr int native_width = 640;
+	inline constexpr int native_height = 480;
+
 	inline constexpr int rgba_bytes_per_pixel = 4; // create_texture takes tightly-packed RGBA8
 	inline constexpr std::size_t quad_corner_count = 4; // draw_quad corners, TL, TR, BR, BL
 

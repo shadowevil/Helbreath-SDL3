@@ -46,8 +46,6 @@ namespace hb::client
 		};
 
 		static constexpr color background_color{0, 0, 0, 255};
-		static constexpr int view_width = 640;
-		static constexpr int view_height = 480;
 		static constexpr int no_button = -1;
 		static constexpr float round_to_nearest = 0.5f;
 		static constexpr std::string_view ambiance_bed = "main_menu_ambiance";

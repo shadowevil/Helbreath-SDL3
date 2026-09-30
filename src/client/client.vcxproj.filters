@@ -525,6 +525,9 @@
     <ClInclude Include="fog_field.h">
       <Filter>helbreath\world</Filter>
     </ClInclude>
+    <ClInclude Include="angles.h">
+      <Filter>engine</Filter>
+    </ClInclude>
     <ClInclude Include="particle_system.h">
       <Filter>engine</Filter>
     </ClInclude>

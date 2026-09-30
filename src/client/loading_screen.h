@@ -31,7 +31,6 @@ namespace hb::client
 
 	private:
 		static constexpr color background_color{0, 0, 0, 255};
-		static constexpr int view_height = 480;
 		static constexpr float round_to_nearest = 0.5f;
 
 		// The progress bar: drawn at its true pixel size (never scaled), centred, a fixed margin off the bottom.

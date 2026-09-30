@@ -1,6 +1,7 @@
 #include "shared/game/map_file.h"
 
 #include "shared/util/compression.h"
+#include "shared/util/hash.h"
 #include "shared/util/log.h"
 #include "shared/util/units.h"
 
@@ -22,10 +23,9 @@ namespace hb::shared::game
 		                                          map_internal_name_size + sizeof(std::uint16_t) + sizeof(std::uint16_t) +
 		                                          sizeof(std::uint64_t) + sizeof(std::uint16_t);
 
-		// FNV-1a 64 loop, but NOT util/hash.h's: this basis drops the standard one's last digit, and every .map
-		// header's content_hash was baked with it, so it stays (HB-0201).
-		constexpr std::uint64_t fnv_offset_basis = 1469598103934665603ull;
-		constexpr std::uint64_t fnv_prime = 1099511628211ull;
+		// util/hash.h's FNV-1a 64 with the standard offset basis minus its last digit: the basis every .map header's
+		// content_hash was baked with, so it stays (HB-0201).
+		constexpr std::uint64_t map_hash_offset_basis = 1469598103934665603ull;
 
 		// Bounds-checked little-endian cursor over an immutable byte buffer. Every read is
 		// range-validated, so a truncated or corrupt file throws rather than reading OOB.
@@ -170,22 +170,16 @@ namespace hb::shared::game
 	std::uint64_t compute_map_content_hash(const std::vector<std::uint16_t>& tile_id,
 	                                       const std::vector<std::uint8_t>& attributes)
 	{
-		std::uint64_t hash = fnv_offset_basis;
-		const auto feed = [&hash](std::uint8_t byte)
-		{
-			hash ^= byte;
-			hash *= fnv_prime;
-		};
+		// tile ids as little-endian bytes, then the attribute plane chained on the running hash
+		std::vector<std::uint8_t> tile_bytes;
+		tile_bytes.reserve(tile_id.size() * sizeof(std::uint16_t));
 		for (const std::uint16_t value : tile_id)
 		{
-			feed(static_cast<std::uint8_t>(value & 0xff));
-			feed(static_cast<std::uint8_t>(value >> units::bits_per_byte));
+			tile_bytes.push_back(static_cast<std::uint8_t>(value & 0xff));
+			tile_bytes.push_back(static_cast<std::uint8_t>(value >> units::bits_per_byte));
 		}
-		for (const std::uint8_t value : attributes)
-		{
-			feed(value);
-		}
-		return hash;
+		const std::uint64_t tile_hash = util::fnv1a_64(tile_bytes, map_hash_offset_basis);
+		return util::fnv1a_64(attributes, tile_hash);
 	}
 
 	map_header_info read_map_header(const std::filesystem::path& path)

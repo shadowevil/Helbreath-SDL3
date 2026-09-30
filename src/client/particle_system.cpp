@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <numbers>
 #include <vector>
 
 namespace hb::client
@@ -16,7 +17,7 @@ namespace hb::client
 
 	std::unique_ptr<texture> particle_system::make_dot(renderer& target, int size)
 	{
-		std::vector<std::uint8_t> pixels(static_cast<std::size_t>(size) * static_cast<std::size_t>(size) * rgba_bytes,
+		std::vector<std::uint8_t> pixels(static_cast<std::size_t>(size) * static_cast<std::size_t>(size) * rgba_bytes_per_pixel,
 		                                 0);
 		const double center = (size - 1) / 2.0;
 		for (int y = 0; y < size; ++y)
@@ -30,7 +31,7 @@ namespace hb::client
 				a = a * a; // soft falloff
 				const std::size_t i =
 					(static_cast<std::size_t>(y) * static_cast<std::size_t>(size) + static_cast<std::size_t>(x))
-					* rgba_bytes;
+					* rgba_bytes_per_pixel;
 				pixels[i + 0] = white_channel;
 				pixels[i + 1] = white_channel;
 				pixels[i + 2] = white_channel;
@@ -196,7 +197,7 @@ namespace hb::client
 			float flare = 0.0f;
 			if (p.flare_t >= 0.0f && m_config.flare_duration > 0.0f)
 			{
-				flare = std::clamp(std::sin(static_cast<float>(pi) * p.flare_t / m_config.flare_duration), 0.0f, 1.0f);
+				flare = std::clamp(std::sin(std::numbers::pi_v<float> * p.flare_t / m_config.flare_duration), 0.0f, 1.0f);
 			}
 			const float head_radius = p.size * depth_scale * (1.0f + (m_config.flare_size_gain - 1.0f) * flare);
 			const float head_flare_alpha = head_alpha * (1.0f + (m_config.flare_alpha_gain - 1.0f) * flare);

@@ -42,7 +42,6 @@ namespace hb::client
 		constexpr color field_text_disabled{108, 99, 84, 255}; // muted parchment for a grayed-out (disabled) field
 		constexpr int field_text_pad = 7;
 		constexpr int option_height = 18;
-		constexpr int dropdown_view_h = 480; // the fixed 640x480 logical UI view the popup must fit within
 
 		// slider (the scale track): a thin 9-slice rail + a draggable knob, with a percentage readout reserved on
 		// the right of the bounds.
@@ -557,7 +556,7 @@ namespace hb::client
 	{
 		const int rows = static_cast<int>(m_options.size());
 		// fit within whichever side of the box has more room (the popup opens up or down to suit), then cap
-		const int space = std::max(dropdown_view_h - (m_box.y + m_box.height), m_box.y);
+		const int space = std::max(native_height - (m_box.y + m_box.height), m_box.y);
 		const int by_space = std::max(1, space / option_height);
 		return std::min({rows, by_space, m_max_visible});
 	}
@@ -572,7 +571,7 @@ namespace hb::client
 		const int h = visible_rows() * option_height;
 		const int below = m_box.y + m_box.height;
 		// open below the box when the list fits there, otherwise above it
-		const int y = (dropdown_view_h - below >= h) ? below : std::max(0, m_box.y - h);
+		const int y = (native_height - below >= h) ? below : std::max(0, m_box.y - h);
 		return rect{m_box.x, y, m_box.width, h};
 	}
 

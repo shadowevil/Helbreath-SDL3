@@ -6,6 +6,7 @@
 #include "sprite_collection.h"
 
 #include "shared/net/protocol.h" // active_status_entry - the live per-status wire record
+#include "shared/util/units.h"
 
 #include <array>
 #include <chrono>
@@ -87,7 +88,7 @@ namespace hb::client
 			// not magic_protection's symbol: the two wards share one aura sheet, told apart by hue
 			{"absolute_magic_protection", status_icons::absolute_protection_from_magic},
 			{"poison", status_icons::poisoned},
-			// world.db 0077 renamed status id 1 `freeze` -> `chilled`; the dead `freeze` row is removed.
+			// legacy world 0077 renamed status id 1 `freeze` -> `chilled`; the dead `freeze` row is removed.
 			{"chilled", status_icons::chilled},
 			{"berserk", status_icons::berserk},
 			// Hold Person and Paralyze share one symbol on purpose; the pie timer tells them apart
@@ -95,16 +96,16 @@ namespace hb::client
 			{"paralyzed", status_icons::immobile},
 			// key is `invisible` (the status), art file is `invisibility` - the two vocabularies meet only here.
 			{"invisible", status_icons::invisibility},
-			// key is `inhibited` (world.db 0097 id 12), art file is `inhibition_casting`.
+			// key is `inhibited` (legacy world 0097 id 12), art file is `inhibition_casting`.
 			{"inhibited", status_icons::inhibition_casting},
-			// world.db seeds `burn` (id 7); the sheet's frame is named `burning`.
+			// hb_world seeds `burn` (id 7); the sheet's frame is named `burning`.
 			{"burn", status_icons::burning},
-			{"electrocuted", status_icons::electrocuted}, // world.db 0105 id 18
+			{"electrocuted", status_icons::electrocuted}, // legacy world 0105 id 18
 			{"babbling", status_icons::confuse_language},
 			{"confused", status_icons::confusion},
 			{"illusion", status_icons::illusion},
 			{"illusion_movement", status_icons::illusion_movement},
-			// complete for world.db's eighteen status_effects rows; bound_status_names() audits a nineteenth
+			// complete for hb_world's eighteen status_effects rows; bound_status_names() audits a nineteenth
 		}};
 		[[nodiscard]] static bool bound_symbol(std::string_view internal_name, std::size_t& symbol_frame);
 
@@ -116,13 +117,11 @@ namespace hb::client
 		static constexpr int bar_gap = 2;              // logical px between the bottom row and the bar's top edge
 		// three rows a side hold all 32 statuses the wire allows, even on one side; past that the last row packs on
 		static constexpr int max_icon_rows = 3;
-		static constexpr int view_height = 480; // the in-game UI view is 480 tall; its width fills the window
 
 		// time: the tooltip dwell and the local clock in wire milliseconds
 		static constexpr double tooltip_dwell_seconds = 0.5; // half the spell book's dwell (user, 2026-09-07)
-		static constexpr double milliseconds_per_second = 1000.0;
 		// ceiling for a "remaining" reading before it is noise rather than data; duration_text takes an int
-		static constexpr double max_remaining_ms = 24.0 * 60.0 * 60.0 * 1000.0;
+		static constexpr double max_remaining_ms = 24.0 * 60.0 * 60.0 * hb::shared::units::milliseconds_per_second;
 #ifdef DEF_CLAUDE_TESTING
 		// above this, a re-stated duration that grew is a refresh rather than clock drift
 		static constexpr double drift_refresh_threshold_seconds = 0.5;

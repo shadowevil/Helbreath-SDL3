@@ -3,6 +3,7 @@
 #include "asset_archives.h"
 #include "entity_hitmask.h" // the hitmask alpha threshold + RGBA layout, shared so item and entity agree
 #include "item_catalog.h"
+#include "renderer.h" // rgba_bytes_per_pixel
 
 #include "shared/game/sprite_sheet.h"
 #include "shared/util/log.h"
@@ -59,7 +60,7 @@ namespace hb::client
 								continue;
 							}
 							const std::size_t src =
-								(static_cast<std::size_t>(src_y) * sheet_w + src_x) * hitmask_rgba_bytes;
+								(static_cast<std::size_t>(src_y) * sheet_w + src_x) * rgba_bytes_per_pixel;
 							if (pixels[src + hitmask_rgba_alpha_offset] > hitmask_alpha_solid_threshold)
 							{
 								mask.solid[static_cast<std::size_t>(row) * frame.width + col] = 1;

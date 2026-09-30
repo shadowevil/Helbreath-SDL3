@@ -62,7 +62,6 @@ namespace hb::client
 		// Three translucent panels (form, preview, hint + actions) under a title plate like character select;
 		// the form content keeps the original page positions (Game.cpp:23489-23656).
 		static constexpr int side_margin = 8;
-		static constexpr int view_width = 640; // the logical view (the HD backdrop scales to fill it)
 		static constexpr int top_panel_y = 72;    // the panels start here; the title plate rides just above
 		static constexpr int panels_bottom = 470; // both columns end here, the button row well inside the frame
 		static constexpr int title_gap = 2;
@@ -75,7 +74,7 @@ namespace hb::client
 		// the right column: the live preview over the hint / action panel
 		static constexpr int column_gap = 4;
 		static constexpr int right_x = side_margin + form_panel_w + column_gap;   // 326
-		static constexpr int right_w = view_width - side_margin - right_x;         // 306
+		static constexpr int right_w = native_width - side_margin - right_x;       // 306
 		static constexpr int preview_panel_h = 196;
 		static constexpr rect preview_panel{right_x, top_panel_y, right_w, preview_panel_h}; // y 72..268
 		static constexpr int hint_panel_y = 278;
@@ -125,7 +124,7 @@ namespace hb::client
 		static constexpr int preset_band_edge = 6;       // side inset within the form panel
 		static constexpr int preset_band_bottom = 447;   // the bottom row's lower edge (level with Create/Cancel)
 
-		// The built-in presets, used only when the cache carried none; they mirror the world.db
+		// The built-in presets, used only when the cache carried none; they mirror the hb_world
 		// archetype_presets seed (each sums to 80) and show their raw internal names.
 		static constexpr std::array<fallback_preset, 5> fallback_presets{{
 			{"warrior", {16, 12, 12, 10, 10, 10, 10}},
@@ -237,7 +236,7 @@ namespace hb::client
 		std::array<int, hb::shared::net::character_stat_count> m_stats{stat_minimum, stat_minimum, stat_minimum,
 		                                                               stat_minimum, stat_minimum, stat_minimum,
 		                                                               stat_minimum};
-		// the archetype buttons: from the cache (dev-authored in world.db) or the built-in fallback, each with
+		// the archetype buttons: from the cache (dev-authored in hb_world) or the built-in fallback, each with
 		// its laid-out rect in m_preset_rects (parallel to m_presets)
 		std::vector<hb::shared::net::archetype_preset> m_presets;
 		std::vector<rect> m_preset_rects;

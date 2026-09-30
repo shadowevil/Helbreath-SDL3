@@ -6,9 +6,9 @@
 #include "light_source.h" // light_ground_iso_ratio - a pool on the ground foreshortens with it
 #include "renderer.h"
 
-#include "shared/game/animation.h"     // ms_per_second
 #include "shared/game/tile_registry.h" // tile_pixels
 #include "shared/util/log.h"
+#include "shared/util/units.h"
 
 #include <nlohmann/json.hpp>
 
@@ -19,6 +19,7 @@
 
 namespace hb::client
 {
+	namespace units = hb::shared::units;
 
 	bool effect_player::load(asset_archives& archives)
 	{
@@ -220,7 +221,7 @@ namespace hb::client
 	{
 		derived_light out;
 		// the lightmap mirrors the SHEET, so it can be blitted through the sprite's own frame rects
-		map_out.assign(static_cast<std::size_t>(sheet.width) * sheet.height * rgba_stride, 0);
+		map_out.assign(static_cast<std::size_t>(sheet.width) * sheet.height * rgba_bytes_per_pixel, 0);
 		const double threshold = std::clamp(light.threshold, min_light_threshold, max_light_threshold);
 		const double span = 1.0 - threshold;
 		std::vector<light_frame_stats> stats;
@@ -239,7 +240,7 @@ namespace hb::client
 			{
 				for (int x = 0; x < f.width; ++x)
 				{
-					const std::size_t i = (static_cast<std::size_t>(f.y + y) * sheet.width + f.x + x) * rgba_stride;
+					const std::size_t i = (static_cast<std::size_t>(f.y + y) * sheet.width + f.x + x) * rgba_bytes_per_pixel;
 					const double a = sheet.rgba[i + alpha_offset] / channel_max;
 					if (a <= 0.0)
 					{
@@ -294,7 +295,7 @@ namespace hb::client
 							const std::uint8_t level =
 								to_channel(field[static_cast<std::size_t>(y) * f.width + x] / top * channel_max);
 							const std::size_t o =
-								(static_cast<std::size_t>(f.y + y) * sheet.width + f.x + x) * rgba_stride;
+								(static_cast<std::size_t>(f.y + y) * sheet.width + f.x + x) * rgba_bytes_per_pixel;
 							map_out[o + 0] = level;
 							map_out[o + 1] = level;
 							map_out[o + 2] = level;
@@ -417,7 +418,7 @@ namespace hb::client
 		double frame_ms_override = 0.0;
 		if (total_seconds > 0.0 && def_it->second.frame_count > 0)
 		{
-			frame_ms_override = total_seconds * hb::shared::game::ms_per_second / def_it->second.frame_count;
+			frame_ms_override = total_seconds * units::milliseconds_per_second / def_it->second.frame_count;
 		}
 		const effect_handle handle = ++m_next_handle;
 		instance live{&def_it->second, art,   def_it->first, world_x,           world_y,     0.0,
@@ -476,7 +477,7 @@ namespace hb::client
 				return true;
 			}
 			const double lifetime =
-				live.one_shot ? live.def->frame_count * instance_frame_ms(live) / hb::shared::game::ms_per_second
+				live.one_shot ? live.def->frame_count * instance_frame_ms(live) / units::milliseconds_per_second
 				              : preview_seconds;
 			return live.elapsed >= lifetime;
 		});
@@ -742,7 +743,7 @@ namespace hb::client
 		const int start = std::clamp(live.def->frame_start, 0, total > 0 ? total - 1 : 0);
 		const int count = std::clamp(live.def->frame_count, 1, total - start);
 		const int elapsed_frames =
-			static_cast<int>(live.elapsed * hb::shared::game::ms_per_second / instance_frame_ms(live));
+			static_cast<int>(live.elapsed * units::milliseconds_per_second / instance_frame_ms(live));
 		return start + (live.one_shot ? std::min(elapsed_frames, count - 1) : elapsed_frames % count);
 	}
 

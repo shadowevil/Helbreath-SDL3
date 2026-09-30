@@ -28,8 +28,6 @@ namespace hb::client
 
 	private:
 		static constexpr color background_color{0, 0, 0, 255};
-		static constexpr int view_width = 640;
-		static constexpr int view_height = 480;
 
 		// A plain darkened panel (no header or ornaments), like the create/select screens, sized to the text.
 		static constexpr float panel_fill_opacity = 0.75f; // 25% transparent, like create/select

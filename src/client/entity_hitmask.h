@@ -17,8 +17,7 @@ namespace hb::client
 	// Alpha above this is a solid, hittable pixel; fainter anti-aliased edges are not. Item and entity
 	// hit-testing share it so they agree. The >= 5 px hit margin is the caller's, not baked in here.
 	inline constexpr int hitmask_alpha_solid_threshold = 16;
-	// Decoded archive sheets are RGBA8: four bytes a pixel, alpha last.
-	inline constexpr std::size_t hitmask_rgba_bytes = 4;
+	// Decoded archive sheets are RGBA8 (renderer.h's rgba_bytes_per_pixel), alpha last.
 	inline constexpr std::size_t hitmask_rgba_alpha_offset = 3;
 
 	// Pixel-perfect hit-testing against an entity's BODY silhouette. A player keys off its SEX, never its

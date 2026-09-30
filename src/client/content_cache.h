@@ -94,9 +94,9 @@ namespace hb::client
 		[[nodiscard]] const hb::shared::net::item_cache_row* item_of(std::uint16_t item_id) const;
 		// the cached creature TEMPLATE for a template id (art display_id + internal name), or nullptr on a miss.
 		[[nodiscard]] const hb::shared::net::creature_cache_row* creature_of(std::uint16_t creature_id) const;
-		// the cached spell for a world.db spell id, or nullptr before delivery (the caller draws nothing, never guesses)
+		// the cached spell for a hb_world spell id, or nullptr before delivery (the caller draws nothing, never guesses)
 		[[nodiscard]] const hb::shared::net::spell_cache_row* spell_of(std::uint16_t spell_id) const;
-		// the cached status for a world.db status_effects id (aura key, internal name, display numbers), or
+		// the cached status for a hb_world status_effects id (aura key, internal name, display numbers), or
 		// nullptr before delivery - the same rule as spell_of
 		[[nodiscard]] const hb::shared::net::status_effect_cache_row* status_effect_of(
 			std::uint16_t status_effect_id) const;
@@ -163,8 +163,8 @@ namespace hb::client
 		std::vector<hb::shared::net::archetype_preset> m_presets;
 		std::unordered_map<std::uint16_t, hb::shared::net::item_cache_row> m_items;        // by item id
 		std::unordered_map<std::uint16_t, hb::shared::net::creature_cache_row> m_creatures; // by template id
-		std::unordered_map<std::uint16_t, hb::shared::net::spell_cache_row> m_spells;       // by world.db spell id
-		// by world.db status_effects id - the resolution table for entity_status_effects' bare integer
+		std::unordered_map<std::uint16_t, hb::shared::net::spell_cache_row> m_spells;       // by hb_world spell id
+		// by hb_world status_effects id - the resolution table for entity_status_effects' bare integer
 		std::unordered_map<std::uint16_t, hb::shared::net::status_effect_cache_row> m_status_effects;
 		// NPC dialogue lookups: offerings under their creature id and choices under their node id (each sorted
 		// by sort_order), greetings and nodes by their own id

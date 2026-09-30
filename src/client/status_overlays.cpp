@@ -4,6 +4,7 @@
 #include "light_emitters.h" // flame_flicker_max - a status light breathes within the lamps' own ceiling
 
 #include "shared/util/log.h"
+#include "shared/util/units.h"
 
 #include <nlohmann/json.hpp>
 
@@ -18,6 +19,8 @@
 
 namespace hb::client
 {
+	namespace units = hb::shared::units;
+
 	namespace
 	{
 		// the loader's helpers take nlohmann::json, which no client header includes; its format constants sit with them
@@ -67,7 +70,6 @@ namespace hb::client
 		constexpr double default_fade_in_ms = 220.0;
 		constexpr double default_fade_out_ms = 380.0;
 		constexpr double min_fade_ms = 16.0; // one frame at 60 fps; the ramp rate is 1 / duration
-		constexpr double milliseconds_per_second = 1000.0;
 
 		// the "light" block's ranges
 		constexpr double max_light_intensity = 4.0; // spent as whole additive passes, so this bounds the draw cost
@@ -212,9 +214,9 @@ namespace hb::client
 			read_ranged(block, "lift", -max_light_lift, max_light_lift, light.lift, name, group);
 			read_ranged(block, "flicker", 0.0, static_cast<double>(light_emitters::flame_flicker_max), light.flicker, name,
 			            group);
-			double flicker_ms = light.flicker_seconds * milliseconds_per_second;
+			double flicker_ms = light.flicker_seconds * units::milliseconds_per_second;
 			read_ranged(block, "flicker_ms", min_light_flicker_ms, max_light_flicker_ms, flicker_ms, name, group);
-			light.flicker_seconds = flicker_ms / milliseconds_per_second;
+			light.flicker_seconds = flicker_ms / units::milliseconds_per_second;
 			light.enabled = light.intensity > 0.0 && light.radius >= min_light_radius;
 			return light;
 		}
@@ -258,9 +260,9 @@ namespace hb::client
 			int intensity = spec.intensity;
 			read_ranged(block, "intensity", 0, max_channel_value, intensity, name, group);
 			spec.intensity = static_cast<std::uint8_t>(intensity);
-			double flicker_ms = spec.flicker_seconds * milliseconds_per_second;
+			double flicker_ms = spec.flicker_seconds * units::milliseconds_per_second;
 			read_ranged(block, "flicker_ms", min_static_flicker_ms, max_static_flicker_ms, flicker_ms, name, group);
-			spec.flicker_seconds = flicker_ms / milliseconds_per_second;
+			spec.flicker_seconds = flicker_ms / units::milliseconds_per_second;
 			read_ranged(block, "flicker_spread", 0.0, max_static_spread, spec.flicker_spread, name, group);
 			read_ranged(block, "duty", min_static_duty, 1.0, spec.duty, name, group);
 			read_ranged(block, "skip_chance", 0.0, max_static_spread, spec.skip_chance, name, group);
@@ -304,21 +306,21 @@ namespace hb::client
 					? std::format(" light({},{},{}) x{:.2f} r{:.0f}/{:.0f} lift {:.0f} flicker {:.2f} @ {:.0f} ms",
 				                  entry.light.tint.r, entry.light.tint.g, entry.light.tint.b, entry.light.intensity,
 				                  entry.light.radius, entry.light.radius_y, entry.light.lift, entry.light.flicker,
-				                  entry.light.flicker_seconds * milliseconds_per_second)
+				                  entry.light.flicker_seconds * units::milliseconds_per_second)
 					: std::string{};
 			const std::string static_text =
 				entry.has_static
 					? std::format(" static {} arcs forks {}/{} reach {:.2f} a{} @ {:.0f} ms", entry.static_charge.arcs,
 				                  entry.static_charge.branches, entry.static_charge.twigs, entry.static_charge.reach,
 				                  entry.static_charge.intensity,
-				                  entry.static_charge.flicker_seconds * milliseconds_per_second)
+				                  entry.static_charge.flicker_seconds * units::milliseconds_per_second)
 					: std::string{};
 			log::debug("status '{}': {} rgba({},{},{},{}) offset({},{},{}) body_alpha {} shadow {} "
 			           "priority {} fade {:.0f}/{:.0f} ms, aura {}{}{}{}{}{}",
 			           name, spelling_of(entry.model), entry.overlay.r, entry.overlay.g, entry.overlay.b,
 			           entry.overlay.a, entry.offset_r, entry.offset_g, entry.offset_b, entry.body_alpha,
-			           entry.casts_shadow, entry.priority, entry.fade_in_seconds * milliseconds_per_second,
-			           entry.fade_out_seconds * milliseconds_per_second, spelling_of(entry.aura_anchor),
+			           entry.casts_shadow, entry.priority, entry.fade_in_seconds * units::milliseconds_per_second,
+			           entry.fade_out_seconds * units::milliseconds_per_second, spelling_of(entry.aura_anchor),
 			           aura_effect_text, tint_text, ripple_text, light_text, static_text);
 		}
 
@@ -506,9 +508,9 @@ namespace hb::client
 			}
 			entry.priority = record.value("priority", 0);
 			entry.fade_in_seconds =
-				std::max(min_fade_ms, record.value("fade_in_ms", default_fade_in_ms)) / milliseconds_per_second;
+				std::max(min_fade_ms, record.value("fade_in_ms", default_fade_in_ms)) / units::milliseconds_per_second;
 			entry.fade_out_seconds =
-				std::max(min_fade_ms, record.value("fade_out_ms", default_fade_out_ms)) / milliseconds_per_second;
+				std::max(min_fade_ms, record.value("fade_out_ms", default_fade_out_ms)) / units::milliseconds_per_second;
 			m_overlays.insert_or_assign(name, entry);
 			log_record(name, entry);
 		}

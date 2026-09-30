@@ -56,7 +56,6 @@ namespace hb::client
 		static constexpr int placeholder_width = 240;      // the size minted with, before fit() sizes it
 		static constexpr int placeholder_height = 140;
 		static constexpr int placeholder_content_h = 100;
-		static constexpr double milliseconds_per_second = 1000.0;
 
 		std::string m_message;                // the composed question (caster name already woven in)
 		std::function<void(bool)> m_on_answer;

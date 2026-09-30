@@ -17,10 +17,6 @@
 namespace hb::client
 {
 
-	// the 1999 640x480 game view, rendered 1:1 (see decisions/rendering.md)
-	constexpr int native_width = 640;
-	constexpr int native_height = 480;
-
 #ifdef DEF_CLAUDE_TESTING
 	// fixed so the out-of-process MCP server finds it; --agent-bridge-port overrides it
 	constexpr int default_agent_bridge_port = 8791;

@@ -190,6 +190,7 @@
     <ClInclude Include="agent_journal.h" />
     <ClInclude Include="agent_widget.h" />
     <ClInclude Include="ambient_director.h" />
+    <ClInclude Include="angles.h" />
     <ClInclude Include="application.h" />
     <ClInclude Include="asset_archives.h" />
     <ClInclude Include="camera.h" />

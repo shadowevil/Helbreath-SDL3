@@ -52,7 +52,6 @@ namespace hb::client
 		// 64 MiB: about ten maps' corner levels, or two with the full view (17.6 MB at 2096x2096) as well.
 		static constexpr std::size_t budget_bytes = std::size_t{64} * 1024 * 1024;
 		static constexpr std::size_t full_view_level = 0;
-		static constexpr std::size_t bytes_per_pixel = 4;
 		static constexpr std::size_t bytes_per_kilobyte = 1024;
 
 		// Decodes slot `index` of the pyramid and uploads it; false on a decode failure.

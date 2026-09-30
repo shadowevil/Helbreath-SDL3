@@ -13,6 +13,7 @@
 #include "ui_colors.h"
 
 #include "shared/game/item.h"
+#include "shared/util/units.h"
 
 #include <algorithm>
 #include <array>
@@ -30,6 +31,7 @@
 namespace hb::client
 {
 	namespace game = hb::shared::game;
+	namespace units = hb::shared::units;
 
 	int character_sheet_dialog::equip_layer_order(int equip_position)
 	{
@@ -88,7 +90,8 @@ namespace hb::client
 		out.damage_reduction_pct =
 			std::min(s.defense_cap_pct, static_cast<int>(std::lround(raw_reduction * percent_per_unit)));
 		// attack speed (full swings per second) + DPS (average damage across that cadence)
-		out.attack_speed = s.attack_swing_ms > 0 ? ms_per_second / static_cast<double>(s.attack_swing_ms) : 0.0;
+		out.attack_speed =
+			s.attack_swing_ms > 0 ? units::milliseconds_per_second / static_cast<double>(s.attack_swing_ms) : 0.0;
 		const double avg_damage = (static_cast<double>(out.damage_min) + static_cast<double>(out.damage_max)) / 2.0;
 		out.dps = avg_damage * out.attack_speed;
 		return out;

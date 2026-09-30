@@ -63,7 +63,7 @@ namespace hb::client
 		target.get_output_size(out_w, out_h);
 		const hb::shared::sprite_sheet::sprite_frame darkening = backdrop.get_frame(ui_screens::menu_backdrop_darkening);
 		const int dark_h = static_cast<int>(static_cast<float>(darkening.logical_height())
-		                                        * (static_cast<float>(out_h) / static_cast<float>(view_height))
+		                                        * (static_cast<float>(out_h) / static_cast<float>(native_height))
 		                                    + round_to_nearest);
 		target.begin_overlay();
 		backdrop.draw_scaled(target, ui_screens::menu_backdrop_darkening, rect{0, out_h - dark_h, out_w, dark_h});
@@ -73,7 +73,7 @@ namespace hb::client
 		sprite& bar = m_context.ui_widgets[ui_widgets::loading_bar];
 		const hb::shared::sprite_sheet::sprite_frame empty = bar.get_frame(ui_widgets::loading_bar_empty);
 		const int bar_x = (target.ui_width() - empty.logical_width()) / 2;
-		const int bar_y = view_height - bar_bottom_margin - empty.logical_height();
+		const int bar_y = native_height - bar_bottom_margin - empty.logical_height();
 		bar.draw(target, ui_widgets::loading_bar_empty, bar_x, bar_y);
 
 		// the fill reveals red from its first pixel: no transparent padding, so no dead zone

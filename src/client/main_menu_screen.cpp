@@ -45,9 +45,9 @@ namespace hb::client
 	{
 		// sized in output pixels and scaled with the window, so the density and mote size read the same at any
 		// resolution (a 4:3 window matches the original look; a wider one shows more of it)
-		const float scale = static_cast<float>(out_h) / static_cast<float>(view_height);
+		const float scale = static_cast<float>(out_h) / static_cast<float>(native_height);
 		const float area_ratio = static_cast<float>(out_w) * static_cast<float>(out_h)
-		                         / (static_cast<float>(view_width) * static_cast<float>(view_height));
+		                         / (static_cast<float>(native_width) * static_cast<float>(native_height));
 		particle_config dust;
 		dust.bounds = rect{0, 0, out_w, out_h};
 		dust.count = static_cast<int>(dust_count_at_view * area_ratio + round_to_nearest);
@@ -67,7 +67,7 @@ namespace hb::client
 		{
 			return;
 		}
-		const float scale = static_cast<float>(out_h) / static_cast<float>(view_height); // the UI's vertical scale
+		const float scale = static_cast<float>(out_h) / static_cast<float>(native_height); // the UI's vertical scale
 		m_dust = std::make_unique<particle_system>(m_context.target, backdrop_dust(out_w, out_h));
 
 		const int band_h = static_cast<int>(static_cast<float>(out_h) * ground_fog_fraction + round_to_nearest);
@@ -99,9 +99,9 @@ namespace hb::client
 		const int fw = f.logical_width();
 		const int fh = f.logical_height();
 		const int total = static_cast<int>(button_count) * fw + (static_cast<int>(button_count) - 1) * button_gap;
-		const int start_x = (view_width - total) / 2;
+		const int start_x = (native_width - total) / 2;
 		const int x = start_x + static_cast<int>(index) * (fw + button_gap);
-		const int y = view_height - button_bottom_margin - fh;
+		const int y = native_height - button_bottom_margin - fh;
 		return rect{x, y, fw, fh};
 	}
 
@@ -241,7 +241,7 @@ namespace hb::client
 		// the bottom darkening across the full window, dropped by half its height so it sits low behind the buttons
 		const hb::shared::sprite_sheet::sprite_frame dark = backdrop.get_frame(ui_screens::menu_backdrop_darkening);
 		const int dark_h = static_cast<int>(static_cast<float>(dark.logical_height())
-		                                        * (static_cast<float>(out_h) / static_cast<float>(view_height))
+		                                        * (static_cast<float>(out_h) / static_cast<float>(native_height))
 		                                    + round_to_nearest);
 		backdrop.draw_tinted_scaled(target, ui_screens::menu_backdrop_darkening,
 		                            rect{0, out_h - dark_h / 2, out_w, dark_h},

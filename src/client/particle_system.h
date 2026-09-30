@@ -1,5 +1,6 @@
 #pragma once
 
+#include "angles.h"
 #include "renderer.h"
 
 #include "shared/util/rng.h"
@@ -16,7 +17,7 @@ namespace hb::client
 	// right-to-left on a gentle swirling flow - atmospheric, never busy.
 	struct particle_config
 	{
-		rect bounds{0, 0, 640, 480};    // logical area the particles inhabit; they wrap within it (+margin)
+		rect bounds{0, 0, native_width, native_height}; // logical area the particles inhabit; they wrap within it (+margin)
 		int count = 46;                 // how many motes are alive at once
 		int dot_resolution = 16;        // pixel size of the soft round mote texture; raise it for LARGE
 		                                // particles (e.g. fog puffs) so scaling up does not stair-step
@@ -76,10 +77,7 @@ namespace hb::client
 		};
 
 		static constexpr int dot_texture_size = 16; // the mote texture when the config leaves it unset
-		static constexpr double pi = 3.141592653589793;
-		static constexpr double two_pi = pi * 2.0;
 		// The baked mote is white RGBA8; the tint colours it at draw time.
-		static constexpr std::size_t rgba_bytes = 4;
 		static constexpr std::size_t rgba_alpha_offset = 3;
 		static constexpr std::uint8_t white_channel = 255;
 		static constexpr std::uint8_t opaque_alpha = 255;

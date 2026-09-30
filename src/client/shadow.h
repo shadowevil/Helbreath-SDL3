@@ -110,7 +110,6 @@ namespace hb::client
 		static constexpr int soft_tip_blur = 5;
 
 		// The bakes are RGBA8.
-		static constexpr std::size_t rgba_bytes = 4;
 		static constexpr std::size_t rgba_alpha_offset = 3;
 		static constexpr std::uint8_t white_channel = 255;
 		static constexpr int channel_max = 255;

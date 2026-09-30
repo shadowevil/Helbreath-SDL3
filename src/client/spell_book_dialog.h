@@ -34,7 +34,7 @@ namespace hb::client
 	struct spell_book_entry
 	{
 		std::string id;
-		// The world.db spell this row casts and the display catalog key its visuals play; 0 / empty = a debug
+		// The hb_world spell this row casts and the display catalog key its visuals play; 0 / empty = a debug
 		// fixture that arms its local visual by `id` and never sends a cast request.
 		std::uint16_t spell_id = 0;
 		std::string display_id;
@@ -66,7 +66,7 @@ namespace hb::client
 		bool gold_unmet = false;
 	};
 
-	// What arming a row hands the screen: the display key its visuals play and the world.db spell id the
+	// What arming a row hands the screen: the display key its visuals play and the hb_world spell id the
 	// arm/release pair carries on the wire. They travel together because the screen needs both.
 	struct spell_arm
 	{

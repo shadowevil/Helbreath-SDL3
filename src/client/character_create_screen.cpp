@@ -91,7 +91,7 @@ namespace hb::client
 
 	void character_create_screen::build_presets()
 	{
-		// prefer the cache-delivered presets (world.db, fetched at login); the built-ins only when it carried none
+		// prefer the cache-delivered presets (hb_world, fetched at login); the built-ins only when it carried none
 		m_presets = m_context.content.archetype_presets();
 		if (m_presets.empty())
 		{
@@ -522,7 +522,7 @@ namespace hb::client
 		font& body_font = m_context.font_regular;
 
 		// the title on a standalone label plate above the panels (same spot as character select)
-		draw_standalone_title_plate(target, box, m_context.font_title, lang::get("charcreate.title"), view_width / 2,
+		draw_standalone_title_plate(target, box, m_context.font_title, lang::get("charcreate.title"), native_width / 2,
 		                            top_panel_y, title_gap);
 
 		body_font.draw_text(target, lang::get("charcreate.name"), name_label_x, name_label_y, ink);

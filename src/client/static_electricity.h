@@ -1,5 +1,6 @@
 #pragma once
 
+#include "angles.h" // two_pi - a root bolt's bearing
 #include "bolt_geometry.h" // bolt_style, build_bolt_path, draw_bolt_path - the lightning this is made of
 #include "camera.h"        // world_point
 #include "renderer.h"      // color, renderer, texture
@@ -8,7 +9,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <numbers>
 #include <random>
 #include <vector>
 
@@ -77,7 +77,6 @@ namespace hb::client
 		// arc, branch, twig
 		static constexpr std::size_t tier_count = 3;
 
-		static constexpr double two_pi = 2.0 * std::numbers::pi;
 		static constexpr double half = 0.5;
 		static constexpr double channel_max = 255.0;
 		// Knuth's multiplicative hash, spreading consecutive slots and dwell steps across the seed range.

@@ -1,22 +1,26 @@
 #include "spell_player.h"
 
 #include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
+#include "angles.h"
 #include "asset_archives.h"
 #include "camera.h"
 #include "renderer.h"
 #include "sound_bindings.h" // which sound a spell phase / an effect raises
 
+#include "shared/game/animation.h" // direction_count
 #include "shared/util/log.h"
+#include "shared/util/units.h"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <numbers>
 
 namespace hb::client
 {
+	namespace units = hb::shared::units;
+
 	// The JSON readers stay file-local so nlohmann/json.hpp stays out of spell_player.h.
 	namespace
 	{
@@ -88,7 +92,7 @@ namespace hb::client
 	{
 		std::uniform_real_distribution<double> unit(0.0, 1.0);
 		const double r = std::sqrt(unit(rng) * (outer * outer - inner * inner) + inner * inner);
-		const double angle = unit(rng) * 2.0 * std::numbers::pi;
+		const double angle = unit(rng) * two_pi;
 		dx = r * std::cos(angle);
 		dy = r * std::sin(angle) * ground_ellipse_squash;
 	}
@@ -212,7 +216,7 @@ namespace hb::client
 			}
 			if (it->is_number())
 			{
-				spec.step = std::clamp(it->get<double>(), 0.0, max_jitter_ms) / ms_per_second;
+				spec.step = std::clamp(it->get<double>(), 0.0, max_jitter_ms) / units::milliseconds_per_second;
 				spec.even = true;
 				spec.enabled = spec.step > 0.0;
 				return spec;
@@ -220,8 +224,8 @@ namespace hb::client
 			if (it->is_object())
 			{
 				const double min_ms = std::clamp(it->value("min", 0.0), 0.0, max_jitter_ms);
-				spec.min = min_ms / ms_per_second;
-				spec.max = std::clamp(it->value("max", 0.0), min_ms, max_jitter_ms) / ms_per_second;
+				spec.min = min_ms / units::milliseconds_per_second;
+				spec.max = std::clamp(it->value("max", 0.0), min_ms, max_jitter_ms) / units::milliseconds_per_second;
 				spec.even = false;
 				spec.enabled = spec.max > 0.0;
 			}
@@ -309,16 +313,16 @@ namespace hb::client
 			spec.forks = std::clamp(b->value("forks", spec.forks), 0, max_bolt_forks);
 			spec.look.core_width = std::max(min_beam_width, b->value("core_width", spec.look.core_width));
 			spec.look.glow_width = std::max(min_beam_width, b->value("glow_width", spec.look.glow_width));
-			spec.flicker_seconds = std::clamp(b->value("flicker_ms", spec.flicker_seconds * ms_per_second),
-			                                  min_beam_flicker_ms, max_beam_flicker_ms) / ms_per_second;
+			spec.flicker_seconds = std::clamp(b->value("flicker_ms", spec.flicker_seconds * units::milliseconds_per_second),
+			                                  min_beam_flicker_ms, max_beam_flicker_ms) / units::milliseconds_per_second;
 			spec.flashes = std::clamp(b->value("flashes", spec.flashes), 1, max_beam_flashes);
 			spec.look.leader_alpha = std::clamp(b->value("leader_alpha", spec.look.leader_alpha), 0.0, 1.0);
-			spec.surge_seconds = std::clamp(b->value("surge_ms", spec.surge_seconds * ms_per_second), 0.0,
-			                                max_beam_surge_ms) / ms_per_second;
-			spec.hold_seconds = std::clamp(b->value("hold_ms", spec.hold_seconds * ms_per_second), 0.0,
-			                               max_beam_hold_ms) / ms_per_second;
-			spec.fade_seconds = std::clamp(b->value("fade_ms", spec.fade_seconds * ms_per_second), 0.0,
-			                               max_beam_fade_ms) / ms_per_second;
+			spec.surge_seconds = std::clamp(b->value("surge_ms", spec.surge_seconds * units::milliseconds_per_second), 0.0,
+			                                max_beam_surge_ms) / units::milliseconds_per_second;
+			spec.hold_seconds = std::clamp(b->value("hold_ms", spec.hold_seconds * units::milliseconds_per_second), 0.0,
+			                               max_beam_hold_ms) / units::milliseconds_per_second;
+			spec.fade_seconds = std::clamp(b->value("fade_ms", spec.fade_seconds * units::milliseconds_per_second), 0.0,
+			                               max_beam_fade_ms) / units::milliseconds_per_second;
 			// Clamped, though the product is what max_beam_light_intensity bounds. `peak_light` is no longer
 			// read: the strike's impact layer carries its own light.
 			spec.path_light = std::clamp(b->value("path_light", spec.path_light), 0.0, max_beam_path_light);
@@ -410,11 +414,11 @@ namespace hb::client
 					// rounded UP to whole cycles, so the closing stage takes over from the top of a loop
 					const double cycle = stage.frame_count * frame_ms;
 					const double cycles = cycle > 0.0 ? std::ceil(duration_ms / cycle) : 0.0;
-					stage.seconds = cycles * cycle / ms_per_second;
+					stage.seconds = cycles * cycle / units::milliseconds_per_second;
 				}
 				else
 				{
-					stage.seconds = stage.frame_count * frame_ms / ms_per_second;
+					stage.seconds = stage.frame_count * frame_ms / units::milliseconds_per_second;
 					if (has_duration)
 					{
 						log::debug("spell '{}' gives stage '{}' a duration, but it does not repeat - ignored",
@@ -449,9 +453,9 @@ namespace hb::client
 				layer.tint = tint;
 			}
 			layer.spawn_height = std::max(0.0, block.value("spawn_height", 0.0));
-			layer.fall_seconds = std::clamp(block.value("fall_ms", 0.0), 0.0, max_fall_ms) / ms_per_second;
+			layer.fall_seconds = std::clamp(block.value("fall_ms", 0.0), 0.0, max_fall_ms) / units::milliseconds_per_second;
 			layer.hold_last_seconds =
-				std::clamp(block.value("hold_last_ms", 0.0), 0.0, max_hold_last_ms) / ms_per_second;
+				std::clamp(block.value("hold_last_ms", 0.0), 0.0, max_hold_last_ms) / units::milliseconds_per_second;
 			if (const auto sp = block.find("spawn_point"); sp != block.end() && sp->is_string())
 			{
 				const bool overhead = sp->get<std::string>() == "target";
@@ -599,7 +603,7 @@ namespace hb::client
 			// guarded like parse_jitter: a non-numeric value would throw out of load()
 			if (const auto cs = record.find("cast_ms"); cs != record.end() && cs->is_number())
 			{
-				def.cast_seconds = std::clamp(cs->get<double>(), 0.0, max_cast_ms) / ms_per_second;
+				def.cast_seconds = std::clamp(cs->get<double>(), 0.0, max_cast_ms) / units::milliseconds_per_second;
 			}
 			// One `spread` reader for the spell's volley and an `end_burst`'s cluster.
 			const auto parse_spread = [&](const nlohmann::json& sp, spread_spec& out)
@@ -687,7 +691,7 @@ namespace hb::client
 		double total = 0.0;
 		if (layer.plan.empty())
 		{
-			total = layer.frames * layer.frame_ms_resolved / ms_per_second;
+			total = layer.frames * layer.frame_ms_resolved / units::milliseconds_per_second;
 		}
 		else
 		{
@@ -742,12 +746,12 @@ namespace hb::client
 		const double frame_ms = layer.frame_ms_resolved;
 		if (layer.plan.empty())
 		{
-			const int step = static_cast<int>(life * ms_per_second / frame_ms);
+			const int step = static_cast<int>(life * units::milliseconds_per_second / frame_ms);
 			if (step >= layer.frames)
 			{
 				// past the window, the last pose is still owed to a drop in the air or an authored tail
 				// (measured from the window's end) - clamped, never cycled
-				const double window_seconds = layer.frames * frame_ms / ms_per_second;
+				const double window_seconds = layer.frames * frame_ms / units::milliseconds_per_second;
 				if (life < layer.fall_seconds || life < window_seconds + layer.hold_last_seconds)
 				{
 					return layer.frame_start + layer.frames - 1;
@@ -767,7 +771,7 @@ namespace hb::client
 				into -= seconds;
 				continue;
 			}
-			const int step = static_cast<int>(into * ms_per_second / frame_ms);
+			const int step = static_cast<int>(into * units::milliseconds_per_second / frame_ms);
 			// a repeating stage cycles its window; a plain one runs it once (the clamp guards a rounding edge)
 			const int offset = stage.repeat ? step % std::max(1, stage.frame_count)
 			                                : std::min(step, stage.frame_count - 1);
@@ -790,7 +794,7 @@ namespace hb::client
 		{
 			if (stage.repeat)
 			{
-				cycle = stage.frame_count * layer.frame_ms_resolved / ms_per_second;
+				cycle = stage.frame_count * layer.frame_ms_resolved / units::milliseconds_per_second;
 				return cycle > 0.0;
 			}
 			stage_start += stage.seconds;
@@ -1029,7 +1033,7 @@ namespace hb::client
 		// a plain layer animates its own window, so an overlay riding the missile does not freeze on frame 0
 		const int window = per_dir > 0 ? per_dir : std::max(1, layer.frames);
 		const int base = per_dir > 0 ? dir * per_dir : layer.frame_start;
-		int step = static_cast<int>(life * ms_per_second / layer.frame_ms_resolved);
+		int step = static_cast<int>(life * units::milliseconds_per_second / layer.frame_ms_resolved);
 		if (!layer.repeat)
 		{
 			step = std::min(step, window - 1); // play once then hold the last frame
@@ -1241,7 +1245,7 @@ namespace hb::client
 
 	void spell_player::warn_unknown_display_id(std::string_view spell_id) const
 	{
-		// the EMPTY id is deliberate (world.db seeds display_id '' for art-less casts) and stays silent
+		// the EMPTY id is deliberate (hb_world seeds display_id '' for art-less casts) and stays silent
 		if (spell_id.empty())
 		{
 			return;
@@ -1455,12 +1459,12 @@ namespace hb::client
 			// (spells.md 4.44)
 			for (std::size_t index = 0; index < offsets_ms.size(); ++index)
 			{
-				delays[index] = std::max(0.0, offsets_ms[index] / ms_per_second);
+				delays[index] = std::max(0.0, offsets_ms[index] / units::milliseconds_per_second);
 			}
 			return delays;
 		}
 		const auto [low, high] = std::minmax_element(offsets_ms.begin(), offsets_ms.end());
-		const double wire_span = (*high - *low) / ms_per_second;
+		const double wire_span = (*high - *low) / units::milliseconds_per_second;
 		// NON-TRAVELLING ONLY: the storm takes the authored volley's span, not the wire's footprint-sized
 		// one. Compress only, scale only - never shift - so every relative spacing survives.
 		const double authored_span = def.jitter.span(def.count);
@@ -1473,7 +1477,7 @@ namespace hb::client
 		std::uniform_real_distribution<double> unit(0.0, 1.0);
 		for (std::size_t index = 0; index < offsets_ms.size(); ++index)
 		{
-			const double placed = offsets_ms[index] / ms_per_second * scale;
+			const double placed = offsets_ms[index] / units::milliseconds_per_second * scale;
 			delays[index] = std::max(0.0, placed + unit(m_rng) * dither);
 		}
 		return delays;
@@ -1524,7 +1528,7 @@ namespace hb::client
 				.add("to_y", to_y)
 				.add("dx_tiles", (shot_to_x - to_x) / tile_pixels)
 				.add("dy_tiles", (shot_to_y - to_y) / tile_pixels)
-				.add("arrival_ms", delay_seconds * ms_per_second)
+				.add("arrival_ms", delay_seconds * units::milliseconds_per_second)
 				.add("variant", variant)
 				.add("instances", static_cast<int>(m_live.size() - live_before));
 		});
@@ -1656,9 +1660,10 @@ namespace hb::client
 		}
 		const spell_def& def = it->second;
 		// the wire's hold and age, clamped as an authored hold is: nonsense ends a fire early, never late
-		const double age = std::clamp(static_cast<double>(age_ms), 0.0, max_stage_duration_ms) / ms_per_second;
+		const double age =
+			std::clamp(static_cast<double>(age_ms), 0.0, max_stage_duration_ms) / units::milliseconds_per_second;
 		const double remaining =
-			std::clamp(static_cast<double>(remaining_ms), 0.0, max_stage_duration_ms) / ms_per_second;
+			std::clamp(static_cast<double>(remaining_ms), 0.0, max_stage_duration_ms) / units::milliseconds_per_second;
 		const bool placed_now = age_ms == 0;
 		// cells of this field already down: the jitter index that gives a placed wall its ignition ripple
 		// (the server places in authored tile order, staged.md 10c)
@@ -1958,9 +1963,9 @@ namespace hb::client
 				.add("shot", shot_index)
 				.add("flying", static_cast<int>(flying.size()))
 				.add("beat", delay_is_arrival)
-				.add("deadline_ms", delay * ms_per_second)
-				.add("airborne_ms", arrival * ms_per_second)
-				.add("impact_at_ms", (launch_delay + impact_wait) * ms_per_second);
+				.add("deadline_ms", delay * units::milliseconds_per_second)
+				.add("airborne_ms", arrival * units::milliseconds_per_second)
+				.add("impact_at_ms", (launch_delay + impact_wait) * units::milliseconds_per_second);
 		});
 #endif
 		for (const effect_layer* layer : flying)

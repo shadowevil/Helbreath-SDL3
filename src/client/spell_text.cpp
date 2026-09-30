@@ -22,7 +22,8 @@ namespace hb::client::spell_text
 	namespace
 	{
 
-		constexpr int milliseconds_per_second = 1000;
+		// an int, not units::milliseconds_per_second: duration_text splits seconds and tenths with integer / and %
+		constexpr int integer_milliseconds_per_second = 1000;
 		constexpr int tenths_per_unit = 10; // the one decimal a fractional duration shows
 
 		// lang.json id -> string; the translated value for the id (item_text's helper, same job)
@@ -169,8 +170,8 @@ namespace hb::client::spell_text
 			return {};
 		}
 		// whole seconds where they divide, else one decimal, so 1500 ms never rounds to "1 second"
-		const int whole = milliseconds / milliseconds_per_second;
-		const int remainder = milliseconds % milliseconds_per_second;
+		const int whole = milliseconds / integer_milliseconds_per_second;
+		const int remainder = milliseconds % integer_milliseconds_per_second;
 		std::string value;
 		if (remainder == 0)
 		{
@@ -179,12 +180,12 @@ namespace hb::client::spell_text
 		else
 		{
 			// one decimal, floored - the same direction every other rounding in a tooltip takes
-			const int tenths = remainder / (milliseconds_per_second / tenths_per_unit);
+			const int tenths = remainder / (integer_milliseconds_per_second / tenths_per_unit);
 			value = std::to_string(whole) + "." + std::to_string(tenths);
 		}
 		// singular and plural are separate entries: the plural rule is the translator's, not a suffixed "s"
-		std::string text = localized(milliseconds == milliseconds_per_second ? "spell.duration.second"
-		                                                                    : "spell.duration.seconds");
+		std::string text = localized(milliseconds == integer_milliseconds_per_second ? "spell.duration.second"
+		                                                                            : "spell.duration.seconds");
 		inject(text, "{n}", value);
 		return text;
 	}

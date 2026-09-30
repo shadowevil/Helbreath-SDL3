@@ -74,7 +74,6 @@ namespace hb::client
 		// Golden-ratio stride, so each layer's seed lands far from its neighbour's.
 		static constexpr std::uint64_t layer_seed_stride = 0x9e3779b97f4a7c15ull;
 		// The baked tiles are white RGBA8; the tint colours them at draw time.
-		static constexpr std::size_t rgba_bytes = 4;
 		static constexpr std::size_t rgba_alpha_offset = 3;
 		static constexpr std::uint8_t white_channel = 255;
 		static constexpr float channel_max = 255.0f;

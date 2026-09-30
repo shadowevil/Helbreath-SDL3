@@ -4,7 +4,6 @@
 #include "camera.h"        // world_point (a bolt's path is a list of them)
 #include "effect_player.h" // blend_mode + the baked effect blocks the spells compose
 
-#include "shared/game/animation.h"      // ms_per_second
 #include "shared/game/direction.h"      // the 8-way facing (same one the player turns by)
 #include "shared/game/tile_geometry.h"  // tile_pixels
 #include "shared/util/claude_testing.h" // DEF_CLAUDE_TESTING (the field-cell readout below)
@@ -164,7 +163,6 @@ namespace hb::client
 		// --- constants -----------------------------------------------------------------------------------
 		static constexpr std::string_view manifest_path = "data/spells.json";
 		static constexpr int tile_pixels = hb::shared::game::tile_pixels;         // shorthand
-		static constexpr double ms_per_second = hb::shared::game::ms_per_second;  // shorthand
 		static constexpr std::uint32_t rng_seed = 0x5ca77e7u; // a SESSION is reproducible, not a spell
 
 		static constexpr double default_speed_tiles = 9.0;

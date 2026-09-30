@@ -1,6 +1,7 @@
 #include "in_game_screen.h"
 
 #include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
+#include "angles.h"
 #include "asset_ids.h"
 #include "character_select_screen.h"
 #include "content_cache.h"
@@ -26,7 +27,6 @@
 #include "ui_effects.h" // make_glow (the shared radial falloff every soft light draws with)
 #include "world_assets.h"
 
-#include "shared/game/animation.h" // ms_per_second: every spell number on the wire is milliseconds
 #include "shared/game/creature.h"
 #include "shared/game/day_cycle.h" // the day-night clock contract the server paces its pushes against
 #include "shared/game/dialogue.h"
@@ -39,6 +39,7 @@
 #include "shared/game/tile_registry.h"
 #include "shared/net/protocol.h"
 #include "shared/util/log.h"
+#include "shared/util/units.h"
 
 #ifdef DEF_CLAUDE_TESTING
 #include <nlohmann/json.hpp>
@@ -66,6 +67,7 @@
 namespace hb::client
 {
 	namespace game = hb::shared::game;
+	namespace units = hb::shared::units;
 
 	constexpr double in_game_screen::clock_shortest_delta(double from, double to)
 	{
@@ -426,7 +428,7 @@ namespace hb::client
 			// remainder folds the bearing difference into [-pi, pi], so the fabs below is a true off-axis
 			// angle and a cone aimed near 0/360 does not read as pointing the other way
 			const double off_axis =
-				std::abs(std::remainder(std::atan2(dy, dx) - facing, 2.0 * std::numbers::pi));
+				std::abs(std::remainder(std::atan2(dy, dx) - facing, two_pi));
 			if (off_axis >= half_angle)
 			{
 				return 0.0; // outside the cone: this light does not reach the caster at all
@@ -448,7 +450,6 @@ namespace hb::client
 	double in_game_screen::band_sway_offset(const band_sway& shape, double art_y, double frame_height, double time,
 	                                        double phase)
 	{
-		constexpr double two_pi = 2.0 * std::numbers::pi;
 		const double height_fraction =
 			frame_height > 0.0 ? std::clamp(1.0 - art_y / frame_height, 0.0, 1.0) : 0.0;
 		const double amplitude = shape.max_pixels * std::pow(height_fraction, shape.pin_exponent);
@@ -545,7 +546,7 @@ namespace hb::client
 	in_game_screen::in_game_screen(screen_context& context, std::string world_host,
 	                               std::uint16_t world_port, std::string ticket, std::string character)
 		: screen(context), m_character(std::move(character)),
-		  m_camera(view_width, view_height, character_anchor_x, character_anchor_y, tile_pixels),
+		  m_camera(native_width, native_height, character_anchor_x, character_anchor_y, tile_pixels),
 		  m_portrait(context.world.portrait), m_status_overlays(context.world.statuses),
 		  m_soft_glow(context.world.lights.soft_glow), m_channel_glow(context.world.lights.channel_glow),
 		  m_cone_glows(context.world.lights.cone_glows), m_beam_ladder(context.world.lights.beam_ladder),
@@ -618,8 +619,8 @@ namespace hb::client
 	{
 		// The world view is the 640x480 view scaled by the zoom: 4:3, native tiles, the UI never zooms.
 		m_camera_zoom = zoom;
-		const int view_w = static_cast<int>(std::lround(view_width * zoom));
-		const int view_h = static_cast<int>(std::lround(view_height * zoom));
+		const int view_w = static_cast<int>(std::lround(native_width * zoom));
+		const int view_h = static_cast<int>(std::lround(native_height * zoom));
 		const int anchor_x = static_cast<int>(std::lround(character_anchor_x * zoom));
 		const int anchor_y = static_cast<int>(std::lround(character_anchor_y * zoom));
 		m_camera.set_viewport(view_w, view_h, anchor_x, anchor_y);
@@ -703,7 +704,7 @@ namespace hb::client
 			sound_bindings::character(sound_bindings::character_sound::cast, m_player.look().sex));
 		// time the player's swing animation + pacing to the server's authoritative swing speed, so the
 		// animation lasts exactly one swing and the client never swings faster than a hit can land
-		m_player.set_attack_swing_seconds(static_cast<double>(spawn.attack_swing_ms) / game::ms_per_second);
+		m_player.set_attack_swing_seconds(static_cast<double>(spawn.attack_swing_ms) / units::milliseconds_per_second);
 		// mirror the server's critical reach (basic hand reach + dash distance are fixed constants)
 		m_crit_attack_range = spawn.crit_attack_range;
 		// our own identity, so relationship() against other entities (cursor + nameplate) reads correctly
@@ -1262,7 +1263,7 @@ namespace hb::client
 		}
 		const int origin_x = m_camera.origin_x();
 		const int origin_y = m_camera.origin_y();
-		// The camera's zoomed extents, named view_w / view_h so they never shadow the 640x480 view_width / view_height.
+		// The camera's zoomed extents, not the 640x480 native view.
 		const int view_w = m_camera.view_width();
 		const int view_h = m_camera.view_height();
 		for (const auto& [object_id, object] : m_map_objects)
@@ -1345,7 +1346,7 @@ namespace hb::client
 			}
 			items.push_back({live_draw_band, object.tile_y, object.tile_x, 0, &object, nullptr});
 		}
-		// Illusion's appearance swap (world.db 0106 `masks_identity`) is a viewer property, resolved once per frame.
+		// Illusion's appearance swap (legacy world 0106 `masks_identity`) is a viewer property, resolved once per frame.
 		const bool mask_identity = illusion_masks_identity();
 		std::size_t disguise_slot = 0;
 		for (const auto& remote : m_remote_entities)
@@ -1667,7 +1668,7 @@ namespace hb::client
 		}
 		// THE GLOBAL CLOCK, not a per-entity one - see m_status_aura_seconds. The modulo is taken in 64-bit
 		// because this counter runs for the whole session and a 32-bit millisecond count is only 24 days.
-		const auto elapsed_ms = static_cast<std::int64_t>(m_status_aura_seconds * game::ms_per_second);
+		const auto elapsed_ms = static_cast<std::int64_t>(m_status_aura_seconds * units::milliseconds_per_second);
 		const auto step = static_cast<std::int64_t>(elapsed_ms / aura.art->frame_ms);
 		const int frame = aura.art->frame_start +
 		                  static_cast<int>(step % static_cast<std::int64_t>(aura.art->frame_count));
@@ -1786,7 +1787,7 @@ namespace hb::client
 				fade.timed = winning_entry->remaining_ms > 0;
 				fade.expires_at = received_at + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
 					std::chrono::duration<double>(static_cast<double>(winning_entry->remaining_ms) /
-				                                  game::ms_per_second));
+				                                  units::milliseconds_per_second));
 			}
 			const double remaining_seconds =
 				fade.timed ? std::max(0.0, std::chrono::duration<double>(
@@ -3376,7 +3377,7 @@ namespace hb::client
 		journal_record(journal_channel::visual_effect, "spell_cancel_sent", [&](journal_fields& fields)
 		{
 			fields.add("spell", m_cast_spell_id)
-				.add("remaining_ms", static_cast<std::int64_t>(m_server_cast_seconds * game::ms_per_second + 0.5));
+				.add("remaining_ms", static_cast<std::int64_t>(m_server_cast_seconds * units::milliseconds_per_second + 0.5));
 		});
 #endif
 	}
@@ -3384,7 +3385,7 @@ namespace hb::client
 	void in_game_screen::handle_spell_cast_begin(const hb::shared::net::spell_cast_begin& begin)
 	{
 		// The server's own cast_ms paces the circle; there is no client number to prefer.
-		const double charge_seconds = std::max(0.0, begin.cast_ms / game::ms_per_second);
+		const double charge_seconds = std::max(0.0, begin.cast_ms / units::milliseconds_per_second);
 		// begin.tile_x / tile_y are the caster's tile, not an aim. The overhead spell name (4.11) goes up at begin.
 		announce_cast_name(begin.caster_id, begin.spell_id);
 		if (begin.caster_id == m_player.id())
@@ -4317,7 +4318,7 @@ namespace hb::client
 
 	float in_game_screen::overlay_scale() const
 	{
-		return static_cast<float>(m_context.target.ui_width()) / static_cast<float>(view_width);
+		return static_cast<float>(m_context.target.ui_width()) / static_cast<float>(native_width);
 	}
 
 	float in_game_screen::world_text_scale() const
@@ -4959,7 +4960,7 @@ namespace hb::client
 	{
 		if (!remote.is_creature)
 		{
-			// The masked name delivers the spell (world.db 0106 `masks_identity`; 1999 wrote "?????", Game.cpp:29232).
+			// The masked name delivers the spell (legacy world 0106 `masks_identity`; 1999 wrote "?????", Game.cpp:29232).
 			if (illusion_masks_identity())
 			{
 				return std::string(lang::get("world.nameplate_masked"));
@@ -5522,8 +5523,9 @@ namespace hb::client
 		const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
 		                         std::chrono::steady_clock::now() - m_context.session.server_synced_at)
 		                         .count();
-		return m_context.session.server_unix_seconds * 1000ull +
-		       static_cast<std::uint64_t>(std::max<std::int64_t>(0, elapsed));
+		const std::chrono::duration<std::uint64_t, std::milli> synced_ms =
+			std::chrono::duration<std::uint64_t>(m_context.session.server_unix_seconds);
+		return synced_ms.count() + static_cast<std::uint64_t>(std::max<std::int64_t>(0, elapsed));
 	}
 
 	std::uint8_t in_game_screen::ground_item_alpha(const ground_item& item) const
@@ -6077,11 +6079,11 @@ namespace hb::client
 		// scale the whole map to fit the view (the whole WINDOW), centered
 		const int overview_w = target.ui_width();
 		const float scale = std::min(static_cast<float>(overview_w) / static_cast<float>(map_pixels_w),
-		                             static_cast<float>(view_height) / static_cast<float>(map_pixels_h));
+		                             static_cast<float>(native_height) / static_cast<float>(map_pixels_h));
 		// with the render scale applied, a logical coord L lands at device L*scale; choose a logical
 		// origin so the scaled map is centered in the view
 		const float origin_x = (static_cast<float>(overview_w) - map_pixels_w * scale) / 2.0f / scale;
-		const float origin_y = (static_cast<float>(view_height) - map_pixels_h * scale) / 2.0f / scale;
+		const float origin_y = (static_cast<float>(native_height) - map_pixels_h * scale) / 2.0f / scale;
 		const int base_x = static_cast<int>(origin_x);
 		const int base_y = static_cast<int>(origin_y);
 
@@ -6135,7 +6137,7 @@ namespace hb::client
 	void in_game_screen::draw_perf_overlay(renderer& target)
 	{
 		font& body = m_context.font_regular;
-		const double draw_ms = m_smoothed_render_seconds * game::ms_per_second;
+		const double draw_ms = m_smoothed_render_seconds * units::milliseconds_per_second;
 		// FPS is now the user-facing counter (draw_fps_counter, Game settings) at (8,8); the debug overlay
 		// keeps the dev-only diagnostics below it (draw cost, tiles, output/view).
 		body.draw_text_shadowed(target, std::format("draw {:.2f} ms", draw_ms), readout_x, perf_readout_y,
@@ -6530,9 +6532,9 @@ namespace hb::client
 		// The HUD background mapped to its on-screen rect, scaled about the bottom-centre; everything anchors inside
 		// it.
 		const float s = effective_action_bar_scale(m_context.graphics.action_bar_scale);
-		const float cx = view_width / 2.0f;                                          // the bar is authored around the 640 centre...
+		const float cx = native_width / 2.0f;                                        // the bar is authored around the 640 centre...
 		const float win_cx = static_cast<float>(m_context.target.ui_width()) / 2.0f; // ...and re-centred on the
-		const float cy = static_cast<float>(view_height);                           // window's bottom-centre
+		const float cy = static_cast<float>(native_height);                         // window's bottom-centre
 		const float bg_left = win_cx + (static_cast<float>(hud_x) - cx) * s;
 		const float bg_top = cy + (static_cast<float>(hud_y) - cy) * s;
 		// Round the far edges too; the real scale is rounded size / authored size, so children match the grooves.
@@ -6721,7 +6723,7 @@ namespace hb::client
 		{
 			return;
 		}
-		// creature_id -> internal_name is the join: monster_sounds.json is keyed on the world.db name, not
+		// creature_id -> internal_name is the join: monster_sounds.json is keyed on the hb_world name, not
 		// the template id, so a re-seeded database does not silently re-point every creature's voice.
 		const hb::shared::net::creature_cache_row* row = m_context.content.creature_of(remote.creature_id);
 		if (row == nullptr)
@@ -6848,8 +6850,8 @@ namespace hb::client
 			fields.add("target", target_id)
 				.add("scheduled", with_sounds)
 				.add("restarted", restarted)
-				.add("thud_ms", thud_seconds * game::ms_per_second)
-				.add("voice_ms", voice_seconds * game::ms_per_second);
+				.add("thud_ms", thud_seconds * units::milliseconds_per_second)
+				.add("voice_ms", voice_seconds * units::milliseconds_per_second);
 		});
 #endif
 	}
@@ -10415,7 +10417,7 @@ namespace hb::client
 		{
 			fields.add("spell", m_cast_spell_id)
 				.add("reason", reason)
-				.add("remaining_ms", static_cast<std::int64_t>(m_server_cast_seconds * game::ms_per_second + 0.5))
+				.add("remaining_ms", static_cast<std::int64_t>(m_server_cast_seconds * units::milliseconds_per_second + 0.5))
 				.add("x", screen_x)
 				.add("y", screen_y)
 				.add("tile_x", static_cast<int>(tile.x))

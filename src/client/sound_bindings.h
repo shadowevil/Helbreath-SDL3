@@ -118,7 +118,7 @@ namespace hb::client::sound_bindings
 	// manifest logs and leaves that table empty. Reloading replaces the whole set.
 	[[nodiscard]] bool load(const asset_archives& archives);
 
-	// The sound for a creature doing something, by its world.db internal_name. Empty when the creature
+	// The sound for a creature doing something, by its hb_world internal_name. Empty when the creature
 	// has no binding for that action - which is normal: 27 of our creatures were silent in 1999 too.
 	[[nodiscard]] std::string_view creature(std::string_view internal_name, creature_sound action);
 

@@ -43,7 +43,7 @@ namespace hb::client
 		}
 		minimap_pyramid::level& level = pyramid.levels[index];
 		level.sheet = target.create_texture(pixels.data(), slot.width, slot.height);
-		pyramid.resident_bytes += static_cast<std::size_t>(slot.width) * slot.height * bytes_per_pixel;
+		pyramid.resident_bytes += static_cast<std::size_t>(slot.width) * slot.height * rgba_bytes_per_pixel;
 		return true;
 	}
 

@@ -183,7 +183,6 @@ namespace hb::client
 
 		// geometry
 		static constexpr int world_layer_margin = 2; // covers the [0,1) composite shift plus the linear sample
-		static constexpr int classic_ui_width = 640; // the 4:3 UI view, before any fill-mode widening
 		static constexpr int quad_index_count = 6;   // two triangles
 		static constexpr std::array<int, quad_index_count> quad_indices{0, 1, 2, 0, 2, 3};
 		static constexpr float pixel_center_offset = 0.5f;
@@ -313,7 +312,7 @@ namespace hb::client
 		// presentation
 		int m_logical_width = 0;
 		int m_logical_height = 0;
-		int m_ui_width = classic_ui_width; // recomputed in apply_settings
+		int m_ui_width = native_width; // recomputed in apply_settings
 		bool m_ui_fill = false;            // set each frame by the screen manager (set_ui_fill)
 		float m_logical_scale = 1.0f;
 		int m_world_scale_mode = 0;        // an SDL_ScaleMode

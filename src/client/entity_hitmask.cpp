@@ -3,6 +3,7 @@
 #include "asset_archives.h"
 #include "creature_renderer.h" // entity_art_group_prefix
 #include "player_renderer.h"   // player_body_group_male / _female, player_female_sex
+#include "renderer.h"          // rgba_bytes_per_pixel
 
 #include "shared/game/appearance.h"
 #include "shared/util/log.h"
@@ -99,7 +100,7 @@ namespace hb::client
 								continue;
 							}
 							const std::size_t src =
-								(static_cast<std::size_t>(src_y) * sheet_w + src_x) * hitmask_rgba_bytes;
+								(static_cast<std::size_t>(src_y) * sheet_w + src_x) * rgba_bytes_per_pixel;
 							if (pixels[src + hitmask_rgba_alpha_offset] > hitmask_alpha_solid_threshold)
 							{
 								mask.solid[static_cast<std::size_t>(row) * frame.width + col] = 1;

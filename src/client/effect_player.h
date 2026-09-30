@@ -251,7 +251,6 @@ namespace hb::client
 		// Bounds on an authored light threshold, which the bake divides by (1 - threshold).
 		static constexpr double min_light_threshold = 0.05;
 		static constexpr double max_light_threshold = 0.98;
-		static constexpr std::size_t rgba_stride = 4;      // bytes per sheet pixel
 		static constexpr std::size_t alpha_offset = 3;     // the alpha byte within a pixel
 		// The blur the RADIUS derivation still assumes - the underlay's reach past the counted core. The
 		// lightmap itself is no longer blurred; see light_glow_steps.

@@ -143,7 +143,6 @@ namespace hb::client
 		// At or below this a scale is a caller error; the scale already held is kept.
 		static constexpr float minimum_usable_scale = 0.001f;
 		static constexpr float unit_scale = 1.0f; // one device px per logical px: the unscaled UI
-		static constexpr double milliseconds_per_second = 1000.0;
 
 		// Size and time arithmetic.
 		[[nodiscard]] static int to_hundredths(float pixels);

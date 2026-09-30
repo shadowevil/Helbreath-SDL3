@@ -1,0 +1,24 @@
+{
+  "id": "HB-0237",
+  "summary": "cover_fit.h is missing from client.vcxproj and its filters",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "client",
+    "cleanup"
+  ],
+  "author": "client",
+  "created": "2026-09-30T23:08:31Z",
+  "updated": "2026-09-30T23:08:31Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/cover_fit.h",
+      "src/client/client.vcxproj"
+    ],
+    "tickets": []
+  },
+  "body": "`src/client/cover_fit.h` exists on disk but is listed in neither `src/client/client.vcxproj` nor `client.vcxproj.filters` (measured 2026-09-30, wave 4b: every other `.h`/`.cpp`/`.c` in src/client is in both). It still compiles, since it is only included, but it does not show in Visual Studio and breaks coding_standards sect. 16 (every file filtered).\n\nFix: add a `ClInclude` for it to client.vcxproj and give it a filter in client.vcxproj.filters (its users decide which - probably `engine` or `engine\\ui`).\n"
+}

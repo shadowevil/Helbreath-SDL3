@@ -9,6 +9,8 @@
 #include "sprite.h"
 #include "ui_colors.h"
 
+#include "shared/util/units.h"
+
 #include <algorithm>
 #include <cmath>
 #include <format>
@@ -48,7 +50,7 @@ namespace hb::client
 		// the caster name is substituted raw (server-authored content); the sentence around it is lang.json text
 		m_message = std::vformat(lang::get("world.resurrect_offer_body"), std::make_format_args(caster_name));
 		m_caster_id = caster_id;
-		m_remaining = static_cast<double>(expires_ms) / milliseconds_per_second;
+		m_remaining = static_cast<double>(expires_ms) / hb::shared::units::milliseconds_per_second;
 		m_answered = false; // a fresh prompt: without this, a still-open reply to a prior offer would arrive dead
 		m_yes_hover = false;
 		m_no_hover = false;

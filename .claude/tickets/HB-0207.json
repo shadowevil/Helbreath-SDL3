@@ -1,7 +1,7 @@
 {
   "id": "HB-0207",
   "summary": "milliseconds_per_second declared nine times (server, login, shared, client); consolidate in one shared header",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
@@ -9,9 +9,9 @@
     "cleanup",
     "server"
   ],
-  "author": "server",
+  "author": "pm",
   "created": "2026-09-30T19:08:48Z",
-  "updated": "2026-09-30T22:46:52Z",
+  "updated": "2026-09-30T23:24:51Z",
   "links": {
     "commits": [],
     "files": [
@@ -24,5 +24,5 @@
       "HB-0168"
     ]
   },
-  "body": "`milliseconds_per_second` (1000) is declared nine times across the tree (measured 2026-09-30, after w3s2 folded the login server's two copies into `world_link.h`):\n\n- server: `src/server/world_runtime.h:223` (private static), `src/loginserver/world_link.h` (namespace-scope, shared by the login app)\n- shared: `src/shared/net/cache_service.cpp:41` (file-scope, in a .cpp)\n- client: `font_cache.h:146`, `npc_dialogue_bar.h:160`, `resurrect_offer_dialog.h:59`, `status_icon_bar.h:123` (private statics), `status_overlays.cpp:70` (local), `spell_text.cpp:25` (local, `int`)\n\nThe same unit conversion has one meaning everywhere; a single `inline constexpr` in a shared header (`shared/util/unix_time.h` already owns the time units) would replace all of them. Cross-area: the client copies are the client agent's, the rest the server's. No behaviour change.\n\n## Server/login/shared half done 2026-09-30 (server agent, wave 4a); client half is 4b\n\nOne definition: `hb::shared::units::milliseconds_per_second` (double 1000.0) in the new `src/shared/util/units.h`. Removed `world_runtime.h` (private static), `loginserver/world_link.h` (namespace) and `shared/net/cache_service.cpp` (file scope); 44 use sites now read it (world_runtime.cpp 34 via a `namespace units = hb::shared::units` alias, login app.cpp 5 via the same alias, app.h 1, world_link.cpp 1, cache_service.cpp 1).\n\nLeft for the client agent (4b), reachable by including \"shared/util/units.h\": font_cache.h:146, npc_dialogue_bar.h:164, resurrect_offer_dialog.h:59, status_icon_bar.h:123 (private static doubles), status_overlays.cpp:70 (local double). NOT the same type: spell_text.cpp:25 is `int` and is used with integer `/` and `%` (whole seconds and tenths of a duration), so it cannot become the double without changing that arithmetic.\n\nCorrection to the count above: login app.cpp has 7 sites, not 5 (34 + 7 + 1 + 1 + 1 = 44).\n"
+  "body": "`milliseconds_per_second` (1000) is declared nine times across the tree (measured 2026-09-30, after w3s2 folded the login server's two copies into `world_link.h`):\n\n- server: `src/server/world_runtime.h:223` (private static), `src/loginserver/world_link.h` (namespace-scope, shared by the login app)\n- shared: `src/shared/net/cache_service.cpp:41` (file-scope, in a .cpp)\n- client: `font_cache.h:146`, `npc_dialogue_bar.h:160`, `resurrect_offer_dialog.h:59`, `status_icon_bar.h:123` (private statics), `status_overlays.cpp:70` (local), `spell_text.cpp:25` (local, `int`)\n\nThe same unit conversion has one meaning everywhere; a single `inline constexpr` in a shared header (`shared/util/unix_time.h` already owns the time units) would replace all of them. Cross-area: the client copies are the client agent's, the rest the server's. No behaviour change.\n\n## Server/login/shared half done 2026-09-30 (server agent, wave 4a); client half is 4b\n\nOne definition: `hb::shared::units::milliseconds_per_second` (double 1000.0) in the new `src/shared/util/units.h`. Removed `world_runtime.h` (private static), `loginserver/world_link.h` (namespace) and `shared/net/cache_service.cpp` (file scope); 44 use sites now read it (world_runtime.cpp 34 via a `namespace units = hb::shared::units` alias, login app.cpp 5 via the same alias, app.h 1, world_link.cpp 1, cache_service.cpp 1).\n\nLeft for the client agent (4b), reachable by including \"shared/util/units.h\": font_cache.h:146, npc_dialogue_bar.h:164, resurrect_offer_dialog.h:59, status_icon_bar.h:123 (private static doubles), status_overlays.cpp:70 (local double). NOT the same type: spell_text.cpp:25 is `int` and is used with integer `/` and `%` (whole seconds and tenths of a duration), so it cannot become the double without changing that arithmetic.\n\nCorrection to the count above: login app.cpp has 7 sites, not 5 (34 + 7 + 1 + 1 + 1 = 44).\n\n## Done 2026-09-30 (wave 4b, HB-0234)\n\nPM Release + Debug builds clean; dev pair restarted 18:10 on the build (fingerprints unchanged, 79 maps loaded); test agent smoke with pool01 passed: all screens laid out, minimap / entity + bag + equip picking / shadows / rain, Heal cast 1283 ms against cast_ms 1280, Defense Shield countdown 7.3 s over 7.296 s wall clock, Tom's dialogue and (back), a settings round trip keeping client.json's format, logout save read back. Evidence: `build/screenshots/hb0234_*.jpg`.\n"
 }

@@ -1,7 +1,7 @@
 {
   "id": "HB-0116",
   "summary": "Universal constants declared per file (client/units.h decision)",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "backlog",
@@ -9,9 +9,9 @@
     "client",
     "cleanup"
   ],
-  "author": "client",
+  "author": "pm",
   "created": "2026-09-08T00:00:00Z",
-  "updated": "2026-09-30T04:48:57Z",
+  "updated": "2026-09-30T23:24:50Z",
   "links": {
     "commits": [],
     "files": [
@@ -21,5 +21,5 @@
       "HB-0108"
     ]
   },
-  "body": "From `cleanup_backlog.md` 9 and 10 (2026-09-08 review) - structural, needs a decision.\n\n`milliseconds_per_second` in five files (eight client files as of 2026-09-29), `two_pi` in three spelled three\nways, `rgba_bytes` in three plus a fourth spelling, `view_width`/`view_height` in five and fifteen while\n`application.h` already carries `native_width`/`native_height`. No obvious home; a `client/units.h` is a\nstructural decision.\n\n**Interacts with the spell-client split:** wherever `milliseconds_per_second` lands must be reachable from\n`in_game_screen_spells.cpp` - it is the single symbol that split needs.\n"
+  "body": "From `cleanup_backlog.md` 9 and 10 (2026-09-08 review) - structural, needs a decision.\n\n`milliseconds_per_second` in five files (eight client files as of 2026-09-29), `two_pi` in three spelled three\nways, `rgba_bytes` in three plus a fourth spelling, `view_width`/`view_height` in five and fifteen while\n`application.h` already carries `native_width`/`native_height`. No obvious home; a `client/units.h` is a\nstructural decision.\n\n**Interacts with the spell-client split:** wherever `milliseconds_per_second` lands must be reachable from\n`in_game_screen_spells.cpp` - it is the single symbol that split needs.\n\n## Done 2026-09-30 (wave 4b, HB-0234)\n\nPM Release + Debug builds clean; dev pair restarted 18:10 on the build (fingerprints unchanged, 79 maps loaded); test agent smoke with pool01 passed: all screens laid out, minimap / entity + bag + equip picking / shadows / rain, Heal cast 1283 ms against cast_ms 1280, Defense Shield countdown 7.3 s over 7.296 s wall clock, Tom's dialogue and (back), a settings round trip keeping client.json's format, logout save read back. Evidence: `build/screenshots/hb0234_*.jpg`.\n"
 }

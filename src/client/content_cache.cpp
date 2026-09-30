@@ -241,7 +241,7 @@ namespace hb::client
 			}
 		}
 
-		// the spell definitions, keyed by world.db spell id (the wire carries the id and nothing else)
+		// the spell definitions, keyed by hb_world spell id (the wire carries the id and nothing else)
 		m_spells.clear();
 		const auto spells = m_blobs.find(net::cache_resource::spells);
 		if (spells != m_blobs.end())
@@ -253,7 +253,7 @@ namespace hb::client
 			}
 		}
 
-		// the status catalog, keyed by world.db status_effects id: the only way to name, tint or aura a status (4.39)
+		// the status catalog, keyed by hb_world status_effects id: the only way to name, tint or aura a status (4.39)
 		m_status_effects.clear();
 		const auto statuses = m_blobs.find(net::cache_resource::status_effects);
 		if (statuses != m_blobs.end())

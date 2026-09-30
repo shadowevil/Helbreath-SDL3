@@ -120,7 +120,7 @@ namespace hb::client
 		std::unique_ptr<hb::shared::game::entity> sim; // the shared simulation entity (player or creature)
 		std::string display_name;     // players: the streamed character name (its nameplate). Empty for creatures -
 		                              // they resolve their localized name from creature_id via the creatures cache.
-		std::uint16_t creature_id = 0; // creatures: the world.db template id (0 for players); keys the creatures
+		std::uint16_t creature_id = 0; // creatures: the hb_world template id (0 for players); keys the creatures
 		                               // cache to the correct localized name, disambiguating shared art (guards).
 		bool is_creature = false;
 		// the player's worn equipment overlay (display_id + slot per piece) - the per-entity cache the user
@@ -458,8 +458,6 @@ namespace hb::client
 		// What a floating figure says; shared by the draw and the side-column measure. Combat notation, not lang.
 		[[nodiscard]] static std::string damage_readout_text(int amount, bool is_heal);
 
-		static constexpr int view_width = 640;
-		static constexpr int view_height = 480;
 		// teleport fade transition: fade to black, switch maps at full black, fade back in (0.20s total,
 		// tuned down from 0.50 so teleports feel snappier - the map swap happens at full black either way)
 		static constexpr double warp_fade_out_seconds = 0.10;
@@ -477,7 +475,7 @@ namespace hb::client
 		static constexpr int hud_height = 80;
 		static constexpr int hud_x = 1; // the frame's own atlas x/2 - the bar art is inset 1px in its sheet
 		// 400: flush; the art's bottom rows ARE its edge, nothing clips
-		static constexpr int hud_y = view_height - hud_height;
+		static constexpr int hud_y = native_height - hud_height;
 		// A fill sits centred in its groove on both axes, from the fill frame's own logical size (user rule).
 		static constexpr int hud_portrait_x = 29;
 		// the plank's centre line (hud-local y 42.25) less half the frame height
@@ -893,7 +891,7 @@ namespace hb::client
 			int layer_order = 0;
 			// The player's resolved worn gear, as an index into m_worn_pool (-1 = none), for three passes.
 			int worn_index = -1;
-			// Illusion's appearance swap (world.db 0106 `masks_identity`): `entity` is a stand-in with the real id.
+			// Illusion's appearance swap (legacy world 0106 `masks_identity`): `entity` is a stand-in with the real id.
 			bool disguised = false;
 			// The light that casts this item's shadow, resolved once in build_draw_items.
 			int shadow_source = celestial_shadow_source; // index into the controller's emitters, or celestial
@@ -1172,7 +1170,7 @@ namespace hb::client
 		// --- combat / world audio (data-bound via sound_bindings) ---
 		// Plays a sound at an entity's tile centre, with the entity as emitter for the per-entity voice cap.
 		void play_sound_at(const hb::shared::game::entity& subject, std::string_view sound_id);
-		// The creature's voice for an action, resolved from its world.db internal_name through the
+		// The creature's voice for an action, resolved from its hb_world internal_name through the
 		// creatures cache. Silent for players and for the 27 creatures the original never gave sounds.
 		void play_creature_sound(const remote_entity& remote, sound_bindings::creature_sound action);
 		// The weapon class an entity swings (local: equipped items, remote: `worn`); none is the hand attack.
@@ -1927,7 +1925,7 @@ namespace hb::client
 		// A local-only cast's hold: the caster stands still until it counts down. 0 = free to move.
 		double m_cast_lock_seconds = 0.0;
 		// --- the wind-up (the server's, and the only one there is) ---
-		// The world.db spell id behind the armed display id (0 = a local-only arm; nothing is sent).
+		// The hb_world spell id behind the armed display id (0 = a local-only arm; nothing is sent).
 		std::uint16_t m_cast_spell_row_id = 0;
 		// Where the armed spell is in the two-step cast (spells.md 4.32); `released` swallows clicks until
 		// the server answers, since it drops a second release.
@@ -2011,7 +2009,7 @@ namespace hb::client
 		//=========================================================================
 		// Spells - the wire side (.claude/design/plans/spells.md, protocol.h 0x00BA-0x00BF)
 		//=========================================================================
-		// Every learned spell by world.db id, additive and never revoked (4.17); castability is derived.
+		// Every learned spell by hb_world id, additive and never revoked (4.17); castability is derived.
 		std::unordered_set<std::uint16_t> m_learned_spells;
 		// The book is minted by a factory when it opens, so it has to be told when its source changed: a
 		// spell_learned arriving, or the spells cache being delivered. Set by either, consumed in update().

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "angles.h" // two_pi - the lightning scatter's bearing range
 #include "camera.h" // world_point: the strike's channel is a world-space polyline
 #include "renderer.h"
 
@@ -9,7 +10,6 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
-#include <numbers>
 #include <span>
 #include <vector>
 
@@ -338,7 +338,7 @@ namespace hb::client
 		static constexpr double lightning_restrike_exclusion_fraction = 0.30; // 120 px at zoom 1
 		// Bounded re-rolls of the no-collision scatter before the last roll is taken anyway.
 		static constexpr int lightning_scatter_attempts = 4;
-		static constexpr double lightning_scatter_full_turn = 2.0 * std::numbers::pi; // the scatter's bearing range
+		static constexpr double lightning_scatter_full_turn = two_pi; // the scatter's bearing range
 		// The strike's peak on the 0..1 lighting scale - the envelope the thunder watches.
 		static constexpr double lightning_peak_strength = 0.85;
 		// The channel reaches the deck, so mostly its last stretch is on screen.

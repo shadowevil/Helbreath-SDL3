@@ -194,7 +194,6 @@ namespace hb::client
 		// --- the combat math's unit conversions ---
 		static constexpr double basis_points_per_unit = 1000.0;
 		static constexpr double percent_per_unit = 100.0;
-		static constexpr double ms_per_second = 1000.0;
 
 		// --- shared layout/color constants (draw_slot, place_slots, layout_page, the stat columns, the footer) ---
 		static constexpr int slot_size = 28; // square equip slot (uniform, no caption)

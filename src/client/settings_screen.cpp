@@ -407,7 +407,7 @@ namespace hb::client
 			return;
 		}
 		draw_hint_tooltip(target, m_context.font_regular, lang::get(m_hover.candidate()), m_context.mouse_x,
-		                  m_context.mouse_y, m_context.target.ui_width(), view_height);
+		                  m_context.mouse_y, m_context.target.ui_width(), native_height);
 	}
 
 	void settings_screen::render_popups(renderer& target, const std::vector<setting_row>& rows)
@@ -547,7 +547,7 @@ namespace hb::client
 		const int hh = hud.logical_height() > 0 ? hud.logical_height() : hud_authored_height;
 		const int w = static_cast<int>(static_cast<float>(hw) * s);
 		const int h = static_cast<int>(static_cast<float>(hh) * s);
-		return rect{ui_w / 2 - w / 2, view_height - h, w, h}; // bottom-anchored + centred, like the in-game HUD
+		return rect{ui_w / 2 - w / 2, native_height - h, w, h}; // bottom-anchored + centred, like the in-game HUD
 	}
 
 	rect settings_screen::preview_done_rect() const
@@ -816,10 +816,10 @@ namespace hb::client
 		{
 			return;
 		}
-		const float scale = static_cast<float>(out_h) / static_cast<float>(view_height);
+		const float scale = static_cast<float>(out_h) / static_cast<float>(native_height);
 		const float area_ratio =
 			static_cast<float>(out_w) * static_cast<float>(out_h)
-			/ (static_cast<float>(view_width) * static_cast<float>(view_height));
+			/ (static_cast<float>(native_width) * static_cast<float>(native_height));
 		particle_config dust;
 		dust.bounds = rect{0, 0, out_w, out_h};
 		dust.count = static_cast<int>(dust_count_at_view * area_ratio + round_to_nearest);

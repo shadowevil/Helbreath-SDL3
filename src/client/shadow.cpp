@@ -62,7 +62,7 @@ namespace hb::client
 			sheet.alpha.resize(pixels);
 			for (std::size_t i = 0; i < pixels; ++i)
 			{
-				sheet.alpha[i] = source.rgba[i * rgba_bytes + rgba_alpha_offset];
+				sheet.alpha[i] = source.rgba[i * rgba_bytes_per_pixel + rgba_alpha_offset];
 			}
 			m_sheets.push_back(std::move(sheet));
 		}
@@ -189,7 +189,7 @@ namespace hb::client
 
 		// pass 2: the contact-hardening blur (0 at and below the contact, `blur` at the tip), baked to black RGBA
 		std::vector<std::uint8_t> rgba(
-			static_cast<std::size_t>(img_w) * static_cast<std::size_t>(img_h) * rgba_bytes, 0);
+			static_cast<std::size_t>(img_w) * static_cast<std::size_t>(img_h) * rgba_bytes_per_pixel, 0);
 		const int contact_oy = frame.pivot_y + contact_row;               // the ground line, in anchor space
 		const double span = static_cast<double>(contact_oy - min_oy);     // contact-to-tip distance, in rows
 		for (int r = 0; r < img_h; ++r)
@@ -229,7 +229,7 @@ namespace hb::client
 					cov = count > 0 ? sum / count : cov;
 				}
 				// pure black; the coverage becomes alpha scaled by the shadow darkness
-				rgba[(static_cast<std::size_t>(r) * img_w + c) * rgba_bytes + rgba_alpha_offset] =
+				rgba[(static_cast<std::size_t>(r) * img_w + c) * rgba_bytes_per_pixel + rgba_alpha_offset] =
 					static_cast<std::uint8_t>(cov * shadow_darkness_alpha / channel_max);
 			}
 		}
@@ -326,7 +326,7 @@ namespace hb::client
 			return nullptr;
 		}
 		// white pixels carrying the frame's own alpha: the tint at draw time decides what the footprint means
-		std::vector<std::uint8_t> rgba(static_cast<std::size_t>(fw) * static_cast<std::size_t>(fh) * rgba_bytes, 0);
+		std::vector<std::uint8_t> rgba(static_cast<std::size_t>(fw) * static_cast<std::size_t>(fh) * rgba_bytes_per_pixel, 0);
 		bool any_opaque = false;
 		for (int iy = 0; iy < fh; ++iy)
 		{
@@ -336,7 +336,7 @@ namespace hb::client
 			{
 				const std::size_t i = (static_cast<std::size_t>(iy) * static_cast<std::size_t>(fw)
 				                       + static_cast<std::size_t>(ix))
-				                      * rgba_bytes;
+				                      * rgba_bytes_per_pixel;
 				rgba[i + 0] = white_channel;
 				rgba[i + 1] = white_channel;
 				rgba[i + 2] = white_channel;

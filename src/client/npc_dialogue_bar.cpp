@@ -12,6 +12,7 @@
 #include "shared/game/dialogue.h"
 #include "shared/game/localization.h"
 #include "shared/util/log.h"
+#include "shared/util/units.h"
 
 #include <algorithm>
 #include <array>
@@ -548,8 +549,8 @@ namespace hb::client
 			reveal_budget -= shown;
 			msg_y += line_h;
 		}
-		const bool caret_on =
-			(static_cast<int>(m_caret_seconds * milliseconds_per_second) % (2 * caret_blink_ms)) < caret_blink_ms;
+		const int caret_ms = static_cast<int>(m_caret_seconds * hb::shared::units::milliseconds_per_second);
+		const bool caret_on = (caret_ms % (2 * caret_blink_ms)) < caret_blink_ms;
 		if (caret_on)
 		{
 			target.fill_rect(rect{caret_x, caret_y, caret_width, line_h - caret_height_inset},

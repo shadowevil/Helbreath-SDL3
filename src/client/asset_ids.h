@@ -261,8 +261,8 @@ namespace hb::client::status_icons
 		// symbols in file-name order: inserted, not appended, since every consumer names its frame here
 		absolute_protection_from_magic = 1,
 		berserk = 2,
-		burning = 3, // world.db row `burn` - one status, see the binding table
-		chilled = 4, // world.db row was `freeze` until migration 0077 - see the binding table
+		burning = 3, // hb_world row `burn` - one status, see the binding table
+		chilled = 4, // hb_world row was `freeze` until legacy world 0077 - see the binding table
 		confuse_language = 5, // the status is `babbling` (see the header's naming rule)
 		confusion = 6,        // the status is `confused`
 		defense_shield = 7,
