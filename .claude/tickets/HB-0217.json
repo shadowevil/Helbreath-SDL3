@@ -1,0 +1,25 @@
+{
+  "id": "HB-0217",
+  "summary": "hb_flow launch --start-screen charselect fails: the config-mute proof needs the main menu (HB-0158 guard)",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "bridge",
+    "tooling"
+  ],
+  "author": "client",
+  "created": "2026-09-30T20:50:05Z",
+  "updated": "2026-09-30T20:50:05Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/tools/agent_mcp/hb_driver/running.py"
+    ],
+    "tickets": [
+      "HB-0196"
+    ]
+  },
+  "body": "Found during HB-0196, 2026-09-30.\n\n**Seen:** `python src/tools/agent_mcp/hb_flow.py launch --port 8795 --pid-file <f> --backup-dir <d> --start-screen charselect` (the default `--mute config`) boots the client, then fails with `ERROR: set_master_mute runs from the main menu; this client is logged in (pass leave_session=True to log it out first - HB-0158)`, stops the PID and restores client.json. The config mute itself worked (`audio settings applied: master 25 (muted)` in client.log). The only thing that failed is the proof step, `running.launch_client` -> `flows.set_master_mute`, which reads the Settings tick from the main menu.\n\n**Expected:** a `--start-screen` from the documented closed set (`menu, loading, account, settings, exit, login, charselect, charcreate`) combined with the default mute should launch. With `--mute config`, the proof could read `audio.master_muted` back from client.json (or the bridge's audio state) when the client is not on the main menu, rather than refusing.\n\n**Workaround used:** launch at the menu (the default).\n\n**Done when:** `hb_flow.py launch --start-screen charselect` launches muted and leaves the client running.\n"
+}
