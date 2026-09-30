@@ -129,6 +129,12 @@ Messages are a working channel, never a record: anything that must survive the t
   failure, the verbatim error, the version, and what you read (docs, or SOURCE - reading source is itself a
   finding); the PM files the R-number and writes the report in
   `.claude/design/plans/mysql_transition/schemata_reports/` for the user to send.
+- **Measure a Schemata limitation against raw MySQL** (user rule, 2026-09-29: "If we come across a limitation like
+  that of Schemata, we need to clearly identify the issue if we can do it faster with raw MySql libraries. We want
+  to make sure we help optimize Schemata allowing us to write less code"). Do the same work in plain SQL / the
+  MySQL client, time both in one session, and break the difference down until the cause is named (R43: the cost
+  was one `CHECK_CONSTRAINTS` join, not the round trips first guessed). The raw version is evidence for the report
+  only - never shipped in our code.
 - Call sites never write SQL - they use `database::insert/update/remove/select_rows/count`
   (field maps for writes, a `row_set` for reads). If a call site needs a query shape the layer cannot express, extend the LAYER; do not
   leak raw SQL outward.

@@ -68,7 +68,13 @@ The PM alone:
   library, we should build a report to send to the agent"): the R-number in
   `plans/mysql_transition/schemata_requirements.md`, and a self-contained report (the ask, the measurement, the
   verbatim errors, the version, whether source had to be read) in `plans/mysql_transition/schemata_reports/`,
-  handed to the user as a copiable block to send. Gaps are never filled on our side (`sql.md`). The hook rules
+  handed to the user as a copiable block to send. Gaps are never filled on our side (`sql.md`). **A Schemata
+  limitation is measured against raw MySQL** (user rule, 2026-09-29: "If we come across a limitation like that of
+  Schemata, we need to clearly identify the issue if we can do it faster with raw MySql libraries. We want to make
+  sure we help optimize Schemata allowing us to write less code"): the report carries the same work done with
+  plain SQL / the MySQL client, timed in the same session, broken down until the cause is named - so the ask
+  says what is achievable, not a guess (R43 is the model: a guessed cause was wrong until measured). The raw
+  version is a measurement only; it never ships in our code. The hook rules
   `S1q`/`S1n` stay LOG-ONLY for good (user, 2026-09-29: "leave it as log only and we can periodically check the log
   for things we will want to pass to the Schemata agent"): at each checkpoint the PM reads their hits in
   `build/hooks/hits.jsonl` and turns any real gap into a report;

@@ -354,6 +354,12 @@ this during db_off_tick P2). Fixed: it now stops only processes whose `Path` is 
   is invisible, so a login-side check needs screenshots plus log hashes; a `net.packet` channel for the login
   socket would fix it. `hb_wait_for` with `since:0` returns the whole journal trail (596 lines, over the tool's
   token cap) - omit `since`.
+- (MySQL P5 session) Modal popups ("Account created!", "Character created", "The character has been deleted.") are
+  not in `hb_widgets` - a synthetic `modal.ok` id would fix it; `hb_wait_for` on a busy channel returns 260+ trail
+  lines (a `trail: false` option); `hb_clients` keeps re-registering a stale `c1` after `forget`; no "click tile
+  (x,y)" projection helper (tile pitch differs per axis, ~76 x 55 px at 1920x1080), which makes long walks costly;
+  the magic shop (Gandalf, `wzdtwr_1`) is 220+ tiles through slime-dense aresden, so a spell-learn test needs a
+  seeded teleport or safe route.
 - (P5 live test, tooling) `Invoke-HbMysql` is documented SELECT-only but runs an UPDATE without complaint - a
   read-only guard plus a separate write helper would be safer; backticks around the reserved `key` column are
   eaten inside a PowerShell double-quoted string (use an alias, `l.key`).
@@ -389,6 +395,16 @@ and put that ahead of `build\generated` in the consumers; check `build_id_genera
 - (P4 live test, bridge) Modal notices ("Could not enter the world", "Character could not be deleted") are not in
   `hb_widgets`; `hb_wait_for` on `state screen` dumps a 20-line font-cache block per wait; `hb_probe` cannot hit an
   NPC because its hit point sits above the tile centre; an open big map silently swallows world clicks.
+- (MySQL P5 session, 2026-09-29) The bag's gold label loses its leading digit: 5000 reads "000", 4820 "820",
+  4920 "920" (confirmed against `player_items`). The gold sat at seeded position (10,10) on the bag's left edge, so
+  it may be clipping for an item placed there - unproven either way; seeded (10,10)/(40,10)/(70,10) items also draw
+  on the bag's top clasp. Client.
+- (MySQL P5 session) After deleting an account's last character, char-select's `hb_widgets` still reports Start and
+  Delete Character enabled and slot0 on over an empty list (widget values only; not clicked). Client.
+- (MySQL P5 session) The connection-lost dialog is centred horizontally but its centre sits ~26 px above the screen
+  middle at 1920x1080 (likely centred in the view above the HUD band, `dialog_view_height`) - confirm intended.
+- (MySQL P5 session) Login tick hitches of 176 ms (first login) and 80 ms, and two client connect/disconnect pairs
+  logged for one login.
 - (P5 live test) World tick hitches of 60-110 ms in the `sim` phase (nine between 21:21:18 and 21:22:26, Debug)
   while one client stood in town among the slimes; `cache recheck 0 ms` in each, so not P5 - unmeasured.
 - (P5 live test) The new-account password field accepts 12 characters but shows 10 asterisks. Confirmed by the
