@@ -183,7 +183,9 @@ Master announces one. Changes we want go to it, never into our copy alone. **A f
 no ticket on our board** (user, 2026-09-30: a ticket about the ticket tooling "is not necessary"): send it straight
 to Ticket Master. **Ticket Master keeps no board** (its user's ruling, 2026-09-30): a report to it is a plain
 message (seen vs expected, repro, version), recorded in its `BACKLOG.md` and confirmed in a line, with no id or
-path. Release 1.0.0 is our copy as of 10:40 on 2026-09-30; record it here when Ticket Master announces the tag.
+path. Release 1.0.0 is our copy as of 10:40 on 2026-09-30 (skill sha256 f9967307..., confirmed by Ticket
+Master); record it here when the tag is announced. Until 1.1.0, read the skill's step 6 "as issues (steps 1-3)"
+as "send a message". Only the skill's Settings table is ours to edit; the text outside it must match the release.
 
 The rules (user, 2026-09-30):
 - **Send the ticket to that project's session.** `ListAgents` lists it as a peer (`hba-workshop`, `hba-lib`, `Schemata`,
