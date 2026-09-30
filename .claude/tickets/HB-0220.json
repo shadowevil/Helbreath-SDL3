@@ -1,0 +1,26 @@
+{
+  "id": "HB-0220",
+  "summary": "Facade reads by name: select_rows / count_rows / max_of with ORDER and LIMIT (R32)",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [
+    "sql",
+    "database",
+    "cleanup"
+  ],
+  "author": "sql",
+  "created": "2026-09-30T21:32:51Z",
+  "updated": "2026-09-30T21:32:51Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/shared/db/database.cpp"
+    ],
+    "tickets": [
+      "HB-0183"
+    ]
+  },
+  "body": "Delivered by Schemata and vendored with v0.1.0-rc.14 (HB-0183, 2026-09-30); not adopted in our code yet. Filed from the rc.14 vendoring as a follow-up: adopting it is a separate change, never done inside a re-vendor.\n\n**What:** the facade's reads build text too: `SELECT ... FROM` (`src/shared/db/database.cpp:302`, ordered by the\nmodel table's key, optional LIMIT), `SELECT COUNT(*)` (`:392`) and `SELECT MAX(col)` (`:422`), as of 2026-09-30, with\nequality-only filters. rc.13's `select_rows()` / `for_each_row()` / `count_rows()` / `max_of()` with `RowFilter` / `where`,\n`OrderBy` and `ReadOptions` cover all three plus the richer predicates R32 asked for (IN, ranges, `starts_with`).\n\n**Name clash to mind:** `<schemata/schemata.h>` now declares `schemata::select_rows`, `schemata::where`, `schemata::RowSet`;\nour `database::select_rows` / `row_set` are members, so nothing clashes today (rc.14 builds clean) - keep `using namespace\nschemata` out of the layer.\n\n**Done when:** `select_rows`, `count`, `max` run through Schemata, the default ORDER BY is still the key, results are\nidentical on a verify run, and the four verify scripts pass.\n"
+}

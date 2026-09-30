@@ -287,7 +287,34 @@ probes classify a new CHECK/FK/collation move), R36 (FK rename in place), R37 an
 `list_tables`). **Open: only R44.** Not yet vendored: we still run rc.11 (HB-0183; rc.11 -> rc.13 directly is a
 tested upgrade path; read both CHANGELOG "Upgrading from" sections). Upgrade notes that bite us: rebuild against the new headers (new
 driver virtuals); R39 hashes must match our loader's (`FileHash::fnv1a64` or a `hash_function`) or every recorded
-data migration is refused as edited.
+data migration is refused as edited. *(Superseded by the rc.14 status below.)*
+
+**Status 2026-09-30 (later): rc.14 (`dd9de4c`) is vendored (HB-0183), straight from rc.11; nothing is open.** rc.14 adds
+R44 (Schemata `SCH-0002`) and SCH-0006 (SQLite only). The only code change it forced on us: `Model::fingerprint()` takes a
+`Dialect` (`src/schema/ensure.cpp`, four calls, `native.dialect()`). The recorded fingerprints move once, from rc.12's R30
+tag "D3" (we set `default_collation`), NOT from R44 (we map aliases for MySQL only and mark nothing `strict`): world
+`a78f6c7cac4c4756` -> `b93b76a5b08f127b`, player `0d1e87134921bacb` -> `9cd227efa55085e6`, gamedata `4118225ac8e985d9` ->
+`c0849ae052013874`. Rehearsed on copies of all three dev schemas: the first boot reads each schema once and applies 0
+statements; the second takes the fast path; rows and shape unchanged. What we vendor, and what our code uses of it:
+
+| req | delivered | in our code |
+| --- | --- | --- |
+| R29 bulk writes into a named schema | rc.12 | **not yet** - facade HB-0222, server callers HB-0223 (R28 waited on it) |
+| R30 columns follow `default_collation` | rc.12 | automatic (the one-time re-fingerprint above; our columns already match) |
+| R31 privilege errors on a statement are `query_error` | rc.12 | automatic (the facade no longer reads a 1044 as a lost connection) |
+| R32 reads by name + COUNT/MAX/ORDER/LIMIT | rc.13 | **not yet** - HB-0220 |
+| R33 `string_view` cells, streaming rows | rc.13 | **not yet** - HB-0221 |
+| R34 writes by name | rc.13 | **not yet** - HB-0219 |
+| R35 new CHECK / FK classed by the rows | rc.12 | automatic |
+| R36 FK rename in place | rc.12 | automatic; Schemata-named keys (audit A1) **not yet** - HB-0229 |
+| R37 CHECK string literals read back | rc.12 | automatic; the waiting `status_effects.display_id` CHECK **not yet** - HB-0230 |
+| R38 backup inside the ensure lock | rc.13 | **not yet** - `copy_before_destructive` remains, HB-0225 |
+| R39 migrations from a directory | rc.13 | **not yet** - HB-0218 (needs `FileHash::fnv1a64`) |
+| R40 `deadlock` type, `retryable()` | rc.13 | **not yet** - still `native_code() == 1213`, HB-0224 |
+| R41 `ValidateOptions` | rc.13 | **not yet** - `table_builder` checks remain, HB-0226 |
+| R42 `retire_table` | rc.13 | **not yet** - SQLite-era `schema_migrations`, HB-0227 |
+| R43 one read per catalog view, `list_tables` | rc.12 | `read_schema` automatic; `count_tables` via `list_tables` **not yet** - HB-0228 |
+| R44 fingerprint per dialect | rc.14 | adopted (the `Dialect` argument) |
 
 **R29 - bulk writes must be able to target a schema (high; blocks our use of R28).** rc.11's `insert_rows` /
 `upsert_rows` / `insert_many` / `upsert_many` write only into the session's default schema: `bulk.cpp:589` quotes
@@ -520,3 +547,5 @@ collation mapping fingerprints identically on MySQL, and any change that alters 
 Our side: nothing to change; we took the one-time re-record in P6 (new fingerprints world `a78f6c7cac4c4756`,
 gamedata `4118225ac8e985d9`, player `0d1e87134921bacb`).
 Filed: Schemata `SCH-0002` (2026-09-30), `C:\Users\ShadowEvil\source\entityframeworkcpp\.claude\tickets\SCH-0002.json`.
+Delivered: rc.14 (`dd9de4c`), vendored 2026-09-30 (HB-0183). `Model::fingerprint(Dialect)`; our fingerprints moved once on
+that upgrade for rc.12's R30, not for R44 (see the rc.14 status above).

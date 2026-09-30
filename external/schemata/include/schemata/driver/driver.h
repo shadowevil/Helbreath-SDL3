@@ -13,8 +13,17 @@
 #include <schemata/core/error.h>
 #include <schemata/sql/dialect.h>
 
+namespace schemata::driver {
+class Connection;
+} // namespace schemata::driver
+
 namespace schemata::detail {
 class TargetSchema;
+
+/// Internal: what a connection has learned from its server, kept until its
+/// statement cache is next emptied. Defined where the library uses it.
+struct SessionFacts;
+[[nodiscard]] SessionFacts& session_facts(driver::Connection& connection);
 } // namespace schemata::detail
 
 namespace schemata::driver {
@@ -80,6 +89,41 @@ enum class StatementKind : unsigned char {
 /// once already, so it runs twice: a SELECT that assigns a user variable,
 /// calls a function that writes, or takes `GET_LOCK()` does that twice.
 [[nodiscard]] bool is_select(std::string_view sql) noexcept;
+
+/// Whether `sql` is an UPDATE: true when its first keyword, past whitespace
+/// and comments, is `UPDATE`. A `WITH ... UPDATE` is not one.
+///
+/// What a MySQL-family driver reads the server's info line for, to answer
+/// `Connection::matched_rows()`.
+[[nodiscard]] bool is_update(std::string_view sql) noexcept;
+
+/// What the current row holds in one column, as the engine hands it back.
+///
+/// For a reader with no model to say what a column is: `select_rows()` and
+/// `for_each_row()` in `<schemata/query/rows.h>` build a `Value` of this kind
+/// for a table the model does not hold. SQLite answers by the value, which
+/// its column's affinity leaves free to differ from row to row; the MySQL
+/// family by the column's type, the same for every row but a NULL.
+enum class CellKind : unsigned char {
+    null,
+
+    /// A signed integer, read with `get_int64()`.
+    integer,
+
+    /// An integer of an UNSIGNED column, or a BIT column's value: its bit
+    /// pattern is what `get_int64()` returns.
+    unsigned_integer,
+
+    /// A FLOAT, DOUBLE or REAL, read with `get_double()`.
+    real,
+
+    /// Anything read as text: a string, and on the MySQL family a DECIMAL
+    /// (its digits), a date or time, a JSON document, an ENUM or a SET.
+    text,
+
+    /// A binary string or a BLOB: bytes, read with `get_blob()`.
+    blob,
+};
 
 /// How a statement the engine refused left the transaction it ran in.
 ///
@@ -174,6 +218,40 @@ public:
     [[nodiscard]] virtual std::string  get_string(int index) const = 0;
     [[nodiscard]] virtual std::vector<std::byte> get_blob(int index) const = 0;
 
+    /// The column's text, as `get_string()` reads it, without a copy.
+    ///
+    /// **The view lives as long as the row does**: until the next `step()`,
+    /// `reset()`, or the statement's destruction -- for one lent by the
+    /// statement cache, until the `CachedStatement` is given back, which
+    /// resets it. Copy what has to outlive the row. Views of several columns
+    /// of one row may be held side by side, and reading the column again, as
+    /// text or as anything else, leaves a view of it as it was.
+    ///
+    /// Empty for NULL, as `get_string()` is; ask `is_null()` to tell the two
+    /// apart. SQLite's view is the engine's own text for the row, converted in
+    /// place from a number where the column holds one. The MySQL family's is
+    /// the buffer the row was fetched into, and for a number column a buffer
+    /// of the statement's own that it is formatted into.
+    ///
+    /// The default, for a driver that does not say, reads `get_string()` into
+    /// a buffer the statement keeps per column, sized to every column at once,
+    /// and keeps it while a read of the column gives the same text -- which
+    /// within one row it always does -- so it lives as long as the row. It
+    /// copies, which a driver's own does not have to. An index outside the
+    /// columns throws what the driver's `get_string()` throws for it, or
+    /// `std::out_of_range`.
+    [[nodiscard]] virtual std::string_view get_text_view(int index) const;
+
+    /// The column's bytes, as `get_blob()` reads them, without a copy. Lives
+    /// as `get_text_view()` does, and is empty for NULL and for an empty
+    /// blob alike.
+    [[nodiscard]] virtual std::span<const std::byte> get_blob_view(int index) const;
+
+    /// What the current row holds in the column; see `CellKind`.
+    ///
+    /// The default, for a driver that does not say, answers `null` or `text`.
+    [[nodiscard]] virtual CellKind cell_kind(int index) const;
+
 protected:
     // A statement runs inside its connection's transaction, so it reports to
     // the same watch the connection's own `execute()` does. These forward to
@@ -193,11 +271,26 @@ protected:
 
 private:
     bool failed_ = false;
+
+    /// Where the default `get_text_view()` and `get_blob_view()` keep what
+    /// they read, one per column; empty for a driver that says itself.
+    mutable std::vector<std::string>            text_views_;
+    mutable std::vector<std::vector<std::byte>> blob_views_;
 };
 
 /// How a connection keeps statements prepared between uses.
 ///
 /// Off unless `max_statements` is set. See `Connection::prepare_cached()`.
+/// It lives in `schemata::driver`, beside `Connection`, and is spelled so from
+/// outside it -- on a connection, or for every connection of a pool through
+/// `PoolOptions::statement_cache`:
+///
+///     schemata::driver::StatementCacheOptions cache;
+///     cache.max_statements = 64;
+///     connection->set_statement_cache(cache);
+///
+///     schemata::PoolOptions pool_options;
+///     pool_options.statement_cache = cache;
 struct StatementCacheOptions {
     /// Most statements kept prepared at once; the least recently used goes
     /// first. Zero turns the cache off and closes what it holds.
@@ -225,9 +318,26 @@ class Connection;
 /// caller of the same SQL; where that fills the cache, the least recently
 /// used goes instead. It is closed rather than kept where the cache is off
 /// or gone, was emptied while this was lent, or already holds the same SQL;
-/// where its last `step()` threw; and where it is given back while an
-/// exception unwinds past it. It must not outlive the connection that lent
-/// it, as no statement may.
+/// where its last `step()` threw -- even if the caller caught that and went
+/// on; and where it is given back while an exception unwinds past it, whose
+/// caller stopped somewhere nobody can say.
+///
+/// **Hold it for the call that uses it, and no longer.** Three things follow
+/// from holding it past that:
+///
+/// - It must not outlive the connection that lent it. Giving it back reaches
+///   into that connection, and closing it needs the connection's handle, so
+///   one destroyed after the connection is undefined behaviour -- as for any
+///   statement from `prepare()`. Nor, from a pool, may it outlive the lease:
+///   the connection is then another thread's, and a connection is not
+///   thread-safe.
+/// - While it is lent the cache does not have it: the same SQL asked for
+///   meanwhile prepares a second statement.
+/// - It is kept only if it comes back before the cache is next emptied --
+///   `clear_statement_cache()`, a `USE` or DDL through the connection,
+///   `reset_session()`. One given back after that is closed. Held across
+///   `reset_session()` on the MySQL family it is also dead: the server has
+///   dropped it, and its next run fails.
 class CachedStatement {
 public:
     CachedStatement() = default;
@@ -320,6 +430,12 @@ public:
     /// the second caller gets one of its own. With the cache off this is
     /// `prepare()`.
     ///
+    /// The statement is lent, not given: hold it for the call that uses it.
+    /// It must not outlive this connection (undefined behaviour) or, from a
+    /// pool, the lease; and one whose `step()` threw, or that is given back
+    /// while an exception unwinds, is closed rather than returned to the
+    /// cache. See `CachedStatement`.
+    ///
     /// Every statement Schemata runs for a query, a save or `execute_sql()`
     /// comes through here, so turning the cache on is all it takes.
     ///
@@ -393,6 +509,19 @@ public:
 
     /// Close every cached statement, keeping the cache's settings. One lent
     /// out now is closed when it is given back, rather than kept.
+    ///
+    /// Also forgets what the connection has learned of its server by asking,
+    /// which goes stale by the same rules: the unique keys `upsert_rows()`
+    /// read with `SHOW INDEX` for a table the model does not hold, the
+    /// generated-key column `insert_row()` read for one (`SHOW COLUMNS`, or
+    /// SQLite's `PRAGMA table_info`), and the target schemas the calls naming
+    /// a table found (`TableTarget::schema`). Those are kept whether the
+    /// statement cache is on or not, and forgotten wherever it is emptied --
+    /// a `USE` or DDL through this connection, a pool's catch-up -- so the
+    /// next call asks again. `reset_session()` empties the cache and forgets
+    /// the unique keys and generated-key columns, a temporary table's going
+    /// with the session, but keeps the schemas found: they are the server's,
+    /// not the session's.
     void clear_statement_cache() noexcept;
 
     /// How many times this connection has emptied its statement cache for DDL
@@ -417,6 +546,38 @@ public:
 
     /// Rows affected by the most recent statement on this connection.
     [[nodiscard]] virtual std::int64_t affected_rows() const = 0;
+
+    /// Rows the most recent statement's WHERE matched, where it was an UPDATE
+    /// (`is_update()`); `affected_rows()` for any other statement.
+    ///
+    /// The two counts differ for an UPDATE on the MySQL family, whose
+    /// affected rows are the rows it *changed*: a row that already held the
+    /// values assigned is matched and not counted -- unless the connection
+    /// was opened with `MySqlOptions::found_rows`, which makes the affected
+    /// count the matched one. This answers the matched count either way. How
+    /// each engine knows it:
+    ///
+    /// - SQLite: `sqlite3_changes()`, which is `affected_rows()`: SQLite
+    ///   counts every row an UPDATE's WHERE finds, changed or not.
+    /// - MySQL and MariaDB: the server's info line for the statement, read
+    ///   with `mysql_info()` once it has run -- `Rows matched: 1  Changed: 0
+    ///   Warnings: 0` -- whose first number is taken as the rows matched. A
+    ///   statement with no info line, or none holding a number, answers
+    ///   `affected_rows()`.
+    ///
+    /// The default, for a driver that does not say, is `affected_rows()`.
+    [[nodiscard]] virtual std::int64_t matched_rows() const { return affected_rows(); }
+
+    /// The warnings, errors and notes the most recent statement drew, as the
+    /// server counts them: on MySQL and MariaDB the C API's
+    /// `mysql_warning_count()`, read as soon as the statement has run. The
+    /// whole count, where `SHOW WARNINGS` lists at most `max_error_count` of
+    /// them. `SHOW WARNINGS` and `SELECT @@warning_count` cannot be prepared
+    /// on MySQL (1295). Nothing for SQLite, which has no warnings, and for a
+    /// driver that does not say.
+    [[nodiscard]] virtual std::optional<std::int64_t> warning_count() const {
+        return std::nullopt;
+    }
 
     /// Value generated for the most recent identity insert.
     ///
@@ -578,6 +739,10 @@ public:
     /// the busy timeout and `foreign_keys`. What that leaves behind is
     /// documented on `ConnectionPool::Lease::release()`.
     ///
+    /// The statement cache is emptied first, and the unique keys `upsert_rows()`
+    /// read and the generated-key columns `insert_row()` read are forgotten;
+    /// the target schemas found are kept (see `clear_statement_cache()`).
+    ///
     /// \throws whatever the reset raises; a connection that cannot be cleaned
     ///         is not one to hand to anybody else.
     void reset_session();
@@ -712,6 +877,14 @@ private:
     // wrong schema.
     friend class detail::TargetSchema;
 
+    // What the calls naming a table learned of its unique keys and its
+    // generated key, and the schemas they found; emptied with the statement
+    // cache.
+    friend detail::SessionFacts& detail::session_facts(Connection& connection);
+    struct SessionFactsDeleter {
+        void operator()(detail::SessionFacts* facts) const noexcept;
+    };
+
     bool            in_transaction_         = false;
     std::uint64_t   transaction_generation_ = 0;
     TransactionLoss loss_                   = TransactionLoss::none;
@@ -719,6 +892,9 @@ private:
 
     /// Null until `set_statement_cache()` turns it on.
     std::unique_ptr<StatementCache, StatementCacheDeleter> statement_cache_;
+
+    /// Null until something is learned.
+    std::unique_ptr<detail::SessionFacts, SessionFactsDeleter> session_facts_;
 };
 
 inline void Statement::before_statement(Connection& connection) {

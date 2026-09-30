@@ -63,6 +63,24 @@ enum class Severity {
 
 [[nodiscard]] std::string_view to_string(Severity severity) noexcept;
 
+/// A read-only question about the rows already in a table, which decides
+/// whether an operation can cost anything. See `SchemaOperation::probes`.
+struct RowProbe {
+    /// `SELECT COUNT(*) ...`, counting the rows the operation would break.
+    std::string count_sql;
+
+    /// `SELECT ... LIMIT 1`, one such row's key values as text, to name in the
+    /// description. Asked only when the count is not zero; may be empty.
+    std::string example_sql;
+
+    /// What those rows break, completing "N row(s) ...": "break the CHECK",
+    /// "reference no row of 'parent'", and so on.
+    std::string breaks;
+
+    /// How the example's values are introduced, as "the first keyed (id)".
+    std::string example_is;
+};
+
 struct SchemaOperation {
     OperationKind kind     = OperationKind::create_table;
     Severity      severity = Severity::additive;
@@ -81,16 +99,23 @@ struct SchemaOperation {
     /// Why this operation is proposed, in a form fit for a drift report.
     std::string description;
 
-    /// True when SQLite has to stop enforcing foreign keys while this runs.
+    /// True when foreign keys are not to be enforced while this runs.
     ///
-    /// A table rebuild drops and recreates a table, and a table caught in a
-    /// reference cycle with others being dropped cannot go first under live
-    /// enforcement whichever one is chosen. Neither can be fixed by ordering,
-    /// and `PRAGMA foreign_keys` is a no-op inside a transaction, so whoever
-    /// applies the diff has to turn enforcement off before it begins. Said here
-    /// rather than inferred from the operation's kind, so that the applier
-    /// does not have to know which kinds need it. Always false on the MySQL
-    /// family, which drops the constraints instead.
+    /// On SQLite: a table rebuild drops and recreates a table, and a table
+    /// caught in a reference cycle with others being dropped cannot go first
+    /// under live enforcement whichever one is chosen. Neither can be fixed by
+    /// ordering, and `PRAGMA foreign_keys` is a no-op inside a transaction, so
+    /// whoever applies the diff has to turn enforcement off before it begins.
+    ///
+    /// On the MySQL family: a foreign key renamed in place -- `DROP FOREIGN
+    /// KEY old, ADD CONSTRAINT new ...` in one statement -- runs with the
+    /// session's `foreign_key_checks` at 0 for that statement alone, and put
+    /// back to what it was afterwards, whether the statement succeeded or
+    /// not. The rows are not read again: the key given up enforced the same
+    /// rule on them until the statement ran.
+    ///
+    /// Said here rather than inferred from the operation's kind, so that the
+    /// applier does not have to know which kinds need it.
     bool suspends_foreign_keys = false;
 
     /// True when the operation can only go through on a table with no rows:
@@ -112,6 +137,38 @@ struct SchemaOperation {
     /// question and the `ALTER` is filled with the zero value.
     bool     needs_empty_table   = false;
     Severity severity_when_empty = Severity::additive;
+
+    /// Questions to put to the table when the operation is destructive only
+    /// because rows already there might break it: a new CHECK, a new foreign
+    /// key, a collation move under a unique index or a CHECK.
+    ///
+    /// The same mechanism as `needs_empty_table`, asking about the rows that
+    /// matter rather than about any row. `ensure_schema()` and
+    /// `verify_schema()` ask each before anything runs, read-only. When every
+    /// count is zero the operation is applied, and reported, at
+    /// `severity_when_clean`; otherwise it keeps `severity`, and its
+    /// description says how many rows break it and names the first. A probe
+    /// the server will not answer -- one past MySQL's `max_execution_time` or
+    /// MariaDB's `max_statement_time` (1969), or on a table the user may not
+    /// SELECT from -- leaves the operation as it was, its description ending
+    /// `(the table could not be asked: <why>)`.
+    ///
+    /// `diff_schema()` alone asks nothing, so an operation carrying probes is
+    /// reported at `severity` there: what it can cost before the rows are
+    /// known.
+    ///
+    /// Each is a scan of the table, or an anti-join to the referenced one for
+    /// a foreign key, so it costs about what the `ALTER` would spend checking
+    /// the same rows; they are attached only where the answer can change the
+    /// severity, and skipped where the table is known empty. Between the probe
+    /// and the `ALTER` a row can arrive that breaks it: MySQL and MariaDB both
+    /// check the rows again as the `ALTER` runs -- `ADD CONSTRAINT ... CHECK`
+    /// (on MariaDB while `check_constraint_checks` is on, its default) and
+    /// `ADD FOREIGN KEY` under `foreign_key_checks` alike -- and refuse it
+    /// with the table unchanged. SQLite probes and applies inside one
+    /// transaction.
+    std::vector<RowProbe> probes{};
+    Severity              severity_when_clean = Severity::additive;
 };
 
 struct SchemaDiff {
@@ -155,8 +212,10 @@ struct SchemaBinding {
     ///
     /// Optional. Given, a key into the schema is checked against it before
     /// the server is asked anything: that the table and the columns exist,
-    /// that the columns are its primary key or a unique index, and that each
-    /// integer column has the width and signedness of the one referencing it.
+    /// that the columns are its primary key or a unique index, that each
+    /// integer column has the width and signedness of the one referencing it,
+    /// and that each text column is collated as the one referencing it -- each
+    /// as its own model collates it, its own collation or its model's default.
     /// The live table is checked either way, once the schema is read.
     /// Borrowed for the call and not kept.
     const Model* model = nullptr;
@@ -252,6 +311,57 @@ struct DiffOptions {
     /// process that creates every schema it uses may connect with
     /// `information_schema` as its default.
     std::string schema{};
+
+    /// Copy the schema into a new one before a run that destroys something,
+    /// under this name. See `backup`, which names the copy itself.
+    ///
+    /// MySQL and MariaDB only. The copy is made only when the diff the run is
+    /// about to apply -- settled, after the rows were asked (see
+    /// `SchemaOperation::probes`) -- holds a destructive operation, which it
+    /// can only once `allow_destructive` lets it through: inside the schema
+    /// lock `ensure_schema()` holds for the run, after everything was read and
+    /// before its first statement. A run with nothing destructive copies
+    /// nothing. `EnsureResult::backup_schema` names the copy made.
+    ///
+    /// What the copy holds, and how it is taken, is `copy_schema()`'s: every
+    /// base table, each created `LIKE` its original and filled from one
+    /// consistent snapshot of the schema, without a lock on the live tables;
+    /// no foreign key, no trigger. It is the caller's to keep or drop.
+    ///
+    /// **What it misses.** The snapshot is InnoDB's: a MyISAM, Aria, MEMORY or
+    /// ARCHIVE table is copied as it is when read. The copy is taken inside
+    /// the run's lock, but the lock keeps out other runs, not writers: a row
+    /// written after the snapshot opened and before the destructive statement
+    /// is in neither the copy nor -- where that statement drops what it was
+    /// written into -- the altered table. The copy is one transaction, so a
+    /// large one can pass `max_binlog_cache_size` and reaches a replica as
+    /// one. A connection lost mid-copy leaves the part it had made, since the
+    /// DROP of it cannot run, and a later run naming that copy is refused as
+    /// the server already having the schema: drop it by hand.
+    ///
+    /// Refused with `schema_error` before anything is read: on SQLite, and a
+    /// name that cannot be a schema's (`identifier_problem()`, 64 characters
+    /// at most). One the server already has is refused as the copy is about to
+    /// be made -- still before the run's first statement, and so before
+    /// anything is changed. A copy that fails stops the run there, with
+    /// nothing applied.
+    std::string backup_schema{};
+
+    /// Copy the schema before a run that destroys something, as
+    /// `backup_schema` does, into one named `<schema>__bk_<yyyymmdd>_<hhmmss>`
+    /// after the schema the run changes and the UTC time the call began:
+    /// `hb_world__bk_20260930_141503`. Letters, digits and underscores, so
+    /// valid unquoted, and they sort by time. A schema name longer than 43
+    /// characters makes one longer than the 64 a schema may have, and is
+    /// refused. `backup_schema`, where it is set, is the name instead.
+    bool backup = false;
+
+    /// Design rules to hold the model to besides the ones every run applies
+    /// (`Model::validate()`): off by default. A model breaking one is refused
+    /// with `schema_error` before anything is read, as an invalid model is.
+    /// Give `verify_schema()` the same, so the gate refuses what the deploy
+    /// would.
+    ValidateOptions validation{};
 };
 
 /// Compare the model against a live schema.

@@ -1,0 +1,28 @@
+{
+  "id": "HB-0223",
+  "summary": "Use the bulk facade calls in the persistence writer, world save and boot population (R29 callers)",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "server",
+    "database",
+    "performance"
+  ],
+  "author": "sql",
+  "created": "2026-09-30T21:32:51Z",
+  "updated": "2026-09-30T21:32:51Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/server/persistence_worker.cpp",
+      "src/server/persistence_backend.cpp"
+    ],
+    "tickets": [
+      "HB-0183",
+      "HB-0222"
+    ]
+  },
+  "body": "Delivered by Schemata and vendored with v0.1.0-rc.14 (HB-0183, 2026-09-30); not adopted in our code yet. Filed from the rc.14 vendoring as a follow-up: adopting it is a separate change, never done inside a re-vendor.\n\n**What:** once the sql ticket for `insert_many` / `upsert_many` / `upsert` lands, the callers move: the writer's replay\nrule becomes an upsert with no update columns, consecutive same-table ops become one call, and the boot population and the\nworld save become one multi-row upsert each (db_off_tick C3/C4, `.claude/design/plans/db_off_tick.md`). Measured on rc.11\nwith a test-only default schema: 4,700 rows 824 ms row by row -> 108 ms `upsert_rows`, Release.\n\n**Depends on:** the sql facade ticket (linked). **Done when:** world save and boot population time measured before and after,\nDebug and Release, and the four verify scripts pass.\n"
+}

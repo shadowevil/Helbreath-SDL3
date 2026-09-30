@@ -1,7 +1,7 @@
 {
   "id": "HB-0216",
   "summary": "Debug materialize +25-33% since HBA-0009: hba.lib Debug builds the XXH3 hash unoptimized (/Od /RTC1 /JMC)",
-  "status": "blocked",
+  "status": "open",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "client",
   "created": "2026-09-30T20:49:56Z",
-  "updated": "2026-09-30T21:20:39Z",
+  "updated": "2026-09-30T21:29:03Z",
   "links": {
     "commits": [],
     "files": [
@@ -22,5 +22,5 @@
       "HB-0196"
     ]
   },
-  "body": "Found during the HB-0196 re-vendor (hba-lib 541e582), 2026-09-30.\n\n**What:** HBA-0009's per-entry XXH3-128 check in `archive::materialize()` costs about a third more decode time in the Debug client and about 4% in Release. The Debug `hba.lib` compiles `projects/hba/src/hash.cpp` (xxHash, `XXH_INLINE_ALL`) at `/ZI /JMC /Od /RTC1` - the hash runs unoptimized. Debug zstd had the same problem and was fixed in HB-0162 by building it `/O2 /Ob2 /Oi`, no `/RTC`, no `/JMC`, `/Zi`, still `/MDd`.\n\n**Measured** (`map_timing`, run from `working/.claude-working/client/`, `--asset-root bin/client --repeat 6`; each figure is a warm median, interleaved before/after, 5 runs per arm, median of the 5):\n\n| case | config | before (old lib) | after (541e582) | ratio |\n|---|---|---|---|---|\n| tiles.hba split group `sprites/tiles` (41 entries, 180 MB decoded) | Release | 271.1 ms | 281.7 ms | 1.04 |\n| same | Debug | 258.9 ms | 344.7 ms | **1.33** |\n| general.hba `--entry sprites/ui_screens` (8 entries, 58 MB) | Release | 117.5 ms | 122.6 ms | 1.04 |\n| same | Debug | 112.4 ms | 141.0 ms | **1.25** |\n| hba mount (directory) | both | unchanged | unchanged | 1.00 |\n\nThis is the whole tile group, the worst case. The client decodes only the sheets a map uses. Client boot to `assets_ready` (Debug) moved 5683 -> 5864 ms (1.03).\n\n**Ask (hba-lib, through the PM per tickets.md sect. 5a):** build `hash.cpp` optimized in Debug the way zstd is (per-file `/O2 /Ob2 /Oi`, `BasicRuntimeChecks Default`, `SupportJustMyCode false`, `/Zi`). The repro is `map_timing --repeat 6` Debug, old lib against new.\n\n**Done when:** a Debug `hba.lib` with the optimized hash is re-vendored and Debug tile-group materialize is within ~10% of the pre-HBA-0009 figure.\n\nFiled on hba-lib as HBA-0029 (C:/Users/ShadowEvil/source/Helbreath-SDL/hba-lib/.claude/tickets/HBA-0029.json), not yet scheduled there. HB-0196 is held on it by the user's decision.\n"
+  "body": "Found during the HB-0196 re-vendor (hba-lib 541e582), 2026-09-30.\n\n**What:** HBA-0009's per-entry XXH3-128 check in `archive::materialize()` costs about a third more decode time in the Debug client and about 4% in Release. The Debug `hba.lib` compiles `projects/hba/src/hash.cpp` (xxHash, `XXH_INLINE_ALL`) at `/ZI /JMC /Od /RTC1` - the hash runs unoptimized. Debug zstd had the same problem and was fixed in HB-0162 by building it `/O2 /Ob2 /Oi`, no `/RTC`, no `/JMC`, `/Zi`, still `/MDd`.\n\n**Measured** (`map_timing`, run from `working/.claude-working/client/`, `--asset-root bin/client --repeat 6`; each figure is a warm median, interleaved before/after, 5 runs per arm, median of the 5):\n\n| case | config | before (old lib) | after (541e582) | ratio |\n|---|---|---|---|---|\n| tiles.hba split group `sprites/tiles` (41 entries, 180 MB decoded) | Release | 271.1 ms | 281.7 ms | 1.04 |\n| same | Debug | 258.9 ms | 344.7 ms | **1.33** |\n| general.hba `--entry sprites/ui_screens` (8 entries, 58 MB) | Release | 117.5 ms | 122.6 ms | 1.04 |\n| same | Debug | 112.4 ms | 141.0 ms | **1.25** |\n| hba mount (directory) | both | unchanged | unchanged | 1.00 |\n\nThis is the whole tile group, the worst case. The client decodes only the sheets a map uses. Client boot to `assets_ready` (Debug) moved 5683 -> 5864 ms (1.03).\n\n**Ask (hba-lib, through the PM per tickets.md sect. 5a):** build `hash.cpp` optimized in Debug the way zstd is (per-file `/O2 /Ob2 /Oi`, `BasicRuntimeChecks Default`, `SupportJustMyCode false`, `/Zi`). The repro is `map_timing --repeat 6` Debug, old lib against new.\n\n**Done when:** a Debug `hba.lib` with the optimized hash is re-vendored and Debug tile-group materialize is within ~10% of the pre-HBA-0009 figure.\n\nFiled on hba-lib as HBA-0029 (C:/Users/ShadowEvil/source/Helbreath-SDL/hba-lib/.claude/tickets/HBA-0029.json), not yet scheduled there. HB-0196 is held on it by the user's decision.\n\nFixed upstream as HBA-0029 at hba-lib cdf88b4. The check is our A/B during the HB-0196 re-vendor.\n"
 }

@@ -271,6 +271,13 @@ inline constexpr std::size_t max_migration_note_length = 255;
 /// The table recording which migrations have run.
 ///
 /// Excluded from every snapshot, so the differ never proposes dropping it.
+///
+/// A reader outside the library may rely on five of its columns, by name:
+/// `id`, `applied_at` (text, `YYYY-MM-DD HH:MM:SS.ffffff`, UTC), `complete`
+/// (1 or 0), `note` and `applied_by` (NULL where none was given). Their types
+/// may widen. `checksum` and `steps` are internal; `applied_migrations()`
+/// reads them. Nothing outside the library should write to it: a row deleted
+/// is a migration `migrate()` runs again.
 inline constexpr std::string_view migrations_table = "__schemata_migrations";
 
 /// The hash recorded for a migration: of its `content_hash` where it has one,
@@ -317,11 +324,16 @@ inline constexpr std::string_view migrations_table = "__schemata_migrations";
 /// **The list need not hold what has run.** Only the migrations given are
 /// checked and applied; a recorded migration the list leaves out is neither
 /// run nor looked at again, so a project may squash its history into a
-/// baseline and hand over only the baseline onward. What a recorded migration
-/// still does is anchor the order rule: a migration given that has never run
-/// and sorts below the highest completed id on record -- in the list or not --
-/// is refused unless `MigrateOptions::allow_out_of_order`. A migration given
-/// that has run is compared with what it was, and an edit is refused as ever.
+/// baseline and hand over only the baseline onward -- which
+/// `migrations_from_directory()` does for a directory of `.sql` files. The
+/// baseline itself is new to a database that ran what it replaced, and runs
+/// there: write it to be harmless where its content is already there. What a
+/// recorded migration still does is anchor the order rule: a migration given
+/// that has never run and sorts below the highest completed id on record -- in
+/// the list or not -- is refused unless `MigrateOptions::allow_out_of_order`,
+/// so a baseline is a new id, after every one any database has run. A
+/// migration given that has run is compared with what it was, and an edit is
+/// refused as ever.
 ///
 /// **Only one process at a time.** The run takes a lock for its whole
 /// duration -- `GET_LOCK()` on the MySQL family, the write lock an immediate

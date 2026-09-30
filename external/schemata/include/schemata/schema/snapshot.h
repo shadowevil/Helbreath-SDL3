@@ -435,10 +435,20 @@ struct SchemaSnapshot {
     /// family only; empty on SQLite and in a snapshot built by hand.
     ///
     /// A binding that names this very schema is a key into it, and is compared
-    /// as one: the reader reports such a key with no `referenced_schema`. Last
-    /// among the members, so an initialiser written before it existed still
-    /// means what it meant.
+    /// as one: the reader reports such a key with no `referenced_schema`.
+    /// It follows every member that was there before it, so a brace
+    /// initialiser written then still means what it meant.
     std::string schema{};
+
+    /// Whether the session that read this reads a backslash in a string
+    /// literal as an escape: MySQL and MariaDB do unless the session's
+    /// `sql_mode` holds `NO_BACKSLASH_ESCAPES`. Read once per run, and what
+    /// the model's CHECKs are read under, since the run sends them to the
+    /// same session; the servers print a stored CHECK with the escapes either
+    /// way. True in a snapshot built by hand, and on SQLite, where nothing
+    /// asks: SQLite reads no escapes at all. Last among the members, so an
+    /// initialiser written before it existed still means what it meant.
+    bool backslash_escapes = true;
 
     /// Find a table, under whatever name-folding this server does.
     [[nodiscard]] const SnapshotTable* find(std::string_view wanted) const;
@@ -469,8 +479,42 @@ struct SchemaSnapshot {
 /// `schema` reads another schema than the session's own, leaving the session
 /// where it was -- see `DiffOptions::schema`. Naming one needs the connection
 /// to have a default schema of its own to go back to.
+///
+/// On MySQL and MariaDB it costs a fixed number of statements whatever the
+/// number of tables: one for the session's settings, one listing the tables,
+/// and then each catalog read once for the whole schema -- the columns, the
+/// indexes, the foreign keys (two), the CHECKs (two on MySQL, one on MariaDB)
+/// and the keys other schemas hold onto this one's tables. Nine on MySQL and
+/// eight on MariaDB, and two for a schema with no tables; naming another
+/// schema adds the few that switch the session there and back. On SQLite it
+/// is several statements a table. For the names alone, see `list_tables()`.
 [[nodiscard]] SchemaSnapshot read_schema(driver::Connection& connection,
                                          std::string_view    schema = {});
+
+/// The names of the tables `read_schema()` would read, and nothing else about
+/// them, in one statement.
+///
+/// Exactly the names of `read_schema(connection, schema).tables`, in the same
+/// order: base tables, a MariaDB system-versioned one included, and never a
+/// view or a MariaDB sequence; Schemata's own bookkeeping tables
+/// (`__schemata_*`) left out on every engine, and SQLite's internal `sqlite_`
+/// tables on SQLite, where a virtual table and the shadow tables its module
+/// keeps are listed as `read_schema()` reads them. Read from
+/// `information_schema.TABLES` on the MySQL family and from `sqlite_master` on
+/// SQLite.
+///
+/// `schema` lists another schema's tables than the session's own, MySQL and
+/// MariaDB only, compared as the server compares database names. It is bound
+/// as a value, never spliced into the statement, and the session is left
+/// where it is -- so, unlike `read_schema()`, a connection with no default
+/// schema of its own may name one. Empty is the session's own, and a session
+/// with none has no tables. Allowed inside a transaction; it only reads.
+///
+/// \throws schema_error for a schema on SQLite, for one that cannot be an
+///         identifier, and for one the server has no schema by -- each as
+///         `read_schema()` refuses it.
+[[nodiscard]] std::vector<std::string> list_tables(driver::Connection& connection,
+                                                   std::string_view    schema = {});
 
 /// The granularity at which two types can be told apart on this engine.
 ///

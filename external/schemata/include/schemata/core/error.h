@@ -57,6 +57,32 @@ public:
     /// not, so this is empty there.
     [[nodiscard]] const std::string& sqlstate() const noexcept { return sqlstate_; }
 
+    /// Whether the same work, run again unchanged, may succeed: true for a
+    /// `deadlock` and a `lock_timeout` -- except SQLite's plain
+    /// `SQLITE_LOCKED`, a conflict within the connection itself that no wait
+    /// ends (see `lock_timeout`) -- and false for every other failure, which a
+    /// retry would meet again.
+    ///
+    /// Which work is not the same for the two. A `deadlock` rolled the whole
+    /// transaction back: retry the transaction from its first statement, not
+    /// the one that failed. A `lock_timeout` on the MySQL family failed the
+    /// statement alone under the default `innodb_rollback_on_timeout=0`, and
+    /// the transaction is still open with its earlier work in it -- retry the
+    /// statement, or roll back and retry the transaction; under `=1` it
+    /// rolled the transaction back, as a deadlock does. On SQLite the
+    /// statement did not run: retry it, except inside a transaction that has
+    /// read, whose snapshot another connection's commit can have made stale
+    /// (`SQLITE_BUSY_SNAPSHOT`), where only rolling back and retrying the
+    /// transaction can succeed. `driver::Connection::transaction_loss()` says
+    /// whether a transaction `begin()` opened was rolled back.
+    ///
+    /// Outside a transaction a statement is its own, and either is cured by
+    /// running the statement again. MariaDB's 1020, a write that lost to
+    /// another under `innodb_snapshot_isolation`, rolls the transaction back
+    /// too and is a plain `query_error`: not a lock the work waited for, and
+    /// answered false here, though retrying the transaction may well succeed.
+    [[nodiscard]] virtual bool retryable() const noexcept { return false; }
+
 private:
     Dialect     dialect_;
     int         native_code_;
@@ -64,6 +90,13 @@ private:
 };
 
 /// Could not establish or maintain a connection.
+///
+/// What connecting refuses -- a wrong password, a database the options name
+/// that is not there, a certificate that does not verify -- and a connection
+/// lost under a statement. A statement the server refuses for want of a
+/// privilege, or for naming a database that is not there (MySQL's 1044, 1045
+/// and 1049), is a `query_error` instead: the connection is still there to run
+/// the next one, and reconnecting would only be refused again.
 class connection_error : public database_error {
 public:
     using database_error::database_error;
@@ -91,11 +124,51 @@ public:
 /// family's default `innodb_rollback_on_timeout=0` a 1205 leaves the
 /// transaction open with its earlier work in it, under `=1` it rolls the
 /// transaction back, and `Connection::transaction_loss()` is what tells the
-/// two apart. A deadlock (1213) is not one of these. It always takes the
-/// transaction with it, and stays a plain `query_error`.
+/// two apart. A deadlock (1213) is not one of these; it is a `deadlock`.
+///
+/// SQLite has no deadlock of its own to report. Two transactions that each
+/// read and then both write are its nearest case, and the one that cannot
+/// have the write lock is refused at once with `SQLITE_BUSY` -- the busy
+/// timeout is not waited out, since waiting could not end it -- which is one
+/// of these.
+///
+/// `retryable()` is true for each, but one: SQLite's plain `SQLITE_LOCKED`
+/// (native code 6, no extended form). That is a conflict within the
+/// connection itself -- a `DROP TABLE` while a read of the table is still
+/// open on it -- which no other connection will end, so running the
+/// statement again meets it again until the caller finishes or resets the
+/// read. `SQLITE_LOCKED_SHAREDCACHE`, a lock another connection of a shared
+/// cache holds, is retryable.
 class lock_timeout : public query_error {
 public:
     using query_error::query_error;
+
+    [[nodiscard]] bool retryable() const noexcept override {
+        // SQLITE_LOCKED, which the connection itself holds.
+        constexpr int sqlite_locked = 6;
+        return !(dialect() == Dialect::sqlite && native_code() == sqlite_locked);
+    }
+};
+
+/// The engine found two transactions each waiting for a lock the other held,
+/// and ended this one to let the other go on: MySQL and MariaDB error 1213
+/// (SQLSTATE 40001), InnoDB's deadlock victim.
+///
+/// **The whole transaction was rolled back**, not the statement alone: every
+/// statement since `begin()` is undone, `Connection::transaction_loss()` says
+/// `rolled_back`, and each statement sent now is refused until the connection
+/// is rolled back. Retry the transaction from its start; `retryable()` says
+/// true. Outside a transaction the statement alone was undone.
+///
+/// A subclass of `query_error`, which is what a deadlock was raised as before,
+/// so a handler catching that still catches it, and one reading
+/// `native_code() == 1213` still reads 1213. SQLite raises none: see
+/// `lock_timeout`.
+class deadlock : public query_error {
+public:
+    using query_error::query_error;
+
+    [[nodiscard]] bool retryable() const noexcept override { return true; }
 };
 
 /// A write was rejected by a constraint.
@@ -230,6 +303,10 @@ private:
 /// not hold together is a `schema_error`, like every other refusal to change
 /// a schema, and a statement the engine rejects is the engine's own
 /// `query_error`.
+///
+/// Also what `migrations_from_directory()` raises for a directory or file it
+/// cannot read, and what a migration it listed raises when loaded to run if
+/// the file changed on disk since it was listed.
 class migration_error : public error {
 public:
     using error::error;

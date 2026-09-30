@@ -1,0 +1,27 @@
+{
+  "id": "HB-0229",
+  "summary": "Adopt Schemata-generated foreign key names now that a rename is in place (R36, audit A1)",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [
+    "sql",
+    "database",
+    "cleanup"
+  ],
+  "author": "sql",
+  "created": "2026-09-30T21:32:52Z",
+  "updated": "2026-09-30T21:32:52Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/schema/models/models.h"
+    ],
+    "tickets": [
+      "HB-0183",
+      "HB-0169"
+    ]
+  },
+  "body": "Delivered by Schemata and vendored with v0.1.0-rc.14 (HB-0183, 2026-09-30); not adopted in our code yet. Filed from the rc.14 vendoring as a follow-up: adopting it is a separate change, never done inside a re-vendor.\n\n**What:** our models name every foreign key themselves (`generated_identifier(...)` in `src/schema/models/models.h:235`,\nas of 2026-09-30). P5 decided Schemata-named keys (audit A1, `mysql_transition.md`) wait for R36, since a rename was a\ndestructive drop and add. rc.12's R36 renames a key that differs only by name in place, additive, with no row read.\n\n**Watch:** a model change - the fingerprints move once and the rename runs on hb_world; prove it on a copy first (a\n`db_snapshot.ps1` dump restored into an `hb_verify_*` schema) and keep it apart from other boot checks. HB-0169 (two\nInnoDB-made FK indexes in hb_player) touches the same keys - decide them together.\n\n**Done when:** the models name no foreign key, a copy of each live schema takes the renames as additive operations with 0 rows\nread, and a second boot is the fingerprint fast path.\n"
+}

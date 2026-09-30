@@ -1,0 +1,27 @@
+{
+  "id": "HB-0222",
+  "summary": "Facade bulk writes: insert_many / upsert_many / upsert over Schemata (R29, db_off_tick C3/C4)",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [
+    "sql",
+    "database",
+    "performance"
+  ],
+  "author": "sql",
+  "created": "2026-09-30T21:32:51Z",
+  "updated": "2026-09-30T21:32:51Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/shared/db/database.h",
+      ".claude/design/plans/db_off_tick.md"
+    ],
+    "tickets": [
+      "HB-0183"
+    ]
+  },
+  "body": "Delivered by Schemata and vendored with v0.1.0-rc.14 (HB-0183, 2026-09-30); not adopted in our code yet. Filed from the rc.14 vendoring as a follow-up: adopting it is a separate change, never done inside a re-vendor.\n\n**What:** rc.11's `insert_rows` / `upsert_rows` wrote only into the session's default schema; rc.12's R29 gives\n`BulkOptions` a schema target (`TableTarget::schema`, a physical name or a binding alias). That unblocks db_off_tick C3/C4:\nthe facade exposes `insert_many(table, columns, rows)`, `upsert_many(table, key columns, columns, rows)` and single-row\n`upsert(table, fields, key)` over `insert_rows` / `upsert_rows` - composition only, no SQL text of ours.\n\n**Watch (CHANGELOG rc.12/rc.13):** a designated initializer naming `.schema` on `BulkOptions` no longer compiles (assign it\nafter construction); `upsert_rows` reads a table's unique keys once per connection (clear the statement cache after DDL).\nMeasured on rc.11 with a test-only default schema: 4,700 rows 824 ms row by row -> 108 ms `upsert_rows`, Release.\n\n**Done when:** the three calls exist, a verify run upserts into a schema other than the session default with the statement\ncache intact, and the server ticket for the callers can start.\n"
+}

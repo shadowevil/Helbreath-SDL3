@@ -172,6 +172,20 @@ struct Column {
 
 /// A foreign key declared on the dependent entity.
 struct ForeignKey {
+    /// The constraint's name: `constraint_name()`, or `FK_<table>_<referenced
+    /// table>_<first column>`, generated once the model is resolved.
+    ///
+    /// How the differ finds the live key this one is. On MySQL and MariaDB,
+    /// by this name first -- under the server's table-name fold -- and the
+    /// key is then held to this definition: one that differs is recreated.
+    /// Failing that, by exact shape: the one live key with the same columns,
+    /// referenced schema, table and columns, and actions, that no key the
+    /// table declares names, is this key under another name, and is renamed
+    /// to this one in place, additively, its index with it. Where the shape
+    /// picks out no single live key, nothing is guessed: this key is added
+    /// and the others reported as not in the model. SQLite records no name a
+    /// model could set, so there a key is matched by its columns and target
+    /// alone, and this name is only what the model calls it.
     std::string              name;
     std::vector<std::string> columns;
 
@@ -297,7 +311,9 @@ struct Table {
     /// Without it SQLite takes 'abc' in an INTEGER column and keeps it as
     /// text, from any writer that is not this library. Needs SQLite 3.37;
     /// `ensure_schema()` refuses the model on anything older. Nothing on the
-    /// MySQL family, whose columns are typed already.
+    /// MySQL family, whose columns are typed already -- and nothing in
+    /// `Model::fingerprint()` there either, so adding it costs a MySQL
+    /// database no read of its live schema.
     bool strict = false;
 
     /// Related entities reachable from this one. Not part of the schema.
@@ -313,6 +329,38 @@ struct Table {
 
     /// Primary key columns in declaration order. Empty for a keyless table.
     [[nodiscard]] std::vector<const Column*> key_columns() const;
+};
+
+/// Rules `Model::validate()` holds a model to only when asked: design rules a
+/// codebase may choose, rather than faults every engine would refuse.
+///
+/// Off by default, so a model that validates today still does. `DiffOptions`
+/// carries one for `ensure_schema()`, and `verify_schema()` takes one, so a
+/// deploy and its gate hold the model to the same rules; a problem either
+/// finds is refused with the rest, naming the table, the columns and the key.
+struct ValidateOptions {
+    /// Refuse a nullable column in a unique key: one `unique()` makes, or any
+    /// column of a unique index, one column or several.
+    ///
+    /// A unique key does not hold where its column is NULL. Every engine here
+    /// treats NULL as distinct from NULL, so any number of rows may hold NULL
+    /// in a UNIQUE column -- and in a unique index over `(a, b)` any number may
+    /// share an `a` beside a NULL `b`. A model that means one row per value
+    /// makes the column NOT NULL. Several columns count as well as one, since
+    /// the index says as little about those rows either way; the primary key
+    /// is never nullable, so it is not asked about.
+    bool unique_columns_not_null = false;
+
+    /// Refuse a foreign key whose columns are not the leading columns, in
+    /// order, of an index the model declares, of its primary key, or of a
+    /// column `unique()` makes a key of.
+    ///
+    /// InnoDB needs such an index to check a key against, and makes one of its
+    /// own where the table has none -- named after the constraint, and never
+    /// declared anywhere a reader of the model would look. SQLite needs none,
+    /// and without one scans the child table for every parent row deleted or
+    /// updated. Either way the index belongs in the model.
+    bool foreign_keys_indexed = false;
 };
 
 /// What each engine calls the collations a model refers to by name.
@@ -413,6 +461,10 @@ public:
     ///
     /// Chainable, and declared on the model rather than on a column because
     /// one claim covers every column that makes it.
+    ///
+    /// One claim about one engine: `Model::fingerprint()` hashes a mapping
+    /// only on the dialect it names, so adding or changing the SQLite mapping
+    /// of an alias leaves a MySQL database's fingerprint where it was.
     Model& collation(std::string_view alias, Dialect dialect, std::string_view name);
 
     [[nodiscard]] const Collations& collations() const noexcept { return collations_; }
@@ -431,10 +483,19 @@ public:
     /// Every table of the model: one created gets it, and one already there
     /// under another default is reported by `verify_schema()` and given it by
     /// `ensure_schema()` -- `ALTER TABLE ... COLLATE=`, which changes the
-    /// default and nothing else. Columns keep theirs: a column that declares
-    /// no collation is never compared, and re-collating one is a rebuild of
-    /// every index on it, which is a change to ask for per column with
-    /// `collation()`.
+    /// default and nothing else.
+    ///
+    /// And every text column that declares no collation of its own: it is
+    /// compared with the default, as a declared one is with its own. The
+    /// server records a collation on every text column -- `CHAR`, `VARCHAR`,
+    /// the `TEXT` sizes, an `ENUM` -- so one created under an earlier default
+    /// keeps it when the table's moves. Such a column is reported by
+    /// `verify_schema()` and moved by `ensure_schema()` with `MODIFY COLUMN
+    /// ... COLLATE`, which rewrites it and rebuilds every index over it:
+    /// destructive, as every collation change is, so made only under
+    /// `DiffOptions::allow_destructive`. A column that declares a collation is
+    /// held to that one. Without a default, a column that declares none is
+    /// never compared.
     ///
     /// Not Schemata's own `__schemata_meta` and `__schemata_migrations`,
     /// which stay under utf8mb4's own default whatever the model or the
@@ -442,7 +503,8 @@ public:
     /// library, and no collation changes an answer they give.
     ///
     /// Must be a `utf8mb4_` collation, mapped for each server the model runs
-    /// on; `validate()` says so. SQLite has no table default and ignores it.
+    /// on; `validate()` says so. SQLite has no table default and ignores it,
+    /// `Model::fingerprint()` included: on SQLite, setting one moves nothing.
     ///
     ///     m.collation("bin", Dialect::mysql,   "utf8mb4_0900_bin")
     ///      .collation("bin", Dialect::mariadb, "utf8mb4_bin")
@@ -452,7 +514,46 @@ public:
     [[nodiscard]] const std::vector<Table>& tables() const noexcept { return tables_; }
     [[nodiscard]] bool                      empty() const noexcept { return tables_.empty(); }
 
-    /// A stable hash of everything the schema depends on.
+    /// Retire a table the model no longer declares: `ensure_schema()` drops it
+    /// where it is still there.
+    ///
+    /// A table the model leaves out is otherwise none of its business -- see
+    /// `DiffOptions::drop_extra_tables` -- so a table the application has
+    /// stopped using stays on every database it was ever created in. Retired,
+    /// it is proposed for dropping wherever it is present, and never where it
+    /// is not. The drop is `destructive`, as every drop of a table is: a run
+    /// takes it under `allow_destructive` (with the backup that asks for, where
+    /// one is asked), and `verify_schema()` reports the table while it is there.
+    ///
+    /// A table of the model's own schema, by name, compared as the server
+    /// compares table names. The retirement is part of the fingerprint, so
+    /// adding one has the next run read the database once and drop the table;
+    /// a model that retires nothing hashes as it did.
+    ///
+    /// A key on a table the model keeps that references the retired one is not
+    /// in the model, and is dropped by the same run before the table -- on
+    /// SQLite by rebuilding the table that holds it. A key from a table the
+    /// model does not declare, which the run would leave standing, would make
+    /// the drop fail: the run is refused before anything is changed, naming
+    /// the key. So is one from another schema on MySQL and MariaDB, as for
+    /// any table dropped.
+    ///
+    /// On SQLite a virtual table is retired by its own name, and its shadow
+    /// tables -- an FTS5 table's `notes_fts_data`, `notes_fts_idx` and the rest
+    /// -- go with it. Retiring a shadow table by name has no effect: it is
+    /// never dropped on its own, which would leave the virtual table broken.
+    /// Retire the virtual table.
+    ///
+    /// `validate()` refuses retiring a table the model declares, the same
+    /// table twice, and a name that cannot be a table's.
+    Model& retire_table(std::string_view name);
+
+    /// The tables `retire_table()` retired, in the order they were.
+    [[nodiscard]] const std::vector<std::string>& retired_tables() const noexcept {
+        return retired_tables_;
+    }
+
+    /// A stable hash of everything the schema depends on, on one engine.
     ///
     /// Recorded in `__schemata_meta` so startup can skip reading the live
     /// schema when the model has not changed (D4). Covers table and column
@@ -460,10 +561,35 @@ public:
     /// anything that does not reach the database, such as which C++ member a
     /// column maps to.
     ///
+    /// "Reaches the database" is a question about one database, which is what
+    /// `dialect` answers, for these and no others:
+    ///
+    /// - `Table::strict` is hashed on SQLite alone, `default_collation()` on
+    ///   the MySQL family alone, and a `collation()` mapping on the one dialect
+    ///   it names alone.
+    /// - On SQLite, a column's type is hashed as the storage SQLite is given:
+    ///   every signed integer width as one type and every unsigned width as
+    ///   another (the `CHECK (col >= 0)` depends on signedness, never width),
+    ///   `real32` as `real`, and a date as a timestamp -- all `INTEGER`,
+    ///   `REAL` or `TEXT` there, STRICT or not.
+    /// - On SQLite, a timestamp's precision and a blob's `max_length` and
+    ///   `fixed_length` are not hashed: a timestamp is `TEXT` and a blob a
+    ///   bare `BLOB`, and the differ compares none of them there.
+    ///
+    /// So declaring a SQLite collation, or marking a table STRICT, leaves a
+    /// MySQL database's fingerprint exactly where it was, and widening an
+    /// int32 to an int64 leaves a SQLite one's -- and `ensure_schema()` keeps
+    /// its fast path rather than reading a live schema that could not have
+    /// changed. Every other property is hashed on every engine.
+    ///
+    /// One model therefore hashes differently on two engines, which costs
+    /// nothing: a fingerprint is recorded in the database it was computed for
+    /// and only ever compared with that database's own record.
+    ///
     /// A key into another schema is hashed by its alias, never by the schema
     /// the alias is bound to, so this is what `recorded_fingerprint()` reads
     /// back after `ensure_schema()` in every environment.
-    [[nodiscard]] std::string fingerprint() const;
+    [[nodiscard]] std::string fingerprint(Dialect dialect) const;
 
     /// Check the model for problems that would otherwise surface as a failed
     /// migration: illegal identifiers, duplicate columns, tables with no
@@ -492,12 +618,18 @@ public:
     /// \returns one description per problem, empty when the model is sound.
     [[nodiscard]] std::vector<std::string> validate(Dialect dialect) const;
 
+    /// As `validate(dialect)`, and also by the rules `options` turns on: each
+    /// a design rule a model may hold itself to, off unless asked for.
+    [[nodiscard]] std::vector<std::string> validate(Dialect                dialect,
+                                                    const ValidateOptions& options) const;
+
 private:
     /// Fill in any foreign key whose target entity is now registered.
     void resolve_references();
 
-    std::vector<Table> tables_;
-    Collations         collations_;
+    std::vector<Table>       tables_;
+    Collations               collations_;
+    std::vector<std::string> retired_tables_;
 };
 
 } // namespace schemata

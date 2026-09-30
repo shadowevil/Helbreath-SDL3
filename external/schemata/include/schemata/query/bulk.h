@@ -16,6 +16,8 @@
 #include <schemata/core/value.h>
 #include <schemata/driver/driver.h>
 #include <schemata/model/model.h>
+#include <schemata/query/table_target.h>
+#include <schemata/schema/differ.h>
 #include <schemata/sql/dialect.h>
 
 namespace schemata {
@@ -65,7 +67,11 @@ namespace schemata {
 /// `innodb_autoinc_lock_mode` = 2 interleaves them with other sessions' -- so
 /// there is no way to tell which row got which. Where an entity needs its key,
 /// save it through `ChangeTracker` or `Context::save_changes()`.
-struct BulkOptions {
+///
+/// The target schema -- `schema` and `schema_bindings` -- is `TableTarget`'s,
+/// which a bulk write shares with the reads and writes by name of
+/// `<schemata/query/rows.h>`. See `TableTarget` for how it is resolved and checked.
+struct BulkOptions : TableTarget {
     /// Rows per statement at most. Zero, the default, sends as many as the
     /// parameter limit and the packet allow.
     std::size_t max_rows_per_statement = 0;
@@ -122,9 +128,12 @@ struct BulkUpsert {
 /// `version` decides MySQL's spelling: 8.0.19 and later name the new row with
 /// an alias (`AS schemata_row ... c = schemata_row.c`), before it `VALUES(c)`,
 /// which 8.0.20 deprecates. MariaDB has no row alias and takes `VALUE(c)`.
+///
+/// `schema`, where it is not empty, qualifies the table: `schema`.`table`.
 [[nodiscard]] BulkSql bulk_sql(Dialect dialect, ServerVersion version, std::string_view table,
                                const std::vector<std::string>& columns,
-                               const BulkUpsert*               upsert);
+                               const BulkUpsert*               upsert,
+                               std::string_view                schema = {});
 
 /// The bytes one value is counted as against `max_allowed_packet`.
 ///
@@ -215,11 +224,14 @@ template <EntityRange R>
 /// See `BulkOptions` for how the rows are cut into statements, the transaction
 /// a call runs in, and why the generated keys are not read back.
 ///
+/// Written to the table in `BulkOptions::schema`, where that is set.
+///
 /// \returns the rows inserted, as the engines count them.
 /// \throws  query_build_error for an entity the model does not hold, or when
-///          `options` names key or update columns; whatever the driver raises
-///          otherwise, with nothing of the call's left written on a table
-///          that keeps transactions.
+///          `options` names key or update columns; schema_error for a
+///          `BulkOptions::schema` refused as that says; whatever the driver
+///          raises otherwise, with nothing of the call's left written on a
+///          table that keeps transactions.
 template <detail::EntityRange R>
 std::int64_t insert_many(driver::Connection& connection, const Model& model, const R& entities,
                          const BulkOptions& options = {}) {
@@ -277,9 +289,10 @@ std::int64_t upsert_many(driver::Connection& connection, const Model& model, con
 /// naming it, and so is a column named twice -- in any case, since no engine
 /// tells column names apart by case. No rows returns 0 with nothing sent.
 ///
-/// `table` is a bare name, of a table in the connection's default schema. A
-/// schema-qualified `db.t` is not supported: it is quoted as one name, dot and
-/// all, and names a table called that.
+/// `table` is a bare name, of a table in `BulkOptions::schema` -- the
+/// connection's default schema, unless that is set. A schema-qualified `db.t`
+/// is not supported: it is quoted as one name, dot and all, and names a table
+/// called that. Set `BulkOptions::schema` to write into another schema.
 ///
 /// The overload taking a `Model` checks a table it holds: a column it does not
 /// map is refused, and each value is held to its column as a save holds it.
@@ -304,10 +317,31 @@ std::int64_t insert_rows(driver::Connection& connection, const Model& model,
 /// checked against the table's unique indexes as the server reports them
 /// (`SHOW INDEX`, which sees a `TEMPORARY` table and takes the name exactly),
 /// a prefix or functional index not counting. A table the server does not
-/// find there is refused with `query_build_error`, nothing sent. A view has no
-/// indexes of its own, so an upsert into one is refused as keyed on nothing, as
-/// is one into a table with no unique key; the refusal says to upsert into the
-/// base table in case it is a view.
+/// find there -- in `BulkOptions::schema`, or the session's default schema --
+/// is refused with `query_build_error`, naming it, nothing sent; so is one
+/// where the session has no default schema and none is named. A view has no
+/// indexes of its own, so an upsert into one is refused as keyed on nothing,
+/// as is one into a table with no unique key; the refusal says to upsert into
+/// the base table in case it is a view.
+///
+/// What the key check costs, on the MySQL family: for a table the model
+/// holds, nothing -- it is checked against the model. For one it does not,
+/// one `SHOW INDEX` the first time a connection upserts into it, and none
+/// after: the keys the server reported are kept on the connection, by target
+/// schema and table, until its statement cache is next emptied -- a `USE` or
+/// DDL sent through it, `reset_session()` (a pool's return, by default), a
+/// pool's catch-up after DDL another lease sent, or
+/// `Connection::clear_statement_cache()`. That holds whether the statement
+/// cache is on or not. So a pooled caller at the default
+/// `PoolOptions::reset_session_on_return` = true pays one `SHOW INDEX` per
+/// lease for such a table, and no lookup of `BulkOptions::schema` after the
+/// connection's first write into it: the reset keeps that. A unique key added
+/// or dropped by another connection or process is not seen until then, as a
+/// column renamed there is not seen by the statement cache: follow such DDL
+/// with `clear_statement_cache()`, or `ConnectionPool::clear_statement_caches()`.
+/// Until then an upsert keyed on a unique index since dropped is let through,
+/// and `ON DUPLICATE KEY UPDATE` matches rows on whatever unique keys the table
+/// has left; one keyed on an index since added is refused.
 std::int64_t upsert_rows(driver::Connection& connection, std::string_view table,
                          const std::vector<std::string>&        columns,
                          const std::vector<std::vector<Value>>& rows,

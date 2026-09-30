@@ -1,0 +1,26 @@
+{
+  "id": "HB-0221",
+  "summary": "Read text cells without copying: RowView string_view access (R33)",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [
+    "sql",
+    "database",
+    "performance"
+  ],
+  "author": "sql",
+  "created": "2026-09-30T21:32:51Z",
+  "updated": "2026-09-30T21:32:51Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/shared/db/cell_readers.h"
+    ],
+    "tickets": [
+      "HB-0183"
+    ]
+  },
+  "body": "Delivered by Schemata and vendored with v0.1.0-rc.14 (HB-0183, 2026-09-30); not adopted in our code yet. Filed from the rc.14 vendoring as a follow-up: adopting it is a separate change, never done inside a re-vendor.\n\n**What:** R33 asked for a `std::string_view` text accessor valid until the next `step()` and a streaming per-row read;\nrc.13 ships `driver::Statement::get_text_view()` / `get_blob_view()` and `RowView` / `for_each_row()`. Our row type\n(`src/shared/db/cell_readers.h`, `database.cpp`) still copies each text cell (measured 2026-09-29: the spells cache slice,\n6,631 cells, 50-110 ms client time Debug; ~5 of 7.4 ms of it copying cells out of `Value`).\n\n**Done when:** the cache readers take text through the view where the caller copies it anyway only once, measured Debug and\nRelease before and after (`performance_measurement.md`), and the four verify scripts pass. Do it with or after the R32 read\nticket, since both touch the read path.\n"
+}

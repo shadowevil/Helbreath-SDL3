@@ -182,6 +182,15 @@ private:
 [[nodiscard]] std::string implicit_unique_index_name(std::string_view table,
                                                      std::string_view column);
 
+/// The name a column's own CHECK is given on the MySQL family:
+/// `CK_<table>_<column>`, shortened as every generated name is.
+///
+/// One name whichever way the CHECK arrives -- in the table's `CREATE TABLE`
+/// or added to a table already there -- so a schema built in one run and one
+/// grown over several read back alike. Only for naming: the differ matches a
+/// CHECK by what it says, never by what it is called.
+[[nodiscard]] std::string column_check_name(std::string_view table, std::string_view column);
+
 [[nodiscard]] std::string create_index_sql(std::string_view table, const Index& index,
                                            Dialect dialect);
 [[nodiscard]] std::string drop_index_sql(std::string_view table, std::string_view index,
@@ -220,6 +229,22 @@ private:
                                               Dialect dialect);
 [[nodiscard]] std::string drop_foreign_key_sql(std::string_view table, std::string_view name,
                                                Dialect dialect);
+
+/// Give a foreign key another name, MySQL family only, in one statement:
+/// `ALTER TABLE t DROP FOREIGN KEY <from>, ADD CONSTRAINT <fk.name> FOREIGN
+/// KEY ... <actions>` -- neither server has a RENAME for a key. With
+/// `index_from`, `, RENAME INDEX <index_from> TO <fk.name>` as well: the index
+/// InnoDB made for the key under its old name, which DROP FOREIGN KEY leaves
+/// standing and the new key would go on resting on under that name.
+///
+/// Meant to run with the session's `foreign_key_checks` at 0, so the rows are
+/// not read again: the key given up enforced the same rule on them until the
+/// statement ran. Both servers apply the three clauses together or not at
+/// all. See `SchemaOperation::suspends_foreign_keys`.
+[[nodiscard]] std::string rename_foreign_key_sql(std::string_view  table,
+                                                 std::string_view  from,
+                                                 const ForeignKey& fk, Dialect dialect,
+                                                 std::string_view index_from = {});
 
 /// Add or drop a CHECK constraint on the MySQL family.
 ///

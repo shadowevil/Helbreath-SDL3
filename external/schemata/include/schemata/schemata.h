@@ -31,11 +31,14 @@
 #include <schemata/query/materialise.h>
 #include <schemata/query/plan.h>
 #include <schemata/query/query.h>
+#include <schemata/query/rows.h>
+#include <schemata/query/table_target.h>
 #include <schemata/query/tracker.h>
 #include <schemata/scaffold/emit.h>
 #include <schemata/schema/differ.h>
 #include <schemata/schema/manage.h>
 #include <schemata/schema/migrate.h>
+#include <schemata/schema/migration_files.h>
 #include <schemata/schema/snapshot.h>
 #include <schemata/sql/ddl.h>
 #include <schemata/sql/dialect.h>

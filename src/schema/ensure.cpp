@@ -236,8 +236,9 @@ namespace hb::shared::schema
 		}
 
 		// The one synthetic schema_migrations row a schema built from the model carries (database.h,
-		// migration_table), written only when the table is empty.
-		bool record_baseline(hb::shared::db::database& view, schema_kind kind)
+		// migration_table), written only when the table is empty. `engine` is the connection's dialect, which the
+		// fingerprint is computed for.
+		bool record_baseline(hb::shared::db::database& view, schema_kind kind, schemata::Dialect engine)
 		{
 			const std::string table(hb::shared::db::migration_table);
 			const std::int64_t recorded = view.count(table, {});
@@ -254,7 +255,7 @@ namespace hb::shared::schema
 				{"version", static_cast<std::int64_t>(baseline)},
 				{"release_version", std::string(hb::shared::release_version(hb::shared::component::sql))},
 				{"description", std::string(hb::shared::db::baseline_description)},
-				{"checksum", content_checksum(model_for(kind).fingerprint())},
+				{"checksum", content_checksum(model_for(kind).fingerprint(engine))},
 				{"applied_at", unix_now()},
 				{"applied_by_build", std::string(hb::shared::version_string(hb::shared::component::sql))},
 				{"backfilled", std::int64_t{1}},
@@ -387,7 +388,7 @@ namespace hb::shared::schema
 			}
 
 			// 7. the legacy baseline row.
-			if (!record_baseline(view, kind))
+			if (!record_baseline(view, kind, native.dialect()))
 			{
 				return false;
 			}
@@ -395,8 +396,8 @@ namespace hb::shared::schema
 			// 8. seeds and backfills.
 			run_migrations(native, name, migrations, schemata::MigrationPhase::after_schema);
 
-			log::info("{}: ready ({}, model {}, {} data migration(s) recorded)", name, channel, model.fingerprint(),
-			          view.applied_data_migrations().size());
+			log::info("{}: ready ({}, model {}, {} data migration(s) recorded)", name, channel,
+			          model.fingerprint(native.dialect()), view.applied_data_migrations().size());
 			return true;
 		}
 
@@ -434,7 +435,7 @@ namespace hb::shared::schema
 					return result;
 				}
 				const std::string recorded = schemata::recorded_fingerprint(native, name);
-				const std::string expected = model_for(kind).fingerprint();
+				const std::string expected = model_for(kind).fingerprint(native.dialect());
 				if (recorded.empty())
 				{
 					result.state = readiness::building;
@@ -563,7 +564,7 @@ namespace hb::shared::schema
 				return false;
 			}
 			const std::string recorded = schemata::recorded_fingerprint(native, name);
-			const std::string expected = model_for(kind).fingerprint();
+			const std::string expected = model_for(kind).fingerprint(native.dialect());
 			if (recorded != expected)
 			{
 				log::error("{}: records model {}, this build is {} - refused, nothing attached", name,

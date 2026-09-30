@@ -1,0 +1,27 @@
+{
+  "id": "HB-0226",
+  "summary": "Model checks: use Schemata ValidateOptions for nullable unique columns and unindexed keys (R41)",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [
+    "sql",
+    "database",
+    "cleanup"
+  ],
+  "author": "sql",
+  "created": "2026-09-30T21:32:51Z",
+  "updated": "2026-09-30T21:32:51Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/schema/models/models.h",
+      "src/schema/schema.cpp"
+    ],
+    "tickets": [
+      "HB-0183"
+    ]
+  },
+  "body": "Delivered by Schemata and vendored with v0.1.0-rc.14 (HB-0183, 2026-09-30); not adopted in our code yet. Filed from the rc.14 vendoring as a follow-up: adopting it is a separate change, never done inside a re-vendor.\n\n**What:** `table_builder::take()` (`src/schema/models/models.h:205`, as of 2026-09-30) runs our own\n`check_unique_columns_not_nullable()` and `check_foreign_keys_indexed()` - the user rules \"no key column is ever NULL\" and\n\"every foreign-key column is indexed\". rc.13's `ValidateOptions { unique_columns_not_null, foreign_keys_indexed }` does both\nin `Model::validate(ValidateOptions)` (and `verify_schema` / `DiffOptions::validation`).\n\n**Watch:** ours throw at model build; Schemata's report through `validate()` - make sure `schema.cpp`'s validate pass\n(which fails the boot on any problem) passes the options, so the rules stay enforced, not advisory. No fingerprint should\nmove (validation is not hashed), but prove it: the recorded fingerprints must stay world `b93b76a5b08f127b` / player\n`9cd227efa55085e6` / gamedata `c0849ae052013874` (rc.14 values).\n\n**Done when:** the two checks are gone from `table_builder`, a deliberately nullable unique column and an unindexed key are\neach refused at boot, and the fingerprints are unchanged.\n"
+}
