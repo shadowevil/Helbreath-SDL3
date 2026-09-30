@@ -23,13 +23,37 @@
 namespace hb::server
 {
 
+	// The world's two database threads (db_off_tick sect. 7 "Cache recheck"): the ordered writer, and a reader for
+	// reads that need no place in the write order, so a slow one never holds a write back. Each names its log
+	// lines and its connection.
+	inline constexpr std::string_view persistence_writer_name = "persistence";
+	inline constexpr std::string_view persistence_reader_name = "cache reader";
+
+	// Where the flush linger is measured from (db_off_tick sect. 7 "Loss window").
+	enum class linger_anchor
+	{
+		// From the worker's wake-up, restarted before every batch: a unit queued during a commit waits the
+		// commit plus a whole fresh linger.
+		worker_wake,
+		// From the oldest queued unit's enqueue: a batch starts no later than a linger after its oldest unit was
+		// queued, or once the commit ahead of it ends.
+		oldest_unit,
+	};
+
+	[[nodiscard]] std::string_view linger_anchor_name(linger_anchor anchor);
+	[[nodiscard]] std::optional<linger_anchor> linger_anchor_from_name(std::string_view name);
+
 	// The worker's tunables (db_off_tick sect. 4.2-4.4). Named for what they bound.
 	struct persistence_settings
 	{
-		// How long the worker gathers after the first enqueue before it commits (sect. 4.2).
+		// The worker's name in its log lines.
+		std::string name{persistence_writer_name};
+		// How long the worker gathers before it commits (sect. 4.2), measured from the oldest queued unit - the
+		// user's loss-window default, 2026-09-29 (sect. 7).
 		std::chrono::milliseconds flush_linger{20};
+		linger_anchor anchor = linger_anchor::oldest_unit;
 		// Statements per transaction; an atomic unit larger than this still lands whole.
-		std::size_t max_ops_per_transaction = 500;
+		std::size_t max_ops_per_transaction = 100;
 		// The wait before a batch that lost its connection is retried - the facade's own reopen spacing.
 		std::chrono::milliseconds connection_retry{5000};
 		// The wait before a deadlocked or lock-timed-out batch is retried.
@@ -60,9 +84,10 @@ namespace hb::server
 	};
 
 	// THE WORLD SERVER'S PERSISTENCE WORKER (.claude/design/plans/db_off_tick.md sect. 4): one thread, one
-	// connection, one FIFO queue. The tick enqueues write units and read jobs by value and never waits; the
-	// worker commits them in order, gathering consecutive writes into one transaction, and hands read results
-	// back as completions the tick applies once per loop pass.
+	// connection, one FIFO queue. The world runs two: the writer, and a reader that only ever runs read jobs.
+	// The tick enqueues write units and read jobs by value and never waits; the worker commits them in order,
+	// gathering consecutive writes into one transaction, and hands read results back as completions the tick
+	// applies once per loop pass.
 	//
 	// Ordering is total: everything lands in the order the tick enqueued it, a read job sees every write
 	// enqueued before it, and a batch that failed on the connection stays at the head and is retried whole, so
@@ -136,6 +161,11 @@ namespace hb::server
 
 		// A drain gives a connection failure this many attempts before it drops the rest (user Q3/Q4).
 		static constexpr std::size_t drain_connection_attempts = 2;
+
+		// When a linger that began now, over a queue whose oldest unit was enqueued at `oldest`, ends.
+		[[nodiscard]] static std::chrono::steady_clock::time_point linger_end(
+			const persistence_settings& settings, std::chrono::steady_clock::time_point now,
+			std::chrono::steady_clock::time_point oldest);
 
 		// --- worker thread ---
 		void thread_main();

@@ -13,8 +13,9 @@
 namespace hb::server
 {
 
-	mysql_persistence_backend::mysql_persistence_backend(const hb::shared::db::database_config& config)
-		: m_config(config)
+	mysql_persistence_backend::mysql_persistence_backend(const hb::shared::db::database_config& config,
+	                                                     std::string_view name)
+		: m_config(config), m_name(name)
 	{
 	}
 
@@ -22,7 +23,7 @@ namespace hb::server
 
 	bool mysql_persistence_backend::open()
 	{
-		if (!m_connection.open(m_config, connection_name))
+		if (!m_connection.open(m_config, m_name))
 		{
 			return false;
 		}

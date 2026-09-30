@@ -514,24 +514,52 @@ namespace hb::server
 		// The write-behind worker (db_off_tick P2): its own connection, opened on its own thread once the main
 		// connection has ensured all three schemas. Declared before the runtime so it outlives it.
 		persistence_settings worker_settings{};
+		// The cache recheck's reader (db_off_tick sect. 7 "Cache recheck"): a third connection on its own thread,
+		// so a slow catalog read never holds a write back. It reads hb_world, which nothing in this process
+		// writes after boot, so it needs no place in the write order; a read waits for nothing, so no linger.
+		persistence_settings reader_settings{};
+		reader_settings.name = std::string(persistence_reader_name);
+		reader_settings.flush_linger = std::chrono::milliseconds::zero();
+		bool recheck_on_writer = false;
 #ifdef DEF_CLAUDE_TESTING
-		// Measurement only: a Debug world may override the batching knobs to time the crash window.
+		// Measurement only: a Debug world may override the batching knobs to time the crash window, and put the
+		// recheck back on the writer to measure what the reader removed.
 		if (const auto tuning = config.find("claude_testing_persistence"); tuning != config.end())
 		{
 			worker_settings.flush_linger = std::chrono::milliseconds{
 				tuning->value("flush_linger_ms", static_cast<std::int64_t>(worker_settings.flush_linger.count()))};
 			worker_settings.max_ops_per_transaction =
 				tuning->value("max_ops_per_transaction", worker_settings.max_ops_per_transaction);
-			log::warning("persistence: TESTING override - linger {} ms, up to {} statement(s) per transaction",
-			             worker_settings.flush_linger.count(), worker_settings.max_ops_per_transaction);
+			const std::string anchor =
+				tuning->value("linger_anchor", std::string(linger_anchor_name(worker_settings.anchor)));
+			const std::optional<linger_anchor> parsed_anchor = linger_anchor_from_name(anchor);
+			if (!parsed_anchor.has_value())
+			{
+				log::error("persistence: TESTING override - unknown linger_anchor '{}' (worker_wake or oldest_unit)",
+				           anchor);
+				return 1;
+			}
+			worker_settings.anchor = *parsed_anchor;
+			recheck_on_writer = tuning->value("cache_recheck_on_writer", recheck_on_writer);
+			log::warning("persistence: TESTING override - linger {} ms, anchor {}, up to {} statement(s) per "
+			             "transaction, cache recheck on the {}",
+			             worker_settings.flush_linger.count(), linger_anchor_name(worker_settings.anchor),
+			             worker_settings.max_ops_per_transaction, recheck_on_writer ? "writer" : "reader");
 		}
 #endif
-		persistence_worker persistence(std::make_unique<mysql_persistence_backend>(*database_settings),
-		                               worker_settings);
+		persistence_worker persistence(
+			std::make_unique<mysql_persistence_backend>(*database_settings, persistence_writer_name), worker_settings);
 		if (!persistence.start())
 		{
 			return 1;
 		}
+		persistence_worker cache_reader(
+			std::make_unique<mysql_persistence_backend>(*database_settings, persistence_reader_name), reader_settings);
+		if (!recheck_on_writer && !cache_reader.start())
+		{
+			return 1;
+		}
+		persistence_worker& recheck_worker = recheck_on_writer ? persistence : cache_reader;
 
 		if (!hb::shared::net::tcp_socket::startup())
 		{
@@ -583,8 +611,8 @@ namespace hb::server
 		chat_log chat(parse_chat_log_config(config.value("chat_log", nlohmann::json::object())));
 
 		world_runtime runtime(player, gamedata, world, maps, creatures, items, dialogue, shops, spells, spell_shops,
-		                      sky, chat, persistence, combat, leveling, ground, interserver_port, game_port,
-		                      max_players);
+		                      sky, chat, persistence, recheck_worker, combat, leveling, ground, interserver_port,
+		                      game_port, max_players);
 		const int code = runtime.run(run_seconds);
 
 		hb::shared::net::tcp_socket::shutdown();

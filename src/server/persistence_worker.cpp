@@ -17,6 +17,32 @@
 namespace hb::server
 {
 
+	namespace
+	{
+
+		constexpr std::string_view anchor_worker_wake = "worker_wake";
+		constexpr std::string_view anchor_oldest_unit = "oldest_unit";
+
+	} // namespace
+
+	std::string_view linger_anchor_name(linger_anchor anchor)
+	{
+		return anchor == linger_anchor::oldest_unit ? anchor_oldest_unit : anchor_worker_wake;
+	}
+
+	std::optional<linger_anchor> linger_anchor_from_name(std::string_view name)
+	{
+		if (name == anchor_worker_wake)
+		{
+			return linger_anchor::worker_wake;
+		}
+		if (name == anchor_oldest_unit)
+		{
+			return linger_anchor::oldest_unit;
+		}
+		return std::nullopt;
+	}
+
 	std::size_t op_count(const queued_item& item)
 	{
 		if (const write_unit* unit = std::get_if<write_unit>(&item.body))
@@ -58,12 +84,13 @@ namespace hb::server
 		{
 			m_thread.join();
 			m_drained = true;
-			log::error("persistence: the worker's database connection did not open - the world cannot save");
+			log::error("{}: the worker's database connection did not open - the world cannot save", m_settings.name);
 			return false;
 		}
 		m_last_metrics = std::chrono::steady_clock::now();
-		log::info("persistence: worker started (linger {} ms, up to {} statement(s) per transaction)",
-		          m_settings.flush_linger.count(), m_settings.max_ops_per_transaction);
+		log::info("{}: worker started (linger {} ms, anchor {}, up to {} statement(s) per transaction)",
+		          m_settings.name, m_settings.flush_linger.count(), linger_anchor_name(m_settings.anchor),
+		          m_settings.max_ops_per_transaction);
 		return true;
 	}
 
@@ -179,8 +206,8 @@ namespace hb::server
 			const std::size_t never_ran = m_outgoing.size() + m_queue.size();
 			if (never_ran != 0)
 			{
-				log::error("persistence: {} item(s) were queued for a worker that never ran - dropped unsaved",
-				           never_ran);
+				log::error("{}: {} item(s) were queued for a worker that never ran - dropped unsaved",
+				           m_settings.name, never_ran);
 			}
 			return;
 		}
@@ -192,8 +219,8 @@ namespace hb::server
 			m_stopping = true;
 		}
 		m_wake.notify_all();
-		log::info("persistence: draining {} statement(s) in {} item(s) before shutdown", m_stats.pending_ops,
-		          m_stats.pending_items);
+		log::info("{}: draining {} statement(s) in {} item(s) before shutdown", m_settings.name,
+		          m_stats.pending_ops, m_stats.pending_items);
 		m_thread.join();
 
 		std::vector<persistence_completion> completions;
@@ -208,9 +235,10 @@ namespace hb::server
 		}
 		const double drain_ms =
 			std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
-		log::info("persistence: worker stopped after a {:.0f} ms drain - {} statement(s) committed in {} "
+		log::info("{}: worker stopped after a {:.0f} ms drain - {} statement(s) committed in {} "
 		          "transaction(s), {} dropped, {} read job(s) over its life",
-		          drain_ms, m_stats.committed_ops, m_stats.transactions, m_stats.dropped_ops, m_stats.read_jobs);
+		          m_settings.name, drain_ms, m_stats.committed_ops, m_stats.transactions, m_stats.dropped_ops,
+		          m_stats.read_jobs);
 	}
 
 	// --- worker thread ---
@@ -256,9 +284,10 @@ namespace hb::server
 			{
 				return false;
 			}
-			// Linger: gather more of the tick's work into this transaction, unless it is already full.
-			const auto linger_end = std::chrono::steady_clock::now() + m_settings.flush_linger;
-			m_wake.wait_until(lock, linger_end,
+			// Linger: gather more of the tick's work into this transaction, unless it is already full. The queue
+			// front is the oldest unit pending: the worker's own list is empty here.
+			const auto until = linger_end(m_settings, std::chrono::steady_clock::now(), m_queue.front().enqueued_at);
+			m_wake.wait_until(lock, until,
 			                  [this] { return m_queued_ops >= m_settings.max_ops_per_transaction || m_stopping; });
 		}
 		// What moves to the worker's list stays counted for the tick until the next publish says otherwise.
@@ -275,6 +304,17 @@ namespace hb::server
 		}
 		m_queued_ops = 0;
 		return true;
+	}
+
+	std::chrono::steady_clock::time_point persistence_worker::linger_end(const persistence_settings& settings,
+	                                                                  std::chrono::steady_clock::time_point now,
+	                                                                  std::chrono::steady_clock::time_point oldest)
+	{
+		if (settings.anchor == linger_anchor::oldest_unit)
+		{
+			return oldest + settings.flush_linger; // may be past already: the batch starts at once
+		}
+		return now + settings.flush_linger;
 	}
 
 	std::chrono::milliseconds persistence_worker::process_local()
@@ -313,14 +353,22 @@ namespace hb::server
 	void persistence_worker::run_read_job(read_job& job)
 	{
 		persistence_completion completion;
+#ifdef DEF_CLAUDE_TESTING
+		const auto began = std::chrono::steady_clock::now();
+#endif
 		try
 		{
 			completion = m_backend->run_read(job.work);
 		}
 		catch (const std::exception& failure)
 		{
-			log::error("persistence: read job '{}' failed: {}", job.label, failure.what());
+			log::error("{}: read job '{}' failed: {}", m_settings.name, job.label, failure.what());
 		}
+#ifdef DEF_CLAUDE_TESTING
+		// The worker time a read holds the queue (the loss-window measurement's busy share).
+		log::debug("{}: read job '{}' ran {:.2f} ms", m_settings.name, job.label,
+		           std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count());
+#endif
 		m_local.pop_front();
 		++m_read_jobs;
 		std::vector<persistence_completion> completions;
@@ -776,6 +824,92 @@ namespace hb::server
 			worker.pump();
 			check(!worker.admits_new_logins() && worker.stats().pending_ops == 3,
 			      "persistence back-pressure: a queue past its soft limit refuses new logins");
+		}
+
+		// The shipped writer defaults (user decision 2026-09-29, db_off_tick sect. 7 "Loss window").
+		{
+			constexpr std::chrono::milliseconds decided_linger{20};
+			constexpr std::size_t decided_cap = 100;
+			const persistence_settings shipped{};
+			check(shipped.flush_linger == decided_linger && shipped.anchor == linger_anchor::oldest_unit &&
+			          shipped.max_ops_per_transaction == decided_cap &&
+			          shipped.name == persistence_writer_name,
+			      "persistence defaults: the writer lingers 20 ms from the oldest unit, up to 100 statements");
+		}
+
+		// The linger's anchor (db_off_tick sect. 7 "Loss window"), as a rule with no thread involved.
+		{
+			constexpr std::chrono::milliseconds linger{20};
+			constexpr std::chrono::milliseconds waited{30};
+			persistence_settings rule = fast;
+			rule.flush_linger = linger;
+			rule.anchor = linger_anchor::worker_wake;
+			const auto now = std::chrono::steady_clock::now();
+			check(linger_end(rule, now, now - waited) == now + linger,
+			      "persistence linger: a worker_wake linger restarts at the wake, whatever the queue's age");
+			rule.anchor = linger_anchor::oldest_unit;
+			check(linger_end(rule, now, now - waited) == now - waited + linger,
+			      "persistence linger: an oldest_unit linger ends a linger after the oldest unit's enqueue");
+			check(linger_end(rule, now, now - waited) <= now,
+			      "persistence linger: a unit older than the linger starts its batch at once");
+			const auto round_trips = [](linger_anchor anchor)
+			{
+				return linger_anchor_from_name(linger_anchor_name(anchor)) == anchor;
+			};
+			check(round_trips(linger_anchor::oldest_unit) && round_trips(linger_anchor::worker_wake) &&
+			          !linger_anchor_from_name("oldest").has_value(),
+			      "persistence linger: the anchor names round-trip, and an unknown one is refused");
+		}
+
+		// The same rule on the thread: a unit the tick held before handing over lands a linger after its
+		// ENQUEUE, not a linger after the worker woke. The margins are wide: 100 ms expected, 400 ms if restarted.
+		{
+			constexpr std::chrono::milliseconds long_linger{400};
+			constexpr std::chrono::milliseconds held_by_tick{300};
+			constexpr std::chrono::milliseconds landed_within{250};
+			constexpr std::chrono::seconds give_up{5};
+			constexpr std::size_t cap_never_reached = 1000;
+			persistence_settings anchored = fast;
+			anchored.flush_linger = long_linger;
+			anchored.anchor = linger_anchor::oldest_unit;
+			anchored.max_ops_per_transaction = cap_never_reached;
+			persistence_worker worker(std::make_unique<scripted_persistence_backend>(script{}), anchored);
+			check(worker.start(), "persistence anchored linger: the worker starts");
+			worker.enqueue(unit_of("h", 1, 1, false));
+			std::this_thread::sleep_for(held_by_tick);
+			const auto handed = std::chrono::steady_clock::now();
+			worker.pump();
+			while (worker.stats().committed_ops == 0 && std::chrono::steady_clock::now() - handed < give_up)
+			{
+				std::this_thread::sleep_for(std::chrono::milliseconds{1});
+				worker.pump();
+			}
+			const auto landed_after = std::chrono::steady_clock::now() - handed;
+			check(worker.stats().committed_ops == 1 && landed_after < landed_within,
+			      "persistence anchored linger: the linger counts from the enqueue, not from the worker's wake");
+			worker.stop_and_drain();
+		}
+
+		// The statement cap still cuts an oldest_unit linger short.
+		{
+			constexpr std::chrono::milliseconds endless_linger{60000};
+			constexpr std::chrono::seconds give_up{5};
+			persistence_settings capped = fast;
+			capped.flush_linger = endless_linger;
+			capped.anchor = linger_anchor::oldest_unit;
+			persistence_worker worker(std::make_unique<scripted_persistence_backend>(script{}), capped);
+			check(worker.start(), "persistence capped linger: the worker starts");
+			worker.enqueue(unit_of("k", 1, static_cast<std::int64_t>(capped.max_ops_per_transaction), false));
+			const auto handed = std::chrono::steady_clock::now();
+			worker.pump();
+			while (worker.stats().committed_ops == 0 && std::chrono::steady_clock::now() - handed < give_up)
+			{
+				std::this_thread::sleep_for(std::chrono::milliseconds{1});
+				worker.pump();
+			}
+			check(worker.stats().committed_ops == capped.max_ops_per_transaction,
+			      "persistence capped linger: a full transaction commits without waiting out the linger");
+			worker.stop_and_drain();
 		}
 
 		return check.ok();

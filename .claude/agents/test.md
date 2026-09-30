@@ -187,8 +187,12 @@ This is the whole job, so it is spelled out.
   faction (faction selection is unbuilt and `characters.faction` has no writer), and a test that needs a
   faction, gear or gold is `unverified` until the converted fixtures land - say which capability was
   missing.
-- A practice `dummy` at tile **(138,37)** near the town spawn, attackable. Real monsters spawn on
-  other maps.
+- **Gold and items cannot be earned** (2026-09-29): a new character starts with 0 `player_items` rows (gold
+  is item 12), and monsters drop nothing (`gold_min`/`gold_max` are loaded, never granted). A check that needs
+  gold or gear asks the PM for a seeded kit - writing into the dev schemas is the user's call each time - or
+  reports `unverified`.
+- A practice `dummy` at about tile **(136,33)** near the town spawn, attackable. The town map (`default`)
+  also has ~120 aggressive slimes, which kill a level 1 character in about 50 s.
 - **Peace stance deals ZERO damage** and plays a bow motion; only combat stance lands hits. Toggle
   with Tab and confirm through `hb_probe`'s `combat_stance`. Ctrl+R latches running.
 

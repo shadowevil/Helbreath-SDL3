@@ -346,6 +346,19 @@ this during db_off_tick P2). Fixed: it now stops only processes whose `Path` is 
 - In a monster field `entity_moved`/`entity_stopped` overflow the journal (487 rows / 70 s, 15,916 evicted);
   a per-object last-position read would make client-vs-DB position checks cheap.
 - The town map's 120 aggressive slimes kill a level 1 warrior in ~50 s - matters for combat test setups.
+- A dialog on top swallows `hb_click_widget` clicks on covered widgets and still returns ok; an unknown
+  widget id aborts a whole `hb_batch` with partial state; inventory/dialog item slots have no widget ids
+  (screenshot pixels only); click-to-move reaches ~9x4 tiles, so crossing a town is ~40 clicks (an
+  auto-walk-to-tile command would remove it); a second client's bridge takes ~10 s to be discoverable.
+
+### 5h. Game findings from the P3 live test (2026-09-29) - unrouted
+
+- Monsters drop no gold or items: `creature_service.cpp` loads `gold_min`/`gold_max` and nothing grants them.
+- Selling meat at the smithy (quantity prompt -> Sell) did nothing and logged no `shop audit` line - a silent
+  refusal or a bug, unverified which.
+- Dragging a stack onto another of the same item does not merge them (they overlap); stacks merge only on pickup.
+- A stackable's `current_durability` NULL becomes 0 after a load and save (gold) - probably harmless.
+- A potion's `healed 33 -> hp 78/78` log line appeared when HP was already full - possibly misleading.
 
 ---
 

@@ -7,6 +7,7 @@
 - The game no longer stutters every 30 seconds, or every 4 minutes when the world saves, because saving now happens in the background.
 - The server is ready for players almost immediately after it starts, instead of pausing several seconds to set up the world's monsters.
 - The same character can no longer be logged in twice at once, which could duplicate its items.
+- If the server crashes, at most a few hundredths of a second of your latest actions can be lost; items and gold are never duplicated.
 - A shop purchase, sale, buy-back, repair or spell purchase now always takes the gold and gives the item together, never just one of the two.
 
 **Changed**

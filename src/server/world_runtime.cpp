@@ -120,12 +120,13 @@ namespace hb::server
 	                             hb::shared::db::database& world, map_service& maps, creature_service& creatures,
 	                             item_service& items, dialogue_service& dialogue, shop_service& shops,
 	                             spell_service& spells, spell_shop_service& spell_shops, sky_service& sky,
-	                             chat_log& chat, persistence_worker& persistence, const combat_config& combat,
+	                             chat_log& chat, persistence_worker& persistence, persistence_worker& cache_reader,
+	                             const combat_config& combat,
 	                             const leveling_config& leveling, const ground_item_config& ground,
 	                             std::uint16_t interserver_port, std::uint16_t game_port, std::size_t max_players)
 		: m_player(player), m_gamedata(gamedata), m_world(world), m_maps(maps), m_creatures(creatures),
 		  m_items(items), m_dialogue(dialogue), m_shops(shops), m_spells(spells), m_spell_shops(spell_shops),
-		  m_sky(sky), m_chat_log(chat), m_persistence(persistence),
+		  m_sky(sky), m_chat_log(chat), m_persistence(persistence), m_cache_reader(cache_reader),
 		  m_combat(combat), m_leveling(leveling), m_ground(ground), m_interserver_port(interserver_port),
 		  m_game_port(game_port), m_max_players(max_players)
 	{
@@ -161,6 +162,7 @@ namespace hb::server
 
 	world_runtime::~world_runtime()
 	{
+		m_cache_reader.stop_and_drain();
 		m_persistence.stop_and_drain();
 	}
 
@@ -11686,18 +11688,21 @@ namespace hb::server
 		{
 			return;
 		}
-		// One resource per slice, read and hashed on the worker (the Debug build spent 50-110 ms of the tick
-		// materialising rows, db_off_tick 1.4). The read uses values only; its completion runs here.
+		// One resource per slice, read and hashed on the reader thread (the Debug build spent 50-110 ms of the tick
+		// materialising rows, db_off_tick 1.4), never on the writer, where the writes queued behind it (sect. 7).
+		// It reads hb_world, which this process never writes after boot, so it needs no place in the write order:
+		// each autocommit SELECT sees what the tools last committed. The read uses values only; its completion
+		// runs here.
 		const std::vector<std::string> locales = m_cache.locales();
 		const hb::shared::net::cache_resource wanted = *resource;
 		m_cache_recheck_in_flight = true;
-		m_persistence.enqueue(read_job{
+		m_cache_reader.enqueue(read_job{
 			std::string(job_cache_recheck),
 			[this, wanted, locales](hb::shared::db::connection& connection) -> persistence_completion
 			{
 				// R5 review (db_off_tick P3): `this` is only copied into the completion, never dereferenced here, and
 				// completions run on the tick alone - pump() or a drain run() or ~world_runtime() performs, while
-				// this runtime is whole. The job's reads use the worker's own connection and copied values.
+				// this runtime is whole. The job's reads use the reader's own connection and copied values.
 				using hb::shared::net::cache_service;
 				cache_service::rebuilt_resource rebuilt;
 				bool trusted = false;
@@ -11897,10 +11902,11 @@ namespace hb::server
 			resolve_pending_casts(now);
 			m_phase_resolver_seconds = monotonic_seconds() - resolvers_started;
 
-			// The one hand-over per pass: the writes and read jobs queued since the last pass go to the worker,
-			// and its finished jobs' completions (cache swaps) apply here, before the clients are serviced.
+			// The one hand-over per pass to each worker: what was queued since the last pass goes over, and the
+			// finished jobs' completions (barrier answers, cache swaps) apply here, before the clients are serviced.
 			const double persistence_started = monotonic_seconds();
 			m_persistence.pump();
+			m_cache_reader.pump();
 			m_phase_persistence_seconds = monotonic_seconds() - persistence_started;
 
 			service_clients(now); // flush queued messages + read/dispatch incoming client packets, every iteration
@@ -11929,6 +11935,8 @@ namespace hb::server
 		save_world(save_trigger_shutdown); // every live player position and the creature population, on a clean shutdown
 		m_persistence.enqueue(m_sky.checkpoint_unit()); // and the clock + per-map weather, so the sky resumes
 		// Everything queued lands before the process ends, or is logged as lost when MySQL is gone (user Q3/Q4).
+		// The reader first: a recheck in flight only swaps a cache nobody will be sent.
+		m_cache_reader.stop_and_drain();
 		m_persistence.stop_and_drain();
 		m_chat_log.flush();   // and every buffered moderation record (the destructor flushes too, belt and braces)
 		m_clients.clear();

@@ -98,10 +98,10 @@ namespace hb::server
 		              hb::shared::db::database& world, map_service& maps, creature_service& creatures,
 		              item_service& items, dialogue_service& dialogue, shop_service& shops,
 		              spell_service& spells, spell_shop_service& spell_shops, sky_service& sky, chat_log& chat,
-		              persistence_worker& persistence, const combat_config& combat,
+		              persistence_worker& persistence, persistence_worker& cache_reader, const combat_config& combat,
 		              const leveling_config& leveling, const ground_item_config& ground,
 		              std::uint16_t interserver_port, std::uint16_t game_port, std::size_t max_players);
-		// Drains the persistence worker while this runtime is whole: a completion holds `this`, so none may run
+		// Drains both database workers while this runtime is whole: a completion holds `this`, so none may run
 		// after it is gone (risk R5). run() drains first on every normal path; this covers a throw out of run().
 		~world_runtime();
 
@@ -2071,7 +2071,7 @@ namespace hb::server
 		[[nodiscard]] std::size_t population() const;
 
 		// Force-push driver (cache-system.md phase 4): enqueues the next resource's rebuild as a read job on the
-		// persistence worker (db_off_tick P2), one in flight at a time, paced by cache_recheck_interval_seconds.
+		// cache reader (db_off_tick sect. 7), one in flight at a time, paced by cache_recheck_interval_seconds.
 		void recheck_cache(double now);
 		// The job's completion, on the tick: swaps the rebuilt resource in and pushes it to every client if its
 		// hash moved.
@@ -2091,7 +2091,8 @@ namespace hb::server
 		spell_shop_service& m_spell_shops; // static spell shop definitions + their spell listings
 		sky_service& m_sky;            // the server-owned day-night clock + per-map weather simulation
 		chat_log& m_chat_log;          // the JSONL moderation record; never read by the game, never sent to a player
-		persistence_worker& m_persistence; // the write-behind worker: every runtime write, barriers, cache reads
+		persistence_worker& m_persistence; // the write-behind worker: every runtime write, and the barriers
+		persistence_worker& m_cache_reader; // the cache recheck's own reader thread (the writer itself in a TESTING run)
 
 		// --- tunable config, snapshotted at construction (worldserver.json) ---
 		combat_config m_combat;        // tunable HP/MP/SP pool formulas, hand damage, regen, caps

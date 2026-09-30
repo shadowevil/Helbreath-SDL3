@@ -42,11 +42,12 @@ namespace hb::server
 	};
 
 	// The real backend: its own MySQL connection, opened on the worker thread and attached to the three
-	// schemas the main connection already ensured (hb_schema attach_ensured, db_off_tick C1).
+	// schemas the main connection already ensured (hb_schema attach_ensured, db_off_tick C1). `name` tells the
+	// writer's connection from the reader's in the log ("database (cache reader)").
 	class mysql_persistence_backend final : public persistence_backend
 	{
 	public:
-		explicit mysql_persistence_backend(const hb::shared::db::database_config& config);
+		mysql_persistence_backend(const hb::shared::db::database_config& config, std::string_view name);
 		~mysql_persistence_backend() override;
 
 		[[nodiscard]] bool open() override;
@@ -59,14 +60,13 @@ namespace hb::server
 		[[nodiscard]] persistence_completion run_read(const read_work& work) override;
 
 	private:
-		// The connection's name in its log lines ("database (persistence)").
-		static constexpr std::string_view connection_name = "persistence";
 		// MySQL's ER_DUP_ENTRY: a replayed insert that meets its own landed row.
 		static constexpr int duplicate_key_error = 1062;
 
 		[[nodiscard]] bool execute_insert(hb::shared::db::database& view, const write_op& op, bool replay);
 
 		hb::shared::db::database_config m_config;
+		std::string m_name;
 		hb::shared::db::connection m_connection;
 		// The open transaction; the guard spans every schema of the connection (C7).
 		std::unique_ptr<hb::shared::db::database::transaction> m_transaction;

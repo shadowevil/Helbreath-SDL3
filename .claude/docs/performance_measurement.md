@@ -116,6 +116,11 @@ Traps it has already caught:
 - **A walk has to be able to move.** Bots that all spawn on one tile and step east-west reject almost every
   step (99.6% in the first walk run) and measure the reject path, not movement. A walk row is only valid with
   `rejects` near zero; the crowd formation above is what makes it so.
+- **Only a same-session A/B compares two builds** (measured 2026-09-29). The unchanged P2 Debug world gave
+  100-walk p50 45 ms at 15:16 and 636 ms at 19:00 the same day, with the probe's own floor doubled - this
+  hybrid-core laptop's speed drifts, and a pegged Debug world turns that into queueing. Save the "before"
+  exes and run both arms back to back with one probe: `load_measure.ps1 -WorldExe -LoginExe -ProbeExe -Label`.
+  Check `Get-Process MSBuild,cl,cmake` and running clients before and after every arm; a contended run is invalid.
 
 ### Why load_probe is built the way it is (filed 2026-09-29 from its code comments)
 

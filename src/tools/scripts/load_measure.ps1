@@ -29,7 +29,7 @@
 # server would have its core to itself, and without this the measurement partly times the scheduler.
 #
 #   load_measure.ps1 [-WorldConfiguration Release|Debug] [-LoginConfiguration Release|Debug] [-Bots 5,25,100]
-#                    [-IdleSeconds 20] [-WalkSeconds 20] [-Fresh] [-WorldExe <exe> -LoginExe <exe> -Label <name>]
+#                    [-IdleSeconds 20] [-WalkSeconds 20] [-Fresh] [-WorldExe <exe> -LoginExe <exe> -ProbeExe <exe> -Label <name>]
 
 param(
 	[ValidateSet('Debug', 'Release')][string]$WorldConfiguration = 'Release',
@@ -47,6 +47,8 @@ param(
 	# the login exe to pair with a saved -WorldExe: it must come from the same source state, or the link's
 	# hb_schema hash check refuses it
 	[string]$LoginExe = '',
+	# a saved load_probe copy, so both arms of a before/after use one probe even if a build relinks it
+	[string]$ProbeExe = '',
 	[string]$Label = ''
 )
 
@@ -60,7 +62,7 @@ $runLabel = if ($Label) { "$Label ($WorldConfiguration)" } else { $WorldConfigur
 $resultsStem = if ($Label) { "$Label-$WorldConfiguration" } else { $WorldConfiguration }
 if (-not $LoginConfiguration) { $LoginConfiguration = $WorldConfiguration }
 $login = if ($LoginExe) { (Resolve-Path $LoginExe).Path } else { Join-Path $buildBin ('{0}\loginserver.exe' -f $LoginConfiguration.ToLower()) }
-$probe = Join-Path $buildBin 'debug\load_probe.exe'
+$probe = if ($ProbeExe) { (Resolve-Path $ProbeExe).Path } else { Join-Path $buildBin 'debug\load_probe.exe' }
 $testDir = Join-Path $repoRoot 'build\loadtest'
 # outside $testDir, so -Fresh never wipes an earlier run's results
 $resultsDir = Join-Path $repoRoot 'build\loadtest_results'
