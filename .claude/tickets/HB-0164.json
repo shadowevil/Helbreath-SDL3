@@ -1,0 +1,24 @@
+{
+  "id": "HB-0164",
+  "summary": "Decoded audio is cached forever with no size limit",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "client",
+    "performance",
+    "bug"
+  ],
+  "author": "client",
+  "created": "2026-09-30T12:47:20Z",
+  "updated": "2026-09-30T12:47:20Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0154"
+    ]
+  },
+  "body": "Decoded sound and music stay in memory for the whole session with no limit. `rain_building_02` alone is **49.5 MB** decoded. Streaming (HB-0154) would remove most of this; if a cache stays, it needs a size cap and eviction.\n\n**Done when:** decoded audio memory is bounded, with the bound measured.\n\nInvestigation 2026-09-30 (client agent, no code changed). Report: `working/.claude-working/client/map_entry_investigation.md`. Replica = a scratch copy of the client's load path built with the client's own Debug/Release flags, pinned to performance cores; its Debug numbers match the real client within 5-7% on atlas and minimap over 77 maps.\n"
+}

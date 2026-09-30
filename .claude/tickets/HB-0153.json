@@ -1,0 +1,25 @@
+{
+  "id": "HB-0153",
+  "summary": "Map entry reloads the tile atlas and minimap every time (Debug dominated by zstd)",
+  "status": "open",
+  "severity": "high",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "client",
+    "performance"
+  ],
+  "author": "test",
+  "created": "2026-09-30T05:23:50Z",
+  "updated": "2026-09-30T12:47:20Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0162",
+      "HB-0163",
+      "HB-0165"
+    ]
+  },
+  "body": "The client accounts for **81.7%** of the Start-to-able-to-move time (median total 948 ms over 77 maps). Loading the map inside the spawn frame is 64.4% of the summed time (median 570 ms, range 80-1864 ms). Inside the client's share:\n\n| cost | share | note |\n|---|---|---|\n| Tile atlas build | 41.9% | rebuilt on every entry; tracks the number of distinct tiles packed (rank correlation 0.70) |\n| Minimap load (`minimap.cpp::load`) | 30.2% | decodes and uploads the full-size minimap synchronously on every entry, 174-569 ms |\n| Frame after spawn | 17.2% | about 110-120 ms, repeats on every entry |\n| `portrait_doll_male` sprites | about 40 ms | reloaded on every entry |\n\nMaps with a minimap take a median 1378 ms; maps without one take 526 ms. A warm re-run changes the atlas by only -10% to +7%, so nothing is cached between visits.\n\n**Done when:** a second visit to a map skips the atlas, minimap and portrait reloads (or they move off the game thread), with before and after numbers.\n\nSource: all-maps login timing run, 2026-09-30 (test agent), results in `working/.claude-working/test/all_maps_timing.md` + `.csv` (79 maps, 3 passes, client 1ea9f584, servers 964df90).\n\n## Investigation, 2026-09-30\n\n**Why Debug is slow here:** zstd decompression. See HB-0162. GPU upload and present cost only 0.5-3 ms.\n\n| phase | Debug | Release |\n|---|---|---|\n| Tile atlas | 200, max 1070 (replica; client measured 211) | 18, max 94 (replica) |\n| Minimap, maps that have one | 433 (replica; client 442) | 40 (replica) |\n\n**Correction:** the \"portrait about 40 ms\" above is misattributed. The portrait costs about **4 ms**; the gap before it in the log is the glow bake, which is 10 ms even in Release. It is tracked in HB-0163, together with the hitmask and the other per-screen rebuilds.\n\n**Fixes (client):**\n\n1. **Minimap:** load level 0 only when the big map opens (it is 75% of every minimap load and only the big map uses it), and keep minimap levels across entries. Saves Release 28-40 ms, Debug 310-415 ms. Small.\n2. **Atlas:** decode the map's sheets on 4-8 worker threads starting at the Start click, and keep decoded sheets or the finished atlas across visits. The map name is already in the character-select data, so no packet change is needed. Four workers are 3-4x faster in both builds. A revisit drops to about 2 ms Release and 5 ms Debug. Medium.\n\n**Projected Debug median, all fixes stacked (derived, per-map model over 77 maps):**\n\n| scenario | median | worst map | maps under 500 ms |\n|---|---|---|---|\n| Today (measured) | 948 | 2695 | 10 of 77 |\n| Client fixes, no threads | ~470 | ~1366 | 41 of 77 |\n| Plus optimized Debug zstd (HB-0162) | ~229 | ~356 | 77 of 77 |\n| Plus the Start-click prefetch | ~185 | ~282 | 77 of 77 |\n| Plus the login tick fix (HB-0155) | ~125 | ~219 | 77 of 77 |\n| Release after client fixes | ~166 | ~200 | 77 of 77 |\n\nToday's Release total is **~336 ms** (derived; p10 279, p90 428), which fits the user's 300-500 ms estimate. The Release client could not be driven, since it has no bridge; see HB-0159 for how to measure it.\n\nInvestigation 2026-09-30 (client agent, no code changed). Report: `working/.claude-working/client/map_entry_investigation.md`. Replica = a scratch copy of the client's load path built with the client's own Debug/Release flags, pinned to performance cores; its Debug numbers match the real client within 5-7% on atlas and minimap over 77 maps.\n"
+}

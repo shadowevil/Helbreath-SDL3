@@ -1,0 +1,22 @@
+{
+  "id": "HB-0151",
+  "summary": "Spawn point kills the player before the client finishes loading (inferniab, procella)",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "server",
+    "game",
+    "bug"
+  ],
+  "author": "test",
+  "created": "2026-09-30T05:23:49Z",
+  "updated": "2026-09-30T05:23:49Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "Every teleport into **inferniab** and **procella** lands on the map start point, which is also the login spawn. The test character (78 hp) was killed there on both tries, so neither map got a time.\n\n- inferniab: two wyvern hits (76 and 307) landed 1.54 s after Start, while the client was still loading the map.\n- procella (pass 1): three attacks arrived in the same batch as the world-entry response, 219 ms after Start, before the client had drawn a single frame of the world.\n\nThe open question: should a player get spawn protection until the client is ready, or should these spawn points be moved?\n\n**Done when:** a fresh character can enter both maps and move.\n\nSource: all-maps login timing run, 2026-09-30 (test agent), results in `working/.claude-working/test/all_maps_timing.md` + `.csv` (79 maps, 3 passes, client 1ea9f584, servers 964df90).\n"
+}

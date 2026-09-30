@@ -1,0 +1,21 @@
+{
+  "id": "HB-0155",
+  "summary": "Login server tick adds about 43 ms to every world entry",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "server",
+    "performance"
+  ],
+  "author": "test",
+  "created": "2026-09-30T05:23:50Z",
+  "updated": "2026-09-30T12:47:24Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "The world's database answer waits a median **43 ms** for the next tick of the login server's 50 ms loop (`loginserver/app.cpp:823` as of 2026-09-30) before the grant is sent. The client then sees the grant a median 60 ms later.\n\nThe server's share of entry time is always 51-58 ms or 101-108 ms, which is one or two login ticks. The actual work is about 2 ms for auth, 1.8 ms for the DB read, 2 ms for world entry and 2 ms for the move.\n\n**Done when:** the grant is sent when the answer arrives, not on the next tick.\n\nSource: all-maps login timing run, 2026-09-30 (test agent), results in `working/.claude-working/test/all_maps_timing.md` + `.csv` (79 maps, 3 passes, client 1ea9f584, servers 964df90).\n\n## Investigation, 2026-09-30\n\nConfirmed: the login round trip plus the tick is **73 ms** median in Debug (measured). Answering without waiting for the tick saves **46-100 ms** in both builds. It is the #2 fix by Release saving and needs the server agent.\n\nInvestigation 2026-09-30 (client agent, no code changed). Report: `working/.claude-working/client/map_entry_investigation.md`. Replica = a scratch copy of the client's load path built with the client's own Debug/Release flags, pinned to performance cores; its Debug numbers match the real client within 5-7% on atlas and minimap over 77 maps.\n"
+}

@@ -1,0 +1,21 @@
+{
+  "id": "HB-0162",
+  "summary": "Vendored Debug zstd is built unoptimized (64 MB/s vs 797 MB/s)",
+  "status": "open",
+  "severity": "high",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "tooling",
+    "performance"
+  ],
+  "author": "client",
+  "created": "2026-09-30T12:47:20Z",
+  "updated": "2026-09-30T12:47:20Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "The Debug zstd library vendored from hba-lib is compiled with no optimization, runtime checks and debugger hooks. It decodes at **64 MB/s**, against **797 MB/s** in Release, and zstd is **94%** of the atlas and minimap profile in Debug.\n\nAn optimized-zstd Debug build ran within 1.1-1.3x of Release. Debug atlas median fell from 200 ms to 24 ms and minimap from 433 ms to 45 ms (replica, measured). This single change takes the projected Debug median from ~470 to ~229 ms, with every map under 500 ms.\n\nThe x64 fast-decode assembly is also disabled in the Release build, which may be a Release gain as well. Not measured.\n\n**Owner:** the build flags live in the hba-lib repo, which is the user's. The PM re-vendors the library into `external/hba/`.\n\n**Done when:** Debug zstd is optimized (and the assembly question is answered), re-vendored, and the Debug atlas and minimap times are re-measured.\n\nInvestigation 2026-09-30 (client agent, no code changed). Report: `working/.claude-working/client/map_entry_investigation.md`. Replica = a scratch copy of the client's load path built with the client's own Debug/Release flags, pinned to performance cores; its Debug numbers match the real client within 5-7% on atlas and minimap over 77 maps.\n"
+}

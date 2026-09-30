@@ -1,0 +1,24 @@
+{
+  "id": "HB-0154",
+  "summary": "Sound and music files decode on the game thread (one frame stalled 1246 ms)",
+  "status": "open",
+  "severity": "high",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "client",
+    "performance",
+    "bug"
+  ],
+  "author": "test",
+  "created": "2026-09-30T05:23:50Z",
+  "updated": "2026-09-30T12:47:20Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0164"
+    ]
+  },
+  "body": "The first use of a sound or music file decodes it synchronously on the game thread. During map entry, `rain_building_02.ogg` (294 s long) stalled one frame for **1246 ms**. Music decoded inside the spawn frame is also most of the 75-377 ms that large maps gain on a warm re-run.\n\n**Done when:** audio decoding never blocks a frame, e.g. through streaming or a loader thread.\n\nSource: all-maps login timing run, 2026-09-30 (test agent), results in `working/.claude-working/test/all_maps_timing.md` + `.csv` (79 maps, 3 passes, client 1ea9f584, servers 964df90).\n\n## Investigation, 2026-09-30\n\n**This is a Release problem too:** `rain_building_02` takes **306 ms** to decode in Release. A new music track costs 52-55 ms in Release and 123-147 ms in Debug. A new ambient sound costs 40-306 ms in Release and 99-914 ms in Debug.\n\nAlso found:\n- Music is decoded even at volume 0 or when muted.\n- Getting a clip's length decodes the whole file.\n- `stb_vorbis.c` is compiled unoptimized in the client's Debug build. Optimizing it would make Debug audio decode about 2.5x faster (estimate).\n\n**Fix (client, medium):** stream music and ambient sound instead of decoding whole files on the game thread, skip decoding when muted, read clip length from the file header, and compile `stb_vorbis.c` optimized in Debug. The memory side is HB-0164.\n\nInvestigation 2026-09-30 (client agent, no code changed). Report: `working/.claude-working/client/map_entry_investigation.md`. Replica = a scratch copy of the client's load path built with the client's own Debug/Release flags, pinned to performance cores; its Debug numbers match the real client within 5-7% on atlas and minimap over 77 maps.\n"
+}

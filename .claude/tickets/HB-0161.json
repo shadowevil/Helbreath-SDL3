@@ -1,0 +1,22 @@
+{
+  "id": "HB-0161",
+  "summary": "Test tooling: a machine-load sampler that does not measure itself",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "test",
+  "target_patch": "next",
+  "tags": [
+    "tooling",
+    "test",
+    "performance"
+  ],
+  "author": "test",
+  "created": "2026-09-30T05:23:50Z",
+  "updated": "2026-09-30T05:23:50Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "A freshly started PowerShell reads 25-45% CPU just from its own start-up, so per-map load samples were useless. The run marked rows as noisy by checking for build processes instead (9 rows). A long-lived sampler, started once per run and queried per row, would give a usable CPU figure.\n\nSource: all-maps login timing run, 2026-09-30 (test agent), results in `working/.claude-working/test/all_maps_timing.md` + `.csv` (79 maps, 3 passes, client 1ea9f584, servers 964df90).\n"
+}

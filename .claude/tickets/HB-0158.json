@@ -1,0 +1,22 @@
+{
+  "id": "HB-0158",
+  "summary": "hb_widgets does not list the Settings dialog's controls",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "bridge",
+    "client",
+    "ui"
+  ],
+  "author": "test",
+  "created": "2026-09-30T05:23:50Z",
+  "updated": "2026-09-30T05:23:50Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "With Settings open, `hb_widgets` lists only the title, the close button and the tabs. The sliders and the mute checkboxes are missing. `agent_bridge_playbook.md` sect. 6 says it reports every control of an open dialog. The test agent had to find the Master mute checkbox by pixel from a screenshot.\n\n**Done when:** every Settings control appears with an id and a rect.\n\nSource: all-maps login timing run, 2026-09-30 (test agent), results in `working/.claude-working/test/all_maps_timing.md` + `.csv` (79 maps, 3 passes, client 1ea9f584, servers 964df90).\n"
+}

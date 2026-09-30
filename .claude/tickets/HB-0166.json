@@ -1,0 +1,22 @@
+{
+  "id": "HB-0166",
+  "summary": "performance_measurement.md: pin to performance cores; map_timing leaves stray logs",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "docs",
+    "tooling",
+    "cleanup"
+  ],
+  "author": "client",
+  "created": "2026-09-30T12:47:20Z",
+  "updated": "2026-09-30T12:47:20Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "- Unpinned, a Debug replica run slowed **1.6x** partway through (hybrid CPU, work moved to efficiency cores). `performance_measurement.md` says nothing about pinning to performance cores.\n- The doc says to run `map_timing.exe` from the repo root, which leaves a `map_timing.log` there. Two strays exist (gitignored): one at the repo root and one in `bin/client/data/`.\n\n**Done when:** the doc covers pinning, map_timing writes its log under `build/`, and the two strays are removed (absolute paths).\n\nInvestigation 2026-09-30 (client agent, no code changed). Report: `working/.claude-working/client/map_entry_investigation.md`. Replica = a scratch copy of the client's load path built with the client's own Debug/Release flags, pinned to performance cores; its Debug numbers match the real client within 5-7% on atlas and minimap over 77 maps.\n"
+}

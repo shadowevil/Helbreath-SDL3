@@ -1,0 +1,23 @@
+{
+  "id": "HB-0152",
+  "summary": "World data: teleports and a start point aim at tiles the server refuses",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [
+    "sql",
+    "database",
+    "game",
+    "bug"
+  ],
+  "author": "test",
+  "created": "2026-09-30T05:23:50Z",
+  "updated": "2026-09-30T05:23:50Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "Found by reading the map files and `hb_world` rows. **None of these were tried in play.**\n\n- Teleport 677 lands on aresden (257,168), which is a blocked tile.\n- Teleport 575 lands on godh (455,204), which is outside the 250x250 map.\n- btfield's only start point (264,260) is blocked. No teleport leads into btfield at all.\n\n**Done when:** every teleport destination and every map start point is a walkable, in-bounds tile. A validation check that enforces this would be welcome.\n\nSource: all-maps login timing run, 2026-09-30 (test agent), results in `working/.claude-working/test/all_maps_timing.md` + `.csv` (79 maps, 3 passes, client 1ea9f584, servers 964df90).\n"
+}
