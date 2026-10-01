@@ -177,9 +177,11 @@ namespace hb::shared::db
 		static constexpr std::string_view lock_wait_statement = "SET SESSION lock_wait_timeout = 30";
 		static constexpr std::string_view no_binlog_statement = "SET SESSION sql_log_bin = 0";
 
-		// Liveness and reopen pacing; the statement cache stays small (max_prepared_stmt_count is server-wide).
+		// Liveness and reopen pacing.
 		static constexpr std::chrono::seconds idle_ping_after{60};
 		static constexpr std::chrono::seconds reopen_interval{5};
+		// Over twice the ~100 statement texts one server can send (41 held after a world boot, HB-0245), and far past
+		// the 32 that give multi-row writes their full 16 kept shapes; six connections stay under max_prepared_stmt_count.
 		static constexpr std::size_t cached_statements_max = 256;
 		static constexpr std::chrono::seconds cached_statement_idle{300};
 

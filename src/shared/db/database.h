@@ -351,9 +351,9 @@ namespace hb::shared::db
 		// Rows deleted, or -1 on failure.
 		std::int64_t remove(const std::string& table, const where& condition);
 
-		// MULTI-ROW WRITES (db_off_tick C3/C4): as few statements as the rows fit in, all of them or none - in a
-		// transaction of the call's own, or under a savepoint inside an open guard. Rows are consumed (move them in).
-		// Generated keys are not read back: rows carry their own.
+		// MULTI-ROW WRITES (db_off_tick C3/C4): cut into statements by Schemata (4,096 parameters each, kept prepared by
+		// shape), all of them or none - in a transaction of the call's own, or under a savepoint inside an open guard.
+		// Rows are consumed (move them in). Generated keys are not read back: rows carry their own.
 
 		// Every row inserted, its values in `columns` order. Rows inserted, or -1 on failure.
 		std::int64_t insert_many(const std::string& table, const std::vector<std::string>& columns,
@@ -366,8 +366,7 @@ namespace hb::shared::db
 		                         std::vector<value_row> rows, existing_row existing = existing_row::overwrite,
 		                         const std::vector<std::string>& key_columns = {});
 
-		// upsert_many for one row given as fields. Four wire commands a call on Schemata rc.14 (measured, HB-0222):
-		// batch rows through upsert_many where there is more than one.
+		// upsert_many for one row given as fields: one Execute a call once its statement is cached (HB-0245).
 		std::int64_t upsert(const std::string& table, const fields& values,
 		                    existing_row existing = existing_row::overwrite,
 		                    const std::vector<std::string>& key_columns = {});
@@ -429,10 +428,6 @@ namespace hb::shared::db
 	private:
 		// What every counting call answers when it failed.
 		static constexpr std::int64_t failed_call = -1;
-
-		// A multi-row write is cut into statements of this many rows: a statement of that size is prepared once and
-		// kept, where one statement of every row is prepared and closed per call (4,684 rows: ~50 vs ~100 ms, Release).
-		static constexpr std::size_t bulk_rows_per_statement = 500;
 
 		// Every call's frame: the owning-thread check, the live connection, then `call(live)`; `failed` after logging
 		// "<action> <subject> failed" and recording why. Defined in database.cpp, its only user.

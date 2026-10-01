@@ -1,0 +1,21 @@
+{
+  "id": "HB-0256",
+  "summary": "Pool account reseed leaves buy-back rows and old HP on the character",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "tooling",
+    "test"
+  ],
+  "author": "test",
+  "created": "2026-10-01T05:58:12Z",
+  "updated": "2026-10-01T05:58:12Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "Seen twice (wave 5b-2 and rc.15 smokes): a freshly checked-out pool character opens the shop with a \"Dagger 115\" buy-back row; the server logs \"2 buy-back row(s)\".\n\nThe pool kit reseed (`src/tools/test_accounts/test_accounts.py`) restores the character and items but does not clear the character buy-back rows, and does not reset HP (Pool01 enters at 30/92).\n\n**Done when:** checkout leaves no buy-back rows and full HP, with a selftest check for each.\n"
+}

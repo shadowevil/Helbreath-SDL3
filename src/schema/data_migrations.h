@@ -3,6 +3,7 @@
 #include "shared/db/schemas.h"
 
 #include <schemata/schema/migrate.h>
+#include <schemata/schema/migration_files.h>
 
 #include <filesystem>
 #include <string>
@@ -28,11 +29,11 @@ namespace hb::shared::schema
 	[[nodiscard]] std::filesystem::path migrations_dir(const std::filesystem::path& assets_root,
 	                                                   hb::shared::db::schema_kind kind);
 
-	// Every NNNN_<description>.sql in the kind's data directory from the newest baseline on, read by schemata's
-	// migrations_from_directory (hashed as FNV-1a 64, the hash every recorded history row holds). False after logging
-	// on a malformed directory; a missing one is a warning and empty.
+	// The kind's data directory as schemata's list_migration_directory reads it (FNV-1a 64, the hash every history row
+	// holds): the files from the newest baseline on, and the ids of the superseded files still on disk (HB-0143).
+	// False after logging on a malformed directory; a missing one is a warning and empty.
 	[[nodiscard]] bool collect_data_migrations(const std::filesystem::path& assets_root,
 	                                           hb::shared::db::schema_kind kind, const std::string& schema_name,
-	                                           std::vector<schemata::Migration>& out);
+	                                           schemata::DirectoryListing& out);
 
 } // namespace hb::shared::schema

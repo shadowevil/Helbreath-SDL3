@@ -1,5 +1,25 @@
 ## Creatures keep acting after you walk away, arriving players get a moment of safety, and the world saves creatures in small steps
 
+### SQL
+
+**Fixed**
+- The refused-migration log line no longer prints doubled parentheses around "not on disk".
+
+**Added**
+- A data migration a database has recorded but no file names is refused at boot, by id, before anything runs (HB-0143; Schemata `refuse_missing` with the superseded files as `known_ids`), and the refusal lists every recorded migration with no file and the build that applied it.
+- Facade self-test checks that a multi-row write is kept prepared by its shape and reused on repeat (HB-0245).
+
+**Changed**
+- Schemata re-vendored at `v0.1.0-rc.15` (`c008a826`), headers and Debug / Release archives; `external/schemata/refresh.md` records the pin, hashes and procedure (HB-0250).
+- Multi-row writes are cut by Schemata's default (4,096 parameters a statement) and kept prepared by shape: the 100-row world save went from 6 wire commands a batch to 3 (Release median 106 ms to 43 ms for 47 batches; raw MySQL 38 ms).
+- Single-row `upsert` is one Execute a call instead of four commands (Release median 262 ms to 92 ms per 1,000; raw 81 ms).
+- The statement cache stays at 256 per connection, with its sizing evidence in `connection.h`.
+- First rc.15 boot re-read each dev schema once and applied nothing; model fingerprints are now world `4eb3e75c35c4f54a`, player `4a99d7bf0ef3a7a4`, gamedata `222c837a67d901fd`.
+- `stage/server/db/world/data/README.md` states that a data migration file is never deleted or renamed, superseded ones included.
+
+**Removed**
+- The facade's own `bulk_rows_per_statement = 500` cut.
+
 ### Server (login/world)
 
 **Fixed**
@@ -48,8 +68,14 @@
 
 ### Project
 
+**Added**
+- `.claude/design/plans/database_reliance_survey.md`: what game data and tunables still live outside the database, with a move / stay recommendation per item (HB-0247).
+
 **Changed**
 - Coding standards: a constant used by one function lives inside that function (`formatting-and-naming.md`, user ruling 2026-09-30).
 - `creature-spawning.md`, `movement-and-pathfinding.md` and `network-dual-connection.md` describe the awake list, the sleep rule and the 300 s map save cycle.
+- `db_migrate_verify.ps1` step 7 also proves a deleted applied data migration is refused by name with the schema untouched (HB-0143).
+- `external/readme.md` pins Schemata at `v0.1.0-rc.15`.
+- Ticket closures and findings from the overnight waves; HB-0171 closed (root `worldserver.json` already retired).
 
-Summary: Creature simulation moved from a per-tick radius scan to an awake list with a settle-and-grace sleep rule, creature saves moved to a 300 s per-map cycle with one save gate, arriving players get a 10 s server-side grace, and dead shared registries and constants were retired. (2026-10-01)
+Summary: Creature simulation moved to an awake list with a settle-and-grace sleep rule, creature saves to a 300 s per-map cycle, arriving players get a 10 s server-side grace, Schemata rc.15 was vendored and adopted (missing-migration refusal, bulk statements cached by shape), and dead shared registries and constants were retired. (2026-10-01)

@@ -1,0 +1,22 @@
+{
+  "id": "HB-0255",
+  "summary": "HP read dipped 37 -> 26 on a map change with no damage logged",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "server",
+    "client",
+    "bug"
+  ],
+  "author": "test",
+  "created": "2026-10-01T05:58:11Z",
+  "updated": "2026-10-01T05:58:11Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "Seen in the rc.15 smoke test (2026-10-01, pool01, Debug). Not reproduced, cause unknown.\n\nThe client HP read 30, 32, 37 in the town, then 26 on arrival at Aresden Farm, then 37 and 40. No damage line is in the world log for that span, and the arrival grace was active on the map change.\n\nPossible causes to check: a stale or out-of-order `vitals_update` around the warp; the probe reading an old value during the map load; a regen or hunger tick applied with an old base. \n\n**Next:** reproduce by walking town -> farm with HP below max and journalling every `vitals_update` with its arrival time; compare with the server HP at the same instants.\n"
+}
