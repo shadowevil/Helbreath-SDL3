@@ -4047,6 +4047,23 @@ namespace hb::client
 		return bm;
 	}
 
+	void in_game_screen::feed_map_windows_player(double extra_seconds)
+	{
+		// entity_render_center is the tile CENTRE the camera follows, in world px; the maps take the tile index
+		constexpr double tile_centre = 0.5;
+		const world_point centre = entity_render_center(m_player, extra_seconds, tile_pixels);
+		const double tile_x = centre.x / tile_pixels - tile_centre;
+		const double tile_y = centre.y / tile_pixels - tile_centre;
+		if (auto* mm = m_dialogs.find_as<minimap_dialog>(dialog_id::minimap))
+		{
+			mm->set_player(tile_x, tile_y);
+		}
+		if (auto* bm = m_dialogs.find_as<bigmap_dialog>(dialog_id::big_map))
+		{
+			bm->set_player(tile_x, tile_y);
+		}
+	}
+
 	bool in_game_screen::drop_item_on_player_tile(const drag_payload& payload)
 	{
 		if (m_player_dead)
@@ -4639,8 +4656,8 @@ namespace hb::client
 	in_game_screen::readout_style in_game_screen::damage_number_style(int amount, bool has_label,
 	                                                                  bool splash) const
 	{
-		// The one place face and size are chosen for the draw and both measures; a word is always prominent.
-		const bool prominent = amount >= damage_number_prominent_threshold || has_label;
+		// The one place face and size are chosen for the draw and both measures; a word is always the small style.
+		const bool prominent = !has_label && amount >= damage_number_prominent_threshold;
 		readout_style style;
 		style.base = prominent ? (m_context.graphics.damage_numbers_decorative ? &m_context.font_damage
 		                                                                      : &m_context.font_bold)
@@ -7776,16 +7793,14 @@ namespace hb::client
 		{
 			want_minimap ? m_dialogs.open(dialog_id::minimap) : m_dialogs.close(dialog_id::minimap);
 		}
-		// feed the minimap window the live player tile + facing each frame
+		// feed the minimap window the live facing each step; render() feeds the position (feed_map_windows_player)
 		if (auto* mm = m_dialogs.find_as<minimap_dialog>(dialog_id::minimap))
 		{
-			mm->set_player(m_player.tile_x(), m_player.tile_y());
 			mm->set_facing(static_cast<int>(m_player.facing()));
 		}
-		// feed the open big map the live player tile / facing / map name each frame (it draws the same LOD pyramid)
+		// feed the open big map the live facing / map name each step (it draws the same LOD pyramid)
 		if (auto* bm = m_dialogs.find_as<bigmap_dialog>(dialog_id::big_map))
 		{
-			bm->set_player(m_player.tile_x(), m_player.tile_y());
 			bm->set_facing(static_cast<int>(m_player.facing()));
 			bm->set_map_name(localized_map_name());
 		}
@@ -9341,6 +9356,8 @@ namespace hb::client
 		if (world_shown)
 		{
 			[[maybe_unused]] std::size_t tiles_drawn = 0;
+			// The map windows scroll with the glide, sampled at the same instant as the camera below.
+			feed_map_windows_player(m_context.interpolation_alpha * simulation_step_seconds);
 
 #ifdef DEF_CLAUDE_TESTING
 			if (m_context.game.debug_overview)
@@ -10499,6 +10516,15 @@ namespace hb::client
 		nlohmann::json probe;
 		probe["logical"] = {logical_x, logical_y};
 		probe["player_tile"] = {static_cast<int>(m_player.tile_x()), static_cast<int>(m_player.tile_y())};
+		if (!m_minimap.is_empty())
+		{
+			// The corner minimap's last drawn view, unrounded: it moves every frame of a step, not once per tile.
+			const minimap::view_probe& view = m_minimap.corner_view_probe();
+			probe["minimap_view"] = {{"origin_tile", {view.origin_tile_x, view.origin_tile_y}},
+			                         {"origin_px", {view.origin_px_x, view.origin_px_y}},
+			                         {"player_tile", {view.player_tile_x, view.player_tile_y}},
+			                         {"level", view.level}};
+		}
 		probe["combat_stance"] = m_player.is_combat_stance();
 		probe["player_dead"] = m_player_dead;
 		// Safe attack mode as both gates read it: melee (latch minus held Ctrl) and spell (latch alone).

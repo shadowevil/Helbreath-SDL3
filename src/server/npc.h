@@ -43,6 +43,15 @@ namespace hb::server
 			           // combat.spells.summon_follow_distance_tiles. Only a summon ever enters it.
 		};
 
+		// A posted creature (no wander radius) whose post another body holds (HB-0274; user, 2026-10-01).
+		enum class post_stand : std::uint8_t
+		{
+			none,        // on its post, or free to walk onto it
+			approaching, // its post is held: walking to a free tile beside it, or as near as it can get
+			beside,      // standing off its held post, which counts as back; it tries the post again at
+			             // next_post_retry_time
+		};
+
 		hb::shared::game::creature entity; // id (== guid), tile, facing, action, display_id (the shared sim state)
 		std::string map_name;
 		std::int64_t map_id = 0; // hb_world maps.id of map_name: the key of every per-map creature list
@@ -87,8 +96,8 @@ namespace hb::server
 		double last_player_near_seconds = 0.0; // the last time a player stood inside the activation radius
 
 		// The spawn point is a reference only - where wander goals are measured from - never a place it walks back
-		// to on purpose (user, 2026-10-01), except a posted creature (wander_radius 0), whose one wander goal it
-		// is. The leash is measured from chase_contact, not from here (HB-0272). Ranges are in tiles.
+		// to on purpose (user, 2026-10-01), except a posted creature (wander_radius 0), whose post it is. The
+		// leash is measured from chase_contact, not from here (HB-0272). Ranges are in tiles.
 		int spawn_x = 0;
 		int spawn_y = 0;
 		int wander_radius = 6;
@@ -125,13 +134,17 @@ namespace hb::server
 
 		ai_state state = ai_state::wander;
 		std::uint32_t target_id = 0; // acquired player object id (0 = none); taken only by world_runtime::take_target
-		// The point of contact (HB-0272): the tile it stood on as it took its target, where leash_radius is
-		// measured from. Memory only, never persisted.
+		// The point of contact (HB-0272): the tile it stood on as it took its target, where leash_radius of
+		// its own travel is measured from (HB-0273). Memory only, never persisted.
 		hb::shared::game::tile_coord chase_contact;
 		// The leash pulled it off a chase outside its wander range (HB-0272): it takes no target until it is back
 		// (world_runtime::may_acquire), and evades a blow struck from outside its spawn leash. Memory only, so
 		// a respawned or booted creature starts clear.
 		bool leash_pulled = false;
+		// Where a posted creature stands toward a post another body holds; written by world_runtime::return_to_post
+		// and take_target. Memory only.
+		post_stand post = post_stand::none;
+		double next_post_retry_time = 0.0; // beside its post: the earliest time it tries the post again
 		std::vector<std::uint32_t> evade_logged_ids; // attackers whose evade this return has already logged
 		// whether observers currently see this npc as MOVING (a step was streamed and not yet stopped). Drives
 		// the one-shot entity_stopped sent when it goes idle, so a stopped remote leaves its walk animation.

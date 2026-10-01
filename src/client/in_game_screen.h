@@ -1062,6 +1062,8 @@ namespace hb::client
 		[[nodiscard]] std::unique_ptr<dialog> make_stat_allocate_dialog();   // Level-Up window: stage + submit a stat batch
 		[[nodiscard]] std::unique_ptr<dialog> make_minimap_dialog();         // draggable corner minimap, pointed at m_minimap
 		[[nodiscard]] std::unique_ptr<dialog> make_big_map_dialog();         // near-full-screen map (M), same LOD pyramid
+		// Feeds both map windows the player's glide position at the interpolated instant the camera follows.
+		void feed_map_windows_player(double extra_seconds);
 		// World-drop seam: drop on the player's tile, only when released over the world; confirms first if set.
 		bool drop_item_on_player_tile(const drag_payload& payload);
 		// The quantity a bag/equipped item holds (0 if not found) - drives the "is this a stack?" branch that opens

@@ -19,7 +19,8 @@ namespace hb::client
 		bigmap_dialog();
 
 		void set_minimap(minimap* mm) { m_minimap = mm; }
-		void set_player(int tile_x, int tile_y)
+		// the player's fractional tile (its glide position), so the marker slides with the player
+		void set_player(double tile_x, double tile_y)
 		{
 			m_player_x = tile_x;
 			m_player_y = tile_y;
@@ -83,8 +84,8 @@ namespace hb::client
 
 		minimap* m_minimap = nullptr; // non-owning; the screen owns the LOD pyramid
 		std::string m_map_name;
-		int m_player_x = 0;
-		int m_player_y = 0;
+		double m_player_x = 0.0;
+		double m_player_y = 0.0;
 		int m_facing = 0;
 
 		double m_centre_tile_x = 0.0;    // camera centre, in tile space

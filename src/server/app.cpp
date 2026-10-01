@@ -66,6 +66,8 @@ namespace hb::server
 				  {"corpse_linger_seconds", 1.5},
 				  // The least aggro radius, in tiles, an aggressive creature gets whatever its template authors.
 				  {"creature_min_sight_range_tiles", 4},
+				  // Seconds between a posted creature's tries at a post another body holds.
+				  {"creature_post_retry_seconds", 30.0},
 				  // Pool weights (HP is VIT-major, MP MAG-major, SP Spirit-major) + a per-Level bonus on top.
 				  {"max_hp", {{"vit", 3.0}, {"str", 1.8}, {"spi", 1.2}, {"level", 2.0}}},
 				  {"max_mp", {{"mag", 3.0}, {"int", 1.0}, {"spi", 1.0}, {"level", 2.0}}},
@@ -360,6 +362,16 @@ namespace hb::server
 			// HB-0272: the slow kiter, measured, and a summon's leash to its owner.
 			check(world_runtime::self_test_leash_pull(world, maps),
 			      "leash pull: a retreating target is not followed in hops; summons unchanged");
+			// HB-0273: the leash measures the creature's own travel - what a ranged striker and a walled-off
+			// target get.
+			check(world_runtime::self_test_leash_reach(world, maps),
+			      "leash reach: struck from range, outside and inside the spawn leash; a target no path reaches");
+			// HB-0267: the nearest candidate that passes every filter.
+			check(world_runtime::self_test_acquisition_filters(world, maps),
+			      "acquisition: a refused nearer candidate does not hide a valid farther one");
+			// HB-0274: a posted creature beside its held post.
+			check(world_runtime::self_test_posted_creature(world, maps),
+			      "posted creature: beside a held post counts as back, with a retry on a timer");
 			// HB-0266: fewer searches and cheaper ones, with the same answers.
 			check(world_runtime::self_test_chase_replan_rule(), "chase replan: only on a change, a run-out or a block");
 			check(world_runtime::self_test_path_search_identity(maps),

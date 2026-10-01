@@ -1,0 +1,20 @@
+{
+  "id": "HB-0278",
+  "summary": "A creature that cannot reach its target holds it forever and never sleeps",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "server",
+  "created": "2026-10-01T20:55:08Z",
+  "updated": "2026-10-01T20:55:08Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0273"
+    ]
+  },
+  "body": "From the HB-0273 server report 2026-10-01 (self-test, arefarm): a creature at 225,186 with a player standing still 4 tiles away and no path takes the player on sight, takes 2 steps, stands 2 tiles off, and after 60 s still holds the target, in chase, awake, 0 drops. Two path searches in total (unreachable-goal budget), so it is cheap, but it can never sleep and nothing ends it while the target is alive, visible and on the map. 1999 gave up after 20 failed attempts (NpcBehavior_Attack). No rule built - needs the user's decision. Related: a posted creature whose free post is in a region it cannot reach still plans every step delay (read from code, not measured).\n"
+}

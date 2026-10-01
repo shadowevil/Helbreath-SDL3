@@ -153,6 +153,9 @@ namespace hb::server
 		// Tiles: the least aggro radius an aggressive creature gets, whatever sight_range its template authors
 		// (user, 2026-10-01; see decisions/server-tuning.md). 0 = no floor.
 		int creature_min_sight_range_tiles = 4;
+		// Seconds between the tries a posted creature makes at a post another body holds, standing beside it
+		// meanwhile (user, 2026-10-01, HB-0274; see decisions/server-tuning.md). Must be positive.
+		double creature_post_retry_seconds = 30.0;
 
 		[[nodiscard]] bool operator==(const combat_config&) const = default;
 	};

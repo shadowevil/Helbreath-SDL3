@@ -219,6 +219,12 @@ namespace hb::server
 		static constexpr int npc_activation_radius_tiles =
 			aoi_radius_tiles * npc_activation_view_percent / percent_of_whole;
 		static constexpr double npc_decision_interval_seconds = 0.5;
+		// What a leash measures from its anchor.
+		enum class leash_measure : std::uint8_t
+		{
+			creature,            // the creature's own travel from its point of contact (user, 2026-10-01, HB-0273)
+			creature_and_target, // a pet leashed to its present summoner: the pet and its target both stay inside
+		};
 		// ARRIVAL GRACE (HB-0151): how long a just-arrived player cannot be hunted or harmed, unless their own
 		// first input ends it sooner. About 5x the slowest measured map load (1.9 s, Debug, 2026-09-30).
 		static constexpr double arrival_grace_seconds = 10.0;
@@ -234,6 +240,7 @@ namespace hb::server
 
 		// --- creature wander / respawn / ground-item sweep cadence ---
 		static constexpr double creature_wander_stay_chance = 0.25;
+		static constexpr int beside_post_tiles = 1; // "beside its post" is one of the eight tiles around it
 		static constexpr double respawn_check_interval_seconds = 0.5;
 		static constexpr int respawn_jitter_ms = 3000;
 		static constexpr double ground_despawn_check_interval_seconds = 1.0;
@@ -1332,21 +1339,58 @@ namespace hb::server
 		// Paths a wanderer to a random reachable tile within wander_radius of its anchor, at the creature's own
 		// delay, with a stay-put chance rolled first.
 		void plan_wander_path(npc& subject, const hb::shared::game::map_data& map);
+
+		// --- a posted creature and its post (HB-0274; user, 2026-10-01) ---
+
+		// A posted creature off its post, its path finished: onto the post when it is free; when another body
+		// holds it, to a free tile beside it (none free: as near as it can walk), where it stands and tries the
+		// post again every combat.creature_post_retry_seconds - with no path search in between.
+		void return_to_post(npc& subject, const hb::shared::game::map_data& map, double now);
+		// It stands where it is, off its held post: that counts as back (leash_return_done).
+		void settle_beside_post(npc& subject, double now);
+		// The free, walkable tile beside the post nearest the creature, or nothing when all eight are taken.
+		[[nodiscard]] std::optional<hb::shared::game::tile_coord> free_tile_beside_post(
+			const npc& subject, const hb::shared::game::map_data& map);
+
+		// --- what a creature may take as a target (HB-0267; user, 2026-10-01) ---
+
+		// Every filter of an acquisition, asked of each candidate INSIDE the lookup, so the nearest candidate
+		// that passes them all is found, not the nearest one that is then refused.
+		struct prey_terms
+		{
+			hb::shared::game::combatant_identity self; // the hunter, as the shared relationship reads it
+			hb::shared::game::tile_coord anchor;       // where its leash is measured from at an acquisition
+			int leash_tiles = 0;
+			leash_measure measure = leash_measure::creature;
+			double now = 0.0;
+		};
+		[[nodiscard]] prey_terms prey_terms_of(const npc& subject, const client_session* present_owner,
+		                                       double now) const;
+		// The summoner of a summon, when they are in this world and on its map; nullptr otherwise.
+		[[nodiscard]] client_session* present_owner_of(const npc& subject);
+		// May it take this player / this creature? Entered, alive and on its map; hostile; not concealed from
+		// it; not under arrival grace; not its own summoner; and inside the leash test the chase-drop asks.
+		[[nodiscard]] bool player_is_prey(const npc& subject, const client_session& candidate,
+		                                  const prey_terms& terms) const;
+		[[nodiscard]] bool creature_is_prey(const npc& subject, const npc& candidate, const prey_terms& terms) const;
+
 		// The creature AI's three costly calls, each timed into the sim report (m_report_ai): the two target
 		// searches, the path search and the occupancy test. The tick and decide_npc call only these.
-		[[nodiscard]] client_session* timed_nearest_player(const npc& subject, int radius);
-		[[nodiscard]] npc* timed_nearest_hostile_npc(const npc& subject, int radius);
+		[[nodiscard]] client_session* timed_nearest_prey_player(const npc& subject, int radius,
+		                                                        const prey_terms& terms);
+		[[nodiscard]] npc* timed_nearest_prey_creature(const npc& subject, int radius, const prey_terms& terms);
 		[[nodiscard]] std::vector<hb::shared::game::tile_coord> timed_find_path(
 			std::int64_t map_id, const hb::shared::game::map_data& map, hb::shared::game::tile_coord from,
 			hb::shared::game::tile_coord to);
 		[[nodiscard]] bool timed_tile_occupied(std::int64_t map_id, int x, int y, std::uint32_t exclude_id);
 		// Is any entered, living player within `radius` tiles of the creature? What keeps it awake.
 		[[nodiscard]] bool timed_player_near(const npc& subject, int radius);
-		// Nearest entered player on subject's map within `radius` tiles, or nullptr.
-		[[nodiscard]] client_session* nearest_player(const npc& subject, int radius);
-		// Nearest live OTHER creature on subject's map within `radius` tiles that subject is HOSTILE to
-		// (relationship enemy), or nullptr. Drives creature-vs-creature aggro (a guard hunting monsters).
-		[[nodiscard]] npc* nearest_hostile_npc(const npc& subject, int radius);
+		// The nearest player on subject's map within `radius` tiles that passes player_is_prey, or nullptr; a
+		// tie goes to the earlier session.
+		[[nodiscard]] client_session* nearest_prey_player(const npc& subject, int radius, const prey_terms& terms);
+		// The nearest OTHER creature within `radius` tiles that passes creature_is_prey, or nullptr; a tie goes
+		// to the earlier one in the map's roster. Drives creature-vs-creature aggro (a guard hunting monsters).
+		[[nodiscard]] npc* nearest_prey_creature(const npc& subject, int radius, const prey_terms& terms);
 		// The entered session with this object id, or nullptr.
 		[[nodiscard]] client_session* find_session(std::uint32_t object_id);
 		// The entered session playing this CHARACTER, or nullptr (the character is offline). The bridge from a
@@ -1629,7 +1673,7 @@ namespace hb::server
 		// follow_distance short, which also works around a corner.
 		[[nodiscard]] static std::size_t follow_path_keep(std::size_t path_length, int follow_distance);
 
-		// --- the leash (HB-0265, HB-0272) ---
+		// --- the leash (HB-0265, HB-0272, HB-0273) ---
 
 		// THE one way a creature takes a target: it stamps the point of contact, the tile the creature stands
 		// on, which the leash is measured from, and ends a leash pull. Acquisition, retaliation and a summon's
@@ -1642,21 +1686,32 @@ namespace hb::server
 		// for everything: no target is beyond it, no creature strays.
 		struct leash_verdict
 		{
-			bool target_beyond = false; // the target stands past the leash, measured from the anchor
+			bool target_beyond = false; // the target stands past the leash (asked of a pet's leash only)
 			bool we_strayed = false;    // the creature itself stands past it
 
 			[[nodiscard]] bool holds() const { return !target_beyond && !we_strayed; }
 		};
 		[[nodiscard]] static leash_verdict judge_leash(hb::shared::game::tile_coord anchor, int leash_tiles,
 		                                               hb::shared::game::tile_coord here,
-		                                               hb::shared::game::tile_coord target);
+		                                               hb::shared::game::tile_coord target, leash_measure measure);
+		// The leash a creature is on at this decision: the summoner's tile and summon_leash_tiles for a pet
+		// whose owner is present, its own point of contact and chase distance for anything else.
+		struct chase_leash
+		{
+			hb::shared::game::tile_coord anchor;
+			int tiles = 0;
+			leash_measure measure = leash_measure::creature;
+			bool to_owner = false;
+		};
+		[[nodiscard]] chase_leash leash_of(const npc& subject, const client_session* present_owner) const;
 
 		// --- the leash pull (HB-0272; user, 2026-10-01) ---
 
 		// May this creature acquire a target now? Not while its leash has pulled it: it ignores every target
 		// until it is back in its wander range.
 		[[nodiscard]] static bool may_acquire(const npc& subject);
-		// Is it back? Within wander_radius of its own spawn tile; with no wander radius, on that tile.
+		// Is it back? Within wander_radius of its own spawn tile; with no wander radius, on that tile - or
+		// standing beside it because another body holds it (HB-0274).
 		[[nodiscard]] static bool leash_return_done(const npc& subject);
 		// The SPAWN leash, a second measurement beside judge_leash: is a striker within chase_distance of the
 		// creature's own spawn tile? A striker with no tile on its map (gone, elsewhere) is not; no leash holds
@@ -1686,7 +1741,7 @@ namespace hb::server
 			keep,        // nothing has changed: still chasing
 			target_lost, // gone, dead, or on another map
 			concealed,   // it is still there, we simply cannot see it any more (Invisibility, #32)
-			leashed,     // the target stands beyond our leash, measured from the anchor
+			leashed,     // the target stands beyond the leash to our summoner (a pet only, since HB-0273)
 			strayed,     // WE have gone beyond it
 		};
 		[[nodiscard]] static chase_drop_reason resolve_chase_drop(bool target_ok, bool target_concealed,
@@ -1952,6 +2007,15 @@ namespace hb::server
 		[[nodiscard]] static bool self_test_creature_targeting(hb::shared::db::database& world, map_service& maps);
 		// HB-0272: the slow-kiter measurement (one `leash pull kiter` line), and a summon still leashed to its owner.
 		[[nodiscard]] static bool self_test_leash_pull(hb::shared::db::database& world, map_service& maps);
+		// HB-0273, measured: a creature struck from range by a caster who stands still, outside and inside its
+		// spawn leash, and a creature whose target stands where no path leads. Read its `leash reach` lines.
+		[[nodiscard]] static bool self_test_leash_reach(hb::shared::db::database& world, map_service& maps);
+		// HB-0267: acquisition takes the nearest candidate that passes every filter, players and creatures
+		// together, with the tie rules kept.
+		[[nodiscard]] static bool self_test_acquisition_filters(hb::shared::db::database& world, map_service& maps);
+		// HB-0274: a posted creature whose post is held stands beside it, which counts as back, and tries the
+		// post again every combat.creature_post_retry_seconds - searching for no path in between.
+		[[nodiscard]] static bool self_test_posted_creature(hb::shared::db::database& world, map_service& maps);
 		// The first loaded map with a clear square of `field_half` tiles each way, and that square's centre.
 		struct self_test_field
 		{
@@ -1992,13 +2056,15 @@ namespace hb::server
 		// HB-0266: the scans the tile index replaced, kept for the tests to compare it against - every player and
 		// the whole map roster, in their own order.
 		[[nodiscard]] bool scan_tile_occupied(std::int64_t map_id, int x, int y, std::uint32_t exclude_id) const;
-		[[nodiscard]] client_session* scan_nearest_player(const npc& subject, int radius);
-		[[nodiscard]] npc* scan_nearest_hostile_npc(const npc& subject, int radius);
+		[[nodiscard]] client_session* scan_nearest_prey_player(const npc& subject, int radius,
+		                                                       const prey_terms& terms);
+		[[nodiscard]] npc* scan_nearest_prey_creature(const npc& subject, int radius, const prey_terms& terms);
+		[[nodiscard]] bool scan_player_near(const npc& subject, int radius) const;
 		// Does the tile index list exactly the entered, living players and the live creatures, each on its own
 		// tile? Logs the first difference.
 		[[nodiscard]] bool tiles_match_scan() const;
 		// Do the index's three lookups answer as the scans do, for this creature where it stands?
-		[[nodiscard]] bool lookups_match_scan(const npc& subject);
+		[[nodiscard]] bool lookups_match_scan(const npc& subject, double now);
 		// A live, persisted creature on a map tile, its row as a boot read leaves it; the tests above build with it.
 		[[nodiscard]] static npc self_test_creature(std::uint32_t guid, std::int64_t map_id, int x, int y);
 #endif

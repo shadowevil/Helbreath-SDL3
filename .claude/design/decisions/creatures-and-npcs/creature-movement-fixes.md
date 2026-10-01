@@ -87,7 +87,8 @@ the template wander distance).
   case; a waypoint guard is a later feature. It needs no state of its own: a posted
   creature's ONE wander goal is its spawn tile, so off its post it plans that path at once (no stay roll) and
   walks it as an ordinary wander - which means it still searches on the way and drops the walk for a target -
-  and on its post it stands and plans nothing. The ruling replaced an earlier one the same day ("Ideally I will
+  and on its post it stands and plans nothing. (Since HB-0274 that walk is `return_to_post`, and a post another
+  body holds is stood beside: below.) The ruling replaced an earlier one the same day ("Ideally I will
   want to setup waypoints for guards. But they follow the same principle as the entity spawners."), built for an
   hour as "a guard stands where its fight ended": with the leash still measured from the spawn point, a guard
   whose chase ended past its own leash would have stood there unable to acquire anything. Walking back is what
@@ -119,10 +120,10 @@ the template wander distance).
   target. Pinned by `self_test_creature_targeting`, which drives a real `world_runtime` (the first self-test to do
   so): a wanderer mid-path acquires, a dropped chase wanders in place, and a posted creature left off its post
   walks back to it, stands there, and acquires on the way.
-- **Not changed, and worth knowing**: acquisition still takes the NEAREST candidate and then filters it (relationship,
-  concealment, arrival grace, and the leash), so a nearer candidate that is refused hides a farther one that
-  would pass; retaliation (`apply_health_delta`) still turns an untargeted creature on an attacker standing past
-  its leash for one decision (see HB-0272's open points for what that means with a contact-point leash).
+- **Not changed by HB-0265, changed since**: acquisition took the NEAREST candidate and then filtered it, so a
+  refused nearer candidate hid a farther one that would pass (now HB-0267, below); retaliation
+  (`apply_health_delta`) turned an untargeted creature on an attacker standing past its leash for one decision
+  (now HB-0273, below: it is kept).
 
 **The leash is measured from the point of contact, and a leash pull sends the creature back (user, 2026-10-01,
 HB-0272).** Five rulings the same day, each quoted where it applies. Summons leashed to a present owner are
@@ -132,7 +133,8 @@ untouched by all of it (`summon_leash_tiles` from the owner; a leash drop heels 
   creature as `npc::chase_contact` (memory only). `world_runtime::take_target` is the one way a target is taken -
   acquisition in `decide_npc`, retaliation in `apply_health_delta(npc&)`, a summon's inheritance in
   `summons_engage` - so no path can miss it. `judge_leash` is unchanged in shape and still the one test the
-  chase-drop and acquisition share; only its anchor moved. Both halves are kept: the chase drops when the TARGET
+  chase-drop and acquisition share; only its anchor moved. (THE REST OF THIS BULLET IS SUPERSEDED by HB-0273
+  below: the target half is gone for creatures.) Both halves are kept: the chase drops when the TARGET
   stands more than `chase_distance` from the contact point (`leashed`) or the CREATURE does (`strayed`). So the
   chase lives inside a square of `chase_distance` around the contact point: the creature never leaves it, and it
   gives up on a target that does. `target beyond` was kept because without it a creature that cannot advance (a
@@ -170,10 +172,10 @@ untouched by all of it (`summon_leash_tiles` from the owner; a leash drop heels 
   striker with no tile on the creature's map - id 0, logged out, on another map - is outside: it cannot be shown
   to be in range, and the other answer would let a caster turn evaded damage into landed damage by leaving. The
   first evade per striker per return is logged; later ones are not (a field or a poison would repeat it).
-- **The two anchors can disagree.** A striker inside the spawn leash can still be farther than `chase_distance`
-  from the creature (the far side of the spawn tile). Its blow lands, it is taken as the target with the contact
-  point on the creature's tile, the next decision drops it as `leashed`, and the pull is back on. Pinned as it
-  is by `self_test_creature_targeting`, not patched.
+- **The two anchors could disagree (until HB-0273).** A striker inside the spawn leash can still be farther than
+  `chase_distance` from the creature (the far side of the spawn tile). Its blow lands and it is taken as the
+  target with the contact point on the creature's tile; the next decision used to drop it as `leashed` with the
+  pull back on. Since HB-0273 it is kept: see below.
 - **The evade on the wire.** User: "we can show an evade message above the 'attacked' entity". No size change,
   two new values: `attack_event.hit` 2 = `attack_hit_evaded` (beside `attack_hit_missed` 0 and `attack_hit_landed`
   1, `shared/net/protocol.h`), sent with damage 0 and killed 0 to the swing's usual observers; and
@@ -192,10 +194,108 @@ untouched by all of it (`summon_leash_tiles` from the owner; a leash drop heels 
   range (sight 4, chase 2, wander 6) it hops inside its wander range - 7 acquisitions, 7 drops, no pull - gets 6
   tiles from its spawn, the edge of that range, and ends 2 tiles from it: the target is by then farther than
   `chase_distance` from the creature, which the shared leash test refuses.
-- **Open, reported and not decided here**: a creature that is NOT leash-pulled still turns on any striker, and a
-  striker farther than `chase_distance` from it is dropped at the next decision - inside its wander range that is
-  no pull, so it stands and takes every such blow. Spells reach 13 tiles (62 of 64) and 35 seeded creatures chase
-  8, 10 or 12. A posted creature whose post is held by another body cannot end its pull.
+- **Open then, decided since**: a creature that is NOT leash-pulled turned on any striker, and a striker farther
+  than `chase_distance` from it was dropped at the next decision - inside its wander range that was no pull, so
+  it stood and took every such blow. Spells reach 13 tiles (62 of 64) and 35 seeded creatures chase 8, 10 or 12
+  (HB-0273, below). A posted creature whose post is held by another body could not end its pull (HB-0274, below).
+  The kiter numbers under "Measured" are HB-0272's; HB-0273 restates them.
+
+**The leash measures only the creature's own travel (user, 2026-10-01, HB-0273).** User: "Yes, the leash should
+only measure the creature's own travel". The target-beyond half of `judge_leash` is gone for creatures: a chase
+ends by the leash only when the CREATURE stands more than `chase_distance` from its point of contact (`strayed`),
+wherever its target stands. It is still one predicate for the chase-drop and for acquisition, now with a named
+mode, `leash_measure`: `creature` (every ordinary creature) and `creature_and_target` (a pet leashed to its present
+summoner, which is UNCHANGED - the user's rulings were about creatures; a pet still drops a target farther than
+`summon_leash_tiles` from its owner, as `leashed`, and heels). `world_runtime::leash_of` picks the anchor, the
+length and the mode in one place.
+- **Where the chase ends.** The step that takes it past the leash is taken, and the next 0.5 s decision drops the
+  chase there: a creature stands `chase_distance` + 1 tiles from its contact point when it breaks off, and the
+  drop line reads `strayed`. A melee creature trailing a fleeing target used to stop about `chase_distance` - 1
+  tiles out, because the target left the box first.
+- **Acquisition.** At an acquisition the creature stands on its own contact point, so the leash refuses no
+  candidate: anything in sight that passes the other filters is taken. (For a pet the anchor is the summoner, and
+  a candidate past the leash is still refused.)
+- **Struck from range.** Retaliation is unchanged - an untargeted creature turns on whoever struck it - but the
+  target is now KEPT, so it runs at a far caster for `chase_distance`, then the leash pulls it and the HB-0272
+  rules apply on the way back (a striker outside its spawn leash is evaded). Measured by `self_test_leash_reach`
+  (the `leash reach caster` lines; a calm slime on its spawn tile - sight 4, chase 8, wander 3, one tile per
+  2.1 s - struck once every 2 s for 60 simulated seconds by a caster who never moves):
+  caster 13 tiles from the spawn tile -> 19 blows land and 11 are evaded. It turns on
+  the caster at the first blow and runs at them taking every blow; the leash ends that chase after 17.6 s with the
+  slime 9 tiles from its spawn tile (its contact point), a pull. It evades everything on the way back, is inside its
+  wander range again at 30.7 s, takes the next blow and the caster with it from a contact point 3 tiles nearer, and
+  this second run reaches the tile beside the caster at 50.6 s - which is 9 tiles from that contact point, so the
+  decision that finds it there pulls it again. It ends the minute 8 tiles from its spawn tile and 5 from the caster,
+  heading back and evading: 2 takes, 2 drops, 2 pulls, 12 tiles from its spawn tile at the farthest.
+  Caster 7 tiles from the spawn tile (out of its sight, inside its chase distance) -> all 30
+  blows land and none is evaded: it turns on the caster at the first blow, stands beside them after 11.5 s, 6 tiles
+  from its spawn tile, and is still on them at the end (1 take, no drop, no pull).
+- **The two anchors no longer disagree.** A leash-pulled creature struck from inside its spawn leash by a striker
+  farther than `chase_distance` from it takes the blow, turns on the striker and KEEPS the target: it chases for
+  `chase_distance` from its new contact point and breaks off one step past it - a pull only if that tile is
+  outside its wander range. Pinned by `self_test_creature_targeting` (scene 6c).
+- **Open, reported and not decided here: a target no path reaches is held indefinitely.** With the target half
+  gone nothing ends a chase whose creature cannot advance. `self_test_leash_reach` measures it on real map data
+  (the `leash reach unreachable` line): on `arefarm`, a creature at 225,186 and a player standing
+  still at 229,186 - 4 tiles off, no path between them - for 60 simulated seconds: it takes the player on sight,
+  takes 2 steps (the last after 2.3 s) to stand 2 tiles from them, spends 2 path searches (both on the
+  unreachable-goal budget) and is still holding the target, chasing and awake, at the end - 0 drops. It walks as near as it can
+  on the searches `chase_replan_due` allows (one per tile it can still advance from; none while it and its target
+  stand still), then stands, holding the target and awake, for as long as the target is alive, on the map and
+  not concealed. A target that walks along its own side is followed along the bank until the creature is
+  `chase_distance` + 1 from its contact point, which ends it like any chase. The 1999 server gave up after 20
+  failed turns (`NpcBehavior_Attack`); no give-up rule is built.
+- **The kiter, restated** (`self_test_leash_pull`, seeded): the slime takes the retreating player
+  once, drops once and is pulled once, 9 tiles from its spawn tile (8 under HB-0272), is back in its wander range
+  30.1 s after the start (17.1 s: the chase now runs its whole distance) and ends 1 tile from its spawn. With chase
+  2 and wander 6 it hops inside its wander range - 3 acquisitions, 3 drops, 1 pull (7, 7 and none: a hop is now a
+  whole chase distance and a step, and the third ends outside the wander range) - gets 9 tiles out and ends 1 tile
+  from its spawn.
+
+**A posted creature stands beside a post another body holds (user, 2026-10-01, HB-0274).** User: "Regarding the
+entity or player occupying the guards tile, we should make them stand next to the desired tile and have it check
+every 30 seconds to try to move into it again", and, on whether that ends a leash pull: "Yes, standing beside the
+post counts as returned but should try to continue to return to the tile every 30 seconds". For any creature with
+no wander radius, `world_runtime::return_to_post` replaces `plan_wander_path` as its walk home:
+- **Post free**: it paths onto it, as before.
+- **Post held** (a player or a creature on the tile): it paths to the free, walkable, reachable tile beside the
+  post nearest to it (the eight around the post, compass order on a tie), and when that walk ends - finished or
+  blocked - it SETTLES where it stands (`npc::post_stand::beside`). Already beside its post for any reason (left
+  there by a fight, displaced), it settles at once with no step and no path search.
+- **Beside counts as back**: `leash_return_done` answers yes, so at its next decision the leash pull ends, it
+  takes targets and it evades nothing. A target taken there has that tile for its contact point; `take_target`
+  clears the stand.
+- **The retry**: every `combat.creature_post_retry_seconds` (30 s, `server-tuning.md`) it looks at the post
+  again - free: one path search and it walks onto it; still held: it stays, at no path search. Between tries it
+  runs no search at all, and a post that frees between tries is still taken only at the next try.
+- **No free tile beside the post either** (PM flag: the user did not rule on this): it walks toward the post as
+  near as it can - the path to the post less its last step, stopping where a body blocks it - and settles there,
+  which counts as back like any other settle; at each retry it moves beside the post if a tile there has freed,
+  or onto the post if that has.
+- A sleeping creature (nobody within the activation radius for the grace) is not ticked, so its retries wait
+  until it wakes. State is memory only (`npc::post`, `npc::next_post_retry_time`).
+- Log: `npc N settles at x,y beside its occupied post x,y - trying the post again every 30 s`, and
+  `npc N is back on its post x,y` when it takes it. Pinned by `self_test_posted_creature`.
+
+**Acquisition takes the nearest candidate that PASSES (user, 2026-10-01, HB-0267).** User: "yes, it should consider
+the farther valid target". `decide_npc` used to ask the tile index for the one nearest player and the one nearest
+hostile creature and filter them afterwards, so a refused nearer candidate (concealed, under arrival grace, not
+hostile, its own summoner, past a pet's leash) hid a valid farther one. The filters now run INSIDE the lookup:
+`player_is_prey` and `creature_is_prey` are the accept predicates of `tile_index::nearest`
+(`nearest_prey_player`, `nearest_prey_creature`), asked only of a candidate nearer than the best so far, so it is
+still a lookup of the few cells around the creature. Players and creatures are judged together: the nearest valid
+one of either kind is taken, a player wins a tie with a creature (the creature lookup is asked only for something
+strictly nearer than the player found), and within a kind the tie order is unchanged (the earlier session; the
+earlier creature in the map's roster). A concealed CREATURE is now refused at acquisition as the chase-drop
+already dropped it. Pinned by `self_test_acquisition_filters`; the bench compares every filtered lookup with a
+full scan under the same filters. Cost, Debug, creature AI bench: paired runs on a quiet machine, the same
+population and seed (`middleland` 377 creatures / 40 players, `icebound` 195 / 32, 300 ticks). `middleland` target
+search 51491 calls in 76.2 and 71.6 ms before, 51489 calls in 74.5, 78.7 and 78.0 ms after (about 1.4 -> 1.5
+microseconds a call); `tick_npcs` total 897 and 831 ms before, 807, 863 and 860 ms after. `icebound` 25266 calls
+in 32.3 and 32.2 ms before, 33.5, 34.3 and 33.5 ms after; `tick_npcs` 529 and 523 ms before, 517, 530 and 517 ms
+after. So the filters cost about 5% of the target search, inside the run-to-run spread on `middleland`, and
+nothing measurable on the tick. The `middleland` ending hash changed (`3ed24277f68a75b1` -> `a65e33e99080f15f`:
+chases run farther under HB-0273, 3947 -> 3954 path searches); `icebound` ends exactly as before.
 
 **Cheaper searching and pathing, same answers (user, 2026-10-01, HB-0266).** User: "Can we make the search efficient
 and the pathing to be less wasteful". Three changes, none of which moves a creature differently on reachable ground.

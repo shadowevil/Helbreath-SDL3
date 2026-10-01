@@ -13,6 +13,7 @@
                    "critical_flat_bonus":  10,
                    "corpse_linger_seconds":  1.5,
                    "creature_min_sight_range_tiles":  4,
+                   "creature_post_retry_seconds":  30.0,
                    "max_hp":  {
                                   "vit":  3.0,
                                   "str":  1.8,

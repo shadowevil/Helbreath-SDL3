@@ -3,6 +3,7 @@
 #include "renderer.h"
 
 #include "shared/game/map_file.h"
+#include "shared/util/claude_testing.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -36,16 +37,16 @@ namespace hb::client
 		bool load(renderer& target, minimap_cache& cache, std::string_view prefix,
 		          const hb::shared::game::map_data& map);
 
-		// draws the corner widget for the player's tile: the marker frame rotated clockwise to the facing, or a
-		// fallback dot without one. No-op while empty.
-		void draw(renderer& target, const rect& widget_rect, int player_tile_x, int player_tile_y,
+		// draws the corner widget for the player's FRACTIONAL tile (its glide position, so the map scrolls with the
+		// slide): the marker frame rotated clockwise to the facing, or a fallback dot. No-op while empty.
+		void draw(renderer& target, const rect& widget_rect, double player_tile_x, double player_tile_y,
 		          sprite* marker = nullptr, double marker_angle_degrees = 0.0, std::size_t marker_frame = 0);
 
 		// the big map's view: the tile window into dest_rect from the coarsest LOD that covers the scale (clipped,
 		// letterboxed past a small map), marker at the player tile. A live LOD transform, never a re-bake.
 		void draw_view(renderer& target, const rect& dest_rect, double view_left_tile, double view_top_tile,
-		               double view_tiles_w, double view_tiles_h, sprite* marker, int player_tile_x,
-		               int player_tile_y, double marker_angle_degrees, std::size_t marker_frame);
+		               double view_tiles_w, double view_tiles_h, sprite* marker, double player_tile_x,
+		               double player_tile_y, double marker_angle_degrees, std::size_t marker_frame);
 		// px per tile of the sharpest level (0 when empty); the big map caps its zoom here so it never upsamples
 		[[nodiscard]] double finest_px_per_tile() const;
 
@@ -61,7 +62,32 @@ namespace hb::client
 		[[nodiscard]] int map_tiles_w() const { return m_map != nullptr ? m_map->width : 0; }
 		[[nodiscard]] int map_tiles_h() const { return m_map != nullptr ? m_map->height : 0; }
 
+#ifdef DEF_CLAUDE_TESTING
+		// The corner widget's last drawn view, unrounded, for the agent probe: proof the scroll is continuous.
+		struct view_probe
+		{
+			double origin_tile_x = 0.0; // the view's left/top edge, in fractional tiles
+			double origin_tile_y = 0.0;
+			double origin_px_x = 0.0;   // the same edge in the drawn level's pixels, before the whole-pixel split
+			double origin_px_y = 0.0;
+			double player_tile_x = 0.0; // the fractional tile the draw was fed
+			double player_tile_y = 0.0;
+			int level = 0;              // the pyramid level drawn
+		};
+		[[nodiscard]] const view_probe& corner_view_probe() const { return m_corner_view_probe; }
+#endif
+
 	private:
+		// A level-pixel span split for a sub-pixel blit: the whole source pixels that cover it, and the lead-in
+		// the destination is pulled back by so the fractional origin lands on the span's start.
+		struct covering_span
+		{
+			int first = 0;
+			int count = 0;
+			double lead_in = 0.0; // start - first, in [0,1) level px
+		};
+		[[nodiscard]] static covering_span cover_span(double start, double length, int level_extent);
+
 		// the pyramid level for a zoom mode: 0 is the finest, the last the whole map at widget size
 		[[nodiscard]] std::size_t level_for(minimap_zoom mode) const;
 		[[nodiscard]] std::size_t level_count() const;
@@ -78,6 +104,9 @@ namespace hb::client
 		// the corner widget's finest level; the big map's full-view level 0 sits below it
 		std::size_t m_widget_base = 0;
 		minimap_zoom m_view_mode = minimap_zoom::mid;
+#ifdef DEF_CLAUDE_TESTING
+		view_probe m_corner_view_probe;
+#endif
 	};
 
 } // namespace hb::client

@@ -75,6 +75,20 @@ radius means nothing for it. `worldserver.json` key `combat.creature_min_sight_r
 "no floor"; a negative value keeps the seeded 4 with a warning. It is read at boot (the combat block is not
 reloaded live).
 
+### combat_config::creature_post_retry_seconds = 30 - user, 2026-10-01 (`src/server/combat_config.h`, HB-0274)
+
+User: "we should make them stand next to the desired tile and have it check every 30 seconds to try to move into it
+again". THE SECONDS BETWEEN THE TRIES A POSTED CREATURE MAKES AT A POST ANOTHER BODY HOLDS. A creature with no wander
+radius (a guard, a keeper, a dummy) whose post is occupied stands beside it - which counts as back, so a leash pull
+ends there - and looks at the post again this often: free, it walks onto it on one path search; still held, it
+stays and searches for nothing. Between tries it runs no path search at all, which is the point of the wait: before
+HB-0274 a guard beside a held post planned the same blocked path every step delay. A post that frees between two
+tries is taken at the next one, so the worst case is this many seconds of a guard standing one tile off a free
+post. `worldserver.json` key `combat.creature_post_retry_seconds` (a number, fractions allowed); zero or a negative
+value keeps the seeded 30 with a warning, since zero would be a search on every beat. Read at boot (the combat block
+is not reloaded live). A sleeping creature is not ticked, so its tries wait until a player wakes it. Behaviour:
+`decisions/creatures-and-npcs/creature-movement-fixes.md` (HB-0274).
+
 ### world_runtime::unreachable_goal_node_budget = 2000 - measured, 2026-10-01 (`src/server/world_runtime.h`, HB-0266)
 
 THE NODES A CREATURE'S PATH SEARCH MAY EXPAND TOWARD A GOAL ITS MAP'S REGIONS SAY CANNOT BE REACHED. Such a search

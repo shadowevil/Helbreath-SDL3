@@ -31,6 +31,9 @@
 - `npc::attack_delay_ms` comment said "minimum time between strikes"; it is the longest rest (HB-0258).
 - HB-0253: an `hb_world` content edit reached clients within 60 s while the world server computed with its boot copy until restart; the server now reloads first and pushes after.
 - `creature_service::load` did not clear its multi-spawn member pools, so a second load would have appended to them.
+- A creature struck from beyond its chase distance no longer drops the attacker at the next decision and stands taking every blow (HB-0273).
+- A posted creature whose post is occupied no longer stays leash-pulled forever or re-plans the same blocked path every step delay (HB-0274).
+- A concealed, arriving or non-hostile nearer candidate no longer hides a valid farther one; a concealed creature is refused at acquisition instead of taken and dropped (HB-0267).
 
 **Added**
 - `creature_activity` (`src/server/creature_activity.*`): awake, corpse and summon id lists, a per-map roster and awake-since-last-save set keyed by integer map id, and the save cycle scheduler.
@@ -59,6 +62,8 @@
 - `creatures.chase_distance` -1 (`creature_template::chase_unlimited`) means no leash: `judge_leash` never reports the target beyond it or the creature strayed, at the chase-drop and at acquisition (HB-0271).
 - A leash-pulled creature evades harm from a striker farther than `chase_distance` from its own spawn tile (`within_spawn_leash`, `strike_evaded`) on melee, casts, fields and status ticks; struck from inside it, it takes the blow and retaliates from a fresh contact point (HB-0272).
 - Wire: `attack_event.hit` 2 = `attack_hit_evaded` (with named 0/1 constants) and `spell_hit_result::evaded` = 3; no packet size change (HB-0272).
+- `npc::post_stand` and a timed retry of a held post, `combat.creature_post_retry_seconds` (default 30), with settle and back-on-post debug lines (HB-0274).
+- Self-tests `self_test_leash_reach`, `self_test_acquisition_filters` and `self_test_posted_creature`; a debug line when a creature turns on its attacker.
 
 **Changed**
 - Activation radius is `aoi_radius_tiles` x 150% = 30 tiles (was `aoi_radius_tiles + 4`).
@@ -91,6 +96,9 @@
 - The creature chase leash is measured from the point of contact (`npc::chase_contact`, its tile when it took the target) instead of the spawn tile; `world_runtime::take_target` is the single path that sets a creature's target (HB-0272).
 - A chase dropped by the leash outside the wander range sets `npc::leash_pulled`: no acquisition until back within `wander_radius` of the spawn tile, or on it when wander is off (HB-0272).
 - Every chase drop logs one debug line with its reason, tile, anchor and leash, replacing the concealment-only line.
+- `judge_leash` measures only the creature's own distance from its point of contact (`leash_measure::creature`), so a chase ends at `chase_distance` + 1 tiles, logged `strayed`; a pet leashed to its summoner keeps the target half (HB-0273).
+- Acquisition takes the nearest candidate that passes every filter (`player_is_prey` / `creature_is_prey` inside `tile_index::nearest`), players and creatures together, a player winning a tie; about 5% on the target search in the Debug bench (HB-0267).
+- A posted creature's walk home is `return_to_post`; beside a held post counts as returned in `leash_return_done` (HB-0274).
 
 **Removed**
 - The per-tick `nearest_player` dormancy scan over every creature.
@@ -101,12 +109,14 @@
 - `mysql_persistence_backend::execute_overwrite`.
 - The anonymous namespaces in `entity.cpp`, `connection.cpp` and `map_repository.cpp`.
 - `npc::ai_state::returning` and `summon_chase_leashed` (HB-0265).
+- `nearest_player` / `nearest_hostile_npc` and their unfiltered scan twins, replaced by the filtered prey lookups (HB-0267).
 
 ### Client
 
 **Added**
 - An evaded blow floats a localized "Evade" word (`spell.hit.evaded` in `general.hba: data/lang.json`) over the struck entity for melee and spells, shown to every observer, at most one live per target (`mark_evaded`, `spawn_evade_word`) (HB-0272).
 - Agent journal: `visual.damage` gains `evade_word` (`target`, `source`, `shown`) and `attack_event` gains an `evaded` field.
+- `hb_probe` reports `minimap_view` (`origin_tile`, `origin_px`, `player_tile`, `level`) from the corner minimap's last draw, under `DEF_CLAUDE_TESTING` (HB-0276).
 
 **Changed**
 - Ten client files include `shared/game/tile_geometry.h` instead of `tile_registry.h` / `object_registry.h`, with the standard headers those had supplied by accident now included directly (HB-0109).
@@ -121,6 +131,8 @@
 - `emoji_table` and `catalog_store` are declared in their headers; `emoji_store` uses `lang::string_hash` instead of its own copy.
 - `spell_player::spawn_shot` marks `shot_index` `[[maybe_unused]]` (read only by the testing journal), clearing Release warning C4100 (HB-0175).
 - Melee impact and pain sounds and the flinch play only for `attack_hit_landed`, so an evaded swing sounds like a miss.
+- Minimap and big map take the player's fractional glide position (`entity_render_center` at the camera's interpolated instant, fed from `render()`) instead of the integer tile; `minimap::draw` keeps a fractional view origin and blits the covering source span at a float destination clipped to the widget (HB-0276).
+- `damage_number_style` gives every spell-word label (Evade, Immune, Resisted) the small readout style, regular face at `damage_number_low_scale`; colour unchanged (HB-0277).
 
 **Removed**
 - `shop_dialog::preview_confirm`, `preview_repair_item`, `set_force_sell_cue` and `m_force_sell_cue`: testing hooks with no caller (HB-0112).

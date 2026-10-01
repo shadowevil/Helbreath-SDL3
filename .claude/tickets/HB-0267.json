@@ -1,7 +1,7 @@
 {
   "id": "HB-0267",
   "summary": "Creature acquisition is nearest-then-filter: a refused nearer candidate hides a valid farther one",
-  "status": "in_progress",
+  "status": "in_review",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "server",
   "created": "2026-10-01T17:34:32Z",
-  "updated": "2026-10-01T19:51:03Z",
+  "updated": "2026-10-01T21:36:34Z",
   "links": {
     "commits": [],
     "files": [
@@ -22,5 +22,5 @@
       "HB-0264"
     ]
   },
-  "body": "Found during HB-0265 / HB-0266 (server agent, 2026-10-01). Measured in code, not in play.\n\ndecide_npc asks nearest_player / nearest_hostile_npc for the ONE nearest candidate inside the aggro radius and then filters it (relationship, concealment, arrival grace, and since HB-0265 the shared leash test judge_leash). If that nearest candidate is refused, the creature acquires nothing this decision, even when a farther candidate inside the radius would pass every filter.\n\nExample: a hidden or freshly arrived player standing 1 tile from a hostile creature shields a visible player standing 3 tiles away; a player just past the creature's leash but nearest shields one inside it.\n\nFix shape: pass the filters into the lookup. tile_index::nearest already takes an accept predicate (src/server/tile_index.h), so the filters can move into it without a second scan; tie order must stay the accept sequence / roster order.\n\nBehaviour change, so it needs a user decision before it is built.\n\nUser 2026-10-01: \"yes, it should consider the farther valid target\". Ruling: acquisition picks the nearest candidate that passes every filter (hostile, not concealed, not under arrival grace, not own summoner, leash), not the nearest candidate that is then filtered. Dispatch with HB-0273 and HB-0274.\n"
+  "body": "Found during HB-0265 / HB-0266 (server agent, 2026-10-01). Measured in code, not in play.\n\ndecide_npc asks nearest_player / nearest_hostile_npc for the ONE nearest candidate inside the aggro radius and then filters it (relationship, concealment, arrival grace, and since HB-0265 the shared leash test judge_leash). If that nearest candidate is refused, the creature acquires nothing this decision, even when a farther candidate inside the radius would pass every filter.\n\nExample: a hidden or freshly arrived player standing 1 tile from a hostile creature shields a visible player standing 3 tiles away; a player just past the creature's leash but nearest shields one inside it.\n\nFix shape: pass the filters into the lookup. tile_index::nearest already takes an accept predicate (src/server/tile_index.h), so the filters can move into it without a second scan; tie order must stay the accept sequence / roster order.\n\nBehaviour change, so it needs a user decision before it is built.\n\nUser 2026-10-01: \"yes, it should consider the farther valid target\". Ruling: acquisition picks the nearest candidate that passes every filter (hostile, not concealed, not under arrival grace, not own summoner, leash), not the nearest candidate that is then filtered. Dispatch with HB-0273 and HB-0274.\n\nServer agent 2026-10-01: built, Release + Debug clean, self-test 1211 ok / 0 FAIL, boot verify pass. See the dev-changelog bullets and creature-movement-fixes.md. Awaiting the PM build, restart and tester.\n\nPM 2026-10-01: Release + Debug clean, four verify scripts pass. Live tester run 15:57-16:31: HB-0273 VERIFIED - 13 slime/anchor pairs all dropped \"strayed\" with the slime 9 tiles from its anchor; far caster: 3 of 22 magic_missile casts landed from beyond sight, 2 slimes followed through to a strayed drop 9 tiles from contact with no premature drop. HB-0276 VERIFIED on numbers - minimap_view origin_tile / player_tile fractional while walking at all three zoom levels, west clamp engages and releases with no jump, big-map marker moves sub-tile; the look is the user s to judge; east clamp ends at 169.0 on a 170-wide map (unexplained, not called a fault). HB-0277 PARTLY - Evade produced twice (journal + server), no capture of its on-screen size; Resisted / Immune not produced. HB-0267 and HB-0274 UNVERIFIED live (self-tests only; no way to stage two candidates or displace a guard). Max tick 37.46 ms at 16:27:53 with a foreign MSBuild started 16:26:49.\n"
 }

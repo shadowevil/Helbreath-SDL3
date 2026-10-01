@@ -18,5 +18,10 @@
 - A creature chases only so far from where it first noticed you, then gives up and heads back to its own area, ignoring everyone until it gets there.
 - A creature heading back shrugs off attacks from far away, showing "Evade" above it; attack it from close to its home and it turns and fights.
 - The server finds nearby targets and plans creature routes with far less work, so crowded maps cost less.
+- A creature attacked from far away now comes after its attacker instead of standing there taking hits.
+- A creature picks the closest target it is actually allowed to attack, rather than giving up when the closest one is off limits.
+- A guard whose post is taken waits beside it and steps back onto it once it is free.
+- The minimap scrolls smoothly as you walk instead of jumping a tile at a time.
+- The "Evade", "Immune" and "Resisted" words over a target are drawn in the smaller text.
 
 Summary: Creatures behave more naturally around players, arriving players are safe while their map loads, and the server spends much less effort on creatures nobody is near. (2026-10-01)
