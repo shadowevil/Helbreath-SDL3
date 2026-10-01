@@ -4,9 +4,11 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -17,12 +19,12 @@
 namespace schemata
 {
 	class Model;
+	class RowView;
 }
 
 namespace schemata::driver
 {
-	class CachedStatement;
-	class Statement;
+	class Connection;
 }
 
 namespace hb::shared::db
@@ -38,9 +40,21 @@ namespace hb::shared::db
 	using fields = std::map<std::string, value>;
 	using row = std::map<std::string, value>;
 
-	// A simple AND-combined equality condition set: where{{"name", name}, {"realm", 1}}.
-	// (Richer comparisons arrive when a system needs them.)
+	// A simple AND-combined equality condition set: where{{"name", name}, {"realm", 1}}. A NULL value matches no row
+	// (SQL's `= NULL`). (Richer comparisons arrive when a system needs them.)
 	using where = std::map<std::string, value>;
+
+	// One row of a multi-row write: its values in the call's column order.
+	using value_row = std::vector<value>;
+
+	// What an upsert does to a row its key already holds.
+	enum class existing_row
+	{
+		// Every column written that is not a key column takes the new value.
+		overwrite,
+		// The stored row stays as it is: an insert that is safe to replay.
+		keep,
+	};
 
 	// A table, column or schema name as MySQL SQL text: the one quoting of an identifier the facade and hb_schema share.
 	[[nodiscard]] std::string quote_name(std::string_view name);
@@ -241,6 +255,34 @@ namespace hb::shared::db
 		std::size_t m_row_count = 0;
 	};
 
+	// ONE ROW WHILE IT IS BEING READ (database::for_each_row): the statement's current row, nothing copied. Tolerant, as
+	// the driver reads: a NULL is 0 or empty (ask is_null). Valid only until the visitor returns.
+	class live_row
+	{
+	public:
+		explicit live_row(const schemata::RowView& row)
+			: m_row(row)
+		{
+		}
+
+		[[nodiscard]] std::size_t width() const;
+		// The position of `name`, compared without regard to ASCII case; resolve it once, not per row.
+		[[nodiscard]] std::optional<column_index> find_column(std::string_view name) const;
+
+		[[nodiscard]] bool is_null(column_index column) const;
+		[[nodiscard]] std::int64_t int64(column_index column) const;
+		[[nodiscard]] double real(column_index column) const;
+		// Views of the row as the driver holds it: copy what must outlive the visitor's return.
+		[[nodiscard]] std::string_view text(column_index column) const;
+		[[nodiscard]] std::span<const std::uint8_t> blob(column_index column) const;
+
+	private:
+		const schemata::RowView& m_row;
+	};
+
+	// Called with each row of a for_each_row read, in order; false stops the read after that row.
+	using row_visitor = std::function<bool(const live_row&)>;
+
 	// WHY A CALL FAILED (db_off_tick C5), for a caller with a retry policy - the persistence worker. Additive:
 	// every call still returns -1 / empty / false exactly as before, and this says which failure it was.
 	enum class failure_kind
@@ -309,10 +351,37 @@ namespace hb::shared::db
 		// Rows deleted, or -1 on failure.
 		std::int64_t remove(const std::string& table, const where& condition);
 
-		// The read, as one row_set ordered by the model table's primary key. An empty columns list selects *: resolve
-		// each column by name once. Empty on none or on failure (the log says which).
+		// MULTI-ROW WRITES (db_off_tick C3/C4): as few statements as the rows fit in, all of them or none - in a
+		// transaction of the call's own, or under a savepoint inside an open guard. Rows are consumed (move them in).
+		// Generated keys are not read back: rows carry their own.
+
+		// Every row inserted, its values in `columns` order. Rows inserted, or -1 on failure.
+		std::int64_t insert_many(const std::string& table, const std::vector<std::string>& columns,
+		                         std::vector<value_row> rows);
+
+		// Every row inserted, or - where its key already holds a row - overwritten or kept. `key_columns` empty is the
+		// primary key, else the columns of one unique index. >= 0 is success (MySQL's own count, not a row count:
+		// 1 a row inserted or left alone, 2 a row overwritten), -1 failure.
+		std::int64_t upsert_many(const std::string& table, const std::vector<std::string>& columns,
+		                         std::vector<value_row> rows, existing_row existing = existing_row::overwrite,
+		                         const std::vector<std::string>& key_columns = {});
+
+		// upsert_many for one row given as fields. Four wire commands a call on Schemata rc.14 (measured, HB-0222):
+		// batch rows through upsert_many where there is more than one.
+		std::int64_t upsert(const std::string& table, const fields& values,
+		                    existing_row existing = existing_row::overwrite,
+		                    const std::vector<std::string>& key_columns = {});
+
+		// The read, as one row_set ordered by the model table's primary key. An empty columns list is every column of
+		// the model's table, in the model's order: resolve each by name once. Empty on none or on failure (the log
+		// says which).
 		[[nodiscard]] row_set select_rows(const std::string& table, const std::vector<std::string>& columns,
 		                                  const where& condition, int limit = 0);
+
+		// The same read handed to `visit` a row at a time, text and blobs as views (no copy). Rows visited, or -1 on
+		// failure - an exception out of `visit` included.
+		std::int64_t for_each_row(const std::string& table, const std::vector<std::string>& columns,
+		                          const where& condition, const row_visitor& visit, int limit = 0);
 
 		[[nodiscard]] std::int64_t count(const std::string& table, const where& condition);
 
@@ -358,24 +427,24 @@ namespace hb::shared::db
 		};
 
 	private:
-		// `<schema>`.`<table>`, quoted for MySQL.
-		[[nodiscard]] std::string qualified(const std::string& table) const;
+		// What every counting call answers when it failed.
+		static constexpr std::int64_t failed_call = -1;
 
-		// A statement for `sql` from the live connection's statement cache (one Prepare per SQL text, then
-		// only Executes), or an empty one after logging why not. Given back to the cache when it goes.
-		[[nodiscard]] schemata::driver::CachedStatement prepare(const std::string& sql);
+		// A multi-row write is cut into statements of this many rows: a statement of that size is prepared once and
+		// kept, where one statement of every row is prepared and closed per call (4,684 rows: ~50 vs ~100 ms, Release).
+		static constexpr std::size_t bulk_rows_per_statement = 500;
 
-		// Binds every field of the maps to `statement`, in order; false after logging and recording the
-		// failure (invalid: nothing was sent). Defined in database.cpp, its only user.
-		template <class... maps>
-		[[nodiscard]] bool bind(schemata::driver::Statement& statement, const std::string& table,
-		                        const maps&... values);
+		// Every call's frame: the owning-thread check, the live connection, then `call(live)`; `failed` after logging
+		// "<action> <subject> failed" and recording why. Defined in database.cpp, its only user.
+		template <class result, class work>
+		[[nodiscard]] result attempt(std::string_view action, std::string_view subject, bool writing, result failed,
+		                             const work& call);
 
-		// select_rows' SELECT prepared and bound, and each result column's name and model type, resolved once
-		// per call. Defined in database.cpp (it holds schemata types).
-		struct prepared_read;
-		[[nodiscard]] prepared_read prepare_read(const std::string& table, const std::vector<std::string>& columns,
-		                                         const where& condition, int limit);
+		// The two reads' one statement: `condition`'s rows of `columns`, key-ordered, each handed to `visit`. Rows read.
+		template <class visitor>
+		std::int64_t read(schemata::driver::Connection& live, const std::string& table,
+		                  const std::vector<std::string>& columns, const where& condition, int limit,
+		                  const visitor& visit);
 
 		connection& m_owner;
 		schema_kind m_kind = schema_kind::world;

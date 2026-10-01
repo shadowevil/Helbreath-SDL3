@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -33,6 +34,9 @@ namespace hb::server
 		[[nodiscard]] virtual bool begin() = 0;
 		// On a replay an insert whose key already holds a row counts as landed.
 		[[nodiscard]] virtual bool execute(const write_op& op, bool replay) = 0;
+		// A run of one kind and one shape (bulk_run_length) as ONE multi-row write: every statement lands or none,
+		// and a refusal leaves the transaction usable, for the worker to execute them one at a time.
+		[[nodiscard]] virtual bool execute_run(std::span<const write_op> run, bool replay) = 0;
 		[[nodiscard]] virtual bool commit() = 0;
 		virtual void rollback() = 0;
 		[[nodiscard]] virtual hb::shared::db::failure last_failure() const = 0;
@@ -53,6 +57,7 @@ namespace hb::server
 		void close() override;
 		[[nodiscard]] bool begin() override;
 		[[nodiscard]] bool execute(const write_op& op, bool replay) override;
+		[[nodiscard]] bool execute_run(std::span<const write_op> run, bool replay) override;
 		[[nodiscard]] bool commit() override;
 		void rollback() override;
 		[[nodiscard]] hb::shared::db::failure last_failure() const override;
@@ -63,6 +68,8 @@ namespace hb::server
 		static constexpr int duplicate_key_error = 1062;
 
 		[[nodiscard]] bool execute_insert(hb::shared::db::database& view, const write_op& op, bool replay);
+		// A lone overwrite: an update of the columns outside its key. Refused when it names no key.
+		[[nodiscard]] bool execute_overwrite(hb::shared::db::database& view, const write_op& op);
 
 		hb::shared::db::database_config m_config;
 		std::string m_name;
@@ -99,6 +106,9 @@ namespace hb::server
 		void close() override;
 		[[nodiscard]] bool begin() override;
 		[[nodiscard]] bool execute(const write_op& op, bool replay) override;
+		// All or nothing, as MySQL: a refused run is undone and uncounted, so the script's Nth statement is met
+		// again when the worker presents the run one statement at a time.
+		[[nodiscard]] bool execute_run(std::span<const write_op> run, bool replay) override;
 		[[nodiscard]] bool commit() override;
 		void rollback() override;
 		[[nodiscard]] hb::shared::db::failure last_failure() const override;
@@ -116,6 +126,15 @@ namespace hb::server
 		[[nodiscard]] std::size_t replayed_executes() const
 		{
 			return m_replayed_executes;
+		}
+		// Multi-row writes that were taken whole, and the statements they carried.
+		[[nodiscard]] std::size_t runs() const
+		{
+			return m_runs;
+		}
+		[[nodiscard]] std::size_t run_statements() const
+		{
+			return m_run_statements;
 		}
 		// What committed, as rows a character load reads - on the worker thread, as a real read job would.
 		[[nodiscard]] scripted_row_store& store()
@@ -137,6 +156,8 @@ namespace hb::server
 		std::size_t m_commit_calls = 0;
 		std::size_t m_commits = 0;
 		std::size_t m_replayed_executes = 0;
+		std::size_t m_runs = 0;
+		std::size_t m_run_statements = 0;
 		std::vector<std::string> m_pending;
 		std::vector<std::string> m_landed;
 		// The open transaction's statements, applied to the store when it commits.

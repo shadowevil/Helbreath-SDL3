@@ -41,6 +41,16 @@ namespace hb::shared::schema
 	// Both probe threads hold their first row before either reaches for the other's.
 	inline constexpr std::ptrdiff_t deadlock_parties = 2;
 
+	// self_test_facade's throwaway rows, never committed: a map under a generated key, and composite-key text rows
+	// under a locale no seed uses.
+	inline constexpr std::string_view facade_key_table = "maps";
+	inline constexpr std::string_view facade_probe_map = "hb_selftest_facade";
+	inline constexpr std::string_view facade_text_table = "localization";
+	inline constexpr std::string_view facade_probe_locale = "zz_selftest";
+	inline constexpr std::string_view facade_probe_key = "selftest.facade.";
+	// How many rows the limited and the stopped read take.
+	inline constexpr int facade_probe_limit = 2;
+
 	// What one side of the deadlock probe saw: whether it held its first row, and how its second update ended.
 	struct deadlock_side
 	{
@@ -106,6 +116,10 @@ namespace hb::shared::schema
 	// goes, a nested guard is refused, and an InnoDB deadlock victim is classified retryable. `shared` has world attached;
 	// reads the stamp table and cross-locks two seeded maps rows (rolled back, never changed).
 	[[nodiscard]] bool self_test_failed_begin(hb::shared::db::connection& shared);
+
+	// The facade's calls by name against a live server (HB-0219..0222): single-row and multi-row writes, upserts and
+	// both reads. `shared` has world attached; every row is written under a guard that is never committed.
+	[[nodiscard]] bool self_test_facade(hb::shared::db::connection& shared);
 #endif
 
 } // namespace hb::shared::schema

@@ -5055,7 +5055,7 @@ namespace hb::server
 			{
 				m_persistence.enqueue(single_statement_unit(
 					unit_creature_reap, write_op{write_kind::remove, hb::shared::db::schema_kind::gamedata,
-					                             "spawned_creatures", {}, {{"guid", static_cast<std::int64_t>(id)}}}));
+					                             std::string(spawned_creatures_table), {}, {{"guid", static_cast<std::int64_t>(id)}}}));
 			}
 			it = m_npcs.erase(it);
 		}
@@ -10713,7 +10713,7 @@ namespace hb::server
 		// a corpse is reaped with its row, and the guid allocator is bumped past every stored id.
 		std::unordered_map<int, int> alive_per_spawn; // spawn_id -> count currently alive
 		std::size_t resumed = 0;
-		const hb::shared::db::row_set creature_rows = gamedata.select_rows("spawned_creatures", {}, {});
+		const hb::shared::db::row_set creature_rows = gamedata.select_rows(std::string(spawned_creatures_table), {}, {});
 		const hb::shared::db::column_index guid_at = creature_rows.column("guid");
 		const hb::shared::db::column_index spawn_id_at = creature_rows.column("spawn_id");
 		const hb::shared::db::column_index creature_id_at = creature_rows.column("creature_id");
@@ -11032,25 +11032,36 @@ namespace hb::server
 		                           .current_mp = instance.current_mp};
 	}
 
+	const row_shape& world_runtime::creature_row_shape()
+	{
+		static const row_shape shape{hb::shared::db::schema_kind::gamedata,
+		                             std::string(spawned_creatures_table),
+		                             {"guid", "spawn_id", "creature_id", "x", "y", "direction", "max_hp", "current_hp",
+		                              "max_mp", "current_mp", "defense"},
+		                             {"guid"}};
+		return shape;
+	}
+
+	hb::shared::db::value_row world_runtime::creature_row(const npc& instance, const creature_save_image& image)
+	{
+		// In creature_row_shape's column order.
+		return {static_cast<std::int64_t>(instance.entity.id()),
+		        static_cast<std::int64_t>(instance.spawn_id),
+		        static_cast<std::int64_t>(instance.creature_id),
+		        static_cast<std::int64_t>(image.x),
+		        static_cast<std::int64_t>(image.y),
+		        static_cast<std::int64_t>(image.direction),
+		        static_cast<std::int64_t>(instance.max_hp),
+		        static_cast<std::int64_t>(image.current_hp),
+		        static_cast<std::int64_t>(instance.max_mp),
+		        static_cast<std::int64_t>(image.current_mp),
+		        static_cast<std::int64_t>(instance.defense)};
+	}
+
 	write_op world_runtime::take_creature_insert(npc& instance)
 	{
 		instance.saved = save_image_of(instance);
-		const auto guid = static_cast<std::int64_t>(instance.entity.id());
-		return write_op{write_kind::insert,
-		                hb::shared::db::schema_kind::gamedata,
-		                "spawned_creatures",
-		                {{"guid", guid},
-		                 {"spawn_id", static_cast<std::int64_t>(instance.spawn_id)},
-		                 {"creature_id", static_cast<std::int64_t>(instance.creature_id)},
-		                 {"x", static_cast<std::int64_t>(instance.saved.x)},
-		                 {"y", static_cast<std::int64_t>(instance.saved.y)},
-		                 {"direction", static_cast<std::int64_t>(instance.saved.direction)},
-		                 {"max_hp", static_cast<std::int64_t>(instance.max_hp)},
-		                 {"current_hp", static_cast<std::int64_t>(instance.saved.current_hp)},
-		                 {"max_mp", static_cast<std::int64_t>(instance.max_mp)},
-		                 {"current_mp", static_cast<std::int64_t>(instance.saved.current_mp)},
-		                 {"defense", static_cast<std::int64_t>(instance.defense)}},
-		                {{"guid", guid}}};
+		return shaped_row(write_kind::insert, creature_row_shape(), creature_row(instance, instance.saved));
 	}
 
 	std::size_t world_runtime::save_all_creatures()
@@ -11066,20 +11077,16 @@ namespace hb::server
 				continue; // a corpse is about to be reaped (its row removed); a summon has no row
 			}
 			const creature_save_image now = save_image_of(instance);
-			if (now == instance.saved)
+			bool unmoved = now == instance.saved;
+#ifdef DEF_CLAUDE_TESTING
+			unmoved = unmoved && !m_resave_every_creature;
+#endif
+			if (unmoved)
 			{
 				continue;
 			}
 			instance.saved = now;
-			moved.ops.push_back(write_op{write_kind::update,
-			                             hb::shared::db::schema_kind::gamedata,
-			                             "spawned_creatures",
-			                             {{"x", static_cast<std::int64_t>(now.x)},
-			                              {"y", static_cast<std::int64_t>(now.y)},
-			                              {"direction", static_cast<std::int64_t>(now.direction)},
-			                              {"current_hp", static_cast<std::int64_t>(now.current_hp)},
-			                              {"current_mp", static_cast<std::int64_t>(now.current_mp)}},
-			                             {{"guid", static_cast<std::int64_t>(instance.entity.id())}}});
+			moved.ops.push_back(shaped_row(write_kind::overwrite, creature_row_shape(), creature_row(instance, now)));
 		}
 		const std::size_t queued = moved.ops.size();
 		if (queued != 0)

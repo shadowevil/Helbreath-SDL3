@@ -304,7 +304,7 @@
 --
 -- HOW TO RUN IT (PowerShell, from the repo root; the servers may stay up):
 --   . .\src\tools\scripts\db_schemas.ps1
---   Invoke-HbMysql -Schema hb_player -InputFile stage\server\db\dev\player_multi_client_sync_fixture.sql
+--   Invoke-HbMysql -AllowWrite -Schema hb_player -InputFile stage\server\db\dev\player_multi_client_sync_fixture.sql
 -- The file is its own transaction (START TRANSACTION ... COMMIT): a character and its position row
 -- land together, the same rule accounts.cpp follows. Invoke-HbMysql takes the credentials from
 -- bin/server/worldserver.json and throws with mysql.exe's error text, which names the refusing CHECK.

@@ -217,7 +217,7 @@ Every FK column is already the leftmost column of an index (standard 3), or gain
 | rule | new home |
 |---|---|
 | `npc_offerings`: the key that matches `kind` is set | CHECKs `ck_npc_offerings_talk_node_on_talk: kind <> 1 OR talk_node_id IS NOT NULL` (and the same for shop/2, spell_shop/5). The FKs are NO ACTION, so ER 3823 does not apply |
-| `status_effects.display_id` is NULL, never '' | CHECK `display_id IS NULL OR display_id <> ''` |
+| `status_effects.display_id` is NULL, never '' | CHECK `display_id IS NULL OR display_id <> ''`. Landed as `display_id <> ''` on the nullable column (HB-0230, 2026-09-30) - the same rule, since a CHECK passes a NULL |
 | `items.effect_id` is 0 or an `item_effects` row | cannot be a CHECK (it spans rows) and 0 is a real state (sql.md). Moves to `item_service::load` as a refusal-to-load warning, the same place a missing definition is already caught |
 
 ## 3. What gets deleted once the keys are real

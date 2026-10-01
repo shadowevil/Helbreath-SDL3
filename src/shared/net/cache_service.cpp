@@ -33,10 +33,27 @@ namespace hb::shared::net
 		using hb::shared::db::cell_int;
 		using hb::shared::db::cell_real;
 		using hb::shared::db::cell_text;
+		using hb::shared::db::live_row;
 		using hb::shared::db::row_set;
 		using row_view = hb::shared::db::row_set::row_view;
 		using outcome_column = spell_outcome_columns;
 		using status_column = status_effect_columns;
+
+		// THE TOLERANT READERS OVER A ROW STILL BEING READ (cell_readers.h has the row_set ones): no column or a NULL
+		// reads as zero or empty, and the text is a view of the driver's row - copy what outlives the visit.
+		[[nodiscard]] std::int64_t cell_int(const live_row& record, std::optional<hb::shared::db::column_index> column)
+		{
+			if (!column)
+			{
+				return 0;
+			}
+			return record.int64(*column);
+		}
+
+		[[nodiscard]] std::string_view cell_text(const live_row& record, hb::shared::db::column_index column)
+		{
+			return record.text(column);
+		}
 
 		// resource ids from first_localized_cache_resource on are the per-locale localization slices (protocol.h)
 		[[nodiscard]] constexpr bool is_localized(cache_resource resource)
@@ -72,23 +89,22 @@ namespace hb::shared::net
 		                                                          const std::string& locale, std::size_t& rows_read)
 		{
 			localization_by_namespace grouped;
-			const row_set records =
-				world.select("localization", column_list(localization_columns::names), {{"locale", locale}});
-			rows_read += records.size();
-			for (const row_view record : records)
+			world.for_each("localization", column_list(localization_columns::names), {{"locale", locale}},
+			               [&grouped, &rows_read](const live_row& record)
 			{
-				std::string key = cell_text(record, localization_columns::key);
+				++rows_read;
+				const std::string_view key = cell_text(record, localization_columns::key);
 				const std::size_t separator = key.find('.');
-				if (separator == std::string::npos || separator == 0)
+				if (separator == std::string_view::npos || separator == 0)
 				{
-					continue; // no namespace, so no resource serves it
+					return true; // no namespace, so no resource serves it
 				}
-				std::string name_space = key.substr(0, separator);
 				localization_row row;
-				row.key = std::move(key);
+				row.key = key;
 				row.text = cell_text(record, localization_columns::text);
-				grouped[std::move(name_space)].push_back(std::move(row));
-			}
+				grouped[std::string(key.substr(0, separator))].push_back(std::move(row));
+				return true;
+			});
 			for (auto& [name_space, rows] : grouped)
 			{
 				std::sort(rows.begin(), rows.end(),
@@ -108,7 +124,7 @@ namespace hb::shared::net
 			              "archetype_preset_columns holds the code and one column per stat");
 
 			std::vector<archetype_preset> presets;
-			for (const row_view record : world.select("archetype_presets", column_list(columns::names), {}))
+			world.for_each("archetype_presets", column_list(columns::names), {}, [&presets](const live_row& record)
 			{
 				archetype_preset preset;
 				preset.name = cell_text(record, columns::code);
@@ -129,10 +145,11 @@ namespace hb::shared::net
 				{
 					log::warning("cache: archetype preset '{}' invalid (stat sum {} != {}) - skipped", preset.name,
 					             sum, character_stat_creation_sum);
-					continue;
+					return true;
 				}
 				presets.push_back(std::move(preset));
-			}
+				return true;
+			});
 			// sort by name BEFORE the cap, so the surviving subset (and its hash) does not depend on MySQL's row order
 			std::sort(presets.begin(), presets.end(),
 			          [](const archetype_preset& a, const archetype_preset& b) { return a.name < b.name; });
@@ -151,14 +168,15 @@ namespace hb::shared::net
 			using columns = item_columns;
 
 			std::unordered_map<int, std::string> effect_names; // item_effects.id -> effect_name
-			for (const row_view record : world.select("item_effects", column_list(effect_columns::names), {}))
+			world.for_each("item_effects", column_list(effect_columns::names), {}, [&effect_names](const live_row& record)
 			{
 				effect_names.emplace(static_cast<int>(cell_int(record, effect_columns::id)),
 				                     cell_text(record, effect_columns::effect_name));
-			}
+				return true;
+			});
 
 			std::vector<item_cache_row> rows;
-			for (const row_view record : world.select("items", column_list(columns::names), {}))
+			world.for_each("items", column_list(columns::names), {}, [&rows, &effect_names](const live_row& record)
 			{
 				item_cache_row row;
 				row.id = static_cast<std::uint16_t>(cell_int(record, columns::id));
@@ -193,7 +211,8 @@ namespace hb::shared::net
 					row.effect_name = eff->second;
 				}
 				rows.push_back(std::move(row));
-			}
+				return true;
+			});
 			std::sort(rows.begin(), rows.end(),
 			          [](const item_cache_row& a, const item_cache_row& b) { return a.id < b.id; });
 			return rows;
@@ -205,14 +224,15 @@ namespace hb::shared::net
 		{
 			std::vector<creature_cache_row> rows;
 			using columns = creature_columns;
-			for (const row_view record : world.select("creatures", column_list(columns::names), {}))
+			world.for_each("creatures", column_list(columns::names), {}, [&rows](const live_row& record)
 			{
 				creature_cache_row row;
 				row.id = static_cast<std::uint16_t>(cell_int(record, columns::id));
 				row.display_id = static_cast<std::uint16_t>(cell_int(record, columns::display_id));
 				row.internal_name = cell_text(record, columns::internal_name);
 				rows.push_back(std::move(row));
-			}
+				return true;
+			});
 			std::sort(rows.begin(), rows.end(),
 			          [](const creature_cache_row& a, const creature_cache_row& b) { return a.id < b.id; });
 			return rows;
@@ -224,7 +244,7 @@ namespace hb::shared::net
 		{
 			npc_dialogue_cache data;
 			using offering = npc_offering_columns;
-			for (const row_view record : world.select("npc_offerings", column_list(offering::names), {}))
+			world.for_each("npc_offerings", column_list(offering::names), {}, [&data](const live_row& record)
 			{
 				npc_offering_row row;
 				row.id = static_cast<std::uint32_t>(cell_int(record, offering::id));
@@ -250,26 +270,29 @@ namespace hb::shared::net
 				row.ref_id = static_cast<std::uint32_t>(cell_int(record, column)); // no column or NULL -> 0
 				row.sort_order = static_cast<std::uint16_t>(cell_int(record, offering::sort_order));
 				data.offerings.push_back(row);
-			}
+				return true;
+			});
 			using greeting = npc_greeting_columns;
-			for (const row_view record : world.select("npc_greetings", column_list(greeting::names), {}))
+			world.for_each("npc_greetings", column_list(greeting::names), {}, [&data](const live_row& record)
 			{
 				npc_greeting_row row;
 				row.id = static_cast<std::uint32_t>(cell_int(record, greeting::id));
 				row.creature_id = static_cast<std::uint16_t>(cell_int(record, greeting::creature_id));
 				row.internal_name = cell_text(record, greeting::internal_name);
 				data.greetings.push_back(std::move(row));
-			}
+				return true;
+			});
 			using node = npc_talk_node_columns;
-			for (const row_view record : world.select("npc_talk_nodes", column_list(node::names), {}))
+			world.for_each("npc_talk_nodes", column_list(node::names), {}, [&data](const live_row& record)
 			{
 				npc_talk_node_row row;
 				row.id = static_cast<std::uint32_t>(cell_int(record, node::id));
 				row.internal_name = cell_text(record, node::internal_name);
 				data.nodes.push_back(std::move(row));
-			}
+				return true;
+			});
 			using choice = npc_talk_choice_columns;
-			for (const row_view record : world.select("npc_talk_choices", column_list(choice::names), {}))
+			world.for_each("npc_talk_choices", column_list(choice::names), {}, [&data](const live_row& record)
 			{
 				npc_talk_choice_row row;
 				row.id = static_cast<std::uint32_t>(cell_int(record, choice::id));
@@ -279,7 +302,8 @@ namespace hb::shared::net
 				row.next_node_id = static_cast<std::uint32_t>(cell_int(record, choice::next_node_id)); // NULL reads as 0
 				row.sort_order = static_cast<std::uint16_t>(cell_int(record, choice::sort_order));
 				data.choices.push_back(std::move(row));
-			}
+				return true;
+			});
 			std::sort(data.offerings.begin(), data.offerings.end(),
 			          [](const npc_offering_row& a, const npc_offering_row& b) { return a.id < b.id; });
 			std::sort(data.greetings.begin(), data.greetings.end(),
@@ -435,14 +459,15 @@ namespace hb::shared::net
 		[[nodiscard]] std::unordered_map<int, int> load_aspect_parents(cache_catalog_reader& world)
 		{
 			std::unordered_map<int, int> parents;
-			for (const row_view record : world.select("aspects", column_list(aspect_columns::names), {}))
+			world.for_each("aspects", column_list(aspect_columns::names), {}, [&parents](const live_row& record)
 			{
 				const int id = static_cast<int>(cell_int(record, aspect_columns::id));
 				if (id > static_cast<int>(hb::shared::game::damage_type::none))
 				{
 					parents.emplace(id, static_cast<int>(cell_int(record, aspect_columns::parent_id)));
 				}
-			}
+				return true;
+			});
 			return parents;
 		}
 
@@ -494,7 +519,8 @@ namespace hb::shared::net
 		// time (4.74), and area_*_tiles as the client's preview, never spell_outcomes.radius. Sorted by id.
 		[[nodiscard]] std::vector<spell_cache_row> load_spells(cache_catalog_reader& world)
 		{
-			// named columns, read by position (the schema is built from the model); each set holds views into `outcomes`
+			// named columns, read by position (the schema is built from the model); each set holds views into `outcomes`,
+			// so this one read stays a row_set (all numbers, and the rows are sorted and walked twice)
 			const row_set outcomes = world.select("spell_outcomes", column_list(outcome_column::names), {});
 			std::map<int, std::vector<row_view>> by_set;
 			for (const row_view record : outcomes)
@@ -503,26 +529,30 @@ namespace hb::shared::net
 			}
 			// WHICH STATUSES TICK, for the rider bands (rider_tick_band).
 			status_tick_lookup status_ticks;
-			for (const row_view record : world.select("status_effects", column_list(status_tick_columns::names), {}))
+			world.for_each("status_effects", column_list(status_tick_columns::names), {},
+			               [&status_ticks](const live_row& record)
 			{
 				status_ticks.emplace(static_cast<int>(cell_int(record, status_tick_columns::id)),
 				                     static_cast<int>(cell_int(record, status_tick_columns::default_tick_ms)));
-			}
+				return true;
+			});
 			const std::unordered_map<int, spell_tooltip_numbers> tooltips = project_spell_tooltips(by_set, status_ticks);
 
 			// THE FOREST AND EVERY SPELL'S DECLARED TYPES, for the displayed element (project_spell_element). Read once
 			// per rebuild beside the outcome rows, never per spell.
 			const std::unordered_map<int, int> aspect_parents = load_aspect_parents(world);
 			std::unordered_map<int, std::vector<int>> declared_by_spell;
-			for (const row_view record : world.select("spell_aspects", column_list(spell_aspect_columns::names), {}))
+			world.for_each("spell_aspects", column_list(spell_aspect_columns::names), {},
+			               [&declared_by_spell](const live_row& record)
 			{
 				declared_by_spell[static_cast<int>(cell_int(record, spell_aspect_columns::spell_id))].push_back(
 					static_cast<int>(cell_int(record, spell_aspect_columns::aspect_id)));
-			}
+				return true;
+			});
 			const std::vector<int> nothing_declared;
 
 			std::vector<spell_cache_row> rows;
-			for (const row_view record : world.select("spells", column_list(spell_columns::names), {}))
+			world.for_each("spells", column_list(spell_columns::names), {}, [&](const live_row& record)
 			{
 				spell_cache_row row;
 				row.id = static_cast<std::uint16_t>(cell_int(record, spell_columns::id));
@@ -574,15 +604,18 @@ namespace hb::shared::net
 					row.tooltip_field_status_tick = found->second.field_status_tick;
 				}
 				rows.push_back(std::move(row));
-			}
+				return true;
+			});
 			std::sort(rows.begin(), rows.end(),
 			          [](const spell_cache_row& a, const spell_cache_row& b) { return a.id < b.id; });
 			return rows;
 		}
 
 		// ONE status_effects RECORD PROJECTED ONTO ITS CACHE ROW, kept apart so self_test_status_effect_projection can
-		// drive it; magic_protection_pct arrives looked up (legacy world 0078 moved it).
-		[[nodiscard]] status_effect_cache_row project_status_effect_row(const row_view record,
+		// drive it; magic_protection_pct arrives looked up (legacy world 0078 moved it). Over either kind of row:
+		// the load reads live ones, the self-test builds a row_set.
+		template <class record_type>
+		[[nodiscard]] status_effect_cache_row project_status_effect_row(const record_type& record,
 		                                                                int magic_protection_pct)
 		{
 			status_effect_cache_row row;
@@ -614,18 +647,21 @@ namespace hb::shared::net
 			const int magic_protection_key = static_cast<int>(magic_protection_type(load_aspect_parents(world)));
 			std::unordered_map<int, int> magic_protection_by_status;
 			using modifier = status_effect_damage_modifier_columns;
-			for (const row_view record : world.select("status_effect_damage_modifiers", column_list(modifier::names), {}))
+			world.for_each("status_effect_damage_modifiers", column_list(modifier::names), {},
+			               [&magic_protection_by_status, magic_protection_key](const live_row& record)
 			{
 				if (static_cast<int>(cell_int(record, modifier::damage_type)) != magic_protection_key)
 				{
-					continue;
+					return true;
 				}
 				magic_protection_by_status[static_cast<int>(cell_int(record, modifier::status_effect_id))] =
 					static_cast<int>(cell_int(record, modifier::protection_pct));
-			}
+				return true;
+			});
 
 			std::vector<status_effect_cache_row> rows;
-			for (const row_view record : world.select("status_effects", column_list(status_column::names), {}))
+			world.for_each("status_effects", column_list(status_column::names), {},
+			               [&rows, &magic_protection_by_status](const live_row& record)
 			{
 				// SPARSE: a status with no Magic Protection row protects against nothing, which is the default and the safe
 				// direction - never immunity.
@@ -635,7 +671,8 @@ namespace hb::shared::net
 				                                         protection != magic_protection_by_status.end()
 				                                             ? protection->second
 				                                             : hb::shared::game::magic_protection_pct_none));
-			}
+				return true;
+			});
 			std::sort(rows.begin(), rows.end(),
 			          [](const status_effect_cache_row& a, const status_effect_cache_row& b) { return a.id < b.id; });
 			return rows;
@@ -685,6 +722,17 @@ namespace hb::shared::net
 		return rows;
 	}
 
+	void cache_catalog_reader::for_each(const std::string& table, const std::vector<std::string>& columns,
+	                                    const hb::shared::db::where& condition,
+	                                    const hb::shared::db::row_visitor& visit)
+	{
+		++m_statements;
+		if (m_world.for_each_row(table, columns, condition, visit) < 0)
+		{
+			m_failed = true;
+		}
+	}
+
 	bool cache_service::load(hb::shared::db::database& world, std::span<const cache_resource> owned,
 	                         std::span<const std::string> locales)
 	{
@@ -702,6 +750,8 @@ namespace hb::shared::net
 		{
 			for (auto& [locale, entry] : resource.entries)
 			{
+				log::debug("cache: resource {} locale '{}' - {} byte(s), hash {:016x}",
+				           static_cast<std::uint16_t>(resource.resource), locale, entry.bytes.size(), entry.hash);
 				m_entries.emplace(std::make_pair(resource.resource, locale), std::move(entry));
 			}
 		}

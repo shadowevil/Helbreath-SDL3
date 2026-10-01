@@ -253,18 +253,24 @@ namespace hb::server
 			}
 			return;
 		}
-		if (op.kind == write_kind::update)
+		if (op.kind == write_kind::update || op.kind == write_kind::overwrite)
 		{
+			bool found = false;
 			for (hb::shared::db::row& existing : rows)
 			{
 				if (!matches(existing, op.condition))
 				{
 					continue;
 				}
+				found = true;
 				for (const auto& [column, cell] : op.values)
 				{
 					existing[column] = cell;
 				}
+			}
+			if (!found && op.kind == write_kind::overwrite)
+			{
+				rows.push_back(op.values);
 			}
 			return;
 		}

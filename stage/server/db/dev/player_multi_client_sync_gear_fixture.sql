@@ -178,7 +178,7 @@
 --
 -- HOW TO RUN IT (PowerShell, from the repo root; the servers may stay up):
 --   . .\src\tools\scripts\db_schemas.ps1
---   Invoke-HbMysql -Schema hb_player -InputFile stage\server\db\dev\player_multi_client_sync_gear_fixture.sql
+--   Invoke-HbMysql -AllowWrite -Schema hb_player -InputFile stage\server\db\dev\player_multi_client_sync_gear_fixture.sql
 -- The file is its own transaction (START TRANSACTION ... COMMIT): a character's kit lands whole or not
 -- at all. Invoke-HbMysql takes the credentials from bin/server/worldserver.json and throws with
 -- mysql.exe's error text, which names the refusing CHECK. The account_id reference, the

@@ -496,9 +496,8 @@ namespace hb::shared::schema::models
 				t.integer("damage_floor_hp").defaults("0").check("damage_floor_hp >= 0");
 				t.integer("defense_bonus").defaults("0");
 				t.integer("magic_damage_pct").defaults("100").check("magic_damage_pct >= 0");
-				// The client display catalog's look for the status, or NULL for none. Its non-empty CHECK waits for
-				// Schemata R37 (.claude/design/plans/mysql_transition.md sect. 2.7).
-				t.text("display_id").null();
+				// The client display catalog's look for the status, or NULL for none - never '' standing in for it.
+				t.text("display_id").null().check("display_id <> ''");
 				t.real("speed_modifier_factor").defaults("1.0").check("speed_modifier_factor > 0");
 				t.integer("breaks_on_damage").defaults("0").flag();
 				t.integer("cast_success_modifier_pct").defaults("0");

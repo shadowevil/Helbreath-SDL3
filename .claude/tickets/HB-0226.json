@@ -1,7 +1,7 @@
 {
   "id": "HB-0226",
   "summary": "Model checks: use Schemata ValidateOptions for nullable unique columns and unindexed keys (R41)",
-  "status": "in_progress",
+  "status": "done",
   "severity": "low",
   "owner_area": "sql",
   "target_patch": "next",
@@ -12,7 +12,7 @@
   ],
   "author": "pm",
   "created": "2026-09-30T21:32:51Z",
-  "updated": "2026-10-01T00:11:11Z",
+  "updated": "2026-10-01T00:40:28Z",
   "links": {
     "commits": [],
     "files": [
@@ -23,5 +23,5 @@
       "HB-0183"
     ]
   },
-  "body": "Delivered by Schemata and vendored with v0.1.0-rc.14 (HB-0183, 2026-09-30); not adopted in our code yet. Filed from the rc.14 vendoring as a follow-up: adopting it is a separate change, never done inside a re-vendor.\n\n**What:** `table_builder::take()` (`src/schema/models/models.h:205`, as of 2026-09-30) runs our own\n`check_unique_columns_not_nullable()` and `check_foreign_keys_indexed()` - the user rules \"no key column is ever NULL\" and\n\"every foreign-key column is indexed\". rc.13's `ValidateOptions { unique_columns_not_null, foreign_keys_indexed }` does both\nin `Model::validate(ValidateOptions)` (and `verify_schema` / `DiffOptions::validation`).\n\n**Watch:** ours throw at model build; Schemata's report through `validate()` - make sure `schema.cpp`'s validate pass\n(which fails the boot on any problem) passes the options, so the rules stay enforced, not advisory. No fingerprint should\nmove (validation is not hashed), but prove it: the recorded fingerprints must stay world `b93b76a5b08f127b` / player\n`9cd227efa55085e6` / gamedata `c0849ae052013874` (rc.14 values).\n\n**Done when:** the two checks are gone from `table_builder`, a deliberately nullable unique column and an unindexed key are\neach refused at boot, and the fingerprints are unchanged.\n\n## Half done (wave 5a, 2026-09-30)\n\n`unique_columns_not_null` is adopted through `models::model_rules` (`DiffOptions::validation` + the self-test's `validate`) and our `check_unique_columns_not_nullable` is deleted; all three models pass with 0 problems. `foreign_keys_indexed` waits for wave 5b: rc.14 flags two hb_player keys on (character_id, account_id) (`character_spells`, `player_items`) that no declared index leads with - the same fault as HB-0169. 5b declares the two indexes, turns the option on and deletes `check_foreign_keys_indexed`.\n"
+  "body": "Delivered by Schemata and vendored with v0.1.0-rc.14 (HB-0183, 2026-09-30); not adopted in our code yet. Filed from the rc.14 vendoring as a follow-up: adopting it is a separate change, never done inside a re-vendor.\n\n**What:** `table_builder::take()` (`src/schema/models/models.h:205`, as of 2026-09-30) runs our own\n`check_unique_columns_not_nullable()` and `check_foreign_keys_indexed()` - the user rules \"no key column is ever NULL\" and\n\"every foreign-key column is indexed\". rc.13's `ValidateOptions { unique_columns_not_null, foreign_keys_indexed }` does both\nin `Model::validate(ValidateOptions)` (and `verify_schema` / `DiffOptions::validation`).\n\n**Watch:** ours throw at model build; Schemata's report through `validate()` - make sure `schema.cpp`'s validate pass\n(which fails the boot on any problem) passes the options, so the rules stay enforced, not advisory. No fingerprint should\nmove (validation is not hashed), but prove it: the recorded fingerprints must stay world `b93b76a5b08f127b` / player\n`9cd227efa55085e6` / gamedata `c0849ae052013874` (rc.14 values).\n\n**Done when:** the two checks are gone from `table_builder`, a deliberately nullable unique column and an unindexed key are\neach refused at boot, and the fingerprints are unchanged.\n\n## Half done (wave 5a, 2026-09-30)\n\n`unique_columns_not_null` is adopted through `models::model_rules` (`DiffOptions::validation` + the self-test's `validate`) and our `check_unique_columns_not_nullable` is deleted; all three models pass with 0 problems. `foreign_keys_indexed` waits for wave 5b: rc.14 flags two hb_player keys on (character_id, account_id) (`character_spells`, `player_items`) that no declared index leads with - the same fault as HB-0169. 5b declares the two indexes, turns the option on and deletes `check_foreign_keys_indexed`.\n\n## Wave 5b-1 result (2026-09-30 19:34, HB-0241)\n\nRehearsed on copies, then applied live after snapshot `w5b-pre`: fingerprints world `c7d2d3c0d63ff37d`, player `fefb097738bb9401`, gamedata `07786e9dda9f35ac`; the supervisor boot at 19:34 took the fast path. `world_boot_verify`, `db_migrate_verify`, `handoff_verify` and `world_self_test_verify` PASS; the test agent's session (spell book, Heal, a purchase and a sale with the buy-back row, logout save) logged no ERROR and nothing about a key, constraint, index or `dead`. Live hb_player and hb_gamedata hold no FK-named index. The first live boot failed once on a stale `RENAME INDEX` (Schemata SCH-0014) and the second finished it.\n"
 }

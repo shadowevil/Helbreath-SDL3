@@ -30,6 +30,9 @@
 - A process may open several MySQL connections, each owned by the thread that opened it (Debug throws on another thread) and named in its log lines; `hb::shared::schema::attach_ensured` attaches the three schemas to a second connection after a read-only stamp and fingerprint check, with no ensure or migrate (db-off-tick P1).
 - Typed failures (`failure_kind`: connection_lost, commit_unknown, refused, retryable, invalid; `last_failure()`) say why a facade call failed, with the -1 / empty returns unchanged; `database::max_of(table, column)` reads a column maximum (0 when empty) for server-numbered keys.
 - `self_test_failed_begin` forces an InnoDB deadlock between two connections (rolled back) and checks the victim is `retryable` and the other side goes through (HB-0224).
+- `database::insert_many`, `upsert_many` and `upsert` over Schemata's `insert_rows` / `upsert_rows`, with `existing_row::overwrite|keep` and an optional unique-key column list (HB-0222).
+- `database::for_each_row` and `live_row`: a streaming read that hands text and blobs as views (HB-0221).
+- `hb::shared::schema::self_test_facade`: 17 world self-test checks covering every facade call by name, on rows that are never committed.
 
 **Changed**
 - A transaction guard whose begin fails now refuses every statement on its connection until it is destroyed ("the transaction never began: ..." in `last_failure()`), instead of letting them autocommit on a reopened session - a failed begin could otherwise have written a character with no position, or deleted one and reported an error.
@@ -70,6 +73,14 @@
 - `quote_name` has one owner, `hb::shared::db::quote_name` in `database.h/.cpp`, and `hb_schema` (`ensure.cpp`) calls it instead of its own copy; `schema_name_max_length` (MySQL's 64-byte schema-name limit) is one `inline constexpr` in `connection.h`, used by `connection.cpp` and `ensure.cpp`; SQL text and fingerprints unchanged (HB-0197).
 - Wave 5a (HB-0241), Schemata rc.14 adoption with no model change (fingerprints unchanged): data migrations load through `migrations_from_directory` (`FileHash::fnv1a64`, `note_directive "release"`; ids, phases, notes and hashes unchanged, HB-0218); `connection::classify` takes a deadlock or lock-wait timeout from `database_error::retryable()` (HB-0224); the DEV destructive opt-in's `__pd_` copy is taken by Schemata inside `ensure_schema`'s lock through `DiffOptions::backup_schema` (HB-0225; 1.5-1.8 s against 1.1-1.2 s in Release on the 53,243-row world schema, because rows move through the client in pages of 2,000); the nullable-unique-column rule is Schemata's `validate` through `models::model_rules` (HB-0226, the foreign-key index half waits for HB-0169); `count_tables` is `list_tables` (about 1.5 ms against 25 ms, raw `COUNT(*)` about 1 ms, HB-0228).
 - File-scope constants of the hb_schema and db `.cpp` files moved to the headers that own them (26 to 1 `constexpr`, 8 to 7 anonymous namespaces, HB-0198); a `.sql` file in a data directory without an `NNNN_` name is refused instead of skipped, and `-- phase: any` is refused.
+- Wave 5b model move, one fingerprint move (world `c7d2d3c0d63ff37d`, player `fefb097738bb9401`, gamedata `07786e9dda9f35ac`), applied live 2026-09-30 19:34 after snapshot `w5b-pre`: `idx_player_items_character` covers `(character_id, account_id)` and `idx_character_spells_character` is new, so the two InnoDB-made foreign-key indexes are gone (HB-0169); `model_rules.foreign_keys_indexed` is on and `check_foreign_keys_indexed` is deleted (HB-0226); foreign keys are named by Schemata, three composite keys renamed in place (HB-0229); `status_effects` has a `display_id <> ''` CHECK (HB-0230); `spawned_creatures.dead` is dropped under the world server's DEV opt-in (HB-0146).
+- The first live boot of that move failed on hb_player: MySQL drops its implicit foreign-key index when a declared index covers the key, and rc.14's plan still renamed it (`mysql 1176`); a second boot re-read the schema and finished. The rehearsal copy hid it because `mysqldump` restores the implicit index as an ordinary one. Reported to Schemata (SCH-0013, and SCH-0014 for the stale rename); no workaround in our code.
+- `player_test_kit_fixture.sql` takes `@kit_account` / `@kit_character` and names no account (HB-0190), seeds a NULL `current_durability` on gold and on wizard_hat so HB-0135 can be checked, and the four dev fixture headers name `-AllowWrite`.
+- `database::insert` / `update` / `remove` are one Schemata `insert_row` / `update_rows` / `delete_rows` call each; the facade builds no SQL text (HB-0219).
+- `database::select_rows` / `count` / `max_of` run through Schemata's `for_each_row` / `count_rows` / `max_of`; an empty column list reads the model's columns in model order, a column outside the model is refused, and `LIMIT` is bound (HB-0220).
+- `select_rows` builds each cell in place and copies a text cell once (HB-0221).
+- Multi-row writes are cut at 500 rows a statement so the full statement stays in the statement cache.
+- `self_test_failed_begin` no longer runs `self_test_facade`; the world self-test checks it on its own line.
 
 **Fixed**
 - A boot that applies nothing no longer re-reads and re-splits both 2 MB world seed files: the whole data-migration phase on the live world.db is 7 ms against the 354-367 ms measured in Debug, and the read-and-split pair alone went from 162 ms to ~5 ms (36 ms to ~4.5 ms in Release).
@@ -77,6 +88,7 @@
 - An empty migration file is detected without splitting it, before the baseline is settled, so the superseded count is unchanged.
 - `hb_player` and `hb_gamedata` were dropped and rebuilt on rc.11 so every table and column is `utf8mb4_0900_bin` (except the 3 declared nocase): rc.11's ensure healed the 14 table defaults but left 13 columns `ai_ci` with no drift reported (R30); `hb_world` needed 0 ops and was kept.
 - `player_chat_faction_fixture.sql` is retargeted from the removed `botprobe` to `wave2test` (Corwin/Isolde Elvine, Sigrun Aresden, Wave2Test stays a traveler), and `player_multi_client_sync_fixture.sql` copies its password hash/salt from `wave2test`, so syncacc01..08 (`wavetest1`) are minted again; both were silent no-ops since the 2026-09-16 rebuild.
+- World baseline `0005_seed_world_content` corrects 10 teleport destinations (hrampart -> godh aimed outside the 250x250 map, middled1n -> aresden at a blocked tile) and btfield's only start point; a script applying `map_service::resolve_spawn`'s rule to every `.map` found 11 refused targets of 929 before and 0 after (HB-0152).
 
 **Removed**
 - `database::select` (the map-per-row read) and the map-keyed tolerant cell readers - `select_rows` is the only read; `table_builder::autoincrement()`, a SQLite-only flag with no effect on MySQL.
@@ -91,6 +103,7 @@
 - `database_config`'s retired `databases` key and its warning; a json still carrying the block loads and ignores it (new self-test check). SQLite-as-current comments and error text in `src/schema` and `src/shared/db`.
 - The SQLite-era `schema_migrations` table is retired in all three models with Schemata rc.14's `Model::retire_table` (HB-0227): `record_baseline`, `legacy_schema_baseline` and its frozen 118/13/8, `database::migration_history()`, `applied_migration`, `migration_table` and `baseline_description` are gone, and the history lives only in `__schemata_migrations`; an ordinary boot refuses by name while the table is present, a DEV `--allow-destructive-schema` boot drops it after the `__pd_` copy. Rehearsed on copies, then applied live 2026-09-30 18:43 (snapshot `hb0227-pre-retire`): fingerprints world `7923cbfbcce406ab`, player `481586df6419ad02`, gamedata `3c9b6b1036a80c54`, every other table and row unchanged, the next boot on the fast path.
 - `copy_before_destructive` and its raw SQL, the separate `verify_schema` pass, `content_checksum`, `migration_header`, `migration_file`, the header marker constants, `check_unique_columns_not_nullable` and `connection::deadlock_error_code` (wave 5a); HB-0143 (detect a deleted recorded migration) is an rc.14 gap filed as Schemata SCH-0011, and HB-0144 is obsolete now that nothing backfills history.
+- The facade's own statement builders: `join_names`, `qualified`, `prepare`, `bind`, `prepared_read`.
 
 ### Server (login/world)
 
@@ -129,6 +142,12 @@
 - `src/shared/net/cache_catalog_columns.h` (per-catalog-table column lists with compile-time positions, so a misspelt column does not build) and `src/server/named_columns.h` (once-per-table name resolution for `SELECT *` loaders, keeping zero-for-missing).
 - `world_runtime::refresh_cache(reason)` is the one call that rebuilds every world cache resource on the reader and pushes the changed ones to every client, ready for a future admin command; each sweep logs its reader time, statements, localization rows and changed count.
 - `shared/net`: `socket_wait_set`, one WSAPoll wait over many sockets, with `connection::watch` and `world_link::watch` for a server loop.
+- `row_shape`, `shaped_row`, `unshaped` and `bulk_run_length` in `persistence_unit.h`: a statement carries only its values against a static shape, and side-by-side statements of one kind and shape form a run (HB-0223).
+- `write_kind::overwrite`: a whole row, sent as a multi-row upsert in a run and as an update of its non-key columns alone.
+- `persistence_backend::execute_run`: one run as `insert_many`, `upsert_many(overwrite)` or, on a replay, `upsert_many(keep)`.
+- Worker self-tests for runs: detection, budget splits, overwrite, refusal fallback, atomic drop, deadlock retry and COMMIT replay.
+- `cache_catalog_reader::for_each` over `database::for_each_row` (HB-0221).
+- Debug-only `--resave-creatures` world-server argument, to measure a full world save, and a debug log line per cache resource (id, locale, bytes, hash).
 
 **Changed**
 - `account_service::delete_character` is one transaction across `hb_gamedata` and `hb_player` (MySQL P5): clear the ground item's owner and protection window (X9), delete the character, and X4 plus the player cascades remove position, items, spells and buy-backs; a failure rolls everything back and logs the failure kind and engine code (verified with a forced 1451 mid-transaction).
@@ -182,6 +201,10 @@
 - Default ports moved out of 18000-19000, the Master Ticket Site's scan range (login 18100 -> 12100, world game 18201 -> 12201, inter-server 18301 -> 12301 in `shared/net/ports.h`, and in `bin/server/*.json`): the site's port scan was the unknown every-18-s connect and 5-minute `GET` that the servers logged as "protocol version mismatch (got 84)" (HB-0206).
 - The spell service's two degraded-schema errors (no `persists_through_death` column, no `elemental` damage group) no longer print the legacy schema version, which read the retired `schema_migrations` table and was always the frozen 118, and they say `hb_world` (HB-0227).
 - `spawn_npcs` no longer reads `spawned_creatures.dead`, which nothing wrote (HB-0146; the column leaves the model in 5b), and `account_service::characters_of` documents that slot order is the facade's primary-key `ORDER BY` (HB-0170, no behaviour change).
+- The world save of `spawned_creatures` queues shaped whole-row overwrites instead of per-row updates: Debug 1875 ms to 277-367 ms on the writer and 180 ms to 88-101 ms on the tick, for 4,688 rows.
+- The boot population of `spawned_creatures` queues shaped inserts: 4,684 rows in Debug 2008-2877 ms to 343-592 ms, Release 691-835 ms to 241-413 ms.
+- The persistence worker executes each run as one multi-row write inside the same transactions; a refused run is retried one statement at a time, so refusal, atomic and replay rules are unchanged.
+- Fifteen of the sixteen cache catalog reads use `for_each_row` with live rows; output is byte-identical (16 statements, 48,256 bytes, all 12 world-server resource hashes equal).
 
 **Fixed**
 - A deleted character's buyback rows no longer outlive it, where the next character of the same account could have inherited them.
@@ -304,6 +327,7 @@
 - `client.vcxproj` copies an explicit `SDL3.dll` item into `bin/client` instead of globbing `$(OutDir)*.dll` (the only non-system import per `dumpbin /dependents`), so a server-side DLL in the shared build output can no longer ship with the client.
 - `.gitattributes` pins `stage/server/db/**/*.sql` to LF: Schemata hashes a migration's file bytes, and with `core.autocrlf=true` a fresh clone or worktree would have checked `0004` out as CRLF and been refused at boot.
 - The working docs, the four agent briefs and the versioning pages describe the MySQL switch: `hb_*` schemas read through `Invoke-HbMysql`, throwaway `hb_verify_*` schemas, real cross-schema keys, `hb_schema` with `content_hash`, and the Debug-client bridge fallback (the `bin/client` exe is Release and has no bridge); `CLAUDE.md` and `team_workflow.md` give `src/schema/**` to sql.
+- Coding-standards compliance audit filed as HB-0243 (321 file-scope constants in `.cpp` files outside the self-tests, 23 unexplained anonymous namespaces, 23 types in `.cpp`).
 
 **Changed**
 - Schemata re-pinned from `v0.1.0-rc.1` (`09900071`) through `v0.1.0-rc.3` (`fbbbb1a`) and `v0.1.0-rc.4` (`a0c07d0`) to `v0.1.0-rc.5` then `v0.1.0-rc.7` (`2f62d20`, cross-schema foreign keys) and `v0.1.0-rc.8` (`8f169a9`: one-transaction data migrations, `MySqlOptions` timeouts/TLS/`init_statements`, `validate()` refusing MySQL ER 3818/3823, `split_script`, `default_collation` + `ensure_database`), `v0.1.0-rc.9` (migration phases, `migration_history_error`, schema-targeted calls) and `v0.1.0-rc.10` (`content_hash`/`load_statements`, ledger `note`/`applied_by`, `table_exists`/`schema_exists`, `retire_check`, NOT NULL columns settled before anything runs) and `v0.1.0-rc.11` (`fed066f9`: R25 table collation diff, R26 no statement reset, R27 statement cache, R28 bulk insert/upsert; `external/readme.md` and `refresh.md` pinned with corrected commands), picking up inline UNIQUE matching, CHECK declarations and AND-splitting, truthful nullable SQLite keys, unique-index collation, shortened generated names, no-op runs that write nothing, and STRICT tables.
@@ -394,6 +418,8 @@ Summary: the branch was cut for database tooling and the networking split gave u
 - `Invoke-HbMysql` is read-only by default (`SET SESSION TRANSACTION READ ONLY`, plus a refusal of `SET GLOBAL`-style `-Query` text); writers pass `-AllowWrite` (verify-schema setup and drop, restore, the migrate-verify probes, the test-kit fixture run) (HB-0130).
 - `db_snapshot.ps1 restore` is DEV-only by server and stamp rather than by name - it refuses a non-loopback host, a target or dump stamped for another channel, and an unstamped non-scratch target with tables, and `-Force` never overrides it (HB-0141) - and it checks every foreign key that starts or ends in the restored schema for orphan rows, with a new read-only `orphans -Schema` action (HB-0142).
 - The MySQL plan's P6 `load_measure` gate is dropped by the user (2026-09-30): the branch ships without it.
+- `test_accounts.py` runs the parameterized kit fixture itself (`-Query` sets the two variables in the same mysql session as `-InputFile`) instead of a substituted copy, surfaces a fixture refusal by name, and checks the two NULL-durability rows in its readback (self-test 81 checks); the playbook, `test.md`, `environment.md` and the versioning guide show the new call and name 0005 as the world baseline.
+- Ticket system upgraded to 1.2.2 (HB-0244): `tickets.py` only, `.claude/tickets/*.tmp` ignored, skill version row updated.
 
 **Fixed**
 - `load_measure.ps1`: with `-Label`, a Release and a Debug run wrote the same `results-<label>.txt` and `-Fresh` wiped the previous run's file; results now go to `build/loadtest_results/results-<label>-<config>.txt`, outside the wiped test directory, and the table header names the configuration.

@@ -21,6 +21,9 @@
     <ClCompile Include="ensure.cpp">
       <Filter>engine</Filter>
     </ClCompile>
+    <ClCompile Include="facade_self_test.cpp">
+      <Filter>application</Filter>
+    </ClCompile>
     <ClCompile Include="models\gamedata_model.cpp">
       <Filter>helbreath\models</Filter>
     </ClCompile>

@@ -30,6 +30,11 @@ namespace hb::shared::net
 		[[nodiscard]] hb::shared::db::row_set select(const std::string& table, const std::vector<std::string>& columns,
 		                                            const hb::shared::db::where& condition);
 
+		// database::for_each_row, counted the same: each row handed to `visit` as the driver holds it, nothing
+		// copied (HB-0221). Column i of the row is columns[i]. A failed read may have visited some rows first.
+		void for_each(const std::string& table, const std::vector<std::string>& columns,
+		              const hb::shared::db::where& condition, const hb::shared::db::row_visitor& visit);
+
 		[[nodiscard]] bool failed() const
 		{
 			return m_failed;

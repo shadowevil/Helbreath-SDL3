@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstddef>
 #include <functional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -23,20 +24,55 @@ namespace hb::server
 		insert,
 		update,
 		remove,
+		// The row's whole state, key included. In a run of its shape it lands as one multi-row upsert, which also
+		// puts a missing row back; alone it is an update of the columns outside its key.
+		overwrite,
 	};
 
-	// One facade statement. Idempotent by construction (sect. 4.6): an insert carries its own key, an update
-	// writes absolute values, a remove is by key - so a batch whose COMMIT went unanswered replays safely.
+	// A TABLE'S ROWS AS THE TICK WRITES THEM WHOLE (HB-0223), named once: a statement of this shape carries only
+	// its values, and side by side such statements go to the database as one multi-row write. Lives as a static.
+	struct row_shape
+	{
+		hb::shared::db::schema_kind schema = hb::shared::db::schema_kind::gamedata;
+		std::string table;
+		// Every column of a row, in the order a statement's values come.
+		std::vector<std::string> columns;
+		// The columns among them that are the row's key: a primary key or one unique index.
+		std::vector<std::string> key_columns;
+	};
+
+	// One facade statement. Idempotent by construction (sect. 4.6): an insert carries its own key, an update or
+	// an overwrite writes absolute values, a remove is by key - so a batch whose COMMIT went unanswered replays safely.
 	struct write_op
 	{
 		write_kind kind = write_kind::update;
 		hb::shared::db::schema_kind schema = hb::shared::db::schema_kind::gamedata;
 		std::string table;
-		// The inserted or updated columns; empty for a remove.
+		// The inserted, updated or overwritten columns; empty for a remove.
 		hb::shared::db::fields values;
 		// The update / remove condition. For an insert, the row's key: a replay that finds it landed skips it.
+		// For an overwrite, the row's key, which its values hold too.
 		hb::shared::db::where condition;
+		// A SHAPED insert or overwrite (shaped_row): the row's values in shape->columns order, with schema,
+		// table, values and condition left to the shape (unshaped() spells them out).
+		const row_shape* shape = nullptr;
+		hb::shared::db::value_row row;
 	};
+
+	// One row of `shape` as a statement; std::invalid_argument when the value count is not the shape's width or
+	// the kind is neither insert nor overwrite.
+	[[nodiscard]] write_op shaped_row(write_kind kind, const row_shape& shape, hb::shared::db::value_row row);
+
+	// A shaped statement spelt out by name - its table, its values and its key as the condition - for the paths
+	// that run or describe it alone. Any other statement comes back as it is.
+	[[nodiscard]] write_op unshaped(const write_op& op);
+
+	// The fewest statements worth one multi-row write.
+	inline constexpr std::size_t min_bulk_run = 2;
+
+	// How many statements at the front of `ops` may go to the database as ONE multi-row write: statements of one
+	// kind and one shape. 1 when the first is not shaped or shares with nothing.
+	[[nodiscard]] std::size_t bulk_run_length(std::span<const write_op> ops);
 
 	// One or more statements the tick enqueues together. An ATOMIC unit lands whole in one transaction or not
 	// at all; any other unit may be split across transactions at a statement boundary.

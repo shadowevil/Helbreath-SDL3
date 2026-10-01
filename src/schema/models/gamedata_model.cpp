@@ -104,7 +104,6 @@ namespace hb::shared::schema::models
 				t.integer("max_mp").defaults("0");
 				t.integer("current_mp").defaults("0");
 				t.integer("defense").defaults("0");
-				t.integer("dead").defaults("0").flag();
 				t.references_in("spawn_id", "world", "creature_spawns", "id", schemata::ReferentialAction::cascade);
 				t.references_in("creature_id", "world", "creatures", "id", schemata::ReferentialAction::cascade);
 				t.index("idx_spawned_creatures_spawn_id", {"spawn_id"});

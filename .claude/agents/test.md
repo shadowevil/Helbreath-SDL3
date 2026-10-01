@@ -183,6 +183,11 @@ This is the whole job, so it is spelled out.
   boots worn, wizard hat, potions, meat, slime jelly, 10000 gold, and heal, stamina_recovery, defense_shield
   and recall - and replies with the account and character names. The kit is seeded, not earned: say so in
   the report. (Until 2026-09-30 each run made its own account; `hb_player` was rebuilt empty on 2026-09-29.)
+  The kit is the parameterized `player_test_kit_fixture.sql` (`@kit_account`, `@kit_character`, set in the same
+  mysql session; two rows, gold and the wizard hat, carry a NULL `current_durability` on purpose, HB-0135). You
+  never run it: `checkout` runs `Invoke-HbMysql -AllowWrite -Schema hb_player -Query "SET @kit_account =
+  '<account>', @kit_character = '<Character>'" -InputFile stage\server\db\dev\player_test_kit_fixture.sql`
+  and reads the kit back. A kit for a different character is a request to the PM, like the account.
 - **Read your entry's password read-only**, never print it: `python src/tools/test_accounts/test_accounts.py
   password --account <name> --identity-file <your working/.claude-working/test/ path>` writes an hb_driver
   identity file for `hb_flow.py --identity` (delete it with your scratch), or from Python

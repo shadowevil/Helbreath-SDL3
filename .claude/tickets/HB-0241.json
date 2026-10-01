@@ -1,7 +1,7 @@
 {
   "id": "HB-0241",
   "summary": "Database wave 5: finish the branch's database backlog",
-  "status": "in_progress",
+  "status": "done",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
@@ -12,11 +12,11 @@
   ],
   "author": "pm",
   "created": "2026-09-30T23:48:27Z",
-  "updated": "2026-09-30T23:48:27Z",
+  "updated": "2026-10-01T02:12:50Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "User 2026-09-30: \"lets finish the database work\". The branch's (dev-06-database-tooling) remaining database backlog, in batches:\n\n**5a (parallel):** sql agent (build slot) adopts the rc.14 Schemata features that need no model change - HB-0218 (migrations_from_directory), HB-0224 (retry policy), HB-0225 (backup inside ensure_schema), HB-0226 (ValidateOptions), HB-0228 (list_tables) - plus HB-0143, HB-0144 and HB-0198. Server agent (no build): HB-0135, HB-0146 and HB-0170. Tools agent (no build): HB-0130, HB-0141 and HB-0142.\n\n**5b:** the facade calls HB-0219..0222 (sql), then HB-0223 (server) uses them; the model-moving set HB-0169, HB-0229 and HB-0230 in ONE fingerprint move with a DEV boot; data fixes HB-0152 and HB-0190.\n\n**5c (user's call):** the MySQL plan's P6 gate, `load_measure`, is on the user's hold.\n\n**Done when:** every area builds, the verify scripts pass, a smoke test passes, and each ticket is closed or explicitly deferred.\n"
+  "body": "User 2026-09-30: \"lets finish the database work\". The branch's (dev-06-database-tooling) remaining database backlog, in batches:\n\n**5a (parallel):** sql agent (build slot) adopts the rc.14 Schemata features that need no model change - HB-0218 (migrations_from_directory), HB-0224 (retry policy), HB-0225 (backup inside ensure_schema), HB-0226 (ValidateOptions), HB-0228 (list_tables) - plus HB-0143, HB-0144 and HB-0198. Server agent (no build): HB-0135, HB-0146 and HB-0170. Tools agent (no build): HB-0130, HB-0141 and HB-0142.\n\n**5b:** the facade calls HB-0219..0222 (sql), then HB-0223 (server) uses them; the model-moving set HB-0169, HB-0229 and HB-0230 in ONE fingerprint move with a DEV boot; data fixes HB-0152 and HB-0190.\n\n**5c (user's call):** the MySQL plan's P6 gate, `load_measure`, is on the user's hold.\n\n**Done when:** every area builds, the verify scripts pass, a smoke test passes, and each ticket is closed or explicitly deferred.\n\n## Closed 2026-09-30 21:20 (wave 5b-2)\n\nPM Release + Debug builds: 0 errors, 0 new warnings. db_migrate_verify, world_boot_verify, world_self_test_verify, handoff_verify: PASS. Dev pair restarted; fingerprints unchanged (world c7d2d3c0d63ff37d, player fefb097738bb9401, gamedata 07786e9dda9f35ac); 0 ERROR lines. Smoke (pool01): login, cache names, combat, spell, shop buy, logout/relogin round trip all verified. Schemata follow-ups: SCH-0020..0023. Residual: HB-0245 (writer cap vs statement cache), HB-0246 (Debug sim tick hitches, cause unknown).\n"
 }

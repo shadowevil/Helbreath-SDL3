@@ -92,7 +92,7 @@ class stub_services:
 		self.launches += 1
 		yield stub_client(self)
 
-	def run_kit(self, entry, work_dir):
+	def run_kit(self, entry):
 		if self.kit_sleep_s:
 			time.sleep(self.kit_sleep_s)
 		if self.kit_fails:
@@ -332,7 +332,7 @@ def test_cli_and_masking(c, store_path, services):
 	c.expect(all(all(ord(char) < 128 for char in text) for text in outputs), "all output is ASCII")
 
 
-def test_world_and_kit_sql(c):
+def test_world_presence_and_store_path(c):
 	stamp = "[2026-09-30 12:00:00.000] [INFO] "
 
 	def records(*texts):
@@ -348,27 +348,69 @@ def test_world_and_kit_sql(c):
 	c.expect(ta.world_presence(records(enter, save), "Pool01", 7), "a periodic save alone is not a leave")
 	c.expect(ta.world_presence(records(enter.replace("Pool01", "pool01")), "Pool01", 7), "the name match ignores case")
 
-	text = open(ta.fixture_path, "r", encoding="utf-8", newline="").read()
-	sql = ta.kit_sql(text, "pool04", "Pool04")
-	c.expect("WHERE a.name = 'pool04'" in sql and "AND c.name = 'Pool04';" in sql, "the kit copy targets the entry")
-	changed = [pair for pair in zip(text.splitlines(), sql.splitlines()) if pair[0] != pair[1]]
-	c.expect(len(changed) == 2 and len(text.splitlines()) == len(sql.splitlines()),
-	         "exactly two lines differ from the fixture")
-	try:
-		ta.kit_sql(text.replace(ta.fixture_account_line, "WHERE a.name = 'other'"), "pool04", "Pool04")
-		c.expect(False, "a fixture without its target line is refused")
-	except ta.pool_error:
-		c.expect(True, "a fixture without its target line is refused")
-	try:
-		ta.kit_sql(text, "pool04'; DROP", "Pool04")
-		c.expect(False, "an unsafe name is refused")
-	except ta.pool_error:
-		c.expect(True, "an unsafe name is refused")
 	try:
 		ta.store(os.path.join(ta.repo_root, "accounts.json"))
 		c.expect(False, "a store outside working/ is refused")
 	except ta.common.flow_error:
 		c.expect(True, "a store outside working/ is refused")
+
+
+def test_kit_command(c):
+	fixture = open(ta.fixture_path, "r", encoding="utf-8", newline="").read()
+	c.expect("@kit_account" in fixture and "@kit_character" in fixture and "wave2test" not in fixture.lower(),
+	         "the fixture takes its target as variables and names no account")
+
+	command = ta.kit_command("pool04", "Pool04")
+	script = command[-1]
+	c.expect(command[0] == "powershell" and command[-2] == "-Command", "the kit runs through PowerShell -Command")
+	c.expect("Invoke-HbMysql -AllowWrite -Schema hb_player" in script, "the kit run allows the write, on hb_player")
+	c.expect("-Query 'SET @kit_account = ''pool04'', @kit_character = ''Pool04'''" in script,
+	         "-Query sets both variables from the validated names")
+	c.expect("-InputFile '{}'".format(ta.fixture_path) in script, "the fixture itself is the -InputFile, not a copy")
+	c.expect(script.index("-Query") < script.index("-InputFile"), "the variables are set before the fixture runs")
+	for account, character in (("pool04'; DROP", "Pool04"), ("pool04", "Pool04'; DROP"), ("pool04", ""), ("ab", "Pool04")):
+		try:
+			ta.kit_command(account, character)
+			c.expect(False, "an unsafe name is refused: {!r} / {!r}".format(account, character))
+		except ta.pool_error:
+			c.expect(True, "an unsafe name is refused: {!r} / {!r}".format(account, character))
+
+	refusal = ("Invoke-HbMysql : mysql.exe exited 1: ERROR 3819 (HY000) at line 24: Check constraint "
+	           "'kit_character_missing_nothing_was_changed' is violated.\nAt line:1 char:1\n+ CategoryInfo : NotSpecified")
+	text = ta.kit_failure("Pool04", refusal)
+	c.expect("refused by the fixture: kit_character_missing_nothing_was_changed" in text, "a fixture refusal is named")
+	text = ta.kit_failure("Pool04", "ERROR 3819: Check constraint 'kit_account_and_character_not_set_nothing_was_changed' "
+	                      "is violated.")
+	c.expect("kit_account_and_character_not_set_nothing_was_changed" in text, "the parameters-not-set refusal is named")
+	text = ta.kit_failure("Pool04", "mysql.exe exited 1: ERROR 2003 cannot connect")
+	c.expect("failed: " in text and "2003" in text and "refused" not in text, "any other failure keeps its stderr tail")
+
+	# run_kit end to end, with subprocess.run and the database readback stubbed
+	class fake_result:
+		def __init__(self, code, err):
+			self.returncode = code
+			self.stderr = err
+			self.stdout = ""
+
+	seen = []
+	real_run = ta.subprocess.run
+	services = ta.live_services()
+	services.kit_readback = lambda entry: dict(ta.kit_expected)
+	entry = {"account": "pool04", "character": "Pool04", "character_id": 9}
+	try:
+		ta.subprocess.run = lambda argv, **kwargs: (seen.append(argv), fake_result(0, ""))[1]
+		c.expect(services.run_kit(entry) == ta.kit_expected and seen == [ta.kit_command("pool04", "Pool04")],
+		         "run_kit runs the built command and returns the readback")
+		ta.subprocess.run = lambda argv, **kwargs: fake_result(1, refusal)
+		try:
+			services.run_kit(entry)
+			c.expect(False, "a fixture refusal surfaces as an error")
+		except ta.pool_error as error:
+			c.expect("kit_character_missing_nothing_was_changed" in str(error), "a fixture refusal surfaces as an error")
+	finally:
+		ta.subprocess.run = real_run
+	c.expect(ta.kit_expected["null_durability"] == 2 and ta.kit_expected["items"] == 8 and ta.kit_expected["equipped"] == 3,
+	         "the expected kit: 8 rows, 3 worn, 2 stored NULL durability")
 
 
 def main():
@@ -384,7 +426,8 @@ def main():
 		test_concurrent(c, store_path)
 		test_leases(c, store_path, services)
 		test_cli_and_masking(c, store_path, services)
-		test_world_and_kit_sql(c)
+		test_world_presence_and_store_path(c)
+		test_kit_command(c)
 	finally:
 		shutil.rmtree(root, ignore_errors=True)
 	if c.failed:

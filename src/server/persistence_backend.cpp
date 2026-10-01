@@ -60,16 +60,71 @@ namespace hb::server
 
 	bool mysql_persistence_backend::execute(const write_op& op, bool replay)
 	{
+		if (op.shape != nullptr)
+		{
+			// A shaped statement on its own runs by name, as any other.
+			return execute(unshaped(op), replay);
+		}
+		m_own_failure = {};
 		hb::shared::db::database& view = m_connection.view(op.schema);
 		if (op.kind == write_kind::insert)
 		{
 			return execute_insert(view, op, replay);
+		}
+		if (op.kind == write_kind::overwrite)
+		{
+			return execute_overwrite(view, op);
 		}
 		if (op.kind == write_kind::update)
 		{
 			return view.update(op.table, op.values, op.condition) >= 0;
 		}
 		return view.remove(op.table, op.condition) >= 0;
+	}
+
+	bool mysql_persistence_backend::execute_run(std::span<const write_op> run, bool replay)
+	{
+		using hb::shared::db::existing_row;
+		m_own_failure = {};
+		// One kind and one shape (bulk_run_length): the first statement speaks for all.
+		const write_kind kind = run.front().kind;
+		const row_shape& shape = *run.front().shape;
+		// The batch may be retried, so the rows are copies.
+		std::vector<hb::shared::db::value_row> rows;
+		rows.reserve(run.size());
+		for (const write_op& op : run)
+		{
+			rows.push_back(op.row);
+		}
+
+		hb::shared::db::database& view = m_connection.view(shape.schema);
+		if (kind == write_kind::overwrite)
+		{
+			return view.upsert_many(shape.table, shape.columns, std::move(rows), existing_row::overwrite,
+			                        shape.key_columns) >= 0;
+		}
+		if (!replay)
+		{
+			return view.insert_many(shape.table, shape.columns, std::move(rows)) >= 0;
+		}
+		// A replay keeps every row whose COMMIT landed unanswered and inserts the rest.
+		return view.upsert_many(shape.table, shape.columns, std::move(rows), existing_row::keep, shape.key_columns) >= 0;
+	}
+
+	bool mysql_persistence_backend::execute_overwrite(hb::shared::db::database& view, const write_op& op)
+	{
+		if (op.condition.empty())
+		{
+			// With no key the update would reach every row of the table.
+			m_own_failure = {hb::shared::db::failure_kind::invalid, 0, "overwrite with no key"};
+			return false;
+		}
+		hb::shared::db::fields changed = op.values;
+		for (const auto& [name, held] : op.condition)
+		{
+			changed.erase(name);
+		}
+		return view.update(op.table, changed, op.condition) >= 0;
 	}
 
 	bool mysql_persistence_backend::execute_insert(hb::shared::db::database& view, const write_op& op, bool replay)
@@ -161,8 +216,9 @@ namespace hb::server
 		return false;
 	}
 
-	std::string scripted_persistence_backend::describe(const write_op& op)
+	std::string scripted_persistence_backend::describe(const write_op& statement)
 	{
+		const write_op op = unshaped(statement);
 		std::string key;
 		if (!op.condition.empty())
 		{
@@ -200,7 +256,35 @@ namespace hb::server
 			return true;
 		}
 		m_pending.push_back(entry);
-		m_pending_ops.push_back(op);
+		m_pending_ops.push_back(unshaped(op));
+		return true;
+	}
+
+	bool scripted_persistence_backend::execute_run(std::span<const write_op> run, bool replay)
+	{
+		const std::size_t executes_before = m_executes;
+		const std::size_t replayed_before = m_replayed_executes;
+		const std::size_t pending_before = m_pending.size();
+		const std::size_t pending_ops_before = m_pending_ops.size();
+		for (const write_op& op : run)
+		{
+			if (execute(op, replay))
+			{
+				continue;
+			}
+			m_pending.resize(pending_before);
+			m_pending_ops.resize(pending_ops_before);
+			const bool refused = m_failure.kind == hb::shared::db::failure_kind::refused ||
+			                     m_failure.kind == hb::shared::db::failure_kind::invalid;
+			if (refused)
+			{
+				m_executes = executes_before;
+				m_replayed_executes = replayed_before;
+			}
+			return false;
+		}
+		++m_runs;
+		m_run_statements += run.size();
 		return true;
 	}
 

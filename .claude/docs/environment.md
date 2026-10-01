@@ -279,7 +279,7 @@ orphan rows (HB-0142; a dump replays `FOREIGN_KEY_CHECKS = 0`), and orphans fail
 
 **What is in them.** `hb_world` holds the game's authored content (maps, creatures, items, spells, the
 dialogue tree, localization), carried by the data migrations in `stage/server/db/world/data/` - the
-newest baseline is `0004_seed_world_content.sql`. `hb_player` (accounts, characters, their items and
+newest baseline is `0005_seed_world_content.sql`. `hb_player` (accounts, characters, their items and
 spells) and `hb_gamedata` (runtime state: ground items, spawned creatures, sky, buy-back) start empty and
 are throwaway. The proof that an `hb_world` still holds the seed's content:
 

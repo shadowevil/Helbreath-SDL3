@@ -17,7 +17,22 @@ anything in this directory runs (a file may ask to run before the schema pass in
 | `0001_seed_world_content.sql` | The first seed, `INSERT OR REPLACE`. Superseded by 0002; kept as history. |
 | `0002_seed_world_content.sql` | Baseline in the 2026-09-16 shape, maps referenced by name. Superseded by 0003; kept as history. |
 | `0003_seed_world_content.sql` | SQLite baseline, map references as ids (P1, 2026-09-29), delete-first. Superseded by 0004; kept as history. |
-| `0004_seed_world_content.sql` | The current **baseline**, MySQL: every row of all 26 content tables in the MERGE form (P4, 2026-09-29). The first MySQL world schema is built from it. |
+| `0004_seed_world_content.sql` | The first MySQL baseline: every row of all 26 content tables in the MERGE form (P4, 2026-09-29). Superseded by 0005; kept as history. |
+| `0005_seed_world_content.sql` | The current **baseline**: 0004's content with 11 rows corrected (HB-0152, 2026-09-30), below. |
+
+**What 0005 changed** (HB-0152): ten teleports and one start point aimed at tiles the server refuses
+(`map_service::resolve_spawn`: out of bounds or blocked), all three inherited from the 1999 map
+configs. Each now aims at the nearest tile to the old target whose eight neighbours are all passable
+and none of which is a teleport tile, read from the `.map` files:
+
+| Rows | Was | Now |
+| --- | --- | --- |
+| `map_teleports` 575-580, hrampart -> godh | (455,204), outside the 250x250 map | (217,177), beside godh's own door back at (213-215,179) |
+| `map_teleports` 677-680, middled1n -> aresden | (257,168), blocked | (254,172) |
+| `map_spawn_points` 23, btfield's only start point | (264,260), blocked | (262,262) |
+
+It was extracted from a copy of `hb_world` holding those three UPDATEs, not from the live schema: an
+existing `hb_world` gets the rows when the baseline runs.
 
 A seed is **generated, not hand-written**, from the live database:
 

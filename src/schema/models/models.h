@@ -3,11 +3,9 @@
 #include "shared/game/map_file.h"
 #include "shared/net/protocol.h"
 
-#include <schemata/core/identifier.h>
 #include <schemata/model/model.h>
 
 #include <cstdint>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -43,9 +41,9 @@ namespace hb::shared::schema::models
 	inline constexpr int map_internal_name_max_length = static_cast<int>(hb::shared::game::map_internal_name_size) - 1;
 
 	// The design rules every model is held to at ensure and in the self-test, beyond what validate() always checks:
-	// no nullable unique-key column (standard 2). foreign_keys_indexed waits for HB-0169's two composite indexes; until
-	// then table_builder checks each key's leading column (standard 3).
-	inline constexpr schemata::ValidateOptions model_rules{.unique_columns_not_null = true, .foreign_keys_indexed = false};
+	// no nullable unique-key column (standard 2), and every foreign key's columns lead a declared index, in order
+	// (standard 3) - so InnoDB never makes an index of its own that the model does not state.
+	inline constexpr schemata::ValidateOptions model_rules{.unique_columns_not_null = true, .foreign_keys_indexed = true};
 
 	// Builds one schemata::Table, a chainable line per column. NOT NULL unless null() follows; NULL means unset, never a
 	// 0 or '' sentinel. Binding standards: .claude/agents/sql.md.
@@ -157,8 +155,8 @@ namespace hb::shared::schema::models
 			return *this;
 		}
 
-		// A foreign key (ON UPDATE is NO ACTION everywhere). The NAME is part of the key on MySQL: a rename is a
-		// destructive drop + add until schemata R36. FK_<table>_<ref>_<columns>, shortened past 64 chars.
+		// A foreign key (ON UPDATE is NO ACTION everywhere). Schemata names it: FK_<table>_<referenced table>_<first
+		// column>, shortened past 64 characters. Its columns must lead a declared index, in order (model_rules).
 		table_builder& references(std::string column, std::string referenced_table,
 		                          std::string referenced_column, schemata::ReferentialAction on_delete)
 		{
@@ -220,7 +218,6 @@ namespace hb::shared::schema::models
 
 		[[nodiscard]] schemata::Table take()
 		{
-			check_foreign_keys_indexed();
 			return std::move(m_table);
 		}
 
@@ -235,19 +232,12 @@ namespace hb::shared::schema::models
 		}
 
 		// The shared body of references(), references_composite() and their _in forms; an empty `schema_alias` is a key
-		// into this schema. The name is part of the key (see references()).
+		// into this schema. The name is left empty: Schemata generates it (see references()).
 		table_builder& add_foreign_key(std::vector<std::string> columns, std::string schema_alias,
 		                               std::string referenced_table, std::vector<std::string> referenced_columns,
 		                               schemata::ReferentialAction on_delete)
 		{
-			std::string name = "FK_" + m_table.name + "_" + referenced_table;
-			for (const std::string& column : columns)
-			{
-				name += "_" + column;
-			}
-
 			schemata::ForeignKey key;
-			key.name = schemata::generated_identifier(std::move(name), schemata::Dialect::mysql);
 			key.columns = std::move(columns);
 			key.referenced_table = std::move(referenced_table);
 			key.referenced_columns = std::move(referenced_columns);
@@ -260,51 +250,6 @@ namespace hb::shared::schema::models
 		[[nodiscard]] schemata::Column& last()
 		{
 			return m_table.columns.back();
-		}
-
-		// Standard (3): a foreign key's leading column must lead an index, unique key or the primary key, or a change to
-		// the parent scans the whole child table. Leading column only; InnoDB indexes the rest.
-		void check_foreign_keys_indexed() const
-		{
-			for (const schemata::ForeignKey& key : m_table.foreign_keys)
-			{
-				if (key.columns.empty())
-				{
-					continue;
-				}
-				const std::string& leading = key.columns.front();
-				if (!is_leftmost_indexed(leading))
-				{
-					throw std::runtime_error(
-						"table '" + m_table.name + "' foreign key '" + key.name + "' stands on column '" +
-						leading + "', which leads no index, unique key or primary key: index it, or every "
-						"change to '" + key.referenced_table + "' scans this table");
-				}
-			}
-		}
-
-		[[nodiscard]] bool is_leftmost_indexed(const std::string& column_name) const
-		{
-			const std::vector<const schemata::Column*> key_columns = m_table.key_columns();
-			if (!key_columns.empty() && key_columns.front()->name == column_name)
-			{
-				return true;
-			}
-
-			const schemata::Column* column = m_table.find_column(column_name);
-			if (column != nullptr && column->unique)
-			{
-				return true;
-			}
-
-			for (const schemata::Index& index : m_table.indexes)
-			{
-				if (!index.columns.empty() && index.columns.front() == column_name)
-				{
-					return true;
-				}
-			}
-			return false;
 		}
 
 		schemata::Table m_table;

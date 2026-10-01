@@ -60,9 +60,10 @@ namespace hb::shared::schema::models
 				                       schemata::ReferentialAction::cascade);
 				t.references("account_id", "accounts", "id", schemata::ReferentialAction::cascade);
 				t.references_in("spell_id", "world", "spells", "id", schemata::ReferentialAction::cascade);
-				// A character's identity in its spell book; account_id is never part of it. It also leads with
-				// character_id, which is what the composite key above needs indexed.
+				// A character's identity in its spell book; account_id is never part of it.
 				t.unique_index("UX_character_spells_character_id_spell_id", {"character_id", "spell_id"});
+				// Both columns, in order: what the composite key above stands on (InnoDB makes its own otherwise).
+				t.index("idx_character_spells_character", {"character_id", "account_id"});
 				t.index("idx_character_spells_account_id", {"account_id"});
 				// The unique key has spell_id second, so it does not lead an index there without this one.
 				t.index("idx_character_spells_spell_id", {"spell_id"});
@@ -138,7 +139,8 @@ namespace hb::shared::schema::models
 				                       schemata::ReferentialAction::cascade);
 				t.references("account_id", "accounts", "id", schemata::ReferentialAction::cascade);
 				t.references_in("item_id", "world", "items", "id", schemata::ReferentialAction::no_action);
-				t.index("idx_player_items_character", {"character_id"});
+				// Both columns, in order: it backs the composite key above, and serves every read by character_id.
+				t.index("idx_player_items_character", {"character_id", "account_id"});
 				t.index("idx_player_items_account_id", {"account_id"});
 				t.index("idx_player_items_item_id", {"item_id"});
 				model.add_table(t.take());

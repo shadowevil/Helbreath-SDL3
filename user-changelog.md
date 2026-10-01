@@ -16,6 +16,7 @@
 - Long music and ambient sounds no longer freeze the game for a moment when they first play.
 - While talking to a shopkeeper, "(back)" now takes you all the way back to Talk, Shop and Leave, so you no longer have to walk away and click them again to reach the shop.
 - Logging in to the world no longer waits on the login server's internal clock, shaving a noticeable pause off every entry.
+- A few map exits and one arrival point that led to a blocked or out-of-map spot now put you on open ground.
 
 **Changed**
 - A character can no longer be deleted while it is still in the game world, or while the game world cannot be reached.
@@ -25,5 +26,6 @@
 - Updates to game text and item data on the server reach players within about a minute, without the server pausing to check for them.
 - All accounts, characters and items were reset by the database rebuild, reset again when the game's maps and spells were renumbered, and once more by the move to the new database server; the game world itself carried over unchanged.
 - The red that marks something you cannot use or afford is now the same shade in item tooltips, the spell book and the shop.
+- The world server starts up faster and saves the world's creatures several times faster, so saves interrupt the game less.
 
 Summary: The game's databases were rebuilt on stricter rules, which resets every account and makes character deletion safer. (2026-09-16)

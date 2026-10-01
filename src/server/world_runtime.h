@@ -115,6 +115,14 @@ namespace hb::server
 		[[nodiscard]] int run(hb::shared::db::database& player, hb::shared::db::database& gamedata,
 		                      double run_seconds);
 
+#ifdef DEF_CLAUDE_TESTING
+		// Every world save writes every persisted creature, moved or not: the save's full cost on a quiet world.
+		void set_resave_every_creature(bool resave)
+		{
+			m_resave_every_creature = resave;
+		}
+#endif
+
 		// Validates the character the preload job read and reserves it, holding the whole character for the
 		// claim. now is the current monotonic loop time in seconds.
 		[[nodiscard]] hb::shared::net::preload_response handle_preload(
@@ -138,6 +146,7 @@ namespace hb::server
 		static constexpr std::string_view unit_boot_population = "boot creature population";
 		static constexpr std::string_view unit_creature_save = "world save creatures";
 		static constexpr std::string_view unit_creature_respawn = "creature respawn";
+		static constexpr std::string_view spawned_creatures_table = "spawned_creatures";
 		static constexpr std::string_view unit_creature_reap = "creature reap";
 		static constexpr std::string_view unit_ground_despawn = "ground item despawn";
 		static constexpr std::string_view unit_ground_conjure = "conjured ground item";
@@ -1127,6 +1136,11 @@ namespace hb::server
 			const creature_spawn_def& spawn, const hb::shared::game::map_data& map);
 		// The columns of its row the world save keeps current.
 		[[nodiscard]] static creature_save_image save_image_of(const npc& instance);
+		// The gamedata.spawned_creatures row as the boot population and the world save write it: every column.
+		[[nodiscard]] static const row_shape& creature_row_shape();
+		// An instance's whole row in that shape's order, its mutable columns as `image` holds them.
+		[[nodiscard]] static hb::shared::db::value_row creature_row(const npc& instance,
+		                                                            const creature_save_image& image);
 		// A freshly rolled instance's gamedata.spawned_creatures insert, keyed by its guid so a replay is safe;
 		// records the image as saved. The caller enqueues it (the boot bulk unit, or a respawn's own).
 		[[nodiscard]] static write_op take_creature_insert(npc& instance);
@@ -1136,8 +1150,9 @@ namespace hb::server
 		// Refills each spawn under its cap: a per-spawn timer counts down its jittered respawn delay, then one fresh
 		// instance is rolled and streamed.
 		void respawn_creatures(double now);
-		// Enqueues one unit updating every live persisted creature whose position, facing or pools moved since
-		// its row was last written (periodic save / shutdown). Returns the number of rows queued.
+		// Enqueues one unit overwriting the row of every live persisted creature whose position, facing or pools
+		// moved since it was last written (periodic save / shutdown): whole rows of one shape, which the writer
+		// sends as multi-row upserts. Returns the number of rows queued.
 		[[nodiscard]] std::size_t save_all_creatures();
 		// Passive regen for every entered player: HP (living only), MP, and SP outside the post-run pause, each
 		// through regen_pool; a gain streams its bar and costs hunger.
@@ -2109,6 +2124,9 @@ namespace hb::server
 		chat_log& m_chat_log;          // the JSONL moderation record; never read by the game, never sent to a player
 		persistence_worker& m_persistence; // the write-behind worker: every runtime write, and the barriers
 		persistence_worker& m_cache_reader; // the cache recheck's own reader thread (the writer itself in a TESTING run)
+#ifdef DEF_CLAUDE_TESTING
+		bool m_resave_every_creature = false; // set_resave_every_creature
+#endif
 
 		// --- tunable config, snapshotted at construction (worldserver.json) ---
 		combat_config m_combat;        // tunable HP/MP/SP pool formulas, hand damage, regen, caps

@@ -334,6 +334,8 @@ namespace hb::server
 			check(hb::shared::config::self_test_database_config(), "database config: channel and credential rules");
 			check(hb::shared::schema::self_test_failed_begin(database_connection),
 			      "database transaction guard: statements refused after a failed begin");
+			check(hb::shared::schema::self_test_facade(database_connection),
+			      "database facade: writes, reads and multi-row writes by name");
 			check(world_runtime::self_test_ground_item_windows(), "ground item whole-second windows and load clamp");
 			// db_off_tick P2: the write-behind worker's ordering, batching, replay, refusal and drain rules.
 			check(persistence_worker::self_test_queue(), "persistence worker queue, batching and failure policy");
@@ -384,6 +386,8 @@ namespace hb::server
 		double run_seconds = 0.0;
 		bool self_test = false;
 #ifdef DEF_CLAUDE_TESTING
+		// "--resave-creatures": every world save writes every creature (the save's full cost, measured).
+		bool resave_creatures = false;
 		for (std::size_t i = 1; i < arguments.size(); ++i)
 		{
 			const std::string_view arg = arguments[i];
@@ -394,6 +398,10 @@ namespace hb::server
 			else if (arg == "--run-seconds" && i + 1 < arguments.size())
 			{
 				run_seconds = std::stod(std::string(arguments[i + 1]));
+			}
+			else if (arg == "--resave-creatures")
+			{
+				resave_creatures = true;
 			}
 		}
 #else
@@ -609,6 +617,9 @@ namespace hb::server
 		world_runtime runtime(world, maps, creatures, items, dialogue, shops, spells, spell_shops, sky, chat,
 		                      persistence, recheck_worker, combat, leveling, ground, interserver_port, game_port,
 		                      max_players, bind_address);
+#ifdef DEF_CLAUDE_TESTING
+		runtime.set_resave_every_creature(resave_creatures);
+#endif
 		const int code = runtime.run(player, gamedata, run_seconds);
 
 		hb::shared::net::tcp_socket::shutdown();

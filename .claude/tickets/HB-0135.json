@@ -1,7 +1,7 @@
 {
   "id": "HB-0135",
   "summary": "A stackable's NULL current_durability becomes 0 after a load and save",
-  "status": "in_review",
+  "status": "done",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "pm",
   "created": "2026-09-29T00:00:00Z",
-  "updated": "2026-10-01T00:11:11Z",
+  "updated": "2026-10-01T00:40:12Z",
   "links": {
     "commits": [],
     "files": [
@@ -19,5 +19,5 @@
     ],
     "tickets": []
   },
-  "body": "From `cleanup_backlog.md` 5h (P3 live test, 2026-09-29): a stackable's `current_durability` NULL becomes 0 after a\nload and save (seen on gold) - probably harmless, but it is a silent rewrite of stored data. Not re-checked in code.\n\n## In review (2026-09-30 19:10): fixed in code, not yet seen in the game\n\nServer fix is in (`world_runtime.cpp`, the world-enter item load: the NULL write-back now applies only when `max_durability > 0`), built and deployed. The smoke test could not exercise it: no `player_items` row anywhere has a NULL `current_durability` (the kit fixture writes 0, the column is declared NOT NULL in the fixture's staging table, buy-back holds 0 too). Wave 5b seeds a NULL on a stackable and on a destructible in the test kit (with HB-0190), then the test agent checks: the stackable's stays NULL after enter + logout, the destructible's becomes its max.\n"
+  "body": "From `cleanup_backlog.md` 5h (P3 live test, 2026-09-29): a stackable's `current_durability` NULL becomes 0 after a\nload and save (seen on gold) - probably harmless, but it is a silent rewrite of stored data. Not re-checked in code.\n\n## In review (2026-09-30 19:10): fixed in code, not yet seen in the game\n\nServer fix is in (`world_runtime.cpp`, the world-enter item load: the NULL write-back now applies only when `max_durability > 0`), built and deployed. The smoke test could not exercise it: no `player_items` row anywhere has a NULL `current_durability` (the kit fixture writes 0, the column is declared NOT NULL in the fixture's staging table, buy-back holds 0 too). Wave 5b seeds a NULL on a stackable and on a destructible in the test kit (with HB-0190), then the test agent checks: the stackable's stays NULL after enter + logout, the destructible's becomes its max.\n\n## Verified in game 2026-09-30 19:36 (test agent, pool01)\n\nKit rows before: gold (max 0) NULL, wizard_hat (max 1000) NULL. After world enter + logout: gold still NULL, wizard_hat 1000, every other row unchanged. The hat's value was written by the on-enter fixup (a 1-statement batch 52 ms after `player entered`), not by the logout save.\n"
 }

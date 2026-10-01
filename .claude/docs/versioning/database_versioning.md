@@ -35,7 +35,8 @@ A schema's content comes from three places, and only one of them is a versioned 
   an edited, added or deleted file by name) and `world_boot_verify.ps1`'s header re-lint.
 - **Data migrations** hold only what a schema differ cannot work out - seed content, backfills.
   Today only `world` ships any: `0001` to `0003_seed_world_content.sql` (superseded) and
-  `0004_seed_world_content.sql`, the current baseline, in the MySQL merge form. `player/data/` and
+  `0004_seed_world_content.sql` (superseded) and `0005_seed_world_content.sql`, the current baseline (2026-09-30,
+  HB-0152: 10 teleport destinations and btfield's start point corrected), both in the MySQL merge form. `player/data/` and
   `gamedata/data/` hold only a README, since `hb_player` and `hb_gamedata` start empty and are
   throwaway. `stage/server/db/world/data/README.md` is the authoring guide for the seed. The proof that
   a live `hb_world` still equals the seed:

@@ -1,0 +1,20 @@
+{
+  "id": "HB-0244",
+  "summary": "Upgrade the ticket system to 1.2.2",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "tooling"
+  ],
+  "author": "pm",
+  "created": "2026-10-01T01:40:26Z",
+  "updated": "2026-10-01T01:41:10Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "Ticket Master released 1.2.2 (tag tickets-v1.2.2): safer writer in tickets.py (B41), import mode (B40), master-site scanner back-off (B37, ours). Patch, no config or schema change.\n\nSteps: export, copy payload over src/tools/tickets, validate, restart viewer, ignore .claude/tickets/*.tmp, skill version row to 1.2.2 (reviewed), identify shows 1.2.2 14/14.\n\n## Done 2026-09-30\n\n- Only `tickets.py` was copied: `identify` marks the three icons as adapted per project, so the whole-folder copy would have overwritten ours.\n- `validate`: 145 tickets OK. `identify`: 1.2.2, 14 of 14 product files match.\n- `.gitignore` has `.claude/tickets/*.tmp`; skill version row is 1.2.2 (read-only review passed before install).\n- Viewer restarted as a background task. Rides in the wave 5b commit.\n"
+}

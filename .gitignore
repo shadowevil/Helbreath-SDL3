@@ -78,3 +78,4 @@ bin/*/db/
 
 # ffmpeg build-tool binary (WAV->OGG for the asset recipe pipeline); large + re-fetchable, never committed
 external/ffmpeg/
+.claude/tickets/*.tmp

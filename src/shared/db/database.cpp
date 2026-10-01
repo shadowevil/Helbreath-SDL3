@@ -3,18 +3,16 @@
 #include "shared/db/connection.h"
 #include "shared/util/log.h"
 
-#include <schemata/core/error.h>
 #include <schemata/core/identifier.h>
 #include <schemata/core/value.h>
 #include <schemata/driver/driver.h>
 #include <schemata/model/model.h>
-#include <schemata/query/materialise.h>
-#include <schemata/query/query.h>
+#include <schemata/query/bulk.h>
+#include <schemata/query/rows.h>
 #include <schemata/schema/migrate.h>
 
-#include <algorithm>
+#include <cstddef>
 #include <format>
-#include <iterator>
 #include <type_traits>
 #include <utility>
 
@@ -29,11 +27,11 @@ namespace hb::shared::db
 	// Helpers over schemata types the header only forward-declares: no class owns them.
 	namespace
 	{
-		// The facade's value as schemata's, which is what schemata::bind_params takes.
-		schemata::Value to_schemata_value(const value& bound)
+		// The facade's value as schemata's; a text value handed over by move is not copied.
+		schemata::Value to_schemata_value(value bound)
 		{
 			return std::visit(
-				[](const auto& held) -> schemata::Value
+				[](auto&& held) -> schemata::Value
 				{
 					using held_type = std::decay_t<decltype(held)>;
 					if constexpr (std::is_same_v<held_type, std::vector<std::uint8_t>>)
@@ -43,35 +41,29 @@ namespace hb::shared::db
 					}
 					else
 					{
-						return schemata::Value(held);
+						return schemata::Value(std::move(held));
 					}
 				},
-				bound);
+				std::move(bound));
 		}
 
-		// Binds every field of the maps, in order, to one statement (an update: SET fields, then WHERE). Empty on
-		// success, else why; bind_params refuses a NaN.
-		template <class... maps>
-		std::string bind_fields(schemata::driver::Statement& statement, const maps&... values)
+		std::vector<std::vector<schemata::Value>> to_schemata_rows(std::vector<value_row> rows)
 		{
-			std::vector<schemata::Value> params;
-			(params.reserve(params.size() + values.size()), ...);
-			(std::ranges::transform(values, std::back_inserter(params),
-			                        [](const auto& entry) { return to_schemata_value(entry.second); }),
-			 ...);
-			try
+			std::vector<std::vector<schemata::Value>> bound;
+			bound.reserve(rows.size());
+			for (value_row& row : rows)
 			{
-				schemata::bind_params(statement, params);
-				return {};
+				std::vector<schemata::Value>& cells = bound.emplace_back();
+				cells.reserve(row.size());
+				for (value& cell : row)
+				{
+					cells.push_back(to_schemata_value(std::move(cell)));
+				}
 			}
-			catch (const schemata::error& failure)
-			{
-				return failure.what();
-			}
+			return bound;
 		}
 
-		// A cell as schemata::read_column returns it, in the facade's value. read_column takes the type from
-		// the MODEL's column, so an integer column is always int64.
+		// A value Schemata typed (max_of, a column of a type the models do not use), in the facade's value.
 		value to_facade_value(const schemata::Value& cell)
 		{
 			return std::visit(
@@ -99,39 +91,147 @@ namespace hb::shared::db
 				cell.storage());
 		}
 
-		const std::string& name_of(const std::pair<const std::string, value>& entry)
+		std::span<const std::uint8_t> as_bytes(std::span<const std::byte> bytes)
 		{
-			return entry.first;
+			return {reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()};
 		}
 
-		const std::string& name_of(const std::string& name)
+		// One cell of the row being read, built in place at the end of `cells`: copied ONCE out of the driver's row for
+		// the models' four types (text and blobs through their views); any other column is typed by Schemata.
+		void append_cell(std::vector<value>& cells, const schemata::RowView& row, std::size_t column,
+		                 const schemata::Column* declared)
 		{
-			return name;
-		}
-
-		const std::string& name_of(const schemata::Column* column)
-		{
-			return column->name;
-		}
-
-		// Joins quoted entry names with `separator`, each followed by `suffix`: `a`, `b` | `a` = ?, `b` = ? | `a` = ? AND
-		// `b` = ?. Names come from code and are quoted anyway; every value is a bound parameter (bind_fields).
-		template <class container>
-		std::string join_names(const container& entries, std::string_view separator, std::string_view suffix)
-		{
-			std::string text;
-			for (const auto& entry : entries)
+			if (row.is_null(column))
 			{
-				if (!text.empty())
-				{
-					text += separator;
-				}
-				text += quote_name(name_of(entry));
-				text += suffix;
+				cells.emplace_back(nullptr);
+				return;
 			}
-			return text;
+			if (declared == nullptr)
+			{
+				cells.push_back(to_facade_value(row.get_value(column)));
+				return;
+			}
+			switch (declared->type)
+			{
+			case schemata::ColumnType::int64:
+				cells.emplace_back(row.get_int64(column));
+				return;
+			case schemata::ColumnType::real:
+				cells.emplace_back(row.get_double(column));
+				return;
+			case schemata::ColumnType::text:
+				cells.emplace_back(std::in_place_type<std::string>, row.get_text(column));
+				return;
+			case schemata::ColumnType::blob:
+			{
+				const std::span<const std::uint8_t> bytes = as_bytes(row.get_blob(column));
+				cells.emplace_back(std::in_place_type<std::vector<std::uint8_t>>, bytes.begin(), bytes.end());
+				return;
+			}
+			default:
+				cells.push_back(to_facade_value(row.get_value(column)));
+				return;
+			}
+		}
+
+		// The columns a read answers, in order: those asked for, or every column of the model's table.
+		std::vector<std::string> read_columns(const schemata::Table* modelled, const std::vector<std::string>& asked)
+		{
+			if (!asked.empty() || modelled == nullptr)
+			{
+				return asked;
+			}
+			std::vector<std::string> names;
+			names.reserve(modelled->columns.size());
+			for (const schemata::Column& column : modelled->columns)
+			{
+				names.push_back(column.name);
+			}
+			return names;
+		}
+
+		// The model's column behind each name, resolved once per read; nullptr where the model has none.
+		std::vector<const schemata::Column*> declared_columns(const schemata::Table* modelled,
+		                                                      const std::vector<std::string>& names)
+		{
+			std::vector<const schemata::Column*> declared;
+			declared.reserve(names.size());
+			for (const std::string& name : names)
+			{
+				declared.push_back(modelled != nullptr ? modelled->find_column(name) : nullptr);
+			}
+			return declared;
+		}
+
+		// The rows a condition names. No condition is every row to a read; a NULL value matches no row, as `= NULL`.
+		schemata::RowFilter matching(const where& condition)
+		{
+			schemata::RowFilter filter;
+			for (const auto& [column, bound] : condition)
+			{
+				if (std::holds_alternative<std::nullptr_t>(bound))
+				{
+					return !schemata::where::all();
+				}
+				filter = filter && schemata::where::eq(column, to_schemata_value(bound));
+			}
+			return filter;
+		}
+
+		// The rows a write reaches: no condition is every row, which Schemata has a write say outright.
+		schemata::RowFilter reaching(const where& condition)
+		{
+			if (condition.empty())
+			{
+				return schemata::where::all();
+			}
+			return matching(condition);
+		}
+
+		// A call's options aimed at one schema by name: the session's default schema is never switched.
+		template <class options>
+		options aimed_at(const std::string& schema)
+		{
+			options aimed;
+			aimed.schema = schema;
+			return aimed;
 		}
 	} // namespace
+
+	std::size_t live_row::width() const
+	{
+		return m_row.size();
+	}
+
+	std::optional<column_index> live_row::find_column(std::string_view name) const
+	{
+		return m_row.column_index(name);
+	}
+
+	bool live_row::is_null(column_index column) const
+	{
+		return m_row.is_null(column);
+	}
+
+	std::int64_t live_row::int64(column_index column) const
+	{
+		return m_row.get_int64(column);
+	}
+
+	double live_row::real(column_index column) const
+	{
+		return m_row.get_double(column);
+	}
+
+	std::string_view live_row::text(column_index column) const
+	{
+		return m_row.get_text(column);
+	}
+
+	std::span<const std::uint8_t> live_row::blob(column_index column) const
+	{
+		return as_bytes(m_row.get_blob(column));
+	}
 
 	database::database(attach_key, connection& owner, schema_kind kind, const schemata::Model& model)
 		: m_owner(owner)
@@ -155,294 +255,197 @@ namespace hb::shared::db
 		return m_owner.last_failure();
 	}
 
-	std::string database::qualified(const std::string& table) const
+	template <class result, class work>
+	result database::attempt(std::string_view action, std::string_view subject, bool writing, result failed,
+	                         const work& call)
 	{
-		return std::format("{}.{}", quote_name(schema_name()), quote_name(table));
-	}
-
-	template <class... maps>
-	bool database::bind(schemata::driver::Statement& statement, const std::string& table, const maps&... values)
-	{
-		const std::string problem = bind_fields(statement, values...);
-		if (problem.empty())
-		{
-			return true;
-		}
-		log::error("{}: bind failed for {}: {}", schema_name(), table, problem);
-		m_owner.note_failure(failure_kind::invalid, problem);
-		return false;
-	}
-
-	schemata::driver::CachedStatement database::prepare(const std::string& sql)
-	{
+		m_owner.begin_call();
 		schemata::driver::Connection* live = m_owner.usable();
 		if (live == nullptr)
 		{
 			log::error("{}: no usable database connection", schema_name());
-			return {};
+			return failed;
 		}
 		try
 		{
-			return live->prepare_cached(sql);
+			return call(*live);
 		}
-		catch (const schemata::error& failure)
+		catch (const std::exception& failure)
 		{
-			m_owner.note_failure(failure, connection::failure_point::reading);
-			log::error("{}: prepare failed: {}", schema_name(), failure.what());
-			return {};
+			m_owner.note_failure(failure,
+			                     writing ? connection::failure_point::writing : connection::failure_point::reading);
+			log::error("{}: {} {} failed: {}", schema_name(), action, subject, failure.what());
+			return failed;
 		}
 	}
 
 	std::int64_t database::insert(const std::string& table, const fields& values)
 	{
-		m_owner.begin_call();
-		std::string marks;
-		for (std::size_t i = 0; i < values.size(); ++i)
+		return attempt("insert into", table, true, failed_call, [&](schemata::driver::Connection& live)
 		{
-			marks += (i == 0) ? "?" : ", ?";
-		}
-		const std::string sql =
-			std::format("INSERT INTO {} ({}) VALUES ({})", qualified(table), join_names(values, ", ", ""), marks);
-
-		const schemata::driver::CachedStatement statement = prepare(sql);
-		if (!statement || !bind(*statement, table, values))
-		{
-			return -1;
-		}
-		try
-		{
-			while (statement->step())
+			std::vector<std::string> columns;
+			std::vector<schemata::Value> bound;
+			columns.reserve(values.size());
+			bound.reserve(values.size());
+			for (const auto& [name, held] : values)
 			{
-				// An INSERT yields no rows; stepping to exhaustion is what runs it.
+				columns.push_back(name);
+				bound.push_back(to_schemata_value(held));
 			}
-			return m_owner.m_native->last_insert_id();
-		}
-		catch (const std::exception& failure)
-		{
-			m_owner.note_failure(failure, connection::failure_point::writing);
-			log::error("{}: insert into {} failed: {}", schema_name(), table, failure.what());
-			return -1;
-		}
+			// A table with no generated key answers 0, as the engine's own insert id does.
+			constexpr std::int64_t no_generated_key = 0;
+			return schemata::insert_row(live, m_model, table, columns, bound,
+			                            aimed_at<schemata::TableTarget>(schema_name()))
+				.value_or(no_generated_key);
+		});
 	}
 
 	std::int64_t database::update(const std::string& table, const fields& values, const where& condition)
 	{
-		m_owner.begin_call();
-		std::string sql = std::format("UPDATE {} SET {}", qualified(table), join_names(values, ", ", " = ?"));
-		if (!condition.empty())
+		return attempt("update", table, true, failed_call, [&](schemata::driver::Connection& live)
 		{
-			sql += std::format(" WHERE {}", join_names(condition, " AND ", " = ?"));
-		}
-
-		const schemata::driver::CachedStatement statement = prepare(sql);
-		if (!statement || !bind(*statement, table, values, condition))
-		{
-			return -1;
-		}
-		try
-		{
-			while (statement->step())
+			schemata::ColumnValues set;
+			set.reserve(values.size());
+			for (const auto& [name, held] : values)
 			{
+				set.emplace_back(name, to_schemata_value(held));
 			}
-			return m_owner.m_native->affected_rows();
-		}
-		catch (const std::exception& failure)
-		{
-			m_owner.note_failure(failure, connection::failure_point::writing);
-			log::error("{}: update {} failed: {}", schema_name(), table, failure.what());
-			return -1;
-		}
+			return schemata::update_rows(live, m_model, table, set, reaching(condition),
+			                             aimed_at<schemata::TableTarget>(schema_name()));
+		});
 	}
 
 	std::int64_t database::remove(const std::string& table, const where& condition)
 	{
-		m_owner.begin_call();
-		std::string sql = std::format("DELETE FROM {}", qualified(table));
-		if (!condition.empty())
+		return attempt("delete from", table, true, failed_call, [&](schemata::driver::Connection& live)
 		{
-			sql += std::format(" WHERE {}", join_names(condition, " AND ", " = ?"));
-		}
-
-		const schemata::driver::CachedStatement statement = prepare(sql);
-		if (!statement || !bind(*statement, table, condition))
-		{
-			return -1;
-		}
-		try
-		{
-			while (statement->step())
-			{
-			}
-			return m_owner.m_native->affected_rows();
-		}
-		catch (const std::exception& failure)
-		{
-			m_owner.note_failure(failure, connection::failure_point::writing);
-			log::error("{}: delete from {} failed: {}", schema_name(), table, failure.what());
-			return -1;
-		}
+			return schemata::delete_rows(live, m_model, table, reaching(condition),
+			                             aimed_at<schemata::TableTarget>(schema_name()));
+		});
 	}
 
-	// Defined here, not in the header, because it holds schemata types the header only forward-declares.
-	struct database::prepared_read
+	std::int64_t database::insert_many(const std::string& table, const std::vector<std::string>& columns,
+	                                   std::vector<value_row> rows)
 	{
-		schemata::driver::CachedStatement statement;
-		std::vector<std::string> names;
-		std::vector<schemata::ColumnType> types;
-	};
+		return attempt("insert into", table, true, failed_call, [&](schemata::driver::Connection& live)
+		{
+			schemata::BulkOptions options = aimed_at<schemata::BulkOptions>(schema_name());
+			options.max_rows_per_statement = bulk_rows_per_statement;
+			return schemata::insert_rows(live, m_model, table, columns, to_schemata_rows(std::move(rows)), options);
+		});
+	}
 
-	database::prepared_read database::prepare_read(const std::string& table, const std::vector<std::string>& columns,
-	                                               const where& condition, int limit)
+	std::int64_t database::upsert_many(const std::string& table, const std::vector<std::string>& columns,
+	                                   std::vector<value_row> rows, existing_row existing,
+	                                   const std::vector<std::string>& key_columns)
 	{
-		const schemata::Table* modelled = m_model.find_table(table);
-
-		const std::string column_list = columns.empty() ? "*" : join_names(columns, ", ", "");
-		std::string sql = std::format("SELECT {} FROM {}", column_list, qualified(table));
-		if (!condition.empty())
+		return attempt("upsert into", table, true, failed_call, [&](schemata::driver::Connection& live)
 		{
-			sql += std::format(" WHERE {}", join_names(condition, " AND ", " = ?"));
-		}
-		if (modelled != nullptr)
-		{
-			const std::vector<const schemata::Column*> key = modelled->key_columns();
-			if (!key.empty())
+			schemata::BulkOptions options = aimed_at<schemata::BulkOptions>(schema_name());
+			options.max_rows_per_statement = bulk_rows_per_statement;
+			options.key_columns = key_columns;
+			if (existing == existing_row::keep)
 			{
-				sql += std::format(" ORDER BY {}", join_names(key, ", ", ""));
+				// An empty list, not an unset one: nothing of a stored row is overwritten.
+				options.update_columns.emplace();
 			}
-		}
-		else
+			return schemata::upsert_rows(live, m_model, table, columns, to_schemata_rows(std::move(rows)), options);
+		});
+	}
+
+	std::int64_t database::upsert(const std::string& table, const fields& values, existing_row existing,
+	                              const std::vector<std::string>& key_columns)
+	{
+		std::vector<std::string> columns;
+		value_row row;
+		columns.reserve(values.size());
+		row.reserve(values.size());
+		for (const auto& [name, held] : values)
 		{
-			log::warning("{}: {} is not in the model - selected in no particular order", schema_name(), table);
+			columns.push_back(name);
+			row.push_back(held);
 		}
+		std::vector<value_row> rows;
+		rows.push_back(std::move(row));
+		return upsert_many(table, columns, std::move(rows), existing, key_columns);
+	}
+
+	template <class visitor>
+	std::int64_t database::read(schemata::driver::Connection& live, const std::string& table,
+	                            const std::vector<std::string>& columns, const where& condition, int limit,
+	                            const visitor& visit)
+	{
+		schemata::ReadOptions options = aimed_at<schemata::ReadOptions>(schema_name());
 		if (limit > 0)
 		{
-			sql += std::format(" LIMIT {}", limit);
+			options.limit = static_cast<std::size_t>(limit);
 		}
-
-		prepared_read read;
-		read.statement = prepare(sql);
-		if (!read.statement || !bind(*read.statement, table, condition))
-		{
-			read.statement = {};
-			return read;
-		}
-
-		// Names and types are resolved ONCE, not per row: schemata::read_column takes each column's type
-		// from the model.
-		const int column_count = read.statement->column_count();
-		read.names.reserve(static_cast<std::size_t>(column_count));
-		read.types.reserve(static_cast<std::size_t>(column_count));
-		for (int column = 0; column < column_count; ++column)
-		{
-			read.names.push_back(read.statement->column_name(column));
-			const schemata::Column* declared =
-				(modelled != nullptr) ? modelled->find_column(read.names.back()) : nullptr;
-			if (declared == nullptr)
-			{
-				// A column the model lacks is read as TEXT on purpose: a wrong int64 guess hands back a silent 0, where
-				// text makes the strict readers throw.
-				log::warning("{}: {}.{} is not in the model - reading it as text", schema_name(), table,
-				             read.names.back());
-				read.types.push_back(schemata::ColumnType::text);
-				continue;
-			}
-			read.types.push_back(declared->type);
-		}
-		return read;
+		// No order named: Schemata reads a table the model holds by its primary key.
+		return schemata::for_each_row(live, m_model, table, columns, matching(condition), options, visit);
 	}
 
 	row_set database::select_rows(const std::string& table, const std::vector<std::string>& columns,
 	                              const where& condition, int limit)
 	{
-		m_owner.begin_call();
-		prepared_read read = prepare_read(table, columns, condition, limit);
-		if (!read.statement)
+		return attempt("select from", table, false, row_set{}, [&](schemata::driver::Connection& live)
 		{
-			return {};
-		}
-
-		const std::size_t column_count = read.names.size();
-		row_set results(std::move(read.names));
-		try
-		{
-			while (read.statement->step())
+			const schemata::Table* modelled = m_model.find_table(table);
+			if (modelled == nullptr)
 			{
-				for (std::size_t column = 0; column < column_count; ++column)
+				log::warning("{}: {} is not in the model - read in no particular order, typed by the server",
+				             schema_name(), table);
+			}
+			row_set results(read_columns(modelled, columns));
+			const std::vector<const schemata::Column*> declared = declared_columns(modelled, results.columns());
+			read(live, table, columns, condition, limit, [&](const schemata::RowView& row)
+			{
+				for (std::size_t column = 0; column < declared.size(); ++column)
 				{
-					results.m_cells.push_back(to_facade_value(
-						schemata::read_column(*read.statement, static_cast<int>(column), read.types[column])));
+					append_cell(results.m_cells, row, column, declared[column]);
 				}
 				++results.m_row_count;
-			}
-		}
-		catch (const std::exception& failure)
+			});
+			return results;
+		});
+	}
+
+	std::int64_t database::for_each_row(const std::string& table, const std::vector<std::string>& columns,
+	                                    const where& condition, const row_visitor& visit, int limit)
+	{
+		return attempt("select from", table, false, failed_call, [&](schemata::driver::Connection& live)
 		{
-			m_owner.note_failure(failure, connection::failure_point::reading);
-			log::error("{}: select from {} failed: {}", schema_name(), table, failure.what());
-			return {};
-		}
-		return results;
+			return read(live, table, columns, condition, limit, [&](const schemata::RowView& row)
+			{
+				return visit(live_row(row));
+			});
+		});
 	}
 
 	std::int64_t database::count(const std::string& table, const where& condition)
 	{
-		m_owner.begin_call();
-		std::string sql = std::format("SELECT COUNT(*) FROM {}", qualified(table));
-		if (!condition.empty())
+		return attempt("count of", table, false, failed_call, [&](schemata::driver::Connection& live)
 		{
-			sql += std::format(" WHERE {}", join_names(condition, " AND ", " = ?"));
-		}
-		const schemata::driver::CachedStatement statement = prepare(sql);
-		if (!statement || !bind(*statement, table, condition))
-		{
-			return -1;
-		}
-		try
-		{
-			if (!statement->step())
-			{
-				m_owner.note_failure(failure_kind::refused, "COUNT(*) returned no row");
-				return -1;
-			}
-			return statement->get_int64(0);
-		}
-		catch (const std::exception& failure)
-		{
-			m_owner.note_failure(failure, connection::failure_point::reading);
-			log::error("{}: count of {} failed: {}", schema_name(), table, failure.what());
-			return -1;
-		}
+			return schemata::count_rows(live, m_model, table, matching(condition),
+			                            aimed_at<schemata::TableTarget>(schema_name()));
+		});
 	}
 
 	std::int64_t database::max_of(const std::string& table, const std::string& column)
 	{
-		m_owner.begin_call();
-		const std::string sql = std::format("SELECT MAX({}) FROM {}", quote_name(column), qualified(table));
-		const schemata::driver::CachedStatement statement = prepare(sql);
-		if (!statement)
+		const std::string subject = std::format("{}.{}", table, column);
+		return attempt("max of", subject, false, failed_call, [&](schemata::driver::Connection& live)
 		{
-			return -1;
-		}
-		try
-		{
-			if (!statement->step())
-			{
-				m_owner.note_failure(failure_kind::refused, "MAX() returned no row");
-				return -1;
-			}
+			const value largest = to_facade_value(
+				schemata::max_of(live, m_model, table, column, {}, aimed_at<schemata::TableTarget>(schema_name())));
 			// MAX over no row is NULL: nothing is numbered yet.
-			if (statement->is_null(0))
+			constexpr std::int64_t nothing_numbered = 0;
+			if (std::holds_alternative<std::nullptr_t>(largest))
 			{
-				return 0;
+				return nothing_numbered;
 			}
-			return statement->get_int64(0);
-		}
-		catch (const std::exception& failure)
-		{
-			m_owner.note_failure(failure, connection::failure_point::reading);
-			log::error("{}: max of {}.{} failed: {}", schema_name(), table, column, failure.what());
-			return -1;
-		}
+			// A column that is not an integer throws, and the call fails as any other.
+			return std::get<std::int64_t>(largest);
+		});
 	}
 
 	std::vector<std::string> database::applied_data_migrations() const

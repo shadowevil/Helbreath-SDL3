@@ -171,7 +171,8 @@ namespace hb::server
 	{
 	public:
 		// Applies one committed statement: an insert adds its values (a replay of a landed key changes nothing),
-		// an update merges its values into the matching rows, a remove erases them.
+		// an update merges its values into the matching rows, an overwrite does that or adds the row, a remove
+		// erases them.
 		void apply(const write_op& op);
 
 		// A column the stored row lacks reads as NULL, so a NOT NULL reader of it throws as a missing column did.

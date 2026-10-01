@@ -176,6 +176,11 @@ namespace hb::server
 		void run_read_job(read_job& job);
 		[[nodiscard]] std::vector<batch_segment> plan_batch() const;
 		[[nodiscard]] attempt_result attempt_batch(const std::vector<batch_segment>& batch);
+		// Executes one segment inside the open transaction: each run of one bulk shape as a multi-row write, the
+		// rest - and a run the database refused whole - a statement at a time. A value ends the attempt.
+		[[nodiscard]] std::optional<attempt_result> execute_segment(const batch_segment& segment);
+		// One statement of the unit at `item`; a refusal costs that statement, or its whole atomic unit.
+		[[nodiscard]] std::optional<attempt_result> execute_statement(std::size_t item, const write_op& op);
 		// Drops the atomic unit a refused statement belongs to, rolled back whole.
 		void drop_refused_unit(std::size_t item, const hb::shared::db::failure& failure);
 		// Consumes the committed segments from the head of m_local.

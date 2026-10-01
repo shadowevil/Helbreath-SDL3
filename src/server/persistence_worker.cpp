@@ -9,6 +9,9 @@
 #include <format>
 #include <initializer_list>
 #include <map>
+#include <optional>
+#include <span>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
@@ -42,6 +45,64 @@ namespace hb::server
 			return unit->ops.size();
 		}
 		return 0;
+	}
+
+	write_op shaped_row(write_kind kind, const row_shape& shape, hb::shared::db::value_row row)
+	{
+		if (kind != write_kind::insert && kind != write_kind::overwrite)
+		{
+			throw std::invalid_argument("shaped_row: only an insert or an overwrite has a shape");
+		}
+		if (row.size() != shape.columns.size())
+		{
+			throw std::invalid_argument("shaped_row: a row of " + shape.table + " has the wrong value count");
+		}
+		write_op op;
+		op.kind = kind;
+		op.schema = shape.schema;
+		op.shape = &shape;
+		op.row = std::move(row);
+		return op;
+	}
+
+	write_op unshaped(const write_op& op)
+	{
+		if (op.shape == nullptr)
+		{
+			return op;
+		}
+		write_op named;
+		named.kind = op.kind;
+		named.schema = op.shape->schema;
+		named.table = op.shape->table;
+		for (std::size_t column = 0; column < op.shape->columns.size(); ++column)
+		{
+			named.values.emplace(op.shape->columns[column], op.row[column]);
+		}
+		for (const std::string& key : op.shape->key_columns)
+		{
+			named.condition.emplace(key, named.values.at(key));
+		}
+		return named;
+	}
+
+	std::size_t bulk_run_length(std::span<const write_op> ops)
+	{
+		if (ops.empty())
+		{
+			return 0;
+		}
+		const write_op& first = ops.front();
+		std::size_t length = 1;
+		if (first.shape == nullptr)
+		{
+			return length;
+		}
+		while (length < ops.size() && ops[length].shape == first.shape && ops[length].kind == first.kind)
+		{
+			++length;
+		}
+		return length;
 	}
 
 	write_unit single_statement_unit(std::string_view label, write_op op)
@@ -449,31 +510,10 @@ namespace hb::server
 		}
 		for (const batch_segment& segment : batch)
 		{
-			const write_unit& unit = std::get<write_unit>(m_local[segment.item].body);
-			for (std::size_t op = segment.first_op; op < segment.first_op + segment.op_count; ++op)
+			const std::optional<attempt_result> ended = execute_segment(segment);
+			if (ended.has_value())
 			{
-				if (m_backend->execute(unit.ops[op], m_replay))
-				{
-					continue;
-				}
-				const hb::shared::db::failure failure = m_backend->last_failure();
-				if (is_transient(failure.kind))
-				{
-					m_backend->rollback();
-					m_failed_kind = failure.kind;
-					return attempt_result::retry_later;
-				}
-				if (unit.atomic)
-				{
-					m_backend->rollback();
-					drop_refused_unit(segment.item, failure);
-					return attempt_result::retry_now;
-				}
-				// MySQL undid only this statement; the rest of the transaction stands (sect. 4.4).
-				log::error("persistence: '{}' statement refused ({} {}): {} - dropped: {}", unit.label,
-				           hb::shared::db::failure_kind_name(failure.kind), failure.native_code, failure.message,
-				           describe(unit.ops[op]));
-				++m_refused_in_batch;
+				return *ended;
 			}
 		}
 #ifdef DEF_CLAUDE_TESTING
@@ -487,6 +527,74 @@ namespace hb::server
 			return attempt_result::retry_later;
 		}
 		return attempt_result::committed;
+	}
+
+	std::optional<persistence_worker::attempt_result> persistence_worker::execute_segment(const batch_segment& segment)
+	{
+		const write_unit& unit = std::get<write_unit>(m_local[segment.item].body);
+		const std::span<const write_op> ops(unit.ops.data() + segment.first_op, segment.op_count);
+		std::size_t next = 0;
+		while (next < ops.size())
+		{
+			const std::size_t run = bulk_run_length(ops.subspan(next));
+			if (run >= min_bulk_run)
+			{
+				if (m_backend->execute_run(ops.subspan(next, run), m_replay))
+				{
+					next += run;
+					continue;
+				}
+				const hb::shared::db::failure failure = m_backend->last_failure();
+				if (is_transient(failure.kind))
+				{
+					m_backend->rollback();
+					m_failed_kind = failure.kind;
+					return attempt_result::retry_later;
+				}
+				// Undone whole and the transaction stands: one at a time, only the refused statement is lost.
+				log::warning("persistence: '{}' multi-row write of {} statement(s) refused ({} {}): {} - running them "
+				             "one at a time",
+				             unit.label, run, hb::shared::db::failure_kind_name(failure.kind), failure.native_code,
+				             failure.message);
+			}
+			for (const std::size_t run_end = next + run; next < run_end; ++next)
+			{
+				const std::optional<attempt_result> ended = execute_statement(segment.item, ops[next]);
+				if (ended.has_value())
+				{
+					return ended;
+				}
+			}
+		}
+		return std::nullopt;
+	}
+
+	std::optional<persistence_worker::attempt_result> persistence_worker::execute_statement(std::size_t item,
+	                                                                                         const write_op& op)
+	{
+		if (m_backend->execute(op, m_replay))
+		{
+			return std::nullopt;
+		}
+		const hb::shared::db::failure failure = m_backend->last_failure();
+		if (is_transient(failure.kind))
+		{
+			m_backend->rollback();
+			m_failed_kind = failure.kind;
+			return attempt_result::retry_later;
+		}
+		const write_unit& unit = std::get<write_unit>(m_local[item].body);
+		if (unit.atomic)
+		{
+			m_backend->rollback();
+			drop_refused_unit(item, failure);
+			return attempt_result::retry_now;
+		}
+		// MySQL undid only this statement; the rest of the transaction stands (sect. 4.4).
+		log::error("persistence: '{}' statement refused ({} {}): {} - dropped: {}", unit.label,
+		           hb::shared::db::failure_kind_name(failure.kind), failure.native_code, failure.message, describe(op));
+		++m_refused_in_batch;
+		return std::nullopt;
 	}
 
 	void persistence_worker::drop_refused_unit(std::size_t item, const hb::shared::db::failure& failure)
@@ -641,8 +749,9 @@ namespace hb::server
 		}
 	}
 
-	std::string persistence_worker::describe(const write_op& op)
+	std::string persistence_worker::describe(const write_op& statement)
 	{
+		const write_op op = unshaped(statement);
 		const auto render = [](const hb::shared::db::value& cell) -> std::string
 		{
 			if (const auto* number = std::get_if<std::int64_t>(&cell))
@@ -672,9 +781,10 @@ namespace hb::server
 			}
 			return out;
 		};
-		const std::string_view verb = op.kind == write_kind::insert   ? "insert"
-		                              : op.kind == write_kind::update ? "update"
-		                                                              : "remove";
+		const std::string_view verb = op.kind == write_kind::insert      ? "insert"
+		                              : op.kind == write_kind::update    ? "update"
+		                              : op.kind == write_kind::overwrite ? "overwrite"
+		                                                                 : "remove";
 		return std::format("{} {}.{} [{}] where [{}]", verb, hb::shared::db::database_key(op.schema), op.table,
 		                   render_map(op.values), render_map(op.condition));
 	}
@@ -795,6 +905,167 @@ namespace hb::server
 			worker.stop_and_drain();
 			check(fake.landed() == keys({1, 4}) && worker.stats().dropped_ops == 2 && fake.commits() == 1,
 			      "persistence atomic refusal: the atomic unit is dropped whole, the batch around it lands");
+		}
+
+		// MULTI-ROW WRITES (HB-0223): rows of table t by shape, each an id and a value it holds.
+		static const row_shape shape_t{hb::shared::db::schema_kind::gamedata, "t", {"id", "held"}, {"id"}};
+		static const row_shape shape_u{hb::shared::db::schema_kind::gamedata, "u", {"id", "held"}, {"id"}};
+		const auto row_op = [](write_kind kind, std::int64_t key, std::int64_t held)
+		{
+			return shaped_row(kind, shape_t, {key, held});
+		};
+		// `count` shaped inserts into t keyed first, first + 1, ...
+		const auto rows_of = [&row_op](std::string label, std::int64_t first, std::int64_t count, bool atomic)
+		{
+			write_unit unit;
+			unit.label = std::move(label);
+			unit.atomic = atomic;
+			for (std::int64_t key = first; key < first + count; ++key)
+			{
+				unit.ops.push_back(row_op(write_kind::insert, key, 0));
+			}
+			return unit;
+		};
+		persistence_settings roomy_runs = fast;
+		roomy_runs.max_ops_per_transaction = 10;
+
+		// Which statements share a multi-row write: one kind and one shape, side by side; and a shape spelt out.
+		{
+			const std::vector<write_op> ops = {row_op(write_kind::insert, 1, 0),
+			                                   row_op(write_kind::insert, 2, 0),
+			                                   shaped_row(write_kind::insert, shape_u, {std::int64_t{3}, std::int64_t{0}}),
+			                                   row_op(write_kind::overwrite, 5, 0),
+			                                   row_op(write_kind::overwrite, 6, 0),
+			                                   row_op(write_kind::overwrite, 7, 0)};
+			const std::span<const write_op> all(ops);
+			check(bulk_run_length(all) == 2 && bulk_run_length(all.subspan(2)) == 1 &&
+			          bulk_run_length(all.subspan(3)) == 3 && bulk_run_length({}) == 0,
+			      "persistence bulk: a run is statements of one kind and one shape, side by side");
+			check(bulk_run_length(unit_of("n", 1, 3, false).ops) == 1,
+			      "persistence bulk: statements given by name never share a multi-row write");
+			const write_op named = unshaped(row_op(write_kind::overwrite, 5, 8));
+			const hb::shared::db::fields named_values = {{"held", std::int64_t{8}}, {"id", std::int64_t{5}}};
+			const hb::shared::db::where named_key = {{"id", std::int64_t{5}}};
+			check(named.shape == nullptr && named.kind == write_kind::overwrite && named.table == "t" &&
+			          named.values == named_values && named.condition == named_key,
+			      "persistence bulk: a shaped statement spells out as its table, its values and its key");
+			bool refused_width = false;
+			try
+			{
+				static_cast<void>(shaped_row(write_kind::insert, shape_t, {std::int64_t{1}}));
+			}
+			catch (const std::invalid_argument&)
+			{
+				refused_width = true;
+			}
+			check(refused_width, "persistence bulk: a row that is not the shape's width is refused when it is made");
+		}
+
+		// Runs go whole, in order, inside the same transactions and budget; an overwrite replaces or adds its row.
+		{
+			auto backend = std::make_unique<scripted_persistence_backend>(script{});
+			scripted_persistence_backend& fake = *backend;
+			persistence_worker worker(std::move(backend), fast);
+			check(worker.start(), "persistence bulk: the worker starts");
+			write_unit saved;
+			saved.label = "bulk";
+			constexpr std::int64_t inserted_rows = 5;
+			constexpr std::int64_t inserted_value = 1;
+			constexpr std::int64_t overwritten_value = 9;
+			for (std::int64_t key = 1; key <= inserted_rows; ++key)
+			{
+				saved.ops.push_back(row_op(write_kind::insert, key, inserted_value));
+			}
+			for (const std::int64_t key : {2, 6, 7, 3})
+			{
+				saved.ops.push_back(row_op(write_kind::overwrite, key, overwritten_value));
+			}
+			worker.enqueue(std::move(saved));
+			worker.pump();
+			worker.stop_and_drain();
+			// Budget 3: inserts 1-3 | inserts 4-5 beside overwrite 2 (alone) | overwrites 6, 7, 3.
+			check(fake.landed() == keys({1, 2, 3, 4, 5, 2, 6, 7, 3}) && fake.commits() == 3,
+			      "persistence bulk: every statement lands once, in order, in the transactions the budget cuts");
+			check(fake.runs() == 3 && fake.run_statements() == 8 && worker.stats().committed_ops == 9,
+			      "persistence bulk: each run inside a transaction is one multi-row write, a lone statement its own");
+			const std::optional<hb::shared::db::row_set> stored =
+				fake.store().select(hb::shared::db::schema_kind::gamedata, "t", {"id", "held"}, {});
+			std::map<std::int64_t, std::int64_t> held_by_id;
+			if (stored.has_value())
+			{
+				for (const hb::shared::db::row_set::row_view row : *stored)
+				{
+					held_by_id.emplace(row.int64(0), row.int64(1));
+				}
+			}
+			const std::map<std::int64_t, std::int64_t> expected = {
+				{1, inserted_value},    {2, overwritten_value}, {3, overwritten_value}, {4, inserted_value},
+				{5, inserted_value},    {6, overwritten_value}, {7, overwritten_value}};
+			check(held_by_id == expected, "persistence bulk: an overwrite replaces the row its key holds, or adds it");
+		}
+
+		// A refused run is undone whole and retried a statement at a time: only the refused statement is lost.
+		{
+			auto backend = std::make_unique<scripted_persistence_backend>(
+				script{{call::execute, 3, failure_kind::refused, 0}});
+			const scripted_persistence_backend& fake = *backend;
+			persistence_worker worker(std::move(backend), roomy_runs);
+			check(worker.start(), "persistence bulk refusal: the worker starts");
+			worker.enqueue(rows_of("q", 1, 4, false));
+			worker.enqueue(rows_of("q2", 5, 2, false));
+			worker.pump();
+			worker.stop_and_drain();
+			check(fake.landed() == keys({1, 2, 4, 5, 6}) && worker.stats().dropped_ops == 1 &&
+			          worker.stats().committed_ops == 5 && fake.commits() == 1,
+			      "persistence bulk refusal: a refused multi-row write costs only its refused statement");
+			check(fake.runs() == 1 && fake.run_statements() == 2,
+			      "persistence bulk refusal: the refused run went one at a time, the next run went whole");
+		}
+
+		// The same refusal inside an atomic unit still drops that whole unit and nothing else.
+		{
+			auto backend = std::make_unique<scripted_persistence_backend>(
+				script{{call::execute, 4, failure_kind::refused, 0}});
+			const scripted_persistence_backend& fake = *backend;
+			persistence_worker worker(std::move(backend), roomy_runs);
+			check(worker.start(), "persistence bulk atomic refusal: the worker starts");
+			worker.enqueue(rows_of("x", 1, 2, false));
+			worker.enqueue(rows_of("y", 3, 3, true));
+			worker.enqueue(rows_of("z", 6, 2, false));
+			worker.pump();
+			worker.stop_and_drain();
+			check(fake.landed() == keys({1, 2, 6, 7}) && worker.stats().dropped_ops == 3 && fake.commits() == 1,
+			      "persistence bulk atomic refusal: the atomic unit is dropped whole, the runs around it land");
+		}
+
+		// A lock failure inside a run rolls the batch back and retries it whole.
+		{
+			auto backend = std::make_unique<scripted_persistence_backend>(
+				script{{call::execute, 2, failure_kind::retryable, 0}});
+			const scripted_persistence_backend& fake = *backend;
+			persistence_worker worker(std::move(backend), roomy_runs);
+			check(worker.start(), "persistence bulk retry: the worker starts");
+			worker.enqueue(rows_of("l", 1, 3, false));
+			worker.pump();
+			worker.stop_and_drain();
+			check(fake.landed() == keys({1, 2, 3}) && fake.commits() == 1 && fake.runs() == 1 &&
+			          worker.stats().committed_ops == 3 && worker.stats().dropped_ops == 0,
+			      "persistence bulk retry: a deadlocked multi-row write retries the batch whole, dropping nothing");
+		}
+
+		// A lost COMMIT replays the run as a run, and nothing lands twice.
+		{
+			auto backend = std::make_unique<scripted_persistence_backend>(
+				script{{call::commit, 1, failure_kind::commit_unknown, 0}});
+			const scripted_persistence_backend& fake = *backend;
+			persistence_worker worker(std::move(backend), roomy_runs);
+			check(worker.start(), "persistence bulk replay: the worker starts");
+			worker.enqueue(rows_of("m", 1, 3, false));
+			worker.pump();
+			worker.stop_and_drain();
+			check(fake.landed() == keys({1, 2, 3}) && fake.commits() == 1 && fake.replayed_executes() == 3 &&
+			          fake.runs() == 2,
+			      "persistence bulk replay: an unanswered COMMIT replays the multi-row write, and nothing lands twice");
 		}
 
 		// MySQL unreachable: new logins are refused, and a shutdown drops the queue instead of hanging.

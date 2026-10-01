@@ -79,15 +79,16 @@ replace_retry_s = 0.05
 kit_timeout_s = 180.0
 stderr_tail_lines = 6
 
-# The two lines of the fixture that name its target (HB-0190: it hardcodes them). Each must appear once.
-fixture_account_line = "WHERE a.name = 'wave2test'"
-fixture_character_line = "AND c.name = 'Wave2Test';"
-kit_account_line = "WHERE a.name = '{}'"
-kit_character_line = "AND c.name = '{}';"
+# The fixture takes its target as two session variables (HB-0190). -Query sets them first, in the same mysql
+# session as -InputFile (Invoke-HbMysql pipes the query text, then the file, into one mysql.exe).
+kit_parameters_query = "SET @kit_account = '{}', @kit_character = '{}'"
+# Each guard's CHECK name is the fixture's refusal text ("... nothing_was_changed").
+kit_refusal_pattern = re.compile(r"\bkit_[a-z_]+_nothing_was_changed\b")
 
-# What a kitted character reads back as (the fixture header: 8 rows, 3 worn, 4 spells, level 8 / int 26 / 5).
-kit_expected = {"items": 8, "equipped": 3, "spells": 4, "level": 8, "intelligence": 26, "unspent": 5,
-                "hunger": 50, "cur_hp": 30}
+# What a kitted character reads back as (the fixture header: 8 rows, 3 worn, 4 spells, level 8 / int 26 / 5,
+# and two rows stored with a NULL current_durability on purpose: gold and the wizard hat, HB-0135).
+kit_expected = {"items": 8, "equipped": 3, "spells": 4, "null_durability": 2, "level": 8, "intelligence": 26,
+                "unspent": 5, "hunger": 50, "cur_hp": 30}
 equipped_location = 1
 
 entry_fields = ["slot", "account", "password", "account_id", "character", "character_id", "checked_out",
@@ -291,7 +292,7 @@ def require_entry(data, account):
 	return entry
 
 
-# --- the world log, the kit SQL -----------------------------------------------------------------------
+# --- the world log, the kit command -----------------------------------------------------------------------
 
 def world_presence(records, character, character_id):
 	"""The `player entered:` line of a character still in the world, or None.
@@ -319,24 +320,21 @@ def world_presence(records, character, character_id):
 	return records[last_entry]["line"]
 
 
-def kit_sql(text, account, character):
-	"""The fixture with its two target lines pointed at a pool entry. Raises unless exactly those two changed."""
-	account = checked_name(account)
-	character = checked_name(character)
-	found = (text.count(fixture_account_line), text.count(fixture_character_line))
-	if found != (1, 1):
-		raise pool_error("the kit fixture's target lines changed (found {} x \"{}\" and {} x \"{}\", expected one "
-		                 "each) - {} needs updating".format(found[0], fixture_account_line, found[1],
-		                                                   fixture_character_line, __file__))
-	account_line = kit_account_line.format(account)
-	character_line = kit_character_line.format(character)
-	result = text.replace(fixture_account_line, account_line).replace(fixture_character_line, character_line)
-	substitutions = (result.count(account_line) - text.count(account_line),
-	                 result.count(character_line) - text.count(character_line))
-	if substitutions != (1, 1) or fixture_account_line in result or fixture_character_line in result:
-		raise pool_error("kit substitution for {} / {} made {} change(s), expected exactly 2".format(
-			account, character, sum(substitutions)))
-	return result
+def kit_command(account, character):
+	"""The PowerShell argv that runs the fixture itself, its two parameters set by -Query in the same session."""
+	query = kit_parameters_query.format(checked_name(account), checked_name(character)).replace("'", "''")
+	script = ("$ErrorActionPreference = 'Stop'; . '{}'; Invoke-HbMysql -AllowWrite -Schema {} -Query '{}' "
+	          "-InputFile '{}' | Out-Null").format(db_schemas_script, player_db.player_schema, query, fixture_path)
+	return ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script]
+
+
+def kit_failure(character, text):
+	"""The error for a failed kit run: the fixture's own refusal when its stderr names one, else the tail."""
+	refusal = kit_refusal_pattern.search(text or "")
+	if refusal:
+		return "kit for {} refused by the fixture: {}".format(character, refusal.group(0))
+	tail = (text or "").strip().splitlines()[-stderr_tail_lines:]
+	return "kit for {} failed: {}".format(character, " | ".join(tail))
 
 
 # --- the live side: database, world log, kit, client --------------------------------------------------
@@ -410,25 +408,12 @@ class live_services:
 		with running.launch_client(self.port, exe=self.exe) as run:
 			yield live_client(run.session, store_path)
 
-	def run_kit(self, entry, work_dir):
-		"""Run the fixture on a substituted copy in work_dir (deleted after), then read the kit back."""
-		with open(fixture_path, "r", encoding="utf-8", newline="") as handle:
-			text = handle.read()
-		sql = kit_sql(text, entry["account"], entry["character"])
-		copy = os.path.join(work_dir, "kit_{}_{}.sql".format(entry["account"], os.getpid()))
-		try:
-			with open(copy, "w", encoding="utf-8", newline="") as handle:
-				handle.write(sql)
-			command = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
-			           "$ErrorActionPreference = 'Stop'; . '{}'; Invoke-HbMysql -AllowWrite -Schema {} -InputFile '{}' | Out-Null"
-			           .format(db_schemas_script, player_db.player_schema, copy)]
-			result = subprocess.run(command, capture_output=True, text=True, timeout=kit_timeout_s)
-			if result.returncode != 0:
-				tail = (result.stderr or result.stdout or "").strip().splitlines()[-stderr_tail_lines:]
-				raise pool_error("kit for {} failed: {}".format(entry["character"], " | ".join(tail)))
-		finally:
-			if os.path.exists(copy):
-				os.remove(copy)
+	def run_kit(self, entry):
+		"""Run the fixture itself on the entry's account and character, then read the kit back."""
+		command = kit_command(entry["account"], entry["character"])
+		result = subprocess.run(command, capture_output=True, text=True, timeout=kit_timeout_s)
+		if result.returncode != 0:
+			raise pool_error(kit_failure(entry["character"], result.stderr or result.stdout))
 		return self.kit_readback(entry)
 
 	def kit_readback(self, entry):
@@ -437,11 +422,13 @@ class live_services:
 			"SELECT (SELECT count(*) FROM player_items WHERE character_id = {id}), "
 			"(SELECT count(*) FROM player_items WHERE character_id = {id} AND location = {worn}), "
 			"(SELECT count(*) FROM character_spells WHERE character_id = {id}), "
+			"(SELECT count(*) FROM player_items WHERE character_id = {id} AND current_durability IS NULL), "
 			"level, intelligence, unspent_stat_points, hunger, cur_hp FROM characters WHERE id = {id}".format(
 				id=character_id, worn=equipped_location), player_db.player_schema)
 		if not rows:
 			raise pool_error("no character row {} after the kit".format(character_id))
-		read = dict(zip(("items", "equipped", "spells", "level", "intelligence", "unspent", "hunger", "cur_hp"),
+		read = dict(zip(("items", "equipped", "spells", "null_durability", "level", "intelligence", "unspent", "hunger",
+			                 "cur_hp"),
 		                (int(value) for value in rows[0])))
 		if read != kit_expected:
 			raise pool_error("kit readback for {} is {}, expected {}".format(entry["character"], read, kit_expected))
@@ -455,10 +442,6 @@ class pool:
 		self.store = store(store_path)
 		self.services = services or live_services()
 
-	@property
-	def work_dir(self):
-		return os.path.dirname(self.store.path)
-
 	def _update(self, account, **fields):
 		with self.store.locked() as data:
 			entry = require_entry(data, account)
@@ -471,7 +454,7 @@ class pool:
 		line = self.services.in_world(entry)
 		if line:
 			raise pool_error("{} is in the world (log: {}) - it must be logged out first".format(entry["character"], line))
-		read = self.services.run_kit(entry, self.work_dir)
+		read = self.services.run_kit(entry)
 		self._update(entry["account"], last_kitted_at=utc_now())
 		return read
 
@@ -607,7 +590,7 @@ class pool:
 				skip.add(entry["account"])
 				continue
 			try:
-				read = self.services.run_kit(entry, self.work_dir)
+				read = self.services.run_kit(entry)
 			except Exception:
 				self._unreserve(entry["account"])
 				raise
