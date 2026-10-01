@@ -75,6 +75,10 @@
 **Changed**
 - Ten client files include `shared/game/tile_geometry.h` instead of `tile_registry.h` / `object_registry.h`, with the standard headers those had supplied by accident now included directly (HB-0109).
 - The client's `str_damage_bonus_bp` members are `str_damage_bonus_per_mille` and `basis_points_per_unit` is `per_mille_per_unit`, matching the renamed wire member (HB-0117).
+- Re-vendored `hba.lib`, `zstd.lib` and the hba headers from hba-lib `d323be6` (was `cdf88b4`); `archive.h` layout changed, `profile.h` is new, no client source change was needed (HB-0242).
+- A mounted archive holds its files open for the life of the client (11 handles for the seven archives) and reads them as a snapshot with positional, thread-safe reads.
+- Archive materialize is 9-13% faster in Debug and Release (tiles group 218.7 to 198.7 ms Release, minimaps 1842.7 to 1617.1 ms); mount time, boot time and memory are unchanged within noise.
+- `external/hba/refresh.md` records the commit, sha256 of all ten vendored files, flags, behaviour changes and the before/after measurements.
 
 ### Project
 
@@ -88,5 +92,6 @@
 - `external/readme.md` pins Schemata at `v0.1.0-rc.15`.
 - Ticket closures and findings from the overnight waves; HB-0171 closed (root `worldserver.json` already retired).
 - `.claude/agents/test.md` lists the three test-kit facts that are by design (30 HP start, no summon spell, buy-back rows kept); `server-data.md` opens with the current MySQL state and marks its SQLite text as history (HB-0254).
+- `deploy_assets.ps1` says a changed `.hba` cannot be replaced while a running client has it mounted, instead of a bare robocopy failure; `environment.md`, `assets.md` and `external/readme.md` describe the held-open archives and the 34-line LNK4099 noise (HB-0242).
 
 Summary: Creature simulation moved to an awake list with a settle-and-grace sleep rule, creature saves to a 300 s per-map cycle, arriving players get a 10 s server-side grace, Schemata rc.15 was vendored and adopted (missing-migration refusal, bulk statements cached by shape), and dead shared registries and constants were retired. (2026-10-01)

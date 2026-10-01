@@ -35,8 +35,9 @@ Through the HBA Workbench MCP server (`hba-workbench-mcp.md` for the tool surfac
 4. `save_archive` **with the archive name passed explicitly**.
 5. Re-`open_archive` or `reload_archive` and read the value back. A save that reports success is not
    proof the bytes changed; only a re-read from disk is.
-6. Deploy to `bin/client` (see `environment.md` section 2) and restart the client - archives mount once at
-   startup.
+6. Close the client, then deploy to `bin/client` (see `environment.md` section 2) and start it again -
+   archives mount once at startup, and a running client holds them open, so a changed archive cannot be
+   deployed under it (the deploy fails with a clear message and copies nothing).
 
 Binding habits, both learned the hard way:
 

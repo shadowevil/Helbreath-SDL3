@@ -41,8 +41,8 @@ pinned to tag `v0.1.0-rc.15`. One thing about it differs from every other row he
 
 Its archives carry a `d` debug postfix, so `schemata.props` selects the file names per
 configuration rather than relying on the directory alone the way `hba.props` does.
-`schemata/refresh.md` records the pinned commit and the exact commands that produced the archives -
-the note `hba` never got.
+`schemata/refresh.md` records the pinned commit and the exact commands that produced the archives, as
+`hba/refresh.md` does for `hba` since 2026-09-30.
 
 `colr_truetype` is an EXTENSION to stb_truetype, not a standalone library: it compiles into
 stb_truetype's own translation unit and uses its internal types. That has two consequences a

@@ -9,43 +9,61 @@ This note starts on 2026-09-30. How the libraries vendored before that date were
 
 ## what is vendored
 
-Everything below is hba-lib commit `cdf88b4` (master, 2026-09-30, "Debug hba.lib hashes at Release speed",
-HBA-0029), built and taken on 2026-09-30 (HB-0196, HB-0216). Headers and libraries were taken together: they
-must always match.
+Everything below is hba-lib commit `d323be6be14c60d6d3da39a0dfa2b144cc7e237f` (master, 2026-09-30, "Merge
+hba-15-fast-resave", HBA-0036 / 0039 / 0049; it includes `cfb8317`, HBA-0026), built and taken on 2026-10-01
+(HB-0242). Headers and libraries were taken together: they must always match.
 
 | file | sha256 |
 |---|---|
-| `lib/x64/debug/hba.lib` | `97cd1775ab3fe53fc77c1c65d78f036ef08dc23d3fcf1cb962b8b5ce31dad862` |
-| `lib/x64/debug/zstd.lib` | `a5925b98b8286663d3cde01fd6cf701324faf80275cb29ff0078aa4d50666ee9` |
-| `lib/x64/release/hba.lib` | `c9bc1d687f1d436a83465d4b42fdaaf89f7babeade70d6eecacc043874138a43` |
-| `lib/x64/release/zstd.lib` | `8e88fdc660eee297c1b9ca08c4c5a963c9819868c3b663790ad1d76db0e0ca1e` |
-| `include/hba/archive.h` | `2919e57eb99e41d7cdb22664a117d59e2fb701efbe4d69c0ed6b94ef0e036532` |
+| `lib/x64/debug/hba.lib` | `5db86ee05ebd410d611fb7de765cbfcfa3ac8a17b3337ff8ca5550f151f73e4d` |
+| `lib/x64/debug/zstd.lib` | `c14c86c2d124f2cbb980925dd7b28aedac55e2d2089d84bb2d997ba26ad34f6c` |
+| `lib/x64/release/hba.lib` | `36a16235f59b59fa48c49a67902ca18285cac50a87773565b132e7ee94088ead` |
+| `lib/x64/release/zstd.lib` | `9ef59736ccc8ef7bc4659f3710e2ccd769fe883c0ff5b8387cf5d8fbd024ffe1` |
+| `include/hba/archive.h` | `6166bece55b014eed0348c874c92890fabd4daeb8ba4e3051d332d3a298a8be7` |
 | `include/hba/byte_io.h` | `1e5c087d74d6a16916881ddefdaca33e097d2d8e9683ec334c8409dd31487693` |
 | `include/hba/codec.h` | `fd1872e899f4709c79dfb451e65fbb161a47de53201e04a3d0d49c6bbd893446` |
 | `include/hba/format.h` | `a91027c09654b1530fdc3759a35f95cba196188258409d69e7b4b62c77c0866d` |
 | `include/hba/hash.h` | `2d572e2abd9f3d574d89a488aea9a0afbaadf08bb5797a6ad9e663e2f3b54e27` |
+| `include/hba/profile.h` | `555291d75a51dc55223b744bf60faaaf5a65f548ff85cd54ed1e40da2206605a` |
 
 The headers come from `projects/hba/include/hba/`, converted CRLF -> LF to match this tree (the header hashes
-are of the LF files). `byte_io.h`, `format.h` and `hash.h` were byte-identical to the previous copies after that
-conversion.
+are of the LF files) and given the time of the copy as their mtime, so every consumer recompiles (HB-0232,
+HB-0233). `archive.h` changed and `profile.h` is new; `byte_io.h`, `codec.h`, `format.h` and `hash.h` are
+byte-identical to the `cdf88b4` copies. The zstd sources did not change between `cdf88b4` and `d323be6`;
+`zstd.lib` differs only because it was rebuilt (PDB path, timestamps).
 
-**`hb::hba::entry` layout changed at this refresh:** it gained a trailing `std::uint64_t raw_size` (the decoded
-length, valid on a mounted archive too), and `set_encryption` / `set_dictionary` moved out of line. Code built
-against the old headers is ABI-incompatible with these libraries: `archive::size()` is inline over
-`std::vector<entry>`, so a stale object miscounts entries and walks them at the wrong stride. That is why the
-headers and the libraries always move together, and why every consumer must RECOMPILE (HB-0233). Nothing in
-`src/` constructs an `entry`, takes its size, or calls a write API on an archive (grep, 2026-09-30). The consumers
-(`asset_archives`, `pivot_reload`, `map_timing`) call only `mount`, `find`, `entries`, `size` and `materialize`
-on const archives.
+**`hb::hba::archive` layout changed at this refresh** (binary-breaking): a volume now holds a
+`std::shared_ptr<detail::mounted_file>` instead of a path, the per-entry record gained fields, and the archive
+gained members. `hb::hba::entry` is unchanged. No source change was needed in our consumers: `asset_archives`,
+`pivot_reload` and `map_timing` call only `mount`, `find`, `entries`, `size` and `materialize` on const
+archives, and those signatures are the same (grep, 2026-10-01). Nothing in `src/` saves an archive.
 
-What this refresh brought in:
-- HBA-0008: the default zstd save level drops 19 -> 9. We never save with hb::hba.
-- HBA-0009: `open()` and `materialize()` recompute XXH3-128 per entry and throw
-  "hba: content hash mismatch for <path> (corrupt entry)".
-- HBA-0011, 0012, 0015: the header is checked against the footer, as are blob-in-volume and zstd sizes, and
-  write calls on a mounted archive throw.
-- HBA-0017: saves are atomic per file (write `<file>.tmp`, then rename).
-- HBA-0029: the Debug `hash.cpp` is built optimized (below).
+What this refresh brought in, for us:
+- HBA-0026: `mount()` opens each file of the set once (the primary plus one per sidecar) and holds the handles
+  until the last copy of the archive is destroyed, with read and delete sharing and NO write sharing. Our seven
+  archives hold 11 handles (measured: the client's handle count rose by 11). `materialize()` uses positional
+  reads on those handles and is safe from several threads at once.
+- So a mount is a snapshot: a toolkit save that swaps the file by rename no longer breaks a running client's
+  reads, and **copying over a mounted archive in place fails with a sharing violation** (measured: opening
+  `bin/client/data/sounds.hba` for writing under a running client is refused). `deploy_assets.ps1` reports that
+  case; robocopy still skips an unchanged archive, so a build or deploy with a client running succeeds unless
+  an archive changed.
+- `mount()` fails with a clear message when another process holds the file open for writing, and retries for
+  about 0.2 s when a save swaps the set's files while it is opening them. `pivot_reload`'s mount is short-lived
+  and already treats a failed mount as "not readable yet", so it needed no change.
+- `archive::open()` now holds the files too; new `archive::edit()`, `recompress_all()`, `set_part_size_bytes()`,
+  `finish_save()`; `save()` copies unchanged blobs, verifies each one it copies and refuses a corrupt archive.
+  None of it is called by game code.
+- `profile.h`: `set_phase_timing` / `phase_times`, off by default (one atomic load per phase when off).
+- The Debug `hba.lib` now compiles in hba-lib's own `DEF_CLAUDE_TESTING` hooks (its
+  `projects/shared/util/claude_testing.h`); the Release library holds none.
+- No format change: the same commit's `hbacli verify` passed on all seven deployed archives (3593 entries).
+
+The previous refresh was `cdf88b4` (2026-09-30, HB-0196, HB-0216): `entry` gained `raw_size`, HBA-0008 (default
+zstd save level 19 -> 9), HBA-0009 (`open()` and `materialize()` check each entry's XXH3-128 and throw
+"hba: content hash mismatch for <path> (corrupt entry)"), HBA-0011 / 0012 / 0015 (header checked against the
+footer, size checks, write calls on a mounted archive throw), HBA-0017 (atomic saves) and HBA-0029 (the Debug
+`hash.cpp` built optimized).
 
 ## how it was built
 
@@ -53,37 +71,94 @@ Build from a CLEAN export of the commit, never from hba-lib's working tree or it
 progress there), and extract with `tar -x -m` so every file gets a fresh mtime and no stale object survives:
 
 ```
-git -C C:\Users\ShadowEvil\source\Helbreath-SDL\hba-lib archive --format=tar cdf88b4 | tar -x -m -C <scratch>\hba-lib-cdf88b4
+git -C C:\Users\ShadowEvil\source\Helbreath-SDL\hba-lib archive --format=tar d323be6 | tar -x -m -C <scratch>\hba_d323be6
 (for each of Debug and Release:)
-MSBuild.exe <scratch>\hba-lib-cdf88b4\projects\hba\hba.vcxproj /p:Configuration=<Debug|Release> /p:Platform=x64 /p:SolutionDir=<scratch>\hba-lib-cdf88b4\ /m /v:minimal /nologo /nodeReuse:false
+MSBuild.exe <scratch>\hba_d323be6\projects\hba\hba.vcxproj /p:Configuration=<Debug|Release> /p:Platform=x64 /p:SolutionDir=<scratch>\hba_d323be6\ /m /v:minimal /nologo /nodeReuse:false
 (for the asset check, Release:)
-MSBuild.exe <scratch>\hba-lib-cdf88b4\projects\hba\cli\hbacli.vcxproj /p:Configuration=Release /p:Platform=x64 /p:SolutionDir=<scratch>\hba-lib-cdf88b4\ /m /v:minimal /nologo /nodeReuse:false
+MSBuild.exe <scratch>\hba_d323be6\projects\hba\cli\hbacli.vcxproj /p:Configuration=Release /p:Platform=x64 /p:SolutionDir=<scratch>\hba_d323be6\ /m /v:minimal /nologo /nodeReuse:false
 ```
 
 `hba.vcxproj` builds `external/zstd/zstd.vcxproj` through its project reference. The toolset is v145 (MSVC
-14.51.36231). All three builds finished with 0 warnings and 0 errors. The compiler flags below were read from each
-build's `CL.command.1.tlog`:
+14.51.36231). All three builds finished with 0 warnings and 0 errors, and the output is `build\bin\x64\<config>\`
+under the export. The compiler flags below were read from each build's `CL.command.1.tlog`. At `d323be6` they
+are the same as at `cdf88b4`; what differs is two more sources in hba (`mounted_file.cpp`, `profile.cpp`: six
+objects in `hba.lib`, not four) and one more include directory (`projects`, for hba-lib's `claude_testing.h`):
 
 | project | configuration | flags |
 |---|---|---|
-| hba (`archive`, `codec`, `durable_file`) | Debug | `/ZI /JMC /Od /RTC1 /MDd /W4 /sdl /EHsc /std:c++20 /permissive- /utf-8 /D _DEBUG` |
+| hba (`archive`, `codec`, `durable_file`, `mounted_file`, `profile`) | Debug | `/ZI /JMC /Od /RTC1 /MDd /W4 /sdl /EHsc /std:c++20 /permissive- /utf-8 /D _DEBUG` |
 | hba (`hash.cpp`) | Debug | `/Zi /O2 /Ob2 /Oi /MDd /W1 /sdl /EHsc /std:c++20 /permissive- /utf-8 /D _DEBUG` - HBA-0029: no `/RTC`, no `/JMC` |
 | hba (all) | Release | `/Zi /O2 /Oi /GL /Gy /MD /W4 /sdl /EHsc /std:c++20 /permissive- /utf-8 /D NDEBUG` (`hash.cpp`: `/W1`) |
 | zstd | Debug | `/Zi /O2 /Ob2 /Oi /MDd /W1 /sdl- /D _DEBUG /D ZSTD_DISABLE_ASM /D ZSTD_MULTITHREAD=0` (HB-0162, no `/RTC`, no `/JMC`) |
 | zstd | Release | `/Zi /O2 /Oi /GL /Gy /MD /W1 /sdl- /D NDEBUG /D ZSTD_DISABLE_ASM /D ZSTD_MULTITHREAD=0` |
 
 Both Release libraries hold `/GL` (link-time code generation) objects. The PDB paths inside the libraries
-point at the scratch build, so once that is deleted the client's link reports LNK4099 for them (HB-0204).
+point at the scratch build, so once that is deleted the client's link reports LNK4099 for them (HB-0204). At
+`d323be6` that is 34 lines per consumer and configuration (6 for `hba.lib`, 28 for `zstd.lib`; it was 4 + 28),
+so 68 for the client and `map_timing` together, up from 64. While the scratch export still exists the PDBs are
+found and the count is 0.
 
-Checked before vendoring:
+Checked before vendoring (2026-10-01, `d323be6`):
 - `dumpbin /directives` on the Debug `zstd.lib` shows `/DEFAULTLIB:MSVCRTD`, and `dumpbin /symbols` finds 0 `_RTC_`
   and 0 JMC symbols in it (HB-0162 kept).
 - `hash.obj`, extracted from the Debug `hba.lib`, has 0 `_RTC_` and 0 JMC symbols. The library as a whole still
-  has them, from its other three sources, which is expected.
+  has them (25 `_RTC_` symbols), from its other five sources, which is expected.
 - The same commit's `hbacli verify` passed on all seven deployed archives: 3593 entries, trailer and every
   content hash valid.
 
-## the cost of the content hash (HB-0216)
+## what d323be6 costs and saves (HB-0242)
+
+`map_timing` from scratch copies of both arms, `--asset-root bin/client --repeat 6`, interleaved before/after
+(alternating which arm ran first), 5 runs per arm; each figure is the median of the five warm medians, and the
+two arms' ranges did not overlap in any materialize row. "Before" is `cdf88b4`, built from the committed
+libraries. Same session, 2026-10-01, nothing else building and no client running; the dev server pair was up
+and idle. `map_timing` prints to 0.1 ms, so the sub-millisecond mounts are at its resolution.
+
+| materialize | config | cdf88b4 | d323be6 | ratio |
+|---|---|---|---|---|
+| tiles.hba split group `sprites/tiles` (41 entries, 180 MB decoded) | Release | 218.7 ms | 198.7 ms | 0.91 |
+| same | Debug | 244.3 ms | 214.9 ms | 0.88 |
+| general.hba `--entry sprites/ui_screens` (8 entries, 58 MB) | Release | 93.9 ms | 83.9 ms | 0.89 |
+| same | Debug | 101.3 ms | 90.8 ms | 0.90 |
+| general.hba `--entry sprites` (29 entries, 88 MB) | Release | 124.5 ms | 108.9 ms | 0.87 |
+| same | Debug | 135.6 ms | 118.9 ms | 0.88 |
+| tiles.hba `--entry sprites` (56 entries, 304 MB) | Release | 356.2 ms | 323.2 ms | 0.91 |
+| same | Debug | 390.2 ms | 354.5 ms | 0.91 |
+| minimaps.hba `--entry sprites` (188 entries, 1087 MB, spanned) | Release | 1842.7 ms | 1617.1 ms | 0.88 |
+| same | Debug | 1982.9 ms | 1804.4 ms | 0.91 |
+
+| mount (warm median, ms) | Release cdf88b4 | Release d323be6 | Debug cdf88b4 | Debug d323be6 |
+|---|---|---|---|---|
+| general.hba (43 entries) | 0.1 | 0.1 | 0.5 | 0.5 |
+| items.hba (2308) | 2.4 | 1.9 | 56.5 | 55.7 |
+| entities.hba (602) | 0.8 | 0.6 | 16.7 | 16.8 |
+| tiles.hba (63) | 0.8 | 0.6 | 20.8 | 21.1 |
+| sounds.hba (235) | 0.1 | 0.1 | 1.1 | 1.2 |
+| minimaps.hba (188, 5 files) | 0.3 | 0.3 | 1.7 | 1.9 |
+| effects.hba (154) | 0.1 | 0.1 | 2.1 | 2.1 |
+
+Materialize is 9-13% faster in both configurations. Mount is unchanged within the noise: the Debug differences
+sit inside each arm's own run-to-run spread (tiles 19.8-22.4 ms before, 20.0-22.1 ms after), and Debug mount
+stays 20-30x Release, a Debug artifact. Absolute figures drift between sessions (the `cdf88b4` tiles group read
+286.5 ms Release on 2026-09-30 and 218.7 ms here), so only a same-session A/B compares two builds.
+
+The client, launch to `loading: assets_ready=true` in `client.log`, 5 interleaved boots per arm, then 3 s
+settled (Debug: `--start-screen login --no-agent-bridge`; Release: a plain boot, so its figure includes the
+splash and is not comparable with Debug's):
+
+| client | config | cdf88b4 | d323be6 |
+|---|---|---|---|
+| launch to assets_ready (median, range) | Release | 4124 ms (4085-4166) | 4065 ms (4060-4092) |
+| same | Debug | 3166 ms (3112-3177) | 3095 ms (2997-3147) |
+| handle count | Release | 948 | 959 (one boot 965) |
+| same | Debug | 985 | 996 (one boot 1002) |
+| working set / peak | Release | 352.5 / 391.5 MB | 352.2 / 393.1 MB |
+| same | Debug | 426.7 / 525.3 MB | 426.8 / 526.1 MB |
+
+The boot is 1-2% faster, about the size of its own spread; the handle count rises by the 11 held files; memory
+does not move. None of the twenty boots logged an archive error.
+
+## the cost of the content hash (HB-0216, the cdf88b4 refresh)
 
 `map_timing`, run from scratch with `--asset-root bin/client --repeat 6`, interleaved old/new (alternating which
 arm ran first), 5 runs per arm. Each figure is the median of the five warm medians. "Old" is the
@@ -133,5 +208,10 @@ Zstd's x64 assembly decoder never applies under MSVC: `portability_macros.h` for
   `dumpbin` as above.
 - Measure materialize and mount with `map_timing`, Debug and Release, before and after. Build the "before" arm
   from the committed libraries into scratch, not from whatever `build/bin` holds.
+- Give the copied headers the time of the copy as their mtime, then check the build log shows the consumers
+  compiling (`asset_archives.cpp`, `pivot_reload.cpp` in Debug, `map_timing`'s `main.cpp`).
+- Close every client first: a running client holds the deployed archives, and measurement boots share
+  `bin/client/client.log`.
+- Count the LNK4099 lines only after the scratch export is deleted and the consumers have relinked.
 - A rollback that restores older headers must be followed by a REBUILD. A restore keeps the old mtimes, so an
   incremental build links stale objects (HB-0233).
