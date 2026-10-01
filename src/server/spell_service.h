@@ -16,8 +16,8 @@
 namespace hb::server
 {
 
-	// The 1999 client's controller cadence (ms/tile), what an unmigrated hb_world ramps at; NOT the column's
-	// default (40, user's number 2026-09-06 - spells.md 4.45), so an old database keeps its old pacing.
+	// The 1999 client's controller cadence (ms/tile): what a spell_definition built in memory ramps at. NOT the
+	// column's default (40, user's number 2026-09-06 - spells.md 4.45); a loaded spell reads its own column.
 	inline constexpr int spell_beat_step_fallback_ms = 80;
 	// The wire ceiling (spell_beat::offset_ms is a u16); an authored beat_step_ms above this is clamped at load.
 	inline constexpr int max_beat_offset_ms = std::numeric_limits<std::uint16_t>::max();
@@ -105,8 +105,8 @@ namespace hb::server
 	// every other tile that percent of it. The impact tile follows the outcome's shape, never a spell name.
 	inline constexpr int splash_damage_pct_none = 0;
 	inline constexpr int splash_damage_pct_full = 100;
-	// The pre-migration fallback, deliberately NOT the column's default (50): 100 is the arithmetic identity,
-	// so an unmigrated hb_world keeps behaving as it did rather than silently halving every area spell.
+	// What an outcome built in memory pays, deliberately NOT the column's default (50): 100 is the arithmetic
+	// identity. A loaded outcome reads its own column.
 	inline constexpr int splash_damage_pct_fallback = splash_damage_pct_full;
 	// The floor a non-zero splash rounds up to, so a small roll at a low percentage cannot read as "no splash".
 	// Applies only when both the roll and the percentage are already above zero.
@@ -268,7 +268,7 @@ namespace hb::server
 		bool can_target_enemy = true;
 		bool requires_wand = true;
 		// Is this spell allowed in a no-damage zone, whatever its outcomes (legacy world 0081; spells.md 4.57/4.57a)?
-		// Defaults false, so an unmigrated database refuses rather than admits.
+		// Defaults false, so a spell built in memory refuses rather than admits.
 		bool castable_in_no_damage_zone = false;
 
 		std::vector<spell_outcome_def> outcomes; // sorted by ordinal, then by id
@@ -290,10 +290,6 @@ namespace hb::server
 		std::string internal_name; // lowercase; the client labels the CODE through lang.json, never this
 		int parent_id = 0; // 0 = a root (nullable column; NULL also reads as damage_type::none)
 	};
-
-	// hb_world schema carrying status_effects.persists_through_death (plans/spells.md 4.79); below it every
-	// status reads as not persisting, which is the ruling's own default.
-	inline constexpr int persists_through_death_world_schema = 116;
 
 	// One entry of the status catalog (hb_world status_effects). A row that only combines the GATE columns
 	// is DATA needing no code - blocks_move + blocks_cast IS Paralyze, tick + damage_floor_hp IS Poison.

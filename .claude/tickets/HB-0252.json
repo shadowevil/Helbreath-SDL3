@@ -1,7 +1,7 @@
 {
   "id": "HB-0252",
   "summary": "spell_service still guards for columns missing 'until migration NNNN is applied' (dead since the model-built schema)",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
@@ -12,7 +12,7 @@
   ],
   "author": "server",
   "created": "2026-10-01T05:04:53Z",
-  "updated": "2026-10-01T05:04:53Z",
+  "updated": "2026-10-01T06:24:43Z",
   "links": {
     "commits": [],
     "files": [],
@@ -20,5 +20,5 @@
       "HB-0235"
     ]
   },
-  "body": "Found by the server agent while doing HB-0235 (2026-10-01).\n\n`src/server/spell_service.cpp` (around lines 284-300, 461-500 and 751-765) warns \"has no X column ... until migration NNNN is applied\" when a column is missing. The schema is now built from the models at boot, so a missing column cannot occur on a server that reached this code. The text was renamed in HB-0235; the code was left.\n\nUser rule (2026-09-30): what has no reader left is retired.\n\n**Done when:** each warning path is shown unreachable (the model declares the column) and removed, or kept with a one-line reason; self-tests and the verify scripts pass.\n"
+  "body": "Found by the server agent while doing HB-0235 (2026-10-01).\n\n`src/server/spell_service.cpp` (around lines 284-300, 461-500 and 751-765) warns \"has no X column ... until migration NNNN is applied\" when a column is missing. The schema is now built from the models at boot, so a missing column cannot occur on a server that reached this code. The text was renamed in HB-0235; the code was left.\n\nUser rule (2026-09-30): what has no reader left is retired.\n\n**Done when:** each warning path is shown unreachable (the model declares the column) and removed, or kept with a one-line reason; self-tests and the verify scripts pass.\n\n## Done 2026-10-01 01:30\n\nEvery guarded column is declared in `src/schema/models/world_model.cpp`, and `app.cpp` returns before `spells.load` when the schema cannot be ensured, so the guards were unreachable. Removed: the three first-row check blocks, six `has()`-then-fallback reads, `named_columns::has`, `persists_through_death_world_schema`. Kept: the two in-memory struct defaults and the row-value clamps. PM Release + Debug builds 0 errors, 0 new warnings; the four verify scripts pass; dev pair restarted 01:24 with fingerprints unchanged and 0 ERROR / 0 WARN at boot. Not smoke-tested in a client this pass.\n"
 }

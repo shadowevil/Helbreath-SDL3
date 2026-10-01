@@ -24,8 +24,8 @@ namespace hb::server
 		insert,
 		update,
 		remove,
-		// The row's whole state, key included. In a run of its shape it lands as one multi-row upsert, which also
-		// puts a missing row back; alone it is an update of the columns outside its key.
+		// The row's whole state, key included: an upsert on its shape's key, which also puts a missing row back.
+		// A run of its shape lands as one multi-row statement, a lone one as a run one row long.
 		overwrite,
 	};
 

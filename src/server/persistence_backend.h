@@ -68,8 +68,6 @@ namespace hb::server
 		static constexpr int duplicate_key_error = 1062;
 
 		[[nodiscard]] bool execute_insert(hb::shared::db::database& view, const write_op& op, bool replay);
-		// A lone overwrite: an update of the columns outside its key. Refused when it names no key.
-		[[nodiscard]] bool execute_overwrite(hb::shared::db::database& view, const write_op& op);
 
 		hb::shared::db::database_config m_config;
 		std::string m_name;

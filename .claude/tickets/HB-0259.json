@@ -1,0 +1,22 @@
+{
+  "id": "HB-0259",
+  "summary": "Sky checkpoint is 80 single UPDATEs every 30 s; make it one run or write only what changed",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "server",
+    "database",
+    "performance"
+  ],
+  "author": "server",
+  "created": "2026-10-01T06:24:43Z",
+  "updated": "2026-10-01T06:24:43Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "Seen by the server agent, 2026-10-01.\n\n`sky_service::checkpoint_unit` writes one plain UPDATE per map every 30 s: 80 statements a batch, 20-35 ms executed in Debug on the dev pair, all day, with or without players. The rows always exist. It could be one shaped multi-row run (one statement), as the creature saves now are; that adds a bulk shape and the unit is atomic, so a map deleted from `hb_world` must not turn the update into a refused insert (the reason it was left alone in wave 5b-2).\n\nAlso ask whether every map needs a row every 30 s, or only maps whose sky state changed.\n\n**Done when:** the checkpoint is measured before and after (Debug and Release), with wire commands per checkpoint, and the atomic and missing-map behaviour is covered by a self-test.\n"
+}

@@ -138,6 +138,8 @@ namespace hb::server
 			m_active.emplace(name, std::move(entry));
 		}
 
+		// A mismatch returned above, so every map that reached m_active verified.
+		log::debug("map service: content hash verified for {} map(s)", m_active.size());
 		log::info("map service: {} active map(s) of {} in the catalog", m_active.size(), m_name_by_id.size());
 		return true;
 	}

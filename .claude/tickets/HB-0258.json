@@ -1,0 +1,23 @@
+{
+  "id": "HB-0258",
+  "summary": "Creature swings arrive 1.5-2.1 s apart against attack_delay_ms 2100 (unverified)",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "server",
+    "game"
+  ],
+  "author": "server",
+  "created": "2026-10-01T06:24:43Z",
+  "updated": "2026-10-01T06:24:43Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0255"
+    ]
+  },
+  "body": "Seen by the server agent while explaining HB-0255 (2026-10-01). Unverified: one sample, from log timestamps.\n\nEight slime swings on Pool01 landed 1.5-2.1 s apart (client log 00:54:25.9 to 00:54:38.2) against the creature `attack_delay_ms` of 2100. Either the delay is measured from something other than the previous swing, or the sound and pain events are not one-to-one with swings.\n\n**Next:** with the new `damage: player ...` debug line, time 30 or more consecutive swings from one creature and compare with its configured delay.\n"
+}

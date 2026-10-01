@@ -160,6 +160,8 @@ namespace hb::server
 		static constexpr std::string_view unit_creature_save = "world save creatures";
 		static constexpr std::string_view unit_creature_map_save = "creature map save";
 		static constexpr std::string_view unit_creature_sleep_save = "creature sleep save";
+		// How many creature ids a sleep save's debug line names before it counts the rest: one line stays readable.
+		static constexpr std::size_t sleep_save_log_id_limit = 16;
 		static constexpr std::string_view unit_creature_respawn = "creature respawn";
 		static constexpr std::string_view spawned_creatures_table = "spawned_creatures";
 		static constexpr std::string_view unit_creature_reap = "creature reap";
@@ -760,7 +762,8 @@ namespace hb::server
 		[[nodiscard]] static bool input_ends_arrival_grace(hb::shared::net::message_id id);
 		[[nodiscard]] static bool arrival_protected(const client_session& session, double now);
 		void begin_arrival_grace(client_session& session, double now);
-		void end_arrival_grace(client_session& session, std::string_view reason);
+		// `input` names what the player did; the line says whether the grace had already run out by then.
+		void end_arrival_grace(client_session& session, std::string_view input, double now);
 		// Claims a preload ticket and spawns the character, re-checking the tile for occupancy at claim time and
 		// landing on the nearest free one (server_error only if none is within tile_recovery_radius_tiles).
 		[[nodiscard]] hb::shared::net::world_enter_response handle_world_enter(

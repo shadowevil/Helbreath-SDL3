@@ -62,7 +62,12 @@ namespace hb::server
 	{
 		if (op.shape != nullptr)
 		{
-			// A shaped statement on its own runs by name, as any other.
+			if (op.kind == write_kind::overwrite)
+			{
+				// A run one row long: alone or in company an overwrite is the same upsert (one Execute since rc.15).
+				return execute_run(std::span<const write_op>(&op, 1), replay);
+			}
+			// A shaped insert on its own runs by name, as any other.
 			return execute(unshaped(op), replay);
 		}
 		m_own_failure = {};
@@ -73,7 +78,9 @@ namespace hb::server
 		}
 		if (op.kind == write_kind::overwrite)
 		{
-			return execute_overwrite(view, op);
+			// Only a shape names the key an upsert needs; no caller builds one without it.
+			m_own_failure = {hb::shared::db::failure_kind::invalid, 0, "overwrite with no shape"};
+			return false;
 		}
 		if (op.kind == write_kind::update)
 		{
@@ -109,22 +116,6 @@ namespace hb::server
 		}
 		// A replay keeps every row whose COMMIT landed unanswered and inserts the rest.
 		return view.upsert_many(shape.table, shape.columns, std::move(rows), existing_row::keep, shape.key_columns) >= 0;
-	}
-
-	bool mysql_persistence_backend::execute_overwrite(hb::shared::db::database& view, const write_op& op)
-	{
-		if (op.condition.empty())
-		{
-			// With no key the update would reach every row of the table.
-			m_own_failure = {hb::shared::db::failure_kind::invalid, 0, "overwrite with no key"};
-			return false;
-		}
-		hb::shared::db::fields changed = op.values;
-		for (const auto& [name, held] : op.condition)
-		{
-			changed.erase(name);
-		}
-		return view.update(op.table, changed, op.condition) >= 0;
 	}
 
 	bool mysql_persistence_backend::execute_insert(hb::shared::db::database& view, const write_op& op, bool replay)

@@ -3,7 +3,15 @@
 _Split out of `.claude/design/decisions.md` to keep the ledger lean; this is still part of the decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`._
 
 
-**Three SQLite databases** (vendored amalgamation in `external/sqlite`, public domain). The roles
+**Current state (2026-10-01): three MySQL schemas, not SQLite files.** `hb_world` (content, built from the
+C++ model in `src/schema/models/` plus the data migrations in `stage/server/db/world/data/`), `hb_gamedata`
+(live world state) and `hb_player` (accounts and characters), reached through Schemata (`external/schemata`,
+pinned in its `refresh.md`). SQLite and `external/sqlite` were removed in MySQL plan P6 (2026-09-30); the
+owner / writer roles in the table below still hold, read `world.db` as `hb_world` and so on. Everything from
+here down that speaks of files, `ATTACH`, or SQLite behaviour is history: `plans/mysql_transition.md` is the
+record of the move.
+
+**Three SQLite databases** (history; vendored amalgamation in `external/sqlite`, public domain). The roles
 below reflect the 2026-06-13 correction that swapped the earlier `world.db`/`gamedata.db`
 responsibilities:
 

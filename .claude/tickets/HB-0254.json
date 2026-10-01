@@ -1,7 +1,7 @@
 {
   "id": "HB-0254",
   "summary": "server-data.md still describes the SQLite databases as current",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
@@ -11,11 +11,11 @@
   ],
   "author": "pm",
   "created": "2026-10-01T05:19:57Z",
-  "updated": "2026-10-01T05:19:57Z",
+  "updated": "2026-10-01T05:59:31Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "Found by the database-reliance survey (HB-0247), 2026-10-01.\n\n`.claude/design/decisions/server-data.md` still opens by describing three SQLite databases with the vendored amalgamation in `external/sqlite` (line 6 onward); SQLite was removed in MySQL plan P6 (2026-09-30). Parts further down are already marked as history.\n\n**Done when:** the top of the doc describes the three MySQL schemas and Schemata, and the SQLite rationale is clearly marked as history or moved to `working/reference/historical/`.\n"
+  "body": "Found by the database-reliance survey (HB-0247), 2026-10-01.\n\n`.claude/design/decisions/server-data.md` still opens by describing three SQLite databases with the vendored amalgamation in `external/sqlite` (line 6 onward); SQLite was removed in MySQL plan P6 (2026-09-30). Parts further down are already marked as history.\n\n**Done when:** the top of the doc describes the three MySQL schemas and Schemata, and the SQLite rationale is clearly marked as history or moved to `working/reference/historical/`.\n\n## Done 2026-10-01 (PM)\n\nA \"Current state\" paragraph now opens the doc: three MySQL schemas through Schemata, SQLite removed in P6, the roles table still valid with `world.db` read as `hb_world`, and everything below about files or SQLite marked as history. The historical text was kept, not rewritten.\n"
 }

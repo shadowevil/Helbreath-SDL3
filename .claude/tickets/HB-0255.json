@@ -1,7 +1,7 @@
 {
   "id": "HB-0255",
   "summary": "HP read dipped 37 -> 26 on a map change with no damage logged",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
@@ -12,11 +12,11 @@
   ],
   "author": "test",
   "created": "2026-10-01T05:58:11Z",
-  "updated": "2026-10-01T05:58:11Z",
+  "updated": "2026-10-01T06:24:43Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "Seen in the rc.15 smoke test (2026-10-01, pool01, Debug). Not reproduced, cause unknown.\n\nThe client HP read 30, 32, 37 in the town, then 26 on arrival at Aresden Farm, then 37 and 40. No damage line is in the world log for that span, and the arrival grace was active on the map change.\n\nPossible causes to check: a stale or out-of-order `vitals_update` around the warp; the probe reading an old value during the map load; a regen or hunger tick applied with an old base. \n\n**Next:** reproduce by walking town -> farm with HP below max and journalling every `vitals_update` with its arrival time; compare with the server HP at the same instants.\n"
+  "body": "Seen in the rc.15 smoke test (2026-10-01, pool01, Debug). Not reproduced, cause unknown.\n\nThe client HP read 30, 32, 37 in the town, then 26 on arrival at Aresden Farm, then 37 and 40. No damage line is in the world log for that span, and the arrival grace was active on the map change.\n\nPossible causes to check: a stale or out-of-order `vitals_update` around the warp; the probe reading an old value during the map load; a regen or hunger tick applied with an old base. \n\n**Next:** reproduce by walking town -> farm with HP below max and journalling every `vitals_update` with its arrival time; compare with the server HP at the same instants.\n\n## Explained 2026-10-01 01:30: real damage, not an HP fault\n\nA slime hit Pool01 eight times in town before the warp. `bin/client/client.log` has eight `monster_slime_attack` + `char_pain_male` pairs between 00:54:25.9 and 00:54:38.2; the world log has `npc 536872002 acquired target 1` at 00:54:23.5; the warp was at 00:54:48. Nothing was logged because a creature blow that lands on a player wrote no line, and the arrival grace line misreported when it ended. The HP wire path is sound (`vitals_update` carries no HP; `entity_hp` is sent live and not buffered across a warp).\n\nFixed (diagnostics only): a harmful delta on a player logs `damage: player ...` at debug, and the grace line states the real reason. PM Release + Debug builds 0 errors, 0 new warnings; the four verify scripts pass; dev pair restarted 01:24 with fingerprints unchanged and 0 ERROR / 0 WARN at boot. Not smoke-tested in a client this pass.\n"
 }

@@ -1,0 +1,24 @@
+{
+  "id": "HB-0257",
+  "summary": "Adopt Schemata max_partial_bulk_statements when rc.16 is tagged (SCH-0028)",
+  "status": "blocked",
+  "severity": "low",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [
+    "database",
+    "sql",
+    "performance"
+  ],
+  "author": "pm",
+  "created": "2026-10-01T06:16:45Z",
+  "updated": "2026-10-01T06:24:43Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0250"
+    ]
+  },
+  "body": "Schemata fixed SCH-0028 on main at b9ebf81 (2026-10-01), after the rc.15 tag. No rc.16 tag yet; cutting it is the user`s call on the Schemata side.\n\n- New option `StatementCacheOptions::max_partial_bulk_statements` (last member, default 16 = rc.15 behaviour). Effective cap = min(max_statements / 2, that value), so 128 needs `max_statements >= 256`; our cache of 256 is exactly enough.\n- Upstream measurement, 99 row counts (2..100), cache 256: at 128, 3.00 commands a call (4.66 at 16), equal to hand-prepared statements within noise.\n- Source note: anything depending on the struct member count (a structured binding) needs updating.\n- Verified upstream on MySQL 8.4.8 only.\n\n**Whether we need it** depends on how widely the writer`s multi-row run lengths spread under load (being reported by the server agent, wave 6c). If they stay within 16 sizes, the default is enough and this closes with no change.\n\n**Done when:** rc.16 is vendored (sql agent, per `external/schemata/refresh.md`), the option is set from measured run lengths, and commands per call are re-measured against raw MySQL.\n\n## Writer run lengths (server agent, 2026-10-01)\n\nRuns are cut inside one unit's slice of a batch: at least 2 rows, at most 100.\n\n| Source | Kind | Sizes |\n|---|---|---|\n| Boot population, cold | insert | 100 x 46 + 84 (measured) |\n| Boot top-up | insert | whatever is missing; measured 25 |\n| Shutdown full save | overwrite | 100 x k + remainder |\n| Map-step save | overwrite | creatures changed on that map; measured 8 |\n| Sleep save | overwrite | creatures passing the grace on one tick; measured 1 (x16), 2, 3, 4, 7 |\n| Replay | upsert-keep | same sizes as the insert runs |\n\nAny size from 2 to 100 is reachable for each of three kinds, plus the one-row overwrite. In practice, with one player or 40 bots on one map, 5 to 7 distinct shapes were seen, under the default cap of 16. A busy server with creatures sleeping in clusters on many maps would pass 16.\n\n**So:** take the option when rc.16 is tagged and set it to 128. No workaround on our side (fixing run sizes in the writer would be one).\n"
+}

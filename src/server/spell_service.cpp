@@ -262,50 +262,12 @@ namespace hb::server
 		m_statuses.clear();
 		m_outcome_sets.clear();
 
-		// Status catalog first so outcome references resolve. SELECT * tolerates unmigrated columns, so presence is
-		// checked and named in a boot warning (bug 0018: an absent column reads 0).
-		bool status_columns_checked = false;
+		// Status catalog first so outcome references resolve. Every column read below is declared by the
+		// model (schema/models/world_model.cpp), and a boot that cannot build it never reaches here.
 		const hb::shared::db::row_set status_rows = world.select_rows("status_effects", {}, {});
 		const named_columns status_columns(status_rows);
 		for (const hb::shared::db::row_set::row_view record : status_rows)
 		{
-			if (!status_columns_checked)
-			{
-				status_columns_checked = true;
-				// Absent from this list on purpose: `protection` (own table)
-				// and `cast_success_modifier_pct` (no consumer since 0106).
-				for (const std::string_view column :
-				     {"defense_bonus", "display_id", "speed_modifier_factor", "breaks_on_damage",
-				      "jumbles_chat", "hides_from_enemies", "inverts_movement", "disguises_factions",
-				      "masks_identity", "breaks_on_cast", "breaks_on_attack"})
-				{
-					if (!status_columns.has(column))
-					{
-						log::warning("spells: hb_world status_effects has no '{}' column - every status reads "
-						             "it as its default and whatever it drives is inert until the migration "
-						             "that adds it is applied (defense_bonus / display_id / "
-						             "speed_modifier_factor: spells.md 4.39; breaks_on_damage: legacy world 0096, "
-						             "spells.md 4.50 item 15; jumbles_chat / hides_from_enemies / "
-						             "inverts_movement: legacy world 0101, spells.md 4.50 "
-						             "items 22, 20, 27; disguises_factions: legacy world 0103, spells.md 4.50 "
-						             "items 25-26; masks_identity: legacy world 0106 - without it Illusion is "
-						             "only a faction lie and never redraws anyone; breaks_on_cast / "
-						             "breaks_on_attack: legacy world 0104 - without them an INDEFINITE status can "
-						             "never be ended by its own carrier)",
-						             column);
-					}
-				}
-				// persists_through_death (legacy world 0116; 4.79) is an error,
-				// not a warning: a server newer than its data must not run.
-				if (!status_columns.has("persists_through_death"))
-				{
-					log::error("spells: hb_world status_effects has no 'persists_through_death' "
-					           "column - this server needs hb_world {} (.claude/design/plans/spells.md 4.79). Running "
-					           "DEGRADED: every status is treated as not persisting, so a death clears every status - "
-					           "the ruling's own default, and what every row seeded before {} says anyway",
-					           persists_through_death_world_schema, persists_through_death_world_schema);
-				}
-			}
 			status_effect_definition status;
 			status.id = static_cast<int>(status_columns.integer(record, "id"));
 			status.internal_name = status_columns.text(record, "internal_name");
@@ -329,29 +291,22 @@ namespace hb::server
 			status.blocks_attack = status_columns.integer(record, "blocks_attack") != 0;
 			status.blocks_cast = status_columns.integer(record, "blocks_cast") != 0;
 			status.blocks_pickup = status_columns.integer(record, "blocks_pickup") != 0;
-			// legacy world 0096, read on the damage path rather than any action gate. Absent = 0 = unbreakable, the
-			// safe direction - a pre-0096 hold keeps running to its stated expiry.
+			// legacy world 0096, read on the damage path rather than any action gate. 0 = unbreakable: the hold
+			// runs to its stated expiry.
 			status.breaks_on_damage = status_columns.integer(record, "breaks_on_damage") != 0;
-			// legacy world 0104, read at the two action sites rather than in status_gates. Absent = 0 = "acting ends
-			// nothing", the pre-migration behaviour.
+			// legacy world 0104, read at the two action sites rather than in status_gates. 0 = "acting ends
+			// nothing".
 			status.breaks_on_cast = status_columns.integer(record, "breaks_on_cast") != 0;
 			status.breaks_on_attack = status_columns.integer(record, "breaks_on_attack") != 0;
-			// legacy world 0116 (plans/spells.md 4.79). Absent = 0 = does not persist, the ruling itself; the
-			// first-row check above already logged that as an error.
+			// legacy world 0116 (plans/spells.md 4.79): 0 = does not persist, the ruling's default.
 			status.persists_through_death = status_columns.integer(record, "persists_through_death") != 0;
-			// legacy world 0101 system-spell columns (4.50): defaults are the pre-migration behaviour;
+			// legacy world 0101 system-spell columns (4.50), each 0 by default;
 			// cast_success_modifier_pct is deliberately not read (no author since 0106).
 			status.jumbles_chat = status_columns.integer(record, "jumbles_chat") != 0;
 			status.hides_from_enemies = status_columns.integer(record, "hides_from_enemies") != 0;
 			status.inverts_movement = status_columns.integer(record, "inverts_movement") != 0;
-			// A factor's safe value is 1.0 but an absent column reads 0.0,
-			// so presence is tested and a missing column repairs to normal.
-			const auto factor_or_normal = [&record, &status_columns](std::string_view column, double normal) -> double
-			{
-				return status_columns.has(column) ? status_columns.real(record, column) : normal;
-			};
 			const double authored_speed =
-				factor_or_normal("speed_modifier_factor", game::speed_modifier_factor_normal);
+				status_columns.real(record, "speed_modifier_factor");
 			status.speed_modifier_factor = std::max(authored_speed, game::speed_modifier_factor_floor);
 			if (authored_speed < game::speed_modifier_factor_floor)
 			{
@@ -422,9 +377,7 @@ namespace hb::server
 			}
 			// Read by world_runtime's status_damage_output_scale; 0 is legal ("deals nothing"), only negative
 			// is an authoring error.
-			const double authored_factor = modifier_columns.has("damage_modifier_factor")
-				                               ? modifier_columns.real(record, "damage_modifier_factor")
-				                               : game::damage_modifier_factor_normal;
+			const double authored_factor = modifier_columns.real(record, "damage_modifier_factor");
 			modifier.damage_modifier_factor = std::max(authored_factor, game::damage_modifier_factor_floor);
 			if (authored_factor < game::damage_modifier_factor_floor)
 			{
@@ -446,57 +399,10 @@ namespace hb::server
 		// the apply order is deterministic; ordinal is not unique.
 		std::map<int, std::vector<spell_outcome_def>> outcomes_by_set;
 		std::size_t dropped_outcomes = 0;
-		bool outcome_columns_checked = false;
 		const hb::shared::db::row_set outcome_rows = world.select_rows("spell_outcomes", {}, {});
 		const named_columns outcome_columns(outcome_rows);
 		for (const hb::shared::db::row_set::row_view record : outcome_rows)
 		{
-			// Column presence is checked, not value (SELECT * yields absent
-			// columns as 0), once on the first row, each named apart.
-			if (!outcome_columns_checked)
-			{
-				outcome_columns_checked = true;
-				if (!outcome_columns.has("emits_beats"))
-				{
-					log::warning("spells: hb_world spell_outcomes has no 'emits_beats' column - every outcome "
-					             "draws one beat PER TILE (the visible default), so a splash authored to be "
-					             "unseen still draws and an area spell authored to draw once still draws once "
-					             "per tile, until legacy world migration 0063 is applied "
-					             "(.claude/design/plans/spells.md 4.42)");
-				}
-				if (!outcome_columns.has("strike_count") ||
-				    !outcome_columns.has("scatter_radius"))
-				{
-					log::warning("spells: hb_world spell_outcomes has no 'strike_count' / 'scatter_radius' "
-					             "columns - every outcome resolves as ONE strike at its aim with no scatter "
-					             "(exactly the pre-multi-strike behaviour), so a spell authored as a volley "
-					             "lands as a single point until legacy world migration 0072 is applied "
-					             "(.claude/design/plans/spells.md 4.48)");
-				}
-				if (!outcome_columns.has("strike_step_ms"))
-				{
-					log::warning("spells: hb_world spell_outcomes has no 'strike_step_ms' column - every "
-					             "volley keeps the DERIVED stagger, so its strikes are spread only by their "
-					             "own distance from the caster and a tight scatter lands them within one "
-					             "beat of each other, until legacy world migration 0073 is applied "
-					             "(.claude/design/plans/spells.md 4.48)");
-				}
-				if (!outcome_columns.has("splash_damage_pct"))
-				{
-					log::warning("spells: hb_world spell_outcomes has no 'splash_damage_pct' column - every "
-					             "tile of a damage outcome pays the FULL roll, with no direct-versus-splash "
-					             "falloff at all (exactly the pre-splash behaviour), until legacy world migration "
-					             "0084 is applied");
-				}
-				if (!outcome_columns.has("field_shape"))
-				{
-					log::warning("spells: hb_world spell_outcomes has no 'field_shape' / 'field_width' / "
-					             "'field_height' / 'field_group' / 'field_outcome_set_id' columns - NO SPELL "
-					             "CAN PLACE A PERSISTENT GROUND FIELD, and every place_field row is dropped as "
-					             "shapeless, until legacy world migration 0093 is applied "
-					             "(.claude/design/plans/ground_fields.md)");
-				}
-			}
 			spell_outcome_def outcome;
 			outcome.id = static_cast<int>(outcome_columns.integer(record, "id"));
 			outcome.ordinal = static_cast<int>(outcome_columns.integer(record, "ordinal"));
@@ -520,11 +426,8 @@ namespace hb::server
 			outcome.creature_id = static_cast<int>(outcome_columns.integer(record, "creature_id"));           // NULL reads as 0
 			outcome.quantity = std::max(1, static_cast<int>(outcome_columns.integer(record, "quantity")));
 			outcome.grants_experience = outcome_columns.integer(record, "grants_experience") != 0;
-			// Absent reads as per-tile drawing (0063/0069; 4.42); an unknown
-			// mode is repaired to per_tile so no outcome goes invisible.
-			const bool has_beat_mode = outcome_columns.has("emits_beats");
-			const int authored_beat_mode = has_beat_mode ? static_cast<int>(outcome_columns.integer(record, "emits_beats"))
-			                                             : static_cast<int>(beat_draw_mode::per_tile);
+			// An unknown mode (0063/0069; 4.42) is repaired to per_tile so no outcome goes invisible.
+			const int authored_beat_mode = static_cast<int>(outcome_columns.integer(record, "emits_beats"));
 			outcome.beat_mode = is_known_beat_mode(authored_beat_mode) ? static_cast<beat_draw_mode>(authored_beat_mode)
 			                                                           : beat_draw_mode::per_tile;
 			if (static_cast<int>(outcome.beat_mode) != authored_beat_mode)
@@ -540,9 +443,7 @@ namespace hb::server
 
 			// Multi-strike (0072; 4.48): strike_count floors at 1 and
 			// is capped, since the schema CHECK is only a lower bound.
-			const bool has_strike_count = outcome_columns.has("strike_count");
-			const int authored_strike_count =
-				has_strike_count ? static_cast<int>(outcome_columns.integer(record, "strike_count")) : strike_count_single;
+			const int authored_strike_count = static_cast<int>(outcome_columns.integer(record, "strike_count"));
 			outcome.strike_count = std::clamp(authored_strike_count, strike_count_single, max_strike_count);
 			if (authored_strike_count != outcome.strike_count)
 			{
@@ -555,7 +456,7 @@ namespace hb::server
 			// off-map strikes are bounds-checked, so it cannot run away.
 			outcome.scatter_radius =
 				std::max(scatter_radius_none, static_cast<int>(outcome_columns.integer(record, "scatter_radius")));
-			// Absent reads as 0. Clamped to the wire's ceiling like beat_step_ms; the resolver also clamps the SUM.
+			// Clamped to the wire's ceiling like beat_step_ms; the resolver also clamps the SUM.
 			const int authored_strike_step_ms = static_cast<int>(outcome_columns.integer(record, "strike_step_ms"));
 			outcome.strike_step_ms = std::clamp(authored_strike_step_ms, strike_step_none_ms, max_beat_offset_ms);
 			if (authored_strike_step_ms != outcome.strike_step_ms)
@@ -597,12 +498,8 @@ namespace hb::server
 				}
 			}
 
-			// Presence-tested (0084) because 0 is a legal authored value;
-			// the fallback is 100 and the result is clamped to 0..100.
-			const bool has_splash_damage_pct = outcome_columns.has("splash_damage_pct");
-			const int authored_splash_damage_pct =
-				has_splash_damage_pct ? static_cast<int>(outcome_columns.integer(record, "splash_damage_pct"))
-				                      : splash_damage_pct_fallback;
+			// 0 is a legal authored value (0084); the result is clamped to 0..100.
+			const int authored_splash_damage_pct = static_cast<int>(outcome_columns.integer(record, "splash_damage_pct"));
 			outcome.splash_damage_pct =
 				std::clamp(authored_splash_damage_pct, splash_damage_pct_none, splash_damage_pct_full);
 			if (authored_splash_damage_pct != outcome.splash_damage_pct)
@@ -736,33 +633,10 @@ namespace hb::server
 			}
 		}
 
-		bool spell_columns_checked = false;
 		const hb::shared::db::row_set spell_rows = world.select_rows("spells", {}, {});
 		const named_columns spell_columns(spell_rows);
 		for (const hb::shared::db::row_set::row_view record : spell_rows)
 		{
-			// Presence, not value - same reason as the status/outcome checks above: 0 is a legal beat_step_ms
-			// authoring choice, so the reader alone cannot tell "not migrated" from "authored flat".
-			if (!spell_columns_checked)
-			{
-				spell_columns_checked = true;
-				if (!spell_columns.has("beat_step_ms"))
-				{
-					log::warning("spells: hb_world spells has no 'beat_step_ms' column - every spell keeps the "
-					             "OLD {} ms/tile ramp, so bolts stay slow and Blizzard's picture stays compressed "
-					             "until legacy world migration 0066 is applied (.claude/design/plans/spells.md 4.45)",
-					             spell_beat_step_fallback_ms);
-				}
-				// Absent reads as uncapped, same as every row authors today - said at boot anyway so a spell
-				// meant to cap its drops running uncapped is not a silent, unexplainable damage figure.
-				if (!spell_columns.has("max_hits_per_target_per_strike"))
-				{
-					log::warning("spells: hb_world spells has no 'max_hits_per_target_per_strike' column - one "
-					             "strike may hit one target as many times as its own footprint covers them, "
-					             "bounded only by the two cast-wide caps, until legacy world migration 0073 is "
-					             "applied");
-				}
-			}
 			spell_definition spell;
 			spell.id = static_cast<int>(spell_columns.integer(record, "id"));
 			spell.spell_name = spell_columns.text(record, "spell_name");
@@ -778,7 +652,7 @@ namespace hb::server
 			spell.required_int = static_cast<int>(spell_columns.integer(record, "required_int"));
 			spell.required_level = static_cast<int>(spell_columns.integer(record, "required_level"));
 			// First requirement that is neither INT nor level (legacy world 0096; plans/spells.md 4.50 item 8).
-			// Absent reads as 0 = no requirement, exactly what all shipped rows mean, so no boot warning fires.
+			// 0 = no requirement, exactly what all shipped rows mean.
 			spell.required_spirit = static_cast<int>(spell_columns.integer(record, "required_spirit"));
 			spell.mana_cost = static_cast<int>(spell_columns.integer(record, "mana_cost"));
 			spell.circle = static_cast<int>(spell_columns.integer(record, "circle"));
@@ -788,11 +662,8 @@ namespace hb::server
 			spell.cast_ms = static_cast<int>(spell_columns.integer(record, "cast_ms"));
 			spell.cooldown_ms = static_cast<int>(spell_columns.integer(record, "cooldown_ms"));
 			// spells.duration_ms is not read (retired by 0093). Beat ramp
-			// (0066): absent falls back to the 1999 cadence; clamped.
-			const bool has_beat_step = spell_columns.has("beat_step_ms");
-			const int authored_beat_step_ms = has_beat_step
-				                                  ? static_cast<int>(spell_columns.integer(record, "beat_step_ms"))
-				                                  : spell_beat_step_fallback_ms;
+			// (0066): clamped to the wire's ceiling.
+			const int authored_beat_step_ms = static_cast<int>(spell_columns.integer(record, "beat_step_ms"));
 			spell.beat_step_ms = std::clamp(authored_beat_step_ms, 0, max_beat_offset_ms);
 			if (authored_beat_step_ms != spell.beat_step_ms)
 			{
@@ -825,8 +696,7 @@ namespace hb::server
 			spell.can_target_friendly = spell_columns.integer(record, "can_target_friendly") != 0;
 			spell.can_target_enemy = spell_columns.integer(record, "can_target_enemy") != 0;
 			spell.requires_wand = spell_columns.integer(record, "requires_wand") != 0;
-			// legacy world 0081: an absent column reads 0 (REFUSED), the
-			// column's default and the safe direction for an older database.
+			// legacy world 0081: 0 (REFUSED) is the column's default and the safe direction.
 			spell.castable_in_no_damage_zone = spell_columns.integer(record, "castable_in_no_damage_zone") != 0;
 
 			if (spell.spell_name.empty())

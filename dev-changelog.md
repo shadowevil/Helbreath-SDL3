@@ -26,6 +26,8 @@
 - A creature no longer freezes mid-action the instant its player leaves range (HB-0248).
 - A crowd of creatures woken by one step no longer all decide on one tick: each first decision is spread over the next decision interval (57 ms Debug hitch measured before the spread).
 - `kill_creature` on an already-dead creature no longer repeats its bookkeeping.
+- The arrival grace log line says whether the grace had expired before the input that cleared it, and by how long.
+- A blow that lands on a player is logged (`damage: player ...`, debug); a creature's hit used to leave no line (HB-0255).
 
 **Added**
 - `creature_activity` (`src/server/creature_activity.*`): awake, corpse and summon id lists, a per-map roster and awake-since-last-save set keyed by integer map id, and the save cycle scheduler.
@@ -40,6 +42,7 @@
 - `parse_combat_config` warns on every unknown `combat` key with its dotted path, via `unknown_combat_keys` (HB-0147).
 - `self_test_combat_config`: `parse_combat_config(default_config()["combat"])` equals the seeded defaults and carries no unknown key (HB-0148).
 - `map_service::load` recomputes each active map's content hash and refuses the boot on a mismatch with its header (HB-0240).
+- `world: sim report` names how many maps hold awake creatures and the busiest map's id and awake count; `map service` logs the number of maps whose content hash verified; each creature sleep save logs the creature ids it wrote, capped at 16 (debug).
 
 **Changed**
 - Activation radius is `aoi_radius_tiles` x 150% = 30 tiles (was `aoi_radius_tiles + 4`).
@@ -53,12 +56,16 @@
 - 39 log and self-test strings name `hb_world` or `legacy world NNNN` instead of `world.db` (HB-0235).
 - `shared/game` frame timing uses `units::milliseconds_per_second` (HB-0239).
 - The combat config structs and `pvp_rules` gained defaulted `operator==`.
+- A lone creature overwrite is a one-row upsert, the same statement a run uses, so a missing row is put back whether the save was alone or not; measured equal to the UPDATE it replaces (Release median about 0.2 ms a statement either way).
+- An overwrite with no shape is refused as invalid.
 
 **Removed**
 - The per-tick `nearest_player` dormancy scan over every creature.
 - The 240 s whole-world creature scan in the periodic save.
 - `tile_registry` and `object_registry` classes, their four files and project entries (HB-0110).
 - `faction_count`, `holiday_count` and `game::ms_per_second`, none of which had a reader (HB-0150, HB-0239).
+- `spell_service` no longer checks for columns the model declares: the "has no 'X' column" boot warnings, their fallback reads, `named_columns::has` and `persists_through_death_world_schema` (HB-0252).
+- `mysql_persistence_backend::execute_overwrite`.
 
 ### Client
 
@@ -77,5 +84,6 @@
 - `db_migrate_verify.ps1` step 7 also proves a deleted applied data migration is refused by name with the schema untouched (HB-0143).
 - `external/readme.md` pins Schemata at `v0.1.0-rc.15`.
 - Ticket closures and findings from the overnight waves; HB-0171 closed (root `worldserver.json` already retired).
+- `.claude/agents/test.md` lists the three test-kit facts that are by design (30 HP start, no summon spell, buy-back rows kept); `server-data.md` opens with the current MySQL state and marks its SQLite text as history (HB-0254).
 
 Summary: Creature simulation moved to an awake list with a settle-and-grace sleep rule, creature saves to a 300 s per-map cycle, arriving players get a 10 s server-side grace, Schemata rc.15 was vendored and adopted (missing-migration refusal, bulk statements cached by shape), and dead shared registries and constants were retired. (2026-10-01)

@@ -939,14 +939,22 @@ namespace hb::server
 		           session.map_name, arrival_grace_seconds);
 	}
 
-	void world_runtime::end_arrival_grace(client_session& session, std::string_view reason)
+	void world_runtime::end_arrival_grace(client_session& session, std::string_view input, double now)
 	{
 		if (session.arrival_grace_until == 0.0)
 		{
 			return;
 		}
+		const double deadline = session.arrival_grace_until;
 		session.arrival_grace_until = 0.0;
-		log::debug("arrival grace: '{}' ended ({})", session.name, reason);
+		// The deadline is only cleared here, so a grace that ran out is told apart from one the input cut short.
+		if (now >= deadline)
+		{
+			log::debug("arrival grace: '{}' ended (expired {:.1f} s before the {})", session.name, now - deadline,
+			           input);
+			return;
+		}
+		log::debug("arrival grace: '{}' ended ({}, {:.1f} s early)", session.name, input, deadline - now);
 	}
 
 	bool world_runtime::pre_entry_timed_out(bool enter_request_received, double accepted_at_seconds, double now,
@@ -1079,7 +1087,7 @@ namespace hb::server
 		// the player acting ends their arrival grace, before the action is judged
 		if (input_ends_arrival_grace(id))
 		{
-			end_arrival_grace(session, "first input");
+			end_arrival_grace(session, "first input", now);
 		}
 
 		switch (id)
@@ -1360,7 +1368,7 @@ namespace hb::server
 		}
 
 		// Accept. A 0-SP player is forced to walk (the client predicts the same, so there is no mismatch).
-		end_arrival_grace(session, "first step");
+		end_arrival_grace(session, "first step", now);
 		const bool running = request.running != 0 && session.current_sp > 0;
 		session.entity.set_direction(request.direction);
 		// The vacated tile: a spell beat landing mid-step needs both halves of the straddle (spells.md 4.4b).
@@ -3656,7 +3664,14 @@ namespace hb::server
 			}
 		}
 
+		const int hp_before = victim.current_hp;
 		victim.current_hp = std::clamp(victim.current_hp + delta, 0, victim.max_hp);
+		if (harmful)
+		{
+			// HB-0255: a creature's blow left no line, so a real loss read as a fault in the log.
+			log::debug("damage: player {} '{}' took {} from {} - hp {} -> {}", victim.entity.id(), victim.name, -delta,
+			           source.id, hp_before, victim.current_hp);
+		}
 		// Only a non-restoring change can kill, so a heal at 0 hp is never a death.
 		const bool killed = !restorative && victim.current_hp <= 0;
 
@@ -11470,6 +11485,7 @@ namespace hb::server
 	{
 		write_unit unit;
 		unit.label = std::string(unit_creature_sleep_save);
+		std::string written_ids; // the first sleep_save_log_id_limit of them, for the batch's debug line
 		for (const std::uint32_t id : m_sleep_ids)
 		{
 			npc* subject = find_npc(id);
@@ -11486,6 +11502,10 @@ namespace hb::server
 			// One save through the gate, then no simulation and no saves until it is woken.
 			if (std::optional<write_op> row = take_creature_save(*subject, now, false))
 			{
+				if (unit.ops.size() < sleep_save_log_id_limit)
+				{
+					written_ids += std::format("{}{}", written_ids.empty() ? "" : ", ", id);
+				}
 				unit.ops.push_back(std::move(*row));
 				++m_save_cycle.sleep_saves;
 			}
@@ -11494,6 +11514,10 @@ namespace hb::server
 		}
 		if (!unit.ops.empty())
 		{
+			const std::size_t unnamed =
+				unit.ops.size() > sleep_save_log_id_limit ? unit.ops.size() - sleep_save_log_id_limit : 0;
+			log::debug("world: creature sleep save - {} row(s) queued: creature(s) {}{}", unit.ops.size(), written_ids,
+			           unnamed != 0 ? std::format(" and {} more", unnamed) : std::string());
 			m_persistence.enqueue(std::move(unit));
 		}
 	}
@@ -12227,10 +12251,31 @@ namespace hb::server
 				++players;
 			}
 		}
-		log::info("world: sim report - {} tick(s), mean {:.3f} ms, max {:.3f} ms; {} of {} creature(s) awake, {} player(s)",
+		// Where the awake creatures are: one lookup per awake creature, once a report.
+		std::unordered_map<std::int64_t, std::size_t> awake_per_map;
+		for (const std::uint32_t id : m_activity.awake())
+		{
+			if (const npc* subject = find_npc(id))
+			{
+				++awake_per_map[subject->map_id];
+			}
+		}
+		std::int64_t busiest_map_id = 0;
+		std::size_t busiest_awake = 0;
+		for (const auto& [map_id, awake] : awake_per_map)
+		{
+			// the lower id wins a tie, so the line does not flicker between equals
+			if (awake > busiest_awake || (awake == busiest_awake && map_id < busiest_map_id))
+			{
+				busiest_map_id = map_id;
+				busiest_awake = awake;
+			}
+		}
+		log::info("world: sim report - {} tick(s), mean {:.3f} ms, max {:.3f} ms; {} of {} creature(s) awake on {} "
+		          "map(s), busiest map {} with {}; {} player(s)",
 		          m_report_sim_ticks, mean_seconds * units::milliseconds_per_second,
 		          m_report_sim_max_seconds * units::milliseconds_per_second, m_activity.awake().size(), m_npcs.size(),
-		          players);
+		          awake_per_map.size(), busiest_map_id, busiest_awake, players);
 		m_report_sim_ticks = 0;
 		m_report_sim_total_seconds = 0.0;
 		m_report_sim_max_seconds = 0.0;
