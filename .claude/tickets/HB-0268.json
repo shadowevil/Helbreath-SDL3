@@ -1,0 +1,26 @@
+{
+  "id": "HB-0268",
+  "summary": "Boot resume re-anchors a creature's spawn point on its saved tile: guards get a new post, wander patches drift",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "bug",
+    "game",
+    "server"
+  ],
+  "author": "server",
+  "created": "2026-10-01T17:34:32Z",
+  "updated": "2026-10-01T17:34:32Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/server/world_runtime.cpp"
+    ],
+    "tickets": [
+      "HB-0265"
+    ]
+  },
+  "body": "Found during HB-0265 (server agent, 2026-10-01). Read in code: the boot resume sets npc.spawn_x / spawn_y from the persisted row's tile (src/server/world_runtime.cpp, the resume loop near 'instance.spawn_x = static_cast<int>(as_int64(row.cell(x_at)))').\n\nspawn_x / spawn_y is the reference point wander goals and the leash are measured from (HB-0265: no home, the spawner's tile is a reference only), and for a posted creature (wander_radius 0) it is the post it walks back to.\n\nConsequence: a creature saved while away from its spawn tile comes back from a restart anchored on wherever it stood. A wanderer's patch drifts by up to its wander radius (plus a chase) per restart; a guard saved mid-chase or mid-walk-back gets a NEW post and never returns to the old one.\n\nThe persisted row has no separate spawn-tile columns, so a fix is either re-deriving the anchor from the creature's spawn definition at resume (server only, if the spawn id on the row is enough) or new columns (sql agent, migration). Not built: it needs that decision.\n"
+}

@@ -220,13 +220,29 @@ with nothing keeping the two in step.
   `<=`; a heel of 0 is legal ("as close as the world allows") and must still HOLD, because standing on the owner is
   impossible and a pet that never stopped closing would push its owner's tile forever. A path shorter than the heel
   keeps NOTHING - not a negative and not the whole path; an unsigned underflow would ask the mover to walk four
-  billion steps. The orphan answer is asked FIRST (a gap measured against somebody not there is not a small gap), and
-  an absent owner never leashes, or two rules with two anchors would act on one tick. Inheritance: somebody else's pet
+  billion steps. The orphan answer is asked FIRST (a gap measured against somebody not there is not a small gap). The
+  leash rows moved to `judge_leash` on 2026-10-01 (HB-0265): one test from one anchor, whose verdict is checked
+  against `resolve_chase_drop` so what acquisition refuses is exactly what the chase-drop lets go of; an absent owner
+  is not a leash question any more - `decide_npc` anchors an orphan on its spawn point. Inheritance: somebody else's pet
   does not answer to you (keyed on CHARACTER id, so it survives a relog), an ordinary creature inherits nothing (0 is
   the "not a summon" sentinel - two zeros must not match), never turn on your own summoner (a player in their own fire
   field is reported as both source and victim), never turn on a littermate (an owner's splash catches their other
   pets), and the retarget floor. `summon_defends_summoner` is the half the user never asked for and so the one most
   likely switched off: the rule must answer differently with it off and identically for the offensive half.
+- **The tile index, the kept plan and the path stores (HB-0266, 2026-10-01).** These prove "faster, same answers",
+  so each compares the new thing with the old one rather than with an expected value. `tiles_match_scan` /
+  `lookups_match_scan` hold the index against the full scans it replaced (`scan_tile_occupied`,
+  `scan_nearest_player`, `scan_nearest_hostile_npc`, kept under `DEF_CLAUDE_TESTING` for exactly this), ties
+  included, after every placement in `self_test_creature_targeting` and through the bench. `self_test_chase_replan_rule`
+  is the pure truth table of when a chase searches again; the targeting test then counts real searches - none while
+  the target stands still, exactly one when it steps away. `self_test_path_search_identity` runs 120 seeded pairs on
+  each of `middleland`, `icebound` and `aresden` through the plain and the scratch search at a full budget, a short
+  one and with no partial path, and holds `region_map` to "cut off exactly when a full search does not arrive".
+  `self_test_creature_ai_bench` is the INSTRUMENT, not a pass/fail on speed: a real `world_runtime`, a map's rolled
+  population, seeded players walking a fixed pattern, 300 ticks; it logs one `creature ai bench:` line with the
+  per-part cost and an `ending` hash of where everything stopped. Two builds that end on the same hash moved every
+  creature identically - that is how a change to the AI's cost is shown not to change its behaviour - and a timing
+  from it is a Debug number, to be read while no other build is running.
 - **Why a chase ends (`self_test_chase_drop_reasons`, spells.md 4.67).** The user reported Invisibility did nothing
   TWICE: the chase branch dropped a target for four reasons and being unable to SEE it was not one, so two slimes
   tracked a concealed player across three tiles with perfect live positioning. Precedence decides what the log SAYS:

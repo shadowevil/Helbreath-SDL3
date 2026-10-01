@@ -150,6 +150,9 @@ namespace hb::server
 		spell_tuning spells;             // spell-outcome dials the catalog has no column for
 
 		double corpse_linger_seconds = 1.5; // seconds a slain creature's body stays before the server retires it
+		// Tiles: the least aggro radius an aggressive creature gets, whatever sight_range its template authors
+		// (user, 2026-10-01; see decisions/server-tuning.md). 0 = no floor.
+		int creature_min_sight_range_tiles = 4;
 
 		[[nodiscard]] bool operator==(const combat_config&) const = default;
 	};

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <vector>
@@ -88,10 +89,88 @@ namespace hb::shared::game
 		bool allow_partial = true;
 	};
 
+	// What one find_path search cost, for a caller that reports it.
+	struct path_search_cost
+	{
+		int expanded_nodes = 0;
+		bool budget_spent = false; // the search stopped at max_expanded_nodes, short of an answer
+	};
+
 	// 8-connected A* (octile, costs 10/14) with 1999's corner-cutting. Returns the tiles to step through, excluding
 	// start and ending at goal (or, with allow_partial, the nearest reachable tile); empty when there is no step.
+	// `cost`, when given, is filled with what the search spent.
 	[[nodiscard]] std::vector<tile_coord> find_path(const passability& map, tile_coord start, tile_coord goal,
-	                                                const path_options& options = {});
+	                                                const path_options& options = {},
+	                                                path_search_cost* cost = nullptr);
+
+	// Working storage a caller keeps between searches, so a search allocates nothing once it is warm: one note
+	// per tile of the largest map it was prepared for, made stale wholesale by the next prepare(). Tiles outside
+	// the prepared size are a wall. Owned by one caller, used by one search at a time.
+	class path_scratch
+	{
+	public:
+		// Sizes it for a map and starts a new search; call before every find_path that is handed it.
+		void prepare(int width, int height);
+
+		// --- what the search reads and writes ---
+		[[nodiscard]] bool covers(int x, int y) const;
+		[[nodiscard]] const int* cost_of(int x, int y) const;
+		void note(tile_coord node, int cost, tile_coord parent);
+		void note_start(tile_coord node);
+		[[nodiscard]] bool parent_of(tile_coord node, tile_coord& parent) const;
+		[[nodiscard]] std::vector<path_open_node>& open()
+		{
+			return m_open;
+		}
+
+	private:
+		[[nodiscard]] std::size_t index_of(int x, int y) const
+		{
+			return static_cast<std::size_t>(y) * static_cast<std::size_t>(m_width) + static_cast<std::size_t>(x);
+		}
+
+		int m_width = 0;
+		int m_height = 0;
+		std::vector<int> m_cost;                // best known cost from start
+		std::vector<tile_coord> m_parent;       // the node each was reached from (the start: itself)
+		std::vector<std::uint32_t> m_noted_in;  // the search that wrote the two above
+		std::uint32_t m_search = 0;
+		std::vector<path_open_node> m_open;
+	};
+
+	// The same search on the caller's scratch (prepared for the map): the same nodes in the same order, so the
+	// same path, tile for tile, as the overload above.
+	[[nodiscard]] std::vector<tile_coord> find_path(const passability& map, tile_coord start, tile_coord goal,
+	                                                path_scratch& scratch, const path_options& options = {},
+	                                                path_search_cost* cost = nullptr);
+
+	// Which walkable tiles can reach which, by find_path's own step rule: built once for a static map, so a goal
+	// no search could reach is known without searching for it.
+	class region_map
+	{
+	public:
+		static constexpr std::uint32_t no_region = 0; // not walkable, or off the map
+
+		void build(const passability& map, int width, int height);
+		[[nodiscard]] std::uint32_t region_of(int x, int y) const;
+		[[nodiscard]] std::uint32_t region_count() const
+		{
+			return m_region_count;
+		}
+		// True only when no path from start to goal can exist.
+		[[nodiscard]] bool unreachable(tile_coord start, tile_coord goal) const;
+
+	private:
+		[[nodiscard]] std::size_t index_of(int x, int y) const
+		{
+			return static_cast<std::size_t>(y) * static_cast<std::size_t>(m_width) + static_cast<std::size_t>(x);
+		}
+
+		int m_width = 0;
+		int m_height = 0;
+		std::vector<std::uint32_t> m_region;
+		std::uint32_t m_region_count = 0;
+	};
 
 	// Greedy single step from `from` toward `to`: the walkable 8-neighbour that most reduces the octile
 	// distance to `to`, or `from` itself when boxed in. A cheap fallback / NPC nudge, not a full path.

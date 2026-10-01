@@ -1,0 +1,20 @@
+{
+  "id": "HB-0270",
+  "summary": "Persistence commit stalled 9.6 s once and refused logins for about 5 s",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "test",
+  "created": "2026-10-01T18:09:48Z",
+  "updated": "2026-10-01T18:09:48Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0266"
+    ]
+  },
+  "body": "Tester 2026-10-01 13:00:08: one persistence batch (41 statements) executed in 4.27 ms but its COMMIT took 9612.99 ms; \"new logins refused - the save queue is past its soft limit\" was logged at 13:00:03 and logins were refused about 5 s. Happened once in a 25 minute run; another repo's MSBuild was using the machine today. A separate single 31.46 ms sim tick at 13:03:28 had no hitch warning. Cause unknown: check MySQL (fsync / disk contention) before the server.\n"
+}

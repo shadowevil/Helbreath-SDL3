@@ -9,6 +9,7 @@
 #include "pending_entries.h"
 #include "persistence.h"
 #include "server_services.h"
+#include "tile_index.h"
 
 #include "shared/db/database.h"
 #include "shared/game/damage.h"
@@ -32,6 +33,7 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -221,6 +223,9 @@ namespace hb::server
 		// first input ends it sooner. About 5x the slowest measured map load (1.9 s, Debug, 2026-09-30).
 		static constexpr double arrival_grace_seconds = 10.0;
 		static constexpr int npc_wander_goal_attempts = 8;      // tries to find a passable wander tile before idling
+		// Nodes a creature's path search may expand toward a goal its map's regions say cannot be reached: enough
+		// to find the reachable tile nearest it, a tenth of the full budget (see decisions/server-tuning.md).
+		static constexpr int unreachable_goal_node_budget = 2000;
 		static constexpr int creature_spawn_tile_attempts = 12; // tries to place a fresh spawn before the anchor
 		static constexpr int npc_spawn_search_radius = 4;       // search radius if the anchor rect is blocked
 		// Ring-search radius shared by every player-placement path (world entry, warp, teleport, revive,
@@ -437,6 +442,10 @@ namespace hb::server
 			// retires it.
 			double accepted_at_seconds = 0.0;
 			std::int64_t map_id = 0; // hb_world maps.id of map_name, set wherever map_name is
+			// Its place in m_clients, which is in accept order: the tie order of a nearest search, and how the
+			// tile index finds the session again. Its listing there is written by sync_tile alone.
+			std::uint64_t accept_sequence = 0;
+			tile_index::slot tile_slot;
 			// Set the instant a world_enter_request lands (peeked before the deadline check, so a same-tick request
 			// counts); retires the deadline whether or not the enter succeeds. Never reset.
 			bool enter_request_received = false;
@@ -817,6 +826,13 @@ namespace hb::server
 		                                 std::uint32_t exclude_id) const;
 		// The same by the map's integer id, as the creature tick asks it; the name form resolves to this.
 		[[nodiscard]] bool tile_occupied(std::int64_t map_id, int x, int y, std::uint32_t exclude_id) const;
+		// THE TILE INDEX (HB-0266). Called wherever a session's or a creature's tile, map, entered or dead state
+		// changes: it lists an entered, living player and a live creature on the tile they stand on, and nothing
+		// else - the membership the three scans it replaced tested for.
+		void sync_tile(client_session& session);
+		void sync_tile(npc& subject);
+		// The session accepted with this sequence, by binary search (m_clients is in accept order), or nullptr.
+		[[nodiscard]] client_session* find_session_by_sequence(std::uint64_t accept_sequence);
 		// Reconciles one observer's interest in a subject (appeared/vanished); returns whether it was already
 		// visible, so the caller can add a moved message.
 		bool stream_to(client_session& observer, std::uint32_t subject_id, const std::string& subject_map,
@@ -1177,10 +1193,11 @@ namespace hb::server
 		// Sets the template-derived fields on a fresh npc, entity faction and keeper flag included, shared by the
 		// fresh roll and the persisted resume so the two cannot drift (a missed faction mirror was a bug).
 		static void init_npc_from_template(npc& instance, const creature_template& tmpl,
-		                                   const creature_spawn_def& spawn);
+		                                   const creature_spawn_def& spawn, int min_sight_range_tiles);
 		// Every field an instance copies from its template, the one list spawn, resume and a live reload share. A
-		// summon keeps its summoner's faction.
-		static void apply_creature_template(npc& instance, const creature_template& tmpl);
+		// summon keeps its summoner's faction. An aggressive creature's aggro radius is its sight_range, never
+		// below min_sight_range_tiles (combat.creature_min_sight_range_tiles); authored data is not changed.
+		static void apply_creature_template(npc& instance, const creature_template& tmpl, int min_sight_range_tiles);
 		// What a content reload did to one live creature (HB-0253).
 		struct creature_refresh
 		{
@@ -1192,7 +1209,8 @@ namespace hb::server
 		};
 		// A live creature takes its template's new values: everything apply_creature_template copies, and the
 		// rolled max HP / MP / defense pulled into the new ranges with the current pools kept, clamped to the maximum.
-		static creature_refresh refresh_creature(npc& instance, const creature_template& tmpl);
+		static creature_refresh refresh_creature(npc& instance, const creature_template& tmpl,
+		                                         int min_sight_range_tiles);
 		// A held item takes its definition's new maximum durability: the current value is kept, clamped; an item
 		// that was indestructible starts full. True when the wire copy changed.
 		[[nodiscard]] static bool refresh_item_durability(hb::shared::net::inventory_item& item,
@@ -1306,11 +1324,23 @@ namespace hb::server
 		// frame, or a one-shot action never finishes (the 2026-09-09 fault). A whole sweep, since it is cheap.
 		void advance_entities(double step_seconds);
 		void tick_npcs(double now);
+		// The map's regions, or nullptr for a map that is not loaded.
+		[[nodiscard]] const hb::shared::game::region_map* regions_of(std::int64_t map_id) const;
 		// Re-evaluate one npc's behaviour state and (re)plan its path. now is the loop time in seconds.
 		void decide_npc(npc& subject, const hb::shared::game::map_data& map, double now);
 		// Paths a wanderer to a random reachable tile within wander_radius of its anchor, at the creature's own
 		// delay, with a stay-put chance rolled first.
 		void plan_wander_path(npc& subject, const hb::shared::game::map_data& map);
+		// The creature AI's three costly calls, each timed into the sim report (m_report_ai): the two target
+		// searches, the path search and the occupancy test. The tick and decide_npc call only these.
+		[[nodiscard]] client_session* timed_nearest_player(const npc& subject, int radius);
+		[[nodiscard]] npc* timed_nearest_hostile_npc(const npc& subject, int radius);
+		[[nodiscard]] std::vector<hb::shared::game::tile_coord> timed_find_path(
+			std::int64_t map_id, const hb::shared::game::map_data& map, hb::shared::game::tile_coord from,
+			hb::shared::game::tile_coord to);
+		[[nodiscard]] bool timed_tile_occupied(std::int64_t map_id, int x, int y, std::uint32_t exclude_id);
+		// Is any entered, living player within `radius` tiles of the creature? What keeps it awake.
+		[[nodiscard]] bool timed_player_near(const npc& subject, int radius);
 		// Nearest entered player on subject's map within `radius` tiles, or nullptr.
 		[[nodiscard]] client_session* nearest_player(const npc& subject, int radius);
 		// Nearest live OTHER creature on subject's map within `radius` tiles that subject is HOSTILE to
@@ -1597,9 +1627,28 @@ namespace hb::server
 		// How many steps of a path to the owner's tile a follower keeps: the tail is dropped so it stops
 		// follow_distance short, which also works around a corner.
 		[[nodiscard]] static std::size_t follow_path_keep(std::size_t path_length, int follow_distance);
-		// Must this summon break off its chase? Its leash anchors on the summoner, not its spawn; an absent owner
-		// never leashes (decide_npc's orphan rule has already made it an ordinary creature).
-		[[nodiscard]] static bool summon_chase_leashed(bool owner_present, int gap_to_owner, int leash_tiles);
+
+		// --- the leash (HB-0265) ---
+
+		// ONE test, asked when a chase is judged and when a target is acquired, so a creature never acquires
+		// what it would drop at its next decision. The anchor is the spawn point, or the summoner for a summon
+		// whose owner is present (an orphan is an ordinary creature: decide_npc's orphan rule).
+		struct leash_verdict
+		{
+			bool target_beyond = false; // the target stands past the leash, measured from the anchor
+			bool we_strayed = false;    // the creature itself stands past it
+
+			[[nodiscard]] bool holds() const { return !target_beyond && !we_strayed; }
+		};
+		[[nodiscard]] static leash_verdict judge_leash(hb::shared::game::tile_coord anchor, int leash_tiles,
+		                                               hb::shared::game::tile_coord here,
+		                                               hb::shared::game::tile_coord target);
+
+		// Must a chasing creature search for a path at this decision (HB-0266)? Only when it holds no plan for
+		// this target on this tile, or its path ran out somewhere the last search did not start from. A blocked
+		// step throws the plan away (tick_npcs), which answers yes here.
+		[[nodiscard]] static bool chase_replan_due(const npc& subject, hb::shared::game::tile_coord here,
+		                                           hb::shared::game::tile_coord target);
 
 		// --- why a chase ends (.claude/design/plans/spells.md 4.67) ---
 
@@ -1821,7 +1870,7 @@ namespace hb::server
 		// unclassified kind fails as "not harm", the direction that fails visibly.
 		[[nodiscard]] static bool self_test_self_harm_rule();
 		// The summon's heel (user, 2026-09-08): the heel distance, the trimmed path, the orphan answer, and the
-		// leash anchored on the owner, where an ABSENT owner never leashes.
+		// one leash test a chase-drop and an acquisition share.
 		[[nodiscard]] static bool self_test_summon_follow_rule();
 		// Target inheritance's truth table: the three refusals (own summoner, a littermate, the retarget floor) and
 		// the defensive row, which must answer differently with the dial off and identically with it on.
@@ -1858,7 +1907,62 @@ namespace hb::server
 		// spell, creature and shop row reaches its catalog before anything is pushed; a refused reload swaps and
 		// pushes nothing; an unchanged check swaps nothing.
 		[[nodiscard]] static bool self_test_content_reload(hb::shared::db::database& world);
-		// A live, persisted creature on a map tile, its row as a boot read leaves it; the two tests above build with it.
+		// HB-0265, pure: the sight floor lifts an aggressive creature's aggro radius and no other's, at spawn and
+		// on a content reload.
+		[[nodiscard]] static bool self_test_creature_sight_floor();
+		// HB-0266, pure: when a chase plans again - a new target, a target that moved, a path that ran out
+		// elsewhere, a thrown-away plan - and when it keeps the path it has.
+		[[nodiscard]] static bool self_test_chase_replan_rule();
+		// HB-0266, on real maps: a search on the reused scratch returns the path, the node count and the budget
+		// verdict of the plain search, pair for pair, and a map's regions say "unreachable" exactly when a full
+		// search fails to arrive.
+		[[nodiscard]] static bool self_test_path_search_identity(const map_service& maps);
+		// HB-0265, on a runtime built over the self-test's world: a wanderer mid-path acquires a player who steps
+		// into its aggro radius and turns toward them; a dropped chase wanders where it stands; a target past the
+		// leash is never re-acquired; a posted creature (no wander radius) walks back to its post from past its
+		// leash and acquires on the way; the report counts.
+		[[nodiscard]] static bool self_test_creature_targeting(hb::shared::db::database& world, map_service& maps);
+		// HB-0266: one map's real population, all awake, hunting seeded players for a fixed number of ticks from a
+		// fixed seed. Logs the creature AI's call counts and times as one `creature ai bench` line - the Debug
+		// before/after instrument - and a hash of where every creature ended.
+		[[nodiscard]] static bool self_test_creature_ai_bench(hb::shared::db::database& world, map_service& maps,
+		                                                      std::string_view bench_map);
+		// A whole runtime over the self-test's world, on database workers that never start: nothing is written.
+		struct self_test_rig
+		{
+			self_test_rig(hb::shared::db::database& world, map_service& maps);
+			~self_test_rig();
+
+			item_service items;
+			creature_service creatures;
+			spell_service spells;
+			dialogue_service dialogue;
+			shop_service shops;
+			spell_shop_service spell_shops;
+			bool loaded = false; // every catalog loaded
+			sky_service sky;
+			chat_log chat;
+			persistence_worker writer;
+			persistence_worker reader;
+			std::unique_ptr<world_runtime> sim;
+		};
+		// An entered, living player session standing on a tile of a map, as a world entry leaves it.
+		client_session& self_test_enter_player(std::uint32_t object_id, std::int64_t character_id,
+		                                       const map_identity& map, int x, int y);
+		// Puts a session or a creature on another tile of its map, as a step would.
+		void self_test_place(client_session& session, int x, int y);
+		void self_test_place(npc& subject, int x, int y);
+		// HB-0266: the scans the tile index replaced, kept for the tests to compare it against - every player and
+		// the whole map roster, in their own order.
+		[[nodiscard]] bool scan_tile_occupied(std::int64_t map_id, int x, int y, std::uint32_t exclude_id) const;
+		[[nodiscard]] client_session* scan_nearest_player(const npc& subject, int radius);
+		[[nodiscard]] npc* scan_nearest_hostile_npc(const npc& subject, int radius);
+		// Does the tile index list exactly the entered, living players and the live creatures, each on its own
+		// tile? Logs the first difference.
+		[[nodiscard]] bool tiles_match_scan() const;
+		// Do the index's three lookups answer as the scans do, for this creature where it stands?
+		[[nodiscard]] bool lookups_match_scan(const npc& subject);
+		// A live, persisted creature on a map tile, its row as a boot read leaves it; the tests above build with it.
 		[[nodiscard]] static npc self_test_creature(std::uint32_t guid, std::int64_t map_id, int x, int y);
 #endif
 
@@ -2375,6 +2479,22 @@ namespace hb::server
 		double m_report_sim_total_seconds = 0.0;
 		double m_report_sim_max_seconds = 0.0;
 		std::size_t m_report_awake_peak = 0; // most creatures awake on any tick since the last report line
+		// What the creature AI's costly parts spent since the last report line (HB-0265): numbers to quote.
+		struct creature_ai_cost
+		{
+			std::size_t search_calls = 0;     // nearest_player + nearest_hostile_npc
+			double search_seconds = 0.0;
+			std::size_t path_calls = 0;       // find_path
+			double path_seconds = 0.0;
+			double path_max_seconds = 0.0;    // the slowest single search
+			std::size_t path_nodes = 0;       // nodes expanded, all searches
+			std::size_t path_max_nodes = 0;   // the most one search expanded
+			std::size_t path_budget_hits = 0; // searches that spent the whole node budget
+			std::size_t path_unreachable = 0; // searches toward a goal known unreachable, on the short budget
+			std::size_t occupancy_calls = 0;  // tile_occupied
+			double occupancy_seconds = 0.0;
+		};
+		creature_ai_cost m_report_ai;
 
 		// --- creature respawn + rng bookkeeping ---
 		// Per-spawn respawn countdown: spawn_id -> earliest time its next instance may roll (absent = at limit).
@@ -2390,6 +2510,13 @@ namespace hb::server
 		std::unordered_map<std::uint32_t, std::size_t> m_npc_slots; // object id -> index in m_npcs
 		// Who is awake, dead or summoned, each map's roster, and the save cycle; ids only.
 		creature_activity m_activity;
+		// Who stands on which tile: entered, living players and live creatures (sync_tile).
+		tile_index m_tiles;
+		// The creature pathfinder's working storage, reused by every search (the tick is single-threaded).
+		hb::shared::game::path_scratch m_path_scratch;
+		// Each loaded map's connected walkable regions, built once at boot: maps are static.
+		std::unordered_map<std::int64_t, hb::shared::game::region_map> m_regions_by_id;
+		std::uint64_t m_accept_sequence = 0; // stamps client_session::accept_sequence
 		std::unordered_map<std::int64_t, const hb::shared::game::map_data*> m_map_data_by_id; // loaded maps
 		std::unordered_map<int, int> m_alive_per_spawn; // spawn id -> living instances (a corpse does not count)
 		int m_npc_activation_radius_tiles = npc_activation_radius_tiles;

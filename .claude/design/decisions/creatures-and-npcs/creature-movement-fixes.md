@@ -65,6 +65,82 @@ STATIONARY where the William townsfolk roamed; making them patrol is the same de
 override as the town-guard-roam item. Aresden (Tom) and default (Kennedy) town figures are left as-is per the
 "only william" scope.
 
+**No home: the spawn point is a reference, never a destination (user, 2026-10-01, HB-0265).** User: "There should be
+no 'home' for the entity because it should just have a spawner, that spawner spawns in a radius and the entity moves
+within it's set spawned radius. So it's home is technically wherever the spawner set. But it shouldn't move back to
+that position intentionally because it's just a reference point." `npc::ai_state::returning` is REMOVED. A chase that
+is dropped (target lost, concealed, past the leash, or the creature strayed) goes straight to `wander` on the tile
+where the creature stands, path cleared, and the SAME decision may acquire a new target. `spawn_x/y` (each
+creature's own spawn tile, as the clustering fix above set it) is read by exactly two things: `plan_wander_path`,
+which picks goals within `wander_radius` of it, and the leash. So a creature with a wander radius drifts back into
+its own patch only because its next wander goal lies there - an ordinary wander, at its own cadence, interruptible
+by a target - and anchoring is unchanged (user, same day: creatures keep wandering around their own spawn tile with
+the template wander distance).
+- **Wander off keeps the walk back** (user, 2026-10-01: "Guards alone keep the old walk-back.", then, confirming
+  the rule is the SETTING and not the creature: "The walk back home is fine to keep as an option for when setting
+  wander off, that way if they do move, they try to get back when necessary. Guards are the same, we will want
+  stationary guards and we will want waypoint guards."). A posted creature - ANY creature with `wander_radius` 0,
+  which today is the town guards, the keepers and the dummies - goes back to its spawn tile after a dropped
+  chase; every creature with a wander radius has no walk home, as above. A stationary guard is exactly this
+  case; a waypoint guard is a later feature. It needs no state of its own: a posted
+  creature's ONE wander goal is its spawn tile, so off its post it plans that path at once (no stay roll) and
+  walks it as an ordinary wander - which means it still searches on the way and drops the walk for a target -
+  and on its post it stands and plans nothing. The ruling replaced an earlier one the same day ("Ideally I will
+  want to setup waypoints for guards. But they follow the same principle as the entity spawners."), built for an
+  hour as "a guard stands where its fight ended": with the leash still measured from the spawn point, a guard
+  whose chase ended past its own leash would have stood there unable to acquire anything. Walking back is what
+  keeps it from going inert: past its leash it acquires nothing (the shared leash test), and it is on its way
+  back inside. WAYPOINTS for guards are not built.
+- **One leash test, `judge_leash`, shared by the chase-drop and by acquisition.** Without the walk home a creature
+  whose target stood just past the leash would drop it and take it back every 0.5 s decision, jittering at the leash
+  edge. Acquisition now refuses a candidate the chase-drop would let go of at the next decision (target past the
+  leash, or the creature itself past it), from the same anchor (the spawn point; the summoner for a summon whose
+  owner is present), so the two cannot disagree. `summon_chase_leashed` was the same comparison and is folded into
+  it; a summon's heel is unchanged.
+- **Acquisition does not wait for a wander path to finish**: `decide_npc` asks for a target every 0.5 s in `wander`
+  and `follow` whatever is left of the path, and an acquisition clears the path, so the next step goes toward the
+  target. Pinned by `self_test_creature_targeting`, which drives a real `world_runtime` (the first self-test to do
+  so): a wanderer mid-path acquires, a dropped chase wanders in place, a target past the leash is never re-acquired,
+  and a posted creature left past its leash walks back to its post, stands there, and acquires on the way.
+- **Not changed, and worth knowing**: acquisition still takes the NEAREST candidate and then filters it (relationship,
+  concealment, arrival grace, and now the leash), so a nearer candidate that is refused hides a farther one that
+  would pass; retaliation (`apply_health_delta`) still turns an untargeted creature on an attacker standing past
+  its leash for one decision, which costs it its current wander path and nothing else.
+
+**Cheaper searching and pathing, same answers (user, 2026-10-01, HB-0266).** User: "Can we make the search efficient
+and the pathing to be less wasteful". Three changes, none of which moves a creature differently on reachable ground.
+- **The tile index (`src/server/tile_index.h`)** answers "is this tile held", "who is nearest" and "is anyone near"
+  from 8x8-tile cells per map instead of walking every session and every creature. `world_runtime::sync_tile` is
+  the ONE way an entity's tile, map or presence reaches it, called at every site that changes one: enter,
+  disconnect, a validated step, warp, dash, death, revive and resurrect for a player; `add_npc`, `remove_npc`, the
+  step in `tick_npcs`, `kill_creature`, a summon moved to its owner and a roster map change for a creature. A dead
+  or un-entered entity is not in it, as the scans skipped them. TIES RESOLVE AS THE SCANS DID: a player carries its
+  accept sequence and a creature its roster join order (`npc::roster_order`), the orders the old loops walked, and
+  the nearest lookup breaks an equal distance on that key - so the same target is picked and the same wander goal
+  refused. A new tile-change site that forgets `sync_tile` is caught twice: the self-tests compare the index with
+  the old full scans (kept under `DEF_CLAUDE_TESTING` as `scan_*`), and a Debug server compares them once per sim
+  report and logs an error.
+- **A chase keeps its plan (`chase_replan_due`).** The 0.5 s decision still runs the drop checks and acquisition,
+  but it searches for a path only when it holds no plan for this target standing on this tile, or its path ran out
+  somewhere the last search did not start from; a blocked step throws the plan away, which is the first case.
+  A path that ran out where the last search started is NOT searched for again: the map is static, so the answer
+  is the same nothing (a creature pressed against a river with its target on the far bank used to spend a full
+  search every decision). Summon `follow` is unchanged and still plans every decision.
+- **The path search reuses its storage and knows what cannot be reached.** `world_runtime` owns one
+  `path_scratch` (dense, generation-stamped, sized to the largest map searched) so a search allocates nothing, and
+  one `region_map` per loaded map, flood-filled once at boot with the pathfinder's own step rule. A wander goal in
+  another region is passed over like a blocked tile. A chase toward a target in another region still gets a search -
+  the creature walks to the reachable tile nearest it, as before - but on `unreachable_goal_node_budget` (2000)
+  instead of the full 20000 (`server-tuning.md`).
+- **What it measured** (Debug, the self-test bench, three quiet runs each side): on `middleland` (377 creatures, 40
+  players, 300 ticks) target search 1759-1889 ms -> 93-115 ms, occupancy 1157-1239 ms -> 9-12 ms, path search 5857
+  calls 481-521 ms -> 3872 calls 141-174 ms, and the run ENDS ON THE SAME HASH; on `icebound`, whose 23 full-budget
+  searches were all toward cut-off ground, path search 3590-3871 ms (worst 131-145 ms) -> 241-307 ms (worst 13-20
+  ms). `icebound` ends on a different hash from the short budget alone (a partial path chosen from 2000 nodes can
+  differ from one chosen from 20000 when the chaser is far from the pocket); every earlier stage left it unchanged.
+- **Not changed**: `wake_creatures_near` still walks the whole roster per player step, and acquisition is still
+  nearest-then-filter (above).
+
 **How `tick_npcs` paces a creature under statuses (server batch G3, 2026-09-28; moved from `world_runtime.cpp`).**
 `blocks_move` / `blocks_attack` are hard gates; `pace` stretches every cadence the creature sets from that
 point on, which is what `status_effects.speed_modifier_factor` means for an NPC - the 1999 freeze's "+50%

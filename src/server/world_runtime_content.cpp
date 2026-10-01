@@ -169,7 +169,8 @@ namespace hb::server
 				continue;
 			}
 			m_orphaned_creature_ids.erase(instance.creature_id);
-			const creature_refresh result = refresh_creature(instance, *tmpl);
+			const creature_refresh result =
+				refresh_creature(instance, *tmpl, m_combat.creature_min_sight_range_tiles);
 			++refreshed;
 			if (result.vitals_clamped)
 			{
@@ -335,7 +336,8 @@ namespace hb::server
 		}
 	}
 
-	world_runtime::creature_refresh world_runtime::refresh_creature(npc& instance, const creature_template& tmpl)
+	world_runtime::creature_refresh world_runtime::refresh_creature(npc& instance, const creature_template& tmpl,
+	                                                                int min_sight_range_tiles)
 	{
 		// What entity_appeared told observers, before and after.
 		const auto announced = [](const npc& subject)
@@ -350,7 +352,7 @@ namespace hb::server
 		const auto before = announced(instance);
 		const int max_hp_before = instance.max_hp;
 		const int max_mp_before = instance.max_mp;
-		apply_creature_template(instance, tmpl);
+		apply_creature_template(instance, tmpl, min_sight_range_tiles);
 		instance.max_hp = into_range(instance.max_hp, tmpl.hp_min, tmpl.hp_max);
 		instance.current_hp = std::min(instance.current_hp, instance.max_hp);
 		instance.max_mp = into_range(instance.max_mp, tmpl.mp_min, tmpl.mp_max);

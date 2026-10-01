@@ -62,6 +62,30 @@ death paths at Game.cpp:16156-16224). There is NO decay with time and none with 
 writes to m_iPKCount in the whole server are the increment above, the zero at character creation
 (Client.cpp:49) and the load from the character file (Game.cpp:6662).
 
+### combat_config::creature_min_sight_range_tiles = 4 - user, 2026-10-01 (`src/server/combat_config.h`, HB-0265)
+
+User: "we need to create a floor for range - which I feel like 4 is a good floor for mobs." THE LEAST AGGRO RADIUS
+AN AGGRESSIVE CREATURE GETS, in tiles (Chebyshev), whatever `creatures.sight_range` authors: slime and giant_ant
+author 2 and amphis 3 (aggressive creatures span 2..9 across 77 templates), which let a player stand two tiles from
+a hostile monster unnoticed. It is applied in `apply_creature_template` - `aggro_radius = max(floor, sight_range)`
+when `is_aggressive` - the one list a fresh roll, the boot resume from `hb_gamedata` and a content reload of
+creatures all go through, so the three can never disagree. AUTHORED DATA IS NOT CHANGED: lower the key and the
+authored values show again. A PASSIVE creature keeps its authored value, since it never acquires on sight and the
+radius means nothing for it. `worldserver.json` key `combat.creature_min_sight_range_tiles`; 0 is legal and means
+"no floor"; a negative value keeps the seeded 4 with a warning. It is read at boot (the combat block is not
+reloaded live).
+
+### world_runtime::unreachable_goal_node_budget = 2000 - measured, 2026-10-01 (`src/server/world_runtime.h`, HB-0266)
+
+THE NODES A CREATURE'S PATH SEARCH MAY EXPAND TOWARD A GOAL ITS MAP'S REGIONS SAY CANNOT BE REACHED. Such a search
+can only ever return a partial path - to the reachable tile nearest the goal - and under the full 20000-node budget
+it spent all of it finding that tile: on `icebound` 23 of 1322 bench searches did, each a chase toward a player
+standing in a cut-off pocket, costing 131-145 ms apiece in Debug. Replaying those 23 at smaller budgets, the partial
+path was IDENTICAL to the 20000-node one at 1000 nodes and above in 23 of 23, and differed in several at 500; 2000
+is twice the smallest budget that changed nothing. It is a constant and not a `worldserver.json` key: it trades
+search time against how good a hopeless chase's last step is, which is not a thing an operator tunes. Reachable
+goals keep the full budget and are untouched. Fourteen other maps probed the same way had no full-budget search.
+
 ### spell_tuning::summon_max_per_caster, original Magery/20 cap (`src/server/combat_config.h`)
 
 HOW MANY CONJURED CREATURES ONE CASTER MAY HOLD ALIVE AT ONCE. It is a bound on the world AND a

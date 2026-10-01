@@ -157,7 +157,13 @@ namespace hb::server
 		for (const map_identity& map : loaded)
 		{
 			m_activity.add_map(map.id);
-			m_map_data_by_id.emplace(map.id, m_maps.map_of(map.name));
+			const hb::shared::game::map_data* tiles = m_maps.map_of(map.name);
+			m_map_data_by_id.emplace(map.id, tiles);
+			if (tiles != nullptr)
+			{
+				m_tiles.add_map(map.id, tiles->width, tiles->height);
+				m_regions_by_id[map.id].build(map_passability(*tiles), tiles->width, tiles->height);
+			}
 		}
 
 		// precompute the per-level requirement table once; log the curve at a few milestones for review/tuning
@@ -639,6 +645,7 @@ namespace hb::server
 			// stamps the fixed pre-entry deadline now, not at its 0.0 default - see client_session::
 			// accepted_at_seconds and world_enter_deadline_seconds.
 			m_clients.back().accepted_at_seconds = m_now_seconds;
+			m_clients.back().accept_sequence = ++m_accept_sequence;
 			log::info("client connected ({} session(s))", m_clients.size());
 		}
 	}
@@ -760,6 +767,7 @@ namespace hb::server
 		session.entity.set_id(object_id);
 		session.entity.set_tile(static_cast<std::int16_t>(claimed->spawn.x),
 		                        static_cast<std::int16_t>(claimed->spawn.y));
+		sync_tile(session);
 		session.entity.set_direction(static_cast<std::uint8_t>(claimed->spawn.direction));
 		session.entity.look() = look;
 		// identity: team + PvP state from the character row (default traveler/civilian/innocent for now).
@@ -1050,6 +1058,8 @@ namespace hb::server
 					save_player(*client);    // persist the final position before the session is gone
 					announce_leave(*client); // tell nearby clients this entity is gone
 				}
+				client->entered = false; // gone: off the tile it held
+				sync_tile(*client);
 				client->conn.close();
 				client = m_clients.erase(client);
 				log::info("client session closed ({} session(s))", m_clients.size());
@@ -1376,6 +1386,7 @@ namespace hb::server
 		session.step_from_x = session.entity.tile_x();
 		session.step_from_y = session.entity.tile_y();
 		session.entity.start_move(step_dir, running);
+		sync_tile(session);
 		// Only an accepted step charges the budget, so a lost tile race may retry at once (1999's
 		// m_bIsMoveBlocked). Do not move this above the validation.
 		spend_move_budget(session, now, move_floor);
@@ -1525,31 +1536,34 @@ namespace hb::server
 
 	bool world_runtime::tile_occupied(std::int64_t map_id, int x, int y, std::uint32_t exclude_id) const
 	{
-		for (const client_session& other : m_clients)
-		{
-			if (!other.entered || other.dead || other.entity.id() == exclude_id || other.map_id != map_id)
-			{
-				continue; // a dead player is a corpse - it does not block the tile (1999 behavior)
-			}
-			if (other.entity.tile_x() == x && other.entity.tile_y() == y)
-			{
-				return true;
-			}
-		}
-		for (const std::uint32_t id : m_activity.roster_of(map_id))
-		{
-			// A slain creature's corpse does not block either, or a kill walls a doorway (1999's m_sDeadOwner).
-			const npc* other = find_npc(id);
-			if (other == nullptr || other->dead || id == exclude_id)
-			{
-				continue;
-			}
-			if (other->entity.tile_x() == x && other->entity.tile_y() == y)
-			{
-				return true;
-			}
-		}
-		return false;
+		// The index lists living bodies only: a dead player is a corpse and does not block the tile (1999
+		// behavior), nor does a slain creature's, or a kill walls a doorway (1999's m_sDeadOwner).
+		return m_tiles.occupied(map_id, x, y, exclude_id);
+	}
+
+	void world_runtime::sync_tile(client_session& session)
+	{
+		m_tiles.sync(session.tile_slot, session.entered && !session.dead,
+		             tile_index::occupant{session.entity.id(), session.accept_sequence, session.entity.tile_x(),
+		                                      session.entity.tile_y(), tile_index::occupant_kind::player},
+		             session.map_id);
+	}
+
+	void world_runtime::sync_tile(npc& subject)
+	{
+		m_tiles.sync(subject.tile_slot, !subject.dead,
+		             tile_index::occupant{subject.entity.id(), subject.roster_order, subject.entity.tile_x(),
+		                                      subject.entity.tile_y(), tile_index::occupant_kind::creature},
+		             subject.map_id);
+	}
+
+	world_runtime::client_session* world_runtime::find_session_by_sequence(std::uint64_t accept_sequence)
+	{
+		const auto found = std::lower_bound(m_clients.begin(), m_clients.end(), accept_sequence,
+		                                    [](const client_session& client, std::uint64_t sequence)
+		                                    { return client.accept_sequence < sequence; });
+		return found != m_clients.end() && found->accept_sequence == accept_sequence && found->entered ? &*found
+		                                                                                              : nullptr;
 	}
 
 	bool world_runtime::stream_to(client_session& observer, std::uint32_t subject_id,
@@ -2061,6 +2075,7 @@ namespace hb::server
 		session.map_name = teleport.dest_map;
 		session.map_id = map_id_of(session.map_name);
 		session.entity.set_tile(static_cast<std::int16_t>(dest_x), static_cast<std::int16_t>(dest_y));
+		sync_tile(session);
 		session.entity.set_direction(static_cast<std::uint8_t>(spawn->direction));
 		// start_rest is stance-aware, so a drawn weapon is not silently sheathed by the warp.
 		session.entity.start_rest();
@@ -3760,6 +3775,7 @@ namespace hb::server
 				victim.state = npc::ai_state::chase;
 				victim.path.clear();
 				victim.path_index = 0;
+				victim.chase_planned = false;
 				victim.next_decision_time = now; // re-plan toward the attacker immediately
 			}
 		}
@@ -3973,6 +3989,7 @@ namespace hb::server
 			session.step_from_x = session.entity.tile_x();
 			session.step_from_y = session.entity.tile_y();
 			session.entity.start_move(game::direction_from_delta(dx, dy), false);
+			sync_tile(session);
 			// Charged to the movement budget like any tile, or a dash chain is a speedhack; logged for the same reason.
 			spend_move_budget(session, now, move_floor_of(session));
 			log::debug("move ok (dash): object {} -> ({},{})", session.entity.id(), step_x, step_y);
@@ -4191,6 +4208,7 @@ namespace hb::server
 			}
 		}
 		subject.dead = true;
+		sync_tile(subject); // a corpse holds no tile
 		subject.dead_since = now;
 		subject.target_id = 0;
 		subject.state = npc::ai_state::wander;
@@ -4386,6 +4404,7 @@ namespace hb::server
 		namespace game = hb::shared::game;
 		// Dead where it fell until a revive or a disconnect; the pose goes to dying for later observers.
 		session.dead = true;
+		sync_tile(session); // a corpse holds no tile
 		session.current_hp = 0;
 		session.teleport_pending = false; // a pending teleport is void once dead
 		session.moving_streamed = false;  // no stop for the last step: the corpse holds the dying pose instead
@@ -4486,6 +4505,7 @@ namespace hb::server
 		if (!perform_warp(session, home))
 		{
 			session.dead = true;    // no valid home spawn: remain a corpse, Revive stays available
+			sync_tile(session);
 			session.current_hp = 0;
 			log::error("revive: home spawn for player {} ('{}') did not resolve - staying dead",
 			           session.entity.id(), session.name);
@@ -4585,10 +4605,28 @@ namespace hb::server
 		return path_length > drop ? path_length - drop : 0;
 	}
 
-	bool world_runtime::summon_chase_leashed(bool owner_present, int gap_to_owner, int leash_tiles)
+	world_runtime::leash_verdict world_runtime::judge_leash(hb::shared::game::tile_coord anchor, int leash_tiles,
+	                                                        hb::shared::game::tile_coord here,
+	                                                        hb::shared::game::tile_coord target)
 	{
-		// An absent owner never leashes: the orphan rule already applies.
-		return owner_present && gap_to_owner > leash_tiles;
+		namespace game = hb::shared::game;
+		leash_verdict verdict;
+		verdict.target_beyond = game::chebyshev_distance(target.x, target.y, anchor.x, anchor.y) > leash_tiles;
+		verdict.we_strayed = game::chebyshev_distance(here.x, here.y, anchor.x, anchor.y) > leash_tiles;
+		return verdict;
+	}
+
+	bool world_runtime::chase_replan_due(const npc& subject, hb::shared::game::tile_coord here,
+	                                     hb::shared::game::tile_coord target)
+	{
+		if (!subject.chase_planned || subject.chase_planned_target_id != subject.target_id ||
+		    subject.chase_planned_target != target)
+		{
+			return true;
+		}
+		// The map does not change, so a search from the tile the last one started on finds the same nothing.
+		const bool ran_out = subject.path_index >= subject.path.size();
+		return ran_out && subject.chase_planned_from != here;
 	}
 
 	world_runtime::chase_drop_reason world_runtime::resolve_chase_drop(bool target_ok, bool target_concealed,
@@ -4727,6 +4765,7 @@ namespace hb::server
 			summon.state = npc::ai_state::chase;
 			summon.path.clear();
 			summon.path_index = 0;
+			summon.chase_planned = false;
 			summon.next_decision_time = now; // plan toward it on this tick, not on the next half-second
 			summon.next_inherit_time = now + floor_seconds;
 			log::debug("summon {} inherited target {} from character {} ({})", summon.entity.id(), target_id,
@@ -5083,6 +5122,7 @@ namespace hb::server
 			1, static_cast<int>(std::floor(static_cast<double>(session.max_hp) *
 			                               m_combat.spells.resurrect_hp_fraction)));
 		session.dead = false;
+		sync_tile(session);
 		// Alive again where they fell: what a corpse let sleep wakes.
 		wake_creatures_near(session, now);
 		// The same movement-budget reset revive_player does.
@@ -5100,6 +5140,7 @@ namespace hb::server
 			{
 				// Unreachable after a fresh check on a single-threaded tick; undone like revive_player's guard.
 				session.dead = true;
+				sync_tile(session);
 				session.current_hp = 0;
 				log::error("resurrect in place: nudge to ({},{}) on '{}' failed unexpectedly for player {} "
 				           "('{}') - staying dead",
@@ -10840,53 +10881,33 @@ namespace hb::server
 
 	world_runtime::client_session* world_runtime::nearest_player(const npc& subject, int radius)
 	{
-		client_session* best = nullptr;
-		int best_distance = radius + 1;
-		for (client_session& client : m_clients)
-		{
-			if (!client.entered || client.dead || client.map_id != subject.map_id)
-			{
-				continue; // a dead player is a corpse, never a valid target
-			}
-			const int distance = hb::shared::game::chebyshev_distance(
-				client.entity.tile_x(), client.entity.tile_y(), subject.entity.tile_x(), subject.entity.tile_y());
-			if (distance <= radius && distance < best_distance)
-			{
-				best_distance = distance;
-				best = &client;
-			}
-		}
-		return best;
+		// The index lists entered, living players only: a dead player is a corpse, never a valid target. A tie
+		// goes to the earlier session, as the scan of m_clients gave it.
+		const std::optional<tile_index::occupant> found =
+			m_tiles.nearest(subject.map_id, subject.entity.tile_x(), subject.entity.tile_y(), radius,
+		                    tile_index::occupant_kind::player,
+		                    [](const tile_index::occupant&) { return true; });
+		return found.has_value() ? find_session_by_sequence(found->order) : nullptr;
 	}
 
 	npc* world_runtime::nearest_hostile_npc(const npc& subject, int radius)
 	{
 		namespace game = hb::shared::game;
 		const game::combatant_identity self = game::identity_of_creature(subject.entity);
-		npc* best = nullptr;
-		int best_distance = radius + 1;
-		for (const std::uint32_t id : m_activity.roster_of(subject.map_id))
-		{
-			npc* listed = find_npc(id);
-			if (listed == nullptr || listed == &subject || listed->dead)
+		const std::uint32_t self_id = subject.entity.id();
+		// Only creatures this one is hostile to (e.g. a guard -> an enemy monster); a tie goes to the earlier
+		// one in the map's roster, as the scan of it did.
+		const std::optional<tile_index::occupant> found = m_tiles.nearest(
+			subject.map_id, subject.entity.tile_x(), subject.entity.tile_y(), radius,
+			tile_index::occupant_kind::creature,
+			[this, &self, self_id](const tile_index::occupant& listed)
 			{
-				continue;
-			}
-			npc& other = *listed;
-			if (game::compute_relationship(self, game::identity_of_creature(other.entity)) !=
-			    game::relationship::enemy)
-			{
-				continue; // only creatures this one is hostile to (e.g. a guard -> an enemy monster)
-			}
-			const int distance = game::chebyshev_distance(other.entity.tile_x(), other.entity.tile_y(),
-			                                              subject.entity.tile_x(), subject.entity.tile_y());
-			if (distance <= radius && distance < best_distance)
-			{
-				best_distance = distance;
-				best = &other;
-			}
-		}
-		return best;
+				const npc* other = listed.id != self_id ? find_npc(listed.id) : nullptr;
+				return other != nullptr && game::compute_relationship(self, game::identity_of_creature(
+																				other->entity)) ==
+				                               game::relationship::enemy;
+			});
+		return found.has_value() ? find_npc(found->id) : nullptr;
 	}
 
 	void world_runtime::spawn_npcs(hb::shared::db::database& gamedata)
@@ -10937,7 +10958,7 @@ namespace hb::server
 			npc instance;
 			instance.map_name = spawn_found->second->map_name;
 			instance.map_id = map_id_of(instance.map_name);
-			init_npc_from_template(instance, *tmpl, *spawn_found->second);
+			init_npc_from_template(instance, *tmpl, *spawn_found->second, m_combat.creature_min_sight_range_tiles);
 			// the persisted instance state: rolled-once stats, and the home on its own persisted tile
 			instance.max_hp = static_cast<int>(as_int64(row.cell(max_hp_at)));
 			instance.current_hp = static_cast<int>(as_int64(row.cell(current_hp_at)));
@@ -11029,19 +11050,22 @@ namespace hb::server
 	}
 
 	void world_runtime::init_npc_from_template(npc& instance, const creature_template& tmpl,
-	                                           const creature_spawn_def& spawn)
+	                                           const creature_spawn_def& spawn, int min_sight_range_tiles)
 	{
 		instance.spawn_id = spawn.id;
-		apply_creature_template(instance, tmpl);
+		apply_creature_template(instance, tmpl, min_sight_range_tiles);
 	}
 
-	void world_runtime::apply_creature_template(npc& instance, const creature_template& tmpl)
+	void world_runtime::apply_creature_template(npc& instance, const creature_template& tmpl,
+	                                            int min_sight_range_tiles)
 	{
 		namespace game = hb::shared::game;
 		instance.internal_name = tmpl.internal_name;
 		instance.creature_id = tmpl.id;
 		instance.wander_radius = tmpl.wander_distance;
-		instance.aggro_radius = tmpl.sight_range;
+		// The sight floor (user, 2026-10-01): only a creature that hunts on sight is lifted to it.
+		instance.aggro_radius =
+			tmpl.is_aggressive ? std::max(min_sight_range_tiles, tmpl.sight_range) : tmpl.sight_range;
 		instance.attack_radius = tmpl.attack_range;
 		instance.leash_radius = tmpl.chase_distance;
 		instance.is_aggressive = tmpl.is_aggressive;
@@ -11072,7 +11096,7 @@ namespace hb::server
 		npc instance;
 		instance.map_name = spawn.map_name;
 		instance.map_id = map_id_of(instance.map_name);
-		init_npc_from_template(instance, tmpl, spawn);
+		init_npc_from_template(instance, tmpl, spawn, m_combat.creature_min_sight_range_tiles);
 
 		// rolled-once instance stats (the shared strong rng, replacing the original's iDice)
 		instance.max_hp = m_roll.range(tmpl.hp_min, tmpl.hp_max);
@@ -11153,7 +11177,8 @@ namespace hb::server
 				if (npc* fresh = spawn_one(spawn, *map))
 				{
 					// born inside a standing player's range: awake from the start
-					if (nearest_player(*fresh, m_npc_activation_radius_tiles) != nullptr)
+					if (m_tiles.any_within(fresh->map_id, fresh->entity.tile_x(), fresh->entity.tile_y(),
+					                       m_npc_activation_radius_tiles, tile_index::occupant_kind::player))
 					{
 						wake_creature(*fresh, now);
 					}
@@ -11463,6 +11488,7 @@ namespace hb::server
 		m_npcs.push_back(std::move(instance));
 		npc& placed = m_npcs.back();
 		m_activity.enlist(placed, now);
+		sync_tile(placed);
 		return placed;
 	}
 
@@ -11474,6 +11500,7 @@ namespace hb::server
 			return;
 		}
 		const std::size_t slot = found->second;
+		m_tiles.sync(m_npcs[slot].tile_slot, false, tile_index::occupant{.id = object_id}, m_npcs[slot].map_id);
 		m_activity.retire(m_npcs[slot]);
 		m_npc_slots.erase(found);
 		// The last creature takes the freed slot, so no other index moves.
@@ -11534,7 +11561,7 @@ namespace hb::server
 				continue;
 			}
 			// The grace clock is refreshed at the decision cadence; the last word is asked here, exactly.
-			if (nearest_player(*subject, m_npc_activation_radius_tiles) != nullptr)
+			if (timed_player_near(*subject, m_npc_activation_radius_tiles))
 			{
 				subject->last_player_near_seconds = now;
 				continue;
@@ -11593,6 +11620,7 @@ namespace hb::server
 			log::debug("summon {} follows character {} from '{}' to '{}' ({},{})", id, owner.character_id,
 			           summon->map_name, owner.map_name, x, y);
 			move_summon_to_owner(m_activity, *summon, owner.map_id, owner.map_name, x, y, now);
+			sync_tile(*summon);
 			// Every observer is reconciled: gone from the map it left, appearing on this one.
 			restream_subject(id);
 		}
@@ -11631,7 +11659,6 @@ namespace hb::server
 	{
 		namespace game = hb::shared::game;
 
-		const map_passability passable(map);
 		const game::tile_coord here{subject.entity.tile_x(), subject.entity.tile_y()};
 		const game::tile_coord spawn{subject.spawn_x, subject.spawn_y};
 
@@ -11708,24 +11735,22 @@ namespace hb::server
 			}
 		}
 
+		// The leash, measured from the spawn point - a reference, never a destination - or, for a summon, from
+		// its summoner: a pet's anchor is a person.
+		const bool leashed_to_owner = subject.is_summon() && owner_present;
+		const int leash = leashed_to_owner ? m_combat.spells.summon_leash_tiles : subject.leash_radius;
+		const game::tile_coord anchor =
+			leashed_to_owner ? game::tile_coord{owner->entity.tile_x(), owner->entity.tile_y()} : spawn;
+
 		// While chasing, drop a target that is gone, concealed from us, beyond the leash, or we strayed too far.
 		if (subject.state == npc::ai_state::chase)
 		{
 			const bool target_ok = target_valid && target_map_id == subject.map_id;
-			// A summon is leashed to its summoner, not its spawn tile: a pet's home is a person.
-			const bool leashed_to_owner = subject.is_summon() && owner_present;
-			const int leash = leashed_to_owner ? m_combat.spells.summon_leash_tiles : subject.leash_radius;
-			const int anchor_x = leashed_to_owner ? owner->entity.tile_x() : subject.spawn_x;
-			const int anchor_y = leashed_to_owner ? owner->entity.tile_y() : subject.spawn_y;
-			const bool target_leashed =
-				target_ok && game::chebyshev_distance(target_x, target_y, anchor_x, anchor_y) > leash;
-			const bool we_strayed = leashed_to_owner
-			                            ? summon_chase_leashed(owner_present, gap_to_owner, leash)
-			                            : game::chebyshev_distance(here.x, here.y, anchor_x, anchor_y) > leash;
+			const leash_verdict leashed = judge_leash(anchor, leash, here, {target_x, target_y});
 			// Invisibility breaks a chase (spells.md 4.67): a fifth drop reason through the same exit, asked via
 			// concealed_from_viewer, so pursuit and acquisition always agree.
 			const chase_drop_reason drop =
-				resolve_chase_drop(target_ok, target_concealed, target_leashed, we_strayed);
+				resolve_chase_drop(target_ok, target_concealed, leashed.target_beyond, leashed.we_strayed);
 			if (drop != chase_drop_reason::keep)
 			{
 				if (drop == chase_drop_reason::concealed)
@@ -11734,10 +11759,11 @@ namespace hb::server
 					log::debug("npc {} lost target {} to concealment", subject.entity.id(), subject.target_id);
 				}
 				subject.target_id = 0;
-				// A pet heels to its owner rather than returning to a meaningless spawn tile.
-				subject.state = leashed_to_owner ? npc::ai_state::follow : npc::ai_state::returning;
+				// A pet heels; anything else wanders on from where it stands and may acquire again below.
+				subject.state = leashed_to_owner ? npc::ai_state::follow : npc::ai_state::wander;
 				subject.path.clear();
 				subject.path_index = 0;
+				subject.chase_planned = false;
 				target_valid = false;
 			}
 		}
@@ -11749,7 +11775,7 @@ namespace hb::server
 		{
 			const game::combatant_identity self = game::identity_of_creature(subject.entity);
 			// a player is only prey if this creature is hostile to it (a guard ignores travelers)
-			client_session* prey = nearest_player(subject, subject.aggro_radius);
+			client_session* prey = timed_nearest_player(subject, subject.aggro_radius);
 			if (prey != nullptr &&
 			    game::compute_relationship(self, game::identity_of_player(prey->entity)) !=
 			        game::relationship::enemy)
@@ -11778,32 +11804,44 @@ namespace hb::server
 				prey != nullptr
 					? game::chebyshev_distance(prey->entity.tile_x(), prey->entity.tile_y(), here.x, here.y)
 					: std::numeric_limits<int>::max();
-			npc* prey_npc = nearest_hostile_npc(subject, subject.aggro_radius);
+			npc* prey_npc = timed_nearest_hostile_npc(subject, subject.aggro_radius);
 			const int npc_distance =
 				prey_npc != nullptr ? game::chebyshev_distance(prey_npc->entity.tile_x(), prey_npc->entity.tile_y(),
 				                                               here.x, here.y)
 				                    : std::numeric_limits<int>::max();
 			std::uint32_t acquired = 0;
+			game::tile_coord candidate{};
 			if (prey != nullptr && player_distance <= npc_distance)
 			{
 				acquired = prey->entity.id();
-				target_x = prey->entity.tile_x();
-				target_y = prey->entity.tile_y();
+				candidate = {prey->entity.tile_x(), prey->entity.tile_y()};
+				prey_npc = nullptr;
 			}
 			else if (prey_npc != nullptr)
 			{
 				acquired = prey_npc->entity.id();
-				target_x = prey_npc->entity.tile_x();
-				target_y = prey_npc->entity.tile_y();
-				// hunted from out of every player's range: the prey wakes to fight or flee
-				wake_creature(*prey_npc, now);
+				candidate = {prey_npc->entity.tile_x(), prey_npc->entity.tile_y()};
+			}
+			// The chase-drop's own leash test: what would be dropped at the next decision is not acquired, so a
+			// creature never jitters at its leash edge after a target it cannot follow.
+			if (acquired != 0 && !judge_leash(anchor, leash, here, candidate).holds())
+			{
+				acquired = 0;
 			}
 			if (acquired != 0)
 			{
+				target_x = candidate.x;
+				target_y = candidate.y;
+				if (prey_npc != nullptr)
+				{
+					// hunted from out of every player's range: the prey wakes to fight or flee
+					wake_creature(*prey_npc, now);
+				}
 				subject.target_id = acquired;
 				subject.state = npc::ai_state::chase;
 				subject.path.clear();
 				subject.path_index = 0;
+				subject.chase_planned = false;
 				target_valid = true;
 				log::debug("npc {} acquired target {}", subject.entity.id(), subject.target_id);
 			}
@@ -11818,11 +11856,18 @@ namespace hb::server
 				// within hitting distance: hold position instead of pressing onto the target's tile
 				subject.path.clear();
 				subject.path_index = 0;
+				subject.chase_planned = false;
 			}
-			else
+			else if (chase_replan_due(subject, here, {target_x, target_y}))
 			{
-				subject.path = game::find_path(passable, here, {target_x, target_y});
+				// Not every decision: the path in hand is walked until the target moves, it runs out or a step
+				// is blocked (HB-0266). The drop checks and the acquisition above still ran.
+				subject.path = timed_find_path(subject.map_id, map, here, {target_x, target_y});
 				subject.path_index = 0;
+				subject.chase_planned = true;
+				subject.chase_planned_target_id = subject.target_id;
+				subject.chase_planned_target = {target_x, target_y};
+				subject.chase_planned_from = here;
 			}
 		}
 		else if (subject.state == npc::ai_state::follow)
@@ -11833,7 +11878,8 @@ namespace hb::server
 			                                                  m_combat.spells.summon_follow_distance_tiles);
 			if (intent == follow_intent::close)
 			{
-				subject.path = game::find_path(passable, here, {owner->entity.tile_x(), owner->entity.tile_y()});
+				subject.path =
+					timed_find_path(subject.map_id, map, here, {owner->entity.tile_x(), owner->entity.tile_y()});
 				subject.path.resize(follow_path_keep(subject.path.size(),
 				                                     m_combat.spells.summon_follow_distance_tiles));
 				subject.path_index = 0;
@@ -11845,48 +11891,112 @@ namespace hb::server
 				subject.path_index = 0;
 			}
 		}
-		else if (subject.state == npc::ai_state::returning)
+		// The wander choice is paced by the creature's own delay in tick_npcs (plan_wander_path): a wanderer's
+		// path is left alone here, and is replaced only by an acquisition above.
+	}
+
+	world_runtime::client_session* world_runtime::timed_nearest_player(const npc& subject, int radius)
+	{
+		const double started = monotonic_seconds();
+		client_session* found = nearest_player(subject, radius);
+		++m_report_ai.search_calls;
+		m_report_ai.search_seconds += monotonic_seconds() - started;
+		return found;
+	}
+
+	bool world_runtime::timed_player_near(const npc& subject, int radius)
+	{
+		const double started = monotonic_seconds();
+		const bool in_range = m_tiles.any_within(subject.map_id, subject.entity.tile_x(), subject.entity.tile_y(),
+		                                         radius, tile_index::occupant_kind::player);
+		++m_report_ai.search_calls;
+		m_report_ai.search_seconds += monotonic_seconds() - started;
+		return in_range;
+	}
+
+	npc* world_runtime::timed_nearest_hostile_npc(const npc& subject, int radius)
+	{
+		const double started = monotonic_seconds();
+		npc* found = nearest_hostile_npc(subject, radius);
+		++m_report_ai.search_calls;
+		m_report_ai.search_seconds += monotonic_seconds() - started;
+		return found;
+	}
+
+	std::vector<hb::shared::game::tile_coord> world_runtime::timed_find_path(
+		std::int64_t map_id, const hb::shared::game::map_data& map, hb::shared::game::tile_coord from,
+		hb::shared::game::tile_coord to)
+	{
+		namespace game = hb::shared::game;
+		const map_passability passable(map);
+		// A goal no path can reach still gets a search - the creature walks as near as it can - on a budget
+		// that finds that nearest tile without burning the full one.
+		const game::region_map* regions = regions_of(map_id);
+		const bool unreachable = regions != nullptr && regions->unreachable(from, to);
+		game::path_options options;
+		if (unreachable)
 		{
-			if (here == spawn)
-			{
-				subject.state = npc::ai_state::wander;
-				subject.path.clear();
-				subject.path_index = 0;
-			}
-			else
-			{
-				subject.path = game::find_path(passable, here, spawn);
-				subject.path_index = 0;
-				// An unreachable home: settle and wander rather than re-plan toward it forever.
-				if (subject.path.empty())
-				{
-					subject.state = npc::ai_state::wander;
-				}
-			}
+			options.max_expanded_nodes = unreachable_goal_node_budget;
+			++m_report_ai.path_unreachable;
 		}
-		// The wander choice is paced by the creature's own delay in tick_npcs (plan_wander_path).
+		game::path_search_cost cost;
+		const double started = monotonic_seconds();
+		m_path_scratch.prepare(map.width, map.height);
+		std::vector<game::tile_coord> path = game::find_path(passable, from, to, m_path_scratch, options, &cost);
+		const double spent = monotonic_seconds() - started;
+		++m_report_ai.path_calls;
+		m_report_ai.path_seconds += spent;
+		m_report_ai.path_max_seconds = std::max(m_report_ai.path_max_seconds, spent);
+		const auto expanded = static_cast<std::size_t>(cost.expanded_nodes);
+		m_report_ai.path_nodes += expanded;
+		m_report_ai.path_max_nodes = std::max(m_report_ai.path_max_nodes, expanded);
+		if (cost.budget_spent && !unreachable)
+		{
+			++m_report_ai.path_budget_hits;
+		}
+		return path;
+	}
+
+	const hb::shared::game::region_map* world_runtime::regions_of(std::int64_t map_id) const
+	{
+		const auto found = m_regions_by_id.find(map_id);
+		return found != m_regions_by_id.end() ? &found->second : nullptr;
+	}
+
+	bool world_runtime::timed_tile_occupied(std::int64_t map_id, int x, int y, std::uint32_t exclude_id)
+	{
+		const double started = monotonic_seconds();
+		const bool occupied = tile_occupied(map_id, x, y, exclude_id);
+		++m_report_ai.occupancy_calls;
+		m_report_ai.occupancy_seconds += monotonic_seconds() - started;
+		return occupied;
 	}
 
 	void world_runtime::plan_wander_path(npc& subject, const hb::shared::game::map_data& map)
 	{
 		namespace game = hb::shared::game;
-		const map_passability passable(map);
 		const game::tile_coord here{subject.entity.tile_x(), subject.entity.tile_y()};
 
-		// A random reachable tile within wander_radius of the anchor, via the shared m_roll.
+		// A random reachable tile within wander_radius of the spawn point, via the shared m_roll. After a chase
+		// its next goal lies inside its own patch again, which is the only thing that brings it back (HB-0265);
+		// with no wander radius that goal is the post itself.
 		game::tile_coord goal{subject.spawn_x, subject.spawn_y};
+		const game::region_map* regions = regions_of(subject.map_id);
 		for (int attempt = 0; attempt < npc_wander_goal_attempts; ++attempt)
 		{
 			const int gx = subject.spawn_x + m_roll.range(-subject.wander_radius, subject.wander_radius);
 			const int gy = subject.spawn_y + m_roll.range(-subject.wander_radius, subject.wander_radius);
+			// A tile it cannot walk to (the far bank, a walled yard) is passed over like a blocked one.
+			const bool cut_off = regions != nullptr && regions->unreachable(here, {gx, gy});
 			// avoid aiming at a tile another entity already holds, so neighbours do not converge on one spot
-			if (map.is_passable(gx, gy) && !tile_occupied(subject.map_id, gx, gy, subject.entity.id()))
+			if (map.is_passable(gx, gy) && !cut_off &&
+			    !timed_tile_occupied(subject.map_id, gx, gy, subject.entity.id()))
 			{
 				goal = {gx, gy};
 				break;
 			}
 		}
-		subject.path = game::find_path(passable, here, goal);
+		subject.path = timed_find_path(subject.map_id, map, here, goal);
 		subject.path_index = 0;
 	}
 
@@ -11952,7 +12062,7 @@ namespace hb::server
 			if (now >= subject.next_decision_time)
 			{
 				// The grace clock, at the decision cadence: half a second is nothing against the grace.
-				if (nearest_player(subject, m_npc_activation_radius_tiles) != nullptr)
+				if (timed_player_near(subject, m_npc_activation_radius_tiles))
 				{
 					subject.last_player_near_seconds = now;
 				}
@@ -12025,11 +12135,12 @@ namespace hb::server
 				{
 					const game::tile_coord next = subject.path[subject.path_index];
 					if (!map->is_passable(next.x, next.y) ||
-					    tile_occupied(subject.map_id, next.x, next.y, subject.entity.id()))
+					    timed_tile_occupied(subject.map_id, next.x, next.y, subject.entity.id()))
 					{
 						// Blocked: drop the plan, re-decide, and rest a beat so a blocked creature does not spin.
 						subject.path.clear();
 						subject.path_index = 0;
+						subject.chase_planned = false;
 						subject.next_decision_time = now;
 						subject.next_step_time = now + subject.step_pause * pace;
 					}
@@ -12042,6 +12153,7 @@ namespace hb::server
 						subject.step_from_y = subject.entity.tile_y();
 						subject.step_started_seconds = now;
 						subject.entity.start_move(dir, false);
+						sync_tile(subject);
 						++subject.path_index;
 						// Next step after the glide and the rest; only the rest is slowed (the client owns the glide).
 						subject.next_step_time = now + subject.step_interval + subject.step_pause * pace;
@@ -12049,10 +12161,14 @@ namespace hb::server
 						subject.moving_streamed = true;
 					}
 				}
-				else if (subject.state == npc::ai_state::wander)
+				else if (subject.state == npc::ai_state::wander &&
+				         (subject.wander_radius > 0 || subject.entity.tile_x() != subject.spawn_x ||
+				          subject.entity.tile_y() != subject.spawn_y))
 				{
-					// Path finished: roll to stay one more delay or wander on; either way one delay out.
-					if (m_roll.chance(creature_wander_stay_chance))
+					// Path finished: roll to stay one more delay or wander on; either way one delay out. A posted
+					// creature (no wander radius) off its post has one goal, the post, and sets off at once: guards
+					// alone keep the walk back (user, 2026-10-01).
+					if (subject.wander_radius > 0 && m_roll.chance(creature_wander_stay_chance))
 					{
 						subject.next_step_time = now + subject.step_pause * pace;
 					}
@@ -12067,7 +12183,7 @@ namespace hb::server
 				}
 				else
 				{
-					// adjacent, blocked, or returning with no path yet: rest a beat; decide_npc re-plans
+					// Adjacent, blocked, at heel, or standing on its post: rest a beat; decide_npc re-plans.
 					subject.next_step_time = now + subject.step_pause * pace;
 				}
 			}
@@ -12209,6 +12325,13 @@ namespace hb::server
 
 	void world_runtime::log_sim_report()
 	{
+#ifdef DEF_CLAUDE_TESTING
+		// Once a report, on the live world: a tile-change site that forgot to sync the index shows up here.
+		if (!tiles_match_scan())
+		{
+			log::error("world: the tile index disagrees with a full scan of the players and creatures");
+		}
+#endif
 		const double mean_seconds =
 			m_report_sim_ticks != 0 ? m_report_sim_total_seconds / static_cast<double>(m_report_sim_ticks) : 0.0;
 		std::size_t players = 0;
@@ -12240,11 +12363,21 @@ namespace hb::server
 			}
 		}
 		// The awake figures are this instant's; the peak is the most on any tick the line covers (HB-0258).
+		// The creature AI's parts are totals over the window, in ms, each with its call count (HB-0265).
 		log::info("world: sim report - {} tick(s), mean {:.3f} ms, max {:.3f} ms; {} of {} creature(s) awake now "
-		          "(peak {} since the last report) on {} map(s), busiest map {} with {}; {} player(s)",
+		          "(peak {} since the last report) on {} map(s), busiest map {} with {}; {} player(s); creature ai: "
+		          "target search {} call(s) {:.3f} ms, path search {} call(s) {:.3f} ms (max {:.3f} ms; {} node(s) "
+		          "expanded, most {}, {} at the node budget, {} toward an unreachable goal), occupancy {} call(s) "
+		          "{:.3f} ms",
 		          m_report_sim_ticks, mean_seconds * units::milliseconds_per_second,
 		          m_report_sim_max_seconds * units::milliseconds_per_second, m_activity.awake().size(), m_npcs.size(),
-		          m_report_awake_peak, awake_per_map.size(), busiest_map_id, busiest_awake, players);
+		          m_report_awake_peak, awake_per_map.size(), busiest_map_id, busiest_awake, players,
+		          m_report_ai.search_calls, m_report_ai.search_seconds * units::milliseconds_per_second,
+		          m_report_ai.path_calls, m_report_ai.path_seconds * units::milliseconds_per_second,
+		          m_report_ai.path_max_seconds * units::milliseconds_per_second, m_report_ai.path_nodes,
+		          m_report_ai.path_max_nodes, m_report_ai.path_budget_hits, m_report_ai.path_unreachable,
+		          m_report_ai.occupancy_calls, m_report_ai.occupancy_seconds * units::milliseconds_per_second);
+		m_report_ai = creature_ai_cost{};
 		m_report_awake_peak = 0;
 		m_report_sim_ticks = 0;
 		m_report_sim_total_seconds = 0.0;

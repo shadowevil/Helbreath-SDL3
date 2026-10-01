@@ -106,6 +106,7 @@ namespace hb::server
 		std::vector<std::uint32_t> m_awake;
 		std::vector<std::uint32_t> m_corpses;
 		std::vector<std::uint32_t> m_summons;
+		std::uint64_t m_roster_joins = 0; // stamps npc::roster_order: rosters are in join order
 		std::size_t m_cycle_next = 0;
 		double m_next_step_seconds = 0.0;
 	};

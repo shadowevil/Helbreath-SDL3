@@ -153,8 +153,9 @@ Current state, by layer:
 - **Server NPC AI (P7, server-only)** (`src/server/npc.h` + `world_runtime`): NPCs broadcast
   through the same entity messages clients already render. State machine: WANDER (random reachable tile
   within `wander_radius` via shared A\*) -> acquire nearest player in `aggro_radius` -> CHASE (re-path
-  each ~0.5 s decision) -> RETURNING (target lost / leashed beyond `leash_radius` / strayed too far ->
-  A\* back to spawn). Scales via dormancy culling (only NPCs near a player think), throttled re-path,
+  each ~0.5 s decision) -> back to WANDER where it stands (target lost / leashed beyond `leash_radius` / strayed
+  too far; the RETURNING state and its A\* back to spawn were removed 2026-10-01, HB-0265 -
+  `creatures-and-npcs/creature-movement-fixes.md`). Scales via dormancy culling (only NPCs near a player think), throttled re-path,
   and the node-capped A\*. Generalized `tile_occupied` covers players AND npcs; `stream_to` reconciles
   any subject into a client's interest set.
 - **Animation clock.** `entity` carries three clocks (see "The render slide" below); this bullet is the animation one: `m_action_elapsed` and a
@@ -390,3 +391,13 @@ _What `entity.h`, `direction.h` and `pathfinding.h` carried before the comments 
   passability oracle is injected: the client backs it with the static map (in bounds, not blocked, not water - our
   deviation) plus known dynamic blocks, the server with authoritative occupancy, so prediction and validation cannot hold
   different reachability models.
+- **Two stores, one search (2026-10-01, HB-0266).** `find_path` is one templated core over the place it keeps a
+  tile's cost and parent. The plain overload hashes them and allocates per call; the overload taking a caller-owned
+  `path_scratch` keeps them in arrays indexed by tile, where "noted in THIS search" is a stamp compared with a
+  counter, so starting a search clears nothing. Both expand the same nodes in the same order and return the same
+  path, node count and budget verdict (`self_test_path_search_identity` compares them pair for pair on real maps).
+  The scratch is the caller's - no global, so the client can hold its own - and is not safe to share between threads.
+  `path_search_cost` reports the nodes expanded and whether the budget was spent. `region_map` labels a map's
+  connected walkable regions with the same step rule (8 neighbours, corners cut), built once for a static oracle:
+  `unreachable(start, goal)` is true only when no path can exist, which is what lets a caller skip or shorten a
+  search that would otherwise spend its whole budget proving it.

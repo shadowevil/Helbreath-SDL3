@@ -1,6 +1,7 @@
 #pragma once
 
 #include "active_status.h"
+#include "tile_index.h"
 
 #include "shared/game/creature.h"
 #include "shared/game/pathfinding.h"
@@ -30,14 +31,14 @@ namespace hb::server
 	};
 
 	// A server-driven NPC: runs the same shared move-state machine as a player plus a behaviour state
-	// machine the world tick advances - pathfinds with the shared A*, wanders, chases, and leashes home.
+	// machine the world tick advances - pathfinds with the shared A*, wanders and chases inside its leash.
 	struct npc
 	{
 		enum class ai_state : std::uint8_t
 		{
 			wander,    // drift to random reachable tiles within wander_radius of spawn
-			chase,     // path toward an acquired target, re-planning as it moves
-			returning, // target lost / leashed: path back to spawn, then wander again
+			chase,     // path toward an acquired target, re-planning as it moves; a dropped chase wanders on
+			           // from where it stands (there is no walk home: HB-0265)
 			follow,    // a summon's heel: trail the summoner, closing when the gap opens past
 			           // combat.spells.summon_follow_distance_tiles. Only a summon ever enters it.
 		};
@@ -79,13 +80,19 @@ namespace hb::server
 		// Activity (creature_activity): only an awake creature simulates.
 		bool awake = false;
 		bool save_listed = false; // on its map's awake-since-the-last-save list
+		// Its place in its map's roster, stamped as it joins one (creature_activity): the tie order of a nearest
+		// search. Its listing in the tile index is written by world_runtime::sync_tile alone.
+		std::uint64_t roster_order = 0;
+		tile_index::slot tile_slot;
 		double last_player_near_seconds = 0.0; // the last time a player stood inside the activation radius
 
-		// spawn anchor and behaviour ranges, in tiles
+		// The spawn point is a reference only - where wander goals and the leash are measured from - never a
+		// place it walks back to on purpose (user, 2026-10-01), except a posted creature (wander_radius 0), whose
+		// one wander goal it is. Ranges are in tiles.
 		int spawn_x = 0;
 		int spawn_y = 0;
 		int wander_radius = 6;
-		int aggro_radius = 6;
+		int aggro_radius = 6; // the template's sight_range, floored for an aggressive creature
 		int attack_radius = 1; // tiles within which it can hit its target; the chase closes only to here
 		int leash_radius = 12;
 		bool is_aggressive = true; // passive creatures (rabbit, cat) never acquire a target on their own
@@ -124,6 +131,12 @@ namespace hb::server
 
 		std::vector<hb::shared::game::tile_coord> path; // remaining steps to walk
 		std::size_t path_index = 0;
+		// The chase plan in hand (HB-0266): whom the path was planned to, where they stood, and where it started.
+		// A decision plans again only when one of those no longer holds (world_runtime::chase_replan_due).
+		bool chase_planned = false;
+		std::uint32_t chase_planned_target_id = 0;
+		hb::shared::game::tile_coord chase_planned_target;
+		hb::shared::game::tile_coord chase_planned_from;
 
 		// Timed states (a freeze, a poison). Server-only, never persisted - a respawned creature comes back
 		// clean, and empty in the common case keeps the status sweep free.

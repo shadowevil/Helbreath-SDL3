@@ -64,6 +64,8 @@ namespace hb::server
 				  {"dash_flat_bonus", 0},
 				  {"critical_flat_bonus", 0},
 				  {"corpse_linger_seconds", 1.5},
+				  // The least aggro radius, in tiles, an aggressive creature gets whatever its template authors.
+				  {"creature_min_sight_range_tiles", 4},
 				  // Pool weights (HP is VIT-major, MP MAG-major, SP Spirit-major) + a per-Level bonus on top.
 				  {"max_hp", {{"vit", 3.0}, {"str", 1.8}, {"spi", 1.2}, {"level", 2.0}}},
 				  {"max_mp", {{"mag", 3.0}, {"int", 1.0}, {"spi", 1.0}, {"level", 2.0}}},
@@ -150,7 +152,7 @@ namespace hb::server
 #ifdef DEF_CLAUDE_TESTING
 		// In-process self-test of spawn validation and reservation (no networking or seeded characters); the
 		// preload's read runs against a scripted store here, and against MySQL in the handoff integration test.
-		bool run_self_test(const map_service& maps, const spell_service& spells, hb::shared::db::database& world,
+		bool run_self_test(map_service& maps, const spell_service& spells, hb::shared::db::database& world,
 		                   hb::shared::db::connection& database_connection)
 		{
 			hb::shared::util::self_test_checks check;
@@ -350,6 +352,21 @@ namespace hb::server
 			// db_off_tick P4: the preload reads the whole character on the writer, in order, for the claim.
 			check(world_runtime::self_test_creature_activity(), "creature activity: wake, stay awake, settle, grace, sleep");
 			check(world_runtime::self_test_creature_swing_rest(), "creature swing rest: delay less variance, floored, scaled");
+			// HB-0265: the sight floor, and a runtime's own decisions - acquiring mid-wander, no walk home.
+			check(world_runtime::self_test_creature_sight_floor(),
+			      "creature sight floor: aggressive creatures only, at spawn and on reload");
+			check(world_runtime::self_test_creature_targeting(world, maps),
+			      "creature targeting: acquire mid-wander, drop in place, no leash ping-pong, a posted creature walks back");
+			// HB-0266: fewer searches and cheaper ones, with the same answers.
+			check(world_runtime::self_test_chase_replan_rule(), "chase replan: only on a change, a run-out or a block");
+			check(world_runtime::self_test_path_search_identity(maps),
+			      "path search identity: reused scratch equals the plain search; regions equal reachability");
+			// HB-0266: the Debug instrument - read its `creature ai bench` line.
+			// middleland is a hunting field (32 spawns, 377 creatures); icebound has ground a chase cannot reach.
+			check(world_runtime::self_test_creature_ai_bench(world, maps, "middleland"),
+			      "creature ai bench: a hunting field's population hunting seeded players");
+			check(world_runtime::self_test_creature_ai_bench(world, maps, "icebound"),
+			      "creature ai bench: a map with unreachable ground");
 			check(world_runtime::self_test_creature_save_cycle(),
 			      "creature save cycle: one gate, map order, skip, the writer's cap and shutdown");
 			// HB-0253: the server reloads a changed catalog before any client is sent the new blob.

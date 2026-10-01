@@ -120,11 +120,11 @@ namespace hb::server
 	{
 		// THE KEYS parse_combat_config READS, one list per object. The pool formulas and the regen amount /
 		// interval maps are not here: they are stat-term maps, and read_terms already warns on those.
-		static constexpr std::array<std::string_view, 17> combat_keys = {
+		static constexpr std::array<std::string_view, 18> combat_keys = {
 			"hand",      "attack_swing_ms", "dash_flat_bonus", "critical_flat_bonus",  "corpse_linger_seconds",
 			"max_hp",    "max_mp",          "max_sp",          "hunger_max",           "stamina",
 			"regen",     "stat_caps",       "pvp",             "criminal",             "spells",
-			"defense",   "str_damage_bonus_max"};
+			"defense",   "str_damage_bonus_max",               "creature_min_sight_range_tiles"};
 		static constexpr std::array<std::string_view, 2> hand_keys = {"base_damage", "crit_attack_range"};
 		static constexpr std::array<std::string_view, 2> base_damage_keys = {"min", "max"};
 		static constexpr std::array<std::string_view, 4> stamina_keys = {"run_cost_per_tile", "hunger_percent_per_stamina",
@@ -261,6 +261,17 @@ namespace hb::server
 		config.dash_flat_bonus = combat.value("dash_flat_bonus", config.dash_flat_bonus);
 		config.critical_flat_bonus = combat.value("critical_flat_bonus", config.critical_flat_bonus);
 		config.corpse_linger_seconds = combat.value("corpse_linger_seconds", config.corpse_linger_seconds);
+		const int min_sight = combat.value("creature_min_sight_range_tiles", config.creature_min_sight_range_tiles);
+		if (min_sight < 0)
+		{
+			// 0 is legal and means "no floor: every creature sees as far as its template says".
+			hb::log::warning("combat config: negative combat.creature_min_sight_range_tiles ({}) - keeping {}",
+			                 min_sight, config.creature_min_sight_range_tiles);
+		}
+		else
+		{
+			config.creature_min_sight_range_tiles = min_sight;
+		}
 		if (combat.contains("max_hp"))
 			config.max_hp = read_formula(combat["max_hp"], config.max_hp);
 		if (combat.contains("max_mp"))
@@ -512,6 +523,21 @@ namespace hb::server
 		      "combat config round trip: the pvp gates and the criminal brand");
 		check(parsed.spells == seeded.spells, "combat config round trip: the spell dials");
 		check(parsed == seeded, "combat config round trip: every field of the default block equals the seeded default");
+
+		// THE SIGHT FLOOR (HB-0265): seeded at 4, 0 switches it off, and a negative value keeps the seeded one.
+		constexpr int seeded_sight_floor = 4;
+		constexpr int authored_sight_floor = 6;
+		const auto sight_floor_of = [](int authored)
+		{
+			return parse_combat_config(nlohmann::json{{"creature_min_sight_range_tiles", authored}})
+				.creature_min_sight_range_tiles;
+		};
+		check(seeded.creature_min_sight_range_tiles == seeded_sight_floor &&
+		          default_combat.contains("creature_min_sight_range_tiles") &&
+		          sight_floor_of(authored_sight_floor) == authored_sight_floor && sight_floor_of(0) == 0 &&
+		          sight_floor_of(-1) == seeded_sight_floor,
+		      "combat config: the creature sight floor is seeded at 4, written in the default block, takes 0 and "
+		      "refuses a negative");
 
 		// UNKNOWN KEYS: the default block has none, and a stray key is named with its full path at any depth.
 		check(unknown_combat_keys(default_combat).empty(), "combat config: the default block has no unknown key");

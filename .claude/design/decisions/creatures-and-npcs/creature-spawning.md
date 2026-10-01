@@ -29,7 +29,8 @@ data is the source of truth). `entity_stopped` now fires at each glide-end (and 
 remote leaves its walk animation during the rest. One rng (`m_roll`) for all creature randomness (stats,
 spawn tiles, wander goals, stay rolls). An adversarial review (3 lenses) caught + fixed a real bug: a
 creature whose home anchor is unreachable was trapped in `returning` forever (never re-wandered/re-aggroed)
-- now an empty return path settles it back to wandering. Also: `step_pause` is floored at one server tick
+- now an empty return path settles it back to wandering. (The `returning` state itself was removed 2026-10-01,
+HB-0265: there is no walk home - `creature-movement-fixes.md`.) Also: `step_pause` is floored at one server tick
 (a rest shorter than the tick can't be represented - sim-time validity, not tuning); a creature going
 dormant mid-glide settles its pose to rest. **Debug aid:** a `DEF_CLAUDE_TESTING`-only
 `creature_spawn_region` stream (sent per map on enter/warp, debug servers only) lets the client tint each

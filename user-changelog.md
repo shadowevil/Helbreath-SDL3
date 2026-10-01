@@ -13,5 +13,8 @@
 - The world server does far less work each moment when few players are near creatures, and saves creature state in small steps instead of one large burst.
 - Game art and maps load about a tenth faster.
 - The server saves each map's weather in one small step, and only for maps where the weather actually changed.
+- Hostile creatures notice you from at least 4 tiles away, and turn toward you even while they are walking somewhere else.
+- A creature that loses you stays where it is and keeps roaming instead of marching home; only creatures set to stand still, such as guards, walk back to their post.
+- The server finds nearby targets and plans creature routes with far less work, so crowded maps cost less.
 
 Summary: Creatures behave more naturally around players, arriving players are safe while their map loads, and the server spends much less effort on creatures nobody is near. (2026-10-01)

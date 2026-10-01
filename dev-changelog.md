@@ -51,6 +51,11 @@
 - `load_report` on every catalog service: a reload carrying a new dropped, skipped or clamped row, or a failed read, is refused with one ERROR line and its cache resources withheld; both sides keep the old data until the next check.
 - Live-copy refresh after a swap: creature template fields with rolled pools clamped, re-announce of creatures whose visible fields changed, ground item display id and name, held item maximum durability, worn gear re-broadcast, known-spell pruning, and closing of open shop, spell shop and dialogue windows.
 - Self-tests `self_test_content_refresh` and `self_test_content_reload` (28 checks) and a `content: <trigger> check` log line per sweep.
+- `combat.creature_min_sight_range_tiles` (default 4): the least aggro radius an aggressive creature gets, applied in `apply_creature_template` at spawn, boot resume and content reload (HB-0265).
+- `world: sim report` carries per-part creature AI cost: target search, path search (max, nodes, budget hits, unreachable goals) and occupancy (HB-0265).
+- `tile_index`: per-map 8x8-cell occupancy of players and live creatures, kept current through `world_runtime::sync_tile` at every tile, map or presence change (HB-0266).
+- `path_scratch` and `region_map` in `shared/game/pathfinding`: a `find_path` overload on caller-owned storage, and a map's connected walkable regions built once at boot (HB-0266).
+- Self-tests for the sight floor, targeting on a real `world_runtime`, the chase re-plan rule, path search identity and a creature AI bench; a Debug server checks the tile index against a full scan once per sim report.
 
 **Changed**
 - Activation radius is `aoi_radius_tiles` x 150% = 30 tiles (was `aoi_radius_tiles + 4`).
@@ -75,6 +80,10 @@
 - The cache sweep and reload members moved from `world_runtime.cpp` to `world_runtime_content.cpp` (MSVC C1128 section limit in Debug).
 - Sky checkpoint is the clock update plus one multi-row upsert of only the maps whose sky changed, in one transaction: 82 wire commands per checkpoint became 5 and Debug executed time 19.2 ms became 1.8 ms (HB-0259).
 - `write_unit::on_refused` lets a unit react to a refused write; a refused sky checkpoint re-reads `hb_world.maps` and drops missing maps with a warning instead of failing every checkpoint (HB-0259).
+- A dropped chase wanders from where the creature stands; only a creature with wander off walks back to its spawn tile, as an ordinary wander that still acquires (HB-0265).
+- Chase-drop and acquisition share one leash test (`judge_leash`), so a target past the leash is never re-acquired (HB-0265).
+- `tile_occupied`, `nearest_player`, `nearest_hostile_npc` and the activation check read the tile index instead of scanning every session and creature; Debug bench on middleland: target search 1759-1889 ms to 93-115 ms, occupancy 1157-1239 ms to 9-12 ms (HB-0266).
+- A chase plans a path only when its target's tile changed, its path ran out somewhere new, or a step was blocked; a wander goal in another region is skipped and a chase toward an unreachable target searches 2000 nodes instead of 20000 (icebound Debug bench path search 3590-3871 ms to 241-307 ms) (HB-0266).
 
 **Removed**
 - The per-tick `nearest_player` dormancy scan over every creature.
@@ -84,6 +93,7 @@
 - `spell_service` no longer checks for columns the model declares: the "has no 'X' column" boot warnings, their fallback reads, `named_columns::has` and `persists_through_death_world_schema` (HB-0252).
 - `mysql_persistence_backend::execute_overwrite`.
 - The anonymous namespaces in `entity.cpp`, `connection.cpp` and `map_repository.cpp`.
+- `npc::ai_state::returning` and `summon_chase_leashed` (HB-0265).
 
 ### Client
 

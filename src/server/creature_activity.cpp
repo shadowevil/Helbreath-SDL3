@@ -80,6 +80,7 @@ namespace hb::server
 	{
 		add_map(subject.map_id);
 		state_of(subject.map_id)->roster.push_back(subject.entity.id());
+		subject.roster_order = ++m_roster_joins;
 		subject.awake = false;
 		subject.save_listed = false;
 		if (subject.dead)
@@ -145,6 +146,7 @@ namespace hb::server
 		subject.map_id = map_id;
 		add_map(map_id);
 		state_of(map_id)->roster.push_back(id);
+		subject.roster_order = ++m_roster_joins;
 		if (was_listed)
 		{
 			list_changed(subject);

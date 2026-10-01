@@ -54,6 +54,7 @@
     <ClCompile Include="content_reload.cpp" />
     <ClCompile Include="creature_activity.cpp" />
     <ClCompile Include="creature_service.cpp" />
+    <ClCompile Include="tile_index.cpp" />
     <ClCompile Include="dialogue_service.cpp" />
     <ClCompile Include="item_service.cpp" />
     <ClCompile Include="leveling.cpp" />
@@ -81,6 +82,7 @@
     <ClInclude Include="content_reload.h" />
     <ClInclude Include="creature_activity.h" />
     <ClInclude Include="creature_service.h" />
+    <ClInclude Include="tile_index.h" />
     <ClInclude Include="dialogue_service.h" />
     <ClInclude Include="item_service.h" />
     <ClInclude Include="leveling.h" />
