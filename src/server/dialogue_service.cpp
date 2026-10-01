@@ -17,10 +17,11 @@ namespace hb::server
 		m_greetings.clear();
 		m_nodes.clear();
 		m_choices.clear();
+		m_report = load_report{};
 
 		std::size_t offering_count = 0;
 		const hb::shared::db::row_set offering_rows =
-			world.select_rows("npc_offerings",
+			m_report.read(world, "npc_offerings",
 			                  {"id", "creature_id", "kind", "talk_node_id", "shop_id", "spell_shop_id", "sort_order"}, {});
 		const named_columns offering_columns(offering_rows);
 		for (const hb::shared::db::row_set::row_view row : offering_rows)
@@ -41,7 +42,7 @@ namespace hb::server
 
 		std::size_t greeting_count = 0;
 		const hb::shared::db::row_set greeting_rows =
-			world.select_rows("npc_greetings", {"id", "creature_id", "internal_name"}, {});
+			m_report.read(world, "npc_greetings", {"id", "creature_id", "internal_name"}, {});
 		const named_columns greeting_columns(greeting_rows);
 		for (const hb::shared::db::row_set::row_view row : greeting_rows)
 		{
@@ -54,7 +55,7 @@ namespace hb::server
 		}
 
 		const hb::shared::db::row_set node_rows =
-			world.select_rows("npc_talk_nodes", {"id", "internal_name"}, {});
+			m_report.read(world, "npc_talk_nodes", {"id", "internal_name"}, {});
 		const named_columns node_columns(node_rows);
 		for (const hb::shared::db::row_set::row_view row : node_rows)
 		{
@@ -66,7 +67,7 @@ namespace hb::server
 
 		std::size_t choice_count = 0;
 		const hb::shared::db::row_set choice_rows =
-			world.select_rows("npc_talk_choices",
+			m_report.read(world, "npc_talk_choices",
 			                  {"id", "node_id", "internal_name", "action", "next_node_id", "sort_order"}, {});
 		const named_columns choice_columns(choice_rows);
 		for (const hb::shared::db::row_set::row_view row : choice_rows)
@@ -82,7 +83,7 @@ namespace hb::server
 			{
 				// a choice whose home node is missing can never be reached NOR validated - drop it loudly so a
 				// bad authoring edit is visible at boot instead of as a dead button
-				log::warning("dialogue: choice {} references unknown node {} (skipped)", choice.id, choice.node_id);
+				m_report.fault("dialogue: choice {} references unknown node {} (skipped)", choice.id, choice.node_id);
 				continue;
 			}
 			m_choices[choice.node_id].push_back(std::move(choice));

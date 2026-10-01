@@ -1,0 +1,27 @@
+{
+  "id": "HB-0262",
+  "summary": "Audit worldserver.json: what gameplay rules are there, what should be added for balancing, and which should hot reload",
+  "status": "in_review",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "server",
+    "game",
+    "docs"
+  ],
+  "author": "user",
+  "created": "2026-10-01T13:29:27Z",
+  "updated": "2026-10-01T13:42:22Z",
+  "links": {
+    "commits": [],
+    "files": [
+      ".claude/design/plans/worldserver_config_audit.md"
+    ],
+    "tickets": [
+      "HB-0247",
+      "HB-0253"
+    ]
+  },
+  "body": "User, 2026-10-01: \"We should audit and see what game play rules should be added and put inside worldserver.json - some of these settings should also trigger a hot reload upon change. So I would like to audit what is there and what could be there for balancing purposes.\"\n\n## Deliverable\n\n`.claude/design/plans/worldserver_config_audit.md`:\n\n1. **What is there:** every key in `bin/server/worldserver.json` and in the defaults table in `src/server/app.cpp`, what reads it, its unit and range, and where the two have drifted.\n2. **What could be there:** balance values hardcoded in `src/server` and `src/shared/game` (creature behaviour, combat formulas, regen, experience, arrival grace, activation radius and sleep grace, save cycle, shop rules, death and revive, ground item timers), each with file:line, current value and a proposed key.\n3. **Hot reload:** for each key, whether a change can apply live (safe to swap between ticks), needs care (live state holds copies), or needs a restart (ports, credentials, thread and tick settings), and how the server would notice a change (file watch, the 60 s check, an admin command).\n4. A recommended first batch.\n\nRead-only audit; no code change. The user picks from it.\n\n## User 2026-10-01: comments in the JSON\n\n\"We will want code comments in the json files for sure, so we can outline what is hot reloadable and maybe a brief description.\"\n\nChecked by the PM:\n- The loader already accepts `//` and `/* */` comments (`src/shared/util/config.cpp:31`, `ignore_comments=true`).\n- When the file is missing the loader writes the defaults with no comments (`config.cpp:14-15`).\n- PowerShell 5.1 `ConvertFrom-Json` fails on comments: `db_schemas.ps1:92` and `dev_servers.ps1:61` read the file that way, and `verify_servers.ps1:44` writes configs with `ConvertTo-Json`. These must strip comments before parsing or the dev servers and the database scripts break on a commented file.\n\nThe audit now includes a comment convention (description, unit, range, reload tag) and the list of tools to fix first.\n\n## Audit written 2026-10-01; waiting on the user\n\n`.claude/design/plans/worldserver_config_audit.md` (645 lines).\n\n- 97 production keys exist (14 process, 58 combat, 6 experience, 4 ground_items, 11 sky, 4 chat_log): 59 live, 25 live with care, 13 restart. Nothing reloads today.\n- 27 more balance values are hardcoded (4 high, 9 medium, 14 low). Four rules do not exist at all: hit and crit rolls, death penalty, loot and gold drops, hunger drain.\n- The loader is not safe to reload with: a parse error returns ALL defaults (`config.cpp:39-43`), wrong-typed values throw in most parsers, most keys have no range check, only `combat` warns on unknown keys.\n- The live file differs from the defaults in 8 values and omits 21 of 97 keys.\n- Comments: the server accepts them; PowerShell 5.1 `ConvertFrom-Json` and Python `json.load` both fail on them; four tool call sites need a tolerant reader.\n- Recommended first batch: the reload mechanism (candidate loader that refuses whole on any fault, key table, mtime poll, tick-boundary swap, comment convention and tolerant readers) plus 14 server-only live keys.\n- Ten open questions are in section 7.2.\n"
+}

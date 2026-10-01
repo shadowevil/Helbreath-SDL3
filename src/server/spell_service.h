@@ -1,5 +1,7 @@
 #pragma once
 
+#include "service_util.h"
+
 #include "shared/db/database.h"
 #include "shared/game/damage.h"
 #include "shared/game/spell.h"
@@ -378,9 +380,12 @@ namespace hb::server
 		// Did the loader find the 4.73b model seeded (does `aspects` hold the hidden `elemental` group)? False
 		// on any hb_world below 0112 - every spell then falls back to magic_pass_aspects().
 		[[nodiscard]] bool damage_model_seeded() const { return m_damage_model_seeded; }
-		// Every spell, read-only, for the damage-model self-tests: "Magic Protection reduces every damaging
-		// spell" is a claim over all of them, and a hand-picked sample cannot make it.
+		// Every spell, read-only, for the self-tests' claims over all of them. Walk it within one call: a content
+		// reload replaces the catalog, so no element reference may be kept across ticks (HB-0253).
 		[[nodiscard]] const std::unordered_map<int, spell_definition>& definitions() const { return m_spells; }
+
+		// What the last load dropped or repaired, and whether a read failed (HB-0253: a live reload is judged by it).
+		[[nodiscard]] const load_report& report() const { return m_report; }
 
 		// Closes a declared aspect set over its ancestors (legacy world 0112; spells.md 4.73b), depth-bounded since
 		// parent_id cannot forbid cycles. Shared with cache_service so both name the same element.
@@ -454,6 +459,7 @@ namespace hb::server
 		// Every outcome set, kept past load so a set that no spell owns - a field's payload set - stays
 		// reachable; a spell instead copies the set it names into its own `outcomes`.
 		std::unordered_map<int, std::vector<spell_outcome_def>> m_outcome_sets; // by spell_outcome_sets.id
+		load_report m_report;
 	};
 
 } // namespace hb::server

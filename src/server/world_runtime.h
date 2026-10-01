@@ -2,6 +2,7 @@
 
 #include "chat_log.h"
 #include "combat_config.h"
+#include "content_reload.h"
 #include "creature_activity.h"
 #include "leveling.h"
 #include "npc.h"
@@ -120,6 +121,13 @@ namespace hb::server
 		void set_sim_report_interval(double seconds)
 		{
 			m_sim_report_interval_seconds = seconds;
+		}
+
+		// The fingerprint each catalog was loaded at (app.cpp hashes before it loads). A group left unset is
+		// reloaded by the first cache check (HB-0253).
+		void set_content_fingerprints(const content_fingerprints& loaded_at)
+		{
+			m_content_fingerprints = loaded_at;
 		}
 
 #ifdef DEF_CLAUDE_TESTING
@@ -1167,7 +1175,27 @@ namespace hb::server
 		[[nodiscard]] int pick_spawn_creature(const creature_spawn_def& spawn);
 		// Sets the template-derived fields on a fresh npc, entity faction and keeper flag included, shared by the
 		// fresh roll and the persisted resume so the two cannot drift (a missed faction mirror was a bug).
-		void init_npc_from_template(npc& instance, const creature_template& tmpl, const creature_spawn_def& spawn);
+		static void init_npc_from_template(npc& instance, const creature_template& tmpl,
+		                                   const creature_spawn_def& spawn);
+		// Every field an instance copies from its template, the one list spawn, resume and a live reload share. A
+		// summon keeps its summoner's faction.
+		static void apply_creature_template(npc& instance, const creature_template& tmpl);
+		// What a content reload did to one live creature (HB-0253).
+		struct creature_refresh
+		{
+			// A field entity_appeared carries moved (display, swing speed, faction, keeper flag): observers must be
+			// shown the creature again.
+			bool reannounce = false;
+			// Its rolled maximum left the template's new range, so the pool was clamped.
+			bool vitals_clamped = false;
+		};
+		// A live creature takes its template's new values: everything apply_creature_template copies, and the
+		// rolled max HP / MP / defense pulled into the new ranges with the current pools kept, clamped to the maximum.
+		static creature_refresh refresh_creature(npc& instance, const creature_template& tmpl);
+		// A held item takes its definition's new maximum durability: the current value is kept, clamped; an item
+		// that was indestructible starts full. True when the wire copy changed.
+		[[nodiscard]] static bool refresh_item_durability(hb::shared::net::inventory_item& item,
+		                                                  int max_durability);
 		// Rolls one creature instance from a spawn + template at (x, y): rolled-once stats via the shared rng,
 		// a fresh guid, standing and facing south. Does NOT persist or enlist it.
 		[[nodiscard]] npc roll_creature(const creature_spawn_def& spawn, const creature_template& tmpl, int x,
@@ -1818,6 +1846,13 @@ namespace hb::server
 		[[nodiscard]] static bool self_test_creature_swing_rest();
 		// HB-0249: the one save gate, the map cycle's order and skip, a step's cost, the writer's cap and shutdown.
 		[[nodiscard]] static bool self_test_creature_save_cycle();
+		// HB-0253, pure: a live creature takes a changed template and keeps its HP clamped; a held item takes a
+		// changed maximum durability.
+		[[nodiscard]] static bool self_test_content_refresh();
+		// HB-0253, against the self-test's own hb_verify_ world schema (skipped on any other): a changed item,
+		// spell, creature and shop row reaches its catalog before anything is pushed; a refused reload swaps and
+		// pushes nothing; an unchanged check swaps nothing.
+		[[nodiscard]] static bool self_test_content_reload(hb::shared::db::database& world);
 		// A live, persisted creature on a map tile, its row as a boot read leaves it; the two tests above build with it.
 		[[nodiscard]] static npc self_test_creature(std::uint32_t guid, std::int64_t map_id, int x, int y);
 #endif
@@ -2223,8 +2258,35 @@ namespace hb::server
 		// THE ONE WAY THE WORLD CACHE IS REFRESHED (db_off_tick P5): rebuilt on the cache reader, each changed resource
 		// pushed to every client. One sweep in flight, a call meanwhile runs one more; `reason` names it in the log.
 		void refresh_cache(std::string_view reason);
-		// The sweep's completion, on the tick: swaps the set in and pushes what changed.
-		void apply_cache_sweep(hb::shared::net::cache_service::rebuilt_set rebuilt, const std::string& reason);
+		// The sweep's completion, on the tick: reloads the server's own catalogs first, then swaps the cache set in
+		// and pushes what changed (HB-0253). A refused catalog keeps its cache resources back.
+		void apply_cache_sweep(hb::shared::net::cache_service::rebuilt_set rebuilt, content_build content,
+		                       const std::string& reason);
+		// Sends one changed cache resource to every connected client.
+		void push_cache_update(const hb::shared::net::cache_update& update);
+
+		// --- live state that holds copies of a catalog, refreshed right after its swap (HB-0253) ---
+		void on_content_reloaded(content_group group);
+		// Every live creature takes its template's new values; one whose template row is gone keeps its copy.
+		void refresh_live_creatures();
+		// Observers that know one of these creatures are shown it again, so they hold what entity_appeared now carries.
+		void reannounce_creatures(const std::unordered_set<std::uint32_t>& object_ids);
+		// Ground items re-resolve the display id and name they hold for the log.
+		void refresh_ground_items();
+		// Held items take their definitions' new maximum durability; a changed bag is re-sent, and worn gear is
+		// re-announced to observers (its look and slot are definitional).
+		void refresh_inventories();
+		// A spell the catalog no longer holds leaves every entered character's book in memory (its row stays).
+		void prune_known_spells();
+		// Which open NPC windows a reload made stale; `conversations` is every open interaction, shops included.
+		struct stale_npc_windows
+		{
+			bool item_shops = false;
+			bool spell_shops = false;
+			bool conversations = false;
+		};
+		// Ends the interactions whose window shows a catalog that was just replaced, so each reopens on the new rows.
+		void close_npc_windows(const stale_npc_windows& stale);
 
 		// --- injected services (owned by app.cpp; outlive this runtime) ---
 		hb::shared::net::cache_service m_cache; // world-enter cache authority (loc_item/effect/map/creature)
@@ -2287,6 +2349,10 @@ namespace hb::server
 		double m_last_cache_sweep_seconds = 0.0; // monotonic time of the last periodic cache sweep
 		double m_last_clock_push_seconds = 0.0;  // monotonic time of the last world_clock broadcast
 		bool m_cache_sweep_in_flight = false;    // a sweep job is queued on the cache reader
+		// The hb_world fingerprint each serving catalog was loaded at; the check reloads a group whose rows moved.
+		content_fingerprints m_content_fingerprints{};
+		// Template ids already logged as gone while creatures of theirs live on: one line each, not one a check.
+		std::unordered_set<int> m_orphaned_creature_ids;
 		// A refresh asked for while a sweep was in flight, by this reason; it runs once that sweep lands.
 		std::optional<std::string> m_cache_sweep_follow_up;
 		// What the last tick spent per phase before servicing clients, in seconds, for the hitch warning in

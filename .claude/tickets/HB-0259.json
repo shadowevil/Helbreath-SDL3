@@ -2,7 +2,7 @@
   "id": "HB-0259",
   "summary": "Sky checkpoint is 80 single UPDATEs every 30 s; make it one run or write only what changed",
   "status": "open",
-  "severity": "low",
+  "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
   "tags": [
@@ -12,11 +12,11 @@
   ],
   "author": "server",
   "created": "2026-10-01T06:24:43Z",
-  "updated": "2026-10-01T06:24:43Z",
+  "updated": "2026-10-01T13:25:55Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "Seen by the server agent, 2026-10-01.\n\n`sky_service::checkpoint_unit` writes one plain UPDATE per map every 30 s: 80 statements a batch, 20-35 ms executed in Debug on the dev pair, all day, with or without players. The rows always exist. It could be one shaped multi-row run (one statement), as the creature saves now are; that adds a bulk shape and the unit is atomic, so a map deleted from `hb_world` must not turn the update into a refused insert (the reason it was left alone in wave 5b-2).\n\nAlso ask whether every map needs a row every 30 s, or only maps whose sky state changed.\n\n**Done when:** the checkpoint is measured before and after (Debug and Release), with wire commands per checkpoint, and the atomic and missing-map behaviour is covered by a self-test.\n"
+  "body": "Seen by the server agent, 2026-10-01.\n\n`sky_service::checkpoint_unit` writes one plain UPDATE per map every 30 s: 80 statements a batch, 20-35 ms executed in Debug on the dev pair, all day, with or without players. The rows always exist. It could be one shaped multi-row run (one statement), as the creature saves now are; that adds a bulk shape and the unit is atomic, so a map deleted from `hb_world` must not turn the update into a refused insert (the reason it was left alone in wave 5b-2).\n\nAlso ask whether every map needs a row every 30 s, or only maps whose sky state changed.\n\n**Done when:** the checkpoint is measured before and after (Debug and Release), with wire commands per checkpoint, and the atomic and missing-map behaviour is covered by a self-test.\n\n## User 2026-10-01\n\n\"Ideally each map should have its own weather pattern, so when moving between maps, it can feel different.\"\n\nThat is what is stored today: `sky_state` holds clouds, weather and their goals per map, and one `world_clock_state` row holds the shared time of day. So every map keeps its row. The fix is how they are written, not whether:\n\n1. Write the checkpoint as ONE multi-row statement (a shaped run, cached by shape since Schemata rc.15) instead of 80 single updates. The unit stays atomic so the clock and weather land together; a map deleted from `hb_world` must not turn it into a refused insert.\n2. Write only the maps whose values changed since their last checkpoint.\n3. PM proposal, needs the user: a map with no players does not need its weather stepped every tick. Freeze it when empty and advance it by the elapsed time when a player arrives, so it still looks different on return but costs nothing while nobody is there. Then an idle server writes only the clock.\n\nQueued behind HB-0253 (the server agent has the build slot).\n\n## User 2026-10-01: go on items 1 and 2\n\n\"Yes, both. The single multirow updates and only what changed.\"\n\nScope is items 1 and 2 only. Item 3 (freezing the weather on empty maps) was not answered, so weather keeps stepping on every map. Dispatch when HB-0253 releases the build slot.\n\n**Done when:** the checkpoint is one multi-row statement holding only the maps that changed plus the clock, still atomic; a map missing from `hb_world` cannot turn it into a refused insert; self-tests cover changed, unchanged and missing-map cases; statements and wire commands per checkpoint are measured before and after, Debug and Release.\n"
 }

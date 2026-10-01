@@ -16,18 +16,19 @@ namespace hb::server
 	{
 		m_shops.clear();
 		m_listings.clear();
+		m_report = load_report{};
 
 		// Gate on readability, not a migration number - count() returns -1 on any prepare failure (see decisions/server-data.md).
 		if (world.count("spell_shops", {}) < 0)
 		{
 			// No kind-5 offering can exist without the tables either, so nothing can reach an empty spell shop.
-			log::error("spell shops: hb_world spell_shops could not be read - the query would not prepare, so the "
+			m_report.severe("spell shops: hb_world spell_shops could not be read - the query would not prepare, so the "
 			           "table is absent or the connection refused it. No spell shop is loaded "
 			           "(.claude/design/plans/completed/magic-shop.md sect. 6)");
 			return true;
 		}
 
-		const hb::shared::db::row_set spell_shops_rows = world.select_rows("spell_shops", {"id", "internal_name"}, {});
+		const hb::shared::db::row_set spell_shops_rows = m_report.read(world, "spell_shops", {"id", "internal_name"}, {});
 		const named_columns spell_shops_columns(spell_shops_rows);
 		for (const hb::shared::db::row_set::row_view row : spell_shops_rows)
 		{
@@ -39,7 +40,7 @@ namespace hb::server
 
 		std::size_t listing_count = 0;
 		const hb::shared::db::row_set spell_shop_spells_rows =
-			world.select_rows("spell_shop_spells", {"id", "spell_shop_id", "spell_id", "sort_order"}, {});
+			m_report.read(world, "spell_shop_spells", {"id", "spell_shop_id", "spell_id", "sort_order"}, {});
 		const named_columns spell_shop_spells_columns(spell_shop_spells_rows);
 		for (const hb::shared::db::row_set::row_view row : spell_shop_spells_rows)
 		{
@@ -50,7 +51,7 @@ namespace hb::server
 			listing.sort_order = static_cast<int>(spell_shop_spells_columns.integer(row, "sort_order"));
 			if (!m_shops.contains(listing.spell_shop_id))
 			{
-				log::warning("spell shops: listing {} references unknown spell shop {} (skipped)", listing.id,
+				m_report.fault("spell shops: listing {} references unknown spell shop {} (skipped)", listing.id,
 				             listing.spell_shop_id);
 				continue;
 			}
@@ -58,7 +59,7 @@ namespace hb::server
 			{
 				// a listing naming a spell the catalog does not hold could be shown by nobody and learned by
 				// nobody - drop it loudly so the authoring hole is visible at boot, not as a silently short list
-				log::warning("spell shops: listing {} of spell shop {} references unknown spell {} (skipped)",
+				m_report.fault("spell shops: listing {} of spell shop {} references unknown spell {} (skipped)",
 				             listing.id, listing.spell_shop_id, listing.spell_id);
 				continue;
 			}
@@ -73,7 +74,7 @@ namespace hb::server
 			{
 				// spell_shop_open carries at most this many rows, so the tail would be listed here and never
 				// shown - say so at boot rather than let the list end short without a word
-				log::warning("spell shops: spell shop {} lists {} spell(s) but spell_shop_open carries at most {} - "
+				m_report.fault("spell shops: spell shop {} lists {} spell(s) but spell_shop_open carries at most {} - "
 				             "the rows past it are never sent", shop_id, listings.size(),
 				             hb::shared::net::max_spell_shop_rows);
 			}

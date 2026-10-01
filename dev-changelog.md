@@ -29,6 +29,8 @@
 - The arrival grace log line says whether the grace had expired before the input that cleared it, and by how long.
 - A blow that lands on a player is logged (`damage: player ...`, debug); a creature's hit used to leave no line (HB-0255).
 - `npc::attack_delay_ms` comment said "minimum time between strikes"; it is the longest rest (HB-0258).
+- HB-0253: an `hb_world` content edit reached clients within 60 s while the world server computed with its boot copy until restart; the server now reloads first and pushes after.
+- `creature_service::load` did not clear its multi-spawn member pools, so a second load would have appended to them.
 
 **Added**
 - `creature_activity` (`src/server/creature_activity.*`): awake, corpse and summon id lists, a per-map roster and awake-since-last-save set keyed by integer map id, and the save cycle scheduler.
@@ -45,6 +47,10 @@
 - `map_service::load` recomputes each active map's content hash and refuses the boot on a mismatch with its header (HB-0240).
 - `world: sim report` names how many maps hold awake creatures and the busiest map's id and awake count; `map service` logs the number of maps whose content hash verified; each creature sleep save logs the creature ids it wrote, capped at 16 (debug).
 - `world_runtime::creature_swing_rest_seconds` (static, no change in result) and `self_test_creature_swing_rest`: the slime range of 1.4 to 2.1 s, every variance roll, the 0.6 s floor and the slowing-status stretch.
+- `content_reload`: per-catalog fingerprints over the `hb_world` tables each service reads, a reader-side build of fresh catalogs for the groups that moved (items, creatures, spells with statuses, dialogue, shops, spell shops), and a tick-side apply that swaps, refreshes live copies, then swaps and pushes the cache.
+- `load_report` on every catalog service: a reload carrying a new dropped, skipped or clamped row, or a failed read, is refused with one ERROR line and its cache resources withheld; both sides keep the old data until the next check.
+- Live-copy refresh after a swap: creature template fields with rolled pools clamped, re-announce of creatures whose visible fields changed, ground item display id and name, held item maximum durability, worn gear re-broadcast, known-spell pruning, and closing of open shop, spell shop and dialogue windows.
+- Self-tests `self_test_content_refresh` and `self_test_content_reload` (28 checks) and a `content: <trigger> check` log line per sweep.
 
 **Changed**
 - Activation radius is `aoi_radius_tiles` x 150% = 30 tiles (was `aoi_radius_tiles + 4`).
@@ -65,6 +71,8 @@
 - Ten types moved out of shared `.cpp` files into their headers; the pathfinding and map-file ones gained `path_` and `map_` prefixes.
 - `protocol.cpp`'s two anonymous namespaces are one, every remaining shared anonymous namespace carries a one-line reason, and the logger's five file-local helpers are private static members of `hb::log`.
 - `long` / `std::lround` replaced by `std::int64_t` / `std::llround` in the `world_enter_response` clamps; six comments cut to two lines.
+- The cache sweep's reader job builds client blobs first and server catalogs after; the idle check runs 20 more statements a minute on the reader (Release about +3 to +6 ms, Debug about +17 ms) and costs the tick nothing more.
+- The cache sweep and reload members moved from `world_runtime.cpp` to `world_runtime_content.cpp` (MSVC C1128 section limit in Debug).
 
 **Removed**
 - The per-tick `nearest_player` dormancy scan over every creature.
@@ -97,6 +105,7 @@
 
 **Added**
 - `.claude/design/plans/database_reliance_survey.md`: what game data and tunables still live outside the database, with a move / stay recommendation per item (HB-0247).
+- `.claude/design/plans/worldserver_config_audit.md`: the 97 existing config keys, 27 hardcoded balance values, their hot-reload class, the loader's hazards and a comment convention (HB-0262).
 
 **Changed**
 - Coding standards: a constant used by one function lives inside that function (`formatting-and-naming.md`, user ruling 2026-09-30).
@@ -107,4 +116,4 @@
 - `.claude/agents/test.md` lists the three test-kit facts that are by design (30 HP start, no summon spell, buy-back rows kept); `server-data.md` opens with the current MySQL state and marks its SQLite text as history (HB-0254).
 - `deploy_assets.ps1` says a changed `.hba` cannot be replaced while a running client has it mounted, instead of a bare robocopy failure; `environment.md`, `assets.md` and `external/readme.md` describe the held-open archives and the 34-line LNK4099 noise (HB-0242).
 
-Summary: Creature simulation moved to an awake list with a settle-and-grace sleep rule, creature saves to a 300 s per-map cycle, arriving players get a 10 s server-side grace, Schemata rc.15 was vendored and adopted (missing-migration refusal, bulk statements cached by shape), and dead shared registries and constants were retired. (2026-10-01)
+Summary: Creature simulation moved to an awake list with a settle-and-grace sleep rule, creature saves to a 300 s per-map cycle, arriving players get a 10 s server-side grace, world content now reloads on the server before it is pushed to clients, Schemata rc.15 and hba-lib d323be6 were vendored, and the coding-standards stragglers were swept. (2026-10-01)

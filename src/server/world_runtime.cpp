@@ -11031,10 +11031,15 @@ namespace hb::server
 	void world_runtime::init_npc_from_template(npc& instance, const creature_template& tmpl,
 	                                           const creature_spawn_def& spawn)
 	{
+		instance.spawn_id = spawn.id;
+		apply_creature_template(instance, tmpl);
+	}
+
+	void world_runtime::apply_creature_template(npc& instance, const creature_template& tmpl)
+	{
 		namespace game = hb::shared::game;
 		instance.internal_name = tmpl.internal_name;
 		instance.creature_id = tmpl.id;
-		instance.spawn_id = spawn.id;
 		instance.wander_radius = tmpl.wander_distance;
 		instance.aggro_radius = tmpl.sight_range;
 		instance.attack_radius = tmpl.attack_range;
@@ -11046,7 +11051,10 @@ namespace hb::server
 		// The team and keeper flag live on the shared entity; set here, in the path spawn and resume share,
 		// since a missed mirror in resume once streamed every creature as a traveler.
 		instance.entity.set_display_id(tmpl.display_id);
-		instance.entity.set_faction(static_cast<game::faction>(tmpl.faction));
+		if (!instance.is_summon())
+		{
+			instance.entity.set_faction(static_cast<game::faction>(tmpl.faction)); // a summon fights for its summoner
+		}
 		instance.entity.set_invulnerable(tmpl.invulnerable);
 		// Per-tile cadence is 1999's ATime (move_delay_ms): slide for the walk animation, rest the remainder.
 		instance.step_interval =
@@ -12167,78 +12175,6 @@ namespace hb::server
 			{
 				send_player_vitals(session);
 			}
-		}
-	}
-
-	void world_runtime::refresh_cache(std::string_view reason)
-	{
-		if (m_cache_sweep_in_flight)
-		{
-			m_cache_sweep_follow_up = std::string(reason); // at most one waits: a stalled reader gathers no pile
-			return;
-		}
-		// The owned set is read and hashed on the reader thread, never the tick (db_off_tick 1.4) or the writer
-		// (sect. 7): hb_world is read-only after boot. The job copies values; the completion runs on the tick (R5).
-		m_cache_sweep_in_flight = true;
-		m_cache_reader.enqueue(read_job{
-			std::string(job_cache_recheck),
-			[this, owned = m_cache.owned(), locales = m_cache.locales(),
-			 trigger = std::string(reason)](hb::shared::db::connection& connection) -> persistence_completion
-			{
-				using hb::shared::net::cache_service;
-				cache_service::rebuilt_set rebuilt; // untrusted until a rebuild returns
-				try
-				{
-					rebuilt = cache_service::rebuild_all(connection.view(hb::shared::db::schema_kind::world), owned,
-					                                     locales);
-				}
-				catch (const std::exception& failure)
-				{
-					log::error("cache: {} sweep failed on the reader: {}", trigger, failure.what());
-				}
-				return [this, rebuilt = std::move(rebuilt), trigger]() mutable
-				{ apply_cache_sweep(std::move(rebuilt), trigger); };
-			}});
-	}
-
-	void world_runtime::apply_cache_sweep(hb::shared::net::cache_service::rebuilt_set rebuilt,
-	                                      const std::string& reason)
-	{
-		m_cache_sweep_in_flight = false;
-		if (!rebuilt.trusted)
-		{
-			log::warning("cache: {} sweep dropped - a catalog read failed on the reader (logged above); nothing "
-			             "swapped or pushed",
-			             reason);
-		}
-		else
-		{
-			const std::size_t rebuilt_count = rebuilt.resources.size();
-			const std::size_t statements = rebuilt.statements;
-			const std::size_t localization_rows = rebuilt.localization_rows;
-			const double read_milliseconds = rebuilt.read_seconds * units::milliseconds_per_second;
-			const std::vector<hb::shared::net::cache_update> updates =
-				m_cache.apply_rebuild_all(std::move(rebuilt), std::string(hb::shared::net::cache_default_locale));
-			// each changed resource goes to every connected client, which re-parses it like a cache_sync refresh
-			for (const hb::shared::net::cache_update& update : updates)
-			{
-				const hb::shared::net::message serialized = update.serialize();
-				for (client_session& client : m_clients)
-				{
-					client.conn.queue_message(serialized);
-				}
-				log::info("cache: pushed resource {} (hash {:016x}) to {} client(s)", update.resource,
-				          update.server_hash, m_clients.size());
-			}
-			log::info("cache: {} sweep - {} resource(s) rebuilt on the reader in {:.1f} ms ({} statement(s), {} "
-			          "localization row(s)), {} changed",
-			          reason, rebuilt_count, read_milliseconds, statements, localization_rows, updates.size());
-		}
-		if (m_cache_sweep_follow_up.has_value())
-		{
-			const std::string follow_up = std::move(*m_cache_sweep_follow_up);
-			m_cache_sweep_follow_up.reset();
-			refresh_cache(follow_up);
 		}
 	}
 

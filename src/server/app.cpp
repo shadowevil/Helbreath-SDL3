@@ -150,7 +150,7 @@ namespace hb::server
 #ifdef DEF_CLAUDE_TESTING
 		// In-process self-test of spawn validation and reservation (no networking or seeded characters); the
 		// preload's read runs against a scripted store here, and against MySQL in the handoff integration test.
-		bool run_self_test(const map_service& maps, const spell_service& spells,
+		bool run_self_test(const map_service& maps, const spell_service& spells, hb::shared::db::database& world,
 		                   hb::shared::db::connection& database_connection)
 		{
 			hb::shared::util::self_test_checks check;
@@ -350,6 +350,11 @@ namespace hb::server
 			check(world_runtime::self_test_creature_swing_rest(), "creature swing rest: delay less variance, floored, scaled");
 			check(world_runtime::self_test_creature_save_cycle(),
 			      "creature save cycle: one gate, map order, skip, the writer's cap and shutdown");
+			// HB-0253: the server reloads a changed catalog before any client is sent the new blob.
+			check(world_runtime::self_test_content_refresh(),
+			      "content reload: a live creature and a held item take the new definition, pools clamped");
+			check(world_runtime::self_test_content_reload(world),
+			      "content reload: swap before push, a refused reload keeps both sides, an unchanged check is idle");
 			check(world_runtime::self_test_async_preload(),
 			      "async preload: ordered read, ownership, nothing partial, the claim carries the character");
 
@@ -459,6 +464,15 @@ namespace hb::server
 			return 1;
 		}
 
+		// Each catalog's rows hashed BEFORE it is loaded (HB-0253): the cache check reloads a catalog whose hash
+		// has moved since, so an edit landing between the two is picked up by the first check, never missed.
+		content_fingerprints loaded_at{};
+		std::size_t fingerprint_statements = 0;
+		for (const content_group group : all_content_groups)
+		{
+			loaded_at[content_group_index(group)] = content_reload::fingerprint(world, group, fingerprint_statements);
+		}
+
 		// Load the creature templates + their map spawns (the live population is built from these at boot).
 		creature_service creatures;
 		if (!creatures.load(world))
@@ -523,7 +537,7 @@ namespace hb::server
 #ifdef DEF_CLAUDE_TESTING
 		if (self_test)
 		{
-			return run_self_test(maps, spells, database_connection) ? 0 : 1;
+			return run_self_test(maps, spells, world, database_connection) ? 0 : 1;
 		}
 #endif
 		hb::shared::db::database& player = database_connection.view(hb::shared::db::schema_kind::player);
@@ -631,6 +645,7 @@ namespace hb::server
 		world_runtime runtime(world, maps, creatures, items, dialogue, shops, spells, spell_shops, sky, chat,
 		                      persistence, recheck_worker, combat, leveling, ground, interserver_port, game_port,
 		                      max_players, bind_address);
+		runtime.set_content_fingerprints(loaded_at);
 		// "sim_report_seconds": the sim report line's period; absent keeps the runtime's default.
 		if (const auto report = config.find("sim_report_seconds"); report != config.end() && report->is_number())
 		{

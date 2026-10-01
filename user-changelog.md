@@ -2,6 +2,7 @@
 
 **Fixed**
 - A creature you disturbed no longer freezes in place the moment you walk out of its range; it finishes what it was doing and settles about a minute later.
+- When game content such as an item, spell, creature or shop price is adjusted while the server is running, the game and what you are shown now change together instead of disagreeing until the next restart.
 
 **Added**
 - Summoned creatures now follow you when you travel to another map.

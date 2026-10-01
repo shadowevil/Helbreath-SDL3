@@ -1,5 +1,7 @@
 #pragma once
 
+#include "service_util.h"
+
 #include "shared/db/database.h"
 
 #include <cstdint>
@@ -90,10 +92,14 @@ namespace hb::server
 
 		[[nodiscard]] std::size_t template_count() const { return m_templates.size(); }
 
+		// What the last load dropped or repaired, and whether a read failed (HB-0253: a live reload is judged by it).
+		[[nodiscard]] const load_report& report() const { return m_report; }
+
 	private:
 		std::unordered_map<int, creature_template> m_templates; // by creatures.id
 		std::vector<creature_spawn_def> m_spawns;               // active spawns, map resolved to a name
 		std::unordered_map<int, std::vector<spawn_member>> m_members; // multi-spawn pools, by spawn id
+		load_report m_report;
 	};
 
 } // namespace hb::server

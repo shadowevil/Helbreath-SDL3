@@ -1,6 +1,8 @@
 #include "world_runtime.h"
 
+#include "shared/db/connection.h"
 #include "shared/game/dialogue.h"
+#include "shared/game/item.h"
 #include "shared/game/shop.h"
 #include "shared/game/spell.h"
 #include "shared/game/spell_magnitude.h"
@@ -4898,6 +4900,402 @@ namespace hb::server
 		check(after_shutdown.written == 0, "creature saves: a step after the shutdown save has nothing left to write");
 
 		worker.stop_and_drain();
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_content_refresh()
+	{
+		namespace game = hb::shared::game;
+		hb::shared::util::self_test_checks check;
+
+		constexpr int old_attack_delay_ms = 1000;
+		constexpr int new_attack_delay_ms = 1400;
+		constexpr int old_hp_min = 40;
+		constexpr int old_hp_max = 60;
+		constexpr int new_hp_min = 20;
+		constexpr int new_hp_max = 30;
+		constexpr int rolled_hp = 55;
+		constexpr int hurt_hp = 10;
+		constexpr int new_damage_min = 7;
+		constexpr int new_damage_max = 9;
+		constexpr int new_sight_range = 9;
+		constexpr std::uint16_t old_display_id = 12;
+		constexpr std::uint16_t new_display_id = 13;
+		constexpr std::int64_t summoner = 77;
+
+		creature_template tmpl;
+		tmpl.id = 1;
+		tmpl.internal_name = "self_test_creature";
+		tmpl.display_id = old_display_id;
+		tmpl.hp_min = old_hp_min;
+		tmpl.hp_max = old_hp_max;
+		tmpl.attack_delay_ms = old_attack_delay_ms;
+		tmpl.faction = static_cast<int>(game::faction::enemy);
+		creature_spawn_def spawn;
+		spawn.id = 1;
+		spawn.creature_id = tmpl.id;
+
+		const auto spawned = [&tmpl, &spawn](int current_hp)
+		{
+			npc instance;
+			init_npc_from_template(instance, tmpl, spawn);
+			instance.max_hp = rolled_hp;
+			instance.current_hp = current_hp;
+			return instance;
+		};
+		npc healthy = spawned(rolled_hp);
+		npc hurt = spawned(hurt_hp);
+		npc summon = spawned(rolled_hp);
+		summon.summoner_character_id = summoner;
+		summon.entity.set_faction(game::faction::aresden);
+
+		// 1. NOTHING MOVED: a refresh against the same template changes nothing and announces nothing.
+		const creature_refresh idle = refresh_creature(healthy, tmpl);
+		check(!idle.reannounce && !idle.vitals_clamped && healthy.max_hp == rolled_hp &&
+		          healthy.current_hp == rolled_hp && healthy.attack_delay_ms == old_attack_delay_ms,
+		      "content refresh: an unchanged template leaves a live creature exactly as it was");
+
+		// 2. THE TEMPLATE MOVED: slower swing, a lower HP range, new damage, a new sight range.
+		tmpl.attack_delay_ms = new_attack_delay_ms;
+		tmpl.hp_min = new_hp_min;
+		tmpl.hp_max = new_hp_max;
+		tmpl.damage_min = new_damage_min;
+		tmpl.damage_max = new_damage_max;
+		tmpl.sight_range = new_sight_range;
+		const creature_refresh moved = refresh_creature(healthy, tmpl);
+		check(healthy.attack_delay_ms == new_attack_delay_ms && healthy.damage_min == new_damage_min &&
+		          healthy.damage_max == new_damage_max && healthy.aggro_radius == new_sight_range,
+		      "content refresh: a live creature takes the changed attack delay, damage range and radii");
+		check(moved.vitals_clamped && healthy.max_hp == new_hp_max && healthy.current_hp == new_hp_max,
+		      "content refresh: its rolled maximum is pulled into the new range and its HP clamped to it");
+		check(moved.reannounce, "content refresh: a changed swing speed is on the wire, so observers are told again");
+		const creature_refresh hurt_moved = refresh_creature(hurt, tmpl);
+		check(hurt_moved.vitals_clamped && hurt.max_hp == new_hp_max && hurt.current_hp == hurt_hp,
+		      "content refresh: a creature already below the new maximum keeps the HP it has");
+
+		// 3. A RAISED RANGE lifts the maximum and never heals.
+		tmpl.hp_min = old_hp_max;
+		tmpl.hp_max = old_hp_max;
+		const creature_refresh raised = refresh_creature(hurt, tmpl);
+		check(raised.vitals_clamped && hurt.max_hp == old_hp_max && hurt.current_hp == hurt_hp,
+		      "content refresh: a raised HP range lifts the maximum and leaves the current HP alone");
+
+		// 4. LOOK AND TEAM: a new display id is announced; a summon keeps its summoner's faction.
+		tmpl.display_id = new_display_id;
+		tmpl.faction = static_cast<int>(game::faction::neutral);
+		const creature_refresh relooked = refresh_creature(summon, tmpl);
+		check(relooked.reannounce && summon.entity.display_id() == new_display_id &&
+		          summon.entity.get_faction() == game::faction::aresden,
+		      "content refresh: a summon takes the new look and keeps its summoner's faction");
+		static_cast<void>(refresh_creature(healthy, tmpl));
+		check(healthy.entity.get_faction() == game::faction::neutral,
+		      "content refresh: a spawned creature takes its template's new faction");
+
+		// 5. HELD ITEMS: the maximum durability follows the definition, the current value is kept and clamped.
+		constexpr std::uint16_t old_max_durability = 100;
+		constexpr std::uint16_t worn_to = 80;
+		constexpr int lowered_max = 60;
+		constexpr int raised_max = 150;
+		hb::shared::net::inventory_item sword;
+		sword.max_durability = old_max_durability;
+		sword.current_durability = worn_to;
+		check(!refresh_item_durability(sword, old_max_durability) && sword.current_durability == worn_to,
+		      "content refresh: an unchanged maximum durability changes nothing");
+		check(refresh_item_durability(sword, raised_max) && sword.max_durability == raised_max &&
+		          sword.current_durability == worn_to,
+		      "content refresh: a raised maximum durability keeps the current wear");
+		check(refresh_item_durability(sword, lowered_max) && sword.max_durability == lowered_max &&
+		          sword.current_durability == lowered_max,
+		      "content refresh: a lowered maximum durability clamps the current value to it");
+		hb::shared::net::inventory_item trinket; // 0/0: indestructible
+		check(refresh_item_durability(trinket, lowered_max) && trinket.current_durability == lowered_max,
+		      "content refresh: an item that becomes wearable starts whole, never broken");
+		check(refresh_item_durability(sword, 0) && sword.max_durability == 0 && sword.current_durability == 0,
+		      "content refresh: an item that becomes indestructible reads 0/0");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_content_reload(hb::shared::db::database& world)
+	{
+		using hb::shared::net::cache_resource;
+		using hb::shared::net::cache_service;
+		hb::shared::util::self_test_checks check;
+
+		// Rows are edited and put back, so this runs only on a verify run's throwaway schema, never a kept one.
+		if (!world.schema_name().starts_with(hb::shared::db::verify_prefix))
+		{
+			log::info("self-test skip: the content reload test edits hb_world rows, and '{}' is not a verify schema",
+			          world.schema_name());
+			return true;
+		}
+
+		constexpr std::int64_t damage_step = 7;
+		constexpr std::int64_t second_damage_step = 3;
+		constexpr std::int64_t mana_step = 5;
+		constexpr std::int64_t attack_delay_step = 250;
+		constexpr std::int64_t misplaced_defense = 5;
+		constexpr std::int64_t unknown_beat_mode = 9;
+
+		// The serving side as app.cpp builds it: fingerprint first, then load.
+		content_fingerprints fingerprints{};
+		std::size_t statements = 0;
+		for (const content_group group : all_content_groups)
+		{
+			fingerprints[content_group_index(group)] = content_reload::fingerprint(world, group, statements);
+		}
+		item_service items;
+		creature_service creatures;
+		spell_service spells;
+		dialogue_service dialogue;
+		shop_service shops;
+		spell_shop_service spell_shops;
+		const bool loaded = items.load(world) && creatures.load(world) && spells.load(world) &&
+		                    dialogue.load(world) && shops.load(world) && spell_shops.load(world, spells);
+		const std::array owned = {cache_resource::items, cache_resource::creatures, cache_resource::npc_dialogue,
+		                          cache_resource::spells, cache_resource::status_effects};
+		const std::array<std::string, 1> locales = {std::string(hb::shared::net::cache_default_locale)};
+		cache_service cache;
+		check(loaded && cache.load(world, owned, locales), "content reload: the serving catalogs and cache load");
+		serving_content serving{items, creatures, spells, dialogue, shops, spell_shops, fingerprints};
+
+		// The rows the test edits, read as they stand: a weapon, a spell that costs mana, a creature and a shop.
+		std::int64_t weapon_id = 0;
+		std::int64_t weapon_damage_max = 0;
+		const hb::shared::db::row_set item_rows = world.select_rows("items", {"id", "item_type", "damage_max"}, {});
+		for (const hb::shared::db::row_set::row_view row : item_rows)
+		{
+			if (row.int64(1) == static_cast<std::int64_t>(hb::shared::game::item_type::weapon) && row.int64(2) > 0)
+			{
+				weapon_id = row.int64(0);
+				weapon_damage_max = row.int64(2);
+				break;
+			}
+		}
+		std::int64_t spell_id = 0;
+		std::int64_t spell_mana_cost = 0;
+		for (const auto& [id, spell] : spells.definitions())
+		{
+			if (spell.mana_cost > 0 && (spell_id == 0 || id < spell_id))
+			{
+				spell_id = id;
+				spell_mana_cost = spell.mana_cost;
+			}
+		}
+		std::int64_t creature_id = 0;
+		std::int64_t creature_attack_delay = 0;
+		std::int64_t creature_hp_min = 0;
+		std::int64_t creature_hp_max = 0;
+		const hb::shared::db::row_set creature_rows =
+			world.select_rows("creatures", {"id", "attack_delay_ms", "hp_min", "hp_max"}, {});
+		for (const hb::shared::db::row_set::row_view row : creature_rows)
+		{
+			if (row.int64(3) > 1)
+			{
+				creature_id = row.int64(0);
+				creature_attack_delay = row.int64(1);
+				creature_hp_min = row.int64(2);
+				creature_hp_max = row.int64(3);
+				break;
+			}
+		}
+		std::int64_t shop_id = 0;
+		std::int64_t shop_can_repair = 0;
+		const hb::shared::db::row_set shop_rows = world.select_rows("shops", {"id", "can_repair"}, {});
+		if (!shop_rows.empty())
+		{
+			shop_id = shop_rows[0].int64(0);
+			shop_can_repair = shop_rows[0].int64(1);
+		}
+		std::int64_t outcome_id = 0;
+		std::int64_t outcome_beat_mode = 0;
+		const hb::shared::db::row_set outcome_rows = world.select_rows("spell_outcomes", {"id", "emits_beats"}, {});
+		if (!outcome_rows.empty())
+		{
+			outcome_id = outcome_rows[0].int64(0);
+			outcome_beat_mode = outcome_rows[0].int64(1);
+		}
+		check(weapon_id != 0 && spell_id != 0 && creature_id != 0 && shop_id != 0 && outcome_id != 0,
+		      "content reload: the verify world holds a weapon, a mana spell, a creature, a shop and an outcome to edit");
+		if (!check.ok())
+		{
+			return false;
+		}
+
+		// One check as the runtime runs it: the reader's two builds, then the tick's apply. Every swap and push is
+		// recorded in order, and `at_push` reads the serving catalog at the moment a blob goes out.
+		std::vector<std::string> events;
+		std::function<void()> at_swap;
+		std::function<bool()> at_push;
+		bool every_push_saw_the_new_rows = true;
+		sweep_hooks hooks;
+		hooks.swapped = [&events, &at_swap](content_group group)
+		{
+			events.push_back(std::format("swap {}", content_group_name(group)));
+			if (at_swap)
+			{
+				at_swap();
+			}
+		};
+		hooks.push = [&events, &at_push, &every_push_saw_the_new_rows](const hb::shared::net::cache_update& update)
+		{
+			events.push_back(std::format("push {}", update.resource));
+			if (at_push && !at_push())
+			{
+				every_push_saw_the_new_rows = false;
+			}
+		};
+		const auto run_check = [&]()
+		{
+			events.clear();
+			cache_service::rebuilt_set rebuilt = cache_service::rebuild_all(world, owned, locales);
+			content_build built = content_reload::build(world, fingerprints);
+			return content_reload::apply(std::move(built), std::move(rebuilt), serving, cache, locales.front(), hooks);
+		};
+		const auto event_at = [&events](std::string_view name)
+		{ return std::find(events.begin(), events.end(), name) - events.begin(); };
+		const auto absent = [&events, &event_at](std::string_view name)
+		{ return event_at(name) == static_cast<std::ptrdiff_t>(events.size()); };
+		const std::string push_items = std::format("push {}", static_cast<std::uint16_t>(cache_resource::items));
+		const std::string push_spells = std::format("push {}", static_cast<std::uint16_t>(cache_resource::spells));
+		const auto set_row = [&world](const std::string& table, std::int64_t id, hb::shared::db::fields values)
+		{ return world.update(table, values, {{"id", id}}) == 1; };
+
+		// 1. NOTHING CHANGED: nothing is loaded, swapped or pushed.
+		const sweep_result idle = run_check();
+		check(!idle.dropped && idle.reloaded == 0 && idle.refused == 0 && idle.pushed == 0 && events.empty(),
+		      "content reload: an unchanged check swaps nothing and pushes nothing");
+
+		// 2. AN ITEM'S DAMAGE: the catalog holds it before the items blob goes out.
+		const std::int64_t new_damage_max = weapon_damage_max + damage_step;
+		const bool item_edited = set_row("items", weapon_id, {{"damage_max", new_damage_max}});
+		at_push = [&items, weapon_id, new_damage_max]()
+		{
+			const item_definition* def = items.definition_of(static_cast<int>(weapon_id));
+			return def != nullptr && def->damage_max == new_damage_max;
+		};
+		const sweep_result item_sweep = run_check();
+		check(item_edited && item_sweep.reloaded == 1 && item_sweep.pushed == 1 && events.size() == 2 &&
+		          events[0] == "swap items" && events[1] == push_items && every_push_saw_the_new_rows,
+		      "content reload: a changed item row reaches the item catalog, and only then is the items blob pushed");
+
+		// 3. A SPELL'S MANA COST: the same order, and the spell shops are re-listed against the new catalog.
+		const std::int64_t new_mana_cost = spell_mana_cost + mana_step;
+		const bool spell_edited = set_row("spells", spell_id, {{"mana_cost", new_mana_cost}});
+		at_push = [&spells, spell_id, new_mana_cost]()
+		{
+			const spell_definition* def = spells.definition_of(static_cast<int>(spell_id));
+			return def != nullptr && def->mana_cost == new_mana_cost;
+		};
+		const sweep_result spell_sweep = run_check();
+		check(spell_edited && spell_sweep.reloaded == 2 && !absent("swap spells") && !absent("swap spell shops") &&
+		          !absent(push_spells) && event_at("swap spells") < event_at(push_spells) &&
+		          event_at("swap spell shops") < event_at(push_spells) && every_push_saw_the_new_rows,
+		      "content reload: a changed spell row reaches the spell catalog before the spells blob is pushed");
+
+		// 4. A CREATURE'S ATTACK DELAY AND HP RANGE: a live creature takes them in the swap itself.
+		const creature_template* serving_template = creatures.template_of(static_cast<int>(creature_id));
+		npc live;
+		creature_spawn_def spawn;
+		if (serving_template != nullptr)
+		{
+			init_npc_from_template(live, *serving_template, spawn);
+		}
+		live.max_hp = static_cast<int>(creature_hp_max);
+		live.current_hp = static_cast<int>(creature_hp_max);
+		const std::int64_t new_attack_delay = creature_attack_delay + attack_delay_step;
+		const std::int64_t lowered_hp = std::max<std::int64_t>(1, creature_hp_max / 2);
+		const bool creature_edited =
+			set_row("creatures", creature_id,
+			        {{"attack_delay_ms", new_attack_delay}, {"hp_min", lowered_hp}, {"hp_max", lowered_hp}});
+		at_push = nullptr;
+		at_swap = [&creatures, &live, creature_id]()
+		{
+			if (const creature_template* fresh = creatures.template_of(static_cast<int>(creature_id)))
+			{
+				static_cast<void>(refresh_creature(live, *fresh));
+			}
+		};
+		const sweep_result creature_sweep = run_check();
+		at_swap = nullptr;
+		check(creature_edited && creature_sweep.reloaded == 1 && !absent("swap creatures") &&
+		          live.attack_delay_ms == new_attack_delay && live.max_hp == lowered_hp &&
+		          live.current_hp == lowered_hp,
+		      "content reload: a changed creature row reaches the catalog and a live creature takes the new attack "
+		      "delay with its HP clamped to the new maximum");
+
+		// 5. A SHOP: not a cache resource, reloaded on the same check, nothing to push.
+		const std::int64_t new_can_repair = shop_can_repair != 0 ? 0 : 1;
+		const bool shop_edited = set_row("shops", shop_id, {{"can_repair", new_can_repair}});
+		const sweep_result shop_sweep = run_check();
+		const shop_definition* shop = shops.shop_of(static_cast<int>(shop_id));
+		check(shop_edited && shop_sweep.reloaded == 1 && shop_sweep.pushed == 0 && events.size() == 1 &&
+		          events[0] == "swap shops" && shop != nullptr && shop->can_repair == (new_can_repair != 0),
+		      "content reload: a changed shop row reaches the shop catalog on the same check, with nothing pushed");
+
+		// 6. A ROW THE CATALOG REFUSES (defense on a weapon), with a damage edit riding along: neither side moves.
+		const std::int64_t refused_damage_max = new_damage_max + second_damage_step;
+		const bool fault_edited =
+			set_row("items", weapon_id, {{"damage_max", refused_damage_max}, {"defense", misplaced_defense}});
+		const std::optional<std::uint64_t> items_fingerprint_before = fingerprints[content_group_index(content_group::items)];
+		const sweep_result refused = run_check();
+		const item_definition* kept = items.definition_of(static_cast<int>(weapon_id));
+		check(fault_edited && refused.refused == 1 && refused.reloaded == 0 && refused.pushed == 0 &&
+		          refused.withheld == 1 && events.empty() && kept != nullptr && kept->damage_max == new_damage_max &&
+		          fingerprints[content_group_index(content_group::items)] == items_fingerprint_before,
+		      "content reload: a refused reload swaps nothing, pushes nothing and keeps the old rows on both sides");
+		const sweep_result refused_again = run_check();
+		check(refused_again.refused == 1 && refused_again.pushed == 0 && events.empty(),
+		      "content reload: the next check tries the refused catalog again, and refuses it again");
+
+		// 7. THE FAULT FIXED: the held-back edit now reaches the server, then the clients.
+		const bool fault_fixed = set_row("items", weapon_id, {{"defense", std::int64_t{0}}});
+		at_push = [&items, weapon_id, refused_damage_max]()
+		{
+			const item_definition* def = items.definition_of(static_cast<int>(weapon_id));
+			return def != nullptr && def->damage_max == refused_damage_max;
+		};
+		const sweep_result fixed = run_check();
+		check(fault_fixed && fixed.reloaded == 1 && fixed.refused == 0 && fixed.pushed == 1 && events.size() == 2 &&
+		          events[0] == "swap items" && events[1] == push_items && every_push_saw_the_new_rows,
+		      "content reload: once the row is fixed the catalog reloads and the withheld blob is pushed after it");
+
+		// 8. A REFUSED SPELL CATALOG keeps back both of its blobs, and the spell shops (whose own rows stand) wait
+		// for it without a refusal of their own.
+		const std::int64_t refused_mana_cost = new_mana_cost + mana_step;
+		const bool spell_fault_edited = set_row("spells", spell_id, {{"mana_cost", refused_mana_cost}}) &&
+		                                set_row("spell_outcomes", outcome_id, {{"emits_beats", unknown_beat_mode}});
+		const sweep_result spell_refused = run_check();
+		const spell_definition* kept_spell = spells.definition_of(static_cast<int>(spell_id));
+		check(spell_fault_edited && spell_refused.refused == 1 && spell_refused.reloaded == 0 &&
+		          spell_refused.pushed == 0 && spell_refused.withheld == 2 && events.empty() &&
+		          spell_refused.verdicts[content_group_index(content_group::spell_shops)] == reload_verdict::unchanged &&
+		          kept_spell != nullptr && kept_spell->mana_cost == new_mana_cost,
+		      "content reload: a refused spell catalog keeps the old cost, withholds the spell and status blobs, and "
+		      "leaves the spell shops alone");
+		const bool spell_fault_fixed = set_row("spell_outcomes", outcome_id, {{"emits_beats", outcome_beat_mode}});
+		at_push = [&spells, spell_id, refused_mana_cost]()
+		{
+			const spell_definition* def = spells.definition_of(static_cast<int>(spell_id));
+			return def != nullptr && def->mana_cost == refused_mana_cost;
+		};
+		const sweep_result spell_fixed = run_check();
+		check(spell_fault_fixed && spell_fixed.reloaded == 2 && spell_fixed.refused == 0 && !absent(push_spells) &&
+		          event_at("swap spells") < event_at(push_spells) && every_push_saw_the_new_rows,
+		      "content reload: once the outcome is fixed the spell catalog reloads, then the spells blob is pushed");
+
+		// The verify schema is left as it was found.
+		at_push = nullptr;
+		const bool restored =
+			set_row("items", weapon_id, {{"damage_max", weapon_damage_max}}) &&
+			set_row("spells", spell_id, {{"mana_cost", spell_mana_cost}}) &&
+			set_row("creatures", creature_id,
+			        {{"attack_delay_ms", creature_attack_delay}, {"hp_min", creature_hp_min}, {"hp_max", creature_hp_max}}) &&
+			set_row("shops", shop_id, {{"can_repair", shop_can_repair}});
+		const sweep_result back = run_check();
+		const item_definition* restored_item = items.definition_of(static_cast<int>(weapon_id));
+		check(restored && back.refused == 0 && restored_item != nullptr &&
+		          restored_item->damage_max == weapon_damage_max,
+		      "content reload: the edited rows are put back, and the catalogs follow them back");
 		return check.ok();
 	}
 #endif

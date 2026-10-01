@@ -1,5 +1,7 @@
 #pragma once
 
+#include "service_util.h"
+
 #include "shared/db/database.h"
 
 #include <string>
@@ -47,9 +49,13 @@ namespace hb::server
 		// whether this shop lists this spell (false for an unknown shop or spell)
 		[[nodiscard]] bool sells(int spell_shop_id, int spell_id) const;
 
+		// What the last load dropped or repaired, and whether a read failed (HB-0253: a live reload is judged by it).
+		[[nodiscard]] const load_report& report() const { return m_report; }
+
 	private:
 		std::unordered_map<int, spell_shop_definition> m_shops;                // by spell shop id
 		std::unordered_map<int, std::vector<spell_shop_listing>> m_listings;  // by spell_shop_id, by sort_order
+		load_report m_report;
 	};
 
 } // namespace hb::server

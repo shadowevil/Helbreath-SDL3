@@ -1,0 +1,380 @@
+#include "world_runtime.h"
+
+#include "shared/net/cache_service.h"
+#include "shared/net/protocol.h"
+#include "shared/util/log.h"
+#include "shared/util/units.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+// The world runtime's cache check and content reload (HB-0253): the sweep's two halves, and the live state that
+// holds copies of a catalog. Members declared in world_runtime.h.
+
+namespace hb::server
+{
+
+	namespace units = hb::shared::units;
+
+	void world_runtime::refresh_cache(std::string_view reason)
+	{
+		if (m_cache_sweep_in_flight)
+		{
+			m_cache_sweep_follow_up = std::string(reason); // at most one waits: a stalled reader gathers no pile
+			return;
+		}
+		// The owned set is read and hashed on the reader thread, never the tick (db_off_tick 1.4) or the writer
+		// (sect. 7): hb_world is read-only after boot. The job copies values; the completion runs on the tick (R5).
+		m_cache_sweep_in_flight = true;
+		m_cache_reader.enqueue(read_job{
+			std::string(job_cache_recheck),
+			[this, owned = m_cache.owned(), locales = m_cache.locales(), serving = m_content_fingerprints,
+			 trigger = std::string(reason)](hb::shared::db::connection& connection) -> persistence_completion
+			{
+				using hb::shared::net::cache_service;
+				cache_service::rebuilt_set rebuilt; // untrusted until a rebuild returns
+				content_build content;              // and so is this
+				try
+				{
+					hb::shared::db::database& world = connection.view(hb::shared::db::schema_kind::world);
+					// The client blobs FIRST, the server's catalogs after (HB-0253): whatever a blob holds, the
+					// catalog read after it holds too, so a client is never shown a row the server did not load.
+					rebuilt = cache_service::rebuild_all(world, owned, locales);
+					content = content_reload::build(world, serving);
+				}
+				catch (const std::exception& failure)
+				{
+					rebuilt.trusted = false;
+					log::error("cache: {} sweep failed on the reader: {}", trigger, failure.what());
+				}
+				return [this, rebuilt = std::move(rebuilt), content = std::move(content), trigger]() mutable
+				{ apply_cache_sweep(std::move(rebuilt), std::move(content), trigger); };
+			}});
+	}
+
+	void world_runtime::push_cache_update(const hb::shared::net::cache_update& update)
+	{
+		// each changed resource goes to every connected client, which re-parses it like a cache_sync refresh
+		const hb::shared::net::message serialized = update.serialize();
+		for (client_session& client : m_clients)
+		{
+			client.conn.queue_message(serialized);
+		}
+		log::info("cache: pushed resource {} (hash {:016x}) to {} client(s)", update.resource, update.server_hash,
+		          m_clients.size());
+	}
+
+	void world_runtime::apply_cache_sweep(hb::shared::net::cache_service::rebuilt_set rebuilt, content_build content,
+	                                      const std::string& reason)
+	{
+		m_cache_sweep_in_flight = false;
+		const std::size_t rebuilt_count = rebuilt.resources.size();
+		const std::size_t statements = rebuilt.statements;
+		const std::size_t localization_rows = rebuilt.localization_rows;
+		const double read_milliseconds = rebuilt.read_seconds * units::milliseconds_per_second;
+		const std::size_t content_statements = content.statements;
+		const double fingerprint_milliseconds = content.fingerprint_seconds * units::milliseconds_per_second;
+		const double load_milliseconds = content.load_seconds * units::milliseconds_per_second;
+
+		serving_content serving{m_items, m_creatures, m_spells, m_dialogue, m_shops, m_spell_shops,
+		                        m_content_fingerprints};
+		sweep_hooks hooks;
+		hooks.swapped = [this](content_group group) { on_content_reloaded(group); };
+		hooks.push = [this](const hb::shared::net::cache_update& update) { push_cache_update(update); };
+		const sweep_result result =
+			content_reload::apply(std::move(content), std::move(rebuilt), serving, m_cache,
+			                      std::string(hb::shared::net::cache_default_locale), hooks);
+		if (result.dropped)
+		{
+			log::warning("cache: {} sweep dropped - a catalog read failed on the reader (logged above); nothing "
+			             "swapped or pushed",
+			             reason);
+		}
+		else
+		{
+			log::info("cache: {} sweep - {} resource(s) rebuilt on the reader in {:.1f} ms ({} statement(s), {} "
+			          "localization row(s)), {} changed",
+			          reason, rebuilt_count, read_milliseconds, statements, localization_rows, result.pushed);
+			log::info("content: {} check - {} catalog(s) hashed on the reader in {:.1f} ms ({} statement(s)), fresh "
+			          "catalogs built in {:.1f} ms; {} reloaded, {} refused, {} cache resource(s) withheld; on the "
+			          "tick {:.3f} ms for the catalogs and {:.3f} ms for the cache",
+			          reason, content_group_count, fingerprint_milliseconds, content_statements, load_milliseconds,
+			          result.reloaded, result.refused, result.withheld,
+			          result.content_seconds * units::milliseconds_per_second,
+			          result.cache_seconds * units::milliseconds_per_second);
+		}
+		if (m_cache_sweep_follow_up.has_value())
+		{
+			const std::string follow_up = std::move(*m_cache_sweep_follow_up);
+			m_cache_sweep_follow_up.reset();
+			refresh_cache(follow_up);
+		}
+	}
+
+	void world_runtime::on_content_reloaded(content_group group)
+	{
+		switch (group)
+		{
+		case content_group::items:
+			refresh_ground_items();
+			refresh_inventories();
+			close_npc_windows({.item_shops = true}); // an open shop shows the old prices
+			break;
+		case content_group::creatures:
+			refresh_live_creatures();
+			break;
+		case content_group::spells:
+			prune_known_spells();
+			close_npc_windows({.spell_shops = true}); // an open spell shop shows the old learn costs
+			break;
+		case content_group::dialogue:
+			close_npc_windows({.conversations = true}); // a conversation may stand on a node or offering that moved
+			break;
+		case content_group::shops:
+			close_npc_windows({.item_shops = true});
+			break;
+		case content_group::spell_shops:
+			close_npc_windows({.spell_shops = true});
+			break;
+		}
+	}
+
+	void world_runtime::refresh_live_creatures()
+	{
+		std::size_t refreshed = 0;
+		std::size_t clamped = 0;
+		std::size_t orphaned = 0;
+		std::unordered_set<std::uint32_t> reannounce;
+		for (npc& instance : m_npcs)
+		{
+			const creature_template* tmpl = m_creatures.template_of(instance.creature_id);
+			if (tmpl == nullptr)
+			{
+				// Its template row is gone: it lives on with the copy it has, said once per template.
+				++orphaned;
+				if (m_orphaned_creature_ids.insert(instance.creature_id).second)
+				{
+					log::warning("content: creature template {} ('{}') left hb_world - its live creature(s) keep the "
+					             "values they already hold until they die",
+					             instance.creature_id, instance.internal_name);
+				}
+				continue;
+			}
+			m_orphaned_creature_ids.erase(instance.creature_id);
+			const creature_refresh result = refresh_creature(instance, *tmpl);
+			++refreshed;
+			if (result.vitals_clamped)
+			{
+				++clamped;
+			}
+			if (result.reannounce)
+			{
+				reannounce.insert(instance.entity.id());
+			}
+		}
+		reannounce_creatures(reannounce);
+		// A spawn that left the catalog no longer counts down; its live creatures stay until they die.
+		const std::vector<creature_spawn_def>& spawns = m_creatures.spawns();
+		std::erase_if(m_spawn_respawn_time, [&spawns](const std::pair<const int, double>& timer)
+		{
+			return std::none_of(spawns.begin(), spawns.end(),
+			                    [&timer](const creature_spawn_def& spawn) { return spawn.id == timer.first; });
+		});
+		log::info("content: {} live creature(s) took their templates' new values ({} with a pool clamped, {} whose "
+		          "look or swing speed changed, shown again to their observers); {} keep an old copy (template "
+		          "gone); {} active spawn(s)",
+		          refreshed, clamped, reannounce.size(), orphaned, spawns.size());
+	}
+
+	void world_runtime::reannounce_creatures(const std::unordered_set<std::uint32_t>& object_ids)
+	{
+		if (object_ids.empty())
+		{
+			return;
+		}
+		// Walked per observer, over what that observer knows: the cost follows the players, not the population.
+		for (client_session& observer : m_clients)
+		{
+			if (!observer.entered)
+			{
+				continue;
+			}
+			std::vector<std::uint32_t> shown_again;
+			for (const std::uint32_t known : observer.known_ids)
+			{
+				if (object_ids.contains(known))
+				{
+					shown_again.push_back(known);
+				}
+			}
+			for (const std::uint32_t object_id : shown_again)
+			{
+				hb::shared::net::entity_vanished gone;
+				gone.object_id = object_id;
+				observer.conn.queue_message(gone.serialize());
+				std::erase(observer.known_ids, object_id);
+				// Told again at once when still in range, now with what entity_appeared carries after the reload.
+				if (const npc* body = find_npc(object_id))
+				{
+					stream_to(observer, object_id, body->map_name, body->entity, body->internal_name,
+					          hb::shared::net::entity_kind::creature, body->attack_delay_ms);
+				}
+			}
+		}
+	}
+
+	void world_runtime::refresh_ground_items()
+	{
+		std::size_t moved = 0;
+		std::size_t orphaned = 0;
+		for (ground_item& item : m_ground_items)
+		{
+			const item_definition* def = m_items.definition_of(item.item_id);
+			if (def == nullptr)
+			{
+				++orphaned; // every reader already skips an item with no definition; it despawns on its own clock
+				continue;
+			}
+			if (item.display_id != def->display_id || item.item_name != def->item_name)
+			{
+				item.display_id = def->display_id;
+				item.item_name = def->item_name;
+				++moved;
+			}
+		}
+		log::info("content: {} ground item(s) checked - {} re-resolved a display id or name, {} have no definition "
+		          "any more",
+		          m_ground_items.size(), moved, orphaned);
+	}
+
+	void world_runtime::refresh_inventories()
+	{
+		std::size_t resent = 0;
+		for (client_session& session : m_clients)
+		{
+			if (!session.entered)
+			{
+				continue;
+			}
+			bool changed = false;
+			bool wears = false;
+			for (hb::shared::net::inventory_item& item : session.inventory)
+			{
+				const item_definition* def = m_items.definition_of(static_cast<int>(item.item_id));
+				if (def == nullptr)
+				{
+					continue;
+				}
+				wears |= item.location == location_equipped;
+				const std::uint16_t durability_before = item.current_durability;
+				if (refresh_item_durability(item, def->max_durability))
+				{
+					changed = true;
+					if (item.current_durability != durability_before)
+					{
+						session.worn_item_guids.insert(item.guid); // the durability flush writes the new value
+					}
+				}
+			}
+			if (changed)
+			{
+				send_inventory_snapshot(session);
+				++resent;
+			}
+			if (wears)
+			{
+				broadcast_equipment_change(session); // a worn piece's look and slot come from its definition
+			}
+		}
+		log::info("content: {} inventory(ies) re-sent with a changed maximum durability", resent);
+	}
+
+	void world_runtime::prune_known_spells()
+	{
+		std::size_t pruned = 0;
+		for (client_session& session : m_clients)
+		{
+			if (!session.entered)
+			{
+				continue;
+			}
+			pruned += std::erase_if(session.known_spells,
+			                        [this](int spell_id) { return m_spells.definition_of(spell_id) == nullptr; });
+		}
+		log::info("content: {} known spell(s) left entered characters' books (their spell left the catalog)", pruned);
+	}
+
+	void world_runtime::close_npc_windows(const stale_npc_windows& stale)
+	{
+		std::size_t closed = 0;
+		for (client_session& session : m_clients)
+		{
+			if (!session.entered || session.talk_npc_guid == 0)
+			{
+				continue;
+			}
+			const bool shows_old_rows = stale.conversations || (stale.item_shops && session.shop_id != 0) ||
+			                            (stale.spell_shops && session.spell_shop_id != 0);
+			if (shows_old_rows)
+			{
+				end_npc_interaction(session, true);
+				++closed;
+			}
+		}
+		if (closed != 0)
+		{
+			log::info("content: {} open NPC window(s) closed - they showed rows that were just replaced", closed);
+		}
+	}
+
+	world_runtime::creature_refresh world_runtime::refresh_creature(npc& instance, const creature_template& tmpl)
+	{
+		// What entity_appeared told observers, before and after.
+		const auto announced = [](const npc& subject)
+		{
+			return std::tuple(subject.entity.display_id(), subject.attack_delay_ms, subject.entity.get_faction(),
+			                  subject.entity.is_invulnerable());
+		};
+		// A rolled value pulled into its template's range, whichever way the two bounds were authored.
+		const auto into_range = [](int rolled, int low, int high)
+		{ return std::clamp(rolled, std::min(low, high), std::max(low, high)); };
+
+		const auto before = announced(instance);
+		const int max_hp_before = instance.max_hp;
+		const int max_mp_before = instance.max_mp;
+		apply_creature_template(instance, tmpl);
+		instance.max_hp = into_range(instance.max_hp, tmpl.hp_min, tmpl.hp_max);
+		instance.current_hp = std::min(instance.current_hp, instance.max_hp);
+		instance.max_mp = into_range(instance.max_mp, tmpl.mp_min, tmpl.mp_max);
+		instance.current_mp = std::min(instance.current_mp, instance.max_mp);
+		instance.defense = into_range(instance.defense, tmpl.defense_min, tmpl.defense_max);
+
+		creature_refresh refreshed;
+		refreshed.reannounce = announced(instance) != before;
+		refreshed.vitals_clamped = instance.max_hp != max_hp_before || instance.max_mp != max_mp_before;
+		return refreshed;
+	}
+
+	bool world_runtime::refresh_item_durability(hb::shared::net::inventory_item& item, int max_durability)
+	{
+		const auto fresh_max = static_cast<std::uint16_t>(std::max(0, max_durability));
+		if (item.max_durability == fresh_max)
+		{
+			return false;
+		}
+		// 0/0 reads as indestructible, so an item that just became wearable starts whole rather than broken.
+		const bool was_indestructible = item.max_durability == 0;
+		item.max_durability = fresh_max;
+		item.current_durability = was_indestructible ? fresh_max : std::min(item.current_durability, fresh_max);
+		return true;
+	}
+
+} // namespace hb::server
