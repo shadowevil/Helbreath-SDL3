@@ -11230,6 +11230,35 @@ namespace hb::server
 		                           .current_mp = instance.current_mp};
 	}
 
+	void world_runtime::enqueue_sky_checkpoint()
+	{
+		std::optional<write_unit> unit = m_sky.checkpoint_unit();
+		if (!unit.has_value())
+		{
+			return; // nothing moved since the last one
+		}
+		unit->on_refused = [this] { on_sky_checkpoint_refused(); };
+		m_persistence.enqueue(std::move(*unit));
+	}
+
+	void world_runtime::on_sky_checkpoint_refused()
+	{
+		m_sky.checkpoint_refused();
+		// A map deleted from hb_world takes its sky_state row with it, and the key to maps then refuses the
+		// upsert: ask which maps are left, so the next checkpoint goes without the missing ones.
+		m_persistence.enqueue(read_job{
+			std::string(job_sky_maps), [this](hb::shared::db::connection& connection) -> persistence_completion
+			{
+				connection_row_source source(connection);
+				std::optional<std::vector<std::int64_t>> present = sky_service::read_world_map_ids(source);
+				if (!present.has_value())
+				{
+					return {}; // the read failed (logged); the next refusal asks again
+				}
+				return [this, present = std::move(*present)] { m_sky.drop_missing_maps(present); };
+			}});
+	}
+
 	const row_shape& world_runtime::creature_row_shape()
 	{
 		static const row_shape shape{hb::shared::db::schema_kind::gamedata,
@@ -12369,7 +12398,7 @@ namespace hb::server
 			if (m_sky.checkpoint_due(now))
 			{
 				// the periodic checkpoint IS the crash tolerance (no shutdown signal); the worker writes it
-				m_persistence.enqueue(m_sky.checkpoint_unit());
+				enqueue_sky_checkpoint();
 			}
 			m_phase_sky_seconds = monotonic_seconds() - sky_started;
 
@@ -12424,7 +12453,7 @@ namespace hb::server
 		log::info("world: shutting down ({} player(s), {} login link(s) open)", m_clients.size(),
 		          m_peers.size());
 		save_world(save_trigger_shutdown, true); // every live player position and the creature population, on a clean shutdown
-		m_persistence.enqueue(m_sky.checkpoint_unit()); // and the clock + per-map weather, so the sky resumes
+		enqueue_sky_checkpoint(); // and the clock + per-map weather, so the sky resumes
 		// Everything queued lands before the process ends, or is logged as lost when MySQL is gone (user Q3/Q4).
 		// The reader first: a recheck in flight only swaps a cache nobody will be sent.
 		m_cache_reader.stop_and_drain();

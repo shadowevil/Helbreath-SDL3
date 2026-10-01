@@ -1,14 +1,22 @@
 #include "sky_service.h"
 
+#include "persistence_backend.h"
+#include "persistence_worker.h"
+
 #include "shared/game/day_cycle.h"
 #include "shared/util/log.h"
+#include "shared/util/self_test.h"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <format>
 #include <limits>
+#include <memory>
+#include <thread>
+#include <utility>
 
 namespace hb::server
 {
@@ -137,18 +145,18 @@ namespace hb::server
 		m_references = references;
 		// resume the clock (a single row; id 1)
 		const hb::shared::db::row_set clock_rows =
-			gamedata.select_rows("world_clock_state", {"time01"}, {{"id", std::int64_t{1}}});
+			gamedata.select_rows(std::string(clock_table), {"time01"}, {{"id", clock_row_id}});
 		if (!clock_rows.empty())
 		{
 			if (const auto* stored = std::get_if<double>(&clock_rows[0].cell(clock_rows.column("time01"))))
 			{
 				m_time01 = std::clamp(*stored, 0.0, 1.0);
+				m_saved_time01 = *stored;
 			}
 		}
-		else
+		else if (gamedata.insert(std::string(clock_table), {{"id", clock_row_id}, {"time01", m_time01}}) >= 0)
 		{
-			static_cast<void>(
-				gamedata.insert("world_clock_state", {{"id", std::int64_t{1}}, {"time01", m_time01}}));
+			m_saved_time01 = m_time01;
 		}
 		// resume every map's weather; new maps start calm and roll their first goals immediately
 		std::size_t resumed = 0;
@@ -157,7 +165,9 @@ namespace hb::server
 			map_sky sky;
 			sky.map_id = map.id;
 			const hb::shared::db::row_set rows = gamedata.select_rows(
-				"sky_state", {"clouds", "weather", "clouds_goal", "weather_goal"}, {{"map_id", map.id}});
+				std::string(sky_table), {"clouds", "weather", "clouds_goal", "weather_goal"}, {{"map_id", map.id}});
+			// Whether memory holds exactly what the row holds, so the first checkpoint can leave the row alone.
+			bool as_stored = true;
 			if (!rows.empty())
 			{
 				const hb::shared::db::row_set::row_view row = rows[0];
@@ -165,8 +175,11 @@ namespace hb::server
 				{
 					if (const auto* value = std::get_if<double>(&row.cell(rows.column(column))))
 					{
-						return std::clamp(*value, 0.0, 1.0);
+						const double clamped = std::clamp(*value, 0.0, 1.0);
+						as_stored = as_stored && clamped == *value;
+						return clamped;
 					}
+					as_stored = false;
 					return fallback;
 				};
 				sky.clouds.value = read("clouds", 0.0);
@@ -179,11 +192,15 @@ namespace hb::server
 			{
 				sky.clouds.goal = roll_goal(m_config.cloud_weights, cloud_bands);
 				sky.weather.goal = roll_goal(m_config.weather_weights, weather_bands);
-				static_cast<void>(gamedata.insert("sky_state", {{"map_id", map.id},
-				                                                {"clouds", sky.clouds.value},
-				                                                {"weather", sky.weather.value},
-				                                                {"clouds_goal", sky.clouds.goal},
-				                                                {"weather_goal", sky.weather.goal}}));
+				as_stored = gamedata.insert(std::string(sky_table), {{"map_id", map.id},
+				                                                     {"clouds", sky.clouds.value},
+				                                                     {"weather", sky.weather.value},
+				                                                     {"clouds_goal", sky.clouds.goal},
+				                                                     {"weather_goal", sky.weather.goal}}) >= 0;
+			}
+			if (as_stored)
+			{
+				sky.saved = image_of(sky);
 			}
 			m_maps.emplace(map.name, sky);
 		}
@@ -366,11 +383,32 @@ namespace hb::server
 
 	bool sky_service::checkpoint_due(double now_seconds) const
 	{
+		if (m_checkpoint_forced)
+		{
+			return true;
+		}
 		return m_last_checkpoint_seconds >= 0.0
 		    && now_seconds - m_last_checkpoint_seconds >= m_config.checkpoint_seconds;
 	}
 
-	write_unit sky_service::checkpoint_unit()
+	const row_shape& sky_service::sky_row_shape()
+	{
+		static const row_shape shape{hb::shared::db::schema_kind::gamedata,
+		                             std::string(sky_table),
+		                             {"map_id", "clouds", "weather", "clouds_goal", "weather_goal"},
+		                             {"map_id"}};
+		return shape;
+	}
+
+	sky_service::sky_row_image sky_service::image_of(const map_sky& sky)
+	{
+		return sky_row_image{.clouds = sky.clouds.value,
+		                     .weather = sky.weather.value,
+		                     .clouds_goal = sky.clouds.goal,
+		                     .weather_goal = sky.weather.goal};
+	}
+
+	std::optional<write_unit> sky_service::checkpoint_unit()
 	{
 		// the periodic checkpoint IS the crash tolerance (the server has no shutdown signal handler):
 		// a kill loses at most checkpoint_seconds of sky drift, plus the worker's linger
@@ -378,22 +416,330 @@ namespace hb::server
 		{
 			m_last_checkpoint_seconds = m_last_update_seconds;
 		}
+		m_checkpoint_forced = false;
+		// The maps whose row differs from what was last written, in key order.
+		std::vector<map_sky*> changed;
+		for (auto& [name, sky] : m_maps)
+		{
+			if (sky.checkpointed && sky.saved != image_of(sky))
+			{
+				changed.push_back(&sky);
+			}
+		}
+		std::ranges::sort(changed, {}, &map_sky::map_id);
+		const bool clock_moved = m_saved_time01 != m_time01;
+		log::debug("sky: checkpoint writes {} of {} map(s){}", changed.size(), m_maps.size(),
+		           clock_moved ? " and the clock" : "");
+		if (changed.empty() && !clock_moved)
+		{
+			return std::nullopt;
+		}
 		write_unit unit;
 		unit.label = "sky checkpoint";
 		unit.atomic = true; // the clock and the weather land together
-		unit.ops.reserve(m_maps.size() + 1);
-		unit.ops.push_back(write_op{write_kind::update, hb::shared::db::schema_kind::gamedata, "world_clock_state",
-		                            {{"time01", m_time01}}, {{"id", std::int64_t{1}}}});
-		for (const auto& [name, sky] : m_maps)
+		unit.ops.reserve(changed.size() + 1);
+		if (clock_moved)
 		{
-			unit.ops.push_back(write_op{write_kind::update, hb::shared::db::schema_kind::gamedata, "sky_state",
-			                            {{"clouds", sky.clouds.value},
-			                             {"weather", sky.weather.value},
-			                             {"clouds_goal", sky.clouds.goal},
-			                             {"weather_goal", sky.weather.goal}},
-			                            {{"map_id", sky.map_id}}});
+			unit.ops.push_back(write_op{write_kind::update, hb::shared::db::schema_kind::gamedata,
+			                            std::string(clock_table), {{"time01", m_time01}}, {{"id", clock_row_id}}});
+			m_saved_time01 = m_time01;
+		}
+		// Side by side and of one shape, so the worker sends them as ONE multi-row upsert.
+		for (map_sky* sky : changed)
+		{
+			const sky_row_image image = image_of(*sky);
+			unit.ops.push_back(shaped_row(write_kind::overwrite, sky_row_shape(),
+			                              {sky->map_id, image.clouds, image.weather, image.clouds_goal,
+			                               image.weather_goal}));
+			sky->saved = image;
 		}
 		return unit;
 	}
+
+	void sky_service::checkpoint_refused()
+	{
+		m_saved_time01.reset();
+		for (auto& [name, sky] : m_maps)
+		{
+			sky.saved.reset();
+		}
+	}
+
+	std::optional<std::vector<std::int64_t>> sky_service::read_world_map_ids(row_source& source)
+	{
+		const std::optional<hb::shared::db::row_set> rows =
+			source.select(hb::shared::db::schema_kind::world, "maps", {"id"}, {});
+		if (!rows.has_value())
+		{
+			return std::nullopt;
+		}
+		std::vector<std::int64_t> ids;
+		ids.reserve(rows->size());
+		for (const hb::shared::db::row_set::row_view row : *rows)
+		{
+			ids.push_back(row.int64(0));
+		}
+		return ids;
+	}
+
+	void sky_service::drop_missing_maps(const std::vector<std::int64_t>& present)
+	{
+		for (auto& [name, sky] : m_maps)
+		{
+			if (!sky.checkpointed || std::ranges::find(present, sky.map_id) != present.end())
+			{
+				continue;
+			}
+			sky.checkpointed = false;
+			// The checkpoint that can now land is worth sending at once, not a period later.
+			m_checkpoint_forced = true;
+			log::warning("sky: map '{}' (id {}) is gone from hb_world - its weather is no longer checkpointed", name,
+			             sky.map_id);
+		}
+	}
+
+#ifdef DEF_CLAUDE_TESTING
+	bool sky_service::self_test_checkpoint()
+	{
+		using hb::shared::db::failure_kind;
+		using hb::shared::db::schema_kind;
+		using call = scripted_persistence_backend::call;
+		using script = std::vector<scripted_persistence_backend::scripted_failure>;
+		hb::shared::util::self_test_checks check;
+
+		persistence_settings fast;
+		fast.flush_linger = std::chrono::milliseconds{1};
+
+		constexpr std::int64_t map_count = 4;
+		constexpr double level_per_map = 0.1; // map N rests at N tenths, so every row differs
+		constexpr double moved_step = 0.05;
+		const auto name_of = [](std::int64_t id) { return std::format("map{}", id); };
+		// Maps 1..map_count and the clock as load() resumes them: memory equal to the stored rows.
+		const auto resume = [&name_of](sky_service& sky)
+		{
+			for (std::int64_t id = 1; id <= map_count; ++id)
+			{
+				map_sky entry;
+				entry.map_id = id;
+				entry.clouds.value = level_per_map * static_cast<double>(id);
+				entry.clouds.goal = entry.clouds.value;
+				entry.saved = image_of(entry);
+				sky.m_maps.emplace(name_of(id), entry);
+			}
+			sky.m_saved_time01 = sky.m_time01;
+		};
+		const auto move_map = [&name_of](sky_service& sky, std::int64_t id)
+		{
+			sky.m_maps.at(name_of(id)).clouds.value += moved_step;
+		};
+		const auto move_clock = [](sky_service& sky) { sky.m_time01 += moved_step; };
+		const auto writes_clock = [](const write_unit& unit)
+		{
+			const write_op& first = unit.ops.front();
+			return first.shape == nullptr && first.kind == write_kind::update && first.table == clock_table;
+		};
+		// The map ids a unit's shaped rows carry, in order.
+		const auto map_ids_of = [](const write_unit& unit)
+		{
+			std::vector<std::int64_t> ids;
+			for (const write_op& op : unit.ops)
+			{
+				if (op.shape == &sky_row_shape() && op.kind == write_kind::overwrite)
+				{
+					ids.push_back(std::get<std::int64_t>(op.row.front()));
+				}
+			}
+			return ids;
+		};
+		using id_list = std::vector<std::int64_t>;
+		const std::string clock_entry = std::format("{}:{}", clock_table, clock_row_id);
+		const auto sky_entry = [](std::int64_t id) { return std::format("{}:{}", sky_table, id); };
+
+		// What a checkpoint holds: nothing after a resume, the clock alone, then only the maps that moved.
+		{
+			sky_service sky{sky_config{}};
+			resume(sky);
+			check(!sky.checkpoint_unit().has_value(),
+			      "sky checkpoint: the first one after a resume writes nothing while nothing has moved");
+			move_clock(sky);
+			const std::optional<write_unit> clock_only = sky.checkpoint_unit();
+			check(clock_only.has_value() && clock_only->atomic && clock_only->ops.size() == 1 &&
+			          writes_clock(*clock_only),
+			      "sky checkpoint: with no map changed it is the clock alone");
+			move_clock(sky);
+			move_map(sky, 4);
+			move_map(sky, 2);
+			const std::optional<write_unit> mixed = sky.checkpoint_unit();
+			check(mixed.has_value() && mixed->atomic && mixed->ops.size() == 3 && writes_clock(*mixed) &&
+			          map_ids_of(*mixed) == id_list{2, 4},
+			      "sky checkpoint: changed and unchanged maps - only the changed ones ride with the clock, in key order");
+			check(mixed.has_value() && bulk_run_length(std::span<const write_op>(mixed->ops).subspan(1)) == 2,
+			      "sky checkpoint: the changed maps are one run, so one multi-row write");
+			check(!sky.checkpoint_unit().has_value(),
+			      "sky checkpoint: what was just written is not written again");
+			sky.m_maps.at(name_of(1)).weather.goal += moved_step;
+			const std::optional<write_unit> goal_only = sky.checkpoint_unit();
+			check(goal_only.has_value() && goal_only->ops.size() == 1 && map_ids_of(*goal_only) == id_list{1},
+			      "sky checkpoint: a new goal alone changes a map's row, and a clock that stood still is left out");
+		}
+
+		// Through the worker: every map as one multi-row write beside the clock, then one map as a lone upsert.
+		{
+			auto backend = std::make_unique<scripted_persistence_backend>(script{});
+			scripted_persistence_backend& fake = *backend;
+			persistence_worker worker(std::move(backend), fast);
+			check(worker.start(), "sky checkpoint landing: the worker starts");
+			sky_service sky{sky_config{}};
+			resume(sky);
+			move_clock(sky);
+			for (std::int64_t id = 1; id <= map_count; ++id)
+			{
+				move_map(sky, id);
+			}
+			std::optional<write_unit> every_map = sky.checkpoint_unit();
+			move_clock(sky);
+			move_map(sky, 2);
+			std::optional<write_unit> one_map = sky.checkpoint_unit();
+			const bool built = every_map.has_value() && one_map.has_value();
+			if (built)
+			{
+				worker.enqueue(std::move(*every_map));
+				worker.enqueue(std::move(*one_map));
+			}
+			worker.pump();
+			worker.stop_and_drain();
+			const std::vector<std::string> expected = {clock_entry,  sky_entry(1), sky_entry(2), sky_entry(3),
+			                                           sky_entry(4), clock_entry,  sky_entry(2)};
+			check(built && fake.landed() == expected && worker.stats().dropped_ops == 0,
+			      "sky checkpoint landing: the clock and every changed map land, in order");
+			check(fake.runs() == 1 && fake.run_statements() == static_cast<std::size_t>(map_count),
+			      "sky checkpoint landing: the maps go as ONE multi-row write, a lone changed map as one upsert");
+			const std::optional<hb::shared::db::row_set> stored =
+				fake.store().select(schema_kind::gamedata, std::string(sky_table), {"clouds"}, {{"map_id", std::int64_t{2}}});
+			check(stored.has_value() && stored->size() == 1 &&
+			          (*stored)[0].real(0) == sky.m_maps.at(name_of(2)).clouds.value,
+			      "sky checkpoint landing: the lone upsert overwrote the row its map already had");
+		}
+
+		// Atomic: a refused map row takes the clock and every other map of that checkpoint with it.
+		{
+			constexpr std::size_t refused_execute = 3; // the clock, map 1, then map 2
+			auto backend = std::make_unique<scripted_persistence_backend>(
+				script{{call::execute, refused_execute, failure_kind::refused, 0}});
+			const scripted_persistence_backend& fake = *backend;
+			persistence_worker worker(std::move(backend), fast);
+			check(worker.start(), "sky checkpoint atomicity: the worker starts");
+			sky_service sky{sky_config{}};
+			resume(sky);
+			move_clock(sky);
+			for (std::int64_t id = 1; id <= map_count; ++id)
+			{
+				move_map(sky, id);
+			}
+			std::optional<write_unit> unit = sky.checkpoint_unit();
+			bool told = false;
+			if (unit.has_value())
+			{
+				unit->on_refused = [&told] { told = true; };
+				worker.enqueue(std::move(*unit));
+			}
+			worker.pump();
+			worker.stop_and_drain();
+			check(fake.landed().empty() && fake.commits() == 0 &&
+			          worker.stats().dropped_ops == static_cast<std::uint64_t>(map_count) + 1,
+			      "sky checkpoint atomicity: the clock and the weather land together or not at all");
+			check(told, "sky checkpoint atomicity: the tick is told its checkpoint was refused");
+		}
+
+		// A map deleted from hb_world: its upsert is refused by the key to maps, the checkpoint is dropped once,
+		// and the next one goes without that map.
+		{
+			constexpr std::int64_t missing_id = 3;
+			constexpr int no_referenced_row = 1452; // MySQL's ER_NO_REFERENCED_ROW_2
+			// Executes before the missing map's row: the world's maps, their one removal, the clock, maps 1 and 2.
+			constexpr std::size_t refused_execute = static_cast<std::size_t>(map_count + 1 + 1 + missing_id);
+			auto backend = std::make_unique<scripted_persistence_backend>(
+				script{{call::execute, refused_execute, failure_kind::refused, no_referenced_row}});
+			scripted_persistence_backend& fake = *backend;
+			persistence_worker worker(std::move(backend), fast);
+			check(worker.start(), "sky checkpoint missing map: the worker starts");
+			write_unit world_maps;
+			world_maps.label = "world maps";
+			for (std::int64_t id = 1; id <= map_count; ++id)
+			{
+				world_maps.ops.push_back(write_op{write_kind::insert, schema_kind::world, "maps", {{"id", id}}, {{"id", id}}});
+			}
+			world_maps.ops.push_back(write_op{write_kind::remove, schema_kind::world, "maps", {}, {{"id", missing_id}}});
+			worker.enqueue(std::move(world_maps));
+
+			sky_service sky{sky_config{}};
+			resume(sky);
+			bool answered = false;
+			// world_runtime's enqueue_sky_checkpoint and on_sky_checkpoint_refused, over the fake's store.
+			const auto enqueue_checkpoint = [&sky, &worker, &fake, &answered]
+			{
+				std::optional<write_unit> unit = sky.checkpoint_unit();
+				if (!unit.has_value())
+				{
+					return false;
+				}
+				unit->on_refused = [&sky, &worker, &fake, &answered]
+				{
+					sky.checkpoint_refused();
+					worker.enqueue(read_job{"sky maps", [&sky, &fake, &answered](hb::shared::db::connection&)
+					                        {
+						                        const std::optional<id_list> present = read_world_map_ids(fake.store());
+						                        return persistence_completion([&sky, &answered, present]
+						                                                      {
+							                                                      if (present.has_value())
+							                                                      {
+								                                                      sky.drop_missing_maps(*present);
+							                                                      }
+							                                                      answered = true;
+						                                                      });
+					                        }});
+				};
+				worker.enqueue(std::move(*unit));
+				return true;
+			};
+			move_clock(sky);
+			for (std::int64_t id = 1; id <= map_count; ++id)
+			{
+				move_map(sky, id);
+			}
+			const bool first = enqueue_checkpoint();
+			constexpr std::chrono::seconds answer_bound{10};
+			const auto deadline = std::chrono::steady_clock::now() + answer_bound;
+			while (!answered && std::chrono::steady_clock::now() < deadline)
+			{
+				worker.pump();
+				std::this_thread::sleep_for(std::chrono::milliseconds{1});
+			}
+			check(first && answered && !sky.m_maps.at(name_of(missing_id)).checkpointed &&
+			          sky.m_maps.at(name_of(1)).checkpointed && sky.checkpoint_due(0.0),
+			      "sky checkpoint missing map: a refusal drops only the map hb_world lost, and the retry is due at once");
+			const bool retried = enqueue_checkpoint();
+			move_map(sky, missing_id);
+			const bool wrote_missing = sky.checkpoint_unit().has_value();
+			worker.pump();
+			worker.stop_and_drain();
+			std::vector<std::string> expected;
+			for (std::int64_t id = 1; id <= map_count; ++id)
+			{
+				expected.push_back(std::format("maps:{}", id));
+			}
+			expected.push_back(std::format("maps:{}", missing_id));
+			expected.insert(expected.end(), {clock_entry, sky_entry(1), sky_entry(2), sky_entry(4)});
+			check(retried && fake.landed() == expected &&
+			          worker.stats().dropped_ops == static_cast<std::uint64_t>(map_count) + 1,
+			      "sky checkpoint missing map: the refused checkpoint lands nothing, the next lands the clock and "
+			      "every other map");
+			check(!wrote_missing,
+			      "sky checkpoint missing map: the lost map's weather still moves and is never written again");
+		}
+
+		return check.ok();
+	}
+#endif
 
 } // namespace hb::server

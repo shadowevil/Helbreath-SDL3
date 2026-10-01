@@ -73,6 +73,8 @@
 - `long` / `std::lround` replaced by `std::int64_t` / `std::llround` in the `world_enter_response` clamps; six comments cut to two lines.
 - The cache sweep's reader job builds client blobs first and server catalogs after; the idle check runs 20 more statements a minute on the reader (Release about +3 to +6 ms, Debug about +17 ms) and costs the tick nothing more.
 - The cache sweep and reload members moved from `world_runtime.cpp` to `world_runtime_content.cpp` (MSVC C1128 section limit in Debug).
+- Sky checkpoint is the clock update plus one multi-row upsert of only the maps whose sky changed, in one transaction: 82 wire commands per checkpoint became 5 and Debug executed time 19.2 ms became 1.8 ms (HB-0259).
+- `write_unit::on_refused` lets a unit react to a refused write; a refused sky checkpoint re-reads `hb_world.maps` and drops missing maps with a warning instead of failing every checkpoint (HB-0259).
 
 **Removed**
 - The per-tick `nearest_player` dormancy scan over every creature.

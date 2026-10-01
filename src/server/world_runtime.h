@@ -193,6 +193,7 @@ namespace hb::server
 		static constexpr std::string_view job_cache_recheck = "cache recheck";
 		static constexpr std::string_view job_preload = "preload read";
 		static constexpr std::string_view job_presence_barrier = "presence barrier";
+		static constexpr std::string_view job_sky_maps = "sky map check";
 		// What a world-save log line names as its cause.
 		static constexpr std::string_view save_trigger_periodic = "periodic";
 		static constexpr std::string_view save_trigger_shutdown = "shutdown";
@@ -1208,6 +1209,10 @@ namespace hb::server
 		[[nodiscard]] static creature_save_image save_image_of(const npc& instance);
 		// The gamedata.spawned_creatures row as the boot population and the world save write it: every column.
 		[[nodiscard]] static const row_shape& creature_row_shape();
+		// Queues the sky's checkpoint, when anything moved since the last one.
+		void enqueue_sky_checkpoint();
+		// A refused checkpoint counts as unwritten, and the maps hb_world no longer holds leave the next one.
+		void on_sky_checkpoint_refused();
 		// An instance's whole row in that shape's order, its mutable columns as `image` holds them.
 		[[nodiscard]] static hb::shared::db::value_row creature_row(const npc& instance,
 		                                                            const creature_save_image& image);

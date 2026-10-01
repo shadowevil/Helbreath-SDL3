@@ -12,5 +12,6 @@
 - Creatures are already moving when they come into view, because they wake from farther away.
 - The world server does far less work each moment when few players are near creatures, and saves creature state in small steps instead of one large burst.
 - Game art and maps load about a tenth faster.
+- The server saves each map's weather in one small step, and only for maps where the weather actually changed.
 
 Summary: Creatures behave more naturally around players, arriving players are safe while their map loads, and the server spends much less effort on creatures nobody is near. (2026-10-01)

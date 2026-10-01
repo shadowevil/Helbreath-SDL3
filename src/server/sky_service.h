@@ -1,9 +1,11 @@
 #pragma once
 
 #include "map_service.h"
+#include "persistence_character.h"
 #include "persistence_unit.h"
 
 #include "shared/db/database.h"
+#include "shared/util/claude_testing.h"
 #include "shared/util/rng.h"
 
 #include <nlohmann/json.hpp>
@@ -12,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -89,10 +92,24 @@ namespace hb::server
 		// The maps whose weather moved since the last call (the runtime pushes those to their players).
 		[[nodiscard]] std::vector<std::string> consume_dirty();
 
-		// Whether the periodic checkpoint is due. checkpoint_unit() is the clock and every map's weather as ONE
-		// atomic write unit for the persistence worker, and restamps the timer.
+		// Whether the periodic checkpoint is due. checkpoint_unit() restamps the timer and is ONE atomic unit for the
+		// persistence worker: the clock if it moved, and one multi-row write of the maps whose row differs from what
+		// was last written (HB-0259). nullopt when nothing changed.
 		[[nodiscard]] bool checkpoint_due(double now_seconds) const;
-		[[nodiscard]] write_unit checkpoint_unit();
+		[[nodiscard]] std::optional<write_unit> checkpoint_unit();
+
+		// The worker refused and dropped a checkpoint: nothing counts as written, so the next one writes it all.
+		void checkpoint_refused();
+		// Every map id hb_world holds now; nullopt when the read failed. Worker thread: it touches no sky state.
+		[[nodiscard]] static std::optional<std::vector<std::int64_t>> read_world_map_ids(row_source& source);
+		// Takes the maps that are not among `present` out of the checkpoint, one warning each: their sky_state row
+		// went with the map, and an upsert of it is refused by the key to maps. Their weather still steps.
+		void drop_missing_maps(const std::vector<std::int64_t>& present);
+
+#ifdef DEF_CLAUDE_TESTING
+		// Changed, unchanged, mixed, resumed and missing-map checkpoints, through a scripted backend.
+		[[nodiscard]] static bool self_test_checkpoint();
+#endif
 
 	private:
 		struct level_state
@@ -101,13 +118,31 @@ namespace hb::server
 			double goal = 0.0;
 			double dwell_until_seconds = 0.0; // sim time before which the level rests at its goal
 		};
+		// One sky_state row's values, as stored.
+		struct sky_row_image
+		{
+			double clouds = 0.0;
+			double weather = 0.0;
+			double clouds_goal = 0.0;
+			double weather_goal = 0.0;
+
+			[[nodiscard]] bool operator==(const sky_row_image&) const = default;
+		};
 		struct map_sky
 		{
 			std::int64_t map_id = 0; // the sky_state key, held from load
 			level_state clouds;
 			level_state weather;
 			bool dirty = false;
+			// What the last checkpoint wrote for this map; empty = unknown, so the next one writes it.
+			std::optional<sky_row_image> saved;
+			// False once the map is gone from hb_world: no checkpoint writes it again.
+			bool checkpointed = true;
 		};
+
+		// sky_state's rows as a checkpoint writes them whole, keyed by map_id (its only unique key).
+		[[nodiscard]] static const row_shape& sky_row_shape();
+		[[nodiscard]] static sky_row_image image_of(const map_sky& sky);
 
 		// One goal-roll band's [low, high] range.
 		using goal_band = std::array<double, 2>;
@@ -128,6 +163,9 @@ namespace hb::server
 		static constexpr double phase_seconds_wire_max = static_cast<double>(std::numeric_limits<std::uint16_t>::max());
 		static constexpr double goal_epsilon = 0.002; // a level counts as arrived at its goal within this (of 0..1)
 		static constexpr int max_reference_hops = 8;  // levels_of's cap on a building's reference chain; stops a cycle
+		static constexpr std::string_view sky_table = "sky_state";
+		static constexpr std::string_view clock_table = "world_clock_state";
+		static constexpr std::int64_t clock_row_id = 1; // world_clock_state holds this one row, ever
 
 		// The goal-roll bands: a weighted pick chooses a band, then a uniform roll inside it. Ranges are
 		// fixed (the weights in worldserver.json are the tuning surface); they cover [0,1] contiguously.
@@ -155,6 +193,10 @@ namespace hb::server
 		// building map -> its outdoor reference map (see load); levels_of resolves this chain outward
 		std::unordered_map<std::string, std::string> m_references;
 		double m_time01 = 0.5; // noon until load() resumes the stored clock
+		// The clock the last checkpoint wrote; empty = unknown, so the next one writes it.
+		std::optional<double> m_saved_time01;
+		// A checkpoint that just lost a missing map goes again at once, not a period later.
+		bool m_checkpoint_forced = false;
 		double m_last_update_seconds = -1.0;
 		double m_last_sim_seconds = -1.0;
 		double m_last_checkpoint_seconds = -1.0;

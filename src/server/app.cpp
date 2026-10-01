@@ -343,6 +343,8 @@ namespace hb::server
 			check(world_runtime::self_test_ground_item_windows(), "ground item whole-second windows and load clamp");
 			// db_off_tick P2: the write-behind worker's ordering, batching, replay, refusal and drain rules.
 			check(persistence_worker::self_test_queue(), "persistence worker queue, batching and failure policy");
+			// HB-0259: the checkpoint is the clock plus one multi-row write of the maps that changed.
+			check(sky_service::self_test_checkpoint(), "sky checkpoint: changed maps only, atomic, and a lost map");
 			check(world_runtime::self_test_player_write_units(),
 			      "write-behind player units: ids, atomic money units, replay, barrier, dirty snapshots");
 			// db_off_tick P4: the preload reads the whole character on the writer, in order, for the claim.

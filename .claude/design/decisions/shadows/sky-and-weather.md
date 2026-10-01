@@ -69,7 +69,7 @@ a new file would be mostly cross-references. Split only if the fog field grows i
   t as u16, pushed every clock_push_seconds + on entry; map_weather: clouds/weather u8 levels, on
   entry, warp, and change) and persisted in gamedata.db (migration 0005: world_clock_state +
   sky_state) - the periodic checkpoint (default 30s) IS the crash tolerance, since the server has
-  no shutdown signal handler; verified by force-kill resume. The clock: day_cycle_seconds (default
+  no shutdown signal handler; verified by force-kill resume. **Checkpoint shape (2026-10-01, user, HB-0259):** every map keeps its own weather, and a checkpoint is the clock update plus ONE multi-row upsert of only the maps whose sky changed since the last one, in one transaction (82 wire commands became 5; about half of 79 maps change per 30s). A refused checkpoint re-reads the map list and drops maps that no longer exist, with a warning. Freezing weather on empty maps was raised and NOT approved. The clock: day_cycle_seconds (default
   3600 = 30min/30min) split by day/night percents (sum past 100: the higher wins, the lower is
   culled, ties favor day; a shortfall scales up); t paces NONLINEARLY so the configured seconds map
   onto the client light model's fixed spans (day 0.25-0.75, night wrapping through 1.0 - t wraps
