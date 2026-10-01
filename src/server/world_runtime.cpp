@@ -4611,6 +4611,10 @@ namespace hb::server
 	{
 		namespace game = hb::shared::game;
 		leash_verdict verdict;
+		if (leash_tiles == creature_template::chase_unlimited)
+		{
+			return verdict; // no leash: neither the target nor the creature is ever past it
+		}
 		verdict.target_beyond = game::chebyshev_distance(target.x, target.y, anchor.x, anchor.y) > leash_tiles;
 		verdict.we_strayed = game::chebyshev_distance(here.x, here.y, anchor.x, anchor.y) > leash_tiles;
 		return verdict;

@@ -97,6 +97,19 @@ the template wander distance).
   leash, or the creature itself past it), from the same anchor (the spawn point; the summoner for a summon whose
   owner is present), so the two cannot disagree. `summon_chase_leashed` was the same comparison and is folded into
   it; a summon's heel is unchanged.
+- **`chase_distance` -1 is no leash (user, 2026-10-01, HB-0271).** User: "Is there also a wander distance setting for
+  each NPC? -1 being indefinite follow on map if aggro d? Wont be used but might be best to have it just incase." The
+  sentinel is `creature_template::chase_unlimited`; `judge_leash` answers "holds" for it, so neither `target_beyond`
+  nor `we_strayed` is ever true, in the chase-drop and in acquisition alike (still one test, one place). Sight range
+  still governs acquisition, and a chase still drops for a target that is gone, on another map or concealed. No data
+  uses it yet. A creature with a leash of 0 or more is unchanged; anything below -1 is a data fault: the creature
+  loader clamps it to the default 12 and reports it, so a reload carrying it is refused (HB-0253) rather than
+  silently granting an unlimited leash. A summon leashed to its owner uses `summon_leash_tiles` (must be positive) and
+  never reads this; an ORPHANED summon is an ordinary creature, so it takes its template's value, -1 included.
+  `wander_distance` is the separate per-creature roam radius. A posted creature (wander radius 0) with no leash still
+  walks back to its post after its target is lost: the walk home is its one wander goal, not a leash effect. Pinned
+  by `self_test_summon_follow_rule` (verdict), `self_test_creature_targeting` (acquires from outside the old leash
+  area, keeps a far target, walks back to its post) and `self_test_content_reload` (-1 loads, -2 is refused).
 - **Acquisition does not wait for a wander path to finish**: `decide_npc` asks for a target every 0.5 s in `wander`
   and `follow` whatever is left of the path, and an acquisition clears the path, so the next step goes toward the
   target. Pinned by `self_test_creature_targeting`, which drives a real `world_runtime` (the first self-test to do

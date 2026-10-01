@@ -35,7 +35,11 @@ namespace hb::server
 		int gold_max = 0;
 		int sight_range = 6;
 		int attack_range = 1; // tiles within which it can hit a target (1 = melee/adjacent, more = reach/ranged)
-		int chase_distance = 12;
+		// chase_distance is the leash in tiles, measured from the spawn point. -1 is no leash: once aggroed it follows
+		// anywhere on its map (user, 2026-10-01, HB-0271). Anything below -1 is a data fault (creature_service::load).
+		static constexpr int chase_unlimited = -1;
+		static constexpr int default_chase_distance = 12; // the column's default, and what a faulty value falls back to
+		int chase_distance = default_chase_distance;
 		int wander_distance = 5;
 		bool is_aggressive = false;
 		int faction = 1;            // 1 neutral, 2 enemy, 3 Aresden, 4 Elvine (town guards)

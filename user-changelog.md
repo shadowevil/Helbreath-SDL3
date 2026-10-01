@@ -7,6 +7,7 @@
 **Added**
 - Summoned creatures now follow you when you travel to another map.
 - When you enter the world or arrive on a new map, nothing can attack or harm you for ten seconds or until you first act, so you are no longer killed while the map is still loading.
+- A creature can be set to chase its target anywhere on its map with no limit (not used by any creature yet).
 
 **Changed**
 - Creatures are already moving when they come into view, because they wake from farther away.

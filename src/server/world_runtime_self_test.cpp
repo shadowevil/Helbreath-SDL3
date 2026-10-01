@@ -2084,6 +2084,18 @@ namespace hb::server
 		          resolve_chase_drop(true, false, false, false) == chase_drop_reason::keep,
 		      "leash: a verdict that does not hold is a chase-drop, and one that holds is kept");
 
+		// NO LEASH (chase_distance -1, HB-0271): everything holds, however far the target and the creature stand
+		// from the anchor, so neither chase-drop reason can fire and acquisition refuses nothing on distance.
+		constexpr int no_leash = creature_template::chase_unlimited;
+		constexpr int far_tiles = 5000;
+		constexpr hb::shared::game::tile_coord far_away{anchor.x + far_tiles, anchor.y - far_tiles};
+		check(judge_leash(anchor, no_leash, far_away, far_away).holds() &&
+		          judge_leash(anchor, no_leash, anchor, far_away).holds() &&
+		          judge_leash(anchor, no_leash, far_away, anchor).holds(),
+		      "leash: a leash of -1 holds for a target and a creature of any distance");
+		check(!judge_leash(anchor, 0, anchor, at_leash).holds(),
+		      "leash: a leash of 0 is a distance, not the no-leash sentinel");
+
 		return check.ok();
 	}
 
@@ -5228,6 +5240,7 @@ namespace hb::server
 		constexpr int past_east = 7;   // ... and a player here is past it, yet inside that creature's aggro radius
 		constexpr int away_west = 8;   // where the posted creature is left standing: past its leash
 		constexpr int back_west = 4;   // a tile on its walk back, inside its leash
+		constexpr int beyond_west = 9; // a player here is one tile past the posted creature left at away_west
 		constexpr int beside_west = 1; // a player here is inside the aggro radius and leash of a creature there
 		constexpr int posted_ticks = 20;
 		constexpr int held_ticks = 4;      // decisions made while the target stands still
@@ -5408,6 +5421,47 @@ namespace hb::server
 		tick();
 		check(walking_back && hunter.state == npc::ai_state::chase && hunter.target_id == walker_id,
 		      "creature targeting: walking back to its post it still acquires a hostile player inside its leash");
+
+		// 4b. NO LEASH (chase_distance -1, HB-0271). Standing past its own leash a creature acquires nothing; with
+		// none it acquires from there, keeps a target far past where the leash would drop it, and - posted, its
+		// target gone - still walks back to its post.
+		hunter.state = npc::ai_state::wander;
+		hunter.target_id = 0;
+		hunter.path.clear();
+		hunter.path_index = 0;
+		hunter.chase_planned = false;
+		sim.self_test_place(hunter, tile(-away_west), row);
+		sim.self_test_place(walker, tile(-beyond_west), row);
+		tick();
+		check(hunter.state == npc::ai_state::wander && hunter.target_id == 0,
+		      "no leash: with a leash, a creature standing past it acquires nothing though the player is in its sight");
+		hunter.leash_radius = creature_template::chase_unlimited;
+		tick();
+		check(hunter.state == npc::ai_state::chase && hunter.target_id == walker_id,
+		      "no leash: the same creature acquires the same player from outside the old leash area");
+		sim.self_test_place(walker, tile(field_half), row);
+		bool target_kept = true;
+		for (int ticks = 0; ticks < walk_back_tick_limit && hunter.entity.tile_x() < centre.x + past_east; ++ticks)
+		{
+			tick();
+			target_kept = target_kept && hunter.state == npc::ai_state::chase && hunter.target_id == walker_id;
+		}
+		check(target_kept && hunter.entity.tile_x() >= centre.x + past_east,
+		      "no leash: a target far past the old leash is kept, and the chase follows it past the old leash edge");
+		walker.dead = true;
+		sim.sync_tile(walker);
+		tick();
+		const bool lost_to_death = hunter.state == npc::ai_state::wander && hunter.target_id == 0;
+		at_post = false;
+		left_wander = false;
+		for (int ticks = 0; ticks < walk_back_tick_limit && !at_post; ++ticks)
+		{
+			tick();
+			left_wander = left_wander || hunter.state != npc::ai_state::wander;
+			at_post = hunter.entity.tile_x() == centre.x && hunter.entity.tile_y() == centre.y;
+		}
+		check(lost_to_death && at_post && !left_wander,
+		      "no leash: a posted creature whose target is lost far from its post walks back to it");
 
 		check(sim.tiles_match_scan() && sim.lookups_match_scan(hunter),
 		      "creature targeting: the tile index followed every placement");
@@ -5848,8 +5902,9 @@ namespace hb::server
 		std::int64_t creature_attack_delay = 0;
 		std::int64_t creature_hp_min = 0;
 		std::int64_t creature_hp_max = 0;
+		std::int64_t creature_chase_distance = 0;
 		const hb::shared::db::row_set creature_rows =
-			world.select_rows("creatures", {"id", "attack_delay_ms", "hp_min", "hp_max"}, {});
+			world.select_rows("creatures", {"id", "attack_delay_ms", "hp_min", "hp_max", "chase_distance"}, {});
 		for (const hb::shared::db::row_set::row_view row : creature_rows)
 		{
 			if (row.int64(3) > 1)
@@ -5858,6 +5913,7 @@ namespace hb::server
 				creature_attack_delay = row.int64(1);
 				creature_hp_min = row.int64(2);
 				creature_hp_max = row.int64(3);
+				creature_chase_distance = row.int64(4);
 				break;
 			}
 		}
@@ -5985,6 +6041,34 @@ namespace hb::server
 		          live.current_hp == lowered_hp,
 		      "content reload: a changed creature row reaches the catalog and a live creature takes the new attack "
 		      "delay with its HP clamped to the new maximum");
+
+		// 4b. THE CHASE DISTANCE (HB-0271): -1 is no leash and is a valid row, one below it is a fault the reload
+		// refuses (the serving template keeps -1), and the same row at a boot is clamped to the default and reported.
+		constexpr std::int64_t no_leash_distance = creature_template::chase_unlimited;
+		constexpr std::int64_t below_no_leash = no_leash_distance - 1;
+		const bool unleashed_edited = set_row("creatures", creature_id, {{"chase_distance", no_leash_distance}});
+		const sweep_result unleashed_sweep = run_check();
+		const creature_template* unleashed_template = creatures.template_of(static_cast<int>(creature_id));
+		check(unleashed_edited && unleashed_sweep.reloaded == 1 && unleashed_sweep.refused == 0 &&
+		          unleashed_template != nullptr && unleashed_template->chase_distance == creature_template::chase_unlimited,
+		      "content reload: a chase distance of -1 (no leash) is a valid row and reaches the creature catalog");
+		const bool below_edited = set_row("creatures", creature_id, {{"chase_distance", below_no_leash}});
+		const sweep_result below_sweep = run_check();
+		const creature_template* kept_template = creatures.template_of(static_cast<int>(creature_id));
+		check(below_edited && below_sweep.refused == 1 && below_sweep.reloaded == 0 && kept_template != nullptr &&
+		          kept_template->chase_distance == creature_template::chase_unlimited,
+		      "content reload: a chase distance below -1 is refused and the serving creature keeps its old leash");
+		creature_service boot_creatures;
+		const bool boot_loaded = boot_creatures.load(world);
+		const creature_template* clamped_template = boot_creatures.template_of(static_cast<int>(creature_id));
+		check(boot_loaded && clamped_template != nullptr &&
+		          clamped_template->chase_distance == creature_template::default_chase_distance &&
+		          !boot_creatures.report().faults().empty(),
+		      "creature load: a chase distance below -1 is clamped to the default and reported as a fault");
+		const bool distance_restored = set_row("creatures", creature_id, {{"chase_distance", creature_chase_distance}});
+		const sweep_result distance_back = run_check();
+		check(distance_restored && distance_back.reloaded == 1 && distance_back.refused == 0,
+		      "content reload: the creature's own chase distance, put back, reloads cleanly");
 
 		// 5. A SHOP: not a cache resource, reloaded on the same check, nothing to push.
 		const std::int64_t new_can_repair = shop_can_repair != 0 ? 0 : 1;

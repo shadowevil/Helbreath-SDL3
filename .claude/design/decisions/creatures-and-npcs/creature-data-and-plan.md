@@ -9,7 +9,10 @@ the server data:
   handle, so several templates may reuse one art (weak vs elite orc). Stats are min/max ranges
   rolled with a strong RNG; fractions (`base_crit_chance` 0..1, `base_crit_damage` multiplier,
   `regen_percent` fraction/tick) are `REAL`, counts/tiles/ms are `INTEGER`. Columns: hp/mp/damage/
-  defense/experience/gold ranges, crit, sight_range, chase_distance (pursuit leash), wander_distance
+  defense/experience/gold ranges, crit, sight_range, chase_distance (pursuit leash in tiles from the spawn point; -1 = no leash, follows anywhere on its map once aggroed,
+  `creature_template::chase_unlimited`, user 2026-10-01 HB-0271: "Is there also a wander distance setting for each NPC?
+  -1 being indefinite follow on map if aggro d? Wont be used but might be best to have it just incase."; below -1 is
+  refused), wander_distance
   (idle roam radius from home; <= chase), is_aggressive, move/attack delays, regen_time/percent/tick.
   (Dropped `level` - not meaningful here.) **Seeded from the original HGServer NPC.cfg** by
   `gen_creatures_seed.ps1`: 100 creatures, with display_id = Type-10 (Orc + Orc-Mage share the orc

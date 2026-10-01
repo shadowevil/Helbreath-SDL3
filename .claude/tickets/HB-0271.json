@@ -1,0 +1,20 @@
+{
+  "id": "HB-0271",
+  "summary": "chase_distance -1: a creature with no leash follows its target anywhere on the map",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-01T18:28:33Z",
+  "updated": "2026-10-01T18:38:19Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0265"
+    ]
+  },
+  "body": "User 2026-10-01: \"Is there also a wander distance setting for each NPC? -1 being indefinite follow on map if aggro d? Wont be used but might be best to have it just incase.\" Today chase_distance -1 would make judge_leash refuse every target (distance > -1). Wanted: creatures.chase_distance = -1 means no leash - once aggroed it follows anywhere on its map. wander_distance is the separate per-creature roam radius.\n\nPM 2026-10-01: Release + Debug clean, four verify scripts pass. -1 = no leash in judge_leash (chase-drop and acquisition); below -1 is a data fault clamped to 12 and refuses a live reload; posted creature still walks back. Seven new self-test checks pass. No creature data uses it. Superseded in part by the next user ruling: the leash is measured from the point of contact, not the spawn tile (HB-0272).\n"
+}

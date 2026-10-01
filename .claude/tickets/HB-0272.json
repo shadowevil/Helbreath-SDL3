@@ -1,0 +1,21 @@
+{
+  "id": "HB-0272",
+  "summary": "Chase distance is measured from the point of contact, not the spawn tile",
+  "status": "in_progress",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-01T18:38:19Z",
+  "updated": "2026-10-01T18:38:19Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0265",
+      "HB-0271"
+    ]
+  },
+  "body": "User 2026-10-01: \"The chase distance should be how far it will follow from the point of contact, not the spawn tile.\" Today judge_leash anchors on the spawn tile (summons: the owner). Open design point: a creature that drops at the leash edge with the target still in sight would re-acquire at once with a new contact point, so a slow kiter is followed forever in hops.\n"
+}

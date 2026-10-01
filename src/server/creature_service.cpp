@@ -43,6 +43,14 @@ namespace hb::server
 			tmpl.sight_range = static_cast<int>(creatures_columns.integer(row, "sight_range"));
 			tmpl.attack_range = static_cast<int>(creatures_columns.integer(row, "attack_range"));
 			tmpl.chase_distance = static_cast<int>(creatures_columns.integer(row, "chase_distance"));
+			if (tmpl.chase_distance < creature_template::chase_unlimited)
+			{
+				m_report.fault("creature '{}' (id {}) authors chase_distance {} - clamped to {}. A leash is 0 or more "
+				               "tiles, or {} for none; nothing below that means anything",
+				               tmpl.internal_name, tmpl.id, tmpl.chase_distance, creature_template::default_chase_distance,
+				               creature_template::chase_unlimited);
+				tmpl.chase_distance = creature_template::default_chase_distance;
+			}
 			tmpl.wander_distance = static_cast<int>(creatures_columns.integer(row, "wander_distance"));
 			tmpl.is_aggressive = creatures_columns.integer(row, "is_aggressive") != 0;
 			tmpl.faction = static_cast<int>(creatures_columns.integer(row, "faction"));

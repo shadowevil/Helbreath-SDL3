@@ -56,6 +56,7 @@
 - `tile_index`: per-map 8x8-cell occupancy of players and live creatures, kept current through `world_runtime::sync_tile` at every tile, map or presence change (HB-0266).
 - `path_scratch` and `region_map` in `shared/game/pathfinding`: a `find_path` overload on caller-owned storage, and a map's connected walkable regions built once at boot (HB-0266).
 - Self-tests for the sight floor, targeting on a real `world_runtime`, the chase re-plan rule, path search identity and a creature AI bench; a Debug server checks the tile index against a full scan once per sim report.
+- `creatures.chase_distance` -1 (`creature_template::chase_unlimited`) means no leash: `judge_leash` never reports the target beyond it or the creature strayed, at the chase-drop and at acquisition (HB-0271).
 
 **Changed**
 - Activation radius is `aoi_radius_tiles` x 150% = 30 tiles (was `aoi_radius_tiles + 4`).
@@ -84,6 +85,7 @@
 - Chase-drop and acquisition share one leash test (`judge_leash`), so a target past the leash is never re-acquired (HB-0265).
 - `tile_occupied`, `nearest_player`, `nearest_hostile_npc` and the activation check read the tile index instead of scanning every session and creature; Debug bench on middleland: target search 1759-1889 ms to 93-115 ms, occupancy 1157-1239 ms to 9-12 ms (HB-0266).
 - A chase plans a path only when its target's tile changed, its path ran out somewhere new, or a step was blocked; a wander goal in another region is skipped and a chase toward an unreachable target searches 2000 nodes instead of 20000 (icebound Debug bench path search 3590-3871 ms to 241-307 ms) (HB-0266).
+- `creature_service::load` treats `chase_distance` below -1 as a data fault: clamps to the default 12 and reports it, so a live reload carrying it is refused (HB-0271).
 
 **Removed**
 - The per-tick `nearest_player` dormancy scan over every creature.

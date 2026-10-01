@@ -1632,7 +1632,8 @@ namespace hb::server
 
 		// ONE test, asked when a chase is judged and when a target is acquired, so a creature never acquires
 		// what it would drop at its next decision. The anchor is the spawn point, or the summoner for a summon
-		// whose owner is present (an orphan is an ordinary creature: decide_npc's orphan rule).
+		// whose owner is present (an orphan is an ordinary creature: decide_npc's orphan rule). A leash of
+		// creature_template::chase_unlimited (-1) holds for everything: no target is beyond it, no creature strays.
 		struct leash_verdict
 		{
 			bool target_beyond = false; // the target stands past the leash, measured from the anchor
