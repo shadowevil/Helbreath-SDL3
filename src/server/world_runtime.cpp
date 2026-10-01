@@ -4087,17 +4087,20 @@ namespace hb::server
 		}
 	}
 
+	double world_runtime::creature_swing_rest_seconds(int attack_delay_ms, int variance_ms, double speed_scale)
+	{
+		const double varied_ms = static_cast<double>(attack_delay_ms) - variance_ms;
+		return std::max(creature_attack_min_seconds, varied_ms / units::milliseconds_per_second) * speed_scale;
+	}
+
 	void world_runtime::begin_creature_swing(npc& subject, const hb::shared::game::entity& victim, double now)
 	{
 		namespace game = hb::shared::game;
 
-		// Cadence: attack_delay_ms less random variance, floored (1999's NpcProcess timing); a slowing status
-		// stretches it exactly as it stretches a player's floors.
-		const double varied_ms =
-			static_cast<double>(subject.attack_delay_ms) - m_roll.range(0, creature_attack_variance_ms);
-		subject.next_attack_time = now +
-		                           std::max(creature_attack_min_seconds, varied_ms / units::milliseconds_per_second) *
-		                               gates_of(subject.statuses).speed_scale;
+		// Cadence: a slowing status stretches it exactly as it stretches a player's floors.
+		const int variance_ms = m_roll.range(0, creature_attack_variance_ms);
+		subject.next_attack_time =
+			now + creature_swing_rest_seconds(subject.attack_delay_ms, variance_ms, gates_of(subject.statuses).speed_scale);
 		// face the victim so the swing reads correctly on observers
 		const game::direction face = game::direction_from_delta(victim.tile_x() - subject.entity.tile_x(),
 		                                                        victim.tile_y() - subject.entity.tile_y());
@@ -12271,11 +12274,13 @@ namespace hb::server
 				busiest_awake = awake;
 			}
 		}
-		log::info("world: sim report - {} tick(s), mean {:.3f} ms, max {:.3f} ms; {} of {} creature(s) awake on {} "
-		          "map(s), busiest map {} with {}; {} player(s)",
+		// The awake figures are this instant's; the peak is the most on any tick the line covers (HB-0258).
+		log::info("world: sim report - {} tick(s), mean {:.3f} ms, max {:.3f} ms; {} of {} creature(s) awake now "
+		          "(peak {} since the last report) on {} map(s), busiest map {} with {}; {} player(s)",
 		          m_report_sim_ticks, mean_seconds * units::milliseconds_per_second,
 		          m_report_sim_max_seconds * units::milliseconds_per_second, m_activity.awake().size(), m_npcs.size(),
-		          awake_per_map.size(), busiest_map_id, busiest_awake, players);
+		          m_report_awake_peak, awake_per_map.size(), busiest_map_id, busiest_awake, players);
+		m_report_awake_peak = 0;
 		m_report_sim_ticks = 0;
 		m_report_sim_total_seconds = 0.0;
 		m_report_sim_max_seconds = 0.0;
@@ -12376,6 +12381,7 @@ namespace hb::server
 				++m_report_sim_ticks;
 				m_report_sim_total_seconds += m_phase_sim_seconds;
 				m_report_sim_max_seconds = std::max(m_report_sim_max_seconds, m_phase_sim_seconds);
+				m_report_awake_peak = std::max(m_report_awake_peak, m_activity.awake().size());
 			}
 
 			// The periodic whole-set sweep; the tick only enqueues it (the reader reads, the completion pushes).

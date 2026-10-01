@@ -1,7 +1,7 @@
 {
   "id": "HB-0253",
   "summary": "World content edits reach clients in 60 s but the server keeps old values until restart (reload gap)",
-  "status": "open",
+  "status": "blocked",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
@@ -12,7 +12,7 @@
   ],
   "author": "pm",
   "created": "2026-10-01T05:19:57Z",
-  "updated": "2026-10-01T05:19:57Z",
+  "updated": "2026-10-01T06:26:50Z",
   "links": {
     "commits": [],
     "files": [],
@@ -20,5 +20,5 @@
       "HB-0247"
     ]
   },
-  "body": "Found by the database-reliance survey (HB-0247), 2026-10-01. Not yet reproduced in a running game.\n\nThe periodic cache sweep (60 s) rebuilds the CLIENT cache blobs from `hb_world` when a row hash moves. The server own services (items, creatures, spells, shops, dialogue, status effects) load once at boot and never again. So an edit to `hb_world` reaches clients within a minute while the server keeps computing with the old values until restart: tooltips and server maths can disagree.\n\nSee `.claude/design/plans/database_reliance_survey.md`, recommendation 1, for the file references.\n\n**Next:** reproduce (edit one item or spell number on a verify copy, wait for the sweep, compare what the client shows with what the server applies). Then either reload the server services off the same hash-moved signal, or stop pushing content to clients that the server has not loaded. Design choice is the user`s.\n"
+  "body": "Found by the database-reliance survey (HB-0247), 2026-10-01. Not yet reproduced in a running game.\n\nThe periodic cache sweep (60 s) rebuilds the CLIENT cache blobs from `hb_world` when a row hash moves. The server own services (items, creatures, spells, shops, dialogue, status effects) load once at boot and never again. So an edit to `hb_world` reaches clients within a minute while the server keeps computing with the old values until restart: tooltips and server maths can disagree.\n\nSee `.claude/design/plans/database_reliance_survey.md`, recommendation 1, for the file references.\n\n**Next:** reproduce (edit one item or spell number on a verify copy, wait for the sweep, compare what the client shows with what the server applies). Then either reload the server services off the same hash-moved signal, or stop pushing content to clients that the server has not loaded. Design choice is the user`s.\n\n## Confirmed by code reading, 2026-10-01 (not reproduced in a running game)\n\n**The sweep** (`world_runtime.cpp:12382-12386`, every `cache_recheck_interval_seconds = 60.0`): rebuilds and re-hashes all 12 owned resources each pass (items, creatures, npc_dialogue, spells, status_effects, 7 `loc_*` slices; shops, spell shops and maps are not in it), swaps each blob, and pushes the changed ones to every connected client (`world_runtime.cpp:12214-12225`).\n\n**The services** all load once in `app.cpp` (maps 456, creatures 463, items 471, dialogue 479, shops 487, spells 495, spell shops 503; status effects inside `spell_service::load`). No other caller of any `load` exists outside the self-tests; there is no admin command, signal or reload path. The sweep never touches them.\n\n**Documented?** The client side is deliberate (`cache_service.h:18`; the user's ruling in `plans/db_off_tick.md:502-507`: cache updates are rare, an admin command would force them). No decision covers the server side: it is an undocumented gap.\n\n**Example:** set `spells.mana_cost` from 10 to 20. The client spell list shows 20 within 60 s (`in_game_screen.cpp:2710`); the server still checks and spends 10 (`world_runtime.cpp:5661`, `6618`). Weapon damage likewise: the sheet reads the pushed `item.damage_min` (`character_sheet_dialog.cpp:73`), the server rolls with its boot copy (`world_runtime.cpp:4046`).\n\n**What a reload would have to handle:** the code mostly holds ids, not pointers, so swapping a service is less risky than feared. But live state keeps copies taken earlier: an `npc` holds damage, radii, delay, hp and defense copied at spawn (`world_runtime.cpp:11030-11042`, `npc.h:73-77`); a `ground_item` holds `display_id` and `item_name` resolved once (`world_runtime.h:578-583`); `pending_cast` copies its spell definition on purpose (`world_runtime.h:692-699`). `spell_service::definitions()` returns a live map reference (`spell_service.h:383`).\n\n## Decision for the user\n\n1. **Reload the server services** off the same sweep when a resource's hash changes, with a rule for live copies (existing creatures keep spawn-time values until respawn, or are refreshed).\n2. **Stop pushing to clients** what the server has not loaded: the sweep only updates clients when the server reloads too (so both change together, on restart or on an admin command).\n3. **Leave it and document it:** an `hb_world` edit needs a server restart; the push is for the rare hand edit and a restart always follows.\n"
 }

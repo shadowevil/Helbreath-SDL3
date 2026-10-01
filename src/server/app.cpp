@@ -347,6 +347,7 @@ namespace hb::server
 			      "write-behind player units: ids, atomic money units, replay, barrier, dirty snapshots");
 			// db_off_tick P4: the preload reads the whole character on the writer, in order, for the claim.
 			check(world_runtime::self_test_creature_activity(), "creature activity: wake, stay awake, settle, grace, sleep");
+			check(world_runtime::self_test_creature_swing_rest(), "creature swing rest: delay less variance, floored, scaled");
 			check(world_runtime::self_test_creature_save_cycle(),
 			      "creature save cycle: one gate, map order, skip, the writer's cap and shutdown");
 			check(world_runtime::self_test_async_preload(),

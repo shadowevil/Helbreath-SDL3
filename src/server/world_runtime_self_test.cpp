@@ -4646,6 +4646,44 @@ namespace hb::server
 		return check.ok();
 	}
 
+	bool world_runtime::self_test_creature_swing_rest()
+	{
+		hb::shared::util::self_test_checks check;
+		// melee-combat-timing.md: rest = max(floor, attack_delay_ms - rand(0..variance)), as 1999's NpcProcess.
+		constexpr int slime_delay_ms = 2100; // the slime row HB-0258 measured
+		constexpr double unscaled = 1.0;
+		constexpr double tolerance = 1e-9;
+		constexpr double slime_longest_seconds = 2.1;
+		constexpr double slime_shortest_seconds = 1.4; // 2100 ms less the whole 700 ms variance
+		const double longest = creature_swing_rest_seconds(slime_delay_ms, 0, unscaled);
+		const double shortest = creature_swing_rest_seconds(slime_delay_ms, creature_attack_variance_ms, unscaled);
+		check(std::abs(longest - slime_longest_seconds) < tolerance,
+		      "swing rest: no variance rolled rests the whole attack delay");
+		check(std::abs(shortest - slime_shortest_seconds) < tolerance,
+		      "swing rest: the full variance shaves 700 ms off the delay");
+		bool inside = true;
+		for (int variance_ms = 0; variance_ms <= creature_attack_variance_ms; ++variance_ms)
+		{
+			const double rest = creature_swing_rest_seconds(slime_delay_ms, variance_ms, unscaled);
+			inside = inside && rest >= shortest - tolerance && rest <= longest + tolerance;
+		}
+		check(inside, "swing rest: every roll lands between the shaved delay and the delay, never past it");
+		// THE FLOOR: a fast creature never strikes faster than the floor, whatever is rolled.
+		constexpr int fast_delay_ms = 800;
+		check(std::abs(creature_swing_rest_seconds(fast_delay_ms, creature_attack_variance_ms, unscaled) -
+		               creature_attack_min_seconds) < tolerance,
+		      "swing rest: the floor holds when the variance would cut below it");
+		// A SLOWING STATUS stretches the result, floor included (the 1999 freeze's +50%).
+		constexpr double chilled = 1.5;
+		check(std::abs(creature_swing_rest_seconds(slime_delay_ms, 0, chilled) - slime_longest_seconds * chilled) <
+		          tolerance,
+		      "swing rest: a slowing status stretches the rest");
+		check(std::abs(creature_swing_rest_seconds(fast_delay_ms, creature_attack_variance_ms, chilled) -
+		               creature_attack_min_seconds * chilled) < tolerance,
+		      "swing rest: a slowing status stretches the floor too");
+		return check.ok();
+	}
+
 	bool world_runtime::self_test_creature_save_cycle()
 	{
 		using script = std::vector<scripted_persistence_backend::scripted_failure>;

@@ -93,7 +93,7 @@ namespace hb::server
 		// single source the shared relationship() reads - so they are NOT duplicated here.
 		int damage_min = 1;        // per-strike damage roll (from the template), applied to a player target
 		int damage_max = 1;
-		int attack_delay_ms = 1000; // minimum time between this creature's strikes (its ATime, from the template)
+		int attack_delay_ms = 1000; // the LONGEST rest between its strikes (its ATime); creature_swing_rest_seconds
 
 		// A step glides one tile over step_interval, then rests step_pause before the next; the total equals
 		// the original ATime cadence (hb_world move_delay_ms).

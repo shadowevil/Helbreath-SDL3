@@ -1325,6 +1325,10 @@ namespace hb::server
 		// The opening of every creature swing: charge the (status-stretched) ATime cadence and face the victim.
 		// Takes the shared entity, so both strikes share one attack rate.
 		void begin_creature_swing(npc& subject, const hb::shared::game::entity& victim, double now);
+		// The rest before a creature's next strike: attack_delay_ms less the variance rolled (0 to
+		// creature_attack_variance_ms), floored, then stretched by a slowing status. 1999's NpcProcess timing.
+		[[nodiscard]] static double creature_swing_rest_seconds(int attack_delay_ms, int variance_ms,
+		                                                        double speed_scale);
 		// A creature strikes its adjacent player target: cadence, facing, damage, wear, then apply_health_delta.
 		void creature_attack(npc& subject, client_session& target, double now);
 		// A creature strikes another creature (a guard on a monster): cadence, facing, damage minus defense, then
@@ -1812,6 +1816,8 @@ namespace hb::server
 		// HB-0248: wake, stay awake after the player leaves, settle, the grace, sleep; a status and a summon stay
 		// awake; a summon follows its owner's map.
 		[[nodiscard]] static bool self_test_creature_activity();
+		// HB-0258: a creature's rest between strikes is its delay less up to the variance, floored, status-scaled.
+		[[nodiscard]] static bool self_test_creature_swing_rest();
 		// HB-0249: the one save gate, the map cycle's order and skip, a step's cost, the writer's cap and shutdown.
 		[[nodiscard]] static bool self_test_creature_save_cycle();
 		// A live, persisted creature on a map tile, its row as a boot read leaves it; the two tests above build with it.
@@ -2299,6 +2305,7 @@ namespace hb::server
 		std::size_t m_report_sim_ticks = 0;
 		double m_report_sim_total_seconds = 0.0;
 		double m_report_sim_max_seconds = 0.0;
+		std::size_t m_report_awake_peak = 0; // most creatures awake on any tick since the last report line
 
 		// --- creature respawn + rng bookkeeping ---
 		// Per-spawn respawn countdown: spawn_id -> earliest time its next instance may roll (absent = at limit).

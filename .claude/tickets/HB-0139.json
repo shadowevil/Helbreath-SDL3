@@ -1,7 +1,7 @@
 {
   "id": "HB-0139",
   "summary": "World tick hitches of 60-110 ms in the sim phase",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
@@ -11,11 +11,11 @@
   ],
   "author": "pm",
   "created": "2026-09-29T00:00:00Z",
-  "updated": "2026-10-01T04:50:06Z",
+  "updated": "2026-10-01T06:40:50Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "From `cleanup_backlog.md` 5h (P5 live test, 2026-09-29): world tick hitches of 60-110 ms in the `sim` phase (nine\nbetween 21:21:18 and 21:22:26, Debug) while one client stood in town among the slimes; `cache recheck 0 ms` in each,\nso not P5 - unmeasured.\n\nMeasure Debug and Release (`.claude/docs/performance_measurement.md`) before quoting either number.\n\n## 2026-09-30 18:10-18:21 sample (wave 4b smoke, Debug, one player)\n\n`worldserver.log`: 28 \"tick hitch\" warnings of 50-156 ms over ~11 minutes with one player on (pool01); login: one of 104 ms. Wave 4b changed only client code plus `hash.h` / `map_file.cpp` (whose hash function has no runtime caller, HB-0240), so these are not attributable to it.\n\n## Queued, user 2026-09-30\n\n\"All of those recommended should be in the queue.\" On branch dev-07-creature-activity, behind the HB-0248/0249 server work (it holds the build slot).\n\n## After HB-0248 (2026-09-30)\n\nThe per-tick scan of every creature is gone: idle sim tick mean Debug 5.32 -> 0.05 ms, Release 0.65 -> 0.006 ms. The server agent could not reproduce idle hitches before or after; another session was running a 10-way MSBuild through the evening, the likely cause of the earlier ones. One Debug hitch pair remains unexplained: 23:41:24, sim 65 and 93 ms as 83 creatures woke; a repeat of the same path peaked at 1.8 ms. The new `world: sim report` line (once a minute) is the tool for the next look. Left open: confirm on a quiet machine.\n"
+  "body": "From `cleanup_backlog.md` 5h (P5 live test, 2026-09-29): world tick hitches of 60-110 ms in the `sim` phase (nine\nbetween 21:21:18 and 21:22:26, Debug) while one client stood in town among the slimes; `cache recheck 0 ms` in each,\nso not P5 - unmeasured.\n\nMeasure Debug and Release (`.claude/docs/performance_measurement.md`) before quoting either number.\n\n## 2026-09-30 18:10-18:21 sample (wave 4b smoke, Debug, one player)\n\n`worldserver.log`: 28 \"tick hitch\" warnings of 50-156 ms over ~11 minutes with one player on (pool01); login: one of 104 ms. Wave 4b changed only client code plus `hash.h` / `map_file.cpp` (whose hash function has no runtime caller, HB-0240), so these are not attributable to it.\n\n## Queued, user 2026-09-30\n\n\"All of those recommended should be in the queue.\" On branch dev-07-creature-activity, behind the HB-0248/0249 server work (it holds the build slot).\n\n## After HB-0248 (2026-09-30)\n\nThe per-tick scan of every creature is gone: idle sim tick mean Debug 5.32 -> 0.05 ms, Release 0.65 -> 0.006 ms. The server agent could not reproduce idle hitches before or after; another session was running a 10-way MSBuild through the evening, the likely cause of the earlier ones. One Debug hitch pair remains unexplained: 23:41:24, sim 65 and 93 ms as 83 creatures woke; a repeat of the same path peaked at 1.8 ms. The new `world: sim report` line (once a minute) is the tool for the next look. Left open: confirm on a quiet machine.\n\n## Quiet-machine run, 2026-10-01 01:24-01:42 (closing)\n\nDev pair on the wave 6c Debug build, one client fighting slimes (5 deaths, 139 swings), system CPU 3.5-9.6% over 3 samples. 16 `world: sim report` lines: worst tick 4.401 ms with 82 creatures awake (79 on one map). 0 world `tick hitch` warnings, 0 ERROR, 0 WARN in the world and supervisor logs.\n\nWith the earlier evidence (idle sim tick Debug 5.3 -> 0.05 ms after HB-0248; the earlier hitches coincided with another session running a 10-way MSBuild at up to 100% CPU), the hitches are attributed to CPU contention plus the old per-tick scan of every creature, which is gone. Reopen if a hitch appears on a quiet machine; the sim report line gives the awake count and busiest map at the time.\n\nNot covered: the login server still logs one 69-81 ms `clients` hitch at each login (HB-0138).\n"
 }

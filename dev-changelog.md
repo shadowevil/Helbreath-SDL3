@@ -28,6 +28,7 @@
 - `kill_creature` on an already-dead creature no longer repeats its bookkeeping.
 - The arrival grace log line says whether the grace had expired before the input that cleared it, and by how long.
 - A blow that lands on a player is logged (`damage: player ...`, debug); a creature's hit used to leave no line (HB-0255).
+- `npc::attack_delay_ms` comment said "minimum time between strikes"; it is the longest rest (HB-0258).
 
 **Added**
 - `creature_activity` (`src/server/creature_activity.*`): awake, corpse and summon id lists, a per-map roster and awake-since-last-save set keyed by integer map id, and the save cycle scheduler.
@@ -43,6 +44,7 @@
 - `self_test_combat_config`: `parse_combat_config(default_config()["combat"])` equals the seeded defaults and carries no unknown key (HB-0148).
 - `map_service::load` recomputes each active map's content hash and refuses the boot on a mismatch with its header (HB-0240).
 - `world: sim report` names how many maps hold awake creatures and the busiest map's id and awake count; `map service` logs the number of maps whose content hash verified; each creature sleep save logs the creature ids it wrote, capped at 16 (debug).
+- `world_runtime::creature_swing_rest_seconds` (static, no change in result) and `self_test_creature_swing_rest`: the slime range of 1.4 to 2.1 s, every variance roll, the 0.6 s floor and the slowing-status stretch.
 
 **Changed**
 - Activation radius is `aoi_radius_tiles` x 150% = 30 tiles (was `aoi_radius_tiles + 4`).
@@ -58,6 +60,7 @@
 - The combat config structs and `pvp_rules` gained defaulted `operator==`.
 - A lone creature overwrite is a one-row upsert, the same statement a run uses, so a missing row is put back whether the save was alone or not; measured equal to the UPDATE it replaces (Release median about 0.2 ms a statement either way).
 - An overwrite with no shape is refused as invalid.
+- Sim report line reads "awake now (peak N since the last report)"; the peak is tracked per tick and reset at each report.
 
 **Removed**
 - The per-tick `nearest_player` dormancy scan over every creature.
