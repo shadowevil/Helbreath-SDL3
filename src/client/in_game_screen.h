@@ -1394,7 +1394,7 @@ namespace hb::client
 		static constexpr int placeholder_points_per_level = 3;
 		static constexpr int placeholder_max_level = 160;
 		static constexpr int placeholder_hand_damage_max = 5;
-		static constexpr int placeholder_str_damage_bonus_bp = 1000;
+		static constexpr int placeholder_str_damage_bonus_per_mille = 1000;
 		static constexpr int placeholder_attack_swing_ms = 600;
 		static constexpr int placeholder_defense_k = 60;
 		static constexpr int placeholder_defense_cap_pct = 80;
@@ -1410,7 +1410,7 @@ namespace hb::client
 			// Combat-scaling inputs for the sheet's damage range (server config; STR bonus in basis points).
 			int hand_damage_min = 1;
 			int hand_damage_max = placeholder_hand_damage_max;
-			int str_damage_bonus_bp = placeholder_str_damage_bonus_bp;
+			int str_damage_bonus_per_mille = placeholder_str_damage_bonus_per_mille;
 			// attack pacing + percentage-defense config (also server-streamed) the sheet's Combat view mirrors for
 			// Attack Speed / DPS and the Damage Reduction %.
 			int attack_swing_ms = placeholder_attack_swing_ms;

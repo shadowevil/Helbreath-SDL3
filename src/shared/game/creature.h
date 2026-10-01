@@ -62,11 +62,11 @@ namespace hb::shared::game
 			{
 				return;
 			}
-			// the swing is authored in ms-per-frame (ms_per_second lives in animation.h, shared by every kind)
+			// the swing is authored in ms-per-frame (units::milliseconds_per_second, shared by every kind)
 			action_timing& timing = m_timings[static_cast<std::size_t>(creature_action::attack)];
 			const int frames = std::max(1, static_cast<int>(timing.frames_per_direction));
 			timing.frame_period_ms =
-				std::max(1, static_cast<int>(seconds * ms_per_second / frames + 0.5));
+				std::max(1, static_cast<int>(seconds * units::milliseconds_per_second / frames + 0.5));
 		}
 
 		// Re-key this instance's timing to the art's REAL per-direction frame counts, keeping each action's authored

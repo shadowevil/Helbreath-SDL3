@@ -593,11 +593,11 @@ namespace hb::shared::net
 		// the CRITICAL strike's reach in tiles (Chebyshev). Bare-hand basic attacks are always 1 tile; the
 		// critical is the only attack that reaches farther (overrides the melee range). The client mirrors this.
 		std::int32_t crit_attack_range = 2;
-		// bare-hand melee range, plus the STR bonus at max STR in basis points (1000 = +100%), so the Character
+		// bare-hand melee range, plus the STR bonus at max STR in per-mille (1000 = +100%), so the Character
 		// sheet mirrors roll * (1 + str_frac) without hardcoding the curve
 		std::uint16_t hand_damage_min = 1;
 		std::uint16_t hand_damage_max = 5;
-		std::uint16_t str_damage_bonus_bp = 1000;
+		std::uint16_t str_damage_bonus_per_mille = 1000;
 		// defense mitigation: reduction = min(defense_cap, defense / (defense + defense_k)); the cap is a whole percent
 		std::uint16_t defense_k = 60;
 		std::uint16_t defense_cap_pct = 80;

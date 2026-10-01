@@ -4,7 +4,7 @@
 #include "sprite.h"
 #include "tile_sheet_set.h"
 
-#include "shared/game/tile_registry.h"
+#include "shared/game/tile_geometry.h"
 
 #include <cstddef>
 #include <cstdint>

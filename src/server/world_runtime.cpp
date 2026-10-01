@@ -265,7 +265,7 @@ namespace hb::server
 			if (stored_map == nullptr)
 			{
 				// the character_position key to maps makes this unreachable; never guess a map if it happens
-				log::warning("preload rejected: character {} stands on map id {}, which world.db lacks",
+				log::warning("preload rejected: character {} stands on map id {}, which hb_world lacks",
 				             request.character_id, position.map_id);
 				response.result = preload_result::position_invalid;
 				return response;
@@ -863,6 +863,8 @@ namespace hb::server
 		session.cast_armed = false;
 		session.cast_released = false;
 		load_character_spells(session, preloaded.spells);
+		// the client now loads the map and cannot act: nothing hunts or harms the character until it can
+		begin_arrival_grace(session, m_now_seconds);
 		enqueue_player_unit(session.character_id, std::move(fixups));
 
 		response.result = world_enter_result::ok;
@@ -897,7 +899,7 @@ namespace hb::server
 		// The bare-hand range and STR bonus, so the Character sheet shows the damage range handle_attack rolls.
 		response.hand_damage_min = static_cast<std::uint16_t>(std::max(0, m_combat.hand_damage_min));
 		response.hand_damage_max = static_cast<std::uint16_t>(std::max(0, m_combat.hand_damage_max));
-		response.str_damage_bonus_bp = static_cast<std::uint16_t>(
+		response.str_damage_bonus_per_mille = static_cast<std::uint16_t>(
 			std::clamp(std::lround(m_combat.str_damage_bonus_max * str_bonus_wire_scale), 0L, long{wire_u16_max}));
 		response.defense_k = static_cast<std::uint16_t>(std::clamp(m_combat.defense_k, 0, wire_u16_max));
 		response.defense_cap_pct = static_cast<std::uint16_t>(
@@ -912,6 +914,39 @@ namespace hb::server
 		          name, object_id, claimed->spawn.x, claimed->spawn.y, claimed->map_name, session.current_hp,
 		          max_hp, session.current_mp, max_mp, session.current_sp, max_sp, hunger, m_combat.hunger_max);
 		return response;
+	}
+
+	bool world_runtime::arrival_grace_active(double grace_until, bool dead, double now)
+	{
+		return !dead && now < grace_until;
+	}
+
+	bool world_runtime::input_ends_arrival_grace(hb::shared::net::message_id id)
+	{
+		using hb::shared::net::message_id;
+		return id != message_id::server_time_request && id != message_id::move_request;
+	}
+
+	bool world_runtime::arrival_protected(const client_session& session, double now)
+	{
+		return arrival_grace_active(session.arrival_grace_until, session.dead, now);
+	}
+
+	void world_runtime::begin_arrival_grace(client_session& session, double now)
+	{
+		session.arrival_grace_until = now + arrival_grace_seconds;
+		log::debug("arrival grace: '{}' on '{}' is protected for {:.0f} s or until its first input", session.name,
+		           session.map_name, arrival_grace_seconds);
+	}
+
+	void world_runtime::end_arrival_grace(client_session& session, std::string_view reason)
+	{
+		if (session.arrival_grace_until == 0.0)
+		{
+			return;
+		}
+		session.arrival_grace_until = 0.0;
+		log::debug("arrival grace: '{}' ended ({})", session.name, reason);
 	}
 
 	bool world_runtime::pre_entry_timed_out(bool enter_request_received, double accepted_at_seconds, double now,
@@ -1040,6 +1075,12 @@ namespace hb::server
 	                                             const hb::shared::net::message& incoming, double now)
 	{
 		using namespace hb::shared::net;
+
+		// the player acting ends their arrival grace, before the action is judged
+		if (input_ends_arrival_grace(id))
+		{
+			end_arrival_grace(session, "first input");
+		}
 
 		switch (id)
 		{
@@ -1319,6 +1360,7 @@ namespace hb::server
 		}
 
 		// Accept. A 0-SP player is forced to walk (the client predicts the same, so there is no mismatch).
+		end_arrival_grace(session, "first step");
 		const bool running = request.running != 0 && session.current_sp > 0;
 		session.entity.set_direction(request.direction);
 		// The vacated tile: a spell beat landing mid-step needs both halves of the straddle (spells.md 4.4b).
@@ -1993,6 +2035,9 @@ namespace hb::server
 		}
 
 		const std::string from_map = session.map_name;
+		// Only a MAP CHANGE makes the client load, so only it is graced: a same-map warp (a recall, a blink)
+		// can never be used to shrug off a fight.
+		const bool changes_map = from_map != teleport.dest_map;
 
 		// a warp is the hardest possible walk-away: end any open NPC conversation before leaving the map
 		end_npc_interaction(session, true);
@@ -2042,6 +2087,12 @@ namespace hb::server
 		weather.clouds = levels.clouds;
 		weather.weather = levels.weather;
 		session.conn.queue_message(weather.serialize());
+
+		// Graced before the new map's creatures are woken and shown the arrival.
+		if (changes_map && !session.dead)
+		{
+			begin_arrival_grace(session, m_now_seconds);
+		}
 
 		// Stream the new map in and persist the position immediately.
 		announce_enter(session);
@@ -2138,7 +2189,7 @@ namespace hb::server
 		}
 		else
 		{
-			log::error("save position skipped for character {} ('{}'): map '{}' has no world.db id",
+			log::error("save position skipped for character {} ('{}'): map '{}' has no hb_world id",
 			           session.character_id, session.name, save_map);
 		}
 		// The pools and the PvP identity (once loaded but never written back).
@@ -3046,7 +3097,7 @@ namespace hb::server
 		const std::optional<std::int64_t> map_id = m_maps.id_of(map_name);
 		if (!map_id.has_value())
 		{
-			log::error("ground item not placed: map '{}' has no world.db id", map_name);
+			log::error("ground item not placed: map '{}' has no hb_world id", map_name);
 			return 0;
 		}
 
@@ -3576,6 +3627,13 @@ namespace hb::server
 	{
 		namespace game = hb::shared::game;
 
+		// Arrival grace (HB-0151): a blow on a player still loading the map lands as zero, exactly like a
+		// no-damage-zone swing - announced, but with no harm, stagger, aggression or kill.
+		if (delta < 0 && arrival_protected(victim, now))
+		{
+			log::debug("arrival grace: {} damage from {} to '{}' refused", -delta, source.id, victim.name);
+			delta = 0;
+		}
 		// Zero is neither harmful nor restorative: a peace-stance or no-damage-zone swing still announces itself.
 		const bool harmful = delta < 0;
 		const bool restorative = delta > 0;
@@ -4035,6 +4093,12 @@ namespace hb::server
 	{
 		namespace game = hb::shared::game;
 
+		// A target still loading the map is not swung at (HB-0151): no blow, no armour wear; the next decision
+		// drops it.
+		if (arrival_protected(target, now))
+		{
+			return;
+		}
 		// charge the cadence and turn to face: identical whether the victim is a player or another creature
 		begin_creature_swing(subject, target.entity, now);
 
@@ -7551,6 +7615,13 @@ namespace hb::server
 		// A warded target takes no AFFLICTION rider (user, 2026-09-08): same aspect set as the damage, asked
 		// here. Boons still land, or a ward would refuse its own renewal.
 		const bool affliction = outcome_harms_subject(outcome.kind, !status->positive);
+		// No affliction lands on a player still loading the map (HB-0151); boons do. Silent, like a field's refusals.
+		if (affliction && victim_player != nullptr && arrival_protected(*victim_player, now))
+		{
+			note_victim(pending, std::format("{} status {} SKIPPED - arrival grace", label,
+			                        outcome.status_effect_id));
+			return;
+		}
 		const double magic_scale = catalog_protection_scale(m_spells, list, spell.aspects);
 		if (affliction && protection_blocks_status(magic_scale))
 		{
@@ -8703,6 +8774,14 @@ namespace hb::server
 		// A ward that stops the cloud stops its affliction rider (user, 2026-09-08: poison landed under Absolute
 		// Magic Protection). Asked here, as on the beat resolver; boons still land.
 		const bool affliction = outcome_harms_subject(outcome.kind, !status->positive);
+		// The arrival grace refuses it first, as on the cast path (HB-0151).
+		if (affliction && victim_player != nullptr && arrival_protected(*victim_player, now))
+		{
+			note_victim(victim_notes, notes_kept, notes_dropped,
+			            std::format("{} o{} status {} SKIPPED - arrival grace", label, outcome.ordinal,
+			                        outcome.status_effect_id));
+			return;
+		}
 		// The field's snapshot set, as the damage case (legacy world 0112).
 		const double magic_scale = catalog_protection_scale(m_spells, list, field.aspects);
 		if (affliction && protection_blocks_status(magic_scale))
@@ -9404,7 +9483,9 @@ namespace hb::server
 			{
 				continue;
 			}
-			sweep(session.statuses, session.entity.id(), player_takes_status_ticks(session),
+			// A graced arrival takes no tick, as a corpse does not: the clocks run, so no backlog lands after.
+			sweep(session.statuses, session.entity.id(),
+			      player_takes_status_ticks(session) && !arrival_protected(session, now),
 			      [&](const due_status_tick& tick, double magic_scale)
 			      {
 				      // The floor is asked of the warded amount.
@@ -11544,7 +11625,9 @@ namespace hb::server
 				target_map_id = target_player->map_id;
 				target_x = target_player->entity.tile_x();
 				target_y = target_player->entity.tile_y();
-				target_concealed = concealed_from_viewer(viewer, subject.entity.id(), target_player->entity.id(),
+				// A player under arrival grace is dropped through the concealment exit: still there, not ours.
+				target_concealed = arrival_protected(*target_player, now) ||
+				                   concealed_from_viewer(viewer, subject.entity.id(), target_player->entity.id(),
 				                                         game::identity_of_player(target_player->entity));
 			}
 			else if (npc* target_creature = find_npc(subject.target_id);
@@ -11614,6 +11697,11 @@ namespace hb::server
 			if (prey != nullptr &&
 			    concealed_from_viewer(self, subject.entity.id(), prey->entity.id(),
 			                          game::identity_of_player(prey->entity)))
+			{
+				prey = nullptr;
+			}
+			// Nor is a player still loading the map acquired (HB-0151); the chase-drop above agrees.
+			if (prey != nullptr && arrival_protected(*prey, now))
 			{
 				prey = nullptr;
 			}

@@ -7,7 +7,7 @@
 namespace hb::shared::config
 {
 
-	// spaces per level for every JSON file shared writes, so each stays readable and editable by hand
+	// spaces per level for every JSON file we write (the servers' and the client's), so each stays hand-editable
 	inline constexpr int json_indent_spaces = 2;
 
 	// Loads <app>.json from the working directory (// comments allowed). A missing file writes and returns the

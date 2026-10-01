@@ -48,10 +48,8 @@
     <ClCompile Include="game\entity_registry.cpp" />
     <ClCompile Include="game\map_file.cpp" />
     <ClCompile Include="game\map_repository.cpp" />
-    <ClCompile Include="game\object_registry.cpp" />
     <ClCompile Include="game\pathfinding.cpp" />
     <ClCompile Include="game\relationship.cpp" />
-    <ClCompile Include="game\tile_registry.cpp" />
     <ClCompile Include="util\compression.cpp">
       <!-- compiles the stb single-header zlib codec (internal linkage); third-party
            headers build at a relaxed warning level via this per-file setting, never
@@ -100,7 +98,6 @@
     <ClInclude Include="game\item.h" />
     <ClInclude Include="game\map_file.h" />
     <ClInclude Include="game\map_repository.h" />
-    <ClInclude Include="game\object_registry.h" />
     <ClInclude Include="game\sprite_sheet.h" />
     <ClInclude Include="game\pathfinding.h" />
     <ClInclude Include="game\player.h" />
@@ -108,7 +105,6 @@
     <ClInclude Include="game\spell.h" />
     <ClInclude Include="game\shop.h" />
     <ClInclude Include="game\tile_geometry.h" />
-    <ClInclude Include="game\tile_registry.h" />
     <ClInclude Include="game\spawn.h" />
     <ClInclude Include="net\cache_service.h" />
     <ClInclude Include="net\cache_catalog_columns.h" />

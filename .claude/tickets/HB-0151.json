@@ -1,7 +1,7 @@
 {
   "id": "HB-0151",
   "summary": "Spawn point kills the player before the client finishes loading (inferniab, procella)",
-  "status": "open",
+  "status": "in_review",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
@@ -12,11 +12,11 @@
   ],
   "author": "test",
   "created": "2026-09-30T05:23:49Z",
-  "updated": "2026-10-01T03:11:17Z",
+  "updated": "2026-10-01T05:15:10Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "Every teleport into **inferniab** and **procella** lands on the map start point, which is also the login spawn. The test character (78 hp) was killed there on both tries, so neither map got a time.\n\n- inferniab: two wyvern hits (76 and 307) landed 1.54 s after Start, while the client was still loading the map.\n- procella (pass 1): three attacks arrived in the same batch as the world-entry response, 219 ms after Start, before the client had drawn a single frame of the world.\n\nThe open question: should a player get spawn protection until the client is ready, or should these spawn points be moved?\n\n**Done when:** a fresh character can enter both maps and move.\n\nSource: all-maps login timing run, 2026-09-30 (test agent), results in `working/.claude-working/test/all_maps_timing.md` + `.csv` (79 maps, 3 passes, client 1ea9f584, servers 964df90).\n\n## Queued, user 2026-09-30\n\n\"All of those recommended should be in the queue.\" On branch dev-07-creature-activity, behind the HB-0248/0249 server work (it holds the build slot).\n"
+  "body": "Every teleport into **inferniab** and **procella** lands on the map start point, which is also the login spawn. The test character (78 hp) was killed there on both tries, so neither map got a time.\n\n- inferniab: two wyvern hits (76 and 307) landed 1.54 s after Start, while the client was still loading the map.\n- procella (pass 1): three attacks arrived in the same batch as the world-entry response, 219 ms after Start, before the client had drawn a single frame of the world.\n\nThe open question: should a player get spawn protection until the client is ready, or should these spawn points be moved?\n\n**Done when:** a fresh character can enter both maps and move.\n\nSource: all-maps login timing run, 2026-09-30 (test agent), results in `working/.claude-working/test/all_maps_timing.md` + `.csv` (79 maps, 3 passes, client 1ea9f584, servers 964df90).\n\n## Queued, user 2026-09-30\n\n\"All of those recommended should be in the queue.\" On branch dev-07-creature-activity, behind the HB-0248/0249 server work (it holds the build slot).\n\n## Implemented server-side 2026-10-01 (no packet change); in review\n\n**Design (server agent, user asleep, decided on evidence):** a grace on world entry and on a warp that changes map (revive-to-home included). `arrival_grace_seconds = 10.0`, about 5x the slowest measured entered-to-ready time (1.9 s, inferniaa, Debug). It ends on the player's first input (any in-world message except the automatic time request; a move only when accepted) or on death. While it lasts: creatures neither acquire nor keep the player and do not swing; harmful health deltas land as 0; afflictions are refused; status ticks are not paid. A same-map warp grants none.\n\n**Verified in game (test agent):** the grace is logged on every entry and map change; with no input the first creature acquisition came 10.37 s after entry and no attack landed inside the window; with input it ended on the first step (1.96 s).\n\n**Unverified:** a creature provably within aggro range during the window, and a creature beside the player at a map change (no tool can place a pool character next to a creature). Self-tests cover both. A same-map warp was not tested live.\n\n**For the user to review:**\n- a player who warps while burning or poisoned skips up to 10 s of ticks if they stand still;\n- nothing on screen shows the protection (needs a client change);\n- a stale non-move message arriving within a round trip of a warp ends the grace early.\n\n**Cosmetic:** the log prints `ended (first input)` on the first input even when the 10 s had already expired (seen 24 s after arrival).\n"
 }

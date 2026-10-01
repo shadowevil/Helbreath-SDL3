@@ -134,7 +134,7 @@ namespace hb::shared::game
 	[[nodiscard]] map_data load_map(const std::filesystem::path& path);
 
 	// Stable FNV-1a 64-bit content hash over the raw plane bytes in section-id order (tile_id, attributes): the
-	// header field and the join-time cache check.
+	// header field. The world server recomputes it for every map it loads and refuses a mismatch.
 	[[nodiscard]] std::uint64_t compute_map_content_hash(const std::vector<std::uint16_t>& tile_id,
 	                                                     const std::vector<std::uint8_t>& attributes);
 

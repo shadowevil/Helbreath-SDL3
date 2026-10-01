@@ -18,9 +18,6 @@ namespace hb::shared::game
 		day_of_dead = 5,
 	};
 
-	// Total enumerator count including `none` (for iteration / validation).
-	inline constexpr int holiday_count = 6;
-
 	// Lowercase asset tag for a holiday: the overlay art is stage/client/sprites/tiles_<tag>.pak and its
 	// sidecar tiles_<tag>.json. `none` (and any unknown value) maps to "none", which has no overlay.
 	constexpr std::string_view holiday_tag(holiday value)

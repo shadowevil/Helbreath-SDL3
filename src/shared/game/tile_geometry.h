@@ -7,15 +7,15 @@
 namespace hb::shared::game
 {
 
-	// RUNTIME TILE AND OBJECT ART GEOMETRY: cell size, sheet strides and id -> (sprite, frame) arithmetic, apart from
-	// the registry classes so a geometry user skips their heavy includes (.claude/design/plans/cleanup_backlog.md 4b).
+	// RUNTIME TILE AND OBJECT ART GEOMETRY: cell size, sheet strides and id -> (sprite, frame) arithmetic. The
+	// converter-era registry classes that once sat beside it are retired (HB-0110).
 
 	// Ground-tile side length in pixels: every runtime tile cell is 32x32 and the client renders tiles at this
 	// native size. One name for the "why 32" so the tile renderers share it instead of each declaring their own.
 	inline constexpr int tile_pixels = 32;
 
-	// THE TWO RESERVED IDS: both id spaces are 1-based and 0 means "nothing here", free constants so a renderer can
-	// test for none without the registry classes
+	// THE TWO RESERVED IDS: both id spaces are 1-based and 0 means "nothing here", free constants a renderer tests
+	// for none with
 	inline constexpr std::uint16_t tile_id_none = 0;
 	inline constexpr std::uint16_t object_display_id_none = 0;
 

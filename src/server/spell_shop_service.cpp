@@ -21,7 +21,7 @@ namespace hb::server
 		if (world.count("spell_shops", {}) < 0)
 		{
 			// No kind-5 offering can exist without the tables either, so nothing can reach an empty spell shop.
-			log::error("spell shops: world.db spell_shops could not be read - the query would not prepare, so the "
+			log::error("spell shops: hb_world spell_shops could not be read - the query would not prepare, so the "
 			           "table is absent or the connection refused it. No spell shop is loaded "
 			           "(.claude/design/plans/completed/magic-shop.md sect. 6)");
 			return true;

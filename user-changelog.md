@@ -1,13 +1,14 @@
-## Creatures keep acting after you walk away, and the world saves them in small steps
+## Creatures keep acting after you walk away, arriving players get a moment of safety, and the world saves creatures in small steps
 
 **Fixed**
 - A creature you disturbed no longer freezes in place the moment you walk out of its range; it finishes what it was doing and settles about a minute later.
 
 **Added**
 - Summoned creatures now follow you when you travel to another map.
+- When you enter the world or arrive on a new map, nothing can attack or harm you for ten seconds or until you first act, so you are no longer killed while the map is still loading.
 
 **Changed**
 - Creatures are already moving when they come into view, because they wake from farther away.
 - The world server does far less work each moment when few players are near creatures, and saves creature state in small steps instead of one large burst.
 
-Summary: Creatures behave more naturally around players and the server spends much less effort on the ones nobody is near. (2026-09-30)
+Summary: Creatures behave more naturally around players, arriving players are safe while their map loads, and the server spends much less effort on creatures nobody is near. (2026-10-01)

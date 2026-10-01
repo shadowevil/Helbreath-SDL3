@@ -302,7 +302,7 @@ namespace hb::server::login
 			"maps", {"id"}, {{"internal_name", std::string(hb::shared::game::starting_map_name)}}, 1);
 		if (starting_rows.empty())
 		{
-			log::error("character create refused for '{}': starting map '{}' is not in world.db", request.name,
+			log::error("character create refused for '{}': starting map '{}' is not in hb_world", request.name,
 			           hb::shared::game::starting_map_name);
 			return result::server_error;
 		}

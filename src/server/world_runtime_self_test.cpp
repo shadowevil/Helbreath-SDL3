@@ -1153,6 +1153,60 @@ namespace hb::server
 		return check.ok();
 	}
 
+	bool world_runtime::self_test_arrival_grace()
+	{
+		hb::shared::util::self_test_checks check;
+		using hb::shared::net::message_id;
+
+		// THE WINDOW: open from the arrival up to, not including, the deadline.
+		constexpr double arrived = 500.0;
+		constexpr double deadline = arrived + arrival_grace_seconds;
+		constexpr double moment = 0.001;
+		check(arrival_grace_active(deadline, false, arrived), "arrival grace: protected at the instant of arrival");
+		check(arrival_grace_active(deadline, false, deadline - moment), "arrival grace: protected just before the limit");
+		check(!arrival_grace_active(deadline, false, deadline), "arrival grace: the limit itself is unprotected");
+		check(!arrival_grace_active(deadline, false, deadline + moment), "arrival grace: unprotected past the limit");
+		// NO GRACE SET (a session that never arrived, or whose input cleared it) and a CORPSE are never protected.
+		constexpr double no_grace = 0.0;
+		check(!arrival_grace_active(no_grace, false, arrived), "arrival grace: a cleared deadline protects nothing");
+		check(!arrival_grace_active(deadline, true, arrived), "arrival grace: a corpse has no grace");
+
+		// THE SESSION: armed by begin, read by arrival_protected, ended by end - and end is final, so acting can
+		// never be undone into a second window without a new arrival.
+		client_session session{hb::shared::net::connection(hb::shared::net::tcp_socket{})};
+		check(!arrival_protected(session, arrived), "arrival grace: a fresh session is unprotected until it arrives");
+		session.arrival_grace_until = deadline;
+		check(arrival_protected(session, arrived + 1.0), "arrival grace: an arrived session is protected");
+		session.dead = true;
+		check(!arrival_protected(session, arrived + 1.0), "arrival grace: dying inside the window ends the protection");
+		session.dead = false;
+		session.arrival_grace_until = no_grace;
+		check(!arrival_protected(session, arrived + 1.0), "arrival grace: once ended it stays ended inside the old window");
+
+		// WHAT ENDS IT: the player acting. The client's own clock probe does not (it is sent while loading), and
+		// a move does not on arrival - only handle_move's accept ends it, so a stale old-map step is harmless.
+		check(!input_ends_arrival_grace(message_id::server_time_request),
+		      "arrival grace: the automatic clock probe does not end it");
+		check(!input_ends_arrival_grace(message_id::move_request),
+		      "arrival grace: a move request ends it only once the step is accepted");
+		constexpr std::array acting_messages = {
+			message_id::attack_request,     message_id::spell_arm_request, message_id::spell_release_request,
+			message_id::use_item_request,   message_id::pickup_request,    message_id::drop_item_request,
+			message_id::equip_request,      message_id::unequip_request,   message_id::stance_change_request,
+			message_id::facing_change_request, message_id::npc_interact_request, message_id::shop_buy_request,
+			message_id::chat_send_request,  message_id::inventory_move_request};
+		bool every_action_ends_it = true;
+		for (const message_id id : acting_messages)
+		{
+			every_action_ends_it = every_action_ends_it && input_ends_arrival_grace(id);
+		}
+		check(every_action_ends_it, "arrival grace: attacking, casting, looting, using, trading or talking ends it");
+		// a creature re-reads the grace every decision, so the limit must span more than one
+		check(arrival_grace_seconds > npc_decision_interval_seconds,
+		      "arrival grace: the limit outlasts a creature's decision interval");
+		return check.ok();
+	}
+
 	bool world_runtime::self_test_damage_output_composition(const spell_service& spells)
 	{
 		namespace game = hb::shared::game;
@@ -1227,7 +1281,7 @@ namespace hb::server
 		}
 		if (physical == nullptr)
 		{
-			log::warning("self-test skipped: status '{}' authors no physical damage modifier in this world.db - "
+			log::warning("self-test skipped: status '{}' authors no physical damage modifier in this hb_world - "
 			             "the shipped-row assertions need that seed",
 			             berserk_status_name);
 		}
@@ -1269,7 +1323,7 @@ namespace hb::server
 		const status_effect_definition* arrow_protection = spells.status_of_name("arrow_protection");
 		if (magic_protection == nullptr || absolute == nullptr || berserk == nullptr || arrow_protection == nullptr)
 		{
-			log::warning("self-test skipped: world.db does not ship all four of magic_protection, "
+			log::warning("self-test skipped: hb_world does not ship all four of magic_protection, "
 			             "absolute_magic_protection, berserk and arrow_protection - the damage-type identity is "
 			             "asserted over the shipped rows or not at all");
 			return check.ok();
@@ -1344,7 +1398,7 @@ namespace hb::server
 			}
 			else
 			{
-				log::info("self-test skip: world.db is below schema {}, so Magic Protection is still keyed on type {} - "
+				log::info("self-test skip: hb_world is below schema {}, so Magic Protection is still keyed on type {} - "
 				          "the re-key needs the migration; the reductions below are asserted on the fallback anyway",
 				          game::damage_model_world_schema, static_cast<int>(ward_row->aspect));
 			}
@@ -2192,7 +2246,7 @@ namespace hb::server
 		great_heal.scale_percent_per = spirit_heal_rate;
 		check(scaled_outcome_roll(great_heal, spirited, great_heal_min) == great_heal_min_at_spirit_200 &&
 		          scaled_outcome_roll(great_heal, spirited, great_heal_max) == great_heal_max_at_spirit_200,
-		      "magnitude: Great Heal at Spirit 200 pays 109 to 291, the figure world.db 0113's own table gives");
+		      "magnitude: Great Heal at Spirit 200 pays 109 to 291, the figure legacy world 0113's own table gives");
 		check(band_matches_every_roll(great_heal, spirited),
 		      "magnitude: Great Heal's tooltip band at Spirit 200 is exactly its lowest and highest roll");
 		spell_outcome_def heal = great_heal;
@@ -2822,7 +2876,7 @@ namespace hb::server
 
 		// --- THE CODE ---
 		check(strongest_code == seeded_strongest_code && game::is_known_reapply_policy(seeded_strongest_code),
-		      "strongest reapply: the policy is code 4 and the enum names it - the integer world.db 0117 seeds on Poison "
+		      "strongest reapply: the policy is code 4 and the enum names it - the integer legacy world 0117 seeds on Poison "
 		      "and Burn");
 		check(game::is_known_reapply_policy(static_cast<int>(game::reapply_policy::refuse)) &&
 		          game::is_known_reapply_policy(static_cast<int>(game::reapply_policy::refresh)) &&

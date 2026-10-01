@@ -227,6 +227,8 @@ namespace hb::server
 
 			// Each check below is pure (no world/map/session needed) and pins a rule whose failure is invisible
 			// or misleading in an ordinary play session - see the check's own message for what it verifies.
+			check(self_test_combat_config(default_config()["combat"]),
+			      "combat config: the default block round-trips and carries no unknown key");
 			check(world_runtime::self_test_step_occupancy(), "spell beat occupancy rule");
 			check(world_runtime::self_test_move_rate_budget(), "anti-speedhack movement budget");
 			check(world_runtime::self_test_roll_group_pick(), "spell outcome roll_group weighted pick");
@@ -275,6 +277,8 @@ namespace hb::server
 			// service_clients' pre-entry branch had no deadline (found 2026-09-15): a connection that never sent
 			// world_enter_request sat in m_clients forever (see decisions/world-self-test.md).
 			check(world_runtime::self_test_pre_entry_timeout(), "pre-entry connection watchdog boundary");
+			// HB-0151: wyverns killed a level-1 arrival 219 ms after Start, before its client had drawn a frame.
+			check(world_runtime::self_test_arrival_grace(), "arrival grace: the window, what ends it, and what never has it");
 
 			// Tested the SPELL's category, not whether the OUTCOME can hurt the caster, so Cancellation's self-cast
 			// was skipped under safe mode (user report). (see decisions/world-self-test.md)

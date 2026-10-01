@@ -197,7 +197,7 @@ namespace hb::server
 		if (outcome.duration_ms <= 0)
 		{
 			return "place_field without a duration_ms - the field's LIFETIME lives on this row, never on "
-			       "spells.duration_ms (retired by world.db 0093)";
+			       "spells.duration_ms (retired by legacy world 0093)";
 		}
 		if (outcome.tick_ms <= 0)
 		{
@@ -281,16 +281,16 @@ namespace hb::server
 				{
 					if (!status_columns.has(column))
 					{
-						log::warning("spells: world.db status_effects has no '{}' column - every status reads "
+						log::warning("spells: hb_world status_effects has no '{}' column - every status reads "
 						             "it as its default and whatever it drives is inert until the migration "
 						             "that adds it is applied (defense_bonus / display_id / "
-						             "speed_modifier_factor: spells.md 4.39; breaks_on_damage: world.db 0096, "
+						             "speed_modifier_factor: spells.md 4.39; breaks_on_damage: legacy world 0096, "
 						             "spells.md 4.50 item 15; jumbles_chat / hides_from_enemies / "
-						             "inverts_movement: world.db 0101, spells.md 4.50 "
-						             "items 22, 20, 27; disguises_factions: world.db 0103, spells.md 4.50 "
-						             "items 25-26; masks_identity: world.db 0106 - without it Illusion is "
+						             "inverts_movement: legacy world 0101, spells.md 4.50 "
+						             "items 22, 20, 27; disguises_factions: legacy world 0103, spells.md 4.50 "
+						             "items 25-26; masks_identity: legacy world 0106 - without it Illusion is "
 						             "only a faction lie and never redraws anyone; breaks_on_cast / "
-						             "breaks_on_attack: world.db 0104 - without them an INDEFINITE status can "
+						             "breaks_on_attack: legacy world 0104 - without them an INDEFINITE status can "
 						             "never be ended by its own carrier)",
 						             column);
 					}
@@ -402,7 +402,7 @@ namespace hb::server
 			if (game::is_retired_damage_type(modifier.aspect))
 			{
 				log::warning("spells: status '{}' (id {}) authors a damage modifier on retired damage type {} - no hit "
-				             "carries a retired type since world.db 0112, so this row reduces and scales nothing "
+				             "carries a retired type since legacy world 0112, so this row reduces and scales nothing "
 				             "(.claude/design/plans/spells.md 4.73b)",
 				             owner->second.internal_name, owner->second.id, aspect);
 			}
@@ -458,42 +458,42 @@ namespace hb::server
 				outcome_columns_checked = true;
 				if (!outcome_columns.has("emits_beats"))
 				{
-					log::warning("spells: world.db spell_outcomes has no 'emits_beats' column - every outcome "
+					log::warning("spells: hb_world spell_outcomes has no 'emits_beats' column - every outcome "
 					             "draws one beat PER TILE (the visible default), so a splash authored to be "
 					             "unseen still draws and an area spell authored to draw once still draws once "
-					             "per tile, until world.db migration 0063 is applied "
+					             "per tile, until legacy world migration 0063 is applied "
 					             "(.claude/design/plans/spells.md 4.42)");
 				}
 				if (!outcome_columns.has("strike_count") ||
 				    !outcome_columns.has("scatter_radius"))
 				{
-					log::warning("spells: world.db spell_outcomes has no 'strike_count' / 'scatter_radius' "
+					log::warning("spells: hb_world spell_outcomes has no 'strike_count' / 'scatter_radius' "
 					             "columns - every outcome resolves as ONE strike at its aim with no scatter "
 					             "(exactly the pre-multi-strike behaviour), so a spell authored as a volley "
-					             "lands as a single point until world.db migration 0072 is applied "
+					             "lands as a single point until legacy world migration 0072 is applied "
 					             "(.claude/design/plans/spells.md 4.48)");
 				}
 				if (!outcome_columns.has("strike_step_ms"))
 				{
-					log::warning("spells: world.db spell_outcomes has no 'strike_step_ms' column - every "
+					log::warning("spells: hb_world spell_outcomes has no 'strike_step_ms' column - every "
 					             "volley keeps the DERIVED stagger, so its strikes are spread only by their "
 					             "own distance from the caster and a tight scatter lands them within one "
-					             "beat of each other, until world.db migration 0073 is applied "
+					             "beat of each other, until legacy world migration 0073 is applied "
 					             "(.claude/design/plans/spells.md 4.48)");
 				}
 				if (!outcome_columns.has("splash_damage_pct"))
 				{
-					log::warning("spells: world.db spell_outcomes has no 'splash_damage_pct' column - every "
+					log::warning("spells: hb_world spell_outcomes has no 'splash_damage_pct' column - every "
 					             "tile of a damage outcome pays the FULL roll, with no direct-versus-splash "
-					             "falloff at all (exactly the pre-splash behaviour), until world.db migration "
+					             "falloff at all (exactly the pre-splash behaviour), until legacy world migration "
 					             "0084 is applied");
 				}
 				if (!outcome_columns.has("field_shape"))
 				{
-					log::warning("spells: world.db spell_outcomes has no 'field_shape' / 'field_width' / "
+					log::warning("spells: hb_world spell_outcomes has no 'field_shape' / 'field_width' / "
 					             "'field_height' / 'field_group' / 'field_outcome_set_id' columns - NO SPELL "
 					             "CAN PLACE A PERSISTENT GROUND FIELD, and every place_field row is dropped as "
-					             "shapeless, until world.db migration 0093 is applied "
+					             "shapeless, until legacy world migration 0093 is applied "
 					             "(.claude/design/plans/ground_fields.md)");
 				}
 			}
@@ -748,18 +748,18 @@ namespace hb::server
 				spell_columns_checked = true;
 				if (!spell_columns.has("beat_step_ms"))
 				{
-					log::warning("spells: world.db spells has no 'beat_step_ms' column - every spell keeps the "
+					log::warning("spells: hb_world spells has no 'beat_step_ms' column - every spell keeps the "
 					             "OLD {} ms/tile ramp, so bolts stay slow and Blizzard's picture stays compressed "
-					             "until world.db migration 0066 is applied (.claude/design/plans/spells.md 4.45)",
+					             "until legacy world migration 0066 is applied (.claude/design/plans/spells.md 4.45)",
 					             spell_beat_step_fallback_ms);
 				}
 				// Absent reads as uncapped, same as every row authors today - said at boot anyway so a spell
 				// meant to cap its drops running uncapped is not a silent, unexplainable damage figure.
 				if (!spell_columns.has("max_hits_per_target_per_strike"))
 				{
-					log::warning("spells: world.db spells has no 'max_hits_per_target_per_strike' column - one "
+					log::warning("spells: hb_world spells has no 'max_hits_per_target_per_strike' column - one "
 					             "strike may hit one target as many times as its own footprint covers them, "
-					             "bounded only by the two cast-wide caps, until world.db migration 0073 is "
+					             "bounded only by the two cast-wide caps, until legacy world migration 0073 is "
 					             "applied");
 				}
 			}
@@ -968,7 +968,7 @@ namespace hb::server
 				const std::optional<int> found = parent_of(static_cast<int>(type));
 				if (!found.has_value() || *found != static_cast<int>(parent))
 				{
-					log::error("spells: world.db `aspects` does not place damage type {} under {} (it reads {}) - "
+					log::error("spells: hb_world `aspects` does not place damage type {} under {} (it reads {}) - "
 					           "the damage model (.claude/design/plans/spells.md 4.73b) requires that parent, and the "
 					           "server's fixed hit sets for a swing and a status tick assume it",
 					           static_cast<int>(type), static_cast<int>(parent),
@@ -1076,7 +1076,7 @@ namespace hb::server
 			}
 			if (defaulted_to_magic > 0)
 			{
-				log::warning("spells: {} spell(s) declare no element in world.db spell_aspects and are Magic by "
+				log::warning("spells: {} spell(s) declare no element in hb_world spell_aspects and are Magic by "
 				             "default - every spell 0112 seeds declares one, so each is an authoring gap",
 				             defaulted_to_magic);
 			}
@@ -1556,7 +1556,7 @@ namespace hb::server
 		// but the fallback is code and is what keeps every ward working on one.
 		if (!spells.damage_model_seeded())
 		{
-			log::info("self-test skip: world.db holds no `elemental` damage group (needs schema {}) - asserting the "
+			log::info("self-test skip: hb_world holds no `elemental` damage group (needs schema {}) - asserting the "
 			          "degraded fallback, not the seeded model",
 			          game::damage_model_world_schema);
 			bool every_spell_magic = true;
@@ -1588,7 +1588,7 @@ namespace hb::server
 			const auto node = spells.m_aspects.find(static_cast<int>(entry.type));
 			const bool matches = node != spells.m_aspects.end() && node->second.internal_name == entry.name &&
 			                     node->second.parent_id == static_cast<int>(entry.parent);
-			check(matches, std::format("damage model seed: code {} is `{}` under code {} (damage.h == world.db 0112)",
+			check(matches, std::format("damage model seed: code {} is `{}` under code {} (damage.h == legacy world 0112)",
 			                           static_cast<int>(entry.type), entry.name, static_cast<int>(entry.parent))
 			                   .c_str());
 		}

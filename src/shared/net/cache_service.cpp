@@ -1194,7 +1194,7 @@ namespace hb::shared::net
 		      "spell tooltip: the scaling columns ride through the projection exactly as authored");
 		const game::magnitude_range at_spirit_200 = game::scaled_band(mending.magnitude, spirit_200);
 		check(at_spirit_200.min == great_heal_min_at_spirit_200 && at_spirit_200.max == great_heal_max_at_spirit_200,
-		      "spell tooltip: Great Heal at Spirit 200 reads 109-291, the figure world.db 0113's table promises");
+		      "spell tooltip: Great Heal at Spirit 200 reads 109-291, the figure legacy world 0113's table promises");
 		const game::magnitude_range at_spirit_0 = game::scaled_band(mending.magnitude, 0);
 		check(at_spirit_0.min == great_heal_min && at_spirit_0.max == great_heal_max,
 		      "spell tooltip: the same band at Spirit 0 reads exactly as authored, 12-32");

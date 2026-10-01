@@ -2,13 +2,15 @@
 
 #include "sound_bindings.h" // the daybreak / nightfall stings, bound in data like every other event
 
-#include "shared/game/tile_registry.h" // tile_pixels: world px -> tiles for the thunder delay distance
+#include "shared/game/tile_geometry.h" // tile_pixels: world px -> tiles for the thunder delay distance
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <random>
+#include <string>
+#include <string_view>
 
 namespace hb::client
 {

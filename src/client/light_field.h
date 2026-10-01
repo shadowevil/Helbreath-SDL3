@@ -3,7 +3,7 @@
 #include "renderer.h"   // color
 #include "ui_effects.h" // glow_falloff - the SAME curve the drawn glow textures bake
 
-#include "shared/game/tile_registry.h" // tile_pixels
+#include "shared/game/tile_geometry.h" // tile_pixels
 
 #include <algorithm>
 #include <cmath>

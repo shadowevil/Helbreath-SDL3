@@ -2,12 +2,15 @@
 
 #include "tile_sheet_cache.h" // sheets_used_by
 
-#include "shared/game/tile_registry.h"
+#include "shared/game/tile_geometry.h"
 #include "shared/util/log.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
+#include <string>
+#include <vector>
 
 namespace hb::client
 {
@@ -15,7 +18,7 @@ namespace hb::client
 	                       const std::vector<std::uint16_t>& used_tile_ids, tile_sheet_source* override_sheets,
 	                       const std::unordered_map<std::uint16_t, hb::shared::game::tile_sheet_cell>* override_cells)
 	{
-		using hb::shared::game::tile_pixels; // the shared 32px tile cell size (tile_registry.h)
+		using hb::shared::game::tile_pixels; // the shared 32px tile cell size (tile_geometry.h)
 
 		m_tile_to_frame.clear();
 		m_atlas = sprite{};
@@ -26,7 +29,7 @@ namespace hb::client
 			std::vector<std::uint16_t> ids(used_tile_ids.begin(), used_tile_ids.end());
 			std::sort(ids.begin(), ids.end());
 			ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
-			if (!ids.empty() && ids.front() == hb::shared::game::tile_registry::none)
+			if (!ids.empty() && ids.front() == hb::shared::game::tile_id_none)
 			{
 				ids.erase(ids.begin());
 			}

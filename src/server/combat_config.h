@@ -2,6 +2,7 @@
 
 #include "shared/game/relationship.h"
 #include "shared/game/spell_magnitude.h"
+#include "shared/util/claude_testing.h"
 
 #include <nlohmann/json.hpp>
 
@@ -10,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <vector>
 
 namespace hb::server
 {
@@ -50,6 +52,7 @@ namespace hb::server
 		std::unordered_map<std::string, double> terms;
 
 		[[nodiscard]] int evaluate(const stat_block& stats) const;
+		[[nodiscard]] bool operator==(const pool_formula&) const = default;
 	};
 
 	// Who drives one axis of a pool's regen, as a {stat: share} map summing to 1.0; each share is a percentage of the
@@ -57,6 +60,8 @@ namespace hb::server
 	struct regen_weights
 	{
 		std::unordered_map<std::string, double> terms;
+
+		[[nodiscard]] bool operator==(const regen_weights&) const = default;
 	};
 
 	// Per-pool passive regen: a tick fires on a randomized interval and restores a rolled amount, each axis driven by
@@ -71,6 +76,8 @@ namespace hb::server
 		double interval_cut_max = 0.40; // ceiling the interval weights shorten the wait by (0.40 = -40%)
 		regen_weights amount;           // who drives how much a tick restores
 		regen_weights interval;         // who drives how often a tick fires
+
+		[[nodiscard]] bool operator==(const regen_config&) const = default;
 	};
 
 	// The criminal brand rules (combat_design.md section 1 "criminal" + Resolved fork 1). Server-only - the
@@ -84,6 +91,8 @@ namespace hb::server
 		int brand_per_kill = 1;
 		// Whether a criminal sheds one count each time they die, by a player's hand or a creature's.
 		bool decay_on_death = true;
+
+		[[nodiscard]] bool operator==(const criminal_config&) const = default;
 	};
 
 	// Spell-outcome balance dials the catalog has no column for (worldserver.json combat.spells): fallbacks and rules
@@ -99,6 +108,8 @@ namespace hb::server
 		bool summon_defends_summoner = true;     // whether a summon also attacks what attacks its summoner
 		double resurrect_hp_fraction = 0.5;      // fraction of max HP a resurrected player stands up with, in (0, 1]
 		int resurrect_offer_ms = 30000;          // ms a resurrection offer stands before it lapses
+
+		[[nodiscard]] bool operator==(const spell_tuning&) const = default;
 	};
 
 	// Tunable combat numbers, loaded from the worldserver.json "combat" block (so non-technical edits need
@@ -139,10 +150,22 @@ namespace hb::server
 		spell_tuning spells;             // spell-outcome dials the catalog has no column for
 
 		double corpse_linger_seconds = 1.5; // seconds a slain creature's body stays before the server retires it
+
+		[[nodiscard]] bool operator==(const combat_config&) const = default;
 	};
 
 	// Builds a combat_config from the worldserver.json "combat" object. Never throws: missing/invalid keys keep the
 	// verified-original defaults and bad data is logged and skipped. An empty/absent object gives the defaults.
 	[[nodiscard]] combat_config parse_combat_config(const nlohmann::json& combat);
+
+	// Every key in the "combat" object that parse_combat_config does not read, as a dotted path
+	// ("hand.oops"). The parser warns once per entry, so a mistyped or retired key is named at boot.
+	[[nodiscard]] std::vector<std::string> unknown_combat_keys(const nlohmann::json& combat);
+
+#ifdef DEF_CLAUDE_TESTING
+	// `default_combat` is the "combat" block app.cpp writes into a fresh worldserver.json: it must parse to
+	// the seeded defaults and carry no key the parser ignores (HB-0147, HB-0148).
+	[[nodiscard]] bool self_test_combat_config(const nlohmann::json& default_combat);
+#endif
 
 } // namespace hb::server

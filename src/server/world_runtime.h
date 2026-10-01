@@ -206,6 +206,10 @@ namespace hb::server
 		static constexpr int npc_activation_radius_tiles =
 			aoi_radius_tiles * npc_activation_view_percent / percent_of_whole;
 		static constexpr double npc_decision_interval_seconds = 0.5;
+		// ARRIVAL GRACE (HB-0151): how long a player who has just entered the world or changed map cannot be
+		// hunted or harmed, unless their own first input ends it sooner. About 5x the slowest measured map
+		// load (1.9 s, Debug, all-maps timing run 2026-09-30), so a slow machine is still covered.
+		static constexpr double arrival_grace_seconds = 10.0;
 		static constexpr int npc_wander_goal_attempts = 8;      // tries to find a passable wander tile before idling
 		static constexpr int creature_spawn_tile_attempts = 12; // tries to place a fresh spawn before the anchor
 		static constexpr int npc_spawn_search_radius = 4;       // search radius if the anchor rect is blocked
@@ -281,7 +285,7 @@ namespace hb::server
 		static constexpr std::string_view elvine_home_map = hb::shared::game::elvine_faction_name;
 
 		// --- world-enter wire scaling ---
-		static constexpr double str_bonus_wire_scale = 1000.0; // str_damage_bonus_bp carries the fraction x1000
+		static constexpr double str_bonus_wire_scale = 1000.0; // str_damage_bonus_per_mille carries the fraction x1000
 		static constexpr int wire_u16_max = std::numeric_limits<std::uint16_t>::max(); // bound of a u16 wire field
 		// the milestones the boot logs the leveling curve at for review, before the last level below the cap
 		static constexpr std::array leveling_review_levels = {1, 5, 10, 20, 50, 100};
@@ -438,6 +442,9 @@ namespace hb::server
 			// remote stopping mid-journey keeps walking on other screens (1999's DEF_OBJECTSTOP).
 			bool moving_streamed = false;
 			double flinch_until = 0.0;        // staggered by a hit until this time: moves are rejected while it plays
+			// Arrival grace deadline (HB-0151), 0 when none: set on world entry and on a map change, cleared by
+			// the player's first input. Read only through arrival_protected.
+			double arrival_grace_until = 0.0;
 			bool dead = false;                // killed and awaiting a player-triggered revive: immovable, cannot act,
 			                                  // and never persisted as a death state (save writes the revived state)
 			// Vital pools, computed from stats at enter; HP is authoritative here and mirrored by entity_hp.
@@ -744,6 +751,16 @@ namespace hb::server
 		// retires the deadline. Pure, so it is pinned without a socket.
 		[[nodiscard]] static bool pre_entry_timed_out(bool enter_request_received, double accepted_at_seconds,
 		                                              double now, double timeout_seconds);
+		// ARRIVAL GRACE (HB-0151): a client that is still loading its map cannot fight back, so until its first
+		// input (or the time limit) creatures neither acquire nor keep it, and no harm or affliction lands.
+		// Whether a grace with this deadline still stands. A corpse has none; the deadline itself is outside.
+		[[nodiscard]] static bool arrival_grace_active(double grace_until, bool dead, double now);
+		// Whether this message is the player acting. The clock probe is the client's own, sent while loading,
+		// and a move ends the grace only once the step is accepted (a stale old-map step is refused).
+		[[nodiscard]] static bool input_ends_arrival_grace(hb::shared::net::message_id id);
+		[[nodiscard]] static bool arrival_protected(const client_session& session, double now);
+		void begin_arrival_grace(client_session& session, double now);
+		void end_arrival_grace(client_session& session, std::string_view reason);
 		// Claims a preload ticket and spawns the character, re-checking the tile for occupancy at claim time and
 		// landing on the nearest free one (server_error only if none is within tile_recovery_radius_tiles).
 		[[nodiscard]] hb::shared::net::world_enter_response handle_world_enter(
@@ -1730,6 +1747,9 @@ namespace hb::server
 		// The pre-entry deadline (2026-09-15): not due at accept or exactly at it, due just past it, never due once
 		// a world_enter_request is received; other traffic does not push it out.
 		[[nodiscard]] static bool self_test_pre_entry_timeout();
+		// HB-0151: the grace stands from arrival to its deadline, never on a corpse or with none set, and only
+		// real input ends it.
+		[[nodiscard]] static bool self_test_arrival_grace();
 		// Berserk's output factor (spells.md 4.50 item 18): 1.0 is the identity, boons compound as a product, and
 		// there is no floor. The shipped-row block reads hb_world and SKIPS, warned, when the seed is absent.
 		[[nodiscard]] static bool self_test_damage_output_composition(const spell_service& spells);

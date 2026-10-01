@@ -641,7 +641,7 @@ namespace hb::shared::net
 		writer.write_i32(crit_attack_range);
 		writer.write_u16(hand_damage_min);
 		writer.write_u16(hand_damage_max);
-		writer.write_u16(str_damage_bonus_bp);
+		writer.write_u16(str_damage_bonus_per_mille);
 		writer.write_u16(defense_k);
 		writer.write_u16(defense_cap_pct);
 		writer.write_u8(faction);
@@ -687,7 +687,7 @@ namespace hb::shared::net
 			response.crit_attack_range = reader.read_i32();
 			response.hand_damage_min = reader.read_u16();
 			response.hand_damage_max = reader.read_u16();
-			response.str_damage_bonus_bp = reader.read_u16();
+			response.str_damage_bonus_per_mille = reader.read_u16();
 			response.defense_k = reader.read_u16();
 			response.defense_cap_pct = reader.read_u16();
 			response.faction = reader.read_u8();

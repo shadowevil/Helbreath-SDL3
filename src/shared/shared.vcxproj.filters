@@ -30,16 +30,10 @@
     <ClCompile Include="game\map_repository.cpp">
       <Filter>helbreath</Filter>
     </ClCompile>
-    <ClCompile Include="game\object_registry.cpp">
-      <Filter>helbreath</Filter>
-    </ClCompile>
     <ClCompile Include="game\pathfinding.cpp">
       <Filter>helbreath</Filter>
     </ClCompile>
     <ClCompile Include="game\relationship.cpp">
-      <Filter>helbreath</Filter>
-    </ClCompile>
-    <ClCompile Include="game\tile_registry.cpp">
       <Filter>helbreath</Filter>
     </ClCompile>
     <ClCompile Include="util\compression.cpp">
@@ -131,9 +125,6 @@
     <ClInclude Include="game\map_repository.h">
       <Filter>helbreath</Filter>
     </ClInclude>
-    <ClInclude Include="game\object_registry.h">
-      <Filter>helbreath</Filter>
-    </ClInclude>
     <ClInclude Include="game\sprite_sheet.h">
       <Filter>helbreath</Filter>
     </ClInclude>
@@ -153,9 +144,6 @@
       <Filter>helbreath</Filter>
     </ClInclude>
     <ClInclude Include="game\tile_geometry.h">
-      <Filter>helbreath</Filter>
-    </ClInclude>
-    <ClInclude Include="game\tile_registry.h">
       <Filter>helbreath</Filter>
     </ClInclude>
     <ClInclude Include="game\spawn.h">

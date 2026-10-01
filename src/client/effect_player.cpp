@@ -6,7 +6,7 @@
 #include "light_source.h" // light_ground_iso_ratio - a pool on the ground foreshortens with it
 #include "renderer.h"
 
-#include "shared/game/tile_registry.h" // tile_pixels
+#include "shared/game/tile_geometry.h" // tile_pixels
 #include "shared/util/log.h"
 #include "shared/util/units.h"
 
@@ -16,6 +16,10 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace hb::client
 {

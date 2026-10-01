@@ -567,7 +567,7 @@ namespace hb::server::login
 			{
 				return;
 			}
-			log::warning("cache: char-select cache holds only {} byte(s) across {} entr(y/ies) - world.db looks "
+			log::warning("cache: char-select cache holds only {} byte(s) across {} entr(y/ies) - hb_world looks "
 			             "unseeded (a cold start that read it before the world server wrote its content). It is "
 			             "rechecked every {:.0f}s and recovers on its own; clients keep their built-ins until then",
 			             cache.total_bytes(), cache.entry_count(),

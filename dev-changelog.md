@@ -1,4 +1,4 @@
-## Creatures keep acting after you walk away, and the world saves them in small steps
+## Creatures keep acting after you walk away, arriving players get a moment of safety, and the world saves creatures in small steps
 
 ### Server (login/world)
 
@@ -15,6 +15,11 @@
 - `world: sim report` line every 60 s (`sim_report_seconds` in `worldserver.json`, 0 turns it off) and a `world: creature save cycle` line per cycle.
 - Debug-only `--npc-activation-radius <tiles>` world-server argument, for measurement.
 - Self-tests `self_test_creature_activity` and `self_test_creature_save_cycle` (27 checks).
+- Arrival grace (HB-0151): a player entering the world or changing map cannot be acquired, chased, struck, afflicted or ticked for `arrival_grace_seconds` (10 s) or until their first input; a same-map warp grants none; server-only, no packet change.
+- `self_test_arrival_grace`: the window bounds, corpse and cleared cases, and which messages end the grace.
+- `parse_combat_config` warns on every unknown `combat` key with its dotted path, via `unknown_combat_keys` (HB-0147).
+- `self_test_combat_config`: `parse_combat_config(default_config()["combat"])` equals the seeded defaults and carries no unknown key (HB-0148).
+- `map_service::load` recomputes each active map's content hash and refuses the boot on a mismatch with its header (HB-0240).
 
 **Changed**
 - Activation radius is `aoi_radius_tiles` x 150% = 30 tiles (was `aoi_radius_tiles + 4`).
@@ -24,10 +29,22 @@
 - `find_npc` is a hash lookup; reaping removes by swap-and-pop; tile occupancy, `npc_at`, `nearest_hostile_npc`, spell tile occupants and player-to-creature streaming walk one map's roster.
 - Creatures and sessions carry `map_id`; the tick resolves map data by id (`npc::map_name` remains for the name-keyed callers).
 - The periodic 240 s world save is players only; `--resave-creatures` forces whole-map units per step and at shutdown (worst tick 95.9 ms to 10.1 ms, largest unit 4,709 to 660 rows).
+- Wire member `world_enter_response::str_damage_bonus_bp` renamed `str_damage_bonus_per_mille`; byte layout unchanged, matched by the client in the same change set (HB-0117).
+- 39 log and self-test strings name `hb_world` or `legacy world NNNN` instead of `world.db` (HB-0235).
+- `shared/game` frame timing uses `units::milliseconds_per_second` (HB-0239).
+- The combat config structs and `pvp_rules` gained defaulted `operator==`.
 
 **Removed**
 - The per-tick `nearest_player` dormancy scan over every creature.
 - The 240 s whole-world creature scan in the periodic save.
+- `tile_registry` and `object_registry` classes, their four files and project entries (HB-0110).
+- `faction_count`, `holiday_count` and `game::ms_per_second`, none of which had a reader (HB-0150, HB-0239).
+
+### Client
+
+**Changed**
+- Ten client files include `shared/game/tile_geometry.h` instead of `tile_registry.h` / `object_registry.h`, with the standard headers those had supplied by accident now included directly (HB-0109).
+- The client's `str_damage_bonus_bp` members are `str_damage_bonus_per_mille` and `basis_points_per_unit` is `per_mille_per_unit`, matching the renamed wire member (HB-0117).
 
 ### Project
 
@@ -35,4 +52,4 @@
 - Coding standards: a constant used by one function lives inside that function (`formatting-and-naming.md`, user ruling 2026-09-30).
 - `creature-spawning.md`, `movement-and-pathfinding.md` and `network-dual-connection.md` describe the awake list, the sleep rule and the 300 s map save cycle.
 
-Summary: Creature simulation moved from a per-tick radius scan to an awake list with a settle-and-grace sleep rule, and creature saves moved from a 240 s world scan to a 300 s per-map cycle sharing one save gate. (2026-09-30)
+Summary: Creature simulation moved from a per-tick radius scan to an awake list with a settle-and-grace sleep rule, creature saves moved to a 300 s per-map cycle with one save gate, arriving players get a 10 s server-side grace, and dead shared registries and constants were retired. (2026-10-01)

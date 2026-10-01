@@ -1,5 +1,6 @@
 #include "map_service.h"
 
+#include "shared/game/map_file.h"
 #include "shared/game/map_repository.h"
 #include "shared/game/pathfinding.h"
 #include "shared/game/spawn.h"
@@ -86,6 +87,16 @@ namespace hb::server
 			catch (const std::exception& error)
 			{
 				log::error("map service: failed to load '{}': {}", name, error.what());
+				return false;
+			}
+			// The planes must be the ones the header was baked for: a damaged file would otherwise load clean and
+			// quietly move the walls the server validates every step against (HB-0240).
+			const std::uint64_t computed_hash =
+				hb::shared::game::compute_map_content_hash(entry.data.tile_id, entry.data.attributes);
+			if (computed_hash != entry.data.content_hash)
+			{
+				log::error("map service: '{}' is damaged - its planes hash to {:016x} but its header records {:016x}",
+				           name, computed_hash, entry.data.content_hash);
 				return false;
 			}
 
@@ -297,7 +308,7 @@ namespace hb::server
 			if (dest_name == nullptr)
 			{
 				// the FK makes this unreachable while hb_world holds its constraints; never warp into a guess
-				log::warning("map service: teleport at ({},{}) on '{}' leads to map id {}, which world.db lacks "
+				log::warning("map service: teleport at ({},{}) on '{}' leads to map id {}, which hb_world lacks "
 				             "(dropped)", teleport.x, teleport.y, name, dest_map_id);
 				continue;
 			}

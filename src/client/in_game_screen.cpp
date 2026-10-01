@@ -32,11 +32,10 @@
 #include "shared/game/dialogue.h"
 #include "shared/game/entity_registry.h"
 #include "shared/game/item.h"
-#include "shared/game/object_registry.h"
 #include "shared/game/relationship.h"
 #include "shared/game/shop.h" // the shared economy rules (the gold item id + the repair-cost formula)
 #include "shared/game/spell_magnitude.h" // the tooltip's ranges, by the formula the server's roll uses
-#include "shared/game/tile_registry.h"
+#include "shared/game/tile_geometry.h"
 #include "shared/net/protocol.h"
 #include "shared/util/log.h"
 #include "shared/util/units.h"
@@ -52,6 +51,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
 #include <format>
 #include <iterator> // make_move_iterator: composing the agent widget report out of two ordered halves
 #include <limits>
@@ -60,6 +60,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -695,7 +696,7 @@ namespace hb::client
 		m_stats.max_level = static_cast<int>(spawn.stat_max_level);
 		m_stats.hand_damage_min = static_cast<int>(spawn.hand_damage_min);
 		m_stats.hand_damage_max = static_cast<int>(spawn.hand_damage_max);
-		m_stats.str_damage_bonus_bp = static_cast<int>(spawn.str_damage_bonus_bp);
+		m_stats.str_damage_bonus_per_mille = static_cast<int>(spawn.str_damage_bonus_per_mille);
 		m_stats.attack_swing_ms = static_cast<int>(spawn.attack_swing_ms);
 		m_stats.defense_k = static_cast<int>(spawn.defense_k);
 		m_stats.defense_cap_pct = static_cast<int>(spawn.defense_cap_pct);
@@ -962,7 +963,7 @@ namespace hb::client
 					continue; // past the edge of the world
 				}
 				const std::uint16_t id = m_map.tile_id[m_map.index(tile_x, tile_y)];
-				if (id == hb::shared::game::tile_registry::none)
+				if (id == hb::shared::game::tile_id_none)
 				{
 					continue; // no ground tile here
 				}
@@ -6094,7 +6095,7 @@ namespace hb::client
 			for (int tile_x = 0; tile_x < m_map.width; ++tile_x)
 			{
 				const std::uint16_t id = m_map.tile_id[m_map.index(tile_x, tile_y)];
-				if (id == hb::shared::game::tile_registry::none)
+				if (id == hb::shared::game::tile_id_none)
 				{
 					continue;
 				}
@@ -7683,7 +7684,7 @@ namespace hb::client
 			sheet_stats.stat_cap = m_stats.cap;
 			sheet_stats.hand_damage_min = m_stats.hand_damage_min;
 			sheet_stats.hand_damage_max = m_stats.hand_damage_max;
-			sheet_stats.str_damage_bonus_bp = m_stats.str_damage_bonus_bp;
+			sheet_stats.str_damage_bonus_per_mille = m_stats.str_damage_bonus_per_mille;
 			sheet_stats.attack_swing_ms = m_stats.attack_swing_ms;
 			sheet_stats.defense_k = m_stats.defense_k;
 			sheet_stats.defense_cap_pct = m_stats.defense_cap_pct;
