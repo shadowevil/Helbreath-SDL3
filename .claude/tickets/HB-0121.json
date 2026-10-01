@@ -1,0 +1,24 @@
+{
+  "id": "HB-0121",
+  "summary": "Journal overflows on entity_moved in a monster field; add a per-object position read",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "client",
+    "bridge",
+    "performance"
+  ],
+  "author": "test",
+  "created": "2026-09-29T00:00:00Z",
+  "updated": "2026-09-30T04:48:57Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/agent_bridge.cpp"
+    ],
+    "tickets": []
+  },
+  "body": "From `cleanup_backlog.md` 5g (2026-09-29). In a monster field `entity_moved` / `entity_stopped` overflow the journal\n(487 rows / 70 s, 15,916 evicted). A per-object last-position read would make client-vs-DB position checks cheap.\n\n### Current code\nRuns of identical events are coalesced; there is no per-object last-position read.\n"
+}

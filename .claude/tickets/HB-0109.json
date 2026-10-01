@@ -1,0 +1,26 @@
+{
+  "id": "HB-0109",
+  "summary": "Swap the client's tile_registry.h includes for tile_geometry.h",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "client",
+    "cleanup"
+  ],
+  "author": "client",
+  "created": "2026-09-08T00:00:00Z",
+  "updated": "2026-09-30T04:48:57Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/shared/game/tile_geometry.h",
+      "src/client/light_field.h:6"
+    ],
+    "tickets": [
+      "HB-0110"
+    ]
+  },
+  "body": "From `cleanup_backlog.md` 4b, client half (2026-09-08 review; wave 1 built `tile_geometry.h`).\n\nThe live half of the registries (`tile_pixels`, `tile_registry::none`, the `*_sheet_cell_of` helpers) drags\n`<filesystem>`, `<map>`, `<optional>`, `<string>` and `<vector>` into client translation units so that\n`light_field.h` can have `constexpr int tile_pixels = 32`. `tile_geometry.h` is the light header.\n\n### Current code\n- `src/shared/game/tile_geometry.h` exists (84 lines); `tile_registry.h` and `object_registry.h` include it.\n- Still on the heavy header (10 files): `ambient_director.cpp:5`, `effect_player.cpp:10`, `in_game_screen.cpp:38`,\n  `light_emitters.cpp:3`, `light_field.h:6`, `shadow.cpp:7`, `sound_manager.cpp:7`, `tile_atlas.cpp:3`,\n  `tile_atlas.h:7`, `tile_variant.h:5`. `in_game_screen.cpp:34` still includes `object_registry.h`.\n- `tile_registry::none` is used at `tile_atlas.cpp:27` and `in_game_screen.cpp:954` / `:6081`;\n  `tile_geometry.h:30` already has `tile_id_none`.\n\n**Each swap needs a Debug AND Release compile** - a file may be getting `<vector>`/`<string>` transitively from the\nheavy header.\n"
+}

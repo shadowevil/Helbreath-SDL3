@@ -1,0 +1,25 @@
+{
+  "id": "HB-0212",
+  "summary": "NPC talk tree has no way back to the Talk/Shop/Leave menu (Tom and every keeper)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "client",
+    "ui",
+    "bug"
+  ],
+  "author": "pm",
+  "created": "2026-09-30T19:42:37Z",
+  "updated": "2026-09-30T20:15:47Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/npc_dialogue_bar.h",
+      "stage/server/db/world/0038_seed_npc_dialogue.sql"
+    ],
+    "tickets": []
+  },
+  "body": "User 2026-09-30: \"fix toms\". Found in the w3s1 smoke: in an NPC's Talk tree, \"(back)\" on an answer node returns to the talk root, but the talk root offers no way back to the offering menu (Talk / Shop / Leave). A player who wants to reach Shop has to Leave and click the NPC again.\n\nSeeded data (legacy world 0038_seed_npc_dialogue.sql): each keeper has a talk root with topic choices; each answer node has a \"(back)\" choice targeting the root. The same shape holds for every keeper (gail, howard, kennedy, Marta, tom, william), so the fix is generic, not Tom-only.\n\n**Decided (PM):** \"(back)\" always climbs one level. Answer node -> talk root is unchanged. The talk root gains a \"(back)\" that returns to the offering menu, with the rolled greeting kept. Leave stays everywhere.\n\n**Done when:** Talk -> topic -> (back) -> (back) lands on the offering menu for Tom (and any keeper), Shop opens from there without re-clicking the NPC, and no wire or data change was needed. If one is, it goes through the PM first as a client <-> server contract.\n\n## Verified 2026-09-30 (client agent, pool01)\n\nOn Tom: Talk -> \"Ask about the ore shortage\" -> (back) -> talk root -> new (back) -> Talk/Shop/Leave menu with the same greeting. Shop opened from there without re-clicking; Talk re-entered the root (the server honours npc_offering_request); Leave sent npc_interact_end. The local back sends no packet (journal), and no missing-lang warning. The label is the new lang entry npc.action.back = \"(back)\" in general.hba (PM, Workbench). Client-only: no wire or data change. Only Tom was reachable; the other keepers are on other maps. Done after commit.\n\n## Done 2026-09-30 (PM)\n\nVerified twice in game on Tom (client agent, and the w3c4 smoke test agent on pool01). Talk -> topic -> (back) -> talk root -> \"(back)\" (drawn as text, not a raw id) -> Talk/Shop/Leave with the same greeting. No packet was sent. Shop opened with its wares, and Leave works from the talk root and from the menu. A second keeper was not reachable cheaply: all sit behind multi-map routes.\n"
+}

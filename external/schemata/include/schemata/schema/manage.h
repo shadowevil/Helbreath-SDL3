@@ -1,0 +1,298 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
+
+#include <schemata/driver/driver.h>
+#include <schemata/model/model.h>
+#include <schemata/schema/differ.h>
+
+namespace schemata {
+
+/// What `ensure_schema()` did.
+struct EnsureResult {
+    /// The differences found. Empty when the database already matched.
+    SchemaDiff diff;
+
+    /// Statements actually executed.
+    std::size_t applied = 0;
+
+    /// True when the live schema was never read because the recorded
+    /// fingerprint already matched the model.
+    bool skipped_by_fingerprint = false;
+
+    /// The schema the run copied the target into before its first statement
+    /// (`DiffOptions::backup_schema`, `DiffOptions::backup`), as the server
+    /// has it; empty when it made no copy.
+    std::string backup_schema{};
+};
+
+/// Build and heal: bring the database in line with the model.
+///
+/// Additive and widening operations are applied. Destructive ones are
+/// refused, with a `schema_error` naming every one of them, unless
+/// `DiffOptions::allow_destructive` is set for this call. Nothing is applied
+/// when the diff is refused -- it is all or nothing, not best effort.
+///
+/// **Startup cost.** The model's fingerprint is recorded in
+/// `__schemata_meta`. When it still matches, the live schema is not read at
+/// all and this costs one query, which is what makes it reasonable to leave
+/// on in production rather than something to reason about disabling.
+///
+/// **Atomicity.** On SQLite the whole diff runs inside a transaction, so a
+/// failure leaves nothing half-applied. On MySQL and MariaDB it cannot:
+/// DDL there causes an implicit commit, so statements land one at a time and
+/// a failure partway leaves the earlier ones in place. The fingerprint is
+/// only recorded once every statement has succeeded, so the next run
+/// re-reads the live schema and finishes the job.
+///
+/// \throws schema_error when the model is invalid, or when the diff contains
+///         destructive operations that were not opted into.
+EnsureResult ensure_schema(driver::Connection& connection, const Model& model,
+                           const DiffOptions& options = {});
+
+/// Attest only: report drift without changing anything.
+///
+/// Always reads the live schema. Unlike `ensure_schema()` there is no
+/// fingerprint shortcut, because the point of attestation is to check the
+/// database rather than to trust a hash that says it was checked before.
+///
+/// Reads rows too, while there is drift of a kind the rows decide: a new
+/// CHECK or foreign key, a collation move, a NOT NULL column with no default.
+/// Each is put to the table as `ensure_schema()` puts it (see
+/// `SchemaOperation::probes`), so the report says what a run would do -- and
+/// each is a scan of the table, or of both tables for a key, paid for as long
+/// as that drift is pending. A question the server will not answer is not a
+/// failure: the operation is reported at its worst, saying why.
+///
+/// Validates the model first, and throws if it does not hold up -- the same
+/// gate `ensure_schema()` applies. An invalid model is not drift and cannot
+/// honestly be reported as none: a gate that passes what the deploy will
+/// then refuse is worse than one that fails.
+///
+/// \throws schema_error if the model is invalid for this dialect.
+///
+/// **On SQLite, the default options write to the file.** Not here -- this
+/// function only reads -- but `schemata::sqlite(path)` opens with
+/// `SqliteOptions::wal` set, and switching a database into write-ahead logging
+/// is itself a write: it creates a `-wal` and a `-shm` file beside the
+/// database and leaves the mode changed after the connection closes. To
+/// attest a database without changing anything about it at all, open it
+/// read-only, which cannot create the file, cannot switch the journal mode and
+/// cannot write a row:
+///
+///     schemata::SqliteOptions options;
+///     options.path      = "app.db";
+///     options.read_only = true;
+///     const auto drift = schemata::verify_schema(*schemata::sqlite(options), model);
+///
+/// Suitable as a deploy gate or a startup assertion:
+///
+///     const auto drift = schemata::verify_schema(db, model);
+///     if (!drift.empty()) {
+///         std::fputs(drift.report().c_str(), stderr);
+///     }
+///
+/// A model whose foreign keys reach into other schemas needs the same
+/// `bindings` `ensure_schema()` was given in `DiffOptions::schema_bindings`,
+/// and is refused, naming the alias, without them.
+///
+/// `schema` attests another schema than the session's own, as
+/// `DiffOptions::schema` ensures one: a physical name or an alias in
+/// `bindings`, and the session is where it was afterwards. Naming one needs
+/// the connection to have a default schema of its own to go back to.
+///
+/// `validation` holds the model to the rules `DiffOptions::validation` would
+/// in `ensure_schema()`; give both the same.
+[[nodiscard]] SchemaDiff verify_schema(driver::Connection& connection, const Model& model,
+                                       const SchemaBindings&  bindings   = {},
+                                       std::string_view       schema     = {},
+                                       const ValidateOptions& validation = {});
+
+/// What `ensure_database()` did.
+struct EnsureDatabaseResult {
+    /// The database was not there and has been created.
+    bool created = false;
+
+    /// It was there with another default collation, and has this one now.
+    bool default_changed = false;
+};
+
+/// Make sure a database -- a schema, in MySQL's own words -- exists on the
+/// server, with the default collation given.
+///
+/// For a deployment that creates its schemas rather than being handed them,
+/// which is what `ensure_schema()` with keys into another schema needs first.
+/// Run it on a connection opened without a database, or with any other one.
+///
+/// `collation` is the server's own name, `utf8mb4_0900_bin` say, and the
+/// character set is the one it belongs to. Empty creates the database
+/// `CHARACTER SET utf8mb4` under that set's default collation, and leaves an
+/// existing one's default alone. A database already there under another
+/// default is altered to this one, which changes only the default -- no table
+/// in it and no column is touched.
+///
+/// **The database default does not reach the tables `ensure_schema()`
+/// creates.** Each is created `DEFAULT CHARSET=utf8mb4`, and MySQL gives a
+/// table that names its character set that set's default collation, not the
+/// database's. `Model::default_collation()` is what sets theirs.
+///
+/// \throws schema_error on SQLite, where a database is a file and opening it
+///         creates it; when the name cannot be an identifier; when the server
+///         has no such collation; and inside a transaction the caller opened,
+///         which the implicit commit of CREATE DATABASE would end.
+EnsureDatabaseResult ensure_database(driver::Connection& connection, std::string_view name,
+                                     std::string_view collation = {});
+
+/// What `copy_schema()` copied.
+struct CopySchemaResult {
+    /// The base tables created in the new schema.
+    std::size_t tables = 0;
+
+    /// The rows written into them, every table's together.
+    std::int64_t rows = 0;
+};
+
+/// Copy a schema into a new one: every base table, with its rows, as one
+/// consistent snapshot of `from` had them. MySQL and MariaDB only.
+///
+/// `to` is created with `from`'s default character set and collation, and each
+/// base table of `from` in it with `CREATE TABLE to.t LIKE from.t` -- all of
+/// them first, since each commits implicitly. Then, in one transaction at
+/// REPEATABLE READ whatever the session's own level, the snapshot is opened
+/// and each table's rows are read from it -- plain SELECTs, consistent reads
+/// that take no lock, so the live tables' writers are neither blocked nor
+/// seen: a row written after the snapshot opened is not in the copy -- and
+/// written into the copy through the client, as `insert_rows()` writes, a page
+/// of at most 2,000 rows at a time. A table with a primary key of numbers,
+/// strings, dates or times -- or MariaDB's UUID, INET4 and INET6 -- is read in
+/// pages in key order; one without, or keyed on an ENUM or a SET, or on a
+/// prefix of any column (as a TEXT or BLOB key always is), is read whole, and
+/// holds its rows in the client while they are written. The session's
+/// `sql_mode` and `time_zone` are set for the copy and put back after it:
+/// `STRICT_ALL_TABLES`, so a value the copy cannot hold as it was fails the
+/// copy rather than be truncated into it, with `ALLOW_INVALID_DATES` and
+/// without `NO_ZERO_DATE`, so a zero date or a zero in a date an older mode
+/// let in is copied as it is; `NO_AUTO_VALUE_ON_ZERO`, so a key of 0 is copied
+/// as 0; and UTC, so a TIMESTAMP is read and written as itself. One value no
+/// strict insert takes is an ENUM's error value -- '', index 0, which a
+/// non-strict insert stores for a value the ENUM does not list, and which
+/// neither server takes back strictly as '', as 0 or otherwise. A row holding
+/// one is written on its own, without strict mode for that statement alone
+/// (MySQL's `SET_VAR` hint, MariaDB's `SET STATEMENT`) and with the integer 0
+/// -- the error value's index, where '' may be a member -- and the copy fails
+/// unless the statement drew exactly one warning for each error value in it
+/// (`Connection::warning_count()`). A SET's '' is its empty set, which copies
+/// strictly.
+///
+/// Not `INSERT INTO to.t SELECT * FROM from.t`, which reads `from.t` with
+/// shared locks on every row it passes -- the live server's writers wait for
+/// the copy -- and from no snapshot but each statement's own, so no two tables
+/// agree.
+///
+/// **What the copy holds.** Each table's columns -- a generated one as its
+/// expression, recomputed from the copied columns -- its indexes, its CHECK
+/// constraints (on MySQL under names of the server's making, `t_chk_1`; MariaDB
+/// keeps them), its engine, character set, collation and comment, and its
+/// rows. **Not** its foreign keys, which `LIKE` leaves out (the index each
+/// stood on is copied), nor its triggers, nor the AUTO_INCREMENT counter: the
+/// copy's is the next after its highest key, as a reload's would be. Views,
+/// MariaDB sequences, routines and events are not copied; a MariaDB
+/// system-versioned table is refused, its history being the server's to write.
+/// So, by name and before `to` is created, is a table of an engine other than
+/// InnoDB, MyISAM, Aria, MEMORY and ARCHIVE -- every other engine, RocksDB,
+/// TokuDB, S3 and ColumnStore among them, and one the catalog does not name:
+/// `LIKE` of a MERGE table keeps its union of the source's own tables, so the
+/// copy's rows would be written into the live ones; a FEDERATED, CONNECT or
+/// SPIDER table keeps its rows elsewhere, and a BLACKHOLE one none.
+///
+/// **A table no transaction covers has no snapshot.** One of MyISAM, Aria,
+/// MEMORY or ARCHIVE is copied as it is when it is read, not as it was when
+/// the snapshot opened, and its rows need not agree with the InnoDB tables'.
+/// A table altered after the snapshot opened fails the copy (MySQL error
+/// 1412), rather than be copied as neither version. The rows of each table
+/// are held by the transaction until it commits: a long copy keeps the undo of
+/// every write since on the server, as `mysqldump --single-transaction` does,
+/// and an ALTER on a table it has read waits for it. **The copy is one
+/// transaction**: with the binary log on, every row written is logged at the
+/// commit as one transaction, which a large copy can take past
+/// `max_binlog_cache_size` -- failing the copy -- and which reaches a replica
+/// as one transaction to apply.
+///
+/// A failure after `to` was created drops it again -- unless the connection is
+/// what failed: a connection lost mid-copy cannot drop anything, and leaves
+/// the part of `to` it had made, which is the caller's to drop. Values travel
+/// through the client in the connection's character set, which is utf8mb4
+/// unless `MySqlOptions::charset` says otherwise.
+///
+/// 	hrows schema_error on SQLite -- whose database is one file, copied whole
+///         by the online backup API (`sqlite3_backup_init()`) or `VACUUM INTO`
+///         -- inside a transaction the caller opened, for a name that cannot be
+///         a schema's, for a `from` the server does not have, and for a `to`
+///         it already has; whatever the server raises otherwise.
+CopySchemaResult copy_schema(driver::Connection& connection, std::string_view from,
+                             std::string_view to);
+
+/// Whether the server has a database -- a schema -- by this name.
+///
+/// For a deployment that must know before it moves anything: whether a
+/// schema was created by an earlier start, say, or has yet to be. Compared as
+/// the server compares database names, so under `lower_case_table_names` = 1
+/// the case does not matter. Allowed inside a transaction; it only reads.
+///
+/// \throws schema_error on SQLite, where a connection is one database.
+[[nodiscard]] bool schema_exists(driver::Connection& connection, std::string_view name);
+
+/// Whether a table by this name exists.
+///
+/// A base table only -- on MariaDB a system-versioned one counts. A view and
+/// a session's temporary table answer no: the one is not a table, and the
+/// other belongs to the session rather than to the schema. Schemata's own
+/// bookkeeping tables are base tables, and answer yes, as does SQLite's
+/// `sqlite_sequence`.
+///
+/// Names compare as the engine compares them: without regard to case on
+/// SQLite, and on the MySQL family as `lower_case_table_names` says. One
+/// catalog query, allowed inside a transaction.
+///
+/// \param schema the schema to look in, MySQL and MariaDB only. Empty is the
+///        session's own; a connection with no default schema needs one named.
+/// \throws schema_error for a schema on SQLite, or for none on a MySQL-family
+///         connection that has no default schema.
+[[nodiscard]] bool table_exists(driver::Connection& connection, std::string_view table,
+                                std::string_view schema = {});
+
+/// The table holding Schemata's own bookkeeping.
+///
+/// Excluded from every snapshot, so the differ never proposes dropping it.
+///
+/// Internal whole: its keys, its values and whether it exists at all are the
+/// library's, and nothing outside it should read or write the table.
+/// `recorded_fingerprint()` reads what it records of the model. Clearing it is
+/// not a supported way to have `ensure_schema()` read the live schema -- set
+/// `DiffOptions::ignore_fingerprint`.
+inline constexpr std::string_view meta_table = "__schemata_meta";
+
+/// Read the recorded model fingerprint, or an empty string when absent.
+///
+/// Once `ensure_schema()` has brought a schema in line, this is the model's
+/// `Model::fingerprint(connection.dialect())` -- a model with keys into other
+/// schemas included. The dialect is part of it because some properties are
+/// hashed only on the engines that emit them -- STRICT, the collation
+/// mappings and default, and on SQLite the integer widths, `real32`, a date's
+/// type, a timestamp's digits and a blob's length and padding; see
+/// `Model::fingerprint()`. So compare this with a fingerprint taken for the
+/// same engine and not with one taken for another.
+/// Where those schemas were bound is recorded as a row of its own in
+/// `__schemata_meta`, never folded into this, so one model bound in two
+/// environments of the one engine records one fingerprint in both.
+///
+/// `schema` reads another schema's than the session's own, leaving the session
+/// where it was. Naming one needs the connection to have a default schema of
+/// its own to go back to.
+[[nodiscard]] std::string recorded_fingerprint(driver::Connection& connection,
+                                               std::string_view    schema = {});
+
+} // namespace schemata

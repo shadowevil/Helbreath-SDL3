@@ -1,0 +1,25 @@
+{
+  "id": "HB-0240",
+  "summary": "compute_map_content_hash has no caller: nothing verifies a map's stored hash",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "backlog",
+  "tags": [
+    "server",
+    "cleanup"
+  ],
+  "author": "pm",
+  "created": "2026-09-30T23:11:49Z",
+  "updated": "2026-09-30T23:11:49Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/shared/game/map_file.cpp"
+    ],
+    "tickets": [
+      "HB-0201"
+    ]
+  },
+  "body": "Found by the PM while verifying HB-0201 (2026-09-30): `hb::shared::game::compute_map_content_hash` (`src/shared/game/map_file.cpp:170`, declared `map_file.h:138`) has no caller anywhere in `src/`. The loader only reads the stored header hash (`map_file.cpp:146`, `:215`). So nothing at runtime recomputes or checks a map's content hash; the HB-0201 79/79 proof was by script.\n\nDecide: wire it into a check (for example the world self-test, or the load path in Debug, comparing against the header), or delete it.\n"
+}

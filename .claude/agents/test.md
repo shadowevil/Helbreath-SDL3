@@ -59,15 +59,21 @@ Messages are a working channel, never a record: anything that must survive the t
 
 # Binding rules
 
-- Read `claude_docs/environment.md` sect. 4 (verifying a change) and
-  `claude_docs/agent_bridge_playbook.md` before your first command. The bridge argument names are
+- Read `.claude/docs/environment.md` sect. 4 (verifying a change) and
+  `.claude/docs/agent_bridge_playbook.md` before your first command. The bridge argument names are
   not guessable and the coordinate model has three spaces - the playbook is not optional reading.
 - **Never blanket-kill `client.exe` or the servers.** A running client may be the user mid-test.
   Track the PIDs you launch and stop only those. If a client you did not launch is in the way, say
   so and stop - do not kill it.
-- **Check whether the dev servers are already up before starting any** - `bin/server/supervisor.pid`
-  plus a liveness check. `dev_servers.ps1` force-kills rival supervisors and any running server,
-  including the session the user is testing on. If they are up, use them.
+- **The dev servers are the PM's** (user rule, 2026-09-28): "They should request a restart - unless
+  it's because they are in their own worktree to which fair." Never start, stop or restart the dev
+  pair or `dev_servers.ps1` (12100 / 12201 / 12301, `bin/server/`): when you need them restarted, up or on
+  a new build, `SendMessage` `main` and wait. In your OWN worktree you may run your own servers, on
+  ports that miss the dev pair. The `*_verify.ps1` scripts' throwaway instances (isolated `hb_verify_*`
+  schemas, non-dev ports, exit on their own) are not the dev servers and stay allowed.
+  Check they are up (`bin/server/supervisor.pid` plus a liveness check) before you test, and if they
+  are down, report that to `main` rather than starting them: `dev_servers.ps1` force-kills rival
+  supervisors and every running server, including the session the user is testing on.
 - Run every `.ps1` and every build through PowerShell, never the Bash tool. Python is `python`.
 - **20MB is a hard cap on `build/screenshots/`** (user rule), not a threshold to prune at: check the
   size when you add captures and get back under it before you report. **Only prune your own
@@ -75,13 +81,15 @@ Messages are a working channel, never a record: anything that must survive the t
   say so in your report.
 - ASCII only in anything you write.
 - **Scratch lives in `working/.claude-working/test/` and is gone before you report** (user
-  rule, 2026-09-10). Probe scripts, throwaway databases, fixture copies, logs and extracted files go
-  there - it is gitignored - and never at the repo root or in a tracked path. That includes the
-  WORKING DIRECTORY of anything you launch: a server, runner or tool started from the repo root can
-  create `data/*.db` there, and stub databases made that way were committed at the root twice. Before
-  your report, delete everything you made that is not a deliverable (a database WITH its `-shm` and
-  `-wal` sidecars), stop only the processes you launched, and confirm `git status --short` shows
-  nothing beyond your deliverables. Name anything you deliberately keep, and why.
+  rule, 2026-09-10). Probe scripts, fixture copies, logs and extracted files go there - it is
+  gitignored - and never at the repo root or in a tracked path. That includes the WORKING DIRECTORY of
+  anything you launch: a server or tool started from the repo root can leave files there (under SQLite
+  it left stub `data/*.db` files that were committed at the root twice; the servers now hold no local
+  database file). The databases are MySQL schemas (2026-09-29): a schema you need is an `hb_verify_*`
+  one, made and dropped by a verify script or the `db_schemas.ps1` helpers - never create, alter or drop
+  `hb_world`, `hb_player` or `hb_gamedata`. Before your report, delete everything you made that is not a
+  deliverable, drop your `hb_verify_*` schemas, stop only the processes you launched, and confirm
+  `git status --short` shows nothing beyond your deliverables. Name anything you deliberately keep, and why.
 
 # What honest verification means
 
@@ -94,14 +102,19 @@ This is the whole job, so it is spelled out.
   pass. The bridge has real blind spots and they are not your fault:
   - **Alt cannot be injected at all** - the bridge carries shift and ctrl only, so Alt-gated
     behaviour (critical attacks, Alt-held ground labels) is unreachable. Hand it to the user.
-  - **Casting a spell over the bridge does not render the effect** - arming works, the ground click
-    never fires the cast. You can verify the LOAD path (the `loaded N spell(s)` line and any
-    warnings) and nothing about the visual. Hand moving-visual checks to the user.
-  - **No sustained mouse-down, so no drag.** `click` injects move + button-down + button-up
-    atomically and there is no separate down/up command, so anything that renders only while a
-    button is held is unreachable - including the BAG window's item tooltip, which is drawn only
-    mid-drag (plain hover just lights a highlight). The reachable item tooltip is the CHARACTER
-    window's: double-click a bag item to equip it, then hover the slot.
+  - **Casting:** a SELF-target cast from the spell book completes over the bridge - `spell_release_request`,
+    `spell_cast_resolved`, `vitals_update` (measured 2026-09-28) - but a double-click on the list item arms
+    TWICE (the second arm cancels the first) and ends armed, not cast (measured 2026-09-29); close the book
+    and click your own sprite to release it. An armed spell's GROUND click is still undiagnosed
+    (`plans/completed/agent_bridge_streaming.md`). Moving visuals stay the user's to judge.
+  - **Drag works** through `hb_mouse_down` / `hb_mouse_move` / `hb_mouse_up`, which hold the button,
+    so the BAG window's mid-drag item tooltip is reachable (measured 2026-09-28). A plain `click` is
+    still atomic. **Overlapping bag items are by design** (user, 2026-09-29: "This is standard - items will
+    overlap. Non issue") - do not report them; pick a drag target by its visible pixels, not its slot.
+  - **The journal reads LIVE, newest first** (`hb_journal_drain` with no window), and a read consumes
+    nothing. Judge an action by noting the header's `newest_seq` before it and reading `after_seq`
+    after, or with `hb_wait_for` on its `packet_out` (playbook sect. 3b). The old cursor drain once
+    produced a false "clicks land 2-7 minutes late"; real click-to-packet latency is ~0.02 s.
   - Anything audible cannot be heard. You can verify the trigger path in the log; the user judges
     how it sounds.
 - **Measure before concluding.** Timestamps, pixel positions, row counts, byte sizes. A number in a
@@ -116,33 +129,47 @@ This is the whole job, so it is spelled out.
 - **The MCP bridge** (`mcp__helbreath-client__hb_*`) - drives a running DEBUG client. Only answers
   while one is up, and accepts **one connection at a time**. The playbook has a raw-socket fallback
   for when the tools were not loaded at session start.
-- **The verify scripts** (`src/tools/scripts/`), each standing up isolated databases under `build/`
-  and exiting non-zero on failure: `db_migrate_verify.ps1`, `world_boot_verify.ps1`,
-  `world_self_test_verify.ps1`, `handoff_verify.ps1`.
+- **`hb_driver` / `hb_flow.py`** (`src/tools/agent_mcp/`) - the tracked flows for launch, mute, account,
+  login, characters, enter, switch, move, entry timing, and the guarded position write (playbook sect. 2b).
+  Use them instead of a scratch `drv.py`. A gap in them is a harness finding, not a reason to fork a
+  private copy.
+- **The verify scripts** (`src/tools/scripts/`), each standing up throwaway MySQL schemas
+  (`hb_verify_<tag>_<UTC stamp>_<kind>`, created and dropped by the run, swept after 24 hours) and
+  exiting non-zero on failure: `db_migrate_verify.ps1`, `world_boot_verify.ps1`,
+  `world_self_test_verify.ps1`, `handoff_verify.ps1`, and `load_measure.ps1`. `-NoBuild` uses the
+  existing build output. They never touch the live schemas.
 - **The logs**: `bin/client/client.log`, `bin/server/worldserver.log`, `bin/server/loginserver.log`,
   `bin/server/supervisor.log`, and `runtime_error.log` for a crash. Reading a log for the parse-path
   lines (`loaded N effect(s)`, `loaded N spell(s)`) and any warnings is the cheapest real check
   there is - do it before anything elaborate.
-- **The server databases**: `bin/server/data/{player,world,gamedata}.db`, SQLite via `python`.
+- **The server databases** (MySQL, 2026-09-29): schemas `hb_world`, `hb_player`, `hb_gamedata` on
+  `127.0.0.1:3306`. Dot-source `src/tools/scripts/db_schemas.ps1` and run
+  `Invoke-HbMysql -Query "SELECT ..." -Schema hb_player` - read-only SELECTs only. SQLite is gone
+  (P6, 2026-09-30); there are no `.db` files.
 
 # Traps that have already produced wrong conclusions
 
-- **Open the databases WITH their `-wal` and `-shm` sidecars present.** `player.db`'s main file is
-  months stale; all recent state lives in the WAL. A copied file, or an `immutable=1` open, silently
-  returns old data.
-- **`gamedata.db.spawned_creatures.map` holds the map's internal NAME (`'default'`), not its id.**
-  `where map = 1` returns zero rows and reads as "nothing spawned here".
+- **Query the right schema, by integer id.** There are no `-wal` / `-shm` sidecars or stale files any
+  more (MySQL, 2026-09-29), but every map and spell reference is an integer id and `spawned_creatures`
+  stores no map at all (a creature's map is its spawn's), so an old `where map = 'default'` finds no such
+  column. Name `-Schema` on every `Invoke-HbMysql` call; join `hb_world.maps` / `hb_world.spells` for a
+  name.
+- **A live session overwrites what a write to `hb_player` changes, about once a minute** - and you only
+  read (`environment.md` sect. 5).
 - **Do not set `SDL_VIDEODRIVER=offscreen`.** The client starts, the bridge answers and screenshots
   come back - off a software renderer no player runs, with every shader path disabled. That is what
   makes it a trap. There is no headless mode; minimize the window.
-- **Launch the client from `bin/client`**, not `build/` - the asset root and HUD scale resolve wrong
-  otherwise.
+- **Launch the client with the working directory `bin/client`** - the asset root and HUD scale resolve
+  wrong otherwise. The exe is `bin/client/client.exe` when that is a Debug build; when it is the Release
+  build (no bridge - it answers `--agent-bridge-port` with `unknown argument`, found 2026-09-29), run
+  `build/bin/x64/debug/client.exe` with the working directory `bin/client` and
+  `--asset-root bin/client` (playbook sect. 2).
 - **`bin/client` can be stale.** If the build was skipped, an edited archive never reached the
   running game and you will verify the wrong bytes. Confirm with a hash of the `stage/` and
   `bin/client` copy before trusting an asset-dependent result. Archives mount once at startup, so an
   asset change always needs a client restart.
 - **A Release build leaves `bin/client` bridgeless** - both configurations deploy there, last build
-  wins, and Release has no bridge compiled in.
+  wins, and Release has no bridge compiled in. Use the Debug-exe launch above rather than rebuilding.
 - **The camera is player-locked**: a fixed screen pixel maps to a different tile once the player
   moves. Re-`hb_probe` between moves; never reuse a coordinate across a move.
 - **`hb_get_state` is shallow** - screen id, transition, cursor, mouse, font-cache stats. It carries
@@ -150,17 +177,39 @@ This is the whole job, so it is spelled out.
 
 # Fixtures
 
-- Account `botprobe` / password `botpass1`, four characters: `Botfighter` (warrior, **traveler**,
-  carries the item kit), `Corwin` (**Elvine**), `Isolde` (**Elvine**), `Sigrun` (**Aresden**). Pick at
-  character select. The account is full at 4/4 - another character needs a new account. Passwords in
-  `player.db` are hashed, so an existing account's password cannot be recovered - make a fresh account
-  through the New Account page if you need different credentials.
-- **Faction is a hand-placed fixture, not something the game sets.** Faction selection is unbuilt and
-  `characters.faction` has no writer anywhere, so the values came from
-  `stage/server/db/dev/player_chat_faction_fixture.sql` (idempotent, re-runnable, servers may stay
-  up). A character already in the world keeps the faction its session loaded - log out and back in.
-- A practice `dummy` at tile **(138,37)** near the town spawn, attackable. Real monsters spawn on
-  other maps.
+- **Request a pool account from the PM** (HB-0205, user rule 2026-09-30): SendMessage to `main` with the
+  purpose and how long. The PM checks one out (`pool01`..`pool10`, one character each, `Pool01`..`Pool10`),
+  which resets that character to the standard kit - level 8, int 26, 5 unspent points, dagger / shield /
+  boots worn, wizard hat, potions, meat, slime jelly, 10000 gold, and heal, stamina_recovery, defense_shield
+  and recall - and replies with the account and character names. The kit is seeded, not earned: say so in
+  the report. (Until 2026-09-30 each run made its own account; `hb_player` was rebuilt empty on 2026-09-29.)
+  The kit is the parameterized `player_test_kit_fixture.sql` (`@kit_account`, `@kit_character`, set in the same
+  mysql session; two rows, gold and the wizard hat, carry a NULL `current_durability` on purpose, HB-0135). You
+  never run it: `checkout` runs `Invoke-HbMysql -AllowWrite -Schema hb_player -Query "SET @kit_account =
+  '<account>', @kit_character = '<Character>'" -InputFile stage\server\db\dev\player_test_kit_fixture.sql`
+  and reads the kit back. A kit for a different character is a request to the PM, like the account.
+- **Read your entry's password read-only**, never print it: `python src/tools/test_accounts/test_accounts.py
+  password --account <name> --identity-file <your working/.claude-working/test/ path>` writes an hb_driver
+  identity file for `hb_flow.py --identity` (delete it with your scratch), or from Python
+  `test_accounts.identity_for("<name>")`. `list` / `show` print the pool masked. The store
+  (`working/test_accounts/accounts.json`) is the PM's alone: never write it, and never run `provision`,
+  `checkout`, `kit` or `release`.
+- **Leave the character logged out and tell the PM when you are done**, so it can be released. Make your own
+  account (New Account page) only when the PM says the pool is exhausted. Never touch `ShadowEvil` - it is the
+  user's.
+- A new character has no faction (faction selection is unbuilt), and the faction and SyncProbe fixtures in
+  `stage/server/db/dev/` are not wired to the pool: a test that needs a faction is `unverified` - say so.
+- **Gold and items cannot be earned** (2026-09-29): monsters drop nothing, so gold and gear come only from the
+  pool kit. Your `hb_player` rights are unchanged: SELECT only, plus the position exception below.
+- **One exception - the test character's position** (user decision, 2026-09-29, for the all-maps login timing):
+  the test agent may `UPDATE hb_player.character_position` (map_id, x, y, direction) for ITS OWN throwaway test
+  character only, with a `db_snapshot.ps1 save` of `hb_player` first, the character logged out AND its logout save
+  landed (re-read the row before writing), and the write re-read afterwards. No other table, no other character,
+  no INSERT/DELETE. `player_db.write_position` (`hb_driver`) enforces every one of these conditions; use it
+  rather than a hand `UPDATE`. It refuses a pool character (shared, so not "created by this tooling"): a pool
+  run that needs a position moved asks the PM.
+- A practice `dummy` at about tile **(136,33)** near the town spawn, attackable. The town map (`default`)
+  also has ~120 aggressive slimes, which kill a level 1 character in about 50 s.
 - **Peace stance deals ZERO damage** and plays a bow motion; only combat stance lands hits. Toggle
   with Tab and confirm through `hb_probe`'s `combat_stance`. Ctrl+R latches running.
 
@@ -172,6 +221,8 @@ This is the whole job, so it is spelled out.
   about; if you notice something else broken on the way, report that too rather than chasing it.
 
 # Reporting
+
+**Findings become tickets** (user, 2026-09-29): file what you find as tickets with evidence using `src/tools/tickets/tickets.py` (`.claude/docs/tickets.md`) and name the ids in your report; never set a ticket `done` and never hand-edit ticket JSON.
 
 End with:
 

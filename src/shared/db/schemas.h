@@ -1,16 +1,25 @@
 #pragma once
 
-#include <filesystem>
+#include <cstddef>
 #include <string_view>
 
 namespace hb::shared::db
 {
 
-// Versioned .sql migrations live under <assets_dir>/db/<database_key>/ as files named
-// NNNN_<description>.sql, applied in version order by database::open. This is the single
-// shared place that knows the on-disk layout, so every process that opens a database
-// migrates it identically (design/decisions.md, server data architecture).
-[[nodiscard]] std::filesystem::path migrations_dir(const std::filesystem::path& assets_dir,
-                                                   std::string_view database_key);
+	// Which of the three server schemas a view is; each kind names a schemata Model in hb_schema. The keys between them
+	// are real, so they build world, player, gamedata (.claude/design/plans/mysql_transition.md sect. 2.6).
+	enum class schema_kind
+	{
+		world,
+		gamedata,
+		player,
+	};
+
+	// One view per schema_kind enumerator.
+	inline constexpr std::size_t schema_kind_count = 3;
+
+	// The kind's key: "world", "gamedata", "player". It is the suffix every schema name carries
+	// (hb_world), the alias a cross-schema key names, and the directory its data migrations live in.
+	[[nodiscard]] std::string_view database_key(schema_kind kind);
 
 } // namespace hb::shared::db

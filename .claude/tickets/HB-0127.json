@@ -1,0 +1,23 @@
+{
+  "id": "HB-0127",
+  "summary": "hb_probe cannot hit an NPC (its hit point sits above the tile centre)",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "client",
+    "bridge"
+  ],
+  "author": "test",
+  "created": "2026-09-29T00:00:00Z",
+  "updated": "2026-09-30T04:48:57Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/in_game_screen.cpp:10433-10520"
+    ],
+    "tickets": []
+  },
+  "body": "From `cleanup_backlog.md` 5h (P4 live test, bridge, 2026-09-29): `hb_probe` cannot hit an NPC because its hit point\nsits above the tile centre.\n\n### Current code\nUnverified either way: `in_game_screen.cpp:10433-10520` shows no change for it. Reproduce first.\n"
+}

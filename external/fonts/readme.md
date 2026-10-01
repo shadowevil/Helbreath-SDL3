@@ -5,7 +5,7 @@ every other `external/` dependency - so the upstream files are on hand without h
 archive, and so their licences sit beside them (rule 4 in `../readme.md`).
 
 The client does NOT read these at runtime. All game data lives inside the `.hba` archives
-(`claude_docs/assets.md`), so the copies the game actually loads are entries inside
+(`.claude/docs/assets.md`), so the copies the game actually loads are entries inside
 `stage/client/data/general.hba`. These are the SOURCES those entries were made from - keep them in
 step if a font is ever updated or added.
 

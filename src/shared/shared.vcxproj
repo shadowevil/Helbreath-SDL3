@@ -28,16 +28,20 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <Import Project="$(SolutionDir)src\props\common.props" />
   <Import Project="$(SolutionDir)external\nlohmann_json\nlohmann_json.props" />
-  <Import Project="$(SolutionDir)external\sqlite\sqlite.props" />
+  <Import Project="$(SolutionDir)external\schemata\schemata.props" />
   <Import Project="$(SolutionDir)external\stb\stb.props" />
   <ItemDefinitionGroup>
     <ClCompile>
       <!-- build\generated holds build_id_generated.h, written by the GenerateBuildId target below
-           and never tracked (claude_docs/versioning/build_id.md) -->
+           and never tracked (.claude/docs/versioning/build_id.md) -->
       <AdditionalIncludeDirectories>$(SolutionDir)src;$(SolutionDir)build\generated;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="db\connection.cpp">
+      <!-- net\connection.cpp compiles to connection.obj in the same IntDir; a distinct name keeps both -->
+      <ObjectFileName>$(IntDir)db_connection.obj</ObjectFileName>
+    </ClCompile>
     <ClCompile Include="db\database.cpp" />
     <ClCompile Include="db\schemas.cpp" />
     <ClCompile Include="game\entity.cpp" />
@@ -60,6 +64,7 @@
     <ClCompile Include="net\protocol.cpp" />
     <ClCompile Include="net\tcp_socket.cpp" />
     <ClCompile Include="util\config.cpp" />
+    <ClCompile Include="util\database_config.cpp" />
     <ClCompile Include="util\log.cpp" />
     <ClCompile Include="util\precise_sleep.cpp" />
     <ClCompile Include="util\version.cpp" />
@@ -75,15 +80,10 @@
       <SupportJustMyCode Condition="'$(Configuration)'=='Debug'">false</SupportJustMyCode>
       <DebugInformationFormat Condition="'$(Configuration)'=='Debug'">ProgramDatabase</DebugInformationFormat>
     </ClCompile>
-    <ClCompile Include="$(SolutionDir)external\sqlite\sqlite3.c">
-      <!-- vendored third-party amalgamation; relaxed warnings here, never via
-           in-source pragmas (coding standards) -->
-      <WarningLevel>Level1</WarningLevel>
-      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="db\cell_readers.h" />
+    <ClInclude Include="db\connection.h" />
     <ClInclude Include="db\database.h" />
     <ClInclude Include="db\schemas.h" />
     <ClInclude Include="game\amphis.h" />
@@ -111,25 +111,30 @@
     <ClInclude Include="game\tile_registry.h" />
     <ClInclude Include="game\spawn.h" />
     <ClInclude Include="net\cache_service.h" />
+    <ClInclude Include="net\cache_catalog_columns.h" />
     <ClInclude Include="net\connection.h" />
     <ClInclude Include="net\message.h" />
     <ClInclude Include="net\ports.h" />
     <ClInclude Include="net\protocol.h" />
     <ClInclude Include="net\tcp_socket.h" />
     <ClInclude Include="net\timing.h" />
+    <ClInclude Include="util\ascii.h" />
     <ClInclude Include="util\claude_testing.h" />
     <ClInclude Include="util\compression.h" />
     <ClInclude Include="util\config.h" />
+    <ClInclude Include="util\database_config.h" />
     <ClInclude Include="util\hash.h" />
     <ClInclude Include="util\log.h" />
     <ClInclude Include="util\password.h" />
     <ClInclude Include="util\precise_sleep.h" />
     <ClInclude Include="util\rng.h" />
     <ClInclude Include="util\self_test.h" />
+    <ClInclude Include="util\unix_time.h" />
+    <ClInclude Include="util\units.h" />
     <ClInclude Include="util\version.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
-  <!-- Build ID injection (claude_docs/versioning/build_id.md). The generator derives the id from the
+  <!-- Build ID injection (.claude/docs/versioning/build_id.md). The generator derives the id from the
        current source state and writes build/generated/build_id_generated.h before anything compiles;
        build/ is gitignored, so a generated id never reaches tracked source. It rewrites the header
        only when the id actually changes, so an unchanged source state does not force a recompile and

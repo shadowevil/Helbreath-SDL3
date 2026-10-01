@@ -1,0 +1,23 @@
+{
+  "id": "HB-0150",
+  "summary": "faction_count is unused and unexplained",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "server",
+    "cleanup"
+  ],
+  "author": "server",
+  "created": "2026-09-08T00:00:00Z",
+  "updated": "2026-09-30T04:48:57Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/shared/game/entity.h:30"
+    ],
+    "tickets": []
+  },
+  "body": "From `cleanup_backlog.md` 4f (2026-09-08 review). `faction_count` is unused **and** unexplained - it wants either the\none-line note its neighbour carries or removal.\n\n### Current code\nStill at `src/shared/game/entity.h:30`, with only the generic \"Total enumerator count\" comment. Note that\n`holiday_count` (`holiday.h:26`) is also unused - check its note says why.\n"
+}

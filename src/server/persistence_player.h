@@ -1,0 +1,69 @@
+#pragma once
+
+#include "persistence_unit.h"
+
+#include "shared/db/database.h"
+
+#include <cstdint>
+#include <string_view>
+
+namespace hb::server
+{
+
+	// THE PLAYER TABLES' STATEMENTS, queued write-behind (.claude/design/plans/db_off_tick.md P3). Each is
+	// idempotent (sect. 4.6): an insert carries its key as the replay check, an update is absolute, a remove by key.
+
+	// The tables, named once for the builders below and the boot seed of their id sequences.
+	inline constexpr std::string_view player_items_table = "player_items";
+	inline constexpr std::string_view player_items_key = "guid";
+	inline constexpr std::string_view character_spells_table = "character_spells";
+	inline constexpr std::string_view characters_table = "characters";
+	inline constexpr std::string_view character_position_table = "character_position";
+	inline constexpr std::string_view buyback_history_table = "buyback_history";
+	inline constexpr std::string_view buyback_history_key = "id";
+	inline constexpr std::string_view ground_items_table = "ground_items";
+
+	// Row ids the world numbers itself, from MAX + 1 at boot (C6 fallback, user decision Q5: one writer per
+	// table). Never reused within a run, so a replayed or refused unit cannot collide with a later one.
+	class row_id_sequence
+	{
+	public:
+		// `stored_max` is database::max_of's answer: 0 for an empty table, -1 for a failed read (refused).
+		[[nodiscard]] bool seed(std::int64_t stored_max);
+		// The next id; only after a successful seed.
+		[[nodiscard]] std::int64_t take();
+		[[nodiscard]] bool seeded() const
+		{
+			return m_next > 0;
+		}
+
+	private:
+		std::int64_t m_next = 0;
+	};
+
+	// A unit that lands whole or not at all: every player write goes in one, so a sale or a purchase is never
+	// half-applied (sect. 3d).
+	[[nodiscard]] write_unit atomic_unit(std::string_view label);
+
+	// --- hb_player.player_items, keyed by guid ---
+	// `values` must not carry the guid; the builder adds it and keys the replay check on it.
+	[[nodiscard]] write_op item_row_insert(std::int64_t guid, hb::shared::db::fields values);
+	[[nodiscard]] write_op item_row_update(std::uint64_t guid, hb::shared::db::fields values);
+	[[nodiscard]] write_op item_row_remove(std::uint64_t guid);
+
+	// --- hb_player.character_spells: the id is generated, so the replay check keys on the unique pair ---
+	[[nodiscard]] write_op spell_row_insert(std::int64_t account_id, std::int64_t character_id, int spell_id);
+
+	// --- hb_player.characters and character_position, one row per character ---
+	[[nodiscard]] write_op character_row_update(std::int64_t character_id, hb::shared::db::fields values);
+	[[nodiscard]] write_op position_row_update(std::int64_t character_id, hb::shared::db::fields values);
+
+	// --- hb_gamedata.buyback_history, keyed by id ---
+	[[nodiscard]] write_op buyback_row_insert(std::int64_t id, hb::shared::db::fields values);
+	[[nodiscard]] write_op buyback_row_remove(std::int64_t id);
+
+	// --- hb_gamedata.ground_items, keyed by ground_instance_id ---
+	[[nodiscard]] write_op ground_row_insert(std::int64_t instance_id, hb::shared::db::fields values);
+	[[nodiscard]] write_op ground_row_remove(std::int64_t instance_id);
+
+} // namespace hb::server

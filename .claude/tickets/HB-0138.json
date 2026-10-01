@@ -1,0 +1,23 @@
+{
+  "id": "HB-0138",
+  "summary": "Login tick hitches (176 ms, 80 ms) and two connect/disconnect pairs per login",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "server",
+    "performance"
+  ],
+  "author": "pm",
+  "created": "2026-09-29T00:00:00Z",
+  "updated": "2026-09-30T22:56:51Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0100"
+    ]
+  },
+  "body": "From `cleanup_backlog.md` 5h (MySQL P5 session, 2026-09-29): login tick hitches of 176 ms (first login) and 80 ms, and\ntwo client connect/disconnect pairs logged for one login. Unmeasured beyond the log lines; the login-socket journal\nticket would make the client side visible.\n\nMeasure Debug and Release (`.claude/docs/performance_measurement.md`) before quoting either number.\n\n## 2026-09-30 17:52 sample (wave 4a smoke, Debug)\n\n`loginserver.log` 17:52:17.023 `[WARN] login: tick hitch - 84 ms of work in one pass (clients 84 ms ...)` on a single pool01 login; the password verify runs inline on the login tick. `password.cpp` in wave 4a only swapped `bits_per_byte` for `units::bits_per_byte`, so this is the known hitch, not a regression.\n"
+}

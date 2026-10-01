@@ -1,0 +1,23 @@
+{
+  "id": "HB-0190",
+  "summary": "Test-kit fixture hardcodes its account and character names",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [
+    "test",
+    "sql"
+  ],
+  "author": "pm",
+  "created": "2026-09-30T15:52:31Z",
+  "updated": "2026-10-01T00:40:29Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "stage/server/db/dev/player_test_kit_fixture.sql"
+    ],
+    "tickets": []
+  },
+  "body": "player_test_kit_fixture.sql hardcodes the account wave2test and character Wave2Test. That account now exists with no character and an unknown password, so each tester copies the fixture to scratch and substitutes names.\n\nSeen 2026-09-30 (test agent, wave 3 smoke).\n\n**Done when:** the fixture takes the account and character as parameters (a MySQL user variable set before sourcing, or an Invoke-HbMysql wrapper with -Account/-Character), its header says how, and test.md shows the call.\n\n## Wave 5b-1 result (2026-09-30 19:34, HB-0241)\n\nRehearsed on copies, then applied live after snapshot `w5b-pre`: fingerprints world `c7d2d3c0d63ff37d`, player `fefb097738bb9401`, gamedata `07786e9dda9f35ac`; the supervisor boot at 19:34 took the fast path. `world_boot_verify`, `db_migrate_verify`, `handoff_verify` and `world_self_test_verify` PASS; the test agent's session (spell book, Heal, a purchase and a sale with the buy-back row, logout save) logged no ERROR and nothing about a key, constraint, index or `dead`. Live hb_player and hb_gamedata hold no FK-named index. The first live boot failed once on a stale `RENAME INDEX` (Schemata SCH-0014) and the second finished it.\n"
+}

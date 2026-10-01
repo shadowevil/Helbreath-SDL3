@@ -1,22 +1,6 @@
-// map_timing - measures where map-load time actually goes, in ANY configuration.
-//
-// Why this exists. The client instruments its own map load, but that instrumentation is
-// DEF_CLAUDE_TESTING-gated, so it VANISHES in the Release build - which is the only build whose
-// numbers matter. A Debug measurement of decompression work is close to meaningless: the effect
-// lightmap bake measured 2329 ms in Debug and 293 ms in Release, an 8x difference, so a Debug
-// figure can send an optimization effort after a phantom.
-//
-// It also splits a conflation. The client logs one number as "read+pak", but that span covers TWO
-// unrelated things: reading and parsing the loose .map file, and decoding the tile sheets out of
-// tiles.hba. Those have completely different fixes, so a single number cannot say which to fix.
-// This tool times them apart.
-//
-// What it cannot cover: tile_sheet_set and the GPU atlas build are client types, and a tools
-// project links shared, not client. So this measures the two archive/file phases; the client's own
-// split timing covers the rest.
-//
-// Usage (run from anywhere; defaults resolve against the bin/client runtime):
-//   map_timing [--asset-root <path>] [--map <name>] [--repeat N] [--archive <name>] [--entry <path>]
+// map_timing - measures where map-load time actually goes, in ANY configuration (Debug figures mislead).
+
+#include "map_timing.h"
 
 #include "shared/game/map_file.h"
 #include "shared/util/log.h"
@@ -24,173 +8,24 @@
 #include <hba/archive.h>
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cstdint>
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
-namespace
+namespace hb::tools
 {
-
-// Enough repeats to separate a cold first read from the warm steady state, without making a run
-// tedious. The first sample is reported separately for exactly that reason.
-constexpr int default_repeats = 5;
-
-// The map the town spawn uses - the one every login pays for.
-constexpr const char* default_map = "default";
-
-// The tile sheets a map load decodes, and the archive holding them.
-constexpr const char* default_archive = "tiles.hba";
-constexpr const char* default_entry = "sprites/tiles";
-
-// How many entry paths to list when a prefix matches nothing - enough to spot the right one.
-constexpr int max_listed_entries = 40;
-
-struct sample_set
-{
-	std::vector<double> samples_ms;
-
-	void add(double value)
-	{
-		samples_ms.push_back(value);
-	}
-
-	[[nodiscard]] double first() const
-	{
-		return samples_ms.empty() ? 0.0 : samples_ms.front();
-	}
-
-	// The warm figure: everything after the first sample, which paid for the cold file cache.
-	[[nodiscard]] double warm_median() const
-	{
-		if (samples_ms.size() < 2)
-		{
-			return first();
-		}
-		std::vector<double> warm(samples_ms.begin() + 1, samples_ms.end());
-		std::ranges::sort(warm);
-		return warm[warm.size() / 2];
-	}
-
-	[[nodiscard]] double warm_min() const
-	{
-		if (samples_ms.size() < 2)
-		{
-			return first();
-		}
-		const std::vector<double> warm(samples_ms.begin() + 1, samples_ms.end());
-		return *std::ranges::min_element(warm);
-	}
-};
-
-using clock_type = std::chrono::steady_clock;
-
-[[nodiscard]] double elapsed_ms(clock_type::time_point from, clock_type::time_point to)
-{
-	return std::chrono::duration<double, std::milli>(to - from).count();
-}
-
-// The configuration this binary was compiled as. The whole point of the tool is that this matters,
-// so it is printed rather than left for the reader to assume.
-[[nodiscard]] const char* build_configuration()
-{
-#ifdef _DEBUG
-	return "Debug";
-#else
-	return "Release";
-#endif
-}
-
-struct options
-{
-	std::filesystem::path asset_root;
-	std::string map_name = default_map;
-	std::string archive_name = default_archive;
-	std::string entry_path = default_entry;
-	int repeats = default_repeats;
-};
-
-// bin/client is where the deployed runtime lives, and the tool is built into build/bin/x64/<config>,
-// so walk up to the repo root and across. An explicit --asset-root overrides this entirely.
-[[nodiscard]] std::filesystem::path default_asset_root()
-{
-	std::filesystem::path here = std::filesystem::current_path();
-	for (int depth = 0; depth < 6; ++depth)
-	{
-		if (std::filesystem::exists(here / "bin" / "client" / "data"))
-		{
-			return here / "bin" / "client";
-		}
-		if (!here.has_parent_path() || here.parent_path() == here)
-		{
-			break;
-		}
-		here = here.parent_path();
-	}
-	return std::filesystem::current_path();
-}
-
-[[nodiscard]] bool parse_options(int argc, char** argv, options& out)
-{
-	for (int i = 1; i < argc; ++i)
-	{
-		const std::string arg = argv[i];
-		const bool has_value = (i + 1) < argc;
-		if (arg == "--asset-root" && has_value)
-		{
-			out.asset_root = argv[++i];
-		}
-		else if (arg == "--map" && has_value)
-		{
-			out.map_name = argv[++i];
-		}
-		else if (arg == "--archive" && has_value)
-		{
-			out.archive_name = argv[++i];
-		}
-		else if (arg == "--entry" && has_value)
-		{
-			out.entry_path = argv[++i];
-		}
-		else if (arg == "--repeat" && has_value)
-		{
-			out.repeats = std::max(1, std::atoi(argv[++i]));
-		}
-		else
-		{
-			hb::log::error("unknown argument: {}", arg);
-			return false;
-		}
-	}
-	if (out.asset_root.empty())
-	{
-		out.asset_root = default_asset_root();
-	}
-	return true;
-}
-
-void report(const char* label, const sample_set& set, double total_warm)
-{
-	const double warm = set.warm_median();
-	const double share = total_warm > 0.0 ? (warm / total_warm) * 100.0 : 0.0;
-	hb::log::info("  {:<26} first {:8.1f} ms   warm median {:8.1f} ms   warm min {:8.1f} ms   {:5.1f}% of warm total",
-	              label, set.first(), warm, set.warm_min(), share);
-}
-
-} // namespace
-
-int main(int argc, char** argv)
-{
-	hb::log::initialize("map_timing", hb::shared::component::client);
-	try
+	int map_timing::run(const std::vector<std::string>& arguments)
 	{
 		options opts;
-		if (!parse_options(argc, argv, opts))
+		if (!parse_options(arguments, opts))
 		{
-			return 2;
+			return exit_bad_arguments;
 		}
 
 		const std::filesystem::path map_path =
@@ -217,125 +52,301 @@ int main(int argc, char** argv)
 		hb::log::info("archive:    {} ({} bytes)", archive_path.string(),
 		              std::filesystem::file_size(archive_path));
 
-		sample_set raw_read;      // the bytes off disk, nothing more
-		sample_set map_parse;     // load_map: read + parse into map_data
-		sample_set archive_mount; // hba mount: directory/trailer only
-		sample_set entry_decode;  // materialize: read + decompress every entry under the prefix
-
-		std::uint64_t map_bytes = 0;
-		std::uint64_t entry_bytes = 0;
-
+		measurements results;
 		for (int pass = 0; pass < opts.repeats; ++pass)
 		{
-			// 1. raw file read, to separate disk cost from parse cost
+			measure_pass(opts, map_path, archive_path, pass, results);
+		}
+		report_results(opts, results);
+		return 0;
+	}
+
+	bool map_timing::parse_options(const std::vector<std::string>& arguments, options& out)
+	{
+		for (std::size_t index = 0; index < arguments.size(); ++index)
+		{
+			const std::string& arg = arguments[index];
+			const bool has_value = (index + 1) < arguments.size();
+			if (arg == "--asset-root" && has_value)
 			{
-				const auto t0 = clock_type::now();
-				std::ifstream file(map_path, std::ios::binary);
-				std::vector<char> bytes((std::istreambuf_iterator<char>(file)),
-				                        std::istreambuf_iterator<char>());
-				const auto t1 = clock_type::now();
-				map_bytes = bytes.size();
-				raw_read.add(elapsed_ms(t0, t1));
+				out.asset_root = arguments[++index];
 			}
-
-			// 2. the real thing the client calls
+			else if (arg == "--map" && has_value)
 			{
-				const auto t0 = clock_type::now();
-				const hb::shared::game::map_data data = hb::shared::game::load_map(map_path);
-				const auto t1 = clock_type::now();
-				map_parse.add(elapsed_ms(t0, t1));
-				if (pass == 0)
-				{
-					hb::log::info("map parsed: {} x {} tiles", data.width, data.height);
-				}
+				out.map_name = arguments[++index];
 			}
-
-			// 3. mounting the archive - directory only, no bulk data
+			else if (arg == "--archive" && has_value)
 			{
-				const auto t0 = clock_type::now();
-				const hb::hba::archive mounted = hb::hba::archive::mount(archive_path);
-				const auto t1 = clock_type::now();
-				archive_mount.add(elapsed_ms(t0, t1));
+				out.archive_name = arguments[++index];
+			}
+			else if (arg == "--entry" && has_value)
+			{
+				out.entry_path = arguments[++index];
+				out.split_group = false;
+			}
+			else if (arg == "--split-group" && has_value)
+			{
+				out.entry_path = arguments[++index];
+				out.split_group = true;
+			}
+			else if (arg == "--repeat" && has_value)
+			{
+				const std::string& text = arguments[++index];
+				int requested = 0;
+				std::from_chars(text.data(), text.data() + text.size(), requested);
+				out.repeats = std::max(1, requested);
+			}
+			else
+			{
+				hb::log::error("unknown argument: {}", arg);
+				return false;
+			}
+		}
+		if (out.asset_root.empty())
+		{
+			out.asset_root = default_asset_root();
+		}
+		return true;
+	}
 
-				// 4. materialize EVERY entry under the prefix: disk read + zstd decompress for the
-				//    whole group. This is what tile_sheet_set costs, and the phase a Debug build
-				//    misreports most badly, because decompression is all optimizer.
-				//
-				//    A prefix, not one path: "sprites/tiles" is a virtual FOLDER holding the split
-				//    sheets, so materializing the prefix itself returns nothing - which is exactly
-				//    the mistake that made this measurement read as free the first time.
-				std::vector<std::string> group;
-				for (const hb::hba::entry* item : mounted.entries())
-				{
-					if (item == nullptr)
-					{
-						continue;
-					}
-					const bool exact = item->path == opts.entry_path;
-					const bool below = item->path.starts_with(opts.entry_path)
-					                   && item->path.size() > opts.entry_path.size()
-					                   && item->path[opts.entry_path.size()] == '/';
-					if (exact || below)
-					{
-						group.push_back(item->path);
-					}
-				}
-				if (pass == 0)
-				{
-					hb::log::info("prefix '{}' covers {} entr(y/ies) of {} in the archive",
-					              opts.entry_path, group.size(), mounted.size());
-					if (group.empty())
-					{
-						// A tool that reports "nothing matched" and stops is a tool that wastes a
-						// cycle. Say what IS in the archive so the right prefix is one read away.
-						hb::log::warning("nothing under that prefix - the archive holds:");
-						int shown = 0;
-						for (const hb::hba::entry* item : mounted.entries())
-						{
-							if (item == nullptr)
-							{
-								continue;
-							}
-							hb::log::warning("    {} ({} bytes stored)", item->path, item->stored_size);
-							if (++shown >= max_listed_entries)
-							{
-								hb::log::warning("    ... and {} more", mounted.size() - shown);
-								break;
-							}
-						}
-					}
-				}
-				const auto t2 = clock_type::now();
-				std::uint64_t decoded = 0;
-				for (const std::string& entry_path : group)
-				{
-					decoded += mounted.materialize(entry_path).size();
-				}
-				const auto t3 = clock_type::now();
-				entry_bytes = decoded;
-				entry_decode.add(elapsed_ms(t2, t3));
+	// bin/client is where the deployed runtime lives, and the tool is built into build/bin/x64/<config>,
+	// so walk up to the repo root and across. An explicit --asset-root overrides this entirely.
+	std::filesystem::path map_timing::default_asset_root()
+	{
+		std::filesystem::path here = std::filesystem::current_path();
+		for (int depth = 0; depth < asset_root_search_depth; ++depth)
+		{
+			if (std::filesystem::exists(here / "bin" / "client" / "data"))
+			{
+				return here / "bin" / "client";
+			}
+			if (!here.has_parent_path() || here.parent_path() == here)
+			{
+				break;
+			}
+			here = here.parent_path();
+		}
+		return std::filesystem::current_path();
+	}
+
+	// The configuration this binary was compiled as. The whole point of the tool is that this matters,
+	// so it is printed rather than left for the reader to assume.
+	std::string_view map_timing::build_configuration()
+	{
+#ifdef _DEBUG
+		return "Debug";
+#else
+		return "Release";
+#endif
+	}
+
+	void map_timing::measure_pass(const options& opts, const std::filesystem::path& map_path,
+	                              const std::filesystem::path& archive_path, int pass, measurements& out)
+	{
+		// 1. raw file read, to separate disk cost from parse cost
+		{
+			const auto t0 = clock_type::now();
+			std::ifstream file(map_path, std::ios::binary);
+			std::vector<char> bytes((std::istreambuf_iterator<char>(file)),
+			                        std::istreambuf_iterator<char>());
+			const auto t1 = clock_type::now();
+			out.map_bytes = bytes.size();
+			out.raw_read.add(elapsed_ms(t0, t1));
+		}
+
+		// 2. the real thing the client calls
+		{
+			const auto t0 = clock_type::now();
+			const hb::shared::game::map_data data = hb::shared::game::load_map(map_path);
+			const auto t1 = clock_type::now();
+			out.map_parse.add(elapsed_ms(t0, t1));
+			if (pass == 0)
+			{
+				hb::log::info("map parsed: {} x {} tiles", data.width, data.height);
 			}
 		}
 
-		const double total_warm = map_parse.warm_median() + archive_mount.warm_median()
-		                          + entry_decode.warm_median();
+		// 3. mounting the archive - directory only, no bulk data
+		const auto t0 = clock_type::now();
+		const hb::hba::archive mounted = hb::hba::archive::mount(archive_path);
+		const auto t1 = clock_type::now();
+		out.archive_mount.add(elapsed_ms(t0, t1));
+
+		// 4. materialize EVERY entry under the prefix (disk read + zstd decompress): what tile_sheet_set costs,
+		//    and the phase a Debug build misreports most, because decompression is all optimizer.
+		const std::vector<std::string> group = opts.split_group ? collect_split_group(mounted, opts.entry_path)
+		                                                        : collect_group(mounted, opts.entry_path);
+		out.entry_count = group.size();
+		if (pass == 0)
+		{
+			hb::log::info("{} '{}' covers {} entr(y/ies) of {} in the archive",
+			              opts.split_group ? "split group" : "prefix", opts.entry_path, group.size(), mounted.size());
+			if (group.empty())
+			{
+				hb::log::warning("'{}' matches 0 of {} entries - nothing will be decoded, so the materialize figures "
+				                 "below are NOT a measurement",
+				                 opts.entry_path, mounted.size());
+				log_archive_listing(mounted);
+			}
+		}
+		const auto t2 = clock_type::now();
+		std::uint64_t decoded = 0;
+		for (const std::string& entry_path : group)
+		{
+			decoded += mounted.materialize(entry_path).size();
+		}
+		const auto t3 = clock_type::now();
+		out.entry_bytes = decoded;
+		out.entry_decode.add(elapsed_ms(t2, t3));
+	}
+
+	// A folder, not one path: materializing the folder name itself returns nothing, so every entry under it
+	// is collected - the mistake that once made this measurement read as free.
+	std::vector<std::string> map_timing::collect_group(const hb::hba::archive& mounted, const std::string& prefix)
+	{
+		std::vector<std::string> group;
+		for (const hb::hba::entry* item : mounted.entries())
+		{
+			if (item == nullptr)
+			{
+				continue;
+			}
+			const bool exact = item->path == prefix;
+			const bool below = item->path.starts_with(prefix)
+			                   && item->path.size() > prefix.size()
+			                   && item->path[prefix.size()] == '/';
+			if (exact || below)
+			{
+				group.push_back(item->path);
+			}
+		}
+		return group;
+	}
+
+	// The client's split-group read: "<base>1", "<base>2", ... until the first missing number, or the plain
+	// folder when there is no "<base>1" (a bare prefix match on the base finds none of them).
+	std::vector<std::string> map_timing::collect_split_group(const hb::hba::archive& mounted, const std::string& base)
+	{
+		std::vector<std::string> group;
+		for (int part = first_split_part;; ++part)
+		{
+			const std::vector<std::string> part_entries = collect_group(mounted, base + std::to_string(part));
+			if (part_entries.empty())
+			{
+				break;
+			}
+			group.insert(group.end(), part_entries.begin(), part_entries.end());
+		}
+		return group.empty() ? collect_group(mounted, base) : group;
+	}
+
+	// A tool that reports "nothing matched" and stops is a tool that wastes a cycle. Say what IS in the
+	// archive so the right prefix is one read away.
+	void map_timing::log_archive_listing(const hb::hba::archive& mounted)
+	{
+		hb::log::warning("nothing under that prefix - the archive holds:");
+		int shown = 0;
+		for (const hb::hba::entry* item : mounted.entries())
+		{
+			if (item == nullptr)
+			{
+				continue;
+			}
+			hb::log::warning("    {} ({} bytes stored)", item->path, item->stored_size);
+			if (++shown >= max_listed_entries)
+			{
+				hb::log::warning("    ... and {} more", mounted.size() - shown);
+				break;
+			}
+		}
+	}
+
+	double map_timing::elapsed_ms(clock_type::time_point from, clock_type::time_point to)
+	{
+		return std::chrono::duration<double, std::milli>(to - from).count();
+	}
+
+	void map_timing::report_results(const options& opts, const measurements& results)
+	{
+		const double total_warm = results.map_parse.warm_median() + results.archive_mount.warm_median()
+		                          + results.entry_decode.warm_median();
 
 		hb::log::info("");
 		hb::log::info("phase timings ({} build):", build_configuration());
-		report("raw .map file read", raw_read, total_warm);
-		report("load_map (read+parse)", map_parse, total_warm);
-		report("hba mount (directory)", archive_mount, total_warm);
-		report("materialize whole group", entry_decode, total_warm);
+		report_phase("raw .map file read", results.raw_read, total_warm);
+		report_phase("load_map (read+parse)", results.map_parse, total_warm);
+		report_phase("hba mount (directory)", results.archive_mount, total_warm);
+		report_phase("materialize whole group", results.entry_decode, total_warm);
 		hb::log::info("");
-		hb::log::info("map bytes {} , prefix '{}' decoded to {} bytes", map_bytes, opts.entry_path,
-		              entry_bytes);
+		if (results.entry_count == 0)
+		{
+			hb::log::warning("map bytes {} , but '{}' matched 0 entries: NOTHING was decoded, ignore the materialize line",
+			                 results.map_bytes, opts.entry_path);
+		}
+		else
+		{
+			hb::log::info("map bytes {} , '{}' decoded {} entries to {} bytes", results.map_bytes, opts.entry_path,
+			              results.entry_count, results.entry_bytes);
+		}
 		hb::log::info("warm total of the measured phases: {:.1f} ms", total_warm);
 		hb::log::info("");
 		hb::log::info("NOTE: sheet decode is LAZY as of the lazy-decode change, so the client materializes");
 		hb::log::info("only the sheets a map's tile_ids resolve to, inside its atlas-build span. The figure");
 		hb::log::info("above is the WHOLE group - the worst case, and what the client used to pay every load.");
 		hb::log::info("Divide by the fraction of sheets a map actually uses for its real cost.");
-		return 0;
+	}
+
+	void map_timing::report_phase(std::string_view label, const sample_set& set, double total_warm)
+	{
+		const double warm = set.warm_median();
+		const double share = total_warm > 0.0 ? (warm / total_warm) * percent_scale : 0.0;
+		hb::log::info("  {:<26} first {:8.1f} ms   warm median {:8.1f} ms   warm min {:8.1f} ms   {:5.1f}% of warm total",
+		              label, set.first(), warm, set.warm_min(), share);
+	}
+
+	void map_timing::sample_set::add(double value)
+	{
+		samples_ms.push_back(value);
+	}
+
+	double map_timing::sample_set::first() const
+	{
+		return samples_ms.empty() ? 0.0 : samples_ms.front();
+	}
+
+	double map_timing::sample_set::warm_median() const
+	{
+		if (samples_ms.size() < min_samples_for_warm)
+		{
+			return first();
+		}
+		std::vector<double> warm(samples_ms.begin() + 1, samples_ms.end());
+		std::ranges::sort(warm);
+		return warm[warm.size() / median_divisor];
+	}
+
+	double map_timing::sample_set::warm_min() const
+	{
+		if (samples_ms.size() < min_samples_for_warm)
+		{
+			return first();
+		}
+		const std::vector<double> warm(samples_ms.begin() + 1, samples_ms.end());
+		return *std::ranges::min_element(warm);
+	}
+} // namespace hb::tools
+
+int main(int argc, char** argv)
+{
+	hb::log::initialize("map_timing", hb::shared::component::client);
+	try
+	{
+		std::vector<std::string> arguments;
+		for (int index = 1; index < argc; ++index)
+		{
+			arguments.emplace_back(argv[index]);
+		}
+		return hb::tools::map_timing::run(arguments);
 	}
 	catch (const std::exception& error)
 	{

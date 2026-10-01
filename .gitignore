@@ -51,7 +51,7 @@ bin/**/logs/
 bin/client/client.json
 
 # hb::log writes <app>.log into the WORKING DIRECTORY, so running a tools exe from the repo root
-# drops its log at root - which the root-hygiene rule forbids (design/decisions.md). Ignore those
+# drops its log at root - which the root-hygiene rule forbids (.claude/design/decisions.md). Ignore those
 # rather than have a tool run dirty the tree.
 /*.log
 bin/**/*.exe
@@ -67,11 +67,10 @@ bin/*/data/
 bin/*/maps/
 bin/*/db/
 
-# Reference material - the frozen 1999 source, analysis docs, and retired tooling (incl. the
-# retired asset packer moved here 2026-07-10). Kept locally for long-term reference but no longer
-# version-controlled (user decision): the .hba archives under stage/ are the asset source of truth
-# now, so the pak-era pipeline is reference-only. Not traversed in git.
-reference/
+# Reference material - the frozen 1999 source, analysis docs, and retired tooling - lives at
+# working/reference/ since the 2026-09-28 layout change (it was reference/ at root), so the working/
+# rule above keeps it out of git: kept locally for long-term reference, never version-controlled (user
+# decision), because the .hba archives under stage/ are the asset source of truth.
 
 # NOTE: stage/ tracking strategy (Git LFS vs untracked) not yet decided. The source asset tree
 # now lives in stage/ as .hba archives (stage/client/data/*.hba, stage/server/db, stage/shared/
@@ -79,3 +78,4 @@ reference/
 
 # ffmpeg build-tool binary (WAV->OGG for the asset recipe pipeline); large + re-fetchable, never committed
 external/ffmpeg/
+.claude/tickets/*.tmp

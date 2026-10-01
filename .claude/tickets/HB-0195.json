@@ -1,0 +1,27 @@
+{
+  "id": "HB-0195",
+  "summary": "Three stale client comments: debug_legacy_ambient, status_overlays pointer, debug_blit_depth legend",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "client",
+    "cleanup"
+  ],
+  "author": "pm",
+  "created": "2026-09-30T17:54:49Z",
+  "updated": "2026-09-30T20:10:33Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/game_settings.h:121",
+      "src/client/status_overlays.h:19",
+      "src/client/renderer.h:233"
+    ],
+    "tickets": [
+      "HB-0168"
+    ]
+  },
+  "body": "Found by the w3c3 rationale filer, 2026-09-30 (HB-0168).\n\n- `src/client/game_settings.h:121` says \"nothing reads it yet\" about `debug_legacy_ambient`, but `in_game_screen.cpp` reads it (about :6314 and :9505) and `shadows/ambient-layer.md` describes it as live.\n- `src/client/status_overlays.h:19-20` points at `decisions/status-display.md` for \"client-side because the server has no column\"; that fact lives in `decisions/status-record.md` (and `plans/spells.md` 4.47). Re-point it.\n\n**Done when:** both comments match the code and the docs.\n\n## One more (w3c4 filer, 2026-09-30)\n\n- `src/client/renderer.h:233` says the `debug_blit_depth` stamp is \"red = row, green = column\". `in_game_screen::depth_tint_for` stamps the whole row in red and the fraction of a row in green. `decisions/renderer-contract.md` (depth debug viewer bullet) now has the correct legend.\n"
+}

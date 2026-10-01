@@ -1,0 +1,26 @@
+{
+  "id": "HB-0230",
+  "summary": "Add the status_effects.display_id <> '' CHECK now that string literals verify (R37)",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [
+    "sql",
+    "database"
+  ],
+  "author": "pm",
+  "created": "2026-09-30T21:32:52Z",
+  "updated": "2026-10-01T00:40:29Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/schema/models/world_model.cpp",
+      ".claude/design/plans/mysql_transition.md"
+    ],
+    "tickets": [
+      "HB-0183"
+    ]
+  },
+  "body": "Delivered by Schemata and vendored with v0.1.0-rc.14 (HB-0183, 2026-09-30); not adopted in our code yet. Filed from the rc.14 vendoring as a follow-up: adopting it is a separate change, never done inside a re-vendor.\n\n**What:** `mysql_transition.md` sect. 2.7 plans `CHECK (display_id IS NULL OR display_id <> '')` on\n`status_effects` (\"NULL means unset\"); the user decision of 2026-09-29 made it wait for R37, since a CHECK with a string\nliteral never read back as itself on MySQL (backslash-escaped in `CHECK_CLAUSE`) and was re-proposed, then refused with 3822,\non every boot. rc.12 ships R37.\n\n**Watch:** a model change on hb_world (fingerprint moves once). R35 (rc.12) classes the new CHECK by the rows, so it is\nadditive when no row holds `''` - check the live rows first; a row holding `''` needs a data migration to NULL it before\nthe CHECK.\n\n**Done when:** the CHECK is in the model, a copy of hb_world takes it with a default (non-destructive) ensure, a second boot\nis the fingerprint fast path, and `verify_schema` reports no drift.\n\n## Wave 5b-1 result (2026-09-30 19:34, HB-0241)\n\nRehearsed on copies, then applied live after snapshot `w5b-pre`: fingerprints world `c7d2d3c0d63ff37d`, player `fefb097738bb9401`, gamedata `07786e9dda9f35ac`; the supervisor boot at 19:34 took the fast path. `world_boot_verify`, `db_migrate_verify`, `handoff_verify` and `world_self_test_verify` PASS; the test agent's session (spell book, Heal, a purchase and a sale with the buy-back row, logout save) logged no ERROR and nothing about a key, constraint, index or `dead`. Live hb_player and hb_gamedata hold no FK-named index. The first live boot failed once on a stale `RENAME INDEX` (Schemata SCH-0014) and the second finished it.\n"
+}

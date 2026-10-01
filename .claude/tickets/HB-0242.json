@@ -1,0 +1,26 @@
+{
+  "id": "HB-0242",
+  "summary": "Re-vendor hba.lib + headers from hba-lib cfb8317 (mounted archive is a snapshot, HBA-0026)",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "client",
+    "tooling"
+  ],
+  "author": "pm",
+  "created": "2026-10-01T00:08:24Z",
+  "updated": "2026-10-01T00:08:24Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "external/hba/refresh.md"
+    ],
+    "tickets": [
+      "HB-0196",
+      "HB-0232"
+    ]
+  },
+  "body": "hba-lib announced 2026-09-30 ~19:10: HBA-0026 is on its master at `cfb8317` - a mounted archive is now a snapshot. We vendor `cdf88b4` (HB-0196).\n\n**Take together (binary-breaking, the archive object's layout changed):** `hba.lib` and `zstd.lib`, Debug and Release, built from a clean `git archive cfb8317`, plus `projects/hba/include/hba/*.h` (`archive.h` changed). Not their `build/bin`. Extract with `tar -m` and rebuild everything (HB-0232: a restored header with an old mtime links stale objects).\n\n**What changes for us:**\n- `mount()` opens every volume once and holds the handles until the last copy of the archive is destroyed; `materialize()` uses positional reads and is safe from several threads. A toolkit re-save while the game runs no longer breaks reads. 1 handle per archive plus 1 per sidecar (our 7 archives hold 11). Their Release medians: materialize about 10% faster (general 156 -> 139 ms, tiles 437 -> 390 ms, minimaps 2160 -> 1927 ms).\n- **Copying over a mounted archive in place now FAILS with a sharing violation while the game runs** (before: the copy succeeded and reads then failed). Our build's post-build step deploys `stage/client/data/*.hba` into `bin/client` by copy, so a build or an asset deploy with a client running will fail on the archives. Decide how the deploy should behave (skip unchanged archives, fail with a clear message, or require the client closed) and update `environment.md` and `assets.md`.\n- `mount()` fails with a clear message if another process has the file open for writing; a spanned save landing during `mount()` is retried 5 times 50 ms apart.\n- `materialize()` on an `open()`ed archive now returns the verified payload (was undefined behaviour).\n- Only if game code saves archives (it does not today): `save()` keeps a spanned archive spanned, `archive::set_part_size_bytes`, `hb::hba::finish_save`, and decode and decrypt errors now end with \" for [path]\".\n- No format change.\n\n**Done when:** vendored with `refresh.md` updated (sha256, flags), full Debug + Release rebuild clean, our asset-load checks and `map_timing` re-run (Debug and Release, against the cdf88b4 numbers), the deploy behaviour with a running client decided and documented, and a client smoke test passes.\n\nStill open on their side: HBA-0036 (a mutating save of minimaps takes ~30 s).\n"
+}

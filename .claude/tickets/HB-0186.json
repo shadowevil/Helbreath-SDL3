@@ -1,0 +1,27 @@
+{
+  "id": "HB-0186",
+  "summary": "Item atlas group path 'sprites/item_atlases' spelled in four places; one constant belongs in item_catalog.h",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "client",
+    "cleanup"
+  ],
+  "author": "client",
+  "created": "2026-09-30T15:31:33Z",
+  "updated": "2026-09-30T17:53:56Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/item_catalog.h",
+      "src/client/inventory_dialog.h"
+    ],
+    "tickets": [
+      "HB-0168",
+      "HB-0192"
+    ]
+  },
+  "body": "Found during coding-standards wave 3 (w3c2, HB-0168). The item-atlas asset group path is spelled as a literal\nin four places (as of 2026-09-30):\n\n- `src/client/helbreath_game.h` - `item_atlases_group = \"sprites/item_atlases\"` (private)\n- `src/client/item_catalog.cpp` - `archives.load_group(\"sprites/item_atlases\")`\n- `src/client/character_sheet_dialog.cpp` - `m_equip_masks.ensure_loaded(ctx.archives, \"sprites/item_atlases\", ...)`\n- `src/client/inventory_dialog.h` - `item_atlas_group` (a private constant added in w3c2; was two literals in the .cpp)\n\n`item_catalog.h` already owns `pack_atlas_sprite` / `equip_atlas_sprite`, so it is the natural home for one\npublic `item_atlas_group` constant. Not done in w3c2 because three of the four files are outside the batch.\n\nDone when: one constant in `item_catalog.h`, and all four sites use it.\n\n## Done 2026-09-30 (PM)\n\nLanded in w3c3: item_catalog.h owns item_atlas_group, model_group_prefix and no_frame; helbreath_game, inventory_dialog and character_sheet_dialog use them. Verified by the w3c3 smoke (test agent): bag icons, paper-doll, in-world model gear and a ground item all draw. Follow-up for the remaining copies: HB-0192.\n"
+}

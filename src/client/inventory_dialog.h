@@ -8,89 +8,107 @@
 #include <cstdint>
 #include <functional>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace hb::client
 {
 
-struct screen_context;
+	struct screen_context;
 
-// The in-game inventory window, as a chromeless dialog in the dialog system. It draws its OWN panel (the
-// wooden chest sprite) in render_background and free-floats the owned items on it in render_contents - the
-// same pixel-perfect hover + grab/drag + double-click-to-equip the standalone panel had. Being a dialog, the
-// manager owns its focus / z-order / window-drag (the whole chest is the drag band) and, later, the
-// cross-window item broker. Coordinates live in the dialog's UNSCALED logical space: the base scales the
-// window about its centre and pre-maps events, so item positions are just panel-relative logical pixels (no
-// self-scaling, unlike the former inventory_panel). The owner feeds items each frame (set_items) and is told
-// of a finished move / a double-click-equip through handlers.
-class inventory_dialog : public dialog, public item_drop_target
-{
-public:
-	inventory_dialog();
+	// The in-game inventory: its own chest panel with the items free-floating on it in unscaled panel space
+	// (pixel-perfect hover, drag, double-click to use / equip); the owner feeds items and hears the outcomes.
+	class inventory_dialog : public dialog, public item_drop_target
+	{
+	public:
+		inventory_dialog();
 
-	void set_items(std::span<const panel_item> items);
-	void set_wearer_sex(int sex) { m_wearer_sex = sex; }
-	// the owner persists a finished drag (guid + new pos/layer), equips a double-clicked bag item (guid), and
-	// unequips a worn item dropped here from the Character window (guid).
-	void set_move_handler(std::function<void(std::uint64_t, int, int, int)> handler) { m_on_move = std::move(handler); }
-	void set_equip_handler(std::function<void(std::uint64_t)> handler) { m_on_equip = std::move(handler); }
-	void set_unequip_handler(std::function<void(std::uint64_t)> handler) { m_on_unequip = std::move(handler); }
-	// double-clicking a consumable uses it (guid); the owner sends the use_item_request
-	void set_use_handler(std::function<void(std::uint64_t)> handler) { m_on_use = std::move(handler); }
+		void set_items(std::span<const panel_item> items);
+		void set_wearer_sex(int sex) { m_wearer_sex = sex; }
+		// the owner persists a finished drag (guid + new pos/layer), equips a double-clicked bag item (guid), and
+		// unequips a worn item dropped here from the Character window (guid).
+		void set_move_handler(std::function<void(std::uint64_t, int, int, int)> handler) { m_on_move = std::move(handler); }
+		void set_equip_handler(std::function<void(std::uint64_t)> handler) { m_on_equip = std::move(handler); }
+		void set_unequip_handler(std::function<void(std::uint64_t)> handler) { m_on_unequip = std::move(handler); }
+		// double-clicking a consumable uses it (guid); the owner sends the use_item_request
+		void set_use_handler(std::function<void(std::uint64_t)> handler) { m_on_use = std::move(handler); }
 
-	void on_open(screen_context& ctx) override; // size to the chest sprite + centre, BEFORE the first render
+		void on_open(screen_context& ctx) override; // size to the chest sprite + centre, BEFORE the first render
 
-	// item_drop_target: the bag accepts a worn item dragged off the doll (-> unequip); a same-bag move is NOT
-	// an "accept" (it is a local reposition the source handles), so it is refused here.
-	[[nodiscard]] bool can_accept_drop(const drag_payload& payload, int local_x, int local_y) const override;
-	bool accept_drop(const drag_payload& payload, int local_x, int local_y, screen_context& ctx) override;
+		// item_drop_target: takes a worn item off the doll (-> unequip); a same-bag move is a local reposition, refused
+		[[nodiscard]] bool can_accept_drop(const drag_payload& payload, int local_x, int local_y) const override;
+		bool accept_drop(const drag_payload& payload, int local_x, int local_y, screen_context& ctx) override;
 
-protected:
-	[[nodiscard]] item_drop_target* as_drop_target() override { return this; }
-	void clear_hover() override { m_hover_guid = 0; } // occluded by a window in front: drop the item hover
-	void cancel_drag() override; // a modal stole focus / the bag closed mid-drag: drop the grab, snap home
-	[[nodiscard]] bool draws_content_box_chrome() const override { return false; } // draws its own chest panel
-	[[nodiscard]] bool can_close() const override { return false; }                 // closed by right-click / the bar
-	[[nodiscard]] int page_content_height(int /*page*/) const override { return 0; } // never scrolls
-	[[nodiscard]] bool page_is_capturing() const override { return m_drag_guid != 0; } // keep events mid-drag
-	void layout_page(int page, const rect& area, int top_y, screen_context& ctx) override;
-	void render_background(renderer& target, screen_context& ctx) override;
-	void render_contents(renderer& target, int page, const rect& area, screen_context& ctx) override;
-	void render_cursor_overlay(renderer& target, screen_context& ctx) override; // the held-item tooltip
-	bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
-	void update(double step_seconds) override;
+	protected:
+		[[nodiscard]] item_drop_target* as_drop_target() override { return this; }
+		void clear_hover() override { m_hover_guid = 0; } // occluded by a window in front: drop the item hover
+		void cancel_drag() override; // a modal stole focus / the bag closed mid-drag: drop the grab, snap home
+		[[nodiscard]] bool draws_content_box_chrome() const override { return false; } // draws its own chest panel
+		[[nodiscard]] bool can_close() const override { return false; }                 // closed by right-click / the bar
+		[[nodiscard]] int page_content_height(int /*page*/) const override { return 0; } // never scrolls
+		[[nodiscard]] bool page_is_capturing() const override { return m_drag_guid != 0; } // keep events mid-drag
+		void layout_page(int page, const rect& area, int top_y, screen_context& ctx) override;
+		void render_background(renderer& target, screen_context& ctx) override;
+		void render_contents(renderer& target, int page, const rect& area, screen_context& ctx) override;
+		void render_cursor_overlay(renderer& target, screen_context& ctx) override; // the held-item tooltip
+		bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
+		void update(double step_seconds) override;
 
-private:
-	// The guid of the front-most item whose silhouette (within the hit margin) the panel-local point lands on,
-	// or 0. Front-to-back (highest pos_z, later index breaks ties), broad-phase rect gate then per-pixel mask.
-	std::uint64_t item_at(int local_x, int local_y, screen_context& ctx);
-	// draws one pack icon at its panel-relative position, with an optional faint additive highlight; shared by
-	// the clipped body pass and the unclipped dragged-item overlay so neither copy-pastes the draw.
-	void draw_pack_item(renderer& target, screen_context& ctx, const panel_item& item, bool highlighted);
+	private:
+		// the front-most item whose silhouette (plus the hit margin) the panel-local point lands on, or 0
+		std::uint64_t item_at(int local_x, int local_y, screen_context& ctx);
+		// one pack icon at its panel-relative position, with an optional faint additive highlight
+		void draw_pack_item(renderer& target, screen_context& ctx, const panel_item& item, bool highlighted);
+		// the stack count just below the icon's opaque art, right-aligned to a fraction of its width
+		void draw_stack_count(renderer& target, screen_context& ctx, const panel_item& item, int frame, int x, int y);
 
-	std::vector<panel_item> m_items; // a copy fed by the owner each frame (a live drag mutates this copy)
-	int m_wearer_sex = 0;
-	std::function<void(std::uint64_t, int, int, int)> m_on_move;
-	std::function<void(std::uint64_t)> m_on_equip;
-	std::function<void(std::uint64_t)> m_on_unequip; // fired when a worn item is dropped here from the doll
-	std::function<void(std::uint64_t)> m_on_use;     // fired when a consumable is double-clicked (use it)
+		// the page events, one per mouse action
+		bool handle_mouse_down(const event& incoming, screen_context& ctx);
+		bool handle_mouse_move(const event& incoming, screen_context& ctx);
+		bool handle_mouse_up(const event& incoming, screen_context& ctx);
+		void use_or_equip(std::uint64_t guid); // a double-click: a consumable is used, an equippable equipped
+		void begin_grab(std::uint64_t guid, int local_x, int local_y); // raise the item and hand it to the broker
+		void refresh_hover(const event& incoming, screen_context& ctx);
 
-	item_hitmask m_item_masks;      // pixel-perfect pack-icon hit masks, lazily loaded
-	std::uint64_t m_hover_guid = 0; // item under the cursor (highlight), refreshed on each move
-	std::uint64_t m_drag_guid = 0;  // item being dragged (0 = none); its tooltip shows while held
-	int m_item_drag_dx = 0;         // grab offset of the cursor within the dragged item (logical)
-	int m_item_drag_dy = 0;
-	int m_drag_origin_x = 0; // the dragged item's position/layer at grab, to snap back if dropped off-panel
-	int m_drag_origin_y = 0;
-	int m_drag_origin_z = 1;
-	bool m_item_moved = false;  // the current drag changed the item's position (persist on release)
-	bool m_item_raised = false; // the grab raised the item's layer (persist even with no position change)
+		// placeholder for an item whose display_id the catalog cannot resolve: a small magenta square in its place.
+		static constexpr int missing_icon_size = 8;
+		static constexpr color missing_icon_color{255, 0, 255, 255};
 
-	// double-click detection (no native event): a second press on the same item, soon + close, equips it
-	double m_double_click_timer = 0.0;
-	std::uint64_t m_double_click_guid = 0;
-	int m_double_click_x = 0;
-	int m_double_click_y = 0;
-};
+		// hover/grab reach this many px (Chebyshev) past the icon's silhouette, so small items are easier to grab
+		static constexpr int item_hit_margin = 4;
+
+		// the raise-to-front ceiling: pos_z rides the wire as a u8, so a grab's bump caps here.
+		static constexpr int item_pos_z_max = 255;
+
+		// the stack count right-aligns to this fraction of the art's width, so a longer count flows leftward
+		static constexpr float stack_count_width_fraction = 0.8f;
+		static constexpr int stack_count_below_gap = 1;               // px between the art bottom and the count
+		static constexpr float stack_count_font_scale = 13.0f / 11.0f; // the 11px label font read at ~13px
+		static constexpr float stack_count_shadow_offset = 1.0f;       // the hand-drawn drop shadow, logical px
+
+		std::vector<panel_item> m_items; // a copy fed by the owner each frame (a live drag mutates this copy)
+		int m_wearer_sex = 0;
+		std::function<void(std::uint64_t, int, int, int)> m_on_move;
+		std::function<void(std::uint64_t)> m_on_equip;
+		std::function<void(std::uint64_t)> m_on_unequip; // fired when a worn item is dropped here from the doll
+		std::function<void(std::uint64_t)> m_on_use;     // fired when a consumable is double-clicked (use it)
+
+		item_hitmask m_item_masks;      // pixel-perfect pack-icon hit masks, lazily loaded
+		std::uint64_t m_hover_guid = 0; // item under the cursor (highlight), refreshed on each move
+		std::uint64_t m_drag_guid = 0;  // item being dragged (0 = none); its tooltip shows while held
+		int m_item_drag_dx = 0;         // grab offset of the cursor within the dragged item (logical)
+		int m_item_drag_dy = 0;
+		int m_drag_origin_x = 0; // the dragged item's position/layer at grab, to snap back if dropped off-panel
+		int m_drag_origin_y = 0;
+		int m_drag_origin_z = 1;
+		bool m_item_moved = false;  // the current drag changed the item's position (persist on release)
+		bool m_item_raised = false; // the grab raised the item's layer (persist even with no position change)
+
+		// double-click detection (no native event): a second press on the same item, soon + close, equips it
+		double m_double_click_timer = 0.0;
+		std::uint64_t m_double_click_guid = 0;
+		int m_double_click_x = 0;
+		int m_double_click_y = 0;
+	};
 
 } // namespace hb::client

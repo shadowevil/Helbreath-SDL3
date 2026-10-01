@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="application">
+      <UniqueIdentifier>{3b9f6a1e-5d2c-4e8a-9f71-2c6d0a4e8b15}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="engine">
+      <UniqueIdentifier>{7c2e4d9a-1b3f-4a6e-8d52-9e0f1a7b3c64}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath">
+      <UniqueIdentifier>{a4d81f2b-6e9c-4b37-b0a5-3f7e2c9d1e86}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\models">
+      <UniqueIdentifier>{e1f5b3c7-8a2d-4f69-9c4e-6b0d3a8f2e17}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="data_migrations.cpp">
+      <Filter>engine</Filter>
+    </ClCompile>
+    <ClCompile Include="ensure.cpp">
+      <Filter>engine</Filter>
+    </ClCompile>
+    <ClCompile Include="facade_self_test.cpp">
+      <Filter>application</Filter>
+    </ClCompile>
+    <ClCompile Include="models\gamedata_model.cpp">
+      <Filter>helbreath\models</Filter>
+    </ClCompile>
+    <ClCompile Include="models\player_model.cpp">
+      <Filter>helbreath\models</Filter>
+    </ClCompile>
+    <ClCompile Include="models\world_model.cpp">
+      <Filter>helbreath\models</Filter>
+    </ClCompile>
+    <ClCompile Include="schema.cpp">
+      <Filter>application</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="data_migrations.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="ensure.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="models\models.h">
+      <Filter>helbreath\models</Filter>
+    </ClInclude>
+    <ClInclude Include="schema.h">
+      <Filter>application</Filter>
+    </ClInclude>
+  </ItemGroup>
+</Project>

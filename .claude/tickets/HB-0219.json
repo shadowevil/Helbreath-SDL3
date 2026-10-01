@@ -1,0 +1,26 @@
+{
+  "id": "HB-0219",
+  "summary": "Facade writes by name: insert_row / update_rows / delete_rows (R34)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [
+    "sql",
+    "database",
+    "cleanup"
+  ],
+  "author": "pm",
+  "created": "2026-09-30T21:32:51Z",
+  "updated": "2026-10-01T02:12:49Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/shared/db/database.cpp"
+    ],
+    "tickets": [
+      "HB-0183"
+    ]
+  },
+  "body": "Delivered by Schemata and vendored with v0.1.0-rc.14 (HB-0183, 2026-09-30); not adopted in our code yet. Filed from the rc.14 vendoring as a follow-up: adopting it is a separate change, never done inside a re-vendor.\n\n**What:** `database::insert/update/remove` build their own SQL text (`src/shared/db/database.cpp:206` INSERT,\n`:233` UPDATE, `:262` DELETE, as of 2026-09-30) with `join_names` / `qualified`. rc.13's `insert_row()`, `update_rows()`\nand `delete_rows()` (`<schemata/query/rows.h>`, schema target via `TableTarget`) are the ask R34 made: every name quoted,\nevery value bound, the key returned by `insert_row`, rows MATCHED returned by `update_rows`.\n\n**Watch:** our callers rely on matched (not changed) rows from `update`; check `update_rows`'s count and the statement cache\n(`prepare_cached`) behave as the facade's do today. `database.h`'s public API stays as is - call sites never change.\n\n**Done when:** the three calls are one Schemata call each, `join_names` / `qualified` are gone where only writes used them,\nboth builds are clean and the four verify scripts pass.\n\n## Closed 2026-09-30 21:20 (wave 5b-2)\n\nPM Release + Debug builds: 0 errors, 0 new warnings. db_migrate_verify, world_boot_verify, world_self_test_verify, handoff_verify: PASS. Dev pair restarted; fingerprints unchanged (world c7d2d3c0d63ff37d, player fefb097738bb9401, gamedata 07786e9dda9f35ac); 0 ERROR lines. Smoke (pool01): login, cache names, combat, spell, shop buy, logout/relogin round trip all verified. Schemata follow-ups: SCH-0020..0023. Residual: HB-0245 (writer cap vs statement cache), HB-0246 (Debug sim tick hitches, cause unknown).\n"
+}

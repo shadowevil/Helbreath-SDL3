@@ -1,0 +1,23 @@
+{
+  "id": "HB-0144",
+  "summary": "Warn when a database's migration history is entirely backfilled",
+  "status": "wont_do",
+  "severity": "low",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [
+    "sql",
+    "database"
+  ],
+  "author": "pm",
+  "created": "2026-09-08T00:00:00Z",
+  "updated": "2026-10-01T00:11:11Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0143"
+    ]
+  },
+  "body": "From `cleanup_backlog.md` 11. A backfilled history row's checksum is computed from TODAY's file, so it agrees by\nconstruction and can never report drift; the 2026-09-08 bill of health quoted such checksums as proof, and a real\nviolation (re-indented `0001_accounts.sql` / `0002_characters.sql`) hid behind them.\n\n**Proposed third detector, not built:** warn when a database's history is ENTIRELY backfilled, so nobody quotes its\nchecksums as proof of integrity.\n\n### Current code\n`backfilled` appears only as the flag and the fresh-database baseline assertion (`ensure.cpp:260`, `models.h:495`,\n`database.cpp/.h`, `verify_servers.ps1:361`); no such warning. Whether it lands here or in Schemata is sql's call.\n\n## Obsolete (2026-09-30)\n\nThe backfill this warned about went with the retired `schema_migrations` table (HB-0227). Nothing in our code writes `__schemata_migrations`; hb_world's one history row was written by `migrate()` itself (`steps=261`), and hb_player has no history table at all. Nothing left to warn about.\n"
+}

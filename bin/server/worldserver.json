@@ -87,11 +87,18 @@
     "ground_items":  {
                          "inventory_item_max":  1000
                      },
-    "databases":  {
-                      "gamedata":  "data/gamedata.db",
-                      "player":  "data/player.db",
-                      "world":  "data/world.db"
-                  },
+    "database":  {
+                     "host":  "127.0.0.1",
+                     "port":  3306,
+                     "user":  "root",
+                     "password":  "root",
+                     "ready_wait_seconds":  300,
+                     "schemas":  {
+                                     "world":  "hb_world",
+                                     "player":  "hb_player",
+                                     "gamedata":  "hb_gamedata"
+                                 }
+                 },
     "experience":  {
                        "max_level":  160,
                        "points_per_level":  3,
@@ -101,7 +108,7 @@
                        "gained_factor":  1.0
                    },
     "max_players":  500,
-    "port":  18201,
+    "port":  12201,
     "sky":  {
                 "day_cycle_seconds":  3600,
                 "day_percent":  50,

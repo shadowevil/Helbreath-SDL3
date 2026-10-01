@@ -31,13 +31,15 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <Import Project="$(SolutionDir)src\props\common.props" />
   <Import Project="$(SolutionDir)external\nlohmann_json\nlohmann_json.props" />
+  <Import Project="$(SolutionDir)external\schemata\schemata.props" />
+  <Import Project="$(SolutionDir)external\mysql\mysql.props" />
   <PropertyGroup>
     <LocalDebuggerWorkingDirectory>$(SolutionDir)bin\server\</LocalDebuggerWorkingDirectory>
     <DebuggerFlavor>WindowsLocalDebugger</DebuggerFlavor>
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
-      <AdditionalIncludeDirectories>$(SolutionDir)src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(SolutionDir)src;$(SolutionDir)build\generated\$(Configuration);$(SolutionDir)build\generated;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <!-- shared/net uses winsock, shared/util/precise_sleep's fallback path uses winmm's
@@ -56,6 +58,11 @@
     <ClCompile Include="main.cpp" />
     <ClCompile Include="map_service.cpp" />
     <ClCompile Include="pending_entries.cpp" />
+    <ClCompile Include="persistence_backend.cpp" />
+    <ClCompile Include="persistence_character.cpp" />
+    <ClCompile Include="persistence_player.cpp" />
+    <ClCompile Include="persistence_worker.cpp" />
+    <ClCompile Include="schema_identity.cpp" />
     <ClCompile Include="shop_service.cpp" />
     <ClCompile Include="sky_service.cpp" />
     <ClCompile Include="spell_service.cpp" />
@@ -73,8 +80,17 @@
     <ClInclude Include="item_service.h" />
     <ClInclude Include="leveling.h" />
     <ClInclude Include="map_service.h" />
+    <ClInclude Include="named_columns.h" />
     <ClInclude Include="npc.h" />
     <ClInclude Include="pending_entries.h" />
+    <ClInclude Include="persistence.h" />
+    <ClInclude Include="persistence_backend.h" />
+    <ClInclude Include="persistence_character.h" />
+    <ClInclude Include="persistence_player.h" />
+    <ClInclude Include="persistence_unit.h" />
+    <ClInclude Include="persistence_worker.h" />
+    <ClInclude Include="schema_identity.h" />
+    <ClInclude Include="server_services.h" />
     <ClInclude Include="shop_service.h" />
     <ClInclude Include="sky_service.h" />
     <ClInclude Include="spell_service.h" />
@@ -84,6 +100,9 @@
   <ItemGroup>
     <ProjectReference Include="$(SolutionDir)src\shared\shared.vcxproj">
       <Project>{F47D4391-11D8-4A45-A270-10C1DF3E503C}</Project>
+    </ProjectReference>
+    <ProjectReference Include="$(SolutionDir)src\schema\hb_schema.vcxproj">
+      <Project>{0E1D1CC8-3BB1-43E6-85F4-524FBE665C06}</Project>
     </ProjectReference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

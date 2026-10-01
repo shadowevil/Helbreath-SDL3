@@ -1,0 +1,23 @@
+{
+  "id": "HB-0131",
+  "summary": "Test setup: town slimes kill a level 1 character; no safe route to the magic shop",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "test",
+    "game"
+  ],
+  "author": "test",
+  "created": "2026-09-29T00:00:00Z",
+  "updated": "2026-09-30T04:48:57Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0103"
+    ]
+  },
+  "body": "From `cleanup_backlog.md` 5g (2026-09-29).\n\n- The town map's 120 aggressive slimes kill a level 1 warrior in ~50 s - matters for combat test setups.\n- The magic shop (Gandalf, `wzdtwr_1`) is 220+ tiles through slime-dense aresden, so a spell-learn test needs a\n  seeded teleport or a safe route.\n\n**Ask:** a test-kit option (a seeded position or teleport near the shop, or a sturdier throwaway character) so a\nspell-learn test can run. See the walk-to-tile command too.\n"
+}

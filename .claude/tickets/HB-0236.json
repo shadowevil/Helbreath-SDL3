@@ -1,0 +1,27 @@
+{
+  "id": "HB-0236",
+  "summary": "hb_flow / bridge harness gaps from the wave 4a smoke test",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "backlog",
+  "tags": [
+    "tooling",
+    "bridge",
+    "test"
+  ],
+  "author": "pm",
+  "created": "2026-09-30T22:57:05Z",
+  "updated": "2026-10-01T02:12:50Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/tools/agent_mcp/hb_driver"
+    ],
+    "tickets": [
+      "HB-0182",
+      "HB-0234"
+    ]
+  },
+  "body": "Found by the test agent during the wave 4a smoke test (2026-09-30, HB-0234):\n\n- **The `hb_flow.py` CLI and the MCP bridge cannot share a client.** The MCP server holds the client's single bridge socket, so `hb_flow player-tile` / `step` fail with \"bridge did not answer ping\" once the MCP has connected. The `hb_flow` MCP tool works. `agent_bridge_playbook.md`'s \"hb_flow ... --port N\" advice does not say this.\n- **Inconsistent CLI arguments:** `hb_flow login` takes `--identity`, but `enter` takes `--name` and rejects `--identity`. `step` needs `--dir`, not a positional direction.\n- **`--backup-dir` must be absolute**, and a relative one fails only after the argument parse.\n- **`hb_clients` auto-registered a stale `c1`** (port 8791, UNREACHABLE) as the default, so every call had to pass `client:\"t1\"`.\n- **The server-side chat filter is unreachable from the bridge**, because the client text box drops non-printable characters first. The agent's scratch raw wire client did the login / enter / chat-send handshake. It could become a tracked tool with a `chat` subcommand whose string writer can send raw bytes (today `write_string` hard-codes `.encode('ascii')`).\n- **Spell-cooldown timing is untestable** while every `hb_world.spells.cooldown_ms` is 0.\n\n## More, from the wave 4b smoke test (2026-09-30 18:10-18:21)\n\n- **`hb_flow` over MCP:** flow names take underscores (`click_tile`, not `click-tile`) and arguments are top-level (`identity_file`, `x`, `y`, `direction`), not `args:{}` - the `args` form fails with \"needs identity_file\". The playbook shows neither.\n- **`click_tile`** after a teleport aimed at pixel (800,112), inside the minimap, and returned `no_answer` with no hint; reject points under the minimap overlay or recalibrate after a map change.\n- **`hb_clients discover`** keeps a stale hand-named `t1` (8795) registered as UNREACHABLE across discoveries.\n- **Screenshots:** no crop / JPEG option, ~3.9 MB per PNG; the capture is the presentation rect only, so window-margin content (the menu version stamp) is lost. The agent's directory peaked near 115 MB before pruning.\n- **Loading screen unreachable:** the bridge starts only after `assets_ready`, so `--start-screen loading` is over before the first `get_state`.\n- **`hb_probe` reports no ground items**, so world item hover/click picking cannot be verified.\n- **No journal event or widget for status-icon countdowns**; the agent had to hover and read the tooltip from a screenshot.\n- **`hb_flow launch`:** `--mute none` leaves audio on; its config mute writes `client.json` LF-only while the client rewrites it CRLF, so naive diffs are noisy.\n- **`hb_get_state`:** `server_ping_ms` is still reported after logout (stale).\n- **Widget ids shift per dialogue node:** `npc_dialogue.choice0` becomes the (back) button on an answer node, and `npc_dialogue.back` does not exist there.\n- **Cursor:** screenshots always draw the game cursor top-left, because it follows the real OS pointer, not the injected bridge position (`helbreath_game.cpp:350-374`).\n\n## More, from the wave 5a smoke test (2026-09-30 19:07)\n\n- `hb_flow launch` printed a long JSON blob and exited 255 although the client came up and the bridge answered; `--pid-file` and `--backup-dir` must be absolute.\n- No tracked reader for a character's items with their definitions' max durability (`hb_flow items`, or `test_accounts.py show-items`); the agent wrote the joins by hand.\n- `Invoke-HbMysql` prints no column headers, so unlabelled rows are easy to misread.\n- Two short-lived `loginserver.exe` processes (19:07:01, 19:07:16) were the PM's verify scripts running beside the smoke test, not a fault.\n\n## Wave 5b-2 smoke (2026-09-30)\n\n- MCP `logout` flow ignored `proof_file`: returned ok, wrote no file.\n- `click_tile` reports `arrived:false` while the walk is still in progress.\n- `entity_appeared` logs `name:\"\"` for creatures (only `creature_id`).\n- A fresh pool checkout showed 2 leftover buy-back rows (Dagger 115): the kit reseed does not clear buy-back.\n"
+}

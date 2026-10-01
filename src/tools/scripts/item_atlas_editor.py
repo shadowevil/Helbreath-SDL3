@@ -14,7 +14,7 @@
 # or fold the additions back into the item table / overrides if you keep regenerating.
 #
 # Reads  : stage/client/sprites/item_atlases.pak, stage/client/data/items.json,
-#          reference/historical/src/assetc/recipes/item_atlases.json (for per-frame source provenance)
+#          working/reference/historical/projects/assetc/recipes/item_atlases.json (for per-frame source provenance)
 # Writes : stage/client/data/items.json (displays array; notes preserved)
 
 import json

@@ -1,0 +1,24 @@
+{
+  "id": "HB-0169",
+  "summary": "hb_player carries two InnoDB-made FK indexes the model does not declare",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [
+    "sql",
+    "database"
+  ],
+  "author": "pm",
+  "created": "2026-09-30T13:50:57Z",
+  "updated": "2026-10-01T00:40:28Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/schema/models/player_model.cpp",
+      "src/schema/models/models.h"
+    ],
+    "tickets": []
+  },
+  "body": "Measured 2026-09-30 on the live DEV `hb_player` (information_schema.STATISTICS): `player_items` and\n`character_spells` each hold an index NO model declares, `FK_player_items_characters_character_id_account_id`\nand `FK_character_spells_characters_character_id_account_id` over `(character_id, account_id)`.\n\nCause: InnoDB needs every column of a foreign key as an index prefix, in order, and creates such an index\nitself (named after the key) when no declared one has them. The composite keys `(character_id, account_id)\n-> characters(id, account_id)` have only `idx_player_items_character (character_id)` and\n`UX_character_spells_character_id_spell_id (character_id, spell_id)` beside them, so InnoDB made its own.\n`hb_gamedata.buyback_history` does it right (`idx_buyback_history_character (character_id, account_id)`),\nso it has no stray index.\n\n`table_builder::check_foreign_keys_indexed` (src/schema/models/models.h) checks the LEADING column only,\nwhich is why the model passes. Fix: declare `(character_id, account_id)` indexes in player_model.cpp (for\nplayer_items, widen `idx_player_items_character`), and tighten the builder check to \"every key column, in\norder, as an index prefix\" so it matches InnoDB. A model change: the fingerprint moves, and whether Schemata\nadopts or rebuilds InnoDB's own index must be measured on a copy first. Also ask whether Schemata's differ\nshould report an undeclared index at all (it reports none today).\n\n## Schemata gap (2026-09-30, wave 5b rehearsal) - SCH-0013\n\nOn an EXISTING schema, rc.14 adds the model's (character_id, account_id) index but leaves InnoDB's constraint-named index beside it (it treats it as `constraint_backed` and never diffs it), so `player_items` and `character_spells` each end with two indexes on the same columns; a fresh schema has no stray. Raw `DROP INDEX` takes 12.3 ms / 8.8 ms and the model then matches. No workaround: filed on Schemata's board as **SCH-0013** (`C:\\Users\\ShadowEvil\\source\\entityframeworkcpp\\.claude\\tickets\\SCH-0013.json`). DEV carries the two redundant indexes until that release.\n\n## Wave 5b-1 result (2026-09-30 19:34, HB-0241)\n\nRehearsed on copies, then applied live after snapshot `w5b-pre`: fingerprints world `c7d2d3c0d63ff37d`, player `fefb097738bb9401`, gamedata `07786e9dda9f35ac`; the supervisor boot at 19:34 took the fast path. `world_boot_verify`, `db_migrate_verify`, `handoff_verify` and `world_self_test_verify` PASS; the test agent's session (spell book, Heal, a purchase and a sale with the buy-back row, logout save) logged no ERROR and nothing about a key, constraint, index or `dead`. Live hb_player and hb_gamedata hold no FK-named index. The first live boot failed once on a stale `RENAME INDEX` (Schemata SCH-0014) and the second finished it.\n"
+}

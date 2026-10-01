@@ -1,0 +1,23 @@
+{
+  "id": "HB-0156",
+  "summary": "World entry reply waits out the 100 ms fade; character select sleeps on the 15.6 ms timer",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "client",
+    "performance"
+  ],
+  "author": "test",
+  "created": "2026-09-30T05:23:50Z",
+  "updated": "2026-09-30T15:05:12Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0163"
+    ]
+  },
+  "body": "The world answers the entry request in about 2 ms. The client reads it only about **52 ms** later, once the in-game screen is active, which is roughly two character-select frames. Character select runs at about 40 fps (median 25.4 ms per frame) against 60 fps in the world.\n\n**Done when:** the reply is handled within one frame of arrival, and character select holds the same frame rate as the world.\n\nSource: all-maps login timing run, 2026-09-30 (test agent), results in `working/.claude-working/test/all_maps_timing.md` + `.csv` (79 maps, 3 passes, client 1ea9f584, servers 964df90).\n\n## Investigation, 2026-09-30\n\n**The cause above is wrong.** The 52 ms is the **0.10 s fade-out**: only the current screen reads the network, so the world's reply sits unread until the fade finishes and the in-game screen is active. The screen constructor's data parsing also runs inside the fade.\n\n- Cost: **52 ms** in Debug (measured), about **95 ms** in Release (derived). This is the **#1 fix** by Release saving.\n- The 40 fps at character select comes from sleeping on the 15.6 ms Windows timer; the main thread is 95.6% asleep. Pacing through the existing `precise_sleep` would give 60 fps and save about 8-12 ms (estimate).\n\n**Fix (client, small):** read or queue the world's reply during the fade instead of waiting it out, and pace character select with `precise_sleep`.\n\nInvestigation 2026-09-30 (client agent, no code changed). Report: `working/.claude-working/client/map_entry_investigation.md`. Replica = a scratch copy of the client's load path built with the client's own Debug/Release flags, pinned to performance cores; its Debug numbers match the real client within 5-7% on atlas and minimap over 77 maps.\n\n## Results 2026-09-30 (client agent, awaiting PM build and test)\n\n**What changed**\n- `screen_manager::poll_network` also polls the pending screen during the fade-out. The world reply is now drained and applied under the fade instead of after the swap.\n- The frame cap sleeps through `hb::shared::util::precise_sleep_until` (a waitable timer; `winmm.lib` linked in `client.vcxproj`).\n\n**Measured, Debug**\n- The screen swap now follows the reply: the reply lands at ~116-190 ms and the swap ~70-300 ms later, where before the swap came first.\n- The 40 fps at character select did **not** reproduce today: every arm, including the before arm, measured 60.0 fps.\n  - The old pacing depends on the system timer resolution in force at the time.\n  - `precise_sleep` makes 60 fps independent of it.\n- On its own, step 1 moved the Debug revisit median from 1080 to 1011 ms. In Debug the constructor and spawn work simply moved under the fade; the larger gains came once HB-0163 and HB-0153 removed that work.\n\n**Release:** derived, the ~95 ms fade hold per entry removed. Not measurable end-to-end (no bridge in Release).\n\nThe whole-entry before/after table, per step, is in HB-0153.\n\n## Verification 2026-09-30 (test agent)\n\n- **Reply handled under the fade:** Start click -> `world_enter_response` packet drained **49 ms** (33-49 ms over 24 entries), `entering` window opened at 33 ms, `screen_changed -> in_game_screen` at 132-144 ms. The reply now lands about 85-95 ms before the swap.\n- **Frame rate at character select:** 600 `ping` replies over 10 s, median frame gap 16.7 ms, p99 17.4, max 17.7 (60 fps). The 25.4 ms median in the earlier all-maps run did not reproduce.\n- **Side effect for test drivers:** `window_closed entering` now fires 12-83 ms BEFORE the in-game screen is active. A click injected on that marker was dropped on `wrhus_2f` (no `move_request`; the wait timed out) and only worked on `default` because its longer spawn frame delayed the pump. The ready marker is `ui.screen screen_changed to in_game_screen` (HB-0159).\n\n## Closed 2026-09-30 (PM)\n\nVerified: the world reply is drained at 49 ms, under the fade, and the screen swaps at 132-144 ms (floor = 100 ms fade + two frames). Character select holds 60 fps (median 16.7 ms over 600 pings). The ready-marker doc change the test agent asked for is in HB-0159.\n"
+}

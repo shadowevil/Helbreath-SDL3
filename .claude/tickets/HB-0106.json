@@ -1,0 +1,24 @@
+{
+  "id": "HB-0106",
+  "summary": "Connection-lost dialog sits ~26 px above the screen middle",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "client",
+    "ui"
+  ],
+  "author": "test",
+  "created": "2026-09-29T00:00:00Z",
+  "updated": "2026-09-30T04:48:57Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/connection_lost_dialog.cpp:35",
+      "src/client/dialog.h:29"
+    ],
+    "tickets": []
+  },
+  "body": "From `cleanup_backlog.md` 5h (MySQL P5 session, 2026-09-29).\n\nThe connection-lost dialog is centred horizontally but its centre sits ~26 px above the screen middle at 1920x1080.\n\n### Current code\n`connection_lost_dialog.cpp:35` calls `center_in(ui_width, dialog_view_height)`, and `dialog_view_height` is 480\n(`dialog.h:29`) - centred in the view above the HUD band, which is likely intended.\n\n**Ask:** confirm it is intended (then close as `wont_do`), or centre it on the whole window.\n"
+}

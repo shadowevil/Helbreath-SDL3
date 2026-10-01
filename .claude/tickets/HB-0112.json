@@ -1,0 +1,25 @@
+{
+  "id": "HB-0112",
+  "summary": "shop_dialog's three dead testing hooks: wire to the bridge or delete",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "client",
+    "bridge",
+    "cleanup"
+  ],
+  "author": "client",
+  "created": "2026-09-08T00:00:00Z",
+  "updated": "2026-09-30T04:48:57Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/shop_dialog.h:134",
+      "src/client/shop_dialog.cpp:1063"
+    ],
+    "tickets": []
+  },
+  "body": "From `cleanup_backlog.md` 4f (2026-09-08 review). `preview_confirm`, `preview_repair_item` and `set_force_sell_cue`\nhave zero callers, and their comments claim a bridge-capture capability that does not exist (no bridge command\nreaches them) - residue of the retired capture harness.\n\n**Open question:** wire them to the bridge (the only sanctioned testing surface), or delete them?\n\n### Current code\nStill at `shop_dialog.h:134`, `:137`, `:139`, defined at `shop_dialog.cpp:1063` and `:1081`, zero callers, comments\nunchanged.\n"
+}

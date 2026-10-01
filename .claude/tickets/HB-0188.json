@@ -1,0 +1,25 @@
+{
+  "id": "HB-0188",
+  "summary": "settings_catalog::entry_of was declared but never defined or used (removed in w3c2)",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "client",
+    "cleanup"
+  ],
+  "author": "client",
+  "created": "2026-09-30T15:31:33Z",
+  "updated": "2026-09-30T15:31:33Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/settings_catalog.h"
+    ],
+    "tickets": [
+      "HB-0168"
+    ]
+  },
+  "body": "Found during coding-standards wave 3 (w3c2, HB-0168). `settings_catalog.h` declared\n`const entry* entry_of(setting_id which)` (\"the catalog row for one id, or nullptr\"), but no definition existed\nanywhere and nothing called it - a declaration that would only fail at link time if anyone used it.\n\nRemoved in w3c2 (the unused-declaration rule). Filed so the removal is on record in case a caller was planned;\nif one is, it needs a definition in `settings_catalog.cpp` (a scan of the four category tables).\n"
+}

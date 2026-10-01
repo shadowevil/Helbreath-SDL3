@@ -1,0 +1,38 @@
+"""PreToolUse Write|Edit|MultiEdit|NotebookEdit. Every one of these tools is a write, so the call runs
+the rules in rules/write/: the C++ coding standards (rules/write/cpp/, C1-C21, C++ under src/ only,
+Write/Edit/MultiEdit), W3 (every write stays inside the project root; all four tools, any path) and
+S1q/S1n (the database layer builds no SQL text and calls no native client: lean on Schemata).
+
+Hits go to build/hooks/hits.jsonl. Only an id in hooklib/policy.py ENFORCE ({"W2", "W3"}) denies, by
+printing one PreToolUse decision merging every rule's reason; any error allows the call.
+
+    python -I -S .claude/hooks/std_guard.py --self-test     (runs every rule module's self-test)
+"""
+import os
+import sys
+
+# python -I leaves the script's own directory off sys.path; hooklib/ and rules/ import from it
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+ACTIONS_FOR_TOOL = {"Write": ("write",), "Edit": ("write",), "MultiEdit": ("write",), "NotebookEdit": ("write",)}
+
+
+def main():
+    try:
+        from hooklib import runner
+        from rules.write import cpp
+        from rules.write import s1_schemata_gap
+        from rules.write import w3_outside_root
+        runner.main(ACTIONS_FOR_TOOL, {"write": (cpp, w3_outside_root, s1_schemata_gap)})
+    except SystemExit:
+        raise
+    except BaseException:
+        pass  # a broken rule library must never block, print or fail a tool call
+    sys.exit(0)
+
+
+if __name__ == "__main__":
+    if "--self-test" in sys.argv:
+        from hooklib import selftest
+        sys.exit(selftest.main())
+    main()

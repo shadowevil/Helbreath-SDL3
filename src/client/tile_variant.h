@@ -12,33 +12,34 @@
 namespace hb::client
 {
 
-// A sparse tile re-skin overlay (e.g. the warehouse holiday ground): a small standalone tile pak plus
-// the exact set of tile_ids it replaces, baked by 'assetc tiles-variant'. When active, the tile atlas
-// reads those tile_ids' 32x32 cells from here instead of the main tile pak; when dormant it is simply
-// held in memory, ready for the server to switch on - so a seasonal swap costs one tiny pak, not a
-// second full tile set. A missing pak/sidecar is non-fatal: the overlay just never overrides anything.
-class tile_variant
-{
-public:
-	// Loads the overlay sheet group ("sprites/tiles_<tag>") and its sidecar list of tile_ids
-	// ("data/tiles_<tag>.json") from the archive set. Returns false and stays empty on an absent /
-	// unreadable / malformed pair (logged once); safe to call when the group / file do not exist.
-	bool load(const asset_archives& archives, std::string_view tag);
-
-	[[nodiscard]] bool is_loaded() const { return m_sheets.has_value() && !m_cells.empty(); }
-
-	// The overlay's sheets, decoded on demand (only valid when is_loaded()).
-	[[nodiscard]] tile_sheet_set& sheets() { return *m_sheets; }
-
-	// tile_id -> its cell in the overlay pak, for exactly the tile_ids this overlay replaces.
-	[[nodiscard]] const std::unordered_map<std::uint16_t, hb::shared::game::tile_sheet_cell>& cells() const
+	// A sparse tile re-skin overlay (the warehouse holiday ground): a small tile pak plus the tile_ids it
+	// replaces, held ready for the server to switch on. A missing pair just never overrides anything.
+	class tile_variant
 	{
-		return m_cells;
-	}
+	public:
+		// Loads "sprites/tiles_<tag>" and its tile_id list "data/tiles_<tag>.json"; false and empty when the
+		// pair is absent or unreadable.
+		bool load(const asset_archives& archives, std::string_view tag);
 
-private:
-	std::optional<tile_sheet_set> m_sheets;
-	std::unordered_map<std::uint16_t, hb::shared::game::tile_sheet_cell> m_cells;
-};
+		[[nodiscard]] bool is_loaded() const { return m_sheets.has_value() && !m_cells.empty(); }
+
+		// The overlay's sheets, decoded on demand (only valid when is_loaded()).
+		[[nodiscard]] tile_sheet_set& sheets() { return *m_sheets; }
+
+		// tile_id -> its cell in the overlay pak, for exactly the tile_ids this overlay replaces.
+		[[nodiscard]] const std::unordered_map<std::uint16_t, hb::shared::game::tile_sheet_cell>& cells() const
+		{
+			return m_cells;
+		}
+
+	private:
+		static constexpr std::string_view sheet_group_prefix = "sprites/tiles_";
+		static constexpr std::string_view tile_list_prefix = "data/tiles_";
+		static constexpr std::string_view tile_list_extension = ".json";
+		static constexpr std::string_view tile_ids_key = "tile_ids";
+
+		std::optional<tile_sheet_set> m_sheets;
+		std::unordered_map<std::uint16_t, hb::shared::game::tile_sheet_cell> m_cells;
+	};
 
 } // namespace hb::client

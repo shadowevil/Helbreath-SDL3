@@ -1,0 +1,24 @@
+{
+  "id": "HB-0177",
+  "summary": "Reusable bridge flows: generic, parameterized Python flows over the agent bridge",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "bridge",
+    "tooling",
+    "test"
+  ],
+  "author": "user",
+  "created": "2026-09-30T14:45:32Z",
+  "updated": "2026-09-30T15:15:59Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/tools/agent_mcp/agent_mcp.py"
+    ],
+    "tickets": []
+  },
+  "body": "The user, 2026-09-30: \"Why not send an agent to create these python scripts to be generic and specify parameters as needed\".\n\nEvery agent that drives the client writes its own throwaway `drv.py`, covering create account, log in, create character, enter world, switch character, log out, mute and move. The script is deleted with the agent's scratch, so the next agent rebuilds it and hits the same bugs again. The 2026-09-30 test run patched its login flow because it landed on the main menu instead of the login screen.\n\n**Shape:** a tracked, importable Python library in `src/tools/agent_mcp/`, with a CLI, driving the bridge only. The bridge stays the one client testing surface (`CLAUDE.md`), so there is no new harness in the client. The MCP server may expose the flows as tools.\n\n**Done when:**\n- the flows exist with parameters and pass live against the dev pair;\n- agents use them instead of scratch drivers;\n- the playbook documents them.\n\n## Closed 2026-09-30 (PM)\n\nBuilt by the flows agent in src/tools/agent_mcp/: the hb_driver package (bridge, client_process, client_files, identity, flows, world, server_logs, player_db, running, mcp_flows), the hb_flow.py CLI, an additive hb_flow MCP tool (appears after an MCP host restart), bridge_client.submit(), hb_driver_selftest.py (fake client, both spawn orders) and hb_flow checks in smoke_test.py - all passing.\n\nLive on the dev pair with the debug exe (0.3.1-alpha:DEV.34639+1673): launch + config mute, create account, login x2, create two characters, select, enter (object_id in 0.36 s), step in four directions, click_tile, switch with a logout proof from the world log, guarded position write with snapshot, time_entry on wrhus_2f (216 ms, spawn before the screen swap), logout, delete x2, quit; a second pass over the CLI and the MCP tool. client.json restored byte-identical (hash checked).\n\nDocs applied: playbook sect. 2b (reusable flows) and sect. 4 (tile pitch 34 x 25.5, not 32 square), test.md tools + position-write pointer, client.md pointer. Findings went to HB-0102 (modal text) and HB-0159 (spawned flag). Minor, not filed: a library user sees one '[hb-agent-mcp] connected' line on stderr (the CLI suppresses it).\n\nLeft behind: accounts hbda3snop2 (id 8) and hbc69sw1f1 (id 9) with no characters; hb_player snapshot 20260930-101132-hb_driver_live.\n"
+}

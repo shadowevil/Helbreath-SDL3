@@ -1,0 +1,26 @@
+{
+  "id": "HB-0225",
+  "summary": "DEV destructive opt-in: take the backup inside ensure_schema's lock (R38)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [
+    "sql",
+    "database"
+  ],
+  "author": "pm",
+  "created": "2026-09-30T21:32:51Z",
+  "updated": "2026-10-01T00:11:10Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/schema/ensure.cpp",
+      "src/shared/db/connection.cpp"
+    ],
+    "tickets": [
+      "HB-0183"
+    ]
+  },
+  "body": "Delivered by Schemata and vendored with v0.1.0-rc.14 (HB-0183, 2026-09-30); not adopted in our code yet. Filed from the rc.14 vendoring as a follow-up: adopting it is a separate change, never done inside a re-vendor.\n\n**What:** `copy_before_destructive` (`src/schema/ensure.cpp:206`, as of 2026-09-30) copies a schema with hand-written\n`CREATE TABLE ... LIKE` + `INSERT ... SELECT *` after a separate `verify_schema` and BEFORE `ensure_schema` takes its lock -\nso the diff copied for and the diff applied can differ, and the tables are not copied from one snapshot. rc.13's\n`DiffOptions::backup` / `backup_schema` copies under the same lock from one consistent read and reports the name in\n`EnsureResult::backup_schema`; `copy_schema()` is the copy alone.\n\n**Watch:** Schemata's default name is `<schema>__bk_<yyyymmdd>_<hhmmss>`, ours `<schema>__pd_<stamp>`; the 43-character\nverify-name budget (`src/shared/db/connection.cpp:27-28`) is sized for ours - recompute it for the one Schemata uses, or set\n`backup_schema` explicitly. `db_migrate_verify.ps1` step 6 looks for the `__pd_` copy and must follow.\n\n**Done when:** `copy_before_destructive` and its raw SQL are gone, step 6 passes against the new copy, and the copy's row counts\nequal the source's.\n\n## Wave 5a result (2026-09-30 19:10, HB-0241)\n\nPM Release + Debug builds clean; dev pair restarted 19:06 with all three fingerprints unchanged; `world_boot_verify`, `db_migrate_verify`, `handoff_verify`, `world_self_test_verify` and `db_schemas.ps1 -SelfTest` PASS; test agent smoke with pool01 passed (login on 12100, world entry, walk, Heal, a shop purchase audited and persisted, logout save read back, no ERROR in any log).\n"
+}

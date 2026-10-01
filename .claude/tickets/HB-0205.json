@@ -1,0 +1,23 @@
+{
+  "id": "HB-0205",
+  "summary": "Test account pool: 10 stored dev accounts with kitted characters, checkout/release for agents",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "test"
+  ],
+  "author": "pm",
+  "created": "2026-09-30T18:33:05Z",
+  "updated": "2026-09-30T18:44:24Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0190",
+      "HB-0182"
+    ]
+  },
+  "body": "User request 2026-09-30: \"create and store 10 test accounts username and passwords so the agents can grab one to use. Like a store essentially\" - to stop every test run minting a new account.\n\nUser choices (2026-09-30):\n- Credentials live in a GITIGNORED file (never committed); a fresh clone or a rebuilt hb_player runs `provision` to recreate them.\n- Each pool account has ONE character, and checkout resets it to the standard test kit (player_test_kit_fixture.sql), so an agent no longer waits on the PM for a seed. Checkout requires the character to be logged out.\n\nTool: src/tools/test_accounts/ - provision / list / checkout / release / kit, with a lease lock so two agents never share an account. Supersedes the per-run accounts; HB-0190 (fixture hardcodes its names) is worked around by the tool's checked name substitution.\n\n**Done when:** 10 accounts provisioned on dev, checkout -> login -> enter world verified with a pooled account, test.md and the playbook say how to use it.\n\n## PM manages the pool (user, 2026-09-30)\n\n\"Instead of relying on the agents to manage that file. They should request an account from you and you manage that file.\" Only the PM runs provision / checkout / release / kit and writes accounts.json (mutating commands need `--pm`). An agent requests an account from the PM, gets the account and character names, reads that entry's password read-only, and reports back when done so the PM releases it. The tester stays SELECT-only on hb_player.\n\n## Done 2026-09-30 (PM)\n\nsrc/tools/test_accounts/test_accounts.py + selftest (69 checks, PM re-ran: OK). pool01..pool10 / Pool01..Pool10 (account ids 13-22, character ids 16-25) provisioned through the real client and kitted (snapshot 20260930-134258-pool_kit); checkout -> login -> enter (world log shows the kit values) -> logout save -> release proven on pool01; all 10 free. test.md Fixtures and playbook sect. 2b updated (request from the PM; password read-only via `password --identity-file` or `identity_for()`); pool characters are refused by hb_driver write_position / delete_character.\n\nKnown weakness (shared with hb_driver's logout proof): the in-world check reads a character as out when a \"save queued\" line is followed within 8 lines by ANY \"client session closed\", so a periodic save next to another client's disconnect could misread. Two clients also share bin/client/client.log (HB-0182).\n"
+}

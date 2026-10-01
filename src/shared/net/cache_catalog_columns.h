@@ -1,0 +1,243 @@
+#pragma once
+
+#include "shared/db/database.h"
+
+#include <array>
+#include <cstddef>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace hb::shared::net
+{
+
+	// THE COLUMNS EACH CATALOG READ SELECTS (db_off_tick P5, C9): each struct names a table's columns once, in select
+	// order, and each member is that column's compile-time position, so a cell read is an index.
+
+	// The position of `name` in `names`. In a constant expression, so a misspelt column is a compile error.
+	template <std::size_t count>
+	[[nodiscard]] consteval hb::shared::db::column_index position_of(const std::array<std::string_view, count>& names,
+	                                                                  std::string_view name)
+	{
+		for (hb::shared::db::column_index at = 0; at < count; ++at)
+		{
+			if (names[at] == name)
+			{
+				return at;
+			}
+		}
+		throw std::logic_error("position_of: no such column in the list");
+	}
+
+	// The list as the column argument of database::select_rows.
+	template <std::size_t count>
+	[[nodiscard]] std::vector<std::string> column_list(const std::array<std::string_view, count>& names)
+	{
+		return std::vector<std::string>(names.begin(), names.end());
+	}
+
+	struct localization_columns
+	{
+		static constexpr auto names = std::to_array<std::string_view>({"key", "text"});
+		static constexpr hb::shared::db::column_index key = position_of(names, "key");
+		static constexpr hb::shared::db::column_index text = position_of(names, "text");
+	};
+
+	struct archetype_preset_columns
+	{
+		static constexpr auto names = std::to_array<std::string_view>(
+			{"code", "strength", "vitality", "dexterity", "intelligence", "magic", "spirit", "agility"});
+		static constexpr hb::shared::db::column_index code = position_of(names, "code");
+		// The seven stats are the columns after the code, in the order of names.
+		static constexpr hb::shared::db::column_index first_stat = position_of(names, "strength");
+	};
+
+	struct item_effect_columns
+	{
+		static constexpr auto names = std::to_array<std::string_view>({"id", "effect_name"});
+		static constexpr hb::shared::db::column_index id = position_of(names, "id");
+		static constexpr hb::shared::db::column_index effect_name = position_of(names, "effect_name");
+	};
+
+	struct item_columns
+	{
+		static constexpr auto names = std::to_array<std::string_view>(
+			{"id", "item_name", "display_id", "equip_position", "material_type", "item_type", "item_sub_type",
+			 "effect_id", "effect_type", "effect_value1", "effect_value2", "max_stack", "damage_min", "damage_max",
+			 "defense", "sex_restriction", "sell_price", "buy_price", "max_durability"});
+		static constexpr hb::shared::db::column_index id = position_of(names, "id");
+		static constexpr hb::shared::db::column_index item_name = position_of(names, "item_name");
+		static constexpr hb::shared::db::column_index display_id = position_of(names, "display_id");
+		static constexpr hb::shared::db::column_index equip_position = position_of(names, "equip_position");
+		static constexpr hb::shared::db::column_index material_type = position_of(names, "material_type");
+		static constexpr hb::shared::db::column_index item_type = position_of(names, "item_type");
+		static constexpr hb::shared::db::column_index item_sub_type = position_of(names, "item_sub_type");
+		static constexpr hb::shared::db::column_index effect_id = position_of(names, "effect_id");
+		static constexpr hb::shared::db::column_index effect_type = position_of(names, "effect_type");
+		static constexpr hb::shared::db::column_index effect_value1 = position_of(names, "effect_value1");
+		static constexpr hb::shared::db::column_index effect_value2 = position_of(names, "effect_value2");
+		static constexpr hb::shared::db::column_index max_stack = position_of(names, "max_stack");
+		static constexpr hb::shared::db::column_index damage_min = position_of(names, "damage_min");
+		static constexpr hb::shared::db::column_index damage_max = position_of(names, "damage_max");
+		static constexpr hb::shared::db::column_index defense = position_of(names, "defense");
+		static constexpr hb::shared::db::column_index sex_restriction = position_of(names, "sex_restriction");
+		static constexpr hb::shared::db::column_index sell_price = position_of(names, "sell_price");
+		static constexpr hb::shared::db::column_index buy_price = position_of(names, "buy_price");
+		static constexpr hb::shared::db::column_index max_durability = position_of(names, "max_durability");
+	};
+
+	struct creature_columns
+	{
+		static constexpr auto names = std::to_array<std::string_view>({"id", "display_id", "internal_name"});
+		static constexpr hb::shared::db::column_index id = position_of(names, "id");
+		static constexpr hb::shared::db::column_index display_id = position_of(names, "display_id");
+		static constexpr hb::shared::db::column_index internal_name = position_of(names, "internal_name");
+	};
+
+	struct npc_offering_columns
+	{
+		static constexpr auto names = std::to_array<std::string_view>(
+			{"id", "creature_id", "kind", "talk_node_id", "shop_id", "spell_shop_id", "sort_order"});
+		static constexpr hb::shared::db::column_index id = position_of(names, "id");
+		static constexpr hb::shared::db::column_index creature_id = position_of(names, "creature_id");
+		static constexpr hb::shared::db::column_index kind = position_of(names, "kind");
+		static constexpr hb::shared::db::column_index talk_node_id = position_of(names, "talk_node_id");
+		static constexpr hb::shared::db::column_index shop_id = position_of(names, "shop_id");
+		static constexpr hb::shared::db::column_index spell_shop_id = position_of(names, "spell_shop_id");
+		static constexpr hb::shared::db::column_index sort_order = position_of(names, "sort_order");
+	};
+
+	struct npc_greeting_columns
+	{
+		static constexpr auto names = std::to_array<std::string_view>({"id", "creature_id", "internal_name"});
+		static constexpr hb::shared::db::column_index id = position_of(names, "id");
+		static constexpr hb::shared::db::column_index creature_id = position_of(names, "creature_id");
+		static constexpr hb::shared::db::column_index internal_name = position_of(names, "internal_name");
+	};
+
+	struct npc_talk_node_columns
+	{
+		static constexpr auto names = std::to_array<std::string_view>({"id", "internal_name"});
+		static constexpr hb::shared::db::column_index id = position_of(names, "id");
+		static constexpr hb::shared::db::column_index internal_name = position_of(names, "internal_name");
+	};
+
+	struct npc_talk_choice_columns
+	{
+		static constexpr auto names =
+			std::to_array<std::string_view>({"id", "node_id", "internal_name", "action", "next_node_id", "sort_order"});
+		static constexpr hb::shared::db::column_index id = position_of(names, "id");
+		static constexpr hb::shared::db::column_index node_id = position_of(names, "node_id");
+		static constexpr hb::shared::db::column_index internal_name = position_of(names, "internal_name");
+		static constexpr hb::shared::db::column_index action = position_of(names, "action");
+		static constexpr hb::shared::db::column_index next_node_id = position_of(names, "next_node_id");
+		static constexpr hb::shared::db::column_index sort_order = position_of(names, "sort_order");
+	};
+
+	struct aspect_columns
+	{
+		static constexpr auto names = std::to_array<std::string_view>({"id", "parent_id"});
+		static constexpr hb::shared::db::column_index id = position_of(names, "id");
+		static constexpr hb::shared::db::column_index parent_id = position_of(names, "parent_id");
+	};
+
+	struct spell_aspect_columns
+	{
+		static constexpr auto names = std::to_array<std::string_view>({"spell_id", "aspect_id"});
+		static constexpr hb::shared::db::column_index spell_id = position_of(names, "spell_id");
+		static constexpr hb::shared::db::column_index aspect_id = position_of(names, "aspect_id");
+	};
+
+	// The columns of spell_outcomes a tooltip projection reads: the six of a magnitude band, plus the ones that
+	// group, order and gate the rows.
+	struct spell_outcome_columns
+	{
+		static constexpr auto names = std::to_array<std::string_view>(
+			{"set_id", "ordinal", "kind", "magnitude_min", "magnitude_max", "magnitude_bonus", "scale_stat",
+			 "scale_floor", "scale_percent_per", "status_effect_id", "tick_ms", "duration_ms",
+			 "field_outcome_set_id"});
+		static constexpr hb::shared::db::column_index set_id = position_of(names, "set_id");
+		static constexpr hb::shared::db::column_index ordinal = position_of(names, "ordinal");
+		static constexpr hb::shared::db::column_index kind = position_of(names, "kind");
+		static constexpr hb::shared::db::column_index magnitude_min = position_of(names, "magnitude_min");
+		static constexpr hb::shared::db::column_index magnitude_max = position_of(names, "magnitude_max");
+		static constexpr hb::shared::db::column_index magnitude_bonus = position_of(names, "magnitude_bonus");
+		static constexpr hb::shared::db::column_index scale_stat = position_of(names, "scale_stat");
+		static constexpr hb::shared::db::column_index scale_floor = position_of(names, "scale_floor");
+		static constexpr hb::shared::db::column_index scale_percent_per = position_of(names, "scale_percent_per");
+		static constexpr hb::shared::db::column_index status_effect_id = position_of(names, "status_effect_id");
+		static constexpr hb::shared::db::column_index tick_ms = position_of(names, "tick_ms");
+		static constexpr hb::shared::db::column_index duration_ms = position_of(names, "duration_ms");
+		static constexpr hb::shared::db::column_index field_outcome_set_id =
+			position_of(names, "field_outcome_set_id");
+	};
+
+	// status_effects, as far as "does this status tick" (rider_tick_band).
+	struct status_tick_columns
+	{
+		static constexpr auto names = std::to_array<std::string_view>({"id", "default_tick_ms"});
+		static constexpr hb::shared::db::column_index id = position_of(names, "id");
+		static constexpr hb::shared::db::column_index default_tick_ms = position_of(names, "default_tick_ms");
+	};
+
+	// status_effects, as far as the cache row (project_status_effect_row).
+	struct status_effect_columns
+	{
+		static constexpr auto names = std::to_array<std::string_view>(
+			{"id", "internal_name", "display_id", "positive", "defense_bonus", "disguises_factions",
+			 "inverts_movement", "masks_identity"});
+		static constexpr hb::shared::db::column_index id = position_of(names, "id");
+		static constexpr hb::shared::db::column_index internal_name = position_of(names, "internal_name");
+		static constexpr hb::shared::db::column_index display_id = position_of(names, "display_id");
+		static constexpr hb::shared::db::column_index positive = position_of(names, "positive");
+		static constexpr hb::shared::db::column_index defense_bonus = position_of(names, "defense_bonus");
+		static constexpr hb::shared::db::column_index disguises_factions = position_of(names, "disguises_factions");
+		static constexpr hb::shared::db::column_index inverts_movement = position_of(names, "inverts_movement");
+		static constexpr hb::shared::db::column_index masks_identity = position_of(names, "masks_identity");
+	};
+
+	struct status_effect_damage_modifier_columns
+	{
+		static constexpr auto names =
+			std::to_array<std::string_view>({"status_effect_id", "damage_type", "protection_pct"});
+		static constexpr hb::shared::db::column_index status_effect_id = position_of(names, "status_effect_id");
+		static constexpr hb::shared::db::column_index damage_type = position_of(names, "damage_type");
+		static constexpr hb::shared::db::column_index protection_pct = position_of(names, "protection_pct");
+	};
+
+	struct spell_columns
+	{
+		static constexpr auto names = std::to_array<std::string_view>(
+			{"id", "spell_name", "display_id", "behaviour", "target_kind", "area_shape", "element", "category",
+			 "required_int", "required_level", "required_spirit", "mana_cost", "learn_cost", "circle", "cast_ms",
+			 "cooldown_ms", "cast_range_tiles", "area_x_tiles", "area_y_tiles", "line_start_tiles",
+			 "line_length_tiles", "line_width_tiles", "tick_count", "tick_interval_ms", "outcome_set_id"});
+		static constexpr hb::shared::db::column_index id = position_of(names, "id");
+		static constexpr hb::shared::db::column_index spell_name = position_of(names, "spell_name");
+		static constexpr hb::shared::db::column_index display_id = position_of(names, "display_id");
+		static constexpr hb::shared::db::column_index behaviour = position_of(names, "behaviour");
+		static constexpr hb::shared::db::column_index target_kind = position_of(names, "target_kind");
+		static constexpr hb::shared::db::column_index area_shape = position_of(names, "area_shape");
+		static constexpr hb::shared::db::column_index element = position_of(names, "element");
+		static constexpr hb::shared::db::column_index category = position_of(names, "category");
+		static constexpr hb::shared::db::column_index required_int = position_of(names, "required_int");
+		static constexpr hb::shared::db::column_index required_level = position_of(names, "required_level");
+		static constexpr hb::shared::db::column_index required_spirit = position_of(names, "required_spirit");
+		static constexpr hb::shared::db::column_index mana_cost = position_of(names, "mana_cost");
+		static constexpr hb::shared::db::column_index learn_cost = position_of(names, "learn_cost");
+		static constexpr hb::shared::db::column_index circle = position_of(names, "circle");
+		static constexpr hb::shared::db::column_index cast_ms = position_of(names, "cast_ms");
+		static constexpr hb::shared::db::column_index cooldown_ms = position_of(names, "cooldown_ms");
+		static constexpr hb::shared::db::column_index cast_range_tiles = position_of(names, "cast_range_tiles");
+		static constexpr hb::shared::db::column_index area_x_tiles = position_of(names, "area_x_tiles");
+		static constexpr hb::shared::db::column_index area_y_tiles = position_of(names, "area_y_tiles");
+		static constexpr hb::shared::db::column_index line_start_tiles = position_of(names, "line_start_tiles");
+		static constexpr hb::shared::db::column_index line_length_tiles = position_of(names, "line_length_tiles");
+		static constexpr hb::shared::db::column_index line_width_tiles = position_of(names, "line_width_tiles");
+		static constexpr hb::shared::db::column_index tick_count = position_of(names, "tick_count");
+		static constexpr hb::shared::db::column_index tick_interval_ms = position_of(names, "tick_interval_ms");
+		static constexpr hb::shared::db::column_index outcome_set_id = position_of(names, "outcome_set_id");
+	};
+
+} // namespace hb::shared::net

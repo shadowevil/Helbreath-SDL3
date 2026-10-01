@@ -1,0 +1,24 @@
+{
+  "id": "HB-0181",
+  "summary": "Bridge: mute control and a frame-time channel",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "bridge",
+    "test",
+    "client"
+  ],
+  "author": "pm",
+  "created": "2026-09-30T15:05:44Z",
+  "updated": "2026-09-30T15:05:44Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0158"
+    ]
+  },
+  "body": "There is no bridge way to mute the client or read frame times.\n\nSeen 2026-09-30 (test agent): muting meant editing client.json before launch and clicking the Settings checkbox by pixel (Settings controls are not in hb_widgets, HB-0158). Frame time was measured as the gap between back-to-back ping replies.\n\n**Done when:** a DEF_CLAUDE_TESTING-only audio control (mute and volumes) and a frame-time readout (last N frame gaps, or p50/p99/max since a reset) exist on the bridge, and the playbook lists them.\n"
+}

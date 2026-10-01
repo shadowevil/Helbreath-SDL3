@@ -1,0 +1,27 @@
+{
+  "id": "HB-0218",
+  "summary": "Load data migrations with Schemata's migrations_from_directory (R39)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [
+    "sql",
+    "database",
+    "cleanup"
+  ],
+  "author": "pm",
+  "created": "2026-09-30T21:32:50Z",
+  "updated": "2026-10-01T00:11:10Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/schema/data_migrations.cpp",
+      "src/schema/data_migrations.h"
+    ],
+    "tickets": [
+      "HB-0183"
+    ]
+  },
+  "body": "Delivered by Schemata and vendored with v0.1.0-rc.14 (HB-0183, 2026-09-30); not adopted in our code yet. Filed from the rc.14 vendoring as a follow-up: adopting it is a separate change, never done inside a re-vendor.\n\n**What:** `collect_data_migrations` (`src/schema/data_migrations.cpp:193`, as of 2026-09-30) lists `NNNN_<name>.sql`,\nrefuses duplicate prefixes, parses the header block (`-- release:`, `-- baseline`, `-- phase: before_schema`), hands over\nthe newest baseline onward, hashes the bytes (FNV-1a 64, 16 hex) and lazily re-reads and splits. rc.13's\n`migrations_from_directory(path, Dialect, DirectoryOptions)` (`<schemata/schema/migration_files.h>`) does all of it.\n\n**The trap:** `DirectoryOptions::hash` defaults to `FileHash::schemata`, which is NOT the standard FNV-1a 64 (CHANGELOG\nrc.13, \"Upgrading from rc.12\", M1). Every recorded data migration (hb_world records `0004_seed_world_content`) would be\nrefused as edited at boot. Use `FileHash::fnv1a64` (or `hash_function`), and `note_directive = \"release\"` for our\n`-- release:` line.\n\n**Done when:** the loader yields the same ids, phases, notes and content hashes as `collect_data_migrations` for all three\n`stage/server/db/<db>/data/` directories (compare both lists in a verify run before switching); a copy of hb_world that\nrecorded 0004 boots with no refusal; `db_migrate_verify.ps1` step 7 (edited migration refused) and step 8 (duplicate prefix)\nstill pass; the header constants in `data_migrations.h` go.\n\n## Wave 5a result (2026-09-30 19:10, HB-0241)\n\nPM Release + Debug builds clean; dev pair restarted 19:06 with all three fingerprints unchanged; `world_boot_verify`, `db_migrate_verify`, `handoff_verify`, `world_self_test_verify` and `db_schemas.ps1 -SelfTest` PASS; test agent smoke with pool01 passed (login on 12100, world entry, walk, Heal, a shop purchase audited and persisted, logout save read back, no ERROR in any log).\n"
+}

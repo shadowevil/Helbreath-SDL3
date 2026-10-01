@@ -1,0 +1,23 @@
+{
+  "id": "HB-0134",
+  "summary": "Dragging a stack onto the same item does not merge them",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "server",
+    "game"
+  ],
+  "author": "test",
+  "created": "2026-09-29T00:00:00Z",
+  "updated": "2026-09-30T04:48:57Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/server/world_runtime.cpp:2273-2297"
+    ],
+    "tickets": []
+  },
+  "body": "From `cleanup_backlog.md` 5h (P3 live test, 2026-09-29): dragging a stack onto another of the same item does not merge\nthem (they overlap); stacks merge only on pickup.\n\n### Current code\n`handle_inventory_move` (`world_runtime.cpp:2273-2297`) only updates `pos_x`, `pos_y` and `pos_z`; merging exists only\nin pickup (`:3225`, `:3257`) and at `:10283`. The client side of the drop may need a change too.\n"
+}

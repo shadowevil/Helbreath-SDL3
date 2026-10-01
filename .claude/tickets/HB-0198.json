@@ -1,0 +1,26 @@
+{
+  "id": "HB-0198",
+  "summary": "hb_schema and db .cpp files keep one anonymous namespace and file-scope constants each",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [
+    "sql",
+    "cleanup"
+  ],
+  "author": "pm",
+  "created": "2026-09-30T18:08:55Z",
+  "updated": "2026-10-01T00:11:10Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/schema/ensure.cpp",
+      "src/shared/db/connection.cpp"
+    ],
+    "tickets": [
+      "HB-0168"
+    ]
+  },
+  "body": "Left by design in wave 3 batch w3q1 (HB-0168), for a PM decision.\n\nEight anonymous namespaces remain (src/schema/{data_migrations,ensure,schema}.cpp, src/schema/models/{world,player,gamedata}_model.cpp, src/shared/db/{connection,database}.cpp), each now with a one-line reason, and 32 `constexpr` sit in them (scan rule `constexpr_in_cpp`). They follow the wave-2 ruling: a file that implements free functions only keeps ONE anonymous namespace. `connection.cpp` was dissolved as far as a class allows: the session constants and four helpers became private static members of `connection`; only the schema-name checks behind the free function `schema_names_problem` stay.\n\n`database::prepared_read` (src/shared/db/database.cpp) stays defined in the .cpp because it holds schemata types the header only forward-declares; the scan still counts it as `type_in_cpp`.\n\n**Ask:** decide whether the remaining constants move to `schema/*.h` headers or the free-function-file exception stands. No behaviour change either way.\n\n## Wave 5a result (2026-09-30 19:10, HB-0241)\n\nPM Release + Debug builds clean; dev pair restarted 19:06 with all three fingerprints unchanged; `world_boot_verify`, `db_migrate_verify`, `handoff_verify`, `world_self_test_verify` and `db_schemas.ps1 -SelfTest` PASS; test agent smoke with pool01 passed (login on 12100, world entry, walk, Heal, a shop purchase audited and persisted, logout save read back, no ERROR in any log).\n"
+}

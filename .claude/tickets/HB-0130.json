@@ -1,0 +1,23 @@
+{
+  "id": "HB-0130",
+  "summary": "Invoke-HbMysql runs writes without complaint (no read-only guard)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "tooling",
+    "database"
+  ],
+  "author": "pm",
+  "created": "2026-09-29T00:00:00Z",
+  "updated": "2026-10-01T00:11:10Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/tools/scripts/db_schemas.ps1:226"
+    ],
+    "tickets": []
+  },
+  "body": "From `cleanup_backlog.md` 5g (P5 live test, tooling, 2026-09-29). `Invoke-HbMysql` is documented SELECT-only but runs\nan UPDATE without complaint - a read-only guard plus a separate write helper would be safer.\n\n### Current code\nDefined at `src/tools/scripts/db_schemas.ps1:226`, no read-only guard; its docstring does not say SELECT-only, and\nother scripts use it for writes (including DROP DATABASE), so the split has to keep those callers working.\n\nUsage hazard seen in the same session: backticks around the reserved `key` column are eaten inside a PowerShell\ndouble-quoted string - use an alias (`l.key`).\n\n## Wave 5a result (2026-09-30 19:10, HB-0241)\n\nPM Release + Debug builds clean; dev pair restarted 19:06 with all three fingerprints unchanged; `world_boot_verify`, `db_migrate_verify`, `handoff_verify`, `world_self_test_verify` and `db_schemas.ps1 -SelfTest` PASS; test agent smoke with pool01 passed (login on 12100, world entry, walk, Heal, a shop purchase audited and persisted, logout save read back, no ERROR in any log).\n"
+}

@@ -1,0 +1,27 @@
+{
+  "id": "HB-0178",
+  "summary": "Character select keeps the map and level from login after Switch Character (prefetch reads the stale map)",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "client",
+    "ui",
+    "bug"
+  ],
+  "author": "test",
+  "created": "2026-09-30T15:01:50Z",
+  "updated": "2026-09-30T15:52:30Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/character_select_screen.cpp:420-424",
+      "src/client/in_game_screen.cpp:6641"
+    ],
+    "tickets": [
+      "HB-0153"
+    ]
+  },
+  "body": "After **Switch Character** the character-select screen still shows the map name and level from the last time the list was fetched (login, create or delete), not where the character actually is. The Start-click prefetch (HB-0153) reads the same stale name, so it can prefetch the wrong map's tile sheets.\n\n**Measured 2026-09-30 (Debug client, servers 4e2d009, account `wave2test`):**\n\n| step | observed |\n|---|---|\n| login, list fetched | slot 0 `Wave2Test`, Lv. 8, `Traveler Zone` (map 1 `default`) |\n| enter `wrhus_2f`, then Switch Character, logout save landed | `hb_player.character_position` = map 77 (`wrhus_2f`) 56,36 |\n| character select after the switch | slot still reads `Lv. 8`, `Traveler Zone` (screenshot `build/screenshots/test_entry_stale_charselect.jpg`) |\n| Start with a stale list, DB map = `inferniaa` | prefetch targeted `default`: `map load timing: map read 0.8 ms, atlas build 21.9 ms` against 10.3-12.2 ms and 0.0 ms on three runs where the list was fresh |\n\nThe prefetch cost is small in Debug now (about 10 ms on `inferniaa`), so the visible fault is the wrong zone name and level on the slot.\n\n**Cause (read, not changed):** `session.characters` is assigned only in `login_screen.cpp:287`, `character_create_screen.cpp:417` and `character_select_screen.cpp:504` (delete response, as of 2026-09-30). `in_game_screen::switch_character` (`in_game_screen.cpp:6641`) only closes the link and sets the screen. `send_enter_game` (`character_select_screen.cpp:420-424`) prefetches `characters[slot].map_name`.\n\n**Done when:** returning to character select shows the character's current map and level, and the prefetch uses the map the server will actually load (or is skipped when unknown).\n\n## Seen again 2026-09-30 (test agent, wave 3 smoke)\n\nAfter Switch Character the card read 'Lv. 1' for a level-8 character (DB: 8). The kit fixture was applied after login, so the list was probably cached at login; same symptom as above.\n"
+}

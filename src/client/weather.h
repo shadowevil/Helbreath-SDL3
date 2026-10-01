@@ -1,10 +1,12 @@
 #pragma once
 
+#include "angles.h" // two_pi - the lightning scatter's bearing range
 #include "camera.h" // world_point: the strike's channel is a world-space polyline
 #include "renderer.h"
 
 #include "shared/util/rng.h"
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -14,340 +16,414 @@
 namespace hb::client
 {
 
-// The client-side cloud + weather system, anchored to the MAP, not the screen: drops fall toward
-// fixed world impact points, clouds drift over a wrapping world-space pattern, and a lightning
-// strike pins to a fixed stretch of ground - walk the camera through any of it and the sky stays
-// pinned to the world (the first cut lived in view space and visibly traveled with the camera -
-// user feedback). The SERVER will own WHAT the sky does (a cloud density and a weather type per
-// map, pushed per map); the client owns HOW it looks - positions, drop timing, and strike moments
-// are client randomness, like the light wobble. The client-side cloud/weather steering that stood in
-// before the server spoke is gone.
-//
-// Rain: each drop falls along the wind (down-left) toward its own pre-rolled WORLD impact point,
-// splashes there into an expanding elliptical ripple + 1px specks, and respawns over the current
-// view. Drizzle is sparse and gentle; thunderstorm is a dense curtain with big ripples, more
-// specks, and occasional lightning. Drops, splashes, and strikes only show over walkable ground.
-// Clouds: clusters of overlapping soft puffs - lumpy silhouettes with readable edges - drawn into
-// the light layer as drifting coverage shadows. A denser sky dims by putting MORE CLOUD in the way,
-// not by also pulling the ambient down: that flat term is gone (see ambient_gloom).
+	// The client-side cloud + weather system, anchored to the MAP. The server owns WHAT the sky does, the
+	// client HOW it looks (.claude/design/decisions/shadows/sky-and-weather.md).
 
-// The named sky tiers are ANCHORS on two continuous 0..1 levels (the server slides the real values
-// gradually between them - no instant weather): the tier enums remain as readable waypoints for
-// hooks and docs, and level_of() maps a tier to its anchor level.
-enum class cloud_density : std::uint8_t
-{
-	clear,
-	light,
-	cloudy,
-	dense,
-};
-inline constexpr int cloud_density_count = 4;
-inline constexpr double cloud_anchor_levels[cloud_density_count] = {0.0, 0.33, 0.66, 1.0};
-
-enum class weather_type : std::uint8_t
-{
-	none,
-	drizzle,
-	rainy,
-	heavy_rain,
-	thunderstorm,
-};
-inline constexpr int weather_type_count = 5;
-inline constexpr double weather_anchor_levels[weather_type_count] = {0.0, 0.3, 0.55, 0.8, 1.0};
-
-[[nodiscard]] inline double level_of(cloud_density tier)
-{
-	return cloud_anchor_levels[static_cast<std::size_t>(tier)];
-}
-[[nodiscard]] inline double level_of(weather_type tier)
-{
-	return weather_anchor_levels[static_cast<std::size_t>(tier)];
-}
-
-// Answers "is this WORLD pixel over walkable ground?" - the screen owns the map, the weather only
-// asks. Rain streaks, splashes, and lightning centers keep to walkable tiles (never rooftops).
-using ground_probe = std::function<bool(float world_x, float world_y)>;
-
-// One row of tuning per weather type: drop count/speed set the curtain's density, streak length its
-// look, ripple size and speck count the impact violence, gloom the sky darkening. Drizzle is barely
-// there; thunderstorm is a wall of water. (The anchor rows + interpolation live in weather.cpp.)
-struct weather_tuning
-{
-	int drop_count = 0;
-	float fall_speed = 0.0f;    // px/s of remaining-fall consumed (the wind shear adds the sideways part)
-	float streak_length = 0.0f; // px of visible streak per drop
-	float ripple_radius = 0.0f; // full-grown ripple radius, px
-	int speck_count = 0;        // splash specks per impact
-	double gloom = 0.0;         // how much this weather alone dims the ambient
-};
-
-class weather_system
-{
-public:
-	weather_system();
-
-	// The continuous sky levels (0..1 each) - the server slides these gradually; the tunings
-	// interpolate between the tier anchors so every value in between is a real in-between sky.
-	void set_levels(double clouds01, double weather01);
-	// Tier convenience (capture hooks): jumps straight to the named anchors.
-	void set(cloud_density clouds, weather_type weather)
+	// The named sky tiers are ANCHORS on two continuous 0..1 levels the server slides between; level_of()
+	// maps a tier to its anchor level.
+	enum class cloud_density : std::uint8_t
 	{
-		set_levels(level_of(clouds), level_of(weather));
+		clear,
+		light,
+		cloudy,
+		dense,
+	};
+	inline constexpr int cloud_density_count = 4;
+	inline constexpr std::array<double, cloud_density_count> cloud_anchor_levels{0.0, 0.33, 0.66, 1.0};
+
+	enum class weather_type : std::uint8_t
+	{
+		none,
+		drizzle,
+		rainy,
+		heavy_rain,
+		thunderstorm,
+	};
+	inline constexpr int weather_type_count = 5;
+	inline constexpr std::array<double, weather_type_count> weather_anchor_levels{0.0, 0.3, 0.55, 0.8, 1.0};
+
+	[[nodiscard]] inline double level_of(cloud_density tier)
+	{
+		return cloud_anchor_levels[static_cast<std::size_t>(tier)];
 	}
-	// The view SIZE the effects must fill (drop/cloud pool sizing; reseeds on change).
-	void set_view(int view_width, int view_height);
-	// Where the view sits on the map this frame (world px of its top-left corner). Called every
-	// update AND before drawing, so world-anchored effects convert to the live camera exactly.
-	void set_view_origin(double world_left, double world_top);
-	// The day-night blend for the cloud shadows' tint (1 = full day): day shadows carry a faint
-	// warm yellow, night shadows a faint blue - subtle color instead of flat darkness (user spec).
-	void set_day_strength(double day_strength);
-	void update(double step_seconds, const ground_probe& walkable);
-
-	// Cloud shadows: lumpy drifting clusters drawn INTO the light layer (between begin/end).
-	// HOW A CLOUD IS APPLIED. The geometry is identical either way; only what the puffs do to the buffer
-	// changes, which is the whole of "a cloud is a thing between the sun and the ground" versus "a cloud
-	// is a thing that darkens the frame".
-	enum class cloud_mode
+	[[nodiscard]] inline double level_of(weather_type tier)
 	{
-		// The original OPERATOR: alpha-blend a coloured tint over the light buffer (draw_tinted_scaled,
-		// the plain alpha blitter). Where the puffs reach coverage a over a buffer value S, the result is
-		// S * (1 - a) + T * a - the same fraction of S removed that the mask below removes, and then a
-		// FLOOR of the tint colour added back. So the cloud occludes AND recolours, and the floor makes
-		// this branch the BRIGHTER of the two, not the darker one.
-		//
-		// IT DOES NOT DIM A LAMP, and the claim that once stood here - that it "cannot tell the sky's
-		// light from a lamp's" - was describing the operator where the property belongs to the CALL. The
-		// operator is indeed blind to what sits under it, but in_game_screen invokes BOTH branches at the
-		// identical point, after the celestial fills and before the first local pool, so what sits under
-		// it is only ever sun + moon. Neither branch has ever been handed a local light to dim.
-		//
-		// It is the original operator and no longer the original FRAME: the flat per-cover ambient
-		// dimming that model also carried was removed with cloud_tuning::gloom and left for both
-		// branches, so this reproduces the old mechanism against the current ambient. See the long note
-		// in draw_cloud_shadows for why that term cannot be put back on this side of the API.
-		tint,
-		// A real OCCLUDER: the puffs go into a shadow mask (white = nothing blocked) and MULTIPLY the
-		// buffer, so the same coverage a leaves S * (1 - a) - a FRACTION of what the sky is contributing
-		// removed, with no colour of its own put back. Against the branch above that missing T * a floor
-		// is the WHOLE remaining difference: what is left under a cloud here is whatever the moon and the
-		// skyglow give, instead of an invented colour for shade.
-		//
-		// A lamp under an overcast punching through at full strength is the CALL SITE's doing, not this
-		// operator's. It holds because this runs before any local pool goes down - which is equally true
-		// of the tint branch - so it is not a reason to prefer this mode. Move either call below the
-		// pools and both would start dimming lamps.
-		occlude
-	};
-	// `ground_offset_x/y` is where the cloud layer's shadow lands relative to the cloud itself, in world
-	// px - the caller works it out from the sun's real position and the layer's altitude, because that is
-	// where the sky's geometry lives. Zero puts the shadow directly beneath its cloud, which is only ever
-	// correct at noon.
-	void draw_cloud_shadows(renderer& target, cloud_mode mode = cloud_mode::tint,
-	                        float ground_offset_x = 0.0f, float ground_offset_y = 0.0f);
-	// How high the cloud deck sits, in world px. Finite and deliberately so: the clouds are a layer a
-	// little way up, not a backdrop at infinity, so the light through a gap lands OFFSET from the gap and
-	// a shaft through it spreads as it comes down. Exposed because the shafts need the same number the
-	// shadows are projected with, and the two must not disagree.
-	[[nodiscard]] static double cloud_altitude_pixels();
-	// How strong a MOON shaft is against a noon sun shaft. Its own number on purpose: the obvious one to
-	// reach for is light_moon_shadow_opacity, but that says how DARK a moon shadow is, which is a
-	// different question from how much moonlight there is to scatter - borrowing it ran every night
-	// shaft at a third strength and culled most of them away entirely (user report).
-	[[nodiscard]] static double moon_shaft_share();
-	// SUN AND MOON SHAFTS through the breaks in the deck. Drawn ADDITIVELY over the composited world,
-	// because a shaft is scattering you SEE in the air rather than a light source: the bright patch on
-	// the ground is already the sun simply not being blocked, and making the beam an emitter as well
-	// would count the same light twice (design/plans/partial/lighting-rework.md 6).
-	//
-	// Takes the SAME ground offset the shadows are drawn with, so a shaft and the lit patch it lands on
-	// agree about where the sun is. `strength` is how much sky light there is at all (0 indoors, 0 with
-	// no sun or moon up) - a shaft is the sky's light and must vanish with it.
-	void draw_light_shafts(renderer& target, float ground_offset_x, float ground_offset_y, float strength);
-	// Ground ripples + splash specks ONLY, drawn at TILE LEVEL right after the ground tiles and
-	// BEFORE objects/entities: they lie on the bare ground, so the whole world draws over them.
-	// The falling STREAKS are no longer drawn here - each one is now depth-sorted into the object
-	// pass by its own impact tile (see falling_streak_* below), so a drop in front of a prop draws
-	// over it and one behind is occluded (user spec). The light layer shades both the same way.
-	void draw_ground_splashes(renderer& target);
+		return weather_anchor_levels[static_cast<std::size_t>(tier)];
+	}
 
-	// The falling streaks, exposed for the world's depth-sorted pass. The caller queues one entry per
-	// streak keyed by its impact tile (falling_streak_impact) alongside the objects/entities, sorts
-	// the lot by tile, then calls draw_falling_streak in that order - so streaks interleave with the
-	// world by depth instead of all painting under it. set_view_origin() must be current first, like
-	// every world-anchored weather draw.
-	[[nodiscard]] std::size_t falling_streak_count() const { return m_drops.size(); }
-	// The WORLD impact point of streak `index` - the tile it falls onto, which is its sort key.
-	[[nodiscard]] bool falling_streak_impact(std::size_t index, float& world_x, float& world_y) const;
-	// Draws streak `index` exactly as it looked before (same slant, length, alpha, off-view cull) -
-	// only WHEN it draws (its z-order) has changed, not how it looks.
-	void draw_falling_streak(renderer& target, std::size_t index) const;
-	// THE STRIKE EMITS NO LIGHT ANY MORE. Its wash into the light layer and the post-composite kicker
-	// over the lit world were deleted with the rest of the bespoke emitters
-	// (design/plans/partial/lighting-rework.md 1a) and come back as contributors to the one field. Everything
-	// else about a strike is untouched: it is still born where two clouds collide, still runs its
-	// bloom/dim/shrink life, and its rising edge still schedules the thunder (see current_flash_light).
+	// Answers "is this WORLD pixel over walkable ground?" - the screen owns the map, the weather only
+	// asks. Rain streaks, splashes, and lightning centers keep to walkable tiles (never rooftops).
+	using ground_probe = std::function<bool(float world_x, float world_y)>;
 
-	// How much the sky dims the scene's ambient light (0 = none): STORM HAZE ALONE now, not the cover.
-	// The cover's flat share went when the puffs became occluders and started delivering it where the
-	// clouds actually are - see the note on cloud_tuning in weather.cpp.
-	[[nodiscard]] double ambient_gloom() const;
-
-	// The running strike's live state: its world spot, its ellipse on the ground, and a strength
-	// riding the flash envelope (0 = no flash running). The AMBIENT DIRECTOR reads it - a rising edge
-	// schedules a positional thunderstrike whose delay is the distance from the listener - so this is
-	// audio and behaviour, not light. It also fed the caster projection pass while the strike was a
-	// shadow-casting light; that consumer is gone.
-	struct flash_light
+	// One row of tuning per weather type, interpolated between the anchor rows for in-between skies.
+	struct weather_tuning
 	{
-		double world_x = 0.0;
-		double world_y = 0.0;
-		double radius_x = 0.0;
-		double radius_y = 0.0;
-		double strength = 0.0;
-	};
-	[[nodiscard]] flash_light current_flash_light() const;
-
-	// THE STRIKE'S CHANNEL: the jagged line it comes down, in world px, cloud end first. Built ONCE when
-	// the strike is born - a bolt that re-rolled its own shape every frame would boil rather than hang in
-	// the air for its half-second.
-	//
-	// It is geometry only. The channel is not drawn here and throws no light of its own; the caller
-	// declares it as a path emitter and the field does both, which is why a strike needs no bespoke
-	// compositing of the kind design/plans/partial/lighting-rework.md 1a was written to delete.
-	[[nodiscard]] std::span<const world_point> strike_path() const { return m_strike_path; }
-
-	[[nodiscard]] double clouds01() const { return m_clouds01; }
-	[[nodiscard]] double weather01() const { return m_weather01; }
-
-private:
-	struct drop
-	{
-		float impact_x = 0.0f; // the WORLD point this drop will strike
-		float impact_y = 0.0f;
-		float height = 0.0f; // remaining fall, px; the streak draws up-wind of the impact by this
-		float speed_scale = 1.0f;
-	};
-	struct ripple
-	{
-		float x = 0.0f; // world px
-		float y = 0.0f;
-		float max_radius = 0.0f;
-		double age_seconds = 0.0;
-	};
-	struct speck
-	{
-		float x = 0.0f; // world px
-		float y = 0.0f;
-		float velocity_x = 0.0f;
-		float velocity_y = 0.0f;
-		double age_seconds = 0.0;
-	};
-	// One puff of a cloud cluster: a soft plateau blob offset from the cluster's center. The alpha
-	// SCALE is the puff's rolled variety; the live cloud level supplies the base darkness at draw,
-	// so a sliding level dims/deepens the same clouds instead of reseeding them.
-	struct cloud_puff
-	{
-		float offset_x = 0.0f;
-		float offset_y = 0.0f;
-		float radius = 0.0f;
-		float alpha_scale = 1.0f;
-	};
-	// One cloud of the PERSISTENT field: a cluster of puffs anchored in the wrapping pattern space,
-	// drifting with the wind forever. The full dense-sky set is seeded ONCE; each cloud carries the
-	// cover level at which it materializes, so a sliding level grows clouds up from nothing and
-	// dissolves them in place - never a relayout (the first cut reseeded positions on tier changes
-	// and the whole sky visibly jumped - user feedback).
-	struct cloud
-	{
-		float base_x = 0.0f; // pattern-space anchor (world px modulo the pattern period)
-		float base_y = 0.0f;
-		float drift_scale = 1.0f;
-		float extent = 0.0f;    // the widest reach of any puff from the center (collision + flash size)
-		float threshold = 0.0f; // the cloud level at which this cluster starts to materialize
-		std::vector<cloud_puff> puffs;
+		int drop_count = 0;
+		float fall_speed = 0.0f;    // px/s of remaining-fall consumed (the wind shear adds the sideways part)
+		float streak_length = 0.0f; // px of visible streak per drop
+		float ripple_radius = 0.0f; // full-grown ripple radius, px
+		int speck_count = 0;        // splash specks per impact
+		double gloom = 0.0;         // how much this weather alone dims the ambient
 	};
 
-	// One candidate shaft: a fixed spot on the drifting deck that MIGHT be a hole. Whether it actually
-	// shines is measured at draw time from the clouds themselves (see cloud_coverage_at), so a shaft
-	// puts itself out when a cluster slides over it and lights again when the cluster passes - which is
-	// what makes the rays sweep instead of blinking on the spot.
-	struct light_shaft
+	// Cloud cover per density anchor: clusters per pattern tile and a puff shadow's darkness. There is no flat
+	// dimming term: the puffs occlude where the clouds actually are (user).
+	struct cloud_tuning
 	{
-		float base_x = 0.0f; // pattern-space anchor, exactly like a cluster's
-		float base_y = 0.0f;
-		float width = 0.0f; // how wide the hole is, world px
-		float phase = 0.0f; // its own place in the breathing cycle, so shafts never pulse in unison
+		int cluster_count = 0; // per pattern tile (cloud_pattern_period squared of world)
+		float shadow_alpha = 0.0f;
 	};
 
-	void reseed_drop(drop& d, bool initial);
-	void seed_cloud_field(); // once, at construction: the dense sky's full set of clusters
-	// How much cloud sits over a point of the deck, 0 (open sky) to 1 (solid). Pattern space, with the
-	// drift already applied by the caller. This is what tells a shaft whether it has a hole to shine
-	// through. It reads the same puff data draw_cloud_shadows draws, but "same data" is not "same
-	// answer" - it re-derives the shape, the profile and the stacking rule in its own arithmetic, and
-	// has been wrong about two of the three. The implementation comment records what each term is
-	// matching; keep the two functions side by side when changing either.
-	[[nodiscard]] float cloud_coverage_at(double pattern_x, double pattern_y, double drift) const;
-	// How present a cloud is at the current level: 0 = not there, 1 = fully grown. Fades in a band
-	// above the cloud's threshold; scales its size and its shadow's depth together.
-	[[nodiscard]] float cloud_presence(const cloud& cluster) const;
-	void splash(float world_x, float world_y);
-	// Pins the strike where two clouds currently COLLIDE (nearest such spot to the view center;
-	// lightning is born in the collision - user spec), sized off the producing cloud.
-	void begin_strike();
-	// Rolls this strike's channel, once, from the spot begin_strike just pinned.
-	void build_strike_path();
-
-	// The strike's life at this instant: how wide it is (fraction of its full reach) and how bright
-	// (1 = peak). Three phases: BLOOM (radius races out at full brightness), DIM (the light dies
-	// down to a low residual while the shape holds), SHRINK (the dim patch pulls in quickly and is
-	// gone) - the user-specified lifecycle.
-	struct flash_state
+	class weather_system
 	{
-		bool active = false;
-		double radius_scale = 0.0;
-		double brightness = 0.0;
-	};
-	[[nodiscard]] flash_state flash_now() const;
+	public:
+		weather_system();
 
-	double m_clouds01 = 0.0;
-	double m_weather01 = 0.0;
-	// the interpolated tuning for the CURRENT m_weather01, recomputed only when the level changes
-	// (set_levels) instead of every update/splash/streak draw - identical value, computed once.
-	weather_tuning m_tuning{};
-	int m_view_width = 0;
-	int m_view_height = 0;
-	double m_view_left = 0.0; // the view's world-space top-left, refreshed every frame
-	double m_view_top = 0.0;
-	double m_day_strength = 1.0;  // 1 = full day (warm cloud shadows), 0 = night (blue ones)
-	double m_drift_seconds = 0.0; // accumulated cloud drift time
-	std::vector<drop> m_drops;
-	std::vector<ripple> m_ripples;
-	std::vector<speck> m_specks;
-	std::vector<cloud> m_cloud_blobs;
-	double m_lightning_countdown_seconds = 0.0; // time until the next strike (thunderstorm only)
-	double m_flash_age_seconds = -1.0;          // seconds into the current flash; < 0 = no flash
-	double m_flash_fade_seconds = 0.0;          // this strike's fade-out length (rolled per strike)
-	float m_flash_x = 0.0f;                     // the strike's WORLD spot and ground reach
-	float m_flash_y = 0.0f;
-	float m_flash_radius = 0.0f;
-	// WHERE THE LAST BOLT LANDED, kept so the next one can refuse to land on top of it (begin_strike's
-	// restrike exclusion). Its own pair rather than m_flash_x/y read back, for two reasons: the
-	// exclusion is tested while the new strike is still being CHOSEN, so it must not be reading a field
-	// the same function is on its way to overwrite, and it needs the flag below - without one, the first
-	// strike of a session would be excluded from wherever a zero-initialized m_flash_x/y happened to
-	// sit, which is a real spot on the map rather than "nowhere".
-	double m_last_strike_x = 0.0;
-	double m_last_strike_y = 0.0;
-	bool m_has_last_strike = false;
-	std::unique_ptr<texture> m_ripple_ring; // lazily built ring sprite (see make_ring)
-	// soft blob: the cloud puffs. NOT a plateau - see make_cloud_puff for why a flat disc reads as a disc
-	std::unique_ptr<texture> m_cloud_puff;
-	std::vector<world_point> m_strike_path; // this strike's channel, rebuilt per strike
-	std::vector<light_shaft> m_shafts;
-	std::unique_ptr<texture> m_shaft_glow;
-	hb::shared::util::rng m_rng;
-};
+		// --- steering ---
+		// The continuous sky levels (0..1 each); the tunings interpolate between the tier anchors.
+		void set_levels(double clouds01, double weather01);
+		// Tier convenience (capture hooks): jumps straight to the named anchors.
+		void set(cloud_density clouds, weather_type weather)
+		{
+			set_levels(level_of(clouds), level_of(weather));
+		}
+		// The view SIZE the effects must fill (drop/cloud pool sizing; reseeds on change).
+		void set_view(int view_width, int view_height);
+		// The view's world-space top-left this frame; set before updating AND before drawing.
+		void set_view_origin(double world_left, double world_top);
+		// The day-night blend (1 = full day) for the subtle warm-by-day, blue-by-night shade tints (user spec).
+		void set_day_strength(double day_strength);
+		void update(double step_seconds, const ground_probe& walkable);
+
+		// --- clouds and shafts ---
+		// How a cloud is applied to the light buffer; the geometry is identical either way.
+		enum class cloud_mode
+		{
+			// The original operator: alpha-blend a coloured shade, S * (1 - a) + T * a - occludes AND recolours.
+			tint,
+			// A real OCCLUDER: a multiplied shadow mask, S * (1 - a), with no colour of its own put back.
+			occlude
+		};
+		// Cloud shadows into the light layer. `ground_offset_x/y` is where the shadow lands against its cloud,
+		// worked out by the caller from the sun and the deck altitude (zero is right only at noon).
+		void draw_cloud_shadows(renderer& target, cloud_mode mode = cloud_mode::tint,
+		                        float ground_offset_x = 0.0f, float ground_offset_y = 0.0f);
+		// How high the deck sits, world px: FINITE, so a shadow offsets with the sun and a shaft spreads.
+		[[nodiscard]] static double cloud_altitude_pixels();
+		// A MOON shaft's strength against a noon sun shaft - its own number, not the moon's shadow opacity.
+		[[nodiscard]] static double moon_shaft_share();
+		// SUN AND MOON SHAFTS through breaks in the deck, drawn ADDITIVELY over the composited world (scattering
+		// seen in the air, not an emitter). Same ground offset as the shadows; `strength` is the sky's light.
+		void draw_light_shafts(renderer& target, float ground_offset_x, float ground_offset_y, float strength);
+
+		// --- rain ---
+		// Ground ripples + splash specks at TILE LEVEL, after the ground and before objects/entities.
+		void draw_ground_splashes(renderer& target);
+		// The falling streaks, depth-sorted into the world pass by their impact tile (user spec): the caller
+		// queues one per streak keyed by falling_streak_impact, sorts, then calls draw_falling_streak.
+		[[nodiscard]] std::size_t falling_streak_count() const { return m_drops.size(); }
+		// The WORLD impact point of streak `index` - the tile it falls onto, which is its sort key.
+		[[nodiscard]] bool falling_streak_impact(std::size_t index, float& world_x, float& world_y) const;
+		// Draws streak `index` - only its z-order changed, not how it looks.
+		void draw_falling_streak(renderer& target, std::size_t index) const;
+
+		// --- read-outs ---
+		// How much the sky dims the ambient: STORM HAZE alone, not the cover (the puffs deliver that).
+		[[nodiscard]] double ambient_gloom() const;
+
+		// The running strike's live state (0 strength = none). The strike emits no light any more
+		// (lighting-rework.md 1a); the ambient director reads its rising edge to schedule the thunder.
+		struct flash_light
+		{
+			double world_x = 0.0;
+			double world_y = 0.0;
+			double radius_x = 0.0;
+			double radius_y = 0.0;
+			double strength = 0.0;
+		};
+		[[nodiscard]] flash_light current_flash_light() const;
+
+		// THE STRIKE'S CHANNEL in world px, cloud end first, built ONCE per strike so it hangs rather than boils.
+		// Geometry only: the caller declares it as a path emitter.
+		[[nodiscard]] std::span<const world_point> strike_path() const { return m_strike_path; }
+
+		[[nodiscard]] double clouds01() const { return m_clouds01; }
+		[[nodiscard]] double weather01() const { return m_weather01; }
+
+	private:
+		struct drop
+		{
+			float impact_x = 0.0f; // the WORLD point this drop will strike
+			float impact_y = 0.0f;
+			float height = 0.0f; // remaining fall, px; the streak draws up-wind of the impact by this
+			float speed_scale = 1.0f;
+		};
+		struct ripple
+		{
+			float x = 0.0f; // world px
+			float y = 0.0f;
+			float max_radius = 0.0f;
+			double age_seconds = 0.0;
+		};
+		struct speck
+		{
+			float x = 0.0f; // world px
+			float y = 0.0f;
+			float velocity_x = 0.0f;
+			float velocity_y = 0.0f;
+			double age_seconds = 0.0;
+		};
+		// One puff of a cluster: offset from the cluster's centre; the live cloud level supplies the base
+		// darkness at draw, so a sliding level deepens the same clouds instead of reseeding them.
+		struct cloud_puff
+		{
+			float offset_x = 0.0f;
+			float offset_y = 0.0f;
+			float radius = 0.0f;
+			float alpha_scale = 1.0f;
+		};
+		// One cloud of the PERSISTENT field, seeded once and drifting forever; it materializes past its own
+		// cover threshold, so a sliding level grows and dissolves clouds in place (a relayout jumped the sky).
+		struct cloud
+		{
+			float base_x = 0.0f; // pattern-space anchor (world px modulo the pattern period)
+			float base_y = 0.0f;
+			float drift_scale = 1.0f;
+			float extent = 0.0f;    // the widest reach of any puff from the center (collision + flash size)
+			float threshold = 0.0f; // the cloud level at which this cluster starts to materialize
+			std::vector<cloud_puff> puffs;
+		};
+		// A candidate shaft: a fixed spot on the drifting deck, lit only while the clouds measure a hole over it.
+		struct light_shaft
+		{
+			float base_x = 0.0f; // pattern-space anchor, exactly like a cluster's
+			float base_y = 0.0f;
+			float width = 0.0f; // how wide the hole is, world px
+			float phase = 0.0f; // its own place in the breathing cycle, so shafts never pulse in unison
+		};
+		// A colliding pair's midpoint a strike may land on.
+		struct strike_candidate
+		{
+			double x = 0.0;
+			double y = 0.0;
+			double extent = 0.0;
+		};
+		// The strike's life at this instant: its reach (fraction of full) and brightness (1 = peak), through
+		// BLOOM, DIM and SHRINK - the user-specified lifecycle.
+		struct flash_state
+		{
+			bool active = false;
+			double radius_scale = 0.0;
+			double brightness = 0.0;
+		};
+
+		// The anchor tuning rows, indexed by weather_type and cloud_density.
+		static constexpr std::array<weather_tuning, weather_type_count> weather_tunings{{
+			{0, 0.0f, 0.0f, 0.0f, 0, 0.0},        // none
+			{70, 340.0f, 6.0f, 8.0f, 1, 0.05},    // drizzle
+			{170, 480.0f, 10.0f, 12.0f, 2, 0.10}, // rainy
+			{300, 620.0f, 14.0f, 16.0f, 3, 0.17}, // heavy_rain
+			{380, 700.0f, 16.0f, 20.0f, 4, 0.24}, // thunderstorm
+		}};
+		static constexpr std::array<cloud_tuning, cloud_density_count> cloud_tunings{{
+			{0, 0.0f},   // clear
+			{12, 46.0f}, // light
+			{26, 60.0f}, // cloudy
+			{46, 74.0f}, // dense
+		}};
+
+		static constexpr double half = 0.5;
+		static constexpr float half_f = 0.5f;
+		static constexpr float channel_max_f = 255.0f;
+		static constexpr std::uint64_t weather_seed = 0x7261696eull; // fixed ("rain") -> reproducible captures
+
+		// The wind: drops and clouds travel down-LEFT, so the rain enters from the top and the right.
+		static constexpr float wind_shear = 0.35f;              // sideways px per px of fall
+		static constexpr float drop_speed_jitter = 0.25f;       // per-drop +/- fraction of the base speed
+		static constexpr float rain_spawn_margin = 0.15f;       // impact points spawn this far past the view's edges
+		static constexpr double rain_right_bias_exponent = 0.8; // < 1 skews spawn x toward the windward edge
+		static constexpr double drop_height_min_fraction = 0.5; // a respawned drop's fall, in view heights
+		static constexpr double drop_height_max_fraction = 1.3;
+		static constexpr double initial_fill_min_fraction = 0.05; // an initial fill staggers its arrivals
+
+		// The splashes.
+		static constexpr color rain_streak_color{188, 205, 224, 132}; // pale blue-gray, translucent
+		static constexpr color ripple_color{205, 220, 236, 0};        // alpha set per ripple as it fades
+		static constexpr color speck_color{212, 226, 240, 0};
+		static constexpr int ripple_texture_size = 64;
+		static constexpr double ripple_lifetime_seconds = 0.45;
+		static constexpr float ripple_squash = 0.45f; // ground ellipse: height = width * squash (the oblique view)
+		static constexpr double ripple_size_min = 0.7; // no two ripples alike
+		static constexpr double ripple_size_max = 1.15;
+		static constexpr double ripple_start_scale = 0.25; // a ripple grows from this share as it fades
+		static constexpr double ripple_peak_alpha = 150.0;
+		static constexpr double speck_lifetime_seconds = 0.28;
+		static constexpr float speck_gravity = 640.0f; // px/s^2 pulling the splash specks back down
+		static constexpr float speck_launch_speed = 90.0f;
+		static constexpr double speck_forward_share = 0.5; // specks kick back into the wind less than with it
+		static constexpr double speck_min_up_share = 0.4;
+		static constexpr int speck_size_pixels = 1;
+		static constexpr double speck_peak_alpha = 200.0;
+		// A streak is a dotted slant: one dot every step px of its length.
+		static constexpr int streak_step_pixels = 2;
+		static constexpr int streak_dot_width = 1;
+		static constexpr int streak_dot_height = 2;
+
+		// Clouds: clusters of overlapping puffs with a READABLE EDGE (one big blob only re-tinted the scene -
+		// user feedback), in a wrapping world pattern drifting with the wind.
+		static constexpr float cloud_pattern_period = 4096.0f; // world px; the cloud field tiles at this period
+		static constexpr int cloud_puffs_min = 6;
+		static constexpr int cloud_puffs_max = 11;
+		static constexpr float cloud_puff_radius_min = 90.0f;
+		static constexpr float cloud_puff_radius_max = 210.0f;
+		static constexpr float cloud_spread_x = 340.0f; // how far puffs scatter from the cluster center
+		static constexpr float cloud_spread_y = 170.0f; // flatter than wide, like real cumulus
+		static constexpr float cloud_squash = 0.62f;    // puff ellipse: shallower than the ground ripples
+		static constexpr float cloud_drift_speed = 14.0f; // px/s along the wind
+		static constexpr double cloud_drift_scale_min = 0.7;
+		static constexpr double cloud_drift_scale_max = 1.3;
+		static constexpr double puff_alpha_scale_min = 0.75;
+		static constexpr int cloud_puff_texture_size = 256;
+		// The widest a cluster can reach past its centre - pattern instances beyond it cannot touch the view.
+		static constexpr float cluster_max_extent = cloud_spread_x + cloud_puff_radius_max;
+		// A cluster fades in and grows over this band of the level past its threshold, born this big.
+		static constexpr float cloud_fade_band = 0.06f;
+		static constexpr float cloud_min_scale = 0.55f;
+		// The shade tints carry a LITTLE colour for depth (user spec, subtle); the occluder carries none.
+		static constexpr color cloud_shadow_day{64, 58, 32, 0};
+		static constexpr color cloud_shadow_night{34, 42, 66, 0};
+		static constexpr color occluder_tint{0, 0, 0, 0};
+		// ~44 tiles up, in world px so this file needs no game constants.
+		static constexpr double cloud_deck_altitude_pixels = 1408.0;
+
+		// Light shafts: generous candidates, since most are shut at any moment.
+		static constexpr int shaft_count = 26;
+		static constexpr int shaft_texture_size = 128;
+		static constexpr float shaft_width_min = 70.0f;  // how wide the hole is, world px
+		static constexpr float shaft_width_max = 165.0f;
+		static constexpr float shaft_screen_length = 520.0f; // longer than the view, so it enters from off the top
+		static constexpr float shaft_ground_flare = 1.45f;   // how much wider it is where it lands
+		static constexpr float shaft_peak_alpha = 46.0f;     // an atmosphere, not a spotlight
+		static constexpr float shaft_min_openness = 0.12f;   // below this the hole is not worth a draw call
+		static constexpr float shaft_min_run = 1.0f;         // a shorter run has no direction to fall along
+		static constexpr float shaft_min_alpha = 1.0f;       // below one 8-bit step
+		static constexpr double shaft_cover_floor = 0.10;    // no cloud, no holes, no shafts
+		static constexpr double shaft_cover_full = 0.42;     // by here the sky has enough structure for full rays
+		static constexpr double shaft_breath_speed = 0.55;
+		static constexpr double shaft_breath_depth = 0.18;
+		// ADDITIVE tints, so the colour lives in the channel RATIO: the night blue is deliberately saturated.
+		static constexpr color shaft_day{255, 226, 158, 0};
+		static constexpr color shaft_night{58, 108, 235, 0};
+		static constexpr double moon_shaft_strength = 0.70; // against a noon sun; see moon_shaft_share
+
+		// Lightning belongs to the thunderstorm band, born where two clouds COLLIDE and spanning double the
+		// producing cloud (user spec); its whole life stays near half a second (user: never past 1 s).
+		static constexpr double lightning_active_level = 0.85;
+		static constexpr double lightning_first_delay_seconds = 4.0;
+		static constexpr double lightning_min_gap_seconds = 6.0;
+		static constexpr double lightning_max_gap_seconds = 16.0;
+		static constexpr double lightning_bloom_seconds = 0.08;   // radius 0 -> full (eased out, fast)
+		static constexpr double lightning_dim_min_seconds = 0.25; // brightness peak -> residual (rolled per strike)
+		static constexpr double lightning_dim_max_seconds = 0.40;
+		static constexpr double lightning_shrink_seconds = 0.18;      // the dim patch pulls in and is gone
+		static constexpr double lightning_residual_brightness = 0.18; // the lingering glow before the shrink
+		static constexpr double lightning_flash_cloud_scale = 2.0;    // flash radius = this x the producing cloud
+		static constexpr double lightning_collision_fraction = 0.75;  // how deeply clouds must overlap to "collide"
+		static constexpr float collision_presence_floor = 0.5f;       // only half-materialized clouds collide
+		static constexpr double flash_idle = -1.0;                    // m_flash_age_seconds with no flash running
+		// The strike lands in a RING around the view centre (the player), never on them, and away from the last
+		// bolt (user 2026-09-08). Fractions of the view's half-diagonal, so they track the zoom.
+		static constexpr double lightning_near_exclusion_fraction = 0.35;     // 140 px at zoom 1
+		static constexpr double lightning_far_reach_fraction = 1.25;          // 500 px: far enough out to still be seen
+		static constexpr double lightning_restrike_exclusion_fraction = 0.30; // 120 px at zoom 1
+		// Bounded re-rolls of the no-collision scatter before the last roll is taken anyway.
+		static constexpr int lightning_scatter_attempts = 4;
+		static constexpr double lightning_scatter_full_turn = two_pi; // the scatter's bearing range
+		// The strike's peak on the 0..1 lighting scale - the envelope the thunder watches.
+		static constexpr double lightning_peak_strength = 0.85;
+		// The channel reaches the deck, so mostly its last stretch is on screen.
+		static constexpr double strike_channel_height = 900.0; // world px above the ground it lands on
+		static constexpr double strike_lean_max = 260.0;       // how far off vertical the top can sit
+		static constexpr int strike_subdivisions = 5;          // 2 points -> 33
+		static constexpr double strike_jitter_pixels = 86.0;   // the first break's sideways throw
+		static constexpr double strike_jitter_falloff = 0.55;  // and how much smaller each pass gets
+
+		// The tuning curves.
+		[[nodiscard]] static double lerp(double from, double to, double amount);
+		// One channel, and a colour, blended along the day curve (shared by the cloud shades and the shafts).
+		[[nodiscard]] static std::uint8_t blend_day_night(std::uint8_t day_channel, std::uint8_t night_channel,
+		                                                  double day_strength);
+		[[nodiscard]] static color blend_day_night(const color& day, const color& night, double day_strength);
+		[[nodiscard]] static weather_tuning weather_tuning_at(double level01);
+		[[nodiscard]] static cloud_tuning cloud_tuning_at(double level01);
+		// The cover level holding `count` clouds - the inverse cluster-count curve (cluster i's threshold).
+		[[nodiscard]] static double level_for_cloud_count(double count);
+
+		// Pattern space.
+		// The shortest separation on the pattern torus, folded into [-half_period, +half_period].
+		[[nodiscard]] static double wrap_delta(double delta);
+		// A drifted coordinate wrapped into [0, period).
+		[[nodiscard]] static double wrap_pattern(double raw);
+
+		// The rain.
+		void reseed_drop(drop& d, bool initial);
+		void splash(float world_x, float world_y);
+
+		// The clouds.
+		void seed_cloud_field(); // once, at construction: the dense sky's full set of clusters
+		// How much cloud sits over a deck point, 0..1 - the shafts' hole test. Re-derives the drawn puff term for
+		// term; keep it beside draw_cloud_shadows when changing either.
+		[[nodiscard]] float cloud_coverage_at(double pattern_x, double pattern_y, double drift) const;
+		// How present a cloud is at the current level (0..1), scaling its size and shadow together.
+		[[nodiscard]] float cloud_presence(const cloud& cluster) const;
+
+		// The lightning.
+		// Pins a strike on a random qualifying cloud collision in the ring (or a ring scatter without one).
+		void begin_strike();
+		// Rolls this strike's channel, once, from the spot begin_strike just pinned.
+		void build_strike_path();
+		[[nodiscard]] flash_state flash_now() const;
+
+		// The sky levels and their cached tuning (recomputed only when the level changes).
+		double m_clouds01 = 0.0;
+		double m_weather01 = 0.0;
+		weather_tuning m_tuning{};
+
+		// The view.
+		int m_view_width = 0;
+		int m_view_height = 0;
+		double m_view_left = 0.0; // the view's world-space top-left, refreshed every frame
+		double m_view_top = 0.0;
+		double m_day_strength = 1.0;  // 1 = full day (warm cloud shadows), 0 = night (blue ones)
+		double m_drift_seconds = 0.0; // accumulated cloud drift time
+
+		// The rain and the clouds.
+		std::vector<drop> m_drops;
+		std::vector<ripple> m_ripples;
+		std::vector<speck> m_specks;
+		std::vector<cloud> m_cloud_blobs;
+		std::vector<light_shaft> m_shafts;
+
+		// The lightning.
+		double m_lightning_countdown_seconds = 0.0; // time until the next strike (thunderstorm only)
+		double m_flash_age_seconds = flash_idle;    // seconds into the current flash; < 0 = no flash
+		double m_flash_fade_seconds = 0.0;          // this strike's fade-out length (rolled per strike)
+		float m_flash_x = 0.0f;                     // the strike's WORLD spot and ground reach
+		float m_flash_y = 0.0f;
+		float m_flash_radius = 0.0f;
+		// Where the last bolt landed, so the next can refuse it; its own pair because the choice is made
+		// before m_flash_x/y is overwritten, and the flag keeps the first strike from avoiding (0, 0).
+		double m_last_strike_x = 0.0;
+		double m_last_strike_y = 0.0;
+		bool m_has_last_strike = false;
+		std::vector<world_point> m_strike_path; // this strike's channel, rebuilt per strike
+
+		// The lazily built textures.
+		std::unique_ptr<texture> m_ripple_ring; // see make_ring
+		std::unique_ptr<texture> m_cloud_puff;  // a soft blob, not a plateau (see make_cloud_puff)
+		std::unique_ptr<texture> m_shaft_glow;
+
+		hb::shared::util::rng m_rng;
+	};
 
 } // namespace hb::client

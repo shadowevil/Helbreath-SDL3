@@ -1,0 +1,25 @@
+{
+  "id": "HB-0147",
+  "summary": "Warn on unknown keys in the combat config",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "server",
+    "bug"
+  ],
+  "author": "server",
+  "created": "2026-09-08T00:00:00Z",
+  "updated": "2026-09-30T04:48:57Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/server/combat_config.cpp:40"
+    ],
+    "tickets": [
+      "HB-0148"
+    ]
+  },
+  "body": "From `cleanup_backlog.md` 10, held back (2026-09-08). Wave 1 found a THIRD dead config key (`combat.hand_damage`,\nwhere the parser reads `combat.hand.base_damage.{min,max}`) after `attack_cooldown_ms` and the hunger mismatch. The\nparser already warns on an unknown stat term; the same treatment for an unknown `combat` key would catch this\nclass **at boot from any config**, not just a fresh one.\n\n### Current code\n`combat_config.cpp:40` warns only on an unknown stat term.\n"
+}

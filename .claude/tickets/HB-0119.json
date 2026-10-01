@@ -1,0 +1,23 @@
+{
+  "id": "HB-0119",
+  "summary": "hb_batch returns only a saved: path for a screenshot step",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "bridge",
+    "tooling"
+  ],
+  "author": "test",
+  "created": "2026-09-29T00:00:00Z",
+  "updated": "2026-09-30T04:48:57Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/tools/agent_mcp/agent_mcp.py:1589-1633"
+    ],
+    "tickets": []
+  },
+  "body": "From `cleanup_backlog.md` 5g (2026-09-29). `hb_batch` returns only a `saved:` path, never the screenshot inline - one\nextra call per look.\n\n### Current code\n`execute_steps` (`src/tools/agent_mcp/agent_mcp.py:1589-1633`) keeps only the first text block per step, so a\nscreenshot step yields only its path. Standalone `hb_screenshot` does return the image inline (`:2242-2275`).\n"
+}

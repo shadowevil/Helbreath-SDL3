@@ -3,13 +3,14 @@
 # Client and server are 100% separate: each run dir receives ONLY its own side's assets plus
 # its OWN copy of the shared maps (the .map tile files). Server-owned data (db migrations) and
 # pipeline/analysis data (the *.mapobj.json/*.maptele.json sidecars and the registries, which
-# live under reference/analysis/map_data and are NOT under stage/) never reach a deploy, and the
+# live under working/reference/analysis/map_data and are NOT under stage/) never reach a deploy, and the
 # client never receives the server's db. This is the single source of truth for "what a run
 # folder contains", used by the MSBuild deploy targets and by the test/verify scripts.
 #
 #   deploy_assets.ps1 -Side client -Dest <dir>   # fonts, sprites, music, sounds, data/
 #                                                 #   + a maps/ copy (.map only)
 #   deploy_assets.ps1 -Side server -Dest <dir>   # db/ migrations + a maps/ copy (.map only)
+#                                                 #   + the MySQL client runtime DLLs
 #
 # Incremental (robocopy skips unchanged) and self-healing: the maps copy is mirrored, so any
 # stale sidecar that previously leaked into <dest>/maps is purged, and a client deploy removes
@@ -24,6 +25,8 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 $stage = Join-Path $repoRoot 'stage'
 $sharedMaps = Join-Path $stage 'shared\maps'
+# server-only runtime DLLs: the MySQL client and the OpenSSL 3 pair it loads
+$serverRuntimeDlls = @('libmysql.dll', 'libssl-3-x64.dll', 'libcrypto-3-x64.dll')
 
 New-Item -ItemType Directory -Force $Dest | Out-Null
 $destFull = (Resolve-Path $Dest).Path
@@ -67,11 +70,27 @@ if ($Side -eq 'client')
 	}
 	Get-ChildItem (Join-Path $destFull 'data') -File -Filter '*.json' -ErrorAction SilentlyContinue |
 		Remove-Item -Force -ErrorAction SilentlyContinue
+	# the server's MySQL runtime never ships with the client
+	foreach ($dll in $serverRuntimeDlls)
+	{
+		$path = Join-Path $destFull $dll
+		if (Test-Path $path) { Remove-Item $path -Force }
+	}
 }
 else
 {
 	# Server-owned db migrations (player/world/...). Mirrored so dropped migrations are purged.
 	Robo (Join-Path $stage 'server\db') (Join-Path $destFull 'db') @('/MIR')
+	# The MySQL client runtime (external/mysql/mysql.props says why it is not copied by the build).
+	Robo (Join-Path $repoRoot 'external\mysql\lib\x64') $destFull $serverRuntimeDlls
+	# robocopy skips a missing source file silently; a server without these fails before it can log why
+	foreach ($dll in $serverRuntimeDlls)
+	{
+		if (-not (Test-Path (Join-Path $destFull $dll)))
+		{
+			throw "server runtime DLL missing after deploy: $dll (expected in external\mysql\lib\x64)"
+		}
+	}
 }
 
 # Both sides get their OWN copy of the shared maps - .map ONLY. Two guarantees:

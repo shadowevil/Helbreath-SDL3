@@ -1,0 +1,24 @@
+{
+  "id": "HB-0245",
+  "summary": "Writer's 100-statement cap leaves multi-row writes uncached (facade caches only full 500-row statements)",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [
+    "performance",
+    "database",
+    "server"
+  ],
+  "author": "server",
+  "created": "2026-10-01T02:03:34Z",
+  "updated": "2026-10-01T02:03:34Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0223"
+    ]
+  },
+  "body": "Found by the server agent in wave 5b-2 (HB-0223).\n\nThe persistence writer caps a transaction at 100 statements, so every multi-row write it sends is 100 rows. The facade (`bulk_rows_per_statement = 500` in `src/shared/db/database.h`) only gets a cached statement for full 500-row statements, so each 100-row statement is prepared and closed per call (5 wire commands a batch: BEGIN, PREPARE, EXECUTE, CLOSE, COMMIT).\n\nMeasured in Debug on a verify copy, 4,684 to 4,688 `spawned_creatures` rows:\n\n| Cap | Boot population | World save |\n|---|---|---|\n| 100 (shipped) | 343 to 592 ms | 277 to 367 ms |\n| 500 (Debug override) | 218 ms | 168 ms |\n\nRelease at cap 500 is not measured.\n\nTwo ways out:\n\n1. Raise the writer's cap. That is the user's 2026-09-29 loss-window decision, so it is the user's call.\n2. sql lets the facade's rows-per-statement match the writer's batch, so the 100-row statement is cached.\n\nSchemata SCH-0021 (a default that makes full statements cacheable) may remove the need for either.\n"
+}

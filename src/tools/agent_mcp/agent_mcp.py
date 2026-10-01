@@ -235,7 +235,15 @@ class bridge_client:
 		wait_for passes its own, longer, one. Raises RuntimeError on transport failure or timeout so
 		callers can surface a friendly message rather than an unhandled socket error.
 		"""
-		deadline = BRIDGE_TIMEOUT_SECONDS if timeout is None else timeout
+		return self.submit(cmd, args).wait(timeout)
+
+	def submit(self, cmd, args=None):
+		"""Send one command WITHOUT waiting and return a pending_reply to collect it later.
+
+		The line is on the socket when this returns, so a wait_for submitted here and an action sent
+		after it reach the client in that order - the "register the wait, then act" pattern that a
+		blocking request cannot express (hb_driver uses it). Raises RuntimeError on transport failure.
+		"""
 		event = threading.Event()
 		slot = [event, None]
 		message_id = None
@@ -254,19 +262,36 @@ class bridge_client:
 					self._slots.pop(message_id, None)
 			self._drop(str(error))
 			raise RuntimeError("bridge transport error: {}".format(error))
+		return pending_reply(self, cmd, message_id, slot)
 
-		if not event.wait(deadline):
-			with self._slots_lock:
-				self._slots.pop(message_id, None)
-			raise RuntimeError("bridge did not answer '{}' within {:g}s".format(cmd, deadline))
-		reply = slot[1]
-		if reply is None:
-			raise RuntimeError("bridge reply was lost")
-		return reply
+	def _abandon(self, message_id):
+		with self._slots_lock:
+			self._slots.pop(message_id, None)
 
 	def shutdown(self):
 		"""Close the socket for good (a client being forgotten). Safe to call twice."""
 		self._drop("client forgotten")
+
+
+class pending_reply:
+	"""A command already on the wire whose reply has not been collected yet (bridge_client.submit)."""
+
+	def __init__(self, bridge, cmd, message_id, slot):
+		self._bridge = bridge
+		self._cmd = cmd
+		self._message_id = message_id
+		self._slot = slot
+
+	def wait(self, timeout=None):
+		"""The reply dict. Same deadline and errors as bridge_client.request."""
+		deadline = BRIDGE_TIMEOUT_SECONDS if timeout is None else timeout
+		if not self._slot[0].wait(deadline):
+			self._bridge._abandon(self._message_id)
+			raise RuntimeError("bridge did not answer '{}' within {:g}s".format(self._cmd, deadline))
+		reply = self._slot[1]
+		if reply is None:
+			raise RuntimeError("bridge reply was lost")
+		return reply
 
 
 # --- stdout: one writer, one lock --------------------------------------------------------------
@@ -308,6 +333,10 @@ class journal_pump:
 
 	One pump per client: each client has its own ring buffer and its own read cursor, so a shared
 	pump would have had to interleave two cursors and would have got both wrong.
+
+	The cursor is the pump's ALONE. It is the only consumer of the client's journal_drain; every
+	other read (hb_journal_drain, hb_wait_for) is a non-consuming query that neither reads nor moves
+	it, so nothing has to be folded back in.
 	"""
 
 	def __init__(self, bridge, handle):
@@ -410,29 +439,6 @@ class journal_pump:
 				"exclude": self._exclude.pattern if self._exclude else None,
 				"events": list(self._recent),
 			}
-
-	def last_cursor(self):
-		"""The newest cursor this client has read to, or None if nothing has been read yet.
-
-		An omitted 'since' used to replay the WHOLE ring - a ~10k-token foot-gun that bit a
-		verification pass twice. Defaulting to this makes the common call continue where the
-		caller left off; 'since: 0' still means "from the oldest retained event".
-		"""
-		with self._lock:
-			return self._cursor
-
-	def note_external_drain(self, result):
-		"""Fold a manual hb_journal_drain into the pump's cursor.
-
-		Without this the pump and an explicit drain fight over the same cursor and each sees half
-		the events. The client's cursor is authoritative, so whoever read last wins.
-		"""
-		cursor = result.get("cursor")
-		if cursor is None:
-			return
-		with self._lock:
-			if self._cursor is None or cursor > self._cursor:
-				self._cursor = cursor
 
 	# --- the loop ---
 
@@ -778,8 +784,8 @@ TOOLS = [
 		               "steps instead of hb_wait so the sequence advances the moment the game is ready rather than "
 		               "after a padded guess. Example - the whole login, one call: click the account field, hb_set_text "
 		               "the name, click password, hb_set_text the password, hb_key enter, hb_wait_for "
-		               "{state:screen,equals:character_select_screen}, click the slot, click Start, hb_wait_for "
-		               "{state:screen,equals:in_game_screen}. Cannot nest, and cannot carry the streaming or "
+		               "{conditions:[{state:screen,equals:character_select_screen}],timeout_ms:10000}, click the "
+		               "slot, click Start, hb_wait_for {conditions:[{state:screen,equals:in_game_screen}],timeout_ms:10000}. Cannot nest, and cannot carry the streaming or "
 		               "subscription tools (those are session state, not actions). MULTI-CLIENT: a batch runs "
 		               "against ONE client - the batch's own 'client', else the default - and a step may name a "
 		               "different 'client' to interleave several. Steps still run STRICTLY IN ORDER, one at a "
@@ -1121,50 +1127,59 @@ TOOLS = [
 				"timeout_ms": {"type": "integer",
 				               "description": "how long to wait before giving up (max {})".format(WAIT_FOR_MAX_MS)},
 				"since": {"type": "integer",
-				          "description": "journal cursor to report events from; omit for the current position"},
+				          "description": "seq to start the reply's trail from (e.g. a newest_seq from "
+				                         "hb_journal_drain, plus one); omit to start at the wait itself"},
 			},
 			"required": ["conditions", "timeout_ms"],
 		},
 	},
 	{
 		"name": "hb_journal_drain",
-		"description": "Read every game event recorded since your last drain - state deltas (movement, stats, stance, "
-		               "map, entities), audio and visual events (sound triggers, damage numbers, effects), world-socket "
-		               "packets by type, UI events (screen changes, dialogs, button activations), and the diagnostic "
-		               "channels client.warnings / client.errors / net.errors (which carry sound refusals, every log "
-		               "warning or error, and connection failures). Note net.warnings is declared but silent; chat.message "
-		               "is LIVE (chat_send, chat_line, say_message, say_dropped, say_anchor, picker_open/filter/insert/close, "
-		               "chat_resize). Packet events cover the WORLD socket "
-		               "only, so login and character-select traffic does not appear. Each event "
-		               "carries seq, t_ms and frame, so you can read real intervals between them. Pass the cursor from "
-		               "the previous reply as 'since' to continue; omit it to start from the oldest retained event. "
-		               "ALWAYS check 'dropped' in the reply - a non-zero count means events were evicted from the "
-		               "client's ring buffer before you read them, so the trail is incomplete. A run of CONSECUTIVE "
-		               "events with identical channel, type and data collapses into ONE row carrying 'count' (how "
-		               "many it stands for), 'seq_last' and 't_ms_last' (the run's end); a run of one carries none "
-		               "of those and looks exactly as it always did. Use 'count' - it cannot be derived, because a "
-		               "filtered drain coalesces the filtered sequence and a run's seqs are not contiguous. 'max' "
-		               "counts RAW events, not rows, so paging and the cursor are unaffected. Note a filtered drain "
-		               "also CONSUMES the cursor for the channels it excluded, so you cannot come back for a "
-		               "different channel over the same window.",
+		"description": "Read the client's event log like an event viewer: NEWEST event at the top. With no window "
+		               "it is the LIVE view - the newest 'max' events as of now. Give a window to look at "
+		               "history instead - 'from_ms' / 'to_ms' (journal ms, the t_ms every event carries; the "
+		               "reply's header states now t=...) and/or 'after_seq' / 'before_seq' - and omit it again "
+		               "to return to live. Reading consumes NOTHING: any number of reads, filtered any way, "
+		               "never hide an event from the next one, so there is no cursor to carry. To see what an "
+		               "action produced, note the header's newest_seq first and read with after_seq set to "
+		               "it. To page older, pass the reply's older_before_seq as before_seq. Events cover state "
+		               "deltas (movement, stats, stance, map, entities), audio and visual events (sound "
+		               "triggers, damage numbers, effects), world-socket packets by type, UI events (screens, "
+		               "dialogs, buttons), chat.message (chat_send, chat_line, say_message, say_dropped, "
+		               "say_anchor, picker_open/filter/insert/close, chat_resize) and the diagnostic channels "
+		               "client.warnings / client.errors / net.errors (net.warnings is declared but silent). "
+		               "Packet events cover the WORLD socket only, so login and character-select traffic does "
+		               "not appear. A run of CONSECUTIVE events with identical channel, type and data collapses "
+		               "into ONE row carrying 'count', 'seq_last' and 't_ms_last' (seq is the run's oldest "
+		               "event); use 'count' - under a filter a run's seqs are not contiguous. 'max' counts RAW "
+		               "events, not rows. If the window starts before the oldest retained event the header "
+		               "says so: the ring evicts its oldest events, so very old history can be gone.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
-				"since": {"type": "integer",
-				          "description": "cursor from a previous drain. OMIT to continue from your last "
-				                         "drain (the usual call); pass 0 to replay the whole retained ring."},
-				"types": {"type": "array", "items": {"type": "string"},
-				          "description": "only these event types, e.g. ['attack_event','entity_hp'] to cut "
-				                         "entity_moved noise out of state.entity. Omit for all."},
-				"exclude_types": {"type": "array", "items": {"type": "string"},
-				                  "description": "drop these event types. Applied after 'types'."},
-				"max": {"type": "integer", "description": "cap on events returned this call"},
 				"channels": {
 					"type": "array",
 					"description": "restrict to these channel selectors; a selector matches by dotted-segment "
-					               "prefix, so 'audio' selects audio.sound and audio.refused",
+					               "prefix, so 'audio' selects audio.sound",
 					"items": {"type": "string"},
 				},
+				"types": {"type": "array", "items": {"type": "string"},
+				          "description": "only these EXACT event types, e.g. ['attack_event','entity_hp']. A "
+				                         "packet's type is packet_in / packet_out; its message name is in data. "
+				                         "Omit for all."},
+				"exclude_types": {"type": "array", "items": {"type": "string"},
+				                  "description": "drop these event types. Applied after 'types'."},
+				"max": {"type": "integer",
+				        "description": "how many RAW events to return, newest first (client default 200)"},
+				"from_ms": {"type": "integer",
+				            "description": "history: only events at or after this journal t_ms"},
+				"to_ms": {"type": "integer",
+				          "description": "history: only events at or before this journal t_ms"},
+				"after_seq": {"type": "integer",
+				              "description": "only events with seq > this - pass a newest_seq noted before an "
+				                             "action to see exactly what it produced"},
+				"before_seq": {"type": "integer",
+				               "description": "only events with seq < this - pass older_before_seq to page older"},
 			},
 		},
 	},
@@ -1263,6 +1278,40 @@ TOOLS = [
 		               "Returns as soon as the request is SENT: the death itself lands a round-trip later, "
 		               "so observe it with hb_journal_drain / hb_screenshot after a short hb_wait.",
 		"inputSchema": {"type": "object", "properties": {}},
+	},
+	{
+		"name": "hb_flow",
+		"description": "Run one whole hb_driver FLOW (src/tools/agent_mcp/hb_driver) on this client in ONE call - "
+		               "each walks the UI by widget id, waits on the game (never a blind sleep) and proves where "
+		               "it landed, or fails saying where it stopped. Flows: main_menu, mute / unmute (front-end "
+		               "Settings > Sound > Master; refuses a logged-in client unless leave_session), "
+		               "create_account / login / create_character / delete_character (need identity_file: an "
+		               "hb_driver identity JSON under working/, made with `hb_flow.py identity-new`; the password "
+		               "never appears in a reply), select / enter (name), switch, logout, player_tile, step "
+		               "(direction n..nw), click_tile (x, y), time_entry (Start -> first confirmed move, from "
+		               "character select), wait_screen (screen). Launch/stop and the guarded position write are "
+		               "library/CLI only. Blocks until the flow ends; returns its result as JSON.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"flow": {"type": "string", "description": "which flow (see the description)"},
+				"identity_file": {"type": "string", "description": "absolute path of an hb_driver identity JSON"},
+				"name": {"type": "string", "description": "character name"},
+				"preset": {"type": "string", "description": "create_character: archetype label or index"},
+				"appearance": {"type": "object", "description": "create_character: {gender|skin|hair_style|"
+				                                                "hair_color|underwear: value}"},
+				"direction": {"type": "string", "description": "step: n ne e se s sw w nw"},
+				"x": {"type": "integer", "description": "click_tile: world tile x"},
+				"y": {"type": "integer", "description": "click_tile: world tile y"},
+				"screen": {"type": "string", "description": "wait_screen: screen id, e.g. login_screen"},
+				"client_json": {"type": "string", "description": "mute/unmute: client.json to verify"},
+				"leave_session": {"type": "boolean", "description": "mute/unmute: log out first if logged in"},
+				"capture_logs": {"type": "boolean", "description": "time_entry: read the server/client logs "
+				                                                   "(default true)"},
+				"timeout_s": {"type": "number", "description": "per-step timeout (default 20)"},
+			},
+			"required": ["flow"],
+		},
 	},
 ]
 
@@ -1432,24 +1481,39 @@ def format_reload_pivots(result):
 
 
 def format_journal(result):
-	"""Render a drain. Events go one per line because the interval BETWEEN them is usually the
-	point, and that is unreadable in pretty-printed JSON."""
+	"""Render a journal query, NEWEST FIRST - an event log, not a transcript. The header says which
+	view this is: live, or a history window and how to get back to live. Each line leads with the seq
+	(a run shows its first and last) because after_seq / before_seq address events by it."""
 	events = result.get("events") or []
-	dropped = int(result.get("dropped") or 0)
+	window = result.get("window") or {}
+	now_ms = result.get("now_ms", "?")
 	lines = []
-	if dropped > 0:
-		lines.append("WARNING: {} event(s) were evicted from the client ring buffer before this "
-		             "drain - the trail below is INCOMPLETE. Drain more often, raise the capacity "
-		             "with hb_journal_config, or switch off a noisy class.".format(dropped))
-	lines.append("cursor {} - {} event(s)".format(result.get("cursor"), len(events)))
-	if result.get("truncated"):
-		# Without this a caller cannot tell a full page from the end of the ring: on truncation the
-		# cursor is only last_returned_seq + 1, so there is more sitting behind it.
-		lines.append("MORE PENDING: this page was truncated - drain again with since={} to continue."
-		             .format(result.get("cursor")))
-	lines.extend(format_event(event) for event in events)
+	if result.get("live", not window):
+		lines.append("live (newest first), now t={}ms - newest_seq {}".format(now_ms, result.get("newest_seq")))
+	else:
+		bounds = []
+		if "from_ms" in window or "to_ms" in window:
+			bounds.append("t={}..{}ms".format(window.get("from_ms", "start"), window.get("to_ms", "now")))
+		if "after_seq" in window:
+			bounds.append("seq > {}".format(window["after_seq"]))
+		if "before_seq" in window:
+			bounds.append("seq < {}".format(window["before_seq"]))
+		lines.append("history window {} (newest first), now t={}ms, newest_seq {} - omit from/to to return "
+		             "to live".format(", ".join(bounds), now_ms, result.get("newest_seq")))
+		oldest_t = result.get("oldest_t_ms_retained")
+		if "from_ms" in window and oldest_t is not None and window["from_ms"] < oldest_t:
+			lines.append("NOTE: the ring's oldest retained event is t={}ms (seq {}) - anything earlier in "
+			             "this window was evicted.".format(oldest_t, result.get("oldest_seq_retained")))
+	lines.append("{} row(s), {} event(s)".format(len(events), result.get("raw", len(events))))
+	for event in events:
+		seq = event.get("seq", "?")
+		span = "#{}".format(seq) if event.get("seq_last") is None else "#{}-{}".format(seq, event["seq_last"])
+		lines.append("{} {}".format(span, format_event(event)))
 	if not events:
-		lines.append("(nothing recorded since the last drain)")
+		lines.append("(no matching events in this view)")
+	if result.get("more_older"):
+		lines.append("OLDER EVENTS EXIST: page with before_seq={} (keep the same filters).".format(
+			result.get("older_before_seq")))
 	return "\n".join(lines)
 
 
@@ -1479,8 +1543,8 @@ def format_wait_for(result):
 		lines.append("WARNING: {} event(s) evicted unread while waiting - the trail is incomplete.".format(dropped))
 	lines.append("cursor {} - {} event(s) meanwhile".format(result.get("cursor"), len(events)))
 	if result.get("truncated"):
-		lines.append("MORE PENDING: the trail was truncated - drain from since={} for the rest."
-		             .format(result.get("cursor")))
+		lines.append("MORE PENDING: the trail was truncated - hb_journal_drain {{after_seq: {}}} for the rest."
+		             .format(int(result.get("cursor") or 1) - 1))
 	lines.extend(format_event(event) for event in events)
 	return "\n".join(lines)
 
@@ -1998,6 +2062,27 @@ def run_clients(arguments):
 	                  "default.".format(action))
 
 
+def run_flow_tool(arguments, target):
+	"""hb_flow: one hb_driver flow over THIS server's connection to the client (a client accepts one).
+
+	Imported on first use, so a fault in hb_driver can never stop the server or its other tools. The
+	running module is registered as `agent_mcp` first: hb_driver imports agent_mcp for bridge_client,
+	and without the alias that would load a second copy of this file (with its own registry).
+	"""
+	sys.modules.setdefault("agent_mcp", sys.modules[__name__])
+	try:
+		from hb_driver import mcp_flows
+	except Exception as error:  # a broken library must not break the server
+		return tool_error("hb_driver could not be loaded: {}".format(error))
+	flow = str(arguments.get("flow", ""))
+	try:
+		result = mcp_flows.run(arguments, target.bridge)
+	except Exception as error:
+		return tool_error("{}flow '{}' failed: {}".format(label(target), flow, error))
+	text = json.dumps(result, indent=2, sort_keys=True, ensure_ascii=True, default=str)
+	return {"content": text_content(headed(target, "flow '{}' ok\n{}".format(flow, text)))}
+
+
 def append_tapped_errors(client, outcome):
 	"""Fold any errors that occurred on this client during this call into its own result."""
 	events = client.tap.collect()
@@ -2119,8 +2204,10 @@ def dispatch_tool(name, arguments, target=None):
 			target, "wait_for", args, timeout=(requested_ms / 1000.0) + WAIT_FOR_SLACK_SECONDS)
 		if error:
 			return tool_error(error)
-		target.pump.note_external_drain(result)
 		return {"content": text_content(headed(target, format_wait_for(result)))}
+
+	if name == "hb_flow":
+		return run_flow_tool(arguments, target)
 
 	if name == "hb_reload_pivots":
 		args = {}
@@ -2144,25 +2231,20 @@ def dispatch_tool(name, arguments, target=None):
 			"entity_hp hp=0), so allow a round-trip before reading the state")}
 
 	if name == "hb_journal_drain":
+		# The name is kept so no caller breaks, but it is a QUERY now: live with no window, history with
+		# one, and it consumes nothing - so it has no cursor to resume from and nothing to fold back.
 		args = {}
-		if arguments.get("max") is not None:
-			args["max"] = int(arguments["max"])
-		# 'since' omitted CONTINUES from this client's last read; 'since: 0' replays the whole ring.
-		if arguments.get("since") is not None:
-			args["since"] = int(arguments["since"])
-		else:
-			resume = target.pump.last_cursor()
-			if resume is not None:
-				args["since"] = resume
+		for key in ("max", "from_ms", "to_ms", "after_seq", "before_seq"):
+			if arguments.get(key) is not None:
+				args[key] = int(arguments[key])
 		if arguments.get("channels"):
 			args["channels"] = [str(item) for item in arguments["channels"]]
 		for key in ("types", "exclude_types"):
 			if arguments.get(key):
 				args[key] = [str(item) for item in arguments[key]]
-		result, error = require_bridge(target, "journal_drain", args)
+		result, error = require_bridge(target, "journal_query", args)
 		if error:
 			return tool_error(error)
-		target.pump.note_external_drain(result)
 		return {"content": text_content(headed(target, format_journal(result)))}
 
 	if name == "hb_journal_config":

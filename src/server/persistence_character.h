@@ -1,0 +1,224 @@
+#pragma once
+
+#include "persistence_unit.h"
+
+#include "shared/db/connection.h"
+#include "shared/db/database.h"
+#include "shared/db/schemas.h"
+#include "shared/util/claude_testing.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace hb::server
+{
+
+	// THE CHARACTER A PRELOAD HANDS THE WORLD ENTER (.claude/design/plans/db_off_tick.md P4): read on the writer in
+	// queue order, so the enter reads nothing itself. Every type here is a plain value (risk R5).
+
+	// Where a character load reads from: the worker's connection, or the self-test's store.
+	class row_source
+	{
+	public:
+		virtual ~row_source() = default;
+		// Every row matching `condition`, column i being columns[i]; nullopt when the read failed, which is never
+		// "no rows".
+		[[nodiscard]] virtual std::optional<hb::shared::db::row_set> select(
+			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
+			const hb::shared::db::where& condition) = 0;
+	};
+
+	// One character row, cells taken STRICTLY by name: a missing column or a wrong type throws, since a tolerant zero
+	// would be saved straight back (shared/db/cell_readers.h). The load turns either into read_failed.
+	class strict_row
+	{
+	public:
+		strict_row(const hb::shared::db::row_set& set, hb::shared::db::row_set::row_view row);
+
+		[[nodiscard]] std::int64_t integer(std::string_view column) const;
+		[[nodiscard]] std::optional<std::int64_t> nullable_integer(std::string_view column) const;
+		[[nodiscard]] const std::string& text(std::string_view column) const;
+
+	private:
+		const hb::shared::db::row_set& m_set;
+		hb::shared::db::row_set::row_view m_row;
+	};
+
+	// The worker's own connection, on the worker's thread.
+	class connection_row_source final : public row_source
+	{
+	public:
+		explicit connection_row_source(hb::shared::db::connection& connection);
+
+		[[nodiscard]] std::optional<hb::shared::db::row_set> select(
+			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
+			const hb::shared::db::where& condition) override;
+
+	private:
+		hb::shared::db::connection& m_connection;
+	};
+
+	enum class stored_character_status
+	{
+		loaded,
+		// No characters row with that id.
+		not_found,
+		// The row belongs to another account; nothing else of it was read.
+		not_owned,
+		// A read failed; nothing partial is kept.
+		read_failed,
+	};
+
+	// hb_player.characters, the columns the world enter restores.
+	struct stored_character_row
+	{
+		std::int64_t account_id = 0;
+		std::string name;
+		std::int64_t sex = 0;
+		std::int64_t skin = 0;
+		std::int64_t hair_style = 0;
+		std::int64_t hair_color = 0;
+		std::int64_t underwear_color = 0;
+		std::int64_t strength = 0;
+		std::int64_t vitality = 0;
+		std::int64_t dexterity = 0;
+		std::int64_t intelligence = 0;
+		std::int64_t magic = 0;
+		std::int64_t spirit = 0;
+		std::int64_t agility = 0;
+		std::int64_t unspent_stat_points = 0;
+		std::int64_t level = 0;
+		std::int64_t hunger = 0;
+		std::int64_t faction = 0;
+		std::int64_t engagement = 0;
+		std::int64_t criminal_count = 0;
+		// NULL = never saved (a fresh character), which starts full.
+		std::optional<std::int64_t> cur_hp;
+		std::optional<std::int64_t> cur_mp;
+		std::optional<std::int64_t> cur_sp;
+		std::int64_t experience = 0;
+	};
+
+	// hb_player.character_position; absent = the starting map's initial point.
+	struct stored_position
+	{
+		std::int64_t map_id = 0;
+		std::int64_t x = 0;
+		std::int64_t y = 0;
+		std::int64_t direction = 0;
+	};
+
+	// One hb_player.player_items row.
+	struct stored_item
+	{
+		std::int64_t guid = 0;
+		std::int64_t item_id = 0;
+		std::int64_t quantity = 0;
+		std::int64_t location = 0;
+		std::int64_t pos_x = 0;
+		std::int64_t pos_y = 0;
+		std::int64_t pos_z = 0;
+		// NULL = never initialised; the enter makes it concrete from the definition.
+		std::optional<std::int64_t> current_durability;
+		std::int64_t usage_count = 0;
+	};
+
+	// One hb_player.character_spells row.
+	struct stored_spell
+	{
+		std::int64_t spell_id = 0;
+	};
+
+	// One gamedata buyback_history row of a character's pool, held in the session from world enter on
+	// (db_off_tick P3): a sale queued write-behind must show in the very next shop view.
+	struct buyback_pool_row
+	{
+		std::int64_t id = 0;
+		int item_id = 0;
+		int quantity = 1;
+		int sale_value = 0;
+		std::optional<int> current_durability; // NULL = never initialised, restores full
+		std::int64_t sold_at = 0;
+	};
+
+	struct stored_character
+	{
+		stored_character_status status = stored_character_status::read_failed;
+		stored_character_row row;
+		std::optional<stored_position> position;
+		std::vector<stored_item> items;
+		std::vector<stored_spell> spells;
+		std::vector<buyback_pool_row> buyback;
+		// The job's own timing, for the reservation's log line.
+		double queued_milliseconds = 0.0;
+		double read_milliseconds = 0.0;
+	};
+
+	// The whole character the world enter restores, stopping after a missing or foreign row. Never throws: any
+	// failure, a malformed cell included, is read_failed.
+	[[nodiscard]] stored_character load_stored_character(row_source& source, std::int64_t character_id,
+	                                                     std::int64_t account_id);
+
+#ifdef DEF_CLAUDE_TESTING
+	// The self-test's database: what a scripted backend committed, as rows a character load can read.
+	class scripted_row_store final : public row_source
+	{
+	public:
+		// Applies one committed statement: an insert adds its values (a replay of a landed key changes nothing),
+		// an update merges its values into the matching rows, an overwrite does that or adds the row, a remove
+		// erases them.
+		void apply(const write_op& op);
+
+		// A column the stored row lacks reads as NULL, so a NOT NULL reader of it throws as a missing column did.
+		[[nodiscard]] std::optional<hb::shared::db::row_set> select(
+			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
+			const hb::shared::db::where& condition) override;
+
+	private:
+		using table_key = std::pair<hb::shared::db::schema_kind, std::string>;
+
+		[[nodiscard]] static bool matches(const hb::shared::db::row& row, const hb::shared::db::where& condition);
+
+		std::map<table_key, std::vector<hb::shared::db::row>> m_tables;
+	};
+
+	// A source over another that counts its reads and fails one table, to see what a load asked for.
+	class probing_row_source final : public row_source
+	{
+	public:
+		probing_row_source(row_source& inner, std::string_view failing_table)
+			: m_inner(inner), m_failing_table(failing_table)
+		{
+		}
+
+		[[nodiscard]] std::optional<hb::shared::db::row_set> select(
+			hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
+			const hb::shared::db::where& condition) override
+		{
+			++m_reads;
+			if (table == m_failing_table)
+			{
+				return std::nullopt;
+			}
+			return m_inner.select(schema, table, columns, condition);
+		}
+
+		[[nodiscard]] std::size_t reads() const
+		{
+			return m_reads;
+		}
+
+	private:
+		row_source& m_inner;
+		std::string m_failing_table;
+		std::size_t m_reads = 0;
+	};
+#endif
+
+} // namespace hb::server

@@ -1,0 +1,27 @@
+{
+  "id": "HB-0197",
+  "summary": "Duplicate quote_name, dialect and schema_name_max_length across db and schema .cpp files",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [
+    "sql",
+    "cleanup"
+  ],
+  "author": "pm",
+  "created": "2026-09-30T18:08:55Z",
+  "updated": "2026-09-30T22:57:16Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/shared/db/database.cpp",
+      "src/schema/ensure.cpp",
+      "src/shared/db/connection.cpp"
+    ],
+    "tickets": [
+      "HB-0168"
+    ]
+  },
+  "body": "Found during wave 3 batch w3q1 (HB-0168), src/shared/db + src/schema. Duplicates across files, none a behaviour fault:\n\n- `quote_name()` and `constexpr dialect = schemata::Dialect::mysql` are defined identically in the anonymous namespaces of `src/shared/db/database.cpp` and `src/schema/ensure.cpp`.\n- `schema_name_max_length = 64` (MySQL's identifier limit) is defined in `src/shared/db/connection.cpp` and `src/schema/ensure.cpp`.\n\n**Ask:** one owner each (a shared header constant, or a schemata helper if one exists), both .cpp files use it. **Done when:** each appears once. No model, SQL-text or migration change.\n\n## Done 2026-09-30 (wave 4a, HB-0234)\n\n`quote_name` lives once in `hb::shared::db` (`database.h/.cpp`), `schema_name_max_length` once in `connection.h`; `ensure.cpp` uses both. The PM's Debug + Release builds are clean, the dev boot at 17:48 logged hb_world / hb_gamedata \"fingerprint unchanged\" (b93b76a5b08f127b / c0849ae052013874), and the smoke test (pool01 login, chat, walk, cast, logout save) passed.\n"
+}

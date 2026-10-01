@@ -1,0 +1,309 @@
+#include "persistence_character.h"
+
+#include "persistence_player.h"
+
+#include "shared/util/log.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <exception>
+#include <string>
+#include <string_view>
+
+namespace hb::server
+{
+
+	// load_stored_character's parsers and reads: it is a free function, so there is no class to hold them.
+	namespace
+	{
+		using hb::shared::db::row_set;
+		using hb::shared::db::schema_kind;
+
+		[[nodiscard]] stored_character_row parse_character_row(const strict_row& stored)
+		{
+			stored_character_row parsed;
+			parsed.account_id = stored.integer("account_id");
+			parsed.name = stored.text("name");
+			parsed.sex = stored.integer("sex");
+			parsed.skin = stored.integer("skin");
+			parsed.hair_style = stored.integer("hair_style");
+			parsed.hair_color = stored.integer("hair_color");
+			parsed.underwear_color = stored.integer("underwear_color");
+			parsed.strength = stored.integer("strength");
+			parsed.vitality = stored.integer("vitality");
+			parsed.dexterity = stored.integer("dexterity");
+			parsed.intelligence = stored.integer("intelligence");
+			parsed.magic = stored.integer("magic");
+			parsed.spirit = stored.integer("spirit");
+			parsed.agility = stored.integer("agility");
+			parsed.unspent_stat_points = stored.integer("unspent_stat_points");
+			parsed.level = stored.integer("level");
+			parsed.hunger = stored.integer("hunger");
+			parsed.faction = stored.integer("faction");
+			parsed.engagement = stored.integer("engagement");
+			parsed.criminal_count = stored.integer("criminal_count");
+			parsed.cur_hp = stored.nullable_integer("cur_hp");
+			parsed.cur_mp = stored.nullable_integer("cur_mp");
+			parsed.cur_sp = stored.nullable_integer("cur_sp");
+			parsed.experience = stored.integer("experience");
+			return parsed;
+		}
+
+		[[nodiscard]] stored_item parse_item(const strict_row& stored)
+		{
+			stored_item parsed;
+			parsed.guid = stored.integer("guid");
+			parsed.item_id = stored.integer("item_id");
+			parsed.quantity = stored.integer("quantity");
+			parsed.location = stored.integer("location");
+			parsed.pos_x = stored.integer("pos_x");
+			parsed.pos_y = stored.integer("pos_y");
+			parsed.pos_z = stored.integer("pos_z");
+			parsed.current_durability = stored.nullable_integer("current_durability");
+			parsed.usage_count = stored.integer("usage_count");
+			return parsed;
+		}
+
+		[[nodiscard]] buyback_pool_row parse_buyback(const strict_row& stored)
+		{
+			buyback_pool_row parsed;
+			parsed.id = stored.integer("id");
+			parsed.item_id = static_cast<int>(stored.integer("item_id"));
+			parsed.quantity = static_cast<int>(stored.integer("quantity"));
+			parsed.sale_value = static_cast<int>(stored.integer("sale_value"));
+			if (const std::optional<std::int64_t> durability = stored.nullable_integer("current_durability"))
+			{
+				parsed.current_durability = static_cast<int>(*durability);
+			}
+			parsed.sold_at = stored.integer("sold_at");
+			return parsed;
+		}
+
+		// The reads, in the order the enter uses them. Fills `loaded` and says how it ended; a failure leaves
+		// whatever was filled for the caller to discard.
+		[[nodiscard]] stored_character_status read_character(row_source& source, std::int64_t character_id,
+		                                                     std::int64_t account_id, stored_character& loaded)
+		{
+			const auto character = source.select(
+				schema_kind::player, std::string(characters_table),
+				{"account_id", "name", "sex", "skin", "hair_style", "hair_color", "underwear_color", "strength",
+				 "vitality", "dexterity", "intelligence", "magic", "spirit", "agility", "unspent_stat_points", "level",
+				 "hunger", "faction", "engagement", "criminal_count", "cur_hp", "cur_mp", "cur_sp", "experience"},
+				{{"id", character_id}});
+			if (!character.has_value())
+			{
+				return stored_character_status::read_failed;
+			}
+			if (character->empty())
+			{
+				return stored_character_status::not_found;
+			}
+			// The login server authenticated, but the world never trusts that blindly - and reads nothing more of
+			// another account's character.
+			const strict_row character_row(*character, (*character)[0]);
+			if (character_row.integer("account_id") != account_id)
+			{
+				return stored_character_status::not_owned;
+			}
+			loaded.row = parse_character_row(character_row);
+
+			const hb::shared::db::where by_character{{"character_id", character_id}};
+			const auto position = source.select(schema_kind::player, std::string(character_position_table),
+			                                    {"map_id", "x", "y", "direction"}, by_character);
+			if (!position.has_value())
+			{
+				return stored_character_status::read_failed;
+			}
+			if (!position->empty())
+			{
+				const strict_row stored(*position, (*position)[0]);
+				loaded.position = stored_position{stored.integer("map_id"), stored.integer("x"), stored.integer("y"),
+				                                  stored.integer("direction")};
+			}
+
+			const auto items = source.select(schema_kind::player, std::string(player_items_table),
+			                                 {"guid", "item_id", "quantity", "location", "pos_x", "pos_y", "pos_z",
+			                                  "current_durability", "usage_count"},
+			                                 by_character);
+			if (!items.has_value())
+			{
+				return stored_character_status::read_failed;
+			}
+			loaded.items.reserve(items->size());
+			for (const row_set::row_view stored : *items)
+			{
+				loaded.items.push_back(parse_item(strict_row(*items, stored)));
+			}
+
+			const auto spells =
+				source.select(schema_kind::player, std::string(character_spells_table), {"spell_id"}, by_character);
+			if (!spells.has_value())
+			{
+				return stored_character_status::read_failed;
+			}
+			for (const row_set::row_view stored : *spells)
+			{
+				const strict_row spell(*spells, stored);
+				loaded.spells.push_back(stored_spell{spell.integer("spell_id")});
+			}
+
+			const auto buyback = source.select(
+				schema_kind::gamedata, std::string(buyback_history_table),
+				{"id", "item_id", "quantity", "sale_value", "current_durability", "sold_at"},
+				{{"account_id", account_id}, {"character_id", character_id}});
+			if (!buyback.has_value())
+			{
+				return stored_character_status::read_failed;
+			}
+			for (const row_set::row_view stored : *buyback)
+			{
+				loaded.buyback.push_back(parse_buyback(strict_row(*buyback, stored)));
+			}
+			return stored_character_status::loaded;
+		}
+	} // namespace
+
+	connection_row_source::connection_row_source(hb::shared::db::connection& connection)
+		: m_connection(connection)
+	{
+	}
+
+	strict_row::strict_row(const hb::shared::db::row_set& set, hb::shared::db::row_set::row_view row)
+		: m_set(set)
+		, m_row(row)
+	{
+	}
+
+	std::int64_t strict_row::integer(std::string_view column) const
+	{
+		return m_row.int64(m_set.column(column));
+	}
+
+	std::optional<std::int64_t> strict_row::nullable_integer(std::string_view column) const
+	{
+		const hb::shared::db::column_index at = m_set.column(column);
+		if (m_row.is_null(at))
+		{
+			return std::nullopt;
+		}
+		return m_row.int64(at);
+	}
+
+	const std::string& strict_row::text(std::string_view column) const
+	{
+		return m_row.text(m_set.column(column));
+	}
+
+	std::optional<hb::shared::db::row_set> connection_row_source::select(
+		hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
+		const hb::shared::db::where& condition)
+	{
+		hb::shared::db::row_set rows = m_connection.view(schema).select_rows(table, columns, condition);
+		// select clears the failure first, so a failure now is this read's own.
+		if (m_connection.last_failure().kind != hb::shared::db::failure_kind::none)
+		{
+			return std::nullopt;
+		}
+		return rows;
+	}
+
+	stored_character load_stored_character(row_source& source, std::int64_t character_id, std::int64_t account_id)
+	{
+		stored_character loaded;
+		try
+		{
+			loaded.status = read_character(source, character_id, account_id, loaded);
+		}
+		catch (const std::exception& failure)
+		{
+			log::error("preload: reading character {} failed: {}", character_id, failure.what());
+			loaded.status = stored_character_status::read_failed;
+		}
+		if (loaded.status != stored_character_status::loaded)
+		{
+			// Nothing partial travels: the tick sees only why.
+			const stored_character_status status = loaded.status;
+			loaded = stored_character{};
+			loaded.status = status;
+		}
+		return loaded;
+	}
+
+#ifdef DEF_CLAUDE_TESTING
+	bool scripted_row_store::matches(const hb::shared::db::row& row, const hb::shared::db::where& condition)
+	{
+		return std::ranges::all_of(condition,
+		                           [&row](const auto& wanted)
+		                           {
+			                           const auto cell = row.find(wanted.first);
+			                           return cell != row.end() && cell->second == wanted.second;
+		                           });
+	}
+
+	void scripted_row_store::apply(const write_op& op)
+	{
+		std::vector<hb::shared::db::row>& rows = m_tables[table_key{op.schema, op.table}];
+		if (op.kind == write_kind::insert)
+		{
+			const bool landed = std::ranges::any_of(rows, [&op](const hb::shared::db::row& existing)
+			                                        { return matches(existing, op.condition); });
+			if (!landed)
+			{
+				rows.push_back(op.values);
+			}
+			return;
+		}
+		if (op.kind == write_kind::update || op.kind == write_kind::overwrite)
+		{
+			bool found = false;
+			for (hb::shared::db::row& existing : rows)
+			{
+				if (!matches(existing, op.condition))
+				{
+					continue;
+				}
+				found = true;
+				for (const auto& [column, cell] : op.values)
+				{
+					existing[column] = cell;
+				}
+			}
+			if (!found && op.kind == write_kind::overwrite)
+			{
+				rows.push_back(op.values);
+			}
+			return;
+		}
+		std::erase_if(rows, [&op](const hb::shared::db::row& existing) { return matches(existing, op.condition); });
+	}
+
+	std::optional<hb::shared::db::row_set> scripted_row_store::select(
+		hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
+		const hb::shared::db::where& condition)
+	{
+		hb::shared::db::row_set found(columns);
+		const auto held = m_tables.find(table_key{schema, table});
+		if (held == m_tables.end())
+		{
+			return found;
+		}
+		for (const hb::shared::db::row& existing : held->second)
+		{
+			if (!matches(existing, condition))
+			{
+				continue;
+			}
+			std::vector<hb::shared::db::value> cells;
+			cells.reserve(columns.size());
+			for (const std::string& column : columns)
+			{
+				const auto cell = existing.find(column);
+				cells.push_back(cell != existing.end() ? cell->second : hb::shared::db::value{nullptr});
+			}
+			found.append(std::move(cells));
+		}
+		return found;
+	}
+#endif
+
+} // namespace hb::server

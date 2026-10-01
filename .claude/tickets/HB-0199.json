@@ -1,0 +1,26 @@
+{
+  "id": "HB-0199",
+  "summary": "protocol.h wire rationale cut in w3s1 has no design-doc home (tooltip bands, status illusion flags, cast refusals)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "docs",
+    "protocol"
+  ],
+  "author": "server",
+  "created": "2026-09-30T18:26:07Z",
+  "updated": "2026-09-30T19:24:26Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/shared/net/protocol.h"
+    ],
+    "tickets": [
+      "HB-0168",
+      "HB-0209"
+    ]
+  },
+  "body": "Wave 3 batch w3s1 (HB-0168) cut the long wire-rationale blocks from `src/shared/net/protocol.h` to one or two lines. The full text is kept verbatim in `working/.claude-working/server/w3s1_rationale_to_file.txt`. The shingle check finds no `.claude/design` doc carrying these, and they are wire contract, not background:\n\n- **Spell tooltip bands** - entries [432]-[435] (HEAD protocol.h:1493-1525, score 10%). Covers what each band row means, why the headline and field bands are separate (per-cast vs per-tick units), that a band is the applier's side only, and that the field footprint does not ride.\n- **Status cache illusion flags** - entries [443]-[448] (HEAD protocol.h:1581-1613). Explains why the three illusion flags ride the viewer rather than the wire, the one-entity limit, and the world.db 0106 third flag.\n- **Cast refusal codes** - entries [485]-[489] (HEAD protocol.h:2170-2216). Covers aim refusal vs charged wind-up, one value for the three safe-mode gates, and the client arm state deciding the outcome.\n\nAction: file these into a design doc (e.g. `decisions/` for the spell cache row and cast refusals), then add a pointer from protocol.h. There are 508 of 620 w3s1 entries below 25% overall; this ticket names the ones that define wire meaning.\n\n## Filed (2026-09-30, HB-0168 wave 3 filing pass)\n\nAll three blocks are now in the new `.claude/design/decisions/wire-protocol.md` (indexed in `decisions.md`, \"the wire\nprotocol\"), checked against current code first:\n\n- Spell tooltip bands [432]-[435]: sect. 4 (the table of which outcome row each band comes from, the per-cast vs\n  per-tick units, applier's side only, the field footprint and cadence not riding, the projection rules, and the\n  2026-09-10 rewrite-not-append note). The 26-byte `magnitude_band` layout is written out.\n- Status cache illusion flags [443]-[448]: sect. 5 (why the flags ride the viewer, the one-entity limit, the third\n  flag and the 1999 behaviour it restores, 0 = nobody deceived).\n- Cast refusal codes [485]-[489], plus [482]-[484] and [490]-[493]: sect. 7 (aim refusal vs charged wind-up, one\n  `status_forbids` value for three gates, the client's arm state deciding the outcome, the three-way stat backstop).\n\nStill open (src is not the filing agent's): add a one-line pointer to `wire-protocol.md` at the protocol.h blocks that\nwere cut (HEAD 4f97319 numbering, re-grep in the current file): the spell_cache_row tooltip contract (~1439-1525) ->\nsect. 4; the status_effect_cache_row illusion flags (~1581-1613) -> sect. 5; the notice_code cast refusals\n(~2142-2235) -> sect. 7; the cache-blob widening note -> sect. 3. Also `protocol.cpp` ~1562 (`ground_field_appeared`):\nthe comment says \"24 bytes appeared\", the writer emits 26 (vanished is 5).\n\n## Pointers added (2026-09-30, w3s2, server agent)\n\nComment-only, uncommitted (branch dev-06-database-tooling at cc6c34a); each section was read first and says what its pointer promises:\n\n- `src/shared/net/protocol.h:1138-1139` (new, above the `*_cache_row` structs): widening a cache row is a packet-contract change, append or rewrite-and-redeploy -> `wire-protocol.md` sect. 3\n- `protocol.h:1225-1226` (`spell_cache_row` tooltip bands) -> sect. 4\n- `protocol.h:1257-1258` (`status_effect_cache_row` illusion flags) -> sect. 5\n- `protocol.h:1692-1693` (`notice_code` cast refusals and the stat backstop) -> sect. 7\n- `src/shared/net/protocol.cpp:1562`: `ground_field_appeared` comment now says 26 bytes (4+4+2+2+2+4+4+4, id excluded; vanished 5), matching the writer. `wire-protocol.md` sect. 8's \"(the protocol.cpp comment still says 24)\" is now stale: HB-0209.\n\nCode with comments stripped is identical to HEAD for both files. What remains is the PM's: close this ticket once the batch is committed.\n\n## Done 2026-09-30 (PM)\n\nw3s2 added the four protocol.h pointers to decisions/wire-protocol.md sect. 3/4/5/7 and fixed the protocol.cpp byte count; the smoke of that build passed.\n"
+}

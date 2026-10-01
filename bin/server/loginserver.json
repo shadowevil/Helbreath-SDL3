@@ -1,10 +1,18 @@
 {
   "bind_address": "0.0.0.0",
-  "databases": {
-    "player": "data/player.db",
-    "world": "data/world.db"
+  "database": {
+    "host": "127.0.0.1",
+    "port": 3306,
+    "user": "root",
+    "password": "root",
+    "ready_wait_seconds": 300,
+    "schemas": {
+      "world": "hb_world",
+      "player": "hb_player",
+      "gamedata": "hb_gamedata"
+    }
   },
   "max_connections": 100,
   "password_pepper": "d052fc729362ef44422af62f637e30da",
-  "port": 18100
+  "port": 12100
 }

@@ -61,3 +61,9 @@
 #*.PDF   diff=astextplain
 #*.rtf   diff=astextplain
 #*.RTF   diff=astextplain
+
+###############################################################################
+# Migration files are hashed byte for byte when they are applied (Schemata
+# content_hash): a checkout must never change their line endings.
+###############################################################################
+stage/server/db/**/*.sql text eol=lf

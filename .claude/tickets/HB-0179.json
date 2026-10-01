@@ -1,0 +1,25 @@
+{
+  "id": "HB-0179",
+  "summary": "Music start, stop and mute are not journalled on audio.sound",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "bridge",
+    "client",
+    "test"
+  ],
+  "author": "test",
+  "created": "2026-09-30T15:01:50Z",
+  "updated": "2026-09-30T15:01:50Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0154",
+      "HB-0159"
+    ]
+  },
+  "body": "The `audio.sound` journal channel records `sound_play` for one-shots and looping ambience, but **music start, stop and release are not journalled at all**, and muting produces no `sound_stop`. A test cannot prove music started or stopped from the journal; it has to read `client.log`.\n\n**Measured 2026-09-30 (Debug client, `client.json` master unmuted, music 50):**\n- `client.log`: `09:52:09.618 sound streaming: main_theme.ogg (2 ch, 8810 Hz, 179.30 s)` then `music playing: music_main_theme`.\n- Journal `audio.sound` from the Start click for the next 6 s: `sound_play ui_button_click`, `sound_play rain_03` (looping), `sound_play daytime_ambiance_02` (looping). No event for the music.\n- Master mute from the Settings Sound tab: log `audio settings applied: master 25 (muted)`; journal `audio.sound` empty for the next 2 s (no `sound_stop`). Unmute: log `music playing: music_main_theme` again, journal empty.\n\n**Done when:** `music_start`, `music_stop` (with reason: muted, replaced, released) and the track id are journalled on `audio.sound`, so `hb_wait_for` can wait on them and a muted run can assert that no music was started.\n"
+}

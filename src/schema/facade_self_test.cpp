@@ -1,0 +1,174 @@
+#include "schema/schema.h"
+
+#include "shared/util/self_test.h"
+
+#include <schemata/driver/driver.h>
+#include <schemata/model/model.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#ifdef DEF_CLAUDE_TESTING
+
+namespace hb::shared::schema
+{
+	// self_test_facade's steps: free functions of a test, with no class to hold them.
+	namespace
+	{
+		using hb::shared::db::database;
+		using hb::shared::db::existing_row;
+		using hb::shared::db::row_set;
+		using hb::shared::db::schema_kind;
+		using hb::shared::db::value_row;
+		using hb::shared::util::self_test_checks;
+
+		std::string probe_key(int number)
+		{
+			return std::format("{}{}", facade_probe_key, number);
+		}
+
+		value_row probe_row(int number, std::string_view text)
+		{
+			return {probe_key(number), std::string(facade_probe_locale), std::string(text)};
+		}
+
+		// Every probe row of the text table.
+		hb::shared::db::where probe_rows()
+		{
+			return {{"locale", std::string(facade_probe_locale)}};
+		}
+
+		// The text stored under a probe key, or empty when it holds no row.
+		std::string probe_text(database& world, int number)
+		{
+			const row_set rows = world.select_rows(std::string(facade_text_table), {"text"},
+			                                       {{"key", probe_key(number)}, {"locale", std::string(facade_probe_locale)}});
+			if (rows.empty())
+			{
+				return {};
+			}
+			return rows[0].text(0);
+		}
+
+		// The model's own column names for a world table, in its order.
+		std::vector<std::string> modelled_columns(std::string_view table)
+		{
+			std::vector<std::string> names;
+			for (const schemata::Column& column : model_for(schema_kind::world).find_table(table)->columns)
+			{
+				names.push_back(column.name);
+			}
+			return names;
+		}
+
+		// insert / update / remove / count / max_of / select_rows on one generated-key row (HB-0219, HB-0220).
+		void check_single_row_calls(database& world, self_test_checks& check)
+		{
+			const std::string table(facade_key_table);
+			const std::int64_t before = world.max_of(table, "id");
+			const std::int64_t id = world.insert(table, {{"internal_name", std::string(facade_probe_map)}});
+			check(before > 0 && id > before && world.max_of(table, "id") == id,
+			      "facade: insert answers the generated key and max_of sees it");
+			const hb::shared::db::where row{{"id", id}};
+
+			check(world.update(table, {{"active", std::int64_t{1}}}, row) == 1,
+			      "facade: update counts a row it matched but did not change");
+			check(world.update(table, {{"active", std::int64_t{0}}}, {{"id", nullptr}}) == 0,
+			      "facade: a NULL condition value matches no row");
+			check(world.count(table, row) == 1 && world.count(table, {}) > 1, "facade: count by key, and of every row");
+
+			const row_set named = world.select_rows(table, {"internal_name", "id"}, row);
+			check(named.size() == 1 && named[0].text(0) == facade_probe_map && named[0].int64(1) == id,
+			      "facade: select_rows reads the named columns in the order asked");
+			const row_set whole = world.select_rows(table, {}, row);
+			check(whole.size() == 1 && whole.columns() == modelled_columns(table) &&
+			          whole[0].int64(whole.column("active")) == 1,
+			      "facade: select_rows with no column list reads the model's columns in the model's order");
+			const row_set first = world.select_rows(table, {"id"}, {}, facade_probe_limit);
+			check(first.size() == static_cast<std::size_t>(facade_probe_limit) && first[0].int64(0) < first[1].int64(0),
+			      "facade: select_rows keeps the key order under a limit");
+
+			check(world.remove(table, row) == 1 && world.count(table, row) == 0, "facade: remove deletes by key");
+		}
+
+		// insert_many / upsert_many / upsert / for_each_row on composite-key text rows (HB-0221, HB-0222).
+		void check_multi_row_calls(hb::shared::db::connection& shared, database& world, self_test_checks& check)
+		{
+			const std::string table(facade_text_table);
+			const std::string locale(facade_probe_locale);
+			const std::vector<std::string> columns{"key", "locale", "text"};
+
+			check(world.insert_many(table, columns, {probe_row(1, "one"), probe_row(2, "two"), probe_row(3, "three")}) == 3 &&
+			          world.count(table, probe_rows()) == 3,
+			      "facade: insert_many inserts every row");
+
+			check(world.upsert_many(table, columns, {probe_row(1, "changed"), probe_row(4, "four")}) >= 0 &&
+			          probe_text(world, 1) == "changed" && world.count(table, probe_rows()) == 4,
+			      "facade: upsert_many overwrites the row its key holds and inserts the rest");
+			check(world.upsert_many(table, columns, {probe_row(1, "ignored"), probe_row(5, "five")}, existing_row::keep,
+			                        {"key", "locale"}) >= 0 &&
+			          probe_text(world, 1) == "changed" && world.count(table, probe_rows()) == 5,
+			      "facade: upsert_many told to keep leaves a stored row as it is");
+
+			const hb::shared::db::fields second{{"key", probe_key(2)}, {"locale", locale}, {"text", std::string("second")}};
+			const hb::shared::db::fields again{{"key", probe_key(2)}, {"locale", locale}, {"text", std::string("again")}};
+			check(world.upsert(table, second) >= 0 && world.upsert(table, again, existing_row::keep) >= 0 &&
+			          probe_text(world, 2) == "second",
+			      "facade: upsert writes one row by its key, and keeps it when told to");
+
+			// The world schema is not the session's default: a write that switched schema would empty the cache.
+			const std::size_t cached = shared.native().cached_statements();
+			check(world.upsert_many(table, columns, {probe_row(3, "third"), probe_row(4, "fourth")}) >= 0 &&
+			          shared.native().cached_statements() >= cached && cached > 0,
+			      "facade: a multi-row upsert outside the session's default schema keeps the statement cache");
+
+			std::vector<std::string> texts;
+			const std::int64_t visited =
+				world.for_each_row(table, {"key", "text"}, probe_rows(), [&](const hb::shared::db::live_row& row)
+			{
+				texts.emplace_back(row.text(1));
+				return texts.size() < static_cast<std::size_t>(facade_probe_limit);
+			});
+			check(visited == facade_probe_limit && texts == std::vector<std::string>{"changed", "second"},
+			      "facade: for_each_row hands text as views in key order and stops when told");
+		}
+
+		// A multi-row write is all or nothing, and its refusal leaves the open guard usable.
+		void check_refused_multi_row(database& world, self_test_checks& check)
+		{
+			const std::string table(facade_text_table);
+			const std::int64_t before = world.count(table, probe_rows());
+			const std::int64_t refused =
+				world.insert_many(table, {"key", "locale", "text"}, {probe_row(6, "six"), probe_row(1, "duplicate")});
+			const hb::shared::db::failure_kind why = world.last_failure().kind;
+			check(refused == -1 && why == hb::shared::db::failure_kind::refused,
+			      "facade: a multi-row insert that meets a stored key is refused");
+			check(before > 0 && world.count(table, probe_rows()) == before,
+			      "facade: a refused multi-row write leaves none of its rows and the guard goes on");
+		}
+	} // namespace
+
+	bool self_test_facade(hb::shared::db::connection& shared)
+	{
+		self_test_checks check;
+		database& world = shared.view(schema_kind::world);
+		{
+			// Never committed: every row written below goes when the guard does.
+			database::transaction guard(world);
+			check_single_row_calls(world, check);
+			check_multi_row_calls(shared, world, check);
+			check_refused_multi_row(world, check);
+		}
+		check(world.count(std::string(facade_text_table), probe_rows()) == 0 &&
+		          world.count(std::string(facade_key_table), {{"internal_name", std::string(facade_probe_map)}}) == 0,
+		      "facade: nothing the self-test wrote outlives its guard");
+		return check.ok();
+	}
+
+} // namespace hb::shared::schema
+
+#endif // DEF_CLAUDE_TESTING

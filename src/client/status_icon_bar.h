@@ -6,161 +6,143 @@
 #include "sprite_collection.h"
 
 #include "shared/net/protocol.h" // active_status_entry - the live per-status wire record
+#include "shared/util/units.h"
 
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <functional>
 #include <span>
+#include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace hb::client
 {
 
-// The STATUS ICON ROW that rides just above the action bar: one plate per status the player currently
-// carries, positive statuses growing rightward from the left half and negative growing leftward from the
-// right half, with a hover tooltip naming each.
-//
-// LAYOUT, as the user corrected it against the running client (2026-09-07): positives are anchored to the
-// BAR'S LEFT EDGE and pack rightward, negatives to the BAR'S RIGHT EDGE and pack leftward, each side
-// taking up to HALF the bar. An earlier reading centred a half-width strip and gave each side a quarter;
-// the user was looking at that on screen when they said the positioning was doing "some math wrong", so
-// the halves are the two halves of the WHOLE bar and each side is twice as wide as it was.
-//
-// Everything is measured off the bar rect the owner passes in, never off a hardcoded 640, and every rect
-// this produces is HUD-LOCAL: the owner maps it through the same hud_scale_rect the vitals and the action
-// grid go through, so the row scales and re-centres with the bar for free and cannot drift a pixel away
-// from it at reduced scale.
-//
-// OVERFLOW WRAPS, it does not compress. A side that runs out of width starts a NEW ROW stacked UPWARD
-// (downward is the bar), because squeezing the pitch to fit makes icons overlap and hides the thing the
-// row exists to show. At the 21px icon and 2px gap the 638px bar gives 13 slots per row per side, and
-// max_active_statuses caps an entity at 32 statuses in total, so the three-row limit holds every set the
-// wire is able to deliver even if all of them land on one side. If that limit is ever reached, the last
-// allowed row keeps packing past its side rather than dropping a status.
-//
-// THE COUNTDOWN RUNS LOCALLY, FROM AN ABSOLUTE DEADLINE. entity_status_effects arrives on CHANGE, so
-// remaining_ms is a snapshot and re-reading it every frame freezes the clock (it did: a status read
-// "60 seconds" for 90 s of wall time). Each slot turns that snapshot into a steady_clock deadline ONCE,
-// at the moment the packet landed, and every frame simply asks how far away that deadline still is.
-//
-// SUBTRACTING THE FRAME DELTA INSTEAD WOULD BE WRONG, and measurably so on this client. application.cpp
-// runs a fixed 60 Hz accumulator capped at 5 updates per rendered frame and ZEROES the leftover when it
-// saturates (application.cpp:264-276), so a frame that took 5 seconds hands the game 83 ms of simulated
-// time and throws the other 4.9 s away. An accumulating countdown loses exactly that; a deadline does not
-// notice, because the wall clock ran whether or not the client did. The same immunity covers alt-tab, a
-// debugger breakpoint, and the pauses this project's own bridge tooling causes.
-//
-// THE PIE'S DENOMINATOR IS FIRST SIGHT. The wire carries no total, and it does not need to: this row is
-// SELF-ONLY and statuses are not persisted across a logout (active_status.h), so the first packet that
-// mentions a status instance IS the moment it was applied and its remaining_ms IS its full duration. The
-// ceiling is therefore raise-only - a refresh that extends a live status pushes it up, nothing ever pulls
-// it down, because a shrinking denominator would make the arc lie about the time left.
-//
-// WHAT DECIDES A SIDE is the status cache row's `positive` column, which the server has always sent and
-// nothing has ever read. It is not a client-side list of names, and it is deliberately not a gameplay
-// decision - only which half of the row an icon lands in.
-//
-// A status whose cache row has not arrived draws NOTHING (content_cache's stated rule - the caller draws
-// nothing rather than guessing), and a status whose internal name has no icon binding draws the plate
-// ALONE. Those are different failures and they look different on purpose.
-class status_icon_bar
-{
-public:
-	explicit status_icon_bar(screen_context& context);
-
-	// One laid-out icon. `entry` is the live wire record kept whole (id and stacks read off it), but the
-	// TIME does not: entry.remaining_ms is the snapshot the last packet carried and the two fields below
-	// are the live clock, so nothing downstream can accidentally read the frozen number.
-	struct slot
+	// The status icon row above the action bar: positives pack from the bar's left edge, negatives from its
+	// right, half the bar each, wrapping upward. Countdowns are wall-clock deadlines (see decisions/status-display.md).
+	class status_icon_bar
 	{
-		hb::shared::net::active_status_entry entry{};
-		std::size_t symbol_frame = status_icons::backing;
-		bool has_symbol = false; // false = bound to no icon yet; the plate draws alone
-		bool positive = false;   // which side it landed on (the cache row's own column)
-		rect area{};             // HUD-LOCAL, before the action-bar scale
-		// WHEN the countdown reaches zero, seeded once from the packet's receipt time. This is the clock;
-		// everything else about the time is derived from it.
-		std::chrono::steady_clock::time_point expires_at{};
-		// seconds left as of the last update() - a cached read of `expires_at`, not an accumulator, so a
-		// hung or throttled client resumes with the right number rather than a stale one
-		double remaining_seconds = 0.0;
-		// the pie's denominator: the largest remaining time this INSTANCE has ever been seen with.
-		// 0 means the status carries no duration at all - no pie is drawn, rather than one pinned at
-		// full, because a wheel that never moves reads as a broken widget.
-		double ceiling_seconds = 0.0;
-	};
+	public:
+		explicit status_icon_bar(screen_context& context);
 
-	// Maps a HUD-local rect to its on-screen rect. Passed in rather than taken as a dependency so this
-	// component never has to know how the bar is anchored or scaled - the owner binds its own
-	// hud_scale_rect against the transform it built this frame.
-	using hud_mapper = std::function<rect(const rect&)>;
+		// One laid-out icon. entry.remaining_ms is the last packet's snapshot; the time fields are the live clock.
+		struct slot
+		{
+			hb::shared::net::active_status_entry entry{};
+			std::size_t symbol_frame = status_icons::backing;
+			bool has_symbol = false; // false = bound to no icon yet; the plate draws alone
+			bool positive = false;   // which side it landed on (the cache row's own column)
+			rect area{};             // HUD-LOCAL, before the action-bar scale
+			std::chrono::steady_clock::time_point expires_at{}; // the clock, seeded from the packet's receipt time
+			double remaining_seconds = 0.0; // a cached read of expires_at as of the last update(), not an accumulator
+			// the pie's denominator: the largest remaining time this instance was seen with; 0 = no duration, no pie
+			double ceiling_seconds = 0.0;
+		};
 
-	// Loads the icon sheet. Returns false (after logging) when the group is absent - the row then draws
-	// nothing rather than failing the screen, exactly as the NPC portraits do.
-	[[nodiscard]] bool load();
+		// maps a HUD-local rect on screen; the owner binds its hud_scale_rect, so this never knows the bar's scale
+		using hud_mapper = std::function<rect(const rect&)>;
 
-	// EVERY internal_name the icon table binds a symbol to, for the boot-time audit that checks each one
-	// against the status cache. The table itself stays private - it is an implementation detail of the
-	// row - but its KEYS are the same class of drift data/statuses.json's are: a binding naming a status
-	// that does not exist draws nothing and reports nothing, because `bound_symbol` simply misses and a
-	// miss is a legitimate outcome (a status with no icon draws the plate alone, on purpose). The two
-	// tables are audited together because they are keyed on the same string and have drifted together
-	// before - the `freeze` -> `chilled` rename left a dead row in each.
-	[[nodiscard]] static std::vector<std::string_view> bound_status_names();
+		// false (logged) when the sheet is absent: the row then draws nothing rather than failing the screen
+		[[nodiscard]] bool load();
 
-	// Rebuilds the row from the player's CURRENT status list. Cheap and idempotent, but it is a measure
-	// pass and not a draw: the owner calls it when the set changes, not every frame.
-	//
-	// It also RE-SEEDS the clocks from the numbers this packet carried, carrying each surviving instance's
-	// ceiling across (an id present now and absent from the previous layout is a NEW instance and takes a
-	// fresh ceiling - so an expiry followed by a reapply starts its pie over, which is correct).
-	//
-	// `received_at` is when the OWNER took delivery of the packet these entries came from, not when this
-	// call happens: the layout runs in the render pass, a frame or two later, and seeding the deadline
-	// from `now` here would quietly bake that lag into every countdown.
-	void layout(const rect& bar_area, std::span<const hb::shared::net::active_status_entry> statuses,
-	            std::chrono::steady_clock::time_point received_at);
+		// every status the icon table binds, for the boot audit against the status cache (a dead binding
+		// otherwise misses silently, like a dead statuses.json key)
+		[[nodiscard]] static std::vector<std::string_view> bound_status_names();
 
-	void render(renderer& target, const hud_mapper& to_screen);
+		// Rebuilds the row when the status set changes (not per frame) and re-seeds the clocks; an id new to
+		// the row takes a fresh ceiling. `received_at` is the packet's delivery time, not the render pass's.
+		void layout(const rect& bar_area, std::span<const hb::shared::net::active_status_entry> statuses,
+		            std::chrono::steady_clock::time_point received_at);
+		void render(renderer& target, const hud_mapper& to_screen);
 
-	// The slot under a HUD-LOCAL point, or -1. Hit-tested in HUD-local space for the same reason the
-	// stamina and hunger tooltips are: hud_local_point already inverts the bar scale, so a hit test there
-	// cannot disagree with the draw about where an icon is.
-	[[nodiscard]] int slot_at(int hud_local_x, int hud_local_y) const;
+		// the slot under a HUD-local point (where the draw placed it), or -1
+		[[nodiscard]] int slot_at(int hud_local_x, int hud_local_y) const;
+		// every frame: ages the countdowns and the hover dwell (a new slot restarts the dwell)
+		void update(double step_seconds, int hovered);
+		// the hovered slot's tooltip once the dwell passes; drawn last, over the HUD and the modals
+		void render_tooltip(renderer& target, int hovered) const;
 
-	// Advances the hover dwell AND every slot's countdown. Moving to another slot restarts the dwell, so a
-	// tooltip only ever belongs to the icon the cursor has actually settled on; the countdowns run
-	// regardless of the cursor, which is what keeps an OPEN tooltip ticking instead of freezing at the
-	// value it had when it appeared. Must be called every frame.
-	void update(double step_seconds, int hovered);
-
-	// Draws the hovered slot's tooltip once the cursor has rested long enough. Called LAST, after the HUD
-	// and the modals, so a tooltip is never painted over by the bar it hangs above.
-	void render_tooltip(renderer& target, int hovered) const;
-
-	[[nodiscard]] const std::vector<slot>& slots() const { return m_slots; }
+		[[nodiscard]] const std::vector<slot>& slots() const { return m_slots; }
 
 #ifdef DEF_CLAUDE_TESTING
-	// Agent-bridge WIDGET DISCOVERY: one `slot` widget per drawn icon, labelled with the status name
-	// EXACTLY as the tooltip resolves it (so an un-localized status reports raw, like it draws) and
-	// carrying its remaining time as the value. Reported from the CACHED layout mapped forward through
-	// the same mapper the draw used, so a report and a click cannot disagree.
-	void agent_widgets(std::vector<agent_widget>& out, const hud_mapper& to_screen) const;
+		// one `slot` widget per drawn icon, named as the tooltip resolves it, placed through the draw's own mapper
+		void agent_widgets(std::vector<agent_widget>& out, const hud_mapper& to_screen) const;
 #endif
 
-private:
-	// The tooltip's four substitution tokens, resolved against the live entry and its cache row.
-	[[nodiscard]] std::vector<std::pair<std::string, std::string>> description_values(const slot& which) const;
-	// The localized status NAME, falling back to the raw internal name (server content shows raw on
-	// purpose), or "" when the cache row has not arrived.
-	[[nodiscard]] std::string status_name(const slot& which) const;
+	private:
+		// internal status name -> sheet symbol, authored: an unbound status draws its plate alone, on purpose
+		// (per-entry notes: decisions/status-display.md)
+		struct icon_binding
+		{
+			std::string_view internal_name;
+			std::size_t symbol_frame = status_icons::backing;
+		};
+		static constexpr std::array<icon_binding, 18> icon_bindings = {{
+			{"defense_shield", status_icons::defense_shield},
+			{"greater_defense_shield", status_icons::greater_defense_shield},
+			{"arrow_protection", status_icons::protection_from_arrow},
+			{"magic_protection", status_icons::protection_from_magic},
+			// not magic_protection's symbol: the two wards share one aura sheet, told apart by hue
+			{"absolute_magic_protection", status_icons::absolute_protection_from_magic},
+			{"poison", status_icons::poisoned},
+			// legacy world 0077 renamed status id 1 `freeze` -> `chilled`; the dead `freeze` row is removed.
+			{"chilled", status_icons::chilled},
+			{"berserk", status_icons::berserk},
+			// Hold Person and Paralyze share one symbol on purpose; the pie timer tells them apart
+			{"immobile", status_icons::immobile},
+			{"paralyzed", status_icons::immobile},
+			// key is `invisible` (the status), art file is `invisibility` - the two vocabularies meet only here.
+			{"invisible", status_icons::invisibility},
+			// key is `inhibited` (legacy world 0097 id 12), art file is `inhibition_casting`.
+			{"inhibited", status_icons::inhibition_casting},
+			// hb_world seeds `burn` (id 7); the sheet's frame is named `burning`.
+			{"burn", status_icons::burning},
+			{"electrocuted", status_icons::electrocuted}, // legacy world 0105 id 18
+			{"babbling", status_icons::confuse_language},
+			{"confused", status_icons::confusion},
+			{"illusion", status_icons::illusion},
+			{"illusion_movement", status_icons::illusion_movement},
+			// complete for hb_world's eighteen status_effects rows; bound_status_names() audits a nineteenth
+		}};
+		[[nodiscard]] static bool bound_symbol(std::string_view internal_name, std::size_t& symbol_frame);
 
-	screen_context& m_context;
-	sprite_collection m_sheet{"status_icons"};
-	std::vector<slot> m_slots;
-	int m_timed_slot = -1;
-	double m_hover_seconds = 0.0;
-};
+		static constexpr std::string_view icon_sheet_group = "sprites/status_icons";
+
+		// row geometry
+		static constexpr int side_width_divisor = 2; // each side takes half the bar
+		static constexpr int icon_gap = 2;            // logical px between icons, and between stacked rows
+		static constexpr int bar_gap = 2;              // logical px between the bottom row and the bar's top edge
+		// three rows a side hold all 32 statuses the wire allows, even on one side; past that the last row packs on
+		static constexpr int max_icon_rows = 3;
+
+		// time: the tooltip dwell and the local clock in wire milliseconds
+		static constexpr double tooltip_dwell_seconds = 0.5; // half the spell book's dwell (user, 2026-09-07)
+		// ceiling for a "remaining" reading before it is noise rather than data; duration_text takes an int
+		static constexpr double max_remaining_ms = 24.0 * 60.0 * 60.0 * hb::shared::units::milliseconds_per_second;
+#ifdef DEF_CLAUDE_TESTING
+		// above this, a re-stated duration that grew is a refresh rather than clock drift
+		static constexpr double drift_refresh_threshold_seconds = 0.5;
+#endif
+		// the local clock in duration_text's milliseconds, clamped so a malformed payload cannot wrap the cast
+		[[nodiscard]] static int remaining_ms_of(double remaining_seconds);
+
+		// tooltip content
+		static constexpr std::string_view count_token = "{n}"; // the tooltip lang strings' count placeholder
+		// the tooltip's substitution tokens, resolved against the live entry and its cache row
+		[[nodiscard]] std::vector<std::pair<std::string, std::string>> description_values(const slot& which) const;
+		// the localized status name, the raw internal name as fallback, or "" before the cache row arrives
+		[[nodiscard]] std::string status_name(const slot& which) const;
+		// the lang string `lang_id` with its count placeholder replaced by `count`
+		[[nodiscard]] static std::string with_count(std::string_view lang_id, const std::string& count);
+
+		screen_context& m_context;
+		sprite_collection& m_sheet; // the session's sheet (world_assets.h), loaded once
+		std::vector<slot> m_slots;
+		int m_timed_slot = -1;
+		double m_hover_seconds = 0.0;
+	};
 
 } // namespace hb::client

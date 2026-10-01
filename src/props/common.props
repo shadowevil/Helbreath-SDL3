@@ -14,7 +14,7 @@
   </PropertyGroup>
 
   <!--
-    Build environment (claude_docs/versioning/). DEV is the only environment stood up today; TEST
+    Build environment (.claude/docs/versioning/). DEV is the only environment stood up today; TEST
     and PROD are defined so their rules exist and cannot leak into DEV, and neither can be built
     from a developer working directory. Override per build:
 
@@ -37,7 +37,7 @@
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>NOMINMAX;WIN32_LEAN_AND_MEAN;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <!-- Sources are ASCII-only by standard (claude_docs/coding_standards.md); /utf-8 pins the
+      <!-- Sources are ASCII-only by standard (.claude/docs/coding_standards.md); /utf-8 pins the
            source/execution charsets so any stray byte is at least well-defined, never
            locale-dependent. User-facing text is data (stage/client/data/lang.json), not literals. -->
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>

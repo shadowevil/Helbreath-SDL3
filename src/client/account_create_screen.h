@@ -4,40 +4,79 @@
 #include "screen.h"
 #include "server_request.h"
 #include "text_box.h"
+#include "ui_colors.h"
 
+#include "shared/net/protocol.h"
+
+#include <array>
+#include <cstddef>
+#include <string_view>
 
 namespace hb::client
 {
 
-// Account creation: the user-supplied background, a drawn panel, four text boxes
-// (username, password, confirm password, email) and the original's Create / Clear /
-// Cancel dialog buttons. Create talks to the login server; activity and the server's
-// response are presented through the modal overlay.
-class account_create_screen final : public screen
-{
-public:
-	explicit account_create_screen(screen_context& context);
+	// Account creation: a panel of four fields (username, password, confirm, email) and Create / Clear /
+	// Cancel. Create talks to the login server; progress and the answer show on the modal overlay.
+	class account_create_screen final : public screen
+	{
+	public:
+		explicit account_create_screen(screen_context& context);
 
-	void handle_event(const event& incoming) override;
-	void update(double step_seconds) override;
-	void render(renderer& target) override;
+		void handle_event(const event& incoming) override;
+		void update(double step_seconds) override;
+		void render(renderer& target) override;
 #ifdef DEF_CLAUDE_TESTING
-	[[nodiscard]] std::vector<agent_widget> agent_widgets() override;
+		[[nodiscard]] std::vector<agent_widget> agent_widgets() override;
 #endif
 
-private:
-	void on_create();
-	void on_clear();
-	void on_cancel();
-	void finish_request(std::string_view lang_id, bool success);
+	private:
+		enum form_button : int
+		{
+			button_create,
+			button_clear,
+			button_cancel,
+			button_count,
+		};
 
-	text_box m_username;
-	text_box m_password;
-	text_box m_confirm;
-	text_box m_email;
-	text_box_group m_boxes;
-	overlay m_overlay;
-	server_request m_request;
-};
+		static constexpr color background_color{0, 0, 0, 255};
+		static constexpr color label_color = ui_colors::gold_label;
+		static constexpr color label_shadow_color = ui_colors::text_shadow;
+		static constexpr int no_button = -1;
+
+		// the panel sits right of centre so the background art stays visible
+		static constexpr rect panel_area{310, 84, 300, 330};
+
+		static constexpr std::size_t field_count = 4;
+		static constexpr int field_x = 340;
+		static constexpr int field_width = 240;
+		static constexpr int field_height = 20;
+		static constexpr int label_to_box = 16;
+		static constexpr std::array<int, field_count> field_ys{146, 194, 242, 290}; // box tops; labels sit above
+
+		// Create / Clear / Cancel as kit L buttons (74x17), a row near the bottom of the panel
+		static constexpr int button_width = 74;
+		static constexpr int button_height = 17;
+		static constexpr int button_y = 374;
+		static constexpr std::array<int, button_count> button_xs{337, 423, 509};
+
+		// field caps come from the wire format, so the text boxes cannot overfill it
+		static constexpr std::size_t username_max = hb::shared::net::account_name_size;
+		static constexpr std::size_t password_max = hb::shared::net::account_password_size;
+		static constexpr std::size_t email_max = hb::shared::net::account_email_size;
+
+		[[nodiscard]] static int button_at(int x, int y); // no_button when none
+		void on_create();
+		void on_clear();
+		void on_cancel();
+		void finish_request(std::string_view lang_id, bool success);
+
+		text_box m_username;
+		text_box m_password;
+		text_box m_confirm;
+		text_box m_email;
+		text_box_group m_boxes;
+		overlay m_overlay;
+		server_request m_request;
+	};
 
 } // namespace hb::client

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Opt-in: import this from a .vcxproj to link Oracle's MySQL C client library (libmysqlclient,
+     from MySQL Community Server 8.4.8). Nothing in this project includes <mysql.h> itself;
+     Schemata's sch_mysql archive is the only consumer, and code reaches MySQL through
+     <schemata/mysql.h>.
+
+     libmysql.lib is an IMPORT library: an exe that references no mysql_* symbol does not import
+     libmysql.dll at all, so linking this is free until something calls it.
+
+     The runtime DLLs (libmysql.dll plus the two OpenSSL 3 DLLs it loads) are deliberately NOT
+     copied into $(OutDir). That directory is shared by every project, and the client's deploy
+     copies every *.dll it finds there into bin/client - so a copy here would ship a GPL client
+     library beside the game. deploy_assets.ps1 -Side server puts them in bin/server instead.
+
+     There is one libmysql.dll for both configurations - Oracle ships only a release build. That is
+     safe across /MDd and /MD because the C API passes no CRT objects across the boundary.
+
+     external\mysql\refresh.md records where these files came from and their hashes. -->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(SolutionDir)external\mysql\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <AdditionalLibraryDirectories>$(SolutionDir)external\mysql\lib\x64;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>libmysql.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+</Project>

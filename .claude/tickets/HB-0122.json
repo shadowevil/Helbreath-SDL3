@@ -1,0 +1,24 @@
+{
+  "id": "HB-0122",
+  "summary": "hb_click_widget on a covered widget returns ok",
+  "status": "open",
+  "severity": "high",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "client",
+    "bridge",
+    "bug"
+  ],
+  "author": "test",
+  "created": "2026-09-29T00:00:00Z",
+  "updated": "2026-09-30T04:48:57Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/agent_bridge.cpp:929-951"
+    ],
+    "tickets": []
+  },
+  "body": "From `cleanup_backlog.md` 5g (2026-09-29). A dialog on top swallows `hb_click_widget` clicks on covered widgets and\nthe tool still returns ok - a test can report a click that never landed.\n\n### Current code\n`agent_bridge.cpp:929-951` injects a click at the widget centre with no occlusion check and returns the coordinates.\n\n**Done when:** a click on a covered widget fails with the id of what covers it.\n\nSeverity high: it produces false evidence silently.\n"
+}

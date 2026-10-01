@@ -1,0 +1,27 @@
+{
+  "id": "HB-0227",
+  "summary": "Retire the SQLite-era schema_migrations table with Model::retire_table (R42)",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [
+    "sql",
+    "database",
+    "cleanup"
+  ],
+  "author": "pm",
+  "created": "2026-09-30T21:32:52Z",
+  "updated": "2026-09-30T23:45:56Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/schema/models/models.h",
+      "src/schema/ensure.cpp"
+    ],
+    "tickets": [
+      "HB-0183"
+    ]
+  },
+  "body": "Delivered by Schemata and vendored with v0.1.0-rc.14 (HB-0183, 2026-09-30); not adopted in our code yet. Filed from the rc.14 vendoring as a follow-up: adopting it is a separate change, never done inside a re-vendor.\n\n**What:** every model still declares `schema_migrations` (`src/schema/models/models.h:345`, added in all three models) and\n`record_baseline` (`src/schema/ensure.cpp`) writes its one synthetic row; the history lives in `__schemata_migrations` since P4\n(finding D1). rc.13's `Model::retire_table(name)` drops a table the model retires, destructive (taken under\n`allow_destructive`), reported by `verify_schema` while present.\n\n**Needs deciding first (PM / user):** whether the legacy baseline row still has a reader (`db_migrate_verify.ps1` checks the\nbaseline row at 13 / 118 / 8), and the DEV opt-in boot that applies the drop on hb_world. A model change: the fingerprints\nmove once, so do it apart from any other boot check.\n\n**Done when:** the table is gone from all three schemas, `record_baseline` and its constants are removed, the verify scripts\nassert the table's absence, and a second boot reads nothing.\n\n## Done 2026-09-30 18:45\n\nPM Release + Debug builds clean (ports 12xxx + HB-0227 together). Live: snapshot `hb0227-pre-retire`, a one-off DEV `--allow-destructive-schema` boot dropped `schema_migrations` from hb_world / hb_player / hb_gamedata (the `__pd_` copies are kept until the user confirms), fingerprints world `7923cbfbcce406ab` / player `481586df6419ad02` / gamedata `3c9b6b1036a80c54` (as rehearsed), and the supervisor boot at 18:44 took the fast path on 12100 / 12201 / 12301 with the link verified. `world_boot_verify`, `db_migrate_verify`, `handoff_verify` and `world_self_test_verify` all PASS. Since the restart, neither server has logged a scanner connect or the \"got 84\" mismatch.\n"
+}

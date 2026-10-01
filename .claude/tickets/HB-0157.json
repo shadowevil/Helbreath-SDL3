@@ -1,0 +1,20 @@
+{
+  "id": "HB-0157",
+  "summary": "Stray 0-byte file bin/server/data$d.db",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "cleanup"
+  ],
+  "author": "test",
+  "created": "2026-09-30T05:23:50Z",
+  "updated": "2026-09-30T15:05:13Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "`bin/server/data$d.db` is a 0-byte file dated Sep 8. The name suggests a `$d` that PowerShell never expanded somewhere. Find the script that wrote it, then remove the file (use an absolute path).\n\nSource: all-maps login timing run, 2026-09-30 (test agent), results in `working/.claude-working/test/all_maps_timing.md` + `.csv` (79 maps, 3 passes, client 1ea9f584, servers 964df90).\n\n## Closed 2026-09-30 (PM)\n\nThe stray bin/server/data$d.db was removed in P6 (HB-0167) after archiving to working/reference/historical/databases/sqlite_final_2026-09-30.zip.\n"
+}

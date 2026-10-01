@@ -1,0 +1,26 @@
+{
+  "id": "HB-0141",
+  "summary": "db_snapshot.ps1's PROD restore guard matches nothing since the schema rename",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "tooling",
+    "database"
+  ],
+  "author": "pm",
+  "created": "2026-09-29T00:00:00Z",
+  "updated": "2026-10-01T00:11:11Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/tools/scripts/db_snapshot.ps1:41",
+      "src/tools/scripts/db_snapshot.ps1:112-114"
+    ],
+    "tickets": [
+      "HB-0142"
+    ]
+  },
+  "body": "From `cleanup_backlog.md` 5l (sql P5 audit X5, 2026-09-29). Lines 41 and 112 refuse an `hb_prod_*` restore target,\nbut since 2026-09-29 PROD's schemas are `hb_world` etc. on another MySQL server: the guard matches nothing, and PROD\nprotection is now \"which server\", not \"which name\".\n\n### Current code\n`$prodPattern` at `db_snapshot.ps1:41`, used at `:112-114`, documented in the header at `:19` - unchanged.\n\nPROD is not stood up yet, which is why this is medium rather than high; fix it before it is.\n\n## Wave 5a result (2026-09-30 19:10, HB-0241)\n\nPM Release + Debug builds clean; dev pair restarted 19:06 with all three fingerprints unchanged; `world_boot_verify`, `db_migrate_verify`, `handoff_verify`, `world_self_test_verify` and `db_schemas.ps1 -SelfTest` PASS; test agent smoke with pool01 passed (login on 12100, world entry, walk, Heal, a shop purchase audited and persisted, logout save read back, no ERROR in any log).\n"
+}

@@ -1,0 +1,26 @@
+{
+  "id": "HB-0108",
+  "summary": "Split in_game_screen.cpp: the spell client first",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "client",
+    "cleanup"
+  ],
+  "author": "client",
+  "created": "2026-09-08T00:00:00Z",
+  "updated": "2026-09-30T04:48:57Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/in_game_screen.cpp",
+      "src/client/in_game_screen.h"
+    ],
+    "tickets": [
+      "HB-0116"
+    ]
+  },
+  "body": "From `cleanup_backlog.md` 3b (2026-09-08 review, client pass). Measured against the file's 121 file-private\nsymbols, the cost of a seam is how many of them must become shared:\n\n| candidate | lines | must become shared |\n|---|---|---|\n| **spell client** (`arm_spell`..`handle_status_effects`, 21 fns) | **1005** | **1** |\n| shop + drop + quantity dialogs | 373 | 1 |\n| status auras + overlays | 569 | 3 |\n| debug overlays + FPS counter | 597 | 4 |\n| trailing `DEF_CLAUDE_TESTING` block | 470 | 6 |\n| `poll_network()` | 1060 | 3 |\n| `update()` | 755 | 13 |\n| `render()` | 1391 | **25** |\n\nRecommended order:\n\n1. `in_game_screen_spells.cpp` - 21 contiguous functions, one shared constant (`milliseconds_per_second`), header\n   untouched.\n2. `hud_layout.h` - the seven HUD geometry helpers are the only thing blocking the debug-overlay TU and the testing\n   TU; one small inline header unblocks ~1,070 lines.\n3. `in_game_screen_shop.cpp` - a warm-up rather than a win.\n\n**Do not start with `render()`** - biggest function, 25 promotions. The four giants were 3,620 lines, 28% of the file.\n\n### Current code\nNo `in_game_screen_spells.cpp`, `hud_layout.h` or `in_game_screen_shop.cpp` exists. `in_game_screen.cpp` is 10,607\nlines (was 12,971) and `in_game_screen.h` 2,058, so the table's line counts need re-measuring before the cut.\nThe server-side equivalent (3a, `world_runtime_self_test.cpp`) shipped.\n"
+}

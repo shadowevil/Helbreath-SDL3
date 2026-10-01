@@ -1,0 +1,26 @@
+{
+  "id": "HB-0220",
+  "summary": "Facade reads by name: select_rows / count_rows / max_of with ORDER and LIMIT (R32)",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [
+    "sql",
+    "database",
+    "cleanup"
+  ],
+  "author": "pm",
+  "created": "2026-09-30T21:32:51Z",
+  "updated": "2026-10-01T02:12:49Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/shared/db/database.cpp"
+    ],
+    "tickets": [
+      "HB-0183"
+    ]
+  },
+  "body": "Delivered by Schemata and vendored with v0.1.0-rc.14 (HB-0183, 2026-09-30); not adopted in our code yet. Filed from the rc.14 vendoring as a follow-up: adopting it is a separate change, never done inside a re-vendor.\n\n**What:** the facade's reads build text too: `SELECT ... FROM` (`src/shared/db/database.cpp:302`, ordered by the\nmodel table's key, optional LIMIT), `SELECT COUNT(*)` (`:392`) and `SELECT MAX(col)` (`:422`), as of 2026-09-30, with\nequality-only filters. rc.13's `select_rows()` / `for_each_row()` / `count_rows()` / `max_of()` with `RowFilter` / `where`,\n`OrderBy` and `ReadOptions` cover all three plus the richer predicates R32 asked for (IN, ranges, `starts_with`).\n\n**Name clash to mind:** `<schemata/schemata.h>` now declares `schemata::select_rows`, `schemata::where`, `schemata::RowSet`;\nour `database::select_rows` / `row_set` are members, so nothing clashes today (rc.14 builds clean) - keep `using namespace\nschemata` out of the layer.\n\n**Done when:** `select_rows`, `count`, `max` run through Schemata, the default ORDER BY is still the key, results are\nidentical on a verify run, and the four verify scripts pass.\n\n## Closed 2026-09-30 21:20 (wave 5b-2)\n\nPM Release + Debug builds: 0 errors, 0 new warnings. db_migrate_verify, world_boot_verify, world_self_test_verify, handoff_verify: PASS. Dev pair restarted; fingerprints unchanged (world c7d2d3c0d63ff37d, player fefb097738bb9401, gamedata 07786e9dda9f35ac); 0 ERROR lines. Smoke (pool01): login, cache names, combat, spell, shop buy, logout/relogin round trip all verified. Schemata follow-ups: SCH-0020..0023. Residual: HB-0245 (writer cap vs statement cache), HB-0246 (Debug sim tick hitches, cause unknown).\n"
+}

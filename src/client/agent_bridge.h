@@ -5,128 +5,295 @@
 #ifdef DEF_CLAUDE_TESTING
 
 #include "agent_journal.h"
+#include "events.h"
 
 #include "shared/net/tcp_socket.h"
 
 #include <nlohmann/json.hpp>
 
+#include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace hb::client
 {
 
-class game;
-class renderer;
+	class game;
+	class renderer;
+	struct agent_widget;
 
-// External-agent test bridge: a localhost TCP command channel that lets an out-of-process
-// MCP server drive and inspect the running client - screenshots, synthetic input, state
-// queries, and the event journal (agent_journal.h). Protocol is newline-delimited JSON: one
-// request object per line ({"id",..,"cmd",..,"args",..}) answered by one response object per
-// line ({"id",..,"ok",..,"result"|"error"}).
-//
-// Pumped once per frame from the application loop, on the main thread, AFTER render and
-// before present - so a screenshot command captures the frame just drawn, injected input
-// flows through the exact same event path as real input (see events.h), and touching the
-// game/renderer needs no locking.
-//
-// MOST commands answer inside the same poll, but `wait_for` does NOT: it registers a pending
-// wait that later polls settle, so its reply can arrive many frames after its request. Replies
-// are therefore no longer strictly in request order and a caller must correlate on the echoed
-// "id". A held wait costs one check per frame - it never blocks, sleeps, or stops the bridge
-// from serving other commands.
-//
-// Compiled ONLY in debug/testing builds (DEF_CLAUDE_TESTING); release builds contain none of
-// this. In debug it is enabled by default (the application starts it unless --no-agent-bridge).
-class agent_bridge
-{
-public:
-	// Opens the listener on `port`. Returns false (and logs a warning) if the port is
-	// unavailable; the client still runs normally, just without the bridge.
-	bool start(std::uint16_t port);
-
-	[[nodiscard]] bool is_listening() const
+	// The agent test bridge: newline-delimited JSON over localhost TCP for an MCP server, pumped on the main
+	// thread after render (so screenshots see the frame). `wait_for` replies frames later: correlate on "id".
+	class agent_bridge
 	{
-		return m_listener.is_open();
-	}
+	public:
+		// Opens the listener on `port`. Returns false (and logs a warning) if the port is
+		// unavailable; the client still runs normally, just without the bridge.
+		bool start(std::uint16_t port);
 
-	// Accepts a pending connection, drains and dispatches any complete command lines, writes
-	// replies, and settles any pending wait_for. Fully non-blocking: returns immediately when
-	// there is nothing to do.
-	void poll(game& active_game, renderer& target);
+		[[nodiscard]] bool is_listening() const
+		{
+			return m_listener.is_open();
+		}
 
-private:
-	// One condition inside a wait_for request. Either an EVENT condition (a channel prefix
-	// selector, an optional type, and an optional `match` object every key of which must agree
-	// with the event's data) or a STATE condition (a get_state key that must equal a value).
-	struct wait_condition
-	{
-		bool is_state = false;
-		std::string channel;        // event form: dotted prefix selector ("" / "*" = any channel)
-		std::string type;           // event form: empty matches any type on the channel
-		nlohmann::json match;       // event form: the required data keys (an object; may be empty)
-		std::string state_key;      // state form: the get_state key to read
-		nlohmann::json equals;      // state form: the value that key must equal
-		nlohmann::json source;      // the caller's own condition object, echoed back in `matched`
+		// Accepts a connection, dispatches complete command lines and settles pending waits. Never blocks.
+		void poll(game& active_game, renderer& target);
+
+	private:
+		using json = nlohmann::json;
+
+		// The wire commands - a contract with src/tools/agent_mcp/agent_mcp.py.
+		enum class command : std::uint8_t
+		{
+			ping,
+			get_state,
+			probe_point,
+			reload_pivots,
+			screenshot,
+			mouse_move,
+			click,
+			mouse_down,
+			mouse_up,
+			wheel,
+			key,
+			text,
+			set_text,
+			kill_player,
+			preview_status,
+			widgets,
+			widget_click,
+			modifiers,
+			journal_drain,
+			journal_query,
+			journal_config,
+			wait_for,
+			unknown,
+		};
+		static constexpr auto command_names = std::to_array<std::pair<std::string_view, command>>({
+			{"ping", command::ping},
+			{"get_state", command::get_state},
+			{"probe_point", command::probe_point},
+			{"reload_pivots", command::reload_pivots},
+			{"screenshot", command::screenshot},
+			{"mouse_move", command::mouse_move},
+			{"click", command::click},
+			{"mouse_down", command::mouse_down},
+			{"mouse_up", command::mouse_up},
+			{"wheel", command::wheel},
+			{"key", command::key},
+			{"text", command::text},
+			{"set_text", command::set_text},
+			{"kill_player", command::kill_player},
+			{"preview_status", command::preview_status},
+			{"widgets", command::widgets},
+			{"widget_click", command::widget_click},
+			{"modifiers", command::modifiers},
+			{"journal_drain", command::journal_drain},
+			{"journal_query", command::journal_query},
+			{"journal_config", command::journal_config},
+			{"wait_for", command::wait_for},
+		});
+
+		// Agent key names -> the client key_code vocabulary (events.h).
+		static constexpr auto key_names = std::to_array<std::pair<std::string_view, key_code>>({
+			{"up", key_code::up},         {"down", key_code::down},
+			{"left", key_code::left},     {"right", key_code::right},
+			{"enter", key_code::enter},   {"escape", key_code::escape},
+			{"backspace", key_code::backspace}, {"delete", key_code::del},
+			{"home", key_code::home},     {"end", key_code::end},
+			{"tab", key_code::tab},       {"a", key_code::a},
+			{"c", key_code::c},           {"g", key_code::g},
+			{"h", key_code::h},           {"m", key_code::m},
+			{"o", key_code::o},           {"p", key_code::p},
+			{"r", key_code::r},           {"s", key_code::s},
+			{"u", key_code::u},           {"v", key_code::v},
+			{"w", key_code::w},           {"x", key_code::x},
+			{"z", key_code::z},           {"plus", key_code::plus},
+			{"minus", key_code::minus},
+		});
+
+		// A request "space" naming OUTPUT pixels read off a screenshot (mapped through output_to_logical).
+		static constexpr std::array<std::string_view, 3> output_space_names{"window", "output", "screenshot"};
+
+		// The bridge is a local test surface: loopback only, so it never listens off-box or trips the firewall.
+		static constexpr std::string_view loopback_bind_address = "127.0.0.1";
+
+		// The receive scratch buffer is drained repeatedly per poll, so a modest size is fine.
+		static constexpr std::size_t receive_chunk_bytes = 4096;
+		// Replies are tiny, so a bounded would_block spin drains them without ever hanging the frame.
+		static constexpr int max_would_block_spins = 100000;
+		// Enough backspaces to empty any client textbox; extras on a shorter field are harmless no-ops.
+		static constexpr int default_field_clear_backspaces = 64;
+
+		// wait_for bounds, so a runaway caller cannot turn the bridge into a leak or a hang.
+		static constexpr std::size_t max_pending_waits = 8;
+		static constexpr int max_wait_timeout_ms = 60000;
+		static constexpr int default_wait_timeout_ms = 5000;
+		static constexpr std::size_t max_wait_conditions = 16;
+
+		// A journal run collapses into one counted row from this length; a run of one is a lone event.
+		static constexpr std::size_t min_coalesced_run = 2;
+
+		// dump()'s own defaults (compact, space fill, UTF-8 kept), restated only to reach the replace handler.
+		static constexpr int compact_dump_indent = -1;
+		static constexpr char dump_indent_char = ' ';
+		static constexpr bool dump_ensure_ascii = false;
+		static constexpr std::string_view invalid_json_reply = R"({"ok":false,"error":"invalid json"})";
+
+		// One wait_for condition: an EVENT form (channel prefix, optional type, and `match` keys that must
+		// agree with the event's data) or a STATE form (a get_state key that must equal a value).
+		struct wait_condition
+		{
+			bool is_state = false;
+			std::string channel;        // event form: dotted prefix selector ("" / "*" = any channel)
+			std::string type;           // event form: empty matches any type on the channel
+			json match;                 // event form: the required data keys (an object; may be empty)
+			std::string state_key;      // state form: the get_state key to read
+			json equals;                // state form: the value that key must equal
+			json source;                // the caller's own condition object, echoed back in `matched`
+		};
+
+		// A wait_for held across frames, answered on a match or its deadline; dropped if the client leaves.
+		struct pending_wait
+		{
+			json request_id;
+			std::vector<wait_condition> conditions;
+			std::uint64_t trail_since = 0;  // the `since` the reply's journal trail is drained from
+			std::uint64_t scan_seq = 0;     // the next journal seq this wait has yet to examine
+			std::uint64_t match_from = 0;   // where matching STARTED; scan_seq walks on from it, this does not
+			std::chrono::steady_clock::time_point deadline{};
+			bool settled = false;           // answered this pass; retired after the sweep
+		};
+
+		// Argument readers. Each reports a wrong-typed argument through `error` (naming it) instead of
+		// letting nlohmann throw into the frame pump; absent or null keeps the fallback.
+		template <typename value_type>
+		[[nodiscard]] static bool read_arg(const json& args, std::string_view key, value_type fallback,
+		                                   value_type& out, std::string& error);
+		// Tri-state: absent leaves that modifier's latch alone, which a plain bool with a default cannot say.
+		[[nodiscard]] static bool read_optional_bool(const json& args, std::string_view key,
+		                                             std::optional<bool>& out, std::string& error);
+		// A journal-window bound, read signed and floored at zero (a negative would wrap past the ring).
+		[[nodiscard]] static bool read_optional_bound(const json& args, std::string_view key,
+		                                              std::optional<std::uint64_t>& out, std::string& error);
+		// Absent or null = no restriction on that axis; `what` names the element type in the error.
+		[[nodiscard]] static bool read_string_list(const json& args, std::string_view key, std::string_view what,
+		                                           std::vector<std::string>& out, std::string& error);
+		[[nodiscard]] static bool read_envelope(const json& request, std::string& out_cmd, json& out_args,
+		                                        std::string& error);
+		[[nodiscard]] static bool read_journal_selector(const json& args, journal_selector& out, std::string& error);
+		// A bound pair that can hold nothing is refused rather than answered with an empty page.
+		[[nodiscard]] static bool read_journal_window(const json& args, journal_window& out, std::string& error);
+		// Reads x / y / space for every pointer command; screenshot spaces map through output_to_logical.
+		[[nodiscard]] static bool resolve_xy(const json& args, renderer& target, int& out_x, int& out_y,
+		                                     std::string& error);
+		// The shift / ctrl / right flags every click-shaped command shares.
+		[[nodiscard]] static bool read_click_modifiers(const json& args, bool& shift, bool& ctrl, bool& right,
+		                                               std::string& error);
+		// A requested event max, clamped to [1, the ring capacity].
+		[[nodiscard]] static std::size_t clamp_event_max(std::int64_t requested);
+
+		// Reply building.
+		// dump() with the replace handler: text from outside this file may be invalid UTF-8, never an exception.
+		[[nodiscard]] static std::string dump_reply(const json& reply);
+		// An event's stored `data` as an object; the journal escapes properly, so a failure is a bug -> {}.
+		[[nodiscard]] static json parse_event_data(const std::string& text);
+		[[nodiscard]] static json journal_event_json(const journal_event& recorded);
+		// Same channel, type and payload TEXT (journal_fields writes keys in a fixed order).
+		[[nodiscard]] static bool journal_events_repeat(const journal_event& first, const journal_event& second);
+		// Runs of CONSECUTIVE identical events collapse into one row with count / seq_last / t_ms_last. Only
+		// the text is denser: the ring and `max` still count raw events, so cursors keep their meaning.
+		[[nodiscard]] static json journal_events_json(const std::vector<journal_event>& drained);
+		[[nodiscard]] static json journal_window_json(const journal_window& window);
+		// `value` is present only when the widget carries one.
+		[[nodiscard]] static json agent_widget_json(const agent_widget& widget);
+		[[nodiscard]] static command command_from_name(std::string_view name);
+		[[nodiscard]] static std::optional<key_code> key_from_name(std::string_view name);
+
+		// Input injection, through the exact real-input path.
+		static void inject_mouse(game& active_game, event_type type, int x, int y, mouse_button button, bool shift,
+		                         bool ctrl);
+		// Move, press and release at one point - the whole of `click`.
+		static void inject_click(game& active_game, int x, int y, mouse_button button, bool shift, bool ctrl);
+		// Sends a '\n'-terminated reply whole, with a bounded spin on would_block. False if the peer is gone.
+		static bool send_all(hb::shared::net::tcp_socket& socket, const std::string& payload);
+
+		// Parses one request line and builds the reply. False when the command registered for a later poll
+		// (wait_for). Never throws: a malformed request is answered.
+		bool dispatch_line(const std::string& line, game& active_game, renderer& target, std::string& out_reply);
+
+		// Runs one command; false only when it registered for a later poll (wait_for). Split out so ONE catch
+		// in dispatch_line backstops every command as an error reply rather than an exception in the pump.
+		bool run_command(const std::string& cmd, const json& request, const json& args, game& active_game,
+		                 renderer& target, json& result, std::string& error);
+
+		// The commands: each fills `result` or sets `error`.
+		static void run_ping(json& result);
+		static void run_get_state(game& active_game, json& result, std::string& error);
+		// The window->logical mapping, output vs window size, and the active screen's answer at a point.
+		static void run_probe_point(const json& args, game& active_game, renderer& target, json& result,
+		                            std::string& error);
+		// LIVE PIVOT RELOAD (pivot_reload.h) - the same hook the client's own watcher calls.
+		static void run_reload_pivots(const json& args, game& active_game, json& result, std::string& error);
+		static void run_screenshot(const json& args, renderer& target, json& result, std::string& error);
+		static void run_mouse_move(const json& args, game& active_game, renderer& target, std::string& error);
+		static void run_click(const json& args, game& active_game, renderer& target, std::string& error);
+		// Half a click, so a button can be held across commands (down -> moves -> up IS a drag). The button is
+		// not tracked here: the screens own the drag state, and an unmatched down stays held.
+		static void run_mouse_button(const json& args, game& active_game, renderer& target, bool press,
+		                             std::string& error);
+		// MOVE, then scroll: the dialog manager routes the wheel by the tracked cursor, as a real device does.
+		static void run_wheel(const json& args, game& active_game, renderer& target, std::string& error);
+		// `repeat` marks an AUTO-REPEAT press, the only way to drive a held-key rule from a test.
+		static void run_key(const json& args, game& active_game, std::string& error);
+		static void run_text(const json& args, game& active_game, std::string& error);
+		// Replaces the focused field: caret to the end, one HELD backspace (repeats after the first), then the
+		// value. Both arguments are read before anything is injected.
+		static void run_set_text(const json& args, game& active_game, std::string& error);
+		// Asks the SERVER to kill the played character (net::debug_kill_request); nothing is set locally.
+		static void run_kill_player(game& active_game, json& result, std::string& error);
+		// A local RENDER preview of a status's body treatment (statuses.json), held until "" - not a status.
+		static void run_preview_status(const json& args, game& active_game, json& result, std::string& error);
+		// The active screen's controls (dialogs first), in the logical click space, with the view size.
+		static void run_widgets(game& active_game, renderer& target, json& result);
+		// Resolves an id and clicks its centre IN THE SAME FRAME, so the coordinate cannot go stale.
+		static void run_widget_click(const json& args, game& active_game, json& result, std::string& error);
+		// A held-modifier latch OR-ed over the hardware: false releases it, omitted keeps it.
+		static void run_modifiers(const json& args, game& active_game, json& result, std::string& error);
+
+		// The journal commands: the CONSUMING pager the MCP pump runs on, the non-consuming event-log read
+		// (newest first), and channel / capacity config.
+		void run_journal_drain(const json& args, json& result, std::string& error);
+		void run_journal_query(const json& args, json& result, std::string& error);
+		void run_journal_config(const json& args, json& result, std::string& error);
+
+		// wait_for: true when registered (no reply owed yet); false when rejected (`error` says why).
+		bool register_wait(const json& request, const json& args, std::string& error);
+		// Does this event satisfy an event condition (channel, type and every `match` key)?
+		[[nodiscard]] static bool event_satisfies(const wait_condition& condition, const journal_event& recorded,
+		                                          const json& data);
+		// One non-blocking pass per frame: answers the waits that matched or ran out of time.
+		void settle_waits(game& active_game);
+		// The common tail of a wait reply: the journal trail from `since` plus cursor/dropped.
+		void append_wait_trail(const pending_wait& wait, json& result);
+
+		// Sends one already-built reply object as a line. Drops the client on failure.
+		bool send_reply(const json& reply);
+		// Closes the client and forgets everything tied to it, pending waits included.
+		void drop_client(std::string_view reason);
+
+		hb::shared::net::tcp_listener m_listener;
+		hb::shared::net::tcp_socket m_client;  // one client at a time (the MCP server bridge process)
+		std::string m_inbound;                 // accumulates bytes until a full '\n'-terminated line arrives
+		std::vector<pending_wait> m_pending_waits;
+		std::vector<journal_event> m_wait_events; // settle_waits scratch, so a held wait allocates nothing
 	};
-
-	// A wait_for held across frames. Answered when one of its conditions matches or its deadline
-	// passes; discarded unanswered if the client disconnects first.
-	struct pending_wait
-	{
-		nlohmann::json request_id;
-		std::vector<wait_condition> conditions;
-		std::uint64_t trail_since = 0;  // the `since` the reply's journal trail is drained from
-		std::uint64_t scan_seq = 0;     // the next journal seq this wait has yet to examine
-		std::uint64_t match_from = 0;   // where matching STARTED; scan_seq walks on from it, this does not
-		std::chrono::steady_clock::time_point deadline;
-		bool settled = false;           // answered this pass; retired after the sweep
-	};
-
-	// Parses one request line, validates the envelope, and builds the reply. Returns true when
-	// out_reply holds a response to send now; false when the command was registered for a later poll
-	// to answer (wait_for). Never throws: a malformed request is answered, not propagated.
-	bool dispatch_line(const std::string& line, game& active_game, renderer& target, std::string& out_reply);
-
-	// Runs one parsed command, filling `result` or setting `error`. Returns true when a reply is owed
-	// now, false when the command registered itself for a later poll (wait_for alone). Split out of
-	// dispatch_line so ONE catch can stand behind every command as a backstop: each command checks its
-	// own argument types, and what none of them anticipated still has to become an error reply rather
-	// than an exception in the frame pump.
-	bool run_command(const std::string& cmd, const nlohmann::json& request, const nlohmann::json& args,
-	                 game& active_game, renderer& target, nlohmann::json& result, std::string& error);
-
-	// journal_drain / journal_config: fill `result`, or set `error` on a bad request.
-	void run_journal_drain(const nlohmann::json& args, nlohmann::json& result, std::string& error);
-	void run_journal_config(const nlohmann::json& args, nlohmann::json& result, std::string& error);
-	// wait_for: true when the wait was registered and no reply is owed yet; false when the request was
-	// rejected outright (`error` says why) and the caller must answer now.
-	bool register_wait(const nlohmann::json& request, const nlohmann::json& args, std::string& error);
-
-	// Evaluates every pending wait against the events appended since it last looked and against the
-	// current state, answers the ones that are satisfied or out of time, and drops them. One pass per
-	// frame; no blocking and no waiting on anything.
-	void settle_waits(game& active_game);
-
-	// Builds the common tail of a wait reply: the journal trail from `since` plus cursor/dropped.
-	void append_wait_trail(const pending_wait& wait, nlohmann::json& result);
-
-	// Sends one already-built reply object as a line. Drops the client on failure.
-	bool send_reply(const nlohmann::json& reply);
-
-	// Closes the client socket and forgets everything tied to it - including every pending wait,
-	// because a wait whose socket has gone must never be answered into the void.
-	void drop_client(const char* reason);
-
-	hb::shared::net::tcp_listener m_listener;
-	hb::shared::net::tcp_socket m_client;  // one client at a time (the MCP server bridge process)
-	std::string m_inbound;                 // accumulates bytes until a full '\n'-terminated line arrives
-	std::vector<pending_wait> m_pending_waits;
-	// scratch reused by settle_waits so a held wait allocates nothing per frame
-	std::vector<journal_event> m_wait_events;
-};
 
 } // namespace hb::client
 

@@ -1,0 +1,24 @@
+{
+  "id": "HB-0132",
+  "summary": "Monsters drop no gold or items",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "server",
+    "game"
+  ],
+  "author": "test",
+  "created": "2026-09-29T00:00:00Z",
+  "updated": "2026-09-30T04:48:57Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/server/creature_service.cpp:39-40",
+      "src/server/creature_service.h:32-33"
+    ],
+    "tickets": []
+  },
+  "body": "From `cleanup_backlog.md` 5h (P3 live test, 2026-09-29): monsters drop no gold or items.\n\n### Current code\n`creature_service.cpp:39-40` loads `gold_min` / `gold_max` (`creature_service.h:32-33`) and no server code grants\nthem. Nothing drops items either.\n"
+}

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Opt-in: import this from a .vcxproj to consume Schemata, the code-first relational
+     mapping and schema management library. Include as: #include <schemata/schemata.h>
+     and <schemata/mysql.h> for the MySQL backend.
+
+     Schemata ships here as PREBUILT static archives plus headers - the source lives in the
+     separate schemata repository (source/entityframeworkcpp), not in this game tree, exactly
+     as hba does. external/schemata/refresh.md records the commands that produced these
+     archives and the commit they came from.
+
+     ONE backend is vendored: sch_mysql (SQLite was discarded in MySQL plan P6, 2026-09-30).
+     Schemata chooses its backend at LINK time rather than with a preprocessor switch.
+     sch_mariadb is NOT built and never may be alongside sch_mysql - both expose the same
+     mysql_* symbols and upstream refuses the pair. <schemata/mariadb.h> still ships with the
+     core headers; including it compiles and then fails at link naming the missing factory.
+     Any project importing this props must ALSO import external\mysql\mysql.props, which
+     supplies libmysql.lib.
+
+     The archives carry a 'd' debug postfix (CMAKE_DEBUG_POSTFIX), so unlike hba the file names
+     differ per configuration rather than only the directory. -->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(SolutionDir)external\schemata\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <AdditionalLibraryDirectories>$(SolutionDir)external\schemata\lib\x64\$(Configuration.ToLower());%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+    </Link>
+  </ItemDefinitionGroup>
+
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
+    <Link>
+      <AdditionalDependencies>sch_mysqld.lib;sch_cored.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Release'">
+    <Link>
+      <AdditionalDependencies>sch_mysql.lib;sch_core.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+</Project>

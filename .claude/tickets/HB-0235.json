@@ -1,0 +1,25 @@
+{
+  "id": "HB-0235",
+  "summary": "43 log/self-test message strings still name world.db (SQLite era); HB-0210 renamed comments only",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "cleanup",
+    "server"
+  ],
+  "author": "server",
+  "created": "2026-09-30T22:44:26Z",
+  "updated": "2026-09-30T22:44:26Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/server/spell_service.cpp"
+    ],
+    "tickets": [
+      "HB-0210"
+    ]
+  },
+  "body": "Found by the server agent during HB-0210 (wave 4a, 2026-09-30), measured by the comment-only rename script's lexer.\n\nAfter HB-0210 renamed every COMMENT in src/server, src/loginserver and src/shared/{game,net,util}, 44 mentions of the SQLite-era names remain, all inside string literals, which HB-0210 deliberately did not touch (comments only). 43 of them are runtime log / self-test message text that still tells an operator about `world.db`, e.g. \"which world.db lacks\", \"until world.db migration 0063 is applied\", \"has no world.db id\":\n\n- src/server/spell_service.cpp: 30 (the boot-time schema warnings, 284-308, 466-501, 756-767, 930-981, 1089, 1569, 1601)\n- src/server/world_runtime_self_test.cpp: 5 (1228, 1270, 1345, 2193, 2823)\n- src/server/world_runtime.cpp: 3 (258, 2110, 3015)\n- src/server/map_service.cpp:300, src/server/spell_shop_service.cpp:24, src/loginserver/accounts.cpp:304, src/loginserver/app.cpp:570, src/shared/net/cache_service.cpp:1147: 1 each\n\nThe 44th, `retired_world_path = \"data/world.db\"` (src/shared/util/database_config.cpp:313), is CODE naming the retired file on purpose and must stay.\n\nProposed: the same two forms as HB-0210 (a legacy migration citation -> `legacy world NNNN`, anything else -> `hb_world`), applied to the message text by a dry-run-reviewed script. It changes log output, so it is its own change, not a comment pass. Several of those warnings (the \"until world.db migration 00NN is applied\" family) may also be dead now that the schema is built from the models; worth checking whether they can still fire before renaming them.\n"
+}

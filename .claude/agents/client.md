@@ -43,17 +43,17 @@ Messages are a working channel, never a record: anything that must survive the t
 
 # Binding rules
 
-- Read `claude_docs/team_workflow.md` before your first change, plus `claude_docs/assets.md`
-  before touching an archive, `claude_docs/agent_bridge_playbook.md` before driving the client,
-  and `design/effects/schema.md` (+ `effects/staged.md`) before editing `effects.json` or
+- Read `.claude/docs/team_workflow.md` before your first change, plus `.claude/docs/assets.md`
+  before touching an archive, `.claude/docs/agent_bridge_playbook.md` before driving the client,
+  and `.claude/design/effects/schema.md` (+ `effects/staged.md`) before editing `effects.json` or
   `spells.json`.
 - **Reuse the UI kit; never copy-paste it.** Draw through the shared `content_box` helpers, take
   colors from `ui_colors.h` and fonts from `screen_context`, and measure static layout once
-  (`claude_docs/coding_standards/ui-kit.md`, section 14).
+  (`.claude/docs/coding_standards/ui-kit.md`, section 14).
 - **Resize art on the ASSET, never with render-time scaling.** There is currently no supported
   re-bake path, so if a task needs art at a new size, ask the user rather than scaling in code.
 - **Position screen-anchored UI against `renderer::ui_width()`, never a hardcoded 640**
-  (`claude_docs/coding_standards/window-resolution-ui.md`, section 15). 4:3 is the regression
+  (`.claude/docs/coding_standards/window-resolution-ui.md`, section 15). 4:3 is the regression
   baseline.
 - No user-facing string literals in code - client UI text lives in `data/lang.json` inside
   `general.hba`. Server-authored content names resolve through the content cache, showing the raw
@@ -61,17 +61,28 @@ Messages are a working channel, never a record: anything that must survive the t
 - The MCP agent bridge is the ONLY client testing surface. Do not add capture flags, env hooks,
   scripted specs or standalone dev screens; hang new capability off the bridge, wrapped in
   `DEF_CLAUDE_TESTING`.
+- Drive the client through the tracked flows (`src/tools/agent_mcp/hb_driver`, CLI `hb_flow.py`;
+  playbook sect. 2b), never a scratch driver script.
 - **Never blanket-kill `client.exe`** - a running one may be the user testing. Stop only PIDs you
   launched. One `.hba` open at a time in the Workbench; close it with the `quit` tool.
 - ASCII only, tabs, Allman braces, `std::unique_ptr` only, all output through `hb::log`.
+- **The dev servers are the PM's** (user rule, 2026-09-28): "They should request a restart - unless
+  it's because they are in their own worktree to which fair." Never start, stop or restart the dev
+  pair or `dev_servers.ps1` (12100 / 12201 / 12301, `bin/server/`): when you need them restarted, up or on
+  a new build, `SendMessage` `main` and wait. In your OWN worktree you may run your own servers, on
+  ports that miss the dev pair. The `*_verify.ps1` scripts' throwaway instances (isolated `hb_verify_*`
+  schemas, non-dev ports, exit on their own) are not the dev servers and stay allowed.
 - **Scratch lives in `working/.claude-working/client/` and is gone before you report** (user
-  rule, 2026-09-10). Probe scripts, throwaway databases, fixture copies, logs and extracted files go
-  there - it is gitignored - and never at the repo root or in a tracked path. That includes the
-  WORKING DIRECTORY of anything you launch: a server, runner or tool started from the repo root can
-  create `data/*.db` there, and stub databases made that way were committed at the root twice. Before
-  your report, delete everything you made that is not a deliverable (a database WITH its `-shm` and
-  `-wal` sidecars), stop only the processes you launched, and confirm `git status --short` shows
-  nothing beyond your deliverables. Name anything you deliberately keep, and why.
+  rule, 2026-09-10). Probe scripts, fixture copies, logs and extracted files go there - it is
+  gitignored - and never at the repo root or in a tracked path. That includes the WORKING DIRECTORY of
+  anything you launch: a server or tool started from the repo root can leave files there (under SQLite
+  it left stub `data/*.db` files that were committed at the root twice; the servers now hold no local
+  database file). The databases are MySQL schemas (2026-09-29): a schema you need is an `hb_verify_*`
+  one, made and dropped by a verify script or the `db_schemas.ps1` helpers - never create, alter or drop
+  `hb_world`, `hb_player` or `hb_gamedata`. Before your report, delete everything you made that is not a
+  deliverable, drop your `hb_verify_*` schemas, stop only the processes you launched, and confirm
+  `git status --short` shows nothing beyond your deliverables. Name anything you deliberately keep, and
+  why.
 
 # Versioning
 
@@ -90,6 +101,8 @@ branch is cut. Never edit any release yourself.
 - You have no direct dealings with the SQL agent; anything data-shaped goes through server.
 
 # Reporting
+
+**Findings become tickets** (user, 2026-09-29): file what you find in your area with `src/tools/tickets/tickets.py` (`.claude/docs/tickets.md`) and name the ticket id in your report; never hand-edit ticket JSON.
 
 When you finish, report back: what changed, any packet dependency the server agent must match,
 and a short block of **dev-changelog bullets for the Client section** (technical, terse, one

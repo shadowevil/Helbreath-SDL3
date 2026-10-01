@@ -1,0 +1,26 @@
+{
+  "id": "HB-0102",
+  "summary": "Modal popups visible to hb_widgets",
+  "status": "open",
+  "severity": "high",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "client",
+    "bridge",
+    "ui"
+  ],
+  "author": "user",
+  "created": "2026-09-29T00:00:00Z",
+  "updated": "2026-09-30T15:15:58Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/character_select_screen.cpp:815",
+      "src/client/login_screen.cpp:394",
+      ".claude/docs/agent_bridge_playbook.md"
+    ],
+    "tickets": []
+  },
+  "body": "*Filed by the user for the next patch (2026-09-29); was T3 in `.claude/design/plans/next_patch.md`.*\n\n**Found by:** the MySQL P5 test session (2026-09-29). \"Account created!\", \"Character created\", \"The character has been\ndeleted.\" and the enter-refused notices are not listed by `hb_widgets`; the tool shows the screen underneath with\nevery widget disabled, and a tester has to click blindly (e.g. 320,240) to dismiss them.\n\n**Ask:** each modal popup lists itself and its dismiss button with a stable widget id (e.g. `modal.ok`), so\n`hb_click_widget` can press it; `agent_bridge_playbook.md` sect. 8 then drops the blind-click step.\n\n**Done when:** every modal the account, character and enter flows open is in `hb_widgets` with a clickable id.\n\n### Also seen (merged from `cleanup_backlog.md` 5g and 5h)\n\n- (P4 live test) \"Could not enter the world\" and \"Character could not be deleted\" are not in `hb_widgets` either.\n- (P4 live test) After a refused enter every char-select widget reports disabled, the dialog's dismiss path\n  included: `character_select_screen.cpp:815` sets `live = !m_overlay.is_active()` and the overlay's own OK has no\n  widget. The same fix covers it.\n- `login_screen.cpp:394` has the same page-disabled-under-overlay shape.\n\n## Seen again 2026-09-30 (HB-0177 flows agent)\n\nModal overlay text (\"Account created\", \"name taken\") is neither a widget nor a journal event; the only sign is that every widget on the page reports disabled. The hb_driver flows read the reason from loginserver.log instead. Ask: report the overlay (kind, title, text) in hb_widgets or the journal.\n"
+}

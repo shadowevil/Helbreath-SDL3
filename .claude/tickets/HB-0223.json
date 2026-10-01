@@ -1,0 +1,28 @@
+{
+  "id": "HB-0223",
+  "summary": "Use the bulk facade calls in the persistence writer, world save and boot population (R29 callers)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "server",
+    "database",
+    "performance"
+  ],
+  "author": "pm",
+  "created": "2026-09-30T21:32:51Z",
+  "updated": "2026-10-01T02:12:50Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/server/persistence_worker.cpp",
+      "src/server/persistence_backend.cpp"
+    ],
+    "tickets": [
+      "HB-0183",
+      "HB-0222"
+    ]
+  },
+  "body": "Delivered by Schemata and vendored with v0.1.0-rc.14 (HB-0183, 2026-09-30); not adopted in our code yet. Filed from the rc.14 vendoring as a follow-up: adopting it is a separate change, never done inside a re-vendor.\n\n**What:** once the sql ticket for `insert_many` / `upsert_many` / `upsert` lands, the callers move: the writer's replay\nrule becomes an upsert with no update columns, consecutive same-table ops become one call, and the boot population and the\nworld save become one multi-row upsert each (db_off_tick C3/C4, `.claude/design/plans/db_off_tick.md`). Measured on rc.11\nwith a test-only default schema: 4,700 rows 824 ms row by row -> 108 ms `upsert_rows`, Release.\n\n**Depends on:** the sql facade ticket (linked). **Done when:** world save and boot population time measured before and after,\nDebug and Release, and the four verify scripts pass.\n\n## Closed 2026-09-30 21:20 (wave 5b-2)\n\nPM Release + Debug builds: 0 errors, 0 new warnings. db_migrate_verify, world_boot_verify, world_self_test_verify, handoff_verify: PASS. Dev pair restarted; fingerprints unchanged (world c7d2d3c0d63ff37d, player fefb097738bb9401, gamedata 07786e9dda9f35ac); 0 ERROR lines. Smoke (pool01): login, cache names, combat, spell, shop buy, logout/relogin round trip all verified. Schemata follow-ups: SCH-0020..0023. Residual: HB-0245 (writer cap vs statement cache), HB-0246 (Debug sim tick hitches, cause unknown).\n"
+}

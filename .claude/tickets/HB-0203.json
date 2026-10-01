@@ -1,0 +1,24 @@
+{
+  "id": "HB-0203",
+  "summary": "Client config_json_indent duplicates shared config::json_indent_spaces",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "client",
+    "cleanup"
+  ],
+  "author": "pm",
+  "created": "2026-09-30T18:26:07Z",
+  "updated": "2026-09-30T23:24:50Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/graphics_settings.h:10",
+      "src/shared/util/config.h"
+    ],
+    "tickets": []
+  },
+  "body": "w3s1 (HB-0168) added `hb::shared::config::json_indent_spaces` (2) in src/shared/util/config.h. Shared's config writer and the three registry writers now use it.\n\nThe client declares the same value separately as `config_json_indent` (src/client/graphics_settings.h:10), used by game_settings.cpp, graphics_settings.cpp and sound_settings.cpp. Consider using the shared constant, so every hand-editable JSON the project writes indents the same way from one definition.\n\n## Done 2026-09-30 (wave 4b, HB-0234)\n\nPM Release + Debug builds clean; dev pair restarted 18:10 on the build (fingerprints unchanged, 79 maps loaded); test agent smoke with pool01 passed: all screens laid out, minimap / entity + bag + equip picking / shadows / rain, Heal cast 1283 ms against cast_ms 1280, Defense Shield countdown 7.3 s over 7.296 s wall clock, Tom's dialogue and (back), a settings round trip keeping client.json's format, logout save read back. Evidence: `build/screenshots/hb0234_*.jpg`.\n"
+}
