@@ -70,9 +70,11 @@ no 'home' for the entity because it should just have a spawner, that spawner spa
 within it's set spawned radius. So it's home is technically wherever the spawner set. But it shouldn't move back to
 that position intentionally because it's just a reference point." `npc::ai_state::returning` is REMOVED. A chase that
 is dropped (target lost, concealed, past the leash, or the creature strayed) goes straight to `wander` on the tile
-where the creature stands, path cleared, and the SAME decision may acquire a new target. `spawn_x/y` (each
-creature's own spawn tile, as the clustering fix above set it) is read by exactly two things: `plan_wander_path`,
-which picks goals within `wander_radius` of it, and the leash. So a creature with a wander radius drifts back into
+where the creature stands, path cleared, and the SAME decision may acquire a new target (unless the leash pulled
+it - HB-0272 below). `spawn_x/y` (each creature's own spawn tile, as the clustering fix above set it) is read by
+`plan_wander_path`, which picks goals within `wander_radius` of it, and - since HB-0272 - by the leash pull's two
+questions, "is it back" and "is the striker inside the spawn leash"; the chase leash itself no longer reads it. So
+a creature with a wander radius drifts back into
 its own patch only because its next wander goal lies there - an ordinary wander, at its own cadence, interruptible
 by a target - and anchoring is unchanged (user, same day: creatures keep wandering around their own spawn tile with
 the template wander distance).
@@ -89,14 +91,15 @@ the template wander distance).
   want to setup waypoints for guards. But they follow the same principle as the entity spawners."), built for an
   hour as "a guard stands where its fight ended": with the leash still measured from the spawn point, a guard
   whose chase ended past its own leash would have stood there unable to acquire anything. Walking back is what
-  keeps it from going inert: past its leash it acquires nothing (the shared leash test), and it is on its way
-  back inside. WAYPOINTS for guards are not built.
+  kept it from going inert. (Since HB-0272 the leash is measured from the point of contact, so a guard off its
+  post acquires where it stands - unless its leash pulled it, and then it ignores targets until it is on its
+  post again.) WAYPOINTS for guards are not built.
 - **One leash test, `judge_leash`, shared by the chase-drop and by acquisition.** Without the walk home a creature
   whose target stood just past the leash would drop it and take it back every 0.5 s decision, jittering at the leash
-  edge. Acquisition now refuses a candidate the chase-drop would let go of at the next decision (target past the
-  leash, or the creature itself past it), from the same anchor (the spawn point; the summoner for a summon whose
-  owner is present), so the two cannot disagree. `summon_chase_leashed` was the same comparison and is folded into
-  it; a summon's heel is unchanged.
+  edge. Acquisition refuses a candidate the chase-drop would let go of at the next decision, from the same anchor,
+  so the two cannot disagree. `summon_chase_leashed` was the same comparison and is folded into it; a summon's heel
+  is unchanged. The anchor was the spawn point until HB-0272 (below) made it the point of contact; the summoner
+  for a summon whose owner is present, then and now.
 - **`chase_distance` -1 is no leash (user, 2026-10-01, HB-0271).** User: "Is there also a wander distance setting for
   each NPC? -1 being indefinite follow on map if aggro d? Wont be used but might be best to have it just incase." The
   sentinel is `creature_template::chase_unlimited`; `judge_leash` answers "holds" for it, so neither `target_beyond`
@@ -107,18 +110,92 @@ the template wander distance).
   silently granting an unlimited leash. A summon leashed to its owner uses `summon_leash_tiles` (must be positive) and
   never reads this; an ORPHANED summon is an ordinary creature, so it takes its template's value, -1 included.
   `wander_distance` is the separate per-creature roam radius. A posted creature (wander radius 0) with no leash still
-  walks back to its post after its target is lost: the walk home is its one wander goal, not a leash effect. Pinned
-  by `self_test_summon_follow_rule` (verdict), `self_test_creature_targeting` (acquires from outside the old leash
-  area, keeps a far target, walks back to its post) and `self_test_content_reload` (-1 loads, -2 is refused).
+  walks back to its post after its target is lost: the walk home is its one wander goal, not a leash effect. No
+  leash is never pulled, so such a creature never enters the ignoring state of HB-0272. Pinned by
+  `self_test_summon_follow_rule` (verdict), `self_test_creature_targeting` (keeps a far target, never pulled, walks
+  back to its post) and `self_test_content_reload` (-1 loads, -2 is refused).
 - **Acquisition does not wait for a wander path to finish**: `decide_npc` asks for a target every 0.5 s in `wander`
   and `follow` whatever is left of the path, and an acquisition clears the path, so the next step goes toward the
   target. Pinned by `self_test_creature_targeting`, which drives a real `world_runtime` (the first self-test to do
-  so): a wanderer mid-path acquires, a dropped chase wanders in place, a target past the leash is never re-acquired,
-  and a posted creature left past its leash walks back to its post, stands there, and acquires on the way.
+  so): a wanderer mid-path acquires, a dropped chase wanders in place, and a posted creature left off its post
+  walks back to it, stands there, and acquires on the way.
 - **Not changed, and worth knowing**: acquisition still takes the NEAREST candidate and then filters it (relationship,
-  concealment, arrival grace, and now the leash), so a nearer candidate that is refused hides a farther one that
+  concealment, arrival grace, and the leash), so a nearer candidate that is refused hides a farther one that
   would pass; retaliation (`apply_health_delta`) still turns an untargeted creature on an attacker standing past
-  its leash for one decision, which costs it its current wander path and nothing else.
+  its leash for one decision (see HB-0272's open points for what that means with a contact-point leash).
+
+**The leash is measured from the point of contact, and a leash pull sends the creature back (user, 2026-10-01,
+HB-0272).** Five rulings the same day, each quoted where it applies. Summons leashed to a present owner are
+untouched by all of it (`summon_leash_tiles` from the owner; a leash drop heels the pet).
+- **The point of contact.** User: "The chase distance should be how far it will follow from the point of contact,
+  not the spawn tile." The contact point is the tile the CREATURE stands on as it takes its target, kept on the
+  creature as `npc::chase_contact` (memory only). `world_runtime::take_target` is the one way a target is taken -
+  acquisition in `decide_npc`, retaliation in `apply_health_delta(npc&)`, a summon's inheritance in
+  `summons_engage` - so no path can miss it. `judge_leash` is unchanged in shape and still the one test the
+  chase-drop and acquisition share; only its anchor moved. Both halves are kept: the chase drops when the TARGET
+  stands more than `chase_distance` from the contact point (`leashed`) or the CREATURE does (`strayed`). So the
+  chase lives inside a square of `chase_distance` around the contact point: the creature never leaves it, and it
+  gives up on a target that does. `target beyond` was kept because without it a creature that cannot advance (a
+  river, a wall) would hold a target forever, wherever on the map that target went; the 1999 server has no
+  distance leash to copy - `NpcBehavior_Attack` gives up after 20 behaviour turns and `NpcBehavior_Move` searches
+  again at once (`Game.cpp:10536`, `10316`). At an acquisition the anchor is the tile the creature stands on, so
+  the creature half is trivially true and the test is honest about the candidate alone: one farther than
+  `chase_distance` from the creature is refused. That bites only where `sight_range` exceeds `chase_distance`; no
+  seeded creature has that (chase 8..18, sight at most 9).
+- **The leash pull.** User: "When the leash is pulled, the entity should ignore targets until within the wander
+  range or back to it's original tile." A chase dropped BY THE LEASH (`leashed` or `strayed` - not a target that
+  died, left the map or went concealed) while the creature stands outside its wander range sets
+  `npc::leash_pulled` (memory only: clear after a respawn and after a boot, where a creature's spawn tile is the
+  tile it stands on). While it is set `may_acquire` answers no and the creature acquires nothing; it ends where
+  `leash_return_done` holds - within `wander_radius` of its own spawn tile, or ON that tile with no wander radius -
+  checked every 0.5 s decision, and whenever `take_target` runs. No returning state came back: a pulled creature
+  is in `wander`, and its next wander goal lies inside its patch (a posted creature's one goal is its post), so
+  it walks home at its own cadence. The first plan after a pull can wait on the 25% stay roll (one rest per
+  failed roll) and the step cadence, nothing else; a posted creature has no stay roll. A leash drop INSIDE the
+  wander range is no pull - there is nowhere to go back to - so the same decision may take the target again from
+  a new contact point; that can only repeat while the creature is inside its wander range, so a kiter is followed
+  at most to about wander range + chase distance from the spawn tile. `chase_distance` -1 never drops on the
+  leash, so it never pulls.
+- **Struck on the way back.** User: "IF the entity is attacked within it's return but within it's leash range, it
+  should then target the attacker, but only if the attacker is within the leash range. Otherwise the attackers
+  damage should be 'evaded'", and on what that range is measured from: "Leash range is measured from it's spawn
+  point, not the spawner". So a second measurement, `within_spawn_leash`, beside `judge_leash`: the striker's
+  Chebyshev distance to the creature's OWN spawn tile (`npc::spawn_x/y`, not the spawner's `point_x/y`) against
+  `chase_distance`. A leash-pulled creature struck from inside it takes the blow and turns on the striker - the
+  ordinary retaliation, so a fresh contact point on the creature's tile and the pull is over. Struck from outside
+  it, `strike_evaded` answers yes and nothing happens: no hp change, no flinch, no broken or applied status, no
+  retaliation, no target inheritance for the striker's summons. Every harmful route asks: `apply_health_delta(npc&)`
+  itself (melee by a player or a creature, and anything else that reaches it), the cast loop and the field loop
+  before a harmful outcome resolves (damage, a pool drain, an affliction), and the status sweep before a tick. A
+  striker with no tile on the creature's map - id 0, logged out, on another map - is outside: it cannot be shown
+  to be in range, and the other answer would let a caster turn evaded damage into landed damage by leaving. The
+  first evade per striker per return is logged; later ones are not (a field or a poison would repeat it).
+- **The two anchors can disagree.** A striker inside the spawn leash can still be farther than `chase_distance`
+  from the creature (the far side of the spawn tile). Its blow lands, it is taken as the target with the contact
+  point on the creature's tile, the next decision drops it as `leashed`, and the pull is back on. Pinned as it
+  is by `self_test_creature_targeting`, not patched.
+- **The evade on the wire.** User: "we can show an evade message above the 'attacked' entity". No size change,
+  two new values: `attack_event.hit` 2 = `attack_hit_evaded` (beside `attack_hit_missed` 0 and `attack_hit_landed`
+  1, `shared/net/protocol.h`), sent with damage 0 and killed 0 to the swing's usual observers; and
+  `spell_hit_result::evaded` = 3 (`shared/game/spell.h`), a `spell_hit` with amount 0 and killed 0. An evaded
+  damage outcome says so every time (cast or field); an evaded rider (affliction, drain) says it once per victim
+  per cast, or per sweep of a field, so a damage-plus-rider spell does not say it twice - the `immune` rule. An
+  evaded status tick sends the tick's usual hit (cast 0, spell 0) with result evaded.
+- **The log.** Every chase drop writes one debug line, `npc N dropped target T: gone|concealed|leashed|strayed (at
+  x,y anchor x,y leash L)`, with ` - ignoring targets until back in its wander range` when it is a pull; the end
+  of a pull writes `npc N back in its wander range at x,y - taking targets again`; an acquisition names its tile.
+  The concealment-only line `npc {} lost target {} to concealment` is replaced by the first.
+- **Measured** (`self_test_leash_pull`, the `leash pull kiter` log lines; a player retreating one tile per
+  creature step for 120 simulated seconds, creature stepping every 2.1 s): a slime (sight 4, chase 8, wander 3)
+  takes the target once, drops it once, is pulled once, gets 6 tiles from its spawn at the farthest, is back in
+  its wander range 17.1 s after the start and ends 3 tiles from its spawn. With a chase distance below the wander
+  range (sight 4, chase 2, wander 6) it hops inside its wander range - 7 acquisitions, 7 drops, no pull - gets 6
+  tiles from its spawn, the edge of that range, and ends 2 tiles from it: the target is by then farther than
+  `chase_distance` from the creature, which the shared leash test refuses.
+- **Open, reported and not decided here**: a creature that is NOT leash-pulled still turns on any striker, and a
+  striker farther than `chase_distance` from it is dropped at the next decision - inside its wander range that is
+  no pull, so it stands and takes every such blow. Spells reach 13 tiles (62 of 64) and 35 seeded creatures chase
+  8, 10 or 12. A posted creature whose post is held by another body cannot end its pull.
 
 **Cheaper searching and pathing, same answers (user, 2026-10-01, HB-0266).** User: "Can we make the search efficient
 and the pathing to be less wasteful". Three changes, none of which moves a creature differently on reachable ground.

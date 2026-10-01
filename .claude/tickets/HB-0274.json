@@ -1,0 +1,20 @@
+{
+  "id": "HB-0274",
+  "summary": "Posted creature whose post is occupied never ends its leash pull",
+  "status": "in_progress",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "server",
+  "created": "2026-10-01T19:10:54Z",
+  "updated": "2026-10-01T19:23:25Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0272"
+    ]
+  },
+  "body": "From the HB-0272 server report 2026-10-01: a posted creature (wander off) ends its leash pull only on its spawn tile. If another entity stands on that tile it waits beside it forever, ignoring targets and evading strikers outside its spawn leash. Also: an evaded melee swing still wears the attacker's weapon; spells.md ~line 3219 quotes the retired log line \"npc {} lost target {} to concealment\" (now \"dropped target T: concealed\").\n\nUser 2026-10-01: \"Regarding the entity or player occupying the guards tile, we should make them stand next to the desired tile and have it check every 30 seconds to try to move into it again\". Ruling: a posted creature whose post is occupied stands on a free tile adjacent to it and retries the post every 30 s (a named tunable). PM reading, to confirm: standing beside an occupied post counts as returned, so the leash pull ends and it takes targets again. Dispatch with HB-0273.\n\nUser confirmed 2026-10-01: \"Yes, standing beside the post counts as returned but should try to continue to return to the tile every 30 seconds\".\n"
+}

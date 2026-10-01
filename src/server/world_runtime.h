@@ -743,6 +743,7 @@ namespace hb::server
 			// One "Immune" per victim per cast (user, 2026-09-08): the first refusal speaks and later ones are dropped,
 			// so a damage+rider cast does not say it twice. A field tick announces nothing at all.
 			std::unordered_set<std::uint32_t> announced_immune;
+			std::unordered_set<std::uint32_t> announced_evaded; // the same once-per-victim rule for an evade
 		};
 
 		void accept_peers(double now);
@@ -1628,12 +1629,17 @@ namespace hb::server
 		// follow_distance short, which also works around a corner.
 		[[nodiscard]] static std::size_t follow_path_keep(std::size_t path_length, int follow_distance);
 
-		// --- the leash (HB-0265) ---
+		// --- the leash (HB-0265, HB-0272) ---
 
+		// THE one way a creature takes a target: it stamps the point of contact, the tile the creature stands
+		// on, which the leash is measured from, and ends a leash pull. Acquisition, retaliation and a summon's
+		// inheritance all call it.
+		static void take_target(npc& subject, std::uint32_t target_id);
 		// ONE test, asked when a chase is judged and when a target is acquired, so a creature never acquires
-		// what it would drop at its next decision. The anchor is the spawn point, or the summoner for a summon
-		// whose owner is present (an orphan is an ordinary creature: decide_npc's orphan rule). A leash of
-		// creature_template::chase_unlimited (-1) holds for everything: no target is beyond it, no creature strays.
+		// what it would drop at its next decision. The anchor is the point of contact (at an acquisition, the
+		// tile the creature stands on), or the summoner for a summon whose owner is present (an orphan is an
+		// ordinary creature: decide_npc's orphan rule). A leash of creature_template::chase_unlimited (-1) holds
+		// for everything: no target is beyond it, no creature strays.
 		struct leash_verdict
 		{
 			bool target_beyond = false; // the target stands past the leash, measured from the anchor
@@ -1644,6 +1650,26 @@ namespace hb::server
 		[[nodiscard]] static leash_verdict judge_leash(hb::shared::game::tile_coord anchor, int leash_tiles,
 		                                               hb::shared::game::tile_coord here,
 		                                               hb::shared::game::tile_coord target);
+
+		// --- the leash pull (HB-0272; user, 2026-10-01) ---
+
+		// May this creature acquire a target now? Not while its leash has pulled it: it ignores every target
+		// until it is back in its wander range.
+		[[nodiscard]] static bool may_acquire(const npc& subject);
+		// Is it back? Within wander_radius of its own spawn tile; with no wander radius, on that tile.
+		[[nodiscard]] static bool leash_return_done(const npc& subject);
+		// The SPAWN leash, a second measurement beside judge_leash: is a striker within chase_distance of the
+		// creature's own spawn tile? A striker with no tile on its map (gone, elsewhere) is not; no leash holds
+		// for everyone.
+		[[nodiscard]] static bool within_spawn_leash(const npc& subject,
+		                                             std::optional<hb::shared::game::tile_coord> striker);
+		// Does a leash-pulled creature evade this harmful strike? Yes when the striker is outside its spawn
+		// leash: no damage, flinch, status, retaliation or inheritance. Logs the first evade per striker per
+		// return. Every harmful route to a creature asks here.
+		[[nodiscard]] bool strike_evaded(npc& victim, std::uint32_t source_id);
+		// The evaded word for a spell, field or status tick: a spell_hit with result evaded and no payload.
+		void announce_evaded(std::uint32_t cast_id, std::uint32_t caster_id, std::uint32_t target_id, int spell_id,
+		                     int element, bool direct);
 
 		// Must a chasing creature search for a path at this decision (HB-0266)? Only when it holds no plan for
 		// this target on this tile, or its path ran out somewhere the last search did not start from. A blocked
@@ -1660,11 +1686,13 @@ namespace hb::server
 			keep,        // nothing has changed: still chasing
 			target_lost, // gone, dead, or on another map
 			concealed,   // it is still there, we simply cannot see it any more (Invisibility, #32)
-			leashed,     // the target has run beyond our leash
-			strayed,     // WE have wandered too far from our anchor
+			leashed,     // the target stands beyond our leash, measured from the anchor
+			strayed,     // WE have gone beyond it
 		};
 		[[nodiscard]] static chase_drop_reason resolve_chase_drop(bool target_ok, bool target_concealed,
 		                                                          bool target_leashed, bool we_strayed);
+		// The word the chase-drop log line carries for each reason.
+		[[nodiscard]] static std::string_view chase_drop_reason_name(chase_drop_reason reason);
 
 		// --- target inheritance (*"should attack what the summoner attacks"*) ---
 
@@ -1870,8 +1898,8 @@ namespace hb::server
 		// Safe attack mode's self-skip over every outcome kind (the Cancellation bug): a per-KIND rule, and an
 		// unclassified kind fails as "not harm", the direction that fails visibly.
 		[[nodiscard]] static bool self_test_self_harm_rule();
-		// The summon's heel (user, 2026-09-08): the heel distance, the trimmed path, the orphan answer, and the
-		// one leash test a chase-drop and an acquisition share.
+		// The summon's heel (user, 2026-09-08): the heel distance, the trimmed path, the orphan answer, the one
+		// leash test a chase-drop and an acquisition share, and the leash pull's pure rules (HB-0272).
 		[[nodiscard]] static bool self_test_summon_follow_rule();
 		// Target inheritance's truth table: the three refusals (own summoner, a littermate, the retarget floor) and
 		// the defensive row, which must answer differently with the dial off and identically with it on.
@@ -1918,11 +1946,19 @@ namespace hb::server
 		// verdict of the plain search, pair for pair, and a map's regions say "unreachable" exactly when a full
 		// search fails to arrive.
 		[[nodiscard]] static bool self_test_path_search_identity(const map_service& maps);
-		// HB-0265, on a runtime built over the self-test's world: a wanderer mid-path acquires a player who steps
-		// into its aggro radius and turns toward them; a dropped chase wanders where it stands; a target past the
-		// leash is never re-acquired; a posted creature (no wander radius) walks back to its post from past its
-		// leash and acquires on the way; the report counts.
+		// HB-0265 / HB-0272, on a runtime built over the self-test's world: a wanderer mid-path acquires; the leash
+		// is measured from the point of contact; a leash pull ignores targets until back in the wander range; a
+		// posted creature walks back to its post; a pulled creature evades a striker outside its spawn leash.
 		[[nodiscard]] static bool self_test_creature_targeting(hb::shared::db::database& world, map_service& maps);
+		// HB-0272: the slow-kiter measurement (one `leash pull kiter` line), and a summon still leashed to its owner.
+		[[nodiscard]] static bool self_test_leash_pull(hb::shared::db::database& world, map_service& maps);
+		// The first loaded map with a clear square of `field_half` tiles each way, and that square's centre.
+		struct self_test_field
+		{
+			map_identity identity;
+			hb::shared::game::tile_coord centre;
+		};
+		[[nodiscard]] static std::optional<self_test_field> self_test_clear_field(map_service& maps, int field_half);
 		// HB-0266: one map's real population, all awake, hunting seeded players for a fixed number of ticks from a
 		// fixed seed. Logs the creature AI's call counts and times as one `creature ai bench` line - the Debug
 		// before/after instrument - and a hash of where every creature ended.
@@ -2055,7 +2091,7 @@ namespace hb::server
 		// An immunity is a state the victim holds, not luck, so it must not say resisted. Same wire and shape.
 		void announce_immune(std::uint32_t cast_id, std::uint32_t caster_id, std::uint32_t target_id,
 		                     int spell_id, int element, bool direct);
-		// The one body behind both announcements; they differ only in `result`.
+		// The one body behind the no-payload announcements; they differ only in `result`.
 		void announce_no_payload(hb::shared::game::spell_hit_result result, std::uint32_t cast_id,
 		                         std::uint32_t caster_id, std::uint32_t target_id, int spell_id, int element,
 		                         bool direct);
@@ -2064,6 +2100,9 @@ namespace hb::server
 		[[nodiscard]] static hb::shared::net::spell_hit make_status_tick_hit(std::uint32_t victim_id,
 		                                                                     std::uint32_t source_id,
 		                                                                     int applied, bool killed);
+		// The same hit for a tick a leash-pulled creature evaded: result evaded, nothing taken (HB-0272).
+		[[nodiscard]] static hb::shared::net::spell_hit status_tick_evaded_hit(std::uint32_t victim_id,
+		                                                                       std::uint32_t source_id);
 
 		// Whether a tick says anything: nothing when it took no health. The sweep's only announcement, pure for
 		// self_test_status_tick_sweep_rules.

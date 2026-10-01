@@ -1,0 +1,20 @@
+{
+  "id": "HB-0276",
+  "summary": "Minimap scrolls smoothly with the player instead of snapping a tile per step",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "dev-07-creature-activity",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-01T19:52:49Z",
+  "updated": "2026-10-01T19:52:49Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/minimap.cpp:156"
+    ],
+    "tickets": []
+  },
+  "body": "User 2026-10-01: \"for the creature-activity - once we are finished with the changes. Make the minimap smoothing. Right now it snaps\". Cause (read, not run): minimap::draw and draw_region take the player position as INTEGER tiles (player_tile_x / player_tile_y, minimap.cpp:68, 156, 175-181), so the view jumps a whole tile each step and the source rect is rounded to whole source pixels. Wanted: the minimap follows the player s interpolated glide position (the same visual position the world camera uses) so it scrolls continuously; the big map window (draw_region) and the marker follow the same position. Last item on dev-07-creature-activity, after the creature changes.\n"
+}

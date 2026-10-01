@@ -35,8 +35,9 @@ namespace hb::server
 		int gold_max = 0;
 		int sight_range = 6;
 		int attack_range = 1; // tiles within which it can hit a target (1 = melee/adjacent, more = reach/ranged)
-		// chase_distance is the leash in tiles, measured from the spawn point. -1 is no leash: once aggroed it follows
-		// anywhere on its map (user, 2026-10-01, HB-0271). Anything below -1 is a data fault (creature_service::load).
+		// chase_distance is the leash in tiles: how far it follows from the point of contact, the tile it stood on
+		// as it took its target (user, 2026-10-01, HB-0272). -1 is no leash: once aggroed it follows anywhere on
+		// its map (HB-0271). Anything below -1 is a data fault (creature_service::load).
 		static constexpr int chase_unlimited = -1;
 		static constexpr int default_chase_distance = 12; // the column's default, and what a faulty value falls back to
 		int chase_distance = default_chase_distance;

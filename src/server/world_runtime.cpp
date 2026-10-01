@@ -3747,6 +3747,21 @@ namespace hb::server
 		// Struck or healed from out of every player's range (a guard's blow, a field): it wakes to answer.
 		wake_creature(victim, now);
 
+		// Heading back after a leash pull it evades a blow from outside its spawn leash (user, 2026-10-01):
+		// nothing below happens. The spell paths ask first, so only a swing reaches here evaded.
+		if (harmful && strike_evaded(victim, source.id))
+		{
+			if (swing != nullptr)
+			{
+				hb::shared::net::attack_event event = *swing;
+				event.hit = hb::shared::net::attack_hit_evaded;
+				event.damage = 0;
+				event.killed = 0;
+				broadcast_attack(event);
+			}
+			return false;
+		}
+
 		// A creature's hold breaks on the same signal a player's does (spells.md 4.50 item 15).
 		if (harmful && break_statuses_on_damage(victim.statuses, delta))
 		{
@@ -3764,18 +3779,15 @@ namespace hb::server
 			victim.flinch_until =
 				now + victim.entity.action_duration(static_cast<std::uint8_t>(game::creature_action::hit));
 			// Retaliation (combat_design sect. 10): an untargeted creature that can wander or is aggressive turns
-			// on its attacker; a summon never on its own summoner (their splash lands beside them).
+			// on its attacker; a summon never on its own summoner (their splash lands beside them). A blow that
+			// lands on a leash-pulled creature came from inside its spawn leash, and ends the pull (take_target).
 			const bool struck_by_own_summoner =
 				victim.is_summon() && source.player != nullptr &&
 				source.player->character_id == victim.summoner_character_id;
 			if (source.id != 0 && !struck_by_own_summoner && victim.target_id == 0 &&
 			    victim.state != npc::ai_state::chase && (victim.wander_radius > 0 || victim.is_aggressive))
 			{
-				victim.target_id = source.id;
-				victim.state = npc::ai_state::chase;
-				victim.path.clear();
-				victim.path_index = 0;
-				victim.chase_planned = false;
+				take_target(victim, source.id);
 				victim.next_decision_time = now; // re-plan toward the attacker immediately
 			}
 		}
@@ -4090,7 +4102,8 @@ namespace hb::server
 		event.attacker_id = session.entity.id();
 		event.target_id = target_entity.id();
 		event.attack_type = request.attack_type;
-		event.hit = no_damage ? 0 : 1; // peace basic / no-damage zone: no landed hit -> no damage number
+		// peace basic / no-damage zone: no landed hit -> no damage number
+		event.hit = no_damage ? hb::shared::net::attack_hit_missed : hb::shared::net::attack_hit_landed;
 		event.stance = request.stance; // which motion played, not whether it harmed
 
 		// The one health path (plans/spells.md sect. 5); a no-damage swing is the same call with a zero delta.
@@ -4148,7 +4161,7 @@ namespace hb::server
 		event.attacker_id = subject.entity.id();
 		event.target_id = target.entity.id();
 		event.attack_type = attack_type_basic;
-		event.hit = 1;
+		event.hit = hb::shared::net::attack_hit_landed;
 		apply_health_delta(target, -damage, struck_by(subject), &event, now);
 	}
 
@@ -4169,7 +4182,7 @@ namespace hb::server
 		event.attacker_id = subject.entity.id();
 		event.target_id = victim.entity.id();
 		event.attack_type = attack_type_basic;
-		event.hit = 1;
+		event.hit = hb::shared::net::attack_hit_landed;
 		apply_health_delta(victim, -damage, struck_by(subject), &event, now); // the victim retaliates in there
 	}
 
@@ -4211,6 +4224,8 @@ namespace hb::server
 		sync_tile(subject); // a corpse holds no tile
 		subject.dead_since = now;
 		subject.target_id = 0;
+		subject.leash_pulled = false;
+		subject.evade_logged_ids.clear();
 		subject.state = npc::ai_state::wander;
 		subject.path.clear();
 		subject.path_index = 0;
@@ -4605,6 +4620,75 @@ namespace hb::server
 		return path_length > drop ? path_length - drop : 0;
 	}
 
+	void world_runtime::take_target(npc& subject, std::uint32_t target_id)
+	{
+		subject.target_id = target_id;
+		subject.chase_contact = {subject.entity.tile_x(), subject.entity.tile_y()};
+		subject.state = npc::ai_state::chase;
+		subject.path.clear();
+		subject.path_index = 0;
+		subject.chase_planned = false;
+		subject.leash_pulled = false;
+		subject.evade_logged_ids.clear();
+	}
+
+	bool world_runtime::may_acquire(const npc& subject)
+	{
+		return !subject.leash_pulled;
+	}
+
+	bool world_runtime::leash_return_done(const npc& subject)
+	{
+		const int from_spawn = hb::shared::game::chebyshev_distance(subject.entity.tile_x(), subject.entity.tile_y(),
+		                                                            subject.spawn_x, subject.spawn_y);
+		return from_spawn <= std::max(0, subject.wander_radius);
+	}
+
+	bool world_runtime::within_spawn_leash(const npc& subject, std::optional<hb::shared::game::tile_coord> striker)
+	{
+		if (!striker.has_value())
+		{
+			return false;
+		}
+		if (subject.leash_radius == creature_template::chase_unlimited)
+		{
+			return true;
+		}
+		return hb::shared::game::chebyshev_distance(striker->x, striker->y, subject.spawn_x, subject.spawn_y) <=
+		       subject.leash_radius;
+	}
+
+	bool world_runtime::strike_evaded(npc& victim, std::uint32_t source_id)
+	{
+		if (!victim.leash_pulled)
+		{
+			return false;
+		}
+		// Where the striker stands, when it stands anywhere on this map.
+		std::optional<hb::shared::game::tile_coord> striker;
+		if (const client_session* player = find_session(source_id);
+		    player != nullptr && player->entered && player->map_id == victim.map_id)
+		{
+			striker = hb::shared::game::tile_coord{player->entity.tile_x(), player->entity.tile_y()};
+		}
+		else if (const npc* creature = find_npc(source_id); creature != nullptr && creature->map_id == victim.map_id)
+		{
+			striker = hb::shared::game::tile_coord{creature->entity.tile_x(), creature->entity.tile_y()};
+		}
+		if (within_spawn_leash(victim, striker))
+		{
+			return false;
+		}
+		// Once per striker per return: a field or a poison would repeat it every tick.
+		if (std::ranges::find(victim.evade_logged_ids, source_id) == victim.evade_logged_ids.end())
+		{
+			victim.evade_logged_ids.push_back(source_id);
+			log::debug("npc {} evades {}: outside the leash of its spawn {},{} (leash {}) while it heads back",
+			           victim.entity.id(), source_id, victim.spawn_x, victim.spawn_y, victim.leash_radius);
+		}
+		return true;
+	}
+
 	world_runtime::leash_verdict world_runtime::judge_leash(hb::shared::game::tile_coord anchor, int leash_tiles,
 	                                                        hb::shared::game::tile_coord here,
 	                                                        hb::shared::game::tile_coord target)
@@ -4655,6 +4739,24 @@ namespace hb::server
 			return chase_drop_reason::strayed;
 		}
 		return chase_drop_reason::keep;
+	}
+
+	std::string_view world_runtime::chase_drop_reason_name(chase_drop_reason reason)
+	{
+		switch (reason)
+		{
+		case chase_drop_reason::keep:
+			return "keep";
+		case chase_drop_reason::target_lost:
+			return "gone";
+		case chase_drop_reason::concealed:
+			return "concealed";
+		case chase_drop_reason::leashed:
+			return "leashed";
+		case chase_drop_reason::strayed:
+			return "strayed";
+		}
+		return "unknown";
 	}
 
 	world_runtime::inherit_verdict world_runtime::summon_inherit_verdict(std::int64_t summon_owner_character,
@@ -4765,11 +4867,7 @@ namespace hb::server
 			{
 				continue;
 			}
-			summon.target_id = target_id;
-			summon.state = npc::ai_state::chase;
-			summon.path.clear();
-			summon.path_index = 0;
-			summon.chase_planned = false;
+			take_target(summon, target_id);
 			summon.next_decision_time = now; // plan toward it on this tick, not on the next half-second
 			summon.next_inherit_time = now + floor_seconds;
 			log::debug("summon {} inherited target {} from character {} ({})", summon.entity.id(), target_id,
@@ -6575,6 +6673,13 @@ namespace hb::server
 		                    element, direct);
 	}
 
+	void world_runtime::announce_evaded(std::uint32_t cast_id, std::uint32_t caster_id, std::uint32_t target_id,
+	                                    int spell_id, int element, bool direct)
+	{
+		announce_no_payload(hb::shared::game::spell_hit_result::evaded, cast_id, caster_id, target_id, spell_id,
+		                    element, direct);
+	}
+
 	void world_runtime::announce_no_payload(hb::shared::game::spell_hit_result result, std::uint32_t cast_id,
 	                                        std::uint32_t caster_id, std::uint32_t target_id, int spell_id,
 	                                        int element, bool direct)
@@ -7424,6 +7529,19 @@ namespace hb::server
 			{
 				// Stamped too, so "cap 3, four outcomes landed" reads as the answer, not a failed cap.
 				label += " NOT-A-HIT";
+			}
+
+			// A leash-pulled creature evades harm from outside its spawn leash (HB-0272): damage says so every
+			// time, a rider once per victim per cast - the immune rule.
+			if (victim_npc != nullptr && self_harm && strike_evaded(*victim_npc, caster_id))
+			{
+				const bool first_word = pending.announced_evaded.insert(victim_id).second;
+				if (spends_hit_budget || first_word)
+				{
+					announce_evaded(pending.cast_id, caster_id, victim_id, spell.id, spell.element, application.direct);
+				}
+				note_victim(std::format("{} EVADED - leash pull", label));
+				continue;
 			}
 
 			// Per-target chance roll: the 1999 resist check, as data (chance_pct); a failure is a resisted hit.
@@ -8635,10 +8753,29 @@ namespace hb::server
 					const bool direct = x == cell.x && y == cell.y;
 					std::string label = std::format("{} {} ({},{})", victim_player != nullptr ? "player" : "npc",
 					                                victim_id, x, y);
+					bool evade_said = false; // one evaded word per victim per sweep, damage excepted
 					for (const spell_outcome_def& outcome : field.payload)
 					{
 						if (!covers(outcome, x, y))
 						{
+							continue;
+						}
+						// A leash-pulled creature evades the field of a caster outside its spawn leash (HB-0272).
+						const status_effect_definition* rider =
+							static_cast<game::outcome_kind>(outcome.kind) == game::outcome_kind::apply_status
+								? m_spells.status_of(outcome.status_effect_id)
+								: nullptr;
+						if (victim_npc != nullptr &&
+						    outcome_harms_subject(outcome.kind, rider == nullptr || !rider->positive) &&
+						    strike_evaded(*victim_npc, field.caster_id))
+						{
+							if (static_cast<game::outcome_kind>(outcome.kind) == game::outcome_kind::damage || !evade_said)
+							{
+								announce_evaded(field.field_id, field.caster_id, victim_id, field.spell_id, field.element,
+								                direct);
+								evade_said = true;
+							}
+							note_victim(std::format("{} o{} EVADED - leash pull", label, outcome.ordinal));
 							continue;
 						}
 						const bool resisted = outcome.chance_pct < outcome_chance_certain_pct &&
@@ -9407,6 +9544,14 @@ namespace hb::server
 		return hit;
 	}
 
+	hb::shared::net::spell_hit world_runtime::status_tick_evaded_hit(std::uint32_t victim_id,
+	                                                                 std::uint32_t source_id)
+	{
+		hb::shared::net::spell_hit hit = make_status_tick_hit(victim_id, source_id, 0, false);
+		hit.result = static_cast<std::uint8_t>(hb::shared::game::spell_hit_result::evaded);
+		return hit;
+	}
+
 	std::optional<hb::shared::net::spell_hit> world_runtime::status_tick_announcement(std::uint32_t victim_id,
 	                                                                                 std::uint32_t source_id,
 	                                                                                 int applied, bool killed)
@@ -9591,6 +9736,14 @@ namespace hb::server
 				      const int applied = status_tick_payable(tick.amount, tick.floor_hp, subject.current_hp);
 				      const std::uint32_t victim_id = subject.entity.id();
 				      const int hp_before = subject.current_hp;
+				      // A leash-pulled creature evades a tick whose source is outside its spawn leash (HB-0272).
+				      if (applied > 0 && strike_evaded(subject, tick.source.caster_id))
+				      {
+					      broadcast_spell_hit(status_tick_evaded_hit(victim_id, tick.source.caster_id));
+					      log::debug("status tick: npc {} '{}' EVADED - leash pull [{}]", victim_id, tick.status_name,
+					                 describe_status_source(tick.source));
+					      return false;
+				      }
 				      bool killed = false;
 				      if (applied > 0)
 				      {
@@ -11652,6 +11805,7 @@ namespace hb::server
 		summon.step_from_y = y;
 		summon.moving_streamed = false;
 		summon.target_id = 0;
+		summon.leash_pulled = false;
 		summon.state = npc::ai_state::follow;
 		summon.path.clear();
 		summon.path_index = 0;
@@ -11664,7 +11818,6 @@ namespace hb::server
 		namespace game = hb::shared::game;
 
 		const game::tile_coord here{subject.entity.tile_x(), subject.entity.tile_y()};
-		const game::tile_coord spawn{subject.spawn_x, subject.spawn_y};
 
 		// The owner is re-resolved every decision (user, 2026-09-08), by character id so a relog still finds
 		// them; an owner on another map counts as absent. Costs nothing for non-summons.
@@ -11739,29 +11892,36 @@ namespace hb::server
 			}
 		}
 
-		// The leash, measured from the spawn point - a reference, never a destination - or, for a summon, from
-		// its summoner: a pet's anchor is a person.
+		// The leash, measured from the point of contact - where it stood as it took the target (HB-0272) - or,
+		// for a summon, from its summoner: a pet's anchor is a person. An acquisition made here has this tile
+		// for its contact point.
 		const bool leashed_to_owner = subject.is_summon() && owner_present;
 		const int leash = leashed_to_owner ? m_combat.spells.summon_leash_tiles : subject.leash_radius;
-		const game::tile_coord anchor =
-			leashed_to_owner ? game::tile_coord{owner->entity.tile_x(), owner->entity.tile_y()} : spawn;
+		const game::tile_coord chase_anchor =
+			leashed_to_owner ? game::tile_coord{owner->entity.tile_x(), owner->entity.tile_y()}
+			                 : subject.chase_contact;
+		const game::tile_coord acquire_anchor = leashed_to_owner ? chase_anchor : here;
 
 		// While chasing, drop a target that is gone, concealed from us, beyond the leash, or we strayed too far.
 		if (subject.state == npc::ai_state::chase)
 		{
 			const bool target_ok = target_valid && target_map_id == subject.map_id;
-			const leash_verdict leashed = judge_leash(anchor, leash, here, {target_x, target_y});
+			const leash_verdict leashed = judge_leash(chase_anchor, leash, here, {target_x, target_y});
 			// Invisibility breaks a chase (spells.md 4.67): a fifth drop reason through the same exit, asked via
 			// concealed_from_viewer, so pursuit and acquisition always agree.
 			const chase_drop_reason drop =
 				resolve_chase_drop(target_ok, target_concealed, leashed.target_beyond, leashed.we_strayed);
 			if (drop != chase_drop_reason::keep)
 			{
-				if (drop == chase_drop_reason::concealed)
-				{
-					// The evidence line: the only drop a player causes with nothing on screen to explain it.
-					log::debug("npc {} lost target {} to concealment", subject.entity.id(), subject.target_id);
-				}
+				// A leash pull (user, 2026-10-01): dropped by the leash outside its wander range, it ignores every
+				// target until it is back. A pet heels instead; inside its wander range there is nothing to wait for.
+				const bool by_leash = drop == chase_drop_reason::leashed || drop == chase_drop_reason::strayed;
+				subject.leash_pulled = by_leash && !leashed_to_owner && !leash_return_done(subject);
+				// The evidence line for every drop: most of them show nothing on screen to explain it.
+				log::debug("npc {} dropped target {}: {} (at {},{} anchor {},{} leash {}){}", subject.entity.id(),
+				           subject.target_id, chase_drop_reason_name(drop), here.x, here.y, chase_anchor.x,
+				           chase_anchor.y, leash,
+				           subject.leash_pulled ? " - ignoring targets until back in its wander range" : "");
 				subject.target_id = 0;
 				// A pet heels; anything else wanders on from where it stands and may acquire again below.
 				subject.state = leashed_to_owner ? npc::ai_state::follow : npc::ai_state::wander;
@@ -11772,10 +11932,19 @@ namespace hb::server
 			}
 		}
 
+		// The leash pull ends where it is back in its wander range (or at heel again).
+		if (subject.leash_pulled && (leashed_to_owner || leash_return_done(subject)))
+		{
+			subject.leash_pulled = false;
+			subject.evade_logged_ids.clear();
+			log::debug("npc {} back in its wander range at {},{} - taking targets again", subject.entity.id(), here.x,
+			           here.y);
+		}
+
 		// Acquire the nearest HOSTILE player or creature in aggro range (guards hunt monsters, not travelers).
 		// Passive creatures never start a chase; a heeling summon acquires on the same terms.
 		if ((subject.state == npc::ai_state::wander || subject.state == npc::ai_state::follow) &&
-		    subject.is_aggressive)
+		    subject.is_aggressive && may_acquire(subject))
 		{
 			const game::combatant_identity self = game::identity_of_creature(subject.entity);
 			// a player is only prey if this creature is hostile to it (a guard ignores travelers)
@@ -11828,7 +11997,7 @@ namespace hb::server
 			}
 			// The chase-drop's own leash test: what would be dropped at the next decision is not acquired, so a
 			// creature never jitters at its leash edge after a target it cannot follow.
-			if (acquired != 0 && !judge_leash(anchor, leash, here, candidate).holds())
+			if (acquired != 0 && !judge_leash(acquire_anchor, leash, here, candidate).holds())
 			{
 				acquired = 0;
 			}
@@ -11841,13 +12010,10 @@ namespace hb::server
 					// hunted from out of every player's range: the prey wakes to fight or flee
 					wake_creature(*prey_npc, now);
 				}
-				subject.target_id = acquired;
-				subject.state = npc::ai_state::chase;
-				subject.path.clear();
-				subject.path_index = 0;
-				subject.chase_planned = false;
+				take_target(subject, acquired);
 				target_valid = true;
-				log::debug("npc {} acquired target {}", subject.entity.id(), subject.target_id);
+				log::debug("npc {} acquired target {} at {},{}", subject.entity.id(), subject.target_id, here.x,
+				           here.y);
 			}
 		}
 

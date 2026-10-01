@@ -1557,6 +1557,12 @@ namespace hb::shared::net
 		[[nodiscard]] static std::optional<attack_request> deserialize(const message& received);
 	};
 
+	// attack_event.hit. An evaded swing reached a creature that is heading back after a leash pull (HB-0272):
+	// damage 0, killed 0, and the client draws the word.
+	inline constexpr std::uint8_t attack_hit_missed = 0;
+	inline constexpr std::uint8_t attack_hit_landed = 1;
+	inline constexpr std::uint8_t attack_hit_evaded = 2;
+
 	// Server -> observers: <attacker> swung at <target>; drives the swing, the damage number and a kill's dying
 	// animation. A miss carries hit = 0 / damage = 0.
 	struct attack_event
@@ -1566,7 +1572,7 @@ namespace hb::shared::net
 		std::uint32_t attacker_id = 0;
 		std::uint32_t target_id = 0;
 		std::uint8_t attack_type = 0;
-		std::uint8_t hit = 0;    // 1 = landed, 0 = missed
+		std::uint8_t hit = 0;    // attack_hit_missed / attack_hit_landed / attack_hit_evaded
 		std::uint8_t killed = 0; // 1 = this blow dropped the target to 0 HP
 		// the attacker's echoed STANCE (0 = peace, 1 = combat): a peace swing makes no weapon sound and the client
 		// cannot infer it. A combat swing in a no-damage zone also reports hit 0.
@@ -2021,7 +2027,7 @@ namespace hb::shared::net
 		// hb::shared::game::damage_element (0 IS magic, spells.md 4.73b), the spell's derived display element. A status
 		// tick sends spell_id 0, and then this field is unread.
 		std::uint8_t element = 0;
-		std::uint8_t result = 0;     // hb::shared::game::spell_hit_result (resisted / landed / immune)
+		std::uint8_t result = 0;     // hb::shared::game::spell_hit_result (resisted / landed / immune / evaded)
 		std::uint8_t killed = 0;
 		// 0 = direct, 1 = splash (drawn smaller, beside the column). Per-application and not inferable from the beats,
 		// so it rides despite cache-first (spells.md 4.52); a separate axis from `result`.

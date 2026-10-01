@@ -2063,8 +2063,8 @@ namespace hb::server
 		// because "keep MORE steps than were planned" would walk the summon straight past its owner.
 		check(follow_path_keep(5, -3) == 5, "summon follow: a negative heel distance never lengthens the path");
 
-		// THE LEASH (HB-0265) is one test from one anchor - the summoner for a pet, the spawn point for anything
-		// else - asked by the chase-drop and by acquisition alike, so the two can never disagree.
+		// THE LEASH (HB-0265, HB-0272) is one test from one anchor - the summoner for a pet, the point of contact
+		// for anything else - asked by the chase-drop and by acquisition alike, so the two can never disagree.
 		constexpr hb::shared::game::tile_coord anchor{50, 50};
 		constexpr hb::shared::game::tile_coord at_leash{anchor.x + leash, anchor.y};
 		constexpr hb::shared::game::tile_coord past_leash{anchor.x, anchor.y + leash + 1};
@@ -2095,6 +2095,70 @@ namespace hb::server
 		      "leash: a leash of -1 holds for a target and a creature of any distance");
 		check(!judge_leash(anchor, 0, anchor, at_leash).holds(),
 		      "leash: a leash of 0 is a distance, not the no-leash sentinel");
+
+		// AT AN ACQUISITION the anchor is the tile the creature stands on (HB-0272), so the creature itself never
+		// strays and the test is honest only about the candidate: one farther than the chase distance is refused.
+		check(judge_leash(anchor, leash, anchor, at_leash).holds() &&
+		          !judge_leash(anchor, leash, anchor, past_leash).holds(),
+		      "leash: acquiring from where it stands, a candidate inside chase_distance holds and one past it does not");
+
+		// take_target is the one way a target is taken: it stamps the contact point and ends a leash pull.
+		constexpr std::uint32_t taken_id = 77;
+		npc taker;
+		taker.entity.set_tile(static_cast<std::int16_t>(at_leash.x), static_cast<std::int16_t>(at_leash.y));
+		taker.leash_pulled = true;
+		taker.evade_logged_ids.push_back(taken_id);
+		taker.path.push_back(anchor);
+		take_target(taker, taken_id);
+		check(taker.target_id == taken_id && taker.state == npc::ai_state::chase && taker.chase_contact == at_leash &&
+		          taker.path.empty() && !taker.chase_planned && !taker.leash_pulled && taker.evade_logged_ids.empty(),
+		      "contact point: take_target stamps the creature's tile, starts the chase and ends a leash pull");
+
+		// THE LEASH PULL (user, 2026-10-01): pulled, it may not acquire; back is its wander range, or its spawn
+		// tile when it has none.
+		constexpr int roam = 3;
+		npc roamer;
+		roamer.spawn_x = anchor.x;
+		roamer.spawn_y = anchor.y;
+		roamer.wander_radius = roam;
+		roamer.leash_radius = leash;
+		check(may_acquire(roamer), "leash pull: a creature whose leash has not pulled acquires as ever");
+		roamer.leash_pulled = true;
+		check(!may_acquire(roamer), "leash pull: a leash-pulled creature acquires nothing");
+		roamer.entity.set_tile(static_cast<std::int16_t>(anchor.x + roam), static_cast<std::int16_t>(anchor.y - roam));
+		const bool back_at_range = leash_return_done(roamer);
+		roamer.entity.set_tile(static_cast<std::int16_t>(anchor.x + roam + 1), static_cast<std::int16_t>(anchor.y));
+		check(back_at_range && !leash_return_done(roamer),
+		      "leash pull: it is back at wander_radius from its spawn tile, and not one tile farther");
+		roamer.wander_radius = 0;
+		roamer.entity.set_tile(static_cast<std::int16_t>(anchor.x + 1), static_cast<std::int16_t>(anchor.y));
+		const bool beside_post = leash_return_done(roamer);
+		roamer.entity.set_tile(static_cast<std::int16_t>(anchor.x), static_cast<std::int16_t>(anchor.y));
+		check(!beside_post && leash_return_done(roamer),
+		      "leash pull: with no wander radius it is back only on its spawn tile");
+
+		// THE SPAWN LEASH, the evade's own measurement: the striker's distance to the creature's spawn tile,
+		// wherever the creature stands.
+		roamer.entity.set_tile(static_cast<std::int16_t>(past_leash.x), static_cast<std::int16_t>(past_leash.y));
+		check(within_spawn_leash(roamer, at_leash) && !within_spawn_leash(roamer, past_leash),
+		      "spawn leash: a striker at chase_distance from the spawn tile is inside it, one tile farther is not");
+		check(!within_spawn_leash(roamer, std::nullopt),
+		      "spawn leash: a striker with no tile on the map is outside it");
+		roamer.leash_radius = no_leash;
+		check(within_spawn_leash(roamer, far_away), "spawn leash: no leash holds every striker that has a tile");
+
+		// THE WIRE (HB-0272): the two evaded values the client draws the word from, frozen.
+		check(hb::shared::net::attack_hit_missed == 0 && hb::shared::net::attack_hit_landed == 1 &&
+		          hb::shared::net::attack_hit_evaded == 2 &&
+		          static_cast<int>(hb::shared::game::spell_hit_result::evaded) == 3,
+		      "evade wire: attack_event.hit 2 and spell_hit_result 3 are 'evaded', and the older values hold");
+		constexpr std::uint32_t tick_victim = 91;
+		constexpr std::uint32_t tick_source = 92;
+		const hb::shared::net::spell_hit evaded_tick = status_tick_evaded_hit(tick_victim, tick_source);
+		check(evaded_tick.result == static_cast<std::uint8_t>(hb::shared::game::spell_hit_result::evaded) &&
+		          evaded_tick.amount == 0 && evaded_tick.killed == 0 && evaded_tick.target_id == tick_victim &&
+		          evaded_tick.caster_id == tick_source && evaded_tick.cast_id == 0 && evaded_tick.spell_id == 0,
+		      "evade wire: an evaded status tick is a tick's spell_hit with result evaded and nothing taken");
 
 		return check.ok();
 	}
@@ -2201,6 +2265,11 @@ namespace hb::server
 		      "chase drop: a target that is dead, gone or on another map is lost");
 		check(resolve_chase_drop(here, no, yes, no) == chase_drop_reason::leashed,
 		      "chase drop: a target past the leash is dropped");
+		check(chase_drop_reason_name(chase_drop_reason::target_lost) == "gone" &&
+		          chase_drop_reason_name(chase_drop_reason::concealed) == "concealed" &&
+		          chase_drop_reason_name(chase_drop_reason::leashed) == "leashed" &&
+		          chase_drop_reason_name(chase_drop_reason::strayed) == "strayed",
+		      "chase drop: every reason has its word in the drop log line");
 		check(resolve_chase_drop(here, no, no, yes) == chase_drop_reason::strayed,
 		      "chase drop: a creature that strayed from its anchor breaks off");
 
@@ -5236,12 +5305,15 @@ namespace hb::server
 		constexpr int field_half = 10; // the clear ground each side of the spawn point the scenes need
 		constexpr int far_east = 9;    // tiles east of the spawn point: beyond the aggro radius of a creature there
 		constexpr int near_east = 3;   // inside the aggro radius of a creature one step west of the spawn point
-		constexpr int edge_east = 5;   // a creature here is inside its leash ...
-		constexpr int past_east = 7;   // ... and a player here is past it, yet inside that creature's aggro radius
-		constexpr int away_west = 8;   // where the posted creature is left standing: past its leash
-		constexpr int back_west = 4;   // a tile on its walk back, inside its leash
+		constexpr int contact_west = 9; // where the far-from-spawn chase takes its target: past the old spawn leash
+		constexpr int sight_gap = 3;    // a player this far from a creature is inside its aggro radius
+		constexpr int away_west = 8;   // where the posted creature is left standing, off its post
+		constexpr int back_west = 4;   // a tile on its walk back
 		constexpr int beyond_west = 9; // a player here is one tile past the posted creature left at away_west
-		constexpr int beside_west = 1; // a player here is inside the aggro radius and leash of a creature there
+		constexpr int beside_west = 1; // a player here is inside the aggro radius of a creature at back_west
+		constexpr int pulled_east = 8; // where the leash-pulled creature of the evade scenes stands
+		constexpr int struck_hp = 5;   // a blow's damage in the evade scenes: well under the test creature's hp
+		constexpr int ticks_to_decide = 6; // more decisions than a landed blow's flinch can hold a creature for
 		constexpr int posted_ticks = 20;
 		constexpr int held_ticks = 4;      // decisions made while the target stands still
 		constexpr double never = 1.0e12;   // the hunter never strikes: the scenes are about where it goes
@@ -5254,48 +5326,15 @@ namespace hb::server
 		world_runtime& sim = *rig.sim;
 		const bool loaded = rig.loaded;
 
-		// The first loaded map with a clear square of field_half each way, and that square's centre.
-		constexpr int field_side = 2 * field_half + 1;
-		const auto clear_centre = [](const game::map_data& map) -> std::optional<game::tile_coord>
-		{
-			std::vector<int> clear_above(static_cast<std::size_t>(map.width), 0); // passable run ending on this row
-			for (int y = 0; y < map.height; ++y)
-			{
-				int clear_columns = 0;
-				for (int x = 0; x < map.width; ++x)
-				{
-					int& run = clear_above[static_cast<std::size_t>(x)];
-					run = map.is_passable(x, y) ? run + 1 : 0;
-					clear_columns = run >= field_side ? clear_columns + 1 : 0;
-					if (clear_columns >= field_side)
-					{
-						return game::tile_coord{x - field_half, y - field_half};
-					}
-				}
-			}
-			return std::nullopt;
-		};
-		const game::map_data* field = nullptr;
-		map_identity field_map;
-		game::tile_coord centre{};
-		for (const map_identity& candidate : maps.loaded_maps())
-		{
-			const game::map_data* map = maps.map_of(candidate.name);
-			const std::optional<game::tile_coord> found =
-				map != nullptr ? clear_centre(*map) : std::optional<game::tile_coord>{};
-			if (found.has_value())
-			{
-				field = map;
-				field_map = candidate;
-				centre = *found;
-				break;
-			}
-		}
-		check(loaded && field != nullptr, "creature targeting: the catalogs load and a map has clear ground to test on");
-		if (!loaded || field == nullptr)
+		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
+		check(loaded && found_field.has_value(),
+		      "creature targeting: the catalogs load and a map has clear ground to test on");
+		if (!loaded || !found_field.has_value())
 		{
 			return check.ok();
 		}
+		const map_identity& field_map = found_field->identity;
+		const game::tile_coord centre = found_field->centre;
 
 		double now = 1000.0;
 		const auto tick = [&sim, &now]()
@@ -5343,6 +5382,8 @@ namespace hb::server
 		tick();
 		check(hunter.state == npc::ai_state::chase && hunter.target_id == walker_id,
 		      "creature targeting: a wanderer mid-path acquires a hostile player who enters its aggro radius");
+		check(hunter.chase_contact == game::tile_coord{centre.x - 1, centre.y},
+		      "contact point: an acquisition records the tile the creature stood on as it took the target");
 		check(hunter.entity.tile_x() == centre.x && hunter.entity.tile_y() == centre.y,
 		      "creature targeting: its next step is toward the player - the wander path is dropped for the target");
 
@@ -5361,38 +5402,105 @@ namespace hb::server
 		check(sim.m_report_ai.path_calls == searches_at_acquire + 1 && hunter.entity.tile_x() == centre.x + near_east,
 		      "creature targeting: the target steps away, and the chase plans once more and follows");
 
-		// 3. THE TARGET LEAVES THE LEASH while still inside the aggro radius: the chase is dropped where the creature
-		// stands - wandering, path cleared, no walk home - and the same target is not taken straight back.
-		sim.self_test_place(hunter, tile(edge_east), row);
-		sim.self_test_place(walker, tile(past_east), row);
+		// Back to an untargeted wanderer standing on a tile, as a dropped chase leaves it, its last glide over.
+		const auto settle = [&sim](npc& subject, int x, int y)
+		{
+			subject.step_from_x = x;
+			subject.step_from_y = y;
+			subject.step_started_seconds = 0.0;
+			subject.state = npc::ai_state::wander;
+			subject.target_id = 0;
+			subject.leash_pulled = false;
+			subject.path.clear();
+			subject.path_index = 0;
+			subject.chase_planned = false;
+			subject.statuses.clear();
+			subject.flinch_until = 0.0;
+			sim.self_test_place(subject, x, y);
+		};
+		const auto from_spawn = [&hunter, &centre]()
+		{
+			return game::chebyshev_distance(hunter.entity.tile_x(), hunter.entity.tile_y(), centre.x, centre.y);
+		};
+
+		// 3. THE LEASH IS MEASURED FROM THE POINT OF CONTACT (HB-0272), not from the spawn tile. Far from its
+		// spawn - past where the spawn leash refused everything - it acquires, and chases a full chase distance.
+		settle(hunter, tile(-contact_west), row);
+		sim.self_test_place(walker, tile(-contact_west + sight_gap), row);
 		tick();
-		check(hunter.state == npc::ai_state::wander && hunter.target_id == 0 &&
-		          hunter.entity.tile_x() == centre.x + edge_east && hunter.entity.tile_y() == centre.y,
-		      "creature targeting: a target past the leash is dropped where the creature stands, back to wandering");
-		bool reacquired = false;
-		bool back_in_patch = false;
-		for (int ticks = 0; ticks < walk_back_tick_limit && !back_in_patch; ++ticks)
+		const game::tile_coord far_contact{centre.x - contact_west, centre.y};
+		check(contact_west > leash_tiles && hunter.state == npc::ai_state::chase && hunter.target_id == walker_id &&
+		          hunter.chase_contact == far_contact,
+		      "contact point: a creature standing farther from its spawn than its chase distance still acquires, "
+		      "and its contact point is where it stands");
+		// The target stands exactly chase_distance from the contact point: kept, and followed up to it.
+		sim.self_test_place(walker, tile(-contact_west + leash_tiles), row);
+		bool kept_to_the_edge = true;
+		for (int ticks = 0; ticks < walk_back_tick_limit && hunter.entity.tile_x() < far_contact.x + leash_tiles - 1;
+		     ++ticks)
 		{
 			tick();
-			reacquired = reacquired || hunter.state == npc::ai_state::chase || hunter.target_id != 0;
-			back_in_patch = game::chebyshev_distance(hunter.entity.tile_x(), hunter.entity.tile_y(), centre.x,
-			                                         centre.y) <= wander_tiles;
+			kept_to_the_edge = kept_to_the_edge && hunter.state == npc::ai_state::chase && hunter.target_id == walker_id;
 		}
-		check(!reacquired, "creature targeting: a target standing past the leash is never re-acquired - no leash-edge "
-		                   "ping-pong");
-		check(back_in_patch, "creature targeting: its wander goals lie around the spawn point, so wandering alone "
-		                     "brings it back into its patch");
+		check(kept_to_the_edge && hunter.entity.tile_x() == far_contact.x + leash_tiles - 1 &&
+		          hunter.chase_contact == far_contact,
+		      "contact point: a target exactly chase_distance from the contact point is kept and followed to it");
+
+		// 3b. ONE TILE FURTHER the chase drops, though the target stands two tiles from the spawn tile and in
+		// plain sight. Outside its wander range that is a LEASH PULL: it ignores every target until it is back.
+		sim.self_test_place(walker, tile(-contact_west + leash_tiles + 1), row);
+		const game::tile_coord dropped_on{hunter.entity.tile_x(), hunter.entity.tile_y()};
+		tick();
+		check(hunter.state == npc::ai_state::wander && hunter.target_id == 0 &&
+		          hunter.entity.tile_x() == dropped_on.x && hunter.entity.tile_y() == dropped_on.y,
+		      "contact point: a target chase_distance + 1 from the contact point is dropped where the creature "
+		      "stands, whatever its distance to the spawn tile");
+		check(hunter.leash_pulled && !may_acquire(hunter) && from_spawn() > wander_tiles,
+		      "leash pull: dropped by the leash outside its wander range, it stops acquiring targets");
+		// The player stays put, in its sight for the whole walk back.
+		bool took_a_target_while_pulled = false;
+		int ticks_ignoring = 0;
+		while (ticks_ignoring < walk_back_tick_limit && hunter.target_id == 0)
+		{
+			tick();
+			++ticks_ignoring;
+			took_a_target_while_pulled = took_a_target_while_pulled || (hunter.leash_pulled && hunter.target_id != 0);
+		}
+		check(!took_a_target_while_pulled && ticks_ignoring > 1,
+		      "leash pull: it ignores a hostile player in its sight while it heads back");
+		check(hunter.state == npc::ai_state::chase && hunter.target_id == walker_id && !hunter.leash_pulled &&
+		          game::chebyshev_distance(hunter.chase_contact.x, hunter.chase_contact.y, centre.x, centre.y) <=
+		              wander_tiles,
+		      "leash pull: its wander goals bring it back into its wander range, and there it acquires again");
+
+		// 3c. INSIDE ITS WANDER RANGE the leash drop is no pull: there is nowhere to go back to, so the same
+		// decision takes the target again from a new contact point ...
+		settle(hunter, centre.x, row);
+		sim.self_test_place(walker, tile(sight_gap), row);
+		tick();
+		const bool took_from_spawn = hunter.target_id == walker_id && hunter.chase_contact == centre;
+		sim.self_test_place(hunter, tile(wander_tiles), row);
+		sim.self_test_place(walker, tile(leash_tiles + 1), row);
+		tick();
+		check(took_from_spawn && hunter.state == npc::ai_state::chase && hunter.target_id == walker_id &&
+		          !hunter.leash_pulled && hunter.chase_contact == game::tile_coord{centre.x + wander_tiles, centre.y},
+		      "leash pull: a leash drop inside its wander range is no pull - the target in sight is taken again");
+		// ... and the next drop, outside it, is one: the hops end at wander range + chase distance.
+		const int second_edge = wander_tiles + leash_tiles;
+		sim.self_test_place(hunter, tile(second_edge - sight_gap), row);
+		sim.self_test_place(walker, tile(second_edge + 1), row);
+		tick();
+		check(hunter.state == npc::ai_state::wander && hunter.target_id == 0 && hunter.leash_pulled,
+		      "leash pull: the second drop, outside its wander range, pulls - a kiter is not followed in hops");
 
 		// THE REPORT counted what all of that cost.
 		const creature_ai_cost cost = sim.m_report_ai;
 
-		// 4. NO WANDER RADIUS (a guard, a keeper): guards alone keep the walk back (user, 2026-10-01). Left past
-		// its own leash it is not stranded: its one wander goal is its post, and it walks there.
+		// 4. NO WANDER RADIUS (a guard, a keeper): guards alone keep the walk back (user, 2026-10-01). Left off
+		// its post it is not stranded: its one wander goal is its post, and it walks there.
 		sim.self_test_place(walker, tile(field_half), row);
 		hunter.wander_radius = 0;
-		sim.self_test_place(hunter, tile(-away_west), row);
-		hunter.path.clear();
-		hunter.path_index = 0;
+		settle(hunter, tile(-away_west), row);
 		bool at_post = false;
 		bool left_wander = false;
 		for (int ticks = 0; ticks < walk_back_tick_limit && !at_post; ++ticks)
@@ -5401,8 +5509,7 @@ namespace hb::server
 			left_wander = left_wander || hunter.state != npc::ai_state::wander;
 			at_post = hunter.entity.tile_x() == centre.x && hunter.entity.tile_y() == centre.y;
 		}
-		check(at_post && !left_wander,
-		      "creature targeting: a posted creature left past its leash walks back onto its post");
+		check(at_post && !left_wander, "creature targeting: a posted creature left off its post walks back onto it");
 		// On its post it stands: no step, and no path search spent on going nowhere.
 		const std::size_t searches_at_post = sim.m_report_ai.path_calls;
 		bool stood_still = true;
@@ -5419,39 +5526,51 @@ namespace hb::server
 		const bool walking_back = hunter.state == npc::ai_state::wander && hunter.path_index < hunter.path.size();
 		sim.self_test_place(walker, tile(-beside_west), row);
 		tick();
-		check(walking_back && hunter.state == npc::ai_state::chase && hunter.target_id == walker_id,
-		      "creature targeting: walking back to its post it still acquires a hostile player inside its leash");
+		check(walking_back && hunter.state == npc::ai_state::chase && hunter.target_id == walker_id &&
+		          hunter.chase_contact.x <= centre.x - back_west + 1,
+		      "creature targeting: walking back to its post, never leash-pulled, it still acquires a hostile player");
 
-		// 4b. NO LEASH (chase_distance -1, HB-0271). Standing past its own leash a creature acquires nothing; with
-		// none it acquires from there, keeps a target far past where the leash would drop it, and - posted, its
-		// target gone - still walks back to its post.
-		hunter.state = npc::ai_state::wander;
-		hunter.target_id = 0;
-		hunter.path.clear();
-		hunter.path_index = 0;
-		hunter.chase_planned = false;
-		sim.self_test_place(hunter, tile(-away_west), row);
-		sim.self_test_place(walker, tile(-beyond_west), row);
+		// 4a. A POSTED CREATURE'S LEASH PULL ends on its post and nowhere short of it.
+		settle(hunter, centre.x, row);
+		sim.self_test_place(walker, tile(sight_gap), row);
 		tick();
-		check(hunter.state == npc::ai_state::wander && hunter.target_id == 0,
-		      "no leash: with a leash, a creature standing past it acquires nothing though the player is in its sight");
-		hunter.leash_radius = creature_template::chase_unlimited;
+		sim.self_test_place(walker, tile(leash_tiles + 1), row);
 		tick();
-		check(hunter.state == npc::ai_state::chase && hunter.target_id == walker_id,
-		      "no leash: the same creature acquires the same player from outside the old leash area");
-		sim.self_test_place(walker, tile(field_half), row);
-		bool target_kept = true;
-		for (int ticks = 0; ticks < walk_back_tick_limit && hunter.entity.tile_x() < centre.x + past_east; ++ticks)
+		const bool posted_pulled = hunter.state == npc::ai_state::wander && hunter.target_id == 0 &&
+		                           hunter.leash_pulled && from_spawn() == 1;
+		sim.self_test_place(walker, tile(sight_gap), row);
+		bool acquired_off_post = false;
+		for (int ticks = 0; ticks < walk_back_tick_limit && hunter.target_id == 0; ++ticks)
 		{
 			tick();
-			target_kept = target_kept && hunter.state == npc::ai_state::chase && hunter.target_id == walker_id;
+			acquired_off_post = acquired_off_post || (hunter.target_id != 0 && hunter.chase_contact != centre);
 		}
-		check(target_kept && hunter.entity.tile_x() >= centre.x + past_east,
-		      "no leash: a target far past the old leash is kept, and the chase follows it past the old leash edge");
+		check(posted_pulled && !acquired_off_post && hunter.target_id == walker_id && hunter.chase_contact == centre,
+		      "leash pull: a posted creature ignores targets until it is back on its spawn tile, then acquires");
+
+		// 4b. NO LEASH (chase_distance -1, HB-0271): it keeps a target any distance from the contact point, is
+		// never leash-pulled, and - posted, its target gone - still walks back to its post.
+		hunter.leash_radius = creature_template::chase_unlimited;
+		settle(hunter, tile(-away_west), row);
+		sim.self_test_place(walker, tile(-beyond_west), row);
+		tick();
+		check(hunter.state == npc::ai_state::chase && hunter.target_id == walker_id,
+		      "no leash: a creature with no leash acquires where it stands");
+		sim.self_test_place(walker, tile(field_half), row);
+		bool target_kept = true;
+		for (int ticks = 0; ticks < walk_back_tick_limit && hunter.entity.tile_x() < centre.x + field_half - 1; ++ticks)
+		{
+			tick();
+			target_kept = target_kept && hunter.state == npc::ai_state::chase && hunter.target_id == walker_id &&
+			              !hunter.leash_pulled;
+		}
+		check(target_kept && hunter.entity.tile_x() == centre.x + field_half - 1 &&
+		          hunter.entity.tile_x() - hunter.chase_contact.x > leash_tiles,
+		      "no leash: a target far past a leash's reach from the contact point is kept and followed, with no pull");
 		walker.dead = true;
 		sim.sync_tile(walker);
 		tick();
-		const bool lost_to_death = hunter.state == npc::ai_state::wander && hunter.target_id == 0;
+		const bool lost_to_death = hunter.state == npc::ai_state::wander && hunter.target_id == 0 && !hunter.leash_pulled;
 		at_post = false;
 		left_wander = false;
 		for (int ticks = 0; ticks < walk_back_tick_limit && !at_post; ++ticks)
@@ -5461,7 +5580,107 @@ namespace hb::server
 			at_post = hunter.entity.tile_x() == centre.x && hunter.entity.tile_y() == centre.y;
 		}
 		check(lost_to_death && at_post && !left_wander,
-		      "no leash: a posted creature whose target is lost far from its post walks back to it");
+		      "no leash: a posted creature whose target is lost far from its post walks back to it, un-pulled");
+		walker.dead = false;
+		sim.sync_tile(walker);
+
+		// 6. STRUCK WHILE LEASH-PULLED (user, 2026-10-01). The SPAWN leash decides: a striker farther than
+		// chase_distance from the creature's own spawn tile is evaded - no damage, no flinch, no status, no target.
+		hunter.leash_radius = leash_tiles;
+		hunter.wander_radius = wander_tiles;
+		const auto pull_at = [&](int east)
+		{
+			settle(hunter, tile(east), row);
+			hunter.leash_pulled = true;
+			hunter.evade_logged_ids.clear();
+			hunter.next_decision_time = now + never; // the scene reads the blow, not the walk back
+			hunter.next_step_time = now + never;
+		};
+		pull_at(pulled_east);
+		sim.self_test_place(walker, tile(pulled_east + 1), row); // beside it, and outside its spawn leash
+		hb::shared::net::attack_event swing;
+		swing.attacker_id = walker_id;
+		swing.target_id = hunter_guid;
+		swing.hit = hb::shared::net::attack_hit_landed;
+		const int hp_whole = hunter.current_hp;
+		const bool evade_killed = sim.apply_health_delta(hunter, -struck_hp, struck_by(walker), &swing, now);
+		const bool second_evade = sim.strike_evaded(hunter, walker_id);
+		check(!evade_killed && second_evade && hunter.current_hp == hp_whole && hunter.flinch_until == 0.0 &&
+		          hunter.target_id == 0 && hunter.state == npc::ai_state::wander && hunter.leash_pulled,
+		      "evade: a blow from outside its spawn leash takes no hp, staggers nothing and draws no retaliation");
+		check(hunter.evade_logged_ids.size() == 1, "evade: the evade is logged once per striker per return");
+
+		// The same through a spell beat: damage and an affliction rider on its tile, both evaded.
+		const status_effect_definition* poison = rig.spells.status_of_name("poison");
+		constexpr std::uint32_t evade_cast_id = 9272;
+		constexpr int rider_ms = 30000;
+		const auto strike_with_spell = [&](std::uint32_t cast_id) -> std::string
+		{
+			pending_cast cast;
+			cast.cast_id = cast_id;
+			cast.caster_id = walker_id;
+			cast.map_name = field_map.name;
+			cast.caster_identity = game::identity_of_player(walker.entity);
+			cast.safe_attack = false;
+			cast.spell.category = static_cast<int>(game::spell_category::offensive);
+			spell_outcome_def burn;
+			burn.ordinal = 1;
+			burn.kind = static_cast<int>(game::outcome_kind::damage);
+			burn.magnitude_min = struck_hp;
+			burn.magnitude_max = struck_hp;
+			cast.spell.outcomes.push_back(burn);
+			spell_outcome_def rider;
+			rider.ordinal = 2;
+			rider.kind = static_cast<int>(game::outcome_kind::apply_status);
+			rider.status_effect_id = poison != nullptr ? poison->id : 0;
+			rider.duration_ms = rider_ms;
+			cast.spell.outcomes.push_back(rider);
+			for (std::size_t index = 0; index < cast.spell.outcomes.size(); ++index)
+			{
+				scheduled_application application;
+				application.outcome_index = index;
+				application.tile_x = hunter.entity.tile_x();
+				application.tile_y = hunter.entity.tile_y();
+				sim.apply_spell_beat(cast, application, walker, now);
+			}
+			return cast.victim_notes; // the cast's resolution record: what each outcome did to whom
+		};
+		constexpr std::string_view evaded_note = "EVADED";
+		const std::string evaded_record = strike_with_spell(evade_cast_id);
+		check(poison != nullptr && !poison->positive && evaded_record.find(evaded_note) != std::string::npos &&
+		          hunter.current_hp == hp_whole && hunter.statuses.empty() && hunter.flinch_until == 0.0 &&
+		          hunter.target_id == 0 && hunter.leash_pulled,
+		      "evade: a spell from outside its spawn leash reaches it and applies no damage and no status");
+
+		// 6b. A STRIKER INSIDE THE SPAWN LEASH lands: the damage and the status apply, it turns on the striker
+		// from a fresh contact point, and the pull is over.
+		sim.self_test_place(walker, tile(leash_tiles), row);
+		const std::string landed_record = strike_with_spell(evade_cast_id + 1);
+		check(landed_record.find(evaded_note) == std::string::npos && hunter.current_hp < hp_whole &&
+		          !hunter.statuses.empty() && hunter.flinch_until > now,
+		      "evade: a spell from inside its spawn leash lands - damage, stagger and status");
+		check(hunter.state == npc::ai_state::chase && hunter.target_id == walker_id && !hunter.leash_pulled &&
+		          hunter.chase_contact == game::tile_coord{centre.x + pulled_east, centre.y},
+		      "contact point: retaliation records the tile the creature stood on, and ends the pull");
+
+		// 6c. THE TWO ANCHORS CAN DISAGREE: a striker inside the spawn leash yet farther than chase_distance
+		// from the creature lands its blow, is taken as the target, and is dropped at the next decision - the
+		// pull resumes. Documented, not patched (HB-0272).
+		pull_at(pulled_east);
+		sim.self_test_place(walker, tile(-leash_tiles), row);
+		const int hp_before_far = hunter.current_hp;
+		static_cast<void>(sim.apply_health_delta(hunter, -struck_hp, struck_by(walker), nullptr, now));
+		const bool far_blow_landed = hunter.current_hp == hp_before_far - struck_hp && hunter.target_id == walker_id &&
+		                             !hunter.leash_pulled;
+		hunter.next_step_time = now + never;
+		for (int ticks = 0; ticks < ticks_to_decide && hunter.target_id != 0; ++ticks)
+		{
+			tick();
+		}
+		check(far_blow_landed && hunter.target_id == 0 && hunter.state == npc::ai_state::wander && hunter.leash_pulled &&
+		          hunter.entity.tile_x() == centre.x + pulled_east,
+		      "evade: a striker inside the spawn leash but past chase_distance of the new contact point lands the "
+		      "blow, and the target is dropped at the next decision with the pull back on");
 
 		check(sim.tiles_match_scan() && sim.lookups_match_scan(hunter),
 		      "creature targeting: the tile index followed every placement");
@@ -5471,6 +5690,245 @@ namespace hb::server
 		          cost.search_seconds >= 0.0 && cost.occupancy_seconds >= 0.0 &&
 		          cost.path_max_seconds <= cost.path_seconds && cost.path_budget_hits == 0,
 		      "creature targeting: the sim report counted the target searches, path searches and occupancy tests");
+		return check.ok();
+	}
+
+	std::optional<world_runtime::self_test_field> world_runtime::self_test_clear_field(map_service& maps, int field_half)
+	{
+		namespace game = hb::shared::game;
+
+		// The first loaded map with a clear square of field_half each way, and that square's centre.
+		const int field_side = 2 * field_half + 1;
+		for (const map_identity& candidate : maps.loaded_maps())
+		{
+			const game::map_data* map = maps.map_of(candidate.name);
+			if (map == nullptr)
+			{
+				continue;
+			}
+			std::vector<int> clear_above(static_cast<std::size_t>(map->width), 0); // passable run ending on this row
+			for (int y = 0; y < map->height; ++y)
+			{
+				int clear_columns = 0;
+				for (int x = 0; x < map->width; ++x)
+				{
+					int& run = clear_above[static_cast<std::size_t>(x)];
+					run = map->is_passable(x, y) ? run + 1 : 0;
+					clear_columns = run >= field_side ? clear_columns + 1 : 0;
+					if (clear_columns >= field_side)
+					{
+						return self_test_field{candidate, game::tile_coord{x - field_half, y - field_half}};
+					}
+				}
+			}
+		}
+		return std::nullopt;
+	}
+
+	bool world_runtime::self_test_leash_pull(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		hb::shared::util::self_test_checks check;
+
+		// A slime, as seeded: sight 4 (the floor), chase 8, wander 3, one tile per 2.1 s.
+		constexpr std::uint32_t slime_guid = creature_guid_base + 1;
+		constexpr std::uint32_t pet_guid = creature_guid_base + 2;
+		constexpr std::uint32_t prey_guid = creature_guid_base + 3;
+		constexpr std::uint32_t kiter_id = 12;
+		constexpr std::int64_t kiter_character = 44;
+		constexpr int slime_sight = 4;
+		constexpr int slime_chase = 8;
+		constexpr int slime_wander = 3;
+		constexpr int short_chase = 2; // a chase distance below the wander range, for the hop scene
+		constexpr int wide_wander = 6;
+		constexpr double slime_glide_seconds = 0.32;
+		constexpr double slime_rest_seconds = 1.78;
+		constexpr double slime_step_seconds = slime_glide_seconds + slime_rest_seconds;
+		constexpr double tick_seconds = 0.1;
+		constexpr double kite_seconds = 120.0;
+		constexpr int field_half = 10;
+		constexpr int spawn_west = 8;      // the slime's spawn tile, west of the field's centre: room to retreat east
+		constexpr int pet_leash = 2;       // the summon's own chase distance, which a leash to its owner never reads
+		constexpr int pet_heel_east = 2;   // the summon starts this far east of its owner
+		constexpr int held_ticks = 30;
+		constexpr double never = 1.0e12;
+
+		self_test_rig rig(world, maps);
+		world_runtime& sim = *rig.sim;
+		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
+		check(rig.loaded && found_field.has_value(), "leash pull: the catalogs load and a map has clear ground to test on");
+		if (!rig.loaded || !found_field.has_value())
+		{
+			return check.ok();
+		}
+		const map_identity& field_map = found_field->identity;
+		const game::tile_coord centre = found_field->centre;
+		const game::tile_coord spawn{centre.x - spawn_west, centre.y};
+		const game::tile_coord field_east{centre.x + field_half, centre.y};
+
+		double now = 1000.0;
+		const auto tick = [&sim, &now]()
+		{
+			now += tick_seconds;
+			sim.advance_entities(tick_seconds);
+			sim.tick_npcs(now);
+		};
+
+		// 1. THE SLOW KITER (the measurement HB-0272 asks for): a player stands where the creature will take
+		// them, then retreats east one tile per creature step for 120 simulated seconds.
+		struct kite_result
+		{
+			int acquisitions = 0;
+			int drops = 0;
+			int pulls = 0;
+			int farthest = 0;        // tiles from the spawn tile, the most it reached
+			int ended = 0;           // tiles from the spawn tile at the end
+			int kiter_steps = 0;
+			double back_after = 0.0; // seconds from the start to the first return into the wander range
+			bool took_a_target_while_pulled = false;
+		};
+		client_session& kiter = sim.self_test_enter_player(kiter_id, kiter_character, field_map, field_east.x, spawn.y);
+		const auto kite = [&](int sight, int chase, int wander) -> kite_result
+		{
+			npc rolled = self_test_creature(slime_guid, field_map.id, spawn.x, spawn.y);
+			rolled.map_name = field_map.name;
+			rolled.spawn_x = spawn.x;
+			rolled.spawn_y = spawn.y;
+			rolled.is_aggressive = true;
+			rolled.entity.set_faction(game::faction::enemy);
+			rolled.wander_radius = wander;
+			rolled.aggro_radius = sight;
+			rolled.leash_radius = chase;
+			rolled.step_interval = slime_glide_seconds;
+			rolled.step_pause = slime_rest_seconds;
+			rolled.next_attack_time = never;
+			npc& slime = sim.add_npc(std::move(rolled), now);
+			sim.wake_creature(slime, now);
+			slime.next_decision_time = now;
+			slime.next_step_time = now;
+			// As far off as it will still be taken: in sight, and not past the chase distance from the creature.
+			sim.self_test_place(kiter, spawn.x + std::min(sight, chase), spawn.y);
+
+			kite_result result;
+			double next_kiter_step = 0.0;
+			const double began = now;
+			while (now - began < kite_seconds)
+			{
+				const std::uint32_t target_before = slime.target_id;
+				const game::tile_coord contact_before = slime.chase_contact;
+				const bool pulled_before = slime.leash_pulled;
+				tick();
+				const bool contact_moved = slime.chase_contact != contact_before;
+				result.acquisitions += slime.target_id != 0 && (target_before == 0 || contact_moved) ? 1 : 0;
+				result.drops += target_before != 0 && (slime.target_id == 0 || contact_moved) ? 1 : 0;
+				result.pulls += !pulled_before && slime.leash_pulled ? 1 : 0;
+				result.took_a_target_while_pulled =
+					result.took_a_target_while_pulled || (slime.leash_pulled && slime.target_id != 0);
+				if (pulled_before && !slime.leash_pulled && result.back_after == 0.0)
+				{
+					result.back_after = now - began;
+				}
+				result.farthest = std::max(result.farthest,
+				                           game::chebyshev_distance(slime.entity.tile_x(), slime.entity.tile_y(),
+				                                                    spawn.x, spawn.y));
+				// The kiter starts walking the moment it is taken, one tile east per creature step, to the field's edge.
+				if (result.acquisitions > 0 && next_kiter_step == 0.0)
+				{
+					next_kiter_step = now + slime_step_seconds;
+				}
+				if (next_kiter_step != 0.0 && now >= next_kiter_step && kiter.entity.tile_x() < field_east.x)
+				{
+					sim.self_test_place(kiter, kiter.entity.tile_x() + 1, kiter.entity.tile_y());
+					next_kiter_step += slime_step_seconds;
+					++result.kiter_steps;
+				}
+			}
+			result.ended = game::chebyshev_distance(slime.entity.tile_x(), slime.entity.tile_y(), spawn.x, spawn.y);
+			log::info("leash pull kiter: sight {} chase {} wander {} step {:.1f}s, target retreating {} tiles at that "
+			          "speed for {:.0f}s -> {} acquisition(s), {} drop(s), {} pull(s), farthest {} tiles from spawn, "
+			          "back in wander range {:.1f}s after the start, ended {} tiles from spawn",
+			          sight, chase, wander, slime_step_seconds, result.kiter_steps, kite_seconds, result.acquisitions,
+			          result.drops, result.pulls, result.farthest, result.back_after, result.ended);
+			sim.remove_npc(slime_guid);
+			return result;
+		};
+
+		const kite_result slime_kite = kite(slime_sight, slime_chase, slime_wander);
+		check(slime_kite.acquisitions == 1 && slime_kite.drops == 1 && slime_kite.pulls == 1 &&
+		          !slime_kite.took_a_target_while_pulled,
+		      "leash pull: a retreating target is taken once, dropped once and not followed in hops");
+		check(slime_kite.farthest <= slime_chase && slime_kite.ended <= slime_wander && slime_kite.back_after > 0.0,
+		      "leash pull: the chase ends inside chase_distance of the contact point and the creature wanders "
+		      "back into its wander range");
+		check(slime_kite.kiter_steps > slime_chase, "leash pull: the target did retreat past the chase distance");
+
+		// 1b. A CHASE DISTANCE SHORTER THAN THE WANDER RANGE: a leash drop inside the wander range is no pull, so
+		// it hops after the target there - and no farther than one chase past it, where a drop is a pull.
+		const kite_result short_kite = kite(slime_sight, short_chase, wide_wander);
+		check(short_kite.acquisitions > 1 && short_kite.drops == short_kite.acquisitions && short_kite.pulls <= 1 &&
+		          !short_kite.took_a_target_while_pulled,
+		      "leash pull: inside its wander range a short-leashed creature takes the target again, hop by hop");
+		check(short_kite.farthest <= wide_wander + short_chase && short_kite.ended <= wide_wander,
+		      "leash pull: its hops end within wander range + chase distance of the spawn tile, and it goes back");
+
+		// 2. SUMMONS ARE UNCHANGED: a pet with its owner present is leashed to the owner by summon_leash_tiles,
+		// whatever its contact point and its own chase distance say, and a leash drop heels it with no pull.
+		client_session* owner = &kiter;
+		const int owner_leash = sim.m_combat.spells.summon_leash_tiles;
+		const game::tile_coord owner_tile{centre.x - field_half, centre.y};
+		check(owner_leash > pet_leash + pet_heel_east && owner_leash < 2 * field_half,
+		      "leash pull: the summon scene fits the field");
+		if (owner_leash >= 2 * field_half)
+		{
+			return check.ok();
+		}
+		sim.self_test_place(*owner, owner_tile.x, owner_tile.y);
+		npc conjured = self_test_creature(pet_guid, field_map.id, owner_tile.x + pet_heel_east, owner_tile.y);
+		conjured.map_name = field_map.name;
+		conjured.summoner_character_id = kiter_character;
+		conjured.entity.set_faction(game::faction::aresden);
+		conjured.is_aggressive = false; // it takes only what its owner hands it
+		conjured.leash_radius = pet_leash;
+		conjured.state = npc::ai_state::follow;
+		conjured.step_interval = slime_glide_seconds;
+		conjured.step_pause = slime_rest_seconds;
+		conjured.next_attack_time = never;
+		sim.add_npc(std::move(conjured), now);
+		npc marked = self_test_creature(prey_guid, field_map.id, owner_tile.x + owner_leash, owner_tile.y);
+		marked.map_name = field_map.name;
+		marked.entity.set_faction(game::faction::enemy);
+		marked.is_aggressive = false;
+		sim.add_npc(std::move(marked), now);
+		npc* pet = sim.find_npc(pet_guid);
+		npc* prey = sim.find_npc(prey_guid);
+		check(pet != nullptr && prey != nullptr, "leash pull: the summon and its prey joined the world");
+		if (pet == nullptr || prey == nullptr)
+		{
+			return check.ok();
+		}
+		const game::tile_coord pet_tile{pet->entity.tile_x(), pet->entity.tile_y()};
+		sim.summons_engage(*owner, prey_guid, false, now);
+		check(pet->state == npc::ai_state::chase && pet->target_id == prey_guid && pet->chase_contact == pet_tile,
+		      "contact point: a summon's inherited target records the tile the summon stood on");
+		bool pet_kept = true;
+		for (int ticks = 0; ticks < held_ticks; ++ticks)
+		{
+			tick();
+			pet_kept = pet_kept && pet->state == npc::ai_state::chase && pet->target_id == prey_guid;
+		}
+		check(pet_kept && game::chebyshev_distance(prey->entity.tile_x(), prey->entity.tile_y(), pet_tile.x, pet_tile.y) >
+		                      pet_leash,
+		      "summons unchanged: a target inside summon_leash_tiles of the owner is kept, though it stands past the "
+		      "summon's own chase distance from the contact point");
+		sim.self_test_place(*prey, owner_tile.x + owner_leash + 1, owner_tile.y);
+		for (int ticks = 0; ticks < held_ticks && pet->target_id != 0; ++ticks)
+		{
+			tick();
+		}
+		check(pet->target_id == 0 && pet->state == npc::ai_state::follow && !pet->leash_pulled,
+		      "summons unchanged: a target past summon_leash_tiles of the owner is dropped, and the summon heels "
+		      "with no leash pull");
+		check(sim.tiles_match_scan(), "leash pull: the tile index followed every placement");
 		return check.ok();
 	}
 

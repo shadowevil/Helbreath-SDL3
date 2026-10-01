@@ -3608,6 +3608,36 @@ namespace hb::client
 		impact.flinch = false;
 	}
 
+	void in_game_screen::mark_evaded(pending_impact& impact, evade_source source)
+	{
+		// The word is feedback about the TARGET, so it is not gated on the local player being involved.
+		constexpr bool shown_to_every_observer = true;
+		mark_spell_word(impact, evade_word_line, shown_to_every_observer);
+		impact.evade = source;
+	}
+
+	void in_game_screen::spawn_evade_word(const pending_impact& impact, double foot_world_x,
+	                                      double readout_world_y)
+	{
+		const bool already_showing = std::any_of(m_damage_numbers.begin(), m_damage_numbers.end(),
+		                                         [&](const damage_number& number)
+		                                         { return number.evade && number.anchor_id == impact.target_id; });
+		if (!already_showing)
+		{
+			spawn_spell_number(impact.target_id, impact.amount, foot_world_x, readout_world_y, impact.from_spell,
+			                   impact.element, impact.label, impact.is_heal, impact.splash);
+			m_damage_numbers.back().evade = true;
+		}
+#ifdef DEF_CLAUDE_TESTING
+		journal_record(journal_channel::visual_damage, "evade_word", [&](journal_fields& fields)
+		{
+			fields.add("target", impact.target_id)
+				.add("source", impact.evade == evade_source::melee ? "melee" : "spell")
+				.add("shown", !already_showing);
+		});
+#endif
+	}
+
 	void in_game_screen::mark_spell_landed(pending_impact& impact, const hb::shared::net::spell_hit& hit,
 	                                       bool local_is_involved) const
 	{
@@ -3666,6 +3696,9 @@ namespace hb::client
 			break;
 		case hb::shared::game::spell_hit_result::immune:
 			mark_spell_word(impact, "spell.hit.immune", local_is_involved);
+			break;
+		case hb::shared::game::spell_hit_result::evaded:
+			mark_evaded(impact, evade_source::spell);
 			break;
 		case hb::shared::game::spell_hit_result::landed:
 		default:
@@ -6795,9 +6828,9 @@ namespace hb::client
 				}
 			}
 		}
-		if (event.hit == 0 || target == nullptr)
+		if (event.hit != hb::shared::net::attack_hit_landed || target == nullptr)
 		{
-			return; // a miss has no impact and no pain
+			return; // a miss or an evade has no impact and no pain
 		}
 		// Both sound, impact first then the victim's voice (1999 MapData.cpp); the impact reads the attacker's weapon.
 		// Not yet matched: a creature's blow gives the hand thud where 1999 gave the blade impact.
@@ -8094,7 +8127,11 @@ namespace hb::client
 				{
 					// A spell impact takes the spell readout (from_spell, never the element: 0 is Magic, 4.73b);
 					// a label or a splash forces it too, since the melee readout knows neither.
-					if (it->from_spell || it->splash || !it->label.empty())
+					if (it->evade != evade_source::none)
+					{
+						spawn_evade_word(*it, foot.x, readout_y);
+					}
+					else if (it->from_spell || it->splash || !it->label.empty())
 					{
 						spawn_spell_number(it->target_id, it->amount, foot.x, readout_y, it->from_spell,
 						                   it->element, it->label, it->is_heal, it->splash);
@@ -8703,15 +8740,24 @@ namespace hb::client
 
 						// The damage number appears at the strike's impact, and only when the local player dealt or
 						// took it; the impact is still queued for others, since the same queue plays the flinch.
-						if (event->hit != 0 && event->damage > 0 && target != nullptr)
+						const double swing_duration =
+							attacker != nullptr ? attacker->action_duration(attacker->action()) : 0.0;
+						if (event->hit == hb::shared::net::attack_hit_landed && event->damage > 0 && target != nullptr)
 						{
 							const bool local_is_involved = event->attacker_id == m_player.id() ||
 							                               event->target_id == m_player.id();
-							const double swing_duration =
-								attacker != nullptr ? attacker->action_duration(attacker->action()) : 0.0;
 							m_pending_impacts.push_back({event->target_id, event->damage,
 							                             attack_impact_fraction * swing_duration,
 							                             local_is_involved});
+						}
+						else if (event->hit == hb::shared::net::attack_hit_evaded && target != nullptr)
+						{
+							// The word lands where the blow would have; no flinch and no impact or pain sound.
+							pending_impact impact;
+							impact.target_id = event->target_id;
+							impact.remaining_seconds = attack_impact_fraction * swing_duration;
+							mark_evaded(impact, evade_source::melee);
+							m_pending_impacts.push_back(impact);
 						}
 
 						// Killed: the target plays and holds its dying pose; the local player's death opens the revive
@@ -10310,7 +10356,8 @@ namespace hb::client
 				.add("target_id", event.target_id)
 				.add("attack_type", static_cast<int>(event.attack_type))
 				.add("stance", static_cast<int>(event.stance))
-				.add("hit", event.hit != 0)
+				.add("hit", event.hit == hb::shared::net::attack_hit_landed)
+				.add("evaded", event.hit == hb::shared::net::attack_hit_evaded)
 				.add("killed", event.killed != 0)
 				.add("damage", static_cast<int>(event.damage));
 		});

@@ -183,6 +183,7 @@ namespace hb::shared::game
 		resisted = 0, // the target's roll beat the payload: no damage at all, not reduced damage
 		landed = 1,   // the payload applied (amount may legitimately be 0)
 		immune = 2,   // invulnerable target, or a no-damage zone
+		evaded = 3,   // a creature heading back after a leash pull: nothing applied (HB-0272)
 	};
 
 	// The result carried by spell_learned; learning is PERMANENT (spells.md 4.17). Grown additively for the magic

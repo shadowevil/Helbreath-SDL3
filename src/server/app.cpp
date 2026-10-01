@@ -356,7 +356,10 @@ namespace hb::server
 			check(world_runtime::self_test_creature_sight_floor(),
 			      "creature sight floor: aggressive creatures only, at spawn and on reload");
 			check(world_runtime::self_test_creature_targeting(world, maps),
-			      "creature targeting: acquire mid-wander, drop in place, no leash ping-pong, a posted creature walks back");
+			      "creature targeting: acquire mid-wander, the contact-point leash, the leash pull, evade, the walk back");
+			// HB-0272: the slow kiter, measured, and a summon's leash to its owner.
+			check(world_runtime::self_test_leash_pull(world, maps),
+			      "leash pull: a retreating target is not followed in hops; summons unchanged");
 			// HB-0266: fewer searches and cheaper ones, with the same answers.
 			check(world_runtime::self_test_chase_replan_rule(), "chase replan: only on a change, a run-out or a block");
 			check(world_runtime::self_test_path_search_identity(maps),

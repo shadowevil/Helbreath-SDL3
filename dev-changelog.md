@@ -57,6 +57,8 @@
 - `path_scratch` and `region_map` in `shared/game/pathfinding`: a `find_path` overload on caller-owned storage, and a map's connected walkable regions built once at boot (HB-0266).
 - Self-tests for the sight floor, targeting on a real `world_runtime`, the chase re-plan rule, path search identity and a creature AI bench; a Debug server checks the tile index against a full scan once per sim report.
 - `creatures.chase_distance` -1 (`creature_template::chase_unlimited`) means no leash: `judge_leash` never reports the target beyond it or the creature strayed, at the chase-drop and at acquisition (HB-0271).
+- A leash-pulled creature evades harm from a striker farther than `chase_distance` from its own spawn tile (`within_spawn_leash`, `strike_evaded`) on melee, casts, fields and status ticks; struck from inside it, it takes the blow and retaliates from a fresh contact point (HB-0272).
+- Wire: `attack_event.hit` 2 = `attack_hit_evaded` (with named 0/1 constants) and `spell_hit_result::evaded` = 3; no packet size change (HB-0272).
 
 **Changed**
 - Activation radius is `aoi_radius_tiles` x 150% = 30 tiles (was `aoi_radius_tiles + 4`).
@@ -86,6 +88,9 @@
 - `tile_occupied`, `nearest_player`, `nearest_hostile_npc` and the activation check read the tile index instead of scanning every session and creature; Debug bench on middleland: target search 1759-1889 ms to 93-115 ms, occupancy 1157-1239 ms to 9-12 ms (HB-0266).
 - A chase plans a path only when its target's tile changed, its path ran out somewhere new, or a step was blocked; a wander goal in another region is skipped and a chase toward an unreachable target searches 2000 nodes instead of 20000 (icebound Debug bench path search 3590-3871 ms to 241-307 ms) (HB-0266).
 - `creature_service::load` treats `chase_distance` below -1 as a data fault: clamps to the default 12 and reports it, so a live reload carrying it is refused (HB-0271).
+- The creature chase leash is measured from the point of contact (`npc::chase_contact`, its tile when it took the target) instead of the spawn tile; `world_runtime::take_target` is the single path that sets a creature's target (HB-0272).
+- A chase dropped by the leash outside the wander range sets `npc::leash_pulled`: no acquisition until back within `wander_radius` of the spawn tile, or on it when wander is off (HB-0272).
+- Every chase drop logs one debug line with its reason, tile, anchor and leash, replacing the concealment-only line.
 
 **Removed**
 - The per-tick `nearest_player` dormancy scan over every creature.
@@ -99,6 +104,10 @@
 
 ### Client
 
+**Added**
+- An evaded blow floats a localized "Evade" word (`spell.hit.evaded` in `general.hba: data/lang.json`) over the struck entity for melee and spells, shown to every observer, at most one live per target (`mark_evaded`, `spawn_evade_word`) (HB-0272).
+- Agent journal: `visual.damage` gains `evade_word` (`target`, `source`, `shown`) and `attack_event` gains an `evaded` field.
+
 **Changed**
 - Ten client files include `shared/game/tile_geometry.h` instead of `tile_registry.h` / `object_registry.h`, with the standard headers those had supplied by accident now included directly (HB-0109).
 - The client's `str_damage_bonus_bp` members are `str_damage_bonus_per_mille` and `basis_points_per_unit` is `per_mille_per_unit`, matching the renamed wire member (HB-0117).
@@ -111,6 +120,7 @@
 - `dropdown::draw_field_box` / `draw_caret` and `status_overlays::spelling_of` / `log_record` are private statics instead of anonymous-namespace helpers; `ui_controls.cpp` and `ui_icons.cpp` no longer have an anonymous namespace, and every remaining client one carries a reason.
 - `emoji_table` and `catalog_store` are declared in their headers; `emoji_store` uses `lang::string_hash` instead of its own copy.
 - `spell_player::spawn_shot` marks `shot_index` `[[maybe_unused]]` (read only by the testing journal), clearing Release warning C4100 (HB-0175).
+- Melee impact and pain sounds and the flinch play only for `attack_hit_landed`, so an evaded swing sounds like a miss.
 
 **Removed**
 - `shop_dialog::preview_confirm`, `preview_repair_item`, `set_force_sell_cue` and `m_force_sell_cue`: testing hooks with no caller (HB-0112).

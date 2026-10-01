@@ -51,7 +51,7 @@ namespace hb::client
 		state_entity,     // entity_appeared, entity_left
 		audio_sound,      // sound_play (successful triggers only; a refusal is a client warning), sound_stop, field_loop,
 		                  // impact_folded (a cast's impact sound landing with an identical one, sounded once)
-		visual_damage,    // damage_number
+		visual_damage,    // damage_number, evade_word
 		visual_effect,    // effect_start, spell_start, spell_shot, cast_beat
 		net_packet,       // packet_in, packet_out - ordinary traffic is observational, not diagnostic
 		chat_message,     // chat_line (a broadcast arrived, own lines included), chat_send (the input line sent)

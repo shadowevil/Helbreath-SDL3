@@ -9,7 +9,11 @@ the server data:
   handle, so several templates may reuse one art (weak vs elite orc). Stats are min/max ranges
   rolled with a strong RNG; fractions (`base_crit_chance` 0..1, `base_crit_damage` multiplier,
   `regen_percent` fraction/tick) are `REAL`, counts/tiles/ms are `INTEGER`. Columns: hp/mp/damage/
-  defense/experience/gold ranges, crit, sight_range, chase_distance (pursuit leash in tiles from the spawn point; -1 = no leash, follows anywhere on its map once aggroed,
+  defense/experience/gold ranges, crit, sight_range, chase_distance (pursuit leash in tiles from the POINT OF CONTACT,
+  the tile the creature stood on as it took its target - user 2026-10-01 HB-0272: "The chase distance should be how
+  far it will follow from the point of contact, not the spawn tile."; the same number, measured from the creature's
+  own spawn tile, decides whether a leash-pulled creature evades a striker - `creature-movement-fixes.md`;
+  -1 = no leash, follows anywhere on its map once aggroed,
   `creature_template::chase_unlimited`, user 2026-10-01 HB-0271: "Is there also a wander distance setting for each NPC?
   -1 being indefinite follow on map if aggro d? Wont be used but might be best to have it just incase."; below -1 is
   refused), wander_distance
