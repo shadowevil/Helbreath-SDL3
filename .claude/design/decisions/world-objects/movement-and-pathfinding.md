@@ -311,7 +311,8 @@ on every step anybody takes.
 session's authoritative position - `character_position` row (map_name, x, y, direction keyed by
 character_id) - via `save_player(session)`: (1) on disconnect/logout, in `service_clients` right before
 the session is erased (covers clean logout AND dropped connections); (2) periodically every
-`world_save_interval_seconds` = 240s (a crash/power-loss safety net; `save_all_players` flushes every
+`world_save_interval_seconds` = 240s (players only since 2026-09-30; creatures save on a 300 s map cycle,
+HB-0249) (a crash/power-loss safety net; `save_all_players` flushes every
 entered session); (3) on clean shutdown (flush all before clearing sessions). `save_player` snapshots
 the live `session.entity` and persists the durable fields; as the entity gains stats/HP/inventory those
 persist from the same point (the "snapshot the whole instance, save what's necessary" intent). Verified

@@ -11,7 +11,7 @@
   ],
   "author": "test",
   "created": "2026-09-29T00:00:00Z",
-  "updated": "2026-09-30T04:48:57Z",
+  "updated": "2026-10-01T03:10:28Z",
   "links": {
     "commits": [],
     "files": [
@@ -20,5 +20,5 @@
     ],
     "tickets": []
   },
-  "body": "From `cleanup_backlog.md` 5h (P3 live test, 2026-09-29): monsters drop no gold or items.\n\n### Current code\n`creature_service.cpp:39-40` loads `gold_min` / `gold_max` (`creature_service.h:32-33`) and no server code grants\nthem. Nothing drops items either.\n"
+  "body": "From `cleanup_backlog.md` 5h (P3 live test, 2026-09-29): monsters drop no gold or items.\n\n### Current code\n`creature_service.cpp:39-40` loads `gold_min` / `gold_max` (`creature_service.h:32-33`) and no server code grants\nthem. Nothing drops items either.\n\n## User 2026-09-30\n\n\"We have not gotten to a drop system yet. That is deferred.\" Stays open until the drop system is designed; not a bug.\n"
 }

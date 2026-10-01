@@ -240,8 +240,9 @@ Found by the same measurements; not decided, listed so they are not lost:
     OS thread per map (world.db has 79 maps);
   - a map is scheduled only when it has work: a player is on it, its NPCs are due on a schedule (respawns,
     timed events), or something wakes it on demand. An empty map with nothing due costs nothing.
-  - Today's dormancy is per NPC, not per map: `tick_npcs` skips a creature with no player within
-    `npc_activation_radius_tiles`, but still walks every NPC of every map each tick to learn that.
+  - Dormancy is per NPC, not per map. Since 2026-09-30 (HB-0248) `tick_npcs` walks an awake list and
+    per-map rosters keyed by map id exist (`creature_activity`), so an empty map already costs no creature
+    work; before that it walked every NPC of every map each tick.
   - To design: handing a player across map owners on a warp, chat and faction broadcasts that cross maps, the
     world clock and weather, content cache pushes, what a scheduled wake looks like, and which thread reads and
     writes the databases.

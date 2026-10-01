@@ -150,6 +150,16 @@ namespace hb::server
 			log::warning("cache: world-enter cache failed to load - clients fall back to raw internal names");
 		}
 
+		// The creature save cycle walks the loaded maps in id order; the tick reaches a map's tiles by its id.
+		std::vector<map_identity> loaded = m_maps.loaded_maps();
+		std::sort(loaded.begin(), loaded.end(),
+		          [](const map_identity& left, const map_identity& right) { return left.id < right.id; });
+		for (const map_identity& map : loaded)
+		{
+			m_activity.add_map(map.id);
+			m_map_data_by_id.emplace(map.id, m_maps.map_of(map.name));
+		}
+
 		// precompute the per-level requirement table once; log the curve at a few milestones for review/tuning
 		m_levels.build(m_leveling);
 		hb::log::info("leveling: cap {}, curve base {:.1f} L^{:.2f} x{:.2f}, gained x{:.2f}", m_leveling.max_level,
@@ -746,6 +756,7 @@ namespace hb::server
 		session.account_id = claimed->account_id;
 		session.name = name;
 		session.map_name = claimed->map_name;
+		session.map_id = map_id_of(session.map_name);
 		session.entity.set_id(object_id);
 		session.entity.set_tile(static_cast<std::int16_t>(claimed->spawn.x),
 		                        static_cast<std::int16_t>(claimed->spawn.y));
@@ -1458,9 +1469,14 @@ namespace hb::server
 	bool world_runtime::tile_occupied(const std::string& map_name, int x, int y,
 	                                  std::uint32_t exclude_id) const
 	{
+		return tile_occupied(map_id_of(map_name), x, y, exclude_id);
+	}
+
+	bool world_runtime::tile_occupied(std::int64_t map_id, int x, int y, std::uint32_t exclude_id) const
+	{
 		for (const client_session& other : m_clients)
 		{
-			if (!other.entered || other.dead || other.entity.id() == exclude_id || other.map_name != map_name)
+			if (!other.entered || other.dead || other.entity.id() == exclude_id || other.map_id != map_id)
 			{
 				continue; // a dead player is a corpse - it does not block the tile (1999 behavior)
 			}
@@ -1469,14 +1485,15 @@ namespace hb::server
 				return true;
 			}
 		}
-		for (const npc& other : m_npcs)
+		for (const std::uint32_t id : m_activity.roster_of(map_id))
 		{
 			// A slain creature's corpse does not block either, or a kill walls a doorway (1999's m_sDeadOwner).
-			if (other.dead || other.entity.id() == exclude_id || other.map_name != map_name)
+			const npc* other = find_npc(id);
+			if (other == nullptr || other->dead || id == exclude_id)
 			{
 				continue;
 			}
-			if (other.entity.tile_x() == x && other.entity.tile_y() == y)
+			if (other->entity.tile_x() == x && other->entity.tile_y() == y)
 			{
 				return true;
 			}
@@ -1713,11 +1730,17 @@ namespace hb::server
 			stream_to(mover, other.entity.id(), other.map_name, other.entity, other.name,
 			          hb::shared::net::entity_kind::player);
 		}
+		// a step can bring sleeping creatures inside the activation radius
+		wake_creatures_near(mover, m_now_seconds);
 		// the mover's view of every npc may also change as it crosses their interest range
-		for (npc& other : m_npcs)
+		// Only its own map's creatures can enter or leave its view: a warp clears what it knew of the last map.
+		for (const std::uint32_t id : m_activity.roster_of(mover.map_id))
 		{
-			stream_to(mover, other.entity.id(), other.map_name, other.entity, other.internal_name,
-			          hb::shared::net::entity_kind::creature, other.attack_delay_ms);
+			if (const npc* other = find_npc(id))
+			{
+				stream_to(mover, id, other->map_name, other->entity, other->internal_name,
+				          hb::shared::net::entity_kind::creature, other->attack_delay_ms);
+			}
 		}
 		// the mover's view of static objects, teleport tiles, and ground items also changes as it moves
 		stream_objects(mover);
@@ -1795,10 +1818,15 @@ namespace hb::server
 			stream_to(other, newcomer.entity.id(), newcomer.map_name, newcomer.entity, newcomer.name,
 			          hb::shared::net::entity_kind::player);
 		}
-		for (npc& other : m_npcs)
+		// an arrival wakes what it lands near, before it is shown anything
+		wake_creatures_near(newcomer, m_now_seconds);
+		for (const std::uint32_t id : m_activity.roster_of(newcomer.map_id))
 		{
-			stream_to(newcomer, other.entity.id(), other.map_name, other.entity, other.internal_name,
-			          hb::shared::net::entity_kind::creature, other.attack_delay_ms);
+			if (const npc* other = find_npc(id))
+			{
+				stream_to(newcomer, id, other->map_name, other->entity, other->internal_name,
+				          hb::shared::net::entity_kind::creature, other->attack_delay_ms);
+			}
 		}
 		stream_objects(newcomer);
 		stream_teleports(newcomer);
@@ -1977,6 +2005,7 @@ namespace hb::server
 
 		// Switch map and SNAP the player to the destination (no slide), standing and facing the spawn dir.
 		session.map_name = teleport.dest_map;
+		session.map_id = map_id_of(session.map_name);
 		session.entity.set_tile(static_cast<std::int16_t>(dest_x), static_cast<std::int16_t>(dest_y));
 		session.entity.set_direction(static_cast<std::uint8_t>(spawn->direction));
 		// start_rest is stance-aware, so a drawn weapon is not silently sheathed by the warp.
@@ -2016,6 +2045,7 @@ namespace hb::server
 
 		// Stream the new map in and persist the position immediately.
 		announce_enter(session);
+		bring_summons(session, m_now_seconds);
 		save_player(session);
 
 		log::info("teleport: '{}' warped {} -> {} ({},{})", session.name, from_map, session.map_name, dest_x,
@@ -2170,23 +2200,26 @@ namespace hb::server
 		return statements;
 	}
 
-	void world_runtime::save_world(std::string_view trigger)
+	void world_runtime::save_world(std::string_view trigger, bool with_creatures)
 	{
 		// Runs after service_clients in the loop, so the tick hitch warning never sees it: timed and reported here.
 		// Players and creatures are only queued now (db_off_tick P2 + P3); the worker's own lines say when they land.
+		// The periodic save is players only: creatures go map by map (step_creature_saves) and at shutdown.
 		const double started = monotonic_seconds();
 		const std::size_t player_statements = save_all_players();
 		const double players_done = monotonic_seconds();
-		const std::size_t creatures = save_all_creatures();
+		const std::size_t creatures = with_creatures ? save_all_creatures(started) : 0;
 		const double finished = monotonic_seconds();
 		const double total_seconds = finished - started;
 		const bool hitch = total_seconds >= loop_hitch_warn_seconds;
+		const std::string creature_part =
+			with_creatures ? std::format("{} moved creature(s) queued in {:.1f} ms", creatures,
+			                             (finished - players_done) * units::milliseconds_per_second)
+			               : std::string("creatures are saved by the map cycle");
 		const std::string line = std::format(
-			"world save ({}): {:.1f} ms on the tick for {} statement(s) - {} player statement(s) queued in {:.1f} ms, "
-			"{} moved creature(s) queued in {:.1f} ms{}",
+			"world save ({}): {:.1f} ms on the tick for {} statement(s) - {} player statement(s) queued in {:.1f} ms, {}{}",
 			trigger, total_seconds * units::milliseconds_per_second, player_statements + creatures, player_statements,
-			(players_done - started) * units::milliseconds_per_second, creatures,
-			(finished - players_done) * units::milliseconds_per_second, hitch ? " - HITCH" : "");
+			(players_done - started) * units::milliseconds_per_second, creature_part, hitch ? " - HITCH" : "");
 		if (hitch)
 		{
 			log::warning("{}", line);
@@ -3347,14 +3380,14 @@ namespace hb::server
 
 	npc* world_runtime::find_npc(std::uint32_t object_id)
 	{
-		for (npc& subject : m_npcs)
-		{
-			if (subject.entity.id() == object_id)
-			{
-				return &subject;
-			}
-		}
-		return nullptr;
+		const auto found = m_npc_slots.find(object_id);
+		return found != m_npc_slots.end() ? &m_npcs[found->second] : nullptr;
+	}
+
+	const npc* world_runtime::find_npc(std::uint32_t object_id) const
+	{
+		const auto found = m_npc_slots.find(object_id);
+		return found != m_npc_slots.end() ? &m_npcs[found->second] : nullptr;
 	}
 
 	int world_runtime::mitigated_damage(int raw, int defense) const
@@ -3622,6 +3655,9 @@ namespace hb::server
 
 		const bool harmful = delta < 0;
 		const bool restorative = delta > 0;
+
+		// Struck or healed from out of every player's range (a guard's blow, a field): it wakes to answer.
+		wake_creature(victim, now);
 
 		// A creature's hold breaks on the same signal a player's does (spells.md 4.50 item 15).
 		if (harmful && break_statuses_on_damage(victim.statuses, delta))
@@ -4063,6 +4099,15 @@ namespace hb::server
 	void world_runtime::kill_creature(npc& subject, double now)
 	{
 		// Stop the AI and pose it dying; the corpse stays streamed until reap_dead_creatures retires it.
+		// Off the awake list and onto the corpses'; its spawn is one short from now, not from the reaping.
+		if (!subject.dead)
+		{
+			m_activity.mark_dead(subject);
+			if (!subject.is_summon())
+			{
+				--m_alive_per_spawn[subject.spawn_id];
+			}
+		}
 		subject.dead = true;
 		subject.dead_since = now;
 		subject.target_id = 0;
@@ -4411,10 +4456,14 @@ namespace hb::server
 		{
 			return 0;
 		}
-		return static_cast<int>(
-			std::count_if(m_npcs.begin(), m_npcs.end(), [caster_character_id](const npc& subject) {
-				return subject.summoner_character_id == caster_character_id && !subject.dead;
-			}));
+		const std::vector<std::uint32_t>& summons = m_activity.summons();
+		return static_cast<int>(std::count_if(summons.begin(), summons.end(),
+		                                      [this, caster_character_id](std::uint32_t id)
+		                                      {
+			                                      const npc* subject = find_npc(id);
+			                                      return subject != nullptr && !subject->dead &&
+			                                             subject->summoner_character_id == caster_character_id;
+		                                      }));
 	}
 
 	world_runtime::client_session* world_runtime::find_session_by_character(std::int64_t character_id)
@@ -4559,12 +4608,14 @@ namespace hb::server
 		}
 		const double floor_seconds =
 			static_cast<double>(m_combat.spells.summon_retarget_delay_ms) / units::milliseconds_per_second;
-		for (npc& summon : m_npcs)
+		for (const std::uint32_t summon_id : m_activity.summons())
 		{
-			if (summon.dead || !summon.is_summon())
+			npc* listed = find_npc(summon_id);
+			if (listed == nullptr || listed->dead)
 			{
 				continue;
 			}
+			npc& summon = *listed;
 			const inherit_verdict verdict = summon_inherit_verdict(
 				summon.summoner_character_id, owner.character_id, target_id, owner.entity.id(),
 				target_owner_character, defensive, m_combat.spells.summon_defends_summoner, now,
@@ -4614,9 +4665,15 @@ namespace hb::server
 		{
 			return;
 		}
-		for (npc& summon : m_npcs)
+		for (const std::uint32_t summon_id : m_activity.summons())
 		{
-			if (summon.dead || !summon.is_summon() || summon.summoner_character_id != owner.character_id ||
+			npc* listed = find_npc(summon_id);
+			if (listed == nullptr)
+			{
+				continue;
+			}
+			npc& summon = *listed;
+			if (summon.dead || summon.summoner_character_id != owner.character_id ||
 			    summon.map_name != owner.map_name || summon.entity.tile_x() != x || summon.entity.tile_y() != y)
 			{
 				continue;
@@ -4805,8 +4862,7 @@ namespace hb::server
 		const double lifetime = static_cast<double>(lifetime_ms) / units::milliseconds_per_second;
 		instance.expires_at_seconds = now + lifetime;
 		// Never persisted, or every reboot would restore it (see decisions/server-tuning.md, summoner_character_id).
-		m_npcs.push_back(std::move(instance));
-		npc* placed = &m_npcs.back();
+		npc* placed = &add_npc(std::move(instance), now);
 		// The note records where it actually landed.
 		note = std::format("'{}' guid {} at ({},{}) for {:.0f}s ({} of {} alive)", placed->internal_name,
 		                   placed->entity.id(), x, y, lifetime, alive + 1, summon_cap);
@@ -4945,6 +5001,8 @@ namespace hb::server
 			1, static_cast<int>(std::floor(static_cast<double>(session.max_hp) *
 			                               m_combat.spells.resurrect_hp_fraction)));
 		session.dead = false;
+		// Alive again where they fell: what a corpse let sleep wakes.
+		wake_creatures_near(session, now);
 		// The same movement-budget reset revive_player does.
 		session.move_ready_at_seconds = now + move_floor_of(session);
 		session.last_move_seconds = now;
@@ -5020,25 +5078,36 @@ namespace hb::server
 
 	void world_runtime::reap_dead_creatures(double now)
 	{
-		for (auto it = m_npcs.begin(); it != m_npcs.end();)
+		// A timed cleanup on its own clock, whoever is awake: finished corpses, and summons past their lifetime
+		// (an expiry is not a kill - no experience, no loot - so it shares only the retirement).
+		m_reap_ids.clear();
+		for (const std::uint32_t id : m_activity.corpses())
 		{
-			// A finished corpse or an expired summon; an expiry is not a kill (no experience, no loot), so it
-			// shares only the retirement.
-			const bool corpse_finished = it->dead && now - it->dead_since >= m_combat.corpse_linger_seconds;
-			const bool summon_expired =
-				!it->dead && it->expires_at_seconds > 0.0 && now >= it->expires_at_seconds;
-			if (!corpse_finished && !summon_expired)
+			const npc* corpse = find_npc(id);
+			if (corpse != nullptr && now - corpse->dead_since >= m_combat.corpse_linger_seconds)
 			{
-				++it;
+				m_reap_ids.push_back(id);
+			}
+		}
+		for (const std::uint32_t id : m_activity.summons())
+		{
+			const npc* summon = find_npc(id);
+			if (summon != nullptr && !summon->dead && summon->expires_at_seconds > 0.0 &&
+			    now >= summon->expires_at_seconds)
+			{
+				log::debug("summon: creature {} ('{}') conjured by character {} expired and vanished", id,
+				           summon->internal_name, summon->summoner_character_id);
+				m_reap_ids.push_back(id);
+			}
+		}
+		for (const std::uint32_t id : m_reap_ids)
+		{
+			const npc* retiring = find_npc(id);
+			if (retiring == nullptr)
+			{
 				continue;
 			}
-			if (summon_expired)
-			{
-				log::debug("summon: creature {} ('{}') conjured by character {} expired and vanished",
-				           it->entity.id(), it->internal_name, it->summoner_character_id);
-			}
 			// Retire it: vanish for every observer, drop the persisted row, erase; the spawn slot frees.
-			const std::uint32_t id = it->entity.id();
 			hb::shared::net::entity_vanished message;
 			message.object_id = id;
 			const hb::shared::net::message serialized = message.serialize();
@@ -5051,13 +5120,13 @@ namespace hb::server
 				}
 			}
 			// A summon was never persisted, so there is no row to remove.
-			if (!it->is_summon())
+			if (!retiring->is_summon())
 			{
 				m_persistence.enqueue(single_statement_unit(
 					unit_creature_reap, write_op{write_kind::remove, hb::shared::db::schema_kind::gamedata,
 					                             std::string(spawned_creatures_table), {}, {{"guid", static_cast<std::int64_t>(id)}}}));
 			}
-			it = m_npcs.erase(it);
+			remove_npc(id);
 		}
 	}
 
@@ -6329,12 +6398,12 @@ namespace hb::server
 
 	npc* world_runtime::npc_at(const std::string& map_name, int x, int y)
 	{
-		for (npc& subject : m_npcs)
+		for (const std::uint32_t id : m_activity.roster_of(map_id_of(map_name)))
 		{
-			if (!subject.dead && subject.map_name == map_name && subject.entity.tile_x() == x &&
-			    subject.entity.tile_y() == y)
+			npc* subject = find_npc(id);
+			if (subject != nullptr && !subject->dead && subject->entity.tile_x() == x && subject->entity.tile_y() == y)
 			{
-				return &subject;
+				return subject;
 			}
 		}
 		return nullptr;
@@ -6896,12 +6965,14 @@ namespace hb::server
 				occupants.push_back(tile_occupancy{&client, nullptr, share});
 			}
 		}
-		for (npc& subject : m_npcs)
+		for (const std::uint32_t id : m_activity.roster_of(map_id_of(map_name)))
 		{
-			if (subject.dead || subject.map_name != map_name)
+			npc* listed = find_npc(id);
+			if (listed == nullptr || listed->dead)
 			{
 				continue;
 			}
+			npc& subject = *listed;
 			// a creature's step is its GLIDE (step_interval), not the move cadence with its rest
 			const double share = step_occupancy(subject.entity.tile_x(), subject.entity.tile_y(),
 			                                    subject.step_from_x, subject.step_from_y,
@@ -7507,6 +7578,11 @@ namespace hb::server
 		const status_source source = cast_status_source(pending);
 		const bool applied =
 			apply_status(list, *status, magnitude, outcome.duration_ms, tick_ms, source, now);
+		// A status runs its whole cycle on a creature, so it is awake from the landing to the expiry.
+		if (victim_npc != nullptr)
+		{
+			wake_creature(*victim_npc, now);
+		}
 		// A harmful status is an attack (spells.md 4.77): marks the caster like damage does. Not for creatures.
 		if (victim_player != nullptr)
 		{
@@ -8648,6 +8724,11 @@ namespace hb::server
 		const status_source source = field_status_source(field);
 		const bool applied =
 			apply_status(list, *status, magnitude, outcome.duration_ms, tick_ms, source, now);
+		// A status runs its whole cycle on a creature, so it is awake from the landing to the expiry.
+		if (victim_npc != nullptr)
+		{
+			wake_creature(*victim_npc, now);
+		}
 		// A harmful status is an attack (spells.md 4.77), as on the cast path; a logged-out caster marks nobody.
 		if (victim_player != nullptr)
 		{
@@ -9348,8 +9429,17 @@ namespace hb::server
 				      return killed;
 			      });
 		}
-		for (npc& subject : m_npcs)
+		// A status keeps its carrier awake, so the awake list and the corpses hold every creature that has one.
+		m_status_ids.assign(m_activity.awake().begin(), m_activity.awake().end());
+		m_status_ids.insert(m_status_ids.end(), m_activity.corpses().begin(), m_activity.corpses().end());
+		for (const std::uint32_t status_id : m_status_ids)
 		{
+			npc* listed = find_npc(status_id);
+			if (listed == nullptr)
+			{
+				continue;
+			}
+			npc& subject = *listed;
 			// creature_takes_status_ticks gates the ticks, not the walk (spells.md 4.79), and ignores movement.
 			sweep(subject.statuses, subject.entity.id(), creature_takes_status_ticks(subject),
 			      [&](const due_status_tick& tick, double magic_scale)
@@ -10655,7 +10745,7 @@ namespace hb::server
 		int best_distance = radius + 1;
 		for (client_session& client : m_clients)
 		{
-			if (!client.entered || client.dead || client.map_name != subject.map_name)
+			if (!client.entered || client.dead || client.map_id != subject.map_id)
 			{
 				continue; // a dead player is a corpse, never a valid target
 			}
@@ -10676,12 +10766,14 @@ namespace hb::server
 		const game::combatant_identity self = game::identity_of_creature(subject.entity);
 		npc* best = nullptr;
 		int best_distance = radius + 1;
-		for (npc& other : m_npcs)
+		for (const std::uint32_t id : m_activity.roster_of(subject.map_id))
 		{
-			if (&other == &subject || other.dead || other.map_name != subject.map_name)
+			npc* listed = find_npc(id);
+			if (listed == nullptr || listed == &subject || listed->dead)
 			{
 				continue;
 			}
+			npc& other = *listed;
 			if (game::compute_relationship(self, game::identity_of_creature(other.entity)) !=
 			    game::relationship::enemy)
 			{
@@ -10711,7 +10803,7 @@ namespace hb::server
 
 		// Resume the persisted population (gamedata.spawned_creatures): unlike 1999 creatures survive a reboot,
 		// a corpse is reaped with its row, and the guid allocator is bumped past every stored id.
-		std::unordered_map<int, int> alive_per_spawn; // spawn_id -> count currently alive
+		const double now = monotonic_seconds();
 		std::size_t resumed = 0;
 		const hb::shared::db::row_set creature_rows = gamedata.select_rows(std::string(spawned_creatures_table), {}, {});
 		const hb::shared::db::column_index guid_at = creature_rows.column("guid");
@@ -10745,6 +10837,7 @@ namespace hb::server
 
 			npc instance;
 			instance.map_name = spawn_found->second->map_name;
+			instance.map_id = map_id_of(instance.map_name);
 			init_npc_from_template(instance, *tmpl, *spawn_found->second);
 			// the persisted instance state: rolled-once stats, and the home on its own persisted tile
 			instance.max_hp = static_cast<int>(as_int64(row.cell(max_hp_at)));
@@ -10760,8 +10853,8 @@ namespace hb::server
 			instance.entity.set_direction(static_cast<std::uint8_t>(as_int64(row.cell(direction_at))));
 			instance.entity.start_action(game::creature_action::stand);
 			instance.saved = save_image_of(instance); // the row as read: unchanged until it moves
-			m_npcs.push_back(std::move(instance));
-			++alive_per_spawn[spawn_id];
+			instance.last_synced_seconds = now;
+			add_npc(std::move(instance), now);
 			++resumed;
 		}
 
@@ -10778,7 +10871,7 @@ namespace hb::server
 			{
 				continue;
 			}
-			int alive = alive_per_spawn[spawn.id];
+			int alive = m_alive_per_spawn[spawn.id];
 			while (alive < spawn.spawn_limit)
 			{
 				// the creature is chosen per instance: a multi spawner weight-rolls a fresh pick each time
@@ -10793,8 +10886,8 @@ namespace hb::server
 					break; // nowhere usable in this spawn's rectangle
 				}
 				npc instance = roll_creature(spawn, *tmpl, tile->x, tile->y);
-				fresh_rows.ops.push_back(take_creature_insert(instance));
-				m_npcs.push_back(std::move(instance));
+				fresh_rows.ops.push_back(take_creature_insert(instance, now));
+				add_npc(std::move(instance), now);
 				++alive;
 				++fresh;
 			}
@@ -10871,6 +10964,7 @@ namespace hb::server
 
 		npc instance;
 		instance.map_name = spawn.map_name;
+		instance.map_id = map_id_of(instance.map_name);
 		init_npc_from_template(instance, tmpl, spawn);
 
 		// rolled-once instance stats (the shared strong rng, replacing the original's iDice)
@@ -10912,27 +11006,19 @@ namespace hb::server
 			return nullptr; // nowhere passable in the spawn's rectangle/ring
 		}
 		npc instance = roll_creature(spawn, *tmpl, tile->x, tile->y);
-		m_persistence.enqueue(single_statement_unit(unit_creature_respawn, take_creature_insert(instance)));
-		m_npcs.push_back(std::move(instance));
-		return &m_npcs.back();
+		m_persistence.enqueue(
+			single_statement_unit(unit_creature_respawn, take_creature_insert(instance, m_now_seconds)));
+		return &add_npc(std::move(instance), m_now_seconds);
 	}
 
 	void world_runtime::respawn_creatures(double now)
 	{
-		// living instances per spawn (a dead corpse awaiting reap does not count toward its cap)
-		std::unordered_map<int, int> alive;
-		for (const npc& subject : m_npcs)
-		{
-			if (!subject.dead)
-			{
-				++alive[subject.spawn_id];
-			}
-		}
-
+		// A timed cleanup on its own clock, whoever is awake. The head counts are kept as creatures spawn and die
+		// (a corpse awaiting its reaping does not count toward the cap).
 		for (const creature_spawn_def& spawn : m_creatures.spawns())
 		{
-			const auto found = alive.find(spawn.id);
-			const int count = found != alive.end() ? found->second : 0;
+			const auto found = m_alive_per_spawn.find(spawn.id);
+			const int count = found != m_alive_per_spawn.end() ? found->second : 0;
 			if (count >= spawn.spawn_limit)
 			{
 				m_spawn_respawn_time.erase(spawn.id); // at cap: no countdown
@@ -10959,6 +11045,11 @@ namespace hb::server
 			{
 				if (npc* fresh = spawn_one(spawn, *map))
 				{
+					// born inside a standing player's range: awake from the start
+					if (nearest_player(*fresh, m_npc_activation_radius_tiles) != nullptr)
+					{
+						wake_creature(*fresh, now);
+					}
 					for (client_session& observer : m_clients)
 					{
 						if (observer.entered)
@@ -11058,36 +11149,52 @@ namespace hb::server
 		        static_cast<std::int64_t>(instance.defense)};
 	}
 
-	write_op world_runtime::take_creature_insert(npc& instance)
+	write_op world_runtime::take_creature_insert(npc& instance, double now)
 	{
 		instance.saved = save_image_of(instance);
+		instance.last_synced_seconds = now;
 		return shaped_row(write_kind::insert, creature_row_shape(), creature_row(instance, instance.saved));
 	}
 
-	std::size_t world_runtime::save_all_creatures()
+	std::optional<write_op> world_runtime::take_creature_save(npc& instance, double now, bool force)
 	{
-		// Only what moved since its row was written, as one unit behind every insert queued before it.
+		if (instance.dead || instance.is_summon())
+		{
+			return std::nullopt; // a corpse is about to be reaped (its row removed); a summon has no row
+		}
+		const creature_save_image image = save_image_of(instance);
+		if (image == instance.saved && !force)
+		{
+			return std::nullopt;
+		}
+		instance.saved = image;
+		instance.last_synced_seconds = now;
+		return shaped_row(write_kind::overwrite, creature_row_shape(), creature_row(instance, image));
+	}
+
+	write_unit world_runtime::take_all_creature_saves(std::vector<npc>& population, double now, bool force)
+	{
 		write_unit moved;
 		moved.label = std::string(unit_creature_save);
 		moved.report = true;
-		for (npc& instance : m_npcs)
+		for (npc& instance : population)
 		{
-			if (instance.dead || instance.is_summon())
+			if (std::optional<write_op> row = take_creature_save(instance, now, force))
 			{
-				continue; // a corpse is about to be reaped (its row removed); a summon has no row
+				moved.ops.push_back(std::move(*row));
 			}
-			const creature_save_image now = save_image_of(instance);
-			bool unmoved = now == instance.saved;
-#ifdef DEF_CLAUDE_TESTING
-			unmoved = unmoved && !m_resave_every_creature;
-#endif
-			if (unmoved)
-			{
-				continue;
-			}
-			instance.saved = now;
-			moved.ops.push_back(shaped_row(write_kind::overwrite, creature_row_shape(), creature_row(instance, now)));
 		}
+		return moved;
+	}
+
+	std::size_t world_runtime::save_all_creatures(double now)
+	{
+		// Shutdown only: every creature the gate passes, as one unit behind every insert queued before it.
+		bool resave = false;
+#ifdef DEF_CLAUDE_TESTING
+		resave = m_resave_every_creature;
+#endif
+		write_unit moved = take_all_creature_saves(m_npcs, now, resave);
 		const std::size_t queued = moved.ops.size();
 		if (queued != 0)
 		{
@@ -11096,10 +11203,288 @@ namespace hb::server
 		return queued;
 	}
 
+	world_runtime::creature_save_step world_runtime::save_map_creatures(creature_activity& activity,
+	                                                                    std::int64_t map_id, const npc_lookup& find,
+	                                                                    persistence_worker& persistence, double now,
+	                                                                    bool resave_all)
+	{
+		creature_save_step step;
+		write_unit unit;
+		unit.label = std::format("{} (map {})", unit_creature_map_save, map_id);
+		unit.report = true;
+		const auto examine = [&step, &unit, now, resave_all](npc& subject)
+		{
+			++step.examined;
+			if (!subject.dead && !subject.is_summon() && save_image_of(subject) != subject.saved)
+			{
+				++step.changed;
+			}
+			if (std::optional<write_op> row = take_creature_save(subject, now, resave_all))
+			{
+				unit.ops.push_back(std::move(*row));
+			}
+		};
+		// One lookup per listed creature, and no other: the step's cost is what was awake, never the map or world.
+		for (const std::uint32_t id : activity.take_changed(map_id, now))
+		{
+			npc* subject = find(id);
+			if (subject == nullptr)
+			{
+				continue;
+			}
+			// Whoever is still awake may change again, so it stays listed for the map's next step.
+			subject->save_listed = false;
+			if (subject->awake)
+			{
+				activity.relist(*subject);
+			}
+			if (!resave_all)
+			{
+				examine(*subject);
+			}
+		}
+		if (resave_all)
+		{
+			// The Debug full resave: the whole map, changed or not.
+			for (const std::uint32_t id : activity.roster_of(map_id))
+			{
+				if (npc* subject = find(id))
+				{
+					examine(*subject);
+				}
+			}
+		}
+		step.written = unit.ops.size();
+		if (step.written != 0)
+		{
+			persistence.enqueue(std::move(unit));
+		}
+		return step;
+	}
+
+	void world_runtime::step_creature_saves(double now)
+	{
+		const std::optional<std::int64_t> due = m_activity.take_due_map(now);
+		if (!due.has_value())
+		{
+			return;
+		}
+		bool resave = false;
+#ifdef DEF_CLAUDE_TESTING
+		resave = m_resave_every_creature;
+#endif
+		// Runs after service_clients, where the tick hitch warning does not look: timed and reported here.
+		const double started = monotonic_seconds();
+		const creature_save_step step = save_map_creatures(
+			m_activity, *due, [this](std::uint32_t id) { return find_npc(id); }, m_persistence, now, resave);
+		const double spent = monotonic_seconds() - started;
+		++m_save_cycle.steps;
+		if (step.examined == 0)
+		{
+			++m_save_cycle.skipped; // nothing on the map was awake since its last step: nothing was scanned
+		}
+		m_save_cycle.examined += step.examined;
+		m_save_cycle.changed += step.changed;
+		m_save_cycle.written += step.written;
+		m_save_cycle.largest_unit = std::max(m_save_cycle.largest_unit, step.written);
+		m_save_cycle.worst_step_seconds = std::max(m_save_cycle.worst_step_seconds, spent);
+		if (step.examined != 0)
+		{
+			log::debug("world: creature save step - map {}: {} creature(s) examined, {} changed, {} row(s) queued in "
+			           "{:.2f} ms",
+			           *due, step.examined, step.changed, step.written, spent * units::milliseconds_per_second);
+		}
+		if (spent >= loop_hitch_warn_seconds)
+		{
+			log::warning("world: creature save step - map {} took {:.1f} ms on the tick for {} row(s) - HITCH", *due,
+			             spent * units::milliseconds_per_second, step.written);
+		}
+		if (m_activity.cycle_wrapped())
+		{
+			log::info("world: creature save cycle - {} map step(s), {} skipped unscanned, {} creature(s) examined, {} "
+			          "changed, {} row(s) queued (largest unit {}), worst step {:.2f} ms on the tick; {} woke, {} "
+			          "slept with {} sleep save(s)",
+			          m_save_cycle.steps, m_save_cycle.skipped, m_save_cycle.examined, m_save_cycle.changed,
+			          m_save_cycle.written, m_save_cycle.largest_unit,
+			          m_save_cycle.worst_step_seconds * units::milliseconds_per_second, m_save_cycle.woken,
+			          m_save_cycle.slept, m_save_cycle.sleep_saves);
+			m_save_cycle = creature_save_cycle{};
+		}
+	}
+
+	std::int64_t world_runtime::map_id_of(std::string_view map_name) const
+	{
+		return m_maps.id_of(map_name).value_or(0);
+	}
+
+	npc& world_runtime::add_npc(npc instance, double now)
+	{
+		if (!instance.dead && !instance.is_summon())
+		{
+			++m_alive_per_spawn[instance.spawn_id];
+		}
+		m_npc_slots[instance.entity.id()] = m_npcs.size();
+		m_npcs.push_back(std::move(instance));
+		npc& placed = m_npcs.back();
+		m_activity.enlist(placed, now);
+		return placed;
+	}
+
+	void world_runtime::remove_npc(std::uint32_t object_id)
+	{
+		const auto found = m_npc_slots.find(object_id);
+		if (found == m_npc_slots.end())
+		{
+			return;
+		}
+		const std::size_t slot = found->second;
+		m_activity.retire(m_npcs[slot]);
+		m_npc_slots.erase(found);
+		// The last creature takes the freed slot, so no other index moves.
+		if (slot + 1 != m_npcs.size())
+		{
+			m_npcs[slot] = std::move(m_npcs.back());
+			m_npc_slots[m_npcs[slot].entity.id()] = slot;
+		}
+		m_npcs.pop_back();
+	}
+
+	void world_runtime::wake_creature(npc& subject, double now)
+	{
+		if (m_activity.wake(subject, now))
+		{
+			++m_save_cycle.woken;
+			// A crowd woken by one step must not all think on one tick: each first decision falls somewhere in
+			// the next decision interval, out of sight in the margin beyond the view range.
+			const double first_decision = now + m_roll.range_real(0.0, npc_decision_interval_seconds);
+			subject.next_decision_time = first_decision;
+			subject.next_step_time = std::max(subject.next_step_time, first_decision);
+		}
+	}
+
+	void world_runtime::wake_creatures_near(const client_session& session, double now)
+	{
+		namespace game = hb::shared::game;
+		// A corpse wakes nothing, as it keeps nothing awake (nearest_player).
+		if (!session.entered || session.dead)
+		{
+			return;
+		}
+		for (const std::uint32_t id : m_activity.roster_of(session.map_id))
+		{
+			npc* subject = find_npc(id);
+			if (subject == nullptr || subject->awake || subject->dead)
+			{
+				continue;
+			}
+			if (game::chebyshev_distance(session.entity.tile_x(), session.entity.tile_y(), subject->entity.tile_x(),
+			                             subject->entity.tile_y()) <= m_npc_activation_radius_tiles)
+			{
+				wake_creature(*subject, now);
+			}
+		}
+	}
+
+	void world_runtime::sleep_settled_creatures(double now)
+	{
+		write_unit unit;
+		unit.label = std::string(unit_creature_sleep_save);
+		for (const std::uint32_t id : m_sleep_ids)
+		{
+			npc* subject = find_npc(id);
+			if (subject == nullptr || !creature_activity::may_sleep(*subject, now))
+			{
+				continue;
+			}
+			// The grace clock is refreshed at the decision cadence; the last word is asked here, exactly.
+			if (nearest_player(*subject, m_npc_activation_radius_tiles) != nullptr)
+			{
+				subject->last_player_near_seconds = now;
+				continue;
+			}
+			// One save through the gate, then no simulation and no saves until it is woken.
+			if (std::optional<write_op> row = take_creature_save(*subject, now, false))
+			{
+				unit.ops.push_back(std::move(*row));
+				++m_save_cycle.sleep_saves;
+			}
+			m_activity.put_to_sleep(*subject);
+			++m_save_cycle.slept;
+		}
+		if (!unit.ops.empty())
+		{
+			m_persistence.enqueue(std::move(unit));
+		}
+	}
+
+	void world_runtime::bring_summons(const client_session& owner, double now)
+	{
+		namespace game = hb::shared::game;
+		const game::map_data* map = m_maps.map_of(owner.map_name);
+		if (owner.character_id == 0 || map == nullptr)
+		{
+			return;
+		}
+		for (const std::uint32_t id : m_activity.summons())
+		{
+			npc* summon = find_npc(id);
+			if (summon == nullptr || !summon_left_behind(*summon, owner.character_id, owner.map_id))
+			{
+				continue;
+			}
+			int x = 0;
+			int y = 0;
+			if (!find_free_tile_near(owner.entity.tile_x(), owner.entity.tile_y(),
+			                         m_combat.spells.summon_placement_radius_tiles,
+			                         [this, map, &owner](int tile_x, int tile_y)
+			                         { return map->is_passable(tile_x, tile_y) &&
+			                                  !tile_occupied(owner.map_name, tile_x, tile_y, 0); },
+			                         x, y))
+			{
+				log::debug("summon {} stays on '{}' - no free tile beside its summoner on '{}'", id,
+				           summon->map_name, owner.map_name);
+				continue;
+			}
+			log::debug("summon {} follows character {} from '{}' to '{}' ({},{})", id, owner.character_id,
+			           summon->map_name, owner.map_name, x, y);
+			move_summon_to_owner(m_activity, *summon, owner.map_id, owner.map_name, x, y, now);
+			// Every observer is reconciled: gone from the map it left, appearing on this one.
+			restream_subject(id);
+		}
+	}
+
+	bool world_runtime::summon_left_behind(const npc& summon, std::int64_t owner_character_id,
+	                                       std::int64_t owner_map_id)
+	{
+		// Character 0 owns nothing (live_summon_count's reading); a corpse stays where it fell.
+		return owner_character_id != 0 && !summon.dead && summon.summoner_character_id == owner_character_id &&
+		       summon.map_id != owner_map_id;
+	}
+
+	void world_runtime::move_summon_to_owner(creature_activity& activity, npc& summon, std::int64_t map_id,
+	                                         const std::string& map_name, int x, int y, double now)
+	{
+		activity.change_map(summon, map_id);
+		summon.map_name = map_name;
+		summon.entity.set_tile(static_cast<std::int16_t>(x), static_cast<std::int16_t>(y));
+		summon.entity.start_rest();
+		// It arrives at heel, with nothing carried over from the map it left.
+		summon.spawn_x = x;
+		summon.spawn_y = y;
+		summon.step_from_x = x;
+		summon.step_from_y = y;
+		summon.moving_streamed = false;
+		summon.target_id = 0;
+		summon.state = npc::ai_state::follow;
+		summon.path.clear();
+		summon.path_index = 0;
+		summon.next_decision_time = now;
+		summon.next_step_time = now + summon.step_pause;
+	}
+
 	void world_runtime::decide_npc(npc& subject, const hb::shared::game::map_data& map, double now)
 	{
 		namespace game = hb::shared::game;
-		static_cast<void>(now);
 
 		const map_passability passable(map);
 		const game::tile_coord here{subject.entity.tile_x(), subject.entity.tile_y()};
@@ -11109,7 +11494,7 @@ namespace hb::server
 		// them; an owner on another map counts as absent. Costs nothing for non-summons.
 		client_session* owner = subject.is_summon() ? find_session_by_character(subject.summoner_character_id)
 		                                            : nullptr;
-		if (owner != nullptr && owner->map_name != subject.map_name)
+		if (owner != nullptr && owner->map_id != subject.map_id)
 		{
 			owner = nullptr;
 		}
@@ -11147,7 +11532,7 @@ namespace hb::server
 		bool target_valid = false;
 		// Can we still see the target? Resolved beside the position, since concealment is about the entity.
 		bool target_concealed = false;
-		std::string target_map;
+		std::int64_t target_map_id = 0;
 		if (subject.target_id != 0)
 		{
 			const game::combatant_identity viewer = game::identity_of_creature(subject.entity);
@@ -11156,7 +11541,7 @@ namespace hb::server
 			{
 				// a dead player resolves invalid, so the chase-drop sends the creature back to wander
 				target_valid = true;
-				target_map = target_player->map_name;
+				target_map_id = target_player->map_id;
 				target_x = target_player->entity.tile_x();
 				target_y = target_player->entity.tile_y();
 				target_concealed = concealed_from_viewer(viewer, subject.entity.id(), target_player->entity.id(),
@@ -11166,7 +11551,7 @@ namespace hb::server
 			         target_creature != nullptr && !target_creature->dead)
 			{
 				target_valid = true;
-				target_map = target_creature->map_name;
+				target_map_id = target_creature->map_id;
 				target_x = target_creature->entity.tile_x();
 				target_y = target_creature->entity.tile_y();
 				// A concealed creature is asked the same question as a concealed player (none are seeded yet).
@@ -11179,7 +11564,7 @@ namespace hb::server
 		// While chasing, drop a target that is gone, concealed from us, beyond the leash, or we strayed too far.
 		if (subject.state == npc::ai_state::chase)
 		{
-			const bool target_ok = target_valid && target_map == subject.map_name;
+			const bool target_ok = target_valid && target_map_id == subject.map_id;
 			// A summon is leashed to its summoner, not its spawn tile: a pet's home is a person.
 			const bool leashed_to_owner = subject.is_summon() && owner_present;
 			const int leash = leashed_to_owner ? m_combat.spells.summon_leash_tiles : subject.leash_radius;
@@ -11258,6 +11643,8 @@ namespace hb::server
 				acquired = prey_npc->entity.id();
 				target_x = prey_npc->entity.tile_x();
 				target_y = prey_npc->entity.tile_y();
+				// hunted from out of every player's range: the prey wakes to fight or flee
+				wake_creature(*prey_npc, now);
 			}
 			if (acquired != 0)
 			{
@@ -11341,7 +11728,7 @@ namespace hb::server
 			const int gx = subject.spawn_x + m_roll.range(-subject.wander_radius, subject.wander_radius);
 			const int gy = subject.spawn_y + m_roll.range(-subject.wander_radius, subject.wander_radius);
 			// avoid aiming at a tile another entity already holds, so neighbours do not converge on one spot
-			if (map.is_passable(gx, gy) && !tile_occupied(subject.map_name, gx, gy, subject.entity.id()))
+			if (map.is_passable(gx, gy) && !tile_occupied(subject.map_id, gx, gy, subject.entity.id()))
 			{
 				goal = {gx, gy};
 				break;
@@ -11375,42 +11762,48 @@ namespace hb::server
 				session.entity.start_rest();
 			}
 		}
-		for (npc& subject : m_npcs)
+		// creatures carry the same dying lock (creature.h); a sleeping one stands still, so its clock can wait
+		for (const std::vector<std::uint32_t>* ids : {&m_activity.awake(), &m_activity.corpses()})
 		{
-			// creatures carry the same dying lock (creature.h)
-			subject.entity.advance(step_seconds);
+			for (const std::uint32_t id : *ids)
+			{
+				if (npc* subject = find_npc(id))
+				{
+					subject->entity.advance(step_seconds);
+				}
+			}
 		}
 	}
 
 	void world_runtime::tick_npcs(double now)
 	{
 		namespace game = hb::shared::game;
-		for (npc& subject : m_npcs)
+		// Only the awake simulate (creature_activity): a snapshot, since a kill or a wake mid-sweep edits the list.
+		m_tick_ids.assign(m_activity.awake().begin(), m_activity.awake().end());
+		m_sleep_ids.clear();
+		for (const std::uint32_t tick_id : m_tick_ids)
 		{
+			npc* listed = find_npc(tick_id);
 			// a corpse neither thinks, moves nor strikes; reap_dead_creatures retires it
-			if (subject.dead)
+			if (listed == nullptr || listed->dead)
 			{
 				continue;
 			}
-			const game::map_data* map = m_maps.map_of(subject.map_name);
-			if (map == nullptr)
+			npc& subject = *listed;
+			const auto map_found = m_map_data_by_id.find(subject.map_id);
+			if (map_found == m_map_data_by_id.end() || map_found->second == nullptr)
 			{
 				continue;
 			}
-			// dormancy: only simulate npcs with a player nearby (idle npcs across the world cost nothing)
-			if (nearest_player(subject, npc_activation_radius_tiles) == nullptr)
-			{
-				// gone dormant mid-glide: settle the pose locally (no observer remains to be told)
-				if (subject.moving_streamed)
-				{
-					subject.entity.start_rest();
-					subject.moving_streamed = false;
-				}
-				continue;
-			}
+			const game::map_data* map = map_found->second;
 
 			if (now >= subject.next_decision_time)
 			{
+				// The grace clock, at the decision cadence: half a second is nothing against the grace.
+				if (nearest_player(subject, m_npc_activation_radius_tiles) != nullptr)
+				{
+					subject.last_player_near_seconds = now;
+				}
 				decide_npc(subject, *map, now);
 				subject.next_decision_time = now + npc_decision_interval_seconds;
 			}
@@ -11441,7 +11834,7 @@ namespace hb::server
 				if (client_session* victim = find_session(subject.target_id))
 				{
 					// a player target must be settled on its tile, and a dead one is no longer struck
-					if (!victim->dead && victim->map_name == subject.map_name && creature_settled &&
+					if (!victim->dead && victim->map_id == subject.map_id && creature_settled &&
 					    now >= victim->settled_at_seconds &&
 					    in_reach(victim->entity.tile_x(), victim->entity.tile_y()))
 					{
@@ -11453,7 +11846,7 @@ namespace hb::server
 				{
 					// a CREATURE target's "settled" is its own glide-end (next_step_time - step_pause)
 					const bool victim_settled = now >= victim_npc->next_step_time - victim_npc->step_pause;
-					if (victim_npc->map_name == subject.map_name && creature_settled && victim_settled &&
+					if (victim_npc->map_id == subject.map_id && creature_settled && victim_settled &&
 					    in_reach(victim_npc->entity.tile_x(), victim_npc->entity.tile_y()))
 					{
 						creature_attack_creature(subject, *victim_npc, now);
@@ -11480,7 +11873,7 @@ namespace hb::server
 				{
 					const game::tile_coord next = subject.path[subject.path_index];
 					if (!map->is_passable(next.x, next.y) ||
-					    tile_occupied(subject.map_name, next.x, next.y, subject.entity.id()))
+					    tile_occupied(subject.map_id, next.x, next.y, subject.entity.id()))
 					{
 						// Blocked: drop the plan, re-decide, and rest a beat so a blocked creature does not spin.
 						subject.path.clear();
@@ -11526,7 +11919,14 @@ namespace hb::server
 					subject.next_step_time = now + subject.step_pause * pace;
 				}
 			}
+
+			// It finished what it was doing and nobody has been near for the grace: a candidate for sleep.
+			if (creature_activity::may_sleep(subject, now))
+			{
+				m_sleep_ids.push_back(tick_id);
+			}
 		}
+		sleep_settled_creatures(now);
 	}
 
 	double world_runtime::ramp_fraction(int value, int floor_value, int cap_value)
@@ -11727,6 +12127,27 @@ namespace hb::server
 		}
 	}
 
+	void world_runtime::log_sim_report()
+	{
+		const double mean_seconds =
+			m_report_sim_ticks != 0 ? m_report_sim_total_seconds / static_cast<double>(m_report_sim_ticks) : 0.0;
+		std::size_t players = 0;
+		for (const client_session& session : m_clients)
+		{
+			if (session.entered)
+			{
+				++players;
+			}
+		}
+		log::info("world: sim report - {} tick(s), mean {:.3f} ms, max {:.3f} ms; {} of {} creature(s) awake, {} player(s)",
+		          m_report_sim_ticks, mean_seconds * units::milliseconds_per_second,
+		          m_report_sim_max_seconds * units::milliseconds_per_second, m_activity.awake().size(), m_npcs.size(),
+		          players);
+		m_report_sim_ticks = 0;
+		m_report_sim_total_seconds = 0.0;
+		m_report_sim_max_seconds = 0.0;
+	}
+
 	int world_runtime::run(hb::shared::db::database& player, hb::shared::db::database& gamedata, double run_seconds)
 	{
 		// Before a socket opens: every mint and sale from here on numbers its own row (db_off_tick P3).
@@ -11763,6 +12184,8 @@ namespace hb::server
 		m_last_world_save_seconds = std::chrono::duration<double>(started.time_since_epoch()).count();
 		// and the cache sweep: the constructor's load is fresh, so the first sweep is one interval in
 		m_last_cache_sweep_seconds = m_last_world_save_seconds;
+		m_last_sim_report_seconds = m_last_world_save_seconds;
+		m_activity.start_cycle(m_last_world_save_seconds);
 		bool running = true;
 		while (running)
 		{
@@ -11817,6 +12240,9 @@ namespace hb::server
 				}
 				m_last_sim_seconds = now;
 				m_phase_sim_seconds = monotonic_seconds() - sim_started;
+				++m_report_sim_ticks;
+				m_report_sim_total_seconds += m_phase_sim_seconds;
+				m_report_sim_max_seconds = std::max(m_report_sim_max_seconds, m_phase_sim_seconds);
 			}
 
 			// The periodic whole-set sweep; the tick only enqueues it (the reader reads, the completion pushes).
@@ -11896,8 +12322,14 @@ namespace hb::server
 			service_clients(now); // flush queued messages + read/dispatch incoming client packets, every iteration
 			if (now - m_last_world_save_seconds >= world_save_interval_seconds)
 			{
-				save_world(save_trigger_periodic); // safety-net flush of every live player and creature
+				save_world(save_trigger_periodic, false); // safety-net flush of every live player
 				m_last_world_save_seconds = now;
+			}
+			step_creature_saves(now); // creatures go one map per step, only the ones awake since its last step
+			if (m_sim_report_interval_seconds > 0.0 && now - m_last_sim_report_seconds >= m_sim_report_interval_seconds)
+			{
+				log_sim_report();
+				m_last_sim_report_seconds = now;
 			}
 			const std::size_t expired = m_pending.sweep(now);
 			if (expired != 0)
@@ -11916,7 +12348,7 @@ namespace hb::server
 
 		log::info("world: shutting down ({} player(s), {} login link(s) open)", m_clients.size(),
 		          m_peers.size());
-		save_world(save_trigger_shutdown); // every live player position and the creature population, on a clean shutdown
+		save_world(save_trigger_shutdown, true); // every live player position and the creature population, on a clean shutdown
 		m_persistence.enqueue(m_sky.checkpoint_unit()); // and the clock + per-map weather, so the sky resumes
 		// Everything queued lands before the process ends, or is logged as lost when MySQL is gone (user Q3/Q4).
 		// The reader first: a recheck in flight only swaps a cache nobody will be sent.

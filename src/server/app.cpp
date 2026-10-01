@@ -342,6 +342,9 @@ namespace hb::server
 			check(world_runtime::self_test_player_write_units(),
 			      "write-behind player units: ids, atomic money units, replay, barrier, dirty snapshots");
 			// db_off_tick P4: the preload reads the whole character on the writer, in order, for the claim.
+			check(world_runtime::self_test_creature_activity(), "creature activity: wake, stay awake, settle, grace, sleep");
+			check(world_runtime::self_test_creature_save_cycle(),
+			      "creature save cycle: one gate, map order, skip, the writer's cap and shutdown");
 			check(world_runtime::self_test_async_preload(),
 			      "async preload: ordered read, ownership, nothing partial, the claim carries the character");
 
@@ -388,6 +391,8 @@ namespace hb::server
 #ifdef DEF_CLAUDE_TESTING
 		// "--resave-creatures": every world save writes every creature (the save's full cost, measured).
 		bool resave_creatures = false;
+		// "--npc-activation-radius <tiles>": measure the tick at another activation radius (0 = the shipped one).
+		int npc_activation_radius = 0;
 		for (std::size_t i = 1; i < arguments.size(); ++i)
 		{
 			const std::string_view arg = arguments[i];
@@ -402,6 +407,10 @@ namespace hb::server
 			else if (arg == "--resave-creatures")
 			{
 				resave_creatures = true;
+			}
+			else if (arg == "--npc-activation-radius" && i + 1 < arguments.size())
+			{
+				npc_activation_radius = std::stoi(std::string(arguments[i + 1]));
 			}
 		}
 #else
@@ -617,8 +626,18 @@ namespace hb::server
 		world_runtime runtime(world, maps, creatures, items, dialogue, shops, spells, spell_shops, sky, chat,
 		                      persistence, recheck_worker, combat, leveling, ground, interserver_port, game_port,
 		                      max_players, bind_address);
+		// "sim_report_seconds": the sim report line's period; absent keeps the runtime's default.
+		if (const auto report = config.find("sim_report_seconds"); report != config.end() && report->is_number())
+		{
+			runtime.set_sim_report_interval(report->get<double>());
+		}
 #ifdef DEF_CLAUDE_TESTING
 		runtime.set_resave_every_creature(resave_creatures);
+		if (npc_activation_radius > 0)
+		{
+			log::warning("world: TESTING override - creature activation radius {} tile(s)", npc_activation_radius);
+			runtime.set_npc_activation_radius(npc_activation_radius);
+		}
 #endif
 		const int code = runtime.run(player, gamedata, run_seconds);
 

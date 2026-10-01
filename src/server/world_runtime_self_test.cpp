@@ -23,6 +23,8 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -4439,6 +4441,371 @@ namespace hb::server
 			      "async preload: the claim hands over the whole character the preload read, single-use");
 		}
 
+		return check.ok();
+	}
+
+	npc world_runtime::self_test_creature(std::uint32_t guid, std::int64_t map_id, int x, int y)
+	{
+		constexpr int test_spawn_id = 1;
+		constexpr int test_creature_id = 1;
+		constexpr int test_hp = 50;
+		npc instance;
+		instance.entity.set_id(guid);
+		instance.entity.set_tile(static_cast<std::int16_t>(x), static_cast<std::int16_t>(y));
+		instance.map_id = map_id;
+		instance.spawn_id = test_spawn_id;
+		instance.creature_id = test_creature_id;
+		instance.max_hp = test_hp;
+		instance.current_hp = test_hp;
+		// its row as a boot read leaves it: unchanged until it moves
+		instance.saved = save_image_of(instance);
+		return instance;
+	}
+
+	bool world_runtime::self_test_creature_activity()
+	{
+		hb::shared::util::self_test_checks check;
+		const auto listed = [](const std::vector<std::uint32_t>& ids, std::uint32_t id)
+		{ return std::find(ids.begin(), ids.end(), id) != ids.end(); };
+
+		constexpr std::int64_t field_map = 7;
+		constexpr std::int64_t town_map = 9;
+		constexpr std::int64_t owner_character = 44;
+		constexpr std::int64_t stranger_character = 45;
+		constexpr std::uint32_t wolf_guid = creature_guid_base + 1;
+		constexpr std::uint32_t pet_guid = creature_guid_base + 2;
+		constexpr std::uint32_t hunter_id = 12;
+		constexpr int poison_status_id = 6;
+		constexpr double woke_at = 100.0;
+		constexpr double fight_seconds = 10.0;
+		constexpr double short_of_grace = creature_activity::sleep_grace_seconds - 0.5;
+		constexpr double long_after = 10.0 * creature_activity::sleep_grace_seconds;
+		constexpr int heel_x = 30;
+		constexpr int heel_y = 31;
+
+		// THE RADIUS is a ratio of the view range (user, 2026-09-30: 1.5x), never a number of its own.
+		check(npc_activation_radius_tiles == aoi_radius_tiles * npc_activation_view_percent / percent_of_whole &&
+		          npc_activation_radius_tiles > aoi_radius_tiles && creature_activity::sleep_grace_seconds == 60.0,
+		      "creature activity: the activation radius is 1.5x the view range, and the grace is 60 s");
+
+		creature_activity activity;
+		activity.add_map(field_map);
+		activity.add_map(town_map);
+		npc wolf = self_test_creature(wolf_guid, field_map, 10, 10);
+
+		// 1. A CREATURE JOINS ITS MAP ASLEEP: on the roster, not on the tick's list, owed no save.
+		activity.enlist(wolf, 0.0);
+		check(!wolf.awake && listed(activity.roster_of(field_map), wolf_guid) && activity.awake().empty() &&
+		          !activity.has_changed(field_map),
+		      "creature activity: a spawned creature is asleep - rostered, not simulated, owed no save");
+
+		// 2. WAKE: a player in range puts it on the tick's list and on its map's save list, once.
+		const bool woke = activity.wake(wolf, woke_at);
+		const bool woke_twice = activity.wake(wolf, woke_at);
+		check(woke && !woke_twice && wolf.awake && activity.awake().size() == 1 && activity.has_changed(field_map) &&
+		          !activity.has_changed(town_map),
+		      "creature activity: a wake lists it once for the tick and once for its own map's save step");
+
+		// 3. STAY AWAKE: the player left long ago, but it is mid-fight - each unfinished thing alone keeps it up.
+		const double later = woke_at + long_after;
+		wolf.target_id = hunter_id;
+		wolf.state = npc::ai_state::chase;
+		const bool chasing_stays = !creature_activity::may_sleep(wolf, later);
+		wolf.target_id = 0;
+		wolf.state = npc::ai_state::returning;
+		const bool returning_stays = !creature_activity::may_sleep(wolf, later);
+		wolf.state = npc::ai_state::wander;
+		wolf.path.assign(1, hb::shared::game::tile_coord{11, 10});
+		wolf.path_index = 0;
+		const bool walking_stays = !creature_activity::may_sleep(wolf, later);
+		wolf.path_index = wolf.path.size();
+		wolf.moving_streamed = true;
+		const bool gliding_stays = !creature_activity::may_sleep(wolf, later);
+		wolf.moving_streamed = false;
+		wolf.flinch_until = later + fight_seconds;
+		const bool staggered_stays = !creature_activity::may_sleep(wolf, later);
+		wolf.flinch_until = 0.0;
+		check(chasing_stays && returning_stays && walking_stays && gliding_stays && staggered_stays,
+		      "creature activity: a disturbed creature stays awake after the player leaves - a target, the walk "
+		      "home, a path, a glide and a stagger each hold it");
+
+		// 4. A TIMED STATUS runs its whole cycle: awake until it is gone.
+		active_status poison;
+		poison.status_effect_id = poison_status_id;
+		wolf.statuses.push_back(poison);
+		const bool afflicted_stays = !creature_activity::may_sleep(wolf, later);
+		wolf.statuses.clear();
+		check(afflicted_stays && creature_activity::is_settled(wolf, later),
+		      "creature activity: a status keeps its carrier awake until it expires, then it is settled");
+
+		// 5. THE GRACE: settled is not enough - no player in range for the whole 60 s, counted from the last one.
+		check(!creature_activity::may_sleep(wolf, woke_at + short_of_grace) &&
+		          creature_activity::may_sleep(wolf, woke_at + creature_activity::sleep_grace_seconds),
+		      "creature activity: a settled creature sleeps at the grace, not before");
+		const double seen_again = woke_at + short_of_grace;
+		activity.wake(wolf, seen_again);
+		check(!creature_activity::may_sleep(wolf, woke_at + creature_activity::sleep_grace_seconds) &&
+		          creature_activity::may_sleep(wolf, seen_again + creature_activity::sleep_grace_seconds),
+		      "creature activity: a player back in range restarts the grace");
+
+		// 6. SLEEP: off the tick's list; a wake brings it back.
+		activity.put_to_sleep(wolf);
+		check(!wolf.awake && activity.awake().empty() && !creature_activity::may_sleep(wolf, later),
+		      "creature activity: a sleeping creature is off the tick's list");
+		check(activity.wake(wolf, later) && activity.awake().size() == 1,
+		      "creature activity: a returning player wakes it again");
+
+		// 7. A SUMMON is awake from the start, never sleeps and is never owed a save (it has no row).
+		npc pet = self_test_creature(pet_guid, field_map, 12, 12);
+		pet.summoner_character_id = owner_character;
+		pet.state = npc::ai_state::wander;
+		activity.enlist(pet, woke_at);
+		check(pet.awake && listed(activity.summons(), pet_guid) && !pet.save_listed &&
+		          !creature_activity::may_sleep(pet, later) && !take_creature_save(pet, later, true).has_value(),
+		      "creature activity: a summon is always awake and never saved");
+
+		// 8. A SUMMON FOLLOWS ITS OWNER'S MAP: left behind on the old map, it lands at heel on the new one.
+		pet.target_id = hunter_id;
+		pet.state = npc::ai_state::chase;
+		check(summon_left_behind(pet, owner_character, town_map) && !summon_left_behind(pet, owner_character, field_map) &&
+		          !summon_left_behind(pet, stranger_character, town_map) && !summon_left_behind(wolf, 0, town_map),
+		      "creature activity: only a live summon of that owner on another map is brought along");
+		move_summon_to_owner(activity, pet, town_map, "town", heel_x, heel_y, later);
+		check(pet.map_id == town_map && pet.map_name == "town" && pet.entity.tile_x() == heel_x &&
+		          pet.entity.tile_y() == heel_y && pet.state == npc::ai_state::follow && pet.target_id == 0 && pet.awake &&
+		          listed(activity.roster_of(town_map), pet_guid) && !listed(activity.roster_of(field_map), pet_guid) &&
+		          !summon_left_behind(pet, owner_character, town_map),
+		      "creature activity: a summon follows its owner across maps - rostered there, at heel, still awake");
+
+		// 9. DEATH AND REAPING keep the lists right: a corpse leaves the tick, a reaped one leaves everything.
+		activity.mark_dead(wolf);
+		wolf.dead = true;
+		const bool corpse_listed = listed(activity.corpses(), wolf_guid) && !listed(activity.awake(), wolf_guid);
+		const bool corpse_stays_down = !activity.wake(wolf, later) && !wolf.awake;
+		activity.retire(wolf);
+		activity.retire(pet);
+		check(corpse_listed && corpse_stays_down && activity.corpses().empty() && activity.awake().empty() &&
+		          activity.summons().empty() && activity.roster_of(field_map).empty() &&
+		          activity.roster_of(town_map).empty() && !activity.has_changed(field_map),
+		      "creature activity: a corpse stops simulating and cannot be woken; a reaped creature leaves every list");
+
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_creature_save_cycle()
+	{
+		using script = std::vector<scripted_persistence_backend::scripted_failure>;
+		hb::shared::util::self_test_checks check;
+
+		constexpr std::int64_t quiet_map = 3;
+		constexpr std::int64_t busy_map = 5;
+		constexpr std::int64_t crowded_map = 8;
+		constexpr std::size_t live_map_count = 79;
+		constexpr std::size_t busy_population = 500;
+		constexpr std::size_t busy_awake = 7;
+		constexpr std::size_t busy_moved = 4;
+		constexpr std::size_t writer_cap = 100;
+		constexpr std::size_t crowded_population = 150;
+		constexpr std::uint32_t busy_first_guid = creature_guid_base + 1000;
+		constexpr std::uint32_t crowded_first_guid = creature_guid_base + 5000;
+		constexpr double tolerance = 1e-9;
+		constexpr double boot = 1000.0;
+		constexpr double first_step_at = 1010.0;
+		constexpr double second_step_at = 1020.0;
+		constexpr double slept_at = 1030.0;
+		constexpr double third_step_at = 1040.0;
+		constexpr double fourth_step_at = 1050.0;
+		constexpr double shutdown_at = 1060.0;
+
+		// 1. THE CYCLE: 300 s shared out over the live maps, in the order they joined, never caught up in a burst.
+		const double interval = creature_activity::step_interval_seconds(live_map_count);
+		check(creature_activity::save_cycle_seconds == 300.0 &&
+		          std::abs(interval * static_cast<double>(live_map_count) - creature_activity::save_cycle_seconds) <
+		              tolerance &&
+		          std::abs(creature_activity::step_interval_seconds(0) - creature_activity::save_cycle_seconds) < tolerance,
+		      "creature saves: the step interval is the 300 s cycle divided by the live map count");
+		{
+			creature_activity cycle;
+			cycle.add_map(busy_map);
+			cycle.add_map(quiet_map);
+			cycle.add_map(crowded_map);
+			cycle.add_map(quiet_map); // already known: no second place in the cycle
+			const double step = creature_activity::step_interval_seconds(cycle.map_count());
+			cycle.start_cycle(boot);
+			const bool early = cycle.take_due_map(boot + step - tolerance).has_value();
+			const std::optional<std::int64_t> first = cycle.take_due_map(boot + step);
+			const bool twice = cycle.take_due_map(boot + step).has_value();
+			const std::optional<std::int64_t> second = cycle.take_due_map(boot + 2.0 * step);
+			const bool wrapped_early = cycle.cycle_wrapped();
+			const std::optional<std::int64_t> third = cycle.take_due_map(boot + 3.0 * step);
+			const bool wrapped = cycle.cycle_wrapped();
+			check(cycle.map_count() == 3 && !early && !twice && first == busy_map && second == quiet_map &&
+			          third == crowded_map && !wrapped_early && wrapped,
+			      "creature saves: one map per step, in joining order, and the cycle wraps after the last");
+			// a stall of ten cycles: ONE step when the loop comes back, then the normal wait
+			const double after_stall = boot + 10.0 * creature_activity::save_cycle_seconds;
+			const std::optional<std::int64_t> resumed = cycle.take_due_map(after_stall);
+			check(resumed == busy_map && !cycle.take_due_map(after_stall + step - tolerance).has_value() &&
+			          cycle.take_due_map(after_stall + step) == quiet_map,
+			      "creature saves: a stalled loop resumes the cycle - it never queues the missed steps in a burst");
+		}
+
+		persistence_settings fast;
+		fast.flush_linger = std::chrono::milliseconds{1};
+		fast.max_ops_per_transaction = writer_cap;
+		auto backend = std::make_unique<scripted_persistence_backend>(script{});
+		const scripted_persistence_backend& fake = *backend;
+		persistence_worker worker(std::move(backend), fast);
+		check(worker.start(), "creature saves: the scripted worker starts");
+		// pump until everything queued so far has committed, by the worker's own tick-side count
+		const auto land = [&worker](std::uint64_t expected)
+		{
+			constexpr int max_waits = 2000;
+			for (int waits = 0; waits < max_waits && worker.stats().committed_ops < expected; ++waits)
+			{
+				worker.pump();
+				std::this_thread::sleep_for(std::chrono::milliseconds{1});
+			}
+			return worker.stats().committed_ops;
+		};
+
+		// The world: a busy map of 500 creatures of which 7 are awake and 4 of those moved, a quiet map, and a
+		// crowded one. The step reaches creatures ONLY through this lookup, which counts every call.
+		creature_activity activity;
+		activity.add_map(quiet_map);
+		activity.add_map(busy_map);
+		activity.add_map(crowded_map);
+		std::vector<npc> population;
+		population.reserve(busy_population + crowded_population);
+		for (std::size_t index = 0; index < busy_population; ++index)
+		{
+			population.push_back(self_test_creature(busy_first_guid + static_cast<std::uint32_t>(index), busy_map,
+			                                        static_cast<int>(index), 1));
+		}
+		for (std::size_t index = 0; index < crowded_population; ++index)
+		{
+			population.push_back(self_test_creature(crowded_first_guid + static_cast<std::uint32_t>(index),
+			                                        crowded_map, static_cast<int>(index), 2));
+		}
+		std::unordered_map<std::uint32_t, npc*> by_guid;
+		for (npc& instance : population)
+		{
+			activity.enlist(instance, boot);
+			by_guid.emplace(instance.entity.id(), &instance);
+		}
+		std::size_t lookups = 0;
+		const npc_lookup find = [&by_guid, &lookups](std::uint32_t id) -> npc*
+		{
+			++lookups;
+			const auto found = by_guid.find(id);
+			return found != by_guid.end() ? found->second : nullptr;
+		};
+		const auto step_right = [](npc& instance)
+		{ instance.entity.set_tile(static_cast<std::int16_t>(instance.entity.tile_x() + 1), instance.entity.tile_y()); };
+		for (std::size_t index = 0; index < busy_awake; ++index)
+		{
+			activity.wake(population[index], boot);
+			if (index < busy_moved)
+			{
+				step_right(population[index]);
+			}
+		}
+
+		// 2. SKIP: a map where nothing was awake costs no lookup and queues nothing.
+		const creature_save_step quiet = save_map_creatures(activity, quiet_map, find, worker, first_step_at, false);
+		check(quiet.examined == 0 && quiet.written == 0 && lookups == 0 &&
+		          activity.map_last_synced_seconds(quiet_map) == first_step_at,
+		      "creature saves: a map with nothing awake since its last step is skipped without a scan");
+
+		// 3. K AWAKE = K TOUCHED, and rows written = creatures changed: 7 lookups on a map of 500, 4 rows.
+		const creature_save_step busy = save_map_creatures(activity, busy_map, find, worker, first_step_at, false);
+		check(busy.examined == busy_awake && lookups == busy_awake && busy.changed == busy_moved &&
+		          busy.written == busy_moved && land(busy_moved) == busy_moved,
+		      "creature saves: a step on a map with K creatures awake touches K - never the map's 500, never the "
+		      "world - and writes exactly the ones that changed");
+		check(population[0].last_synced_seconds == first_step_at && population[busy_moved].last_synced_seconds == 0.0 &&
+		          activity.map_last_synced_seconds(busy_map) == first_step_at,
+		      "creature saves: a written creature and its map carry the time they were last synced");
+
+		// 4. STILL AWAKE = STILL LISTED: the next step looks at the same 7 and, nothing having moved, writes none.
+		lookups = 0;
+		const creature_save_step again = save_map_creatures(activity, busy_map, find, worker, second_step_at, false);
+		check(again.examined == busy_awake && lookups == busy_awake && again.written == 0,
+		      "creature saves: creatures still awake stay listed, and an unchanged one is not written twice");
+
+		// 5. ONE GATE: a creature saved as it falls asleep is not written again by its map's step.
+		npc& sleeper = population[0];
+		step_right(sleeper);
+		std::optional<write_op> sleep_row = take_creature_save(sleeper, slept_at, false);
+		const bool saved_at_sleep = sleep_row.has_value();
+		if (sleep_row.has_value())
+		{
+			worker.enqueue(single_statement_unit(unit_creature_sleep_save, std::move(*sleep_row)));
+		}
+		const bool second_gate_closed = !take_creature_save(sleeper, slept_at, false).has_value();
+		activity.put_to_sleep(sleeper);
+		const creature_save_step after_sleep = save_map_creatures(activity, busy_map, find, worker, third_step_at, false);
+		const std::uint64_t landed_after_sleep = land(busy_moved + 1);
+		const std::string sleeper_row = std::format("{}:{}", spawned_creatures_table, sleeper.entity.id());
+		const auto sleeper_writes = std::count(fake.landed().begin() + static_cast<std::ptrdiff_t>(busy_moved),
+		                                       fake.landed().end(), sleeper_row);
+		check(saved_at_sleep && second_gate_closed && after_sleep.examined == busy_awake && after_sleep.written == 0 &&
+		          landed_after_sleep == busy_moved + 1 && sleeper_writes == 1,
+		      "creature saves: a creature saved at sleep and unchanged at its map's step is written exactly once");
+		lookups = 0;
+		const creature_save_step dropped = save_map_creatures(activity, busy_map, find, worker, fourth_step_at, false);
+		check(dropped.examined == busy_awake - 1 && lookups == busy_awake - 1 && !sleeper.save_listed,
+		      "creature saves: once asleep and synced it leaves its map's list until it is woken again");
+
+		// 6. THE WRITER'S CAP: a map with 150 changed creatures is one unit, split over transactions, all landed.
+		for (std::size_t index = busy_population; index < population.size(); ++index)
+		{
+			activity.wake(population[index], fourth_step_at);
+			step_right(population[index]);
+		}
+		const std::size_t commits_before = fake.commits();
+		const std::uint64_t landed_before = worker.stats().committed_ops;
+		const creature_save_step crowded =
+			save_map_creatures(activity, crowded_map, find, worker, fourth_step_at, false);
+		const std::uint64_t landed_crowded = land(landed_before + crowded_population) - landed_before;
+		check(crowded.written == crowded_population && crowded_population > writer_cap &&
+		          landed_crowded == crowded_population && fake.commits() - commits_before >= 2,
+		      "creature saves: a map past the writer's 100-statement cap lands whole, over more than one transaction");
+
+		// 7. THE DEBUG FULL RESAVE writes a whole map, changed or not - and only that map.
+		const std::uint64_t landed_before_resave = worker.stats().committed_ops;
+		const creature_save_step resaved = save_map_creatures(activity, busy_map, find, worker, fourth_step_at, true);
+		check(resaved.examined == busy_population && resaved.written == busy_population &&
+		          land(landed_before_resave + busy_population) == landed_before_resave + busy_population,
+		      "creature saves: the forced resave writes every creature of the one map its step names");
+
+		// 8. SHUTDOWN writes everything still owed - asleep, awake, listed or not - through the same gate, and skips
+		// a corpse and a summon.
+		constexpr std::size_t moved_asleep = 3;
+		constexpr std::size_t corpse_index = busy_awake + moved_asleep;
+		constexpr std::size_t summon_index = corpse_index + 1;
+		constexpr std::int64_t owner_character = 44;
+		step_right(population[1]); // awake and listed
+		for (std::size_t index = busy_awake; index < busy_awake + moved_asleep; ++index)
+		{
+			step_right(population[index]); // asleep, never listed: only the shutdown walk can find these
+		}
+		step_right(population[corpse_index]);
+		population[corpse_index].dead = true;
+		step_right(population[summon_index]);
+		population[summon_index].summoner_character_id = owner_character;
+		write_unit shutdown = take_all_creature_saves(population, shutdown_at, false);
+		const std::size_t shutdown_rows = shutdown.ops.size();
+		const std::uint64_t landed_before_shutdown = worker.stats().committed_ops;
+		worker.enqueue(std::move(shutdown));
+		const std::uint64_t landed_shutdown = land(landed_before_shutdown + shutdown_rows) - landed_before_shutdown;
+		write_unit nothing_left = take_all_creature_saves(population, shutdown_at, false);
+		check(shutdown_rows == 1 + moved_asleep && landed_shutdown == shutdown_rows && nothing_left.ops.empty(),
+		      "creature saves: shutdown writes every changed creature once, awake or asleep, and no corpse or summon");
+		const creature_save_step after_shutdown = save_map_creatures(activity, busy_map, find, worker, shutdown_at, false);
+		check(after_shutdown.written == 0, "creature saves: a step after the shutdown save has nothing left to write");
+
+		worker.stop_and_drain();
 		return check.ok();
 	}
 #endif

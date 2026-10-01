@@ -1,0 +1,21 @@
+{
+  "id": "HB-0247",
+  "summary": "Survey: what game data and tunables still live outside the database (TrinityCore-style reliance)",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "database",
+    "server"
+  ],
+  "author": "user",
+  "created": "2026-10-01T02:25:40Z",
+  "updated": "2026-10-01T02:25:40Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User question 2026-09-30: \"similar to WoW TrinityCore, can we not just live in the database or rely on it more than we are?\"\n\nTrinityCore keeps content and tunables in its world database, loads them into memory at boot, reloads tables on a GM command, and writes character state behind on a queue. It never queries on the tick.\n\nWe already match the load-at-boot and write-behind parts. This ticket is the survey of what still lives outside the database:\n\n- `bin/server/worldserver.json` / `loginserver.json` gameplay tunables (regen, combat, level caps, day cycle) and their defaults table in `src/server/app.cpp`;\n- gameplay rules hardcoded in `src/server` (creature AI, loot, formulas);\n- effect and spell presentation JSON inside the client `.hba` archives (client-owned, probably stays).\n\nFor each: where it lives, whether a table plus a reload command would serve better, and the cost. Also question the reverse: we persist every live creature (`spawned_creatures`, ~4,700 rows per save); TrinityCore stores spawn points and respawn timers only.\n\n**Done when:** a list with a recommendation per item is in `.claude/design/plans/` and the user has picked what moves.\n"
+}

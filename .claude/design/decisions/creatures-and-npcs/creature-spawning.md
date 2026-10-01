@@ -71,6 +71,14 @@ occupied tile walks adjacent via the partial path).
   per-zone caps). Eager all-maps spawn + full persistence; the per-tick dormancy cull keeps the sim cheap
   (only creatures near a player are stepped). Lazy per-map spawning (spawn a map only when a player is on it)
   is the documented optimization if the boot/persist cost or the O(creatures x players) dormancy scan bites.
+- **Superseded 2026-09-30 (HB-0248, HB-0249; user design):** the per-tick dormancy scan is gone. A creature
+  wakes when a player comes within 1.5x the view range (30 tiles), or when it is struck, afflicted or hunted;
+  it stays awake until it is settled (no target, not moving, no timed status) and 60 s have passed with no
+  player in range, then is saved once and sleeps. The tick walks the awake list only (`creature_activity`).
+  Creature saves cycle the maps over 300 s, one map per step, skipping maps with nothing awake since their
+  last step; the sleep save and the map step share one gate, so an unchanged creature is written once.
+  Respawn timers and corpse reaping run on their own clock. Summons are always awake and follow their owner
+  across maps. Measured idle sim tick: Debug 5.3 ms -> 0.05 ms, Release 0.65 ms -> 0.006 ms.
 
 ## spawn and resume rationale (server batch G3b, 2026-09-28)
 

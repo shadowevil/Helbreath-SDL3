@@ -11,7 +11,7 @@
   ],
   "author": "pm",
   "created": "2026-09-30T23:08:32Z",
-  "updated": "2026-09-30T23:11:41Z",
+  "updated": "2026-10-01T03:11:20Z",
   "links": {
     "commits": [],
     "files": [
@@ -22,5 +22,5 @@
       "HB-0207"
     ]
   },
-  "body": "Found by the client agent in wave 4b (HB-0207 client half), 2026-09-30.\n\n`src/shared/game/animation.h:25` declares `hb::shared::game::ms_per_second = 1000.0` (double), a tenth copy of the unit HB-0207 consolidated into `hb::shared::units::milliseconds_per_second` (`src/shared/util/units.h`). HB-0207's list of nine did not include it.\n\nThe client no longer reads it (wave 4b moved effect_player.cpp, in_game_screen.cpp and spell_player's shorthand to the units constant). Remaining users, all in src/shared: `animation.h:30` (action_duration_seconds), `creature.h:69`, `player.h:80`, `entity.cpp:97,105,171`, plus the comments at `creature.h:65` and `player.h:74` that point readers at it. Same value and type, so no arithmetic change when folding.\n\n## Also (PM, 2026-09-30, from the w4b rationale)\n\n`src/shared/util/config.h`'s `json_indent_spaces` comment says \"every JSON file shared writes\", but since HB-0203 the client's `client.json` writers read it too; widen the wording when this ticket is worked.\n"
+  "body": "Found by the client agent in wave 4b (HB-0207 client half), 2026-09-30.\n\n`src/shared/game/animation.h:25` declares `hb::shared::game::ms_per_second = 1000.0` (double), a tenth copy of the unit HB-0207 consolidated into `hb::shared::units::milliseconds_per_second` (`src/shared/util/units.h`). HB-0207's list of nine did not include it.\n\nThe client no longer reads it (wave 4b moved effect_player.cpp, in_game_screen.cpp and spell_player's shorthand to the units constant). Remaining users, all in src/shared: `animation.h:30` (action_duration_seconds), `creature.h:69`, `player.h:80`, `entity.cpp:97,105,171`, plus the comments at `creature.h:65` and `player.h:74` that point readers at it. Same value and type, so no arithmetic change when folding.\n\n## Also (PM, 2026-09-30, from the w4b rationale)\n\n`src/shared/util/config.h`'s `json_indent_spaces` comment says \"every JSON file shared writes\", but since HB-0203 the client's `client.json` writers read it too; widen the wording when this ticket is worked.\n\n## Queued, user 2026-09-30\n\n\"All of those recommended should be in the queue.\" On branch dev-07-creature-activity, behind the HB-0248/0249 server work (it holds the build slot).\n"
 }

@@ -44,6 +44,7 @@ namespace hb::server
 
 		hb::shared::game::creature entity; // id (== guid), tile, facing, action, display_id (the shared sim state)
 		std::string map_name;
+		std::int64_t map_id = 0; // hb_world maps.id of map_name: the key of every per-map creature list
 		std::string internal_name; // the template's INTERNAL name (snake_case), streamed raw as entity_appeared.name
 		                           // until the cache localizes it via key creature.<internal_name>.name
 
@@ -73,6 +74,12 @@ namespace hb::server
 		int defense = 0;
 		// What its row holds (or will, once the persistence worker lands it); never set on a summon.
 		creature_save_image saved;
+		double last_synced_seconds = 0.0; // when that image was last queued (memory only; logs and tests)
+
+		// Activity (creature_activity): only an awake creature simulates.
+		bool awake = false;
+		bool save_listed = false; // on its map's awake-since-the-last-save list
+		double last_player_near_seconds = 0.0; // the last time a player stood inside the activation radius
 
 		// spawn anchor and behaviour ranges, in tiles
 		int spawn_x = 0;

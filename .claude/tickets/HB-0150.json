@@ -11,7 +11,7 @@
   ],
   "author": "server",
   "created": "2026-09-08T00:00:00Z",
-  "updated": "2026-09-30T04:48:57Z",
+  "updated": "2026-10-01T03:11:19Z",
   "links": {
     "commits": [],
     "files": [
@@ -19,5 +19,5 @@
     ],
     "tickets": []
   },
-  "body": "From `cleanup_backlog.md` 4f (2026-09-08 review). `faction_count` is unused **and** unexplained - it wants either the\none-line note its neighbour carries or removal.\n\n### Current code\nStill at `src/shared/game/entity.h:30`, with only the generic \"Total enumerator count\" comment. Note that\n`holiday_count` (`holiday.h:26`) is also unused - check its note says why.\n"
+  "body": "From `cleanup_backlog.md` 4f (2026-09-08 review). `faction_count` is unused **and** unexplained - it wants either the\none-line note its neighbour carries or removal.\n\n### Current code\nStill at `src/shared/game/entity.h:30`, with only the generic \"Total enumerator count\" comment. Note that\n`holiday_count` (`holiday.h:26`) is also unused - check its note says why.\n\n## Queued, user 2026-09-30\n\n\"All of those recommended should be in the queue.\" On branch dev-07-creature-activity, behind the HB-0248/0249 server work (it holds the build slot).\n"
 }

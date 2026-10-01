@@ -2,6 +2,7 @@
 
 #include "chat_log.h"
 #include "combat_config.h"
+#include "creature_activity.h"
 #include "leveling.h"
 #include "npc.h"
 #include "pending_entries.h"
@@ -115,11 +116,22 @@ namespace hb::server
 		[[nodiscard]] int run(hb::shared::db::database& player, hb::shared::db::database& gamedata,
 		                      double run_seconds);
 
+		// How often the sim report line is logged (worldserver.json sim_report_seconds); 0 or less turns it off.
+		void set_sim_report_interval(double seconds)
+		{
+			m_sim_report_interval_seconds = seconds;
+		}
+
 #ifdef DEF_CLAUDE_TESTING
 		// Every world save writes every persisted creature, moved or not: the save's full cost on a quiet world.
 		void set_resave_every_creature(bool resave)
 		{
 			m_resave_every_creature = resave;
+		}
+		// Measurement only: the activation radius in tiles, in place of the shipped ratio of the view range.
+		void set_npc_activation_radius(int tiles)
+		{
+			m_npc_activation_radius_tiles = tiles;
 		}
 #endif
 
@@ -136,7 +148,8 @@ namespace hb::server
 		// A login link must say interserver_hello within the window a whole inter-server request gets.
 		static constexpr double peer_hello_deadline_seconds = hb::shared::net::interserver_request_timeout_seconds;
 		static constexpr double max_advance_step_seconds = 1.0;  // clamp on one sim step's delta after a stall/break
-		static constexpr double world_save_interval_seconds = 240.0; // periodic full-world flush to the database
+		static constexpr double world_save_interval_seconds = 240.0; // periodic flush of every live player
+		static constexpr double default_sim_report_interval_seconds = 60.0; // one sim cost line a minute
 		// A tick this far behind its own clock logs a hitch (see decisions/server-tuning.md).
 		static constexpr double loop_hitch_warn_seconds = hb::shared::net::loop_hitch_warn_seconds;
 		// How often worn durability is queued (db_off_tick P3: a dirty-item snapshot, not a write per hit); a save
@@ -145,6 +158,8 @@ namespace hb::server
 		// What the persistence worker's log lines call this runtime's write units.
 		static constexpr std::string_view unit_boot_population = "boot creature population";
 		static constexpr std::string_view unit_creature_save = "world save creatures";
+		static constexpr std::string_view unit_creature_map_save = "creature map save";
+		static constexpr std::string_view unit_creature_sleep_save = "creature sleep save";
 		static constexpr std::string_view unit_creature_respawn = "creature respawn";
 		static constexpr std::string_view spawned_creatures_table = "spawned_creatures";
 		static constexpr std::string_view unit_creature_reap = "creature reap";
@@ -185,7 +200,11 @@ namespace hb::server
 		static constexpr double regen_interval_cut_limit = 0.90; // hard ceiling on a passive-regen interval cut
 		static constexpr int aoi_radius_tiles = 20;        // entity streaming radius, Chebyshev tiles
 		static constexpr int object_aoi_radius_tiles = 30; // static-object streaming radius (client overhang margin)
-		static constexpr int npc_activation_radius_tiles = aoi_radius_tiles + 4; // npcs only think this near a player
+		// A creature wakes at 1.5x the view range (user, 2026-09-30), so it is already acting when it comes into view.
+		static constexpr int npc_activation_view_percent = 150;
+		static constexpr int percent_of_whole = 100;
+		static constexpr int npc_activation_radius_tiles =
+			aoi_radius_tiles * npc_activation_view_percent / percent_of_whole;
 		static constexpr double npc_decision_interval_seconds = 0.5;
 		static constexpr int npc_wander_goal_attempts = 8;      // tries to find a passable wander tile before idling
 		static constexpr int creature_spawn_tile_attempts = 12; // tries to place a fresh spawn before the anchor
@@ -403,6 +422,7 @@ namespace hb::server
 			// Pre-entry watchdog: a FIXED deadline from accept, never refreshed; only enter_request_received
 			// retires it.
 			double accepted_at_seconds = 0.0;
+			std::int64_t map_id = 0; // hb_world maps.id of map_name, set wherever map_name is
 			// Set the instant a world_enter_request lands (peeked before the deadline check, so a same-tick request
 			// counts); retires the deadline whether or not the enter succeeds. Never reset.
 			bool enter_request_received = false;
@@ -768,6 +788,8 @@ namespace hb::server
 		// mover's own object id so it never blocks itself.
 		[[nodiscard]] bool tile_occupied(const std::string& map_name, int x, int y,
 		                                 std::uint32_t exclude_id) const;
+		// The same by the map's integer id, as the creature tick asks it; the name form resolves to this.
+		[[nodiscard]] bool tile_occupied(std::int64_t map_id, int x, int y, std::uint32_t exclude_id) const;
 		// Reconciles one observer's interest in a subject (appeared/vanished); returns whether it was already
 		// visible, so the caller can add a moved message.
 		bool stream_to(client_session& observer, std::uint32_t subject_id, const std::string& subject_map,
@@ -846,7 +868,9 @@ namespace hb::server
 		[[nodiscard]] std::size_t save_all_players();
 		// The whole world save (players, then creatures), timed: one log line per save, a warning past the hitch
 		// threshold. `trigger` names why it ran ("periodic", "shutdown").
-		void save_world(std::string_view trigger);
+		void save_world(std::string_view trigger, bool with_creatures);
+		// One line: what the simulation step cost since the last one, and how many creatures it simulated.
+		void log_sim_report();
 		// Hands a character's unit to the worker and stamps the character's write serial, which the presence
 		// and preload barriers compare against (sect. 4.5). An empty unit is dropped.
 		void enqueue_player_unit(std::int64_t character_id, write_unit unit);
@@ -1143,17 +1167,73 @@ namespace hb::server
 		                                                            const creature_save_image& image);
 		// A freshly rolled instance's gamedata.spawned_creatures insert, keyed by its guid so a replay is safe;
 		// records the image as saved. The caller enqueues it (the boot bulk unit, or a respawn's own).
-		[[nodiscard]] static write_op take_creature_insert(npc& instance);
+		[[nodiscard]] static write_op take_creature_insert(npc& instance, double now);
 		// Rolls + persists + enlists one fresh instance for a spawn at a picked tile (the respawn body).
 		// Returns a pointer to the new live npc, or nullptr if none could be placed.
 		[[nodiscard]] npc* spawn_one(const creature_spawn_def& spawn, const hb::shared::game::map_data& map);
 		// Refills each spawn under its cap: a per-spawn timer counts down its jittered respawn delay, then one fresh
 		// instance is rolled and streamed.
 		void respawn_creatures(double now);
-		// Enqueues one unit overwriting the row of every live persisted creature whose position, facing or pools
-		// moved since it was last written (periodic save / shutdown): whole rows of one shape, which the writer
-		// sends as multi-row upserts. Returns the number of rows queued.
-		[[nodiscard]] std::size_t save_all_creatures();
+		// The shutdown save: one unit overwriting the row of every live persisted creature the save gate passes,
+		// whole rows of one shape, which the writer sends as multi-row upserts. Returns the number of rows queued.
+		[[nodiscard]] std::size_t save_all_creatures(double now);
+
+		// --- creature activity and the map save cycle (HB-0248, HB-0249) ---
+		// What one map's save step looked at and queued.
+		struct creature_save_step
+		{
+			std::size_t examined = 0; // creatures the step touched
+			std::size_t changed = 0;  // of those, the ones whose image differed from their row
+			std::size_t written = 0;  // rows queued
+		};
+		// One save cycle's totals, for its log line.
+		struct creature_save_cycle
+		{
+			std::size_t steps = 0;
+			std::size_t skipped = 0; // steps that found no creature awake since the last one
+			std::size_t examined = 0;
+			std::size_t changed = 0;
+			std::size_t written = 0;
+			std::size_t largest_unit = 0;
+			double worst_step_seconds = 0.0;
+			std::size_t woken = 0;
+			std::size_t slept = 0;
+			std::size_t sleep_saves = 0;
+		};
+		// The live creature with an id, or nullptr; how a save step reaches the creatures it was handed.
+		using npc_lookup = std::function<npc*(std::uint32_t)>;
+		// hb_world maps.id of a map by name, 0 when hb_world has no such map.
+		[[nodiscard]] std::int64_t map_id_of(std::string_view map_name) const;
+		// Enlists a rolled or resumed instance: the list, its id slot, its map's roster and its spawn's head count.
+		npc& add_npc(npc instance, double now);
+		// Drops a reaped instance from the list and every index.
+		void remove_npc(std::uint32_t object_id);
+		// Wakes a creature a player came near, or one that was struck, afflicted or hunted.
+		void wake_creature(npc& subject, double now);
+		// Wakes every sleeping creature inside the activation radius of a player who stepped or arrived.
+		void wake_creatures_near(const client_session& session, double now);
+		// Puts the tick's sleep candidates to sleep: each is saved once through the gate, then stops simulating.
+		void sleep_settled_creatures(double now);
+		// A summon goes where its owner goes: each one left on another map lands beside them.
+		void bring_summons(const client_session& owner, double now);
+		// Whether a live summon of this character stands on another map than its owner now does.
+		[[nodiscard]] static bool summon_left_behind(const npc& summon, std::int64_t owner_character_id,
+		                                             std::int64_t owner_map_id);
+		// Lands a summon at heel on (x, y) of its owner's map: rosters, tile and a clean follow state.
+		static void move_summon_to_owner(creature_activity& activity, npc& summon, std::int64_t map_id,
+		                                 const std::string& map_name, int x, int y, double now);
+		// Every creature the gate passes, as the shutdown save's one unit.
+		[[nodiscard]] static write_unit take_all_creature_saves(std::vector<npc>& population, double now, bool force);
+		// THE ONE SAVE GATE, for the sleep save, the map step and shutdown alike: the creature's row when its image
+		// differs from the one its row holds (or `force`), recorded as saved. nullopt for a corpse or a summon.
+		[[nodiscard]] static std::optional<write_op> take_creature_save(npc& instance, double now, bool force);
+		// One map's save step: looks only at the creatures awake since its last step (the whole roster when
+		// resave_all), queues the changed ones as the map's own unit, and keeps those still awake listed.
+		static creature_save_step save_map_creatures(creature_activity& activity, std::int64_t map_id,
+		                                              const npc_lookup& find, persistence_worker& persistence,
+		                                              double now, bool resave_all);
+		// The save cycle on the loop: at most one map's step per pass, and the cycle's line when it wraps.
+		void step_creature_saves(double now);
 		// Passive regen for every entered player: HP (living only), MP, and SP outside the post-run pause, each
 		// through regen_pool; a gain streams its bar and costs hunger.
 		void regen_players(double now);
@@ -1192,6 +1272,7 @@ namespace hb::server
 		[[nodiscard]] const client_session* find_session_by_character(std::int64_t character_id) const;
 		// The live creature with this object id (== its guid), or nullptr.
 		[[nodiscard]] npc* find_npc(std::uint32_t object_id);
+		[[nodiscard]] const npc* find_npc(std::uint32_t object_id) const;
 
 		// --- combat (melee core) ---
 
@@ -1705,6 +1786,13 @@ namespace hb::server
 		// The async preload (db_off_tick P4): a read sees only the writes queued before it, a foreign or failed read
 		// keeps nothing, and the reservation carries the whole character to the claim.
 		[[nodiscard]] static bool self_test_async_preload();
+		// HB-0248: wake, stay awake after the player leaves, settle, the grace, sleep; a status and a summon stay
+		// awake; a summon follows its owner's map.
+		[[nodiscard]] static bool self_test_creature_activity();
+		// HB-0249: the one save gate, the map cycle's order and skip, a step's cost, the writer's cap and shutdown.
+		[[nodiscard]] static bool self_test_creature_save_cycle();
+		// A live, persisted creature on a map tile, its row as a boot read leaves it; the two tests above build with it.
+		[[nodiscard]] static npc self_test_creature(std::uint32_t guid, std::int64_t map_id, int x, int y);
 #endif
 
 	private:
@@ -2182,6 +2270,13 @@ namespace hb::server
 		double m_phase_resolver_seconds = 0.0;
 		double m_phase_persistence_seconds = 0.0;
 
+		// --- the sim report: what the simulation step cost since the last report line ---
+		double m_sim_report_interval_seconds = default_sim_report_interval_seconds;
+		double m_last_sim_report_seconds = 0.0;
+		std::size_t m_report_sim_ticks = 0;
+		double m_report_sim_total_seconds = 0.0;
+		double m_report_sim_max_seconds = 0.0;
+
 		// --- creature respawn + rng bookkeeping ---
 		// Per-spawn respawn countdown: spawn_id -> earliest time its next instance may roll (absent = at limit).
 		std::unordered_map<int, double> m_spawn_respawn_time;
@@ -2193,6 +2288,18 @@ namespace hb::server
 		hb::shared::net::tcp_listener m_game_listener;
 		std::vector<client_session> m_clients;
 		std::vector<npc> m_npcs;
+		std::unordered_map<std::uint32_t, std::size_t> m_npc_slots; // object id -> index in m_npcs
+		// Who is awake, dead or summoned, each map's roster, and the save cycle; ids only.
+		creature_activity m_activity;
+		std::unordered_map<std::int64_t, const hb::shared::game::map_data*> m_map_data_by_id; // loaded maps
+		std::unordered_map<int, int> m_alive_per_spawn; // spawn id -> living instances (a corpse does not count)
+		int m_npc_activation_radius_tiles = npc_activation_radius_tiles;
+		creature_save_cycle m_save_cycle;
+		// Id snapshots the creature sweeps walk, so a kill or a wake mid-sweep never moves the list underfoot.
+		std::vector<std::uint32_t> m_tick_ids;
+		std::vector<std::uint32_t> m_status_ids;
+		std::vector<std::uint32_t> m_sleep_ids;
+		std::vector<std::uint32_t> m_reap_ids;
 
 		// --- ground items + ground fields (gamedata.ground_items; fields are in-memory only) ---
 		std::vector<ground_item> m_ground_items; // live items lying on the world's tiles (gamedata.ground_items)

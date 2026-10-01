@@ -1,7 +1,7 @@
 {
   "id": "HB-0131",
   "summary": "Test setup: town slimes kill a level 1 character; no safe route to the magic shop",
-  "status": "open",
+  "status": "wont_do",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "test",
   "created": "2026-09-29T00:00:00Z",
-  "updated": "2026-09-30T04:48:57Z",
+  "updated": "2026-10-01T03:10:27Z",
   "links": {
     "commits": [],
     "files": [],
@@ -19,5 +19,5 @@
       "HB-0103"
     ]
   },
-  "body": "From `cleanup_backlog.md` 5g (2026-09-29).\n\n- The town map's 120 aggressive slimes kill a level 1 warrior in ~50 s - matters for combat test setups.\n- The magic shop (Gandalf, `wzdtwr_1`) is 220+ tiles through slime-dense aresden, so a spell-learn test needs a\n  seeded teleport or a safe route.\n\n**Ask:** a test-kit option (a seeded position or teleport near the shop, or a sturdier throwaway character) so a\nspell-learn test can run. See the walk-to-tile command too.\n"
+  "body": "From `cleanup_backlog.md` 5g (2026-09-29).\n\n- The town map's 120 aggressive slimes kill a level 1 warrior in ~50 s - matters for combat test setups.\n- The magic shop (Gandalf, `wzdtwr_1`) is 220+ tiles through slime-dense aresden, so a spell-learn test needs a\n  seeded teleport or a safe route.\n\n**Ask:** a test-kit option (a seeded position or teleport near the shop, or a sturdier throwaway character) so a\nspell-learn test can run. See the walk-to-tile command too.\n\n## User 2026-09-30\n\n\"mostly a non issue because slimes are considered beginner creatures\". Closed as not to be done.\n"
 }

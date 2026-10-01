@@ -1,0 +1,25 @@
+{
+  "id": "HB-0250",
+  "summary": "Re-vendor Schemata rc.15 and adopt it (missing-migration refusal, bulk statement cache)",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [
+    "database",
+    "sql",
+    "performance"
+  ],
+  "author": "pm",
+  "created": "2026-10-01T04:07:29Z",
+  "updated": "2026-10-01T04:07:29Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0143",
+      "HB-0245"
+    ]
+  },
+  "body": "Schemata v0.1.0-rc.15 is tagged (commit c008a82, 2026-09-30). It carries every fix we asked for:\n\n- SCH-0011: `refuse_missing` / `missing_migrations` (unblocks HB-0143).\n- SCH-0013 + SCH-0014: a foreign-key index covered by a declared index is dropped, not renamed (the failed first boot of wave 5b-1).\n- SCH-0020 + SCH-0021: bulk statements cached by shape, `max_allowed_packet` read once a session, transaction join (unblocks HB-0245).\n- SCH-0025.\n\n## Steps\n\n1. PM: re-vendor rc.15 into `external/` per `external/readme.md` (libs and headers together, Debug and Release). Read \"Upgrading from rc.14\" in Schemata's CHANGELOG.md first.\n2. sql: adopt it.\n   - HB-0143: `list_migration_directory`, `MigrateOptions::refuse_missing` / `known_ids`, `MigrationRefusal::missing`, `missing_migrations`.\n   - HB-0245: turn the statement cache on and size `max_statements` (at most 16 partial-size shapes and half the cache per connection); revisit `bulk_rows_per_statement = 500` against the 4,096-parameter cut; lift the \"no single-row upsert\" restriction if measurement supports it.\n   - Check nothing relies on a bulk call committing an open transaction (it now joins under a savepoint).\n3. Expect on first boot: one full schema read per schema (rules number 4), and possibly a widening index drop on `hb_player`. Snapshot the three dev schemas first; fingerprints will move once.\n4. Measure against raw MySQL and against rc.14 (Debug and Release): the 100-row batched world save, boot population, 1,000 single-row upserts.\n\nQueued on dev-07-creature-activity behind the HB-0248/0249 server work, which holds the build slot.\n\n**Done when:** both configs build, the four verify scripts pass, the dev pair boots clean on rc.15, measurements are on this ticket, and HB-0143 and HB-0245 are closed.\n"
+}

@@ -21,6 +21,9 @@
     <ClCompile Include="combat_config.cpp">
       <Filter>helbreath</Filter>
     </ClCompile>
+    <ClCompile Include="creature_activity.cpp">
+      <Filter>helbreath</Filter>
+    </ClCompile>
     <ClCompile Include="creature_service.cpp">
       <Filter>helbreath</Filter>
     </ClCompile>
@@ -85,6 +88,9 @@
       <Filter>helbreath</Filter>
     </ClInclude>
     <ClInclude Include="combat_config.h">
+      <Filter>helbreath</Filter>
+    </ClInclude>
+    <ClInclude Include="creature_activity.h">
       <Filter>helbreath</Filter>
     </ClInclude>
     <ClInclude Include="creature_service.h">
