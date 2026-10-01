@@ -39,6 +39,24 @@ namespace hb::shared::password
 	inline constexpr int hex_nibble_mask = (1 << hex_digit_bits) - 1;
 	inline constexpr int decimal_radix = 10;
 
+	// A SHA-256 in progress: the running state words, the block being filled, and the message length so far.
+	struct sha256_state
+	{
+		std::array<std::uint32_t, sha256_state_words> h = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+		                                                   0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
+		std::array<std::uint8_t, sha256_block_bytes> block{};
+		std::size_t block_used = 0;
+		std::uint64_t total_bytes = 0;
+	};
+
+	// HMAC key schedule: the two pad states depend only on the key, so callers that
+	// HMAC repeatedly with one key (PBKDF2) absorb the pads once and clone the states
+	struct hmac_states
+	{
+		sha256_state inner;
+		sha256_state outer;
+	};
+
 	// SHA-256 of arbitrary bytes (building block; also used by the future cache hashing).
 	[[nodiscard]] sha256_digest sha256(std::span<const std::uint8_t> data);
 

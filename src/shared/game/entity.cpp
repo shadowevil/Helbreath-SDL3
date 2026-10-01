@@ -5,14 +5,6 @@
 
 namespace hb::shared::game
 {
-	namespace
-	{
-
-		// A slide should never cover much more than one tile (Chebyshev, from where the entity is drawn); past this it
-		// is a backlog or a warp and snaps. 2.0 also caps catch-up at twice the gait.
-		constexpr double slide_snap_distance_tiles = 2.0;
-
-	} // namespace
 
 	void entity::turn(int delta)
 	{
@@ -71,6 +63,10 @@ namespace hb::shared::game
 
 	void entity::begin_slide(double origin_x, double origin_y, double duration_seconds)
 	{
+		// A slide should never cover much more than one tile (Chebyshev, from where the entity is drawn); past this it
+		// is a backlog or a warp and snaps. 2.0 also caps catch-up at twice the gait.
+		constexpr double slide_snap_distance_tiles = 2.0;
+
 		const double gap_x = static_cast<double>(m_tile_x) - origin_x;
 		const double gap_y = static_cast<double>(m_tile_y) - origin_y;
 		const double distance = std::max(std::abs(gap_x), std::abs(gap_y));

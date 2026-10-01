@@ -86,31 +86,6 @@ namespace hb::server
 			return weights;
 		}
 
-		// THE KEYS parse_combat_config READS, one list per object. The pool formulas and the regen amount /
-		// interval maps are not here: they are stat-term maps, and read_terms already warns on those.
-		constexpr std::array<std::string_view, 17> combat_keys = {
-			"hand",      "attack_swing_ms", "dash_flat_bonus", "critical_flat_bonus",  "corpse_linger_seconds",
-			"max_hp",    "max_mp",          "max_sp",          "hunger_max",           "stamina",
-			"regen",     "stat_caps",       "pvp",             "criminal",             "spells",
-			"defense",   "str_damage_bonus_max"};
-		constexpr std::array<std::string_view, 2> hand_keys = {"base_damage", "crit_attack_range"};
-		constexpr std::array<std::string_view, 2> base_damage_keys = {"min", "max"};
-		constexpr std::array<std::string_view, 4> stamina_keys = {"run_cost_per_tile", "hunger_percent_per_stamina",
-		                                                          "regen_hunger_percent", "regen_pause_seconds"};
-		constexpr std::array<std::string_view, 3> regen_keys = {"hp", "mp", "sp"};
-		constexpr std::array<std::string_view, 8> regen_pool_keys = {
-			"interval_min_ms",  "interval_max_ms",  "amount_min", "amount_max",
-			"amount_bonus_max", "interval_cut_max", "amount",     "interval"};
-		constexpr std::array<std::string_view, 2> stat_caps_keys = {"per_stat", "total"};
-		constexpr std::array<std::string_view, 2> pvp_keys = {"traveler_immunity", "civilian_immunity"};
-		constexpr std::array<std::string_view, 3> criminal_keys = {"mutual_combat_window_seconds", "brand_per_kill",
-		                                                           "decay_on_death"};
-		constexpr std::array<std::string_view, 9> spells_keys = {
-			"summon_max_per_caster",        "summon_default_lifetime_ms", "summon_placement_radius_tiles",
-			"summon_follow_distance_tiles", "summon_leash_tiles",         "summon_retarget_delay_ms",
-			"summon_defends_summoner",      "resurrect_hp_fraction",      "resurrect_offer_ms"};
-		constexpr std::array<std::string_view, 2> defense_keys = {"k", "cap"};
-
 		// Appends `path` + key for each key of `parent[name]` (of `parent` itself when `name` is empty) that
 		// `known` does not list. A missing or non-object child adds nothing: the parser keeps its defaults.
 		void collect_unknown_keys(const nlohmann::json& parent, std::string_view name, std::string_view path,
@@ -143,6 +118,31 @@ namespace hb::server
 
 	std::vector<std::string> unknown_combat_keys(const nlohmann::json& combat)
 	{
+		// THE KEYS parse_combat_config READS, one list per object. The pool formulas and the regen amount /
+		// interval maps are not here: they are stat-term maps, and read_terms already warns on those.
+		static constexpr std::array<std::string_view, 17> combat_keys = {
+			"hand",      "attack_swing_ms", "dash_flat_bonus", "critical_flat_bonus",  "corpse_linger_seconds",
+			"max_hp",    "max_mp",          "max_sp",          "hunger_max",           "stamina",
+			"regen",     "stat_caps",       "pvp",             "criminal",             "spells",
+			"defense",   "str_damage_bonus_max"};
+		static constexpr std::array<std::string_view, 2> hand_keys = {"base_damage", "crit_attack_range"};
+		static constexpr std::array<std::string_view, 2> base_damage_keys = {"min", "max"};
+		static constexpr std::array<std::string_view, 4> stamina_keys = {"run_cost_per_tile", "hunger_percent_per_stamina",
+		                                                                 "regen_hunger_percent", "regen_pause_seconds"};
+		static constexpr std::array<std::string_view, 3> regen_keys = {"hp", "mp", "sp"};
+		static constexpr std::array<std::string_view, 8> regen_pool_keys = {
+			"interval_min_ms",  "interval_max_ms",  "amount_min", "amount_max",
+			"amount_bonus_max", "interval_cut_max", "amount",     "interval"};
+		static constexpr std::array<std::string_view, 2> stat_caps_keys = {"per_stat", "total"};
+		static constexpr std::array<std::string_view, 2> pvp_keys = {"traveler_immunity", "civilian_immunity"};
+		static constexpr std::array<std::string_view, 3> criminal_keys = {"mutual_combat_window_seconds", "brand_per_kill",
+		                                                                  "decay_on_death"};
+		static constexpr std::array<std::string_view, 9> spells_keys = {
+			"summon_max_per_caster",        "summon_default_lifetime_ms", "summon_placement_radius_tiles",
+			"summon_follow_distance_tiles", "summon_leash_tiles",         "summon_retarget_delay_ms",
+			"summon_defends_summoner",      "resurrect_hp_fraction",      "resurrect_offer_ms"};
+		static constexpr std::array<std::string_view, 2> defense_keys = {"k", "cap"};
+
 		std::vector<std::string> unknown;
 		if (!combat.is_object())
 		{

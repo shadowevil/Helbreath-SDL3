@@ -27,6 +27,7 @@
 namespace hb::shared::net
 {
 
+	// rebuild_all's loaders and projections: free functions over rows, which the self-tests drive directly.
 	namespace
 	{
 
@@ -315,30 +316,6 @@ namespace hb::shared::net
 			return data;
 		}
 
-		// the widest duration the u16 tooltip status fields carry; a longer one is clamped, never wrapped
-		inline constexpr std::int32_t tooltip_status_ms_max = 0xffff;
-
-		// WHAT ONE OUTCOME SET LETS A TOOLTIP QUOTE, kept apart from the loader so self_test_spell_tooltip_projection
-		// can drive it with synthetic records
-		struct spell_tooltip_numbers
-		{
-			// the spell's headline MAGNITUDE band AS AUTHORED (spells.md 4.74): unscaled, the bonus in its own field
-			hb::shared::game::magnitude_band magnitude;
-			std::int32_t status_ms = 0; // the first `apply_status` row's duration_ms
-			// that same apply_status row's magnitude when its status really ticks (rider_tick_band), else the zero band
-			hb::shared::game::magnitude_band status_tick;
-			// THE ONE HOP A FIELD SPELL NEEDS (legacy world 0093/0094; .claude/design/plans/ground_fields.md 7): its numbers,
-			// rider included, live on the payload set its place_field row names
-			std::int32_t field_duration_ms = 0; // the place_field row's own duration_ms = the field's LIFETIME
-			hb::shared::game::magnitude_band field_magnitude;   // the PAYLOAD set's headline band, applied EACH TICK
-			std::int32_t field_status_ms = 0;                   // the PAYLOAD set's rider duration
-			hb::shared::game::magnitude_band field_status_tick; // the PAYLOAD set's rider magnitude, under the same gate
-			int field_payload_set_id = 0; // the set every field_* number is copied from; 0 = this set places no field
-			bool has_magnitude = false;
-			bool has_status = false;
-			bool has_field = false;
-		};
-
 		// IS THIS AN OUTCOME KIND WHOSE MAGNITUDE A TOOLTIP MAY QUOTE? Four kinds share one band; place_field stays out,
 		// since a field's numbers are its payload's, per tick.
 		[[nodiscard]] constexpr bool quotable_magnitude(hb::shared::game::outcome_kind kind)
@@ -519,6 +496,9 @@ namespace hb::shared::net
 		// time (4.74), and area_*_tiles as the client's preview, never spell_outcomes.radius. Sorted by id.
 		[[nodiscard]] std::vector<spell_cache_row> load_spells(cache_catalog_reader& world)
 		{
+			// the widest duration the u16 tooltip status fields carry; a longer one is clamped, never wrapped
+			constexpr std::int32_t tooltip_status_ms_max = 0xffff;
+
 			// named columns, read by position (the schema is built from the model); each set holds views into `outcomes`,
 			// so this one read stays a row_set (all numbers, and the rows are sorted and walked twice)
 			const row_set outcomes = world.select("spell_outcomes", column_list(outcome_column::names), {});
@@ -612,8 +592,7 @@ namespace hb::shared::net
 		}
 
 		// ONE status_effects RECORD PROJECTED ONTO ITS CACHE ROW, kept apart so self_test_status_effect_projection can
-		// drive it; magic_protection_pct arrives looked up (legacy world 0078 moved it). Over either kind of row:
-		// the load reads live ones, the self-test builds a row_set.
+		// drive it. magic_protection_pct arrives looked up; the load reads live rows, the self-test a row_set.
 		template <class record_type>
 		[[nodiscard]] status_effect_cache_row project_status_effect_row(const record_type& record,
 		                                                                int magic_protection_pct)

@@ -11,20 +11,15 @@
 namespace hb::shared::game
 {
 
-	namespace
+	std::string map_repository::lowercase_extension(const std::filesystem::path& path)
 	{
-
-		std::string lowercase_extension(const std::filesystem::path& path)
+		std::string extension = path.extension().string();
+		for (char& character : extension)
 		{
-			std::string extension = path.extension().string();
-			for (char& character : extension)
-			{
-				character = static_cast<char>(std::tolower(static_cast<std::uint8_t>(character)));
-			}
-			return extension;
+			character = static_cast<char>(std::tolower(static_cast<std::uint8_t>(character)));
 		}
-
-	} // namespace
+		return extension;
+	}
 
 	void map_repository::scan(const std::filesystem::path& directory)
 	{

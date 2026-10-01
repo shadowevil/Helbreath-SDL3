@@ -61,6 +61,10 @@
 - A lone creature overwrite is a one-row upsert, the same statement a run uses, so a missing row is put back whether the save was alone or not; measured equal to the UPDATE it replaces (Release median about 0.2 ms a statement either way).
 - An overwrite with no shape is refused as invalid.
 - Sim report line reads "awake now (peak N since the last report)"; the peak is tracked per tick and reset at each report.
+- Standards sweep (HB-0243): the 39 file-scope constants in server and shared `.cpp` files moved to their users - 25 into the one function that uses each, 1 into its class, 9 into the owning header; no value or type changed (391 `constexpr` declarations compared before and after).
+- Ten types moved out of shared `.cpp` files into their headers; the pathfinding and map-file ones gained `path_` and `map_` prefixes.
+- `protocol.cpp`'s two anonymous namespaces are one, every remaining shared anonymous namespace carries a one-line reason, and the logger's five file-local helpers are private static members of `hb::log`.
+- `long` / `std::lround` replaced by `std::int64_t` / `std::llround` in the `world_enter_response` clamps; six comments cut to two lines.
 
 **Removed**
 - The per-tick `nearest_player` dormancy scan over every creature.
@@ -69,6 +73,7 @@
 - `faction_count`, `holiday_count` and `game::ms_per_second`, none of which had a reader (HB-0150, HB-0239).
 - `spell_service` no longer checks for columns the model declares: the "has no 'X' column" boot warnings, their fallback reads, `named_columns::has` and `persists_through_death_world_schema` (HB-0252).
 - `mysql_persistence_backend::execute_overwrite`.
+- The anonymous namespaces in `entity.cpp`, `connection.cpp` and `map_repository.cpp`.
 
 ### Client
 

@@ -1134,6 +1134,9 @@ namespace hb::shared::net
 	// a single resource's canonical bytes are length-prefixed by a u32; this bounds one blob well above any
 	// real content size (all localized text for a namespace is a few KB) while capping a malformed length.
 	inline constexpr std::size_t max_cache_blob_size = 1u << 20; // 1 MiB
+	// A cache blob's u16 ROW count caps it at this many rows (distinct from a string's u16 byte cap); clamped on
+	// both sides.
+	inline constexpr std::size_t max_cache_rows = 0xffff;
 
 	// Every *_cache_row below links into the world server: widening one is a packet-contract change - append at the
 	// row's end, or rewrite and redeploy both exes together (.claude/design/decisions/wire-protocol.md sect. 3).

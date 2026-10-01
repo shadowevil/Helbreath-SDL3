@@ -15,21 +15,9 @@
 
 namespace hb::shared::net
 {
+	// Helpers over Winsock's SOCKET, a type tcp_socket.h keeps out of every includer, so no class can declare them.
 	namespace
 	{
-
-		constexpr int listen_backlog = 16;
-
-		// Winsock 2.2, the version every supported Windows ships
-		constexpr int winsock_version_major = 2;
-		constexpr int winsock_version_minor = 2;
-
-		// A wake socket binds this port so the OS picks any free one: it only ever talks to itself.
-		constexpr u_short wake_any_free_port = 0;
-		// One byte is a whole wake; its value carries nothing.
-		constexpr char wake_byte = 1;
-		// drain() reads queued wakes into a scratch buffer this size, one datagram per read.
-		constexpr std::size_t wake_drain_buffer_size = 16;
 
 		SOCKET to_native(std::uintptr_t handle)
 		{
@@ -91,6 +79,10 @@ namespace hb::shared::net
 
 	bool tcp_socket::startup()
 	{
+		// Winsock 2.2, the version every supported Windows ships
+		constexpr int winsock_version_major = 2;
+		constexpr int winsock_version_minor = 2;
+
 		WSADATA data{};
 		const int status = WSAStartup(MAKEWORD(winsock_version_major, winsock_version_minor), &data);
 		if (status != 0)
@@ -386,6 +378,9 @@ namespace hb::shared::net
 
 	bool wake_signal::open()
 	{
+		// A wake socket binds this port so the OS picks any free one: it only ever talks to itself.
+		constexpr u_short wake_any_free_port = 0;
+
 		close();
 
 		const SOCKET native = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
@@ -419,6 +414,9 @@ namespace hb::shared::net
 
 	void wake_signal::signal()
 	{
+		// One byte is a whole wake; its value carries nothing.
+		static constexpr char wake_byte = 1;
+
 		if (!is_open())
 		{
 			return;
@@ -429,6 +427,9 @@ namespace hb::shared::net
 
 	void wake_signal::drain()
 	{
+		// drain() reads queued wakes into a scratch buffer this size, one datagram per read.
+		constexpr std::size_t wake_drain_buffer_size = 16;
+
 		if (!is_open())
 		{
 			return;
@@ -471,6 +472,8 @@ namespace hb::shared::net
 
 	bool tcp_listener::listen(std::uint16_t port, std::string_view bind_address)
 	{
+		constexpr int listen_backlog = 16;
+
 		close();
 
 		sockaddr_in address{};

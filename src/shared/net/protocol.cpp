@@ -9,14 +9,6 @@
 namespace hb::shared::net
 {
 
-	// A length-prefixed string carries its length in a u16, so it can hold at most this many bytes; a longer
-	// string is clamped to fit the prefix.
-	constexpr std::size_t max_length_prefixed_string = 0xffff;
-
-	// A cache blob's u16 ROW count caps it at this many rows (distinct from a string's u16 byte cap); clamped on
-	// both sides.
-	constexpr std::size_t max_cache_rows = 0xffff;
-
 	payload_writer::payload_writer(message_id id)
 	{
 		write_u16(static_cast<std::uint16_t>(id));
@@ -59,6 +51,10 @@ namespace hb::shared::net
 
 	void payload_writer::write_string(std::string_view text)
 	{
+		// A length-prefixed string carries its length in a u16, so it can hold at most this many bytes; a longer
+		// string is clamped to fit the prefix.
+		constexpr std::size_t max_length_prefixed_string = 0xffff;
+
 		const std::size_t length = std::min(text.size(), max_length_prefixed_string);
 		write_u16(static_cast<std::uint16_t>(length));
 		m_bytes.insert(m_bytes.end(), text.begin(), text.begin() + static_cast<std::ptrdiff_t>(length));
@@ -174,6 +170,7 @@ namespace hb::shared::net
 		return static_cast<message_id>(received.payload[0] | (received.payload[1] << units::bits_per_byte));
 	}
 
+	// The field readers and writers the serialize_/deserialize_ free functions share; no class owns them.
 	namespace
 	{
 
@@ -330,6 +327,31 @@ namespace hb::shared::net
 				sold.push_back(row);
 			}
 			return sold;
+		}
+
+		// ONE magnitude_band: three i32 inputs, the stat as u16, the floor as i32, and the rate as the u64 bit pattern
+		// of its double, so the client reads back the exact value the server rolls with
+		void write_magnitude_band(payload_writer& writer, const hb::shared::game::magnitude_band& band)
+		{
+			writer.write_i32(band.magnitude_min);
+			writer.write_i32(band.magnitude_max);
+			writer.write_i32(band.magnitude_bonus);
+			writer.write_u16(static_cast<std::uint16_t>(band.scale_stat));
+			writer.write_i32(band.scale_floor);
+			writer.write_u64(std::bit_cast<std::uint64_t>(band.scale_percent_per));
+		}
+
+		[[nodiscard]] hb::shared::game::magnitude_band read_magnitude_band(payload_reader& reader)
+		{
+			hb::shared::game::magnitude_band band;
+			band.magnitude_min = reader.read_i32();
+			band.magnitude_max = reader.read_i32();
+			band.magnitude_bonus = reader.read_i32();
+			// an unknown code is carried as-is: primary_stat_of answers 0 for it, which scales nothing
+			band.scale_stat = static_cast<hb::shared::game::stat_code>(reader.read_u16());
+			band.scale_floor = reader.read_i32();
+			band.scale_percent_per = std::bit_cast<double>(reader.read_u64());
+			return band;
 		}
 
 	} // namespace
@@ -1978,36 +2000,6 @@ namespace hb::shared::net
 		}
 		return data;
 	}
-
-	namespace
-	{
-
-		// ONE magnitude_band: three i32 inputs, the stat as u16, the floor as i32, and the rate as the u64 bit pattern
-		// of its double, so the client reads back the exact value the server rolls with
-		void write_magnitude_band(payload_writer& writer, const hb::shared::game::magnitude_band& band)
-		{
-			writer.write_i32(band.magnitude_min);
-			writer.write_i32(band.magnitude_max);
-			writer.write_i32(band.magnitude_bonus);
-			writer.write_u16(static_cast<std::uint16_t>(band.scale_stat));
-			writer.write_i32(band.scale_floor);
-			writer.write_u64(std::bit_cast<std::uint64_t>(band.scale_percent_per));
-		}
-
-		[[nodiscard]] hb::shared::game::magnitude_band read_magnitude_band(payload_reader& reader)
-		{
-			hb::shared::game::magnitude_band band;
-			band.magnitude_min = reader.read_i32();
-			band.magnitude_max = reader.read_i32();
-			band.magnitude_bonus = reader.read_i32();
-			// an unknown code is carried as-is: primary_stat_of answers 0 for it, which scales nothing
-			band.scale_stat = static_cast<hb::shared::game::stat_code>(reader.read_u16());
-			band.scale_floor = reader.read_i32();
-			band.scale_percent_per = std::bit_cast<double>(reader.read_u64());
-			return band;
-		}
-
-	} // namespace
 
 	std::vector<std::uint8_t> serialize_spells_blob(const std::vector<spell_cache_row>& rows)
 	{

@@ -1,10 +1,18 @@
 #pragma once
 
+#include "shared/util/units.h"
+
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <format>
+#include <span>
+#include <stdexcept>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace hb::shared::game
@@ -20,6 +28,11 @@ namespace hb::shared::game
 
 	// Section table entry width on disk: id(2) + flags(2) + offset(4) + stored(4) + raw(4).
 	inline constexpr std::size_t map_section_entry_size = 16;
+
+	// fixed header: magic, version u16, flags u16, name, width u16, height u16, content_hash u64, section_count u16
+	inline constexpr std::size_t map_header_fixed_size = sizeof(map_magic) + sizeof(std::uint16_t) + sizeof(std::uint16_t) +
+	                                                     map_internal_name_size + sizeof(std::uint16_t) + sizeof(std::uint16_t) +
+	                                                     sizeof(std::uint64_t) + sizeof(std::uint16_t);
 
 	// Section ids.
 	namespace map_section
@@ -123,6 +136,79 @@ namespace hb::shared::game
 		int width = 0;
 		int height = 0;
 		std::uint64_t content_hash = 0;
+	};
+
+	// Bounds-checked little-endian cursor over an immutable byte buffer. Every read is
+	// range-validated, so a truncated or corrupt file throws rather than reading OOB.
+	class map_byte_reader
+	{
+	public:
+		map_byte_reader(std::span<const std::uint8_t> data, std::string description)
+			: m_data(data), m_description(std::move(description))
+		{
+		}
+
+		void seek(std::size_t offset)
+		{
+			require(offset <= m_data.size(), "seek past end of file");
+			m_position = offset;
+		}
+
+		template <typename T>
+		[[nodiscard]] T read_le()
+		{
+			require(m_position + sizeof(T) <= m_data.size(), "read past end of file");
+			T value = 0;
+			for (std::size_t k = 0; k < sizeof(T); ++k)
+			{
+				value |= static_cast<T>(static_cast<T>(m_data[m_position + k]) << (k * units::bits_per_byte));
+			}
+			m_position += sizeof(T);
+			return value;
+		}
+
+		[[nodiscard]] std::span<const std::uint8_t> read_bytes(std::size_t count)
+		{
+			require(m_position + count <= m_data.size(), "read past end of file");
+			auto bytes = m_data.subspan(m_position, count);
+			m_position += count;
+			return bytes;
+		}
+
+		[[nodiscard]] std::string read_fixed_string(std::size_t count)
+		{
+			const auto bytes = read_bytes(count);
+			return std::string(bytes.begin(), std::find(bytes.begin(), bytes.end(), std::uint8_t{0}));
+		}
+
+		void require(bool condition, std::string_view what) const
+		{
+			if (!condition)
+			{
+				throw std::runtime_error(std::format("{}: {}", m_description, what));
+			}
+		}
+
+	private:
+		std::span<const std::uint8_t> m_data;
+		std::string m_description;
+		std::size_t m_position = 0;
+	};
+
+	struct map_section_entry
+	{
+		std::uint16_t id = 0;
+		std::uint16_t flags = 0;
+		std::uint32_t offset = 0;
+		std::uint32_t stored_size = 0;
+		std::uint32_t raw_size = 0;
+	};
+
+	// What the fixed header yields: its values plus how many section table entries follow.
+	struct parsed_map_header
+	{
+		map_header_info info;
+		std::uint16_t section_count = 0;
 	};
 
 	// Reads and validates only the fixed header. Throws std::runtime_error on bad magic,

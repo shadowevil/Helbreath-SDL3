@@ -15,74 +15,9 @@
 namespace hb::shared::game
 {
 
+	// load_map's file-local steps: this file implements free functions only.
 	namespace
 	{
-
-		// fixed header: magic, version u16, flags u16, name, width u16, height u16, content_hash u64, section_count u16
-		constexpr std::size_t header_fixed_size = sizeof(map_magic) + sizeof(std::uint16_t) + sizeof(std::uint16_t) +
-		                                          map_internal_name_size + sizeof(std::uint16_t) + sizeof(std::uint16_t) +
-		                                          sizeof(std::uint64_t) + sizeof(std::uint16_t);
-
-		// util/hash.h's FNV-1a 64 with the standard offset basis minus its last digit: the basis every .map header's
-		// content_hash was baked with, so it stays (HB-0201).
-		constexpr std::uint64_t map_hash_offset_basis = 1469598103934665603ull;
-
-		// Bounds-checked little-endian cursor over an immutable byte buffer. Every read is
-		// range-validated, so a truncated or corrupt file throws rather than reading OOB.
-		class byte_reader
-		{
-		public:
-			byte_reader(std::span<const std::uint8_t> data, std::string description)
-				: m_data(data), m_description(std::move(description))
-			{
-			}
-
-			void seek(std::size_t offset)
-			{
-				require(offset <= m_data.size(), "seek past end of file");
-				m_position = offset;
-			}
-
-			template <typename T>
-			[[nodiscard]] T read_le()
-			{
-				require(m_position + sizeof(T) <= m_data.size(), "read past end of file");
-				T value = 0;
-				for (std::size_t k = 0; k < sizeof(T); ++k)
-				{
-					value |= static_cast<T>(static_cast<T>(m_data[m_position + k]) << (k * units::bits_per_byte));
-				}
-				m_position += sizeof(T);
-				return value;
-			}
-
-			[[nodiscard]] std::span<const std::uint8_t> read_bytes(std::size_t count)
-			{
-				require(m_position + count <= m_data.size(), "read past end of file");
-				auto bytes = m_data.subspan(m_position, count);
-				m_position += count;
-				return bytes;
-			}
-
-			[[nodiscard]] std::string read_fixed_string(std::size_t count)
-			{
-				const auto bytes = read_bytes(count);
-				return std::string(bytes.begin(), std::find(bytes.begin(), bytes.end(), std::uint8_t{0}));
-			}
-
-			void require(bool condition, std::string_view what) const
-			{
-				if (!condition)
-				{
-					throw std::runtime_error(std::format("{}: {}", m_description, what));
-				}
-			}
-
-		private:
-			std::span<const std::uint8_t> m_data;
-			std::string m_description;
-			std::size_t m_position = 0;
-		};
 
 		std::vector<std::uint8_t> read_whole_file(const std::filesystem::path& path)
 		{
@@ -107,23 +42,8 @@ namespace hb::shared::game
 			return data;
 		}
 
-		struct section_entry
-		{
-			std::uint16_t id = 0;
-			std::uint16_t flags = 0;
-			std::uint32_t offset = 0;
-			std::uint32_t stored_size = 0;
-			std::uint32_t raw_size = 0;
-		};
-
-		// Validates the fixed header and returns the parsed values plus the section table.
-		struct parsed_header
-		{
-			map_header_info info;
-			std::uint16_t section_count = 0;
-		};
-
-		parsed_header parse_header(byte_reader& reader, const std::filesystem::path& path)
+		// Validates the fixed header and returns the parsed values plus the section count.
+		parsed_map_header parse_header(map_byte_reader& reader, const std::filesystem::path& path)
 		{
 			auto magic = reader.read_bytes(sizeof(map_magic));
 			if (std::memcmp(magic.data(), map_magic.data(), sizeof(map_magic)) != 0)
@@ -139,7 +59,7 @@ namespace hb::shared::game
 			}
 			static_cast<void>(reader.read_le<std::uint16_t>()); // flags (reserved)
 
-			parsed_header parsed;
+			parsed_map_header parsed;
 			parsed.info.internal_name = reader.read_fixed_string(map_internal_name_size);
 			parsed.info.width = reader.read_le<std::uint16_t>();
 			parsed.info.height = reader.read_le<std::uint16_t>();
@@ -170,6 +90,10 @@ namespace hb::shared::game
 	std::uint64_t compute_map_content_hash(const std::vector<std::uint16_t>& tile_id,
 	                                       const std::vector<std::uint8_t>& attributes)
 	{
+		// util/hash.h's FNV-1a 64 with the standard offset basis minus its last digit: the basis every .map header's
+		// content_hash was baked with, so it stays (HB-0201).
+		constexpr std::uint64_t map_hash_offset_basis = 1469598103934665603ull;
+
 		// tile ids as little-endian bytes, then the attribute plane chained on the running hash
 		std::vector<std::uint8_t> tile_bytes;
 		tile_bytes.reserve(tile_id.size() * sizeof(std::uint16_t));
@@ -185,21 +109,21 @@ namespace hb::shared::game
 	map_header_info read_map_header(const std::filesystem::path& path)
 	{
 		auto data = read_whole_file(path);
-		byte_reader reader(data, path.filename().string());
-		reader.require(data.size() >= header_fixed_size, "truncated header");
+		map_byte_reader reader(data, path.filename().string());
+		reader.require(data.size() >= map_header_fixed_size, "truncated header");
 		return parse_header(reader, path).info;
 	}
 
 	map_data load_map(const std::filesystem::path& path)
 	{
 		auto data = read_whole_file(path);
-		byte_reader reader(data, path.filename().string());
-		reader.require(data.size() >= header_fixed_size, "truncated header");
+		map_byte_reader reader(data, path.filename().string());
+		reader.require(data.size() >= map_header_fixed_size, "truncated header");
 
-		const parsed_header parsed = parse_header(reader, path);
+		const parsed_map_header parsed = parse_header(reader, path);
 
-		std::vector<section_entry> sections(parsed.section_count);
-		for (section_entry& entry : sections)
+		std::vector<map_section_entry> sections(parsed.section_count);
+		for (map_section_entry& entry : sections)
 		{
 			entry.id = reader.read_le<std::uint16_t>();
 			entry.flags = reader.read_le<std::uint16_t>();
@@ -218,7 +142,7 @@ namespace hb::shared::game
 		bool have_tile_id = false;
 		bool have_attributes = false;
 
-		for (const section_entry& entry : sections)
+		for (const map_section_entry& entry : sections)
 		{
 			reader.require(static_cast<std::size_t>(entry.offset) + entry.stored_size <= data.size(),
 			               "section extends past end of file");

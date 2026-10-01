@@ -8,12 +8,6 @@
 
 namespace hb::shared::net
 {
-	namespace
-	{
-
-		constexpr std::size_t receive_chunk_size = 4096;
-
-	} // namespace
 
 	connection::connection(tcp_socket socket)
 		: m_socket(std::move(socket))
@@ -73,6 +67,8 @@ namespace hb::shared::net
 
 	bool connection::pump_receive(std::vector<message>& out_messages)
 	{
+		constexpr std::size_t receive_chunk_size = 4096;
+
 		if (!m_socket.is_open())
 		{
 			return false;

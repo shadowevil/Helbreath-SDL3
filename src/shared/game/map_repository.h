@@ -42,6 +42,8 @@ namespace hb::shared::game
 			std::uint64_t content_hash = 0;
 		};
 
+		[[nodiscard]] static std::string lowercase_extension(const std::filesystem::path& path);
+
 		std::map<std::string, entry, std::less<>> m_by_name;
 	};
 

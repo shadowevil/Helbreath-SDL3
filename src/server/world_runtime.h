@@ -208,9 +208,8 @@ namespace hb::server
 		static constexpr int npc_activation_radius_tiles =
 			aoi_radius_tiles * npc_activation_view_percent / percent_of_whole;
 		static constexpr double npc_decision_interval_seconds = 0.5;
-		// ARRIVAL GRACE (HB-0151): how long a player who has just entered the world or changed map cannot be
-		// hunted or harmed, unless their own first input ends it sooner. About 5x the slowest measured map
-		// load (1.9 s, Debug, all-maps timing run 2026-09-30), so a slow machine is still covered.
+		// ARRIVAL GRACE (HB-0151): how long a just-arrived player cannot be hunted or harmed, unless their own
+		// first input ends it sooner. About 5x the slowest measured map load (1.9 s, Debug, 2026-09-30).
 		static constexpr double arrival_grace_seconds = 10.0;
 		static constexpr int npc_wander_goal_attempts = 8;      // tries to find a passable wander tile before idling
 		static constexpr int creature_spawn_tile_attempts = 12; // tries to place a fresh spawn before the anchor
@@ -753,8 +752,7 @@ namespace hb::server
 		// retires the deadline. Pure, so it is pinned without a socket.
 		[[nodiscard]] static bool pre_entry_timed_out(bool enter_request_received, double accepted_at_seconds,
 		                                              double now, double timeout_seconds);
-		// ARRIVAL GRACE (HB-0151): a client that is still loading its map cannot fight back, so until its first
-		// input (or the time limit) creatures neither acquire nor keep it, and no harm or affliction lands.
+		// ARRIVAL GRACE (HB-0151): until a loading client's first input or the deadline, nothing hunts or harms it.
 		// Whether a grace with this deadline still stands. A corpse has none; the deadline itself is outside.
 		[[nodiscard]] static bool arrival_grace_active(double grace_until, bool dead, double now);
 		// Whether this message is the player acting. The clock probe is the client's own, sent while loading,

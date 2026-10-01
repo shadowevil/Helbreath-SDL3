@@ -15,103 +15,10 @@
 
 namespace hb
 {
+	// The logger's state, private to this file so log.h spares every includer <mutex> and <fstream>.
 	namespace
 	{
 
-		// Debug builds log everything; release builds skip the debug level.
-#ifdef _DEBUG
-		constexpr log::level minimum_level = log::level::debug;
-#else
-		constexpr log::level minimum_level = log::level::info;
-#endif
-
-		constexpr std::string_view crash_log_file_name = "runtime_error.log";
-
-		// ANSI color per level, applied to the level tag on console output only.
-		constexpr std::string_view color_reset = "\x1b[0m";
-
-		std::string_view level_name(log::level entry_level)
-		{
-			switch (entry_level)
-			{
-			case log::level::debug:
-				return "DEBUG";
-			case log::level::info:
-				return "INFO";
-			case log::level::warning:
-				return "WARN";
-			case log::level::error:
-				return "ERROR";
-			default:
-				return "?";
-			}
-		}
-
-		std::string_view level_color(log::level entry_level)
-		{
-			switch (entry_level)
-			{
-			case log::level::debug:
-				return "\x1b[90m"; // gray
-			case log::level::info:
-				return "\x1b[32m"; // green
-			case log::level::warning:
-				return "\x1b[33m"; // yellow
-			case log::level::error:
-				return "\x1b[31m"; // red
-			default:
-				return "";
-			}
-		}
-
-		struct timestamps
-		{
-			std::string full;  // date + time, for the log file
-			std::string brief; // time only, for the console
-		};
-
-		timestamps current_timestamps()
-		{
-			const auto now = std::chrono::system_clock::now();
-			try
-			{
-				const auto local_now =
-					std::chrono::floor<std::chrono::milliseconds>(std::chrono::current_zone()->to_local(now));
-				return {std::format("{:%Y-%m-%d %H:%M:%S}", local_now), std::format("{:%H:%M:%S}", local_now)};
-			}
-			catch (const std::exception&)
-			{
-				// Time-zone database unavailable - fall back to UTC rather than failing to log.
-				const auto utc_now = std::chrono::floor<std::chrono::milliseconds>(now);
-				return {std::format("{:%Y-%m-%d %H:%M:%S}Z", utc_now), std::format("{:%H:%M:%S}Z", utc_now)};
-			}
-		}
-
-		// Enables ANSI escape processing on the attached console. Fails (returns false) when
-		// output is redirected or the console is too old - we then emit plain uncolored text.
-		bool enable_console_colors()
-		{
-#ifdef _WIN32
-			bool any_enabled = false;
-			for (const DWORD stream : {STD_OUTPUT_HANDLE, STD_ERROR_HANDLE})
-			{
-				const HANDLE handle = GetStdHandle(stream);
-				DWORD mode = 0;
-				if (handle != INVALID_HANDLE_VALUE && GetConsoleMode(handle, &mode))
-				{
-					if (SetConsoleMode(handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING))
-					{
-						any_enabled = true;
-					}
-				}
-			}
-			return any_enabled;
-#else
-			return true;
-#endif
-		}
-
-		// State lives here rather than as class members so log.h stays free of heavy includes.
 		struct logger_state
 		{
 			std::mutex mutex;
@@ -133,29 +40,104 @@ namespace hb
 			return state;
 		}
 
-		[[noreturn]] void terminate_handler()
+	} // namespace
+
+	std::string_view log::level_name(level entry_level)
+	{
+		switch (entry_level)
 		{
-			std::string what = "std::terminate called without an active exception";
-			if (const auto current = std::current_exception())
+		case level::debug:
+			return "DEBUG";
+		case level::info:
+			return "INFO";
+		case level::warning:
+			return "WARN";
+		case level::error:
+			return "ERROR";
+		default:
+			return "?";
+		}
+	}
+
+	std::string_view log::level_color(level entry_level)
+	{
+		switch (entry_level)
+		{
+		case level::debug:
+			return "\x1b[90m"; // gray
+		case level::info:
+			return "\x1b[32m"; // green
+		case level::warning:
+			return "\x1b[33m"; // yellow
+		case level::error:
+			return "\x1b[31m"; // red
+		default:
+			return "";
+		}
+	}
+
+	log::timestamps log::current_timestamps()
+	{
+		const auto now = std::chrono::system_clock::now();
+		try
+		{
+			const auto local_now =
+				std::chrono::floor<std::chrono::milliseconds>(std::chrono::current_zone()->to_local(now));
+			return {std::format("{:%Y-%m-%d %H:%M:%S}", local_now), std::format("{:%H:%M:%S}", local_now)};
+		}
+		catch (const std::exception&)
+		{
+			// Time-zone database unavailable - fall back to UTC rather than failing to log.
+			const auto utc_now = std::chrono::floor<std::chrono::milliseconds>(now);
+			return {std::format("{:%Y-%m-%d %H:%M:%S}Z", utc_now), std::format("{:%H:%M:%S}Z", utc_now)};
+		}
+	}
+
+	// Enables ANSI escape processing on the attached console. Fails (returns false) when
+	// output is redirected or the console is too old - we then emit plain uncolored text.
+	bool log::enable_console_colors()
+	{
+#ifdef _WIN32
+		bool any_enabled = false;
+		for (const DWORD stream : {STD_OUTPUT_HANDLE, STD_ERROR_HANDLE})
+		{
+			const HANDLE handle = GetStdHandle(stream);
+			DWORD mode = 0;
+			if (handle != INVALID_HANDLE_VALUE && GetConsoleMode(handle, &mode))
 			{
-				try
+				if (SetConsoleMode(handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING))
 				{
-					std::rethrow_exception(current);
-				}
-				catch (const std::exception& error)
-				{
-					what = error.what();
-				}
-				catch (...)
-				{
-					what = "unhandled exception of unknown type";
+					any_enabled = true;
 				}
 			}
-			log::report_crash(what);
-			std::abort();
 		}
+		return any_enabled;
+#else
+		return true;
+#endif
+	}
 
-	} // namespace
+	void log::terminate_handler()
+	{
+		std::string what = "std::terminate called without an active exception";
+		if (const auto current = std::current_exception())
+		{
+			try
+			{
+				std::rethrow_exception(current);
+			}
+			catch (const std::exception& error)
+			{
+				what = error.what();
+			}
+			catch (...)
+			{
+				what = "unhandled exception of unknown type";
+			}
+		}
+		report_crash(what);
+		std::abort();
+	}
 
 	log& log::get()
 	{
@@ -178,6 +160,15 @@ namespace hb
 
 	void log::write(level entry_level, std::string_view message)
 	{
+		// Debug builds log everything; release builds skip the debug level.
+#ifdef _DEBUG
+		constexpr level minimum_level = level::debug;
+#else
+		constexpr level minimum_level = level::info;
+#endif
+		// ANSI color per level, applied to the level tag on console output only.
+		constexpr std::string_view color_reset = "\x1b[0m";
+
 		if (entry_level < minimum_level)
 		{
 			return;
@@ -241,6 +232,8 @@ namespace hb
 
 	void log::report_crash(std::string_view what)
 	{
+		constexpr std::string_view crash_log_file_name = "runtime_error.log";
+
 		write(level::error, std::format("FATAL: {}", what));
 
 		logger_state& state = get_state();

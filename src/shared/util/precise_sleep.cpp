@@ -15,13 +15,9 @@
 
 namespace hb::shared::util
 {
+	// Win32 timer wrappers, private to this file so precise_sleep.h carries no <windows.h>.
 	namespace
 	{
-
-		constexpr std::int64_t hundred_ns_per_second = 10'000'000LL;
-
-		// the fallback timer resolution: timeBeginPeriod's 1 ms floor
-		constexpr UINT timer_resolution_ms = 1;
 
 		// One waitable timer per thread that calls precise_sleep_until, so the hot poll/tick loops
 		// (2-50 ms cadence) reuse a single kernel handle instead of creating and destroying one every call.
@@ -112,6 +108,9 @@ namespace hb::shared::util
 			timer_resolution_guard& operator=(const timer_resolution_guard&) = delete;
 
 		private:
+			// the fallback timer resolution: timeBeginPeriod's 1 ms floor
+			static constexpr UINT timer_resolution_ms = 1;
+
 			bool m_active = false;
 		};
 
@@ -119,6 +118,8 @@ namespace hb::shared::util
 
 	void precise_sleep_until(std::chrono::steady_clock::time_point deadline)
 	{
+		constexpr std::int64_t hundred_ns_per_second = 10'000'000LL;
+
 		thread_local thread_timer timer;
 
 		const auto now = std::chrono::steady_clock::now();

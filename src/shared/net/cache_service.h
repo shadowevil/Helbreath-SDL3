@@ -1,6 +1,7 @@
 #pragma once
 
 #include "shared/db/database.h"
+#include "shared/game/spell_magnitude.h"
 #include "shared/net/protocol.h"
 #include "shared/util/claude_testing.h"
 
@@ -48,6 +49,27 @@ namespace hb::shared::net
 		hb::shared::db::database& m_world;
 		bool m_failed = false;
 		std::size_t m_statements = 0;
+	};
+
+	// WHAT ONE OUTCOME SET LETS A TOOLTIP QUOTE, kept apart from the loader so self_test_spell_tooltip_projection
+	// can drive it with synthetic records
+	struct spell_tooltip_numbers
+	{
+		// the spell's headline MAGNITUDE band AS AUTHORED (spells.md 4.74): unscaled, the bonus in its own field
+		hb::shared::game::magnitude_band magnitude;
+		std::int32_t status_ms = 0; // the first `apply_status` row's duration_ms
+		// that same apply_status row's magnitude when its status really ticks (rider_tick_band), else the zero band
+		hb::shared::game::magnitude_band status_tick;
+		// THE ONE HOP A FIELD SPELL NEEDS (legacy world 0093/0094; .claude/design/plans/ground_fields.md 7): its numbers,
+		// rider included, live on the payload set its place_field row names
+		std::int32_t field_duration_ms = 0; // the place_field row's own duration_ms = the field's LIFETIME
+		hb::shared::game::magnitude_band field_magnitude;   // the PAYLOAD set's headline band, applied EACH TICK
+		std::int32_t field_status_ms = 0;                   // the PAYLOAD set's rider duration
+		hb::shared::game::magnitude_band field_status_tick; // the PAYLOAD set's rider magnitude, under the same gate
+		int field_payload_set_id = 0; // the set every field_* number is copied from; 0 = this set places no field
+		bool has_magnitude = false;
+		bool has_status = false;
+		bool has_field = false;
 	};
 
 	// Server-side authority for the client cache (.claude/design/plans/partial/cache-system.md): owned resources

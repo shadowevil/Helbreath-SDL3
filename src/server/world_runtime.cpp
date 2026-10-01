@@ -900,10 +900,11 @@ namespace hb::server
 		response.hand_damage_min = static_cast<std::uint16_t>(std::max(0, m_combat.hand_damage_min));
 		response.hand_damage_max = static_cast<std::uint16_t>(std::max(0, m_combat.hand_damage_max));
 		response.str_damage_bonus_per_mille = static_cast<std::uint16_t>(
-			std::clamp(std::lround(m_combat.str_damage_bonus_max * str_bonus_wire_scale), 0L, long{wire_u16_max}));
+			std::clamp<std::int64_t>(std::llround(m_combat.str_damage_bonus_max * str_bonus_wire_scale), 0, wire_u16_max));
 		response.defense_k = static_cast<std::uint16_t>(std::clamp(m_combat.defense_k, 0, wire_u16_max));
 		response.defense_cap_pct = static_cast<std::uint16_t>(
-			std::clamp(std::lround(m_combat.defense_cap * percent_full), 0L, static_cast<long>(percent_full)));
+			std::clamp<std::int64_t>(std::llround(m_combat.defense_cap * percent_full), 0,
+			                         static_cast<std::int64_t>(percent_full)));
 		response.faction = static_cast<std::uint8_t>(session.entity.get_faction());
 		response.engagement = static_cast<std::uint8_t>(session.entity.get_engagement());
 		response.criminal_count = session.entity.get_criminal_count();
@@ -2262,8 +2263,7 @@ namespace hb::server
 	void world_runtime::save_world(std::string_view trigger, bool with_creatures)
 	{
 		// Runs after service_clients in the loop, so the tick hitch warning never sees it: timed and reported here.
-		// Players and creatures are only queued now (db_off_tick P2 + P3); the worker's own lines say when they land.
-		// The periodic save is players only: creatures go map by map (step_creature_saves) and at shutdown.
+		// Rows are only queued for the worker; the periodic save is players only (creatures: step_creature_saves).
 		const double started = monotonic_seconds();
 		const std::size_t player_statements = save_all_players();
 		const double players_done = monotonic_seconds();
