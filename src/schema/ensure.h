@@ -1,13 +1,28 @@
 #pragma once
 
 #include "schema/schema.h"
+#include "schema/models/models.h"
 
+#include <chrono>
 #include <filesystem>
 #include <string>
 #include <string_view>
 
 namespace hb::shared::schema
 {
+
+	// Every schema's default collation (P4 brief): binary, as each model's table default.
+	inline constexpr std::string_view schema_collation = models::mysql_binary_collation;
+
+	// How long a migrate() waits for another process already migrating the same schema.
+	inline constexpr int migrate_lock_timeout_seconds = 30;
+
+	// The destructive opt-in's copy: <name>__pd_<UTC stamp>, lowercase for lower_case_table_names = 1.
+	inline constexpr std::string_view backup_infix = "__pd_";
+
+	// How often a waiting server looks again, and how often it says it is still waiting.
+	inline constexpr std::chrono::seconds poll_interval{1};
+	inline constexpr std::chrono::seconds progress_interval{10};
 
 	// What one look at a schema found, with the text a log line needs.
 	struct probe_result

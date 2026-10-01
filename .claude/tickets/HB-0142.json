@@ -1,7 +1,7 @@
 {
   "id": "HB-0142",
   "summary": "db_snapshot.ps1: check for orphan rows after a restore",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "project",
   "target_patch": "next",
@@ -9,9 +9,9 @@
     "tooling",
     "database"
   ],
-  "author": "sql",
+  "author": "pm",
   "created": "2026-09-29T00:00:00Z",
-  "updated": "2026-09-30T04:48:57Z",
+  "updated": "2026-10-01T00:11:11Z",
   "links": {
     "commits": [],
     "files": [
@@ -21,5 +21,5 @@
       "HB-0141"
     ]
   },
-  "body": "From `cleanup_backlog.md` 5l (sql P5 audit X6, 2026-09-29). A restore replays mysqldump's `SET FOREIGN_KEY_CHECKS=0`,\nso a restored set can hold rows no key checked (a player dump restored over a world that lost an item). Add an\norphan check after a restore.\n\n### Current code\nNo orphan or foreign-key check; `Restore-Snapshot` ends at line 145. `db_migrate_verify.ps1` already has the\ncross-schema key checks X1-X13 that such a check could reuse.\n"
+  "body": "From `cleanup_backlog.md` 5l (sql P5 audit X6, 2026-09-29). A restore replays mysqldump's `SET FOREIGN_KEY_CHECKS=0`,\nso a restored set can hold rows no key checked (a player dump restored over a world that lost an item). Add an\norphan check after a restore.\n\n### Current code\nNo orphan or foreign-key check; `Restore-Snapshot` ends at line 145. `db_migrate_verify.ps1` already has the\ncross-schema key checks X1-X13 that such a check could reuse.\n\n## Wave 5a result (2026-09-30 19:10, HB-0241)\n\nPM Release + Debug builds clean; dev pair restarted 19:06 with all three fingerprints unchanged; `world_boot_verify`, `db_migrate_verify`, `handoff_verify`, `world_self_test_verify` and `db_schemas.ps1 -SelfTest` PASS; test agent smoke with pool01 passed (login on 12100, world entry, walk, Heal, a shop purchase audited and persisted, logout save read back, no ERROR in any log).\n"
 }

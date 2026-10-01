@@ -74,7 +74,7 @@ Messages are a working channel, never a record: anything that must survive the t
 - **No key column is ever NULL** (user rule, 2026-09-16). Every primary-key column and every column of
   a unique key (`.unique()`, `unique_index`) is stated NOT NULL - a MySQL UNIQUE index admits any number
   of NULLs, so the constraint is always stated, never assumed. Schemata's `validate()` refuses a
-  nullable primary-key column; `table_builder` refuses a nullable unique-key column.
+  nullable primary-key column; Schemata's `validate` refuses a nullable unique-key column (`models::model_rules`).
 - **NULL means unset; 0 is only ever a real state** (user rule, 2026-09-16). A value that is
   genuinely absent is NULL, never `0` or `''` standing in for it; a `0` that names an actual state
   (`items.effect_id = 0`, "no effect") stays, and the table it would otherwise point at starts its

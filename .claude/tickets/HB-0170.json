@@ -1,7 +1,7 @@
 {
   "id": "HB-0170",
   "summary": "Character-select slot order rests on an unstated row order (no ORDER BY)",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
@@ -9,9 +9,9 @@
     "server",
     "database"
   ],
-  "author": "sql",
+  "author": "pm",
   "created": "2026-09-30T13:51:05Z",
-  "updated": "2026-09-30T13:51:05Z",
+  "updated": "2026-10-01T00:11:10Z",
   "links": {
     "commits": [],
     "files": [
@@ -19,5 +19,5 @@
     ],
     "tickets": []
   },
-  "body": "`account_service::characters_of` (src/loginserver/accounts.cpp) reads an account's characters with\n`select_rows(..., {{\"account_id\", id}}, character_slot_count)` and no ORDER BY, and the client draws slot i\nfrom row i. On MySQL the order is whatever InnoDB returns: today that is id ascending, because the plan uses\n`idx_characters_account`, whose entries carry the primary key after account_id - but nothing guarantees it,\nand with the LIMIT a different plan could also change WHICH four characters are returned.\n\nFound while rewriting `stage/server/db/dev/player_chat_faction_fixture.sql` for MySQL (P6), whose header\ndepends on the slot order being creation order. Suggested: an explicit `ORDER BY id` (if the facade's\nselect_rows cannot express an order, that is a layer extension for sql, and possibly a Schemata requirement).\n"
+  "body": "`account_service::characters_of` (src/loginserver/accounts.cpp) reads an account's characters with\n`select_rows(..., {{\"account_id\", id}}, character_slot_count)` and no ORDER BY, and the client draws slot i\nfrom row i. On MySQL the order is whatever InnoDB returns: today that is id ascending, because the plan uses\n`idx_characters_account`, whose entries carry the primary key after account_id - but nothing guarantees it,\nand with the LIMIT a different plan could also change WHICH four characters are returned.\n\nFound while rewriting `stage/server/db/dev/player_chat_faction_fixture.sql` for MySQL (P6), whose header\ndepends on the slot order being creation order. Suggested: an explicit `ORDER BY id` (if the facade's\nselect_rows cannot express an order, that is a layer extension for sql, and possibly a Schemata requirement).\n\n## Wave 5a result (2026-09-30 19:10, HB-0241)\n\nPM Release + Debug builds clean; dev pair restarted 19:06 with all three fingerprints unchanged; `world_boot_verify`, `db_migrate_verify`, `handoff_verify`, `world_self_test_verify` and `db_schemas.ps1 -SelfTest` PASS; test agent smoke with pool01 passed (login on 12100, world entry, walk, Heal, a shop purchase audited and persisted, logout save read back, no ERROR in any log).\n"
 }

@@ -809,14 +809,15 @@ namespace hb::server
 			item.pos_x = static_cast<std::int16_t>(item_row.pos_x);
 			item.pos_y = static_cast<std::int16_t>(item_row.pos_y);
 			item.pos_z = static_cast<std::uint8_t>(item_row.pos_z);
-			// A NULL durability takes the definition's max once and is written back; indestructible (max 0) stays 0/0.
+			// A NULL durability takes the definition's max once and is written back; an indestructible item (max 0,
+			// a stackable like gold) reads 0/0 and keeps its NULL, so a load never rewrites stored data.
 			const std::optional<std::int64_t>& stored_durability = item_row.current_durability;
 			int durability = def->max_durability;
 			if (stored_durability.has_value())
 			{
 				durability = static_cast<int>(*stored_durability);
 			}
-			else
+			else if (def->max_durability > 0)
 			{
 				fixups.ops.push_back(
 					item_row_update(item.guid, {{"current_durability", static_cast<std::int64_t>(durability)}}));
@@ -10709,12 +10710,11 @@ namespace hb::server
 		}
 
 		// Resume the persisted population (gamedata.spawned_creatures): unlike 1999 creatures survive a reboot,
-		// dead ones hold no live slot, and the guid allocator is bumped past every stored id.
+		// a corpse is reaped with its row, and the guid allocator is bumped past every stored id.
 		std::unordered_map<int, int> alive_per_spawn; // spawn_id -> count currently alive
 		std::size_t resumed = 0;
 		const hb::shared::db::row_set creature_rows = gamedata.select_rows("spawned_creatures", {}, {});
 		const hb::shared::db::column_index guid_at = creature_rows.column("guid");
-		const hb::shared::db::column_index dead_at = creature_rows.column("dead");
 		const hb::shared::db::column_index spawn_id_at = creature_rows.column("spawn_id");
 		const hb::shared::db::column_index creature_id_at = creature_rows.column("creature_id");
 		const hb::shared::db::column_index max_hp_at = creature_rows.column("max_hp");
@@ -10731,10 +10731,6 @@ namespace hb::server
 			if (guid >= m_next_creature_guid)
 			{
 				m_next_creature_guid = guid + 1;
-			}
-			if (as_int64(row.cell(dead_at)) != 0)
-			{
-				continue;
 			}
 			const int spawn_id = static_cast<int>(as_int64(row.cell(spawn_id_at)));
 			const int creature_id = static_cast<int>(as_int64(row.cell(creature_id_at)));

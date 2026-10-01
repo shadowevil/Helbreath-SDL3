@@ -110,8 +110,8 @@ Edit the **model**. Nothing else is versioned. A change is one of:
   - is per server, for the schemas that server owns: `worldserver --allow-destructive-schema` for
     `hb_world` and `hb_gamedata`, `loginserver --allow-destructive-schema` for `hb_player`;
   - logs every destructive operation it is about to apply, then copies the schema, rows and all, to
-    `<schema>__pd_<UTC yyyymmdd>t<hhmmss>z` and logs its name (`CREATE TABLE ... LIKE` plus
-    `INSERT ... SELECT`, so the copy keeps the old shape and carries no foreign keys). The copy is the
+    `<schema>__pd_<UTC yyyymmdd>t<hhmmss>z` and logs its name (Schemata's `copy_schema` through `DiffOptions::backup_schema`, taken inside the ensure lock from one
+    consistent snapshot, so the copy keeps the old shape and carries no foreign keys). The copy is the
     only way back; the server never deletes it;
   - is a per-launch opt-in for the moment a model change needs one, never a setting to leave on.
 

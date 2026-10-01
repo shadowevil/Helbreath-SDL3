@@ -1,5 +1,4 @@
 #include "schema/models/models.h"
-#include "shared/net/protocol.h"
 
 // player - accounts, characters and their belongings: schema only, no seed, rebuilt by dropping it in development. Points
 // into world (ensured after it); gamedata points in here (.claude/design/plans/mysql_transition.md sect. 2.6).
@@ -10,11 +9,6 @@ namespace hb::shared::schema::models
 	// Each model file has its own build(); the anonymous namespace keeps the three apart.
 	namespace
 	{
-
-		// Sized by their wire fields (C2a); the login server refuses anything longer.
-		constexpr int account_name_max_length = static_cast<int>(hb::shared::net::account_name_size);
-		constexpr int account_email_max_length = static_cast<int>(hb::shared::net::account_email_size);
-		constexpr int character_name_max_length = static_cast<int>(hb::shared::net::character_name_size);
 
 		schemata::Model build()
 		{

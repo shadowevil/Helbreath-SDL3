@@ -5,7 +5,8 @@
 #   $connection = Get-HbDbConnection                      # bin\server\worldserver.json "database" block
 #   $names = New-VerifySchemaNames -Script boot           # .world / .player / .gamedata, <= 43 chars
 #   Remove-StaleVerifySchemas -OlderThanHours 24 -Connection $connection
-#   Invoke-HbMysql -Query 'SELECT 1' -Schema $names.world -Connection $connection
+#   Invoke-HbMysql -Query 'SELECT 1' -Schema $names.world -Connection $connection    # READ-ONLY by default
+#   Invoke-HbMysql -AllowWrite -Query 'INSERT ...' -Schema $names.world -Connection $connection
 #   Remove-VerifySchemas -Names $names.gamedata, $names.player, $names.world -Connection $connection
 #
 # or run it to prove itself (creates and drops a throwaway hb_verify_ set):
@@ -13,6 +14,11 @@
 #   powershell -File src\tools\scripts\db_schemas.ps1 -SelfTest [-Config <json>]
 #
 # RULES IT HOLDS:
+#   * Invoke-HbMysql is READ-ONLY unless the caller passes -AllowWrite: the session runs SET SESSION
+#     TRANSACTION READ ONLY (the server refuses a write with error 1792), and -Query text that changes a
+#     server setting or undoes read-only is refused before it is sent. Only an owner's writes (a fixture,
+#     a restore, a verify schema's setup and drop) pass -AllowWrite; an -InputFile script is not scanned,
+#     so it could undo read-only itself - the guard stops accidents, not intent;
 #   * a verify schema is hb_verify_<tag>_<UTC yyyymmdd>t<hhmmss>_{world,player,gamedata}, <tag> 1-8 of
 #     [a-z0-9], so at most 43 characters and ALL LOWER CASE (the server runs lower_case_table_names = 1,
 #     and the database facade's name guard admits only [a-z0-9_]);
@@ -50,6 +56,12 @@ $script:verify_stamp_format = "yyyyMMdd't'HHmmss"
 $script:verify_name_pattern = '^hb_verify_[a-z0-9]{1,8}_(\d{8}t\d{6})_(world|player|gamedata)(__pd_\d{8}t\d{6}z)?$'
 # Drop order: gamedata points at player and world, player at world (X1-X13).
 $script:verify_drop_order = @('_gamedata', '_player', '_world')
+# Invoke-HbMysql is read-only by default. The server refuses a write in a READ ONLY session with error
+# 1792; it does not refuse the statements below, so -Query text holding one is refused client-side:
+# a server setting (SET GLOBAL / PERSIST), a way out of read-only (READ WRITE, transaction_read_only),
+# and an admin statement at the start of a statement (FLUSH, KILL, RESET, ...).
+$script:read_only_error_pattern = 'ERROR 1792'
+$script:read_only_refused_pattern = '(?i)\bSET\s+(GLOBAL|PERSIST|PERSIST_ONLY|@@GLOBAL|@@PERSIST)\b|\bREAD\s+WRITE\b|\b(transaction|tx)_read_only\b|(^|;)\s*(FLUSH|KILL|RESET|SHUTDOWN|RESTART|INSTALL|UNINSTALL|PURGE|CLONE)\b'
 
 function Get-HbMysqlTool([string]$name) {
 	$path = Join-Path $script:hb_mysql_bin $name
@@ -225,18 +237,25 @@ function Invoke-HbMysqlProcess {
 
 function Invoke-HbMysql {
 	<# Run SQL through mysql.exe --default-character-set=utf8mb4 and return the output lines
-	(tab-separated, no header unless -WithHeader). An hb_verify_ -Schema, or -NoBinlog, runs
-	SET SESSION sql_log_bin = 0 first. -InputFile appends a script file after -Query. #>
+	(tab-separated, no header unless -WithHeader). READ-ONLY unless -AllowWrite: the session starts
+	SET SESSION TRANSACTION READ ONLY, so the server refuses any INSERT / UPDATE / DELETE / DDL (error
+	1792), and -Query text that changes a server setting or turns read-only off is refused here. An
+	hb_verify_ -Schema, or -NoBinlog, runs SET SESSION sql_log_bin = 0 first. -InputFile appends a
+	script file after -Query. #>
 	param(
 		[string]$Query,
 		[string]$Schema,
 		[string]$InputFile,
 		[hashtable]$Connection,
 		[switch]$NoBinlog,
-		[switch]$WithHeader
+		[switch]$WithHeader,
+		[switch]$AllowWrite
 	)
 	if (-not $Query -and -not $InputFile) {
 		throw 'Invoke-HbMysql needs -Query and/or -InputFile'
+	}
+	if (-not $AllowWrite -and $Query -match $script:read_only_refused_pattern) {
+		throw "Invoke-HbMysql is read-only: refusing '$($Matches[0])' - pass -AllowWrite if it is meant"
 	}
 	if ($null -eq $Connection) {
 		$Connection = Get-HbDbConnection
@@ -258,13 +277,24 @@ function Invoke-HbMysql {
 	if ($NoBinlog) {
 		$text = "SET SESSION sql_log_bin = 0;`n"
 	}
+	if (-not $AllowWrite) {
+		$text += "SET SESSION TRANSACTION READ ONLY;`n"
+	}
 	if ($Query) {
 		$text += $Query.TrimEnd() + "`n"
 		if (-not $text.TrimEnd().EndsWith(';')) {
 			$text = $text.TrimEnd() + ";`n"
 		}
 	}
-	$output = Invoke-HbMysqlProcess -Tool 'mysql.exe' -Arguments $arguments -Connection $Connection -InputText $text -InputFile $InputFile
+	try {
+		$output = Invoke-HbMysqlProcess -Tool 'mysql.exe' -Arguments $arguments -Connection $Connection -InputText $text -InputFile $InputFile
+	}
+	catch {
+		if (-not $AllowWrite -and $_.Exception.Message -match $script:read_only_error_pattern) {
+			throw "Invoke-HbMysql is read-only and this statement writes - pass -AllowWrite if it is meant. $($_.Exception.Message)"
+		}
+		throw
+	}
 	return @($output -split "`r?`n" | Where-Object { $_ -ne '' })
 }
 
@@ -287,7 +317,7 @@ function Remove-VerifySchemas {
 	}
 	$ordered += @($Names | Where-Object { $ordered -notcontains $_ } | Sort-Object)
 	foreach ($name in $ordered) {
-		Invoke-HbMysql -Query "DROP DATABASE IF EXISTS ``$name``" -NoBinlog -Connection $Connection | Out-Null
+		Invoke-HbMysql -Query "DROP DATABASE IF EXISTS ``$name``" -NoBinlog -AllowWrite -Connection $Connection | Out-Null
 		Write-Output "dropped $name"
 	}
 }
@@ -408,16 +438,54 @@ function Invoke-VerifySelfTest {
 	$created = @($names.world, $names.player, $names.gamedata, $old.world)
 	try {
 		foreach ($name in $created) {
-			Invoke-HbMysql -Query "CREATE DATABASE ``$name`` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin" -NoBinlog -Connection $connection | Out-Null
+			Invoke-HbMysql -Query "CREATE DATABASE ``$name`` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin" -NoBinlog -AllowWrite -Connection $connection | Out-Null
 		}
 		$listed = Get-VerifySchemas -Connection $connection
 		Check (@($created | Where-Object { $listed -contains $_ }).Count -eq 4) 'four throwaway schemas created'
 
-		Invoke-HbMysql -Schema $names.world -Connection $connection -Query "CREATE TABLE t (id BIGINT PRIMARY KEY, s VARCHAR(16)) COLLATE utf8mb4_0900_bin; INSERT INTO t VALUES (1, 'caf$([char]0xE9)')" | Out-Null
+		Invoke-HbMysql -Schema $names.world -Connection $connection -AllowWrite -Query "CREATE TABLE t (id BIGINT PRIMARY KEY, s VARCHAR(16)) COLLATE utf8mb4_0900_bin; INSERT INTO t VALUES (1, 'caf$([char]0xE9)')" | Out-Null
 		$row = Invoke-HbMysql -Schema $names.world -Connection $connection -Query 'SELECT id, s, HEX(s), @@SESSION.sql_log_bin FROM t'
 		# The row holds non-ASCII; only its hex and the binlog flag are printed (ASCII console).
 		$fields = "$row" -split "`t"
 		Check ($row -eq "1`tcaf$([char]0xE9)`t636166C3A9`t0") "utf8mb4 round trip and sql_log_bin = 0 in a verify session (hex $($fields[2]), sql_log_bin $($fields[3]))"
+
+		# The read-only default (HB-0130): a SELECT runs, every write is refused by the server with the
+		# hint, and a server-setting change is refused before it is sent. The probes are harmless if the
+		# guard were broken (a no-op SET GLOBAL, rows that are checked afterwards).
+		Check (@(Invoke-HbMysql -Schema $names.world -Connection $connection -Query 'SELECT COUNT(*) FROM t')[0] -eq '1') 'a SELECT runs read-only by default'
+		$writes = [ordered]@{
+			'INSERT'          = 'INSERT INTO t VALUES (2, ''x'')'
+			'UPDATE'          = 'UPDATE t SET s = ''x'''
+			'DELETE'          = 'DELETE FROM t'
+			'DDL'             = 'CREATE TABLE u (id INT)'
+			'DROP'            = 'DROP TABLE t'
+			'temporary table' = 'CREATE TEMPORARY TABLE tt (id INT)'
+		}
+		foreach ($kind in $writes.Keys) {
+			$hint = $null
+			try {
+				Invoke-HbMysql -Schema $names.world -Connection $connection -Query $writes[$kind] | Out-Null
+			}
+			catch {
+				$hint = $_.Exception.Message
+			}
+			Check (($null -ne $hint) -and $hint -match 'pass -AllowWrite' -and $hint -match 'ERROR 1792') "write '$kind' is refused by the read-only session, with the -AllowWrite hint"
+		}
+		foreach ($unsafe in @('SET GLOBAL net_read_timeout = @@GLOBAL.net_read_timeout', 'SET SESSION TRANSACTION READ WRITE', 'SET SESSION transaction_read_only = 0', 'SET @@GLOBAL.net_read_timeout = @@GLOBAL.net_read_timeout', 'SELECT 1; FLUSH TABLES')) {
+			$refused = $false
+			try {
+				Invoke-HbMysql -Connection $connection -Query $unsafe | Out-Null
+			}
+			catch {
+				$refused = $_.Exception.Message -match 'is read-only: refusing'
+			}
+			Check $refused "'$unsafe' is refused client-side"
+		}
+		$untouched = @(Invoke-HbMysql -Schema $names.world -Connection $connection -Query 'SELECT COUNT(*), MIN(id), MAX(id) FROM t')[0]
+		Check ($untouched -eq "1`t1`t1") 'no refused write changed a row'
+		Invoke-HbMysql -Schema $names.world -Connection $connection -AllowWrite -Query 'INSERT INTO t VALUES (2, ''ok'')' | Out-Null
+		Check (@(Invoke-HbMysql -Schema $names.world -Connection $connection -Query 'SELECT COUNT(*) FROM t')[0] -eq '2') '-AllowWrite lets the same INSERT through'
+		Invoke-HbMysql -Schema $names.world -Connection $connection -AllowWrite -Query 'DELETE FROM t WHERE id = 2' | Out-Null
 
 		Remove-StaleVerifySchemas -OlderThanHours 24 -Connection $connection | Out-Null
 		$listed = Get-VerifySchemas -Connection $connection

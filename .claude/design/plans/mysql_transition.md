@@ -1,6 +1,6 @@
 # SQLite -> MySQL 8.4 - plan
 
-**Status: IN FLIGHT (2026-09-29) - all six phases are built (P1 integer keys, P2 vendoring, P3 MySQL-ready models, P4 the switch, P5 the workarounds deleted, P6 SQLite discarded 2026-09-30; the P6 gate's `load_measure` was not run, user hold). Sect. 11 is what the built layer does and why.** Greenlit by the user 2026-09-28 ("lets start the transition
+**Status: IN FLIGHT (2026-09-29) - all six phases are built (P1 integer keys, P2 vendoring, P3 MySQL-ready models, P4 the switch, P5 the workarounds deleted, P6 SQLite discarded 2026-09-30; the P6 gate's `load_measure` was not run - user decision 2026-09-30, the branch ships without it: "We've already seen a lot of performance increases"; wave 5 (HB-0241) finishes the database backlog). Sect. 11 is what the built layer does and why.** Greenlit by the user 2026-09-28 ("lets start the transition
 into MySQL", then "Actually just plan it"). Branch: `dev-06-database-tooling`. Sort by the code, not by this
 line (`.claude/docs/documentation_standards.md` sect. 7).
 

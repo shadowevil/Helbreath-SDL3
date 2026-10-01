@@ -160,6 +160,7 @@ namespace hb::server::login
 	std::vector<hb::shared::net::character_summary> account_service::characters_of(std::int64_t account_id)
 	{
 		std::vector<hb::shared::net::character_summary> characters;
+		// select_rows orders by the table's primary key, so slot i is the account's i-th oldest character.
 		const hb::shared::db::row_set rows = m_player_db.select_rows(
 			"characters", {"id", "name", "sex", "skin", "hair_style", "hair_color", "underwear_color", "level"},
 			{{"account_id", account_id}}, static_cast<int>(hb::shared::net::character_slot_count));

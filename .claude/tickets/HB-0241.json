@@ -1,0 +1,22 @@
+{
+  "id": "HB-0241",
+  "summary": "Database wave 5: finish the branch's database backlog",
+  "status": "in_progress",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "database",
+    "sql",
+    "cleanup"
+  ],
+  "author": "pm",
+  "created": "2026-09-30T23:48:27Z",
+  "updated": "2026-09-30T23:48:27Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-09-30: \"lets finish the database work\". The branch's (dev-06-database-tooling) remaining database backlog, in batches:\n\n**5a (parallel):** sql agent (build slot) adopts the rc.14 Schemata features that need no model change - HB-0218 (migrations_from_directory), HB-0224 (retry policy), HB-0225 (backup inside ensure_schema), HB-0226 (ValidateOptions), HB-0228 (list_tables) - plus HB-0143, HB-0144 and HB-0198. Server agent (no build): HB-0135, HB-0146 and HB-0170. Tools agent (no build): HB-0130, HB-0141 and HB-0142.\n\n**5b:** the facade calls HB-0219..0222 (sql), then HB-0223 (server) uses them; the model-moving set HB-0169, HB-0229 and HB-0230 in ONE fingerprint move with a DEV boot; data fixes HB-0152 and HB-0190.\n\n**5c (user's call):** the MySQL plan's P6 gate, `load_measure`, is on the user's hold.\n\n**Done when:** every area builds, the verify scripts pass, a smoke test passes, and each ticket is closed or explicitly deferred.\n"
+}

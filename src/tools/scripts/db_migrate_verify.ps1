@@ -239,7 +239,7 @@ function New-ProbeInsert([string]$schema, [string]$table, [hashtable]$values) {
 function Assert-OrphanRefused([string]$schema, [string]$sql, [string]$case) {
 	try
 	{
-		Invoke-HbMysql -Connection $connection -Schema $schema -Query $sql | Out-Null
+		Invoke-HbMysql -Connection $connection -AllowWrite -Schema $schema -Query $sql | Out-Null
 	}
 	catch
 	{
@@ -526,7 +526,7 @@ try {
 	if ($null -eq $item -or $item -eq 'NULL') { Fail "$($names.world).items is empty - the seed did not land" }
 	$now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 
-	Invoke-HbMysql -Connection $connection -Schema $names.player -Query (New-ProbeInsert $names.player 'accounts' @{ name = "'$probeName'"; created_at = "$now" }) | Out-Null
+	Invoke-HbMysql -Connection $connection -AllowWrite -Schema $names.player -Query (New-ProbeInsert $names.player 'accounts' @{ name = "'$probeName'"; created_at = "$now" }) | Out-Null
 	$account = Invoke-VerifyScalar -Connection $connection -Schema $names.player -Query "SELECT id FROM accounts WHERE name = '$probeName'"
 
 	$refusal = Assert-OrphanRefused $names.player (New-ProbeInsert $names.player 'player_items' @{ account_id = "$account"; character_id = 'NULL'; item_id = "$missingItem" }) 'player -> world (X1)'
@@ -536,12 +536,12 @@ try {
 	$refusal = Assert-OrphanRefused $names.gamedata (New-ProbeInsert $names.gamedata 'sky_state' @{ map_id = "$missingMap" }) 'gamedata -> world (X13)'
 	Write-Output "      gamedata -> world refused: $refusal"
 
-	Invoke-HbMysql -Connection $connection -Schema $names.player -Query (New-ProbeInsert $names.player 'characters' @{ account_id = "$account"; name = "'$probeName'"; created_at = "$now" }) | Out-Null
+	Invoke-HbMysql -Connection $connection -AllowWrite -Schema $names.player -Query (New-ProbeInsert $names.player 'characters' @{ account_id = "$account"; name = "'$probeName'"; created_at = "$now" }) | Out-Null
 	$character = Invoke-VerifyScalar -Connection $connection -Schema $names.player -Query "SELECT id FROM characters WHERE name = '$probeName'"
-	Invoke-HbMysql -Connection $connection -Schema $names.gamedata -Query (New-ProbeInsert $names.gamedata 'buyback_history' @{ account_id = "$account"; character_id = "$character"; item_id = "$item"; sold_at = "$now" }) | Out-Null
+	Invoke-HbMysql -Connection $connection -AllowWrite -Schema $names.gamedata -Query (New-ProbeInsert $names.gamedata 'buyback_history' @{ account_id = "$account"; character_id = "$character"; item_id = "$item"; sold_at = "$now" }) | Out-Null
 	$held = Invoke-VerifyScalar -Connection $connection -Query "SELECT COUNT(*) FROM ``$($names.gamedata)``.``buyback_history`` WHERE character_id = $character"
 	if ([int]$held -ne 1) { Fail "the cascade probe's buy-back row was not written ($held row(s))" }
-	Invoke-HbMysql -Connection $connection -Schema $names.player -Query "DELETE FROM characters WHERE id = $character" | Out-Null
+	Invoke-HbMysql -Connection $connection -AllowWrite -Schema $names.player -Query "DELETE FROM characters WHERE id = $character" | Out-Null
 	$held = Invoke-VerifyScalar -Connection $connection -Query "SELECT COUNT(*) FROM ``$($names.gamedata)``.``buyback_history`` WHERE character_id = $character"
 	if ([int]$held -ne 0) { Fail "deleting character $character left $held buy-back row(s) in gamedata - X4 did not cascade" }
 	Write-Output "      delete character $character -> its buy-back row gone from gamedata (X4 CASCADE)"
@@ -552,7 +552,7 @@ try {
 	# A schema an OLDER model built: one column the current model does not have. The recorded model
 	# fingerprint is removed too, as a model change would leave it stale - otherwise the matching
 	# fingerprint lets the ensure skip reading the live schema, which is its documented fast path.
-	Invoke-HbMysql -Connection $connection -Schema $names.player -Query ("ALTER TABLE ``$driftTable`` ADD COLUMN ``$driftColumn`` BIGINT NULL; " +
+	Invoke-HbMysql -Connection $connection -AllowWrite -Schema $names.player -Query ("ALTER TABLE ``$driftTable`` ADD COLUMN ``$driftColumn`` BIGINT NULL; " +
 		"UPDATE ``$driftTable`` SET ``$driftColumn`` = 7; DELETE FROM __schemata_meta") | Out-Null
 	$historyBefore = @(Get-VerifyAppliedDataMigrations -Schema $names.player -Connection $connection) -join ','
 	$rowsBefore = [int](Invoke-VerifyScalar -Connection $connection -Schema $names.player -Query "SELECT COUNT(*) FROM ``$driftTable``")

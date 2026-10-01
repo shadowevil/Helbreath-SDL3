@@ -1,7 +1,7 @@
 {
   "id": "HB-0143",
   "summary": "No detector for a DELETED live migration",
-  "status": "open",
+  "status": "blocked",
   "severity": "medium",
   "owner_area": "sql",
   "target_patch": "next",
@@ -9,9 +9,9 @@
     "sql",
     "database"
   ],
-  "author": "sql",
+  "author": "pm",
   "created": "2026-09-08T00:00:00Z",
-  "updated": "2026-09-30T04:48:57Z",
+  "updated": "2026-10-01T00:04:15Z",
   "links": {
     "commits": [],
     "files": [
@@ -22,5 +22,5 @@
       "HB-0144"
     ]
   },
-  "body": "From `cleanup_backlog.md` 5c (2026-09-08 review). The runner detected an EDITED migration but not a DELETED one -\ndeleting a migration is the more destructive half of the append-only violation, and it is the half with no\ndetector.\n\n### Current code (the runner is now Schemata)\n- Schemata's refusal kinds (`external/schemata/include/schemata/core/error.h:170`) are changed, partial,\n  out_of_order, case_twin, duplicate and malformed - none for a deleted migration.\n- The frozen legacy SQLite chain IS protected: `db_migrate_verify.ps1:401-406` reports `DELETED` against\n  `db_legacy_chain.sha256`.\n- The \"user_version ahead of the newest file\" half is moot (no `PRAGMA user_version` on MySQL).\n\nPer the standing rule, a Schemata gap is a **requirement for Schemata**, not something to work around here.\n"
+  "body": "From `cleanup_backlog.md` 5c (2026-09-08 review). The runner detected an EDITED migration but not a DELETED one -\ndeleting a migration is the more destructive half of the append-only violation, and it is the half with no\ndetector.\n\n### Current code (the runner is now Schemata)\n- Schemata's refusal kinds (`external/schemata/include/schemata/core/error.h:170`) are changed, partial,\n  out_of_order, case_twin, duplicate and malformed - none for a deleted migration.\n- The frozen legacy SQLite chain IS protected: `db_migrate_verify.ps1:401-406` reports `DELETED` against\n  `db_legacy_chain.sha256`.\n- The \"user_version ahead of the newest file\" half is moot (no `PRAGMA user_version` on MySQL).\n\nPer the standing rule, a Schemata gap is a **requirement for Schemata**, not something to work around here.\n\n## Blocked on Schemata (2026-09-30)\n\nThe sql agent found this is an rc.14 gap, not something we can adopt: `migrate()` by design ignores recorded ids the supplied list leaves out, and `migrations_from_directory` does not report superseded or missing ids. Per the no-workarounds rule it is a Schemata requirement: filed on their board as **SCH-0011** (`C:\\Users\\ShadowEvil\\source\\entityframeworkcpp\\.claude\\tickets\\SCH-0011.json`). A preview was sent; the full requirement text follows from the wave 5a report. This ticket waits for the release that carries it.\n"
 }

@@ -21,15 +21,6 @@ namespace hb::shared::db
 	// schema_names_problem's helpers: a free function has no class to hold them.
 	namespace
 	{
-		// A verify name leaves room for its DEV destructive-opt-in copy: 64 - 5 - 16 = 43.
-		constexpr std::size_t verify_name_max_length = 43;
-
-		// The live schemas are named hb_<database_key> in every channel.
-		constexpr std::string_view live_prefix = "hb_";
-
-		// A DEV verify run's throwaway set: hb_verify_<tag>_<stamp>_<kind>.
-		constexpr std::string_view verify_prefix = "hb_verify_";
-
 		bool all_verify(const schema_names& names)
 		{
 			return names.world.starts_with(verify_prefix) && names.player.starts_with(verify_prefix) &&
@@ -106,12 +97,9 @@ namespace hb::shared::db
 			}
 			return failure_kind::connection_lost;
 		}
-		if (dynamic_cast<const schemata::lock_timeout*>(&thrown) != nullptr)
-		{
-			return failure_kind::retryable;
-		}
+		// A deadlock or a lock-wait timeout: schemata's own verdict, never an engine number of ours.
 		const auto* engine = dynamic_cast<const schemata::database_error*>(&thrown);
-		if (engine != nullptr && engine->native_code() == deadlock_error_code)
+		if (engine != nullptr && engine->retryable())
 		{
 			return failure_kind::retryable;
 		}

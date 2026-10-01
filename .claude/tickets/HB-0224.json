@@ -1,7 +1,7 @@
 {
   "id": "HB-0224",
   "summary": "Retry policy: use Schemata's deadlock type / retryable() instead of native code 1213 (R40)",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "sql",
   "target_patch": "next",
@@ -10,9 +10,9 @@
     "database",
     "cleanup"
   ],
-  "author": "sql",
+  "author": "pm",
   "created": "2026-09-30T21:32:51Z",
-  "updated": "2026-09-30T21:32:51Z",
+  "updated": "2026-10-01T00:11:10Z",
   "links": {
     "commits": [],
     "files": [
@@ -23,5 +23,5 @@
       "HB-0183"
     ]
   },
-  "body": "Delivered by Schemata and vendored with v0.1.0-rc.14 (HB-0183, 2026-09-30); not adopted in our code yet. Filed from the rc.14 vendoring as a follow-up: adopting it is a separate change, never done inside a re-vendor.\n\n**What:** the facade classifies a deadlock by engine number: `deadlock_error_code = 1213`\n(`src/shared/db/connection.h:176`) tested at `src/shared/db/connection.cpp:117` (as of 2026-09-30), beside a separate\n`lock_timeout` check. rc.13 raises `schemata::deadlock` (a `query_error`, so today's code still works) and adds\n`database_error::retryable()`, true for a deadlock and a lock-wait timeout.\n\n**Done when:** the two retryable checks are one `retryable()` (or a `catch`/`dynamic_cast` of `deadlock`), the named\nconstant goes, and a forced InnoDB deadlock in a scratch run is still retried.\n"
+  "body": "Delivered by Schemata and vendored with v0.1.0-rc.14 (HB-0183, 2026-09-30); not adopted in our code yet. Filed from the rc.14 vendoring as a follow-up: adopting it is a separate change, never done inside a re-vendor.\n\n**What:** the facade classifies a deadlock by engine number: `deadlock_error_code = 1213`\n(`src/shared/db/connection.h:176`) tested at `src/shared/db/connection.cpp:117` (as of 2026-09-30), beside a separate\n`lock_timeout` check. rc.13 raises `schemata::deadlock` (a `query_error`, so today's code still works) and adds\n`database_error::retryable()`, true for a deadlock and a lock-wait timeout.\n\n**Done when:** the two retryable checks are one `retryable()` (or a `catch`/`dynamic_cast` of `deadlock`), the named\nconstant goes, and a forced InnoDB deadlock in a scratch run is still retried.\n\n## Wave 5a result (2026-09-30 19:10, HB-0241)\n\nPM Release + Debug builds clean; dev pair restarted 19:06 with all three fingerprints unchanged; `world_boot_verify`, `db_migrate_verify`, `handoff_verify`, `world_self_test_verify` and `db_schemas.ps1 -SelfTest` PASS; test agent smoke with pool01 passed (login on 12100, world entry, walk, Heal, a shop purchase audited and persisted, logout save read back, no ERROR in any log).\n"
 }

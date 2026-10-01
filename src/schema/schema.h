@@ -4,8 +4,11 @@
 #include "shared/db/schemas.h"
 #include "shared/util/claude_testing.h"
 
+#include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace schemata
@@ -17,6 +20,34 @@ namespace schemata
 // The world server ensures world and gamedata, the login server player; each waits for the other.
 namespace hb::shared::schema
 {
+
+	// Who ensures the schema a side waits for, as the wait's log lines name it.
+	inline constexpr std::string_view login_server_owner = "the login server";
+	inline constexpr std::string_view world_server_owner = "the world server";
+
+#ifdef DEF_CLAUDE_TESTING
+	// self_test_failed_begin's own connections, as their log lines name them.
+	inline constexpr std::string_view guard_probe_name = "guard_self_test";
+	inline constexpr std::string_view deadlock_probe_name = "deadlock_self_test";
+	// How long the killed session may take to leave the server's process list, and how often to look.
+	inline constexpr std::chrono::milliseconds kill_settle_limit{2000};
+	inline constexpr std::chrono::milliseconds kill_settle_poll{50};
+	// What a statement refused under a guard that never began says first (connection.cpp).
+	inline constexpr std::string_view never_began_prefix = "the transaction never began";
+	// The deadlock probe cross-locks two rows of a seeded world table, rewriting a column to its own value.
+	inline constexpr std::string_view deadlock_table = "maps";
+	inline constexpr std::string_view deadlock_column = "internal_name";
+	inline constexpr int deadlock_rows = 2;
+	// Both probe threads hold their first row before either reaches for the other's.
+	inline constexpr std::ptrdiff_t deadlock_parties = 2;
+
+	// What one side of the deadlock probe saw: whether it held its first row, and how its second update ended.
+	struct deadlock_side
+	{
+		bool held = false;
+		hb::shared::db::failure_kind kind = hb::shared::db::failure_kind::none;
+	};
+#endif
 
 	enum class destructive_policy
 	{
@@ -72,7 +103,8 @@ namespace hb::shared::schema
 	[[nodiscard]] std::vector<std::string> mysql_model_problems();
 
 	// The facade's transaction guard against a live server: a failed begin must refuse its statements until the guard
-	// goes, a nested guard is refused. `shared` has world attached; reads the stamp table only.
+	// goes, a nested guard is refused, and an InnoDB deadlock victim is classified retryable. `shared` has world attached;
+	// reads the stamp table and cross-locks two seeded maps rows (rolled back, never changed).
 	[[nodiscard]] bool self_test_failed_begin(hb::shared::db::connection& shared);
 #endif
 

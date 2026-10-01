@@ -420,7 +420,7 @@ class live_services:
 			with open(copy, "w", encoding="utf-8", newline="") as handle:
 				handle.write(sql)
 			command = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
-			           "$ErrorActionPreference = 'Stop'; . '{}'; Invoke-HbMysql -Schema {} -InputFile '{}' | Out-Null"
+			           "$ErrorActionPreference = 'Stop'; . '{}'; Invoke-HbMysql -AllowWrite -Schema {} -InputFile '{}' | Out-Null"
 			           .format(db_schemas_script, player_db.player_schema, copy)]
 			result = subprocess.run(command, capture_output=True, text=True, timeout=kit_timeout_s)
 			if result.returncode != 0:

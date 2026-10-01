@@ -1,5 +1,4 @@
 #include "schema/models/models.h"
-#include "shared/game/map_file.h"
 
 // world - authored content, the one schema whose rows ship with it (seed: stage/server/db/world/data/); ensured first. A
 // map's or spell's id is never reassigned to other content: its key would silently re-point a saved character.
@@ -10,9 +9,6 @@ namespace hb::shared::schema::models
 	// Each model file has its own build(); the anonymous namespace keeps the three apart.
 	namespace
 	{
-
-		// A map's internal name is the .map file's fixed field less its NUL: 31 characters.
-		constexpr int map_internal_name_max_length = static_cast<int>(hb::shared::game::map_internal_name_size) - 1;
 
 		schemata::Model build()
 		{

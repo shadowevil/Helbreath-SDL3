@@ -223,8 +223,8 @@ schema alone.
 World content is data, not a script's output: it rides in the data migrations in
 `stage/server/db/world/data/`, and `extract_world_seed.py` writes a new one from a live `hb_world`
 (`stage/server/db/world/data/README.md`). The hand-run dev fixtures `stage/server/db/dev/*_fixture.sql` are MySQL (P6, 2026-09-30): each is its
-own transaction, run with `Invoke-HbMysql -Schema hb_player -InputFile <file>`, and its header says what
-it needs and what it refuses.
+own transaction, run with `Invoke-HbMysql -AllowWrite -Schema hb_player -InputFile <file>` (a fixture writes, so
+it needs `-AllowWrite`; see sect. 5), and its header says what it needs and what it refuses.
 
 For anything in the client, the agent bridge is the only route - see `agent_bridge_playbook.md`. It can
 log in, walk, fight, read state, drive a drag, click a control BY NAME (`hb_widgets` /
@@ -250,7 +250,12 @@ check before any write - a schema stamped for another channel, or with tables an
 DEV connects as `root` / `root` (user decision, tracked in the dev json); TEST and PROD read credentials
 only from `HB_DB_USER` / `HB_DB_PASSWORD` and refuse `root`.
 
-**Read with `Invoke-HbMysql`, and only SELECT.** Dot-source the helper and query:
+**Read with `Invoke-HbMysql`, and only SELECT.** It is READ-ONLY by default (HB-0130, 2026-09-30): the session
+runs `SET SESSION TRANSACTION READ ONLY`, so the server refuses any INSERT / UPDATE / DELETE / DDL with error 1792
+(the message says to pass `-AllowWrite`), and a `-Query` that changes a server setting (`SET GLOBAL`) or undoes
+read-only is refused before it is sent. Only an owner's write passes `-AllowWrite` (a fixture, a restore, a
+verify schema's setup and drop - the scripts already do). The guard stops accidents, not intent: an
+`-InputFile` script is not scanned. Dot-source the helper and query:
 
 ```powershell
 . C:\Users\ShadowEvil\source\Helbreath-SDL\Helbreath\src\tools\scripts\db_schemas.ps1
@@ -263,6 +268,14 @@ through the child process's environment, never a command line. Anyone but the ow
 read-only SELECTs. There is no file to copy; a query on the wrong schema is still possible, so always
 name `-Schema`. Snapshots before
 hand work are `src/tools/scripts/db_snapshot.ps1` (`mysqldump` into a `.claude/.backups` set).
+
+**`db_snapshot.ps1 restore` is for the local DEV server only** (HB-0141). The schema names are the same in every
+channel, so the guard reads the server and the `database_environment` stamp, not the name: a restore is refused,
+and `-Force` does not override it, when the host is not loopback, when the target's stamp or the dump's own stamp
+names a channel other than `DEV`, or when the target holds tables but no stamp (an `hb_verify_` scratch target is
+exempt from that last one). After a restore the foreign keys that start or end in the schema are checked for
+orphan rows (HB-0142; a dump replays `FOREIGN_KEY_CHECKS = 0`), and orphans fail the restore;
+`db_snapshot.ps1 orphans -Schema <schema>` runs the same read-only check on any schema.
 
 **What is in them.** `hb_world` holds the game's authored content (maps, creatures, items, spells, the
 dialogue tree, localization), carried by the data migrations in `stage/server/db/world/data/` - the

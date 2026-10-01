@@ -1,5 +1,8 @@
 #pragma once
 
+#include "shared/game/map_file.h"
+#include "shared/net/protocol.h"
+
 #include <schemata/core/identifier.h>
 #include <schemata/model/model.h>
 
@@ -30,6 +33,19 @@ namespace hb::shared::schema::models
 	// byte for byte unless its column asks for nocase (P4 brief, "Names and config").
 	inline constexpr std::string_view binary_collation = "bin";
 	inline constexpr std::string_view mysql_binary_collation = "utf8mb4_0900_bin";
+
+	// player: sized by their wire fields (C2a); the login server refuses anything longer.
+	inline constexpr int account_name_max_length = static_cast<int>(hb::shared::net::account_name_size);
+	inline constexpr int account_email_max_length = static_cast<int>(hb::shared::net::account_email_size);
+	inline constexpr int character_name_max_length = static_cast<int>(hb::shared::net::character_name_size);
+
+	// world: a map's internal name is the .map file's fixed field less its NUL: 31 characters.
+	inline constexpr int map_internal_name_max_length = static_cast<int>(hb::shared::game::map_internal_name_size) - 1;
+
+	// The design rules every model is held to at ensure and in the self-test, beyond what validate() always checks:
+	// no nullable unique-key column (standard 2). foreign_keys_indexed waits for HB-0169's two composite indexes; until
+	// then table_builder checks each key's leading column (standard 3).
+	inline constexpr schemata::ValidateOptions model_rules{.unique_columns_not_null = true, .foreign_keys_indexed = false};
 
 	// Builds one schemata::Table, a chainable line per column. NOT NULL unless null() follows; NULL means unset, never a
 	// 0 or '' sentinel. Binding standards: .claude/agents/sql.md.
@@ -204,7 +220,6 @@ namespace hb::shared::schema::models
 
 		[[nodiscard]] schemata::Table take()
 		{
-			check_unique_columns_not_nullable();
 			check_foreign_keys_indexed();
 			return std::move(m_table);
 		}
@@ -245,42 +260,6 @@ namespace hb::shared::schema::models
 		[[nodiscard]] schemata::Column& last()
 		{
 			return m_table.columns.back();
-		}
-
-		// The unique-key half of standard (2), checked once the table is complete so declaration order cannot dodge it;
-		// validate() already refuses a missing or nullable primary key.
-		void check_unique_columns_not_nullable() const
-		{
-			for (const schemata::Column& column : m_table.columns)
-			{
-				if (column.unique && column.nullable)
-				{
-					throw std::runtime_error(
-						"table '" + m_table.name + "' column '" + column.name +
-						"' is unique() and null(): a UNIQUE index lets any number of NULLs past it, "
-						"so a unique key column may never be nullable");
-				}
-			}
-
-			for (const schemata::Index& index : m_table.indexes)
-			{
-				if (!index.unique)
-				{
-					continue;
-				}
-
-				for (const std::string& column_name : index.columns)
-				{
-					const schemata::Column* column = m_table.find_column(column_name);
-					if (column != nullptr && column->nullable)
-					{
-						throw std::runtime_error(
-							"table '" + m_table.name + "' unique_index '" + index.name + "' names column '" +
-							column_name + "', which is null(): a UNIQUE index lets any number of NULLs past it, "
-							"so a unique key column may never be nullable");
-					}
-				}
-			}
 		}
 
 		// Standard (3): a foreign key's leading column must lead an index, unique key or the primary key, or a change to

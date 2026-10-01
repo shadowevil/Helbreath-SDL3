@@ -19,7 +19,6 @@
 #include <format>
 #include <memory>
 #include <optional>
-#include <stdexcept>
 #include <thread>
 #include <vector>
 
@@ -30,20 +29,6 @@ namespace hb::shared::schema
 	{
 		using hb::shared::db::quote_name;
 		using hb::shared::db::schema_kind;
-		using hb::shared::db::schema_name_max_length;
-
-		// Every schema's default collation (P4 brief): binary, as each model's table default.
-		constexpr std::string_view schema_collation = models::mysql_binary_collation;
-
-		// How long a migrate() waits for another process already migrating the same schema.
-		constexpr int migrate_lock_timeout_seconds = 30;
-
-		// The destructive opt-in's copy: <name>__pd_<UTC stamp>, lowercase for lower_case_table_names = 1.
-		constexpr std::string_view backup_infix = "__pd_";
-
-		// How often a waiting server looks again, and how often it says it is still waiting.
-		constexpr std::chrono::seconds poll_interval{1};
-		constexpr std::chrono::seconds progress_interval{10};
 
 		std::int64_t unix_now()
 		{
@@ -141,10 +126,10 @@ namespace hb::shared::schema
 			return statement->get_string(0);
 		}
 
-		// The tables a schema holds, schemata's own bookkeeping left out (read_schema). Throws on failure.
+		// The tables a schema holds, schemata's own bookkeeping left out: one catalog statement. Throws on failure.
 		std::size_t count_tables(schemata::driver::Connection& native, const std::string& schema)
 		{
-			return schemata::read_schema(native, schema).tables.size();
+			return schemata::list_tables(native, schema).size();
 		}
 
 		// Logs a refused migration list with what a person needs to act on it. The origin is the file.
@@ -195,38 +180,11 @@ namespace hb::shared::schema
 			}
 		}
 
-		// The DEV opt-in's copy of a schema before a destructive change: <name>__pd_<stamp>, every base table with its
-		// rows. Raw SQL on purpose: backup policy, not schema management (C2 Q5). Throws.
-		std::string copy_before_destructive(schemata::driver::Connection& native, const std::string& schema)
+		// The DEV opt-in's copy name, <name>__pd_<UTC stamp>; schemata makes the copy (and refuses a name past 64 bytes).
+		std::string backup_name(const std::string& schema)
 		{
 			const auto now = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
-			const std::string copy = std::format("{}{}{:%Y%m%dt%H%M%Sz}", schema, backup_infix, now);
-			if (copy.size() > schema_name_max_length)
-			{
-				throw std::runtime_error(std::format(
-					"the backup name {} is longer than {} bytes - shorten the schema name", copy, schema_name_max_length));
-			}
-			schemata::ensure_database(native, copy, schema_collation);
-
-			std::vector<std::string> tables;
-			{
-				const std::unique_ptr<schemata::driver::Statement> list =
-					native.prepare("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND "
-				                   "TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME");
-				list->bind(0, std::string_view(schema));
-				while (list->step())
-				{
-					tables.push_back(list->get_string(0));
-				}
-			}
-			for (const std::string& table : tables)
-			{
-				native.execute(std::format("CREATE TABLE {}.{} LIKE {}.{}", quote_name(copy), quote_name(table), quote_name(schema),
-				                           quote_name(table)));
-				native.execute(std::format("INSERT INTO {}.{} SELECT * FROM {}.{}", quote_name(copy), quote_name(table),
-				                           quote_name(schema), quote_name(table)));
-			}
-			return copy;
+			return std::format("{}{}{:%Y%m%dt%H%M%Sz}", schema, backup_infix, now);
 		}
 
 		// The body of ensure_owned; throws what schemata throws.
@@ -280,38 +238,32 @@ namespace hb::shared::schema
 
 			const schemata::SchemaBindings bindings = bindings_for(shared, kind);
 
-			// 3. DEV opt-in: read the drift, and copy the schema before anything destructive lands.
-			bool allow_destructive = false;
-			bool drifted = false;
-			if (policy == destructive_policy::allow_dev_only && !fresh)
-			{
-				const schemata::SchemaDiff drift = schemata::verify_schema(native, model, bindings, name);
-				drifted = !drift.empty();
-				if (drift.has_destructive())
-				{
-					const std::vector<const schemata::SchemaOperation*> destructive = drift.destructive();
-					log::warning("{}: DEV opt-in - {} destructive schema change(s) will be applied:", name,
-					             destructive.size());
-					for (const schemata::SchemaOperation* operation : destructive)
-					{
-						log::warning("{}:   {}", name, operation->description);
-					}
-					const std::string copy = copy_before_destructive(native, name);
-					log::warning("{}: copied before the destructive change to schema {}", name, copy);
-					allow_destructive = true;
-				}
-			}
-
-			// 4. carry existing rows into the shape the model is about to take.
+			// 3. carry existing rows into the shape the model is about to take.
 			run_migrations(native, name, migrations, schemata::MigrationPhase::before_schema);
 
-			// 5. the schema itself.
+			// 4. the schema itself. The DEV opt-in reads the live schema whatever the fingerprint says, lets destructive
+			// changes through, and has schemata copy the schema inside its lock before the first of them.
 			schemata::DiffOptions options;
-			options.allow_destructive = allow_destructive;
-			options.ignore_fingerprint = drifted;
 			options.schema_bindings = bindings;
 			options.schema = name;
+			options.validation = models::model_rules;
+			if (policy == destructive_policy::allow_dev_only && !fresh)
+			{
+				options.allow_destructive = true;
+				options.ignore_fingerprint = true;
+				options.backup_schema = backup_name(name);
+			}
 			const schemata::EnsureResult result = schemata::ensure_schema(native, model, options);
+			if (!result.backup_schema.empty())
+			{
+				const std::vector<const schemata::SchemaOperation*> destructive = result.diff.destructive();
+				log::warning("{}: DEV opt-in - copied to schema {}, then applied {} destructive schema change(s):", name,
+				             result.backup_schema, destructive.size());
+				for (const schemata::SchemaOperation* operation : destructive)
+				{
+					log::warning("{}:   {}", name, operation->description);
+				}
+			}
 			if (result.skipped_by_fingerprint)
 			{
 				log::debug("{}: schema matches the model (fingerprint unchanged)", name);
@@ -329,7 +281,7 @@ namespace hb::shared::schema
 				}
 			}
 
-			// 6. the stamp, once the table exists.
+			// 5. the stamp, once the table exists.
 			shared.attach(kind, model);
 			hb::shared::db::database& view = shared.view(kind);
 			if (!read_channel(native, name).has_value())
@@ -347,7 +299,7 @@ namespace hb::shared::schema
 				log::info("{}: stamped for the {} channel", name, channel);
 			}
 
-			// 7. seeds and backfills.
+			// 6. seeds and backfills.
 			run_migrations(native, name, migrations, schemata::MigrationPhase::after_schema);
 
 			log::info("{}: ready ({}, model {}, {} data migration(s) recorded)", name, channel,

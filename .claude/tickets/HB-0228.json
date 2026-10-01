@@ -1,7 +1,7 @@
 {
   "id": "HB-0228",
   "summary": "count_tables: use Schemata's list_tables instead of a full read_schema (R43)",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "sql",
   "target_patch": "next",
@@ -10,9 +10,9 @@
     "database",
     "performance"
   ],
-  "author": "sql",
+  "author": "pm",
   "created": "2026-09-30T21:32:52Z",
-  "updated": "2026-09-30T21:32:52Z",
+  "updated": "2026-10-01T00:11:10Z",
   "links": {
     "commits": [],
     "files": [
@@ -22,5 +22,5 @@
       "HB-0183"
     ]
   },
-  "body": "Delivered by Schemata and vendored with v0.1.0-rc.14 (HB-0183, 2026-09-30); not adopted in our code yet. Filed from the rc.14 vendoring as a follow-up: adopting it is a separate change, never done inside a re-vendor.\n\n**What:** `count_tables` (`src/schema/ensure.cpp:151`, as of 2026-09-30) runs a whole `read_schema` to learn whether an\nunstamped schema holds any table. rc.12 added `list_tables(connection, schema)`, one catalog statement. Only reached on a\nschema with no environment stamp, so the win is small; it is also the last `read_schema` of ours.\n\n**Done when:** `count_tables` is `list_tables(...).size()` (Schemata's own tables excluded, as `read_schema` excluded them -\ncheck), and `db_migrate_verify.ps1` passes.\n"
+  "body": "Delivered by Schemata and vendored with v0.1.0-rc.14 (HB-0183, 2026-09-30); not adopted in our code yet. Filed from the rc.14 vendoring as a follow-up: adopting it is a separate change, never done inside a re-vendor.\n\n**What:** `count_tables` (`src/schema/ensure.cpp:151`, as of 2026-09-30) runs a whole `read_schema` to learn whether an\nunstamped schema holds any table. rc.12 added `list_tables(connection, schema)`, one catalog statement. Only reached on a\nschema with no environment stamp, so the win is small; it is also the last `read_schema` of ours.\n\n**Done when:** `count_tables` is `list_tables(...).size()` (Schemata's own tables excluded, as `read_schema` excluded them -\ncheck), and `db_migrate_verify.ps1` passes.\n\n## Wave 5a result (2026-09-30 19:10, HB-0241)\n\nPM Release + Debug builds clean; dev pair restarted 19:06 with all three fingerprints unchanged; `world_boot_verify`, `db_migrate_verify`, `handoff_verify`, `world_self_test_verify` and `db_schemas.ps1 -SelfTest` PASS; test agent smoke with pool01 passed (login on 12100, world entry, walk, Heal, a shop purchase audited and persisted, logout save read back, no ERROR in any log).\n"
 }

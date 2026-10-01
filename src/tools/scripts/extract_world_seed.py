@@ -181,7 +181,7 @@ TABLE_ORDER = [
 # Seeding either into another schema would claim history or a channel it does not have.
 EXCLUDED = {"schema_migrations", "database_environment"}
 
-# The header line hb_schema recognises (src/schema/data_migrations.h, baseline_marker).
+# The header line Schemata's migrations_from_directory recognises as a baseline.
 BASELINE_MARKER = "-- baseline"
 
 # offering_kind (src/shared/game/dialogue.h) -> the typed column its reference moved to.

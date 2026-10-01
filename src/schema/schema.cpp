@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cstdint>
 #include <format>
+#include <latch>
 #include <memory>
 #include <string>
 #include <thread>
@@ -23,17 +24,75 @@ namespace hb::shared::schema
 	{
 		using hb::shared::db::schema_kind;
 
-		constexpr std::string_view login_server = "the login server";
-		constexpr std::string_view world_server = "the world server";
-
 #ifdef DEF_CLAUDE_TESTING
-		// self_test_failed_begin's own connection, as its log lines name it.
-		constexpr std::string_view guard_probe_name = "guard_self_test";
-		// How long the killed session may take to leave the server's process list, and how often to look.
-		constexpr std::chrono::milliseconds kill_settle_limit{2000};
-		constexpr std::chrono::milliseconds kill_settle_poll{50};
-		// What a statement refused under a guard that never began says first (connection.cpp).
-		constexpr std::string_view never_began_prefix = "the transaction never began";
+		// One side of the probe on its own connection (a connection belongs to the thread that opens it): hold `own`,
+		// wait for the other side to hold its row, then reach for `other`. The guard rolls back, so nothing changes.
+		deadlock_side run_deadlock_side(const hb::shared::db::database_config& config, const hb::shared::db::where& own,
+		                                const hb::shared::db::fields& own_value, const hb::shared::db::where& other,
+		                                const hb::shared::db::fields& other_value, std::latch& both_hold)
+		{
+			using hb::shared::db::database;
+			deadlock_side side;
+			hb::shared::db::connection probe;
+			if (!probe.open(config, deadlock_probe_name))
+			{
+				both_hold.count_down();
+				return side;
+			}
+			probe.attach(schema_kind::world, model_for(schema_kind::world));
+			database& world = probe.view(schema_kind::world);
+			const std::string table(deadlock_table);
+			database::transaction guard(world);
+			side.held = world.update(table, own_value, own) >= 0;
+			both_hold.arrive_and_wait();
+			if (side.held)
+			{
+				world.update(table, other_value, other);
+				side.kind = probe.last_failure().kind;
+			}
+			return side;
+		}
+
+		// Two guards cross-update two rows: InnoDB ends one as the deadlock victim (1213), and the facade must call that
+		// retryable (schemata::database_error::retryable, HB-0224) while the other side goes through.
+		void check_deadlock_retryable(const hb::shared::db::database_config& config,
+		                              hb::shared::util::self_test_checks& check)
+		{
+			using hb::shared::db::failure_kind;
+			hb::shared::db::connection reader;
+			if (!reader.open(config, deadlock_probe_name))
+			{
+				check(false, "deadlock probe: a connection opens");
+				return;
+			}
+			reader.attach(schema_kind::world, model_for(schema_kind::world));
+			const std::string column(deadlock_column);
+			const hb::shared::db::row_set rows = reader.view(schema_kind::world)
+			                                          .select_rows(std::string(deadlock_table), {"id", column}, {},
+			                                                       deadlock_rows);
+			if (rows.size() < static_cast<std::size_t>(deadlock_rows))
+			{
+				check(false, "deadlock probe: the world table holds two rows to lock");
+				return;
+			}
+			const hb::shared::db::where row_a{{"id", rows[0].int64(0)}};
+			const hb::shared::db::where row_b{{"id", rows[1].int64(0)}};
+			const hb::shared::db::fields value_a{{column, rows[0].text(1)}};
+			const hb::shared::db::fields value_b{{column, rows[1].text(1)}};
+
+			std::latch both_hold(deadlock_parties);
+			deadlock_side second;
+			std::thread other([&]() { second = run_deadlock_side(config, row_b, value_b, row_a, value_a, both_hold); });
+			const deadlock_side first = run_deadlock_side(config, row_a, value_a, row_b, value_b, both_hold);
+			other.join();
+
+			check(first.held && second.held, "deadlock probe: each side holds its first row");
+			const bool one_victim = (first.kind == failure_kind::retryable && second.kind == failure_kind::none) ||
+			                        (second.kind == failure_kind::retryable && first.kind == failure_kind::none);
+			check(one_victim, std::format("deadlock probe: the victim is retryable, the other side goes through ({}, {})",
+			                              hb::shared::db::failure_kind_name(first.kind),
+			                              hb::shared::db::failure_kind_name(second.kind)));
+		}
 
 		// The server's id for `live`'s session. Test scaffolding: a failed begin needs a killed session.
 		std::int64_t session_id(schemata::driver::Connection& live)
@@ -105,7 +164,7 @@ namespace hb::shared::schema
 		{
 			return true;
 		}
-		return wait_for(shared, schema_kind::player, options.assets_dir, login_server) &&
+		return wait_for(shared, schema_kind::player, options.assets_dir, login_server_owner) &&
 		       ensure_owned(shared, schema_kind::gamedata, options.assets_dir, options.policy);
 	}
 
@@ -115,9 +174,9 @@ namespace hb::shared::schema
 		{
 			return false;
 		}
-		return wait_for(shared, schema_kind::world, options.assets_dir, world_server) &&
+		return wait_for(shared, schema_kind::world, options.assets_dir, world_server_owner) &&
 		       ensure_owned(shared, schema_kind::player, options.assets_dir, options.policy) &&
-		       wait_for(shared, schema_kind::gamedata, options.assets_dir, world_server);
+		       wait_for(shared, schema_kind::gamedata, options.assets_dir, world_server_owner);
 	}
 
 	bool attach_ensured(hb::shared::db::connection& secondary)
@@ -156,7 +215,7 @@ namespace hb::shared::schema
 		std::vector<std::string> problems;
 		for (const schema_kind kind : {schema_kind::world, schema_kind::player, schema_kind::gamedata})
 		{
-			for (const std::string& problem : model_for(kind).validate(schemata::Dialect::mysql))
+			for (const std::string& problem : model_for(kind).validate(schemata::Dialect::mysql, models::model_rules))
 			{
 				problems.push_back(std::string(hb::shared::db::database_key(kind)) + ": " + problem);
 			}
@@ -189,6 +248,8 @@ namespace hb::shared::schema
 			check(world.count(stamp_table, {}) == 1 && outer.commit(),
 			      "transaction guard: the outer guard outlives a refused nested one and commits");
 		}
+
+		check_deadlock_retryable(shared.config(), check);
 
 		bool killed = false;
 		try

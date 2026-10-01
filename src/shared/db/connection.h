@@ -48,6 +48,15 @@ namespace hb::shared::db
 	// MySQL's identifier limit, in bytes for the [a-z0-9_] schema names admitted here.
 	inline constexpr std::size_t schema_name_max_length = 64;
 
+	// A verify name leaves room for its DEV destructive-opt-in copy, <name>__pd_<16-char UTC stamp>: 64 - 5 - 16 = 43.
+	inline constexpr std::size_t verify_name_max_length = 43;
+
+	// The live schemas are named hb_<database_key> in every channel.
+	inline constexpr std::string_view live_prefix = "hb_";
+
+	// A DEV verify run's throwaway set: hb_verify_<tag>_<stamp>_<kind>.
+	inline constexpr std::string_view verify_prefix = "hb_verify_";
+
 	// How long a server waits for a schema another server owns before refusing to start. Must exceed a
 	// cold world seed and stay under the dev supervisor's crash-loop window (C2, Q4).
 	inline constexpr std::chrono::seconds default_ready_wait{300};
@@ -174,10 +183,9 @@ namespace hb::shared::db
 		static constexpr std::size_t cached_statements_max = 256;
 		static constexpr std::chrono::seconds cached_statement_idle{300};
 
-		// Names and engine codes the connection tells apart.
+		// Names the connection tells apart.
 		static constexpr std::string_view root_user = "root";
 		static constexpr std::string_view log_prefix_base = "database";
-		static constexpr int deadlock_error_code = 1213;
 
 		[[nodiscard]] static failure_kind classify(const std::exception& thrown, bool writing_outside_guard,
 		                                           bool committing, const schemata::driver::Connection* native);

@@ -626,7 +626,7 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   Never touch `ShadowEvil` if it exists - it is the user's. The hand-run fixtures in
   `stage/server/db/dev/` (`player_test_kit_fixture.sql`, `player_chat_faction_fixture.sql`,
   `player_multi_client_sync_fixture.sql`, `..._gear_fixture.sql`) are MySQL since P6 (2026-09-30), run with
-  `Invoke-HbMysql -Schema hb_player -InputFile <file>`. They need `wave2test` / `Wave2Test` created through
+  `Invoke-HbMysql -AllowWrite -Schema hb_player -InputFile <file>`. They need `wave2test` / `Wave2Test` created through
   the client first, and refuse by name without it. A new character has no faction (faction selection is
   unbuilt and `characters.faction` has no writer), so a faction test uses the faction fixture.
 - **Shops are a walk away.** Every interactable NPC (`tom`, `gandalf`, `shopkeeper_weapon`, `marta`)
