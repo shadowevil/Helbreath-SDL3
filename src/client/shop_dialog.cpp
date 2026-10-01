@@ -840,7 +840,7 @@ namespace hb::client
 
 		// while an item is dragged over this Sell dialog, darken the list + name the drop clearly
 		// (see .claude/design/decisions/spell-book-and-shop-windows.md)
-		if ((item_drag_active() && cursor_over_panel(ctx)) || m_force_sell_cue)
+		if (item_drag_active() && cursor_over_panel(ctx))
 		{
 			target.fill_rect(area, drag_veil);
 			// the cue draws doubled INSIDE the dialog's scale scope, so its atlas is taken at both factors combined;
@@ -1062,37 +1062,6 @@ namespace hb::client
 	}
 
 #ifdef DEF_CLAUDE_TESTING
-	void shop_dialog::preview_confirm(bool sell)
-	{
-		if (sell)
-		{
-			panel_item placeholder;
-			placeholder.display_id = 5; // sabre
-			placeholder.item_type = 1;
-			placeholder.item_sub_type = 0;
-			placeholder.name = "Sabre";
-			placeholder.description = "A curved cavalry sword.";
-			open_sell_confirm(placeholder, default_sell_price, 0);
-		}
-		else
-		{
-			open_buyback_confirm(0);
-		}
-	}
-
-	void shop_dialog::preview_repair_item()
-	{
-		m_repair_item = panel_item{};
-		m_repair_item.guid = 9001;
-		m_repair_item.display_id = 149; // plate mail
-		m_repair_item.item_type = 2;
-		m_repair_item.name = "Plate Mail";
-		m_repair_item.description = "Heavy field plate.";
-		m_repair_item.sell_price = default_sell_price; // the shared cost formula prices from the sell value
-		m_repair_cur = 0; // broken -> red durability
-		m_repair_max = default_max_durability;
-	}
-
 	std::string shop_dialog::shop_row_key(const panel_item& item, std::size_t fallback_index,
 	                                      std::vector<std::string>& used)
 	{

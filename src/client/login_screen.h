@@ -6,6 +6,7 @@
 #include "server_request.h"
 #include "text_box.h"
 #include "ui_colors.h"
+#include "ui_controls.h" // checkbox_label_gap
 #include "ui_effects.h"
 
 #include <array>
@@ -58,7 +59,6 @@ namespace hb::client
 		// the remember-username checkbox, its label to the right
 		static constexpr int checkbox_x = panel_area.x + field_inset_x;
 		static constexpr int checkbox_y = panel_area.y + 100;
-		static constexpr int checkbox_label_gap = 8;
 
 		// Login / Return as kit L buttons, a centred row near the bottom of the panel
 		static constexpr int button_gap = 16;

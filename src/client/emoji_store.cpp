@@ -17,34 +17,6 @@ namespace hb::client::emoji_store
 	// be private members/methods of; the anonymous namespace is their only encapsulation.
 	namespace
 	{
-
-		constexpr std::string_view data_entry = "data/emoji.json";
-		// Codepoints run to U+10FFFF; anything above is not Unicode at all, whatever the hex says.
-		constexpr int max_codepoint = 0x10FFFF;
-		// Hex is 1..6 digits: fewer is empty, more cannot be a codepoint even before the range check.
-		constexpr std::size_t max_hex_digits = 6;
-		constexpr int hex_radix = 16;
-		constexpr int hex_letter_base = 10; // the value of 'A' / 'a'
-
-		// transparent hashing lets codepoint_for look up a string_view without allocating a key string -
-		// chat substitution runs it per candidate token in every line
-		struct string_hash
-		{
-			using is_transparent = void;
-
-			[[nodiscard]] std::size_t operator()(std::string_view text) const noexcept
-			{
-				return std::hash<std::string_view>{}(text);
-			}
-		};
-
-		struct emoji_table
-		{
-			std::vector<shortcode_entry> entries;                                                // file order
-			std::unordered_map<std::string, int, string_hash, std::equal_to<>> by_shortcode;
-			std::vector<int> baked;                                                              // sorted, deduped, capped
-		};
-
 		emoji_table& store()
 		{
 			static emoji_table data;
@@ -70,6 +42,13 @@ namespace hb::client::emoji_store
 		// rejection, not a partial parse
 		[[nodiscard]] bool parse_codepoint(std::string_view text, int& out)
 		{
+			// Codepoints run to U+10FFFF; anything above is not Unicode at all, whatever the hex says.
+			constexpr int max_codepoint = 0x10FFFF;
+			// Hex is 1..6 digits: fewer is empty, more cannot be a codepoint even before the range check.
+			constexpr std::size_t max_hex_digits = 6;
+			constexpr int hex_radix = 16;
+			constexpr int hex_letter_base = 10; // the value of 'A' / 'a'
+
 			if (text.empty() || text.size() > max_hex_digits)
 			{
 				return false;

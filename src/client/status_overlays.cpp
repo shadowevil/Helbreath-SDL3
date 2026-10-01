@@ -23,112 +23,7 @@ namespace hb::client
 
 	namespace
 	{
-		// the loader's helpers take nlohmann::json, which no client header includes; its format constants sit with them
-
-		constexpr std::string_view manifest_path = "data/statuses.json";
-
-		// the `aura_anchor` spellings; anything else is reported rather than taken as the default
-		constexpr std::string_view anchor_ground = "ground";
-		constexpr std::string_view anchor_overhead = "overhead";
-		constexpr std::string_view anchor_body = "body";
-
-		// the `blend` spellings (status_tint_model); an unknown one is reported rather than taken as alpha
-		constexpr std::string_view blend_alpha = "alpha";
-		constexpr std::string_view blend_additive = "additive";
-		constexpr std::string_view blend_replace = "replace";
-		constexpr std::string_view blend_composite = "composite";
-		constexpr std::string_view blend_translucent = "translucent";
-
-		// a `replace` record's signed per-channel offset, authored as [dr, dg, db] in 0-255 steps
-		constexpr std::size_t offset_channel_count = 3;
-		constexpr int min_channel_offset = -255;
-		constexpr int max_channel_offset = 255;
-
-		// out of range is a typo worth reporting, never clamped in silence
-		constexpr int min_body_alpha = 0;
-		constexpr int max_body_alpha = 255;
-
-		// the "ripple" block's ranges: under half a pixel no band ever shifts; past a fifth of a body the rows tear
-		constexpr float min_ripple_pixels = 0.5f;
-		constexpr float max_ripple_pixels = 8.0f;
-		constexpr float min_ripple_speed = 0.1f;
-		constexpr float max_ripple_speed = 10.0f;
-		constexpr float max_ripple_waves = 4.0f;
-		// the alpha shimmer's keys, retired by spells.md 4.80; named at boot so an author is not left expecting a pulse
-		constexpr std::array<std::string_view, 3> retired_shimmer_keys = {"shimmer_alpha", "shimmer_ms", "shimmer_beat"};
-
-		// "overlay" is [r, g, b, a] with alpha required (a silent 255 would flatten the entity to a cutout);
-		// "aura_tint" is [r, g, b], since the sheet's own alpha stays the sheet's
-		constexpr std::size_t overlay_channel_count = 4;
-		constexpr std::size_t aura_tint_channel_count = 3;
-		constexpr std::size_t channel_r = 0;
-		constexpr std::size_t channel_g = 1;
-		constexpr std::size_t channel_b = 2;
-		constexpr std::size_t channel_a = 3;
-
-		// fade defaults: the ramp out is longer, so an ending status does not draw the eye back to it
-		constexpr double default_fade_in_ms = 220.0;
-		constexpr double default_fade_out_ms = 380.0;
-		constexpr double min_fade_ms = 16.0; // one frame at 60 fps; the ramp rate is 1 / duration
-
-		// the "light" block's ranges
-		constexpr double max_light_intensity = 4.0; // spent as whole additive passes, so this bounds the draw cost
-		constexpr double min_light_radius = 4.0;
-		constexpr double max_light_radius = 480.0;  // six times a player's height - past this it is a street lamp
-		constexpr double max_light_lift = 240.0;
-		constexpr double min_light_flicker_ms = 100.0;
-		constexpr double max_light_flicker_ms = 10000.0;
-
-		// the "static" block's ranges: lengths are fractions of the body's height; roughness matches the beam's
-		constexpr int max_static_arcs = 16;
-		constexpr int max_static_forks = 6;
-		constexpr double min_static_fraction = 0.01;
-		constexpr double max_static_fraction = 2.0;
-		constexpr double max_static_spread = 0.9;
-		constexpr double min_static_roughness = 0.3;
-		constexpr double max_static_roughness = 0.9;
-		constexpr double max_static_branch_degrees = 150.0;
-		constexpr double min_static_width = 0.5;
-		constexpr double max_static_width = 24.0;
-		constexpr double min_static_flicker_ms = 20.0;
-		constexpr double max_static_flicker_ms = 2000.0;
-		constexpr double min_static_duty = 0.05;
-		constexpr int max_channel_value = 255;
-		constexpr double degrees_per_radian = 180.0 / std::numbers::pi;
-
-		// the authored spelling of a parsed anchor, for the load log
-		[[nodiscard]] std::string_view spelling_of(status_aura_anchor anchor)
-		{
-			switch (anchor)
-			{
-			case status_aura_anchor::overhead:
-				return anchor_overhead;
-			case status_aura_anchor::body:
-				return anchor_body;
-			case status_aura_anchor::ground:
-				break;
-			}
-			return anchor_ground;
-		}
-
-		// the authored spelling of a parsed model, for the load log
-		[[nodiscard]] std::string_view spelling_of(status_tint_model model)
-		{
-			switch (model)
-			{
-			case status_tint_model::additive:
-				return blend_additive;
-			case status_tint_model::replace:
-				return blend_replace;
-			case status_tint_model::composite:
-				return blend_composite;
-			case status_tint_model::translucent:
-				return blend_translucent;
-			case status_tint_model::alpha:
-				break;
-			}
-			return blend_alpha;
-		}
+		// the loader's helpers take nlohmann::json, which no client header includes
 
 		[[nodiscard]] std::uint8_t channel_of(const nlohmann::json& array, std::size_t index)
 		{
@@ -198,6 +93,14 @@ namespace hb::client
 		// The "light" block: `tint` and `radius` are required. Disabled when unusable or when it lights nothing.
 		[[nodiscard]] status_light read_light(const nlohmann::json& block, std::string_view name)
 		{
+			// the "light" block's ranges
+			constexpr double max_light_intensity = 4.0; // spent as whole additive passes, so this bounds the draw cost
+			constexpr double min_light_radius = 4.0;
+			constexpr double max_light_radius = 480.0; // six times a player's height - past this it is a street lamp
+			constexpr double max_light_lift = 240.0;
+			constexpr double min_light_flicker_ms = 100.0;
+			constexpr double max_light_flicker_ms = 10000.0;
+
 			constexpr std::string_view group = "light";
 			status_light light;
 			if (!block.is_object() || block.find("tint") == block.end() || block.find("radius") == block.end())
@@ -224,6 +127,22 @@ namespace hb::client
 		// The "static" block: every key optional, keeping static_spec's default. True when it leaves anything to draw.
 		[[nodiscard]] bool read_static(const nlohmann::json& block, std::string_view name, static_spec& out)
 		{
+			// the "static" block's ranges: lengths are fractions of the body's height; roughness matches the beam's
+			constexpr int max_static_arcs = 16;
+			constexpr int max_static_forks = 6;
+			constexpr double min_static_fraction = 0.01;
+			constexpr double max_static_fraction = 2.0;
+			constexpr double max_static_spread = 0.9;
+			constexpr double min_static_roughness = 0.3;
+			constexpr double max_static_roughness = 0.9;
+			constexpr double max_static_branch_degrees = 150.0;
+			constexpr double min_static_width = 0.5;
+			constexpr double max_static_width = 24.0;
+			constexpr double min_static_flicker_ms = 20.0;
+			constexpr double max_static_flicker_ms = 2000.0;
+			constexpr double min_static_duty = 0.05;
+			constexpr double degrees_per_radian = 180.0 / std::numbers::pi;
+
 			constexpr std::string_view group = "static";
 			if (!block.is_object())
 			{
@@ -273,6 +192,13 @@ namespace hb::client
 		// The "ripple" block: `pixels` is required. An unusable block leaves the ripple disabled.
 		[[nodiscard]] status_ripple read_ripple(const nlohmann::json& block, std::string_view name)
 		{
+			// the "ripple" block's ranges: under half a pixel no band ever shifts; past a fifth of a body the rows tear
+			constexpr float min_ripple_pixels = 0.5f;
+			constexpr float max_ripple_pixels = 8.0f;
+			constexpr float min_ripple_speed = 0.1f;
+			constexpr float max_ripple_speed = 10.0f;
+			constexpr float max_ripple_waves = 4.0f;
+
 			constexpr std::string_view group = "ripple";
 			status_ripple ripple;
 			if (!block.is_object() || block.find("pixels") == block.end())
@@ -286,48 +212,97 @@ namespace hb::client
 			return ripple;
 		}
 
-		// the whole parsed record on one line; each optional part prints only when authored, so one lost to a
-		// typo or a range warning is visibly missing at boot
-		void log_record(std::string_view name, const status_overlay& entry)
-		{
-			const std::string tint_text =
-				entry.has_aura_tint ? std::format(" tint({},{},{})", entry.aura_tint.r, entry.aura_tint.g,
-				                                  entry.aura_tint.b)
-				                    : std::string{};
-			const std::string ripple_text =
-				entry.ripple.enabled()
-					? std::format(" ripple {:.2f} px x{:.2f} over {:.2f} wave(s)", entry.ripple.pixels,
-				                  entry.ripple.speed, entry.ripple.waves)
-					: std::string{};
-			const std::string aura_effect_text =
-				entry.aura_effect.empty() ? std::string{} : std::format(" sheet '{}'", entry.aura_effect);
-			const std::string light_text =
-				entry.light.enabled
-					? std::format(" light({},{},{}) x{:.2f} r{:.0f}/{:.0f} lift {:.0f} flicker {:.2f} @ {:.0f} ms",
-				                  entry.light.tint.r, entry.light.tint.g, entry.light.tint.b, entry.light.intensity,
-				                  entry.light.radius, entry.light.radius_y, entry.light.lift, entry.light.flicker,
-				                  entry.light.flicker_seconds * units::milliseconds_per_second)
-					: std::string{};
-			const std::string static_text =
-				entry.has_static
-					? std::format(" static {} arcs forks {}/{} reach {:.2f} a{} @ {:.0f} ms", entry.static_charge.arcs,
-				                  entry.static_charge.branches, entry.static_charge.twigs, entry.static_charge.reach,
-				                  entry.static_charge.intensity,
-				                  entry.static_charge.flicker_seconds * units::milliseconds_per_second)
-					: std::string{};
-			log::debug("status '{}': {} rgba({},{},{},{}) offset({},{},{}) body_alpha {} shadow {} "
-			           "priority {} fade {:.0f}/{:.0f} ms, aura {}{}{}{}{}{}",
-			           name, spelling_of(entry.model), entry.overlay.r, entry.overlay.g, entry.overlay.b,
-			           entry.overlay.a, entry.offset_r, entry.offset_g, entry.offset_b, entry.body_alpha,
-			           entry.casts_shadow, entry.priority, entry.fade_in_seconds * units::milliseconds_per_second,
-			           entry.fade_out_seconds * units::milliseconds_per_second, spelling_of(entry.aura_anchor),
-			           aura_effect_text, tint_text, ripple_text, light_text, static_text);
-		}
-
 	} // namespace
+
+	// the authored spelling of a parsed anchor, for the load log
+	std::string_view status_overlays::spelling_of(status_aura_anchor anchor)
+	{
+		switch (anchor)
+		{
+		case status_aura_anchor::overhead:
+			return anchor_overhead;
+		case status_aura_anchor::body:
+			return anchor_body;
+		case status_aura_anchor::ground:
+			break;
+		}
+		return anchor_ground;
+	}
+
+	// the authored spelling of a parsed model, for the load log
+	std::string_view status_overlays::spelling_of(status_tint_model model)
+	{
+		switch (model)
+		{
+		case status_tint_model::additive:
+			return blend_additive;
+		case status_tint_model::replace:
+			return blend_replace;
+		case status_tint_model::composite:
+			return blend_composite;
+		case status_tint_model::translucent:
+			return blend_translucent;
+		case status_tint_model::alpha:
+			break;
+		}
+		return blend_alpha;
+	}
+
+	// the whole parsed record on one line; each optional part prints only when authored, so one lost to a
+	// typo or a range warning is visibly missing at boot
+	void status_overlays::log_record(std::string_view name, const status_overlay& entry)
+	{
+		const std::string tint_text =
+			entry.has_aura_tint ? std::format(" tint({},{},{})", entry.aura_tint.r, entry.aura_tint.g,
+			                                  entry.aura_tint.b)
+			                    : std::string{};
+		const std::string ripple_text =
+			entry.ripple.enabled()
+				? std::format(" ripple {:.2f} px x{:.2f} over {:.2f} wave(s)", entry.ripple.pixels,
+			                  entry.ripple.speed, entry.ripple.waves)
+				: std::string{};
+		const std::string aura_effect_text =
+			entry.aura_effect.empty() ? std::string{} : std::format(" sheet '{}'", entry.aura_effect);
+		const std::string light_text =
+			entry.light.enabled
+				? std::format(" light({},{},{}) x{:.2f} r{:.0f}/{:.0f} lift {:.0f} flicker {:.2f} @ {:.0f} ms",
+			                  entry.light.tint.r, entry.light.tint.g, entry.light.tint.b, entry.light.intensity,
+			                  entry.light.radius, entry.light.radius_y, entry.light.lift, entry.light.flicker,
+			                  entry.light.flicker_seconds * units::milliseconds_per_second)
+				: std::string{};
+		const std::string static_text =
+			entry.has_static
+				? std::format(" static {} arcs forks {}/{} reach {:.2f} a{} @ {:.0f} ms", entry.static_charge.arcs,
+			                  entry.static_charge.branches, entry.static_charge.twigs, entry.static_charge.reach,
+			                  entry.static_charge.intensity,
+			                  entry.static_charge.flicker_seconds * units::milliseconds_per_second)
+				: std::string{};
+		log::debug("status '{}': {} rgba({},{},{},{}) offset({},{},{}) body_alpha {} shadow {} "
+		           "priority {} fade {:.0f}/{:.0f} ms, aura {}{}{}{}{}{}",
+		           name, spelling_of(entry.model), entry.overlay.r, entry.overlay.g, entry.overlay.b,
+		           entry.overlay.a, entry.offset_r, entry.offset_g, entry.offset_b, entry.body_alpha,
+		           entry.casts_shadow, entry.priority, entry.fade_in_seconds * units::milliseconds_per_second,
+		           entry.fade_out_seconds * units::milliseconds_per_second, spelling_of(entry.aura_anchor),
+		           aura_effect_text, tint_text, ripple_text, light_text, static_text);
+	}
 
 	bool status_overlays::load(asset_archives& archives)
 	{
+		constexpr std::string_view manifest_path = "data/statuses.json";
+		// a `replace` record's signed per-channel offset, authored as [dr, dg, db] in 0-255 steps
+		constexpr std::size_t offset_channel_count = 3;
+		constexpr int min_channel_offset = -255;
+		constexpr int max_channel_offset = 255;
+		// out of range is a typo worth reporting, never clamped in silence
+		constexpr int min_body_alpha = 0;
+		constexpr int max_body_alpha = 255;
+		// the alpha shimmer's keys, retired by spells.md 4.80; named at boot so an author is not left expecting a pulse
+		constexpr std::array<std::string_view, 3> retired_shimmer_keys = {"shimmer_alpha", "shimmer_ms", "shimmer_beat"};
+		// fade defaults: the ramp out is longer, so an ending status does not draw the eye back to it
+		constexpr double default_fade_in_ms = 220.0;
+		constexpr double default_fade_out_ms = 380.0;
+		constexpr double min_fade_ms = 16.0; // one frame at 60 fps; the ramp rate is 1 / duration
+
 		m_overlays.clear();
 		const std::vector<std::uint8_t> bytes = archives.read_data(manifest_path);
 		if (bytes.empty())

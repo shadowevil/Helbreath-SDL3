@@ -1,7 +1,7 @@
 {
   "id": "HB-0175",
   "summary": "Release client build warns C4100: spawn_shot's shot_index is used only under DEF_CLAUDE_TESTING",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "client",
   "created": "2026-09-30T14:22:33Z",
-  "updated": "2026-09-30T14:22:33Z",
+  "updated": "2026-10-01T07:43:36Z",
   "links": {
     "commits": [],
     "files": [
@@ -19,5 +19,5 @@
     ],
     "tickets": []
   },
-  "body": "The Release client build emits one compiler warning:\n\n```\nsrc/client/spell_player.cpp(1901,58): warning C4100: 'shot_index': unreferenced parameter\n```\n\n`spell_player::spawn_shot` uses `shot_index` only in its journal record (`.add(\"shot\", shot_index)`, about line 1958 as of 2026-09-30), which is inside `DEF_CLAUDE_TESTING`. The parameter is therefore unused in Release. The Debug build is clean.\n\nThis was seen while building Release for HB-0153/HB-0154 on 2026-09-30. It predates that work: the diff does not touch `spawn_shot`.\n\n**Done when:** the Release client builds with no C4xxx warnings, for example with `[[maybe_unused]]` on the parameter.\n"
+  "body": "The Release client build emits one compiler warning:\n\n```\nsrc/client/spell_player.cpp(1901,58): warning C4100: 'shot_index': unreferenced parameter\n```\n\n`spell_player::spawn_shot` uses `shot_index` only in its journal record (`.add(\"shot\", shot_index)`, about line 1958 as of 2026-09-30), which is inside `DEF_CLAUDE_TESTING`. The parameter is therefore unused in Release. The Debug build is clean.\n\nThis was seen while building Release for HB-0153/HB-0154 on 2026-09-30. It predates that work: the diff does not touch `spawn_shot`.\n\n**Done when:** the Release client builds with no C4xxx warnings, for example with `[[maybe_unused]]` on the parameter.\n\n## Done 2026-10-01 (HB-0243 client half)\n\n`shot_index` is read only by the testing journal `shot_timing` row and all three callers pass a real index, so it is `[[maybe_unused]]` with a reason line. PM Release build: 0 warnings beyond LNK4099.\n"
 }

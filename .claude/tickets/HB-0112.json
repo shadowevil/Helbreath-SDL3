@@ -1,7 +1,7 @@
 {
   "id": "HB-0112",
   "summary": "shop_dialog's three dead testing hooks: wire to the bridge or delete",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -12,7 +12,7 @@
   ],
   "author": "client",
   "created": "2026-09-08T00:00:00Z",
-  "updated": "2026-09-30T04:48:57Z",
+  "updated": "2026-10-01T07:43:36Z",
   "links": {
     "commits": [],
     "files": [
@@ -21,5 +21,5 @@
     ],
     "tickets": []
   },
-  "body": "From `cleanup_backlog.md` 4f (2026-09-08 review). `preview_confirm`, `preview_repair_item` and `set_force_sell_cue`\nhave zero callers, and their comments claim a bridge-capture capability that does not exist (no bridge command\nreaches them) - residue of the retired capture harness.\n\n**Open question:** wire them to the bridge (the only sanctioned testing surface), or delete them?\n\n### Current code\nStill at `shop_dialog.h:134`, `:137`, `:139`, defined at `shop_dialog.cpp:1063` and `:1081`, zero callers, comments\nunchanged.\n"
+  "body": "From `cleanup_backlog.md` 4f (2026-09-08 review). `preview_confirm`, `preview_repair_item` and `set_force_sell_cue`\nhave zero callers, and their comments claim a bridge-capture capability that does not exist (no bridge command\nreaches them) - residue of the retired capture harness.\n\n**Open question:** wire them to the bridge (the only sanctioned testing surface), or delete them?\n\n### Current code\nStill at `shop_dialog.h:134`, `:137`, `:139`, defined at `shop_dialog.cpp:1063` and `:1081`, zero callers, comments\nunchanged.\n\n## Done 2026-10-01 (HB-0243 client half)\n\nRetired `shop_dialog::preview_confirm`, `preview_repair_item`, `set_force_sell_cue` and `m_force_sell_cue`: no caller in `src/client` or `src/tools`. Kept `agent_page_widgets` and `shop_row_key`, which the bridge uses. Builds clean; shop dialog screenshots identical before and after.\n"
 }

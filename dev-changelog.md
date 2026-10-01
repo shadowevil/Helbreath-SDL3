@@ -84,6 +84,14 @@
 - A mounted archive holds its files open for the life of the client (11 handles for the seven archives) and reads them as a snapshot with positional, thread-safe reads.
 - Archive materialize is 9-13% faster in Debug and Release (tiles group 218.7 to 198.7 ms Release, minimaps 1842.7 to 1617.1 ms); mount time, boot time and memory are unchanged within noise.
 - `external/hba/refresh.md` records the commit, sha256 of all ten vendored files, flags, behaviour changes and the before/after measurements.
+- Standards sweep (HB-0243): 148 file-scope `constexpr` moved out of client `.cpp` files - 137 into their one function, 15 into their class, 17 to the owning header (`content_box.h`, `ui_controls.h`, `status_overlays.h`, `sound_settings.h`, `emoji_store.h`); values and types unchanged (423 declarations compared, the only differences being 9 removed duplicates).
+- `checkbox_label_gap` is one constant in `ui_controls.h` instead of six per-class copies, and the settings hint tooltip takes its fill, border, corner radius and cursor offset from `tooltip_style` instead of four duplicate constants.
+- `dropdown::draw_field_box` / `draw_caret` and `status_overlays::spelling_of` / `log_record` are private statics instead of anonymous-namespace helpers; `ui_controls.cpp` and `ui_icons.cpp` no longer have an anonymous namespace, and every remaining client one carries a reason.
+- `emoji_table` and `catalog_store` are declared in their headers; `emoji_store` uses `lang::string_hash` instead of its own copy.
+- `spell_player::spawn_shot` marks `shot_index` `[[maybe_unused]]` (read only by the testing journal), clearing Release warning C4100 (HB-0175).
+
+**Removed**
+- `shop_dialog::preview_confirm`, `preview_repair_item`, `set_force_sell_cue` and `m_force_sell_cue`: testing hooks with no caller (HB-0112).
 
 ### Project
 

@@ -20,13 +20,6 @@ namespace hb::client::item_catalog
 	namespace
 	{
 
-		struct catalog_store
-		{
-			std::vector<item_display> displays;
-			std::unordered_map<int, std::size_t> by_id;
-			std::unordered_map<std::string, std::size_t> by_model; // first display referencing a model
-		};
-
 		catalog_store& store()
 		{
 			static catalog_store data;

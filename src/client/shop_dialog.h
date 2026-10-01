@@ -128,17 +128,6 @@ namespace hb::client
 		[[nodiscard]] bool can_accept_drop(const drag_payload& payload, int local_x, int local_y) const override;
 		bool accept_drop(const drag_payload& payload, int local_x, int local_y, screen_context& ctx) override;
 
-#ifdef DEF_CLAUDE_TESTING
-		// capture hook: spawn the sell (with the Skip checkbox) or buy-back confirm from placeholder / pool data,
-		// so a bridge capture can screenshot the modal without a live drag or click.
-		void preview_confirm(bool sell);
-		// capture hook: force the Sell tab's "drag to sell" darken + overlay on, so it can be screenshotted without
-		// a live drag hovering the window.
-		void set_force_sell_cue(bool on) { m_force_sell_cue = on; }
-		// capture hook: drop a broken item into the Repair slot so the filled Repair tab can be screenshotted.
-		void preview_repair_item();
-#endif
-
 	protected:
 		[[nodiscard]] std::vector<std::string> tab_labels() const override;
 		[[nodiscard]] int page_content_height(int page) const override;
@@ -338,8 +327,6 @@ namespace hb::client
 
 		int m_hover_index = -1;    // displayed card under the cursor, -1 = none (drives the tooltip)
 		bool m_buyback_hover = false; // the cursor is over the Buy tab's buy-back slot (front sold item)
-		// capture-only override for the drag-to-sell overlay; no bridge command sets it today
-		bool m_force_sell_cue = false;
 	};
 
 } // namespace hb::client

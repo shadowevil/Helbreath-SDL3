@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <string_view>
 
 namespace hb::client
 {
@@ -20,6 +21,9 @@ namespace hb::client
 	};
 
 	constexpr int sound_channel_count = 4;
+
+	// the per-channel key stems in client.json's "audio" section, indexed by sound_channel
+	inline constexpr std::array<std::string_view, sound_channel_count> channel_key_stem{"ambiance", "effect", "music", "ui"};
 
 	// user-facing percentages, as the settings sliders show them; 100 is the 1999 default
 	constexpr int min_sound_volume = 0;

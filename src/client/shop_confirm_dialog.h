@@ -2,6 +2,7 @@
 
 #include "dialog.h"
 #include "inventory_panel.h" // panel_item (the item shown in the confirm)
+#include "ui_controls.h"     // checkbox_label_gap
 
 #include <functional>
 #include <string>
@@ -51,7 +52,6 @@ namespace hb::client
 		static constexpr int gap = 6;
 		static constexpr int price_pad = 4;
 		static constexpr int checkbox_h = 18;
-		static constexpr int checkbox_label_gap = 8; // between the checkbox art and its label
 		static constexpr int btn_w = 74; // kit_btn_l baked width
 		static constexpr int btn_h = 17;
 		static constexpr int btn_gap = 12;

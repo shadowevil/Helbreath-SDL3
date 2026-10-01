@@ -14,9 +14,6 @@ namespace hb::client::item_text
 	// private methods of; the anonymous namespace is their only encapsulation.
 	namespace
 	{
-
-		constexpr int digits_per_group = 3; // thousands separators
-
 		// lang.json id -> string; the translated value for the id
 		std::string localized(std::string_view id)
 		{
@@ -188,6 +185,8 @@ namespace hb::client::item_text
 
 	std::string grouped_number(std::int64_t value)
 	{
+		constexpr int digits_per_group = 3; // thousands separators
+
 		const bool negative = value < 0;
 		const std::string digits = std::to_string(negative ? -value : value);
 		std::string out;

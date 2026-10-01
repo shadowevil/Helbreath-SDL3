@@ -1903,9 +1903,10 @@ namespace hb::client
 	}
 #endif
 
-	void spell_player::spawn_shot(const spell_def& def, int shot_index, hb::shared::game::direction dir,
-	                              double from_x, double from_y, double shot_to_x, double shot_to_y, bool reaim,
-	                              double delay, double launch_height, int proj_pick, int impact_pick,
+	// shot_index is read only by the testing journal's shot_timing row, so a release build never uses it
+	void spell_player::spawn_shot(const spell_def& def, [[maybe_unused]] int shot_index,
+	                              hb::shared::game::direction dir, double from_x, double from_y,
+	                              double shot_to_x, double shot_to_y, bool reaim, double delay, double launch_height, int proj_pick, int impact_pick,
 	                              std::string_view impact_sound, std::string_view launch_sound,
 	                              std::uint64_t cast_key, bool delay_is_arrival, bool server_owns_footprint)
 	{

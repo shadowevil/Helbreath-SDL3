@@ -43,7 +43,7 @@ namespace hb::client
 	int settings_dialog::mute_column_width(screen_context& ctx)
 	{
 		const auto box_frame = ctx.ui_widgets[ui_widgets::content_box].get_frame(ui_widgets::checkbox_box);
-		return box_frame.logical_width() + mute_checkbox_label_gap;
+		return box_frame.logical_width() + checkbox_label_gap;
 	}
 
 	settings_dialog::settings_dialog(screen_context& ctx)

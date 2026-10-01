@@ -5,6 +5,7 @@
 #include "font.h"
 #include "font_cache.h" // the glyph-atlas size cache: a shrunk header title takes its atlas from here
 #include "sprite.h"
+#include "tooltip_style.h" // the hint tooltip shares the item tooltip's chrome
 #include "ui_colors.h"
 #include "ui_icons.h"
 
@@ -21,73 +22,7 @@ namespace hb::client
 {
 	namespace
 	{
-		// free functions only (no class owns content-box drawing), so the file-local constants share one namespace
-
-		// layout choices, not slice geometry (that comes from the frame sizes); the px offsets were hand-tuned
-		// when the chrome was baked at 75%
-		constexpr double half_turn = 0.5;                // a sweep past this is a reflex wedge
-		constexpr double pixel_centre = 0.5;             // a pixel is tested at its centre
-		constexpr int fill_overlap = 2;                  // px the fill extends under the border (no seam at the join)
-		constexpr int header1_drop = 3;                  // px header type 1 drops onto the box to close the gap
-		constexpr int header2_drop = 6;                  // px header type 2 drops onto the box to close the gap
-		// the ornate header's writable parchment band, as fractions of its baked frame (source 188x131: rows
-		// ~24..82, starting ~174/188 across each scrollwork cap); the type-1 title centres in this band
-		constexpr float header1_parchment_top_frac = 24.0f / 131.0f;
-		constexpr float header1_parchment_bottom_frac = 82.0f / 131.0f;
-		constexpr float header1_cap_parchment_frac = 174.0f / 188.0f;
-		constexpr int header1_text_margin = 6;           // breathing room inside the parchment band
-		constexpr int bottom_ornament_lift = 3;          // px the bottom ornament rises from sitting flush below
-		constexpr float label_width_fraction = 0.465f;   // label width as a fraction of the panel width (header 2; -25%)
-		constexpr int label_lift = 11;                   // px the label plate sits above the header's vertical centre
-		constexpr float label_drop_fraction = 0.25f;     // then drop it back down this fraction of its own height
-		constexpr int label_plate_height = 32;           // on-screen height of the 9-slice title plate
-		constexpr int label_text_margin = 6;             // air between a title and the plate's decorative border, per side
-		// the parchment backs the plate inset from its edge, so the border's anti-aliased rim blends with the scene
-		constexpr int label_fill_inset = 1;
-		constexpr float close_recess_x_fraction = 24.0f / 45.0f; // recess centre as a fraction of the ornament
-		constexpr float close_recess_y_fraction = 22.0f / 55.0f; // size, so it tracks any rescaling of the art
-		constexpr int close_offset_x = 7;                // nudge the close button right
-		constexpr int close_offset_y = -2;               // and up
-		constexpr int standalone_plate_min_width = 180;  // a standalone title plate's narrowest width
-		constexpr int standalone_plate_padding = 70;     // the width it adds around its title
-		constexpr float unshrunk_scale = 0.999f;         // a header title at or above this draws unscaled
-
-		// a tiled band extends one px under each piece that covers it, so a sub-pixel join never shows a hairline
-		constexpr int slice_underlap = 1;
-		constexpr int slice_underlap_both = slice_underlap * 2; // one px at each end of a tiled band
-
-		// nine_slice_frames positions
-		constexpr std::size_t slice_tl = 0;
-		constexpr std::size_t slice_t = 1;
-		constexpr std::size_t slice_tr = 2;
-		constexpr std::size_t slice_l = 3;
-		constexpr std::size_t slice_c = 4;
-		constexpr std::size_t slice_r = 5;
-		constexpr std::size_t slice_bl = 6;
-		constexpr std::size_t slice_b = 7;
-		constexpr std::size_t slice_br = 8;
-
-		// an 8-bit channel's full value, and round-to-nearest when a fraction is converted to one
-		constexpr float channel_full = 255.0f;
-		constexpr float channel_rounding = 0.5f;
-
-		// button-state frames sit consecutively per width (normal / hover / pressed; asset_ids.h button_frame)
-		constexpr std::size_t button_frame_hover_offset = 1;
-		constexpr std::size_t button_frame_pressed_offset = 2;
-
-		// the hint tooltip's chrome, matching the item tooltip's
-		constexpr int hint_pad_x = 8;
-		constexpr int hint_pad_y = 6;
-		constexpr int hint_wrap_width = 210;   // wrap column: wide enough for a sentence, narrow enough to scan
-		constexpr int hint_cursor_offset = 16; // offset from the cursor so the pointer never covers the text
-		constexpr int hint_corner_radius = 4;
-		constexpr color hint_fill_color{18, 16, 15, 230};
-		constexpr color hint_border_color{150, 138, 116, 245};
-		constexpr color hint_text_color{206, 202, 196, 255};
-		// gap between a label and its hint marker: tight, so the marker reads as attached to the word
-		constexpr int hint_marker_gap = 2;
-		// at or below this a scale is a caller error; map through 1.0 rather than divide by it
-		constexpr float min_overlay_scale = 0.001f;
+		// free functions only (no class owns content-box drawing), so its file-local helpers share one namespace
 
 		// draws a sliced strip stretched into `dest` (edges, label middle, base fill)
 		void stretch(renderer& target, sprite& box, std::size_t frame, const rect& dest)
@@ -111,6 +46,10 @@ namespace hb::client
 		// `min_width` asks for more, then stretches (9-slice, never a scaled bitmap).
 		void label_geometry(sprite& box, const rect& area, int min_width, rect& label)
 		{
+			constexpr float label_width_fraction = 0.465f; // label width as a fraction of the panel width (header 2; -25%)
+			constexpr int label_lift = 11; // px the label plate sits above the header's vertical centre
+			constexpr float label_drop_fraction = 0.25f; // then drop it back down this fraction of its own height
+
 			const int header_h = box.get_frame(ui_widgets::cb_header2_left).logical_height();
 			const int header_y = area.y - header_h + header2_drop;
 			const int left_w = box.get_frame(ui_widgets::lbl_tl).logical_width();
@@ -132,6 +71,11 @@ namespace hb::client
 		// the close ornament at the top-right corner, and the round X seated in its recess
 		void close_geometry(sprite& box, const rect& area, rect& ornament, rect& button)
 		{
+			constexpr float close_recess_x_fraction = 24.0f / 45.0f; // recess centre as a fraction of the ornament
+			constexpr float close_recess_y_fraction = 22.0f / 55.0f; // size, so it tracks any rescaling of the art
+			constexpr int close_offset_x = 7; // nudge the close button right
+			constexpr int close_offset_y = -2; // and up
+
 			const int ornament_w = box.get_frame(ui_widgets::cb_close_ornament).logical_width();
 			const int ornament_h = box.get_frame(ui_widgets::cb_close_ornament).logical_height();
 			const int button_w = box.get_frame(ui_widgets::cb_close_normal).logical_width();
@@ -155,6 +99,10 @@ namespace hb::client
 		// a 0..1 fraction as an 8-bit channel, rounded to nearest
 		std::uint8_t channel_of(float fraction)
 		{
+			// an 8-bit channel's full value, and round-to-nearest when a fraction is converted to one
+			constexpr float channel_full = 255.0f;
+			constexpr float channel_rounding = 0.5f;
+
 			return static_cast<std::uint8_t>(std::clamp(fraction, 0.0f, 1.0f) * channel_full + channel_rounding);
 		}
 
@@ -162,6 +110,9 @@ namespace hb::client
 
 	void draw_content_box(renderer& target, sprite& box, const rect& area, const content_box_style& style)
 	{
+		constexpr int fill_overlap = 2; // px the fill extends under the border (no seam at the join)
+		constexpr int bottom_ornament_lift = 3; // px the bottom ornament rises from sitting flush below
+
 		if (area.width <= 0 || area.height <= 0)
 		{
 			return;
@@ -337,6 +288,9 @@ namespace hb::client
 
 	void draw_content_box_label(renderer& target, sprite& box, const rect& plate)
 	{
+		// the parchment backs the plate inset from its edge, so the border's anti-aliased rim blends with the scene
+		constexpr int label_fill_inset = 1;
+
 		if (plate.width <= 0 || plate.height <= 0)
 		{
 			return;
@@ -389,6 +343,14 @@ namespace hb::client
 	void draw_content_box_header1_title(renderer& target, sprite& box, const rect& area, font_cache& fonts,
 	                                    float title_height, std::string_view title)
 	{
+		// the ornate header's writable parchment band, as fractions of its baked frame (source 188x131: rows
+		// ~24..82, starting ~174/188 across each scrollwork cap); the type-1 title centres in this band
+		constexpr float header1_parchment_top_frac = 24.0f / 131.0f;
+		constexpr float header1_parchment_bottom_frac = 82.0f / 131.0f;
+		constexpr float header1_cap_parchment_frac = 174.0f / 188.0f;
+		constexpr int header1_text_margin = 6; // breathing room inside the parchment band
+		constexpr float unshrunk_scale = 0.999f; // a header title at or above this draws unscaled
+
 		// centred in the parchment band, not the whole frame (the rest is scrollwork), shrunk to its width
 		const hb::shared::sprite_sheet::sprite_frame cap = box.get_frame(ui_widgets::cb_header1_left);
 		const int header_h = cap.logical_height();
@@ -430,6 +392,9 @@ namespace hb::client
 	rect draw_standalone_title_plate(renderer& target, sprite& box, font& title_font, std::string_view title,
 	                                 int center_x, int panel_top, int gap)
 	{
+		constexpr int standalone_plate_min_width = 180; // a standalone title plate's narrowest width
+		constexpr int standalone_plate_padding = 70; // the width it adds around its title
+
 		const int plate_h = content_box_label_height(box);
 		const int plate_w =
 			std::max(standalone_plate_min_width, title_font.measure_text(title) + standalone_plate_padding);
@@ -444,6 +409,10 @@ namespace hb::client
 	void draw_kit_button(renderer& target, sprite& buttons, font& label_font, const rect& area,
 	                     std::string_view label, std::size_t base_frame, bool hovered, bool pressed)
 	{
+		// button-state frames sit consecutively per width (normal / hover / pressed; asset_ids.h button_frame)
+		constexpr std::size_t button_frame_hover_offset = 1;
+		constexpr std::size_t button_frame_pressed_offset = 2;
+
 		std::size_t frame = base_frame;
 		if (pressed)
 		{
@@ -482,6 +451,17 @@ namespace hb::client
 
 	void draw_nine_slice(renderer& target, sprite& kit, const nine_slice_frames& f, const rect& dest)
 	{
+		// nine_slice_frames positions
+		constexpr std::size_t slice_tl = 0;
+		constexpr std::size_t slice_t = 1;
+		constexpr std::size_t slice_tr = 2;
+		constexpr std::size_t slice_l = 3;
+		constexpr std::size_t slice_c = 4;
+		constexpr std::size_t slice_r = 5;
+		constexpr std::size_t slice_bl = 6;
+		constexpr std::size_t slice_b = 7;
+		constexpr std::size_t slice_br = 8;
+
 		if (dest.width <= 0 || dest.height <= 0)
 		{
 			return;
@@ -592,6 +572,9 @@ namespace hb::client
 	void fill_pie_sweep(renderer& target, const rect& area, double swept_fraction, int radius,
 	                    const color& fill)
 	{
+		constexpr double half_turn = 0.5; // a sweep past this is a reflex wedge
+		constexpr double pixel_centre = 0.5; // a pixel is tested at its centre
+
 		if (area.width <= 0 || area.height <= 0 || fill.a == 0)
 		{
 			return;
@@ -669,6 +652,9 @@ namespace hb::client
 
 	overlay_bounds cursor_overlay_bounds(float overlay_scale, int cursor, int box_extent, int view_extent)
 	{
+		// at or below this a scale is a caller error; map through 1.0 rather than divide by it
+		constexpr float min_overlay_scale = 0.001f;
+
 		// invert v -> cursor + (v - cursor) * scale for the view's two edges
 		const float scale = overlay_scale > min_overlay_scale ? overlay_scale : 1.0f;
 		const float anchor = static_cast<float>(cursor);
@@ -685,6 +671,12 @@ namespace hb::client
 	void draw_hint_tooltip(renderer& target, font& text_font, std::string_view text, int mouse_x, int mouse_y,
 	                       int ui_width, int ui_height)
 	{
+		// the hint's own text metrics; its chrome (fill, border, radius, cursor offset) is tooltip_style's
+		constexpr int hint_pad_x = 8;
+		constexpr int hint_pad_y = 6;
+		constexpr int hint_wrap_width = 210; // wrap column: wide enough for a sentence, narrow enough to scan
+		constexpr color hint_text_color{206, 202, 196, 255};
+
 		if (text.empty())
 		{
 			return;
@@ -707,22 +699,22 @@ namespace hb::client
 		const overlay_bounds x_range = cursor_overlay_bounds(overlay_scale, mouse_x, box_w, ui_width);
 		const overlay_bounds y_range = cursor_overlay_bounds(overlay_scale, mouse_y, box_h, ui_height);
 		// prefer below-right of the cursor, flipping to the other side where that would run off the view
-		int box_x = mouse_x + hint_cursor_offset;
-		int box_y = mouse_y + hint_cursor_offset;
+		int box_x = mouse_x + tooltip_style::cursor_offset;
+		int box_y = mouse_y + tooltip_style::cursor_offset;
 		if (box_x > x_range.high)
 		{
-			box_x = mouse_x - box_w - hint_cursor_offset / 2;
+			box_x = mouse_x - box_w - tooltip_style::cursor_offset / 2;
 		}
 		if (box_y > y_range.high)
 		{
-			box_y = mouse_y - box_h - hint_cursor_offset / 2;
+			box_y = mouse_y - box_h - tooltip_style::cursor_offset / 2;
 		}
 		box_x = std::clamp(box_x, x_range.low, x_range.high);
 		box_y = std::clamp(box_y, y_range.low, y_range.high);
 
 		const rect box{box_x, box_y, box_w, box_h};
-		fill_rounded_rect(target, box, hint_corner_radius, hint_fill_color);
-		stroke_rounded_rect(target, box, hint_corner_radius, hint_border_color);
+		fill_rounded_rect(target, box, tooltip_style::corner_radius, tooltip_style::fill_color);
+		stroke_rounded_rect(target, box, tooltip_style::corner_radius, tooltip_style::border_color);
 		int y = box_y + hint_pad_y;
 		for (const std::string& line : lines)
 		{

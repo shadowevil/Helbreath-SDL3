@@ -13,88 +13,6 @@
 
 namespace hb::client
 {
-	namespace
-	{
-		// gap between a checkbox and the label beside it (the toggle's own reading order; the settings
-		// rows reuse the same value so their label column lines up with it)
-		constexpr int checkbox_label_gap = 8;
-		// the additive lift drawn over a hovered checkbox - low enough to read as a highlight rather
-		// than a state change, since the box already uses brightness to mean checked
-		constexpr color checkbox_hover_lift{58, 52, 40, 255};
-
-		// scrollbar geometry: a thin rail + thumb hugging the viewport's right edge.
-		constexpr int scrollbar_width = 8;         // rail / thumb width
-		constexpr int scrollbar_content_gap = 2;   // gap between the content and the rail
-		constexpr int scrollbar_min_thumb = 18;
-		constexpr int wheel_step = 36;             // pixels scrolled per wheel notch
-		constexpr float scroll_ease_speed = 16.0f; // exponential ease rate for smooth wheel/page scrolling
-
-		// tabs: padding around each label, gap between tabs
-		constexpr int tab_label_pad = 12;
-		constexpr int tab_gap = 2;
-
-		// form controls (dropdown box + list): a flat dark field with a 1px border
-		constexpr color field_fill{18, 16, 14, 215};
-		constexpr color field_border{96, 82, 60, 255};
-		constexpr color field_border_hot{150, 128, 92, 255};
-		constexpr color option_hover_fill{70, 60, 44, 220};
-		constexpr color caret_color{182, 160, 120, 255};
-		constexpr color field_text_disabled{108, 99, 84, 255}; // muted parchment for a grayed-out (disabled) field
-		constexpr int field_text_pad = 7;
-		constexpr int option_height = 18;
-
-		// slider (the scale track): a thin 9-slice rail + a draggable knob, with a percentage readout reserved on
-		// the right of the bounds.
-		constexpr int slider_value_w = 42;  // right-hand area for the "100%" readout
-		constexpr int slider_value_gap = 6; // gap between the track and the readout
-		constexpr int slider_rail_h = 8;    // rail thickness (matches the scrollbar rail)
-		constexpr int slider_thumb_w = 14;  // knob width
-		constexpr int slider_thumb_h = 18;  // knob height
-
-		// the baked 9-patch frame sets (tl,t,tr,l,c,r,bl,b,br) for draw_nine_slice
-		constexpr std::array<std::size_t, 9> rail_frames{
-		    ui_widgets::rail_tl, ui_widgets::rail_t, ui_widgets::rail_tr,
-		    ui_widgets::rail_l,  ui_widgets::rail_c, ui_widgets::rail_r,
-		    ui_widgets::rail_bl, ui_widgets::rail_b, ui_widgets::rail_br};
-		constexpr std::array<std::size_t, 9> thumb_normal_frames{
-		    ui_widgets::thumb_n_tl, ui_widgets::thumb_n_t, ui_widgets::thumb_n_tr,
-		    ui_widgets::thumb_n_l,  ui_widgets::thumb_n_c, ui_widgets::thumb_n_r,
-		    ui_widgets::thumb_n_bl, ui_widgets::thumb_n_b, ui_widgets::thumb_n_br};
-		constexpr std::array<std::size_t, 9> thumb_active_frames{
-		    ui_widgets::thumb_a_tl, ui_widgets::thumb_a_t, ui_widgets::thumb_a_tr,
-		    ui_widgets::thumb_a_l,  ui_widgets::thumb_a_c, ui_widgets::thumb_a_r,
-		    ui_widgets::thumb_a_bl, ui_widgets::thumb_a_b, ui_widgets::thumb_a_br};
-
-		void draw_field_box(renderer& target, const rect& box, bool hot)
-		{
-			target.fill_rect(box, field_fill);
-			const color border = hot ? field_border_hot : field_border;
-			target.fill_rect(rect{box.x, box.y, box.width, 1}, border);
-			target.fill_rect(rect{box.x, box.y + box.height - 1, box.width, 1}, border);
-			target.fill_rect(rect{box.x, box.y, 1, box.height}, border);
-			target.fill_rect(rect{box.x + box.width - 1, box.y, 1, box.height}, border);
-		}
-
-		// a small downward caret (filled triangle), right-aligned and vertically centred in `box`
-		void draw_caret(renderer& target, const rect& box)
-		{
-			constexpr int caret_w = 7;
-			constexpr int caret_h = 4;
-			const int cx = box.x + box.width - field_text_pad - caret_w;
-			const int cy = box.y + (box.height - caret_h) / 2;
-			for (int row = 0; row < caret_h; ++row)
-			{
-				const int row_w = caret_w - row * 2;
-				if (row_w <= 0)
-				{
-					break;
-				}
-				target.fill_rect(rect{cx + row, cy + row, row_w, 1}, caret_color);
-			}
-		}
-
-	} // namespace
-
 	// ---------------------------------------------------------------- scroll_view
 
 	void scroll_view::set_viewport(const rect& viewport)
@@ -126,6 +44,8 @@ namespace hb::client
 
 	rect scroll_view::content_rect() const
 	{
+		constexpr int scrollbar_content_gap = 2; // gap between the content and the rail
+
 		const int reserve = overflowing() ? (scrollbar_width + scrollbar_content_gap) : 0;
 		return rect{m_viewport.x, m_viewport.y, m_viewport.width - reserve, m_viewport.height};
 	}
@@ -139,6 +59,8 @@ namespace hb::client
 
 	rect scroll_view::thumb_rect() const
 	{
+		constexpr int scrollbar_min_thumb = 18;
+
 		const rect rail = rail_rect();
 		if (m_content_height <= 0)
 		{
@@ -157,6 +79,8 @@ namespace hb::client
 
 	void scroll_view::update(double step_seconds)
 	{
+		constexpr float scroll_ease_speed = 16.0f; // exponential ease rate for smooth wheel/page scrolling
+
 		const float target = static_cast<float>(m_scroll_target);
 		if (m_scroll_display == target)
 		{
@@ -211,6 +135,8 @@ namespace hb::client
 
 	bool scroll_view::handle_wheel(const event& incoming)
 	{
+		constexpr int wheel_step = 36; // pixels scrolled per wheel notch
+
 		// only the viewport under the cursor scrolls, so a multi-column owner routes the wheel to the hovered panel
 		if (!m_viewport.contains(incoming.x, incoming.y))
 		{
@@ -300,12 +226,19 @@ namespace hb::client
 
 	rect slider::track_rect() const
 	{
+		// slider (the scale track): a thin 9-slice rail + a draggable knob, with a percentage readout reserved on
+		// the right of the bounds.
+		constexpr int slider_value_w = 42; // right-hand area for the "100%" readout
+		constexpr int slider_value_gap = 6; // gap between the track and the readout
+
 		const int track_w = std::max(slider_thumb_w * 2, m_box.width - slider_value_w - slider_value_gap);
 		return rect{m_box.x, m_box.y, track_w, m_box.height};
 	}
 
 	rect slider::thumb_rect() const
 	{
+		constexpr int slider_thumb_h = 18; // knob height
+
 		const rect track = track_rect();
 		const float span = m_max - m_min;
 		const float fraction = span > 0.0f ? (m_value - m_min) / span : 0.0f;
@@ -317,6 +250,8 @@ namespace hb::client
 
 	void slider::render(renderer& target, sprite& kit, font& label_font) const
 	{
+		constexpr int slider_rail_h = 8; // rail thickness (matches the scrollbar rail)
+
 		const rect track = track_rect();
 		// the rail: a thin horizontal 9-slice bar, vertically centred in the track band
 		const rect rail{track.x, track.y + (track.height - slider_rail_h) / 2, track.width, slider_rail_h};
@@ -524,6 +459,38 @@ namespace hb::client
 
 	// ------------------------------------------------------------------ dropdown
 
+	void dropdown::draw_field_box(renderer& target, const rect& box, bool hot)
+	{
+		// form controls (dropdown box + list): a flat dark field with a 1px border
+		constexpr color field_fill{18, 16, 14, 215};
+		constexpr color field_border_hot{150, 128, 92, 255};
+
+		target.fill_rect(box, field_fill);
+		const color border = hot ? field_border_hot : field_border;
+		target.fill_rect(rect{box.x, box.y, box.width, 1}, border);
+		target.fill_rect(rect{box.x, box.y + box.height - 1, box.width, 1}, border);
+		target.fill_rect(rect{box.x, box.y, 1, box.height}, border);
+		target.fill_rect(rect{box.x + box.width - 1, box.y, 1, box.height}, border);
+	}
+
+	// a small downward caret (filled triangle), right-aligned and vertically centred in `box`
+	void dropdown::draw_caret(renderer& target, const rect& box)
+	{
+		constexpr int caret_w = 7;
+		constexpr int caret_h = 4;
+		const int cx = box.x + box.width - field_text_pad - caret_w;
+		const int cy = box.y + (box.height - caret_h) / 2;
+		for (int row = 0; row < caret_h; ++row)
+		{
+			const int row_w = caret_w - row * 2;
+			if (row_w <= 0)
+			{
+				break;
+			}
+			target.fill_rect(rect{cx + row, cy + row, row_w, 1}, caret_color);
+		}
+	}
+
 	void dropdown::set_options(std::vector<std::string> options)
 	{
 		m_options = std::move(options);
@@ -598,6 +565,8 @@ namespace hb::client
 
 	void dropdown::render_closed(renderer& target, sprite& kit, font& label_font) const
 	{
+		constexpr color field_text_disabled{108, 99, 84, 255}; // muted parchment for a grayed-out (disabled) field
+
 		static_cast<void>(kit);
 		const int text_y = m_box.y + (m_box.height - label_font.get_line_height()) / 2;
 		if (!m_enabled)
@@ -614,6 +583,8 @@ namespace hb::client
 
 	void dropdown::render_popup(renderer& target, sprite& kit, font& label_font) const
 	{
+		constexpr color option_hover_fill{70, 60, 44, 220};
+
 		static_cast<void>(kit);
 		if (!m_open)
 		{
@@ -715,6 +686,10 @@ namespace hb::client
 	void toggle::render(renderer& target, sprite& kit, font& label_font, std::string_view label,
 	                    const color& label_color) const
 	{
+		// the additive lift drawn over a hovered checkbox - low enough to read as a highlight rather
+		// than a state change, since the box already uses brightness to mean checked
+		constexpr color checkbox_hover_lift{58, 52, 40, 255};
+
 		const auto box_frame = kit.get_frame(ui_widgets::checkbox_box);
 		const int box_y = m_row.y + (m_row.height - box_frame.logical_height()) / 2;
 		// default: [box] [label]. Right-aligned: [label] ............ [box], so the box shares the column

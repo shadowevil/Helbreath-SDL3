@@ -15,11 +15,6 @@ namespace hb::client
 	{
 		// file-local JSON <-> enum mappings and resolution guards; no class in this file to own them
 
-		// never below the 640x480 logical view nor absurdly large
-		constexpr int min_output_width = 640;
-		constexpr int min_output_height = 480;
-		constexpr int max_output_dimension = 16384;
-
 		// Enums travel as strings so client.json stays human-readable and editable.
 
 		window_mode parse_window_mode(const std::string& text, window_mode fallback)
@@ -95,6 +90,11 @@ namespace hb::client
 
 	void clamp_output_resolution(int& width, int& height)
 	{
+		// never below the 640x480 logical view nor absurdly large
+		constexpr int min_output_width = 640;
+		constexpr int min_output_height = 480;
+		constexpr int max_output_dimension = 16384;
+
 		width = std::clamp(width, min_output_width, max_output_dimension);
 		height = std::clamp(height, min_output_height, max_output_dimension);
 	}
