@@ -149,7 +149,7 @@ the flat bonuses, `corpse_linger_seconds`, `hunger_max`, the `stamina` four, eve
 | `ground_items.per_tile_max` | 12 | absent | items >= 1 | `place_ground_item` `:3101` | - (0 refuses every drop) | live |
 | `ground_items.lifetime_ms` | 300000 | absent | ms > 0 | stamped `:3114`, boot clamp `:2922` | - (<= 0 despawns on the next sweep) | care (each item holds its own `despawn_at`) |
 | `ground_items.owner_protect_ms` | 15000 | absent | ms >= 0 | stamped `:3115`, boot clamp `:2923` | - | care (item stamp, and the client gets the absolute time per item) |
-| `ground_items.inventory_item_max` | 50 | **1000** | items >= 1 (bag capacity by quantity) | `:3298,6033,8011,10063,10199` | - | live |
+| `ground_items.inventory_item_max` | 50 | **1000** | slots 1..1800 (bag limit in SLOTS since HB-0282: a stack is one, worn pieces count, gold none) | `bag_intake_of` (`world_runtime.cpp`), asked by pickup, both spell grants, shop buy and buy-back | - | live |
 | `chat_log.enabled` | true | absent | bool | `chat_log.cpp:308,378,441` | type errors reset the whole block to defaults (`:283-301`) | care (turning ON needs the directory opened) |
 | `chat_log.directory` | "logs/chat" | absent | relative path | `chat_log.cpp:315` | empty becomes the default (`:293-296`) | restart |
 | `chat_log.retention_days` | 90 | absent | days; <= 0 keeps forever | sweep `chat_log.cpp:596-621` | - | live |
@@ -187,7 +187,7 @@ invisible), which defeats a balancing file.
 | `combat.dash_flat_bonus` | 0 | 5 | dev value (tracked) |
 | `combat.critical_flat_bonus` | 0 | 10 | dev value (tracked) |
 | `combat.spells.summon_placement_radius_tiles` | 3 | 2 | dev value |
-| `ground_items.inventory_item_max` | 50 | 1000 | dev value (the bag cap counts quantity, `bag_item_load`, while the wire holds at most 256 items, `protocol.h:206`; not determined whether 1000 is reachable or breaks anything) |
+| `ground_items.inventory_item_max` | 50 | 1000 | dev value (the limit counts slots since HB-0282, so 1000 rows are reachable while the wire still holds at most 256 items, `protocol.h:206`; the server logs an error when a snapshot drops rows, until the packet change lands) |
 
 Everything else in the file equals the table (checked key by key). The file is also formatted by PowerShell 5.1
 (`"key":  value`, double space), so someone or something rewrote it through `ConvertTo-Json`; which tool is not determined.

@@ -93,7 +93,9 @@
 -- proven footwear and is used instead. gold (12) is omitted: currency is exempt from the bag cap and
 -- opens the shop legs of testing, but none of that is on this test's list.
 --
--- THE BAG CAP IS THE REASON THE JELLY STACK IS 20 AND NOT 50
+-- THE BAG CAP WAS THE REASON THE JELLY STACK IS 20 AND NOT 50
+-- (Stale since HB-0282, 2026-10-01: the limit now counts SLOTS - a stack is one, worn pieces count -
+-- so a 50 stack would fit. The paragraph below describes the quantity rule the kit was sized for.)
 -- world_runtime.h's inventory_item_max is 50 and bag_item_load() counts a stack's FULL QUANTITY, not
 -- one per row, over bag-located items only (equipped items and currency are exempt). Pickup is
 -- rejected outright at the cap. With the loadout below the bag holds 1 + 20 = 21, leaving 29 units
@@ -289,8 +291,8 @@ INSERT INTO player_items
 	FROM sync_gear_target t
 	ORDER BY t.character_id;
 
--- 8. Kit slot 5 - the droppable stack. 20, not 50: bag_item_load counts a stack's whole quantity
---    against inventory_item_max (50), and 1 + 50 would reject the first pickup of the test.
+-- 8. Kit slot 5 - the droppable stack. 20, not 50: sized for the old quantity rule (see the header;
+--    since HB-0282 the limit counts slots and a stack is one).
 --    Its durability is NULL like every row here; slime_jelly's definition is indestructible
 --    (max_durability 0), so "full" is 0 for it.
 INSERT INTO player_items

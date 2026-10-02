@@ -133,6 +133,8 @@ namespace hb::server
 			      "creature regen: the wait, the tick, the restart, the switch and no sleep while wounded");
 			check(world_runtime::self_test_config_apply(world, maps),
 			      "config apply: a reloaded config is one swap and each new key takes effect");
+			check(world_runtime::self_test_bag_slots(world, maps),
+			      "bag slots: the limit counts slots on every way into the bag, and a pickup takes what fits");
 			check(world_runtime::self_test_step_occupancy(), "spell beat occupancy rule");
 			check(world_runtime::self_test_move_rate_budget(), "anti-speedhack movement budget");
 			check(world_runtime::self_test_roll_group_pick(), "spell outcome roll_group weighted pick");

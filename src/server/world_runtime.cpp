@@ -185,9 +185,14 @@ namespace hb::server
 	void world_runtime::apply_config(const world_config& config)
 	{
 		// One swap between two ticks: everything below is read at its point of use, so the next tick runs on it.
+		const bool bag_limit_lowered = config.ground.inventory_item_max < m_ground.inventory_item_max;
 		m_combat = config.combat;
 		m_leveling = config.leveling;
 		m_ground = config.ground;
+		if (bag_limit_lowered)
+		{
+			log_bags_over_limit(); // accepted as it is (user, 2026-10-01): nothing is taken, intake waits
+		}
 		m_creature_tuning = config.creatures;
 		m_player_tuning = config.players;
 		m_chat_tuning = config.chat;
@@ -2471,6 +2476,17 @@ namespace hb::server
 
 	void world_runtime::send_inventory_snapshot(client_session& session)
 	{
+		// Until the packet carries more (HB-0282), rows past the wire's bound are not sent: say so, once per count.
+		const std::size_t rows = session.inventory.size();
+		const std::size_t dropped =
+			rows > hb::shared::net::max_inventory_items ? rows - hb::shared::net::max_inventory_items : 0;
+		if (dropped != 0 && dropped != session.snapshot_rows_dropped)
+		{
+			log::error("inventory: character {} holds {} item row(s) and the snapshot carries {} - {} row(s) the "
+			           "client cannot see",
+			           session.character_id, rows, hb::shared::net::max_inventory_items, dropped);
+		}
+		session.snapshot_rows_dropped = dropped;
 		hb::shared::net::inventory_update snapshot;
 		snapshot.items = session.inventory;
 		session.conn.queue_message(snapshot.serialize());
@@ -2877,37 +2893,163 @@ namespace hb::server
 		return count;
 	}
 
-	int world_runtime::bag_item_load(const client_session& session) const
+	int world_runtime::stack_cap(const item_definition& def)
 	{
-		// The cap counts quantity, not rows (unlike bag_item_count); currency never counts toward it.
+		if (def.max_stack < 0)
+		{
+			return unlimited_stack_cap;
+		}
+		return std::max(1, def.max_stack);
+	}
+
+	int world_runtime::row_slots(const item_definition* def, int quantity)
+	{
 		using hb::shared::game::item_type;
-		int load = 0;
+		if (def == nullptr)
+		{
+			return 1; // unknown: counted as a normal item (conservative)
+		}
+		if (static_cast<item_type>(def->item_type) == item_type::currency)
+		{
+			return 0;
+		}
+		const std::int64_t cap = stack_cap(*def);
+		return std::max(1, static_cast<int>((static_cast<std::int64_t>(quantity) + cap - 1) / cap));
+	}
+
+	int world_runtime::bag_slots_used(const client_session& session) const
+	{
+		int slots = 0;
 		for (const hb::shared::net::inventory_item& item : session.inventory)
 		{
-			if (item.location != location_inventory)
+			if (item.location != location_inventory && item.location != location_equipped)
 			{
 				continue;
 			}
-			// An unknown definition counts as a normal item (conservative).
-			const item_definition* def = m_items.definition_of(static_cast<int>(item.item_id));
-			if (def != nullptr && static_cast<item_type>(def->item_type) == item_type::currency)
-			{
-				continue;
-			}
-			load += item.quantity;
+			slots += row_slots(m_items.definition_of(static_cast<int>(item.item_id)), static_cast<int>(item.quantity));
 		}
-		return load;
+		return slots;
+	}
+
+	bool world_runtime::bag_tops_up_at(int slots_used, int slot_limit)
+	{
+		static_cast<void>(slots_used);
+		static_cast<void>(slot_limit);
+		return true;
+	}
+
+	world_runtime::bag_intake world_runtime::bag_intake_of(const client_session& session,
+	                                                       const item_definition& def, int quantity) const
+	{
+		using hb::shared::game::item_type;
+		bag_intake intake;
+		if (quantity <= 0)
+		{
+			return intake;
+		}
+		const int slots_used = bag_slots_used(session);
+		const bool is_currency = static_cast<item_type>(def.item_type) == item_type::currency;
+		const std::int64_t cap = stack_cap(def);
+		// Room in the stacks already held; a row at or over its max has none.
+		std::int64_t room = 0;
+		if (cap > 1 && (is_currency || bag_tops_up_at(slots_used, m_ground.inventory_item_max)))
+		{
+			for (const hb::shared::net::inventory_item& owned : session.inventory)
+			{
+				if (owned.location == location_inventory && static_cast<int>(owned.item_id) == def.id)
+				{
+					room += std::max<std::int64_t>(0, cap - static_cast<std::int64_t>(owned.quantity));
+				}
+			}
+		}
+		intake.topped_up = static_cast<int>(std::min<std::int64_t>(quantity, room));
+		if (is_currency)
+		{
+			intake.accepted = quantity; // gold takes no slot (user, 2026-10-01)
+			return intake;
+		}
+		const std::int64_t leftover = quantity - intake.topped_up;
+		const int free_slots = std::max(0, m_ground.inventory_item_max - slots_used);
+		intake.slots_wanted = static_cast<int>((leftover + cap - 1) / cap);
+		intake.slots = std::min(intake.slots_wanted, free_slots);
+		intake.accepted = intake.topped_up + static_cast<int>(std::min<std::int64_t>(leftover, intake.slots * cap));
+		return intake;
+	}
+
+	int world_runtime::self_grant_slots_wanted(const client_session& session, const spell_definition& spell) const
+	{
+		namespace game = hb::shared::game;
+		std::map<int, int> quantity_by_item;
+		std::map<int, const spell_outcome_def*> group_heaviest; // roll_group -> the member wanting the most slots
+		for (const spell_outcome_def& outcome : spell.outcomes)
+		{
+			if (outcome.kind != static_cast<int>(game::outcome_kind::create_item) ||
+			    outcome.target != static_cast<int>(game::outcome_target::caster))
+			{
+				continue;
+			}
+			const item_definition* def = m_items.definition_of(outcome.item_id);
+			if (def == nullptr)
+			{
+				continue; // an unknown definition grants nothing
+			}
+			if (outcome.roll_group == 0)
+			{
+				quantity_by_item[outcome.item_id] += outcome.quantity;
+				continue;
+			}
+			const spell_outcome_def*& heaviest = group_heaviest[outcome.roll_group];
+			if (heaviest == nullptr ||
+			    bag_intake_of(session, *def, outcome.quantity).slots_wanted >
+			        bag_intake_of(session, *m_items.definition_of(heaviest->item_id), heaviest->quantity).slots_wanted)
+			{
+				heaviest = &outcome;
+			}
+		}
+		for (const auto& [group, heaviest] : group_heaviest)
+		{
+			static_cast<void>(group);
+			quantity_by_item[heaviest->item_id] += heaviest->quantity;
+		}
+		int slots = 0;
+		for (const auto& [item_id, quantity] : quantity_by_item)
+		{
+			slots += bag_intake_of(session, *m_items.definition_of(item_id), quantity).slots_wanted;
+		}
+		return slots;
+	}
+
+	void world_runtime::log_bags_over_limit() const
+	{
+		int over = 0;
+		for (const client_session& session : m_clients)
+		{
+			if (!session.entered)
+			{
+				continue;
+			}
+			const int slots_used = bag_slots_used(session);
+			if (slots_used > m_ground.inventory_item_max)
+			{
+				++over;
+				log::warning("config: '{}' (character {}) holds {} slot(s), over the bag limit {} - it keeps "
+				             "everything and takes no new slot until back under",
+				             session.name, session.character_id, slots_used, m_ground.inventory_item_max);
+			}
+		}
+		log::info("config: bag limit lowered to {} slot(s): {} entered character(s) over it",
+		          m_ground.inventory_item_max, over);
 	}
 
 	world_runtime::bag_slot world_runtime::next_bag_slot(const client_session& session)
 	{
-		// The fan: successive pickups walk a grid centred on the panel, one step per row (visible icon).
-		const int slot_index = bag_item_count(session);
+		// The fan: successive pickups walk a grid centred on the panel, one step per row (visible icon), and
+		// start over when the grid is full so a new row always lands on the chest.
+		const int slot_index = bag_item_count(session) % (pickup_fan_columns * pickup_fan_rows);
 		bag_slot slot;
 		slot.x = inventory_center_x +
 		         ((slot_index % pickup_fan_columns) - pickup_fan_columns / 2) * pickup_fan_step;
-		slot.y = inventory_center_y +
-		         ((slot_index / pickup_fan_columns) - pickup_fan_columns / 2) * pickup_fan_step;
+		slot.y = inventory_center_y + ((slot_index / pickup_fan_columns) - pickup_fan_rows / 2) * pickup_fan_step;
 		// On top of everything already in the bag.
 		for (const hb::shared::net::inventory_item& owned : session.inventory)
 		{
@@ -3353,7 +3495,6 @@ namespace hb::server
 		}
 
 		const unix_time::unix_millis now_ms = unix_time::now_unix_millis();
-		const std::int64_t now = unix_time::to_db(std::chrono::floor<std::chrono::seconds>(now_ms)); // row stamps
 		// Owner window, by character id so a relogged owner keeps the claim. Possession respects it too
 		// (enforce_owner_window is the one switch if theft should ever be total).
 		if (enforce_owner_window && top->owner_character_id.has_value() &&
@@ -3371,9 +3512,10 @@ namespace hb::server
 			send_action_notice(session, hb::shared::net::notice_code::item_gone);
 			return false;
 		}
-		// Bag cap by quantity, all-or-nothing; currency is always pickable.
-		const bool is_currency = def->item_type == static_cast<int>(hb::shared::game::item_type::currency);
-		if (!is_currency && bag_item_load(session) + static_cast<int>(top->quantity) > m_ground.inventory_item_max)
+		// The bag limit, in slots: what fits is taken and the rest stays on the ground (user, 2026-10-01).
+		const int ground_quantity = top->quantity;
+		const bag_intake intake = bag_intake_of(session, *def, ground_quantity);
+		if (intake.accepted <= 0)
 		{
 			detail = "the taker's bag is full";
 			send_action_notice(session, hb::shared::net::notice_code::inventory_full);
@@ -3385,84 +3527,47 @@ namespace hb::server
 		                                  ? std::clamp(*top->current_durability, 0, def->max_durability)
 		                                  : def->max_durability;
 
-		// The merges into existing stacks, the leftover minted with a server-numbered guid, and the ground row's
-		// removal are one unit: a crash either moved the item into the bag or left it on the ground.
+		// The bag's rows and the ground row's removal (or its smaller quantity) are one unit: a crash either
+		// moved the units into the bag or left them on the ground.
 		write_unit unit = atomic_unit(unit_pickup);
-		int remaining = static_cast<int>(top->quantity);
-		if (def->max_stack != 1)
+		const int taken = grant_item(session, *def, intake.accepted, pickup_durability, m_item_guids,
+		                             std::chrono::floor<std::chrono::seconds>(now_ms), unit);
+		const int left = ground_quantity - taken;
+		const std::uint32_t ground_id = top->instance_id;
+		if (left > 0)
 		{
-			const int cap = def->max_stack < 0 ? unlimited_stack_cap : def->max_stack;
-			for (hb::shared::net::inventory_item& owned : session.inventory)
-			{
-				if (remaining <= 0)
-				{
-					break;
-				}
-				if (owned.location != static_cast<std::uint8_t>(game::item_location::inventory) ||
-				    static_cast<int>(owned.item_id) != top->item_id)
-				{
-					continue;
-				}
-				const int room = cap - static_cast<int>(owned.quantity);
-				if (room <= 0)
-				{
-					continue;
-				}
-				const int add = std::min(room, remaining);
-				owned.quantity = static_cast<std::uint32_t>(static_cast<int>(owned.quantity) + add);
-				unit.ops.push_back(item_row_update(
-					owned.guid, {{"quantity", static_cast<std::int64_t>(owned.quantity)}, {"last_updated", now}}));
-				remaining -= add;
-			}
+			top->quantity = left;
+			unit.ops.push_back(ground_row_update(static_cast<std::int64_t>(ground_id),
+			                                     {{"quantity", static_cast<std::int64_t>(left)}}));
 		}
-
-		// the leftover that did not merge becomes a fresh bag entry at the next fan slot
-		if (remaining > 0)
+		else
 		{
-			const bag_slot slot = next_bag_slot(session);
-			const std::int64_t new_guid = m_item_guids.take();
-			unit.ops.push_back(item_row_insert(
-				new_guid, {{"account_id", session.account_id},
-				           {"character_id", session.character_id},
-				           {"item_id", static_cast<std::int64_t>(top->item_id)},
-				           {"quantity", static_cast<std::int64_t>(remaining)},
-				           {"location", static_cast<std::int64_t>(game::item_location::inventory)},
-				           {"pos_x", static_cast<std::int64_t>(slot.x)},
-				           {"pos_y", static_cast<std::int64_t>(slot.y)},
-				           {"pos_z", static_cast<std::int64_t>(slot.z)},
-				           {"current_durability", static_cast<std::int64_t>(pickup_durability)},
-				           {"obtained_when", now},
-				           {"last_updated", now}}));
-			// per-instance state only; the client resolves the definition from the items cache by item_id
-			hb::shared::net::inventory_item bag_item;
-			bag_item.guid = static_cast<std::uint64_t>(new_guid);
-			bag_item.item_id = static_cast<std::uint32_t>(top->item_id);
-			bag_item.quantity = static_cast<std::uint32_t>(remaining);
-			bag_item.location = static_cast<std::uint8_t>(game::item_location::inventory);
-			bag_item.pos_x = static_cast<std::int16_t>(slot.x);
-			bag_item.pos_y = static_cast<std::int16_t>(slot.y);
-			bag_item.pos_z = static_cast<std::uint8_t>(slot.z);
-			bag_item.current_durability = static_cast<std::uint16_t>(pickup_durability);
-			bag_item.max_durability = static_cast<std::uint16_t>(def->max_durability);
-			session.inventory.push_back(bag_item);
+			unit.ops.push_back(ground_row_remove(static_cast<std::int64_t>(ground_id)));
+			std::erase_if(m_ground_items, [&](const ground_item& g) { return g.instance_id == ground_id; });
 		}
-
-		// remove the ground item from the world (db + live list), and tell every observer who knew it
-		const int picked_qty = static_cast<int>(top->quantity);
-		const std::uint32_t removed_id = top->instance_id;
-		unit.ops.push_back(ground_row_remove(static_cast<std::int64_t>(removed_id)));
 		enqueue_player_unit(session.character_id, std::move(unit));
-		std::erase_if(m_ground_items,
-		              [&](const ground_item& g) { return g.instance_id == removed_id; });
-		broadcast_ground_item_vanished(removed_id);
+		broadcast_ground_item_vanished(ground_id);
+		if (left > 0)
+		{
+			// The smaller stack is shown again under its own id: the appear carries the quantity.
+			for (client_session& observer : m_clients)
+			{
+				if (observer.entered && observer.map_name == map_name)
+				{
+					stream_ground_items(observer);
+				}
+			}
+			send_action_notice(session, hb::shared::net::notice_code::inventory_full);
+		}
 
 		send_inventory_snapshot(session);
-		detail = std::format("took {}x '{}' (instance {}, {} merged, {} in a new stack)", picked_qty,
-		                     def->item_name, removed_id, picked_qty - remaining, remaining);
-		log::info("ground items: character {} picked up {}x ground item {} at {} ({},{}) ({} merged, {} in a "
-		          "new stack)",
-		          session.character_id, picked_qty, removed_id, map_name, px, py, picked_qty - remaining,
-		          remaining);
+		detail = std::format("took {}x '{}' (instance {}, {} merged, {} in {} new stack(s), {} left on the ground)",
+		                     taken, def->item_name, ground_id, intake.topped_up, taken - intake.topped_up,
+		                     intake.slots, left);
+		log::info("ground items: character {} picked up {}x ground item {} at {} ({},{}) ({} merged, {} in {} "
+		          "new stack(s), {} left on the ground)",
+		          session.character_id, taken, ground_id, map_name, px, py, intake.topped_up,
+		          taken - intake.topped_up, intake.slots, left);
 		return true;
 	}
 
@@ -6333,45 +6438,17 @@ namespace hb::server
 			}
 		}
 
-		// 8b. Bag room for grants to the caster, judged before the cost; a roll group counts its largest member.
+		// 8b. Bag slots for grants to the caster, judged before the cost; a roll group counts its heaviest member.
 		//     apply_spell_beat re-checks what this cannot see.
 		{
-			int self_grant_quantity = 0;
-			std::map<int, int> group_largest; // roll_group -> the largest single grant it can produce
-			for (const spell_outcome_def& outcome : spell->outcomes)
+			const int slots_wanted = self_grant_slots_wanted(session, *spell);
+			const int slots_used = bag_slots_used(session);
+			if (slots_wanted > std::max(0, m_ground.inventory_item_max - slots_used))
 			{
-				if (outcome.kind != static_cast<int>(game::outcome_kind::create_item) ||
-				    outcome.target != static_cast<int>(game::outcome_target::caster))
-				{
-					continue;
-				}
-				const item_definition* def = m_items.definition_of(outcome.item_id);
-				if (def == nullptr || def->item_type == static_cast<int>(game::item_type::currency))
-				{
-					continue; // an unknown definition grants nothing; currency never counts against the bag
-				}
-				if (outcome.roll_group != 0)
-				{
-					int& largest = group_largest[outcome.roll_group];
-					largest = std::max(largest, outcome.quantity);
-				}
-				else
-				{
-					self_grant_quantity += outcome.quantity;
-				}
-			}
-			for (const auto& [group, largest] : group_largest)
-			{
-				static_cast<void>(group);
-				self_grant_quantity += largest;
-			}
-			if (self_grant_quantity > 0 &&
-			    bag_item_load(session) + self_grant_quantity > m_ground.inventory_item_max)
-			{
-				log::debug("release refused: player {} cannot cast '{}' - bag holds {}/{} and the cast would "
-				           "grant {} more",
-				           session.entity.id(), spell->spell_name, bag_item_load(session),
-				           m_ground.inventory_item_max, self_grant_quantity);
+				log::debug("release refused: player {} cannot cast '{}' - bag holds {}/{} slot(s) and the cast "
+				           "would take {} more",
+				           session.entity.id(), spell->spell_name, slots_used, m_ground.inventory_item_max,
+				           slots_wanted);
 				send_action_notice(session, hb::shared::net::notice_code::inventory_full);
 				return;
 			}
@@ -8360,15 +8437,13 @@ namespace hb::server
 			                        outcome.item_id));
 			return;
 		}
-		// A full bag refuses the whole grant, as a shop buy or pickup does; spilling would overrule an entity
-		// target. Also gated at release before the mana is spent (handle_spell_release). Currency is exempt.
-		const bool is_currency = def->item_type == static_cast<int>(game::item_type::currency);
-		if (!is_currency &&
-		    bag_item_load(*victim_player) + outcome.quantity > m_ground.inventory_item_max)
+		// A grant that does not fit whole is refused whole, as a shop buy is; spilling would overrule an entity
+		// target. Also gated at release before the mana is spent (handle_spell_release). Currency takes no slot.
+		if (bag_intake_of(*victim_player, *def, outcome.quantity).accepted < outcome.quantity)
 		{
 			send_action_notice(*victim_player, hb::shared::net::notice_code::inventory_full);
-			note_victim(pending, std::format("{} skip create_item '{}' x{} - bag full ({}/{})", label,
-			                        def->item_name, outcome.quantity, bag_item_load(*victim_player),
+			note_victim(pending, std::format("{} skip create_item '{}' x{} - bag full ({}/{} slots)", label,
+			                        def->item_name, outcome.quantity, bag_slots_used(*victim_player),
 			                        m_ground.inventory_item_max));
 			return;
 		}
@@ -10450,8 +10525,8 @@ namespace hb::server
 		{
 			return; // not stocked here / not buyable
 		}
-		// bag room: stacks count in full (mirror the pickup cap; currency is never buyable so no exemption)
-		if (bag_item_load(session) + quantity > m_ground.inventory_item_max)
+		// Bag slots: a purchase that does not fit whole is refused whole, before the charge.
+		if (bag_intake_of(session, *def, quantity).accepted < quantity)
 		{
 			send_action_notice(session, hb::shared::net::notice_code::inventory_full);
 			return;
@@ -10587,10 +10662,10 @@ namespace hb::server
 			send_action_notice(session, hb::shared::net::notice_code::cannot_afford);
 			return;
 		}
-		if (bag_item_load(session) + quantity > m_ground.inventory_item_max)
+		if (bag_intake_of(session, *def, quantity).accepted < quantity)
 		{
 			send_action_notice(session, hb::shared::net::notice_code::inventory_full);
-			return;
+			return; // refused whole before the charge; the row stays in the pool
 		}
 		const int restore_durability = durability.has_value() ? std::clamp(*durability, 0, def->max_durability)
 		                                                      : def->max_durability;
@@ -10850,10 +10925,10 @@ namespace hb::server
 		const std::int64_t now = unix_time::to_db(stamp); // row stamp, whole Unix seconds
 		int remaining = quantity;
 
-		// top up existing bag stacks first (stackable definitions only), exactly like a pickup merge
-		if (def.max_stack != 1)
+		// Top up the bag's existing stacks first (stackable definitions only); a pickup comes through here too.
+		const int cap = stack_cap(def);
+		if (cap > 1)
 		{
-			const int cap = def.max_stack < 0 ? unlimited_stack_cap : def.max_stack;
 			for (hb::shared::net::inventory_item& owned : session.inventory)
 			{
 				if (remaining <= 0)
@@ -10877,10 +10952,10 @@ namespace hb::server
 			}
 		}
 
-		// Mint the rest: one row for a stackable leftover, one per unit for non-stackables, fanned like a pickup.
+		// Mint the rest in rows of at most the item's max stack (one per unit for a non-stackable), fanned.
 		while (remaining > 0)
 		{
-			const int mint_quantity = def.max_stack != 1 ? remaining : 1;
+			const int mint_quantity = std::min(remaining, cap);
 			// Asked per iteration, not hoisted: each mint advances the bag count, or a batch would share one pixel.
 			const bag_slot slot = next_bag_slot(session);
 			// Numbered here, never by MySQL (user Q5): the guid is on the wire before the row lands.

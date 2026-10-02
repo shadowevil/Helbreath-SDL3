@@ -238,6 +238,7 @@ namespace hb::server
 		static constexpr int inventory_center_y = 125;
 		static constexpr int pickup_fan_step = 16;   // spacing of the fan-out grid around the centre
 		static constexpr int pickup_fan_columns = 5; // the fan wraps every this many slots
+		static constexpr int pickup_fan_rows = 5;    // and starts over after this many rows, so it stays on the chest
 		static constexpr int inventory_pos_z_max = std::numeric_limits<std::uint8_t>::max(); // wire bound (u8)
 		static constexpr auto location_equipped = static_cast<std::uint8_t>(hb::shared::game::item_location::equipped);
 		static constexpr auto location_inventory = static_cast<std::uint8_t>(hb::shared::game::item_location::inventory);
@@ -514,6 +515,8 @@ namespace hb::server
 			std::unordered_set<std::uint64_t> worn_item_guids;
 			// The character's buy-back pool, loaded at entry; every sale and buy-back changes it here first.
 			std::vector<buyback_pool_row> buyback_pool;
+			// Rows the last inventory snapshot could not carry (0 = it carried them all); logged when it changes.
+			std::size_t snapshot_rows_dropped = 0;
 			// ground-item instance ids this connection has been told about (a parallel interest set, like
 			// known_object_ids). Driven by the observer's movement AND by drops/pickups/despawns nearby.
 			std::vector<std::uint32_t> known_ground_item_ids;
@@ -1046,11 +1049,12 @@ namespace hb::server
 		// Drops an owned bag item onto the player's tile (refused with a notice at the per-tile cap), removes its
 		// row, and streams it to the owner and nearby observers.
 		void handle_drop(client_session& session, const hb::shared::net::drop_item_request& request);
-		// Picks up the top item on the player's own tile (owner window, range and bag cap checked, a notice on
+		// Picks up the top item on the player's own tile (owner window, range and bag limit checked, a notice on
 		// each refusal) through take_top_ground_item.
 		void handle_pickup(client_session& session, const hb::shared::net::pickup_request& request);
 		// Takes the top ground item on one tile into one player's bag - the whole of a pickup, with the tile as a
 		// parameter so Possession (#26; spells.md 4.50 item 29) is the same code. `detail` gets a one-line account.
+		// A stack that only partly fits is taken in part: the rest stays on the ground (user, 2026-10-01).
 		[[nodiscard]] bool take_top_ground_item(client_session& session, const std::string& map_name, int x,
 		                                        int y, bool enforce_owner_window, std::string& detail);
 		// Remove every ground item whose despawn_at has passed (a per-tick sweep, independent per item): delete
@@ -1165,11 +1169,37 @@ namespace hb::server
 
 	private:
 		// Count the bag-located item ROWS a session owns (drives the pickup panel-slot fan-out; equipped/storage
-		// excluded). NOT the cap metric - a stack is one row here regardless of quantity.
+		// excluded). NOT the limit's metric - see bag_slots_used.
 		[[nodiscard]] static int bag_item_count(const client_session& session);
-		// The bag's cap LOAD: the total carried item quantity (stacks count in full), currency (gold) excluded.
-		// This is what the pickup cap (inventory_item_max) is measured against.
-		[[nodiscard]] int bag_item_load(const client_session& session) const;
+
+		// --- the bag limit (HB-0282; user rulings, 2026-10-01): ground_items.inventory_item_max counts SLOTS ---
+		// The most one row of this item holds: max_stack, or unlimited_stack_cap for -1.
+		[[nodiscard]] static int stack_cap(const item_definition& def);
+		// Slots one row takes: none for currency, else one per max_stack of quantity (a legacy over-max row
+		// counts each). An unknown definition counts one.
+		[[nodiscard]] static int row_slots(const item_definition* def, int quantity);
+		// Slots a character holds: bag rows and WORN rows, so taking gear off never pushes a bag over. Storage
+		// and currency rows take none.
+		[[nodiscard]] int bag_slots_used(const client_session& session) const;
+		// May a bag at or over its limit still fill a stack it already holds? A top-up takes no new slot.
+		// PM assumption, unconfirmed by the user: yes. To refuse while over: `return slots_used <= slot_limit;`.
+		[[nodiscard]] static bool bag_tops_up_at(int slots_used, int slot_limit);
+		// What the bag does with `quantity` of one item coming in.
+		struct bag_intake
+		{
+			int accepted = 0;     // units the bag takes: existing stacks first, then free slots
+			int topped_up = 0;    // of those, the units that go into stacks already held
+			int slots = 0;        // slots the accepted units take
+			int slots_wanted = 0; // slots the WHOLE quantity would take
+		};
+		// The one rule every way into the bag asks (pickup, both spell grants, shop buy, buy-back).
+		[[nodiscard]] bag_intake bag_intake_of(const client_session& session, const item_definition& def,
+		                                       int quantity) const;
+		// Slots the caster's own create_item outcomes may take: quantities summed per item, a roll group
+		// counted as its most demanding member.
+		[[nodiscard]] int self_grant_slots_wanted(const client_session& session, const spell_definition& spell) const;
+		// After the limit is lowered: one line per entered character now over it, and the count.
+		void log_bags_over_limit() const;
 
 		// Where a newly minted stack lands in the bag panel: fanned near the chest's middle, on top. One function
 		// for both ways an item is minted (pickup and every grant), which used to carry copies.
@@ -2112,6 +2142,9 @@ namespace hb::server
 		[[nodiscard]] static bool self_test_posted_creature(hb::shared::db::database& world, map_service& maps);
 		// HB-0262: a reloaded config is one swap, and each new key changes what the runtime then does.
 		[[nodiscard]] static bool self_test_config_apply(hb::shared::db::database& world, map_service& maps);
+		// HB-0282: the bag limit counts slots - stacks, worn pieces, gold, a lowered limit, the top-up rule, the
+		// split mint, a partial pickup, the placement fan and the snapshot's bound.
+		[[nodiscard]] static bool self_test_bag_slots(hb::shared::db::database& world, map_service& maps);
 		// The first loaded map with a clear square of `field_half` tiles each way, and that square's centre.
 		struct self_test_field
 		{
@@ -2529,8 +2562,9 @@ namespace hb::server
 		static void apply_gold_debit(client_session& session, const std::vector<gold_debit_step>& plan);
 		// Add `amount` gold to the character's bag (merged into an existing stack, or minted) into `unit`.
 		void grant_gold(client_session& session, std::int64_t amount, write_unit& unit);
-		// Grants `quantity` into the bag (stackables merged, the rest minted with ids from `guids` and fanned),
-		// every statement appended to `unit`. Returns the count granted: all of it, since nothing waits on MySQL.
+		// Grants `quantity` into the bag (stacks topped up, the rest minted in rows of at most max_stack with ids
+		// from `guids`, fanned), every statement appended to `unit`. Returns the count granted: all of it - the
+		// caller asks bag_intake_of first.
 		static int grant_item(client_session& session, const item_definition& def, int quantity, int durability,
 		                      row_id_sequence& guids, hb::shared::util::unix_seconds now, write_unit& unit);
 

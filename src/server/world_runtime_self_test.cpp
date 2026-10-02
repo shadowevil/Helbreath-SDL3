@@ -8630,6 +8630,283 @@ namespace hb::server
 		      "config apply: the sky takes its live keys and keeps the day length it derived at boot");
 		return check.ok();
 	}
+
+	bool world_runtime::self_test_bag_slots(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		namespace net = hb::shared::net;
+		namespace unix_time = hb::shared::util;
+		hb::shared::util::self_test_checks check;
+
+		// Seeded items the rule is measured on (hb_world items).
+		constexpr int dagger_id = 1;
+		constexpr int potion_id = 3;
+		constexpr int potion_stack = 50;
+		constexpr int field_half = 2;
+		constexpr std::uint32_t player_id = 41;
+		constexpr std::int64_t player_character = 81;
+		constexpr std::int64_t minted_guid_floor = 5000; // clear of the hand-numbered rows below
+		constexpr std::uint64_t hand_guid_base = 1000;
+
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
+		check(rig.loaded && found_field.has_value(), "bag slots: the catalogs load and a map has clear ground to test on");
+		if (!rig.loaded || !found_field.has_value())
+		{
+			return check.ok();
+		}
+		world_runtime& sim = *rig.sim;
+		const item_definition* dagger_def = rig.items.definition_of(dagger_id);
+		const item_definition* potion_def = rig.items.definition_of(potion_id);
+		const item_definition* gold_def = rig.items.definition_of(game::gold_item_id);
+		const bool seeded = dagger_def != nullptr && potion_def != nullptr && gold_def != nullptr &&
+		                    dagger_def->max_stack == 1 && potion_def->max_stack == potion_stack &&
+		                    gold_def->max_stack < 0 &&
+		                    gold_def->item_type == static_cast<int>(game::item_type::currency);
+		check(seeded, "bag slots: the seed holds a dagger (no stack), a potion (stack 50) and gold (unlimited currency)");
+		if (!seeded)
+		{
+			return check.ok();
+		}
+		const item_definition& dagger = *dagger_def;
+		const item_definition& potion = *potion_def;
+		const item_definition& gold = *gold_def;
+
+		const game::tile_coord centre = found_field->centre;
+		sim.m_clients.reserve(1); // the session is held by reference below
+		client_session& player =
+			sim.self_test_enter_player(player_id, player_character, found_field->identity, centre.x, centre.y);
+		static_cast<void>(sim.m_item_guids.seed(minted_guid_floor));
+		const unix_time::unix_seconds stamp = unix_time::now_unix_seconds();
+		const world_config defaults = build_world_config(nlohmann::json::object());
+		const auto set_limit = [&sim, &defaults](int slots)
+		{
+			world_config tuned = defaults;
+			tuned.ground.inventory_item_max = slots;
+			sim.apply_config(tuned);
+		};
+		std::uint64_t next_hand_guid = hand_guid_base;
+		const auto hold = [&player, &next_hand_guid](const item_definition& def, int quantity, std::uint8_t location)
+		{
+			net::inventory_item row;
+			row.guid = next_hand_guid++;
+			row.item_id = static_cast<std::uint32_t>(def.id);
+			row.quantity = static_cast<std::uint32_t>(quantity);
+			row.location = location;
+			player.inventory.push_back(row);
+		};
+		const auto drop_rows_of = [&player](const item_definition& def)
+		{
+			std::erase_if(player.inventory, [&def](const net::inventory_item& row)
+			              { return static_cast<int>(row.item_id) == def.id; });
+		};
+
+		// 1. A SLOT: one row up to max_stack; a row over it counts each stack; currency none; unknown one.
+		constexpr int two_stacks = 2;
+		constexpr int three_stacks = 3;
+		constexpr int gold_pile = 10000;
+		item_definition endless = dagger;
+		endless.max_stack = -1;
+		check(row_slots(&potion, 1) == 1 && row_slots(&potion, potion_stack) == 1 &&
+		          row_slots(&potion, potion_stack + 1) == two_stacks &&
+		          row_slots(&potion, two_stacks * potion_stack) == two_stacks &&
+		          row_slots(&potion, two_stacks * potion_stack + 1) == three_stacks,
+		      "bag slots: a stack is one slot up to max_stack, and a row over it counts ceil(quantity / max_stack)");
+		check(row_slots(&gold, gold_pile) == 0 && row_slots(&dagger, 1) == 1 && row_slots(nullptr, 1) == 1 &&
+		          row_slots(&endless, gold_pile) == 1,
+		      "bag slots: gold takes no slot, an unlimited stack is one, and an unknown item counts one");
+		check(defaults.ground.inventory_item_max == 50, "bag slots: the default limit is 50");
+
+		// 2. THE 99-POTION BUY on an empty bag: two slots, minted as 50 + 49 (was one row of 99).
+		constexpr int bought = 99;
+		const bag_intake big_buy = sim.bag_intake_of(player, potion, bought);
+		write_unit buy = atomic_unit(unit_shop_buy);
+		const int granted = grant_item(player, potion, bought, potion.max_durability, sim.m_item_guids, stamp, buy);
+		check(big_buy.accepted == bought && big_buy.topped_up == 0 && big_buy.slots == two_stacks &&
+		          big_buy.slots_wanted == two_stacks && granted == bought && player.inventory.size() == 2 &&
+		          player.inventory[0].quantity == potion_stack && player.inventory[1].quantity == bought - potion_stack &&
+		          buy.ops.size() == 2 && sim.bag_slots_used(player) == two_stacks,
+		      "bag slots: buying 99 potions takes two slots and mints rows of 50 and 49, never one over-max row");
+		const bag_intake one_more = sim.bag_intake_of(player, potion, 1);
+		write_unit top_up = atomic_unit(unit_shop_buy);
+		static_cast<void>(grant_item(player, potion, 1, potion.max_durability, sim.m_item_guids, stamp, top_up));
+		check(one_more.accepted == 1 && one_more.topped_up == 1 && one_more.slots == 0 &&
+		          player.inventory.size() == 2 && player.inventory[1].quantity == potion_stack &&
+		          top_up.ops.size() == 1 && top_up.ops.front().kind == write_kind::update,
+		      "bag slots: a grant fills an existing under-max stack first, taking no slot and minting no row");
+
+		// 3. WORN PIECES COUNT, gold does not, so taking gear off never changes the count.
+		hold(dagger, 1, location_equipped);
+		hold(gold, gold_pile, location_inventory);
+		const int with_worn = sim.bag_slots_used(player);
+		player.inventory[2].location = location_inventory;
+		const int taken_off = sim.bag_slots_used(player);
+		player.inventory[2].location = location_equipped;
+		check(with_worn == three_stacks && taken_off == with_worn,
+		      "bag slots: a worn piece occupies a slot and gold none, so unequipping cannot push a character over");
+
+		// 4. AT THE LIMIT: limit - 1 takes one, a grant past it is refused whole, a pickup would take what fits.
+		constexpr int limit = 4;
+		constexpr int short_stack = 40;
+		constexpr int stack_room = potion_stack - short_stack;
+		constexpr int gold_gain = 5000;
+		set_limit(limit);
+		const bag_intake one_dagger = sim.bag_intake_of(player, dagger, 1);
+		const bag_intake two_daggers = sim.bag_intake_of(player, dagger, 2);
+		check(one_dagger.accepted == 1 && two_daggers.accepted == 1 && two_daggers.slots_wanted == 2,
+		      "bag slots: one slot under the limit takes one item whole, and only one of two (a purchase is refused)");
+		write_unit last = atomic_unit(unit_shop_buy);
+		static_cast<void>(grant_item(player, dagger, 1, dagger.max_durability, sim.m_item_guids, stamp, last));
+		check(sim.bag_slots_used(player) == limit && sim.bag_intake_of(player, dagger, 1).accepted == 0 &&
+		          sim.bag_intake_of(player, potion, 1).accepted == 0,
+		      "bag slots: at the limit nothing that needs a slot comes in");
+		player.inventory[1].quantity = short_stack;
+		const bag_intake fits = sim.bag_intake_of(player, potion, stack_room);
+		const bag_intake spills = sim.bag_intake_of(player, potion, stack_room + 1);
+		check(fits.accepted == stack_room && fits.slots == 0 && spills.accepted == stack_room &&
+		          spills.slots_wanted == 1 && sim.bag_intake_of(player, gold, gold_gain).accepted == gold_gain,
+		      "bag slots: at the limit a stack still tops up, the unit past it does not fit, and gold always does");
+
+		// 5. LOWERED BELOW WHAT IS HELD: accepted, nothing taken, no NEW slot until back under.
+		constexpr int lowered = 2;
+		set_limit(lowered);
+		const int held_over = sim.bag_slots_used(player);
+		const int top_up_expected = bag_tops_up_at(held_over, lowered) ? stack_room : 0;
+		check(sim.m_ground.inventory_item_max == lowered && held_over == limit && player.inventory.size() == 5 &&
+		          sim.bag_intake_of(player, dagger, 1).accepted == 0 &&
+		          sim.bag_intake_of(player, gold, gold_gain).accepted == gold_gain,
+		      "bag slots: a lowered limit is applied, takes nothing away, and an over-limit bag gains no new slot");
+		check(sim.bag_intake_of(player, potion, stack_room + 1).accepted == top_up_expected,
+		      "bag slots: an over-limit bag tops up an existing stack exactly as bag_tops_up_at rules, and no further");
+		drop_rows_of(dagger);
+		const bool still_full = sim.bag_slots_used(player) == lowered && sim.bag_intake_of(player, dagger, 1).accepted == 0;
+		player.inventory.erase(player.inventory.begin() + 1); // the short potion stack
+		check(still_full && sim.bag_slots_used(player) == lowered - 1 && sim.bag_intake_of(player, dagger, 1).accepted == 1,
+		      "bag slots: back AT the limit still takes nothing, back UNDER it takes a new slot again");
+
+		// 6. A LEGACY OVER-MAX ROW counts each stack in it and takes no top-up.
+		constexpr int legacy_quantity = 120;
+		constexpr int roomy_limit = 10;
+		set_limit(roomy_limit);
+		player.inventory.front().quantity = legacy_quantity;
+		const bag_intake beside_legacy = sim.bag_intake_of(player, potion, 1);
+		check(sim.bag_slots_used(player) == three_stacks && beside_legacy.topped_up == 0 && beside_legacy.slots == 1,
+		      "bag slots: a stored row of 120 potions counts three slots and is never topped up");
+
+		// 7. A PARTIAL PICKUP: what fits is taken, the rest stays on the ground under the same id.
+		constexpr int ground_quantity = 120;
+		player.inventory.clear();
+		hold(potion, short_stack, location_inventory);
+		set_limit(two_stacks);
+		write_unit placed_unit = atomic_unit(unit_drop);
+		const std::uint32_t ground_id = sim.spawn_ground_item(player.map_name, centre.x, centre.y, potion,
+		                                                      ground_quantity, std::nullopt, std::nullopt, placed_unit);
+		const auto on_ground = [&sim, ground_id]()
+		{
+			for (const ground_item& item : sim.m_ground_items)
+			{
+				if (item.instance_id == ground_id)
+				{
+					return item.quantity;
+				}
+			}
+			return 0;
+		};
+		std::string detail;
+		const bool first_take = sim.take_top_ground_item(player, player.map_name, centre.x, centre.y, true, detail);
+		constexpr int first_taken = stack_room + potion_stack;
+		check(ground_id != 0 && first_take && player.inventory.size() == 2 &&
+		          player.inventory[0].quantity == potion_stack && player.inventory[1].quantity == potion_stack &&
+		          on_ground() == ground_quantity - first_taken &&
+		          std::ranges::count(player.known_ground_item_ids, ground_id) == 1,
+		      "bag slots: a pickup of 120 into one free slot and a 40 stack takes 60 and leaves 60 lying, shown again");
+		const bool refused = !sim.take_top_ground_item(player, player.map_name, centre.x, centre.y, true, detail);
+		check(refused && on_ground() == ground_quantity - first_taken && player.inventory.size() == 2,
+		      "bag slots: a pickup into a full bag takes nothing and leaves the ground stack as it was");
+		set_limit(three_stacks);
+		const bool second_take = sim.take_top_ground_item(player, player.map_name, centre.x, centre.y, true, detail);
+		constexpr int after_second = ground_quantity - first_taken - potion_stack;
+		const int left_after_second = on_ground();
+		set_limit(roomy_limit);
+		const bool last_take = sim.take_top_ground_item(player, player.map_name, centre.x, centre.y, true, detail);
+		check(second_take && left_after_second == after_second && last_take && on_ground() == 0 &&
+		          player.inventory.size() == 4 && player.inventory[3].quantity == after_second &&
+		          std::ranges::count(player.known_ground_item_ids, ground_id) == 0,
+		      "bag slots: each further pickup takes one more stack, and the last one removes the ground item");
+		set_limit(static_cast<int>(player.inventory.size()));
+		write_unit gold_unit = atomic_unit(unit_drop);
+		const std::uint32_t gold_ground = sim.spawn_ground_item(player.map_name, centre.x, centre.y, gold, gold_gain,
+		                                                        std::nullopt, std::nullopt, gold_unit);
+		const bool gold_taken = sim.take_top_ground_item(player, player.map_name, centre.x, centre.y, true, detail);
+		check(gold_ground != 0 && gold_taken && sim.m_ground_items.empty() &&
+		          player.inventory.back().quantity == static_cast<std::uint32_t>(gold_gain) &&
+		          sim.bag_slots_used(player) == sim.m_ground.inventory_item_max,
+		      "bag slots: gold is picked up whole into a full bag and takes no slot");
+		const write_op shrunk = ground_row_update(static_cast<std::int64_t>(ground_id), {{"quantity", std::int64_t{1}}});
+		check(shrunk.kind == write_kind::update && shrunk.schema == hb::shared::db::schema_kind::gamedata &&
+		          shrunk.table == ground_items_table && shrunk.condition.size() == 1 &&
+		          std::get<std::int64_t>(shrunk.condition.at("ground_instance_id")) == static_cast<std::int64_t>(ground_id),
+		      "bag slots: the ground stack's smaller quantity is one keyed update of its own row");
+
+		// 8. A SPELL'S GRANTS TO ITS CASTER: quantities per item, a roll group as its heaviest member.
+		constexpr int conjured = 60;
+		constexpr int roll_group = 1;
+		const auto conjure = [](const item_definition& def, int quantity, int group)
+		{
+			spell_outcome_def outcome;
+			outcome.kind = static_cast<int>(game::outcome_kind::create_item);
+			outcome.target = static_cast<int>(game::outcome_target::caster);
+			outcome.item_id = def.id;
+			outcome.quantity = quantity;
+			outcome.roll_group = group;
+			return outcome;
+		};
+		spell_definition conjuring;
+		conjuring.outcomes = {conjure(potion, conjured, 0), conjure(dagger, 1, roll_group),
+		                      conjure(potion, potion_stack, roll_group)};
+		player.inventory.clear();
+		const int into_empty = sim.self_grant_slots_wanted(player, conjuring);
+		hold(potion, short_stack, location_inventory);
+		const int beside_stack = sim.self_grant_slots_wanted(player, conjuring);
+		check(into_empty == three_stacks && beside_stack == two_stacks,
+		      "bag slots: a self-grant cast wants 2 + 1 slots into an empty bag and one less beside a 40 stack");
+
+		// 9. THE FAN WRAPS: a new row always lands on the chest, however many the bag holds.
+		constexpr int many_rows = 200;
+		constexpr int fan_reach_x = (pickup_fan_columns / 2) * pickup_fan_step;
+		constexpr int fan_reach_y = (pickup_fan_rows / 2) * pickup_fan_step;
+		player.inventory.clear();
+		const bag_slot first_slot = next_bag_slot(player);
+		bool on_chest = true;
+		bool wraps = false;
+		for (int row = 1; row <= many_rows; ++row)
+		{
+			hold(dagger, 1, location_inventory);
+			const bag_slot slot = next_bag_slot(player);
+			on_chest = on_chest && std::abs(slot.x - inventory_center_x) <= fan_reach_x &&
+			           std::abs(slot.y - inventory_center_y) <= fan_reach_y;
+			if (row == pickup_fan_columns * pickup_fan_rows)
+			{
+				wraps = slot.x == first_slot.x && slot.y == first_slot.y;
+			}
+		}
+		check(on_chest && wraps, "bag slots: the placement fan starts over after 25 rows, so row 200 is still on the chest");
+
+		// 10. THE SNAPSHOT'S BOUND: rows the wire cannot carry are counted (and logged), not dropped in silence.
+		constexpr std::size_t rows_over = 44;
+		player.inventory.clear();
+		for (std::size_t row = 0; row < net::max_inventory_items + rows_over; ++row)
+		{
+			hold(dagger, 1, location_inventory);
+		}
+		sim.send_inventory_snapshot(player);
+		const std::size_t reported = player.snapshot_rows_dropped;
+		player.inventory.resize(net::max_inventory_items);
+		sim.send_inventory_snapshot(player);
+		check(reported == rows_over && player.snapshot_rows_dropped == 0,
+		      "bag slots: a bag past the snapshot's bound reports how many rows the client cannot see");
+		return check.ok();
+	}
 #endif
 
 } // namespace hb::server

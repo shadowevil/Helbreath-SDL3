@@ -236,7 +236,7 @@
     "lifetime_ms": 300000,
     // How long only the dropper may pick a drop back up. Unit: ms. Range: 0 to 3600000. [applies to new only: items dropped after the change]
     "owner_protect_ms": 15000,
-    // The most items a bag holds, counted by QUANTITY (a stack of 20 is 20; gold is exempt). Checked when an item comes in: lowering it takes nothing away. Range: 1 to 1000000. [live]
+    // The most SLOTS a character holds. A stack is one slot up to the item's max stack; worn pieces count; gold takes none. Lowering it takes nothing away: a character over it is logged and gains no new slot until back under. Range: 1 to 1800. [live]
     "inventory_item_max": 50
   },
   // The day-night clock and the per-map weather.

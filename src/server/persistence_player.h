@@ -64,6 +64,7 @@ namespace hb::server
 
 	// --- hb_gamedata.ground_items, keyed by ground_instance_id ---
 	[[nodiscard]] write_op ground_row_insert(std::int64_t instance_id, hb::shared::db::fields values);
+	[[nodiscard]] write_op ground_row_update(std::int64_t instance_id, hb::shared::db::fields values);
 	[[nodiscard]] write_op ground_row_remove(std::int64_t instance_id);
 
 } // namespace hb::server

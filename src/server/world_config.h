@@ -29,7 +29,7 @@ namespace hb::server
 		int per_tile_max = 12;       // max items stacked on one tile; a drop onto a full tile is rejected
 		int lifetime_ms = 300000;    // a dropped item despawns this long after it lands (5 minutes)
 		int owner_protect_ms = 15000; // the owner-only pickup head-start after a drop (15 seconds)
-		int inventory_item_max = 50; // bag capacity: pickup is rejected at/above it (bag-located items only)
+		int inventory_item_max = 50; // the bag limit in SLOTS: bag and worn rows count, a stack is one, gold none
 
 		[[nodiscard]] bool operator==(const ground_item_config&) const = default;
 	};

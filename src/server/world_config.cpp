@@ -56,6 +56,8 @@ namespace hb::server
 		constexpr double retention_days_high = 36500.0;
 		constexpr double chat_period_low_seconds = 0.1;
 		constexpr double ground_lifetime_low_ms = 1000.0;
+		// The soft cap (user, 2026-10-01): what one inventory snapshot frame carries. The wire's u16 is the hard one.
+		constexpr double bag_slots_high = 1800.0;
 		// A stat cap below what a new character is made with would refuse every character.
 		constexpr double stat_cap_per_low =
 			static_cast<double>(hb::shared::net::character_stat_base + hb::shared::net::character_creation_points);
@@ -374,10 +376,11 @@ namespace hb::server
 			                                   reload_class::new_only,
 			                                   "How long only the dropper may pick a drop back up.", "ms"),
 			                       "items dropped after the change"));
-			keys.push_back(integer_key("ground_items.inventory_item_max", seeded.inventory_item_max, 1.0, amount_high,
+			keys.push_back(integer_key("ground_items.inventory_item_max", seeded.inventory_item_max, 1.0, bag_slots_high,
 			                           reload_class::live,
-			                           "The most items a bag holds, counted by QUANTITY (a stack of 20 is 20; gold is "
-			                           "exempt). Checked when an item comes in: lowering it takes nothing away."));
+			                           "The most SLOTS a character holds. A stack is one slot up to the item's max stack; "
+			                           "worn pieces count; gold takes none. Lowering it takes nothing away: a character "
+			                           "over it is logged and gains no new slot until back under."));
 		}
 
 		void add_sky_keys(std::vector<key_spec>& keys)
@@ -937,6 +940,20 @@ namespace hb::server
 		          says(new_only.lines, "ground_items.lifetime_ms: 300000 -> 60000 [applies to new only: items dropped "
 		                               "after the change]"),
 		      "config reload: a new-only key is applied and its line says what it applies to");
+		// HB-0282: the bag limit's soft cap is one snapshot frame, and lowering it is accepted as a live key.
+		constexpr int bag_soft_cap = 1800;
+		constexpr int lowered_bag_limit = 10;
+		constexpr std::string_view bag_limit_path = "ground_items.inventory_item_max";
+		std::vector<std::string> at_cap_faults;
+		std::vector<std::string> over_cap_faults;
+		std::vector<std::string> bag_unknown;
+		table.check(with(bag_limit_path, bag_soft_cap), "at the cap", at_cap_faults, bag_unknown);
+		table.check(with(bag_limit_path, bag_soft_cap + 1), "over the cap", over_cap_faults, bag_unknown);
+		const reload_plan bag_lowered = plan_reload(defaults, defaults, with(bag_limit_path, lowered_bag_limit), held);
+		check(at_cap_faults.empty() && over_cap_faults.size() == 1 && bag_lowered.changed &&
+		          bag_lowered.warnings.empty() &&
+		          says(bag_lowered.lines, "ground_items.inventory_item_max: 50 -> 10 [live]"),
+		      "config reload: the bag limit ranges 1 to 1800 and a lower value is applied live");
 		constexpr int new_port = 12999;
 		const nlohmann::json port_moved = with("port", new_port);
 		const reload_plan restart = plan_reload(defaults, defaults, port_moved, held);

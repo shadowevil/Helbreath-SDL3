@@ -73,10 +73,11 @@ Interim DESCRIPTION handling: the description text stays OFF the wire (cache del
 carries a `has_description` existence bit so the client shows a placeholder line "description:
 <internal_name>" for items that have one (instead of a blank), replaced by the real text when the cache
 lands. Stacked items render their quantity as a small count badge on the bag icon and a "Quantity: N" tooltip line.
-Bag cap: a stack counts toward the pickup cap (worldserver.json ground_items.inventory_item_max, default 50)
-by its FULL quantity, not one-per-row; the new item_type::currency (gold) is EXEMPT and never counts. The
-row-count helper (bag_item_count) still drives the pickup panel-slot fan-out; the cap uses bag_item_load
-(sum of non-currency bag quantities), and a pickup is refused if it would push the load past the cap.
+Bag cap (as built here; SUPERSEDED 2026-10-01 by HB-0282, plans/inventory_limit.md): a stack counted toward
+ground_items.inventory_item_max (default 50) by its FULL quantity (`bag_item_load`, since removed). Today the
+limit counts SLOTS (`bag_slots_used` / `bag_intake_of`): a stack is one slot up to the item's max_stack, worn
+pieces count, currency (gold) takes none, and a pickup takes what fits and leaves the rest on the ground.
+The row-count helper (bag_item_count) still drives the pickup panel-slot fan-out.
 Still PARKED (not part of this slice): the quantity-split dialog - dropping a stack currently drops the
 WHOLE stack (drop_item_request carries only the guid); splitting N-of-a-stack on drop is the next step
 and lands with that dialog. Original plan retained below for reference.
@@ -146,9 +147,9 @@ _Moved verbatim (condensed) from `world_runtime.cpp`'s `handle_use_item`/`apply_
   charges). NOTE: `usage_count` is not yet carried through drop/pickup (`ground_items` defaults it to 0),
   so a partly-used multi-charge unit dropped on the ground resets to full charges - harmless today because
   every shipped consumable is `max_usage` 1.
-- **The bag cap counts quantity, not rows**, unlike the row-count helper that drives the pickup panel's
-  slot fan-out: a stack contributes its FULL quantity toward `bag_item_load`. Currency (gold) is the one
-  exception - it stacks freely and never counts toward the cap, in either helper.
+- **The bag limit counts SLOTS** (HB-0282, 2026-10-01; it counted quantity through `bag_item_load` before):
+  a stack is one slot up to its `max_stack`, a worn piece is a slot, and a mint splits at `max_stack`
+  (`bag_slots_used`, `bag_intake_of`, `grant_item`). Currency (gold) stacks freely and takes no slot.
 - **The pickup fan spreads successive acquisitions across a small grid** centred on the panel
   (`pickup_fan_columns` wide) instead of stacking them on one pixel, walking once per visible icon (a
   stack is one row) and always landing ON TOP of everything already in the bag.

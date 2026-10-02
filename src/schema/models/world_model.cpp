@@ -151,7 +151,8 @@ namespace hb::shared::schema::models
 				t.integer("item_type").defaults("0");
 				t.integer("item_sub_type").defaults("0");
 				t.integer("is_equippable").defaults("0").flag();
-				t.integer("max_stack").defaults("1");
+				// -1 = UNLIMITED (gold), a real state; otherwise 1..32767, the client cache's int16 (HB-0282).
+				t.integer("max_stack").defaults("1").check("max_stack = -1 OR max_stack BETWEEN 1 AND 32767");
 				// item_effects.id, or 0 for "no effect" - a real state, so NOT NULL and not a foreign key.
 				t.integer("effect_id").defaults("0");
 				t.integer("effect_value1").defaults("0");

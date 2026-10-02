@@ -93,6 +93,12 @@ namespace hb::server
 		                std::move(values), {{"ground_instance_id", instance_id}}};
 	}
 
+	write_op ground_row_update(std::int64_t instance_id, hb::shared::db::fields values)
+	{
+		return write_op{write_kind::update, hb::shared::db::schema_kind::gamedata, std::string(ground_items_table),
+		                std::move(values), {{"ground_instance_id", instance_id}}};
+	}
+
 	write_op ground_row_remove(std::int64_t instance_id)
 	{
 		return write_op{write_kind::remove, hb::shared::db::schema_kind::gamedata, std::string(ground_items_table),
