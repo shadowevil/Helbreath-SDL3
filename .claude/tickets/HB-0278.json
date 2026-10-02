@@ -1,14 +1,14 @@
 {
   "id": "HB-0278",
   "summary": "A creature that cannot reach its target holds it forever and never sleeps",
-  "status": "in_review",
+  "status": "done",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "dev-07-creature-activity",
   "tags": [],
   "author": "server",
   "created": "2026-10-01T20:55:08Z",
-  "updated": "2026-10-02T03:04:24Z",
+  "updated": "2026-10-02T03:09:18Z",
   "links": {
     "commits": [],
     "files": [],

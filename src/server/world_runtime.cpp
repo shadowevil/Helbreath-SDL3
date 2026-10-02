@@ -124,16 +124,16 @@ namespace hb::server
 	                             item_service& items, dialogue_service& dialogue, shop_service& shops,
 	                             spell_service& spells, spell_shop_service& spell_shops, sky_service& sky,
 	                             chat_log& chat, persistence_worker& persistence, persistence_worker& cache_reader,
-	                             const combat_config& combat,
-	                             const leveling_config& leveling, const ground_item_config& ground,
-	                             std::uint16_t interserver_port, std::uint16_t game_port, std::size_t max_players,
-	                             std::string bind_address)
+	                             const world_config& config, std::uint16_t interserver_port,
+	                             std::uint16_t game_port, std::string bind_address)
 		: m_maps(maps), m_creatures(creatures),
 		  m_items(items), m_dialogue(dialogue), m_shops(shops), m_spells(spells), m_spell_shops(spell_shops),
 		  m_sky(sky), m_chat_log(chat), m_persistence(persistence), m_cache_reader(cache_reader),
-		  m_combat(combat), m_leveling(leveling), m_ground(ground),
+		  m_combat(config.combat), m_leveling(config.leveling), m_ground(config.ground),
+		  m_creature_tuning(config.creatures), m_player_tuning(config.players), m_chat_tuning(config.chat),
 		  m_bind_address(std::move(bind_address)), m_interserver_port(interserver_port), m_game_port(game_port),
-		  m_max_players(max_players)
+		  m_max_players(config.max_players), m_sim_report_interval_seconds(config.sim_report_seconds),
+		  m_npc_activation_radius_tiles(activation_radius_tiles(config.creatures.activation_view_percent))
 	{
 		// The world-enter cache the client hash-validates against (plans/partial/cache-system.md); refresh_cache
 		// re-hashes it on a timer. NPCs are in-world content, so the world server owns npc_dialogue.
@@ -180,6 +180,66 @@ namespace hb::server
 				hb::log::info("  level {:>3} -> next requires {} exp", level, m_levels.bracket(level));
 			}
 		}
+	}
+
+	void world_runtime::apply_config(const world_config& config)
+	{
+		// One swap between two ticks: everything below is read at its point of use, so the next tick runs on it.
+		m_combat = config.combat;
+		m_leveling = config.leveling;
+		m_ground = config.ground;
+		m_creature_tuning = config.creatures;
+		m_player_tuning = config.players;
+		m_chat_tuning = config.chat;
+		m_max_players = config.max_players;
+		m_sim_report_interval_seconds = config.sim_report_seconds;
+		bool radius_follows_config = true;
+#ifdef DEF_CLAUDE_TESTING
+		radius_follows_config = !m_activation_radius_overridden;
+#endif
+		if (radius_follows_config)
+		{
+			m_npc_activation_radius_tiles = activation_radius_tiles(config.creatures.activation_view_percent);
+		}
+		m_sky.reconfigure(config.sky);
+		m_chat_log.reconfigure(config.chat_log);
+	}
+
+	void world_runtime::poll_config_reload(double now)
+	{
+		if (m_config_reloader == nullptr || now - m_last_config_poll_seconds < config_reloader::poll_interval_seconds)
+		{
+			return;
+		}
+		m_last_config_poll_seconds = now;
+		const std::optional<world_config> reloaded = m_config_reloader->poll(m_held);
+		if (reloaded.has_value())
+		{
+			apply_config(*reloaded);
+		}
+	}
+
+	void world_runtime::seed_held_maxima(hb::shared::db::database& player)
+	{
+		// What a lowered cap is checked against (user, 2026-10-01): the highest stat, stat total and level stored.
+		const std::vector<std::string> columns = {"strength", "vitality", "dexterity", "intelligence",
+		                                          "magic",    "spirit",   "agility",   "level"};
+		const hb::shared::db::row_set rows = player.select_rows(std::string(characters_table), columns, {});
+		for (const hb::shared::db::row_set::row_view row : rows)
+		{
+			stat_block stats;
+			hb::shared::db::column_index column = 0;
+			for (int* stat : {&stats.strength, &stats.vitality, &stats.dexterity, &stats.intelligence, &stats.magic,
+			                  &stats.spirit, &stats.agility, &stats.level})
+			{
+				*stat = row.is_null(column) ? 0 : static_cast<int>(row.int64(column));
+				++column;
+			}
+			m_held.raise(stats);
+		}
+		log::info("world: {} stored character(s) hold at most {} in one stat, {} in total, level {} - a reload will "
+		          "not lower a cap below these",
+		          rows.size(), m_held.per_stat, m_held.total, m_held.level);
 	}
 
 	world_runtime::~world_runtime()
@@ -780,6 +840,7 @@ namespace hb::server
 		// A count, never a flag (was is_criminal until the standards wave).
 		session.entity.set_criminal_count(static_cast<int>(row.criminal_count));
 		session.stats = stats; // kept for the vitals formulas + the HP-regen dice roll
+		m_held.raise(stats);
 		session.unspent_stat_points = unspent_points;
 		// Restore the saved pools clamped to the max; NULL (never saved, a fresh character) starts full.
 		const auto restore_pool = [](const std::optional<std::int64_t>& stored, int maximum)
@@ -944,9 +1005,9 @@ namespace hb::server
 
 	void world_runtime::begin_arrival_grace(client_session& session, double now)
 	{
-		session.arrival_grace_until = now + arrival_grace_seconds;
+		session.arrival_grace_until = now + m_player_tuning.arrival_grace_seconds;
 		log::debug("arrival grace: '{}' on '{}' is protected for {:.0f} s or until its first input", session.name,
-		           session.map_name, arrival_grace_seconds);
+		           session.map_name, m_player_tuning.arrival_grace_seconds);
 	}
 
 	void world_runtime::end_arrival_grace(client_session& session, std::string_view input, double now)
@@ -2258,6 +2319,7 @@ namespace hb::server
 		{
 			return;
 		}
+		m_held.raise(session.stats); // an allocation may be the new highest stat a cap must stay above
 		write_unit unit = atomic_unit(unit_player_stats);
 		unit.ops.push_back(stats_statement(session));
 		enqueue_player_unit(session.character_id, std::move(unit));
@@ -3773,6 +3835,10 @@ namespace hb::server
 
 		victim.current_hp = std::clamp(victim.current_hp + delta, 0, victim.max_hp);
 		const bool killed = !restorative && victim.current_hp <= 0;
+		if (regen_clock_restarts(harmful, victim.target_id != 0))
+		{
+			restart_regen_clock(victim, now);
+		}
 
 		if (harmful && !killed)
 		{
@@ -4120,10 +4186,11 @@ namespace hb::server
 		}
 	}
 
-	double world_runtime::creature_swing_rest_seconds(int attack_delay_ms, int variance_ms, double speed_scale)
+	double world_runtime::creature_swing_rest_seconds(int attack_delay_ms, int variance_ms, double min_rest_seconds,
+	                                                  double speed_scale)
 	{
 		const double varied_ms = static_cast<double>(attack_delay_ms) - variance_ms;
-		return std::max(creature_attack_min_seconds, varied_ms / units::milliseconds_per_second) * speed_scale;
+		return std::max(min_rest_seconds, varied_ms / units::milliseconds_per_second) * speed_scale;
 	}
 
 	void world_runtime::begin_creature_swing(npc& subject, const hb::shared::game::entity& victim, double now)
@@ -4131,14 +4198,27 @@ namespace hb::server
 		namespace game = hb::shared::game;
 
 		// Cadence: a slowing status stretches it exactly as it stretches a player's floors.
-		const int variance_ms = m_roll.range(0, creature_attack_variance_ms);
+		const int variance_ms = m_roll.range(0, m_creature_tuning.attack_variance_ms);
 		subject.next_attack_time =
-			now + creature_swing_rest_seconds(subject.attack_delay_ms, variance_ms, gates_of(subject.statuses).speed_scale);
+			now + creature_swing_rest_seconds(subject.attack_delay_ms, variance_ms,
+			                                  m_creature_tuning.attack_min_seconds,
+			                                  gates_of(subject.statuses).speed_scale);
 		subject.chase_progress_time = std::max(subject.chase_progress_time, now); // a strike attempted is progress
 		// face the victim so the swing reads correctly on observers
 		const game::direction face = game::direction_from_delta(victim.tile_x() - subject.entity.tile_x(),
 		                                                        victim.tile_y() - subject.entity.tile_y());
 		subject.entity.set_direction(static_cast<std::uint8_t>(face));
+	}
+
+	int world_runtime::scaled_creature_damage(int rolled, double damage_factor)
+	{
+		return static_cast<int>(std::lround(static_cast<double>(rolled) * damage_factor));
+	}
+
+	int world_runtime::roll_creature_damage(const npc& subject)
+	{
+		return scaled_creature_damage(m_roll.range(subject.damage_min, subject.damage_max),
+		                              m_creature_tuning.damage_factor);
 	}
 
 	void world_runtime::creature_attack(npc& subject, client_session& target, double now)
@@ -4156,7 +4236,7 @@ namespace hb::server
 
 		// The template roll, scaled like every melee site ({melee, physical}), mitigated by the player's defense.
 		const int damage = mitigated_damage(
-			scale_damage_output(m_roll.range(subject.damage_min, subject.damage_max),
+			scale_damage_output(roll_creature_damage(subject),
 			                    catalog_damage_output_scale(m_spells, subject.statuses, game::melee_pass_aspects())),
 			player_defense(target));
 		apply_armor_wear(target); // outside the health path, as in handle_attack
@@ -4178,7 +4258,7 @@ namespace hb::server
 
 		// Mitigated by the victim creature's defense, status bonus included.
 		const int damage = mitigated_damage(
-			scale_damage_output(m_roll.range(subject.damage_min, subject.damage_max),
+			scale_damage_output(roll_creature_damage(subject),
 			                    catalog_damage_output_scale(m_spells, subject.statuses, game::melee_pass_aspects())),
 			std::max(0, victim.defense + status_defense_bonus(victim.statuses)));
 
@@ -4261,9 +4341,9 @@ namespace hb::server
 		}
 
 		// Only hp and defense roll per instance, so difficulty is effective hp, placed in the template's band.
-		const auto effective_hp = [](double hp, double defense)
+		const auto effective_hp = [softness = m_leveling.creature_defense_softness](double hp, double defense)
 		{
-			return std::max(1.0, hp) * (1.0 + std::max(0.0, defense) / creature_defense_softness);
+			return std::max(1.0, hp) * (1.0 + std::max(0.0, defense) / softness);
 		};
 		const double ehp = effective_hp(subject.max_hp, subject.defense);
 		const double ehp_min = effective_hp(tmpl.hp_min, tmpl.defense_min);
@@ -4311,11 +4391,15 @@ namespace hb::server
 
 		if (leveled)
 		{
-			// New maxes, and a level-up full-heals (as in 1999).
+			// New maxes, and a level-up full-heals (as in 1999) unless experience.level_up_full_heal is off.
 			recompute_max_pools(session);
-			session.current_hp = session.max_hp;
-			session.current_mp = session.max_mp;
-			session.current_sp = session.max_sp;
+			if (m_leveling.level_up_full_heal)
+			{
+				session.current_hp = session.max_hp;
+				session.current_mp = session.max_mp;
+				session.current_sp = session.max_sp;
+			}
+			m_held.raise(session.stats);
 			// grant the level-up stat points for every level actually gained (a multi-level jump grants them all).
 			session.unspent_stat_points += (level - old_level) * m_leveling.points_per_level;
 			log::info("player {} ({}) reached level {} (hp {} mp {} sp {}, +{} stat points -> {} unspent)",
@@ -4516,11 +4600,17 @@ namespace hb::server
 		}
 	}
 
+	int world_runtime::revive_hp_of(int max_hp, double fraction)
+	{
+		// never past the maximum, and never a corpse standing up at 0
+		return std::clamp(static_cast<int>(std::floor(static_cast<double>(max_hp) * fraction)), 1, std::max(1, max_hp));
+	}
+
 	void world_runtime::revive_player(client_session& session, double now)
 	{
-		// Full hp and a warp home; dead is cleared first so the re-stream shows a live player, and restored if
-		// the warp aborts so Revive can be retried.
-		session.current_hp = session.max_hp;
+		// combat.death.revive_hp_fraction of max hp (full as seeded) and a warp home; dead is cleared first so the
+		// re-stream shows a live player, and restored if the warp aborts so Revive can be retried.
+		session.current_hp = revive_hp_of(session.max_hp, m_combat.revive_hp_fraction);
 		session.dead = false;
 		const map_teleport home = revive_destination(session);
 		if (!perform_warp(session, home))
@@ -10839,7 +10929,7 @@ namespace hb::server
 			const item_definition* def = m_items.definition_of(static_cast<int>(item.item_id));
 			if (def != nullptr && def->item_type == static_cast<int>(game::item_type::weapon))
 			{
-				wear_item(session, item, weapon_wear_per_hit);
+				wear_item(session, item, m_combat.weapon_wear_per_hit);
 				return; // one equipped weapon at most
 			}
 		}
@@ -10869,7 +10959,7 @@ namespace hb::server
 		}
 		const std::size_t pick =
 			static_cast<std::size_t>(m_roll.range(0, static_cast<int>(candidates.size()) - 1));
-		wear_item(session, *candidates[pick], armor_wear_per_hit);
+		wear_item(session, *candidates[pick], m_combat.armor_wear_per_hit);
 	}
 
 	void world_runtime::wear_item(client_session& session, hb::shared::net::inventory_item& item, int amount)
@@ -10967,7 +11057,7 @@ namespace hb::server
 		if (!take_chat_token(session, now))
 		{
 			log::debug("chat dropped from '{}': rate limited (1 line per {}s, burst {})", session.name,
-			           chat_rate_period_seconds, chat_rate_burst);
+			           m_chat_tuning.rate_period_seconds, m_chat_tuning.rate_burst);
 			reject_chat(session, channel_byte, request.text, chat_reject_reason::rate_limited);
 			return;
 		}
@@ -11125,12 +11215,13 @@ namespace hb::server
 	{
 		if (session.chat_tokens_seconds <= 0.0)
 		{
-			session.chat_tokens_seconds = now; // first line of the session: the bucket is already full
+			session.chat_tokens_seconds = now; // first line of the session: the bucket starts full
+			session.chat_tokens = static_cast<double>(m_chat_tuning.rate_burst);
 		}
 		const double elapsed = std::max(0.0, now - session.chat_tokens_seconds);
 		session.chat_tokens_seconds = now;
-		session.chat_tokens = std::min(static_cast<double>(chat_rate_burst),
-		                               session.chat_tokens + elapsed / chat_rate_period_seconds);
+		session.chat_tokens = std::min(static_cast<double>(m_chat_tuning.rate_burst),
+		                               session.chat_tokens + elapsed / m_chat_tuning.rate_period_seconds);
 		if (session.chat_tokens < 1.0)
 		{
 			return false;
@@ -11493,6 +11584,9 @@ namespace hb::server
 		instance.damage_min = tmpl.damage_min;
 		instance.damage_max = tmpl.damage_max;
 		instance.attack_delay_ms = tmpl.attack_delay_ms;
+		instance.regen_delay_ms = tmpl.regen_time;
+		instance.regen_percent = tmpl.regen_percent;
+		instance.regen_tick_ms = tmpl.regen_tick;
 		// The team and keeper flag live on the shared entity; set here, in the path spawn and resume share,
 		// since a missed mirror in resume once streamed every creature as a traveler.
 		instance.entity.set_display_id(tmpl.display_id);
@@ -11509,6 +11603,94 @@ namespace hb::server
 			static_cast<double>(tmpl.move_delay_ms) / units::milliseconds_per_second - instance.step_interval);
 	}
 
+	bool world_runtime::regen_clock_restarts(bool harmed, bool holds_target)
+	{
+		// Rule (a): out of combat means neither hurt nor hunting. For "damage only", return `harmed`.
+		return harmed || holds_target;
+	}
+
+	double world_runtime::regen_share_of_max_hp(double regen_percent)
+	{
+		// Read as a fraction: 0.01 is 1% of max HP a tick. For a whole percent, divide by 100 here.
+		return regen_percent;
+	}
+
+	int world_runtime::regen_tick_amount(int max_hp, double regen_percent)
+	{
+		const double share = std::max(0.0, regen_share_of_max_hp(regen_percent));
+		const double amount = std::floor(static_cast<double>(max_hp) * share);
+		// at least 1, so a small creature still heals; at most the pool, so a huge share cannot overflow
+		return static_cast<int>(std::clamp(amount, 1.0, static_cast<double>(std::max(1, max_hp))));
+	}
+
+	bool world_runtime::regen_authored(const npc& subject)
+	{
+		return subject.regen_percent > 0.0 && subject.regen_tick_ms > 0;
+	}
+
+	void world_runtime::restart_regen_clock(npc& subject, double now)
+	{
+		subject.regen_ready_time =
+			now + static_cast<double>(std::max(0, subject.regen_delay_ms)) / units::milliseconds_per_second;
+		if (subject.regenerating)
+		{
+			subject.regenerating = false;
+			log::debug("regen: creature {} '{}' interrupted at hp {}/{} after {:.1f} s", subject.entity.id(),
+			           subject.internal_name, subject.current_hp, subject.max_hp, now - subject.regen_started_time);
+		}
+	}
+
+	void world_runtime::step_creature_regen(npc& subject, double now)
+	{
+		const bool owed = m_creature_tuning.regen_enabled && !subject.dead && !subject.is_summon() &&
+		                  regen_authored(subject) && subject.current_hp < subject.max_hp;
+		subject.regen_pending = owed;
+		if (!owed)
+		{
+			// healed some other way, or switched off mid-run
+			subject.regenerating = false;
+			return;
+		}
+		if (regen_clock_restarts(false, subject.target_id != 0))
+		{
+			restart_regen_clock(subject, now);
+			return;
+		}
+		if (now < subject.regen_ready_time)
+		{
+			return;
+		}
+		if (!subject.regenerating)
+		{
+			subject.regenerating = true;
+			subject.regen_started_time = now;
+			log::debug("regen: creature {} '{}' starts regenerating at hp {}/{} ({} a tick, every {} ms)",
+			           subject.entity.id(), subject.internal_name, subject.current_hp, subject.max_hp,
+			           regen_tick_amount(subject.max_hp, subject.regen_percent), subject.regen_tick_ms);
+		}
+		subject.current_hp =
+			std::min(subject.max_hp, subject.current_hp + regen_tick_amount(subject.max_hp, subject.regen_percent));
+		subject.regen_ready_time = now + static_cast<double>(subject.regen_tick_ms) / units::milliseconds_per_second;
+		if (subject.current_hp >= subject.max_hp)
+		{
+			subject.regenerating = false;
+			subject.regen_pending = false;
+			log::debug("regen: creature {} '{}' is at full hp {} after {:.1f} s", subject.entity.id(),
+			           subject.internal_name, subject.max_hp, now - subject.regen_started_time);
+		}
+	}
+
+	int world_runtime::scaled_creature_health(int rolled, double health_factor)
+	{
+		return std::max(1, static_cast<int>(std::lround(static_cast<double>(rolled) * health_factor)));
+	}
+
+	double world_runtime::respawn_delay_seconds(int delay_ms, double respawn_rate_factor)
+	{
+		// a rate, so it divides: 2.0 refills a spawn in half the time
+		return static_cast<double>(delay_ms) / units::milliseconds_per_second / respawn_rate_factor;
+	}
+
 	npc world_runtime::roll_creature(const creature_spawn_def& spawn, const creature_template& tmpl, int x,
 	                                 int y)
 	{
@@ -11520,7 +11702,8 @@ namespace hb::server
 		init_npc_from_template(instance, tmpl, spawn, m_combat.creature_min_sight_range_tiles);
 
 		// rolled-once instance stats (the shared strong rng, replacing the original's iDice)
-		instance.max_hp = m_roll.range(tmpl.hp_min, tmpl.hp_max);
+		// creatures.health_factor scales the roll for this spawn; a creature already alive keeps the HP it rolled
+		instance.max_hp = scaled_creature_health(m_roll.range(tmpl.hp_min, tmpl.hp_max), m_creature_tuning.health_factor);
 		instance.current_hp = instance.max_hp;
 		instance.max_mp = m_roll.range(tmpl.mp_min, tmpl.mp_max);
 		instance.current_mp = instance.max_mp;
@@ -11580,10 +11763,10 @@ namespace hb::server
 			if (timer == m_spawn_respawn_time.end())
 			{
 				// just noticed it is under its cap: start the (jittered) respawn countdown
-				const double delay =
-					static_cast<double>(m_roll.range(spawn.respawn_delay_ms,
-					                                 spawn.respawn_delay_ms + respawn_jitter_ms)) /
-					units::milliseconds_per_second;
+				// the jitter and the rate factor are read here, as the countdown starts: a running one keeps its time
+				const double delay = respawn_delay_seconds(
+					m_roll.range(spawn.respawn_delay_ms, spawn.respawn_delay_ms + m_creature_tuning.respawn_jitter_ms),
+					m_creature_tuning.respawn_rate_factor);
 				m_spawn_respawn_time[spawn.id] = now + delay;
 				continue;
 			}
@@ -11943,6 +12126,8 @@ namespace hb::server
 			const double first_decision = now + m_roll.range_real(0.0, npc_decision_interval_seconds);
 			subject.next_decision_time = first_decision;
 			subject.next_step_time = std::max(subject.next_step_time, first_decision);
+			// The time asleep is not caught up: a creature woken wounded waits its regen_time first.
+			restart_regen_clock(subject, now);
 		}
 	}
 
@@ -11977,7 +12162,8 @@ namespace hb::server
 		for (const std::uint32_t id : m_sleep_ids)
 		{
 			npc* subject = find_npc(id);
-			if (subject == nullptr || !creature_activity::may_sleep(*subject, now))
+			if (subject == nullptr ||
+			    !creature_activity::may_sleep(*subject, now, m_creature_tuning.sleep_grace_seconds))
 			{
 				continue;
 			}
@@ -12692,7 +12878,7 @@ namespace hb::server
 				else if (subject.state == npc::ai_state::wander && subject.wander_radius > 0)
 				{
 					// Path finished: roll to stay one more delay or wander on; either way one delay out.
-					if (m_roll.chance(creature_wander_stay_chance))
+					if (m_roll.chance(m_creature_tuning.wander_stay_chance))
 					{
 						subject.next_step_time = now + subject.step_pause * pace;
 					}
@@ -12712,8 +12898,10 @@ namespace hb::server
 				}
 			}
 
+			step_creature_regen(subject, now);
+
 			// It finished what it was doing and nobody has been near for the grace: a candidate for sleep.
-			if (creature_activity::may_sleep(subject, now))
+			if (creature_activity::may_sleep(subject, now, m_creature_tuning.sleep_grace_seconds))
 			{
 				m_sleep_ids.push_back(tick_id);
 			}
@@ -12916,6 +13104,7 @@ namespace hb::server
 		{
 			return 1;
 		}
+		seed_held_maxima(player);
 		if (!m_interserver_listener.listen(m_interserver_port, m_bind_address))
 		{
 			log::error("world: inter-server listen failed on {}:{}", m_bind_address, m_interserver_port);
@@ -13094,6 +13283,8 @@ namespace hb::server
 				m_last_world_save_seconds = now;
 			}
 			step_creature_saves(now); // creatures go one map per step, only the ones awake since its last step
+			// A changed worldserver.json is swapped in here, between two ticks, never inside one.
+			poll_config_reload(now);
 			if (m_sim_report_interval_seconds > 0.0 && now - m_last_sim_report_seconds >= m_sim_report_interval_seconds)
 			{
 				log_sim_report();

@@ -1,14 +1,14 @@
 {
   "id": "HB-0274",
   "summary": "Posted creature whose post is occupied never ends its leash pull",
-  "status": "in_review",
+  "status": "done",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
   "tags": [],
   "author": "server",
   "created": "2026-10-01T19:10:54Z",
-  "updated": "2026-10-01T21:48:52Z",
+  "updated": "2026-10-02T03:09:17Z",
   "links": {
     "commits": [],
     "files": [],

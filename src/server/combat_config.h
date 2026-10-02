@@ -165,20 +165,22 @@ namespace hb::server
 		// be positive.
 		double creature_give_up_ignore_seconds = 30.0;
 
+		int weapon_wear_per_hit = 1; // durability a landed hit takes off the attacker's weapon
+		int armor_wear_per_hit = 1;  // durability a hit taken takes off one random worn piece
+		// The share of max HP the Revive button stands a player up with; MP and SP are left as they were.
+		double revive_hp_fraction = 1.0;
+
 		[[nodiscard]] bool operator==(const combat_config&) const = default;
 	};
 
-	// Builds a combat_config from the worldserver.json "combat" object. Never throws: missing/invalid keys keep the
-	// verified-original defaults and bad data is logged and skipped. An empty/absent object gives the defaults.
+	// Builds a combat_config from the worldserver.json "combat" object, already checked against the key table
+	// (world_config.h: types, ranges, unknown keys). A missing key keeps its seeded default; an empty object gives
+	// the defaults, which the key table reads from here.
 	[[nodiscard]] combat_config parse_combat_config(const nlohmann::json& combat);
 
-	// Every key in the "combat" object that parse_combat_config does not read, as a dotted path
-	// ("hand.oops"). The parser warns once per entry, so a mistyped or retired key is named at boot.
-	[[nodiscard]] std::vector<std::string> unknown_combat_keys(const nlohmann::json& combat);
-
 #ifdef DEF_CLAUDE_TESTING
-	// `default_combat` is the "combat" block app.cpp writes into a fresh worldserver.json: it must parse to
-	// the seeded defaults and carry no key the parser ignores (HB-0147, HB-0148).
+	// `default_combat` is the "combat" block a fresh worldserver.json is written with (the key table's defaults):
+	// it must parse to the seeded defaults (HB-0147, HB-0148).
 	[[nodiscard]] bool self_test_combat_config(const nlohmann::json& default_combat);
 #endif
 

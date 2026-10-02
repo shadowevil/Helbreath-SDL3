@@ -1,0 +1,20 @@
+{
+  "id": "HB-0282",
+  "summary": "Inventory limit counts stacks, is configurable, and the wire carries more than 256 items",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "dev-08-fonts-and-config",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-02T03:31:03Z",
+  "updated": "2026-10-02T03:31:03Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0262"
+    ]
+  },
+  "body": "User 2026-10-01: \"I would also like to control max inventory\", then: \"The game should be able to send more than 256. Total quantity, and stacked items should count as a single item up to it's max stack size, which should be added if not already.\"\nFound (PM read): hb_world items already has max_stack (world_model.cpp:154, default 1). The wire sends a u16 count but clamps to max_inventory_items = 256 (protocol.h:206). bag_item_load (world_runtime.cpp:2818) counts raw QUANTITY against ground_items.inventory_item_max (default 50, dev value 1000); currency never counts.\nWanted:\n1. The bag limit counts STACKS: a stack counts as one item up to its max_stack; quantity beyond max_stack is another stack. The limit is a config value (hot reload class to be decided by the server agent; lowering it below what a character holds needs a rule - propose).\n2. The inventory wire carries more than 256 entries (client <-> server packet contract: agree the new bound, message size / fragmentation, and the client's containers and UI paging or scrolling before either side is written).\n3. Confirm max_stack is enforced everywhere a stack can grow (pickup, buy, trade, split/merge, quest reward) and authored for stackable items; report gaps.\nScope first (server + client read-only), then build. Target dev-08-fonts-and-config. Related: HB-0262 key table lists inventory_item_max as-is in batch 1.\n"
+}

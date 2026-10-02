@@ -79,6 +79,9 @@
     <ClCompile Include="world_runtime.cpp">
       <Filter>helbreath</Filter>
     </ClCompile>
+    <ClCompile Include="world_config.cpp">
+      <Filter>helbreath</Filter>
+    </ClCompile>
     <ClCompile Include="world_runtime_content.cpp">
       <Filter>helbreath</Filter>
     </ClCompile>
@@ -166,6 +169,9 @@
       <Filter>helbreath</Filter>
     </ClInclude>
     <ClInclude Include="spell_shop_service.h">
+      <Filter>helbreath</Filter>
+    </ClInclude>
+    <ClInclude Include="world_config.h">
       <Filter>helbreath</Filter>
     </ClInclude>
     <ClInclude Include="world_runtime.h">

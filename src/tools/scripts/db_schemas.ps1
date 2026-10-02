@@ -31,12 +31,15 @@
 #   * the password reaches mysql.exe through MYSQL_PWD in the CHILD's environment only: never on a
 #     command line, never in this shell's environment, never printed;
 #   * credentials come from parameters, else HB_DB_USER / HB_DB_PASSWORD, else the "database" block
-#     of a worldserver.json-shaped file.
+#     of a worldserver.json-shaped file, read as the servers read it: // comments allowed and the
+#     untracked <name>.local.json beside it laid over it (server_config.ps1, HB-0262).
 # PowerShell 5.1: no && / ||, no ternary, no null-coalescing.
 #
 # NO param() BLOCK: a dot-sourced script's parameters are bound in the CALLER's scope, so one named
 # -Config or -SelfTest would reset the caller's own variable of that name. The self-test switch is
 # read from $args, and only when the file is run rather than dot-sourced (bottom of the file).
+
+. (Join-Path $PSScriptRoot 'server_config.ps1')
 
 $script:hb_repo_root = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 $script:hb_default_config = Join-Path $script:hb_repo_root 'bin\server\worldserver.json'
@@ -88,11 +91,10 @@ function Get-HbDbConnection {
 	if (-not $Config) {
 		$Config = $script:hb_default_config
 	}
-	if (Test-Path -LiteralPath $Config) {
-		$json = Get-Content -LiteralPath $Config -Raw -Encoding UTF8 | ConvertFrom-Json
-		if ($json.PSObject.Properties.Name -contains 'database') {
-			$block = $json.database
-		}
+	# comments allowed, and <name>.local.json laid over the file, as the servers read it (server_config.ps1)
+	$json = Get-HbServerConfig -Path $Config
+	if ($null -ne $json -and $json.PSObject.Properties.Name -contains 'database') {
+		$block = $json.database
 	}
 	$result = @{
 		host     = $script:hb_default_host

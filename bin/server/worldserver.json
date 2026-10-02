@@ -1,140 +1,313 @@
-﻿{
-    "bind_address":  "0.0.0.0",
-    "combat":  {
-                   "hand":  {
-                                "base_damage":  {
-                                                    "min":  1,
-                                                    "max":  5
-                                                },
-                                "crit_attack_range":  2
-                            },
-                   "attack_swing_ms":  600,
-                   "dash_flat_bonus":  5,
-                   "critical_flat_bonus":  10,
-                   "corpse_linger_seconds":  1.5,
-                   "creature_min_sight_range_tiles":  4,
-                   "creature_post_retry_seconds":  30.0,
-                   "creature_chase_give_up_seconds":  10.0,
-                   "creature_give_up_ignore_seconds":  30.0,
-                   "max_hp":  {
-                                  "vit":  3.0,
-                                  "str":  1.8,
-                                  "spi":  1.2,
-                                  "level":  2.0
-                              },
-                   "max_mp":  {
-                                  "mag":  3.0,
-                                  "int":  1.0,
-                                  "spi":  1.0,
-                                  "level":  2.0
-                              },
-                   "max_sp":  {
-                                  "spi":  3.0,
-                                  "str":  0.5,
-                                  "vit":  1.0,
-                                  "level":  2.0
-                              },
-                   "hunger_max":  100,
-                   "spells":  {
-                              "summon_max_per_caster":  3,
-                              "summon_default_lifetime_ms":  60000,
-                              "summon_placement_radius_tiles":  2,
-                              "summon_follow_distance_tiles":  2,
-                              "summon_leash_tiles":  12,
-                              "summon_retarget_delay_ms":  1500,
-                              "summon_defends_summoner":  true,
-                              "resurrect_hp_fraction":  0.5,
-                              "resurrect_offer_ms":  30000
-                   },
-                   "stamina":  {
-                                   "run_cost_per_tile":  0.5,
-                                   "hunger_percent_per_stamina":  0.05,
-                                   "regen_hunger_percent":  1.0,
-                                   "regen_pause_seconds":  1.5
-                               },
-                   "regen":  {
-                                 "hp":  {
-                                            "interval_min_ms":  11000,
-                                            "interval_max_ms":  19000,
-                                            "amount_min":  2,
-                                            "amount_max":  5,
-                                            "amount_bonus_max":  2.0,
-                                            "interval_cut_max":  0.40
-                                        },
-                                 "mp":  {
-                                            "interval_min_ms":  15000,
-                                            "interval_max_ms":  25000,
-                                            "amount_min":  1,
-                                            "amount_max":  3,
-                                            "amount_bonus_max":  2.0,
-                                            "interval_cut_max":  0.40
-                                        },
-                                 "sp":  {
-                                            "interval_min_ms":  6000,
-                                            "interval_max_ms":  10000,
-                                            "amount_min":  5,
-                                            "amount_max":  9,
-                                            "amount_bonus_max":  2.0,
-                                            "interval_cut_max":  0.20
-                                        }
-                             },
-                   "stat_caps":  {
-                                     "per_stat":  200,
-                                     "total":  560
-                                 },
-                   "str_damage_bonus_max":  1.0,
-                   "defense":  {
-                                   "k":  60,
-                                   "cap":  0.80
-                               }
-               },
-    "ground_items":  {
-                         "inventory_item_max":  1000
-                     },
-    "database":  {
-                     "host":  "127.0.0.1",
-                     "port":  3306,
-                     "user":  "root",
-                     "password":  "root",
-                     "ready_wait_seconds":  300,
-                     "schemas":  {
-                                     "world":  "hb_world",
-                                     "player":  "hb_player",
-                                     "gamedata":  "hb_gamedata"
-                                 }
-                 },
-    "experience":  {
-                       "max_level":  160,
-                       "points_per_level":  3,
-                       "base":  100.0,
-                       "exponent":  0.78,
-                       "curve_factor":  1.0,
-                       "gained_factor":  1.0
-                   },
-    "max_players":  500,
-    "port":  12201,
-    "sky":  {
-                "day_cycle_seconds":  3600,
-                "day_percent":  50,
-                "night_percent":  50,
-                "sim_tick_seconds":  5,
-                "max_step_percent":  2,
-                "dwell_min_seconds":  180,
-                "dwell_max_seconds":  600,
-                "clock_push_seconds":  2,
-                "checkpoint_seconds":  30,
-                "cloud_weights":  [
-                                      30,
-                                      30,
-                                      25,
-                                      15
-                                  ],
-                "weather_weights":  [
-                                        45,
-                                        20,
-                                        18,
-                                        10,
-                                        7
-                                    ]
-            }
+// worldserver.json - the world server's settings. Every key is listed here at its default.
+// Put your own values in worldserver.local.json beside this file (untracked): it holds only the keys you
+// change, and lies over this file. The server re-reads both a few seconds after a save.
+// Each comment ends with how a change takes effect on a running server:
+//   [live]                   applied at the next re-read
+//   [applies to new only: X] applied at the next re-read, to X; what already exists keeps its value
+//   [needs a restart ...]    read once at boot; a change is logged and waits for the restart
+// A file with a syntax error, a wrong type or a value out of range is refused whole: the running values stay.
+{
+  // The interface both listeners bind; 0.0.0.0 is every interface. [needs a restart]
+  "bind_address": "0.0.0.0",
+  // The port game clients connect to. Range: 1 to 65535. [needs a restart]
+  "port": 12201,
+  // The login server's private link; never client-facing. Range: 1 to 65535. [needs a restart]
+  "interserver_port": 12301,
+  // Most players in the world at once; a full world refuses new entries only. Range: 1 to 100000. [live]
+  "max_players": 500,
+  // Where db/ and maps/ are read from; . is the server's own folder. [needs a restart]
+  "assets_dir": ".",
+  // Seconds between sim report log lines; 0 turns the line off. Range: 0 to 86400. [live]
+  "sim_report_seconds": 60.0,
+  // The MySQL server and the three schemas. Read once at boot.
+  "database": {
+    // The MySQL server. [needs a restart]
+    "host": "127.0.0.1",
+    // The MySQL server's port. Range: 1 to 65535. [needs a restart]
+    "port": 3306,
+    // DEV only; TEST and PROD read HB_DB_USER and refuse it here. [needs a restart]
+    "user": "root",
+    // DEV only; TEST and PROD read HB_DB_PASSWORD and refuse it here. [needs a restart]
+    "password": "root",
+    // Longest wait for the other server's schema before giving up. Unit: seconds. Range: 1 to 86400. [needs a restart]
+    "ready_wait_seconds": 300,
+    "schemas": {
+      // The schema holding the world database. [needs a restart]
+      "world": "hb_world",
+      // The schema holding the player database. [needs a restart]
+      "player": "hb_player",
+      // The schema holding the gamedata database. [needs a restart]
+      "gamedata": "hb_gamedata"
+    }
+  },
+  // Combat tuning: damage, pools, regen, caps, PvP gates, spell dials.
+  "combat": {
+    // Bare-hand combat; a worn weapon brings its own numbers.
+    "hand": {
+      "base_damage": {
+        // Bare-hand damage is rolled between min and max; a worn weapon replaces the roll. Unit: HP. Range: 0 to 1000000. [live]
+        "min": 1,
+        // The highest bare-hand roll; at least the minimum. Unit: HP. Range: 0 to 1000000. [live]
+        "max": 5
+      },
+      // How far a critical strike reaches (a basic attack reaches 1). Unit: tiles. Range: 1 to 6. [needs a restart: clients or live state hold a copy]
+      "crit_attack_range": 2
+    },
+    // One melee swing, and the least time between two swings. Unit: ms. Range: 100 to 5000. [needs a restart: clients or live state hold a copy]
+    "attack_swing_ms": 600,
+    // Flat damage added to a dash attack. Unit: HP. Range: 0 to 1000000. [live]
+    "dash_flat_bonus": 0,
+    // Flat damage added to a critical attack. Unit: HP. Range: 0 to 1000000. [live]
+    "critical_flat_bonus": 0,
+    // How long a slain creature's body stays before it is removed. Unit: seconds. Range: 0 to 3600. [live]
+    "corpse_linger_seconds": 1.5,
+    // The least aggro radius an aggressive creature gets, whatever its template says; 0 = no floor. Unit: tiles. Range: 0 to 30. [applies to new only: creatures spawned or reloaded after the change]
+    "creature_min_sight_range_tiles": 4,
+    // Seconds between a posted creature's tries at a post another body holds. Unit: seconds. Range: above 0, up to 3600. [live]
+    "creature_post_retry_seconds": 30.0,
+    // How long a chase the terrain offers no path for may go without progress. Unit: seconds. Range: above 0, up to 3600. [live]
+    "creature_chase_give_up_seconds": 10.0,
+    // How long a creature will not take back the target it gave up on. Unit: seconds. Range: above 0, up to 3600. [live]
+    "creature_give_up_ignore_seconds": 30.0,
+    // Max HP = sum of (stat or level) x weight, floored, at least 1. Range: 0 to 1000. Terms: str vit dex int mag spi agi level. [needs a restart: clients or live state hold a copy]
+    "max_hp": {"level":2.0,"spi":1.2,"str":1.8,"vit":3.0},
+    // Max MP, the same way. Range: 0 to 1000. Terms: str vit dex int mag spi agi level. [needs a restart: clients or live state hold a copy]
+    "max_mp": {"int":1.0,"level":2.0,"mag":3.0,"spi":1.0},
+    // Max SP, the same way. Range: 0 to 1000. Terms: str vit dex int mag spi agi level. [needs a restart: clients or live state hold a copy]
+    "max_sp": {"level":2.0,"spi":3.0,"str":0.5,"vit":1.0},
+    // A full hunger bar. Unit: points. Range: 1 to 1000000. [needs a restart: clients or live state hold a copy]
+    "hunger_max": 100,
+    // Running spends SP, and SP spent and regen ticks drain hunger.
+    "stamina": {
+      // SP spent per tile run (0.5 = 1 SP per 2 tiles). Unit: SP. Range: 0 to 1000. [live]
+      "run_cost_per_tile": 0.5,
+      // Percent of max hunger drained per SP spent running. Range: 0 to 100. [live]
+      "hunger_percent_per_stamina": 0.05,
+      // Percent of max hunger a regen tick that restored anything costs, once. Range: 0 to 100. [live]
+      "regen_hunger_percent": 1.0,
+      // How long SP regen pauses after a running step. Unit: seconds. Range: 0 to 3600. [live]
+      "regen_pause_seconds": 1.5
+    },
+    // Passive regen per pool: a rolled wait and a rolled amount, each scaled by a weight map.
+    "regen": {
+      "hp": {
+        // The wait before a regen tick is rolled between min and max, then cut by the interval weights; a wait already rolled finishes first. Unit: ms. Range: 500 to 3600000. [live]
+        "interval_min_ms": 11000,
+        // The longest rolled wait; at least the minimum. Unit: ms. Range: 500 to 3600000. [live]
+        "interval_max_ms": 19000,
+        // Points a tick restores are rolled between min and max, then raised by the amount weights. Range: 1 to 1000000. [live]
+        "amount_min": 2,
+        // The most a tick rolls before the bonus; at least the minimum. Range: 1 to 1000000. [live]
+        "amount_max": 5,
+        // The most the amount weights add to a tick (2.0 = +200%). Range: 0 to 100. [live]
+        "amount_bonus_max": 2.0,
+        // The most the interval weights cut from the wait (0.4 = -40%), across all its stats. Range: 0 to 0.9. [live]
+        "interval_cut_max": 0.4,
+        // Who drives how much a tick restores: shares that sum to 1.0. Range: 0 to 1. Terms: str vit dex int mag spi agi level. [live]
+        "amount": {"vit":1.0},
+        // Who drives how often a tick fires: shares that sum to 1.0. Range: 0 to 1. Terms: str vit dex int mag spi agi level. [live]
+        "interval": {"spi":0.5,"vit":0.5}
+      },
+      "mp": {
+        // The wait before a regen tick is rolled between min and max, then cut by the interval weights; a wait already rolled finishes first. Unit: ms. Range: 500 to 3600000. [live]
+        "interval_min_ms": 15000,
+        // The longest rolled wait; at least the minimum. Unit: ms. Range: 500 to 3600000. [live]
+        "interval_max_ms": 25000,
+        // Points a tick restores are rolled between min and max, then raised by the amount weights. Range: 1 to 1000000. [live]
+        "amount_min": 1,
+        // The most a tick rolls before the bonus; at least the minimum. Range: 1 to 1000000. [live]
+        "amount_max": 3,
+        // The most the amount weights add to a tick (2.0 = +200%). Range: 0 to 100. [live]
+        "amount_bonus_max": 2.0,
+        // The most the interval weights cut from the wait (0.4 = -40%), across all its stats. Range: 0 to 0.9. [live]
+        "interval_cut_max": 0.4,
+        // Who drives how much a tick restores: shares that sum to 1.0. Range: 0 to 1. Terms: str vit dex int mag spi agi level. [live]
+        "amount": {"int":0.06,"level":0.04,"mag":0.65,"spi":0.25},
+        // Who drives how often a tick fires: shares that sum to 1.0. Range: 0 to 1. Terms: str vit dex int mag spi agi level. [live]
+        "interval": {"int":0.06,"level":0.04,"mag":0.25,"spi":0.65}
+      },
+      "sp": {
+        // The wait before a regen tick is rolled between min and max, then cut by the interval weights; a wait already rolled finishes first. Unit: ms. Range: 500 to 3600000. [live]
+        "interval_min_ms": 6000,
+        // The longest rolled wait; at least the minimum. Unit: ms. Range: 500 to 3600000. [live]
+        "interval_max_ms": 10000,
+        // Points a tick restores are rolled between min and max, then raised by the amount weights. Range: 1 to 1000000. [live]
+        "amount_min": 5,
+        // The most a tick rolls before the bonus; at least the minimum. Range: 1 to 1000000. [live]
+        "amount_max": 9,
+        // The most the amount weights add to a tick (2.0 = +200%). Range: 0 to 100. [live]
+        "amount_bonus_max": 2.0,
+        // The most the interval weights cut from the wait (0.4 = -40%), across all its stats. Range: 0 to 0.9. [live]
+        "interval_cut_max": 0.2,
+        // Who drives how much a tick restores: shares that sum to 1.0. Range: 0 to 1. Terms: str vit dex int mag spi agi level. [live]
+        "amount": {"spi":1.0},
+        // Who drives how often a tick fires: shares that sum to 1.0. Range: 0 to 1. Terms: str vit dex int mag spi agi level. [live]
+        "interval": {"spi":1.0}
+      }
+    },
+    // Stat ceilings; a character above one is refused at login.
+    "stat_caps": {
+      // The most one stat may hold. A reload never lowers it below what a character holds. Range: 20 to 100000. [needs a restart: clients or live state hold a copy]
+      "per_stat": 200,
+      // The most the seven stats may sum to; at least per_stat. Never lowered below what a character holds. Range: 80 to 100000. [needs a restart: clients or live state hold a copy]
+      "total": 560
+    },
+    // Melee damage bonus at the STR cap (1.0 = +100%). Range: 0 to 100. [needs a restart: clients or live state hold a copy]
+    "str_damage_bonus_max": 1.0,
+    "defense": {
+      // Mitigation = defense / (defense + k), up to the cap; a larger k weakens defense. Range: 1 to 1000000. [needs a restart: clients or live state hold a copy]
+      "k": 60,
+      // The most damage defense can remove (0.8 = 80%). Range: 0 to 1. [needs a restart: clients or live state hold a copy]
+      "cap": 0.8
+    },
+    "pvp": {
+      // A traveler neither deals nor takes player damage. [live]
+      "traveler_immunity": true,
+      // A civilian neither deals nor takes player damage. [live]
+      "civilian_immunity": true
+    },
+    // The criminal brand.
+    "criminal": {
+      // How long a struck player may hit or kill back with no brand; 0 = nobody is exempt. Unit: seconds. Range: 0 to 86400. [applies to new only: aggression marks made after the change]
+      "mutual_combat_window_seconds": 300.0,
+      // How much a branded kill adds to the killer's count. Range: 0 to 1000. [live]
+      "brand_per_kill": 1,
+      // Whether a criminal sheds one count each time they die. [live]
+      "decay_on_death": true
+    },
+    // Spell dials the spell catalog has no column for.
+    "spells": {
+      // Summons one caster may keep alive; 0 turns summoning off. Range: 0 to 100. [live]
+      "summon_max_per_caster": 3,
+      // How long a summon lasts when its spell authors no duration. Unit: ms. Range: 1 to 86400000. [applies to new only: summons conjured after the change]
+      "summon_default_lifetime_ms": 60000,
+      // How far from the summoner a free tile is looked for. Unit: tiles. Range: 1 to 30. [live]
+      "summon_placement_radius_tiles": 3,
+      // How close a summon heels to its summoner. Unit: tiles. Range: 0 to 30. [live]
+      "summon_follow_distance_tiles": 2,
+      // How far from its summoner a summon chases before it heels again. Unit: tiles. Range: 1 to 200. [live]
+      "summon_leash_tiles": 12,
+      // The least time between two targets a summon takes from its summoner. Unit: ms. Range: 0 to 3600000. [live]
+      "summon_retarget_delay_ms": 1500,
+      // Whether a summon attacks what attacks its summoner. [live]
+      "summon_defends_summoner": true,
+      // The share of max HP a resurrected player stands up with. Range: above 0, up to 1. [live]
+      "resurrect_hp_fraction": 0.5,
+      // How long a resurrection offer stands before it lapses. Unit: ms. Range: 1 to 3600000. [applies to new only: offers made after the change]
+      "resurrect_offer_ms": 30000
+    },
+    // Gear wear.
+    "durability": {
+      // Durability a landed hit takes off the attacker's weapon; 0 = weapons never wear. Range: 0 to 1000. [live]
+      "weapon_wear_per_hit": 1,
+      // Durability a hit taken shaves off one random worn piece; 0 = armour never wears. Range: 0 to 1000. [live]
+      "armor_wear_per_hit": 1
+    },
+    // What dying costs; only the Revive button's HP exists so far.
+    "death": {
+      // The share of max HP a player has after the Revive button (1.0 = full). Range: above 0, up to 1. [live]
+      "revive_hp_fraction": 1.0
+    }
+  },
+  // Levelling: the curve, the cap and what a kill pays.
+  "experience": {
+    // The level cap. A reload never lowers it below what a character holds. Range: 1 to 10000. [needs a restart: clients or live state hold a copy]
+    "max_level": 160,
+    // Stat points per level gained. RETROACTIVE: every character's unspent points are recomputed from it at their next login. Range: 0 to 100. [needs a restart: clients or live state hold a copy]
+    "points_per_level": 3,
+    // Experience needed for level 1 -> 2; need(L) = base x L^exponent x curve_factor. Range: 1 to 1000000000. [needs a restart: clients or live state hold a copy]
+    "base": 100.0,
+    // How steeply the need grows. Range: 0.1 to 8. [needs a restart: clients or live state hold a copy]
+    "exponent": 0.78,
+    // Scales every level's need. Range: 0.01 to 1000. [needs a restart: clients or live state hold a copy]
+    "curve_factor": 1.0,
+    // Scales the experience every kill pays (2.0 = double). Range: 0 to 1000. [live]
+    "gained_factor": 1.0,
+    // How much defense counts toward a creature's toughness when its reward is placed in its authored band; larger = defense counts less. Range: 1 to 1000000. [live]
+    "creature_defense_softness": 50.0,
+    // Whether gaining a level refills HP, MP and SP. [live]
+    "level_up_full_heal": true
+  },
+  // Items lying on the ground, and the bag cap.
+  "ground_items": {
+    // Items one tile may hold; a drop onto a full tile is refused. Range: 1 to 1000. [live]
+    "per_tile_max": 12,
+    // How long a dropped item lies before it despawns. Unit: ms. Range: 1000 to 86400000. [applies to new only: items dropped after the change]
+    "lifetime_ms": 300000,
+    // How long only the dropper may pick a drop back up. Unit: ms. Range: 0 to 3600000. [applies to new only: items dropped after the change]
+    "owner_protect_ms": 15000,
+    // The most items a bag holds, counted by QUANTITY (a stack of 20 is 20; gold is exempt). Checked when an item comes in: lowering it takes nothing away. Range: 1 to 1000000. [live]
+    "inventory_item_max": 50
+  },
+  // The day-night clock and the per-map weather.
+  "sky": {
+    // One in-game day and night in real time. Unit: seconds. Range: above 0, up to 2592000. [needs a restart: clients or live state hold a copy]
+    "day_cycle_seconds": 3600.0,
+    // The day's share of the cycle; normalized against night_percent. Range: 0 to 100. [needs a restart: clients or live state hold a copy]
+    "day_percent": 50.0,
+    // The night's share of the cycle. Range: 0 to 100. [needs a restart: clients or live state hold a copy]
+    "night_percent": 50.0,
+    // How often the weather takes a step toward its goal. Unit: seconds. Range: above 0, up to 3600. [live]
+    "sim_tick_seconds": 5.0,
+    // The biggest single weather step, in percent of the range. Range: above 0, up to 100. [live]
+    "max_step_percent": 2.0,
+    // The shortest hold at a reached goal before a new one is rolled. Unit: seconds. Range: 0 to 86400. [live]
+    "dwell_min_seconds": 180.0,
+    // The longest hold; at least the minimum. Unit: seconds. Range: 0 to 86400. [live]
+    "dwell_max_seconds": 600.0,
+    // How often the clock is re-sent to every client. Unit: seconds. Range: above 0, up to 3600. [live]
+    "clock_push_seconds": 2.0,
+    // How often the sky is saved, so a crash resumes it. Unit: seconds. Range: above 0, up to 86400. [live]
+    "checkpoint_seconds": 30.0,
+    // Goal-roll weights for clear, light, cloudy, dense; all zero = clear sky. Range: 0 to 1000000. [live]
+    "cloud_weights": [30.0,30.0,25.0,15.0],
+    // Goal-roll weights for none, drizzle, rainy, heavy, thunderstorm. Range: 0 to 1000000. [live]
+    "weather_weights": [45.0,20.0,18.0,10.0,7.0]
+  },
+  // The chat moderation log: one JSONL file per UTC day.
+  "chat_log": {
+    // Whether the chat moderation log is written. [needs a restart]
+    "enabled": true,
+    // Where the daily chat log files go. [needs a restart]
+    "directory": "logs/chat",
+    // Days a chat log file is kept; 0 keeps every file. Unit: days. Range: 0 to 36500. [live]
+    "retention_days": 90,
+    // Whether a finished day file is gzipped. [live]
+    "compress_rotated": true
+  },
+  // Dials across every creature; per-creature numbers live in hb_world. The three factors multiply the authored values (1.0 = as authored).
+  "creatures": {
+    // The least rest between a creature's swings; below it the template's attack_delay_ms is ignored. Unit: seconds. Range: 0.1 to 3600. [live]
+    "attack_min_seconds": 0.6,
+    // Each swing rests the template's attack_delay_ms less a roll of 0 to this. Unit: ms. Range: 0 to 3600000. [live]
+    "attack_variance_ms": 700,
+    // Chance a wandering creature idles instead of stepping on. Range: 0 to 1. [live]
+    "wander_stay_chance": 0.25,
+    // How long no player must be in range before a settled creature sleeps. Unit: seconds. Range: 0 to 86400. [live]
+    "sleep_grace_seconds": 60.0,
+    // A creature wakes when a player is within this percent of the 20-tile view (150 = 30 tiles). Range: 100 to 400. [live]
+    "activation_view_percent": 150,
+    // A roll of 0 to this is added to every spawn's own respawn delay. Unit: ms. Range: 0 to 3600000. [applies to new only: respawn countdowns started after the change]
+    "respawn_jitter_ms": 3000,
+    // Multiplies every creature's rolled damage at the swing; 1.0 = as authored, 2.0 = double. Range: 0 to 1000. [live]
+    "damage_factor": 1.0,
+    // Multiplies a creature's rolled max HP; 1.0 = as authored. Range: 0.01 to 1000. [applies to new only: creatures spawned after the change]
+    "health_factor": 1.0,
+    // How fast spawns refill; 1.0 = as authored, 2.0 = twice as fast (half the delay). Range: 0.01 to 1000. [applies to new only: respawn countdowns started after the change]
+    "respawn_rate_factor": 1.0,
+    // Whether a wounded creature regenerates HP by its template's regen_time, regen_percent and regen_tick. [live]
+    "regen_enabled": true
+  },
+  // Player rules that are not combat.
+  "players": {
+    // How long a just-arrived player cannot be hunted or harmed; their first input ends it sooner. 0 = no grace. Unit: seconds. Range: 0 to 3600. [applies to new only: players who arrive after the change]
+    "arrival_grace_seconds": 10.0
+  },
+  // The chat rate limit.
+  "chat": {
+    // A player earns back one chat line this often. Unit: seconds. Range: 0.1 to 3600. [live]
+    "rate_period_seconds": 2.0,
+    // Chat lines a player may send at once before the rate limit bites. Range: 1 to 1000. [live]
+    "rate_burst": 3
+  }
 }

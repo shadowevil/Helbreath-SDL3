@@ -92,6 +92,15 @@ namespace hb::server
 		return config;
 	}
 
+	void sky_service::reconfigure(const sky_config& config)
+	{
+		sky_config next = config;
+		next.day_cycle_seconds = m_config.day_cycle_seconds;
+		next.day_percent = m_config.day_percent;
+		next.night_percent = m_config.night_percent;
+		m_config = next;
+	}
+
 	sky_service::sky_service(const sky_config& config)
 		: m_config(config),
 		  m_rng(static_cast<std::uint64_t>(

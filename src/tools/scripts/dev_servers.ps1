@@ -12,6 +12,10 @@
 # supervisor logs both servers' tails and exits, so the problem gets looked at instead of hammering a
 # broken build. Everything is written to bin/server/supervisor.log.
 #
+# A REFUSED CONFIG (exit code 78: a syntax error, wrong type or out-of-range value in a server json or its
+# .local.json override) is not restarted at all: the supervisor logs the server's "config REFUSED" lines
+# and exits at the first one, since no restart can fix a file (HB-0262).
+#
 # MySQL (plan P4): both servers need the MySQL server named by the "database" block of
 # bin/server/worldserver.json, and the three client DLLs deploy_assets copies into bin/server. Without
 # either, both exit at once and the pair would crash-loop in ~6 s with nothing in this log to say why -
@@ -37,6 +41,9 @@ $binDir = Join-Path $repoRoot ("build\bin\x64\{0}" -f $Configuration.ToLower())
 $serverDir = Join-Path $repoRoot 'bin\server'
 $superLog = Join-Path $serverDir 'supervisor.log'
 $pidFile = Join-Path $serverDir 'supervisor.pid'
+# A server that refuses its config exits with this code (shared/util/config.h config_refused_exit_code).
+$configRefusedExitCode = 78
+. (Join-Path $PSScriptRoot 'server_config.ps1')
 
 function Log([string]$message) {
 	$line = '[{0}] {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $message
@@ -56,13 +63,18 @@ $mysqlConnectTimeoutMilliseconds = 3000
 # The host and port of the "database" block both servers read (the world's json names the same server).
 function Get-DatabaseEndpoint {
 	$endpoint = @{ host = '127.0.0.1'; port = 3306 }
-	$config = Join-Path $serverDir 'worldserver.json'
-	if (Test-Path $config) {
-		$json = Get-Content $config -Raw -Encoding UTF8 | ConvertFrom-Json
-		if ($json.PSObject.Properties.Name -contains 'database') {
-			if ($json.database.host) { $endpoint.host = [string]$json.database.host }
-			if ($json.database.port) { $endpoint.port = [int]$json.database.port }
-		}
+	# comments allowed, and worldserver.local.json laid over it, as the servers read it (server_config.ps1).
+	# A file that cannot be parsed keeps the defaults here: the server refuses it itself, with the line.
+	$json = $null
+	try {
+		$json = Get-HbServerConfig -Path (Join-Path $serverDir 'worldserver.json')
+	}
+	catch {
+		Log "could not read the database block: $($_.Exception.Message)"
+	}
+	if ($null -ne $json -and $json.PSObject.Properties.Name -contains 'database') {
+		if ($json.database.host) { $endpoint.host = [string]$json.database.host }
+		if ($json.database.port) { $endpoint.port = [int]$json.database.port }
 	}
 	return $endpoint
 }
@@ -169,6 +181,12 @@ while ($true) {
 	# stop the survivor so the pair restarts cleanly together
 	foreach ($proc in @($world, $login)) {
 		if (-not $proc.HasExited) { try { Stop-Process -Id $proc.Id -Force } catch {} }
+	}
+
+	# A refused config is not a crash: restarting cannot fix a file, so stop at once and say so (HB-0262).
+	if ($code -eq $configRefusedExitCode) {
+		Log ('CONFIG REFUSED: {0} would not start on its config files (bin\server\{0}.json / {0}.local.json) - see the "config REFUSED" lines above. Supervisor exiting WITHOUT restarting: fix the file, then start the supervisor again.' -f $dead)
+		exit 1
 	}
 
 	$crashTimes.Add((Get-Date))

@@ -419,13 +419,63 @@ def adapt(source, table, columns, rows):
     return columns, rows
 
 
+def strip_json_comments(text):
+    """The text with // and /* */ comments removed; a marker inside a "string" is left alone (HB-0262)."""
+    out = []
+    i = 0
+    in_string = False
+    while i < len(text):
+        char = text[i]
+        pair = text[i:i + 2]
+        if in_string:
+            out.append(char)
+            if char == "\\" and i + 1 < len(text):
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if char == '"':
+                in_string = False
+            i += 1
+        elif char == '"':
+            in_string = True
+            out.append(char)
+            i += 1
+        elif pair == "//":
+            while i < len(text) and text[i] != "\n":
+                i += 1
+        elif pair == "/*":
+            end = text.find("*/", i + 2)
+            i = len(text) if end < 0 else end + 2
+        else:
+            out.append(char)
+            i += 1
+    return "".join(out)
+
+
+def read_database_block(config_path):
+    """The "database" block as the servers read it: comments allowed, and the untracked
+    <name>.local.json beside the file laid over it."""
+    def read(path):
+        with open(path, encoding="utf-8-sig") as handle:
+            return json.loads(strip_json_comments(handle.read()))
+    block = dict(read(config_path).get("database") or {})
+    stem, extension = os.path.splitext(config_path)
+    local = stem + ".local" + extension
+    if os.path.exists(local):
+        override = read(local).get("database") or {}
+        schemas = dict(block.get("schemas") or {}, **(override.get("schemas") or {}))
+        block.update(override)
+        if schemas:
+            block["schemas"] = schemas
+    return block
+
+
 def mysql_credentials(args):
     """(host, port, user, password): the flags, else HB_DB_USER / HB_DB_PASSWORD, else the
     "database" block of --config. The password is never printed."""
     block = {}
     if args.config and os.path.exists(args.config):
-        with open(args.config, encoding="utf-8-sig") as handle:
-            block = json.load(handle).get("database") or {}
+        block = read_database_block(args.config)
     host = args.mysql_host or block.get("host") or DEFAULT_MYSQL_HOST
     port = int(args.mysql_port or block.get("port") or DEFAULT_MYSQL_PORT)
     user = args.mysql_user or os.environ.get("HB_DB_USER") or block.get("user")

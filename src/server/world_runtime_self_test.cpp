@@ -1163,7 +1163,7 @@ namespace hb::server
 
 		// THE WINDOW: open from the arrival up to, not including, the deadline.
 		constexpr double arrived = 500.0;
-		constexpr double deadline = arrived + arrival_grace_seconds;
+		constexpr double deadline = arrived + player_tuning{}.arrival_grace_seconds;
 		constexpr double moment = 0.001;
 		check(arrival_grace_active(deadline, false, arrived), "arrival grace: protected at the instant of arrival");
 		check(arrival_grace_active(deadline, false, deadline - moment), "arrival grace: protected just before the limit");
@@ -1205,7 +1205,7 @@ namespace hb::server
 		}
 		check(every_action_ends_it, "arrival grace: attacking, casting, looting, using, trading or talking ends it");
 		// a creature re-reads the grace every decision, so the limit must span more than one
-		check(arrival_grace_seconds > npc_decision_interval_seconds,
+		check(player_tuning{}.arrival_grace_seconds > npc_decision_interval_seconds,
 		      "arrival grace: the limit outlasts a creature's decision interval");
 		return check.ok();
 	}
@@ -4778,14 +4778,15 @@ namespace hb::server
 		constexpr int poison_status_id = 6;
 		constexpr double woke_at = 100.0;
 		constexpr double fight_seconds = 10.0;
-		constexpr double short_of_grace = creature_activity::sleep_grace_seconds - 0.5;
-		constexpr double long_after = 10.0 * creature_activity::sleep_grace_seconds;
+		constexpr double sleep_grace_seconds = creature_tuning{}.sleep_grace_seconds;
+		constexpr double short_of_grace = sleep_grace_seconds - 0.5;
+		constexpr double long_after = 10.0 * sleep_grace_seconds;
 		constexpr int heel_x = 30;
 		constexpr int heel_y = 31;
 
 		// THE RADIUS is a ratio of the view range (user, 2026-09-30: 1.5x), never a number of its own.
-		check(npc_activation_radius_tiles == aoi_radius_tiles * npc_activation_view_percent / percent_of_whole &&
-		          npc_activation_radius_tiles > aoi_radius_tiles && creature_activity::sleep_grace_seconds == 60.0,
+		check(npc_activation_radius_tiles == activation_radius_tiles(creature_tuning{}.activation_view_percent) &&
+		          npc_activation_radius_tiles > aoi_radius_tiles && sleep_grace_seconds == 60.0,
 		      "creature activity: the activation radius is 1.5x the view range, and the grace is 60 s");
 
 		creature_activity activity;
@@ -4810,18 +4811,18 @@ namespace hb::server
 		const double later = woke_at + long_after;
 		wolf.target_id = hunter_id;
 		wolf.state = npc::ai_state::chase;
-		const bool chasing_stays = !creature_activity::may_sleep(wolf, later);
+		const bool chasing_stays = !creature_activity::may_sleep(wolf, later, sleep_grace_seconds);
 		wolf.target_id = 0;
 		wolf.state = npc::ai_state::wander;
 		wolf.path.assign(1, hb::shared::game::tile_coord{11, 10});
 		wolf.path_index = 0;
-		const bool walking_stays = !creature_activity::may_sleep(wolf, later);
+		const bool walking_stays = !creature_activity::may_sleep(wolf, later, sleep_grace_seconds);
 		wolf.path_index = wolf.path.size();
 		wolf.moving_streamed = true;
-		const bool gliding_stays = !creature_activity::may_sleep(wolf, later);
+		const bool gliding_stays = !creature_activity::may_sleep(wolf, later, sleep_grace_seconds);
 		wolf.moving_streamed = false;
 		wolf.flinch_until = later + fight_seconds;
-		const bool staggered_stays = !creature_activity::may_sleep(wolf, later);
+		const bool staggered_stays = !creature_activity::may_sleep(wolf, later, sleep_grace_seconds);
 		wolf.flinch_until = 0.0;
 		check(chasing_stays && walking_stays && gliding_stays && staggered_stays,
 		      "creature activity: a disturbed creature stays awake after the player leaves - a target, a path, "
@@ -4831,24 +4832,24 @@ namespace hb::server
 		active_status poison;
 		poison.status_effect_id = poison_status_id;
 		wolf.statuses.push_back(poison);
-		const bool afflicted_stays = !creature_activity::may_sleep(wolf, later);
+		const bool afflicted_stays = !creature_activity::may_sleep(wolf, later, sleep_grace_seconds);
 		wolf.statuses.clear();
 		check(afflicted_stays && creature_activity::is_settled(wolf, later),
 		      "creature activity: a status keeps its carrier awake until it expires, then it is settled");
 
 		// 5. THE GRACE: settled is not enough - no player in range for the whole 60 s, counted from the last one.
-		check(!creature_activity::may_sleep(wolf, woke_at + short_of_grace) &&
-		          creature_activity::may_sleep(wolf, woke_at + creature_activity::sleep_grace_seconds),
+		check(!creature_activity::may_sleep(wolf, woke_at + short_of_grace, sleep_grace_seconds) &&
+		          creature_activity::may_sleep(wolf, woke_at + sleep_grace_seconds, sleep_grace_seconds),
 		      "creature activity: a settled creature sleeps at the grace, not before");
 		const double seen_again = woke_at + short_of_grace;
 		activity.wake(wolf, seen_again);
-		check(!creature_activity::may_sleep(wolf, woke_at + creature_activity::sleep_grace_seconds) &&
-		          creature_activity::may_sleep(wolf, seen_again + creature_activity::sleep_grace_seconds),
+		check(!creature_activity::may_sleep(wolf, woke_at + sleep_grace_seconds, sleep_grace_seconds) &&
+		          creature_activity::may_sleep(wolf, seen_again + sleep_grace_seconds, sleep_grace_seconds),
 		      "creature activity: a player back in range restarts the grace");
 
 		// 6. SLEEP: off the tick's list; a wake brings it back.
 		activity.put_to_sleep(wolf);
-		check(!wolf.awake && activity.awake().empty() && !creature_activity::may_sleep(wolf, later),
+		check(!wolf.awake && activity.awake().empty() && !creature_activity::may_sleep(wolf, later, sleep_grace_seconds),
 		      "creature activity: a sleeping creature is off the tick's list");
 		check(activity.wake(wolf, later) && activity.awake().size() == 1,
 		      "creature activity: a returning player wakes it again");
@@ -4859,7 +4860,7 @@ namespace hb::server
 		pet.state = npc::ai_state::wander;
 		activity.enlist(pet, woke_at);
 		check(pet.awake && listed(activity.summons(), pet_guid) && !pet.save_listed &&
-		          !creature_activity::may_sleep(pet, later) && !take_creature_save(pet, later, true).has_value(),
+		          !creature_activity::may_sleep(pet, later, sleep_grace_seconds) && !take_creature_save(pet, later, true).has_value(),
 		      "creature activity: a summon is always awake and never saved");
 
 		// 8. A SUMMON FOLLOWS ITS OWNER'S MAP: left behind on the old map, it lands at heel on the new one.
@@ -4896,35 +4897,205 @@ namespace hb::server
 		// melee-combat-timing.md: rest = max(floor, attack_delay_ms - rand(0..variance)), as 1999's NpcProcess.
 		constexpr int slime_delay_ms = 2100; // the slime row HB-0258 measured
 		constexpr double unscaled = 1.0;
+		constexpr int full_variance_ms = creature_tuning{}.attack_variance_ms;
+		constexpr double min_rest = creature_tuning{}.attack_min_seconds;
 		constexpr double tolerance = 1e-9;
 		constexpr double slime_longest_seconds = 2.1;
 		constexpr double slime_shortest_seconds = 1.4; // 2100 ms less the whole 700 ms variance
-		const double longest = creature_swing_rest_seconds(slime_delay_ms, 0, unscaled);
-		const double shortest = creature_swing_rest_seconds(slime_delay_ms, creature_attack_variance_ms, unscaled);
+		const double longest = creature_swing_rest_seconds(slime_delay_ms, 0, min_rest, unscaled);
+		const double shortest = creature_swing_rest_seconds(slime_delay_ms, full_variance_ms, min_rest, unscaled);
 		check(std::abs(longest - slime_longest_seconds) < tolerance,
 		      "swing rest: no variance rolled rests the whole attack delay");
 		check(std::abs(shortest - slime_shortest_seconds) < tolerance,
 		      "swing rest: the full variance shaves 700 ms off the delay");
 		bool inside = true;
-		for (int variance_ms = 0; variance_ms <= creature_attack_variance_ms; ++variance_ms)
+		for (int variance_ms = 0; variance_ms <= full_variance_ms; ++variance_ms)
 		{
-			const double rest = creature_swing_rest_seconds(slime_delay_ms, variance_ms, unscaled);
+			const double rest = creature_swing_rest_seconds(slime_delay_ms, variance_ms, min_rest, unscaled);
 			inside = inside && rest >= shortest - tolerance && rest <= longest + tolerance;
 		}
 		check(inside, "swing rest: every roll lands between the shaved delay and the delay, never past it");
 		// THE FLOOR: a fast creature never strikes faster than the floor, whatever is rolled.
 		constexpr int fast_delay_ms = 800;
-		check(std::abs(creature_swing_rest_seconds(fast_delay_ms, creature_attack_variance_ms, unscaled) -
-		               creature_attack_min_seconds) < tolerance,
+		check(std::abs(creature_swing_rest_seconds(fast_delay_ms, full_variance_ms, min_rest, unscaled) -
+		               min_rest) < tolerance,
 		      "swing rest: the floor holds when the variance would cut below it");
 		// A SLOWING STATUS stretches the result, floor included (the 1999 freeze's +50%).
 		constexpr double chilled = 1.5;
-		check(std::abs(creature_swing_rest_seconds(slime_delay_ms, 0, chilled) - slime_longest_seconds * chilled) <
+		check(std::abs(creature_swing_rest_seconds(slime_delay_ms, 0, min_rest, chilled) - slime_longest_seconds * chilled) <
 		          tolerance,
 		      "swing rest: a slowing status stretches the rest");
-		check(std::abs(creature_swing_rest_seconds(fast_delay_ms, creature_attack_variance_ms, chilled) -
-		               creature_attack_min_seconds * chilled) < tolerance,
+		check(std::abs(creature_swing_rest_seconds(fast_delay_ms, full_variance_ms, min_rest, chilled) -
+		               min_rest * chilled) < tolerance,
 		      "swing rest: a slowing status stretches the floor too");
+		// THE FLOOR AND THE VARIANCE ARE CONFIG (creatures.attack_min_seconds / attack_variance_ms): a raised floor holds.
+		constexpr double raised_floor_seconds = 1.8;
+		check(std::abs(creature_swing_rest_seconds(slime_delay_ms, full_variance_ms, raised_floor_seconds, unscaled) -
+		               raised_floor_seconds) < tolerance,
+		      "swing rest: a raised creatures.attack_min_seconds is the new floor");
+		// THE THREE GLOBAL FACTORS: 1.0 is the authored value, health never rolls below 1, a doubled rate halves the wait.
+		constexpr int rolled = 15;
+		constexpr int delay_ms = 4000;
+		check(scaled_creature_damage(rolled, 1.0) == rolled && scaled_creature_damage(rolled, 2.0) == 30 &&
+		          scaled_creature_damage(rolled, 0.5) == 8 && scaled_creature_damage(rolled, 0.0) == 0,
+		      "creature factors: damage is the roll times the factor, rounded");
+		check(scaled_creature_health(rolled, 1.0) == rolled && scaled_creature_health(rolled, 3.0) == 45 &&
+		          scaled_creature_health(1, 0.01) == 1,
+		      "creature factors: health is the roll times the factor, never below 1");
+		check(std::abs(respawn_delay_seconds(delay_ms, 1.0) - 4.0) < tolerance &&
+		          std::abs(respawn_delay_seconds(delay_ms, 2.0) - 2.0) < tolerance &&
+		          std::abs(respawn_delay_seconds(delay_ms, 0.5) - 8.0) < tolerance,
+		      "creature factors: the respawn rate divides the countdown");
+		constexpr int max_hp = 87;
+		check(revive_hp_of(max_hp, 1.0) == max_hp && revive_hp_of(max_hp, 0.5) == 43 && revive_hp_of(max_hp, 0.001) == 1 &&
+		          revive_hp_of(1, 0.5) == 1,
+		      "revive: the Revive button stands a player up at the configured share of max hp, at least 1");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_creature_regen(hb::shared::db::database& world, map_service& maps)
+	{
+		hb::shared::util::self_test_checks check;
+		constexpr std::uint32_t creature_guid = creature_guid_base + 1;
+		constexpr std::int64_t any_map = 1;
+		constexpr std::int64_t summoner = 9;
+		constexpr std::uint32_t some_target = 31;
+		constexpr int home = 10;
+		constexpr double start = 1000.0;
+		constexpr double step_seconds = 0.05; // one sim tick
+		constexpr double tolerance = 1e-6;
+		constexpr int max_hp = 200;
+		constexpr int delay_ms = 5000;
+		constexpr int tick_ms = 1000;
+		constexpr double one_percent = 0.01;
+		constexpr double delay_seconds = 5.0;
+
+		// THE TWO OPEN CHOICES, as built: either restarts the wait, and the percent is a fraction.
+		check(regen_clock_restarts(true, false) && regen_clock_restarts(false, true) && !regen_clock_restarts(false, false),
+		      "creature regen: damage taken or a held target restarts the wait, nothing else");
+		check(regen_tick_amount(max_hp, one_percent) == 2 && regen_tick_amount(18, one_percent) == 1 &&
+		          regen_tick_amount(3060, one_percent) == 30 && regen_tick_amount(max_hp, 100.0) == max_hp &&
+		          regen_tick_amount(max_hp, 0.0) == 1,
+		      "creature regen: a tick is the fraction of max hp, floored, at least 1 and at most the pool");
+
+		self_test_rig rig(world, maps);
+		check(rig.loaded, "creature regen: the catalogs load");
+		if (!rig.loaded)
+		{
+			return check.ok();
+		}
+		world_runtime& sim = *rig.sim;
+		const auto wounded = [&](int hp)
+		{
+			npc subject = self_test_creature(creature_guid, any_map, home, home);
+			subject.max_hp = max_hp;
+			subject.current_hp = hp;
+			subject.regen_delay_ms = delay_ms;
+			subject.regen_percent = one_percent;
+			subject.regen_tick_ms = tick_ms;
+			return subject;
+		};
+		// Runs the regen step tick by tick until full or `limit_seconds`; the seconds it took.
+		const auto run_to_full = [&](npc& subject, double from, double limit_seconds)
+		{
+			const int steps = static_cast<int>(limit_seconds / step_seconds);
+			for (int step = 0; step <= steps; ++step)
+			{
+				const double now = from + step * step_seconds;
+				sim.step_creature_regen(subject, now);
+				if (subject.current_hp >= subject.max_hp)
+				{
+					return now - from;
+				}
+			}
+			return -1.0;
+		};
+
+		// THE WAIT AND THE TICK: nothing for regen_time, then one tick every regen_tick until full.
+		npc subject = wounded(max_hp - 10);
+		sim.restart_regen_clock(subject, start);
+		sim.step_creature_regen(subject, start + delay_seconds - step_seconds);
+		check(subject.current_hp == max_hp - 10 && subject.regen_pending && !subject.regenerating &&
+		          !creature_activity::is_settled(subject, start),
+		      "creature regen: nothing is restored inside regen_time, and a wounded creature is not settled");
+		sim.step_creature_regen(subject, start + delay_seconds);
+		sim.step_creature_regen(subject, start + delay_seconds + step_seconds);
+		check(subject.current_hp == max_hp - 8 && subject.regenerating,
+		      "creature regen: the first tick lands when regen_time is up, and the next only a regen_tick later");
+		const double took = run_to_full(subject, start + delay_seconds + step_seconds, 60.0);
+		check(took > 0.0 && std::abs(took + step_seconds - 4.0) < step_seconds + tolerance && !subject.regenerating &&
+		          !subject.regen_pending && creature_activity::is_settled(subject, start),
+		      "creature regen: 10 hp at 2 a tick is full four ticks after the first, and then it may settle");
+
+		// THE RESTART: a held target, and a blow, each start the wait over.
+		npc hunting = wounded(1);
+		sim.restart_regen_clock(hunting, start);
+		hunting.target_id = some_target;
+		sim.step_creature_regen(hunting, start + delay_seconds * 3);
+		check(hunting.current_hp == 1 && hunting.regen_ready_time == start + delay_seconds * 3 + delay_seconds,
+		      "creature regen: a creature holding a target does not regenerate and its wait starts over");
+		hunting.target_id = 0;
+		sim.step_creature_regen(hunting, start + delay_seconds * 4);
+		check(hunting.current_hp == 3 && hunting.regenerating, "creature regen: the target dropped, it starts after regen_time");
+		sim.restart_regen_clock(hunting, start + delay_seconds * 4);
+		sim.step_creature_regen(hunting, start + delay_seconds * 4 + step_seconds);
+		check(hunting.current_hp == 3 && !hunting.regenerating, "creature regen: a blow interrupts the run and restarts the wait");
+
+		// NEVER: a summon, a corpse, a template that authors none, and the master switch off.
+		npc pet = wounded(1);
+		pet.summoner_character_id = summoner;
+		npc corpse = wounded(1);
+		corpse.dead = true;
+		npc unauthored = wounded(1);
+		unauthored.regen_percent = 0.0;
+		for (npc* never : {&pet, &corpse, &unauthored})
+		{
+			sim.step_creature_regen(*never, start + delay_seconds * 10);
+		}
+		check(pet.current_hp == 1 && corpse.current_hp == 1 && unauthored.current_hp == 1 && !pet.regen_pending &&
+		          !unauthored.regen_pending,
+		      "creature regen: a summon, a corpse and a creature with no regen authored never regenerate");
+		npc switched = wounded(1);
+		world_config off = build_world_config(nlohmann::json::object());
+		off.creatures.regen_enabled = false;
+		sim.apply_config(off);
+		sim.step_creature_regen(switched, start + delay_seconds * 10);
+		check(switched.current_hp == 1 && !switched.regen_pending && creature_activity::is_settled(switched, start),
+		      "creature regen: creatures.regen_enabled off restores nothing and lets a wounded creature settle");
+		sim.apply_config(build_world_config(nlohmann::json::object()));
+		sim.step_creature_regen(switched, start + delay_seconds * 10);
+		check(switched.current_hp == 3, "creature regen: switched back on, the next tick restores");
+
+		// MEASURED ON THE REAL TEMPLATES: 1 hp to full, from the moment it is left alone.
+		constexpr int slime_id = 1;
+		constexpr int demon_id = 37;
+		constexpr double measure_limit_seconds = 600.0;
+		for (const int creature_id : {slime_id, demon_id})
+		{
+			const creature_template* tmpl = sim.m_creatures.template_of(creature_id);
+			check(tmpl != nullptr, "creature regen: the measured template exists");
+			if (tmpl == nullptr)
+			{
+				continue;
+			}
+			for (const int pool : {tmpl->hp_min, tmpl->hp_max})
+			{
+				npc measured = self_test_creature(creature_guid, any_map, home, home);
+				sim.apply_creature_template(measured, *tmpl, 0);
+				measured.max_hp = pool;
+				measured.current_hp = 1;
+				sim.restart_regen_clock(measured, start);
+				const double seconds = run_to_full(measured, start, measure_limit_seconds);
+				const int amount = regen_tick_amount(pool, tmpl->regen_percent);
+				const int ticks = (pool - 1 + amount - 1) / amount;
+				const double expected = (tmpl->regen_time + (ticks - 1) * tmpl->regen_tick) / hb::shared::units::milliseconds_per_second;
+				log::info("creature regen measured: '{}' max hp {} from 1 hp is full {:.1f} s after it is left alone "
+				          "(wait {} ms, then {} tick(s) of {} hp every {} ms)",
+				          tmpl->internal_name, pool, seconds, tmpl->regen_time, ticks, amount, tmpl->regen_tick);
+				check(seconds >= 0.0 && std::abs(seconds - expected) <= ticks * step_seconds + step_seconds,
+				      "creature regen: the measured time to full is the wait plus the ticks");
+			}
+		}
 		return check.ok();
 	}
 
@@ -7335,7 +7506,7 @@ namespace hb::server
 		const std::uint32_t past_concealed = choice();
 		sim.m_concealed_ids.erase(near_id);
 		check(past_concealed == far_id, "acquisition: a concealed player beside it does not hide a visible one farther off");
-		near_player.arrival_grace_until = now + arrival_grace_seconds;
+		near_player.arrival_grace_until = now + player_tuning{}.arrival_grace_seconds;
 		const std::uint32_t past_arriving = choice();
 		near_player.arrival_grace_until = 0.0;
 		check(past_arriving == far_id,
@@ -7693,10 +7864,11 @@ namespace hb::server
 		// The serving side as app.cpp builds it.
 		loaded = items.load(world) && creatures.load(world) && spells.load(world) && dialogue.load(world) &&
 		         shops.load(world) && spell_shops.load(world, spells);
+		world_config config = build_world_config(nlohmann::json::object());
+		config.max_players = 1;
 		sim = std::make_unique<world_runtime>(world, maps, creatures, items, dialogue, shops, spells, spell_shops, sky,
-		                                      chat, writer, reader, parse_combat_config(nlohmann::json::object()),
-		                                      leveling_config{}, ground_item_config{}, std::uint16_t{0},
-		                                      std::uint16_t{0}, std::size_t{1}, std::string{});
+		                                      chat, writer, reader, config, std::uint16_t{0}, std::uint16_t{0},
+		                                      std::string{});
 	}
 
 	world_runtime::self_test_rig::~self_test_rig() = default;
@@ -8360,6 +8532,102 @@ namespace hb::server
 		check(restored && back.refused == 0 && restored_item != nullptr &&
 		          restored_item->damage_max == weapon_damage_max,
 		      "content reload: the edited rows are put back, and the catalogs follow them back");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_config_apply(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		hb::shared::util::self_test_checks check;
+
+		constexpr int field_half = 4;
+		constexpr std::uint32_t player_id = 31;
+		constexpr std::int64_t player_character = 71;
+		constexpr std::uint32_t creature_guid = creature_guid_base + 1;
+		constexpr double now = 1000.0;
+		constexpr int flat_damage = 10;
+		constexpr double tripled = 3.0;
+		constexpr int wide_view_percent = 200;
+		constexpr double short_grace_seconds = 4.0;
+		constexpr double half = 0.5;
+		constexpr std::size_t fewer_players = 7;
+		constexpr double slow_clock_push_seconds = 9.0;
+		constexpr double other_day_cycle_seconds = 10.0;
+		constexpr int kept_days = 12;
+		constexpr int wounded_hp = 1;
+
+		self_test_rig rig(world, maps);
+		world_runtime& sim = *rig.sim;
+		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
+		check(rig.loaded && found_field.has_value(), "config apply: the catalogs load and a map has clear ground to test on");
+		if (!rig.loaded || !found_field.has_value())
+		{
+			return check.ok();
+		}
+		const game::tile_coord centre = found_field->centre;
+		npc striker = self_test_creature(creature_guid, found_field->identity.id, centre.x, centre.y);
+		striker.damage_min = flat_damage;
+		striker.damage_max = flat_damage;
+		sim.m_clients.reserve(1); // the session is held by reference below
+		client_session& player = sim.self_test_enter_player(player_id, player_character, found_field->identity,
+		                                                    centre.x + 1, centre.y);
+
+		// BEFORE: the seeded behaviour of each new key.
+		const world_config seeded = build_world_config(nlohmann::json::object());
+		const sky_service::phase_durations phases_before = rig.sky.wire_phase_durations();
+		sim.begin_arrival_grace(player, now);
+		const bool seeded_grace = player.arrival_grace_until == now + seeded.players.arrival_grace_seconds;
+		player.stats.level = 1;
+		sim.recompute_max_pools(player);
+		player.current_hp = wounded_hp;
+		sim.grant_experience(player, sim.m_levels.bracket(1));
+		check(sim.roll_creature_damage(striker) == flat_damage && seeded_grace &&
+		          sim.m_npc_activation_radius_tiles == npc_activation_radius_tiles && player.stats.level == 2 &&
+		          player.current_hp == player.max_hp,
+		      "config apply: as seeded a creature deals its roll, the grace is 10 s, the radius 30 tiles, and a level-up heals");
+
+		// THE SWAP: one call, and the next read of every key sees the new value.
+		world_config tuned = seeded;
+		tuned.creatures.damage_factor = tripled;
+		tuned.creatures.activation_view_percent = wide_view_percent;
+		tuned.players.arrival_grace_seconds = short_grace_seconds;
+		tuned.chat.rate_burst = 1;
+		tuned.combat.revive_hp_fraction = half;
+		tuned.leveling.level_up_full_heal = false;
+		tuned.max_players = fewer_players;
+		tuned.sim_report_seconds = 0.0;
+		tuned.sky.clock_push_seconds = slow_clock_push_seconds;
+		tuned.sky.day_cycle_seconds = other_day_cycle_seconds;
+		tuned.chat_log.retention_days = kept_days;
+		sim.apply_config(tuned);
+		check(sim.m_combat == tuned.combat && sim.m_leveling == tuned.leveling && sim.m_ground == tuned.ground &&
+		          sim.m_creature_tuning == tuned.creatures && sim.m_player_tuning == tuned.players &&
+		          sim.m_chat_tuning == tuned.chat && sim.m_max_players == fewer_players &&
+		          sim.m_sim_report_interval_seconds == 0.0,
+		      "config apply: every tunable block is swapped in one call");
+		check(sim.roll_creature_damage(striker) == flat_damage * static_cast<int>(tripled),
+		      "config apply: creatures.damage_factor 3.0 triples the next swing's roll");
+		check(sim.m_npc_activation_radius_tiles == activation_radius_tiles(wide_view_percent) &&
+		          sim.m_npc_activation_radius_tiles == 2 * aoi_radius_tiles,
+		      "config apply: creatures.activation_view_percent 200 wakes creatures at twice the view range");
+		sim.begin_arrival_grace(player, now);
+		check(player.arrival_grace_until == now + short_grace_seconds,
+		      "config apply: players.arrival_grace_seconds is what the next arrival gets");
+		const bool first_line = sim.take_chat_token(player, now);
+		const bool second_line = sim.take_chat_token(player, now);
+		check(first_line && !second_line, "config apply: chat.rate_burst 1 lets one line through, then limits");
+		player.current_hp = wounded_hp;
+		sim.grant_experience(player, sim.m_levels.bracket(2));
+		check(player.stats.level == 3 && player.current_hp == wounded_hp,
+		      "config apply: with experience.level_up_full_heal off a level-up leaves the pools as they were");
+		check(revive_hp_of(player.max_hp, sim.m_combat.revive_hp_fraction) ==
+		          std::max(1, static_cast<int>(std::floor(player.max_hp * half))),
+		      "config apply: combat.death.revive_hp_fraction 0.5 revives at half hp");
+		const sky_service::phase_durations phases_after = rig.sky.wire_phase_durations();
+		check(rig.sky.clock_push_seconds() == slow_clock_push_seconds &&
+		          phases_after.day_seconds == phases_before.day_seconds &&
+		          phases_after.night_seconds == phases_before.night_seconds,
+		      "config apply: the sky takes its live keys and keeps the day length it derived at boot");
 		return check.ok();
 	}
 #endif

@@ -1,14 +1,14 @@
 {
   "id": "HB-0273",
   "summary": "Leash also drops when the TARGET is beyond chase distance: ranged attackers hit creatures for free",
-  "status": "in_review",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
   "tags": [],
   "author": "server",
   "created": "2026-10-01T19:10:54Z",
-  "updated": "2026-10-01T21:36:33Z",
+  "updated": "2026-10-02T03:09:17Z",
   "links": {
     "commits": [],
     "files": [],

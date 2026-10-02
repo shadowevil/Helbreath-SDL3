@@ -3,6 +3,7 @@
 #include "shared/db/connection.h"
 #include "shared/db/schemas.h"
 #include "shared/util/claude_testing.h"
+#include "shared/util/config.h"
 #include "shared/util/version.h"
 
 #include <nlohmann/json.hpp>
@@ -14,6 +15,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace hb::shared::config
 {
@@ -57,6 +59,12 @@ namespace hb::shared::config
 
 	// The block default_config() writes: credentials on DEV only, the live hb_<key> schema names on every channel.
 	[[nodiscard]] nlohmann::json default_database_block(hb::shared::build_channel channel);
+
+	// The `database` block's rows for a server's key table, defaults from default_database_block: every key is
+	// read once at boot. Credentials have no default off DEV, so a written file carries none there.
+	void append_database_keys(std::vector<key_spec>& keys, hb::shared::build_channel channel);
+	// The comment the written file puts above the block.
+	[[nodiscard]] block_note database_block_note();
 
 	// Reads config["database"] into `out`. Returns the refusal (empty = parsed); logs nothing, never the password.
 	[[nodiscard]] std::string read_database_config(const nlohmann::json& config, hb::shared::build_channel channel,

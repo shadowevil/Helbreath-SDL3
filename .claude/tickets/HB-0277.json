@@ -1,14 +1,14 @@
 {
   "id": "HB-0277",
   "summary": "Evade, Immune and Resisted words use the smaller floating-text style",
-  "status": "in_review",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "dev-07-creature-activity",
   "tags": [],
   "author": "user",
   "created": "2026-10-01T20:26:20Z",
-  "updated": "2026-10-01T21:48:52Z",
+  "updated": "2026-10-02T03:09:18Z",
   "links": {
     "commits": [],
     "files": [

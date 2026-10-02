@@ -16,6 +16,21 @@ and re-measured here.
 "Not determined" means exactly that; nothing here is guessed. Suggested ranges are my reading of what the code tolerates,
 not tested limits, and say so. Counting rule: a `{stat: weight}` map is one key; a pool block counts its leaf keys.
 
+**BATCH 1 BUILT 2026-10-01 (HB-0262), not committed.** Section 7.1 items 1-18 are in the tree: the key table
+(`src/server/world_config.cpp`, 120 keys in Debug: 76 live, 10 new-only, 19 deferred, 15 restart), the candidate loader,
+the reload, the comments and the two-file layout. What differs from this audit: (1) sections 2-3 are HISTORY - the key
+list now lives in the table and the generated `bin/server/worldserver.json`, so do not maintain these tables; (2) the
+hazards of 2.7 and the gaps of 2.8 are fixed; (3) 2.5 / 2.6 are resolved - the tracked file is the generated template
+and the machine's values moved to the untracked `worldserver.local.json`; (4) section 4.1's "live with care" keys are
+classed `deferred` (19 of them): logged "needs a restart: clients or live state hold a copy" and not applied until the
+client push of 4.5, which is batch 2 and NOT built; (5) the trigger is 4.3's mtime poll (2 s) with a one-poll debounce
+and a content hash; (6) section 5 was built with real `//` comments (5.2), generated from the table (5.3), and the tool
+readers were fixed (`server_config.ps1`, `db_schemas.ps1`, `dev_servers.ps1`, `extract_world_seed.py`,
+`hb_driver/common.py`, `hb_driver/player_db.py`); (7) added beyond 7.1 on the user's word: three global creature
+factors, `sim_report_seconds`, and creature regeneration behind `creatures.regen_enabled` (built for testing, two
+choices unruled). Still open: batch 2 (care keys + client push, shop rates), batch 3, and 7.2. As built:
+`.claude/design/decisions/server-tuning.md`, first section.
+
 ## 1. Summary
 
 1. **97 production keys exist** (14 process, 58 combat, 6 experience, 4 ground_items, 11 sky, 4 chat_log; plus 4 Debug-only

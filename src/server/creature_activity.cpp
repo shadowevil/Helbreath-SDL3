@@ -10,10 +10,10 @@ namespace hb::server
 		const bool idle = subject.target_id == 0 && subject.state == npc::ai_state::wander;
 		const bool standing = subject.path_index >= subject.path.size() && !subject.moving_streamed &&
 		                      now >= subject.flinch_until;
-		return !subject.dead && idle && standing && subject.statuses.empty();
+		return !subject.dead && idle && standing && subject.statuses.empty() && !subject.regen_pending;
 	}
 
-	bool creature_activity::may_sleep(const npc& subject, double now)
+	bool creature_activity::may_sleep(const npc& subject, double now, double sleep_grace_seconds)
 	{
 		return subject.awake && !subject.is_summon() && is_settled(subject, now) &&
 		       now - subject.last_player_near_seconds >= sleep_grace_seconds;

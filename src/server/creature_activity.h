@@ -16,16 +16,15 @@ namespace hb::server
 	class creature_activity
 	{
 	public:
-		// An awake creature sleeps once it is settled and no player has been in range for this long.
-		static constexpr double sleep_grace_seconds = 60.0;
 		// Every map gets one save step per cycle, so a crash costs an active creature at most this much.
 		static constexpr double save_cycle_seconds = 300.0;
 
 		// --- rules ---
-		// No target, home, not walking or staggered, and no timed status left.
+		// No target, home, not walking or staggered, no timed status left and no regeneration owed.
 		[[nodiscard]] static bool is_settled(const npc& subject, double now);
-		// Settled and out of every player's range for the whole grace; a summon never sleeps.
-		[[nodiscard]] static bool may_sleep(const npc& subject, double now);
+		// Settled and out of every player's range for the whole grace (creatures.sleep_grace_seconds); a summon
+		// never sleeps.
+		[[nodiscard]] static bool may_sleep(const npc& subject, double now, double sleep_grace_seconds);
 		// The wait between two map steps: the cycle shared out over the live maps.
 		[[nodiscard]] static double step_interval_seconds(std::size_t map_count);
 

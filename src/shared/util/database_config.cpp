@@ -280,6 +280,49 @@ namespace hb::shared::config
 		return problem;
 	}
 
+	void append_database_keys(std::vector<key_spec>& keys, hb::shared::build_channel channel)
+	{
+		constexpr double port_low = 1.0;
+		constexpr double port_high = 65535.0;
+		constexpr double wait_high_seconds = 86400.0;
+		const nlohmann::json block = default_database_block(channel);
+		const auto add = [&keys, &block](std::string_view name, value_kind kind, std::string_view description) -> key_spec&
+		{
+			key_spec spec;
+			spec.path = std::format("{}.{}", database_block_key, name);
+			spec.kind = kind;
+			const nlohmann::json* fallback = key_table::value_at(block, name);
+			spec.fallback = fallback != nullptr ? *fallback : nlohmann::json{};
+			spec.reload = reload_class::restart;
+			spec.description = std::string(description);
+			keys.push_back(std::move(spec));
+			return keys.back();
+		};
+		add(database_host_key, value_kind::text, "The MySQL server.");
+		key_spec& port = add(database_port_key, value_kind::integer, "The MySQL server's port.");
+		port.low = port_low;
+		port.high = port_high;
+		add(database_user_key, value_kind::text, "DEV only; TEST and PROD read HB_DB_USER and refuse it here.");
+		add(database_password_key, value_kind::text, "DEV only; TEST and PROD read HB_DB_PASSWORD and refuse it here.");
+		key_spec& wait = add(database_ready_wait_key, value_kind::integer,
+		                     "Longest wait for the other server's schema before giving up.");
+		wait.low = 1.0;
+		wait.high = wait_high_seconds;
+		wait.unit = "seconds";
+		for (const hb::shared::db::schema_kind kind : database_schema_kinds)
+		{
+			const std::string_view schema = hb::shared::db::database_key(kind);
+			add(std::format("{}.{}", database_schemas_key, schema), value_kind::text,
+			    std::format("The schema holding the {} database.", schema));
+		}
+	}
+
+	block_note database_block_note()
+	{
+		return block_note{std::string(database_block_key),
+		                  "The MySQL server and the three schemas. Read once at boot."};
+	}
+
 	std::optional<hb::shared::db::database_config> load_database_config(const nlohmann::json& config,
 	                                                                    std::string_view config_file)
 	{

@@ -185,6 +185,20 @@ exe is locked. Track the PIDs you launch yourself and stop only those - never a 
 startup force-kills any rival supervisor plus any running `worldserver`/`loginserver` - including a
 session the user is mid-test on. Check whether they are already up before starting your own.
 
+**The server config is two files, and comments are allowed** (2026-10-01, HB-0262). `bin/server/worldserver.json`
+is tracked and GENERATED: every key at its default with a `//` comment giving its range and how it reloads -
+regenerate it with `build\bin\x64\release\worldserver.exe --write-default-config <file>` after a key is added, never
+by hand. Your own values go in `bin/server/worldserver.local.json` (untracked, `.gitignore`), which holds only the
+keys you change and lies over the first; `loginserver.json` / `loginserver.local.json` work the same way. The world
+server re-reads both files about 2-4 s after a save and logs one `config: <key>: <old> -> <new> [<class>]` line per
+changed key; a file with a mistake is refused whole (`config reload REFUSED: <file>: ...`) and the running values
+stay. **At boot a mistake stops the server**: it logs `config REFUSED`, exits with code 78, and the supervisor logs
+`CONFIG REFUSED` and exits WITHOUT restarting - fix the file, then start the supervisor again. Scripts never parse
+these files with a bare `ConvertFrom-Json` / `json.load` (comments break both) and never rewrite them: PowerShell
+dot-sources `src/tools/scripts/server_config.ps1` (`Get-HbServerConfig`), Python uses
+`hb_driver.common.read_server_config` or `extract_world_seed.py`'s `read_database_block`. Why:
+`.claude/design/decisions/server-tuning.md` (first section).
+
 **The servers need MySQL** (2026-09-29, MySQL switch). The supervisor refuses to start, with one line in
 `supervisor.log`, unless the three MySQL client DLLs (`libmysql.dll`, `libssl-3-x64.dll`,
 `libcrypto-3-x64.dll`) sit in `bin/server` (`deploy_assets.ps1 -Side server -Dest bin\server` copies them)

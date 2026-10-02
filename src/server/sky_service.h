@@ -47,6 +47,8 @@ namespace hb::server
 		// listed beside cloud_band_count / weather_band_count above
 		std::array<double, cloud_band_count> cloud_weights = {30.0, 30.0, 25.0, 15.0};
 		std::array<double, weather_band_count> weather_weights = {45.0, 20.0, 18.0, 10.0, 7.0};
+
+		[[nodiscard]] bool operator==(const sky_config&) const = default;
 	};
 
 	// Parses the "sky" block of worldserver.json (missing keys keep the defaults above; never throws).
@@ -56,6 +58,9 @@ namespace hb::server
 	{
 	public:
 		explicit sky_service(const sky_config& config);
+		// A reloaded worldserver.json: the weather and cadence keys take effect; the day length and split were
+		// derived at construction and keep their boot values.
+		void reconfigure(const sky_config& config);
 
 		// `references` maps a building to its outdoor reference map, so buildings inherit their town's weather; each
 		// map's id is held for checkpoint_unit(). Boot only: reads `gamedata` and writes any cold row.

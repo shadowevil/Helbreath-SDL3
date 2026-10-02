@@ -1,14 +1,14 @@
 {
   "id": "HB-0265",
   "summary": "Creature targeting: sight floor of 4 and no walk-home state",
-  "status": "in_review",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
   "tags": [],
   "author": "user",
   "created": "2026-10-01T15:44:51Z",
-  "updated": "2026-10-01T18:09:47Z",
+  "updated": "2026-10-02T03:09:16Z",
   "links": {
     "commits": [],
     "files": [],

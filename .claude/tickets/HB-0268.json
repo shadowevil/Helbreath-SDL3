@@ -1,7 +1,7 @@
 {
   "id": "HB-0268",
   "summary": "Boot resume re-anchors a creature's spawn point on its saved tile: guards get a new post, wander patches drift",
-  "status": "in_review",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "dev-07-creature-activity",
@@ -12,7 +12,7 @@
   ],
   "author": "server",
   "created": "2026-10-01T17:34:32Z",
-  "updated": "2026-10-02T01:14:06Z",
+  "updated": "2026-10-02T03:09:17Z",
   "links": {
     "commits": [],
     "files": [

@@ -68,6 +68,8 @@ namespace hb::server
 		std::string directory{chat_log_default_directory};
 		int retention_days = chat_log_default_retention_days;    // <= 0 keeps every file forever
 		bool compress_rotated = true;                            // gzip a day file the moment it is retired
+
+		[[nodiscard]] bool operator==(const chat_log_config&) const = default;
 	};
 
 	// Parses the "chat_log" block of worldserver.json. Missing keys keep the defaults above; never
@@ -115,6 +117,9 @@ namespace hb::server
 		void flush();
 
 		[[nodiscard]] bool enabled() const { return m_config.enabled; }
+		// A reloaded worldserver.json: retention and compression apply from the next day roll; whether the log is
+		// written and where were settled at construction.
+		void reconfigure(const chat_log_config& config);
 
 	private:
 		// --- day-file naming: "chat-YYYY-MM-DD.jsonl", gzipped to ".jsonl.gz" once the day is retired ---
