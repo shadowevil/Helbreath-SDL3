@@ -156,6 +156,12 @@ namespace hb::server
 		// Seconds between the tries a posted creature makes at a post another body holds, standing beside it
 		// meanwhile (user, 2026-10-01, HB-0274; see decisions/server-tuning.md). Must be positive.
 		double creature_post_retry_seconds = 30.0;
+		// Seconds a chase may go with no progress - no nearer to its target, no strike attempted - before the
+		// creature gives up (user, 2026-10-01, HB-0278; see decisions/server-tuning.md). Must be positive.
+		double creature_chase_give_up_seconds = 10.0;
+		// Seconds a creature will not acquire again the target it gave up on (user, 2026-10-01, HB-0278; see
+		// decisions/server-tuning.md). Must be positive.
+		double creature_give_up_ignore_seconds = 30.0;
 
 		[[nodiscard]] bool operator==(const combat_config&) const = default;
 	};

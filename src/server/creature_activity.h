@@ -86,6 +86,8 @@ namespace hb::server
 		[[nodiscard]] std::vector<std::uint32_t> take_changed(std::int64_t map_id, double now);
 		// A creature still awake after its map's step stays listed for the next one.
 		void relist(npc& subject);
+		// A creature whose row went stale while it slept (the boot placement, HB-0268) joins its map's next step.
+		void list_for_save(npc& subject);
 
 	private:
 		struct map_state

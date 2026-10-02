@@ -68,6 +68,10 @@ namespace hb::server
 				  {"creature_min_sight_range_tiles", 4},
 				  // Seconds between a posted creature's tries at a post another body holds.
 				  {"creature_post_retry_seconds", 30.0},
+				  // Seconds a chase may go without progress before the creature gives up.
+				  {"creature_chase_give_up_seconds", 10.0},
+				  // Seconds the target it gave up on is not acquired again.
+				  {"creature_give_up_ignore_seconds", 30.0},
 				  // Pool weights (HP is VIT-major, MP MAG-major, SP Spirit-major) + a per-Level bonus on top.
 				  {"max_hp", {{"vit", 3.0}, {"str", 1.8}, {"spi", 1.2}, {"level", 2.0}}},
 				  {"max_mp", {{"mag", 3.0}, {"int", 1.0}, {"spi", 1.0}, {"level", 2.0}}},
@@ -365,7 +369,13 @@ namespace hb::server
 			// HB-0273: the leash measures the creature's own travel - what a ranged striker and a walled-off
 			// target get.
 			check(world_runtime::self_test_leash_reach(world, maps),
-			      "leash reach: struck from range, outside and inside the spawn leash; a target no path reaches");
+			      "leash reach: struck from range, outside and inside the spawn leash");
+			// HB-0278: no progress for the give-up window ends a chase as a leash pull.
+			check(world_runtime::self_test_chase_give_up(world, maps),
+			      "chase give-up: a stuck creature gives up, is pulled and ignores that target; in reach, rooted or a pet it does not");
+			// HB-0268: a boot spawns every saved creature again, on a fresh tile of its spawner's area.
+			check(world_runtime::self_test_boot_placement(world, maps),
+			      "boot placement: a saved creature is rolled onto a fresh tile of its spawn area, its row left to the save cycle");
 			// HB-0267: the nearest candidate that passes every filter.
 			check(world_runtime::self_test_acquisition_filters(world, maps),
 			      "acquisition: a refused nearer candidate does not hide a valid farther one");

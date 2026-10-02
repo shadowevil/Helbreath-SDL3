@@ -1195,6 +1195,49 @@ namespace hb::server
 		// --- creature population (npc simulation) ---
 		// Builds the population at boot: resumes gamedata spawned_creatures, then tops each spawn up to its limit.
 		void spawn_npcs(hb::shared::db::database& gamedata);
+
+		// --- the boot placement (HB-0268; user, 2026-10-01) ---
+		// A saved creature is spawned again at boot: a fresh roll inside its spawner's area, by a new spawn's rules.
+		enum class boot_tile_source : std::uint8_t
+		{
+			rolled,   // pick_spawn_tile found it a tile: the rectangle, else the anchor, else the rings around it
+			saved,    // nothing free there, or its map is not loaded: the tile its row holds
+			left_out, // that tile is held too: not placed this boot, its row kept for the next
+		};
+		struct boot_tile
+		{
+			boot_tile_source source = boot_tile_source::left_out;
+			hb::shared::game::tile_coord tile;
+		};
+		[[nodiscard]] boot_tile pick_boot_tile(const creature_spawn_def& spawn, const hb::shared::game::map_data* map,
+		                                       hb::shared::game::tile_coord saved);
+		// What a spawned_creatures row keeps of an instance.
+		struct saved_creature
+		{
+			std::uint32_t guid = 0;
+			int max_hp = 0;
+			int current_hp = 0;
+			int max_mp = 0;
+			int current_mp = 0;
+			int defense = 0;
+			hb::shared::game::tile_coord tile;
+			int direction = 0;
+		};
+		// Puts a saved creature into the world on `tile`, which becomes its spawn point: guid, rolled stats and
+		// pools as saved, a pinned spawn facing applied. Its row is stale where the tile or facing moved, so it
+		// joins its map's next save step.
+		npc& resume_creature(const saved_creature& row, const creature_spawn_def& spawn, const creature_template& tmpl,
+		                     hb::shared::game::tile_coord tile, double now);
+		// What the boot placement did, for the population line.
+		struct boot_placement_report
+		{
+			std::size_t rolled = 0;
+			std::size_t kept_saved_tile = 0;
+			std::size_t left_out = 0;
+			std::size_t rows_stale = 0; // placed creatures whose row no longer matches: the save cycle writes them
+			double pick_seconds = 0.0;  // the tile rolls alone
+		};
+		static void count_boot_tile(boot_placement_report& report, boot_tile_source source);
 		// The creature id for the NEXT instance of a spawn: the spawn's creature_id for a simple spawner, or a
 		// weight-proportional roll from its members (creature_spawn_members) for a multi spawner.
 		[[nodiscard]] int pick_spawn_creature(const creature_spawn_def& spawn);
@@ -1734,7 +1777,7 @@ namespace hb::server
 
 		// --- why a chase ends (.claude/design/plans/spells.md 4.67) ---
 
-		// Five reasons and one exit, named so the log tells them apart. Pure so the precedence is pinned: a GONE
+		// Six reasons and one exit, named so the log tells them apart. Pure so the precedence is pinned: a GONE
 		// target is reported gone even if it was concealed a moment earlier.
 		enum class chase_drop_reason
 		{
@@ -1743,11 +1786,30 @@ namespace hb::server
 			concealed,   // it is still there, we simply cannot see it any more (Invisibility, #32)
 			leashed,     // the target stands beyond the leash to our summoner (a pet only, since HB-0273)
 			strayed,     // WE have gone beyond it
+			gave_up,     // no progress for the whole give-up window (HB-0278)
 		};
 		[[nodiscard]] static chase_drop_reason resolve_chase_drop(bool target_ok, bool target_concealed,
-		                                                          bool target_leashed, bool we_strayed);
+		                                                          bool target_leashed, bool we_strayed,
+		                                                          bool stalled);
 		// The word the chase-drop log line carries for each reason.
 		[[nodiscard]] static std::string_view chase_drop_reason_name(chase_drop_reason reason);
+
+		// --- the give-up (HB-0278; user, 2026-10-01) ---
+
+		// A decision's reading of the clock. Progress is standing nearer the target than this chase has stood
+		// before, or within reach of it; a step of the chase (tick_npcs) and an attempted strike
+		// (begin_creature_swing) are the other two kinds. While a status roots the creature the clock is paused:
+		// the stretch since the last decision is not counted.
+		static void judge_chase_progress(npc& subject, int gap, bool rooted, double now);
+		// Has this chase gone the whole give-up window with no progress?
+		[[nodiscard]] static bool chase_stalled(const npc& subject, double now, double give_up_seconds);
+		// Is this the target it gave up on, still inside its ignore time? Asked by acquisition only: a blow from
+		// that target is answered as any blow is.
+		[[nodiscard]] static bool target_ignored(const npc& subject, std::uint32_t target_id, double now);
+		// THE one answer to "does this drop start a leash pull". The leash pulls only outside the wander range;
+		// a give-up pulls wherever the creature stands (the user's ruling, built as written); a pet leashed to
+		// its owner heels instead.
+		[[nodiscard]] static bool drop_pulls_leash(chase_drop_reason drop, const npc& subject, bool leashed_to_owner);
 
 		// --- target inheritance (*"should attack what the summoner attacks"*) ---
 
@@ -1959,8 +2021,9 @@ namespace hb::server
 		// Target inheritance's truth table: the three refusals (own summoner, a littermate, the retarget floor) and
 		// the defensive row, which must answer differently with the dial off and identically with it on.
 		[[nodiscard]] static bool self_test_summon_target_inheritance();
-		// Why a chase ends (spells.md 4.67): the five verdicts and their precedence, so a GONE target is never
-		// logged as lost to concealment. Only the decision is driven; the follow-up needs a world.
+		// Why a chase ends (spells.md 4.67): the six verdicts and their precedence, so a GONE target is never
+		// logged as lost to concealment, and the give-up clock's pure rules (HB-0278). Only the decision is driven;
+		// the follow-up needs a world.
 		[[nodiscard]] static bool self_test_chase_drop_reasons();
 		// The delete guard's messages (2026-09-16): sizes, round trips, truncation refused, the frozen ids 0x0103 /
 		// 0x0104 in the inter-server block, and presence_verdict, where an entered session wins.
@@ -2008,8 +2071,16 @@ namespace hb::server
 		// HB-0272: the slow-kiter measurement (one `leash pull kiter` line), and a summon still leashed to its owner.
 		[[nodiscard]] static bool self_test_leash_pull(hb::shared::db::database& world, map_service& maps);
 		// HB-0273, measured: a creature struck from range by a caster who stands still, outside and inside its
-		// spawn leash, and a creature whose target stands where no path leads. Read its `leash reach` lines.
+		// spawn leash. Read its `leash reach` lines.
 		[[nodiscard]] static bool self_test_leash_reach(hb::shared::db::database& world, map_service& maps);
+		// HB-0278: a creature that can no longer advance gives its target up after
+		// combat.creature_chase_give_up_seconds, as a leash pull, and does not take that target again for
+		// combat.creature_give_up_ignore_seconds; in reach or rooted it does not give up; a pet leashed to its owner
+		// is not asked. Measured: its `chase give-up` lines.
+		[[nodiscard]] static bool self_test_chase_give_up(hb::shared::db::database& world, map_service& maps);
+		// HB-0268: a saved creature is rolled onto a fresh tile of its spawner's area at boot - the whole seeded
+		// world, measured (its `boot placement` line) - with a post, a full area and the stale row's save step.
+		[[nodiscard]] static bool self_test_boot_placement(hb::shared::db::database& world, map_service& maps);
 		// HB-0267: acquisition takes the nearest candidate that passes every filter, players and creatures
 		// together, with the tie rules kept.
 		[[nodiscard]] static bool self_test_acquisition_filters(hb::shared::db::database& world, map_service& maps);
@@ -2599,6 +2670,7 @@ namespace hb::server
 			std::size_t path_unreachable = 0; // searches toward a goal known unreachable, on the short budget
 			std::size_t occupancy_calls = 0;  // tile_occupied
 			double occupancy_seconds = 0.0;
+			std::size_t chase_give_ups = 0;   // chases the give-up clock ended (HB-0278)
 		};
 		creature_ai_cost m_report_ai;
 

@@ -112,7 +112,8 @@ the template wander distance).
   never reads this; an ORPHANED summon is an ordinary creature, so it takes its template's value, -1 included.
   `wander_distance` is the separate per-creature roam radius. A posted creature (wander radius 0) with no leash still
   walks back to its post after its target is lost: the walk home is its one wander goal, not a leash effect. No
-  leash is never pulled, so such a creature never enters the ignoring state of HB-0272. Pinned by
+  leash is never pulled by the LEASH; since HB-0278 (below) it still gives up a target it is stuck on, and that
+  pulls it. Pinned by
   `self_test_summon_follow_rule` (verdict), `self_test_creature_targeting` (keeps a far target, never pulled, walks
   back to its post) and `self_test_content_reload` (-1 loads, -2 is refused).
 - **Acquisition does not wait for a wander path to finish**: `decide_npc` asks for a target every 0.5 s in `wander`
@@ -148,7 +149,7 @@ untouched by all of it (`summon_leash_tiles` from the owner; a leash drop heels 
   range or back to it's original tile." A chase dropped BY THE LEASH (`leashed` or `strayed` - not a target that
   died, left the map or went concealed) while the creature stands outside its wander range sets
   `npc::leash_pulled` (memory only: clear after a respawn and after a boot, where a creature's spawn tile is the
-  tile it stands on). While it is set `may_acquire` answers no and the creature acquires nothing; it ends where
+  tile it stands on - since HB-0268 a freshly rolled one, `creature-spawning.md`). While it is set `may_acquire` answers no and the creature acquires nothing; it ends where
   `leash_return_done` holds - within `wander_radius` of its own spawn tile, or ON that tile with no wander radius -
   checked every 0.5 s decision, and whenever `take_target` runs. No returning state came back: a pulled creature
   is in `wander`, and its next wander goal lies inside its patch (a posted creature's one goal is its post), so
@@ -234,7 +235,7 @@ length and the mode in one place.
   farther than `chase_distance` from it takes the blow, turns on the striker and KEEPS the target: it chases for
   `chase_distance` from its new contact point and breaks off one step past it - a pull only if that tile is
   outside its wander range. Pinned by `self_test_creature_targeting` (scene 6c).
-- **Open, reported and not decided here: a target no path reaches is held indefinitely.** With the target half
+- **Open then, decided since (HB-0278, below): a target no path reaches was held indefinitely.** With the target half
   gone nothing ends a chase whose creature cannot advance. `self_test_leash_reach` measures it on real map data
   (the `leash reach unreachable` line): on `arefarm`, a creature at 225,186 and a player standing
   still at 229,186 - 4 tiles off, no path between them - for 60 simulated seconds: it takes the player on sight,
@@ -251,6 +252,75 @@ length and the mode in one place.
   2 and wander 6 it hops inside its wander range - 3 acquisitions, 3 drops, 1 pull (7, 7 and none: a hop is now a
   whole chase distance and a step, and the third ends outside the wander range) - gets 9 tiles out and ends 1 tile
   from its spawn.
+
+**A stuck creature gives its target up (user, 2026-10-01, HB-0278).** Three rulings the same day. The user
+approved the PM's proposal as written ("This are perfect"): "If a chasing creature has made no progress for 10
+seconds (it has not got closer to its target and has not landed or attempted a hit), it gives up. Giving up is
+treated like a leash pull: it ignores targets until it is back in its wander range (or on its post), and evades hits
+from outside its leash range on the way. The 10 seconds is a config value." Built to the letter, that ended an
+ordinary chase early (a slime following a target that retreats at its own speed gave up after 10.9 s, 5 tiles out,
+where the leash ends that chase 9 tiles out after about 19 s), so the user was asked and said "That's fine" to "A
+completed step toward the target counts as progress, so only a stuck creature gives up." And, to stop a creature
+inside its wander range taking an unreachable target straight back (11 takes and 10 give-ups in 120 s as first
+built), "Yes" to "Ignore that particular target for a while after giving up (30 s as a config value)".
+- **Progress** is any of four things: the creature took a step of its chase (`tick_npcs`, counted where the glide
+  ends); at a 0.5 s decision it stands NEARER its target (Chebyshev) than at any earlier decision of this chase;
+  it attempted a strike (`begin_creature_swing`, whether or not the blow lands); or it stands within its attack
+  range of the target - waiting on its own swing is not being stuck, so a slow attacker (`crops`, 60 s between
+  swings) does not give up between them. `npc::chase_progress_time` is when that last happened and
+  `npc::chase_best_gap` the nearest it has stood; both are memory only, and `take_target` starts them over.
+  `world_runtime::judge_chase_progress` is the decision's half of it.
+- **Rooted is paused.** While a status blocks its movement (`paralyzed` 15 s, `immobile` 30 s) the clock does not
+  run: the stretch since the last decision is added to the progress time, so what was left of the window runs
+  after the root ends, not a whole new one.
+- **The give-up** is a sixth chase-drop reason, `gave_up`, asked last (`resolve_chase_drop`): a chase whose
+  `chase_stalled` answers yes - `combat.creature_chase_give_up_seconds` (10, `server-tuning.md`) with no progress -
+  is dropped through the same exit as the other five. No path search is added.
+- **It is a leash pull wherever the creature stands.** `world_runtime::drop_pulls_leash` is the ONE answer to "does
+  this drop pull": the leash (`strayed`, a pet's `leashed`) only outside the wander range, as before; a give-up
+  always; a pet leashed to its present owner never. A pulled creature takes no target (`may_acquire`), evades a
+  striker outside its spawn leash (`strike_evaded`) and is free again where `leash_return_done` holds - HB-0272's
+  machinery, unchanged. Inside its wander range the pull ends at the same decision, which is why the next rule exists.
+- **The given-up target is ignored for a while.** The creature remembers that ONE target
+  (`npc::ignored_target_id`, the latest give-up; memory only, cleared on death) and does not ACQUIRE it again for
+  `combat.creature_give_up_ignore_seconds` (30). `target_ignored` is asked inside the shared prey predicates
+  (`player_is_prey`, `creature_is_prey`), so the nearest VALID target is still taken - a farther one, when the
+  nearer is the ignored one. Every other target is acquired as usual, subject to the leash pull.
+- **Being struck is not ignored.** A blow from the ignored target is answered by the existing rules: a pulled
+  creature evades it from outside its spawn leash and takes it - and the striker - from inside; a creature that
+  is not pulled turns on its attacker. An attacker it still cannot reach is therefore turned on again after each
+  give-up; measured below, no rule added.
+- **`chase_distance` -1 gives up too.** The rule is about progress, not the leash. With no leash nobody is outside
+  the spawn leash, so such a creature evades nothing: the next blow lands and it turns on the striker.
+- **Summons.** A pet leashed to its present owner is NOT asked (unchanged: its chase ends by its owner's leash, and
+  it heels). An orphaned summon is an ordinary creature and gives up like one.
+- **The log**: the drop line with its own reason, `npc N dropped target T: gave_up (at x,y anchor x,y leash L) -
+  ignoring targets until back in its wander range - not taking that target again for 30 s`. Nothing is logged
+  when the ignored target is passed over. The sim report line ends with `N chase give-up(s)`.
+- **Measured** (`self_test_chase_give_up`, its `chase give-up` lines; a slime - sight 4, chase 8, wander 3, 2.1 s a
+  tile - that never swings; `arefarm`, creature at 225,186, a player standing still at 229,186, in sight, no path):
+  - *Stuck outside its wander range* (spawn tile 217,178, 8 tiles off, 60 s): 1 take, 1 give-up after 12.7 s - 10.4
+    s after its last step - leash-pulled; back in its wander range after 27.1 s; ends 3 tiles from its spawn tile
+    holding nothing.
+  - *Stuck inside its wander range* (on its spawn tile, 120 s): 3 takes and 3 give-ups, the first after 12.7 s; the
+    longest wait from a give-up to the next take 34.2 s; it wanders in between (42 steps, never more than 3 tiles
+    from its spawn tile); 19 path searches, 6 of them toward the unreachable goal; it holds a target 44.4 s and
+    stands settled 20.6 s of the 120 s. It can settle in the gaps; it does not sleep here because the player stands
+    inside its activation radius, which keeps any creature awake.
+  - *The same, struck by that player every 2 s* (120 s): all 59 blows land, none evaded (inside its wander range it
+    is never pulled past a decision); 10 takes and 9 give-ups, the first after 13.3 s; it holds a target 109.6 s of
+    the 120 s. So an unreachable attacker is retaliated at, given up and retaliated at again about every 12 s.
+  - *Beside a player it never swings at* (open ground, 60 s): 0 give-ups, still holding the target - in reach.
+  - *Rooted*: stuck for 5.1 s, then rooted for 20 s: no give-up while rooted, and it gives up 5.0 s after the root ends.
+  - *The kiter* (`self_test_leash_pull`, clock off and on): with the clock on the slime never gives up - 1 take,
+    1 leash drop, 1 pull, 9 tiles out, back in its wander range after 31.3 s (30.1 s with the clock off: the two runs
+    start at different clock readings and the walk back differs by a rest). The short-leash kiter is identical.
+  - *A crowd* (the creature AI bench, `middleland`, 377 creatures hunting 40 players for 30 s): 45 give-ups - a
+    creature kept off its target by the bodies around it is stuck, gives up, is pulled and ignores that player for
+    30 s. The bench now ends on `17d41498e7e39b8b` (`a65e33e99080f15f` before; 3772 path searches, 3954 before);
+    `icebound` has no give-up and ends as before.
+- Pinned by `self_test_chase_drop_reasons` (the verdict, the clock, the pause, in reach, the ignore, the pull rule)
+  and `self_test_chase_give_up`.
 
 **A posted creature stands beside a post another body holds (user, 2026-10-01, HB-0274).** User: "Regarding the
 entity or player occupying the guards tile, we should make them stand next to the desired tile and have it check

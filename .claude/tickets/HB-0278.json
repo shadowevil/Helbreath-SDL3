@@ -1,14 +1,14 @@
 {
   "id": "HB-0278",
   "summary": "A creature that cannot reach its target holds it forever and never sleeps",
-  "status": "open",
+  "status": "in_review",
   "severity": "low",
   "owner_area": "server",
-  "target_patch": "next",
+  "target_patch": "dev-07-creature-activity",
   "tags": [],
   "author": "server",
   "created": "2026-10-01T20:55:08Z",
-  "updated": "2026-10-01T20:55:08Z",
+  "updated": "2026-10-02T01:14:06Z",
   "links": {
     "commits": [],
     "files": [],
@@ -16,5 +16,5 @@
       "HB-0273"
     ]
   },
-  "body": "From the HB-0273 server report 2026-10-01 (self-test, arefarm): a creature at 225,186 with a player standing still 4 tiles away and no path takes the player on sight, takes 2 steps, stands 2 tiles off, and after 60 s still holds the target, in chase, awake, 0 drops. Two path searches in total (unreachable-goal budget), so it is cheap, but it can never sleep and nothing ends it while the target is alive, visible and on the map. 1999 gave up after 20 failed attempts (NpcBehavior_Attack). No rule built - needs the user's decision. Related: a posted creature whose free post is in a region it cannot reach still plans every step delay (read from code, not measured).\n"
+  "body": "From the HB-0273 server report 2026-10-01 (self-test, arefarm): a creature at 225,186 with a player standing still 4 tiles away and no path takes the player on sight, takes 2 steps, stands 2 tiles off, and after 60 s still holds the target, in chase, awake, 0 drops. Two path searches in total (unreachable-goal budget), so it is cheap, but it can never sleep and nothing ends it while the target is alive, visible and on the map. 1999 gave up after 20 failed attempts (NpcBehavior_Attack). No rule built - needs the user's decision. Related: a posted creature whose free post is in a region it cannot reach still plans every step delay (read from code, not measured).\n\nUser 2026-10-01 approved the proposed rule (\"This are perfect\"): a chasing creature that has made no progress for 10 s (not closer to its target, no hit landed or attempted) gives up; giving up is treated like a leash pull (ignores targets until back in its wander range or on its post; evades hits from outside its spawn leash on the way); the 10 s is a config value. Target this branch, with HB-0268.\n\nUser 2026-10-01 on the early give-up: \"That s fine\" to \"A completed step toward the target counts as progress, so only a stuck creature gives up.\" Also building (PM, announced to the user, no objection yet): the clock pauses while the creature is rooted, and standing within attack range counts as progress. Still open with the user: the give-up / re-take loop on an unreachable target in sight of the wander range (PM recommends ignoring that target for 30 s).\n\nUser 2026-10-01: \"Yes\" to \"Ignore that particular target for a while after giving up (30 s as a config value)\". Rule: after a give-up the creature does not acquire that target again for combat.creature_give_up_ignore_seconds (default 30); other targets are fair game; being struck by it is not ignored.\n\nPM 2026-10-01: Release + Debug clean, four verify scripts pass, dev pair restarted on it (20:07): \"boot placement - 4705 saved creature(s) rolled onto a fresh tile, 4 kept their saved tile, 0 left out; rolls 16.46 ms\", population 4709, fingerprints unchanged on rc.16, sky checkpoints writing, 0 errors. Self-test measurements are in the agent report (kiter 9 tiles / leash drop / 31.3 s with the clock on; stuck outside wander range gives up at 12.7 s; stuck inside: 3 takes, 3 give-ups in 120 s). Not run in a real client.\n"
 }

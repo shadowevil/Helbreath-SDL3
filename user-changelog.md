@@ -3,6 +3,7 @@
 **Fixed**
 - A creature you disturbed no longer freezes in place the moment you walk out of its range; it finishes what it was doing and settles about a minute later.
 - When game content such as an item, spell, creature or shop price is adjusted while the server is running, the game and what you are shown now change together instead of disagreeing until the next restart.
+- Creatures no longer make the same sequence of random choices after every server restart.
 
 **Added**
 - Summoned creatures now follow you when you travel to another map.
@@ -23,5 +24,7 @@
 - A guard whose post is taken waits beside it and steps back onto it once it is free.
 - The minimap scrolls smoothly as you walk instead of jumping a tile at a time.
 - The "Evade", "Immune" and "Resisted" words over a target are drawn in the smaller text.
+- A creature that cannot reach its target gives up after a short while, heads home, and leaves that target alone for a bit.
+- After a server restart, creatures reappear at fresh spots within their own area instead of exactly where they stood.
 
 Summary: Creatures behave more naturally around players, arriving players are safe while their map loads, and the server spends much less effort on creatures nobody is near. (2026-10-01)

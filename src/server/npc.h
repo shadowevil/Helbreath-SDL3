@@ -7,6 +7,7 @@
 #include "shared/game/pathfinding.h"
 
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -141,6 +142,16 @@ namespace hb::server
 		// (world_runtime::may_acquire), and evades a blow struck from outside its spawn leash. Memory only, so
 		// a respawned or booted creature starts clear.
 		bool leash_pulled = false;
+		// The give-up clock (HB-0278): the nearest it has stood to its target in this chase, and when it last
+		// made progress - a step of its chase, standing nearer than that, a strike attempted, or standing in
+		// reach. Memory only; take_target starts it over.
+		static constexpr int chase_gap_unmeasured = std::numeric_limits<int>::max();
+		int chase_best_gap = chase_gap_unmeasured;
+		double chase_progress_time = 0.0;
+		double chase_judged_time = 0.0; // the last decision that judged the clock: a rooted stretch is not counted
+		// The target it last gave up on, not acquired again before the time (HB-0278). Memory only.
+		std::uint32_t ignored_target_id = 0;
+		double ignored_target_until = 0.0;
 		// Where a posted creature stands toward a post another body holds; written by world_runtime::return_to_post
 		// and take_target. Memory only.
 		post_stand post = post_stand::none;

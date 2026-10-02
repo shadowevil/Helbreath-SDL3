@@ -120,12 +120,13 @@ namespace hb::server
 	{
 		// THE KEYS parse_combat_config READS, one list per object. The pool formulas and the regen amount /
 		// interval maps are not here: they are stat-term maps, and read_terms already warns on those.
-		static constexpr std::array<std::string_view, 19> combat_keys = {
+		static constexpr std::array<std::string_view, 21> combat_keys = {
 			"hand",      "attack_swing_ms", "dash_flat_bonus", "critical_flat_bonus",  "corpse_linger_seconds",
 			"max_hp",    "max_mp",          "max_sp",          "hunger_max",           "stamina",
 			"regen",     "stat_caps",       "pvp",             "criminal",             "spells",
 			"defense",   "str_damage_bonus_max",               "creature_min_sight_range_tiles",
-			"creature_post_retry_seconds"};
+			"creature_post_retry_seconds",        "creature_chase_give_up_seconds",
+			"creature_give_up_ignore_seconds"};
 		static constexpr std::array<std::string_view, 2> hand_keys = {"base_damage", "crit_attack_range"};
 		static constexpr std::array<std::string_view, 2> base_damage_keys = {"min", "max"};
 		static constexpr std::array<std::string_view, 4> stamina_keys = {"run_cost_per_tile", "hunger_percent_per_stamina",
@@ -283,6 +284,29 @@ namespace hb::server
 		else
 		{
 			config.creature_post_retry_seconds = post_retry;
+		}
+		const double give_up = combat.value("creature_chase_give_up_seconds", config.creature_chase_give_up_seconds);
+		if (give_up <= 0.0)
+		{
+			// 0 would end every chase at its first decision.
+			hb::log::warning("combat config: combat.creature_chase_give_up_seconds must be positive ({}) - keeping {}",
+			                 give_up, config.creature_chase_give_up_seconds);
+		}
+		else
+		{
+			config.creature_chase_give_up_seconds = give_up;
+		}
+		const double give_up_ignore =
+			combat.value("creature_give_up_ignore_seconds", config.creature_give_up_ignore_seconds);
+		if (give_up_ignore <= 0.0)
+		{
+			// 0 would take the given-up target back at the same decision.
+			hb::log::warning("combat config: combat.creature_give_up_ignore_seconds must be positive ({}) - keeping {}",
+			                 give_up_ignore, config.creature_give_up_ignore_seconds);
+		}
+		else
+		{
+			config.creature_give_up_ignore_seconds = give_up_ignore;
 		}
 		if (combat.contains("max_hp"))
 			config.max_hp = read_formula(combat["max_hp"], config.max_hp);
@@ -564,6 +588,34 @@ namespace hb::server
 		          post_retry_of(authored_post_retry_seconds) == authored_post_retry_seconds &&
 		          post_retry_of(0.0) == seeded_post_retry_seconds && post_retry_of(-1.0) == seeded_post_retry_seconds,
 		      "combat config: the posted creature's retry is seeded at 30 s, written in the default block, and "
+		      "refuses zero and a negative");
+
+		// THE CHASE GIVE-UP (HB-0278): seeded at 10 s, and only a positive value replaces it.
+		constexpr double seeded_give_up_seconds = 10.0;
+		constexpr double authored_give_up_seconds = 22.5;
+		const auto give_up_of = [](double authored)
+		{
+			return parse_combat_config(nlohmann::json{{"creature_chase_give_up_seconds", authored}})
+				.creature_chase_give_up_seconds;
+		};
+		check(seeded.creature_chase_give_up_seconds == seeded_give_up_seconds &&
+		          default_combat.contains("creature_chase_give_up_seconds") &&
+		          give_up_of(authored_give_up_seconds) == authored_give_up_seconds &&
+		          give_up_of(0.0) == seeded_give_up_seconds && give_up_of(-1.0) == seeded_give_up_seconds,
+		      "combat config: the chase give-up is seeded at 10 s, written in the default block, and refuses zero "
+		      "and a negative");
+		constexpr double seeded_ignore_seconds = 30.0;
+		constexpr double authored_ignore_seconds = 45.5;
+		const auto ignore_of = [](double authored)
+		{
+			return parse_combat_config(nlohmann::json{{"creature_give_up_ignore_seconds", authored}})
+				.creature_give_up_ignore_seconds;
+		};
+		check(seeded.creature_give_up_ignore_seconds == seeded_ignore_seconds &&
+		          default_combat.contains("creature_give_up_ignore_seconds") &&
+		          ignore_of(authored_ignore_seconds) == authored_ignore_seconds &&
+		          ignore_of(0.0) == seeded_ignore_seconds && ignore_of(-1.0) == seeded_ignore_seconds,
+		      "combat config: the given-up target's ignore time is seeded at 30 s, written in the default block, and "
 		      "refuses zero and a negative");
 
 		// UNKNOWN KEYS: the default block has none, and a stray key is named with its full path at any depth.

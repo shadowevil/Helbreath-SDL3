@@ -4,6 +4,7 @@
 
 **Fixed**
 - The refused-migration log line no longer prints doubled parentheses around "not on disk".
+- Sky checkpoint repeats send 4 commands with no PREPARE or CLOSE (was 5.3-5.4 on average), equal to hand-prepared statements; a PREPARE remains only the first time a row count is sent (HB-0257).
 
 **Added**
 - A data migration a database has recorded but no file names is refused at boot, by id, before anything runs (HB-0143; Schemata `refuse_missing` with the superseded files as `known_ids`), and the refusal lists every recorded migration with no file and the build that applied it.
@@ -16,6 +17,8 @@
 - The statement cache stays at 256 per connection, with its sizing evidence in `connection.h`.
 - First rc.15 boot re-read each dev schema once and applied nothing; model fingerprints are now world `4eb3e75c35c4f54a`, player `4a99d7bf0ef3a7a4`, gamedata `222c837a67d901fd`.
 - `stage/server/db/world/data/README.md` states that a data migration file is never deleted or renamed, superseded ones included.
+- Statement cache resized for Schemata rc.16: 352 statements (128 kept row counts + 4 varying write shapes x 24 chunk statements + 128 own texts), `max_partial_bulk_statements` 128, as named constants in `connection.h` (HB-0257).
+- Cached-statement idle limit 300 s to 4 h: at 300 s a sky row count's statement was closed before the count recurred (PREPARE on 0.72-0.88 of checkpoints, CLOSE on 0.52-0.62).
 
 **Removed**
 - The facade's own `bulk_rows_per_statement = 500` cut.
@@ -34,6 +37,8 @@
 - A creature struck from beyond its chase distance no longer drops the attacker at the next decision and stands taking every blow (HB-0273).
 - A posted creature whose post is occupied no longer stays leash-pulled forever or re-plans the same blocked path every step delay (HB-0274).
 - A concealed, arriving or non-hostile nearer candidate no longer hides a valid farther one; a concealed creature is refused at acquisition instead of taken and dropped (HB-0267).
+- The creature rng was never seeded, so every boot rolled the same sequence (4706 of 4709 creatures landed on the same tiles on a second restart); `run()` seeds it from `std::random_device`.
+- A guard saved off its post no longer gets a new post from its saved tile, and wander patches no longer drift across restarts (HB-0268).
 
 **Added**
 - `creature_activity` (`src/server/creature_activity.*`): awake, corpse and summon id lists, a per-map roster and awake-since-last-save set keyed by integer map id, and the save cycle scheduler.
@@ -64,6 +69,9 @@
 - Wire: `attack_event.hit` 2 = `attack_hit_evaded` (with named 0/1 constants) and `spell_hit_result::evaded` = 3; no packet size change (HB-0272).
 - `npc::post_stand` and a timed retry of a held post, `combat.creature_post_retry_seconds` (default 30), with settle and back-on-post debug lines (HB-0274).
 - Self-tests `self_test_leash_reach`, `self_test_acquisition_filters` and `self_test_posted_creature`; a debug line when a creature turns on its attacker.
+- Chase give-up: a creature that makes no progress for `combat.creature_chase_give_up_seconds` (default 10) drops its target as `gave_up`, treated as a leash pull wherever it stands; progress is a chase step, standing nearer, an attempted strike or standing in attack range, and the clock pauses while rooted (HB-0278).
+- After a give-up the creature does not acquire that target again for `combat.creature_give_up_ignore_seconds` (default 30), checked inside the shared prey predicates; a blow from that target is still answered (HB-0278).
+- `world: boot placement` log line, chase give-up counts on the sim report, and self-tests `self_test_chase_give_up` and `self_test_boot_placement`.
 
 **Changed**
 - Activation radius is `aoi_radius_tiles` x 150% = 30 tiles (was `aoi_radius_tiles + 4`).
@@ -99,6 +107,7 @@
 - `judge_leash` measures only the creature's own distance from its point of contact (`leash_measure::creature`), so a chase ends at `chase_distance` + 1 tiles, logged `strayed`; a pet leashed to its summoner keeps the target half (HB-0273).
 - Acquisition takes the nearest candidate that passes every filter (`player_is_prey` / `creature_is_prey` inside `tile_index::nearest`), players and creatures together, a player winning a tie; about 5% on the target search in the Debug bench (HB-0267).
 - A posted creature's walk home is `return_to_post`; beside a held post counts as returned in `leash_return_done` (HB-0274).
+- Boot resume rolls each saved creature onto a fresh tile of its spawner's area with `pick_spawn_tile`, and that tile is its spawn point; guid, stats and saved pools are kept, nothing is written at boot and the 300 s save cycle rewrites the stale rows (boot 102 to 117 ms in Debug, rolls 14-17 ms) (HB-0268).
 
 **Removed**
 - The per-tick `nearest_player` dormancy scan over every creature.
@@ -147,9 +156,9 @@
 - Coding standards: a constant used by one function lives inside that function (`formatting-and-naming.md`, user ruling 2026-09-30).
 - `creature-spawning.md`, `movement-and-pathfinding.md` and `network-dual-connection.md` describe the awake list, the sleep rule and the 300 s map save cycle.
 - `db_migrate_verify.ps1` step 7 also proves a deleted applied data migration is refused by name with the schema untouched (HB-0143).
-- `external/readme.md` pins Schemata at `v0.1.0-rc.15`.
 - Ticket closures and findings from the overnight waves; HB-0171 closed (root `worldserver.json` already retired).
 - `.claude/agents/test.md` lists the three test-kit facts that are by design (30 HP start, no summon spell, buy-back rows kept); `server-data.md` opens with the current MySQL state and marks its SQLite text as history (HB-0254).
 - `deploy_assets.ps1` says a changed `.hba` cannot be replaced while a running client has it mounted, instead of a bare robocopy failure; `environment.md`, `assets.md` and `external/readme.md` describe the held-open archives and the 34-line LNK4099 noise (HB-0242).
+- Schemata vendored at `v0.1.0-rc.16` (`eb0a1b8`); headers `driver/driver.h` and `query/bulk.h` changed, model fingerprints and existing schemas unchanged; `external/schemata/refresh.md` carries the pin, commands, hashes and the statement-cache sizing rules.
 
-Summary: Creature simulation moved to an awake list with a settle-and-grace sleep rule, creature saves to a 300 s per-map cycle, arriving players get a 10 s server-side grace, world content now reloads on the server before it is pushed to clients, Schemata rc.15 and hba-lib d323be6 were vendored, and the coding-standards stragglers were swept. (2026-10-01)
+Summary: Creature simulation moved to an awake list with a settle-and-grace sleep rule, creature saves to a 300 s per-map cycle, arriving players get a 10 s server-side grace, world content now reloads on the server before it is pushed to clients, Schemata rc.16 and hba-lib d323be6 were vendored, and the coding-standards stragglers were swept. (2026-10-01)

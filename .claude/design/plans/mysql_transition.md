@@ -771,7 +771,7 @@ table are `.claude/docs/versioning/database_versioning.md`; the binding schema s
 - **A session defaults to `information_schema`**: read-only and there before any schema of ours, so every statement
   names its schema and an unqualified one fails loudly instead of writing somewhere. It is also why a kept prepared
   statement can never run against the wrong schema.
-- **The statement cache is bounded** because `max_prepared_stmt_count` (16382 by default) is shared by every
+- **The statement cache is bounded** because `max_prepared_stmt_count` (16382 by default) is shared by every (2026-10-01, rc.16, HB-0257: 352 statements = 128 kept row counts + 4 varying write shapes x 24 chunk statements + 128 own texts; idle limit 4 h, since at 300 s a sky row count's statement was closed before the count recurred. Each new varying-count write shape adds 24 places - `connection.h`, `external/schemata/refresh.md`.)
   connection to the server: a few connections per process at this bound stay far inside it, and a shape past it is
   simply prepared again (R27, rc.11: 256 statements, 300 s idle).
 - **The schema name is `[a-z0-9_]` only** because `lower_case_table_names = 1` folds a schema name, so a capital would

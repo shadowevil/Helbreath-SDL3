@@ -180,10 +180,23 @@ namespace hb::shared::db
 		// Liveness and reopen pacing.
 		static constexpr std::chrono::seconds idle_ping_after{60};
 		static constexpr std::chrono::seconds reopen_interval{5};
-		// Over twice the ~100 statement texts one server can send (41 held after a world boot, HB-0245), and far past
-		// the 32 that give multi-row writes their full 16 kept shapes; six connections stay under max_prepared_stmt_count.
-		static constexpr std::size_t cached_statements_max = 256;
-		static constexpr std::chrono::seconds cached_statement_idle{300};
+		// Statement cache (Schemata rc.16, HB-0257). The writer sends four multi-row shapes at a varying row count:
+		// the sky checkpoint, and a creature run as an insert, an overwrite and a replayed keep.
+		static constexpr std::size_t varying_write_shapes = 4;
+		// Schemata sends a row count it does not keep as fixed-size chunks: up to 24 statements a shape.
+		static constexpr std::size_t chunk_statements_per_shape = 24;
+		// Row counts kept at one Execute each: the sky's 79 and the creature runs that repeat (HB-0257).
+		static constexpr std::size_t kept_row_count_statements = 128;
+		// A server's own statement texts: about 100 (41 held after a world boot, HB-0245).
+		static constexpr std::size_t own_statement_texts = 128;
+		// 352; six connections stay far under the server's max_prepared_stmt_count (16382).
+		static constexpr std::size_t cached_statements_max =
+			kept_row_count_statements + varying_write_shapes * chunk_statements_per_shape + own_statement_texts;
+		// Schemata keeps no more row counts than half the cache.
+		static_assert(kept_row_count_statements <= cached_statements_max / 2);
+		// A statement unused this long is closed. A sky row count comes back minutes to hours apart, and at 300 s
+		// its statement was closed first: a PREPARE on 7 checkpoints in 10 (HB-0257). The counts above bound memory.
+		static constexpr std::chrono::hours cached_statement_idle{4};
 
 		// Names the connection tells apart.
 		static constexpr std::string_view root_user = "root";

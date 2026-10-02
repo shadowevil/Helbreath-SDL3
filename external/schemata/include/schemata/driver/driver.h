@@ -26,9 +26,13 @@ struct SessionFacts;
 [[nodiscard]] SessionFacts& session_facts(driver::Connection& connection);
 
 /// Internal: the most statements a connection's cache keeps, zero where it is
-/// off; whether it keeps one for `sql` right now; and closing that one, if it
-/// does.
+/// off; the most of them that may be a multi-row write's partial statements
+/// (`StatementCacheOptions::max_partial_bulk_statements`, and no more than
+/// half the cache); whether it keeps one for `sql` right now; and closing
+/// that one, if it does.
 [[nodiscard]] std::size_t statement_cache_capacity(
+    const driver::Connection& connection) noexcept;
+[[nodiscard]] std::size_t partial_statement_capacity(
     const driver::Connection& connection) noexcept;
 [[nodiscard]] bool statement_is_cached(const driver::Connection& connection,
                                        std::string_view          sql) noexcept;
@@ -320,6 +324,54 @@ struct StatementCacheOptions {
     /// pool hands it out, and on `evict_idle_statements()`; a connection that
     /// is never used again holds its statements until it closes.
     std::chrono::seconds max_idle{300};
+
+    /// Most partial statements of the multi-row writes kept prepared at once
+    /// (`<schemata/query/bulk.h>`: `insert_many()`, `upsert_many()`,
+    /// `insert_rows()`, `upsert_rows()`). 16 by default.
+    ///
+    /// A multi-row statement short of a full one -- the last of a call, or
+    /// the only one of a call that fits in a statement -- has SQL of its own
+    /// for each row count, so a caller sending many row counts sends many
+    /// statements, and this is how many of them the cache holds at a time,
+    /// each under its own row count and run as one Execute.
+    ///
+    /// Past it, on MySQL and MariaDB in a cache with 24 places beyond it
+    /// (`max_statements` of 40 or more at the default of 16), a new row
+    /// count is not kept and takes no other's place: it is sent as
+    /// chunks of a few fixed sizes -- 16, 32, 64 rows and so on, and one of
+    /// 1 to 15 -- which are statements every row count of the shape shares.
+    /// So a caller whose row count varies prepares those and stops, at the
+    /// cost of a few Executes a call where a row count kept is one; and a
+    /// row count that then comes often -- 16 of the connection's last 64
+    /// partial statements, and twice what the least sent of the kept ones
+    /// is besides -- takes that one's place. One that repeats but is under
+    /// a quarter of those statements stays chunks: raise this to cover the
+    /// row counts that repeat. Size `max_statements` for the chunks: up to
+    /// 24 places for each table written at varying row counts, beside the
+    /// row counts kept here and the caller's own queries. A connection
+    /// composes one shape for every 24 places the cache has past the ones
+    /// it may keep; a shape past those is prepared and closed as in a
+    /// smaller cache. Elsewhere
+    /// -- SQLite, a smaller cache -- one that is kept takes the place of the
+    /// least recently sent of the others, and a caller with more row counts
+    /// than this prepares and closes a statement on most calls. See
+    /// `BulkOptions` for the rest of what is kept and when.
+    ///
+    /// Never more than half of `max_statements`, whatever is set here: 128
+    /// asks for a cache of 256. Zero keeps none under its own row count:
+    /// every partial statement is sent as chunks where that is done, and
+    /// prepared and closed on its own where it is not; full statements are
+    /// kept either way. Each one kept is a prepared statement on the server
+    /// like any other, of 4,096 parameters at most, and costs it memory by
+    /// its parameters -- about 0.9 MiB for a hundred rows of eleven columns
+    /// on MySQL 8.4 (measured) -- so raise it for the row counts that
+    /// repeat, not to cover every count a caller might send.
+    ///
+    /// Changed on a live connection (`set_statement_cache()`), it holds from
+    /// that connection's next multi-row write: lowered, the least recently
+    /// sent beyond the new number are closed then; raised, more are kept
+    /// from then on.
+    std::size_t max_partial_bulk_statements = 16;
 };
 
 class Connection;
@@ -506,6 +558,9 @@ public:
     [[nodiscard]] CachedStatement prepare_cached(std::string_view sql);
 
     /// Turn the statement cache on, resize it, or turn it off.
+    ///
+    /// A change to `max_partial_bulk_statements` holds from the connection's
+    /// next multi-row write, as that field says.
     ///
     /// Emptied on `reset_session()` -- on the MySQL family the server drops
     /// every prepared statement then anyway -- and gone with the connection,
@@ -906,6 +961,8 @@ private:
     // The multi-row writes bound the statements cut short they keep in the
     // cache, and close the oldest for the newest.
     friend std::size_t detail::statement_cache_capacity(const Connection& connection) noexcept;
+    friend std::size_t detail::partial_statement_capacity(
+        const Connection& connection) noexcept;
     friend bool        detail::statement_is_cached(const Connection& connection,
                                                    std::string_view  sql) noexcept;
     friend void        detail::drop_cached_statement(Connection&      connection,

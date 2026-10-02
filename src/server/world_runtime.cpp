@@ -25,6 +25,7 @@
 #include <initializer_list>
 #include <limits>
 #include <map>
+#include <random>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -4133,6 +4134,7 @@ namespace hb::server
 		const int variance_ms = m_roll.range(0, creature_attack_variance_ms);
 		subject.next_attack_time =
 			now + creature_swing_rest_seconds(subject.attack_delay_ms, variance_ms, gates_of(subject.statuses).speed_scale);
+		subject.chase_progress_time = std::max(subject.chase_progress_time, now); // a strike attempted is progress
 		// face the victim so the swing reads correctly on observers
 		const game::direction face = game::direction_from_delta(victim.tile_x() - subject.entity.tile_x(),
 		                                                        victim.tile_y() - subject.entity.tile_y());
@@ -4227,6 +4229,7 @@ namespace hb::server
 		subject.dead_since = now;
 		subject.target_id = 0;
 		subject.leash_pulled = false;
+		subject.ignored_target_id = 0;
 		subject.evade_logged_ids.clear();
 		subject.state = npc::ai_state::wander;
 		subject.path.clear();
@@ -4633,6 +4636,50 @@ namespace hb::server
 		subject.leash_pulled = false;
 		subject.evade_logged_ids.clear();
 		subject.post = npc::post_stand::none; // it leaves for the target; return_to_post starts over afterwards
+		subject.chase_best_gap = npc::chase_gap_unmeasured; // the give-up clock starts at its first decision
+		subject.chase_progress_time = 0.0;
+	}
+
+	void world_runtime::judge_chase_progress(npc& subject, int gap, bool rooted, double now)
+	{
+		const bool judged_before = subject.chase_best_gap != npc::chase_gap_unmeasured;
+		if (rooted && judged_before)
+		{
+			subject.chase_progress_time += now - subject.chase_judged_time; // paused, not started over
+		}
+		subject.chase_judged_time = now;
+		const bool nearer = gap < subject.chase_best_gap;
+		subject.chase_best_gap = std::min(subject.chase_best_gap, gap);
+		// In reach it is waiting on its own swing, which is not being stuck.
+		if (nearer || gap <= subject.attack_radius)
+		{
+			subject.chase_progress_time = std::max(subject.chase_progress_time, now);
+		}
+	}
+
+	bool world_runtime::target_ignored(const npc& subject, std::uint32_t target_id, double now)
+	{
+		return target_id != 0 && subject.ignored_target_id == target_id && now < subject.ignored_target_until;
+	}
+
+	bool world_runtime::chase_stalled(const npc& subject, double now, double give_up_seconds)
+	{
+		return subject.chase_best_gap != npc::chase_gap_unmeasured &&
+		       now - subject.chase_progress_time >= give_up_seconds;
+	}
+
+	bool world_runtime::drop_pulls_leash(chase_drop_reason drop, const npc& subject, bool leashed_to_owner)
+	{
+		if (leashed_to_owner)
+		{
+			return false;
+		}
+		if (drop == chase_drop_reason::gave_up)
+		{
+			return true;
+		}
+		const bool by_leash = drop == chase_drop_reason::leashed || drop == chase_drop_reason::strayed;
+		return by_leash && !leash_return_done(subject);
 	}
 
 	bool world_runtime::may_acquire(const npc& subject)
@@ -4740,7 +4787,8 @@ namespace hb::server
 	}
 
 	world_runtime::chase_drop_reason world_runtime::resolve_chase_drop(bool target_ok, bool target_concealed,
-	                                                                   bool target_leashed, bool we_strayed)
+	                                                                   bool target_leashed, bool we_strayed,
+	                                                                   bool stalled)
 	{
 		// Gone first: every other reason describes a target that is still there.
 		if (!target_ok)
@@ -4760,6 +4808,11 @@ namespace hb::server
 		{
 			return chase_drop_reason::strayed;
 		}
+		// Last: every reason above explains the drop better than the clock does.
+		if (stalled)
+		{
+			return chase_drop_reason::gave_up;
+		}
 		return chase_drop_reason::keep;
 	}
 
@@ -4777,6 +4830,8 @@ namespace hb::server
 			return "leashed";
 		case chase_drop_reason::strayed:
 			return "strayed";
+		case chase_drop_reason::gave_up:
+			return "gave_up";
 		}
 		return "unknown";
 	}
@@ -11090,6 +11145,11 @@ namespace hb::server
 		{
 			return false;
 		}
+		// The target it gave up on is passed over until its ignore time is out (HB-0278).
+		if (target_ignored(subject, candidate.entity.id(), terms.now))
+		{
+			return false;
+		}
 		// A guard ignores travelers; a summon never hunts its summoner, whom a criminal brand reads as an enemy.
 		const game::combatant_identity identity = game::identity_of_player(candidate.entity);
 		if (game::compute_relationship(terms.self, identity) != game::relationship::enemy ||
@@ -11113,7 +11173,8 @@ namespace hb::server
 	bool world_runtime::creature_is_prey(const npc& subject, const npc& candidate, const prey_terms& terms) const
 	{
 		namespace game = hb::shared::game;
-		if (&candidate == &subject || candidate.dead || candidate.map_id != subject.map_id)
+		if (&candidate == &subject || candidate.dead || candidate.map_id != subject.map_id ||
+		    target_ignored(subject, candidate.entity.id(), terms.now))
 		{
 			return false;
 		}
@@ -11175,6 +11236,7 @@ namespace hb::server
 		// a corpse is reaped with its row, and the guid allocator is bumped past every stored id.
 		const double now = monotonic_seconds();
 		std::size_t resumed = 0;
+		boot_placement_report placement;
 		const hb::shared::db::row_set creature_rows = gamedata.select_rows(std::string(spawned_creatures_table), {}, {});
 		const hb::shared::db::column_index guid_at = creature_rows.column("guid");
 		const hb::shared::db::column_index spawn_id_at = creature_rows.column("spawn_id");
@@ -11205,28 +11267,37 @@ namespace hb::server
 				continue;
 			}
 
-			npc instance;
-			instance.map_name = spawn_found->second->map_name;
-			instance.map_id = map_id_of(instance.map_name);
-			init_npc_from_template(instance, *tmpl, *spawn_found->second, m_combat.creature_min_sight_range_tiles);
-			// the persisted instance state: rolled-once stats, and the home on its own persisted tile
-			instance.max_hp = static_cast<int>(as_int64(row.cell(max_hp_at)));
-			instance.current_hp = static_cast<int>(as_int64(row.cell(current_hp_at)));
-			instance.max_mp = static_cast<int>(as_int64(row.cell(max_mp_at)));
-			instance.current_mp = static_cast<int>(as_int64(row.cell(current_mp_at)));
-			instance.defense = static_cast<int>(as_int64(row.cell(defense_at)));
-			instance.spawn_x = static_cast<int>(as_int64(row.cell(x_at)));
-			instance.spawn_y = static_cast<int>(as_int64(row.cell(y_at)));
-			instance.entity.set_id(guid);
-			instance.entity.set_tile(static_cast<std::int16_t>(as_int64(row.cell(x_at))),
-			                         static_cast<std::int16_t>(as_int64(row.cell(y_at))));
-			instance.entity.set_direction(static_cast<std::uint8_t>(as_int64(row.cell(direction_at))));
-			instance.entity.start_action(game::creature_action::stand);
-			instance.saved = save_image_of(instance); // the row as read: unchanged until it moves
-			instance.last_synced_seconds = now;
-			add_npc(std::move(instance), now);
+			const creature_spawn_def& spawn = *spawn_found->second;
+			saved_creature saved;
+			saved.guid = guid;
+			saved.max_hp = static_cast<int>(as_int64(row.cell(max_hp_at)));
+			saved.current_hp = static_cast<int>(as_int64(row.cell(current_hp_at)));
+			saved.max_mp = static_cast<int>(as_int64(row.cell(max_mp_at)));
+			saved.current_mp = static_cast<int>(as_int64(row.cell(current_mp_at)));
+			saved.defense = static_cast<int>(as_int64(row.cell(defense_at)));
+			saved.tile = {static_cast<int>(as_int64(row.cell(x_at))), static_cast<int>(as_int64(row.cell(y_at)))};
+			saved.direction = static_cast<int>(as_int64(row.cell(direction_at)));
+			// A fake spawn (user, 2026-10-01): the saved tile places nothing, a fresh roll does.
+			const double pick_started = monotonic_seconds();
+			const boot_tile placed = pick_boot_tile(spawn, m_maps.map_of(spawn.map_name), saved.tile);
+			placement.pick_seconds += monotonic_seconds() - pick_started;
+			count_boot_tile(placement, placed.source);
+			if (placed.source == boot_tile_source::left_out)
+			{
+				log::warning("world: creature {} of spawn {} has no free tile in its spawn area or on its saved tile "
+				             "{},{} - left out of this boot, its row kept",
+				             guid, spawn_id, saved.tile.x, saved.tile.y);
+				continue;
+			}
+			const npc& instance = resume_creature(saved, spawn, *tmpl, placed.tile, now);
+			placement.rows_stale += instance.save_listed ? 1 : 0;
 			++resumed;
 		}
+		log::info("world: boot placement - {} saved creature(s) rolled onto a fresh tile of their spawn area, {} kept "
+		          "their saved tile, {} left out; the rolls took {:.2f} ms; {} row(s) now stale, written by the "
+		          "creature save cycle",
+		          placement.rolled, placement.kept_saved_tile, placement.left_out,
+		          placement.pick_seconds * units::milliseconds_per_second, placement.rows_stale);
 
 		// --- top each active spawn up to its limit with fresh rolls, persisted as ONE unit on the worker ---
 		// The rows land after the world serves (db_off_tick 4.8); a crash first only means fresh rolls next boot.
@@ -11267,8 +11338,82 @@ namespace hb::server
 			m_persistence.enqueue(std::move(fresh_rows));
 		}
 
-		log::info("world: creature population = {} ({} resumed, {} freshly spawned, their rows queued)",
-		          m_npcs.size(), resumed, fresh);
+		log::info("world: creature population = {} ({} resumed, {} freshly spawned, their rows queued) in {:.1f} ms",
+		          m_npcs.size(), resumed, fresh, (monotonic_seconds() - now) * units::milliseconds_per_second);
+	}
+
+	world_runtime::boot_tile world_runtime::pick_boot_tile(const creature_spawn_def& spawn,
+	                                                       const hb::shared::game::map_data* map,
+	                                                       hb::shared::game::tile_coord saved)
+	{
+		if (map == nullptr)
+		{
+			return {boot_tile_source::saved, saved}; // its map is not loaded: nothing to roll on, as before
+		}
+		if (const std::optional<hb::shared::game::tile_coord> rolled = pick_spawn_tile(spawn, *map))
+		{
+			return {boot_tile_source::rolled, *rolled};
+		}
+		// A fresh spawn would not be made; a saved creature exists, so it keeps the one tile it is known to fit.
+		if (map->is_passable(saved.x, saved.y) && !tile_occupied(spawn.map_name, saved.x, saved.y, 0))
+		{
+			return {boot_tile_source::saved, saved};
+		}
+		return {boot_tile_source::left_out, saved};
+	}
+
+	void world_runtime::count_boot_tile(boot_placement_report& report, boot_tile_source source)
+	{
+		switch (source)
+		{
+		case boot_tile_source::rolled:
+			++report.rolled;
+			break;
+		case boot_tile_source::saved:
+			++report.kept_saved_tile;
+			break;
+		case boot_tile_source::left_out:
+			++report.left_out;
+			break;
+		}
+	}
+
+	npc& world_runtime::resume_creature(const saved_creature& row, const creature_spawn_def& spawn,
+	                                    const creature_template& tmpl, hb::shared::game::tile_coord tile, double now)
+	{
+		namespace game = hb::shared::game;
+
+		npc instance;
+		instance.map_name = spawn.map_name;
+		instance.map_id = map_id_of(instance.map_name);
+		init_npc_from_template(instance, tmpl, spawn, m_combat.creature_min_sight_range_tiles);
+		// the persisted instance state: guid, rolled-once stats and pools
+		instance.max_hp = row.max_hp;
+		instance.current_hp = row.current_hp;
+		instance.max_mp = row.max_mp;
+		instance.current_mp = row.current_mp;
+		instance.defense = row.defense;
+		instance.entity.set_id(row.guid);
+		// Its row as read, first: that is what `saved` must say the row holds.
+		instance.entity.set_tile(static_cast<std::int16_t>(row.tile.x), static_cast<std::int16_t>(row.tile.y));
+		instance.entity.set_direction(static_cast<std::uint8_t>(row.direction));
+		instance.saved = save_image_of(instance);
+		instance.last_synced_seconds = now;
+		// Then the boot placement: the tile it stands on is its spawn point, as for a fresh spawn.
+		instance.spawn_x = tile.x;
+		instance.spawn_y = tile.y;
+		instance.entity.set_tile(static_cast<std::int16_t>(tile.x), static_cast<std::int16_t>(tile.y));
+		if (spawn.facing >= 0)
+		{
+			instance.entity.set_direction(static_cast<std::uint8_t>(spawn.facing));
+		}
+		instance.entity.start_action(game::creature_action::stand);
+		npc& placed = add_npc(std::move(instance), now);
+		if (save_image_of(placed) != placed.saved)
+		{
+			m_activity.list_for_save(placed);
+		}
+		return placed;
 	}
 
 	int world_runtime::pick_spawn_creature(const creature_spawn_def& spawn)
@@ -11999,21 +12144,40 @@ namespace hb::server
 		{
 			const bool target_ok = target_valid && target_map_id == subject.map_id;
 			const leash_verdict leashed = judge_leash(chase_anchor, leash, here, {target_x, target_y}, chase.measure);
+			// The give-up (user, 2026-10-01, HB-0278): no nearer and no strike attempted for the whole window.
+			// A pet leashed to its owner is not asked.
+			if (target_ok)
+			{
+				judge_chase_progress(subject, game::chebyshev_distance(here.x, here.y, target_x, target_y),
+				                     gates_of(subject.statuses).blocks_move, now);
+			}
+			const bool stalled =
+				!leashed_to_owner && chase_stalled(subject, now, m_combat.creature_chase_give_up_seconds);
 			// Invisibility breaks a chase (spells.md 4.67): a fifth drop reason through the same exit, asked via
 			// concealed_from_viewer, so pursuit and acquisition always agree.
 			const chase_drop_reason drop =
-				resolve_chase_drop(target_ok, target_concealed, leashed.target_beyond, leashed.we_strayed);
+				resolve_chase_drop(target_ok, target_concealed, leashed.target_beyond, leashed.we_strayed, stalled);
 			if (drop != chase_drop_reason::keep)
 			{
-				// A leash pull (user, 2026-10-01): dropped by the leash outside its wander range, it ignores every
-				// target until it is back. A pet heels instead; inside its wander range there is nothing to wait for.
-				const bool by_leash = drop == chase_drop_reason::leashed || drop == chase_drop_reason::strayed;
-				subject.leash_pulled = by_leash && !leashed_to_owner && !leash_return_done(subject);
+				// A leash pull (user, 2026-10-01): dropped by the leash outside its wander range, or by a give-up,
+				// it ignores every target until it is back. A pet heels instead.
+				subject.leash_pulled = drop_pulls_leash(drop, subject, leashed_to_owner);
+				const bool gave_up = drop == chase_drop_reason::gave_up;
+				if (gave_up)
+				{
+					// It does not take that one target again for a while (user, 2026-10-01).
+					++m_report_ai.chase_give_ups;
+					subject.ignored_target_id = subject.target_id;
+					subject.ignored_target_until = now + m_combat.creature_give_up_ignore_seconds;
+				}
 				// The evidence line for every drop: most of them show nothing on screen to explain it.
-				log::debug("npc {} dropped target {}: {} (at {},{} anchor {},{} leash {}){}", subject.entity.id(),
+				log::debug("npc {} dropped target {}: {} (at {},{} anchor {},{} leash {}){}{}", subject.entity.id(),
 				           subject.target_id, chase_drop_reason_name(drop), here.x, here.y, chase_anchor.x,
 				           chase_anchor.y, leash,
-				           subject.leash_pulled ? " - ignoring targets until back in its wander range" : "");
+				           subject.leash_pulled ? " - ignoring targets until back in its wander range" : "",
+				           gave_up ? std::format(" - not taking that target again for {:.0f} s",
+				                                 m_combat.creature_give_up_ignore_seconds)
+				                   : std::string{});
 				subject.target_id = 0;
 				// A pet heels; anything else wanders on from where it stands and may acquire again below.
 				subject.state = leashed_to_owner ? npc::ai_state::follow : npc::ai_state::wander;
@@ -12468,6 +12632,11 @@ namespace hb::server
 						subject.entity.start_move(dir, false);
 						sync_tile(subject);
 						++subject.path_index;
+						if (subject.state == npc::ai_state::chase)
+						{
+							// A step of its chase is progress, counted where the glide ends (HB-0278).
+							subject.chase_progress_time = now + subject.step_interval;
+						}
 						// Next step after the glide and the rest; only the rest is slowed (the client owns the glide).
 						subject.next_step_time = now + subject.step_interval + subject.step_pause * pace;
 						broadcast_npc_move(subject);
@@ -12687,7 +12856,7 @@ namespace hb::server
 		          "(peak {} since the last report) on {} map(s), busiest map {} with {}; {} player(s); creature ai: "
 		          "target search {} call(s) {:.3f} ms, path search {} call(s) {:.3f} ms (max {:.3f} ms; {} node(s) "
 		          "expanded, most {}, {} at the node budget, {} toward an unreachable goal), occupancy {} call(s) "
-		          "{:.3f} ms",
+		          "{:.3f} ms, {} chase give-up(s)",
 		          m_report_sim_ticks, mean_seconds * units::milliseconds_per_second,
 		          m_report_sim_max_seconds * units::milliseconds_per_second, m_activity.awake().size(), m_npcs.size(),
 		          m_report_awake_peak, awake_per_map.size(), busiest_map_id, busiest_awake, players,
@@ -12695,7 +12864,8 @@ namespace hb::server
 		          m_report_ai.path_calls, m_report_ai.path_seconds * units::milliseconds_per_second,
 		          m_report_ai.path_max_seconds * units::milliseconds_per_second, m_report_ai.path_nodes,
 		          m_report_ai.path_max_nodes, m_report_ai.path_budget_hits, m_report_ai.path_unreachable,
-		          m_report_ai.occupancy_calls, m_report_ai.occupancy_seconds * units::milliseconds_per_second);
+		          m_report_ai.occupancy_calls, m_report_ai.occupancy_seconds * units::milliseconds_per_second,
+		          m_report_ai.chase_give_ups);
 		m_report_ai = creature_ai_cost{};
 		m_report_awake_peak = 0;
 		m_report_sim_ticks = 0;
@@ -12724,6 +12894,12 @@ namespace hb::server
 			return 1;
 		}
 		log::info("world: game port listening on port {} (bound to {})", m_game_port, m_bind_address);
+
+		// A new sequence every boot (HB-0268): unseeded, the creature rng rolled the same tiles, stats and damage
+		// in the same order after every restart.
+		std::random_device entropy;
+		const std::uint64_t high_word = entropy();
+		m_roll.seed((high_word << std::numeric_limits<std::uint32_t>::digits) | entropy());
 
 		// Build the creature population from hb_world spawns, resuming persisted instances (the NPC gap noted
 		// by the user on 2026-06-14 is closed).
