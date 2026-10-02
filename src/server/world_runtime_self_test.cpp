@@ -2339,6 +2339,21 @@ namespace hb::server
 		      "give-up: a chase is not stalled before its first decision has measured it");
 		constexpr bool free_to_move = false;
 		constexpr bool rooted = true;
+		// The terrain offers a path (the state take_target leaves, and every search that reaches the target):
+		// the clock does not run, however long the bodies in its way keep it where it is.
+		constexpr hb::shared::game::tile_coord quarry_tile{home + first_gap, home};
+		constexpr hb::shared::game::tile_coord short_of_it{home + first_gap - 2, home};
+		check(terrain_offers_path(chaser) && path_reaches({short_of_it, quarry_tile}, quarry_tile) &&
+		          !path_reaches({short_of_it}, quarry_tile) && !path_reaches({}, quarry_tile),
+		      "give-up: the terrain offers a path when the chase search ends on the target's tile, and not when it "
+		      "stops short or finds no step");
+		judge_chase_progress(chaser, first_gap, free_to_move, taken_at);
+		judge_chase_progress(chaser, first_gap, free_to_move, taken_at + 6.0 * window);
+		check(!chase_stalled(chaser, taken_at + 6.0 * window, window),
+		      "give-up: with a path the terrain offers, a chase that gets no nearer is never stalled");
+		// No path: the clock runs from the last decision that still had one.
+		take_target(chaser, quarry_id);
+		chaser.chase_path_reaches = false;
 		judge_chase_progress(chaser, first_gap, free_to_move, taken_at);
 		check(!chase_stalled(chaser, taken_at + window - moment, window) && chase_stalled(chaser, taken_at + window, window),
 		      "give-up: a chase stalls when the whole window passes with no progress");
@@ -2358,10 +2373,20 @@ namespace hb::server
 		check(!chase_stalled(chaser, taken_at + nearer_at + 2.0 * window - moment, window) &&
 		          chase_stalled(chaser, taken_at + nearer_at + 2.0 * window, window),
 		      "give-up: a rooted stretch pauses the clock - the window resumes where it stood, it does not start over");
+		// A path reappears (the target moved into reach of the ground): the window starts over, it does not resume.
+		constexpr double path_back_at = 25.0; // seconds into the chase, well after the clock above ran out
+		chaser.chase_path_reaches = true;
+		judge_chase_progress(chaser, first_gap, free_to_move, taken_at + path_back_at);
+		chaser.chase_path_reaches = false;
+		judge_chase_progress(chaser, first_gap, free_to_move, taken_at + path_back_at + later);
+		check(!chase_stalled(chaser, taken_at + path_back_at + window - moment, window) &&
+		          chase_stalled(chaser, taken_at + path_back_at + window, window),
+		      "give-up: a path that reappears resets the clock - a whole window runs from the last decision with one");
 		// In reach: waiting on its own swing is not being stuck.
 		take_target(chaser, quarry_id);
-		check(chaser.chase_best_gap == npc::chase_gap_unmeasured,
+		check(chaser.chase_best_gap == npc::chase_gap_unmeasured && terrain_offers_path(chaser),
 		      "give-up: taking a target starts the clock over");
+		chaser.chase_path_reaches = false;
 		chaser.attack_radius = 1;
 		judge_chase_progress(chaser, chaser.attack_radius, free_to_move, taken_at);
 		judge_chase_progress(chaser, chaser.attack_radius, free_to_move, taken_at + 2.0 * window);
@@ -2386,9 +2411,25 @@ namespace hb::server
 		          !drop_pulls_leash(chase_drop_reason::target_lost, off_patch, false) &&
 		          !drop_pulls_leash(chase_drop_reason::concealed, off_patch, false),
 		      "leash pull: the leash pulls only outside the wander range, and a lost or concealed target never does");
-		check(drop_pulls_leash(chase_drop_reason::gave_up, on_spawn, false) &&
+		check(!drop_pulls_leash(chase_drop_reason::gave_up, on_spawn, false) &&
 		          drop_pulls_leash(chase_drop_reason::gave_up, off_patch, false),
-		      "leash pull: a give-up pulls wherever the creature stands");
+		      "leash pull: a give-up pulls only outside the wander range, as the leash does");
+		// The ignore of a give-up outside the wander range ends at home; one given up at home runs its time.
+		npc walking_home = off_patch;
+		walking_home.ignored_target_id = quarry_id;
+		walking_home.ignored_target_until = taken_at + window;
+		walking_home.ignore_ends_at_home = true;
+		end_ignore_at_home(walking_home);
+		const bool kept_on_the_way = target_ignored(walking_home, quarry_id, taken_at);
+		walking_home.entity.set_tile(static_cast<std::int16_t>(home + first_gap), static_cast<std::int16_t>(home));
+		end_ignore_at_home(walking_home);
+		npc stayed_home = on_spawn;
+		stayed_home.ignored_target_id = quarry_id;
+		stayed_home.ignored_target_until = taken_at + window;
+		end_ignore_at_home(stayed_home);
+		check(kept_on_the_way && !target_ignored(walking_home, quarry_id, taken_at) && !walking_home.ignore_ends_at_home &&
+		          target_ignored(stayed_home, quarry_id, taken_at),
+		      "give-up: arriving home ends the ignore of a give-up outside the wander range, and no other");
 		check(!drop_pulls_leash(chase_drop_reason::gave_up, off_patch, true) &&
 		          !drop_pulls_leash(chase_drop_reason::leashed, off_patch, true),
 		      "leash pull: a pet leashed to its owner is never pulled");
@@ -6574,6 +6615,10 @@ namespace hb::server
 			double holding_seconds = 0.0;
 			double settled_seconds = 0.0;
 			double longest_gap_seconds = 0.0; // the longest stretch from a give-up to the next take
+			double first_retake_after = 0.0;  // seconds from the start to the first take after a give-up
+			double first_retake_gap = 0.0;    // seconds from that give-up to it
+			bool ends_at_home = false;        // the first give-up's ignore ends on arrival home
+			bool retook_before_home = false;  // took its given-up target, unstruck, while the pull was still on
 			std::size_t searches = 0;
 			std::size_t hopeless = 0;
 			bool pulled_at_give_up = false;
@@ -6606,6 +6651,7 @@ namespace hb::server
 					next_strike += strike_every;
 				}
 				const bool pulled_before = stuck.leash_pulled;
+				const bool home_before = leash_return_done(stuck);
 				const std::size_t give_ups_before = sim.m_report_ai.chase_give_ups;
 				tick();
 				const bool gave_up = sim.m_report_ai.chase_give_ups != give_ups_before;
@@ -6616,6 +6662,12 @@ namespace hb::server
 				if (took && gave_up_at != 0.0)
 				{
 					result.longest_gap_seconds = std::max(result.longest_gap_seconds, now - gave_up_at);
+					if (result.first_retake_after == 0.0)
+					{
+						result.first_retake_after = now - began;
+						result.first_retake_gap = now - gave_up_at;
+					}
+					result.retook_before_home = result.retook_before_home || (!struck && !home_before);
 				}
 				result.took_while_pulled = result.took_while_pulled || (stuck.leash_pulled && stuck.target_id != 0);
 				result.holding_seconds += stuck.target_id != 0 ? tick_seconds : 0.0;
@@ -6629,6 +6681,7 @@ namespace hb::server
 						result.first_give_up_after = now - began;
 						result.last_step_before_give_up = last_step_at - began;
 						result.pulled_at_give_up = stuck.leash_pulled;
+						result.ends_at_home = stuck.ignore_ends_at_home;
 					}
 				}
 				if (pulled_before && !stuck.leash_pulled && result.back_after == 0.0)
@@ -6669,6 +6722,57 @@ namespace hb::server
 			check(result.pulled_at_give_up && !result.took_while_pulled && result.back_after > result.first_give_up_after &&
 			          !stuck.leash_pulled && apart(stuck, *far_spawn) <= slime_wander,
 			      "give-up: it is a leash pull - it takes no target and goes back into its wander range");
+			check(result.ends_at_home && !stuck.ignore_ends_at_home && stuck.ignored_target_id == 0,
+			      "give-up: given up outside its wander range, the ignore is over once it is home");
+			sim.remove_npc(slime_guid);
+		}
+
+		// 4a. THE SAME, WITH THE TARGET IN SIGHT OF ITS WANDER RANGE: arriving home ends the ignore, so the target
+		// is taken again there, well inside the ignore time (user, 2026-10-01: the far creature may wait, the near
+		// one must not).
+		{
+			constexpr int near_spawn_from_target = slime_sight + slime_wander - 1;
+			std::optional<game::tile_coord> near_spawn;
+			int near_spawn_gap = 0;
+			for (int dy = -near_spawn_from_target; dy <= near_spawn_from_target; ++dy)
+			{
+				for (int dx = -near_spawn_from_target; dx <= near_spawn_from_target; ++dx)
+				{
+					const game::tile_coord tile{pair->target.x + dx, pair->target.y + dy};
+					const int from_creature = game::chebyshev_distance(tile.x, tile.y, pair->creature.x, pair->creature.y);
+					const int from_target = game::chebyshev_distance(tile.x, tile.y, pair->target.x, pair->target.y);
+					if (from_target == near_spawn_from_target && cut_map->is_passable(tile.x, tile.y) &&
+					    !cut_regions->unreachable(pair->creature, tile) &&
+					    (!near_spawn.has_value() || from_creature < near_spawn_gap))
+					{
+						near_spawn = tile;
+						near_spawn_gap = from_creature;
+					}
+				}
+			}
+			check(near_spawn.has_value(), "give-up: the stuck creature has a spawn tile whose wander range sees the target");
+			if (!near_spawn.has_value())
+			{
+				return check.ok();
+			}
+			npc& stuck = make_slime(pair->map, *near_spawn, pair->creature);
+			const stuck_result result = run_stuck(stuck, stuck_seconds, 0.0);
+			log::info("chase give-up near home: on '{}' a creature at {},{} whose spawn tile is {},{} (wander {}, {} tiles "
+			          "from the target) and a player standing still at {},{} (no path) for {:.0f}s -> {} acquisition(s), "
+			          "{} give-up(s), the first after {:.1f}s, leash-pulled {}, ignore ends at home {}; home after {:.1f}s; "
+			          "target taken again after {:.1f}s, {:.1f}s after the give-up (ignore {:.0f}s); {} step(s), {} path "
+			          "search(es)",
+			          pair->map.name, pair->creature.x, pair->creature.y, near_spawn->x, near_spawn->y, slime_wander,
+			          near_spawn_from_target, pair->target.x, pair->target.y, stuck_seconds, result.acquisitions,
+			          result.give_ups, result.first_give_up_after, result.pulled_at_give_up ? "yes" : "no",
+			          result.ends_at_home ? "yes" : "no", result.back_after, result.first_retake_after,
+			          result.first_retake_gap, ignore_seconds, result.steps, result.searches);
+			check(result.pulled_at_give_up && result.ends_at_home && result.back_after > result.first_give_up_after,
+			      "give-up: stuck outside its wander range it is pulled, and the ignore is the kind that ends at home");
+			check(!result.retook_before_home && result.first_retake_after >= result.back_after &&
+			          result.first_retake_gap > 0.0 && result.first_retake_gap < ignore_seconds - decision_slack_seconds,
+			      "give-up: home again with the target still in sight, it takes it back before the ignore time is out - "
+			      "and not before it is home");
 			sim.remove_npc(slime_guid);
 		}
 
@@ -6717,6 +6821,8 @@ namespace hb::server
 			          stuck.awake ? "yes" : "no");
 			check(result.give_ups >= 1 && result.first_give_up_after >= give_up_seconds && result.farthest <= slime_wander,
 			      "give-up: a creature whose target no path reaches gives it up once the window has passed");
+			check(!result.pulled_at_give_up && !result.ends_at_home,
+			      "give-up: given up inside its wander range it is not pulled, and the ignore runs its whole time");
 			check(!result.retook_inside_ignore && result.longest_gap_seconds >= ignore_seconds - decision_slack_seconds &&
 			          result.settled_seconds > 0.0,
 			      "give-up: it does not take that target again inside the ignore time, and stands settled meanwhile");
@@ -6797,6 +6903,93 @@ namespace hb::server
 			          after_release <= owed + decision_slack_seconds,
 			      "give-up: the root paused the clock - what was left of the window runs after it, not a whole new one");
 			sim.remove_npc(slime_guid);
+		}
+		// 7. KEPT AWAY BY BODIES ALONE (user, 2026-10-01: "up close that means people can't kite groups properly"):
+		// a ring of creatures around it, its target on open ground in sight. The terrain offers a path, so it
+		// never gives up; when a body leaves it walks in and swings.
+		{
+			constexpr std::uint32_t first_wall_guid = creature_guid_base + 10;
+			constexpr int wall_gap = 4;               // the target: in sight, not in reach
+			constexpr double walled_seconds = 60.0;
+			constexpr double released_seconds = 30.0; // the walk in is two steps
+			constexpr double fast_rest_seconds = 0.08; // the fastest seeded cadence: 0.4 s a tile
+			const auto walled_in = [&](double rest_seconds, std::string_view pace_name, client_session& quarry)
+			{
+				sim.self_test_place(quarry, spawn.x + wall_gap, spawn.y);
+				const std::uint32_t quarry_id = quarry.entity.id();
+				npc& slime = make_slime(field_map, spawn, spawn);
+				slime.step_pause = rest_seconds;
+				std::uint32_t east_guid = 0;
+				for (int index = 0; index < static_cast<int>(game::direction_count); ++index)
+				{
+					const game::tile_delta step = game::direction_delta(static_cast<game::direction>(index));
+					const std::uint32_t guid = first_wall_guid + static_cast<std::uint32_t>(index);
+					npc body = self_test_creature(guid, field_map.id, spawn.x + step.dx, spawn.y + step.dy);
+					body.map_name = field_map.name;
+					body.spawn_x = spawn.x + step.dx;
+					body.spawn_y = spawn.y + step.dy;
+					body.wander_radius = 0; // on its post: it stands
+					body.is_aggressive = false;
+					body.entity.set_faction(game::faction::enemy);
+					body.max_hp = sturdy_hp;
+					body.current_hp = sturdy_hp;
+					sim.add_npc(std::move(body), now);
+					east_guid = step.dx == 1 && step.dy == 0 ? guid : east_guid;
+				}
+				npc& walled = *sim.find_npc(slime_guid); // add_npc may have moved the roster
+				const creature_ai_cost cost_before = sim.m_report_ai;
+				const game::tile_coord stood{walled.entity.tile_x(), walled.entity.tile_y()};
+				const double began = now;
+				bool held = true;
+				bool taken = false;
+				while (now - began < walled_seconds)
+				{
+					tick();
+					taken = taken || walled.target_id == quarry_id;
+					held = held && (!taken || (walled.target_id == quarry_id && walled.state == npc::ai_state::chase));
+				}
+				const std::size_t give_ups = sim.m_report_ai.chase_give_ups - cost_before.chase_give_ups;
+				const std::size_t searches = sim.m_report_ai.path_calls - cost_before.path_calls;
+				const bool stayed = walled.entity.tile_x() == stood.x && walled.entity.tile_y() == stood.y;
+				// A body moves away: the east one, between it and the target.
+				sim.remove_npc(east_guid);
+				npc& freed = *sim.find_npc(slime_guid);
+				freed.next_attack_time = now; // it may swing from here on
+				const double released_at = now;
+				double swung_after = 0.0;
+				while (swung_after == 0.0 && now - released_at < released_seconds)
+				{
+					const double swing_before = freed.next_attack_time;
+					tick();
+					swung_after = freed.next_attack_time != swing_before ? now - released_at : 0.0;
+				}
+				log::info("chase give-up walled in ({}): a creature ringed by 8 standing creatures, a player {} tiles off on "
+				          "open ground for {:.0f}s -> {} give-up(s), {}, {} path search(es) ({:.2f} a second, one per "
+				          "blocked step at a {:.2f}s rest); a body removed -> it swung at the player after {:.1f}s, {} "
+				          "tile(s) from them",
+				          pace_name, wall_gap, walled_seconds, give_ups,
+				          taken && held ? "holding the target throughout" : "target not held",
+				          searches, static_cast<double>(searches) / walled_seconds, rest_seconds, swung_after,
+				          apart(freed, {quarry.entity.tile_x(), quarry.entity.tile_y()}));
+				check(give_ups == 0 && taken && held && stayed,
+				      "give-up: a creature kept from its target by bodies alone holds it and never gives up");
+				check(swung_after > 0.0 && freed.target_id == quarry_id &&
+				          apart(freed, {quarry.entity.tile_x(), quarry.entity.tile_y()}) <= freed.attack_radius,
+				      "give-up: when a body moves away it walks in and attacks");
+				// One search per blocked step and no more: a decision in between searches for nothing.
+				constexpr double grain_slack = 2.0;
+				const double blocked_steps = walled_seconds / std::max(rest_seconds, tick_seconds);
+				check(static_cast<double>(searches) <= blocked_steps + grain_slack,
+				      "give-up: walled in by bodies it plans once per blocked step, not once per decision or tick");
+				sim.remove_npc(slime_guid);
+				for (int index = 0; index < static_cast<int>(game::direction_count); ++index)
+				{
+					sim.remove_npc(first_wall_guid + static_cast<std::uint32_t>(index));
+				}
+			};
+			walled_in(slime_rest_seconds, "a slime, 2.1 s a tile", player);
+			// Each run ends with its target struck down, so the second has its own.
+			walled_in(fast_rest_seconds, "the fastest cadence, 0.4 s a tile", bystander);
 		}
 		check(sim.tiles_match_scan(), "give-up: the tile index followed every placement");
 		return check.ok();

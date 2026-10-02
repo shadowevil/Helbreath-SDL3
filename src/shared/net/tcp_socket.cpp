@@ -3,6 +3,8 @@
 #include "shared/util/log.h"
 
 #include <array>
+#include <format>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -37,6 +39,27 @@ namespace hb::shared::net
 			                  reinterpret_cast<const char*>(&enabled), sizeof(enabled)) == 0;
 		}
 
+		// A readable reason for the Winsock codes a connect fails with; the number rides along for the rest.
+		std::string describe_socket_error(int code)
+		{
+			static constexpr auto named_errors = std::to_array<std::pair<int, std::string_view>>({
+				{WSAECONNREFUSED, "connection refused"},
+				{WSAETIMEDOUT, "timed out"},
+				{WSAENETUNREACH, "network unreachable"},
+				{WSAEHOSTUNREACH, "host unreachable"},
+				{WSAEADDRNOTAVAIL, "address not available"},
+				{WSAECONNRESET, "connection reset"},
+			});
+			for (const auto& [known, name] : named_errors)
+			{
+				if (known == code)
+				{
+					return std::format("{} (winsock error {})", name, code);
+				}
+			}
+			return std::format("winsock error {}", code);
+		}
+
 		// Applies the post-connect socket configuration shared by client and server sides.
 		bool configure_connected_socket(SOCKET native)
 		{
@@ -57,7 +80,9 @@ namespace hb::shared::net
 
 	tcp_socket::tcp_socket(tcp_socket&& other) noexcept
 		: m_handle(std::exchange(other.m_handle, invalid_socket_handle)),
-		  m_connecting(std::exchange(other.m_connecting, false))
+		  m_connecting(std::exchange(other.m_connecting, false)),
+		  m_failure_report(other.m_failure_report),
+		  m_connect_failure(std::move(other.m_connect_failure))
 	{
 	}
 
@@ -68,6 +93,8 @@ namespace hb::shared::net
 			close();
 			m_handle = std::exchange(other.m_handle, invalid_socket_handle);
 			m_connecting = std::exchange(other.m_connecting, false);
+			m_failure_report = other.m_failure_report;
+			m_connect_failure = std::move(other.m_connect_failure);
 		}
 		return *this;
 	}
@@ -149,10 +176,21 @@ namespace hb::shared::net
 		return true;
 	}
 
+	void tcp_socket::fail_connect(std::string reason)
+	{
+		m_connect_failure = std::move(reason);
+		if (m_failure_report == connect_failure_report::log_error)
+		{
+			log::error("{}", m_connect_failure);
+		}
+		close();
+	}
+
 	bool tcp_socket::connect_begin(const std::string& host, std::uint16_t port)
 	{
 		close();
 		m_connecting = false;
+		m_connect_failure.clear();
 
 		addrinfo hints{};
 		hints.ai_family = AF_UNSPEC;
@@ -164,7 +202,7 @@ namespace hb::shared::net
 		const int resolve_status = getaddrinfo(host.c_str(), port_text.c_str(), &hints, &results);
 		if (resolve_status != 0 || results == nullptr)
 		{
-			log::error("failed to resolve {}:{} (error {})", host, port, resolve_status);
+			fail_connect(std::format("failed to resolve {}:{} (error {})", host, port, resolve_status));
 			return false;
 		}
 
@@ -174,22 +212,24 @@ namespace hb::shared::net
 		SOCKET native = ::socket(candidate->ai_family, candidate->ai_socktype, candidate->ai_protocol);
 		if (native == INVALID_SOCKET || !set_non_blocking(native))
 		{
-			log::error("socket creation failed (winsock error {})", WSAGetLastError());
+			const int creation_error = WSAGetLastError();
 			if (native != INVALID_SOCKET)
 			{
 				closesocket(native);
 			}
 			freeaddrinfo(results);
+			fail_connect(std::format("socket creation failed: {}", describe_socket_error(creation_error)));
 			return false;
 		}
 		const int connect_result =
 			::connect(native, candidate->ai_addr, static_cast<int>(candidate->ai_addrlen));
+		const int start_error = connect_result != 0 ? WSAGetLastError() : 0;
 		freeaddrinfo(results);
-		if (connect_result != 0 && WSAGetLastError() != WSAEWOULDBLOCK)
+		if (connect_result != 0 && start_error != WSAEWOULDBLOCK)
 		{
-			log::error("could not start connect to {}:{} (winsock error {})", host, port,
-			           WSAGetLastError());
 			closesocket(native);
+			fail_connect(std::format("could not start connect to {}:{}: {}", host, port,
+			                         describe_socket_error(start_error)));
 			return false;
 		}
 
@@ -223,23 +263,23 @@ namespace hb::shared::net
 		{
 			return connect_status::pending;
 		}
-		if (ready < 0 || FD_ISSET(native, &failed))
+		if (ready < 0)
 		{
-			log::error("connect failed (winsock error {})", WSAGetLastError());
-			close();
-			m_connecting = false;
+			fail_connect(std::format("connect failed: {}", describe_socket_error(WSAGetLastError())));
 			return connect_status::failed;
 		}
 
+		// select() only says THAT the handshake failed (the exception set); the reason is in SO_ERROR
 		int socket_error = 0;
 		int option_length = sizeof(socket_error);
 		if (getsockopt(native, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&socket_error),
-		               &option_length) != 0 ||
-		    socket_error != 0)
+		               &option_length) != 0)
 		{
-			log::error("connect failed (socket error {})", socket_error);
-			close();
-			m_connecting = false;
+			socket_error = WSAGetLastError();
+		}
+		if (FD_ISSET(native, &failed) || socket_error != 0)
+		{
+			fail_connect(std::format("connect failed: {}", describe_socket_error(socket_error)));
 			return connect_status::failed;
 		}
 

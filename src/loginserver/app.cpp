@@ -534,6 +534,27 @@ namespace hb::server::login
 			      "async client lookup: a reply for a client that has since disconnected finds nothing (and is dropped)");
 			check(find_client(clients, 0) == nullptr, "async client lookup: id 0 is never a client");
 
+			// what a failed dial may log (HB-0281): a retried failure warns once, a long outage errors once
+			constexpr std::chrono::milliseconds error_after{12'000};
+			constexpr std::chrono::milliseconds retry_step{2'000};
+			link_outage outage(error_after);
+			check(!outage.note_up(started).has_value(), "link outage: a link that never failed reports no outage on coming up");
+			check(outage.note_failure(started) == outage_report::warning,
+			      "link outage: the first failure is a WARNING - the dial is retried, so it is not yet an error");
+			check(outage.note_failure(started + retry_step) == outage_report::silent,
+			      "link outage: a retry that fails inside the bound says nothing");
+			check(outage.note_failure(started + error_after - std::chrono::milliseconds(1)) == outage_report::silent,
+			      "link outage: one millisecond short of the bound is still silent");
+			check(outage.note_failure(started + error_after) == outage_report::error,
+			      "link outage: a link still down at the bound is an ERROR");
+			check(outage.note_failure(started + error_after + retry_step) == outage_report::silent,
+			      "link outage: the error is said once per outage, not on every later retry");
+			const std::optional<std::chrono::milliseconds> lasted = outage.note_up(started + error_after + retry_step);
+			check(lasted.has_value() && *lasted == error_after + retry_step,
+			      "link outage: coming up ends the outage and reports how long it lasted");
+			check(outage.note_failure(started + error_after + retry_step) == outage_report::warning,
+			      "link outage: a failure after the link came up opens a NEW outage and warns again");
+
 			return check.ok();
 		}
 

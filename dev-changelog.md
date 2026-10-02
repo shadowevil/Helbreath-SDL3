@@ -39,6 +39,7 @@
 - A concealed, arriving or non-hostile nearer candidate no longer hides a valid farther one; a concealed creature is refused at acquisition instead of taken and dropped (HB-0267).
 - The creature rng was never seeded, so every boot rolled the same sequence (4706 of 4709 creatures landed on the same tiles on a second restart); `run()` seeds it from `std::random_device`.
 - A guard saved off its post no longer gets a new post from its saved tile, and wander patches no longer drift across restarts (HB-0268).
+- A refused first world-link connect no longer logs `[ERROR] connect failed (winsock error 0)`: the login server's link reports one warning and retries, so the boot and migration verify scripts pass on a loaded machine; a failed connect reports its real reason from `SO_ERROR` (HB-0281).
 
 **Added**
 - `creature_activity` (`src/server/creature_activity.*`): awake, corpse and summon id lists, a per-map roster and awake-since-last-save set keyed by integer map id, and the save cycle scheduler.
@@ -69,9 +70,10 @@
 - Wire: `attack_event.hit` 2 = `attack_hit_evaded` (with named 0/1 constants) and `spell_hit_result::evaded` = 3; no packet size change (HB-0272).
 - `npc::post_stand` and a timed retry of a held post, `combat.creature_post_retry_seconds` (default 30), with settle and back-on-post debug lines (HB-0274).
 - Self-tests `self_test_leash_reach`, `self_test_acquisition_filters` and `self_test_posted_creature`; a debug line when a creature turns on its attacker.
-- Chase give-up: a creature that makes no progress for `combat.creature_chase_give_up_seconds` (default 10) drops its target as `gave_up`, treated as a leash pull wherever it stands; progress is a chase step, standing nearer, an attempted strike or standing in attack range, and the clock pauses while rooted (HB-0278).
-- After a give-up the creature does not acquire that target again for `combat.creature_give_up_ignore_seconds` (default 30), checked inside the shared prey predicates; a blow from that target is still answered (HB-0278).
 - `world: boot placement` log line, chase give-up counts on the sim report, and self-tests `self_test_chase_give_up` and `self_test_boot_placement`.
+- Chase give-up: a chasing creature the terrain offers no path to its target (`world_runtime::terrain_offers_path`, the last chase search's verdict) gives up after `combat.creature_chase_give_up_seconds` (10) as `gave_up`; the clock resets when a path reappears and pauses while rooted; a creature blocked only by bodies never gives up (HB-0278).
+- The given-up target is not acquired again for `combat.creature_give_up_ignore_seconds` (30); a give-up outside the wander range is a leash pull whose ignore ends on arrival home, one inside it serves the full time; a blow from that target is never ignored (HB-0278).
+- `tcp_socket::connect_failure()`, the `connect_failure_report` policy and `link_outage`: the world link logs one warning per outage, one error after 12 s down, and `world link: up after N s down` (HB-0281).
 
 **Changed**
 - Activation radius is `aoi_radius_tiles` x 150% = 30 tiles (was `aoi_radius_tiles + 4`).

@@ -143,15 +143,17 @@ namespace hb::server
 		// a respawned or booted creature starts clear.
 		bool leash_pulled = false;
 		// The give-up clock (HB-0278): the nearest it has stood to its target in this chase, and when it last
-		// made progress - a step of its chase, standing nearer than that, a strike attempted, or standing in
-		// reach. Memory only; take_target starts it over.
+		// made progress - a step of its chase, standing nearer than that, a strike attempted, standing in
+		// reach, or holding a path the terrain offers. Memory only; take_target starts it over.
 		static constexpr int chase_gap_unmeasured = std::numeric_limits<int>::max();
 		int chase_best_gap = chase_gap_unmeasured;
 		double chase_progress_time = 0.0;
 		double chase_judged_time = 0.0; // the last decision that judged the clock: a rooted stretch is not counted
-		// The target it last gave up on, not acquired again before the time (HB-0278). Memory only.
+		// The target it last gave up on, not acquired again before the time (HB-0278). Given up outside its
+		// wander range, arriving back in it ends the ignore early. Memory only.
 		std::uint32_t ignored_target_id = 0;
 		double ignored_target_until = 0.0;
+		bool ignore_ends_at_home = false;
 		// Where a posted creature stands toward a post another body holds; written by world_runtime::return_to_post
 		// and take_target. Memory only.
 		post_stand post = post_stand::none;
@@ -169,6 +171,9 @@ namespace hb::server
 		std::uint32_t chase_planned_target_id = 0;
 		hb::shared::game::tile_coord chase_planned_target;
 		hb::shared::game::tile_coord chase_planned_from;
+		// Did its last chase search reach the target's tile? Bodies are not terrain, so a crowd never makes this
+		// false (world_runtime::terrain_offers_path). True until a search says otherwise.
+		bool chase_path_reaches = true;
 
 		// Timed states (a freeze, a poison). Server-only, never persisted - a respawned creature comes back
 		// clean, and empty in the common case keeps the status sweep free.

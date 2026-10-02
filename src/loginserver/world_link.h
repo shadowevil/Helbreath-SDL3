@@ -115,6 +115,58 @@ namespace hb::server::login
 		std::vector<std::pair<key_type, value_type>> m_replies;
 	};
 
+	// What one failed dial may say, given the outage it belongs to.
+	enum class outage_report : std::uint8_t
+	{
+		silent,
+		warning,
+		error,
+	};
+
+	// Rations the link's failure lines: a retried failure is a warning, once per outage, and an outage that
+	// has lasted error_after is an error, once (decisions/enter-game-handoff.md). Socket-free for the self-test.
+	class link_outage
+	{
+	public:
+		explicit link_outage(std::chrono::milliseconds error_after)
+			: m_error_after(error_after)
+		{
+		}
+
+		[[nodiscard]] outage_report note_failure(hb::shared::util::unix_millis now)
+		{
+			if (!m_started.has_value())
+			{
+				m_started = now;
+				return outage_report::warning;
+			}
+			if (!m_error_reported && now - *m_started >= m_error_after)
+			{
+				m_error_reported = true;
+				return outage_report::error;
+			}
+			return outage_report::silent;
+		}
+
+		// The link is up: ends the outage and returns how long it lasted; nullopt when there was none.
+		[[nodiscard]] std::optional<std::chrono::milliseconds> note_up(hb::shared::util::unix_millis now)
+		{
+			if (!m_started.has_value())
+			{
+				return std::nullopt;
+			}
+			const std::chrono::milliseconds lasted = now - *m_started;
+			m_started.reset();
+			m_error_reported = false;
+			return lasted;
+		}
+
+	private:
+		std::chrono::milliseconds m_error_after;
+		std::optional<hb::shared::util::unix_millis> m_started;
+		bool m_error_reported = false;
+	};
+
 	// The login server's asynchronous link to the world's internal channel: poll() advances the connect and routes
 	// replies, and each link opens with interserver_hello, agreeing the hb_schema hash (P4).
 	class world_link
@@ -175,6 +227,8 @@ namespace hb::server::login
 		void route_preload_response(const hb::shared::net::message& incoming);
 		void route_presence_response(const hb::shared::net::message& incoming);
 		void drop_link(hb::shared::util::unix_millis now, std::string_view why);
+		// Logs a failed dial or a dropped link at the level its outage has earned.
+		void report_failure(hb::shared::util::unix_millis now, std::string_view why);
 		[[nodiscard]] static std::chrono::milliseconds to_milliseconds(double seconds);
 
 		// Deliberately coarse: the link is only dialled because a client request needs it, so one request's
@@ -184,6 +238,10 @@ namespace hb::server::login
 		static constexpr double hello_answer_timeout_seconds = hb::shared::net::interserver_request_timeout_seconds;
 		// A handshake not complete within a whole request's window is not one the request can wait for.
 		static constexpr double connect_settle_timeout_seconds = hb::shared::net::interserver_request_timeout_seconds;
+		// A link down this long is an ERROR, not a retry: one whole attempt (settle, then the hello's answer) and
+		// the wait before the next have passed without a link.
+		static constexpr double link_down_error_after_seconds =
+			connect_settle_timeout_seconds + hello_answer_timeout_seconds + reconnect_interval_seconds;
 
 		std::string m_host;
 		std::uint16_t m_port = 0;
@@ -195,8 +253,8 @@ namespace hb::server::login
 		bool m_verified = false;
 		// true once any link got a verdict; until then poll() dials on its own.
 		bool m_verdict_seen = false;
-		// the boot dial says "unreachable" once, not every retry while the world server is still starting
-		bool m_boot_dial_logged = false;
+		// open from the first failure until a link is verified; decides what each failure may log
+		link_outage m_outage{to_milliseconds(link_down_error_after_seconds)};
 		// when a connect that has not settled (or a hello not answered) is given up on, and the earliest a new
 		// connect may be started.
 		hb::shared::util::unix_seconds m_connect_deadline{};

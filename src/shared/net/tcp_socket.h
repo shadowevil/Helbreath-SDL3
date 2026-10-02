@@ -25,6 +25,13 @@ namespace hb::shared::net
 		failed,
 	};
 
+	// Who reports a failed connect: the socket cannot know whether its owner retries (HB-0281).
+	enum class connect_failure_report : std::uint8_t
+	{
+		log_error, // the socket logs it at error, for an owner that logs nothing itself
+		caller,    // the socket stays silent; the owner reads connect_failure() and picks the level
+	};
+
 	struct io_result
 	{
 		socket_result result = socket_result::error;
@@ -85,6 +92,10 @@ namespace hb::shared::net
 	{
 	public:
 		tcp_socket() = default;
+		explicit tcp_socket(connect_failure_report report)
+			: m_failure_report(report)
+		{
+		}
 		tcp_socket(tcp_socket&& other) noexcept;
 		tcp_socket& operator=(tcp_socket&& other) noexcept;
 		tcp_socket(const tcp_socket&) = delete;
@@ -106,6 +117,13 @@ namespace hb::shared::net
 		[[nodiscard]] bool is_connecting() const
 		{
 			return m_connecting;
+		}
+
+		// Why the last connect_begin / connect_poll failed, e.g. "connect failed: connection refused (winsock
+		// error 10061)"; empty when it has not. Survives the close a failure does.
+		[[nodiscard]] const std::string& connect_failure() const
+		{
+			return m_connect_failure;
 		}
 
 		[[nodiscard]] bool is_open() const
@@ -132,8 +150,13 @@ namespace hb::shared::net
 		friend class tcp_listener;
 		friend class socket_wait_set;
 
+		// Records why a connect failed and reports it as m_failure_report says.
+		void fail_connect(std::string reason);
+
 		std::uintptr_t m_handle = invalid_socket_handle;
 		bool m_connecting = false;
+		connect_failure_report m_failure_report = connect_failure_report::log_error;
+		std::string m_connect_failure;
 	};
 
 	// Non-blocking accept socket for the server side.

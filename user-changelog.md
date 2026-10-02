@@ -24,7 +24,7 @@
 - A guard whose post is taken waits beside it and steps back onto it once it is free.
 - The minimap scrolls smoothly as you walk instead of jumping a tile at a time.
 - The "Evade", "Immune" and "Resisted" words over a target are drawn in the smaller text.
-- A creature that cannot reach its target gives up after a short while, heads home, and leaves that target alone for a bit.
+- A creature that cannot reach its target because of walls or water gives up after a short while, heads home, and leaves that target alone for a bit; one held back only by other creatures keeps coming.
 - After a server restart, creatures reappear at fresh spots within their own area instead of exactly where they stood.
 
 Summary: Creatures behave more naturally around players, arriving players are safe while their map loads, and the server spends much less effort on creatures nobody is near. (2026-10-01)

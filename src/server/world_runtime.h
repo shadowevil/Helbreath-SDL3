@@ -1786,7 +1786,7 @@ namespace hb::server
 			concealed,   // it is still there, we simply cannot see it any more (Invisibility, #32)
 			leashed,     // the target stands beyond the leash to our summoner (a pet only, since HB-0273)
 			strayed,     // WE have gone beyond it
-			gave_up,     // no progress for the whole give-up window (HB-0278)
+			gave_up,     // the terrain offers no path and nothing changed for the whole give-up window (HB-0278)
 		};
 		[[nodiscard]] static chase_drop_reason resolve_chase_drop(bool target_ok, bool target_concealed,
 		                                                          bool target_leashed, bool we_strayed,
@@ -1796,19 +1796,28 @@ namespace hb::server
 
 		// --- the give-up (HB-0278; user, 2026-10-01) ---
 
-		// A decision's reading of the clock. Progress is standing nearer the target than this chase has stood
-		// before, or within reach of it; a step of the chase (tick_npcs) and an attempted strike
-		// (begin_creature_swing) are the other two kinds. While a status roots the creature the clock is paused:
-		// the stretch since the last decision is not counted.
+		// Does the TERRAIN offer this chase a path to its target? The verdict of its last chase search, which
+		// ignores bodies: it reached the target's tile, or stopped short of it (water, walls, or a way round
+		// too long for the node budget). Kept away by creatures or players alone, the answer is yes.
+		[[nodiscard]] static bool terrain_offers_path(const npc& subject);
+		// Did this path search arrive on its goal, and not on the nearest tile it could reach?
+		[[nodiscard]] static bool path_reaches(const std::vector<hb::shared::game::tile_coord>& path,
+		                                       hb::shared::game::tile_coord goal);
+		// A decision's reading of the clock, which runs only while the terrain offers no path: with one, every
+		// decision is progress and the window starts over. Without one, progress is standing nearer the target
+		// than this chase has stood before, or within reach of it; a step of the chase (tick_npcs) and an
+		// attempted strike (begin_creature_swing) are the other two kinds. While a status roots the creature
+		// the clock is paused: the stretch since the last decision is not counted.
 		static void judge_chase_progress(npc& subject, int gap, bool rooted, double now);
 		// Has this chase gone the whole give-up window with no progress?
 		[[nodiscard]] static bool chase_stalled(const npc& subject, double now, double give_up_seconds);
 		// Is this the target it gave up on, still inside its ignore time? Asked by acquisition only: a blow from
 		// that target is answered as any blow is.
 		[[nodiscard]] static bool target_ignored(const npc& subject, std::uint32_t target_id, double now);
-		// THE one answer to "does this drop start a leash pull". The leash pulls only outside the wander range;
-		// a give-up pulls wherever the creature stands (the user's ruling, built as written); a pet leashed to
-		// its owner heels instead.
+		// Home again after a give-up outside its wander range: the ignore is over before its time.
+		static void end_ignore_at_home(npc& subject);
+		// THE one answer to "does this drop start a leash pull". The leash and a give-up pull only outside the
+		// wander range - inside it there is nowhere to go back to; a pet leashed to its owner heels instead.
 		[[nodiscard]] static bool drop_pulls_leash(chase_drop_reason drop, const npc& subject, bool leashed_to_owner);
 
 		// --- target inheritance (*"should attack what the summoner attacks"*) ---
@@ -2073,10 +2082,11 @@ namespace hb::server
 		// HB-0273, measured: a creature struck from range by a caster who stands still, outside and inside its
 		// spawn leash. Read its `leash reach` lines.
 		[[nodiscard]] static bool self_test_leash_reach(hb::shared::db::database& world, map_service& maps);
-		// HB-0278: a creature that can no longer advance gives its target up after
-		// combat.creature_chase_give_up_seconds, as a leash pull, and does not take that target again for
-		// combat.creature_give_up_ignore_seconds; in reach or rooted it does not give up; a pet leashed to its owner
-		// is not asked. Measured: its `chase give-up` lines.
+		// HB-0278: a creature the terrain offers no path gives its target up after
+		// combat.creature_chase_give_up_seconds and does not take it again for
+		// combat.creature_give_up_ignore_seconds - or, pulled from outside its wander range, until it is home; in
+		// reach, rooted or kept away by bodies alone it does not give up; a pet leashed to its owner is not asked.
+		// Measured: its `chase give-up` lines.
 		[[nodiscard]] static bool self_test_chase_give_up(hb::shared::db::database& world, map_service& maps);
 		// HB-0268: a saved creature is rolled onto a fresh tile of its spawner's area at boot - the whole seeded
 		// world, measured (its `boot placement` line) - with a post, a full area and the stale row's save step.

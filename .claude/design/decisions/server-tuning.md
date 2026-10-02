@@ -93,26 +93,34 @@ is not reloaded live). A sleeping creature is not ticked, so its tries wait unti
 
 User, approving the PM's proposal as written ("This are perfect"): "If a chasing creature has made no progress for
 10 seconds (it has not got closer to its target and has not landed or attempted a hit), it gives up. [...] The 10
-seconds is a config value.", and then "That's fine" to "A completed step toward the target counts as progress, so
-only a stuck creature gives up." THE SECONDS A CHASE MAY GO WITHOUT PROGRESS BEFORE THE CREATURE GIVES UP. Progress
-is a step of the chase, standing nearer the target than at any earlier decision, an attempted strike, or standing
-in reach of the target; the clock is paused while a status roots the creature. So the value is how long a creature
-that CANNOT ADVANCE - walled off, or kept away by a crowd - holds its target: measured, a walled-off slime gives up
-10.4 s after its last step. A give-up is a leash pull wherever the creature stands. `worldserver.json` key
-`combat.creature_chase_give_up_seconds` (a number, fractions allowed); zero or a negative value keeps the seeded 10
-with a warning, since zero would end every chase at its first decision. Read at boot (the combat block is not
-reloaded live). Behaviour and measurements: `decisions/creatures-and-npcs/creature-movement-fixes.md` (HB-0278).
+seconds is a config value.", then "That's fine" to "A completed step toward the target counts as progress, so
+only a stuck creature gives up.", and, narrowing it to terrain the same day: "The far away creatures is fine for the
+30s but up close that means people can't kite groups properly". THE SECONDS A CHASE THE TERRAIN OFFERS NO PATH FOR
+MAY GO WITHOUT PROGRESS BEFORE THE CREATURE GIVES UP. The clock runs only while the chase's last path search stopped
+short of the target (water, walls); a creature kept away by other creatures or players alone never gives up, and a
+path that reappears starts the window over. Without a path, progress is a step of the chase, standing nearer the
+target than at any earlier decision, an attempted strike, or standing in reach of the target; the clock is paused
+while a status roots the creature. So the value is how long a WALLED-OFF creature holds its target: measured, a
+slime gives up 10.4 s after its last step. Outside its wander range the give-up is a leash pull; inside it, it is
+not. `worldserver.json` key `combat.creature_chase_give_up_seconds` (a number, fractions allowed); zero or a
+negative value keeps the seeded 10 with a warning, since zero would end every walled-off chase at its first
+decision. Read at boot (the combat block is not reloaded live). Behaviour and measurements:
+`decisions/creatures-and-npcs/creature-movement-fixes.md` (HB-0278).
 
 ### combat_config::creature_give_up_ignore_seconds = 30 - user, 2026-10-01 (`src/server/combat_config.h`, HB-0278)
 
-User: "Yes" to "Ignore that particular target for a while after giving up (30 s as a config value)". THE SECONDS A
-CREATURE WILL NOT ACQUIRE AGAIN THE TARGET IT GAVE UP ON. Without it a creature that gives up inside its wander range
-took the same unreachable target back at the same decision (measured: 11 takes and 10 give-ups in 120 s). One
-target is remembered, the latest give-up; every other target is acquired as usual, and a blow from the ignored
-target is still answered. Measured with 30: 3 takes and 3 give-ups in 120 s, the longest wait 34.2 s, the creature
-wandering and settled in between. `worldserver.json` key `combat.creature_give_up_ignore_seconds` (a number,
-fractions allowed); zero or a negative value keeps the seeded 30 with a warning, since zero would take the target
-back at once. Read at boot. Behaviour: `decisions/creatures-and-npcs/creature-movement-fixes.md` (HB-0278).
+User: "Yes" to "Ignore that particular target for a while after giving up (30 s as a config value)", and then
+"Arriving home ends the ignore early; a creature that was already home serves the full 30 seconds". THE MOST SECONDS
+A CREATURE WILL NOT ACQUIRE AGAIN THE TARGET IT GAVE UP ON. A creature that gave up INSIDE its wander range serves
+all of it; one that gave up OUTSIDE it serves it only until it is back in its wander range, if that comes sooner
+(measured: home, and the target taken again, 1.2 s after the give-up when home is a step away). Without the value
+a creature that gives up inside its wander range took the same unreachable target back at the same decision
+(measured: 11 takes and 10 give-ups in 120 s). One target is remembered, the latest give-up; every other target is
+acquired as usual, and a blow from the ignored target is still answered. Measured with 30, inside the wander range:
+3 takes and 3 give-ups in 120 s, the longest wait 34.2 s, the creature wandering and settled in between.
+`worldserver.json` key `combat.creature_give_up_ignore_seconds` (a number, fractions allowed); zero or a negative
+value keeps the seeded 30 with a warning, since zero would take the target back at once. Read at boot. Behaviour:
+`decisions/creatures-and-npcs/creature-movement-fixes.md` (HB-0278).
 
 ### world_runtime::unreachable_goal_node_budget = 2000 - measured, 2026-10-01 (`src/server/world_runtime.h`, HB-0266)
 

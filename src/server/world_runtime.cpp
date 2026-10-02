@@ -4230,6 +4230,7 @@ namespace hb::server
 		subject.target_id = 0;
 		subject.leash_pulled = false;
 		subject.ignored_target_id = 0;
+		subject.ignore_ends_at_home = false;
 		subject.evade_logged_ids.clear();
 		subject.state = npc::ai_state::wander;
 		subject.path.clear();
@@ -4638,6 +4639,18 @@ namespace hb::server
 		subject.post = npc::post_stand::none; // it leaves for the target; return_to_post starts over afterwards
 		subject.chase_best_gap = npc::chase_gap_unmeasured; // the give-up clock starts at its first decision
 		subject.chase_progress_time = 0.0;
+		subject.chase_path_reaches = true; // no search has said otherwise yet
+	}
+
+	bool world_runtime::terrain_offers_path(const npc& subject)
+	{
+		return subject.chase_path_reaches;
+	}
+
+	bool world_runtime::path_reaches(const std::vector<hb::shared::game::tile_coord>& path,
+	                                 hb::shared::game::tile_coord goal)
+	{
+		return !path.empty() && path.back() == goal;
 	}
 
 	void world_runtime::judge_chase_progress(npc& subject, int gap, bool rooted, double now)
@@ -4650,8 +4663,9 @@ namespace hb::server
 		subject.chase_judged_time = now;
 		const bool nearer = gap < subject.chase_best_gap;
 		subject.chase_best_gap = std::min(subject.chase_best_gap, gap);
-		// In reach it is waiting on its own swing, which is not being stuck.
-		if (nearer || gap <= subject.attack_radius)
+		// In reach it is waiting on its own swing, and with a path it is waiting on the bodies in its way:
+		// neither is being stuck (user, 2026-10-01).
+		if (nearer || gap <= subject.attack_radius || terrain_offers_path(subject))
 		{
 			subject.chase_progress_time = std::max(subject.chase_progress_time, now);
 		}
@@ -4660,6 +4674,21 @@ namespace hb::server
 	bool world_runtime::target_ignored(const npc& subject, std::uint32_t target_id, double now)
 	{
 		return target_id != 0 && subject.ignored_target_id == target_id && now < subject.ignored_target_until;
+	}
+
+	void world_runtime::end_ignore_at_home(npc& subject)
+	{
+		if (!subject.ignore_ends_at_home || !leash_return_done(subject))
+		{
+			return;
+		}
+		subject.ignore_ends_at_home = false;
+		if (subject.ignored_target_id != 0)
+		{
+			log::debug("npc {} is home at {},{} - no longer passing over target {}", subject.entity.id(),
+			           subject.entity.tile_x(), subject.entity.tile_y(), subject.ignored_target_id);
+		}
+		subject.ignored_target_id = 0;
 	}
 
 	bool world_runtime::chase_stalled(const npc& subject, double now, double give_up_seconds)
@@ -4674,12 +4703,9 @@ namespace hb::server
 		{
 			return false;
 		}
-		if (drop == chase_drop_reason::gave_up)
-		{
-			return true;
-		}
-		const bool by_leash = drop == chase_drop_reason::leashed || drop == chase_drop_reason::strayed;
-		return by_leash && !leash_return_done(subject);
+		const bool sends_home = drop == chase_drop_reason::leashed || drop == chase_drop_reason::strayed ||
+		                        drop == chase_drop_reason::gave_up;
+		return sends_home && !leash_return_done(subject);
 	}
 
 	bool world_runtime::may_acquire(const npc& subject)
@@ -12144,8 +12170,8 @@ namespace hb::server
 		{
 			const bool target_ok = target_valid && target_map_id == subject.map_id;
 			const leash_verdict leashed = judge_leash(chase_anchor, leash, here, {target_x, target_y}, chase.measure);
-			// The give-up (user, 2026-10-01, HB-0278): no nearer and no strike attempted for the whole window.
-			// A pet leashed to its owner is not asked.
+			// The give-up (user, 2026-10-01, HB-0278): the terrain offers no path, and no nearer and no strike
+			// attempted for the whole window. A pet leashed to its owner is not asked.
 			if (target_ok)
 			{
 				judge_chase_progress(subject, game::chebyshev_distance(here.x, here.y, target_x, target_y),
@@ -12159,25 +12185,31 @@ namespace hb::server
 				resolve_chase_drop(target_ok, target_concealed, leashed.target_beyond, leashed.we_strayed, stalled);
 			if (drop != chase_drop_reason::keep)
 			{
-				// A leash pull (user, 2026-10-01): dropped by the leash outside its wander range, or by a give-up,
+				// A leash pull (user, 2026-10-01): dropped by the leash or by a give-up outside its wander range,
 				// it ignores every target until it is back. A pet heels instead.
 				subject.leash_pulled = drop_pulls_leash(drop, subject, leashed_to_owner);
 				const bool gave_up = drop == chase_drop_reason::gave_up;
+				std::string ignore_note;
 				if (gave_up)
 				{
-					// It does not take that one target again for a while (user, 2026-10-01).
+					// It does not take that one target again for a while; pulled, only until it is home (user,
+					// 2026-10-01).
 					++m_report_ai.chase_give_ups;
 					subject.ignored_target_id = subject.target_id;
 					subject.ignored_target_until = now + m_combat.creature_give_up_ignore_seconds;
+					subject.ignore_ends_at_home = subject.leash_pulled;
+					ignore_note = subject.ignore_ends_at_home
+					                  ? std::format(" - not taking that target again until home or {:.0f} s",
+					                                m_combat.creature_give_up_ignore_seconds)
+					                  : std::format(" - not taking that target again for {:.0f} s",
+					                                m_combat.creature_give_up_ignore_seconds);
 				}
 				// The evidence line for every drop: most of them show nothing on screen to explain it.
 				log::debug("npc {} dropped target {}: {} (at {},{} anchor {},{} leash {}){}{}", subject.entity.id(),
 				           subject.target_id, chase_drop_reason_name(drop), here.x, here.y, chase_anchor.x,
 				           chase_anchor.y, leash,
 				           subject.leash_pulled ? " - ignoring targets until back in its wander range" : "",
-				           gave_up ? std::format(" - not taking that target again for {:.0f} s",
-				                                 m_combat.creature_give_up_ignore_seconds)
-				                   : std::string{});
+				           ignore_note);
 				subject.target_id = 0;
 				// A pet heels; anything else wanders on from where it stands and may acquire again below.
 				subject.state = leashed_to_owner ? npc::ai_state::follow : npc::ai_state::wander;
@@ -12187,6 +12219,9 @@ namespace hb::server
 				target_valid = false;
 			}
 		}
+
+		// Home, wherever that happens: the target it gave up on from outside is fair game again.
+		end_ignore_at_home(subject);
 
 		// The leash pull ends where it is back in its wander range (or at heel again).
 		if (subject.leash_pulled && (leashed_to_owner || leash_return_done(subject)))
@@ -12249,6 +12284,7 @@ namespace hb::server
 				// Not every decision: the path in hand is walked until the target moves, it runs out or a step
 				// is blocked (HB-0266). The drop checks and the acquisition above still ran.
 				subject.path = timed_find_path(subject.map_id, map, here, {target_x, target_y});
+				subject.chase_path_reaches = path_reaches(subject.path, {target_x, target_y});
 				subject.path_index = 0;
 				subject.chase_planned = true;
 				subject.chase_planned_target_id = subject.target_id;

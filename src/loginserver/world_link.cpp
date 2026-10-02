@@ -37,13 +37,14 @@ namespace hb::server::login
 			return false; // still inside the backoff window; the caller's own deadline decides when to give up
 		}
 
-		hb::shared::net::tcp_socket socket;
+		// this link retries, so it reports its own connect failures (report_failure) instead of the socket
+		hb::shared::net::tcp_socket socket(hb::shared::net::connect_failure_report::caller);
 		// Non-blocking from the first byte (the blocking connect this replaces cost ~2s/request, dev-changelog.md).
 		// Name resolution inside connect_begin is still synchronous, hence the numeric world_address default.
 		if (!socket.connect_begin(m_host, m_port))
 		{
 			m_retry_at = unix_time::deadline_after(now, to_milliseconds(reconnect_interval_seconds));
-			log::warning("world link: could not start a connect to {}:{}", m_host, m_port);
+			report_failure(now, socket.connect_failure());
 			return false;
 		}
 		m_connection.emplace(std::move(socket));
@@ -72,11 +73,26 @@ namespace hb::server::login
 		{
 			m_generation = 1; // wrapped: 0 stays reserved as "never sent on any link"
 		}
-		if (m_verdict_seen || !m_boot_dial_logged)
+		report_failure(now, why);
+	}
+
+	void world_link::report_failure(unix_time::unix_millis now, std::string_view why)
+	{
+		switch (m_outage.note_failure(now))
 		{
-			log::warning("world link: {} ({}:{})", why, m_host, m_port);
+		case outage_report::warning:
+			log::warning("world link: {} ({}:{}); further failures stay quiet until the link is up or has been "
+			             "down {:.0f} s",
+			             why, m_host, m_port, link_down_error_after_seconds);
+			break;
+		case outage_report::error:
+			log::error("world link: still down {:.0f} s after it first failed - {} ({}:{})",
+			           link_down_error_after_seconds, why, m_host, m_port);
+			break;
+		case outage_report::silent:
+		default:
+			break;
 		}
-		m_boot_dial_logged = !m_verdict_seen;
 	}
 
 	void world_link::poll(unix_time::unix_millis now)
@@ -103,11 +119,24 @@ namespace hb::server::login
 				return;
 			}
 		}
+		if (m_verified)
+		{
+			if (const auto down = m_outage.note_up(now); down.has_value())
+			{
+				log::info("world link: up after {:.1f} s down",
+				          static_cast<double>(down->count()) / hb::shared::units::milliseconds_per_second);
+			}
+		}
 		if (!alive)
 		{
-			// a link that never settled did not drop, it was refused - and against a world server that is not
-			// running that is the ONLY thing this ever reports, so the two must not read the same
-			drop_link(now, m_settled ? "link lost" : "the connect was refused - the world server is not reachable");
+			// a link that never settled did not drop, its connect failed - the socket says why
+			const std::string failure = m_connection->connect_failure();
+			if (m_settled || failure.empty())
+			{
+				drop_link(now, m_settled ? "link lost" : "the link closed before it settled");
+				return;
+			}
+			drop_link(now, failure + " - the world server is not reachable");
 			return;
 		}
 
