@@ -1,11 +1,14 @@
 #include "combat_config.h"
 
 #include "shared/util/log.h"
+#include "shared/util/self_test.h"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <span>
 
 namespace hb::server
 {
@@ -83,7 +86,93 @@ namespace hb::server
 			return weights;
 		}
 
+		// Appends `path` + key for each key of `parent[name]` (of `parent` itself when `name` is empty) that
+		// `known` does not list. A missing or non-object child adds nothing: the parser keeps its defaults.
+		void collect_unknown_keys(const nlohmann::json& parent, std::string_view name, std::string_view path,
+		                          std::span<const std::string_view> known, std::vector<std::string>& unknown)
+		{
+			const nlohmann::json* scope = &parent;
+			if (!name.empty())
+			{
+				const auto child = parent.find(name);
+				if (child == parent.end())
+				{
+					return;
+				}
+				scope = &*child;
+			}
+			if (!scope->is_object())
+			{
+				return;
+			}
+			for (auto it = scope->begin(); it != scope->end(); ++it)
+			{
+				if (std::find(known.begin(), known.end(), it.key()) == known.end())
+				{
+					unknown.push_back(std::string{path} + it.key());
+				}
+			}
+		}
+
 	} // namespace
+
+	std::vector<std::string> unknown_combat_keys(const nlohmann::json& combat)
+	{
+		// THE KEYS parse_combat_config READS, one list per object. The pool formulas and the regen amount /
+		// interval maps are not here: they are stat-term maps, and read_terms already warns on those.
+		static constexpr std::array<std::string_view, 21> combat_keys = {
+			"hand",      "attack_swing_ms", "dash_flat_bonus", "critical_flat_bonus",  "corpse_linger_seconds",
+			"max_hp",    "max_mp",          "max_sp",          "hunger_max",           "stamina",
+			"regen",     "stat_caps",       "pvp",             "criminal",             "spells",
+			"defense",   "str_damage_bonus_max",               "creature_min_sight_range_tiles",
+			"creature_post_retry_seconds",        "creature_chase_give_up_seconds",
+			"creature_give_up_ignore_seconds"};
+		static constexpr std::array<std::string_view, 2> hand_keys = {"base_damage", "crit_attack_range"};
+		static constexpr std::array<std::string_view, 2> base_damage_keys = {"min", "max"};
+		static constexpr std::array<std::string_view, 4> stamina_keys = {"run_cost_per_tile", "hunger_percent_per_stamina",
+		                                                                 "regen_hunger_percent", "regen_pause_seconds"};
+		static constexpr std::array<std::string_view, 3> regen_keys = {"hp", "mp", "sp"};
+		static constexpr std::array<std::string_view, 8> regen_pool_keys = {
+			"interval_min_ms",  "interval_max_ms",  "amount_min", "amount_max",
+			"amount_bonus_max", "interval_cut_max", "amount",     "interval"};
+		static constexpr std::array<std::string_view, 2> stat_caps_keys = {"per_stat", "total"};
+		static constexpr std::array<std::string_view, 2> pvp_keys = {"traveler_immunity", "civilian_immunity"};
+		static constexpr std::array<std::string_view, 3> criminal_keys = {"mutual_combat_window_seconds", "brand_per_kill",
+		                                                                  "decay_on_death"};
+		static constexpr std::array<std::string_view, 9> spells_keys = {
+			"summon_max_per_caster",        "summon_default_lifetime_ms", "summon_placement_radius_tiles",
+			"summon_follow_distance_tiles", "summon_leash_tiles",         "summon_retarget_delay_ms",
+			"summon_defends_summoner",      "resurrect_hp_fraction",      "resurrect_offer_ms"};
+		static constexpr std::array<std::string_view, 2> defense_keys = {"k", "cap"};
+
+		std::vector<std::string> unknown;
+		if (!combat.is_object())
+		{
+			return unknown;
+		}
+		collect_unknown_keys(combat, "", "", combat_keys, unknown);
+		collect_unknown_keys(combat, "hand", "hand.", hand_keys, unknown);
+		if (combat.contains("hand") && combat["hand"].is_object())
+		{
+			collect_unknown_keys(combat["hand"], "base_damage", "hand.base_damage.", base_damage_keys, unknown);
+		}
+		collect_unknown_keys(combat, "stamina", "stamina.", stamina_keys, unknown);
+		collect_unknown_keys(combat, "regen", "regen.", regen_keys, unknown);
+		if (combat.contains("regen") && combat["regen"].is_object())
+		{
+			for (const std::string_view pool : regen_keys)
+			{
+				collect_unknown_keys(combat["regen"], pool, "regen." + std::string{pool} + ".", regen_pool_keys,
+				                     unknown);
+			}
+		}
+		collect_unknown_keys(combat, "stat_caps", "stat_caps.", stat_caps_keys, unknown);
+		collect_unknown_keys(combat, "pvp", "pvp.", pvp_keys, unknown);
+		collect_unknown_keys(combat, "criminal", "criminal.", criminal_keys, unknown);
+		collect_unknown_keys(combat, "spells", "spells.", spells_keys, unknown);
+		collect_unknown_keys(combat, "defense", "defense.", defense_keys, unknown);
+		return unknown;
+	}
 
 	std::optional<int> stat_term_value(std::string_view term, const stat_block& stats)
 	{
@@ -150,6 +239,13 @@ namespace hb::server
 		{
 			return config;
 		}
+		// A key nothing reads is a setting that silently does nothing (three were found by hand before this).
+		for (const std::string& key : unknown_combat_keys(combat))
+		{
+			hb::log::warning("combat config: unknown key 'combat.{}' - nothing reads it, check the spelling and "
+			                 "nesting",
+			                 key);
+		}
 
 		// hand-combat block: bare-hand base damage + the (hand-only) critical reach. Weapon stats are separate
 		// once items land. Tolerant of a missing block (keeps the defaults).
@@ -167,6 +263,51 @@ namespace hb::server
 		config.dash_flat_bonus = combat.value("dash_flat_bonus", config.dash_flat_bonus);
 		config.critical_flat_bonus = combat.value("critical_flat_bonus", config.critical_flat_bonus);
 		config.corpse_linger_seconds = combat.value("corpse_linger_seconds", config.corpse_linger_seconds);
+		const int min_sight = combat.value("creature_min_sight_range_tiles", config.creature_min_sight_range_tiles);
+		if (min_sight < 0)
+		{
+			// 0 is legal and means "no floor: every creature sees as far as its template says".
+			hb::log::warning("combat config: negative combat.creature_min_sight_range_tiles ({}) - keeping {}",
+			                 min_sight, config.creature_min_sight_range_tiles);
+		}
+		else
+		{
+			config.creature_min_sight_range_tiles = min_sight;
+		}
+		const double post_retry = combat.value("creature_post_retry_seconds", config.creature_post_retry_seconds);
+		if (post_retry <= 0.0)
+		{
+			// 0 would be a path search on every beat: the thing the wait exists to prevent.
+			hb::log::warning("combat config: combat.creature_post_retry_seconds must be positive ({}) - keeping {}",
+			                 post_retry, config.creature_post_retry_seconds);
+		}
+		else
+		{
+			config.creature_post_retry_seconds = post_retry;
+		}
+		const double give_up = combat.value("creature_chase_give_up_seconds", config.creature_chase_give_up_seconds);
+		if (give_up <= 0.0)
+		{
+			// 0 would end every chase at its first decision.
+			hb::log::warning("combat config: combat.creature_chase_give_up_seconds must be positive ({}) - keeping {}",
+			                 give_up, config.creature_chase_give_up_seconds);
+		}
+		else
+		{
+			config.creature_chase_give_up_seconds = give_up;
+		}
+		const double give_up_ignore =
+			combat.value("creature_give_up_ignore_seconds", config.creature_give_up_ignore_seconds);
+		if (give_up_ignore <= 0.0)
+		{
+			// 0 would take the given-up target back at the same decision.
+			hb::log::warning("combat config: combat.creature_give_up_ignore_seconds must be positive ({}) - keeping {}",
+			                 give_up_ignore, config.creature_give_up_ignore_seconds);
+		}
+		else
+		{
+			config.creature_give_up_ignore_seconds = give_up_ignore;
+		}
 		if (combat.contains("max_hp"))
 			config.max_hp = read_formula(combat["max_hp"], config.max_hp);
 		if (combat.contains("max_mp"))
@@ -397,5 +538,107 @@ namespace hb::server
 		}
 		return config;
 	}
+
+#ifdef DEF_CLAUDE_TESTING
+	bool self_test_combat_config(const nlohmann::json& default_combat)
+	{
+		hb::shared::util::self_test_checks check;
+
+		// ROUND TRIP: the block a fresh worldserver.json is written with parses to exactly what the parser seeds,
+		// compared part by part first so a failure names the part (the hunger default once differed).
+		const combat_config seeded = parse_combat_config(nlohmann::json::object());
+		const combat_config parsed = parse_combat_config(default_combat);
+		check(default_combat.is_object() && !default_combat.empty(),
+		      "combat config: the default block is a filled object");
+		check(parsed.max_hp == seeded.max_hp && parsed.max_mp == seeded.max_mp && parsed.max_sp == seeded.max_sp,
+		      "combat config round trip: the three pool formulas");
+		check(parsed.regen_hp == seeded.regen_hp, "combat config round trip: hp regen");
+		check(parsed.regen_mp == seeded.regen_mp, "combat config round trip: mp regen");
+		check(parsed.regen_sp == seeded.regen_sp, "combat config round trip: sp regen");
+		check(parsed.pvp == seeded.pvp && parsed.criminal == seeded.criminal,
+		      "combat config round trip: the pvp gates and the criminal brand");
+		check(parsed.spells == seeded.spells, "combat config round trip: the spell dials");
+		check(parsed == seeded, "combat config round trip: every field of the default block equals the seeded default");
+
+		// THE SIGHT FLOOR (HB-0265): seeded at 4, 0 switches it off, and a negative value keeps the seeded one.
+		constexpr int seeded_sight_floor = 4;
+		constexpr int authored_sight_floor = 6;
+		const auto sight_floor_of = [](int authored)
+		{
+			return parse_combat_config(nlohmann::json{{"creature_min_sight_range_tiles", authored}})
+				.creature_min_sight_range_tiles;
+		};
+		check(seeded.creature_min_sight_range_tiles == seeded_sight_floor &&
+		          default_combat.contains("creature_min_sight_range_tiles") &&
+		          sight_floor_of(authored_sight_floor) == authored_sight_floor && sight_floor_of(0) == 0 &&
+		          sight_floor_of(-1) == seeded_sight_floor,
+		      "combat config: the creature sight floor is seeded at 4, written in the default block, takes 0 and "
+		      "refuses a negative");
+
+		// THE POST RETRY (HB-0274): seeded at 30 s, and only a positive value replaces it.
+		constexpr double seeded_post_retry_seconds = 30.0;
+		constexpr double authored_post_retry_seconds = 12.5;
+		const auto post_retry_of = [](double authored)
+		{
+			return parse_combat_config(nlohmann::json{{"creature_post_retry_seconds", authored}})
+				.creature_post_retry_seconds;
+		};
+		check(seeded.creature_post_retry_seconds == seeded_post_retry_seconds &&
+		          default_combat.contains("creature_post_retry_seconds") &&
+		          post_retry_of(authored_post_retry_seconds) == authored_post_retry_seconds &&
+		          post_retry_of(0.0) == seeded_post_retry_seconds && post_retry_of(-1.0) == seeded_post_retry_seconds,
+		      "combat config: the posted creature's retry is seeded at 30 s, written in the default block, and "
+		      "refuses zero and a negative");
+
+		// THE CHASE GIVE-UP (HB-0278): seeded at 10 s, and only a positive value replaces it.
+		constexpr double seeded_give_up_seconds = 10.0;
+		constexpr double authored_give_up_seconds = 22.5;
+		const auto give_up_of = [](double authored)
+		{
+			return parse_combat_config(nlohmann::json{{"creature_chase_give_up_seconds", authored}})
+				.creature_chase_give_up_seconds;
+		};
+		check(seeded.creature_chase_give_up_seconds == seeded_give_up_seconds &&
+		          default_combat.contains("creature_chase_give_up_seconds") &&
+		          give_up_of(authored_give_up_seconds) == authored_give_up_seconds &&
+		          give_up_of(0.0) == seeded_give_up_seconds && give_up_of(-1.0) == seeded_give_up_seconds,
+		      "combat config: the chase give-up is seeded at 10 s, written in the default block, and refuses zero "
+		      "and a negative");
+		constexpr double seeded_ignore_seconds = 30.0;
+		constexpr double authored_ignore_seconds = 45.5;
+		const auto ignore_of = [](double authored)
+		{
+			return parse_combat_config(nlohmann::json{{"creature_give_up_ignore_seconds", authored}})
+				.creature_give_up_ignore_seconds;
+		};
+		check(seeded.creature_give_up_ignore_seconds == seeded_ignore_seconds &&
+		          default_combat.contains("creature_give_up_ignore_seconds") &&
+		          ignore_of(authored_ignore_seconds) == authored_ignore_seconds &&
+		          ignore_of(0.0) == seeded_ignore_seconds && ignore_of(-1.0) == seeded_ignore_seconds,
+		      "combat config: the given-up target's ignore time is seeded at 30 s, written in the default block, and "
+		      "refuses zero and a negative");
+
+		// UNKNOWN KEYS: the default block has none, and a stray key is named with its full path at any depth.
+		check(unknown_combat_keys(default_combat).empty(), "combat config: the default block has no unknown key");
+		const nlohmann::json stray = {{"hand_damage", 5},
+		                              {"hand", {{"base_damage", {{"min", 1}, {"maximum", 5}}}}},
+		                              {"regen", {{"mp", {{"interval_ms", 1000}}}, {"rage", nlohmann::json::object()}}},
+		                              {"max_hp", {{"vit", 3.0}}}};
+		const std::vector<std::string> named = unknown_combat_keys(stray);
+		const auto names = [&named](std::string_view key)
+		{
+			return std::find(named.begin(), named.end(), key) != named.end();
+		};
+		constexpr std::size_t stray_key_count = 4;
+		check(named.size() == stray_key_count && names("hand_damage") && names("hand.base_damage.maximum") &&
+		          names("regen.mp.interval_ms") && names("regen.rage"),
+		      "combat config: each stray key is named by its path, and a stat-term map is left to its own check");
+		check(unknown_combat_keys(nlohmann::json::array()).empty(),
+		      "combat config: a non-object block names nothing");
+		// an unknown key changes nothing else: the stray block still parses its one real value
+		check(parse_combat_config(stray).max_hp.terms.size() == 1, "combat config: unknown keys do not stop the parse");
+		return check.ok();
+	}
+#endif
 
 } // namespace hb::server

@@ -1,0 +1,21 @@
+{
+  "id": "HB-0280",
+  "summary": "A chaser walled in by bodies runs a path search per blocked step - every tick for the fastest creatures",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "dev-07-creature-activity",
+  "tags": [],
+  "author": "server",
+  "created": "2026-10-02T01:30:56Z",
+  "updated": "2026-10-02T01:30:56Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0278",
+      "HB-0266"
+    ]
+  },
+  "body": "From the HB-0278 refinement, server report 2026-10-01 (measured, `self_test_chase_give_up` scene 7, its `chase give-up walled in` lines). A chasing creature whose next step is held by another body throws its plan away, re-decides and rests one `step_pause` (`tick_npcs`, the \"Blocked\" branch); the re-decision searches again, the path search ignores bodies, so the new path starts with the same blocked step. A creature ringed by standing bodies therefore runs ONE PATH SEARCH PER BLOCKED STEP, i.e. one per max(step_pause, tick):\n\n- a slime (2.1 s a tile, 1.78 s rest): 35 searches in 60 s, 0.58 a second;\n- the fastest seeded cadence (move_delay 400 ms, 0.08 s rest - 2 creatures; 10 more at 500 ms): 601 searches in 60 s at the self-test's 0.1 s tick, 10.02 a second, one every tick.\n\nNot new: `chase_replan_due` and the blocked branch are byte-identical to 407975c^ (before HB-0278); under 407975c the give-up ended it after 10 s, and since the refinement (a creature blocked only by bodies never gives up) it lasts as long as the wall does, as it did before HB-0278. Each such search is short (target a few tiles off on open ground; middleland bench averages 8 nodes a search), so no cost problem was measured - the bench is unchanged at 3954 searches / 30 s for 377 creatures. Options if it ever shows: rest a blocked chaser at least one decision interval (0.5 s) before the re-plan, or keep the plan and retry the same step. No rule built - a pacing change moves creatures differently, which is the user's call.\n"
+}

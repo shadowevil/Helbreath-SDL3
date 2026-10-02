@@ -45,6 +45,8 @@ namespace hb::shared::game
 	{
 		bool traveler_immunity = true; // a traveler neither attacks nor is attacked by a player (creatures still may)
 		bool civilian_immunity = true; // a civilian and an ENEMY-FACTION player cannot damage each other, unless criminal
+
+		[[nodiscard]] bool operator==(const pvp_rules&) const = default;
 	};
 
 	// Computes viewer -> target relationship; pure. RULE 0: a CRIMINAL viewer reads everything as an enemy, as the

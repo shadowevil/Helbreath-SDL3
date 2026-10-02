@@ -7,7 +7,8 @@ active spawns from world.db; `world_runtime::spawn_npcs` resumes `spawned_creatu
 then tops each spawn up to its limit, rolling hp/mp/defense with `hb::shared::util::rng` (an
 `mt19937_64` wrapper - not PCG/xoshiro; quality is ample and it is in the stdlib) and persisting each
 on spawn. The `npc` struct (still named so) carries the instance combat state; a dedicated
-`creature_instance` type is deferred until combat needs it. Wire: `entity_appeared` gained
+`creature_instance` type is deferred until combat needs it. (Since HB-0268 a resumed creature is rolled onto a
+fresh tile of its spawner's area: below.) Wire: `entity_appeared` gained
 `entity_kind` (`player`/`creature`) + `display_id`; the client store is polymorphic
 (`unordered_map<id, {unique_ptr<entity>, is_creature}>`, built via `make_entity`, drawn by
 `creature_renderer`). Movement: `tick_npcs` wanders/chases with the shared A*; a step GLIDES one tile
@@ -29,7 +30,8 @@ data is the source of truth). `entity_stopped` now fires at each glide-end (and 
 remote leaves its walk animation during the rest. One rng (`m_roll`) for all creature randomness (stats,
 spawn tiles, wander goals, stay rolls). An adversarial review (3 lenses) caught + fixed a real bug: a
 creature whose home anchor is unreachable was trapped in `returning` forever (never re-wandered/re-aggroed)
-- now an empty return path settles it back to wandering. Also: `step_pause` is floored at one server tick
+- now an empty return path settles it back to wandering. (The `returning` state itself was removed 2026-10-01,
+HB-0265: there is no walk home - `creature-movement-fixes.md`.) Also: `step_pause` is floored at one server tick
 (a rest shorter than the tick can't be represented - sim-time validity, not tuning); a creature going
 dormant mid-glide settles its pose to rest. **Debug aid:** a `DEF_CLAUDE_TESTING`-only
 `creature_spawn_region` stream (sent per map on enter/warp, debug servers only) lets the client tint each
@@ -71,6 +73,52 @@ occupied tile walks adjacent via the partial path).
   per-zone caps). Eager all-maps spawn + full persistence; the per-tick dormancy cull keeps the sim cheap
   (only creatures near a player are stepped). Lazy per-map spawning (spawn a map only when a player is on it)
   is the documented optimization if the boot/persist cost or the O(creatures x players) dormancy scan bites.
+- **Superseded 2026-09-30 (HB-0248, HB-0249; user design):** the per-tick dormancy scan is gone. A creature
+  wakes when a player comes within 1.5x the view range (30 tiles), or when it is struck, afflicted or hunted;
+  it stays awake until it is settled (no target, not moving, no timed status) and 60 s have passed with no
+  player in range, then is saved once and sleeps. The tick walks the awake list only (`creature_activity`).
+  Creature saves cycle the maps over 300 s, one map per step, skipping maps with nothing awake since their
+  last step; the sleep save and the map step share one gate, so an unchanged creature is written once.
+  Respawn timers and corpse reaping run on their own clock. Summons are always awake and follow their owner
+  across maps. Measured idle sim tick: Debug 5.3 ms -> 0.05 ms, Release 0.65 ms -> 0.006 ms.
+
+**A boot spawns every saved creature again (user, 2026-10-01, HB-0268).** User: "On server restarts the spawn point
+should be randomly generated again when placing each creature, basically a fake 'spawn' unless that is not
+possible", and, on creatures standing somewhere else after a restart: "This is actually beneficial because it gives
+the world a lively feel". The boot resume used to put a creature back on its saved tile AND make that tile its
+spawn point, so a wander patch drifted with every restart and a guard saved mid-chase got a new post.
+- **The placement.** For each `spawned_creatures` row `world_runtime::pick_boot_tile` asks `pick_spawn_tile` - the
+  roll a new spawn uses, with its rules: 12 random tiles of the spawner's rectangle, passable and held by no other
+  body (the tile index, so no two creatures share a tile), then the spawner's anchor, then the rings around it out
+  to 4 tiles. `resume_creature` puts the creature there and that tile is its spawn point. Guid, spawner, template,
+  rolled max HP / max MP / defense and the saved HP / MP are kept. The saved x,y place nothing.
+- **Facing.** A spawner with a pinned facing applies it, as a fresh spawn does; any other creature keeps its saved
+  facing (a fresh spawn's is random anyway).
+- **A zero-size spawner is its anchor**, so a creature posted there lands on its post however far off it was
+  saved; if another body holds the anchor it lands on the nearest ring tile. (No seeded spawner is zero-size: all
+  255 have a rectangle, so a guard's post is rolled inside it at every boot, as at a fresh spawn.)
+- **No free tile.** Where the roll finds nothing a fresh spawn is simply not made. A saved creature exists, so it
+  keeps its SAVED tile when that is passable and free (`boot_tile_source::saved`); when that is held too it is left
+  out of this boot with a warning, its row kept for the next one (`left_out`). Measured on the seeded world: 1 to 3
+  creatures per boot keep their saved tile (spawner 98 on `dglv3`, a 210x210 rectangle of mostly wall whose anchor
+  128,128 has no walkable tile within 4), none left out.
+- **A creature whose spawner or template is gone or inactive** is skipped and its row kept, as before; a creature
+  whose map is not loaded keeps its saved tile, as before. Summons have no row and are not involved.
+- **The row.** `npc::saved` still says what the row holds, so a re-placed creature is stale by the tile it moved,
+  and `creature_activity::list_for_save` puts it on its map's next save step though it is asleep. Nothing is
+  written at boot: the 300 s save cycle writes the rows map by map. Measured (Debug, throwaway pair, 4709 rows):
+  4678 rows queued over the first cycle in 39 map steps, the largest unit 659 rows, the worst step 10.27 ms on the
+  tick, each unit landed 7 to 41 ms after it was queued. A shutdown inside that first cycle writes what is left as
+  one unit: 4392 rows, 78.5 ms on the tick, landed in 174 ms. No schema change.
+- **The creature rng is seeded at boot.** `world_runtime::m_roll` was never seeded, so every boot rolled the same
+  sequence: with the placement alone a second restart put 4706 of 4709 creatures on the tiles the first had rolled
+  (21 rows stale, then 1). `run` now seeds it from `std::random_device` before the population is built, which also
+  ends every boot rolling the same stats, wander goals and damage in the same order. A self-test rig never calls
+  `run`, so the tests keep their fixed sequences.
+- **Boot time** (Debug, from "game port listening" to the population line, 4709 rows): 102 and 96 ms before, 125,
+  113 and 117 ms after; the tile rolls are 14 to 17 ms of that. The self-test places the whole seeded world from
+  rows saved on their spawners' anchors in about 85 ms, 10 ms of it the rolls (its `boot placement` line).
+- Pinned by `self_test_boot_placement`.
 
 ## spawn and resume rationale (server batch G3b, 2026-09-28)
 

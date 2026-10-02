@@ -289,7 +289,9 @@ namespace hb::shared::db
 		{
 			m_native = schemata::mysql(options_for(m_config));
 			// A reopened connection is a new native one, so its cache starts empty and is turned on again.
-			m_native->set_statement_cache({.max_statements = cached_statements_max, .max_idle = cached_statement_idle});
+			m_native->set_statement_cache({.max_statements = cached_statements_max,
+			                               .max_idle = cached_statement_idle,
+			                               .max_partial_bulk_statements = kept_row_count_statements});
 		}
 		catch (const schemata::error& failure)
 		{

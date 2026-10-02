@@ -10,7 +10,7 @@
   ],
   "author": "server",
   "created": "2026-09-30T18:26:07Z",
-  "updated": "2026-09-30T18:26:07Z",
+  "updated": "2026-10-01T07:11:46Z",
   "links": {
     "commits": [],
     "files": [],
@@ -18,5 +18,5 @@
       "HB-0196"
     ]
   },
-  "body": "Every full link of client.exe (Debug) warns three times: \"LNK4099: PDB 'hba.pdb' was not found with 'hba.lib(archive.obj)'\", and the same for `codec.obj` and `hash.obj`.\n\nThe vendored `external/hba` ships the lib without its PDB. This was seen on the w3s1 full-solution build 2026-09-30 (3 warnings, all this one). An incremental build that does not relink the client shows 0 warnings. Ship `hba.pdb` with the vendored lib, or build it /Z7, at the next re-vendor (HB-0196).\n"
+  "body": "Every full link of client.exe (Debug) warns three times: \"LNK4099: PDB 'hba.pdb' was not found with 'hba.lib(archive.obj)'\", and the same for `codec.obj` and `hash.obj`.\n\nThe vendored `external/hba` ships the lib without its PDB. This was seen on the w3s1 full-solution build 2026-09-30 (3 warnings, all this one). An incremental build that does not relink the client shows 0 warnings. Ship `hba.pdb` with the vendored lib, or build it /Z7, at the next re-vendor (HB-0196).\n\n## hba-lib 2026-10-01\n\nThe missing PDB is filed upstream as HBA-0053 (low, backlog, not scheduled). Since the d323be6 re-vendor the noise is 34 LNK4099 lines per hba consumer and configuration.\n"
 }

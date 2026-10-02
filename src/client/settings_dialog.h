@@ -145,7 +145,6 @@ namespace hb::client
 		static constexpr int tab_side_inset = 8;      // dialog.cpp tab_left_inset, mirrored on the right
 		static constexpr int panel_height = 340;
 
-		static constexpr int mute_checkbox_label_gap = 8; // matches the toggle's own label gap
 		static constexpr int master_rows = 1;             // the Sound page's master row, above the channels
 		// the volume sliders run 0..100% in 5% steps (the percent mapping lives in sound_settings.h)
 		static constexpr float volume_slider_min = 0.0f;

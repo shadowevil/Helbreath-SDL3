@@ -197,7 +197,7 @@ namespace hb::server
 		if (outcome.duration_ms <= 0)
 		{
 			return "place_field without a duration_ms - the field's LIFETIME lives on this row, never on "
-			       "spells.duration_ms (retired by world.db 0093)";
+			       "spells.duration_ms (retired by legacy world 0093)";
 		}
 		if (outcome.tick_ms <= 0)
 		{
@@ -261,51 +261,15 @@ namespace hb::server
 		m_by_name.clear();
 		m_statuses.clear();
 		m_outcome_sets.clear();
+		m_aspects.clear();
+		m_report = load_report{};
 
-		// Status catalog first so outcome references resolve. SELECT * tolerates unmigrated columns, so presence is
-		// checked and named in a boot warning (bug 0018: an absent column reads 0).
-		bool status_columns_checked = false;
-		const hb::shared::db::row_set status_rows = world.select_rows("status_effects", {}, {});
+		// Status catalog first so outcome references resolve. Every column read below is declared by the
+		// model (schema/models/world_model.cpp), and a boot that cannot build it never reaches here.
+		const hb::shared::db::row_set status_rows = m_report.read(world, "status_effects", {}, {});
 		const named_columns status_columns(status_rows);
 		for (const hb::shared::db::row_set::row_view record : status_rows)
 		{
-			if (!status_columns_checked)
-			{
-				status_columns_checked = true;
-				// Absent from this list on purpose: `protection` (own table)
-				// and `cast_success_modifier_pct` (no consumer since 0106).
-				for (const std::string_view column :
-				     {"defense_bonus", "display_id", "speed_modifier_factor", "breaks_on_damage",
-				      "jumbles_chat", "hides_from_enemies", "inverts_movement", "disguises_factions",
-				      "masks_identity", "breaks_on_cast", "breaks_on_attack"})
-				{
-					if (!status_columns.has(column))
-					{
-						log::warning("spells: world.db status_effects has no '{}' column - every status reads "
-						             "it as its default and whatever it drives is inert until the migration "
-						             "that adds it is applied (defense_bonus / display_id / "
-						             "speed_modifier_factor: spells.md 4.39; breaks_on_damage: world.db 0096, "
-						             "spells.md 4.50 item 15; jumbles_chat / hides_from_enemies / "
-						             "inverts_movement: world.db 0101, spells.md 4.50 "
-						             "items 22, 20, 27; disguises_factions: world.db 0103, spells.md 4.50 "
-						             "items 25-26; masks_identity: world.db 0106 - without it Illusion is "
-						             "only a faction lie and never redraws anyone; breaks_on_cast / "
-						             "breaks_on_attack: world.db 0104 - without them an INDEFINITE status can "
-						             "never be ended by its own carrier)",
-						             column);
-					}
-				}
-				// persists_through_death (legacy world 0116; 4.79) is an error,
-				// not a warning: a server newer than its data must not run.
-				if (!status_columns.has("persists_through_death"))
-				{
-					log::error("spells: hb_world status_effects has no 'persists_through_death' "
-					           "column - this server needs hb_world {} (.claude/design/plans/spells.md 4.79). Running "
-					           "DEGRADED: every status is treated as not persisting, so a death clears every status - "
-					           "the ruling's own default, and what every row seeded before {} says anyway",
-					           persists_through_death_world_schema, persists_through_death_world_schema);
-				}
-			}
 			status_effect_definition status;
 			status.id = static_cast<int>(status_columns.integer(record, "id"));
 			status.internal_name = status_columns.text(record, "internal_name");
@@ -316,7 +280,7 @@ namespace hb::server
 			const std::int64_t authored_reapply_policy = status_columns.integer(record, "reapply_policy");
 			if (!game::is_known_reapply_policy(authored_reapply_policy))
 			{
-				log::error("spells: status '{}' (id {}) authors reapply_policy {}, which names no policy (0 refuse, "
+				m_report.severe("spells: status '{}' (id {}) authors reapply_policy {}, which names no policy (0 refuse, "
 				           "1 refresh, 2 overwrite, 3 stack, 4 strongest) - the status is DISABLED, and every outcome "
 				           "naming it is dropped",
 				           status.internal_name, status.id, authored_reapply_policy);
@@ -329,34 +293,27 @@ namespace hb::server
 			status.blocks_attack = status_columns.integer(record, "blocks_attack") != 0;
 			status.blocks_cast = status_columns.integer(record, "blocks_cast") != 0;
 			status.blocks_pickup = status_columns.integer(record, "blocks_pickup") != 0;
-			// legacy world 0096, read on the damage path rather than any action gate. Absent = 0 = unbreakable, the
-			// safe direction - a pre-0096 hold keeps running to its stated expiry.
+			// legacy world 0096, read on the damage path rather than any action gate. 0 = unbreakable: the hold
+			// runs to its stated expiry.
 			status.breaks_on_damage = status_columns.integer(record, "breaks_on_damage") != 0;
-			// legacy world 0104, read at the two action sites rather than in status_gates. Absent = 0 = "acting ends
-			// nothing", the pre-migration behaviour.
+			// legacy world 0104, read at the two action sites rather than in status_gates. 0 = "acting ends
+			// nothing".
 			status.breaks_on_cast = status_columns.integer(record, "breaks_on_cast") != 0;
 			status.breaks_on_attack = status_columns.integer(record, "breaks_on_attack") != 0;
-			// legacy world 0116 (plans/spells.md 4.79). Absent = 0 = does not persist, the ruling itself; the
-			// first-row check above already logged that as an error.
+			// legacy world 0116 (plans/spells.md 4.79): 0 = does not persist, the ruling's default.
 			status.persists_through_death = status_columns.integer(record, "persists_through_death") != 0;
-			// legacy world 0101 system-spell columns (4.50): defaults are the pre-migration behaviour;
+			// legacy world 0101 system-spell columns (4.50), each 0 by default;
 			// cast_success_modifier_pct is deliberately not read (no author since 0106).
 			status.jumbles_chat = status_columns.integer(record, "jumbles_chat") != 0;
 			status.hides_from_enemies = status_columns.integer(record, "hides_from_enemies") != 0;
 			status.inverts_movement = status_columns.integer(record, "inverts_movement") != 0;
-			// A factor's safe value is 1.0 but an absent column reads 0.0,
-			// so presence is tested and a missing column repairs to normal.
-			const auto factor_or_normal = [&record, &status_columns](std::string_view column, double normal) -> double
-			{
-				return status_columns.has(column) ? status_columns.real(record, column) : normal;
-			};
 			const double authored_speed =
-				factor_or_normal("speed_modifier_factor", game::speed_modifier_factor_normal);
+				status_columns.real(record, "speed_modifier_factor");
 			status.speed_modifier_factor = std::max(authored_speed, game::speed_modifier_factor_floor);
 			if (authored_speed < game::speed_modifier_factor_floor)
 			{
 				// A pre-CHECK database can hold a 0 or negative factor, which divides by zero in status_gates.
-				log::warning("spells: status '{}' (id {}) authors speed_modifier_factor {} - clamped to {}. A "
+				m_report.fault("spells: status '{}' (id {}) authors speed_modifier_factor {} - clamped to {}. A "
 				             "factor at or below zero is an infinite action time, not immobility; use "
 				             "blocks_move / blocks_attack for that (.claude/design/plans/spells.md 4.39)",
 				             status.internal_name, status.id, authored_speed, status.speed_modifier_factor);
@@ -375,7 +332,7 @@ namespace hb::server
 		// yields no rows, so every status keeps "no protection".
 		std::size_t dropped_modifiers = 0;
 		const hb::shared::db::row_set modifier_rows =
-			world.select_rows("status_effect_damage_modifiers", {}, {});
+			m_report.read(world, "status_effect_damage_modifiers", {}, {});
 		const named_columns modifier_columns(modifier_rows);
 		for (const hb::shared::db::row_set::row_view record : modifier_rows)
 		{
@@ -401,8 +358,8 @@ namespace hb::server
 			// is inert, so this only fires on a hand-edited database.
 			if (game::is_retired_damage_type(modifier.aspect))
 			{
-				log::warning("spells: status '{}' (id {}) authors a damage modifier on retired damage type {} - no hit "
-				             "carries a retired type since world.db 0112, so this row reduces and scales nothing "
+				m_report.fault("spells: status '{}' (id {}) authors a damage modifier on retired damage type {} - no hit "
+				             "carries a retired type since legacy world 0112, so this row reduces and scales nothing "
 				             "(.claude/design/plans/spells.md 4.73b)",
 				             owner->second.internal_name, owner->second.id, aspect);
 			}
@@ -413,7 +370,7 @@ namespace hb::server
 			                                     game::magic_protection_pct_immune);
 			if (authored_protection != modifier.protection_pct)
 			{
-				log::warning("spells: status '{}' (id {}) authors protection_pct {} on damage type {} - clamped "
+				m_report.fault("spells: status '{}' (id {}) authors protection_pct {} on damage type {} - clamped "
 				             "to {}. Only PROTECTION is implemented ({}..{}); above {} would amplify the hit "
 				             "instead of blunting it (.claude/design/plans/spells.md 4.39)",
 				             owner->second.internal_name, owner->second.id, authored_protection, aspect,
@@ -422,13 +379,11 @@ namespace hb::server
 			}
 			// Read by world_runtime's status_damage_output_scale; 0 is legal ("deals nothing"), only negative
 			// is an authoring error.
-			const double authored_factor = modifier_columns.has("damage_modifier_factor")
-				                               ? modifier_columns.real(record, "damage_modifier_factor")
-				                               : game::damage_modifier_factor_normal;
+			const double authored_factor = modifier_columns.real(record, "damage_modifier_factor");
 			modifier.damage_modifier_factor = std::max(authored_factor, game::damage_modifier_factor_floor);
 			if (authored_factor < game::damage_modifier_factor_floor)
 			{
-				log::warning("spells: status '{}' (id {}) authors damage_modifier_factor {} on damage type {} - "
+				m_report.fault("spells: status '{}' (id {}) authors damage_modifier_factor {} on damage type {} - "
 				             "clamped to {}. A negative factor would heal what it hits",
 				             owner->second.internal_name, owner->second.id, authored_factor, aspect,
 				             modifier.damage_modifier_factor);
@@ -437,7 +392,7 @@ namespace hb::server
 		}
 		if (dropped_modifiers > 0)
 		{
-			log::warning("spells: dropped {} status damage modifier row(s) - an unknown status_effect_id or a "
+			m_report.fault("spells: dropped {} status damage modifier row(s) - an unknown status_effect_id or a "
 			             "damage_type of none. Neither can resolve to anything at hit time",
 			             dropped_modifiers);
 		}
@@ -446,57 +401,10 @@ namespace hb::server
 		// the apply order is deterministic; ordinal is not unique.
 		std::map<int, std::vector<spell_outcome_def>> outcomes_by_set;
 		std::size_t dropped_outcomes = 0;
-		bool outcome_columns_checked = false;
-		const hb::shared::db::row_set outcome_rows = world.select_rows("spell_outcomes", {}, {});
+		const hb::shared::db::row_set outcome_rows = m_report.read(world, "spell_outcomes", {}, {});
 		const named_columns outcome_columns(outcome_rows);
 		for (const hb::shared::db::row_set::row_view record : outcome_rows)
 		{
-			// Column presence is checked, not value (SELECT * yields absent
-			// columns as 0), once on the first row, each named apart.
-			if (!outcome_columns_checked)
-			{
-				outcome_columns_checked = true;
-				if (!outcome_columns.has("emits_beats"))
-				{
-					log::warning("spells: world.db spell_outcomes has no 'emits_beats' column - every outcome "
-					             "draws one beat PER TILE (the visible default), so a splash authored to be "
-					             "unseen still draws and an area spell authored to draw once still draws once "
-					             "per tile, until world.db migration 0063 is applied "
-					             "(.claude/design/plans/spells.md 4.42)");
-				}
-				if (!outcome_columns.has("strike_count") ||
-				    !outcome_columns.has("scatter_radius"))
-				{
-					log::warning("spells: world.db spell_outcomes has no 'strike_count' / 'scatter_radius' "
-					             "columns - every outcome resolves as ONE strike at its aim with no scatter "
-					             "(exactly the pre-multi-strike behaviour), so a spell authored as a volley "
-					             "lands as a single point until world.db migration 0072 is applied "
-					             "(.claude/design/plans/spells.md 4.48)");
-				}
-				if (!outcome_columns.has("strike_step_ms"))
-				{
-					log::warning("spells: world.db spell_outcomes has no 'strike_step_ms' column - every "
-					             "volley keeps the DERIVED stagger, so its strikes are spread only by their "
-					             "own distance from the caster and a tight scatter lands them within one "
-					             "beat of each other, until world.db migration 0073 is applied "
-					             "(.claude/design/plans/spells.md 4.48)");
-				}
-				if (!outcome_columns.has("splash_damage_pct"))
-				{
-					log::warning("spells: world.db spell_outcomes has no 'splash_damage_pct' column - every "
-					             "tile of a damage outcome pays the FULL roll, with no direct-versus-splash "
-					             "falloff at all (exactly the pre-splash behaviour), until world.db migration "
-					             "0084 is applied");
-				}
-				if (!outcome_columns.has("field_shape"))
-				{
-					log::warning("spells: world.db spell_outcomes has no 'field_shape' / 'field_width' / "
-					             "'field_height' / 'field_group' / 'field_outcome_set_id' columns - NO SPELL "
-					             "CAN PLACE A PERSISTENT GROUND FIELD, and every place_field row is dropped as "
-					             "shapeless, until world.db migration 0093 is applied "
-					             "(.claude/design/plans/ground_fields.md)");
-				}
-			}
 			spell_outcome_def outcome;
 			outcome.id = static_cast<int>(outcome_columns.integer(record, "id"));
 			outcome.ordinal = static_cast<int>(outcome_columns.integer(record, "ordinal"));
@@ -520,16 +428,13 @@ namespace hb::server
 			outcome.creature_id = static_cast<int>(outcome_columns.integer(record, "creature_id"));           // NULL reads as 0
 			outcome.quantity = std::max(1, static_cast<int>(outcome_columns.integer(record, "quantity")));
 			outcome.grants_experience = outcome_columns.integer(record, "grants_experience") != 0;
-			// Absent reads as per-tile drawing (0063/0069; 4.42); an unknown
-			// mode is repaired to per_tile so no outcome goes invisible.
-			const bool has_beat_mode = outcome_columns.has("emits_beats");
-			const int authored_beat_mode = has_beat_mode ? static_cast<int>(outcome_columns.integer(record, "emits_beats"))
-			                                             : static_cast<int>(beat_draw_mode::per_tile);
+			// An unknown mode (0063/0069; 4.42) is repaired to per_tile so no outcome goes invisible.
+			const int authored_beat_mode = static_cast<int>(outcome_columns.integer(record, "emits_beats"));
 			outcome.beat_mode = is_known_beat_mode(authored_beat_mode) ? static_cast<beat_draw_mode>(authored_beat_mode)
 			                                                           : beat_draw_mode::per_tile;
 			if (static_cast<int>(outcome.beat_mode) != authored_beat_mode)
 			{
-				log::warning("spells: outcome {} authors emits_beats {} which is not a known beat mode "
+				m_report.fault("spells: outcome {} authors emits_beats {} which is not a known beat mode "
 				             "({} = none, {} = per tile, {} = one beat at the aim, {} = direct tiles only) - "
 				             "drawn per tile (.claude/design/plans/spells.md 4.42)",
 				             outcome.id, authored_beat_mode, static_cast<int>(beat_draw_mode::none),
@@ -540,13 +445,11 @@ namespace hb::server
 
 			// Multi-strike (0072; 4.48): strike_count floors at 1 and
 			// is capped, since the schema CHECK is only a lower bound.
-			const bool has_strike_count = outcome_columns.has("strike_count");
-			const int authored_strike_count =
-				has_strike_count ? static_cast<int>(outcome_columns.integer(record, "strike_count")) : strike_count_single;
+			const int authored_strike_count = static_cast<int>(outcome_columns.integer(record, "strike_count"));
 			outcome.strike_count = std::clamp(authored_strike_count, strike_count_single, max_strike_count);
 			if (authored_strike_count != outcome.strike_count)
 			{
-				log::warning("spells: outcome {} authors strike_count {} - clamped to {}. Each strike is one "
+				m_report.fault("spells: outcome {} authors strike_count {} - clamped to {}. Each strike is one "
 				             "beat and one spell_cast_resolved carries at most {} of them, so a larger count "
 				             "cannot be drawn however it resolves (.claude/design/plans/spells.md 4.48)",
 				             outcome.id, authored_strike_count, outcome.strike_count, max_strike_count);
@@ -555,12 +458,12 @@ namespace hb::server
 			// off-map strikes are bounds-checked, so it cannot run away.
 			outcome.scatter_radius =
 				std::max(scatter_radius_none, static_cast<int>(outcome_columns.integer(record, "scatter_radius")));
-			// Absent reads as 0. Clamped to the wire's ceiling like beat_step_ms; the resolver also clamps the SUM.
+			// Clamped to the wire's ceiling like beat_step_ms; the resolver also clamps the SUM.
 			const int authored_strike_step_ms = static_cast<int>(outcome_columns.integer(record, "strike_step_ms"));
 			outcome.strike_step_ms = std::clamp(authored_strike_step_ms, strike_step_none_ms, max_beat_offset_ms);
 			if (authored_strike_step_ms != outcome.strike_step_ms)
 			{
-				log::warning("spells: outcome {} authors strike_step_ms {} - clamped to {}. A beat offset "
+				m_report.fault("spells: outcome {} authors strike_step_ms {} - clamped to {}. A beat offset "
 				             "rides the wire as a u16, so a single strike's step cannot exceed the whole "
 				             "field (.claude/design/plans/spells.md 4.48)",
 				             outcome.id, authored_strike_step_ms, outcome.strike_step_ms);
@@ -570,7 +473,7 @@ namespace hb::server
 			if (is_multi_strike(outcome) &&
 			    outcome.target == static_cast<int>(game::outcome_target::line_caster_to_target))
 			{
-				log::warning("spells: outcome {} authors strike_count {} / scatter_radius {} on a "
+				m_report.fault("spells: outcome {} authors strike_count {} / scatter_radius {} on a "
 				             "line_caster_to_target - multi-strike scatters around ONE anchor point and a "
 				             "corridor has none, so the pair is ignored and the row keeps its corridor "
 				             "(.claude/design/plans/spells.md 4.48)",
@@ -589,7 +492,7 @@ namespace hb::server
 				outcome.radius = std::clamp(authored_line_splash, line_splash_none, max_line_splash_radius);
 				if (authored_line_splash != outcome.radius)
 				{
-					log::warning("spells: outcome {} authors radius {} on a line_caster_to_target - clamped "
+					m_report.fault("spells: outcome {} authors radius {} on a line_caster_to_target - clamped "
 					             "to {}. A corridor pays a splash square at every step, so one square larger "
 					             "than the whole beat schedule is a footprint no cast could draw "
 					             "(.claude/design/plans/spells.md 4.50)",
@@ -597,17 +500,13 @@ namespace hb::server
 				}
 			}
 
-			// Presence-tested (0084) because 0 is a legal authored value;
-			// the fallback is 100 and the result is clamped to 0..100.
-			const bool has_splash_damage_pct = outcome_columns.has("splash_damage_pct");
-			const int authored_splash_damage_pct =
-				has_splash_damage_pct ? static_cast<int>(outcome_columns.integer(record, "splash_damage_pct"))
-				                      : splash_damage_pct_fallback;
+			// 0 is a legal authored value (0084); the result is clamped to 0..100.
+			const int authored_splash_damage_pct = static_cast<int>(outcome_columns.integer(record, "splash_damage_pct"));
 			outcome.splash_damage_pct =
 				std::clamp(authored_splash_damage_pct, splash_damage_pct_none, splash_damage_pct_full);
 			if (authored_splash_damage_pct != outcome.splash_damage_pct)
 			{
-				log::warning("spells: outcome {} authors splash_damage_pct {} - clamped to {}. A splash pays a "
+				m_report.fault("spells: outcome {} authors splash_damage_pct {} - clamped to {}. A splash pays a "
 				             "percentage of the impact tile's own roll, so the range is {}..{} and nothing "
 				             "outside it describes a falloff",
 				             outcome.id, authored_splash_damage_pct, outcome.splash_damage_pct,
@@ -633,7 +532,7 @@ namespace hb::server
 				                               : outcome.field_width * outcome.field_height;
 				if (authored_cells > max_field_cells)
 				{
-					log::warning("spells: outcome {} authors a {} field of {} cell(s) - placement stops at {}, "
+					m_report.fault("spells: outcome {} authors a {} field of {} cell(s) - placement stops at {}, "
 					             "so the field will be TRUNCATED to the first {} tiles it reaches and will not "
 					             "be the shape this row describes. Every cell is its own wire message "
 					             "(.claude/design/plans/ground_fields.md 9)",
@@ -648,14 +547,14 @@ namespace hb::server
 			const std::string_view fault = unknown_placement_shape ? unknown_field_shape_fault : outcome_fault(outcome);
 			if (!fault.empty())
 			{
-				log::warning("spells: outcome {} (set {}, ordinal {}) dropped - {}", outcome.id,
+				m_report.fault("spells: outcome {} (set {}, ordinal {}) dropped - {}", outcome.id,
 				             outcome_columns.integer(record, "set_id"), outcome.ordinal, fault);
 				++dropped_outcomes;
 				continue;
 			}
 			if (outcome.status_effect_id != 0 && m_statuses.find(outcome.status_effect_id) == m_statuses.end())
 			{
-				log::warning("spells: outcome {} names status_effect {} which is not in the catalog - dropped",
+				m_report.fault("spells: outcome {} names status_effect {} which is not in the catalog - dropped",
 				             outcome.id, outcome.status_effect_id);
 				++dropped_outcomes;
 				continue;
@@ -677,7 +576,7 @@ namespace hb::server
 					const auto payload = outcomes_by_set.find(outcome.field_outcome_set_id);
 					if (payload == outcomes_by_set.end() || payload->second.empty())
 					{
-						log::warning("spells: outcome {} (set {}) dropped - place_field names field outcome set "
+						m_report.fault("spells: outcome {} (set {}) dropped - place_field names field outcome set "
 						             "{} which has no surviving rows, so the field would burn for its whole "
 						             "life and do nothing to anyone standing in it",
 						             outcome.id, set_id, outcome.field_outcome_set_id);
@@ -689,7 +588,7 @@ namespace hb::server
 						const std::string_view payload_fault = field_payload_fault(row);
 						if (!payload_fault.empty())
 						{
-							log::warning("spells: outcome {} (set {}) dropped - its field payload set {} holds "
+							m_report.fault("spells: outcome {} (set {}) dropped - its field payload set {} holds "
 							             "outcome {} (kind {}, target {}) which is not usable as a field "
 							             "payload: {}",
 							             outcome.id, set_id, outcome.field_outcome_set_id, row.id, row.kind,
@@ -729,40 +628,17 @@ namespace hb::server
 			{
 				if (weight <= 0)
 				{
-					log::warning("spells: outcome set {} roll_group {} has no positive roll_weight - none of its "
+					m_report.fault("spells: outcome set {} roll_group {} has no positive roll_weight - none of its "
 					             "outcomes can ever be picked",
 					             set_id, group);
 				}
 			}
 		}
 
-		bool spell_columns_checked = false;
-		const hb::shared::db::row_set spell_rows = world.select_rows("spells", {}, {});
+		const hb::shared::db::row_set spell_rows = m_report.read(world, "spells", {}, {});
 		const named_columns spell_columns(spell_rows);
 		for (const hb::shared::db::row_set::row_view record : spell_rows)
 		{
-			// Presence, not value - same reason as the status/outcome checks above: 0 is a legal beat_step_ms
-			// authoring choice, so the reader alone cannot tell "not migrated" from "authored flat".
-			if (!spell_columns_checked)
-			{
-				spell_columns_checked = true;
-				if (!spell_columns.has("beat_step_ms"))
-				{
-					log::warning("spells: world.db spells has no 'beat_step_ms' column - every spell keeps the "
-					             "OLD {} ms/tile ramp, so bolts stay slow and Blizzard's picture stays compressed "
-					             "until world.db migration 0066 is applied (.claude/design/plans/spells.md 4.45)",
-					             spell_beat_step_fallback_ms);
-				}
-				// Absent reads as uncapped, same as every row authors today - said at boot anyway so a spell
-				// meant to cap its drops running uncapped is not a silent, unexplainable damage figure.
-				if (!spell_columns.has("max_hits_per_target_per_strike"))
-				{
-					log::warning("spells: world.db spells has no 'max_hits_per_target_per_strike' column - one "
-					             "strike may hit one target as many times as its own footprint covers them, "
-					             "bounded only by the two cast-wide caps, until world.db migration 0073 is "
-					             "applied");
-				}
-			}
 			spell_definition spell;
 			spell.id = static_cast<int>(spell_columns.integer(record, "id"));
 			spell.spell_name = spell_columns.text(record, "spell_name");
@@ -778,7 +654,7 @@ namespace hb::server
 			spell.required_int = static_cast<int>(spell_columns.integer(record, "required_int"));
 			spell.required_level = static_cast<int>(spell_columns.integer(record, "required_level"));
 			// First requirement that is neither INT nor level (legacy world 0096; plans/spells.md 4.50 item 8).
-			// Absent reads as 0 = no requirement, exactly what all shipped rows mean, so no boot warning fires.
+			// 0 = no requirement, exactly what all shipped rows mean.
 			spell.required_spirit = static_cast<int>(spell_columns.integer(record, "required_spirit"));
 			spell.mana_cost = static_cast<int>(spell_columns.integer(record, "mana_cost"));
 			spell.circle = static_cast<int>(spell_columns.integer(record, "circle"));
@@ -788,15 +664,12 @@ namespace hb::server
 			spell.cast_ms = static_cast<int>(spell_columns.integer(record, "cast_ms"));
 			spell.cooldown_ms = static_cast<int>(spell_columns.integer(record, "cooldown_ms"));
 			// spells.duration_ms is not read (retired by 0093). Beat ramp
-			// (0066): absent falls back to the 1999 cadence; clamped.
-			const bool has_beat_step = spell_columns.has("beat_step_ms");
-			const int authored_beat_step_ms = has_beat_step
-				                                  ? static_cast<int>(spell_columns.integer(record, "beat_step_ms"))
-				                                  : spell_beat_step_fallback_ms;
+			// (0066): clamped to the wire's ceiling.
+			const int authored_beat_step_ms = static_cast<int>(spell_columns.integer(record, "beat_step_ms"));
 			spell.beat_step_ms = std::clamp(authored_beat_step_ms, 0, max_beat_offset_ms);
 			if (authored_beat_step_ms != spell.beat_step_ms)
 			{
-				log::warning("spells: '{}' (id {}) authors beat_step_ms {} - clamped to {}. The ramp rides the "
+				m_report.fault("spells: '{}' (id {}) authors beat_step_ms {} - clamped to {}. The ramp rides the "
 				             "wire as spell_beat.offset_ms, a u16, so a step outside 0..{} cannot describe even "
 				             "a one-tile schedule (.claude/design/plans/spells.md 4.45)",
 				             spell.spell_name, spell.id, authored_beat_step_ms, spell.beat_step_ms,
@@ -825,13 +698,12 @@ namespace hb::server
 			spell.can_target_friendly = spell_columns.integer(record, "can_target_friendly") != 0;
 			spell.can_target_enemy = spell_columns.integer(record, "can_target_enemy") != 0;
 			spell.requires_wand = spell_columns.integer(record, "requires_wand") != 0;
-			// legacy world 0081: an absent column reads 0 (REFUSED), the
-			// column's default and the safe direction for an older database.
+			// legacy world 0081: 0 (REFUSED) is the column's default and the safe direction.
 			spell.castable_in_no_damage_zone = spell_columns.integer(record, "castable_in_no_damage_zone") != 0;
 
 			if (spell.spell_name.empty())
 			{
-				log::warning("spells: id {} has no internal name - skipped", spell.id);
+				m_report.fault("spells: id {} has no internal name - skipped", spell.id);
 				continue;
 			}
 			const auto set = outcomes_by_set.find(spell.outcome_set_id);
@@ -841,7 +713,7 @@ namespace hb::server
 			}
 			else if (spell.outcome_set_id != 0)
 			{
-				log::warning("spells: '{}' names outcome set {} which has no surviving rows - it will cast nothing",
+				m_report.fault("spells: '{}' names outcome set {} which has no surviving rows - it will cast nothing",
 				             spell.spell_name, spell.outcome_set_id);
 			}
 			// Kept rather than dropped - a legitimate seeded state (cast gate refuses it, book greys it), and
@@ -864,7 +736,7 @@ namespace hb::server
 					}
 					if (damaging)
 					{
-						log::warning("spells: '{}' (id {}) is flagged castable_in_no_damage_zone yet outcome {} "
+						m_report.fault("spells: '{}' (id {}) is flagged castable_in_no_damage_zone yet outcome {} "
 						             "({}) deals damage - it will be castable inside a safe zone. Left AS "
 						             "AUTHORED: the flag is the ruling, not the outcome set (spells.md 4.57)",
 						             spell.spell_name, spell.id, outcome.id,
@@ -880,7 +752,7 @@ namespace hb::server
 		// Damage-type model and every spell's hit set (0112; 4.73b), read after the spells. Trusted only if `aspects`
 		// holds the hidden `elemental` group (gated on data, not a schema number).
 		std::size_t dropped_aspects = 0;
-		const hb::shared::db::row_set aspects_rows = world.select_rows("aspects", {}, {});
+		const hb::shared::db::row_set aspects_rows = m_report.read(world, "aspects", {}, {});
 		const named_columns aspects_columns(aspects_rows);
 		for (const hb::shared::db::row_set::row_view record : aspects_rows)
 		{
@@ -898,7 +770,7 @@ namespace hb::server
 		}
 		if (dropped_aspects > 0)
 		{
-			log::warning("spells: dropped {} aspect row(s) with an id at or below 'none' - a code of 0 names no "
+			m_report.fault("spells: dropped {} aspect row(s) with an id at or below 'none' - a code of 0 names no "
 			             "damage type a hit could carry",
 			             dropped_aspects);
 		}
@@ -917,7 +789,7 @@ namespace hb::server
 			{
 				spell.aspects = game::magic_pass_aspects();
 			}
-			log::error("spells: hb_world holds no `elemental` damage group - this server's "
+			m_report.severe("spells: hb_world holds no `elemental` damage group - this server's "
 			           "damage model needs hb_world {} (.claude/design/plans/spells.md 4.73b). Running DEGRADED: every "
 			           "spell carries {{magic, elemental}} and shows its legacy spells.element, so Magic "
 			           "Protection still reduces every spell and Berserk still doubles every swing, but no "
@@ -946,14 +818,14 @@ namespace hb::server
 				}
 				if (dangling)
 				{
-					log::warning("spells: damage type '{}' (id {}) names a parent chain reaching id {}, which is "
+					m_report.fault("spells: damage type '{}' (id {}) names a parent chain reaching id {}, which is "
 					             "not in the forest - the ancestors past it are lost, so a modifier row on one of "
 					             "them will not catch this type. The database's foreign key should have refused this",
 					             node.internal_name, id, current);
 				}
 				else if (depth >= game::max_aspect_parent_depth)
 				{
-					log::warning("spells: damage type '{}' (id {}) has a parent chain deeper than {} - either the "
+					m_report.fault("spells: damage type '{}' (id {}) has a parent chain deeper than {} - either the "
 					             "forest grew past what this loader walks, or aspects.parent_id holds a CYCLE. The "
 					             "walk is bounded so this cannot hang the boot, but the ancestors past the bound "
 					             "are not carried (.claude/design/plans/spells.md 4.73b)",
@@ -963,12 +835,12 @@ namespace hb::server
 
 			// melee_pass_aspects()/magic_pass_aspects() are code, so the
 			// seeded forest is checked to still match their assumed shape.
-			const auto expect_parent = [&parent_of](game::damage_type type, game::damage_type parent)
+			const auto expect_parent = [this, &parent_of](game::damage_type type, game::damage_type parent)
 			{
 				const std::optional<int> found = parent_of(static_cast<int>(type));
 				if (!found.has_value() || *found != static_cast<int>(parent))
 				{
-					log::error("spells: world.db `aspects` does not place damage type {} under {} (it reads {}) - "
+					m_report.severe("spells: hb_world `aspects` does not place damage type {} under {} (it reads {}) - "
 					           "the damage model (.claude/design/plans/spells.md 4.73b) requires that parent, and the "
 					           "server's fixed hit sets for a swing and a status tick assume it",
 					           static_cast<int>(type), static_cast<int>(parent),
@@ -988,7 +860,7 @@ namespace hb::server
 			// is what gets stored.
 			std::unordered_map<int, std::vector<int>> declared_by_spell;
 			std::size_t dropped_spell_aspects = 0;
-			const hb::shared::db::row_set spell_aspects_rows = world.select_rows("spell_aspects", {}, {});
+			const hb::shared::db::row_set spell_aspects_rows = m_report.read(world, "spell_aspects", {}, {});
 			const named_columns spell_aspects_columns(spell_aspects_rows);
 			for (const hb::shared::db::row_set::row_view record : spell_aspects_rows)
 			{
@@ -1004,7 +876,7 @@ namespace hb::server
 			}
 			if (dropped_spell_aspects > 0)
 			{
-				log::warning("spells: dropped {} spell_aspects row(s) - an unknown spell_id, or a damage type the "
+				m_report.fault("spells: dropped {} spell_aspects row(s) - an unknown spell_id, or a damage type the "
 				             "forest does not hold. Neither can resolve to anything at hit time",
 				             dropped_spell_aspects);
 			}
@@ -1025,7 +897,7 @@ namespace hb::server
 						const game::aspect_set declared_closure = aspect_closure(m_aspects, {aspect_id});
 						if (!game::is_elemental_pass(declared_closure))
 						{
-							log::warning("spells: '{}' (id {}) declares damage type {}, which is not an element - "
+							m_report.fault("spells: '{}' (id {}) declares damage type {}, which is not an element - "
 							             "a spell carries an element and never Physical (.claude/design/plans/spells.md "
 							             "4.73b), so the declaration is IGNORED",
 							             spell.spell_name, spell.id, aspect_id);
@@ -1034,7 +906,7 @@ namespace hb::server
 						// Cannot happen on any seeded row - said out loud since it would silently narrow a protection.
 						if (!carried.add_all(declared_closure))
 						{
-							log::warning("spells: '{}' (id {}) declares damage type {} but its hit set is full at "
+							m_report.fault("spells: '{}' (id {}) declares damage type {} but its hit set is full at "
 							             "{} - part of that closure is NOT carried, and a modifier row keyed on it "
 							             "will not catch this spell (hb::shared::game::max_pass_aspects)",
 							             spell.spell_name, spell.id, aspect_id, game::max_pass_aspects);
@@ -1063,7 +935,7 @@ namespace hb::server
 				}
 				if (named_elements > 1)
 				{
-					log::warning("spells: '{}' (id {}) carries {} non-Magic elements but can display only one - it "
+					m_report.fault("spells: '{}' (id {}) carries {} non-Magic elements but can display only one - it "
 					             "shows code {}, the lowest, and the wards still judge every element it carries",
 					             spell.spell_name, spell.id, named_elements, static_cast<int>(shown));
 				}
@@ -1076,7 +948,7 @@ namespace hb::server
 			}
 			if (defaulted_to_magic > 0)
 			{
-				log::warning("spells: {} spell(s) declare no element in world.db spell_aspects and are Magic by "
+				m_report.fault("spells: {} spell(s) declare no element in hb_world spell_aspects and are Magic by "
 				             "default - every spell 0112 seeds declares one, so each is an authoring gap",
 				             defaulted_to_magic);
 			}
@@ -1103,7 +975,7 @@ namespace hb::server
 		// are '<identifier>.<entity>.<field>' and internal names carry no dots, so the key splits at first+last.
 		namespace loc = game::localization;
 		std::size_t strings = 0;
-		const hb::shared::db::row_set localization_rows = world.select_rows("localization", {}, {});
+		const hb::shared::db::row_set localization_rows = m_report.read(world, "localization", {}, {});
 		const named_columns localization_columns(localization_rows);
 		for (const hb::shared::db::row_set::row_view record : localization_rows)
 		{
@@ -1556,7 +1428,7 @@ namespace hb::server
 		// but the fallback is code and is what keeps every ward working on one.
 		if (!spells.damage_model_seeded())
 		{
-			log::info("self-test skip: world.db holds no `elemental` damage group (needs schema {}) - asserting the "
+			log::info("self-test skip: hb_world holds no `elemental` damage group (needs schema {}) - asserting the "
 			          "degraded fallback, not the seeded model",
 			          game::damage_model_world_schema);
 			bool every_spell_magic = true;
@@ -1588,7 +1460,7 @@ namespace hb::server
 			const auto node = spells.m_aspects.find(static_cast<int>(entry.type));
 			const bool matches = node != spells.m_aspects.end() && node->second.internal_name == entry.name &&
 			                     node->second.parent_id == static_cast<int>(entry.parent);
-			check(matches, std::format("damage model seed: code {} is `{}` under code {} (damage.h == world.db 0112)",
+			check(matches, std::format("damage model seed: code {} is `{}` under code {} (damage.h == legacy world 0112)",
 			                           static_cast<int>(entry.type), entry.name, static_cast<int>(entry.parent))
 			                   .c_str());
 		}

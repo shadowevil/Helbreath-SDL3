@@ -1,5 +1,7 @@
 #pragma once
 
+#include "service_util.h"
+
 #include "shared/db/database.h"
 
 #include <cstdint>
@@ -33,7 +35,12 @@ namespace hb::server
 		int gold_max = 0;
 		int sight_range = 6;
 		int attack_range = 1; // tiles within which it can hit a target (1 = melee/adjacent, more = reach/ranged)
-		int chase_distance = 12;
+		// chase_distance is the leash in tiles: how far it follows from the point of contact, the tile it stood on
+		// as it took its target (user, 2026-10-01, HB-0272). -1 is no leash: once aggroed it follows anywhere on
+		// its map (HB-0271). Anything below -1 is a data fault (creature_service::load).
+		static constexpr int chase_unlimited = -1;
+		static constexpr int default_chase_distance = 12; // the column's default, and what a faulty value falls back to
+		int chase_distance = default_chase_distance;
 		int wander_distance = 5;
 		bool is_aggressive = false;
 		int faction = 1;            // 1 neutral, 2 enemy, 3 Aresden, 4 Elvine (town guards)
@@ -90,10 +97,14 @@ namespace hb::server
 
 		[[nodiscard]] std::size_t template_count() const { return m_templates.size(); }
 
+		// What the last load dropped or repaired, and whether a read failed (HB-0253: a live reload is judged by it).
+		[[nodiscard]] const load_report& report() const { return m_report; }
+
 	private:
 		std::unordered_map<int, creature_template> m_templates; // by creatures.id
 		std::vector<creature_spawn_def> m_spawns;               // active spawns, map resolved to a name
 		std::unordered_map<int, std::vector<spawn_member>> m_members; // multi-spawn pools, by spawn id
+		load_report m_report;
 	};
 
 } // namespace hb::server

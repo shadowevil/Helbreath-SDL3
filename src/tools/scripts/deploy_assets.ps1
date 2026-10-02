@@ -59,7 +59,20 @@ if ($Side -eq 'client')
 
 	# Client-private assets: the .hba archive set (data/*.hba) plus the licences the notices generator
 	# just produced - the client reads everything else from the archives, so this is the hba-only tree.
-	Robo (Join-Path $stage 'client') $destFull @('/E')
+	# A running client holds every mounted archive open (hba-lib since cfb8317, HB-0242): robocopy skips an
+	# unchanged archive, but a CHANGED one cannot be replaced until the client is closed.
+	try
+	{
+		Robo (Join-Path $stage 'client') $destFull @('/E')
+	}
+	catch
+	{
+		if (Get-Process client -ErrorAction SilentlyContinue)
+		{
+			throw "client asset deploy failed while client.exe is running: a changed .hba archive cannot be replaced while a client has it mounted. Close the client and build or deploy again. ($_)"
+		}
+		throw
+	}
 	# Self-heal: purge anything a pre-.hba deploy left behind. The loose sprite/font/sound/music
 	# trees and the loose data/*.json all live inside the archives now; the client reads maps from
 	# data/maps (below), not the old top-level maps/; and a leaked server db/ never belongs here.

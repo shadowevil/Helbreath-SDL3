@@ -4,6 +4,7 @@
 #include "static_electricity.h" // static_spec - a record's "static" block
 
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <numbers>
@@ -40,6 +41,16 @@ namespace hb::client
 
 	inline constexpr std::uint8_t opaque_body_alpha = 255; // a body drawn as it always was: no translucency
 	inline constexpr float channel_full_scale = 255.0f;     // an 8-bit channel's full strength, as a float
+
+	// statuses.json colour arrays: "overlay" is [r, g, b, a] with alpha required (a silent 255 would flatten
+	// the entity to a cutout); "aura_tint" and the light/static colours are [r, g, b]
+	inline constexpr std::size_t overlay_channel_count = 4;
+	inline constexpr std::size_t aura_tint_channel_count = 3;
+	inline constexpr std::size_t channel_r = 0;
+	inline constexpr std::size_t channel_g = 1;
+	inline constexpr std::size_t channel_b = 2;
+	inline constexpr std::size_t channel_a = 3;
+	inline constexpr int max_channel_value = 255; // the largest authored channel, checked before narrowing
 
 	// The body layer a record resolves on: the translucent model is the veil, every colour model a
 	// treatment competing by priority (spells.md 4.76; see in_game_screen::resolve_status_body).
@@ -159,6 +170,24 @@ namespace hb::client
 		}
 
 	private:
+		// the authored spelling of a parsed anchor / model, for the load log
+		[[nodiscard]] static std::string_view spelling_of(status_aura_anchor anchor);
+		[[nodiscard]] static std::string_view spelling_of(status_tint_model model);
+		// the whole parsed record on one debug line; an optional part prints only when authored
+		static void log_record(std::string_view name, const status_overlay& entry);
+
+		// the `aura_anchor` spellings; anything else is reported rather than taken as the default
+		static constexpr std::string_view anchor_ground = "ground";
+		static constexpr std::string_view anchor_overhead = "overhead";
+		static constexpr std::string_view anchor_body = "body";
+
+		// the `blend` spellings (status_tint_model); an unknown one is reported rather than taken as alpha
+		static constexpr std::string_view blend_alpha = "alpha";
+		static constexpr std::string_view blend_additive = "additive";
+		static constexpr std::string_view blend_replace = "replace";
+		static constexpr std::string_view blend_composite = "composite";
+		static constexpr std::string_view blend_translucent = "translucent";
+
 		// transparent comparator, so a string_view key looks up without building a std::string
 		std::map<std::string, status_overlay, std::less<>> m_overlays;
 	};

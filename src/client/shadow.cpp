@@ -4,13 +4,17 @@
 #include "object_shadow_table.h"
 #include "renderer.h"
 
-#include "shared/game/tile_registry.h"
+#include "shared/game/tile_geometry.h"
 #include "shared/util/log.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <limits>
+#include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 namespace hb::client
 {

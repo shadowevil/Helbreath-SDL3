@@ -183,6 +183,10 @@ This is the whole job, so it is spelled out.
   boots worn, wizard hat, potions, meat, slime jelly, 10000 gold, and heal, stamina_recovery, defense_shield
   and recall - and replies with the account and character names. The kit is seeded, not earned: say so in
   the report. (Until 2026-09-30 each run made its own account; `hb_player` was rebuilt empty on 2026-09-29.)
+  **Three kit facts that are by design, not findings** (HB-0256): the character starts at 30 HP so a potion,
+  a meal and Heal each move the bar, so heal before going near a creature (town slimes will kill it); it has
+  no summon spell, so summon behaviour is `unverified`; and buy-back rows from earlier leases stay in
+  `hb_gamedata.buyback_history` across a re-kit, so the shop can open with rows you did not sell.
   The kit is the parameterized `player_test_kit_fixture.sql` (`@kit_account`, `@kit_character`, set in the same
   mysql session; two rows, gold and the wizard hat, carry a NULL `current_durability` on purpose, HB-0135). You
   never run it: `checkout` runs `Invoke-HbMysql -AllowWrite -Schema hb_player -Query "SET @kit_account =

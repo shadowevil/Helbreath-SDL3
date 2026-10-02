@@ -6,6 +6,8 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <vector>
 
 namespace hb::client
 {
@@ -51,6 +53,14 @@ namespace hb::client::item_catalog
 	private:
 		static constexpr int male_sex_index = 0;
 		static constexpr int female_sex_index = 1;
+	};
+
+	// the loaded catalog: every display, indexed by display_id and by model
+	struct catalog_store
+	{
+		std::vector<item_display> displays;
+		std::unordered_map<int, std::size_t> by_id;
+		std::unordered_map<std::string, std::size_t> by_model; // first display referencing a model
 	};
 
 	// false only when items.json is missing or unparseable (fatal at boot)

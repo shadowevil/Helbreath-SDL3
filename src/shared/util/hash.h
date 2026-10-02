@@ -12,10 +12,8 @@ namespace hb::shared::util
 	constexpr std::uint64_t fnv1a_64_standard_offset_basis = 0xcbf29ce484222325ULL;
 	constexpr std::uint64_t fnv1a_64_prime = 0x00000100000001b3ULL;
 
-	// FNV-1a 64-bit, the shared cache-validation hash (.claude/design/plans/partial/cache-system.md): change and
-	// corruption detection, deliberately not tamper resistance; one function, so both sides hash alike. The
-	// offset_basis is the starting state: a non-standard basis reproduces a legacy hash, and a previous result
-	// passed back in continues the same stream across buffers.
+	// FNV-1a 64-bit, the shared cache-validation hash (.claude/design/plans/partial/cache-system.md): it detects
+	// change and corruption, not tampering. A previous result passed as offset_basis continues the stream.
 	[[nodiscard]] inline std::uint64_t fnv1a_64(std::span<const std::byte> bytes,
 	                                            std::uint64_t offset_basis = fnv1a_64_standard_offset_basis)
 	{

@@ -1,0 +1,20 @@
+{
+  "id": "HB-0281",
+  "summary": "world_boot_verify fails on a loaded machine: the login server's first world-link connect beats the world's listen",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "dev-07-creature-activity",
+  "tags": [],
+  "author": "server",
+  "created": "2026-10-02T01:53:10Z",
+  "updated": "2026-10-02T03:04:24Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/tools/scripts/world_boot_verify.ps1"
+    ],
+    "tickets": []
+  },
+  "body": "From the HB-0278 refinement, server report 2026-10-01 (measured). `world_boot_verify.ps1 -NoBuild` (Debug) fails with `FAIL: login server logged an ERROR: [..] [ERROR] connect failed (winsock error 0)` whenever the login server's first world-link connect lands before the world server listens. The login server listens, then tries the world's inter-server port about 2.0 s later; the Debug world needs about 2.8-4.4 s from `gamedata: ready` to `inter-server channel listening` on a loaded machine (e.g. world 20:36:21.647 -> 20:36:24.533, login listening 20:36:22.127, connect refused 20:36:24.165, 0.37 s early). The login server follows with `[WARN] world link: the connect was refused` and retries, so the pair is healthy; the script fails on the ERROR line alone.\n\nMeasured: on a quiet machine 1 run of 1 passed (20:30, cold boot + 2 s run 8.2 s). With a foreign build running (another repo's `helbreath.sln -t:Game` / `-t:Server`, 10-11 `cl.exe`, from 20:32 on) 4 of 13 runs passed and 9 failed, every failure this one line and nothing else. Same binaries throughout bar a comment-only header change; no boot code was touched.\n\nOptions: have the script tolerate a refused first world-link connect that is followed by a successful link (or wait for the world's inter-server listen line before starting the login server's clock), or log a refused connect during the login server's start-up window at WARN rather than ERROR (server side: `connect failed` is the shared net layer's line). Which one is the PM's call - the script is project tooling.\n\nPM 2026-10-01: fixed. Socket takes a per-owner failure policy (default logs error as before, so client callers are unchanged); the login world link logs one warning per outage, one error after 12 s down, one info when up. Agent: boot verify 5/5 and handoff 2/2 at 100% CPU with the refused connect hit in 4 of those runs; PM build + four scripts pass. The 12 s error was driven only in the self-test.\n"
+}

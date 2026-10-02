@@ -16,11 +16,9 @@
 namespace hb::shared::config
 {
 
+	// read_database_config's readers and rules: this file implements free functions only.
 	namespace
 	{
-		// Every schema a server names, in the order the block lists them.
-		constexpr std::array schema_kinds = {hb::shared::db::schema_kind::world, hb::shared::db::schema_kind::player,
-		                                     hb::shared::db::schema_kind::gamedata};
 
 		// The channel the RULES run for, which the self-test sets apart from the build's own.
 		std::string_view channel_label(hb::shared::build_channel channel)
@@ -96,7 +94,7 @@ namespace hb::shared::config
 			}
 			for (const auto& [key, value] : found->items())
 			{
-				const bool known = std::ranges::any_of(schema_kinds, [&key](hb::shared::db::schema_kind kind)
+				const bool known = std::ranges::any_of(database_schema_kinds, [&key](hb::shared::db::schema_kind kind)
 				                                       { return hb::shared::db::database_key(kind) == key; });
 				if (!known)
 				{
@@ -104,7 +102,7 @@ namespace hb::shared::config
 					                   key);
 				}
 			}
-			for (const hb::shared::db::schema_kind kind : schema_kinds)
+			for (const hb::shared::db::schema_kind kind : database_schema_kinds)
 			{
 				const std::string_view key = hb::shared::db::database_key(kind);
 				const auto name = found->find(key);
@@ -226,7 +224,7 @@ namespace hb::shared::config
 	nlohmann::json default_database_block(hb::shared::build_channel channel)
 	{
 		nlohmann::json schemas = nlohmann::json::object();
-		for (const hb::shared::db::schema_kind kind : schema_kinds)
+		for (const hb::shared::db::schema_kind kind : database_schema_kinds)
 		{
 			const std::string_view key = hb::shared::db::database_key(kind);
 			schemas[std::string(key)] = std::format("{}{}", live_schema_prefix, key);

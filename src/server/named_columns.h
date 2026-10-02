@@ -13,8 +13,8 @@
 namespace hb::server
 {
 
-	// A row_set's columns by name, resolved ONCE per table for the tolerant SELECT * boot loaders (a missing column
-	// reads as zero; has() says so). A cell read is one short-name hash, no map per row (db_off_tick C9).
+	// A row_set's columns by name, resolved ONCE per table for the SELECT * boot loaders (a name the set does not
+	// carry reads as zero). A cell read is one short-name hash, no map per row (db_off_tick C9).
 	class named_columns
 	{
 	public:
@@ -35,11 +35,6 @@ namespace hb::server
 				return std::nullopt;
 			}
 			return found->second;
-		}
-
-		[[nodiscard]] bool has(std::string_view name) const
-		{
-			return m_positions.contains(name);
 		}
 
 		[[nodiscard]] std::int64_t integer(const hb::shared::db::row_set::row_view& row, std::string_view name) const

@@ -64,6 +64,14 @@ namespace hb::server
 				  {"dash_flat_bonus", 0},
 				  {"critical_flat_bonus", 0},
 				  {"corpse_linger_seconds", 1.5},
+				  // The least aggro radius, in tiles, an aggressive creature gets whatever its template authors.
+				  {"creature_min_sight_range_tiles", 4},
+				  // Seconds between a posted creature's tries at a post another body holds.
+				  {"creature_post_retry_seconds", 30.0},
+				  // Seconds a chase may go without progress before the creature gives up.
+				  {"creature_chase_give_up_seconds", 10.0},
+				  // Seconds the target it gave up on is not acquired again.
+				  {"creature_give_up_ignore_seconds", 30.0},
 				  // Pool weights (HP is VIT-major, MP MAG-major, SP Spirit-major) + a per-Level bonus on top.
 				  {"max_hp", {{"vit", 3.0}, {"str", 1.8}, {"spi", 1.2}, {"level", 2.0}}},
 				  {"max_mp", {{"mag", 3.0}, {"int", 1.0}, {"spi", 1.0}, {"level", 2.0}}},
@@ -150,7 +158,7 @@ namespace hb::server
 #ifdef DEF_CLAUDE_TESTING
 		// In-process self-test of spawn validation and reservation (no networking or seeded characters); the
 		// preload's read runs against a scripted store here, and against MySQL in the handoff integration test.
-		bool run_self_test(const map_service& maps, const spell_service& spells,
+		bool run_self_test(map_service& maps, const spell_service& spells, hb::shared::db::database& world,
 		                   hb::shared::db::connection& database_connection)
 		{
 			hb::shared::util::self_test_checks check;
@@ -227,6 +235,8 @@ namespace hb::server
 
 			// Each check below is pure (no world/map/session needed) and pins a rule whose failure is invisible
 			// or misleading in an ordinary play session - see the check's own message for what it verifies.
+			check(self_test_combat_config(default_config()["combat"]),
+			      "combat config: the default block round-trips and carries no unknown key");
 			check(world_runtime::self_test_step_occupancy(), "spell beat occupancy rule");
 			check(world_runtime::self_test_move_rate_budget(), "anti-speedhack movement budget");
 			check(world_runtime::self_test_roll_group_pick(), "spell outcome roll_group weighted pick");
@@ -275,6 +285,8 @@ namespace hb::server
 			// service_clients' pre-entry branch had no deadline (found 2026-09-15): a connection that never sent
 			// world_enter_request sat in m_clients forever (see decisions/world-self-test.md).
 			check(world_runtime::self_test_pre_entry_timeout(), "pre-entry connection watchdog boundary");
+			// HB-0151: wyverns killed a level-1 arrival 219 ms after Start, before its client had drawn a frame.
+			check(world_runtime::self_test_arrival_grace(), "arrival grace: the window, what ends it, and what never has it");
 
 			// Tested the SPELL's category, not whether the OUTCOME can hurt the caster, so Cancellation's self-cast
 			// was skipped under safe mode (user report). (see decisions/world-self-test.md)
@@ -339,9 +351,54 @@ namespace hb::server
 			check(world_runtime::self_test_ground_item_windows(), "ground item whole-second windows and load clamp");
 			// db_off_tick P2: the write-behind worker's ordering, batching, replay, refusal and drain rules.
 			check(persistence_worker::self_test_queue(), "persistence worker queue, batching and failure policy");
+			// HB-0259: the checkpoint is the clock plus one multi-row write of the maps that changed.
+			check(sky_service::self_test_checkpoint(), "sky checkpoint: changed maps only, atomic, and a lost map");
 			check(world_runtime::self_test_player_write_units(),
 			      "write-behind player units: ids, atomic money units, replay, barrier, dirty snapshots");
 			// db_off_tick P4: the preload reads the whole character on the writer, in order, for the claim.
+			check(world_runtime::self_test_creature_activity(), "creature activity: wake, stay awake, settle, grace, sleep");
+			check(world_runtime::self_test_creature_swing_rest(), "creature swing rest: delay less variance, floored, scaled");
+			// HB-0265: the sight floor, and a runtime's own decisions - acquiring mid-wander, no walk home.
+			check(world_runtime::self_test_creature_sight_floor(),
+			      "creature sight floor: aggressive creatures only, at spawn and on reload");
+			check(world_runtime::self_test_creature_targeting(world, maps),
+			      "creature targeting: acquire mid-wander, the contact-point leash, the leash pull, evade, the walk back");
+			// HB-0272: the slow kiter, measured, and a summon's leash to its owner.
+			check(world_runtime::self_test_leash_pull(world, maps),
+			      "leash pull: a retreating target is not followed in hops; summons unchanged");
+			// HB-0273: the leash measures the creature's own travel - what a ranged striker and a walled-off
+			// target get.
+			check(world_runtime::self_test_leash_reach(world, maps),
+			      "leash reach: struck from range, outside and inside the spawn leash");
+			// HB-0278: no progress for the give-up window ends a chase as a leash pull.
+			check(world_runtime::self_test_chase_give_up(world, maps),
+			      "chase give-up: a stuck creature gives up, is pulled and ignores that target; in reach, rooted or a pet it does not");
+			// HB-0268: a boot spawns every saved creature again, on a fresh tile of its spawner's area.
+			check(world_runtime::self_test_boot_placement(world, maps),
+			      "boot placement: a saved creature is rolled onto a fresh tile of its spawn area, its row left to the save cycle");
+			// HB-0267: the nearest candidate that passes every filter.
+			check(world_runtime::self_test_acquisition_filters(world, maps),
+			      "acquisition: a refused nearer candidate does not hide a valid farther one");
+			// HB-0274: a posted creature beside its held post.
+			check(world_runtime::self_test_posted_creature(world, maps),
+			      "posted creature: beside a held post counts as back, with a retry on a timer");
+			// HB-0266: fewer searches and cheaper ones, with the same answers.
+			check(world_runtime::self_test_chase_replan_rule(), "chase replan: only on a change, a run-out or a block");
+			check(world_runtime::self_test_path_search_identity(maps),
+			      "path search identity: reused scratch equals the plain search; regions equal reachability");
+			// HB-0266: the Debug instrument - read its `creature ai bench` line.
+			// middleland is a hunting field (32 spawns, 377 creatures); icebound has ground a chase cannot reach.
+			check(world_runtime::self_test_creature_ai_bench(world, maps, "middleland"),
+			      "creature ai bench: a hunting field's population hunting seeded players");
+			check(world_runtime::self_test_creature_ai_bench(world, maps, "icebound"),
+			      "creature ai bench: a map with unreachable ground");
+			check(world_runtime::self_test_creature_save_cycle(),
+			      "creature save cycle: one gate, map order, skip, the writer's cap and shutdown");
+			// HB-0253: the server reloads a changed catalog before any client is sent the new blob.
+			check(world_runtime::self_test_content_refresh(),
+			      "content reload: a live creature and a held item take the new definition, pools clamped");
+			check(world_runtime::self_test_content_reload(world),
+			      "content reload: swap before push, a refused reload keeps both sides, an unchanged check is idle");
 			check(world_runtime::self_test_async_preload(),
 			      "async preload: ordered read, ownership, nothing partial, the claim carries the character");
 
@@ -388,6 +445,8 @@ namespace hb::server
 #ifdef DEF_CLAUDE_TESTING
 		// "--resave-creatures": every world save writes every creature (the save's full cost, measured).
 		bool resave_creatures = false;
+		// "--npc-activation-radius <tiles>": measure the tick at another activation radius (0 = the shipped one).
+		int npc_activation_radius = 0;
 		for (std::size_t i = 1; i < arguments.size(); ++i)
 		{
 			const std::string_view arg = arguments[i];
@@ -402,6 +461,10 @@ namespace hb::server
 			else if (arg == "--resave-creatures")
 			{
 				resave_creatures = true;
+			}
+			else if (arg == "--npc-activation-radius" && i + 1 < arguments.size())
+			{
+				npc_activation_radius = std::stoi(std::string(arguments[i + 1]));
 			}
 		}
 #else
@@ -443,6 +506,15 @@ namespace hb::server
 		if (!maps.load(assets_dir / "maps", world))
 		{
 			return 1;
+		}
+
+		// Each catalog's rows hashed BEFORE it is loaded (HB-0253): the cache check reloads a catalog whose hash
+		// has moved since, so an edit landing between the two is picked up by the first check, never missed.
+		content_fingerprints loaded_at{};
+		std::size_t fingerprint_statements = 0;
+		for (const content_group group : all_content_groups)
+		{
+			loaded_at[content_group_index(group)] = content_reload::fingerprint(world, group, fingerprint_statements);
 		}
 
 		// Load the creature templates + their map spawns (the live population is built from these at boot).
@@ -509,7 +581,7 @@ namespace hb::server
 #ifdef DEF_CLAUDE_TESTING
 		if (self_test)
 		{
-			return run_self_test(maps, spells, database_connection) ? 0 : 1;
+			return run_self_test(maps, spells, world, database_connection) ? 0 : 1;
 		}
 #endif
 		hb::shared::db::database& player = database_connection.view(hb::shared::db::schema_kind::player);
@@ -617,8 +689,19 @@ namespace hb::server
 		world_runtime runtime(world, maps, creatures, items, dialogue, shops, spells, spell_shops, sky, chat,
 		                      persistence, recheck_worker, combat, leveling, ground, interserver_port, game_port,
 		                      max_players, bind_address);
+		runtime.set_content_fingerprints(loaded_at);
+		// "sim_report_seconds": the sim report line's period; absent keeps the runtime's default.
+		if (const auto report = config.find("sim_report_seconds"); report != config.end() && report->is_number())
+		{
+			runtime.set_sim_report_interval(report->get<double>());
+		}
 #ifdef DEF_CLAUDE_TESTING
 		runtime.set_resave_every_creature(resave_creatures);
+		if (npc_activation_radius > 0)
+		{
+			log::warning("world: TESTING override - creature activation radius {} tile(s)", npc_activation_radius);
+			runtime.set_npc_activation_radius(npc_activation_radius);
+		}
 #endif
 		const int code = runtime.run(player, gamedata, run_seconds);
 

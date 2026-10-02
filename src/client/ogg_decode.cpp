@@ -18,6 +18,8 @@ namespace hb::client::audio
 {
 	namespace
 	{
+		// used by the free decode functions and ogg_stream alike, so no one class owns it
+
 		// stb_vorbis sizes everything in int; a file past that is refused rather than truncated.
 		[[nodiscard]] bool fits_decoder(std::span<const std::uint8_t> bytes)
 		{

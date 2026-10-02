@@ -24,8 +24,8 @@ namespace hb::server
 		insert,
 		update,
 		remove,
-		// The row's whole state, key included. In a run of its shape it lands as one multi-row upsert, which also
-		// puts a missing row back; alone it is an update of the columns outside its key.
+		// The row's whole state, key included: an upsert on its shape's key, which also puts a missing row back.
+		// A run of its shape lands as one multi-row statement, a lone one as a run one row long.
 		overwrite,
 	};
 
@@ -74,6 +74,10 @@ namespace hb::server
 	// kind and one shape. 1 when the first is not shaped or shares with nothing.
 	[[nodiscard]] std::size_t bulk_run_length(std::span<const write_op> ops);
 
+	// Applied on the tick thread once per loop pass. May touch tick state; it was built on the worker from
+	// values only.
+	using persistence_completion = std::function<void()>;
+
 	// One or more statements the tick enqueues together. An ATOMIC unit lands whole in one transaction or not
 	// at all; any other unit may be split across transactions at a statement boundary.
 	struct write_unit
@@ -83,11 +87,10 @@ namespace hb::server
 		bool atomic = false;
 		// Log one line when the unit has landed (the boot population, a world save) - not the routine ones.
 		bool report = false;
+		// Applied on the tick when the database REFUSED this atomic unit and it was dropped whole (HB-0259), so
+		// its owner can stop counting it as written. Never for a retried failure or a shutdown drop.
+		persistence_completion on_refused;
 	};
-
-	// Applied on the tick thread once per loop pass. May touch tick state; it was built on the worker from
-	// values only.
-	using persistence_completion = std::function<void()>;
 
 	// A read run on the worker's connection, in queue order (so it sees every write enqueued before it). It
 	// captures values only, never tick state, and returns what the tick applies - or an empty function.

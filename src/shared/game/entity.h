@@ -23,9 +23,6 @@ namespace hb::shared::game
 		elvine = 4,   // players + Elvine NPCs/guards
 	};
 
-	// Total enumerator count (for iteration / validation). Grows with the enum above, never renumbers.
-	constexpr std::uint8_t faction_count = 5;
-
 	// A town faction's internal name; its home town map carries the same name.
 	inline constexpr std::string_view aresden_faction_name = "aresden";
 	inline constexpr std::string_view elvine_faction_name = "elvine";

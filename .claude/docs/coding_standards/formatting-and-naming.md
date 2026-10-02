@@ -220,6 +220,8 @@ to the header file if possible as private const variables if only for that class
 elsewhere. If they would be used elsewhere, they should be at the top in the header file they should be
 in, a shared header if necessary." So:
 
+- used by one function only -> a `constexpr` inside that function, at its top (user ruling, 2026-09-30:
+  "shouldn't the constants live inside the function?");
 - used by one class only -> a `private` `static constexpr` member in that class's declaration, in its
   header;
 - used beyond one class -> at the TOP of the header that owns the concept, inside its namespace; a

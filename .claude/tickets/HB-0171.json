@@ -1,7 +1,7 @@
 {
   "id": "HB-0171",
   "summary": "Stale worldserver.json tracked at the repo root",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
@@ -10,13 +10,15 @@
   ],
   "author": "pm",
   "created": "2026-09-30T13:57:10Z",
-  "updated": "2026-09-30T13:57:10Z",
+  "updated": "2026-10-01T03:08:34Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "60159bb"
+    ],
     "files": [
       "worldserver.json"
     ],
     "tickets": []
   },
-  "body": "`worldserver.json` is **tracked at the repo root**. It was last changed in commit 9522775 (2026-09-07, \"Magic arrives\"), so it is stale: `git diff --no-index` against `bin/server/worldserver.json` shows 124 insertions and 140 deletions. The server reads `bin/server/worldserver.json`. The root copy breaks the \"root stays clean\" rule (`CLAUDE.md`).\n\nFound 2026-09-30 during P6, while removing the `databases` block from the server jsons; the root copy was not edited.\n\n**Done when:** the file is confirmed unused, removed with `git rm` (literal path), and nothing references it.\n"
+  "body": "`worldserver.json` is **tracked at the repo root**. It was last changed in commit 9522775 (2026-09-07, \"Magic arrives\"), so it is stale: `git diff --no-index` against `bin/server/worldserver.json` shows 124 insertions and 140 deletions. The server reads `bin/server/worldserver.json`. The root copy breaks the \"root stays clean\" rule (`CLAUDE.md`).\n\nFound 2026-09-30 during P6, while removing the `databases` block from the server jsons; the root copy was not edited.\n\n**Done when:** the file is confirmed unused, removed with `git rm` (literal path), and nothing references it.\n\n## Closed 2026-09-30\n\nThe root `worldserver.json` was retired with `git rm` in commit 60159bb (port move); it is neither tracked nor on disk.\n"
 }

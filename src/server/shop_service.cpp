@@ -14,9 +14,10 @@ namespace hb::server
 	{
 		m_shops.clear();
 		m_items.clear();
+		m_report = load_report{};
 
 		const hb::shared::db::row_set shops_rows =
-			world.select_rows("shops", {"id", "internal_name", "can_buy", "can_sell", "can_repair"}, {});
+			m_report.read(world, "shops", {"id", "internal_name", "can_buy", "can_sell", "can_repair"}, {});
 		const named_columns shops_columns(shops_rows);
 		for (const hb::shared::db::row_set::row_view row : shops_rows)
 		{
@@ -31,7 +32,7 @@ namespace hb::server
 
 		std::size_t listing_count = 0;
 		const hb::shared::db::row_set shop_items_rows =
-			world.select_rows("shop_items", {"id", "shop_id", "item_id", "sort_order"}, {});
+			m_report.read(world, "shop_items", {"id", "shop_id", "item_id", "sort_order"}, {});
 		const named_columns shop_items_columns(shop_items_rows);
 		for (const hb::shared::db::row_set::row_view row : shop_items_rows)
 		{
@@ -44,7 +45,7 @@ namespace hb::server
 			{
 				// a listing whose shop is missing can never be shown NOR bought - drop it loudly so a bad
 				// authoring edit is visible at boot instead of as silently absent stock
-				log::warning("shops: listing {} references unknown shop {} (skipped)", listing.id, listing.shop_id);
+				m_report.fault("shops: listing {} references unknown shop {} (skipped)", listing.id, listing.shop_id);
 				continue;
 			}
 			m_items[listing.shop_id].push_back(listing);

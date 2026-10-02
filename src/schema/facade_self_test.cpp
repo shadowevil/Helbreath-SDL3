@@ -102,9 +102,14 @@ namespace hb::shared::schema
 			const std::string locale(facade_probe_locale);
 			const std::vector<std::string> columns{"key", "locale", "text"};
 
-			check(world.insert_many(table, columns, {probe_row(1, "one"), probe_row(2, "two"), probe_row(3, "three")}) == 3 &&
-			          world.count(table, probe_rows()) == 3,
-			      "facade: insert_many inserts every row");
+			// Read before the count below prepares a statement of its own.
+			const std::size_t cached_before = shared.native().cached_statements();
+			const std::int64_t inserted =
+				world.insert_many(table, columns, {probe_row(1, "one"), probe_row(2, "two"), probe_row(3, "three")});
+			const std::size_t cached_after = shared.native().cached_statements();
+			check(inserted == 3 && world.count(table, probe_rows()) == 3, "facade: insert_many inserts every row");
+			check(cached_after == cached_before + 1,
+			      "facade: a multi-row write short of a full statement is kept prepared by its shape (HB-0245)");
 
 			check(world.upsert_many(table, columns, {probe_row(1, "changed"), probe_row(4, "four")}) >= 0 &&
 			          probe_text(world, 1) == "changed" && world.count(table, probe_rows()) == 4,
@@ -120,11 +125,13 @@ namespace hb::shared::schema
 			          probe_text(world, 2) == "second",
 			      "facade: upsert writes one row by its key, and keeps it when told to");
 
-			// The world schema is not the session's default: a write that switched schema would empty the cache.
+			// The world schema is not the session's default: a write that switched schema would empty the cache. And the
+			// two-row overwrite above left its statement there, so the same shape again prepares nothing.
 			const std::size_t cached = shared.native().cached_statements();
 			check(world.upsert_many(table, columns, {probe_row(3, "third"), probe_row(4, "fourth")}) >= 0 &&
-			          shared.native().cached_statements() >= cached && cached > 0,
-			      "facade: a multi-row upsert outside the session's default schema keeps the statement cache");
+			          shared.native().cached_statements() == cached && cached > 0,
+			      "facade: a multi-row upsert repeated in one shape reuses its cached statement, outside the session's "
+			      "default schema too");
 
 			std::vector<std::string> texts;
 			const std::int64_t visited =

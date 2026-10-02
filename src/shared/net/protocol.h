@@ -593,11 +593,11 @@ namespace hb::shared::net
 		// the CRITICAL strike's reach in tiles (Chebyshev). Bare-hand basic attacks are always 1 tile; the
 		// critical is the only attack that reaches farther (overrides the melee range). The client mirrors this.
 		std::int32_t crit_attack_range = 2;
-		// bare-hand melee range, plus the STR bonus at max STR in basis points (1000 = +100%), so the Character
+		// bare-hand melee range, plus the STR bonus at max STR in per-mille (1000 = +100%), so the Character
 		// sheet mirrors roll * (1 + str_frac) without hardcoding the curve
 		std::uint16_t hand_damage_min = 1;
 		std::uint16_t hand_damage_max = 5;
-		std::uint16_t str_damage_bonus_bp = 1000;
+		std::uint16_t str_damage_bonus_per_mille = 1000;
 		// defense mitigation: reduction = min(defense_cap, defense / (defense + defense_k)); the cap is a whole percent
 		std::uint16_t defense_k = 60;
 		std::uint16_t defense_cap_pct = 80;
@@ -1134,6 +1134,9 @@ namespace hb::shared::net
 	// a single resource's canonical bytes are length-prefixed by a u32; this bounds one blob well above any
 	// real content size (all localized text for a namespace is a few KB) while capping a malformed length.
 	inline constexpr std::size_t max_cache_blob_size = 1u << 20; // 1 MiB
+	// A cache blob's u16 ROW count caps it at this many rows (distinct from a string's u16 byte cap); clamped on
+	// both sides.
+	inline constexpr std::size_t max_cache_rows = 0xffff;
 
 	// Every *_cache_row below links into the world server: widening one is a packet-contract change - append at the
 	// row's end, or rewrite and redeploy both exes together (.claude/design/decisions/wire-protocol.md sect. 3).
@@ -1554,6 +1557,12 @@ namespace hb::shared::net
 		[[nodiscard]] static std::optional<attack_request> deserialize(const message& received);
 	};
 
+	// attack_event.hit. An evaded swing reached a creature that is heading back after a leash pull (HB-0272):
+	// damage 0, killed 0, and the client draws the word.
+	inline constexpr std::uint8_t attack_hit_missed = 0;
+	inline constexpr std::uint8_t attack_hit_landed = 1;
+	inline constexpr std::uint8_t attack_hit_evaded = 2;
+
 	// Server -> observers: <attacker> swung at <target>; drives the swing, the damage number and a kill's dying
 	// animation. A miss carries hit = 0 / damage = 0.
 	struct attack_event
@@ -1563,7 +1572,7 @@ namespace hb::shared::net
 		std::uint32_t attacker_id = 0;
 		std::uint32_t target_id = 0;
 		std::uint8_t attack_type = 0;
-		std::uint8_t hit = 0;    // 1 = landed, 0 = missed
+		std::uint8_t hit = 0;    // attack_hit_missed / attack_hit_landed / attack_hit_evaded
 		std::uint8_t killed = 0; // 1 = this blow dropped the target to 0 HP
 		// the attacker's echoed STANCE (0 = peace, 1 = combat): a peace swing makes no weapon sound and the client
 		// cannot infer it. A combat swing in a no-damage zone also reports hit 0.
@@ -2018,7 +2027,7 @@ namespace hb::shared::net
 		// hb::shared::game::damage_element (0 IS magic, spells.md 4.73b), the spell's derived display element. A status
 		// tick sends spell_id 0, and then this field is unread.
 		std::uint8_t element = 0;
-		std::uint8_t result = 0;     // hb::shared::game::spell_hit_result (resisted / landed / immune)
+		std::uint8_t result = 0;     // hb::shared::game::spell_hit_result (resisted / landed / immune / evaded)
 		std::uint8_t killed = 0;
 		// 0 = direct, 1 = splash (drawn smaller, beside the column). Per-application and not inferable from the beats,
 		// so it rides despite cache-first (spells.md 4.52); a separate axis from `result`.

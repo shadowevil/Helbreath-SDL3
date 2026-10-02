@@ -1,0 +1,23 @@
+{
+  "id": "HB-0247",
+  "summary": "Survey: what game data and tunables still live outside the database (TrinityCore-style reliance)",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "database",
+    "server"
+  ],
+  "author": "user",
+  "created": "2026-10-01T02:25:40Z",
+  "updated": "2026-10-01T13:29:27Z",
+  "links": {
+    "commits": [],
+    "files": [
+      ".claude/design/plans/database_reliance_survey.md"
+    ],
+    "tickets": []
+  },
+  "body": "User question 2026-09-30: \"similar to WoW TrinityCore, can we not just live in the database or rely on it more than we are?\"\n\nTrinityCore keeps content and tunables in its world database, loads them into memory at boot, reloads tables on a GM command, and writes character state behind on a queue. It never queries on the tick.\n\nWe already match the load-at-boot and write-behind parts. This ticket is the survey of what still lives outside the database:\n\n- `bin/server/worldserver.json` / `loginserver.json` gameplay tunables (regen, combat, level caps, day cycle) and their defaults table in `src/server/app.cpp`;\n- gameplay rules hardcoded in `src/server` (creature AI, loot, formulas);\n- effect and spell presentation JSON inside the client `.hba` archives (client-owned, probably stays).\n\nFor each: where it lives, whether a table plus a reload command would serve better, and the cost. Also question the reverse: we persist every live creature (`spawned_creatures`, ~4,700 rows per save); TrinityCore stores spawn points and respawn timers only.\n\n**Done when:** a list with a recommendation per item is in `.claude/design/plans/` and the user has picked what moves.\n\n## Survey written 2026-10-01\n\n`.claude/design/plans/database_reliance_survey.md` (209 lines). Waiting on the user to pick what moves.\n\nTop recommendations: (1) fix the reload gap: the 60 s cache sweep reloads only the client cache blobs, the server services load once at boot (filed separately); (2) move the gameplay rule blocks of `worldserver.json` into typed `hb_world` tables, process settings stay in JSON; (3) `creatures.gold_*`, `regen_*`, `base_crit_*` are loaded but nothing reads them; (4) leave `spawned_creatures` until decided; (5) formulas, anti-cheat and wire limits stay in code.\n\nNot determined: whether live code holds pointers into `item_service` / `spell_service` across ticks; whether a death/revive rule or starting kit exists; which client `.hba` JSON fields duplicate server numbers.\n\n## User direction 2026-10-01 (supersedes survey recommendation 2)\n\n\"We should audit and see what game play rules should be added and put inside worldserver.json - some of these settings should also trigger a hot reload upon change. So I would like to audit what is there and what could be there for balancing purposes.\"\n\nSo gameplay rules stay in, and move INTO, `worldserver.json`; they are not moved to tables. The audit is tracked on its own ticket. This survey is closed as answered.\n"
+}

@@ -329,8 +329,7 @@ namespace hb::shared::db
 	{
 		return attempt("insert into", table, true, failed_call, [&](schemata::driver::Connection& live)
 		{
-			schemata::BulkOptions options = aimed_at<schemata::BulkOptions>(schema_name());
-			options.max_rows_per_statement = bulk_rows_per_statement;
+			const schemata::BulkOptions options = aimed_at<schemata::BulkOptions>(schema_name());
 			return schemata::insert_rows(live, m_model, table, columns, to_schemata_rows(std::move(rows)), options);
 		});
 	}
@@ -342,7 +341,6 @@ namespace hb::shared::db
 		return attempt("upsert into", table, true, failed_call, [&](schemata::driver::Connection& live)
 		{
 			schemata::BulkOptions options = aimed_at<schemata::BulkOptions>(schema_name());
-			options.max_rows_per_statement = bulk_rows_per_statement;
 			options.key_columns = key_columns;
 			if (existing == existing_row::keep)
 			{

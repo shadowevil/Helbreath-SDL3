@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <format>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -67,10 +68,22 @@ namespace hb
 		static void set_observer(observer_fn observer, void* context);
 
 	private:
+		struct timestamps
+		{
+			std::string full;  // date + time, for the log file
+			std::string brief; // time only, for the console
+		};
+
 		log() = default;
 
 		static log& get();
 		static void write(level entry_level, std::string_view message);
+
+		[[nodiscard]] static std::string_view level_name(level entry_level);
+		[[nodiscard]] static std::string_view level_color(level entry_level);
+		[[nodiscard]] static timestamps current_timestamps();
+		[[nodiscard]] static bool enable_console_colors();
+		[[noreturn]] static void terminate_handler();
 	};
 
 } // namespace hb

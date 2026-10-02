@@ -32,11 +32,10 @@
 #include "shared/game/dialogue.h"
 #include "shared/game/entity_registry.h"
 #include "shared/game/item.h"
-#include "shared/game/object_registry.h"
 #include "shared/game/relationship.h"
 #include "shared/game/shop.h" // the shared economy rules (the gold item id + the repair-cost formula)
 #include "shared/game/spell_magnitude.h" // the tooltip's ranges, by the formula the server's roll uses
-#include "shared/game/tile_registry.h"
+#include "shared/game/tile_geometry.h"
 #include "shared/net/protocol.h"
 #include "shared/util/log.h"
 #include "shared/util/units.h"
@@ -52,6 +51,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
 #include <format>
 #include <iterator> // make_move_iterator: composing the agent widget report out of two ordered halves
 #include <limits>
@@ -60,6 +60,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -695,7 +696,7 @@ namespace hb::client
 		m_stats.max_level = static_cast<int>(spawn.stat_max_level);
 		m_stats.hand_damage_min = static_cast<int>(spawn.hand_damage_min);
 		m_stats.hand_damage_max = static_cast<int>(spawn.hand_damage_max);
-		m_stats.str_damage_bonus_bp = static_cast<int>(spawn.str_damage_bonus_bp);
+		m_stats.str_damage_bonus_per_mille = static_cast<int>(spawn.str_damage_bonus_per_mille);
 		m_stats.attack_swing_ms = static_cast<int>(spawn.attack_swing_ms);
 		m_stats.defense_k = static_cast<int>(spawn.defense_k);
 		m_stats.defense_cap_pct = static_cast<int>(spawn.defense_cap_pct);
@@ -962,7 +963,7 @@ namespace hb::client
 					continue; // past the edge of the world
 				}
 				const std::uint16_t id = m_map.tile_id[m_map.index(tile_x, tile_y)];
-				if (id == hb::shared::game::tile_registry::none)
+				if (id == hb::shared::game::tile_id_none)
 				{
 					continue; // no ground tile here
 				}
@@ -3607,6 +3608,36 @@ namespace hb::client
 		impact.flinch = false;
 	}
 
+	void in_game_screen::mark_evaded(pending_impact& impact, evade_source source)
+	{
+		// The word is feedback about the TARGET, so it is not gated on the local player being involved.
+		constexpr bool shown_to_every_observer = true;
+		mark_spell_word(impact, evade_word_line, shown_to_every_observer);
+		impact.evade = source;
+	}
+
+	void in_game_screen::spawn_evade_word(const pending_impact& impact, double foot_world_x,
+	                                      double readout_world_y)
+	{
+		const bool already_showing = std::any_of(m_damage_numbers.begin(), m_damage_numbers.end(),
+		                                         [&](const damage_number& number)
+		                                         { return number.evade && number.anchor_id == impact.target_id; });
+		if (!already_showing)
+		{
+			spawn_spell_number(impact.target_id, impact.amount, foot_world_x, readout_world_y, impact.from_spell,
+			                   impact.element, impact.label, impact.is_heal, impact.splash);
+			m_damage_numbers.back().evade = true;
+		}
+#ifdef DEF_CLAUDE_TESTING
+		journal_record(journal_channel::visual_damage, "evade_word", [&](journal_fields& fields)
+		{
+			fields.add("target", impact.target_id)
+				.add("source", impact.evade == evade_source::melee ? "melee" : "spell")
+				.add("shown", !already_showing);
+		});
+#endif
+	}
+
 	void in_game_screen::mark_spell_landed(pending_impact& impact, const hb::shared::net::spell_hit& hit,
 	                                       bool local_is_involved) const
 	{
@@ -3665,6 +3696,9 @@ namespace hb::client
 			break;
 		case hb::shared::game::spell_hit_result::immune:
 			mark_spell_word(impact, "spell.hit.immune", local_is_involved);
+			break;
+		case hb::shared::game::spell_hit_result::evaded:
+			mark_evaded(impact, evade_source::spell);
 			break;
 		case hb::shared::game::spell_hit_result::landed:
 		default:
@@ -4011,6 +4045,23 @@ namespace hb::client
 		auto bm = std::make_unique<bigmap_dialog>();
 		bm->set_minimap(&m_minimap); // the near-full-screen map draws the same per-map LOD pyramid, zoomed + panned
 		return bm;
+	}
+
+	void in_game_screen::feed_map_windows_player(double extra_seconds)
+	{
+		// entity_render_center is the tile CENTRE the camera follows, in world px; the maps take the tile index
+		constexpr double tile_centre = 0.5;
+		const world_point centre = entity_render_center(m_player, extra_seconds, tile_pixels);
+		const double tile_x = centre.x / tile_pixels - tile_centre;
+		const double tile_y = centre.y / tile_pixels - tile_centre;
+		if (auto* mm = m_dialogs.find_as<minimap_dialog>(dialog_id::minimap))
+		{
+			mm->set_player(tile_x, tile_y);
+		}
+		if (auto* bm = m_dialogs.find_as<bigmap_dialog>(dialog_id::big_map))
+		{
+			bm->set_player(tile_x, tile_y);
+		}
 	}
 
 	bool in_game_screen::drop_item_on_player_tile(const drag_payload& payload)
@@ -4605,8 +4656,8 @@ namespace hb::client
 	in_game_screen::readout_style in_game_screen::damage_number_style(int amount, bool has_label,
 	                                                                  bool splash) const
 	{
-		// The one place face and size are chosen for the draw and both measures; a word is always prominent.
-		const bool prominent = amount >= damage_number_prominent_threshold || has_label;
+		// The one place face and size are chosen for the draw and both measures; a word is always the small style.
+		const bool prominent = !has_label && amount >= damage_number_prominent_threshold;
 		readout_style style;
 		style.base = prominent ? (m_context.graphics.damage_numbers_decorative ? &m_context.font_damage
 		                                                                      : &m_context.font_bold)
@@ -6094,7 +6145,7 @@ namespace hb::client
 			for (int tile_x = 0; tile_x < m_map.width; ++tile_x)
 			{
 				const std::uint16_t id = m_map.tile_id[m_map.index(tile_x, tile_y)];
-				if (id == hb::shared::game::tile_registry::none)
+				if (id == hb::shared::game::tile_id_none)
 				{
 					continue;
 				}
@@ -6794,9 +6845,9 @@ namespace hb::client
 				}
 			}
 		}
-		if (event.hit == 0 || target == nullptr)
+		if (event.hit != hb::shared::net::attack_hit_landed || target == nullptr)
 		{
-			return; // a miss has no impact and no pain
+			return; // a miss or an evade has no impact and no pain
 		}
 		// Both sound, impact first then the victim's voice (1999 MapData.cpp); the impact reads the attacker's weapon.
 		// Not yet matched: a creature's blow gives the hand thud where 1999 gave the blade impact.
@@ -7683,7 +7734,7 @@ namespace hb::client
 			sheet_stats.stat_cap = m_stats.cap;
 			sheet_stats.hand_damage_min = m_stats.hand_damage_min;
 			sheet_stats.hand_damage_max = m_stats.hand_damage_max;
-			sheet_stats.str_damage_bonus_bp = m_stats.str_damage_bonus_bp;
+			sheet_stats.str_damage_bonus_per_mille = m_stats.str_damage_bonus_per_mille;
 			sheet_stats.attack_swing_ms = m_stats.attack_swing_ms;
 			sheet_stats.defense_k = m_stats.defense_k;
 			sheet_stats.defense_cap_pct = m_stats.defense_cap_pct;
@@ -7742,16 +7793,14 @@ namespace hb::client
 		{
 			want_minimap ? m_dialogs.open(dialog_id::minimap) : m_dialogs.close(dialog_id::minimap);
 		}
-		// feed the minimap window the live player tile + facing each frame
+		// feed the minimap window the live facing each step; render() feeds the position (feed_map_windows_player)
 		if (auto* mm = m_dialogs.find_as<minimap_dialog>(dialog_id::minimap))
 		{
-			mm->set_player(m_player.tile_x(), m_player.tile_y());
 			mm->set_facing(static_cast<int>(m_player.facing()));
 		}
-		// feed the open big map the live player tile / facing / map name each frame (it draws the same LOD pyramid)
+		// feed the open big map the live facing / map name each step (it draws the same LOD pyramid)
 		if (auto* bm = m_dialogs.find_as<bigmap_dialog>(dialog_id::big_map))
 		{
-			bm->set_player(m_player.tile_x(), m_player.tile_y());
 			bm->set_facing(static_cast<int>(m_player.facing()));
 			bm->set_map_name(localized_map_name());
 		}
@@ -8093,7 +8142,11 @@ namespace hb::client
 				{
 					// A spell impact takes the spell readout (from_spell, never the element: 0 is Magic, 4.73b);
 					// a label or a splash forces it too, since the melee readout knows neither.
-					if (it->from_spell || it->splash || !it->label.empty())
+					if (it->evade != evade_source::none)
+					{
+						spawn_evade_word(*it, foot.x, readout_y);
+					}
+					else if (it->from_spell || it->splash || !it->label.empty())
 					{
 						spawn_spell_number(it->target_id, it->amount, foot.x, readout_y, it->from_spell,
 						                   it->element, it->label, it->is_heal, it->splash);
@@ -8702,15 +8755,24 @@ namespace hb::client
 
 						// The damage number appears at the strike's impact, and only when the local player dealt or
 						// took it; the impact is still queued for others, since the same queue plays the flinch.
-						if (event->hit != 0 && event->damage > 0 && target != nullptr)
+						const double swing_duration =
+							attacker != nullptr ? attacker->action_duration(attacker->action()) : 0.0;
+						if (event->hit == hb::shared::net::attack_hit_landed && event->damage > 0 && target != nullptr)
 						{
 							const bool local_is_involved = event->attacker_id == m_player.id() ||
 							                               event->target_id == m_player.id();
-							const double swing_duration =
-								attacker != nullptr ? attacker->action_duration(attacker->action()) : 0.0;
 							m_pending_impacts.push_back({event->target_id, event->damage,
 							                             attack_impact_fraction * swing_duration,
 							                             local_is_involved});
+						}
+						else if (event->hit == hb::shared::net::attack_hit_evaded && target != nullptr)
+						{
+							// The word lands where the blow would have; no flinch and no impact or pain sound.
+							pending_impact impact;
+							impact.target_id = event->target_id;
+							impact.remaining_seconds = attack_impact_fraction * swing_duration;
+							mark_evaded(impact, evade_source::melee);
+							m_pending_impacts.push_back(impact);
 						}
 
 						// Killed: the target plays and holds its dying pose; the local player's death opens the revive
@@ -9294,6 +9356,8 @@ namespace hb::client
 		if (world_shown)
 		{
 			[[maybe_unused]] std::size_t tiles_drawn = 0;
+			// The map windows scroll with the glide, sampled at the same instant as the camera below.
+			feed_map_windows_player(m_context.interpolation_alpha * simulation_step_seconds);
 
 #ifdef DEF_CLAUDE_TESTING
 			if (m_context.game.debug_overview)
@@ -10309,7 +10373,8 @@ namespace hb::client
 				.add("target_id", event.target_id)
 				.add("attack_type", static_cast<int>(event.attack_type))
 				.add("stance", static_cast<int>(event.stance))
-				.add("hit", event.hit != 0)
+				.add("hit", event.hit == hb::shared::net::attack_hit_landed)
+				.add("evaded", event.hit == hb::shared::net::attack_hit_evaded)
 				.add("killed", event.killed != 0)
 				.add("damage", static_cast<int>(event.damage));
 		});
@@ -10451,6 +10516,15 @@ namespace hb::client
 		nlohmann::json probe;
 		probe["logical"] = {logical_x, logical_y};
 		probe["player_tile"] = {static_cast<int>(m_player.tile_x()), static_cast<int>(m_player.tile_y())};
+		if (!m_minimap.is_empty())
+		{
+			// The corner minimap's last drawn view, unrounded: it moves every frame of a step, not once per tile.
+			const minimap::view_probe& view = m_minimap.corner_view_probe();
+			probe["minimap_view"] = {{"origin_tile", {view.origin_tile_x, view.origin_tile_y}},
+			                         {"origin_px", {view.origin_px_x, view.origin_px_y}},
+			                         {"player_tile", {view.player_tile_x, view.player_tile_y}},
+			                         {"level", view.level}};
+		}
 		probe["combat_stance"] = m_player.is_combat_stance();
 		probe["player_dead"] = m_player_dead;
 		// Safe attack mode as both gates read it: melee (latch minus held Ctrl) and spell (latch alone).

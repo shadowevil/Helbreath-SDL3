@@ -71,7 +71,7 @@ namespace hb::client
 			int stat_cap = 200;
 			int hand_damage_min = 1;
 			int hand_damage_max = 5;
-			int str_damage_bonus_bp = 1000;
+			int str_damage_bonus_per_mille = 1000;
 			// one full swing (Attack Speed + DPS) and the server's defense formula:
 			// reduction = min(cap, defense / (defense + k))
 			int attack_swing_ms = 600;
@@ -192,7 +192,7 @@ namespace hb::client
 		static constexpr int sex_female = 1;
 
 		// --- the combat math's unit conversions ---
-		static constexpr double basis_points_per_unit = 1000.0;
+		static constexpr double per_mille_per_unit = 1000.0;
 		static constexpr double percent_per_unit = 100.0;
 
 		// --- shared layout/color constants (draw_slot, place_slots, layout_page, the stat columns, the footer) ---

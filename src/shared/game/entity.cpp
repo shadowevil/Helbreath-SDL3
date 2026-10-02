@@ -5,14 +5,6 @@
 
 namespace hb::shared::game
 {
-	namespace
-	{
-
-		// A slide should never cover much more than one tile (Chebyshev, from where the entity is drawn); past this it
-		// is a backlog or a warp and snaps. 2.0 also caps catch-up at twice the gait.
-		constexpr double slide_snap_distance_tiles = 2.0;
-
-	} // namespace
 
 	void entity::turn(int delta)
 	{
@@ -71,6 +63,10 @@ namespace hb::shared::game
 
 	void entity::begin_slide(double origin_x, double origin_y, double duration_seconds)
 	{
+		// A slide should never cover much more than one tile (Chebyshev, from where the entity is drawn); past this it
+		// is a backlog or a warp and snaps. 2.0 also caps catch-up at twice the gait.
+		constexpr double slide_snap_distance_tiles = 2.0;
+
 		const double gap_x = static_cast<double>(m_tile_x) - origin_x;
 		const double gap_y = static_cast<double>(m_tile_y) - origin_y;
 		const double distance = std::max(std::abs(gap_x), std::abs(gap_y));
@@ -94,7 +90,7 @@ namespace hb::shared::game
 		if (m_hold_extra > 0 && action == m_action)
 		{
 			seconds += static_cast<double>(m_hold_extra) *
-			           (action_timing_at(action).frame_period_ms / ms_per_second);
+			           (action_timing_at(action).frame_period_ms / units::milliseconds_per_second);
 		}
 		return seconds;
 	}
@@ -102,7 +98,7 @@ namespace hb::shared::game
 	double entity::animation_phase() const
 	{
 		const action_timing& timing = action_timing_at(m_action);
-		const double period_seconds = timing.frame_period_ms / ms_per_second;
+		const double period_seconds = timing.frame_period_ms / units::milliseconds_per_second;
 		return period_seconds > 0.0 ? m_anim_elapsed / period_seconds : 0.0;
 	}
 
@@ -168,7 +164,7 @@ namespace hb::shared::game
 	std::size_t entity::animation_step() const
 	{
 		const action_timing& timing = action_timing_at(m_action);
-		const double period_seconds = timing.frame_period_ms / ms_per_second;
+		const double period_seconds = timing.frame_period_ms / units::milliseconds_per_second;
 		// the displayed frame derives from the CONTINUOUS animation clock, not the per-step slide clock
 		std::size_t raw_step = static_cast<std::size_t>(m_anim_elapsed / period_seconds);
 		// a frame hold (the dash) dwells on m_hold_frame for extra periods, shifting later frames back by that

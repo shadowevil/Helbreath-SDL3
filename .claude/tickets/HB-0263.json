@@ -1,0 +1,23 @@
+{
+  "id": "HB-0263",
+  "summary": "world_runtime.cpp is at MSVC's Debug section limit (C1128); split it by concern",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "server",
+    "cleanup"
+  ],
+  "author": "server",
+  "created": "2026-10-01T13:58:59Z",
+  "updated": "2026-10-01T13:58:59Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0253"
+    ]
+  },
+  "body": "Found by the server agent in HB-0253, 2026-10-01.\n\n`src/server/world_runtime.cpp` hit MSVC error C1128 (number of sections exceeded object file format limit) in Debug when about 200 lines were added. The reload code was moved into a new translation unit, `world_runtime_content.cpp`, instead of adding `/bigobj`. The file is at the limit: the next sizeable addition will hit it again.\n\n`world_runtime.cpp` is over 12,500 lines. The durable fix is to split it by concern (the standards already ask that a case calls a named function and that large files be split); `/bigobj` only hides it.\n\n**Done when:** `world_runtime.cpp` is split into translation units by concern (movement, combat, spells, shops, persistence, streaming) with no behaviour change, proven by the self-tests and verify scripts, and Debug builds with headroom.\n"
+}

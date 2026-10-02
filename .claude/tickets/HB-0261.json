@@ -1,0 +1,22 @@
+{
+  "id": "HB-0261",
+  "summary": "Heal released mid wind-up failed once with 'Your casting failed' (playbook says it should not)",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "server",
+    "game",
+    "docs"
+  ],
+  "author": "client",
+  "created": "2026-10-01T07:43:36Z",
+  "updated": "2026-10-01T07:43:36Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "Seen once by the client agent in the HB-0243 smoke, 2026-10-01. Unverified.\n\nA Heal released about 600 ms into its wind-up came back `spell_cast_cancelled` with \"Your casting failed.\"; a second, released after the wind-up, resolved. No creature was attacking. `.claude/docs/agent_bridge_playbook.md` says a mid-wind-up release should not fail.\n\nEither the server has a failure roll or a timing rule the playbook does not describe, or this is a fault.\n\n**Next:** read the release path in `world_runtime.cpp` for what cancels a cast on an early release, then repeat 20 early releases and 20 late ones and count failures. Fix the playbook or the server, whichever is wrong.\n"
+}

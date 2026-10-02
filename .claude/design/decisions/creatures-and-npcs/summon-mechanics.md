@@ -89,7 +89,8 @@ engagement gate together._
 - **Invisibility (#32, spells.md 4.67) hides from creatures too** ("enemy players OR ENTITIES"): a creature
   asks the same `concealed_from_viewer` question a player's streamer does, at ACQUISITION and at the CHASE-DROP -
   one definition, so pursuit and acquisition can never disagree about a pair. The chase-drop is a FIFTH drop
-  reason routed THROUGH the existing exit, not beside it: a monster walks home, a pet heels, the path clears
+  reason routed THROUGH the existing exit, not beside it: a monster wanders on where it stands (it walked home
+  until 2026-10-01, HB-0265), a pet heels, the path clears
   and `target_valid` is retracted (so the planner does not re-path at a vanished target) - behaviour a second
   exit would have to copy and keep in step forever. It is NOT in `nearest_player`, which is also the DORMANCY
   test: an invisible player would put the world to sleep around them and freeze every creature they walked

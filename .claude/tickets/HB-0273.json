@@ -1,0 +1,20 @@
+{
+  "id": "HB-0273",
+  "summary": "Leash also drops when the TARGET is beyond chase distance: ranged attackers hit creatures for free",
+  "status": "in_review",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "server",
+  "created": "2026-10-01T19:10:54Z",
+  "updated": "2026-10-01T21:36:33Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0272"
+    ]
+  },
+  "body": "From the HB-0272 server report 2026-10-01. judge_leash still has two halves measured from the contact point: creature strayed, and TARGET beyond chase_distance. The target half causes three things:\n1. A melee creature trailing a fleeing target stops about chase_distance - 1 tiles from contact (the target leaves the box first).\n2. A creature struck from farther than chase_distance (62 of 64 spells reach 13 tiles; 35 seeded creatures chase 8-12) takes the target and drops it at the next decision. Inside its wander range that is no pull, so it stands and takes every blow.\n3. A returning creature struck by an attacker inside its spawn leash but farther than chase_distance from itself takes the blow, targets, drops at the next decision and is pulled again; every such hit lands (self-test: leash 6, creature 8 east of spawn, striker 6 west).\nUser wording: chase distance is \"how far it will follow from the point of contact\". Proposed: the leash measures only the creature's own distance from the contact point. Agent's reason for keeping the target half: a creature that cannot advance (river, wall) would hold its target forever; 1999 gives up after 20 turns instead.\n\nUser 2026-10-01: \"Yes, the leash should only measure the creature s own travel\". Ruling: drop the target-beyond half of judge_leash; the chase ends when the CREATURE is more than chase_distance from the point of contact. Dispatch after the HB-0272 tester run finishes (one build slot, client exe in use).\n\nServer agent 2026-10-01: built, Release + Debug clean, self-test 1211 ok / 0 FAIL, boot verify pass. See the dev-changelog bullets and creature-movement-fixes.md. Awaiting the PM build, restart and tester.\n\nPM 2026-10-01: Release + Debug clean, four verify scripts pass. Live tester run 15:57-16:31: HB-0273 VERIFIED - 13 slime/anchor pairs all dropped \"strayed\" with the slime 9 tiles from its anchor; far caster: 3 of 22 magic_missile casts landed from beyond sight, 2 slimes followed through to a strayed drop 9 tiles from contact with no premature drop. HB-0276 VERIFIED on numbers - minimap_view origin_tile / player_tile fractional while walking at all three zoom levels, west clamp engages and releases with no jump, big-map marker moves sub-tile; the look is the user s to judge; east clamp ends at 169.0 on a 170-wide map (unexplained, not called a fault). HB-0277 PARTLY - Evade produced twice (journal + server), no capture of its on-screen size; Resisted / Immune not produced. HB-0267 and HB-0274 UNVERIFIED live (self-tests only; no way to stage two candidates or displace a guard). Max tick 37.46 ms at 16:27:53 with a foreign MSBuild started 16:26:49.\n"
+}

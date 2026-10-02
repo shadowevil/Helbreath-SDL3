@@ -123,8 +123,6 @@ namespace hb::client
 		static constexpr std::array<std::string_view, sound_channel_count> channel_hint_ids = {
 			"settings.hint_sound_ambiance", "settings.hint_sound_effect", "settings.hint_sound_music",
 			"settings.hint_sound_ui"};
-		// between the inline on/off tick and the slider (matches the toggle's own label gap)
-		static constexpr int checkbox_label_gap = 8;
 
 		// The wall lanterns, in SOURCE-IMAGE pixels of the 1920x1080 settings art, followed through the cover
 		// fit (estimated from the art).

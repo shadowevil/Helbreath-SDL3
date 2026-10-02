@@ -18,7 +18,8 @@ namespace hb::client
 		minimap_dialog();
 
 		void set_minimap(minimap* mm) { m_minimap = mm; }
-		void set_player(int tile_x, int tile_y)
+		// the player's fractional tile (its glide position), so the map scrolls with the slide
+		void set_player(double tile_x, double tile_y)
 		{
 			m_player_x = tile_x;
 			m_player_y = tile_y;
@@ -57,8 +58,8 @@ namespace hb::client
 		static constexpr double degrees_per_facing_step = 45.0; // 8 facings, 45 deg each
 
 		minimap* m_minimap = nullptr; // non-owning; the screen owns it (it loads the per-map LOD pyramid)
-		int m_player_x = 0;
-		int m_player_y = 0;
+		double m_player_x = 0.0;
+		double m_player_y = 0.0;
 		int m_facing = 0;
 		int m_ui_width = default_ui_width; // last seen UI width (for corner snapping; refreshed each frame)
 		float m_scale = 1.0f; // last seen dialog UI scale (the window renders scaled about its centre by this)

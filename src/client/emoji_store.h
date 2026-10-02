@@ -1,9 +1,14 @@
 #pragma once
 
+#include "lang.h" // string_hash - the transparent hash the shortcode lookup shares with the string table
+
 #include <cstddef>
+#include <functional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <vector>
 
 namespace hb::client
 {
@@ -20,6 +25,18 @@ namespace hb::client::emoji_store
 	{
 		std::string shortcode; // lowercase ASCII letters, digits and underscores only
 		int codepoint = 0;     // Unicode codepoint in the emoji face
+	};
+
+	// the .hba data entry the set is read from
+	inline constexpr std::string_view data_entry = "data/emoji.json";
+
+	// the loaded set; codepoint_for looks a string_view up without allocating - chat substitution runs it
+	// per candidate token in every line
+	struct emoji_table
+	{
+		std::vector<shortcode_entry> entries; // file order
+		std::unordered_map<std::string, int, lang::string_hash, std::equal_to<>> by_shortcode;
+		std::vector<int> baked;               // sorted, deduped, capped
 	};
 
 	// the atlas bake cap: the whole face would need a texture of tens of megabytes

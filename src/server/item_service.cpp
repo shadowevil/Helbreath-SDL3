@@ -20,11 +20,12 @@ namespace hb::server
 		namespace game = hb::shared::game;
 		m_definitions.clear();
 		m_effects.clear();
+		m_report = load_report{};
 
 		// item + effect DEFINITIONS keyed by their own ids. Also index each by its internal NAME, since the
 		// unified localization table is keyed by a namespaced name ('item.<name>' / 'effect.<name>'), not by id.
 		std::unordered_map<std::string, int> item_by_name;
-		const hb::shared::db::row_set items_rows = world.select_rows("items", {}, {});
+		const hb::shared::db::row_set items_rows = m_report.read(world, "items", {}, {});
 		const named_columns items_columns(items_rows);
 		for (const hb::shared::db::row_set::row_view row : items_rows)
 		{
@@ -48,7 +49,7 @@ namespace hb::server
 			                       def.item_type == static_cast<int>(game::item_type::clothing);
 			if (def.defense != 0 && !defensive)
 			{
-				log::warning("item '{}' (type {}) has defense {} but is not armor/clothing - ignored", def.item_name,
+				m_report.fault("item '{}' (type {}) has defense {} but is not armor/clothing - ignored", def.item_name,
 				             def.item_type, def.defense);
 				def.defense = 0;
 			}
@@ -65,7 +66,7 @@ namespace hb::server
 		}
 
 		std::unordered_map<std::string, int> effect_by_name;
-		const hb::shared::db::row_set item_effects_rows = world.select_rows("item_effects", {}, {});
+		const hb::shared::db::row_set item_effects_rows = m_report.read(world, "item_effects", {}, {});
 		const named_columns item_effects_columns(item_effects_rows);
 		for (const hb::shared::db::row_set::row_view row : item_effects_rows)
 		{
@@ -82,7 +83,7 @@ namespace hb::server
 		namespace loc = game::localization;
 		std::size_t item_strings = 0;
 		std::size_t effect_strings = 0;
-		const hb::shared::db::row_set localization_rows = world.select_rows("localization", {}, {});
+		const hb::shared::db::row_set localization_rows = m_report.read(world, "localization", {}, {});
 		const named_columns localization_columns(localization_rows);
 		for (const hb::shared::db::row_set::row_view row : localization_rows)
 		{
@@ -141,7 +142,7 @@ namespace hb::server
 		const std::vector<unresolved_effect> unresolved = unresolved_effects(m_definitions, m_effects);
 		for (const unresolved_effect& fault : unresolved)
 		{
-			log::warning("items: item '{}' (id {}) names effect_id {}, which is neither 0 (no effect) nor an "
+			m_report.fault("items: item '{}' (id {}) names effect_id {}, which is neither 0 (no effect) nor an "
 			             "item_effects row - it has no cooldown and no description template",
 			             m_definitions.at(fault.item_id).item_name, fault.item_id, fault.effect_id);
 		}

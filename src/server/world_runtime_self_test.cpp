@@ -1,12 +1,15 @@
 #include "world_runtime.h"
 
+#include "shared/db/connection.h"
 #include "shared/game/dialogue.h"
+#include "shared/game/item.h"
 #include "shared/game/shop.h"
 #include "shared/game/spell.h"
 #include "shared/game/spell_magnitude.h"
 #include "shared/net/protocol.h"
 #include "shared/util/log.h"
 #include "shared/util/self_test.h"
+#include "shared/util/units.h"
 
 #include <algorithm>
 #include <array>
@@ -23,6 +26,8 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -1151,6 +1156,60 @@ namespace hb::server
 		return check.ok();
 	}
 
+	bool world_runtime::self_test_arrival_grace()
+	{
+		hb::shared::util::self_test_checks check;
+		using hb::shared::net::message_id;
+
+		// THE WINDOW: open from the arrival up to, not including, the deadline.
+		constexpr double arrived = 500.0;
+		constexpr double deadline = arrived + arrival_grace_seconds;
+		constexpr double moment = 0.001;
+		check(arrival_grace_active(deadline, false, arrived), "arrival grace: protected at the instant of arrival");
+		check(arrival_grace_active(deadline, false, deadline - moment), "arrival grace: protected just before the limit");
+		check(!arrival_grace_active(deadline, false, deadline), "arrival grace: the limit itself is unprotected");
+		check(!arrival_grace_active(deadline, false, deadline + moment), "arrival grace: unprotected past the limit");
+		// NO GRACE SET (a session that never arrived, or whose input cleared it) and a CORPSE are never protected.
+		constexpr double no_grace = 0.0;
+		check(!arrival_grace_active(no_grace, false, arrived), "arrival grace: a cleared deadline protects nothing");
+		check(!arrival_grace_active(deadline, true, arrived), "arrival grace: a corpse has no grace");
+
+		// THE SESSION: armed by begin, read by arrival_protected, ended by end - and end is final, so acting can
+		// never be undone into a second window without a new arrival.
+		client_session session{hb::shared::net::connection(hb::shared::net::tcp_socket{})};
+		check(!arrival_protected(session, arrived), "arrival grace: a fresh session is unprotected until it arrives");
+		session.arrival_grace_until = deadline;
+		check(arrival_protected(session, arrived + 1.0), "arrival grace: an arrived session is protected");
+		session.dead = true;
+		check(!arrival_protected(session, arrived + 1.0), "arrival grace: dying inside the window ends the protection");
+		session.dead = false;
+		session.arrival_grace_until = no_grace;
+		check(!arrival_protected(session, arrived + 1.0), "arrival grace: once ended it stays ended inside the old window");
+
+		// WHAT ENDS IT: the player acting. The client's own clock probe does not (it is sent while loading), and
+		// a move does not on arrival - only handle_move's accept ends it, so a stale old-map step is harmless.
+		check(!input_ends_arrival_grace(message_id::server_time_request),
+		      "arrival grace: the automatic clock probe does not end it");
+		check(!input_ends_arrival_grace(message_id::move_request),
+		      "arrival grace: a move request ends it only once the step is accepted");
+		constexpr std::array acting_messages = {
+			message_id::attack_request,     message_id::spell_arm_request, message_id::spell_release_request,
+			message_id::use_item_request,   message_id::pickup_request,    message_id::drop_item_request,
+			message_id::equip_request,      message_id::unequip_request,   message_id::stance_change_request,
+			message_id::facing_change_request, message_id::npc_interact_request, message_id::shop_buy_request,
+			message_id::chat_send_request,  message_id::inventory_move_request};
+		bool every_action_ends_it = true;
+		for (const message_id id : acting_messages)
+		{
+			every_action_ends_it = every_action_ends_it && input_ends_arrival_grace(id);
+		}
+		check(every_action_ends_it, "arrival grace: attacking, casting, looting, using, trading or talking ends it");
+		// a creature re-reads the grace every decision, so the limit must span more than one
+		check(arrival_grace_seconds > npc_decision_interval_seconds,
+		      "arrival grace: the limit outlasts a creature's decision interval");
+		return check.ok();
+	}
+
 	bool world_runtime::self_test_damage_output_composition(const spell_service& spells)
 	{
 		namespace game = hb::shared::game;
@@ -1225,7 +1284,7 @@ namespace hb::server
 		}
 		if (physical == nullptr)
 		{
-			log::warning("self-test skipped: status '{}' authors no physical damage modifier in this world.db - "
+			log::warning("self-test skipped: status '{}' authors no physical damage modifier in this hb_world - "
 			             "the shipped-row assertions need that seed",
 			             berserk_status_name);
 		}
@@ -1267,7 +1326,7 @@ namespace hb::server
 		const status_effect_definition* arrow_protection = spells.status_of_name("arrow_protection");
 		if (magic_protection == nullptr || absolute == nullptr || berserk == nullptr || arrow_protection == nullptr)
 		{
-			log::warning("self-test skipped: world.db does not ship all four of magic_protection, "
+			log::warning("self-test skipped: hb_world does not ship all four of magic_protection, "
 			             "absolute_magic_protection, berserk and arrow_protection - the damage-type identity is "
 			             "asserted over the shipped rows or not at all");
 			return check.ok();
@@ -1342,7 +1401,7 @@ namespace hb::server
 			}
 			else
 			{
-				log::info("self-test skip: world.db is below schema {}, so Magic Protection is still keyed on type {} - "
+				log::info("self-test skip: hb_world is below schema {}, so Magic Protection is still keyed on type {} - "
 				          "the re-key needs the migration; the reductions below are asserted on the fallback anyway",
 				          game::damage_model_world_schema, static_cast<int>(ward_row->aspect));
 			}
@@ -2004,16 +2063,130 @@ namespace hb::server
 		// because "keep MORE steps than were planned" would walk the summon straight past its owner.
 		check(follow_path_keep(5, -3) == 5, "summon follow: a negative heel distance never lengthens the path");
 
-		// The leash anchor is the difference between a pet and a monster: a summon is leashed to its summoner, not the
-		// tile it was conjured on, or it would break off fights beside its owner.
-		check(!summon_chase_leashed(true, 0, leash) && !summon_chase_leashed(true, leash, leash),
-		      "summon leash: within the leash of its summoner the chase continues");
-		check(summon_chase_leashed(true, leash + 1, leash),
-		      "summon leash: one tile past the leash the chase breaks off");
-		// An absent owner never leashes: the orphan rule already made it an ordinary creature, so a second rule with a
-		// second anchor would abandon a fight it may finish.
-		check(!summon_chase_leashed(false, 999, leash),
-		      "summon leash: an absent owner never leashes (the orphan rule owns that case)");
+		// THE LEASH (HB-0265, HB-0272, HB-0273) is one test from one anchor - the point of contact for a creature,
+		// the summoner for a pet - asked by the chase-drop and by acquisition alike, so the two can never disagree.
+		constexpr leash_measure own_travel = leash_measure::creature;
+		constexpr leash_measure pet_leash = leash_measure::creature_and_target;
+		constexpr hb::shared::game::tile_coord anchor{50, 50};
+		constexpr hb::shared::game::tile_coord at_leash{anchor.x + leash, anchor.y};
+		constexpr hb::shared::game::tile_coord past_leash{anchor.x, anchor.y + leash + 1};
+		check(judge_leash(anchor, leash, anchor, anchor, own_travel).holds() &&
+		          judge_leash(anchor, leash, at_leash, at_leash, own_travel).holds() &&
+		          judge_leash(anchor, leash, at_leash, at_leash, pet_leash).holds(),
+		      "leash: at the anchor and exactly at the leash, creature and target both hold");
+		// A CREATURE'S leash measures only its own travel (user, 2026-10-01): where the target stands is not asked.
+		constexpr int far_tiles = 5000;
+		constexpr hb::shared::game::tile_coord far_away{anchor.x + far_tiles, anchor.y - far_tiles};
+		const leash_verdict target_far = judge_leash(anchor, leash, at_leash, far_away, own_travel);
+		check(!target_far.target_beyond && !target_far.we_strayed && target_far.holds(),
+		      "leash: a creature at its leash keeps a target any distance past it - only its own travel is measured");
+		const leash_verdict creature_out = judge_leash(anchor, leash, past_leash, at_leash, own_travel);
+		check(!creature_out.target_beyond && creature_out.we_strayed && !creature_out.holds(),
+		      "leash: a creature one tile past the leash from its point of contact has strayed");
+		// A PET'S leash to its present summoner measures the target too (unchanged by HB-0273).
+		const leash_verdict pet_target_out = judge_leash(anchor, leash, at_leash, past_leash, pet_leash);
+		check(pet_target_out.target_beyond && !pet_target_out.we_strayed && !pet_target_out.holds(),
+		      "leash: a pet's target one tile past the leash from its summoner is beyond it");
+		const leash_verdict pet_out = judge_leash(anchor, leash, past_leash, at_leash, pet_leash);
+		check(!pet_out.target_beyond && pet_out.we_strayed, "leash: a pet one tile past the leash has strayed");
+		// What does not hold is exactly what the chase-drop lets go of: nothing acquired is dropped a decision later.
+		check(resolve_chase_drop(true, false, pet_target_out.target_beyond, pet_target_out.we_strayed, false) ==
+		              chase_drop_reason::leashed &&
+		          resolve_chase_drop(true, false, creature_out.target_beyond, creature_out.we_strayed, false) ==
+		              chase_drop_reason::strayed &&
+		          resolve_chase_drop(true, false, target_far.target_beyond, target_far.we_strayed, false) ==
+		              chase_drop_reason::keep,
+		      "leash: a verdict that does not hold is a chase-drop, and one that holds is kept");
+
+		// NO LEASH (chase_distance -1, HB-0271): everything holds, however far the target and the creature stand
+		// from the anchor, so neither chase-drop reason can fire and acquisition refuses nothing on distance.
+		constexpr int no_leash = creature_template::chase_unlimited;
+		check(judge_leash(anchor, no_leash, far_away, far_away, own_travel).holds() &&
+		          judge_leash(anchor, no_leash, far_away, far_away, pet_leash).holds() &&
+		          judge_leash(anchor, no_leash, far_away, anchor, own_travel).holds(),
+		      "leash: a leash of -1 holds for a target and a creature of any distance");
+		check(!judge_leash(anchor, 0, at_leash, anchor, own_travel).holds() &&
+		          judge_leash(anchor, 0, anchor, at_leash, own_travel).holds(),
+		      "leash: a leash of 0 is a distance, not the no-leash sentinel");
+
+		// AT AN ACQUISITION the anchor is the tile the creature stands on (HB-0272), so a creature never strays
+		// and any candidate in sight passes; a pet's anchor stays its summoner, and a candidate past that is refused.
+		check(judge_leash(anchor, leash, anchor, at_leash, own_travel).holds() &&
+		          judge_leash(anchor, leash, anchor, past_leash, own_travel).holds(),
+		      "leash: acquiring from where it stands, a creature refuses no candidate on distance");
+		check(judge_leash(anchor, leash, anchor, at_leash, pet_leash).holds() &&
+		          !judge_leash(anchor, leash, anchor, past_leash, pet_leash).holds(),
+		      "leash: a pet acquires a candidate inside its summoner's leash and refuses one past it");
+
+		// take_target is the one way a target is taken: it stamps the contact point and ends a leash pull.
+		constexpr std::uint32_t taken_id = 77;
+		npc taker;
+		taker.entity.set_tile(static_cast<std::int16_t>(at_leash.x), static_cast<std::int16_t>(at_leash.y));
+		taker.leash_pulled = true;
+		taker.evade_logged_ids.push_back(taken_id);
+		taker.path.push_back(anchor);
+		take_target(taker, taken_id);
+		check(taker.target_id == taken_id && taker.state == npc::ai_state::chase && taker.chase_contact == at_leash &&
+		          taker.path.empty() && !taker.chase_planned && !taker.leash_pulled && taker.evade_logged_ids.empty(),
+		      "contact point: take_target stamps the creature's tile, starts the chase and ends a leash pull");
+
+		// THE LEASH PULL (user, 2026-10-01): pulled, it may not acquire; back is its wander range, or its spawn
+		// tile when it has none.
+		constexpr int roam = 3;
+		npc roamer;
+		roamer.spawn_x = anchor.x;
+		roamer.spawn_y = anchor.y;
+		roamer.wander_radius = roam;
+		roamer.leash_radius = leash;
+		check(may_acquire(roamer), "leash pull: a creature whose leash has not pulled acquires as ever");
+		roamer.leash_pulled = true;
+		check(!may_acquire(roamer), "leash pull: a leash-pulled creature acquires nothing");
+		roamer.entity.set_tile(static_cast<std::int16_t>(anchor.x + roam), static_cast<std::int16_t>(anchor.y - roam));
+		const bool back_at_range = leash_return_done(roamer);
+		roamer.entity.set_tile(static_cast<std::int16_t>(anchor.x + roam + 1), static_cast<std::int16_t>(anchor.y));
+		check(back_at_range && !leash_return_done(roamer),
+		      "leash pull: it is back at wander_radius from its spawn tile, and not one tile farther");
+		roamer.wander_radius = 0;
+		roamer.entity.set_tile(static_cast<std::int16_t>(anchor.x + 1), static_cast<std::int16_t>(anchor.y));
+		const bool beside_free_post = leash_return_done(roamer);
+		// Standing beside a post another body holds is back (user, 2026-10-01, HB-0274).
+		roamer.post = npc::post_stand::approaching;
+		const bool still_walking = leash_return_done(roamer);
+		roamer.post = npc::post_stand::beside;
+		const bool beside_held_post = leash_return_done(roamer);
+		roamer.post = npc::post_stand::none;
+		roamer.entity.set_tile(static_cast<std::int16_t>(anchor.x), static_cast<std::int16_t>(anchor.y));
+		check(!beside_free_post && !still_walking && leash_return_done(roamer),
+		      "leash pull: with no wander radius it is back only on its spawn tile");
+		check(beside_held_post, "posted: settled beside a post another body holds counts as back");
+		roamer.post = npc::post_stand::beside;
+		take_target(roamer, taken_id);
+		check(roamer.post == npc::post_stand::none, "posted: taking a target ends the stand beside its post");
+		roamer.target_id = 0;
+		roamer.state = npc::ai_state::wander;
+
+		// THE SPAWN LEASH, the evade's own measurement: the striker's distance to the creature's spawn tile,
+		// wherever the creature stands.
+		roamer.entity.set_tile(static_cast<std::int16_t>(past_leash.x), static_cast<std::int16_t>(past_leash.y));
+		check(within_spawn_leash(roamer, at_leash) && !within_spawn_leash(roamer, past_leash),
+		      "spawn leash: a striker at chase_distance from the spawn tile is inside it, one tile farther is not");
+		check(!within_spawn_leash(roamer, std::nullopt),
+		      "spawn leash: a striker with no tile on the map is outside it");
+		roamer.leash_radius = no_leash;
+		check(within_spawn_leash(roamer, far_away), "spawn leash: no leash holds every striker that has a tile");
+
+		// THE WIRE (HB-0272): the two evaded values the client draws the word from, frozen.
+		check(hb::shared::net::attack_hit_missed == 0 && hb::shared::net::attack_hit_landed == 1 &&
+		          hb::shared::net::attack_hit_evaded == 2 &&
+		          static_cast<int>(hb::shared::game::spell_hit_result::evaded) == 3,
+		      "evade wire: attack_event.hit 2 and spell_hit_result 3 are 'evaded', and the older values hold");
+		constexpr std::uint32_t tick_victim = 91;
+		constexpr std::uint32_t tick_source = 92;
+		const hb::shared::net::spell_hit evaded_tick = status_tick_evaded_hit(tick_victim, tick_source);
+		check(evaded_tick.result == static_cast<std::uint8_t>(hb::shared::game::spell_hit_result::evaded) &&
+		          evaded_tick.amount == 0 && evaded_tick.killed == 0 && evaded_tick.target_id == tick_victim &&
+		          evaded_tick.caster_id == tick_source && evaded_tick.cast_id == 0 && evaded_tick.spell_id == 0,
+		      "evade wire: an evaded status tick is a tick's spell_hit with result evaded and nothing taken");
 
 		return check.ok();
 	}
@@ -2110,28 +2283,156 @@ namespace hb::server
 
 		// Concealment ends a chase (4.67): the user reported twice that Invisibility did nothing, because losing sight
 		// of the target was not a chase-drop reason; two slimes tracked a concealed player.
-		check(resolve_chase_drop(here, yes, no, no) == chase_drop_reason::concealed,
+		check(resolve_chase_drop(here, yes, no, no, no) == chase_drop_reason::concealed,
 		      "chase drop: a target that conceals itself is let go");
-		check(resolve_chase_drop(here, no, no, no) == chase_drop_reason::keep,
+		check(resolve_chase_drop(here, no, no, no, no) == chase_drop_reason::keep,
 		      "chase drop: a visible target inside both leashes is still chased");
 
 		// --- THE OTHER FOUR VERDICTS, UNCHANGED ---
-		check(resolve_chase_drop(gone, no, no, no) == chase_drop_reason::target_lost,
+		check(resolve_chase_drop(gone, no, no, no, no) == chase_drop_reason::target_lost,
 		      "chase drop: a target that is dead, gone or on another map is lost");
-		check(resolve_chase_drop(here, no, yes, no) == chase_drop_reason::leashed,
-		      "chase drop: a target past the leash is dropped");
-		check(resolve_chase_drop(here, no, no, yes) == chase_drop_reason::strayed,
+		check(resolve_chase_drop(here, no, yes, no, no) == chase_drop_reason::leashed,
+		      "chase drop: a pet's target past the leash to its summoner is dropped");
+		check(chase_drop_reason_name(chase_drop_reason::target_lost) == "gone" &&
+		          chase_drop_reason_name(chase_drop_reason::concealed) == "concealed" &&
+		          chase_drop_reason_name(chase_drop_reason::leashed) == "leashed" &&
+		          chase_drop_reason_name(chase_drop_reason::strayed) == "strayed" &&
+		          chase_drop_reason_name(chase_drop_reason::gave_up) == "gave_up",
+		      "chase drop: every reason has its word in the drop log line");
+		check(resolve_chase_drop(here, no, no, yes, no) == chase_drop_reason::strayed,
 		      "chase drop: a creature that strayed from its anchor breaks off");
 
 		// Precedence decides what the log says: gone outranks concealed, so a death or logout while concealed is not
 		// reported as the spell working (the concealment log line is the verification evidence).
-		check(resolve_chase_drop(gone, yes, yes, yes) == chase_drop_reason::target_lost,
+		check(resolve_chase_drop(gone, yes, yes, yes, yes) == chase_drop_reason::target_lost,
 		      "chase drop: a target that is GONE is reported as lost, never as concealed");
 		// Concealed outranks both leashes because it is the one the target chose;
 		// crediting the leash would hide the behaviour 4.67 makes visible.
-		check(resolve_chase_drop(here, yes, yes, no) == chase_drop_reason::concealed &&
-		          resolve_chase_drop(here, yes, no, yes) == chase_drop_reason::concealed,
+		check(resolve_chase_drop(here, yes, yes, no, no) == chase_drop_reason::concealed &&
+		          resolve_chase_drop(here, yes, no, yes, no) == chase_drop_reason::concealed,
 		      "chase drop: concealment is reported ahead of either leash");
+
+		// --- THE GIVE-UP (HB-0278): the last reason, so the log names whatever else ended the chase first ---
+		check(resolve_chase_drop(here, no, no, no, yes) == chase_drop_reason::gave_up &&
+		          resolve_chase_drop(here, yes, no, no, yes) == chase_drop_reason::concealed &&
+		          resolve_chase_drop(here, no, yes, no, yes) == chase_drop_reason::leashed &&
+		          resolve_chase_drop(here, no, no, yes, yes) == chase_drop_reason::strayed,
+		      "chase drop: a stalled chase is given up, and every other reason is reported ahead of it");
+
+		// The clock: progress is standing nearer than this chase has stood before.
+		constexpr std::uint32_t chaser_guid = creature_guid_base + 1;
+		constexpr std::uint32_t quarry_id = 12;
+		constexpr std::int64_t any_map = 1;
+		constexpr int home = 50;
+		constexpr int first_gap = 4;
+		constexpr double window = 10.0;
+		constexpr double taken_at = 1000.0;
+		constexpr double later = 4.0;      // seconds into the chase: a decision that sees the same gap
+		constexpr double nearer_at = 9.0;  // seconds into the chase: a decision that sees it one tile nearer
+		constexpr double moment = 0.001;
+		npc chaser = self_test_creature(chaser_guid, any_map, home, home);
+		chaser.spawn_x = home;
+		chaser.spawn_y = home;
+		chaser.wander_radius = first_gap;
+		take_target(chaser, quarry_id);
+		check(chaser.chase_best_gap == npc::chase_gap_unmeasured && !chase_stalled(chaser, taken_at + 2.0 * window, window),
+		      "give-up: a chase is not stalled before its first decision has measured it");
+		constexpr bool free_to_move = false;
+		constexpr bool rooted = true;
+		// The terrain offers a path (the state take_target leaves, and every search that reaches the target):
+		// the clock does not run, however long the bodies in its way keep it where it is.
+		constexpr hb::shared::game::tile_coord quarry_tile{home + first_gap, home};
+		constexpr hb::shared::game::tile_coord short_of_it{home + first_gap - 2, home};
+		check(terrain_offers_path(chaser) && path_reaches({short_of_it, quarry_tile}, quarry_tile) &&
+		          !path_reaches({short_of_it}, quarry_tile) && !path_reaches({}, quarry_tile),
+		      "give-up: the terrain offers a path when the chase search ends on the target's tile, and not when it "
+		      "stops short or finds no step");
+		judge_chase_progress(chaser, first_gap, free_to_move, taken_at);
+		judge_chase_progress(chaser, first_gap, free_to_move, taken_at + 6.0 * window);
+		check(!chase_stalled(chaser, taken_at + 6.0 * window, window),
+		      "give-up: with a path the terrain offers, a chase that gets no nearer is never stalled");
+		// No path: the clock runs from the last decision that still had one.
+		take_target(chaser, quarry_id);
+		chaser.chase_path_reaches = false;
+		judge_chase_progress(chaser, first_gap, free_to_move, taken_at);
+		check(!chase_stalled(chaser, taken_at + window - moment, window) && chase_stalled(chaser, taken_at + window, window),
+		      "give-up: a chase stalls when the whole window passes with no progress");
+		judge_chase_progress(chaser, first_gap, free_to_move, taken_at + later);
+		judge_chase_progress(chaser, first_gap + 1, free_to_move, taken_at + later);
+		check(chase_stalled(chaser, taken_at + window, window),
+		      "give-up: standing as near as before, or farther, is not progress");
+		judge_chase_progress(chaser, first_gap - 1, free_to_move, taken_at + nearer_at);
+		check(!chase_stalled(chaser, taken_at + window, window) &&
+		          !chase_stalled(chaser, taken_at + nearer_at + window - moment, window) &&
+		          chase_stalled(chaser, taken_at + nearer_at + window, window),
+		      "give-up: standing nearer than ever in this chase is progress, and the window starts over");
+		// Rooted from nearer_at + 2 to nearer_at + 2 + window: that stretch is not counted.
+		constexpr double root_starts = 2.0;
+		judge_chase_progress(chaser, first_gap - 1, free_to_move, taken_at + nearer_at + root_starts);
+		judge_chase_progress(chaser, first_gap - 1, rooted, taken_at + nearer_at + root_starts + window);
+		check(!chase_stalled(chaser, taken_at + nearer_at + 2.0 * window - moment, window) &&
+		          chase_stalled(chaser, taken_at + nearer_at + 2.0 * window, window),
+		      "give-up: a rooted stretch pauses the clock - the window resumes where it stood, it does not start over");
+		// A path reappears (the target moved into reach of the ground): the window starts over, it does not resume.
+		constexpr double path_back_at = 25.0; // seconds into the chase, well after the clock above ran out
+		chaser.chase_path_reaches = true;
+		judge_chase_progress(chaser, first_gap, free_to_move, taken_at + path_back_at);
+		chaser.chase_path_reaches = false;
+		judge_chase_progress(chaser, first_gap, free_to_move, taken_at + path_back_at + later);
+		check(!chase_stalled(chaser, taken_at + path_back_at + window - moment, window) &&
+		          chase_stalled(chaser, taken_at + path_back_at + window, window),
+		      "give-up: a path that reappears resets the clock - a whole window runs from the last decision with one");
+		// In reach: waiting on its own swing is not being stuck.
+		take_target(chaser, quarry_id);
+		check(chaser.chase_best_gap == npc::chase_gap_unmeasured && terrain_offers_path(chaser),
+		      "give-up: taking a target starts the clock over");
+		chaser.chase_path_reaches = false;
+		chaser.attack_radius = 1;
+		judge_chase_progress(chaser, chaser.attack_radius, free_to_move, taken_at);
+		judge_chase_progress(chaser, chaser.attack_radius, free_to_move, taken_at + 2.0 * window);
+		check(!chase_stalled(chaser, taken_at + 2.0 * window, window),
+		      "give-up: a creature standing in reach of its target is making progress at every decision");
+		// The target it gave up on.
+		chaser.ignored_target_id = quarry_id;
+		chaser.ignored_target_until = taken_at + window;
+		check(target_ignored(chaser, quarry_id, taken_at) && !target_ignored(chaser, quarry_id, taken_at + window) &&
+		          !target_ignored(chaser, quarry_id + 1, taken_at) && !target_ignored(chaser, 0, taken_at),
+		      "give-up: only the given-up target is ignored, and only until its time is out");
+
+		// What a drop does to the leash pull, in one place.
+		npc on_spawn = self_test_creature(chaser_guid, any_map, home, home);
+		on_spawn.spawn_x = home;
+		on_spawn.spawn_y = home;
+		on_spawn.wander_radius = first_gap;
+		npc off_patch = on_spawn;
+		off_patch.entity.set_tile(static_cast<std::int16_t>(home + first_gap + 1), static_cast<std::int16_t>(home));
+		check(!drop_pulls_leash(chase_drop_reason::strayed, on_spawn, false) &&
+		          drop_pulls_leash(chase_drop_reason::strayed, off_patch, false) &&
+		          !drop_pulls_leash(chase_drop_reason::target_lost, off_patch, false) &&
+		          !drop_pulls_leash(chase_drop_reason::concealed, off_patch, false),
+		      "leash pull: the leash pulls only outside the wander range, and a lost or concealed target never does");
+		check(!drop_pulls_leash(chase_drop_reason::gave_up, on_spawn, false) &&
+		          drop_pulls_leash(chase_drop_reason::gave_up, off_patch, false),
+		      "leash pull: a give-up pulls only outside the wander range, as the leash does");
+		// The ignore of a give-up outside the wander range ends at home; one given up at home runs its time.
+		npc walking_home = off_patch;
+		walking_home.ignored_target_id = quarry_id;
+		walking_home.ignored_target_until = taken_at + window;
+		walking_home.ignore_ends_at_home = true;
+		end_ignore_at_home(walking_home);
+		const bool kept_on_the_way = target_ignored(walking_home, quarry_id, taken_at);
+		walking_home.entity.set_tile(static_cast<std::int16_t>(home + first_gap), static_cast<std::int16_t>(home));
+		end_ignore_at_home(walking_home);
+		npc stayed_home = on_spawn;
+		stayed_home.ignored_target_id = quarry_id;
+		stayed_home.ignored_target_until = taken_at + window;
+		end_ignore_at_home(stayed_home);
+		check(kept_on_the_way && !target_ignored(walking_home, quarry_id, taken_at) && !walking_home.ignore_ends_at_home &&
+		          target_ignored(stayed_home, quarry_id, taken_at),
+		      "give-up: arriving home ends the ignore of a give-up outside the wander range, and no other");
+		check(!drop_pulls_leash(chase_drop_reason::gave_up, off_patch, true) &&
+		          !drop_pulls_leash(chase_drop_reason::leashed, off_patch, true),
+		      "leash pull: a pet leashed to its owner is never pulled");
 
 		return check.ok();
 	}
@@ -2190,7 +2491,7 @@ namespace hb::server
 		great_heal.scale_percent_per = spirit_heal_rate;
 		check(scaled_outcome_roll(great_heal, spirited, great_heal_min) == great_heal_min_at_spirit_200 &&
 		          scaled_outcome_roll(great_heal, spirited, great_heal_max) == great_heal_max_at_spirit_200,
-		      "magnitude: Great Heal at Spirit 200 pays 109 to 291, the figure world.db 0113's own table gives");
+		      "magnitude: Great Heal at Spirit 200 pays 109 to 291, the figure legacy world 0113's own table gives");
 		check(band_matches_every_roll(great_heal, spirited),
 		      "magnitude: Great Heal's tooltip band at Spirit 200 is exactly its lowest and highest roll");
 		spell_outcome_def heal = great_heal;
@@ -2421,10 +2722,11 @@ namespace hb::server
 		check(chaser_ticks == seconds_chased && chaser_ticks == still_ticks,
 		      "status sweep: a poisoned creature chasing for eight seconds ticks eight times, as often as one standing "
 		      "still");
-		npc returning = chaser;
-		returning.state = npc::ai_state::returning;
-		check(creature_takes_status_ticks(returning),
-		      "status sweep: a creature walking home after a lost chase ticks too");
+		npc dropped = chaser;
+		dropped.state = npc::ai_state::wander;
+		dropped.target_id = 0;
+		check(creature_takes_status_ticks(dropped),
+		      "status sweep: a creature wandering on after a lost chase ticks too");
 		npc corpse = chaser;
 		corpse.dead = true;
 		check(!creature_takes_status_ticks(corpse),
@@ -2820,7 +3122,7 @@ namespace hb::server
 
 		// --- THE CODE ---
 		check(strongest_code == seeded_strongest_code && game::is_known_reapply_policy(seeded_strongest_code),
-		      "strongest reapply: the policy is code 4 and the enum names it - the integer world.db 0117 seeds on Poison "
+		      "strongest reapply: the policy is code 4 and the enum names it - the integer legacy world 0117 seeds on Poison "
 		      "and Burn");
 		check(game::is_known_reapply_policy(static_cast<int>(game::reapply_policy::refuse)) &&
 		          game::is_known_reapply_policy(static_cast<int>(game::reapply_policy::refresh)) &&
@@ -4439,6 +4741,3625 @@ namespace hb::server
 			      "async preload: the claim hands over the whole character the preload read, single-use");
 		}
 
+		return check.ok();
+	}
+
+	npc world_runtime::self_test_creature(std::uint32_t guid, std::int64_t map_id, int x, int y)
+	{
+		constexpr int test_spawn_id = 1;
+		constexpr int test_creature_id = 1;
+		constexpr int test_hp = 50;
+		npc instance;
+		instance.entity.set_id(guid);
+		instance.entity.set_tile(static_cast<std::int16_t>(x), static_cast<std::int16_t>(y));
+		instance.map_id = map_id;
+		instance.spawn_id = test_spawn_id;
+		instance.creature_id = test_creature_id;
+		instance.max_hp = test_hp;
+		instance.current_hp = test_hp;
+		// its row as a boot read leaves it: unchanged until it moves
+		instance.saved = save_image_of(instance);
+		return instance;
+	}
+
+	bool world_runtime::self_test_creature_activity()
+	{
+		hb::shared::util::self_test_checks check;
+		const auto listed = [](const std::vector<std::uint32_t>& ids, std::uint32_t id)
+		{ return std::find(ids.begin(), ids.end(), id) != ids.end(); };
+
+		constexpr std::int64_t field_map = 7;
+		constexpr std::int64_t town_map = 9;
+		constexpr std::int64_t owner_character = 44;
+		constexpr std::int64_t stranger_character = 45;
+		constexpr std::uint32_t wolf_guid = creature_guid_base + 1;
+		constexpr std::uint32_t pet_guid = creature_guid_base + 2;
+		constexpr std::uint32_t hunter_id = 12;
+		constexpr int poison_status_id = 6;
+		constexpr double woke_at = 100.0;
+		constexpr double fight_seconds = 10.0;
+		constexpr double short_of_grace = creature_activity::sleep_grace_seconds - 0.5;
+		constexpr double long_after = 10.0 * creature_activity::sleep_grace_seconds;
+		constexpr int heel_x = 30;
+		constexpr int heel_y = 31;
+
+		// THE RADIUS is a ratio of the view range (user, 2026-09-30: 1.5x), never a number of its own.
+		check(npc_activation_radius_tiles == aoi_radius_tiles * npc_activation_view_percent / percent_of_whole &&
+		          npc_activation_radius_tiles > aoi_radius_tiles && creature_activity::sleep_grace_seconds == 60.0,
+		      "creature activity: the activation radius is 1.5x the view range, and the grace is 60 s");
+
+		creature_activity activity;
+		activity.add_map(field_map);
+		activity.add_map(town_map);
+		npc wolf = self_test_creature(wolf_guid, field_map, 10, 10);
+
+		// 1. A CREATURE JOINS ITS MAP ASLEEP: on the roster, not on the tick's list, owed no save.
+		activity.enlist(wolf, 0.0);
+		check(!wolf.awake && listed(activity.roster_of(field_map), wolf_guid) && activity.awake().empty() &&
+		          !activity.has_changed(field_map),
+		      "creature activity: a spawned creature is asleep - rostered, not simulated, owed no save");
+
+		// 2. WAKE: a player in range puts it on the tick's list and on its map's save list, once.
+		const bool woke = activity.wake(wolf, woke_at);
+		const bool woke_twice = activity.wake(wolf, woke_at);
+		check(woke && !woke_twice && wolf.awake && activity.awake().size() == 1 && activity.has_changed(field_map) &&
+		          !activity.has_changed(town_map),
+		      "creature activity: a wake lists it once for the tick and once for its own map's save step");
+
+		// 3. STAY AWAKE: the player left long ago, but it is mid-fight - each unfinished thing alone keeps it up.
+		const double later = woke_at + long_after;
+		wolf.target_id = hunter_id;
+		wolf.state = npc::ai_state::chase;
+		const bool chasing_stays = !creature_activity::may_sleep(wolf, later);
+		wolf.target_id = 0;
+		wolf.state = npc::ai_state::wander;
+		wolf.path.assign(1, hb::shared::game::tile_coord{11, 10});
+		wolf.path_index = 0;
+		const bool walking_stays = !creature_activity::may_sleep(wolf, later);
+		wolf.path_index = wolf.path.size();
+		wolf.moving_streamed = true;
+		const bool gliding_stays = !creature_activity::may_sleep(wolf, later);
+		wolf.moving_streamed = false;
+		wolf.flinch_until = later + fight_seconds;
+		const bool staggered_stays = !creature_activity::may_sleep(wolf, later);
+		wolf.flinch_until = 0.0;
+		check(chasing_stays && walking_stays && gliding_stays && staggered_stays,
+		      "creature activity: a disturbed creature stays awake after the player leaves - a target, a path, "
+		      "a glide and a stagger each hold it");
+
+		// 4. A TIMED STATUS runs its whole cycle: awake until it is gone.
+		active_status poison;
+		poison.status_effect_id = poison_status_id;
+		wolf.statuses.push_back(poison);
+		const bool afflicted_stays = !creature_activity::may_sleep(wolf, later);
+		wolf.statuses.clear();
+		check(afflicted_stays && creature_activity::is_settled(wolf, later),
+		      "creature activity: a status keeps its carrier awake until it expires, then it is settled");
+
+		// 5. THE GRACE: settled is not enough - no player in range for the whole 60 s, counted from the last one.
+		check(!creature_activity::may_sleep(wolf, woke_at + short_of_grace) &&
+		          creature_activity::may_sleep(wolf, woke_at + creature_activity::sleep_grace_seconds),
+		      "creature activity: a settled creature sleeps at the grace, not before");
+		const double seen_again = woke_at + short_of_grace;
+		activity.wake(wolf, seen_again);
+		check(!creature_activity::may_sleep(wolf, woke_at + creature_activity::sleep_grace_seconds) &&
+		          creature_activity::may_sleep(wolf, seen_again + creature_activity::sleep_grace_seconds),
+		      "creature activity: a player back in range restarts the grace");
+
+		// 6. SLEEP: off the tick's list; a wake brings it back.
+		activity.put_to_sleep(wolf);
+		check(!wolf.awake && activity.awake().empty() && !creature_activity::may_sleep(wolf, later),
+		      "creature activity: a sleeping creature is off the tick's list");
+		check(activity.wake(wolf, later) && activity.awake().size() == 1,
+		      "creature activity: a returning player wakes it again");
+
+		// 7. A SUMMON is awake from the start, never sleeps and is never owed a save (it has no row).
+		npc pet = self_test_creature(pet_guid, field_map, 12, 12);
+		pet.summoner_character_id = owner_character;
+		pet.state = npc::ai_state::wander;
+		activity.enlist(pet, woke_at);
+		check(pet.awake && listed(activity.summons(), pet_guid) && !pet.save_listed &&
+		          !creature_activity::may_sleep(pet, later) && !take_creature_save(pet, later, true).has_value(),
+		      "creature activity: a summon is always awake and never saved");
+
+		// 8. A SUMMON FOLLOWS ITS OWNER'S MAP: left behind on the old map, it lands at heel on the new one.
+		pet.target_id = hunter_id;
+		pet.state = npc::ai_state::chase;
+		check(summon_left_behind(pet, owner_character, town_map) && !summon_left_behind(pet, owner_character, field_map) &&
+		          !summon_left_behind(pet, stranger_character, town_map) && !summon_left_behind(wolf, 0, town_map),
+		      "creature activity: only a live summon of that owner on another map is brought along");
+		move_summon_to_owner(activity, pet, town_map, "town", heel_x, heel_y, later);
+		check(pet.map_id == town_map && pet.map_name == "town" && pet.entity.tile_x() == heel_x &&
+		          pet.entity.tile_y() == heel_y && pet.state == npc::ai_state::follow && pet.target_id == 0 && pet.awake &&
+		          listed(activity.roster_of(town_map), pet_guid) && !listed(activity.roster_of(field_map), pet_guid) &&
+		          !summon_left_behind(pet, owner_character, town_map),
+		      "creature activity: a summon follows its owner across maps - rostered there, at heel, still awake");
+
+		// 9. DEATH AND REAPING keep the lists right: a corpse leaves the tick, a reaped one leaves everything.
+		activity.mark_dead(wolf);
+		wolf.dead = true;
+		const bool corpse_listed = listed(activity.corpses(), wolf_guid) && !listed(activity.awake(), wolf_guid);
+		const bool corpse_stays_down = !activity.wake(wolf, later) && !wolf.awake;
+		activity.retire(wolf);
+		activity.retire(pet);
+		check(corpse_listed && corpse_stays_down && activity.corpses().empty() && activity.awake().empty() &&
+		          activity.summons().empty() && activity.roster_of(field_map).empty() &&
+		          activity.roster_of(town_map).empty() && !activity.has_changed(field_map),
+		      "creature activity: a corpse stops simulating and cannot be woken; a reaped creature leaves every list");
+
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_creature_swing_rest()
+	{
+		hb::shared::util::self_test_checks check;
+		// melee-combat-timing.md: rest = max(floor, attack_delay_ms - rand(0..variance)), as 1999's NpcProcess.
+		constexpr int slime_delay_ms = 2100; // the slime row HB-0258 measured
+		constexpr double unscaled = 1.0;
+		constexpr double tolerance = 1e-9;
+		constexpr double slime_longest_seconds = 2.1;
+		constexpr double slime_shortest_seconds = 1.4; // 2100 ms less the whole 700 ms variance
+		const double longest = creature_swing_rest_seconds(slime_delay_ms, 0, unscaled);
+		const double shortest = creature_swing_rest_seconds(slime_delay_ms, creature_attack_variance_ms, unscaled);
+		check(std::abs(longest - slime_longest_seconds) < tolerance,
+		      "swing rest: no variance rolled rests the whole attack delay");
+		check(std::abs(shortest - slime_shortest_seconds) < tolerance,
+		      "swing rest: the full variance shaves 700 ms off the delay");
+		bool inside = true;
+		for (int variance_ms = 0; variance_ms <= creature_attack_variance_ms; ++variance_ms)
+		{
+			const double rest = creature_swing_rest_seconds(slime_delay_ms, variance_ms, unscaled);
+			inside = inside && rest >= shortest - tolerance && rest <= longest + tolerance;
+		}
+		check(inside, "swing rest: every roll lands between the shaved delay and the delay, never past it");
+		// THE FLOOR: a fast creature never strikes faster than the floor, whatever is rolled.
+		constexpr int fast_delay_ms = 800;
+		check(std::abs(creature_swing_rest_seconds(fast_delay_ms, creature_attack_variance_ms, unscaled) -
+		               creature_attack_min_seconds) < tolerance,
+		      "swing rest: the floor holds when the variance would cut below it");
+		// A SLOWING STATUS stretches the result, floor included (the 1999 freeze's +50%).
+		constexpr double chilled = 1.5;
+		check(std::abs(creature_swing_rest_seconds(slime_delay_ms, 0, chilled) - slime_longest_seconds * chilled) <
+		          tolerance,
+		      "swing rest: a slowing status stretches the rest");
+		check(std::abs(creature_swing_rest_seconds(fast_delay_ms, creature_attack_variance_ms, chilled) -
+		               creature_attack_min_seconds * chilled) < tolerance,
+		      "swing rest: a slowing status stretches the floor too");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_creature_save_cycle()
+	{
+		using script = std::vector<scripted_persistence_backend::scripted_failure>;
+		hb::shared::util::self_test_checks check;
+
+		constexpr std::int64_t quiet_map = 3;
+		constexpr std::int64_t busy_map = 5;
+		constexpr std::int64_t crowded_map = 8;
+		constexpr std::size_t live_map_count = 79;
+		constexpr std::size_t busy_population = 500;
+		constexpr std::size_t busy_awake = 7;
+		constexpr std::size_t busy_moved = 4;
+		constexpr std::size_t writer_cap = 100;
+		constexpr std::size_t crowded_population = 150;
+		constexpr std::uint32_t busy_first_guid = creature_guid_base + 1000;
+		constexpr std::uint32_t crowded_first_guid = creature_guid_base + 5000;
+		constexpr double tolerance = 1e-9;
+		constexpr double boot = 1000.0;
+		constexpr double first_step_at = 1010.0;
+		constexpr double second_step_at = 1020.0;
+		constexpr double slept_at = 1030.0;
+		constexpr double third_step_at = 1040.0;
+		constexpr double fourth_step_at = 1050.0;
+		constexpr double shutdown_at = 1060.0;
+
+		// 1. THE CYCLE: 300 s shared out over the live maps, in the order they joined, never caught up in a burst.
+		const double interval = creature_activity::step_interval_seconds(live_map_count);
+		check(creature_activity::save_cycle_seconds == 300.0 &&
+		          std::abs(interval * static_cast<double>(live_map_count) - creature_activity::save_cycle_seconds) <
+		              tolerance &&
+		          std::abs(creature_activity::step_interval_seconds(0) - creature_activity::save_cycle_seconds) < tolerance,
+		      "creature saves: the step interval is the 300 s cycle divided by the live map count");
+		{
+			creature_activity cycle;
+			cycle.add_map(busy_map);
+			cycle.add_map(quiet_map);
+			cycle.add_map(crowded_map);
+			cycle.add_map(quiet_map); // already known: no second place in the cycle
+			const double step = creature_activity::step_interval_seconds(cycle.map_count());
+			cycle.start_cycle(boot);
+			const bool early = cycle.take_due_map(boot + step - tolerance).has_value();
+			const std::optional<std::int64_t> first = cycle.take_due_map(boot + step);
+			const bool twice = cycle.take_due_map(boot + step).has_value();
+			const std::optional<std::int64_t> second = cycle.take_due_map(boot + 2.0 * step);
+			const bool wrapped_early = cycle.cycle_wrapped();
+			const std::optional<std::int64_t> third = cycle.take_due_map(boot + 3.0 * step);
+			const bool wrapped = cycle.cycle_wrapped();
+			check(cycle.map_count() == 3 && !early && !twice && first == busy_map && second == quiet_map &&
+			          third == crowded_map && !wrapped_early && wrapped,
+			      "creature saves: one map per step, in joining order, and the cycle wraps after the last");
+			// a stall of ten cycles: ONE step when the loop comes back, then the normal wait
+			const double after_stall = boot + 10.0 * creature_activity::save_cycle_seconds;
+			const std::optional<std::int64_t> resumed = cycle.take_due_map(after_stall);
+			check(resumed == busy_map && !cycle.take_due_map(after_stall + step - tolerance).has_value() &&
+			          cycle.take_due_map(after_stall + step) == quiet_map,
+			      "creature saves: a stalled loop resumes the cycle - it never queues the missed steps in a burst");
+		}
+
+		persistence_settings fast;
+		fast.flush_linger = std::chrono::milliseconds{1};
+		fast.max_ops_per_transaction = writer_cap;
+		auto backend = std::make_unique<scripted_persistence_backend>(script{});
+		const scripted_persistence_backend& fake = *backend;
+		persistence_worker worker(std::move(backend), fast);
+		check(worker.start(), "creature saves: the scripted worker starts");
+		// pump until everything queued so far has committed, by the worker's own tick-side count
+		const auto land = [&worker](std::uint64_t expected)
+		{
+			constexpr int max_waits = 2000;
+			for (int waits = 0; waits < max_waits && worker.stats().committed_ops < expected; ++waits)
+			{
+				worker.pump();
+				std::this_thread::sleep_for(std::chrono::milliseconds{1});
+			}
+			return worker.stats().committed_ops;
+		};
+
+		// The world: a busy map of 500 creatures of which 7 are awake and 4 of those moved, a quiet map, and a
+		// crowded one. The step reaches creatures ONLY through this lookup, which counts every call.
+		creature_activity activity;
+		activity.add_map(quiet_map);
+		activity.add_map(busy_map);
+		activity.add_map(crowded_map);
+		std::vector<npc> population;
+		population.reserve(busy_population + crowded_population);
+		for (std::size_t index = 0; index < busy_population; ++index)
+		{
+			population.push_back(self_test_creature(busy_first_guid + static_cast<std::uint32_t>(index), busy_map,
+			                                        static_cast<int>(index), 1));
+		}
+		for (std::size_t index = 0; index < crowded_population; ++index)
+		{
+			population.push_back(self_test_creature(crowded_first_guid + static_cast<std::uint32_t>(index),
+			                                        crowded_map, static_cast<int>(index), 2));
+		}
+		std::unordered_map<std::uint32_t, npc*> by_guid;
+		for (npc& instance : population)
+		{
+			activity.enlist(instance, boot);
+			by_guid.emplace(instance.entity.id(), &instance);
+		}
+		std::size_t lookups = 0;
+		const npc_lookup find = [&by_guid, &lookups](std::uint32_t id) -> npc*
+		{
+			++lookups;
+			const auto found = by_guid.find(id);
+			return found != by_guid.end() ? found->second : nullptr;
+		};
+		const auto step_right = [](npc& instance)
+		{ instance.entity.set_tile(static_cast<std::int16_t>(instance.entity.tile_x() + 1), instance.entity.tile_y()); };
+		for (std::size_t index = 0; index < busy_awake; ++index)
+		{
+			activity.wake(population[index], boot);
+			if (index < busy_moved)
+			{
+				step_right(population[index]);
+			}
+		}
+
+		// 2. SKIP: a map where nothing was awake costs no lookup and queues nothing.
+		const creature_save_step quiet = save_map_creatures(activity, quiet_map, find, worker, first_step_at, false);
+		check(quiet.examined == 0 && quiet.written == 0 && lookups == 0 &&
+		          activity.map_last_synced_seconds(quiet_map) == first_step_at,
+		      "creature saves: a map with nothing awake since its last step is skipped without a scan");
+
+		// 3. K AWAKE = K TOUCHED, and rows written = creatures changed: 7 lookups on a map of 500, 4 rows.
+		const creature_save_step busy = save_map_creatures(activity, busy_map, find, worker, first_step_at, false);
+		check(busy.examined == busy_awake && lookups == busy_awake && busy.changed == busy_moved &&
+		          busy.written == busy_moved && land(busy_moved) == busy_moved,
+		      "creature saves: a step on a map with K creatures awake touches K - never the map's 500, never the "
+		      "world - and writes exactly the ones that changed");
+		check(population[0].last_synced_seconds == first_step_at && population[busy_moved].last_synced_seconds == 0.0 &&
+		          activity.map_last_synced_seconds(busy_map) == first_step_at,
+		      "creature saves: a written creature and its map carry the time they were last synced");
+
+		// 4. STILL AWAKE = STILL LISTED: the next step looks at the same 7 and, nothing having moved, writes none.
+		lookups = 0;
+		const creature_save_step again = save_map_creatures(activity, busy_map, find, worker, second_step_at, false);
+		check(again.examined == busy_awake && lookups == busy_awake && again.written == 0,
+		      "creature saves: creatures still awake stay listed, and an unchanged one is not written twice");
+
+		// 5. ONE GATE: a creature saved as it falls asleep is not written again by its map's step.
+		npc& sleeper = population[0];
+		step_right(sleeper);
+		std::optional<write_op> sleep_row = take_creature_save(sleeper, slept_at, false);
+		const bool saved_at_sleep = sleep_row.has_value();
+		if (sleep_row.has_value())
+		{
+			worker.enqueue(single_statement_unit(unit_creature_sleep_save, std::move(*sleep_row)));
+		}
+		const bool second_gate_closed = !take_creature_save(sleeper, slept_at, false).has_value();
+		activity.put_to_sleep(sleeper);
+		const creature_save_step after_sleep = save_map_creatures(activity, busy_map, find, worker, third_step_at, false);
+		const std::uint64_t landed_after_sleep = land(busy_moved + 1);
+		const std::string sleeper_row = std::format("{}:{}", spawned_creatures_table, sleeper.entity.id());
+		const auto sleeper_writes = std::count(fake.landed().begin() + static_cast<std::ptrdiff_t>(busy_moved),
+		                                       fake.landed().end(), sleeper_row);
+		check(saved_at_sleep && second_gate_closed && after_sleep.examined == busy_awake && after_sleep.written == 0 &&
+		          landed_after_sleep == busy_moved + 1 && sleeper_writes == 1,
+		      "creature saves: a creature saved at sleep and unchanged at its map's step is written exactly once");
+		lookups = 0;
+		const creature_save_step dropped = save_map_creatures(activity, busy_map, find, worker, fourth_step_at, false);
+		check(dropped.examined == busy_awake - 1 && lookups == busy_awake - 1 && !sleeper.save_listed,
+		      "creature saves: once asleep and synced it leaves its map's list until it is woken again");
+
+		// 6. THE WRITER'S CAP: a map with 150 changed creatures is one unit, split over transactions, all landed.
+		for (std::size_t index = busy_population; index < population.size(); ++index)
+		{
+			activity.wake(population[index], fourth_step_at);
+			step_right(population[index]);
+		}
+		const std::size_t commits_before = fake.commits();
+		const std::uint64_t landed_before = worker.stats().committed_ops;
+		const creature_save_step crowded =
+			save_map_creatures(activity, crowded_map, find, worker, fourth_step_at, false);
+		const std::uint64_t landed_crowded = land(landed_before + crowded_population) - landed_before;
+		check(crowded.written == crowded_population && crowded_population > writer_cap &&
+		          landed_crowded == crowded_population && fake.commits() - commits_before >= 2,
+		      "creature saves: a map past the writer's 100-statement cap lands whole, over more than one transaction");
+
+		// 7. THE DEBUG FULL RESAVE writes a whole map, changed or not - and only that map.
+		const std::uint64_t landed_before_resave = worker.stats().committed_ops;
+		const creature_save_step resaved = save_map_creatures(activity, busy_map, find, worker, fourth_step_at, true);
+		check(resaved.examined == busy_population && resaved.written == busy_population &&
+		          land(landed_before_resave + busy_population) == landed_before_resave + busy_population,
+		      "creature saves: the forced resave writes every creature of the one map its step names");
+
+		// 8. SHUTDOWN writes everything still owed - asleep, awake, listed or not - through the same gate, and skips
+		// a corpse and a summon.
+		constexpr std::size_t moved_asleep = 3;
+		constexpr std::size_t corpse_index = busy_awake + moved_asleep;
+		constexpr std::size_t summon_index = corpse_index + 1;
+		constexpr std::int64_t owner_character = 44;
+		step_right(population[1]); // awake and listed
+		for (std::size_t index = busy_awake; index < busy_awake + moved_asleep; ++index)
+		{
+			step_right(population[index]); // asleep, never listed: only the shutdown walk can find these
+		}
+		step_right(population[corpse_index]);
+		population[corpse_index].dead = true;
+		step_right(population[summon_index]);
+		population[summon_index].summoner_character_id = owner_character;
+		write_unit shutdown = take_all_creature_saves(population, shutdown_at, false);
+		const std::size_t shutdown_rows = shutdown.ops.size();
+		const std::uint64_t landed_before_shutdown = worker.stats().committed_ops;
+		worker.enqueue(std::move(shutdown));
+		const std::uint64_t landed_shutdown = land(landed_before_shutdown + shutdown_rows) - landed_before_shutdown;
+		write_unit nothing_left = take_all_creature_saves(population, shutdown_at, false);
+		check(shutdown_rows == 1 + moved_asleep && landed_shutdown == shutdown_rows && nothing_left.ops.empty(),
+		      "creature saves: shutdown writes every changed creature once, awake or asleep, and no corpse or summon");
+		const creature_save_step after_shutdown = save_map_creatures(activity, busy_map, find, worker, shutdown_at, false);
+		check(after_shutdown.written == 0, "creature saves: a step after the shutdown save has nothing left to write");
+
+		worker.stop_and_drain();
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_content_refresh()
+	{
+		namespace game = hb::shared::game;
+		hb::shared::util::self_test_checks check;
+
+		constexpr int old_attack_delay_ms = 1000;
+		constexpr int new_attack_delay_ms = 1400;
+		constexpr int old_hp_min = 40;
+		constexpr int old_hp_max = 60;
+		constexpr int new_hp_min = 20;
+		constexpr int new_hp_max = 30;
+		constexpr int rolled_hp = 55;
+		constexpr int hurt_hp = 10;
+		constexpr int new_damage_min = 7;
+		constexpr int new_damage_max = 9;
+		constexpr int new_sight_range = 9;
+		constexpr int sight_floor = 4; // combat.creature_min_sight_range_tiles as seeded; this template is passive
+		constexpr std::uint16_t old_display_id = 12;
+		constexpr std::uint16_t new_display_id = 13;
+		constexpr std::int64_t summoner = 77;
+
+		creature_template tmpl;
+		tmpl.id = 1;
+		tmpl.internal_name = "self_test_creature";
+		tmpl.display_id = old_display_id;
+		tmpl.hp_min = old_hp_min;
+		tmpl.hp_max = old_hp_max;
+		tmpl.attack_delay_ms = old_attack_delay_ms;
+		tmpl.faction = static_cast<int>(game::faction::enemy);
+		creature_spawn_def spawn;
+		spawn.id = 1;
+		spawn.creature_id = tmpl.id;
+
+		const auto spawned = [&tmpl, &spawn, sight_floor](int current_hp)
+		{
+			npc instance;
+			init_npc_from_template(instance, tmpl, spawn, sight_floor);
+			instance.max_hp = rolled_hp;
+			instance.current_hp = current_hp;
+			return instance;
+		};
+		npc healthy = spawned(rolled_hp);
+		npc hurt = spawned(hurt_hp);
+		npc summon = spawned(rolled_hp);
+		summon.summoner_character_id = summoner;
+		summon.entity.set_faction(game::faction::aresden);
+
+		// 1. NOTHING MOVED: a refresh against the same template changes nothing and announces nothing.
+		const creature_refresh idle = refresh_creature(healthy, tmpl, sight_floor);
+		check(!idle.reannounce && !idle.vitals_clamped && healthy.max_hp == rolled_hp &&
+		          healthy.current_hp == rolled_hp && healthy.attack_delay_ms == old_attack_delay_ms,
+		      "content refresh: an unchanged template leaves a live creature exactly as it was");
+
+		// 2. THE TEMPLATE MOVED: slower swing, a lower HP range, new damage, a new sight range.
+		tmpl.attack_delay_ms = new_attack_delay_ms;
+		tmpl.hp_min = new_hp_min;
+		tmpl.hp_max = new_hp_max;
+		tmpl.damage_min = new_damage_min;
+		tmpl.damage_max = new_damage_max;
+		tmpl.sight_range = new_sight_range;
+		const creature_refresh moved = refresh_creature(healthy, tmpl, sight_floor);
+		check(healthy.attack_delay_ms == new_attack_delay_ms && healthy.damage_min == new_damage_min &&
+		          healthy.damage_max == new_damage_max && healthy.aggro_radius == new_sight_range,
+		      "content refresh: a live creature takes the changed attack delay, damage range and radii");
+		check(moved.vitals_clamped && healthy.max_hp == new_hp_max && healthy.current_hp == new_hp_max,
+		      "content refresh: its rolled maximum is pulled into the new range and its HP clamped to it");
+		check(moved.reannounce, "content refresh: a changed swing speed is on the wire, so observers are told again");
+		const creature_refresh hurt_moved = refresh_creature(hurt, tmpl, sight_floor);
+		check(hurt_moved.vitals_clamped && hurt.max_hp == new_hp_max && hurt.current_hp == hurt_hp,
+		      "content refresh: a creature already below the new maximum keeps the HP it has");
+
+		// 3. A RAISED RANGE lifts the maximum and never heals.
+		tmpl.hp_min = old_hp_max;
+		tmpl.hp_max = old_hp_max;
+		const creature_refresh raised = refresh_creature(hurt, tmpl, sight_floor);
+		check(raised.vitals_clamped && hurt.max_hp == old_hp_max && hurt.current_hp == hurt_hp,
+		      "content refresh: a raised HP range lifts the maximum and leaves the current HP alone");
+
+		// 4. LOOK AND TEAM: a new display id is announced; a summon keeps its summoner's faction.
+		tmpl.display_id = new_display_id;
+		tmpl.faction = static_cast<int>(game::faction::neutral);
+		const creature_refresh relooked = refresh_creature(summon, tmpl, sight_floor);
+		check(relooked.reannounce && summon.entity.display_id() == new_display_id &&
+		          summon.entity.get_faction() == game::faction::aresden,
+		      "content refresh: a summon takes the new look and keeps its summoner's faction");
+		static_cast<void>(refresh_creature(healthy, tmpl, sight_floor));
+		check(healthy.entity.get_faction() == game::faction::neutral,
+		      "content refresh: a spawned creature takes its template's new faction");
+
+		// 5. HELD ITEMS: the maximum durability follows the definition, the current value is kept and clamped.
+		constexpr std::uint16_t old_max_durability = 100;
+		constexpr std::uint16_t worn_to = 80;
+		constexpr int lowered_max = 60;
+		constexpr int raised_max = 150;
+		hb::shared::net::inventory_item sword;
+		sword.max_durability = old_max_durability;
+		sword.current_durability = worn_to;
+		check(!refresh_item_durability(sword, old_max_durability) && sword.current_durability == worn_to,
+		      "content refresh: an unchanged maximum durability changes nothing");
+		check(refresh_item_durability(sword, raised_max) && sword.max_durability == raised_max &&
+		          sword.current_durability == worn_to,
+		      "content refresh: a raised maximum durability keeps the current wear");
+		check(refresh_item_durability(sword, lowered_max) && sword.max_durability == lowered_max &&
+		          sword.current_durability == lowered_max,
+		      "content refresh: a lowered maximum durability clamps the current value to it");
+		hb::shared::net::inventory_item trinket; // 0/0: indestructible
+		check(refresh_item_durability(trinket, lowered_max) && trinket.current_durability == lowered_max,
+		      "content refresh: an item that becomes wearable starts whole, never broken");
+		check(refresh_item_durability(sword, 0) && sword.max_durability == 0 && sword.current_durability == 0,
+		      "content refresh: an item that becomes indestructible reads 0/0");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_chase_replan_rule()
+	{
+		hb::shared::util::self_test_checks check;
+
+		constexpr std::uint32_t prey_id = 12;
+		constexpr std::uint32_t other_prey_id = 13;
+		constexpr hb::shared::game::tile_coord from{10, 10};
+		constexpr hb::shared::game::tile_coord further{11, 10};
+		constexpr hb::shared::game::tile_coord prey{20, 10};
+		constexpr hb::shared::game::tile_coord prey_moved{21, 10};
+
+		npc chaser;
+		chaser.state = npc::ai_state::chase;
+		chaser.target_id = prey_id;
+		check(chase_replan_due(chaser, from, prey), "chase replan: a chase with no plan searches");
+
+		// The plan a search leaves behind: two steps of path, none taken yet.
+		chaser.chase_planned = true;
+		chaser.chase_planned_target_id = prey_id;
+		chaser.chase_planned_target = prey;
+		chaser.chase_planned_from = from;
+		chaser.path = {further, {12, 10}};
+		chaser.path_index = 0;
+		check(!chase_replan_due(chaser, from, prey) && !chase_replan_due(chaser, further, prey),
+		      "chase replan: with the target where it was planned to, the path in hand is walked - no search");
+		check(chase_replan_due(chaser, from, prey_moved), "chase replan: a target that moved a tile is planned to again");
+		chaser.target_id = other_prey_id;
+		check(chase_replan_due(chaser, from, prey), "chase replan: another target on the same tile is planned to again");
+		chaser.target_id = prey_id;
+
+		// The path ran out short of the target (a partial path to ground it cannot cross).
+		chaser.path_index = chaser.path.size();
+		check(chase_replan_due(chaser, further, prey),
+		      "chase replan: a path that ran out somewhere new is worth one more search from there");
+		check(!chase_replan_due(chaser, from, prey),
+		      "chase replan: a path that ran out where the last search started is not searched for again");
+
+		// A blocked step throws the plan away, which is the first row again.
+		chaser.chase_planned = false;
+		check(chase_replan_due(chaser, from, prey), "chase replan: a thrown-away plan searches");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_path_search_identity(const map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		hb::shared::util::self_test_checks check;
+
+		constexpr std::uint64_t pair_seed = 0x0266;
+		constexpr int pairs_per_map = 120;
+		constexpr int goal_reach = 24;      // tiles a goal lies within of its start, each axis
+		constexpr int start_attempts = 64;  // rolls allowed to find a walkable start
+		constexpr int short_budget = 64;    // a budget most searches spend: the partial path and the verdict
+		// A hunting field, a map with ground a walker cannot reach, and a town of doors and walls.
+		constexpr std::array<std::string_view, 3> probe_maps = {"middleland", "icebound", "aresden"};
+
+		hb::shared::util::rng roll(pair_seed);
+		game::path_scratch scratch;
+		const auto same_search = [&scratch](const game::passability& passable, const game::map_data& map,
+		                                    game::tile_coord start, game::tile_coord goal,
+		                                    const game::path_options& options)
+		{
+			game::path_search_cost plain_cost;
+			game::path_search_cost scratch_cost;
+			const std::vector<game::tile_coord> plain = game::find_path(passable, start, goal, options, &plain_cost);
+			scratch.prepare(map.width, map.height);
+			const std::vector<game::tile_coord> reused =
+				game::find_path(passable, start, goal, scratch, options, &scratch_cost);
+			return plain == reused && plain_cost.expanded_nodes == scratch_cost.expanded_nodes &&
+			       plain_cost.budget_spent == scratch_cost.budget_spent;
+		};
+
+		for (const std::string_view name : probe_maps)
+		{
+			const game::map_data* map = maps.map_of(name);
+			check(map != nullptr, "path identity: the probe map is loaded");
+			if (map == nullptr)
+			{
+				continue;
+			}
+			const map_passability passable(*map);
+			game::region_map regions;
+			regions.build(passable, map->width, map->height);
+
+			int pairs = 0;
+			int arrived = 0;
+			int cut_off = 0;
+			bool scratch_same = true;
+			bool regions_right = true;
+			for (int pair = 0; pair < pairs_per_map; ++pair)
+			{
+				game::tile_coord start{};
+				bool placed = false;
+				for (int attempt = 0; attempt < start_attempts && !placed; ++attempt)
+				{
+					start = {roll.range(0, map->width - 1), roll.range(0, map->height - 1)};
+					placed = passable.is_walkable(start.x, start.y);
+				}
+				const game::tile_coord goal{start.x + roll.range(-goal_reach, goal_reach),
+				                            start.y + roll.range(-goal_reach, goal_reach)};
+				if (!placed || goal == start)
+				{
+					continue;
+				}
+				++pairs;
+				// The full budget, the short one, and the short one with no partial path.
+				const game::path_options full;
+				game::path_options brief;
+				brief.max_expanded_nodes = short_budget;
+				game::path_options strict = brief;
+				strict.allow_partial = false;
+				scratch_same = scratch_same && same_search(passable, *map, start, goal, full) &&
+				               same_search(passable, *map, start, goal, brief) &&
+				               same_search(passable, *map, start, goal, strict);
+
+				// A search that did not run out of budget arrives exactly when the regions say it can.
+				game::path_search_cost cost;
+				const std::vector<game::tile_coord> path = game::find_path(passable, start, goal, full, &cost);
+				const bool reached = !path.empty() && path.back() == goal;
+				arrived += reached ? 1 : 0;
+				cut_off += regions.unreachable(start, goal) ? 1 : 0;
+				if (!cost.budget_spent)
+				{
+					regions_right = regions_right && reached == !regions.unreachable(start, goal);
+				}
+				else
+				{
+					regions_right = regions_right && !reached;
+				}
+			}
+			log::info("path identity: '{}' {} pair(s), {} arrived, {} cut off, {} region(s)", name, pairs, arrived,
+			          cut_off, regions.region_count());
+			check(pairs != 0 && arrived != 0, "path identity: the map gave pairs to search, and some arrive");
+			check(scratch_same, "path identity: the reused scratch returns the plain search's path, node count and "
+			                    "budget verdict, at a full budget, a short one and with no partial path");
+			check(regions_right, "path identity: a goal is cut off by the regions exactly when a full search does "
+			                     "not arrive");
+		}
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_creature_sight_floor()
+	{
+		hb::shared::util::self_test_checks check;
+
+		constexpr int sight_floor = 4;
+		constexpr int raised_floor = 6;
+		constexpr int short_sight = 2; // slime and giant_ant as authored
+		constexpr int long_sight = 9;
+
+		creature_template hunter;
+		hunter.id = 1;
+		hunter.is_aggressive = true;
+		hunter.sight_range = short_sight;
+		creature_template grazer = hunter;
+		grazer.is_aggressive = false;
+		creature_spawn_def spawn;
+		spawn.id = 1;
+		const auto aggro_of = [&spawn](const creature_template& tmpl, int floor_tiles)
+		{
+			npc instance;
+			init_npc_from_template(instance, tmpl, spawn, floor_tiles);
+			return instance.aggro_radius;
+		};
+
+		check(aggro_of(hunter, sight_floor) == sight_floor && hunter.sight_range == short_sight,
+		      "sight floor: an aggressive creature authored below the floor sees to the floor, its template untouched");
+		check(aggro_of(grazer, sight_floor) == short_sight,
+		      "sight floor: a passive creature keeps its authored sight range - it never hunts on sight");
+		check(aggro_of(hunter, 0) == short_sight, "sight floor: a floor of 0 leaves every creature as authored");
+		hunter.sight_range = long_sight;
+		check(aggro_of(hunter, sight_floor) == long_sight, "sight floor: a floor never shortens a longer sight range");
+
+		// A content reload of creatures goes through the same list, so a live creature takes the floor too.
+		hunter.sight_range = short_sight;
+		npc live;
+		init_npc_from_template(live, hunter, spawn, 0);
+		const bool unfloored = live.aggro_radius == short_sight;
+		static_cast<void>(refresh_creature(live, hunter, raised_floor));
+		check(unfloored && live.aggro_radius == raised_floor,
+		      "sight floor: a reloaded live creature is lifted to the floor like a fresh one");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_creature_targeting(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		hb::shared::util::self_test_checks check;
+
+		constexpr std::uint32_t hunter_guid = creature_guid_base + 1;
+		constexpr std::uint32_t walker_id = 12;
+		constexpr std::int64_t walker_character = 44;
+		constexpr int wander_tiles = 3;
+		constexpr int aggro_tiles = 4;
+		constexpr int leash_tiles = 6;
+		constexpr int field_half = 10; // the clear ground each side of the spawn point the scenes need
+		constexpr int far_east = 9;    // tiles east of the spawn point: beyond the aggro radius of a creature there
+		constexpr int near_east = 3;   // inside the aggro radius of a creature one step west of the spawn point
+		constexpr int contact_west = 9; // where the far-from-spawn chase takes its target: past the old spawn leash
+		constexpr int stray_tiles = leash_tiles + 1; // from the contact point: the first tile past the leash
+		constexpr int hop_west = 4;     // a contact point this far west: a chase east strays inside the wander range
+		constexpr int sight_gap = 3;    // a player this far from a creature is inside its aggro radius
+		constexpr int away_west = 8;   // where the posted creature is left standing, off its post
+		constexpr int back_west = 4;   // a tile on its walk back
+		constexpr int beyond_west = 9; // a player here is one tile past the posted creature left at away_west
+		constexpr int beside_west = 1; // a player here is inside the aggro radius of a creature at back_west
+		constexpr int pulled_east = 8; // where the leash-pulled creature of the evade scenes stands
+		constexpr int struck_hp = 5;   // a blow's damage in the evade scenes: well under the test creature's hp
+		constexpr int ticks_to_decide = 6; // more decisions than a landed blow's flinch can hold a creature for
+		constexpr int posted_ticks = 20;
+		constexpr int held_ticks = 4;      // decisions made while the target stands still
+		constexpr double never = 1.0e12;   // the hunter never strikes: the scenes are about where it goes
+		constexpr double glide_seconds = 0.3;
+		constexpr double rest_seconds = 0.2;
+		constexpr double tick_seconds = 1.0; // longer than a glide and a rest, so every tick decides and steps
+		constexpr int walk_back_tick_limit = 200; // a 25% stay roll per finished path: 200 ticks never run out
+
+		self_test_rig rig(world, maps);
+		world_runtime& sim = *rig.sim;
+		const bool loaded = rig.loaded;
+
+		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
+		check(loaded && found_field.has_value(),
+		      "creature targeting: the catalogs load and a map has clear ground to test on");
+		if (!loaded || !found_field.has_value())
+		{
+			return check.ok();
+		}
+		const map_identity& field_map = found_field->identity;
+		const game::tile_coord centre = found_field->centre;
+
+		double now = 1000.0;
+		const auto tick = [&sim, &now]()
+		{
+			now += tick_seconds;
+			sim.advance_entities(tick_seconds);
+			sim.tick_npcs(now);
+		};
+		const auto tile = [&centre](int east) { return static_cast<std::int16_t>(centre.x + east); };
+		const auto row = static_cast<std::int16_t>(centre.y);
+
+		// A hostile wanderer on its spawn point, awake, part way down a wander path that leads WEST.
+		npc rolled = self_test_creature(hunter_guid, field_map.id, centre.x, centre.y);
+		rolled.map_name = field_map.name;
+		rolled.spawn_x = centre.x;
+		rolled.spawn_y = centre.y;
+		rolled.is_aggressive = true;
+		rolled.entity.set_faction(game::faction::enemy);
+		rolled.wander_radius = wander_tiles;
+		rolled.aggro_radius = aggro_tiles;
+		rolled.leash_radius = leash_tiles;
+		rolled.step_interval = glide_seconds;
+		rolled.step_pause = rest_seconds;
+		rolled.next_attack_time = never;
+		npc& hunter = sim.add_npc(std::move(rolled), now);
+		sim.wake_creature(hunter, now);
+		hunter.next_decision_time = now;
+		hunter.next_step_time = now;
+		hunter.path = {{centre.x - 1, centre.y}, {centre.x - 2, centre.y}, {centre.x - 3, centre.y}};
+		hunter.path_index = 0;
+
+		// A player to the EAST, out of sight.
+		client_session& walker =
+			sim.self_test_enter_player(walker_id, walker_character, field_map, tile(far_east), row);
+
+		// 1. NOBODY IN SIGHT: it keeps to its wander path.
+		tick();
+		const bool wandered_west = hunter.state == npc::ai_state::wander && hunter.target_id == 0 &&
+		                           hunter.entity.tile_x() == centre.x - 1 && hunter.path_index < hunter.path.size();
+		check(wandered_west, "creature targeting: with nobody in sight a wanderer takes the next step of its path");
+
+		// 2. A PLAYER STEPS INTO ITS AGGRO RADIUS while path steps remain: acquired at the next decision, and the
+		// next step goes toward the player, not on down the wander path.
+		sim.self_test_place(walker, tile(near_east), row);
+		tick();
+		check(hunter.state == npc::ai_state::chase && hunter.target_id == walker_id,
+		      "creature targeting: a wanderer mid-path acquires a hostile player who enters its aggro radius");
+		check(hunter.chase_contact == game::tile_coord{centre.x - 1, centre.y},
+		      "contact point: an acquisition records the tile the creature stood on as it took the target");
+		check(hunter.entity.tile_x() == centre.x && hunter.entity.tile_y() == centre.y,
+		      "creature targeting: its next step is toward the player - the wander path is dropped for the target");
+
+		// 2b. THE PLAN IS KEPT (HB-0266): with the target standing still the hunter closes to striking distance on
+		// the one search it made, and searches again only when the target steps away.
+		const std::size_t searches_at_acquire = sim.m_report_ai.path_calls;
+		for (int ticks = 0; ticks < held_ticks; ++ticks)
+		{
+			tick();
+		}
+		check(hunter.state == npc::ai_state::chase && hunter.entity.tile_x() == centre.x + near_east - 1 &&
+		          sim.m_report_ai.path_calls == searches_at_acquire,
+		      "creature targeting: a chase walks the path it has - no new search while the target stands still");
+		sim.self_test_place(walker, tile(near_east + 1), row);
+		tick();
+		check(sim.m_report_ai.path_calls == searches_at_acquire + 1 && hunter.entity.tile_x() == centre.x + near_east,
+		      "creature targeting: the target steps away, and the chase plans once more and follows");
+
+		// Back to an untargeted wanderer standing on a tile, as a dropped chase leaves it, its last glide over.
+		const auto settle = [&sim](npc& subject, int x, int y)
+		{
+			subject.step_from_x = x;
+			subject.step_from_y = y;
+			subject.step_started_seconds = 0.0;
+			subject.state = npc::ai_state::wander;
+			subject.target_id = 0;
+			subject.leash_pulled = false;
+			subject.post = npc::post_stand::none;
+			subject.path.clear();
+			subject.path_index = 0;
+			subject.chase_planned = false;
+			subject.statuses.clear();
+			subject.flinch_until = 0.0;
+			sim.self_test_place(subject, x, y);
+		};
+		const auto from_spawn = [&hunter, &centre]()
+		{
+			return game::chebyshev_distance(hunter.entity.tile_x(), hunter.entity.tile_y(), centre.x, centre.y);
+		};
+
+		// 3. THE LEASH IS MEASURED FROM THE POINT OF CONTACT (HB-0272), not from the spawn tile. Far from its
+		// spawn - past where the spawn leash refused everything - it acquires, and chases a full chase distance.
+		settle(hunter, tile(-contact_west), row);
+		sim.self_test_place(walker, tile(-contact_west), row - sight_gap);
+		tick();
+		const game::tile_coord far_contact{centre.x - contact_west, centre.y};
+		check(contact_west > leash_tiles && hunter.state == npc::ai_state::chase && hunter.target_id == walker_id &&
+		          hunter.chase_contact == far_contact,
+		      "contact point: a creature standing farther from its spawn than its chase distance still acquires, "
+		      "and its contact point is where it stands");
+		// The chase runs NORTH, away from the spawn tile. The target stands two tiles past chase_distance from
+		// the contact point (HB-0273): kept, and followed until the CREATURE stands at the leash.
+		sim.self_test_place(walker, far_contact.x, far_contact.y - leash_tiles - 2);
+		bool kept_to_the_edge = true;
+		for (int ticks = 0; ticks < walk_back_tick_limit && hunter.entity.tile_y() > far_contact.y - leash_tiles;
+		     ++ticks)
+		{
+			tick();
+			kept_to_the_edge = kept_to_the_edge && hunter.state == npc::ai_state::chase && hunter.target_id == walker_id;
+		}
+		check(kept_to_the_edge && hunter.entity.tile_y() == far_contact.y - leash_tiles &&
+		          hunter.chase_contact == far_contact,
+		      "contact point: a target past chase_distance from the contact point is kept - the leash measures the "
+		      "creature's own travel, and at chase_distance it still chases");
+
+		// 3b. ITS NEXT STEP takes it past the leash, and the decision after that drops the chase where it stands,
+		// with the target two tiles away in plain sight. Outside its wander range that is a LEASH PULL.
+		tick();
+		const bool stepped_past = hunter.state == npc::ai_state::chase &&
+		                          hunter.entity.tile_y() == far_contact.y - stray_tiles;
+		tick();
+		check(stepped_past && hunter.state == npc::ai_state::wander && hunter.target_id == 0 &&
+		          hunter.entity.tile_x() == far_contact.x && hunter.entity.tile_y() == far_contact.y - stray_tiles,
+		      "contact point: the chase ends when the creature stands chase_distance + 1 from the contact point, "
+		      "dropped on that tile");
+		check(hunter.leash_pulled && !may_acquire(hunter) && from_spawn() > wander_tiles,
+		      "leash pull: dropped by the leash outside its wander range, it stops acquiring targets");
+		// The player waits one tile off the spawn tile, on the creature's side: in its sight before it is back.
+		sim.self_test_place(walker, tile(-1), row - 1);
+		bool took_a_target_while_pulled = false;
+		bool ignored_in_sight = false;
+		int ticks_ignoring = 0;
+		while (ticks_ignoring < walk_back_tick_limit && hunter.target_id == 0)
+		{
+			tick();
+			++ticks_ignoring;
+			took_a_target_while_pulled = took_a_target_while_pulled || (hunter.leash_pulled && hunter.target_id != 0);
+			ignored_in_sight = ignored_in_sight ||
+			                   (hunter.leash_pulled && hunter.target_id == 0 &&
+			                    game::chebyshev_distance(hunter.entity.tile_x(), hunter.entity.tile_y(),
+			                                             walker.entity.tile_x(), walker.entity.tile_y()) <= aggro_tiles);
+		}
+		check(!took_a_target_while_pulled && ignored_in_sight && ticks_ignoring > 1,
+		      "leash pull: it ignores a hostile player in its sight while it heads back");
+		check(hunter.state == npc::ai_state::chase && hunter.target_id == walker_id && !hunter.leash_pulled &&
+		          game::chebyshev_distance(hunter.chase_contact.x, hunter.chase_contact.y, centre.x, centre.y) <=
+		              wander_tiles,
+		      "leash pull: its wander goals bring it back into its wander range, and there it acquires again");
+
+		// 3c. INSIDE ITS WANDER RANGE the leash drop is no pull: there is nowhere to go back to, so the same
+		// decision takes the target again from a new contact point ...
+		settle(hunter, tile(-hop_west), row);
+		sim.self_test_place(walker, tile(-hop_west + sight_gap), row);
+		tick();
+		const bool took_out_west = hunter.target_id == walker_id &&
+		                           hunter.chase_contact == game::tile_coord{centre.x - hop_west, centre.y};
+		// It has run east to the edge of its wander range: past the leash from that contact point.
+		sim.self_test_place(hunter, tile(wander_tiles), row);
+		sim.self_test_place(walker, tile(wander_tiles + sight_gap), row);
+		tick();
+		check(took_out_west && hop_west + wander_tiles == stray_tiles && hunter.state == npc::ai_state::chase &&
+		          hunter.target_id == walker_id && !hunter.leash_pulled &&
+		          hunter.chase_contact == game::tile_coord{centre.x + wander_tiles, centre.y},
+		      "leash pull: a leash drop inside its wander range is no pull - the target in sight is taken again");
+		// ... and the next drop, outside it, is one: the hops end one step past wander range + chase distance.
+		const int second_edge = wander_tiles + stray_tiles;
+		sim.self_test_place(walker, tile(second_edge - sight_gap), row + 1);
+		sim.self_test_place(hunter, tile(second_edge), row);
+		tick();
+		check(second_edge <= field_half && hunter.state == npc::ai_state::wander && hunter.target_id == 0 &&
+		          hunter.leash_pulled,
+		      "leash pull: the second drop, outside its wander range, pulls - a kiter is not followed in hops");
+
+		// THE REPORT counted what all of that cost.
+		const creature_ai_cost cost = sim.m_report_ai;
+
+		// 4. NO WANDER RADIUS (a guard, a keeper): guards alone keep the walk back (user, 2026-10-01). Left off
+		// its post it is not stranded: its one wander goal is its post, and it walks there.
+		sim.self_test_place(walker, tile(field_half), row);
+		hunter.wander_radius = 0;
+		settle(hunter, tile(-away_west), row);
+		bool at_post = false;
+		bool left_wander = false;
+		for (int ticks = 0; ticks < walk_back_tick_limit && !at_post; ++ticks)
+		{
+			tick();
+			left_wander = left_wander || hunter.state != npc::ai_state::wander;
+			at_post = hunter.entity.tile_x() == centre.x && hunter.entity.tile_y() == centre.y;
+		}
+		check(at_post && !left_wander, "creature targeting: a posted creature left off its post walks back onto it");
+		// On its post it stands: no step, and no path search spent on going nowhere.
+		const std::size_t searches_at_post = sim.m_report_ai.path_calls;
+		bool stood_still = true;
+		for (int ticks = 0; ticks < posted_ticks; ++ticks)
+		{
+			tick();
+			stood_still = stood_still && hunter.entity.tile_x() == centre.x && hunter.entity.tile_y() == centre.y;
+		}
+		check(stood_still && sim.m_report_ai.path_calls == searches_at_post,
+		      "creature targeting: on its post it stands, and plans nothing");
+		// And it searches while it walks back: a hostile player stepping into range on the way is acquired.
+		sim.self_test_place(hunter, tile(-back_west), row);
+		tick();
+		const bool walking_back = hunter.state == npc::ai_state::wander && hunter.path_index < hunter.path.size();
+		sim.self_test_place(walker, tile(-beside_west), row);
+		tick();
+		check(walking_back && hunter.state == npc::ai_state::chase && hunter.target_id == walker_id &&
+		          hunter.chase_contact.x <= centre.x - back_west + 1,
+		      "creature targeting: walking back to its post, never leash-pulled, it still acquires a hostile player");
+
+		// 4a. A POSTED CREATURE'S LEASH PULL ends on its post and nowhere short of it (its post being free).
+		settle(hunter, centre.x, row);
+		sim.self_test_place(walker, tile(sight_gap), row);
+		tick();
+		sim.self_test_place(walker, tile(stray_tiles + 2), row);
+		for (int ticks = 0; ticks < walk_back_tick_limit && hunter.target_id != 0; ++ticks)
+		{
+			tick();
+		}
+		const bool posted_pulled = hunter.state == npc::ai_state::wander && hunter.target_id == 0 &&
+		                           hunter.leash_pulled && from_spawn() == stray_tiles;
+		// Beside its way back, one row off it: passed within a tile, and three tiles from the post.
+		sim.self_test_place(walker, tile(sight_gap), row + 1);
+		bool acquired_off_post = false;
+		for (int ticks = 0; ticks < walk_back_tick_limit && hunter.target_id == 0; ++ticks)
+		{
+			tick();
+			acquired_off_post = acquired_off_post || (hunter.target_id != 0 && hunter.chase_contact != centre);
+		}
+		check(posted_pulled && !acquired_off_post && hunter.target_id == walker_id && hunter.chase_contact == centre,
+		      "leash pull: a posted creature ignores targets until it is back on its spawn tile, then acquires");
+
+		// 4b. NO LEASH (chase_distance -1, HB-0271): it keeps a target any distance from the contact point, is
+		// never leash-pulled, and - posted, its target gone - still walks back to its post.
+		hunter.leash_radius = creature_template::chase_unlimited;
+		settle(hunter, tile(-away_west), row);
+		sim.self_test_place(walker, tile(-beyond_west), row);
+		tick();
+		check(hunter.state == npc::ai_state::chase && hunter.target_id == walker_id,
+		      "no leash: a creature with no leash acquires where it stands");
+		sim.self_test_place(walker, tile(field_half), row);
+		bool target_kept = true;
+		for (int ticks = 0; ticks < walk_back_tick_limit && hunter.entity.tile_x() < centre.x + field_half - 1; ++ticks)
+		{
+			tick();
+			target_kept = target_kept && hunter.state == npc::ai_state::chase && hunter.target_id == walker_id &&
+			              !hunter.leash_pulled;
+		}
+		check(target_kept && hunter.entity.tile_x() == centre.x + field_half - 1 &&
+		          hunter.entity.tile_x() - hunter.chase_contact.x > leash_tiles,
+		      "no leash: a target far past a leash's reach from the contact point is kept and followed, with no pull");
+		walker.dead = true;
+		sim.sync_tile(walker);
+		tick();
+		const bool lost_to_death = hunter.state == npc::ai_state::wander && hunter.target_id == 0 && !hunter.leash_pulled;
+		at_post = false;
+		left_wander = false;
+		for (int ticks = 0; ticks < walk_back_tick_limit && !at_post; ++ticks)
+		{
+			tick();
+			left_wander = left_wander || hunter.state != npc::ai_state::wander;
+			at_post = hunter.entity.tile_x() == centre.x && hunter.entity.tile_y() == centre.y;
+		}
+		check(lost_to_death && at_post && !left_wander,
+		      "no leash: a posted creature whose target is lost far from its post walks back to it, un-pulled");
+		walker.dead = false;
+		sim.sync_tile(walker);
+
+		// 6. STRUCK WHILE LEASH-PULLED (user, 2026-10-01). The SPAWN leash decides: a striker farther than
+		// chase_distance from the creature's own spawn tile is evaded - no damage, no flinch, no status, no target.
+		hunter.leash_radius = leash_tiles;
+		hunter.wander_radius = wander_tiles;
+		const auto pull_at = [&](int east)
+		{
+			settle(hunter, tile(east), row);
+			hunter.leash_pulled = true;
+			hunter.evade_logged_ids.clear();
+			hunter.next_decision_time = now + never; // the scene reads the blow, not the walk back
+			hunter.next_step_time = now + never;
+		};
+		pull_at(pulled_east);
+		sim.self_test_place(walker, tile(pulled_east + 1), row); // beside it, and outside its spawn leash
+		hb::shared::net::attack_event swing;
+		swing.attacker_id = walker_id;
+		swing.target_id = hunter_guid;
+		swing.hit = hb::shared::net::attack_hit_landed;
+		const int hp_whole = hunter.current_hp;
+		const bool evade_killed = sim.apply_health_delta(hunter, -struck_hp, struck_by(walker), &swing, now);
+		const bool second_evade = sim.strike_evaded(hunter, walker_id);
+		check(!evade_killed && second_evade && hunter.current_hp == hp_whole && hunter.flinch_until == 0.0 &&
+		          hunter.target_id == 0 && hunter.state == npc::ai_state::wander && hunter.leash_pulled,
+		      "evade: a blow from outside its spawn leash takes no hp, staggers nothing and draws no retaliation");
+		check(hunter.evade_logged_ids.size() == 1, "evade: the evade is logged once per striker per return");
+
+		// The same through a spell beat: damage and an affliction rider on its tile, both evaded.
+		const status_effect_definition* poison = rig.spells.status_of_name("poison");
+		constexpr std::uint32_t evade_cast_id = 9272;
+		constexpr int rider_ms = 30000;
+		const auto strike_with_spell = [&](std::uint32_t cast_id) -> std::string
+		{
+			pending_cast cast;
+			cast.cast_id = cast_id;
+			cast.caster_id = walker_id;
+			cast.map_name = field_map.name;
+			cast.caster_identity = game::identity_of_player(walker.entity);
+			cast.safe_attack = false;
+			cast.spell.category = static_cast<int>(game::spell_category::offensive);
+			spell_outcome_def burn;
+			burn.ordinal = 1;
+			burn.kind = static_cast<int>(game::outcome_kind::damage);
+			burn.magnitude_min = struck_hp;
+			burn.magnitude_max = struck_hp;
+			cast.spell.outcomes.push_back(burn);
+			spell_outcome_def rider;
+			rider.ordinal = 2;
+			rider.kind = static_cast<int>(game::outcome_kind::apply_status);
+			rider.status_effect_id = poison != nullptr ? poison->id : 0;
+			rider.duration_ms = rider_ms;
+			cast.spell.outcomes.push_back(rider);
+			for (std::size_t index = 0; index < cast.spell.outcomes.size(); ++index)
+			{
+				scheduled_application application;
+				application.outcome_index = index;
+				application.tile_x = hunter.entity.tile_x();
+				application.tile_y = hunter.entity.tile_y();
+				sim.apply_spell_beat(cast, application, walker, now);
+			}
+			return cast.victim_notes; // the cast's resolution record: what each outcome did to whom
+		};
+		constexpr std::string_view evaded_note = "EVADED";
+		const std::string evaded_record = strike_with_spell(evade_cast_id);
+		check(poison != nullptr && !poison->positive && evaded_record.find(evaded_note) != std::string::npos &&
+		          hunter.current_hp == hp_whole && hunter.statuses.empty() && hunter.flinch_until == 0.0 &&
+		          hunter.target_id == 0 && hunter.leash_pulled,
+		      "evade: a spell from outside its spawn leash reaches it and applies no damage and no status");
+
+		// 6b. A STRIKER INSIDE THE SPAWN LEASH lands: the damage and the status apply, it turns on the striker
+		// from a fresh contact point, and the pull is over.
+		sim.self_test_place(walker, tile(leash_tiles), row);
+		const std::string landed_record = strike_with_spell(evade_cast_id + 1);
+		check(landed_record.find(evaded_note) == std::string::npos && hunter.current_hp < hp_whole &&
+		          !hunter.statuses.empty() && hunter.flinch_until > now,
+		      "evade: a spell from inside its spawn leash lands - damage, stagger and status");
+		check(hunter.state == npc::ai_state::chase && hunter.target_id == walker_id && !hunter.leash_pulled &&
+		          hunter.chase_contact == game::tile_coord{centre.x + pulled_east, centre.y},
+		      "contact point: retaliation records the tile the creature stood on, and ends the pull");
+
+		// 6c. THE TWO ANCHORS NO LONGER DISAGREE (HB-0273): a striker inside the spawn leash yet farther than
+		// chase_distance from the creature lands its blow and is KEPT as the target - the leash measures the
+		// creature's own travel from its new contact point, not where the striker stands.
+		pull_at(pulled_east);
+		sim.self_test_place(walker, tile(-leash_tiles), row);
+		const int hp_before_far = hunter.current_hp;
+		static_cast<void>(sim.apply_health_delta(hunter, -struck_hp, struck_by(walker), nullptr, now));
+		const bool far_blow_landed = hunter.current_hp == hp_before_far - struck_hp && hunter.target_id == walker_id &&
+		                             !hunter.leash_pulled &&
+		                             hunter.chase_contact == game::tile_coord{centre.x + pulled_east, centre.y};
+		hunter.next_step_time = now + never;
+		bool far_striker_kept = true;
+		for (int ticks = 0; ticks < ticks_to_decide; ++ticks)
+		{
+			tick();
+			far_striker_kept = far_striker_kept && hunter.state == npc::ai_state::chase &&
+			                   hunter.target_id == walker_id && !hunter.leash_pulled;
+		}
+		check(far_blow_landed && far_striker_kept && pulled_east + leash_tiles > leash_tiles,
+		      "evade: a striker inside the spawn leash but past chase_distance of the creature lands the blow and is "
+		      "kept as its target, decision after decision");
+		// It runs at the striker for chase_distance, and its next step past that ends the chase - here inside
+		// its wander range, so with no pull, and the striker out of sight is not taken again.
+		hunter.next_step_time = now;
+		for (int ticks = 0; ticks < walk_back_tick_limit && hunter.target_id != 0; ++ticks)
+		{
+			tick();
+		}
+		check(hunter.state == npc::ai_state::wander && hunter.target_id == 0 && !hunter.leash_pulled &&
+		          hunter.entity.tile_x() == centre.x + pulled_east - stray_tiles && from_spawn() <= wander_tiles,
+		      "evade: it chases that striker for chase_distance from the new contact point, then breaks off one "
+		      "step past it");
+
+		check(sim.tiles_match_scan() && sim.lookups_match_scan(hunter, now),
+		      "creature targeting: the tile index followed every placement");
+
+		// 5. THE REPORT, as read before scene 4.
+		check(cost.search_calls != 0 && cost.path_calls != 0 && cost.occupancy_calls != 0 &&
+		          cost.search_seconds >= 0.0 && cost.occupancy_seconds >= 0.0 &&
+		          cost.path_max_seconds <= cost.path_seconds && cost.path_budget_hits == 0,
+		      "creature targeting: the sim report counted the target searches, path searches and occupancy tests");
+		return check.ok();
+	}
+
+	std::optional<world_runtime::self_test_field> world_runtime::self_test_clear_field(map_service& maps, int field_half)
+	{
+		namespace game = hb::shared::game;
+
+		// The first loaded map with a clear square of field_half each way, and that square's centre.
+		const int field_side = 2 * field_half + 1;
+		for (const map_identity& candidate : maps.loaded_maps())
+		{
+			const game::map_data* map = maps.map_of(candidate.name);
+			if (map == nullptr)
+			{
+				continue;
+			}
+			std::vector<int> clear_above(static_cast<std::size_t>(map->width), 0); // passable run ending on this row
+			for (int y = 0; y < map->height; ++y)
+			{
+				int clear_columns = 0;
+				for (int x = 0; x < map->width; ++x)
+				{
+					int& run = clear_above[static_cast<std::size_t>(x)];
+					run = map->is_passable(x, y) ? run + 1 : 0;
+					clear_columns = run >= field_side ? clear_columns + 1 : 0;
+					if (clear_columns >= field_side)
+					{
+						return self_test_field{candidate, game::tile_coord{x - field_half, y - field_half}};
+					}
+				}
+			}
+		}
+		return std::nullopt;
+	}
+
+	bool world_runtime::self_test_leash_pull(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		hb::shared::util::self_test_checks check;
+
+		// A slime, as seeded: sight 4 (the floor), chase 8, wander 3, one tile per 2.1 s.
+		constexpr std::uint32_t slime_guid = creature_guid_base + 1;
+		constexpr std::uint32_t pet_guid = creature_guid_base + 2;
+		constexpr std::uint32_t prey_guid = creature_guid_base + 3;
+		constexpr std::uint32_t kiter_id = 12;
+		constexpr std::int64_t kiter_character = 44;
+		constexpr int slime_sight = 4;
+		constexpr int slime_chase = 8;
+		constexpr int slime_wander = 3;
+		constexpr int short_chase = 2; // a chase distance below the wander range, for the hop scene
+		constexpr int wide_wander = 6;
+		constexpr double slime_glide_seconds = 0.32;
+		constexpr double slime_rest_seconds = 1.78;
+		constexpr double slime_step_seconds = slime_glide_seconds + slime_rest_seconds;
+		constexpr double tick_seconds = 0.1;
+		constexpr double kite_seconds = 120.0;
+		constexpr int field_half = 10;
+		constexpr int spawn_west = 8;      // the slime's spawn tile, west of the field's centre: room to retreat east
+		constexpr int pet_leash = 2;       // the summon's own chase distance, which a leash to its owner never reads
+		constexpr int pet_heel_east = 2;   // the summon starts this far east of its owner
+		constexpr int held_ticks = 30;
+		constexpr double never = 1.0e12;
+
+		self_test_rig rig(world, maps);
+		world_runtime& sim = *rig.sim;
+		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
+		check(rig.loaded && found_field.has_value(), "leash pull: the catalogs load and a map has clear ground to test on");
+		if (!rig.loaded || !found_field.has_value())
+		{
+			return check.ok();
+		}
+		const map_identity& field_map = found_field->identity;
+		const game::tile_coord centre = found_field->centre;
+		const game::tile_coord spawn{centre.x - spawn_west, centre.y};
+		const game::tile_coord field_east{centre.x + field_half, centre.y};
+
+		double now = 1000.0;
+		const auto tick = [&sim, &now]()
+		{
+			now += tick_seconds;
+			sim.advance_entities(tick_seconds);
+			sim.tick_npcs(now);
+		};
+
+		// 1. THE SLOW KITER (the measurement HB-0272 asks for): a player stands where the creature will take
+		// them, then retreats east one tile per creature step for 120 simulated seconds.
+		struct kite_result
+		{
+			int acquisitions = 0;
+			int drops = 0;
+			int pulls = 0;
+			int farthest = 0;        // tiles from the spawn tile, the most it reached
+			int ended = 0;           // tiles from the spawn tile at the end
+			int kiter_steps = 0;
+			int give_ups = 0;        // chases the give-up clock ended (HB-0278)
+			int gave_up_at = 0;      // tiles from the spawn tile at the first give-up
+			double gave_up_after = 0.0; // seconds from the start to the first give-up (0 = never)
+			double back_after = 0.0; // seconds from the start to the first return into the wander range
+			bool took_a_target_while_pulled = false;
+		};
+		client_session& kiter = sim.self_test_enter_player(kiter_id, kiter_character, field_map, field_east.x, spawn.y);
+		constexpr std::uint64_t kite_roll_seed = 0x0272; // the stay rolls of the walk back, the same every run
+		const double seeded_give_up_seconds = sim.m_combat.creature_chase_give_up_seconds;
+		const auto kite = [&](int sight, int chase, int wander, double give_up_seconds) -> kite_result
+		{
+			sim.m_roll.seed(kite_roll_seed);
+			sim.m_combat.creature_chase_give_up_seconds = give_up_seconds;
+			npc rolled = self_test_creature(slime_guid, field_map.id, spawn.x, spawn.y);
+			rolled.map_name = field_map.name;
+			rolled.spawn_x = spawn.x;
+			rolled.spawn_y = spawn.y;
+			rolled.is_aggressive = true;
+			rolled.entity.set_faction(game::faction::enemy);
+			rolled.wander_radius = wander;
+			rolled.aggro_radius = sight;
+			rolled.leash_radius = chase;
+			rolled.step_interval = slime_glide_seconds;
+			rolled.step_pause = slime_rest_seconds;
+			rolled.next_attack_time = never;
+			npc& slime = sim.add_npc(std::move(rolled), now);
+			sim.wake_creature(slime, now);
+			slime.next_decision_time = now;
+			slime.next_step_time = now;
+			// As far off as it will still be taken: at the edge of its sight.
+			sim.self_test_place(kiter, spawn.x + sight, spawn.y);
+
+			kite_result result;
+			double next_kiter_step = 0.0;
+			const double began = now;
+			while (now - began < kite_seconds)
+			{
+				const std::uint32_t target_before = slime.target_id;
+				const game::tile_coord contact_before = slime.chase_contact;
+				const bool pulled_before = slime.leash_pulled;
+				const std::size_t give_ups_before = sim.m_report_ai.chase_give_ups;
+				tick();
+				// A give-up and a new take can share one decision, on one tile: the counter tells.
+				const bool gave_up = sim.m_report_ai.chase_give_ups != give_ups_before;
+				const bool contact_moved = slime.chase_contact != contact_before || gave_up;
+				result.acquisitions += slime.target_id != 0 && (target_before == 0 || contact_moved) ? 1 : 0;
+				result.drops += target_before != 0 && (slime.target_id == 0 || contact_moved) ? 1 : 0;
+				result.pulls += !pulled_before && slime.leash_pulled ? 1 : 0;
+				result.give_ups += gave_up ? 1 : 0;
+				if (gave_up && result.gave_up_after == 0.0)
+				{
+					result.gave_up_after = now - began;
+					result.gave_up_at = game::chebyshev_distance(slime.entity.tile_x(), slime.entity.tile_y(), spawn.x,
+					                                             spawn.y);
+				}
+				result.took_a_target_while_pulled =
+					result.took_a_target_while_pulled || (slime.leash_pulled && slime.target_id != 0);
+				if (pulled_before && !slime.leash_pulled && result.back_after == 0.0)
+				{
+					result.back_after = now - began;
+				}
+				result.farthest = std::max(result.farthest,
+				                           game::chebyshev_distance(slime.entity.tile_x(), slime.entity.tile_y(),
+				                                                    spawn.x, spawn.y));
+				// The kiter starts walking the moment it is taken, one tile east per creature step, to the field's edge.
+				if (result.acquisitions > 0 && next_kiter_step == 0.0)
+				{
+					next_kiter_step = now + slime_step_seconds;
+				}
+				if (next_kiter_step != 0.0 && now >= next_kiter_step && kiter.entity.tile_x() < field_east.x)
+				{
+					sim.self_test_place(kiter, kiter.entity.tile_x() + 1, kiter.entity.tile_y());
+					next_kiter_step += slime_step_seconds;
+					++result.kiter_steps;
+				}
+			}
+			result.ended = game::chebyshev_distance(slime.entity.tile_x(), slime.entity.tile_y(), spawn.x, spawn.y);
+			const std::string give_up_note =
+				give_up_seconds < never ? std::format("give-up after {:.0f}s", give_up_seconds) : std::string("no give-up");
+			log::info("leash pull kiter: sight {} chase {} wander {} step {:.1f}s, {}, target retreating {} tiles at "
+			          "that speed for {:.0f}s -> {} acquisition(s), {} drop(s), {} pull(s), {} give-up(s) (the first "
+			          "after {:.1f}s, {} tiles from spawn), farthest {} tiles from spawn, back in wander range {:.1f}s "
+			          "after the start, ended {} tiles from spawn",
+			          sight, chase, wander, slime_step_seconds, give_up_note, result.kiter_steps, kite_seconds,
+			          result.acquisitions, result.drops, result.pulls, result.give_ups, result.gave_up_after,
+			          result.gave_up_at, result.farthest, result.back_after, result.ended);
+			sim.remove_npc(slime_guid);
+			sim.m_combat.creature_chase_give_up_seconds = seeded_give_up_seconds;
+			return result;
+		};
+
+		// The leash alone first, the give-up clock off: HB-0273's numbers.
+		const kite_result slime_kite = kite(slime_sight, slime_chase, slime_wander, never);
+		check(slime_kite.acquisitions == 1 && slime_kite.drops == 1 && slime_kite.pulls == 1 &&
+		          !slime_kite.took_a_target_while_pulled,
+		      "leash pull: a retreating target is taken once, dropped once and not followed in hops");
+		check(slime_kite.farthest == slime_chase + 1 && slime_kite.ended <= slime_wander && slime_kite.back_after > 0.0,
+		      "leash pull: the chase ends one step past chase_distance from the contact point and the creature "
+		      "wanders back into its wander range");
+		check(slime_kite.kiter_steps > slime_chase, "leash pull: the target did retreat past the chase distance");
+
+		// 1b. A CHASE DISTANCE SHORTER THAN THE WANDER RANGE: a leash drop inside the wander range is no pull, so
+		// it hops after the target there - and no farther than one chase past it, where a drop is a pull.
+		const kite_result short_kite = kite(slime_sight, short_chase, wide_wander, never);
+		check(short_kite.acquisitions > 1 && short_kite.drops == short_kite.acquisitions && short_kite.pulls <= 1 &&
+		          !short_kite.took_a_target_while_pulled,
+		      "leash pull: inside its wander range a short-leashed creature takes the target again, hop by hop");
+		check(short_kite.farthest <= wide_wander + short_chase + 1 && short_kite.ended <= wide_wander,
+		      "leash pull: its hops end one step past wander range + chase distance of the spawn tile, and it "
+		      "goes back");
+		check(slime_kite.give_ups == 0 && short_kite.give_ups == 0, "leash pull: with the give-up clock off nothing gives up");
+
+		// 1c. THE SAME TWO KITERS UNDER THE GIVE-UP CLOCK (HB-0278): a step of the chase is progress, so a
+		// creature that keeps advancing never gives up - the leash ends the chase, exactly as with the clock off.
+		const kite_result slime_clocked = kite(slime_sight, slime_chase, slime_wander, seeded_give_up_seconds);
+		const kite_result short_clocked = kite(slime_sight, short_chase, wide_wander, seeded_give_up_seconds);
+		// The walk back can differ by a rest: the two runs start at different clock readings.
+		check(slime_clocked.give_ups == 0 && slime_clocked.acquisitions == slime_kite.acquisitions &&
+		          slime_clocked.drops == slime_kite.drops && slime_clocked.pulls == slime_kite.pulls &&
+		          slime_clocked.farthest == slime_kite.farthest &&
+		          std::abs(slime_clocked.back_after - slime_kite.back_after) <= slime_step_seconds &&
+		          slime_clocked.ended <= slime_wander,
+		      "give-up: a creature following a retreating target never gives up - the leash ends that chase as before");
+		check(short_clocked.give_ups == 0 && short_clocked.acquisitions == short_kite.acquisitions &&
+		          short_clocked.farthest == short_kite.farthest &&
+		          std::abs(short_clocked.back_after - short_kite.back_after) <= slime_step_seconds,
+		      "give-up: the short-leashed kiter is the same with the clock on");
+
+		// 2. SUMMONS ARE UNCHANGED: a pet with its owner present is leashed to the owner by summon_leash_tiles,
+		// whatever its contact point and its own chase distance say, and a leash drop heels it with no pull.
+		client_session* owner = &kiter;
+		const int owner_leash = sim.m_combat.spells.summon_leash_tiles;
+		const game::tile_coord owner_tile{centre.x - field_half, centre.y};
+		check(owner_leash > pet_leash + pet_heel_east && owner_leash < 2 * field_half,
+		      "leash pull: the summon scene fits the field");
+		if (owner_leash >= 2 * field_half)
+		{
+			return check.ok();
+		}
+		sim.self_test_place(*owner, owner_tile.x, owner_tile.y);
+		npc conjured = self_test_creature(pet_guid, field_map.id, owner_tile.x + pet_heel_east, owner_tile.y);
+		conjured.map_name = field_map.name;
+		conjured.summoner_character_id = kiter_character;
+		conjured.entity.set_faction(game::faction::aresden);
+		conjured.is_aggressive = false; // it takes only what its owner hands it
+		conjured.leash_radius = pet_leash;
+		conjured.state = npc::ai_state::follow;
+		conjured.step_interval = slime_glide_seconds;
+		conjured.step_pause = slime_rest_seconds;
+		conjured.next_attack_time = never;
+		sim.add_npc(std::move(conjured), now);
+		npc marked = self_test_creature(prey_guid, field_map.id, owner_tile.x + owner_leash, owner_tile.y);
+		marked.map_name = field_map.name;
+		marked.entity.set_faction(game::faction::enemy);
+		marked.is_aggressive = false;
+		sim.add_npc(std::move(marked), now);
+		npc* pet = sim.find_npc(pet_guid);
+		npc* prey = sim.find_npc(prey_guid);
+		check(pet != nullptr && prey != nullptr, "leash pull: the summon and its prey joined the world");
+		if (pet == nullptr || prey == nullptr)
+		{
+			return check.ok();
+		}
+		const game::tile_coord pet_tile{pet->entity.tile_x(), pet->entity.tile_y()};
+		sim.summons_engage(*owner, prey_guid, false, now);
+		check(pet->state == npc::ai_state::chase && pet->target_id == prey_guid && pet->chase_contact == pet_tile,
+		      "contact point: a summon's inherited target records the tile the summon stood on");
+		bool pet_kept = true;
+		for (int ticks = 0; ticks < held_ticks; ++ticks)
+		{
+			tick();
+			pet_kept = pet_kept && pet->state == npc::ai_state::chase && pet->target_id == prey_guid;
+		}
+		check(pet_kept && game::chebyshev_distance(prey->entity.tile_x(), prey->entity.tile_y(), pet_tile.x, pet_tile.y) >
+		                      pet_leash,
+		      "summons unchanged: a target inside summon_leash_tiles of the owner is kept, though it stands past the "
+		      "summon's own chase distance from the contact point");
+		sim.self_test_place(*prey, owner_tile.x + owner_leash + 1, owner_tile.y);
+		for (int ticks = 0; ticks < held_ticks && pet->target_id != 0; ++ticks)
+		{
+			tick();
+		}
+		check(pet->target_id == 0 && pet->state == npc::ai_state::follow && !pet->leash_pulled,
+		      "summons unchanged: a target past summon_leash_tiles of the owner is dropped, and the summon heels "
+		      "with no leash pull");
+		check(sim.tiles_match_scan(), "leash pull: the tile index followed every placement");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_leash_reach(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		hb::shared::util::self_test_checks check;
+
+		// A slime, as seeded: sight 4 (the floor), chase 8, wander 3, one tile per 2.1 s.
+		constexpr std::uint32_t slime_guid = creature_guid_base + 1;
+		constexpr std::uint32_t caster_id = 12;
+		constexpr std::int64_t caster_character = 44;
+		constexpr std::uint64_t roll_seed = 0x0273;
+		constexpr int slime_sight = 4;
+		constexpr int slime_chase = 8;
+		constexpr int slime_wander = 3;
+		constexpr double slime_glide_seconds = 0.32;
+		constexpr double slime_rest_seconds = 1.78;
+		constexpr double tick_seconds = 0.1;
+		constexpr double run_seconds = 60.0;
+		constexpr double cast_seconds = 2.0; // one spell landing every two seconds, from a caster who never moves
+		constexpr int spell_reach = 13;      // tiles: what 62 of the 64 seeded spells reach
+		constexpr int inside_spawn_leash = 7; // tiles: out of the slime's sight, inside its chase distance
+		constexpr int strike_damage = 1;
+		constexpr int sturdy_hp = 100000;    // it must outlive the minute: the run measures where it goes
+		constexpr int field_half = 10;
+		constexpr int spawn_west = 8;
+		constexpr double never = 1.0e12;
+
+		self_test_rig rig(world, maps);
+		world_runtime& sim = *rig.sim;
+		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
+		check(rig.loaded && found_field.has_value(), "leash reach: the catalogs load and a map has clear ground to test on");
+		if (!rig.loaded || !found_field.has_value())
+		{
+			return check.ok();
+		}
+		const map_identity& field_map = found_field->identity;
+		const game::tile_coord centre = found_field->centre;
+		const game::tile_coord spawn{centre.x - spawn_west, centre.y};
+
+		double now = 1000.0;
+		const auto tick = [&sim, &now]()
+		{
+			now += tick_seconds;
+			sim.advance_entities(tick_seconds);
+			sim.tick_npcs(now);
+		};
+		const auto make_slime = [&](const map_identity& map, game::tile_coord at) -> npc&
+		{
+			npc rolled = self_test_creature(slime_guid, map.id, at.x, at.y);
+			rolled.map_name = map.name;
+			rolled.spawn_x = at.x;
+			rolled.spawn_y = at.y;
+			rolled.is_aggressive = true;
+			rolled.entity.set_faction(game::faction::enemy);
+			rolled.wander_radius = slime_wander;
+			rolled.aggro_radius = slime_sight;
+			rolled.leash_radius = slime_chase;
+			rolled.max_hp = sturdy_hp;
+			rolled.current_hp = sturdy_hp;
+			rolled.step_interval = slime_glide_seconds;
+			rolled.step_pause = slime_rest_seconds;
+			rolled.next_attack_time = never;
+			npc& slime = sim.add_npc(std::move(rolled), now);
+			sim.wake_creature(slime, now);
+			slime.next_decision_time = now;
+			slime.next_step_time = now;
+			return slime;
+		};
+
+		// 1. STRUCK FROM RANGE BY A CASTER WHO STANDS STILL (HB-0273 a): a calm slime on its spawn tile, a blow
+		// every two seconds for a minute.
+		struct volley_result
+		{
+			int landed = 0;
+			int evaded = 0;
+			int takes = 0;   // times it took the caster as its target
+			int drops = 0;
+			int pulls = 0;
+			int farthest = 0;     // tiles from the spawn tile, the most it reached
+			int farthest_run = 0; // tiles from its point of contact, the most it reached while chasing
+			int ended = 0;        // tiles from the spawn tile at the end
+			int ended_gap = 0;    // tiles from the caster at the end
+			double reached_after = 0.0; // seconds until it first stood beside the caster (0 = never)
+			double dropped_after = 0.0; // seconds until the leash first ended its chase (0 = never)
+			double back_after = 0.0;    // seconds until its first leash pull ended (0 = never)
+			bool evaded_unpulled = false;
+			bool chasing_at_end = false;
+		};
+		constexpr std::size_t session_count = 2;
+		sim.m_clients.reserve(session_count); // the sessions are held by reference below
+		client_session& caster =
+			sim.self_test_enter_player(caster_id, caster_character, field_map, spawn.x + spell_reach, spawn.y);
+		const auto volley = [&](int caster_gap) -> volley_result
+		{
+			sim.m_roll.seed(roll_seed);
+			npc& slime = make_slime(field_map, spawn);
+			sim.self_test_place(caster, spawn.x + caster_gap, spawn.y);
+			volley_result result;
+			const double began = now;
+			double next_cast = now;
+			while (now - began < run_seconds)
+			{
+				const std::uint32_t target_before = slime.target_id;
+				const bool pulled_before = slime.leash_pulled;
+				if (now >= next_cast)
+				{
+					const int hp_before = slime.current_hp;
+					static_cast<void>(sim.apply_health_delta(slime, -strike_damage, struck_by(caster), nullptr, now));
+					const bool landed = slime.current_hp < hp_before;
+					result.landed += landed ? 1 : 0;
+					result.evaded += landed ? 0 : 1;
+					result.evaded_unpulled = result.evaded_unpulled || (!landed && !pulled_before);
+					next_cast += cast_seconds;
+				}
+				result.takes += target_before == 0 && slime.target_id != 0 ? 1 : 0;
+				const std::uint32_t target_struck = slime.target_id;
+				tick();
+				result.takes += target_struck == 0 && slime.target_id != 0 ? 1 : 0;
+				result.drops += target_struck != 0 && slime.target_id == 0 ? 1 : 0;
+				result.pulls += !pulled_before && slime.leash_pulled ? 1 : 0;
+				if (target_struck != 0 && slime.target_id == 0 && result.dropped_after == 0.0)
+				{
+					result.dropped_after = now - began;
+				}
+				if (pulled_before && !slime.leash_pulled && result.back_after == 0.0)
+				{
+					result.back_after = now - began;
+				}
+				const game::tile_coord here{slime.entity.tile_x(), slime.entity.tile_y()};
+				result.farthest = std::max(result.farthest, game::chebyshev_distance(here.x, here.y, spawn.x, spawn.y));
+				if (slime.target_id != 0)
+				{
+					result.farthest_run =
+						std::max(result.farthest_run, game::chebyshev_distance(here.x, here.y, slime.chase_contact.x,
+					                                                           slime.chase_contact.y));
+				}
+				const int gap = game::chebyshev_distance(here.x, here.y, caster.entity.tile_x(), caster.entity.tile_y());
+				if (gap <= slime.attack_radius && result.reached_after == 0.0)
+				{
+					result.reached_after = now - began;
+				}
+			}
+			result.ended = game::chebyshev_distance(slime.entity.tile_x(), slime.entity.tile_y(), spawn.x, spawn.y);
+			result.ended_gap = game::chebyshev_distance(slime.entity.tile_x(), slime.entity.tile_y(),
+			                                            caster.entity.tile_x(), caster.entity.tile_y());
+			result.chasing_at_end = slime.state == npc::ai_state::chase && slime.target_id == caster_id;
+			log::info("leash reach caster: sight {} chase {} wander {}, caster standing {} tiles from the spawn tile, one "
+			          "blow per {:.0f}s for {:.0f}s -> {} landed, {} evaded, {} target take(s), {} drop(s), {} pull(s), "
+			          "farthest {} tiles from spawn ({} from a contact point), first dropped after {:.1f}s, first back in "
+			          "its wander range after {:.1f}s, beside the caster after {:.1f}s, ended {} tiles from spawn and {} "
+			          "from the caster, {}",
+			          slime_sight, slime_chase, slime_wander, caster_gap, cast_seconds, run_seconds, result.landed,
+			          result.evaded, result.takes, result.drops, result.pulls, result.farthest, result.farthest_run,
+			          result.dropped_after, result.back_after, result.reached_after, result.ended, result.ended_gap,
+			          result.chasing_at_end ? "still chasing" : "not chasing");
+			sim.remove_npc(slime_guid);
+			return result;
+		};
+
+		const volley_result far_volley = volley(spell_reach);
+		check(far_volley.takes >= 1 && far_volley.landed >= 1 && far_volley.farthest_run == slime_chase + 1,
+		      "leash reach: struck from past its chase distance, it turns on the caster and runs chase_distance "
+		      "toward them before the leash ends the chase");
+		check(far_volley.pulls >= 1 && far_volley.evaded >= 1 && !far_volley.evaded_unpulled,
+		      "leash reach: pulled back, it evades the caster outside its spawn leash - and evades nothing before that");
+		const volley_result near_volley = volley(inside_spawn_leash);
+		check(inside_spawn_leash > slime_sight && inside_spawn_leash <= slime_chase && near_volley.takes == 1 &&
+		          near_volley.drops == 0 && near_volley.pulls == 0 && near_volley.evaded == 0 &&
+		          near_volley.reached_after > 0.0 && near_volley.chasing_at_end && near_volley.ended_gap == 1,
+		      "leash reach: struck from inside its chase distance, it reaches the caster, every blow lands and "
+		      "nothing is evaded");
+
+		// A target no path reaches is self_test_chase_give_up's (HB-0278).
+		check(sim.tiles_match_scan(), "leash reach: the tile index followed every placement");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_chase_give_up(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		hb::shared::util::self_test_checks check;
+
+		// A slime, as seeded: sight 4 (the floor), chase 8, wander 3, one tile per 2.1 s.
+		constexpr std::uint32_t slime_guid = creature_guid_base + 1;
+		constexpr std::uint32_t pet_guid = creature_guid_base + 2;
+		constexpr std::uint32_t prey_guid = creature_guid_base + 3;
+		constexpr std::uint32_t player_id = 12;
+		constexpr std::int64_t player_character = 44;
+		constexpr std::uint64_t roll_seed = 0x0278;
+		constexpr int slime_sight = 4;
+		constexpr int slime_chase = 8;
+		constexpr int slime_wander = 3;
+		constexpr double slime_glide_seconds = 0.32;
+		constexpr double slime_rest_seconds = 1.78;
+		constexpr double tick_seconds = 0.1;
+		constexpr double decision_slack_seconds = 1.0; // a decision every 0.5 s, and the tick's own grain
+		constexpr double open_ground_seconds = 60.0;
+		constexpr double stuck_seconds = 60.0;
+		constexpr double unreachable_seconds = 120.0;
+		constexpr double strike_every_seconds = 2.0;
+		constexpr double stalled_before_root_seconds = 5.0; // how long it has been stuck when the root lands
+		constexpr double rooted_seconds = 20.0;             // two whole windows
+		constexpr int strike_damage = 1;
+		constexpr int sturdy_hp = 100000;
+		constexpr int field_half = 10;
+		constexpr int spawn_west = 8;   // the slime's spawn tile, west of the field's centre
+		constexpr int start_east = 8;   // where the open-ground slime starts: outside its wander range
+		constexpr int player_east = 10; // where the player stands: in its sight
+		constexpr int pet_east = 3;     // the pet's prey stands this far east of the owner
+		constexpr int near_gap = 2;     // the ignored player of the acquisition scene
+		constexpr int far_gap = 3;      // the other one, farther and valid
+		constexpr int far_spawn_least = 6; // a spawn tile this far from a stuck creature leaves it outside its wander range
+		constexpr int far_spawn_most = 8;
+		constexpr int status_id_scan = 64; // the seeded status ids are well inside this
+		constexpr double never = 1.0e12;
+
+		self_test_rig rig(world, maps);
+		world_runtime& sim = *rig.sim;
+		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
+		check(rig.loaded && found_field.has_value(), "give-up: the catalogs load and a map has clear ground to test on");
+		if (!rig.loaded || !found_field.has_value())
+		{
+			return check.ok();
+		}
+		const map_identity& field_map = found_field->identity;
+		const game::tile_coord centre = found_field->centre;
+		const game::tile_coord spawn{centre.x - spawn_west, centre.y};
+		const game::tile_coord start{spawn.x + start_east, spawn.y};
+		const double give_up_seconds = sim.m_combat.creature_chase_give_up_seconds;
+		const double ignore_seconds = sim.m_combat.creature_give_up_ignore_seconds;
+
+		double now = 1000.0;
+		const auto tick = [&sim, &now]()
+		{
+			now += tick_seconds;
+			sim.advance_entities(tick_seconds);
+			sim.tick_npcs(now);
+		};
+		const auto make_slime = [&](const map_identity& map, game::tile_coord spawn_tile, game::tile_coord at) -> npc&
+		{
+			sim.m_roll.seed(roll_seed);
+			npc rolled = self_test_creature(slime_guid, map.id, at.x, at.y);
+			rolled.map_name = map.name;
+			rolled.spawn_x = spawn_tile.x;
+			rolled.spawn_y = spawn_tile.y;
+			rolled.is_aggressive = true;
+			rolled.entity.set_faction(game::faction::enemy);
+			rolled.wander_radius = slime_wander;
+			rolled.aggro_radius = slime_sight;
+			rolled.leash_radius = slime_chase;
+			rolled.max_hp = sturdy_hp;
+			rolled.current_hp = sturdy_hp;
+			rolled.step_interval = slime_glide_seconds;
+			rolled.step_pause = slime_rest_seconds;
+			rolled.next_attack_time = never; // it never swings: the scenes are about where it goes
+			npc& slime = sim.add_npc(std::move(rolled), now);
+			sim.wake_creature(slime, now);
+			slime.next_decision_time = now;
+			slime.next_step_time = now;
+			return slime;
+		};
+		const auto apart = [](const npc& subject, game::tile_coord tile)
+		{
+			return game::chebyshev_distance(subject.entity.tile_x(), subject.entity.tile_y(), tile.x, tile.y);
+		};
+		constexpr std::size_t session_count = 3;
+		sim.m_clients.reserve(session_count); // the sessions are held by reference below
+		client_session& player =
+			sim.self_test_enter_player(player_id, player_character, field_map, spawn.x + player_east, spawn.y);
+		client_session& bystander =
+			sim.self_test_enter_player(player_id + 1, player_character + 1, field_map, centre.x, centre.y + field_half);
+
+		// 1. IN REACH IS PROGRESS: a creature beside its target is waiting on its own swing, however long that
+		// takes (a slow attacker must not give up between swings). This one never swings, and holds for a minute.
+		{
+			npc& slime = make_slime(field_map, spawn, start);
+			const std::size_t give_ups_before = sim.m_report_ai.chase_give_ups;
+			const double began = now;
+			while (now - began < open_ground_seconds)
+			{
+				tick();
+			}
+			log::info("chase give-up open ground: a creature beside a player it never swings at for {:.0f}s -> {} "
+			          "give-up(s), {} tile(s) from the player, {}",
+			          open_ground_seconds, sim.m_report_ai.chase_give_ups - give_ups_before,
+			          apart(slime, {player.entity.tile_x(), player.entity.tile_y()}),
+			          slime.target_id == player_id ? "still holding the target" : "holding no target");
+			check(sim.m_report_ai.chase_give_ups == give_ups_before && slime.state == npc::ai_state::chase &&
+			          slime.target_id == player_id &&
+			          apart(slime, {player.entity.tile_x(), player.entity.tile_y()}) <= slime.attack_radius,
+			      "give-up: a creature standing in reach of its target does not give up, though it never swings");
+			sim.remove_npc(slime_guid);
+		}
+
+		// 2. THE TARGET IT GAVE UP ON IS PASSED OVER, and only that one: a farther valid target is taken, and the
+		// nearer one again once its ignore time is out.
+		{
+			npc& slime = make_slime(field_map, spawn, spawn);
+			sim.self_test_place(player, spawn.x + near_gap, spawn.y);
+			sim.self_test_place(bystander, spawn.x, spawn.y + far_gap);
+			slime.ignored_target_id = player_id;
+			slime.ignored_target_until = now + ignore_seconds;
+			tick();
+			check(slime.target_id == bystander.entity.id(),
+			      "give-up: acquisition passes over the target it gave up on and takes the farther valid one");
+			sim.remove_npc(slime_guid);
+			sim.self_test_place(bystander, centre.x, centre.y + field_half);
+			npc& alone = make_slime(field_map, spawn, spawn);
+			alone.ignored_target_id = player_id;
+			alone.ignored_target_until = now + ignore_seconds;
+			tick();
+			const bool none_while_ignored = alone.target_id == 0;
+			alone.ignored_target_until = now;
+			alone.next_decision_time = now;
+			tick();
+			check(none_while_ignored && alone.target_id == player_id,
+			      "give-up: with only the ignored target in sight it takes nothing, and takes it once the time is out");
+			sim.remove_npc(slime_guid);
+			sim.self_test_place(player, spawn.x + player_east, spawn.y);
+		}
+
+		// 3. A PET LEASHED TO ITS PRESENT OWNER IS NOT ASKED.
+		{
+			const game::tile_coord owner_tile{player.entity.tile_x(), player.entity.tile_y()};
+			npc conjured = self_test_creature(pet_guid, field_map.id, owner_tile.x - 1, owner_tile.y);
+			conjured.map_name = field_map.name;
+			conjured.summoner_character_id = player_character;
+			conjured.entity.set_faction(game::faction::aresden);
+			conjured.is_aggressive = false;
+			conjured.state = npc::ai_state::follow;
+			conjured.step_interval = slime_glide_seconds;
+			conjured.step_pause = slime_rest_seconds;
+			conjured.next_attack_time = never;
+			sim.add_npc(std::move(conjured), now);
+			npc marked = self_test_creature(prey_guid, field_map.id, owner_tile.x - pet_east, owner_tile.y);
+			marked.map_name = field_map.name;
+			marked.entity.set_faction(game::faction::enemy);
+			marked.is_aggressive = false;
+			marked.max_hp = sturdy_hp;
+			marked.current_hp = sturdy_hp;
+			sim.add_npc(std::move(marked), now);
+			npc* pet = sim.find_npc(pet_guid);
+			check(pet != nullptr && sim.find_npc(prey_guid) != nullptr, "give-up: the summon and its prey joined the world");
+			if (pet == nullptr)
+			{
+				return check.ok();
+			}
+			sim.summons_engage(player, prey_guid, false, now);
+			const std::size_t give_ups_before = sim.m_report_ai.chase_give_ups;
+			const double began = now;
+			bool kept = pet->target_id == prey_guid;
+			while (now - began < 2.0 * give_up_seconds)
+			{
+				tick();
+				kept = kept && pet->state == npc::ai_state::chase && pet->target_id == prey_guid;
+			}
+			check(kept && sim.m_report_ai.chase_give_ups == give_ups_before,
+			      "give-up: a pet leashed to its present owner is unchanged - it holds its target past the window");
+			sim.remove_npc(pet_guid);
+			sim.remove_npc(prey_guid);
+		}
+
+		// THE STUCK CREATURE: two walkable tiles in sight of each other that no path joins, on real map data.
+		struct cut_off_pair
+		{
+			map_identity map;
+			game::tile_coord creature;
+			game::tile_coord target;
+		};
+		constexpr int nearest_gap = 2; // not adjacent: beside its target a creature is in reach, which is progress
+		const auto find_cut_off_pair = [&](bool open_ground) -> std::optional<cut_off_pair>
+		{
+			for (const map_identity& candidate : maps.loaded_maps())
+			{
+				const game::map_data* map = maps.map_of(candidate.name);
+				const game::region_map* regions = sim.regions_of(candidate.id);
+				if (map == nullptr || regions == nullptr)
+				{
+					continue;
+				}
+				for (int y = 1; y < map->height - 1; ++y)
+				{
+					for (int x = 1; x < map->width - 1; ++x)
+					{
+						bool roomy = map->is_passable(x, y);
+						for (int index = 0; roomy && open_ground && index < static_cast<int>(game::direction_count); ++index)
+						{
+							const game::tile_delta step = game::direction_delta(static_cast<game::direction>(index));
+							roomy = map->is_passable(x + step.dx, y + step.dy);
+						}
+						for (int gap = nearest_gap; roomy && gap <= slime_sight; ++gap)
+						{
+							for (const game::tile_coord target : {game::tile_coord{x + gap, y}, game::tile_coord{x, y + gap}})
+							{
+								if (map->is_passable(target.x, target.y) && regions->unreachable({x, y}, target))
+								{
+									return cut_off_pair{candidate, {x, y}, target};
+								}
+							}
+						}
+					}
+				}
+			}
+			return std::nullopt;
+		};
+		std::optional<cut_off_pair> pair = find_cut_off_pair(true);
+		if (!pair.has_value())
+		{
+			pair = find_cut_off_pair(false);
+		}
+		check(pair.has_value(), "give-up: a map has two walkable tiles in sight of each other that no path joins");
+		if (!pair.has_value())
+		{
+			return check.ok();
+		}
+		const game::map_data* cut_map = maps.map_of(pair->map.name);
+		const game::region_map* cut_regions = sim.regions_of(pair->map.id);
+		// A spawn tile the creature can walk to, far enough off that the stuck creature stands outside its wander
+		// range, and farther from the target than its sight so it is not taken again from home.
+		std::optional<game::tile_coord> far_spawn;
+		for (int dy = -far_spawn_most; dy <= far_spawn_most && !far_spawn.has_value(); ++dy)
+		{
+			for (int dx = -far_spawn_most; dx <= far_spawn_most && !far_spawn.has_value(); ++dx)
+			{
+				const game::tile_coord tile{pair->creature.x + dx, pair->creature.y + dy};
+				const int from_creature = game::chebyshev_distance(tile.x, tile.y, pair->creature.x, pair->creature.y);
+				const int from_target = game::chebyshev_distance(tile.x, tile.y, pair->target.x, pair->target.y);
+				if (from_creature >= far_spawn_least && from_target > slime_sight + slime_wander &&
+				    cut_map->is_passable(tile.x, tile.y) && !cut_regions->unreachable(pair->creature, tile))
+				{
+					far_spawn = tile;
+				}
+			}
+		}
+		check(far_spawn.has_value(), "give-up: the stuck creature has a reachable spawn tile out of its wander range");
+		if (!far_spawn.has_value())
+		{
+			return check.ok();
+		}
+		client_session& unreachable_player =
+			sim.self_test_enter_player(player_id + 2, player_character + 2, pair->map, pair->target.x, pair->target.y);
+		const std::uint32_t unreachable_id = unreachable_player.entity.id();
+
+		// What a run of a stuck creature saw.
+		struct stuck_result
+		{
+			int acquisitions = 0;
+			int give_ups = 0;
+			int steps = 0;
+			int farthest = 0;            // tiles from where it started
+			int landed = 0;              // blows that landed (a run with a striker)
+			int evaded = 0;
+			double first_give_up_after = 0.0;
+			double last_step_before_give_up = 0.0;
+			double back_after = 0.0;     // seconds until its first leash pull ended
+			double holding_seconds = 0.0;
+			double settled_seconds = 0.0;
+			double longest_gap_seconds = 0.0; // the longest stretch from a give-up to the next take
+			double first_retake_after = 0.0;  // seconds from the start to the first take after a give-up
+			double first_retake_gap = 0.0;    // seconds from that give-up to it
+			bool ends_at_home = false;        // the first give-up's ignore ends on arrival home
+			bool retook_before_home = false;  // took its given-up target, unstruck, while the pull was still on
+			std::size_t searches = 0;
+			std::size_t hopeless = 0;
+			bool pulled_at_give_up = false;
+			bool took_while_pulled = false;
+			bool retook_inside_ignore = false; // acquired its given-up target, unstruck, before the time was out
+		};
+		const auto run_stuck = [&](npc& stuck, double seconds, double strike_every) -> stuck_result
+		{
+			stuck_result result;
+			const creature_ai_cost cost_before = sim.m_report_ai;
+			const game::tile_coord began_at{stuck.entity.tile_x(), stuck.entity.tile_y()};
+			const double began = now;
+			double next_strike = strike_every > 0.0 ? now + strike_every : never;
+			double gave_up_at = 0.0;
+			double last_step_at = 0.0;
+			while (now - began < seconds)
+			{
+				const game::tile_coord before{stuck.entity.tile_x(), stuck.entity.tile_y()};
+				const std::uint32_t target_before = stuck.target_id;
+				bool struck = false;
+				if (now >= next_strike)
+				{
+					const int hp_before = stuck.current_hp;
+					static_cast<void>(
+						sim.apply_health_delta(stuck, -strike_damage, struck_by(unreachable_player), nullptr, now));
+					const bool landed = stuck.current_hp < hp_before;
+					result.landed += landed ? 1 : 0;
+					result.evaded += landed ? 0 : 1;
+					struck = landed;
+					next_strike += strike_every;
+				}
+				const bool pulled_before = stuck.leash_pulled;
+				const bool home_before = leash_return_done(stuck);
+				const std::size_t give_ups_before = sim.m_report_ai.chase_give_ups;
+				tick();
+				const bool gave_up = sim.m_report_ai.chase_give_ups != give_ups_before;
+				const bool took = stuck.target_id != 0 && (target_before == 0 || gave_up);
+				result.acquisitions += took ? 1 : 0;
+				result.retook_inside_ignore = result.retook_inside_ignore ||
+				                              (took && !struck && gave_up_at != 0.0 && now - gave_up_at < ignore_seconds - decision_slack_seconds);
+				if (took && gave_up_at != 0.0)
+				{
+					result.longest_gap_seconds = std::max(result.longest_gap_seconds, now - gave_up_at);
+					if (result.first_retake_after == 0.0)
+					{
+						result.first_retake_after = now - began;
+						result.first_retake_gap = now - gave_up_at;
+					}
+					result.retook_before_home = result.retook_before_home || (!struck && !home_before);
+				}
+				result.took_while_pulled = result.took_while_pulled || (stuck.leash_pulled && stuck.target_id != 0);
+				result.holding_seconds += stuck.target_id != 0 ? tick_seconds : 0.0;
+				result.settled_seconds += creature_activity::is_settled(stuck, now) ? tick_seconds : 0.0;
+				if (gave_up)
+				{
+					++result.give_ups;
+					gave_up_at = now;
+					if (result.first_give_up_after == 0.0)
+					{
+						result.first_give_up_after = now - began;
+						result.last_step_before_give_up = last_step_at - began;
+						result.pulled_at_give_up = stuck.leash_pulled;
+						result.ends_at_home = stuck.ignore_ends_at_home;
+					}
+				}
+				if (pulled_before && !stuck.leash_pulled && result.back_after == 0.0)
+				{
+					result.back_after = now - began;
+				}
+				if (before.x != stuck.entity.tile_x() || before.y != stuck.entity.tile_y())
+				{
+					++result.steps;
+					last_step_at = now;
+				}
+				result.farthest = std::max(result.farthest, apart(stuck, began_at));
+			}
+			result.searches = sim.m_report_ai.path_calls - cost_before.path_calls;
+			result.hopeless = sim.m_report_ai.path_unreachable - cost_before.path_unreachable;
+			return result;
+		};
+
+		// 4. STUCK OUTSIDE ITS WANDER RANGE: it gives up one window after its last step, and that is a leash pull -
+		// it takes nothing, goes back, and the pull ends in its wander range.
+		{
+			npc& stuck = make_slime(pair->map, *far_spawn, pair->creature);
+			const stuck_result result = run_stuck(stuck, stuck_seconds, 0.0);
+			log::info("chase give-up stuck: on '{}' a creature at {},{} whose spawn tile is {},{} ({} tiles off, wander "
+			          "{}) and a player standing still at {},{} (in sight, no path) for {:.0f}s -> {} acquisition(s), {} "
+			          "give-up(s), the first after {:.1f}s ({:.1f}s after its last step), leash-pulled {}; back in its "
+			          "wander range after {:.1f}s; {} step(s), {} path search(es); ended {} tiles from its spawn tile, {}",
+			          pair->map.name, pair->creature.x, pair->creature.y, far_spawn->x, far_spawn->y,
+			          game::chebyshev_distance(pair->creature.x, pair->creature.y, far_spawn->x, far_spawn->y),
+			          slime_wander, pair->target.x, pair->target.y, stuck_seconds, result.acquisitions, result.give_ups,
+			          result.first_give_up_after, result.first_give_up_after - result.last_step_before_give_up,
+			          result.pulled_at_give_up ? "yes" : "no", result.back_after, result.steps, result.searches,
+			          apart(stuck, *far_spawn), stuck.target_id != 0 ? "holding a target" : "holding no target");
+			const double stalled_for = result.first_give_up_after - result.last_step_before_give_up;
+			check(result.acquisitions == 1 && result.give_ups == 1 && stalled_for >= give_up_seconds - slime_glide_seconds - tick_seconds &&
+			          stalled_for <= give_up_seconds + decision_slack_seconds,
+			      "give-up: a creature that can no longer advance gives up one window after its last step");
+			check(result.pulled_at_give_up && !result.took_while_pulled && result.back_after > result.first_give_up_after &&
+			          !stuck.leash_pulled && apart(stuck, *far_spawn) <= slime_wander,
+			      "give-up: it is a leash pull - it takes no target and goes back into its wander range");
+			check(result.ends_at_home && !stuck.ignore_ends_at_home && stuck.ignored_target_id == 0,
+			      "give-up: given up outside its wander range, the ignore is over once it is home");
+			sim.remove_npc(slime_guid);
+		}
+
+		// 4a. THE SAME, WITH THE TARGET IN SIGHT OF ITS WANDER RANGE: arriving home ends the ignore, so the target
+		// is taken again there, well inside the ignore time (user, 2026-10-01: the far creature may wait, the near
+		// one must not).
+		{
+			constexpr int near_spawn_from_target = slime_sight + slime_wander - 1;
+			std::optional<game::tile_coord> near_spawn;
+			int near_spawn_gap = 0;
+			for (int dy = -near_spawn_from_target; dy <= near_spawn_from_target; ++dy)
+			{
+				for (int dx = -near_spawn_from_target; dx <= near_spawn_from_target; ++dx)
+				{
+					const game::tile_coord tile{pair->target.x + dx, pair->target.y + dy};
+					const int from_creature = game::chebyshev_distance(tile.x, tile.y, pair->creature.x, pair->creature.y);
+					const int from_target = game::chebyshev_distance(tile.x, tile.y, pair->target.x, pair->target.y);
+					if (from_target == near_spawn_from_target && cut_map->is_passable(tile.x, tile.y) &&
+					    !cut_regions->unreachable(pair->creature, tile) &&
+					    (!near_spawn.has_value() || from_creature < near_spawn_gap))
+					{
+						near_spawn = tile;
+						near_spawn_gap = from_creature;
+					}
+				}
+			}
+			check(near_spawn.has_value(), "give-up: the stuck creature has a spawn tile whose wander range sees the target");
+			if (!near_spawn.has_value())
+			{
+				return check.ok();
+			}
+			npc& stuck = make_slime(pair->map, *near_spawn, pair->creature);
+			const stuck_result result = run_stuck(stuck, stuck_seconds, 0.0);
+			log::info("chase give-up near home: on '{}' a creature at {},{} whose spawn tile is {},{} (wander {}, {} tiles "
+			          "from the target) and a player standing still at {},{} (no path) for {:.0f}s -> {} acquisition(s), "
+			          "{} give-up(s), the first after {:.1f}s, leash-pulled {}, ignore ends at home {}; home after {:.1f}s; "
+			          "target taken again after {:.1f}s, {:.1f}s after the give-up (ignore {:.0f}s); {} step(s), {} path "
+			          "search(es)",
+			          pair->map.name, pair->creature.x, pair->creature.y, near_spawn->x, near_spawn->y, slime_wander,
+			          near_spawn_from_target, pair->target.x, pair->target.y, stuck_seconds, result.acquisitions,
+			          result.give_ups, result.first_give_up_after, result.pulled_at_give_up ? "yes" : "no",
+			          result.ends_at_home ? "yes" : "no", result.back_after, result.first_retake_after,
+			          result.first_retake_gap, ignore_seconds, result.steps, result.searches);
+			check(result.pulled_at_give_up && result.ends_at_home && result.back_after > result.first_give_up_after,
+			      "give-up: stuck outside its wander range it is pulled, and the ignore is the kind that ends at home");
+			check(!result.retook_before_home && result.first_retake_after >= result.back_after &&
+			          result.first_retake_gap > 0.0 && result.first_retake_gap < ignore_seconds - decision_slack_seconds,
+			      "give-up: home again with the target still in sight, it takes it back before the ignore time is out - "
+			      "and not before it is home");
+			sim.remove_npc(slime_guid);
+		}
+
+		// 4b. NO LEASH (chase_distance -1): the rule is about progress, so it gives up all the same. A blow from the
+		// target it gave up on is answered as any blow is - with no leash nobody is outside its spawn leash, so it
+		// lands and the creature turns on the striker, ignore time or not.
+		{
+			npc& stuck = make_slime(pair->map, *far_spawn, pair->creature);
+			stuck.leash_radius = creature_template::chase_unlimited;
+			const std::size_t give_ups_before = sim.m_report_ai.chase_give_ups;
+			const double began = now;
+			while (sim.m_report_ai.chase_give_ups == give_ups_before && now - began < stuck_seconds)
+			{
+				tick();
+			}
+			const bool gave_up = sim.m_report_ai.chase_give_ups == give_ups_before + 1;
+			const bool pulled = stuck.leash_pulled && stuck.target_id == 0;
+			const bool ignoring = target_ignored(stuck, unreachable_id, now);
+			const int hp_before = stuck.current_hp;
+			static_cast<void>(sim.apply_health_delta(stuck, -strike_damage, struck_by(unreachable_player), nullptr, now));
+			check(gave_up && pulled && ignoring,
+			      "give-up: a creature with no leash gives up on no progress too, is pulled, and ignores that target");
+			check(stuck.current_hp < hp_before && stuck.target_id == unreachable_id && !stuck.leash_pulled,
+			      "give-up: struck by the target it gave up on, it turns on its attacker - being struck is not ignored");
+			sim.remove_npc(slime_guid);
+		}
+
+		// 5. STUCK INSIDE ITS WANDER RANGE, the target in sight for two minutes (HB-0273's open point): it gives the
+		// target up, takes nothing for the ignore time, and takes it again when that is out.
+		{
+			npc& stuck = make_slime(pair->map, pair->creature, pair->creature);
+			const stuck_result result = run_stuck(stuck, unreachable_seconds, 0.0);
+			log::info("chase give-up unreachable: on '{}' a creature on its spawn tile {},{} (wander {}) and a player "
+			          "standing still at {},{} ({} tiles off, in sight, no path) for {:.0f}s -> {} acquisition(s), {} "
+			          "give-up(s), the first after {:.1f}s ({:.1f}s after its last step); the longest wait from a give-up "
+			          "to the next take {:.1f}s (ignore {:.0f}s); {} step(s), {} tiles from its spawn tile at the most; "
+			          "{} path search(es), {} toward an unreachable goal; held a target {:.1f}s and stood settled {:.1f}s "
+			          "of the {:.0f}s; at the end {}, awake {}",
+			          pair->map.name, pair->creature.x, pair->creature.y, slime_wander, pair->target.x, pair->target.y,
+			          game::chebyshev_distance(pair->creature.x, pair->creature.y, pair->target.x, pair->target.y),
+			          unreachable_seconds, result.acquisitions, result.give_ups, result.first_give_up_after,
+			          result.first_give_up_after - result.last_step_before_give_up, result.longest_gap_seconds,
+			          ignore_seconds, result.steps, result.farthest, result.searches, result.hopeless,
+			          result.holding_seconds, result.settled_seconds, unreachable_seconds,
+			          stuck.target_id == unreachable_id ? "holding the target" : "holding no target",
+			          stuck.awake ? "yes" : "no");
+			check(result.give_ups >= 1 && result.first_give_up_after >= give_up_seconds && result.farthest <= slime_wander,
+			      "give-up: a creature whose target no path reaches gives it up once the window has passed");
+			check(!result.pulled_at_give_up && !result.ends_at_home,
+			      "give-up: given up inside its wander range it is not pulled, and the ignore runs its whole time");
+			check(!result.retook_inside_ignore && result.longest_gap_seconds >= ignore_seconds - decision_slack_seconds &&
+			          result.settled_seconds > 0.0,
+			      "give-up: it does not take that target again inside the ignore time, and stands settled meanwhile");
+			constexpr std::size_t searches_per_chase = 2; // a plan per tile it can still advance from
+			check(result.hopeless <= searches_per_chase * static_cast<std::size_t>(result.acquisitions),
+			      "give-up: each chase of an unreachable target costs a couple of short searches, not one a decision");
+			sim.remove_npc(slime_guid);
+		}
+
+		// 5b. THE SAME, STRUCK BY THAT TARGET EVERY TWO SECONDS (measured, no rule added): retaliation is not
+		// ignored, so each blow that finds it untargeted turns it on the striker again.
+		{
+			npc& stuck = make_slime(pair->map, pair->creature, pair->creature);
+			const stuck_result result = run_stuck(stuck, unreachable_seconds, strike_every_seconds);
+			log::info("chase give-up struck: the same creature struck by that player every {:.0f}s for {:.0f}s -> {} "
+			          "blow(s) landed, {} evaded, {} target take(s), {} give-up(s), the first after {:.1f}s; held a "
+			          "target {:.1f}s and stood settled {:.1f}s of the {:.0f}s; {} path search(es)",
+			          strike_every_seconds, unreachable_seconds, result.landed, result.evaded, result.acquisitions,
+			          result.give_ups, result.first_give_up_after, result.holding_seconds, result.settled_seconds,
+			          unreachable_seconds, result.searches);
+			check(result.give_ups >= 1 && result.acquisitions >= result.give_ups && result.landed > 0 &&
+			          result.evaded == 0,
+			      "give-up: a striker it cannot reach is turned on again after each give-up - measured, not ruled on");
+			sim.remove_npc(slime_guid);
+		}
+
+		// 6. ROOTED: while a status blocks its movement the clock is paused, not started over.
+		{
+			int rooting_status = 0;
+			for (int id = 1; id <= status_id_scan && rooting_status == 0; ++id)
+			{
+				const status_effect_definition* def = sim.m_spells.status_of(id);
+				rooting_status = def != nullptr && def->blocks_move && !def->blocks_attack ? id : 0;
+			}
+			check(rooting_status != 0, "give-up: the catalog has a status that blocks movement");
+			npc& stuck = make_slime(pair->map, pair->creature, pair->creature);
+			const std::size_t give_ups_before = sim.m_report_ai.chase_give_ups;
+			// Let it walk as near as it can and stand stuck for five seconds.
+			game::tile_coord last{stuck.entity.tile_x(), stuck.entity.tile_y()};
+			double last_step_at = now;
+			const double began = now;
+			while (now - last_step_at < stalled_before_root_seconds && now - began < stuck_seconds)
+			{
+				tick();
+				if (last.x != stuck.entity.tile_x() || last.y != stuck.entity.tile_y())
+				{
+					last = {stuck.entity.tile_x(), stuck.entity.tile_y()};
+					last_step_at = now;
+				}
+			}
+			const bool chasing_when_rooted = stuck.target_id == unreachable_id &&
+			                                 sim.m_report_ai.chase_give_ups == give_ups_before;
+			active_status root;
+			root.status_effect_id = rooting_status;
+			root.expires_at = now + rooted_seconds;
+			stuck.statuses.push_back(root);
+			const double rooted_at = now;
+			while (now - rooted_at < rooted_seconds)
+			{
+				tick();
+			}
+			const bool held_while_rooted = stuck.target_id == unreachable_id &&
+			                               sim.m_report_ai.chase_give_ups == give_ups_before;
+			stuck.statuses.clear();
+			const double released_at = now;
+			while (sim.m_report_ai.chase_give_ups == give_ups_before && now - released_at < 2.0 * give_up_seconds)
+			{
+				tick();
+			}
+			const double after_release = now - released_at;
+			log::info("chase give-up rooted: a creature stuck for {:.1f}s, then rooted for {:.0f}s -> {} give-up(s) while "
+			          "rooted; it gave up {:.1f}s after the root ended ({:.0f}s window)",
+			          rooted_at - last_step_at, rooted_seconds, held_while_rooted ? 0 : 1, after_release, give_up_seconds);
+			check(chasing_when_rooted && held_while_rooted,
+			      "give-up: a rooted creature does not give up, however long the root lasts");
+			const double owed = give_up_seconds - (rooted_at - last_step_at);
+			check(sim.m_report_ai.chase_give_ups == give_ups_before + 1 && after_release >= owed - decision_slack_seconds &&
+			          after_release <= owed + decision_slack_seconds,
+			      "give-up: the root paused the clock - what was left of the window runs after it, not a whole new one");
+			sim.remove_npc(slime_guid);
+		}
+		// 7. KEPT AWAY BY BODIES ALONE (user, 2026-10-01: "up close that means people can't kite groups properly"):
+		// a ring of creatures around it, its target on open ground in sight. The terrain offers a path, so it
+		// never gives up; when a body leaves it walks in and swings.
+		{
+			constexpr std::uint32_t first_wall_guid = creature_guid_base + 10;
+			constexpr int wall_gap = 4;               // the target: in sight, not in reach
+			constexpr double walled_seconds = 60.0;
+			constexpr double released_seconds = 30.0; // the walk in is two steps
+			constexpr double fast_rest_seconds = 0.08; // the fastest seeded cadence: 0.4 s a tile
+			const auto walled_in = [&](double rest_seconds, std::string_view pace_name, client_session& quarry)
+			{
+				sim.self_test_place(quarry, spawn.x + wall_gap, spawn.y);
+				const std::uint32_t quarry_id = quarry.entity.id();
+				npc& slime = make_slime(field_map, spawn, spawn);
+				slime.step_pause = rest_seconds;
+				std::uint32_t east_guid = 0;
+				for (int index = 0; index < static_cast<int>(game::direction_count); ++index)
+				{
+					const game::tile_delta step = game::direction_delta(static_cast<game::direction>(index));
+					const std::uint32_t guid = first_wall_guid + static_cast<std::uint32_t>(index);
+					npc body = self_test_creature(guid, field_map.id, spawn.x + step.dx, spawn.y + step.dy);
+					body.map_name = field_map.name;
+					body.spawn_x = spawn.x + step.dx;
+					body.spawn_y = spawn.y + step.dy;
+					body.wander_radius = 0; // on its post: it stands
+					body.is_aggressive = false;
+					body.entity.set_faction(game::faction::enemy);
+					body.max_hp = sturdy_hp;
+					body.current_hp = sturdy_hp;
+					sim.add_npc(std::move(body), now);
+					east_guid = step.dx == 1 && step.dy == 0 ? guid : east_guid;
+				}
+				npc& walled = *sim.find_npc(slime_guid); // add_npc may have moved the roster
+				const creature_ai_cost cost_before = sim.m_report_ai;
+				const game::tile_coord stood{walled.entity.tile_x(), walled.entity.tile_y()};
+				const double began = now;
+				bool held = true;
+				bool taken = false;
+				while (now - began < walled_seconds)
+				{
+					tick();
+					taken = taken || walled.target_id == quarry_id;
+					held = held && (!taken || (walled.target_id == quarry_id && walled.state == npc::ai_state::chase));
+				}
+				const std::size_t give_ups = sim.m_report_ai.chase_give_ups - cost_before.chase_give_ups;
+				const std::size_t searches = sim.m_report_ai.path_calls - cost_before.path_calls;
+				const bool stayed = walled.entity.tile_x() == stood.x && walled.entity.tile_y() == stood.y;
+				// A body moves away: the east one, between it and the target.
+				sim.remove_npc(east_guid);
+				npc& freed = *sim.find_npc(slime_guid);
+				freed.next_attack_time = now; // it may swing from here on
+				const double released_at = now;
+				double swung_after = 0.0;
+				while (swung_after == 0.0 && now - released_at < released_seconds)
+				{
+					const double swing_before = freed.next_attack_time;
+					tick();
+					swung_after = freed.next_attack_time != swing_before ? now - released_at : 0.0;
+				}
+				log::info("chase give-up walled in ({}): a creature ringed by 8 standing creatures, a player {} tiles off on "
+				          "open ground for {:.0f}s -> {} give-up(s), {}, {} path search(es) ({:.2f} a second, one per "
+				          "blocked step at a {:.2f}s rest); a body removed -> it swung at the player after {:.1f}s, {} "
+				          "tile(s) from them",
+				          pace_name, wall_gap, walled_seconds, give_ups,
+				          taken && held ? "holding the target throughout" : "target not held",
+				          searches, static_cast<double>(searches) / walled_seconds, rest_seconds, swung_after,
+				          apart(freed, {quarry.entity.tile_x(), quarry.entity.tile_y()}));
+				check(give_ups == 0 && taken && held && stayed,
+				      "give-up: a creature kept from its target by bodies alone holds it and never gives up");
+				check(swung_after > 0.0 && freed.target_id == quarry_id &&
+				          apart(freed, {quarry.entity.tile_x(), quarry.entity.tile_y()}) <= freed.attack_radius,
+				      "give-up: when a body moves away it walks in and attacks");
+				// One search per blocked step and no more: a decision in between searches for nothing.
+				constexpr double grain_slack = 2.0;
+				const double blocked_steps = walled_seconds / std::max(rest_seconds, tick_seconds);
+				check(static_cast<double>(searches) <= blocked_steps + grain_slack,
+				      "give-up: walled in by bodies it plans once per blocked step, not once per decision or tick");
+				sim.remove_npc(slime_guid);
+				for (int index = 0; index < static_cast<int>(game::direction_count); ++index)
+				{
+					sim.remove_npc(first_wall_guid + static_cast<std::uint32_t>(index));
+				}
+			};
+			walled_in(slime_rest_seconds, "a slime, 2.1 s a tile", player);
+			// Each run ends with its target struck down, so the second has its own.
+			walled_in(fast_rest_seconds, "the fastest cadence, 0.4 s a tile", bystander);
+		}
+		check(sim.tiles_match_scan(), "give-up: the tile index followed every placement");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_boot_placement(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		namespace units = hb::shared::units;
+		hb::shared::util::self_test_checks check;
+
+		constexpr std::uint64_t roll_seed = 0x0268;
+		constexpr int saved_max_hp = 77;
+		constexpr int saved_hp = 33;
+		constexpr int saved_max_mp = 21;
+		constexpr int saved_mp = 5;
+		constexpr int saved_defense = 3;
+		constexpr int saved_direction = 2;
+		constexpr int pinned_facing = 4;
+		constexpr int field_half = 10;
+		constexpr int saved_west = 6; // a saved tile this far from a post: outside the ring a blocked anchor searches
+		constexpr double boot = 1000.0;
+		constexpr double step_at = 1010.0;
+
+		// 1. THE WHOLE SEEDED WORLD: every active spawner's population as saved rows, each saved ON ITS SPAWNER'S
+		// ANCHOR - all of one spawner's on one tile, so a placement that read the saved tile would stack them.
+		{
+			self_test_rig rig(world, maps);
+			world_runtime& sim = *rig.sim;
+			check(rig.loaded, "boot placement: the catalogs load");
+			if (!rig.loaded)
+			{
+				return check.ok();
+			}
+			sim.m_roll.seed(roll_seed);
+			std::uint32_t next_guid = creature_guid_base + 1;
+			boot_placement_report report;
+			std::size_t rows = 0;
+			std::size_t spawners = 0;
+			std::size_t moved = 0;
+			std::size_t off_rectangle = 0; // rolled, but onto the anchor or a ring tile: the rectangle had no room
+			std::unordered_map<std::int64_t, std::size_t> stale_by_map;
+			bool free_tiles = true;
+			bool identity_kept = true;
+			bool spawn_point_is_tile = true;
+			bool in_spawn_area = true;
+			bool row_image_kept = true;
+			bool stale_rows_listed = true;
+			bool facing_ruled = true;
+			bool asleep = true;
+			const double started = monotonic_seconds();
+			for (const creature_spawn_def& spawn : rig.creatures.spawns())
+			{
+				const game::map_data* map = maps.map_of(spawn.map_name);
+				const creature_template* tmpl = rig.creatures.template_of(spawn.creature_id);
+				if (map == nullptr || tmpl == nullptr)
+				{
+					continue;
+				}
+				++spawners;
+				for (int index = 0; index < spawn.spawn_limit; ++index)
+				{
+					saved_creature row;
+					row.guid = next_guid++;
+					row.max_hp = saved_max_hp;
+					row.current_hp = saved_hp;
+					row.max_mp = saved_max_mp;
+					row.current_mp = saved_mp;
+					row.defense = saved_defense;
+					row.tile = {spawn.point_x, spawn.point_y};
+					row.direction = saved_direction;
+					++rows;
+					const double pick_started = monotonic_seconds();
+					const boot_tile placed = sim.pick_boot_tile(spawn, map, row.tile);
+					report.pick_seconds += monotonic_seconds() - pick_started;
+					count_boot_tile(report, placed.source);
+					if (placed.source == boot_tile_source::left_out)
+					{
+						log::info("boot placement: spawner {} on '{}' (limit {}, rectangle {}x{} at {},{}, anchor {},{}) had "
+						          "no free tile for its creature {} of {}",
+						          spawn.id, spawn.map_name, spawn.spawn_limit, spawn.range_width, spawn.range_height,
+						          spawn.range_x, spawn.range_y, spawn.point_x, spawn.point_y, index + 1, spawn.spawn_limit);
+						continue;
+					}
+					free_tiles = free_tiles && map->is_passable(placed.tile.x, placed.tile.y) &&
+					             !sim.tile_occupied(spawn.map_name, placed.tile.x, placed.tile.y, 0);
+					const npc& instance = sim.resume_creature(row, spawn, *tmpl, placed.tile, boot);
+					identity_kept = identity_kept && instance.entity.id() == row.guid && instance.spawn_id == spawn.id &&
+					                instance.creature_id == tmpl->id && instance.max_hp == saved_max_hp &&
+					                instance.current_hp == saved_hp && instance.max_mp == saved_max_mp &&
+					                instance.current_mp == saved_mp && instance.defense == saved_defense;
+					spawn_point_is_tile = spawn_point_is_tile && instance.spawn_x == placed.tile.x &&
+					                      instance.spawn_y == placed.tile.y && instance.entity.tile_x() == placed.tile.x &&
+					                      instance.entity.tile_y() == placed.tile.y;
+					const bool in_rectangle = spawn.range_width > 0 && spawn.range_height > 0 &&
+					                          placed.tile.x >= spawn.range_x && placed.tile.x < spawn.range_x + spawn.range_width &&
+					                          placed.tile.y >= spawn.range_y && placed.tile.y < spawn.range_y + spawn.range_height;
+					const bool near_anchor = game::chebyshev_distance(placed.tile.x, placed.tile.y, spawn.point_x,
+					                                                  spawn.point_y) <= npc_spawn_search_radius;
+					in_spawn_area = in_spawn_area && (in_rectangle || near_anchor);
+					off_rectangle += placed.source == boot_tile_source::rolled && !in_rectangle ? 1 : 0;
+					row_image_kept = row_image_kept &&
+					                 instance.saved == creature_save_image{.x = row.tile.x,
+					                                                       .y = row.tile.y,
+					                                                       .direction = saved_direction,
+					                                                       .current_hp = saved_hp,
+					                                                       .current_mp = saved_mp};
+					const bool stale = save_image_of(instance) != instance.saved;
+					stale_rows_listed = stale_rows_listed && stale == instance.save_listed;
+					stale_by_map[instance.map_id] += stale ? 1 : 0;
+					report.rows_stale += stale ? 1 : 0;
+					facing_ruled = facing_ruled && static_cast<int>(instance.entity.facing()) ==
+					                                   (spawn.facing >= 0 ? spawn.facing : saved_direction);
+					asleep = asleep && !instance.awake;
+					moved += placed.tile != row.tile ? 1 : 0;
+				}
+			}
+			const double total_seconds = monotonic_seconds() - started;
+			log::info("boot placement: {} saved creature(s) of {} spawner(s), each saved on its spawner's anchor -> {} "
+			          "rolled onto a fresh tile ({} of them onto the anchor or a ring tile, the rectangle having no "
+			          "room), {} kept the saved tile, {} left out; {} stand on another tile than their row's; the tile "
+			          "rolls took {:.2f} ms of {:.2f} ms for the placement; {} row(s) stale and listed for the save cycle",
+			          rows, spawners, report.rolled, off_rectangle, report.kept_saved_tile, report.left_out, moved,
+			          report.pick_seconds * units::milliseconds_per_second,
+			          total_seconds * units::milliseconds_per_second, report.rows_stale);
+			check(rows != 0 && report.rolled + report.kept_saved_tile + report.left_out == rows &&
+			          sim.m_npcs.size() == report.rolled + report.kept_saved_tile,
+			      "boot placement: every saved creature of the seeded world is placed or accounted for");
+			check(free_tiles && sim.tiles_match_scan(),
+			      "boot placement: each lands on a passable tile no other body holds, and the tile index lists it");
+			check(in_spawn_area && spawn_point_is_tile,
+			      "boot placement: the tile is inside its spawner's area, and it is the creature's spawn point");
+			check(identity_kept, "boot placement: guid, spawner, template, rolled stats and saved pools are kept");
+			check(facing_ruled, "boot placement: a pinned spawn facing is applied, any other keeps its saved facing");
+			check(row_image_kept && stale_rows_listed && asleep,
+			      "boot placement: `saved` still says what the row holds, and a creature whose row is stale is listed "
+			      "for its map's next save step, asleep");
+
+			// 1b. THE SAVE CYCLE ABSORBS IT: one map's step writes that map's stale rows, and nothing is left dirty.
+			std::int64_t busiest_map = 0;
+			std::size_t busiest_stale = 0;
+			for (const auto& [map_id, stale] : stale_by_map)
+			{
+				if (stale > busiest_stale || (stale == busiest_stale && map_id < busiest_map))
+				{
+					busiest_map = map_id;
+					busiest_stale = stale;
+				}
+			}
+			const bool listed_before = sim.m_activity.has_changed(busiest_map);
+			const double step_started = monotonic_seconds();
+			const creature_save_step step = save_map_creatures(
+				sim.m_activity, busiest_map, [&sim](std::uint32_t id) { return sim.find_npc(id); }, sim.m_persistence,
+				step_at, false);
+			const double step_seconds = monotonic_seconds() - step_started;
+			bool map_clean = true;
+			for (const std::uint32_t id : sim.m_activity.roster_of(busiest_map))
+			{
+				const npc* subject = sim.find_npc(id);
+				map_clean = map_clean && subject != nullptr && save_image_of(*subject) == subject->saved &&
+				            !subject->save_listed;
+			}
+			log::info("boot placement: the busiest map ({}) has {} stale row(s); its save step examined {}, queued {} "
+			          "row(s) as one unit in {:.2f} ms on the tick",
+			          busiest_map, busiest_stale, step.examined, step.written,
+			          step_seconds * units::milliseconds_per_second);
+			check(listed_before && busiest_stale != 0 && step.written == busiest_stale && step.changed == busiest_stale &&
+			          map_clean && !sim.m_activity.has_changed(busiest_map),
+			      "boot placement: a map's save step writes every stale row of that map once, and leaves none listed");
+		}
+
+		// 2. A POST, AND AN AREA WITH NO ROOM, on clear ground in a world of their own.
+		self_test_rig rig(world, maps);
+		world_runtime& sim = *rig.sim;
+		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
+		const creature_template* tmpl =
+			rig.creatures.spawns().empty() ? nullptr : rig.creatures.template_of(rig.creatures.spawns().front().creature_id);
+		check(rig.loaded && found_field.has_value() && tmpl != nullptr,
+		      "boot placement: a map has clear ground to test on and a template to place");
+		if (!rig.loaded || !found_field.has_value() || tmpl == nullptr)
+		{
+			return check.ok();
+		}
+		sim.m_roll.seed(roll_seed);
+		const map_identity& field_map = found_field->identity;
+		const game::map_data* field = maps.map_of(field_map.name);
+		const game::tile_coord post = found_field->centre;
+		const game::tile_coord far_tile{post.x - saved_west, post.y};
+		std::uint32_t next_guid = creature_guid_base + 1;
+		const auto saved_at = [&next_guid](game::tile_coord tile)
+		{
+			saved_creature row;
+			row.guid = next_guid++;
+			row.max_hp = saved_max_hp;
+			row.current_hp = saved_hp;
+			row.max_mp = saved_max_mp;
+			row.current_mp = saved_mp;
+			row.defense = saved_defense;
+			row.tile = tile;
+			row.direction = saved_direction;
+			return row;
+		};
+		// A zero-size spawner is its anchor: the post of whatever it spawns.
+		creature_spawn_def post_spawn = rig.creatures.spawns().front();
+		post_spawn.map_name = field_map.name;
+		post_spawn.point_x = post.x;
+		post_spawn.point_y = post.y;
+		post_spawn.range_x = 0;
+		post_spawn.range_y = 0;
+		post_spawn.range_width = 0;
+		post_spawn.range_height = 0;
+		post_spawn.facing = pinned_facing;
+
+		// 2a. Saved off its post - mid-chase, mid-walk-back - it lands ON its post, facing as the spawn pins it.
+		const saved_creature guard_row = saved_at(far_tile);
+		const boot_tile guard_tile = sim.pick_boot_tile(post_spawn, field, guard_row.tile);
+		check(guard_tile.source == boot_tile_source::rolled && guard_tile.tile == post,
+		      "boot placement: a creature of a zero-size spawner is placed on the anchor, wherever it was saved");
+		const npc& guard = sim.resume_creature(guard_row, post_spawn, *tmpl, guard_tile.tile, boot);
+		check(guard.spawn_x == post.x && guard.spawn_y == post.y && guard.entity.tile_x() == post.x &&
+		          guard.entity.tile_y() == post.y && static_cast<int>(guard.entity.facing()) == pinned_facing &&
+		          guard.save_listed,
+		      "boot placement: its post is its spawn point again, it faces as the spawn pins it, and its row is stale");
+		// 2b. A second one finds the post held: the tile beside it, as a fresh spawn would.
+		const boot_tile second_tile = sim.pick_boot_tile(post_spawn, field, far_tile);
+		check(second_tile.source == boot_tile_source::rolled && second_tile.tile != post &&
+		          game::chebyshev_distance(second_tile.tile.x, second_tile.tile.y, post.x, post.y) == 1,
+		      "boot placement: with the anchor held, the roll falls back to the ring around it, nearest first");
+
+		// 2c. NO ROOM: every tile the roll could give is held. The creature keeps its saved tile when that is
+		// free, and is left out of the boot - its row untouched - when that is held too.
+		for (int dy = -npc_spawn_search_radius; dy <= npc_spawn_search_radius; ++dy)
+		{
+			for (int dx = -npc_spawn_search_radius; dx <= npc_spawn_search_radius; ++dx)
+			{
+				const game::tile_coord tile{post.x + dx, post.y + dy};
+				if (!sim.tile_occupied(field_map.id, tile.x, tile.y, 0))
+				{
+					npc blocker = self_test_creature(next_guid++, field_map.id, tile.x, tile.y);
+					blocker.map_name = field_map.name;
+					sim.add_npc(std::move(blocker), boot);
+				}
+			}
+		}
+		const boot_tile crowded = sim.pick_boot_tile(post_spawn, field, far_tile);
+		check(crowded.source == boot_tile_source::saved && crowded.tile == far_tile,
+		      "boot placement: with no free tile in its spawn area a saved creature keeps its saved tile");
+		const npc& kept = sim.resume_creature(saved_at(far_tile), post_spawn, *tmpl, crowded.tile, boot);
+		check(kept.entity.tile_x() == far_tile.x && kept.spawn_x == far_tile.x && kept.spawn_y == far_tile.y,
+		      "boot placement: the saved tile it keeps is its spawn point");
+		const boot_tile refused = sim.pick_boot_tile(post_spawn, field, far_tile);
+		check(refused.source == boot_tile_source::left_out,
+		      "boot placement: with its saved tile held too it is left out of this boot");
+		// 2d. A map that is not loaded has nothing to roll on: the saved tile, as before.
+		const boot_tile unloaded = sim.pick_boot_tile(post_spawn, nullptr, far_tile);
+		check(unloaded.source == boot_tile_source::saved && unloaded.tile == far_tile,
+		      "boot placement: a creature whose map is not loaded keeps its saved tile");
+		check(sim.tiles_match_scan(), "boot placement: the tile index followed every placement");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_acquisition_filters(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		hb::shared::util::self_test_checks check;
+
+		constexpr std::uint32_t hunter_guid = creature_guid_base + 1;
+		constexpr std::uint32_t near_creature_guid = creature_guid_base + 2;
+		constexpr std::uint32_t far_creature_guid = creature_guid_base + 3;
+		constexpr std::uint32_t pet_guid = creature_guid_base + 4;
+		constexpr std::uint32_t near_id = 21; // entered first: the earlier session, which wins a tie
+		constexpr std::uint32_t far_id = 22;
+		constexpr std::int64_t near_character = 61;
+		constexpr std::int64_t far_character = 62;
+		constexpr std::size_t session_count = 2;
+		constexpr int sight = 4;
+		constexpr int chase = 8;
+		constexpr int near_gap = 1;
+		constexpr int mid_gap = 2;
+		constexpr int far_gap = 3;
+		constexpr int field_half = 10;
+		constexpr int pet_gap = 2;      // the pet's nearer candidate stands this far from it
+		constexpr int pet_far_gap = 3;
+		constexpr double never = 1.0e12;
+
+		self_test_rig rig(world, maps);
+		world_runtime& sim = *rig.sim;
+		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
+		const game::map_data* map = found_field.has_value() ? maps.map_of(found_field->identity.name) : nullptr;
+		check(rig.loaded && map != nullptr, "acquisition: the catalogs load and a map has clear ground to test on");
+		if (!rig.loaded || map == nullptr)
+		{
+			return check.ok();
+		}
+		const map_identity& field_map = found_field->identity;
+		const game::tile_coord centre = found_field->centre;
+		const game::tile_coord out_east{centre.x + field_half, centre.y};
+		const game::tile_coord out_west{centre.x - field_half, centre.y};
+		const double now = 1000.0;
+
+		const auto add_creature = [&](std::uint32_t guid, game::tile_coord at, game::faction team) -> npc&
+		{
+			npc rolled = self_test_creature(guid, field_map.id, at.x, at.y);
+			rolled.map_name = field_map.name;
+			rolled.spawn_x = at.x;
+			rolled.spawn_y = at.y;
+			rolled.is_aggressive = false;
+			rolled.entity.set_faction(team);
+			rolled.next_attack_time = never;
+			return sim.add_npc(std::move(rolled), now);
+		};
+		constexpr std::size_t creature_count = 4;
+		sim.m_npcs.reserve(creature_count); // the creatures are held by reference below
+		npc& hunter = add_creature(hunter_guid, centre, game::faction::enemy);
+		hunter.is_aggressive = true;
+		hunter.wander_radius = sight;
+		hunter.aggro_radius = sight;
+		hunter.leash_radius = chase;
+		sim.m_clients.reserve(session_count); // the sessions are held by reference below
+		client_session& near_player =
+			sim.self_test_enter_player(near_id, near_character, field_map, centre.x + near_gap, centre.y);
+		client_session& far_player =
+			sim.self_test_enter_player(far_id, far_character, field_map, centre.x - far_gap, centre.y);
+
+		// One decision of an untargeted creature: whom does it take?
+		const auto choice_of = [&sim, map, now](npc& subject, npc::ai_state resting) -> std::uint32_t
+		{
+			subject.state = resting;
+			subject.target_id = 0;
+			subject.leash_pulled = false;
+			subject.path.clear();
+			subject.path_index = 0;
+			sim.decide_npc(subject, *map, now);
+			return subject.target_id;
+		};
+		const auto choice = [&]() { return choice_of(hunter, npc::ai_state::wander); };
+
+		// 1. THE NEAREST VALID CANDIDATE, as ever, when the nearest is valid.
+		check(choice() == near_id, "acquisition: with every candidate valid it takes the nearest");
+
+		// 2. A REFUSED NEARER PLAYER NO LONGER HIDES A VALID FARTHER ONE (user, 2026-10-01), filter by filter.
+		sim.m_concealed_ids.insert(near_id);
+		const std::uint32_t past_concealed = choice();
+		sim.m_concealed_ids.erase(near_id);
+		check(past_concealed == far_id, "acquisition: a concealed player beside it does not hide a visible one farther off");
+		near_player.arrival_grace_until = now + arrival_grace_seconds;
+		const std::uint32_t past_arriving = choice();
+		near_player.arrival_grace_until = 0.0;
+		check(past_arriving == far_id,
+		      "acquisition: a player under arrival grace beside it does not hide a player farther off");
+		near_player.dead = true;
+		sim.sync_tile(near_player);
+		const std::uint32_t past_corpse = choice();
+		near_player.dead = false;
+		sim.sync_tile(near_player);
+		check(past_corpse == far_id, "acquisition: a corpse beside it is no candidate");
+		// A guard: its own faction's player is no prey, the other faction's is.
+		hunter.entity.set_faction(game::faction::aresden);
+		near_player.entity.set_faction(game::faction::aresden);
+		far_player.entity.set_faction(game::faction::elvine);
+		const std::uint32_t past_friend = choice();
+		sim.m_concealed_ids.insert(far_id);
+		const std::uint32_t nobody_valid = choice();
+		sim.m_concealed_ids.erase(far_id);
+		check(past_friend == far_id && nobody_valid == 0,
+		      "acquisition: a friendly player beside a guard does not hide a hostile one, and with none valid it "
+		      "takes nothing");
+		hunter.entity.set_faction(game::faction::enemy);
+
+		// 3. THE TIE ORDER IS KEPT: two players at one distance, the earlier session wins - among the VALID.
+		sim.self_test_place(far_player, centre.x - near_gap, centre.y);
+		const std::uint32_t tie_winner = choice();
+		sim.m_concealed_ids.insert(near_id);
+		const std::uint32_t tie_runner_up = choice();
+		sim.m_concealed_ids.erase(near_id);
+		check(tie_winner == near_id && tie_runner_up == far_id,
+		      "acquisition: of two players at one distance the earlier session is taken, and the later one when "
+		      "the earlier is refused");
+
+		// 4. CREATURES, the same way: a guard among monsters, the players out of sight.
+		sim.self_test_place(near_player, out_east.x, out_east.y);
+		sim.self_test_place(far_player, out_west.x, out_west.y);
+		hunter.entity.set_faction(game::faction::aresden);
+		npc& near_creature = add_creature(near_creature_guid, {centre.x, centre.y + near_gap}, game::faction::enemy);
+		npc& far_creature = add_creature(far_creature_guid, {centre.x, centre.y - far_gap}, game::faction::enemy);
+		const std::uint32_t nearest_monster = choice();
+		sim.m_concealed_ids.insert(near_creature_guid);
+		const std::uint32_t past_hidden_monster = choice();
+		sim.m_concealed_ids.erase(near_creature_guid);
+		near_creature.entity.set_faction(game::faction::aresden);
+		const std::uint32_t past_friendly_creature = choice();
+		near_creature.entity.set_faction(game::faction::enemy);
+		check(nearest_monster == near_creature_guid && past_hidden_monster == far_creature_guid &&
+		          past_friendly_creature == far_creature_guid,
+		      "acquisition: a concealed or friendly creature beside it does not hide a hostile one farther off");
+
+		// 5. PLAYERS AND CREATURES TOGETHER: the nearer of the two valid candidates, and the player on a tie.
+		sim.self_test_place(far_player, centre.x - mid_gap, centre.y); // the elvine player, hostile to this guard
+		sim.self_test_place(far_creature, centre.x, centre.y - mid_gap);
+		sim.self_test_place(near_creature, out_east.x, out_east.y - 1);
+		const std::uint32_t tie_across_kinds = choice();
+		sim.self_test_place(far_creature, centre.x, centre.y - near_gap);
+		const std::uint32_t creature_nearer = choice();
+		sim.self_test_place(far_creature, centre.x, centre.y - far_gap);
+		const std::uint32_t player_nearer = choice();
+		// The nearer of them refused: the other kind is taken, not nothing.
+		sim.m_concealed_ids.insert(far_id);
+		const std::uint32_t past_hidden_player = choice();
+		sim.m_concealed_ids.erase(far_id);
+		check(tie_across_kinds == far_id && creature_nearer == far_creature_guid && player_nearer == far_id &&
+		          past_hidden_player == far_creature_guid,
+		      "acquisition: across players and creatures the nearest valid one is taken, a player winning a tie");
+		const bool index_agrees = sim.tiles_match_scan() && sim.lookups_match_scan(hunter, now);
+
+		// 6. THE LEASH TEST IS ONE OF THE FILTERS: a pet's candidate past its summoner's leash is refused, and a
+		// farther one inside it is taken.
+		const int owner_leash = sim.m_combat.spells.summon_leash_tiles;
+		check(owner_leash > sight && owner_leash + 1 <= 2 * field_half, "acquisition: the pet scene fits the field");
+		if (owner_leash + 1 > 2 * field_half)
+		{
+			return check.ok();
+		}
+		sim.remove_npc(hunter_guid);
+		sim.self_test_place(far_player, out_east.x, out_east.y - pet_far_gap);
+		client_session& owner = near_player;
+		sim.self_test_place(owner, out_west.x, out_west.y);
+		const game::tile_coord pet_tile{out_west.x + owner_leash - 1, out_west.y};
+		npc& pet = add_creature(pet_guid, pet_tile, game::faction::aresden);
+		pet.summoner_character_id = near_character;
+		pet.is_aggressive = true;
+		pet.aggro_radius = sight;
+		pet.leash_radius = chase;
+		pet.next_step_time = never;
+		npc* outside = sim.find_npc(near_creature_guid);
+		npc* inside = sim.find_npc(far_creature_guid);
+		check(outside != nullptr && inside != nullptr, "acquisition: the pet's candidates are in the world");
+		if (outside == nullptr || inside == nullptr)
+		{
+			return check.ok();
+		}
+		sim.self_test_place(*outside, pet_tile.x + pet_gap, pet_tile.y); // one tile past the leash to the owner
+		sim.self_test_place(*inside, pet_tile.x - pet_far_gap, pet_tile.y);
+		const std::uint32_t pet_choice = choice_of(pet, npc::ai_state::follow);
+		sim.self_test_place(*outside, pet_tile.x + 1, pet_tile.y); // exactly at the leash
+		const std::uint32_t pet_choice_inside = choice_of(pet, npc::ai_state::follow);
+		check(pet_choice == far_creature_guid && pet_choice_inside == near_creature_guid,
+		      "acquisition: a pet passes over a nearer candidate past its summoner's leash for a farther one inside "
+		      "it, and takes the nearer one once it stands inside");
+		check(index_agrees && sim.tiles_match_scan() && sim.lookups_match_scan(pet, now),
+		      "acquisition: the tile index answers every filtered lookup as the full scans do");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_posted_creature(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		hb::shared::util::self_test_checks check;
+
+		constexpr std::uint32_t guard_guid = creature_guid_base + 1;
+		constexpr std::uint32_t post_blocker_guid = creature_guid_base + 2;
+		constexpr std::uint32_t ring_blocker_guid = creature_guid_base + 10; // + a compass direction
+		constexpr std::uint32_t walker_id = 12;
+		constexpr std::int64_t walker_character = 44;
+		constexpr int sight = 4;
+		constexpr int chase = 6;
+		constexpr int stray_tiles = chase + 1;
+		constexpr int away_west = 5;   // where the displaced guard starts, on the post's row
+		constexpr int field_half = 10;
+		constexpr int struck_hp = 5;
+		constexpr int settle_tick_limit = 60;
+		constexpr double never = 1.0e12;
+		constexpr double glide_seconds = 0.3;
+		constexpr double rest_seconds = 0.2;
+		constexpr double tick_seconds = 1.0; // longer than a glide and a rest, so every tick decides and steps
+
+		self_test_rig rig(world, maps);
+		world_runtime& sim = *rig.sim;
+		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
+		check(rig.loaded && found_field.has_value(), "posted: the catalogs load and a map has clear ground to test on");
+		if (!rig.loaded || !found_field.has_value())
+		{
+			return check.ok();
+		}
+		const map_identity& field_map = found_field->identity;
+		const game::tile_coord post = found_field->centre;
+		const double retry_seconds = sim.m_combat.creature_post_retry_seconds;
+
+		double now = 1000.0;
+		const auto tick = [&sim, &now]()
+		{
+			now += tick_seconds;
+			sim.advance_entities(tick_seconds);
+			sim.tick_npcs(now);
+		};
+		const auto add_blocker = [&](std::uint32_t guid, game::tile_coord at)
+		{
+			// A body of the guard's own faction, asleep: it holds its tile and does nothing else.
+			npc rolled = self_test_creature(guid, field_map.id, at.x, at.y);
+			rolled.map_name = field_map.name;
+			rolled.spawn_x = at.x;
+			rolled.spawn_y = at.y;
+			rolled.is_aggressive = false;
+			rolled.entity.set_faction(game::faction::enemy);
+			sim.add_npc(std::move(rolled), now);
+		};
+
+		npc rolled = self_test_creature(guard_guid, field_map.id, post.x - away_west, post.y);
+		rolled.map_name = field_map.name;
+		rolled.spawn_x = post.x;
+		rolled.spawn_y = post.y;
+		rolled.is_aggressive = true;
+		rolled.entity.set_faction(game::faction::enemy);
+		rolled.wander_radius = 0;
+		rolled.aggro_radius = sight;
+		rolled.leash_radius = chase;
+		rolled.step_interval = glide_seconds;
+		rolled.step_pause = rest_seconds;
+		rolled.next_attack_time = never;
+		// The guard is added first and held by reference: the storage is reserved, and a removal moves only the
+		// last creature.
+		constexpr std::size_t creature_count = 2 + static_cast<std::size_t>(game::direction_count);
+		sim.m_npcs.reserve(creature_count);
+		npc& guard = sim.add_npc(std::move(rolled), now);
+		sim.wake_creature(guard, now);
+		guard.next_decision_time = now;
+		guard.next_step_time = now;
+		add_blocker(post_blocker_guid, post);
+		client_session& walker =
+			sim.self_test_enter_player(walker_id, walker_character, field_map, post.x + field_half, post.y);
+
+		const auto from_post = [&guard, &post]()
+		{
+			return game::chebyshev_distance(guard.entity.tile_x(), guard.entity.tile_y(), post.x, post.y);
+		};
+		const auto searches = [&sim]() { return sim.m_report_ai.path_calls; };
+		// Ticks until it stands beside its post, or the limit.
+		const auto settle = [&]()
+		{
+			for (int ticks = 0; ticks < settle_tick_limit && guard.post != npc::post_stand::beside; ++ticks)
+			{
+				tick();
+			}
+			return guard.post == npc::post_stand::beside;
+		};
+		// Ticks up to, not past, the next try at the post: did it stand still and search for nothing?
+		const auto stands_until_retry = [&]()
+		{
+			const game::tile_coord stood{guard.entity.tile_x(), guard.entity.tile_y()};
+			const std::size_t searches_before = searches();
+			bool stood_still = true;
+			int ticks = 0;
+			while (now + tick_seconds < guard.next_post_retry_time)
+			{
+				tick();
+				++ticks;
+				stood_still = stood_still && guard.entity.tile_x() == stood.x && guard.entity.tile_y() == stood.y &&
+				              guard.post == npc::post_stand::beside;
+			}
+			return stood_still && ticks > 1 && searches() == searches_before;
+		};
+		// Back to an untargeted, un-pulled guard standing on a tile.
+		const auto stand_guard = [&](int x, int y)
+		{
+			guard.state = npc::ai_state::wander;
+			guard.target_id = 0;
+			guard.leash_pulled = false;
+			guard.post = npc::post_stand::none;
+			guard.path.clear();
+			guard.path_index = 0;
+			guard.chase_planned = false;
+			guard.flinch_until = 0.0;
+			guard.step_from_x = x;
+			guard.step_from_y = y;
+			guard.step_started_seconds = 0.0;
+			sim.self_test_place(guard, x, y);
+		};
+
+		// 1. DISPLACED, NOT PULLED, ITS POST HELD (user, 2026-10-01): it walks to a free tile beside the post on
+		// one path search, and stands there. That counts as back.
+		const std::size_t searches_at_start = searches();
+		const bool settled = settle();
+		const double settled_at = now;
+		check(settled && from_post() == 1 && searches() == searches_at_start + 1,
+		      "posted: its post held by another body, it walks to a free tile beside it on one path search");
+		check(leash_return_done(guard) && guard.state == npc::ai_state::wander && guard.target_id == 0,
+		      "posted: standing beside its held post counts as returned");
+		check(guard.next_post_retry_time == settled_at + retry_seconds && retry_seconds > tick_seconds,
+		      "posted: its next try at the post is combat.creature_post_retry_seconds away");
+
+		// 2. BETWEEN TRIES it stands and searches for nothing; the try itself, the post still held, costs no
+		// path search either.
+		const bool stood_first_wait = stands_until_retry();
+		const game::tile_coord beside_tile{guard.entity.tile_x(), guard.entity.tile_y()};
+		const std::size_t searches_before_retry = searches();
+		tick();
+		tick();
+		check(stood_first_wait, "posted: between tries it stands still and runs no path search");
+		check(guard.post == npc::post_stand::beside && guard.entity.tile_x() == beside_tile.x &&
+		          guard.entity.tile_y() == beside_tile.y && searches() == searches_before_retry &&
+		          guard.next_post_retry_time > settled_at + retry_seconds,
+		      "posted: a try that finds the post still held leaves it standing, with the next try a full wait off");
+
+		// 3. IT TAKES TARGETS from beside its post, and a real leash pull ENDS there: a chase west, past the
+		// leash, the walk back to a held post.
+		sim.self_test_place(walker, beside_tile.x - sight, beside_tile.y);
+		tick();
+		const game::tile_coord contact = guard.chase_contact;
+		const bool took_beside = guard.state == npc::ai_state::chase && guard.target_id == walker_id &&
+		                         guard.post == npc::post_stand::none && contact == beside_tile;
+		check(took_beside, "posted: standing beside its held post it takes a hostile player in sight");
+		sim.self_test_place(walker, post.x - field_half, post.y);
+		for (int ticks = 0; ticks < settle_tick_limit && guard.target_id != 0; ++ticks)
+		{
+			tick();
+		}
+		const bool pulled = guard.leash_pulled && guard.target_id == 0 &&
+		                    game::chebyshev_distance(guard.entity.tile_x(), guard.entity.tile_y(), contact.x, contact.y) ==
+		                        stray_tiles;
+		// The player stands outside its spawn leash: while it heads back, their blow is evaded.
+		const bool evaded_on_the_way = sim.strike_evaded(guard, walker_id);
+		const bool settled_again = settle();
+		const bool pull_held_until_settled = guard.leash_pulled;
+		tick(); // the decision that finds it back
+		check(pulled && field_half > chase && evaded_on_the_way && settled_again && pull_held_until_settled &&
+		          from_post() == 1,
+		      "posted: leash-pulled, it evades on the way back and stays pulled until it stands beside its held post");
+		check(!guard.leash_pulled && may_acquire(guard) && !sim.strike_evaded(guard, walker_id),
+		      "posted: beside its held post the leash pull is over - it may acquire, and evades nothing");
+		const int hp_before = guard.current_hp;
+		static_cast<void>(sim.apply_health_delta(guard, -struck_hp, struck_by(walker), nullptr, now));
+		check(guard.current_hp == hp_before - struck_hp && guard.target_id == walker_id,
+		      "posted: a blow from outside its spawn leash now lands, and it turns on the striker");
+
+		// 4. BESIDE THE POST FOR ANY OTHER REASON (displaced at boot, left there by a fight): it settles where it
+		// stands, without a step or a search. The post freed, it waits for its try, then takes the post.
+		sim.self_test_place(walker, post.x + field_half, post.y);
+		stand_guard(post.x - 1, post.y);
+		const std::size_t searches_beside = searches();
+		tick();
+		const bool settled_in_place = guard.post == npc::post_stand::beside && guard.entity.tile_x() == post.x - 1 &&
+		                              guard.entity.tile_y() == post.y && searches() == searches_beside;
+		check(settled_in_place, "posted: already beside its held post, it settles there with no step and no search");
+		sim.remove_npc(post_blocker_guid);
+		const bool waited_for_the_try = stands_until_retry();
+		tick();
+		tick();
+		tick();
+		check(waited_for_the_try, "posted: its post freed between tries, it still waits for the try");
+		check(guard.entity.tile_x() == post.x && guard.entity.tile_y() == post.y &&
+		          guard.post == npc::post_stand::none && searches() == searches_beside + 1,
+		      "posted: at its next try it finds the post free and takes it, on one path search");
+
+		// 5. NO FREE TILE BESIDE THE POST EITHER: it walks as near as it can and stands there, which counts as
+		// back; a tile beside the post freed, the next try moves it there; the post freed, the one after takes it.
+		stand_guard(post.x - away_west, post.y);
+		add_blocker(post_blocker_guid, post);
+		for (int index = 0; index < static_cast<int>(game::direction_count); ++index)
+		{
+			const game::tile_delta step = game::direction_delta(static_cast<game::direction>(index));
+			add_blocker(ring_blocker_guid + static_cast<std::uint32_t>(index), {post.x + step.dx, post.y + step.dy});
+		}
+		const bool settled_outside = settle();
+		check(settled_outside && from_post() == 2 && leash_return_done(guard),
+		      "posted: with every tile beside its held post taken it stands as near as it can walk, and that "
+		      "counts as returned");
+		const bool stood_outside = stands_until_retry();
+		tick();
+		tick();
+		check(stood_outside && from_post() == 2 && guard.post == npc::post_stand::beside,
+		      "posted: a try that finds the post and every tile beside it taken leaves it standing");
+		sim.remove_npc(ring_blocker_guid + static_cast<std::uint32_t>(game::direction::west));
+		const bool waited_outside = stands_until_retry();
+		for (int ticks = 0; ticks < settle_tick_limit && from_post() != 1; ++ticks)
+		{
+			tick();
+		}
+		const bool moved_beside = settle() && from_post() == 1;
+		check(waited_outside && moved_beside,
+		      "posted: a tile beside its held post freed, its next try moves it there");
+		sim.remove_npc(post_blocker_guid);
+		const bool waited_beside = stands_until_retry();
+		for (int ticks = 0; ticks < settle_tick_limit && guard.post != npc::post_stand::none; ++ticks)
+		{
+			tick();
+		}
+		check(waited_beside && from_post() == 0 && guard.post == npc::post_stand::none,
+		      "posted: the post freed, its next try takes it");
+		check(sim.tiles_match_scan(), "posted: the tile index followed every placement");
+		return check.ok();
+	}
+
+	world_runtime::self_test_rig::self_test_rig(hb::shared::db::database& world, map_service& maps)
+		: sky(sky_config{}), chat(chat_log_config{.enabled = false}),
+		  writer(std::make_unique<scripted_persistence_backend>(
+					 std::vector<scripted_persistence_backend::scripted_failure>{}),
+	             persistence_settings{}),
+		  reader(std::make_unique<scripted_persistence_backend>(
+					 std::vector<scripted_persistence_backend::scripted_failure>{}),
+	             persistence_settings{})
+	{
+		// The serving side as app.cpp builds it.
+		loaded = items.load(world) && creatures.load(world) && spells.load(world) && dialogue.load(world) &&
+		         shops.load(world) && spell_shops.load(world, spells);
+		sim = std::make_unique<world_runtime>(world, maps, creatures, items, dialogue, shops, spells, spell_shops, sky,
+		                                      chat, writer, reader, parse_combat_config(nlohmann::json::object()),
+		                                      leveling_config{}, ground_item_config{}, std::uint16_t{0},
+		                                      std::uint16_t{0}, std::size_t{1}, std::string{});
+	}
+
+	world_runtime::self_test_rig::~self_test_rig() = default;
+
+	world_runtime::client_session& world_runtime::self_test_enter_player(std::uint32_t object_id,
+	                                                                      std::int64_t character_id,
+	                                                                      const map_identity& map, int x, int y)
+	{
+		m_clients.push_back(client_session{hb::shared::net::connection(hb::shared::net::tcp_socket{}), false, 0, 0,
+		                                   std::string{}, std::string{}, hb::shared::game::player{}, 0.0});
+		client_session& session = m_clients.back();
+		session.entered = true;
+		session.character_id = character_id;
+		session.map_name = map.name;
+		session.map_id = map.id;
+		session.entity.set_id(object_id);
+		session.entity.set_tile(static_cast<std::int16_t>(x), static_cast<std::int16_t>(y));
+		session.accept_sequence = ++m_accept_sequence;
+		sync_tile(session);
+		return session;
+	}
+
+	void world_runtime::self_test_place(client_session& session, int x, int y)
+	{
+		session.entity.set_tile(static_cast<std::int16_t>(x), static_cast<std::int16_t>(y));
+		sync_tile(session);
+	}
+
+	void world_runtime::self_test_place(npc& subject, int x, int y)
+	{
+		subject.entity.set_tile(static_cast<std::int16_t>(x), static_cast<std::int16_t>(y));
+		sync_tile(subject);
+	}
+
+	bool world_runtime::scan_tile_occupied(std::int64_t map_id, int x, int y, std::uint32_t exclude_id) const
+	{
+		for (const client_session& other : m_clients)
+		{
+			if (!other.entered || other.dead || other.entity.id() == exclude_id || other.map_id != map_id)
+			{
+				continue;
+			}
+			if (other.entity.tile_x() == x && other.entity.tile_y() == y)
+			{
+				return true;
+			}
+		}
+		for (const std::uint32_t id : m_activity.roster_of(map_id))
+		{
+			const npc* other = find_npc(id);
+			if (other == nullptr || other->dead || id == exclude_id)
+			{
+				continue;
+			}
+			if (other->entity.tile_x() == x && other->entity.tile_y() == y)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	world_runtime::client_session* world_runtime::scan_nearest_prey_player(const npc& subject, int radius,
+	                                                                       const prey_terms& terms)
+	{
+		client_session* best = nullptr;
+		int best_distance = radius + 1;
+		for (client_session& client : m_clients)
+		{
+			if (!player_is_prey(subject, client, terms))
+			{
+				continue;
+			}
+			const int distance = hb::shared::game::chebyshev_distance(
+				client.entity.tile_x(), client.entity.tile_y(), subject.entity.tile_x(), subject.entity.tile_y());
+			if (distance <= radius && distance < best_distance)
+			{
+				best_distance = distance;
+				best = &client;
+			}
+		}
+		return best;
+	}
+
+	npc* world_runtime::scan_nearest_prey_creature(const npc& subject, int radius, const prey_terms& terms)
+	{
+		namespace game = hb::shared::game;
+		npc* best = nullptr;
+		int best_distance = radius + 1;
+		for (const std::uint32_t id : m_activity.roster_of(subject.map_id))
+		{
+			npc* listed = find_npc(id);
+			if (listed == nullptr || !creature_is_prey(subject, *listed, terms))
+			{
+				continue;
+			}
+			const int distance = game::chebyshev_distance(listed->entity.tile_x(), listed->entity.tile_y(),
+			                                              subject.entity.tile_x(), subject.entity.tile_y());
+			if (distance <= radius && distance < best_distance)
+			{
+				best_distance = distance;
+				best = listed;
+			}
+		}
+		return best;
+	}
+
+	bool world_runtime::scan_player_near(const npc& subject, int radius) const
+	{
+		return std::any_of(m_clients.begin(), m_clients.end(),
+		                   [&subject, radius](const client_session& client)
+		                   {
+			                   return client.entered && !client.dead && client.map_id == subject.map_id &&
+			                          hb::shared::game::chebyshev_distance(
+										  client.entity.tile_x(), client.entity.tile_y(), subject.entity.tile_x(),
+										  subject.entity.tile_y()) <= radius;
+		                   });
+	}
+
+	bool world_runtime::tiles_match_scan() const
+	{
+		std::size_t expected = 0;
+		for (const client_session& client : m_clients)
+		{
+			const bool present = client.entered && !client.dead;
+			expected += present ? 1 : 0;
+			const bool listed = m_tiles.holds(client.map_id, client.entity.tile_x(), client.entity.tile_y(),
+			                                  client.entity.id());
+			if (present != client.tile_slot.listed || (present && !listed))
+			{
+				log::error("tile index: player {} at ({},{}) on map {} is {} but {}", client.entity.id(),
+				           client.entity.tile_x(), client.entity.tile_y(), client.map_id,
+				           present ? "present" : "absent", listed ? "listed there" : "not listed there");
+				return false;
+			}
+		}
+		for (const npc& subject : m_npcs)
+		{
+			const bool present = !subject.dead;
+			expected += present ? 1 : 0;
+			const bool listed = m_tiles.holds(subject.map_id, subject.entity.tile_x(), subject.entity.tile_y(),
+			                                  subject.entity.id());
+			if (present != subject.tile_slot.listed || (present && !listed))
+			{
+				log::error("tile index: creature {} at ({},{}) on map {} is {} but {}", subject.entity.id(),
+				           subject.entity.tile_x(), subject.entity.tile_y(), subject.map_id,
+				           present ? "present" : "absent", listed ? "listed there" : "not listed there");
+				return false;
+			}
+		}
+		if (m_tiles.size() != expected)
+		{
+			log::error("tile index: {} listed, {} entered living player(s) and live creature(s)", m_tiles.size(),
+			           expected);
+			return false;
+		}
+		return true;
+	}
+
+	bool world_runtime::lookups_match_scan(const npc& subject, double now)
+	{
+		namespace game = hb::shared::game;
+		// What the AI asks: its prey inside its aggro radius, by its own terms, and a player inside the
+		// activation radius; the wider radius is asked of the prey lookups too.
+		const prey_terms terms = prey_terms_of(subject, present_owner_of(subject), now);
+		bool same = nearest_prey_player(subject, subject.aggro_radius, terms) ==
+		                scan_nearest_prey_player(subject, subject.aggro_radius, terms) &&
+		            nearest_prey_player(subject, m_npc_activation_radius_tiles, terms) ==
+		                scan_nearest_prey_player(subject, m_npc_activation_radius_tiles, terms) &&
+		            nearest_prey_creature(subject, subject.aggro_radius, terms) ==
+		                scan_nearest_prey_creature(subject, subject.aggro_radius, terms) &&
+		            nearest_prey_creature(subject, m_npc_activation_radius_tiles, terms) ==
+		                scan_nearest_prey_creature(subject, m_npc_activation_radius_tiles, terms) &&
+		            m_tiles.any_within(subject.map_id, subject.entity.tile_x(), subject.entity.tile_y(),
+		                               m_npc_activation_radius_tiles, tile_index::occupant_kind::player) ==
+		                scan_player_near(subject, m_npc_activation_radius_tiles);
+		// Its own tile and the eight around it, with and without itself excluded.
+		for (int dy = -1; dy <= 1 && same; ++dy)
+		{
+			for (int dx = -1; dx <= 1 && same; ++dx)
+			{
+				const int x = subject.entity.tile_x() + dx;
+				const int y = subject.entity.tile_y() + dy;
+				same = tile_occupied(subject.map_id, x, y, subject.entity.id()) ==
+				           scan_tile_occupied(subject.map_id, x, y, subject.entity.id()) &&
+				       tile_occupied(subject.map_id, x, y, 0) == scan_tile_occupied(subject.map_id, x, y, 0);
+			}
+		}
+		if (!same)
+		{
+			log::error("tile index: a lookup for creature {} at ({},{}) on map {} differs from the scan",
+			           subject.entity.id(), subject.entity.tile_x(), subject.entity.tile_y(), subject.map_id);
+		}
+		return same;
+	}
+
+	bool world_runtime::self_test_creature_ai_bench(hb::shared::db::database& world, map_service& maps,
+	                                                std::string_view bench_map)
+	{
+		namespace game = hb::shared::game;
+		namespace units = hb::shared::units;
+		hb::shared::util::self_test_checks check;
+
+		constexpr std::uint64_t bench_seed = 0x0266;
+		constexpr std::size_t player_count = 40;
+		constexpr int players_per_spawn = 2;
+		constexpr int player_search_radius = 6; // tiles around a spawn point a player is stood within
+		constexpr std::uint32_t first_player_id = 1000;
+		constexpr std::int64_t first_character_id = 1000;
+		constexpr int tick_count = 300;
+		constexpr double tick_seconds = 0.1; // 30 s of world time, inside the 60 s sleep grace
+		constexpr int player_move_ticks = 20; // each player tries one step every 2 s, so chases must re-plan
+		constexpr double never = 1.0e12;      // no creature strikes: the bench measures thinking, not combat
+		constexpr std::uint64_t fnv_offset = 14695981039346656037ull;
+		constexpr std::uint64_t fnv_prime = 1099511628211ull;
+
+		self_test_rig rig(world, maps);
+		world_runtime& sim = *rig.sim;
+		const std::optional<std::int64_t> map_id = maps.id_of(bench_map);
+		const game::map_data* map = maps.map_of(bench_map);
+		check(rig.loaded && map_id.has_value() && map != nullptr, "creature ai bench: the catalogs and the bench map load");
+		if (!rig.loaded || !map_id.has_value() || map == nullptr)
+		{
+			return check.ok();
+		}
+		const map_identity field{*map_id, std::string(bench_map)};
+		sim.m_roll.seed(bench_seed);
+		double now = 1000.0;
+
+		// The map's whole population as a boot rolls it, every creature awake and none able to strike.
+		for (const creature_spawn_def& spawn : rig.creatures.spawns())
+		{
+			if (spawn.map_name != bench_map)
+			{
+				continue;
+			}
+			for (int rolled = 0; rolled < spawn.spawn_limit; ++rolled)
+			{
+				const creature_template* tmpl = rig.creatures.template_of(sim.pick_spawn_creature(spawn));
+				const std::optional<game::tile_coord> tile = tmpl != nullptr ? sim.pick_spawn_tile(spawn, *map)
+				                                                             : std::optional<game::tile_coord>{};
+				if (!tile.has_value())
+				{
+					break;
+				}
+				sim.add_npc(sim.roll_creature(spawn, *tmpl, tile->x, tile->y), now).next_attack_time = never;
+			}
+		}
+		for (npc& subject : sim.m_npcs)
+		{
+			sim.wake_creature(subject, now);
+		}
+		// Players stood beside the aggressive spawns, so those creatures hunt.
+		const auto is_free = [&sim, map, &field](int x, int y)
+		{ return map->is_passable(x, y) && !sim.tile_occupied(field.id, x, y, 0); };
+		sim.m_clients.reserve(player_count); // the sessions are held by reference below
+		for (const creature_spawn_def& spawn : rig.creatures.spawns())
+		{
+			const creature_template* tmpl = rig.creatures.template_of(spawn.creature_id);
+			if (spawn.map_name != bench_map || tmpl == nullptr || !tmpl->is_aggressive)
+			{
+				continue;
+			}
+			for (int stood = 0; stood < players_per_spawn && sim.m_clients.size() < player_count; ++stood)
+			{
+				int x = 0;
+				int y = 0;
+				if (find_free_tile_near(spawn.point_x, spawn.point_y, player_search_radius, is_free, x, y))
+				{
+					const auto index = static_cast<std::uint32_t>(sim.m_clients.size());
+					sim.self_test_enter_player(first_player_id + index, first_character_id + index, field, x, y);
+				}
+			}
+		}
+		check(!sim.m_npcs.empty() && !sim.m_clients.empty(),
+		      "creature ai bench: the map's population is rolled and players stand beside its aggressive spawns");
+
+		// The full scans are the slow thing the index replaced: every creature's lookups are compared this often.
+		constexpr int lookup_check_ticks = 10;
+		std::size_t chasing_peak = 0;
+		double tick_total_seconds = 0.0;
+		bool index_agrees = sim.tiles_match_scan();
+		for (int tick = 0; tick < tick_count; ++tick)
+		{
+			now += tick_seconds;
+			if (tick % player_move_ticks == 0)
+			{
+				// One step for each player, its direction turning with the round: a fixed, repeatable walk.
+				const int round = tick / player_move_ticks;
+				for (std::size_t index = 0; index < sim.m_clients.size(); ++index)
+				{
+					client_session& player = sim.m_clients[index];
+					const game::tile_delta step = game::direction_delta(static_cast<game::direction>(
+						(static_cast<int>(index) + round) % static_cast<int>(game::direction_count)));
+					const int x = player.entity.tile_x() + step.dx;
+					const int y = player.entity.tile_y() + step.dy;
+					if (is_free(x, y))
+					{
+						sim.self_test_place(player, x, y);
+					}
+				}
+			}
+			sim.advance_entities(tick_seconds);
+			const double started = monotonic_seconds();
+			sim.tick_npcs(now);
+			tick_total_seconds += monotonic_seconds() - started;
+			const auto chasing = static_cast<std::size_t>(
+				std::count_if(sim.m_npcs.begin(), sim.m_npcs.end(),
+			                  [](const npc& subject) { return subject.state == npc::ai_state::chase; }));
+			chasing_peak = std::max(chasing_peak, chasing);
+			// The tile index against the scans it replaced: what it lists, and what each creature would be told.
+			index_agrees = index_agrees && sim.tiles_match_scan();
+			if (tick % lookup_check_ticks == 0)
+			{
+				index_agrees = index_agrees &&
+				               std::all_of(sim.m_npcs.begin(), sim.m_npcs.end(),
+				                           [&sim, now](const npc& subject)
+				                           { return sim.lookups_match_scan(subject, now); });
+			}
+		}
+		check(index_agrees, "creature ai bench: on every tick the tile index lists what the full scans find, and on "
+		                    "every tenth it answers every creature's lookups as they do, ties included");
+
+		// Where everything ended, so two runs of one build can be told to agree.
+		std::uint64_t ending = fnv_offset;
+		const auto fold = [&ending](std::uint64_t value) { ending = (ending ^ value) * fnv_prime; };
+		for (const npc& subject : sim.m_npcs)
+		{
+			fold(subject.entity.id());
+			fold(static_cast<std::uint64_t>(subject.entity.tile_x()));
+			fold(static_cast<std::uint64_t>(subject.entity.tile_y()));
+			fold(static_cast<std::uint64_t>(subject.state));
+			fold(subject.target_id);
+		}
+		const creature_ai_cost& cost = sim.m_report_ai;
+		log::info("creature ai bench: '{}' {} creature(s), {} player(s), {} tick(s), peak {} chasing; target search "
+		          "{} call(s) {:.3f} ms, path search {} call(s) {:.3f} ms (max {:.3f} ms; {} node(s) expanded, most {}, "
+		          "{} at the node budget, {} toward an unreachable goal), occupancy {} call(s) {:.3f} ms; {} chase "
+		          "give-up(s); tick_npcs total {:.3f} ms; ending {:016x}",
+		          bench_map, sim.m_npcs.size(), sim.m_clients.size(), tick_count, chasing_peak, cost.search_calls,
+		          cost.search_seconds * units::milliseconds_per_second, cost.path_calls,
+		          cost.path_seconds * units::milliseconds_per_second,
+		          cost.path_max_seconds * units::milliseconds_per_second, cost.path_nodes, cost.path_max_nodes,
+		          cost.path_budget_hits, cost.path_unreachable, cost.occupancy_calls,
+		          cost.occupancy_seconds * units::milliseconds_per_second, cost.chase_give_ups,
+		          tick_total_seconds * units::milliseconds_per_second, ending);
+		check(chasing_peak != 0 && cost.search_calls != 0 && cost.path_calls != 0 && cost.occupancy_calls != 0,
+		      "creature ai bench: creatures hunted, searched, planned and stepped");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_content_reload(hb::shared::db::database& world)
+	{
+		using hb::shared::net::cache_resource;
+		using hb::shared::net::cache_service;
+		hb::shared::util::self_test_checks check;
+
+		// Rows are edited and put back, so this runs only on a verify run's throwaway schema, never a kept one.
+		if (!world.schema_name().starts_with(hb::shared::db::verify_prefix))
+		{
+			log::info("self-test skip: the content reload test edits hb_world rows, and '{}' is not a verify schema",
+			          world.schema_name());
+			return true;
+		}
+
+		constexpr std::int64_t damage_step = 7;
+		constexpr std::int64_t second_damage_step = 3;
+		constexpr std::int64_t mana_step = 5;
+		constexpr std::int64_t attack_delay_step = 250;
+		constexpr std::int64_t misplaced_defense = 5;
+		constexpr std::int64_t unknown_beat_mode = 9;
+		constexpr int sight_floor = 4; // combat.creature_min_sight_range_tiles as seeded
+
+		// The serving side as app.cpp builds it: fingerprint first, then load.
+		content_fingerprints fingerprints{};
+		std::size_t statements = 0;
+		for (const content_group group : all_content_groups)
+		{
+			fingerprints[content_group_index(group)] = content_reload::fingerprint(world, group, statements);
+		}
+		item_service items;
+		creature_service creatures;
+		spell_service spells;
+		dialogue_service dialogue;
+		shop_service shops;
+		spell_shop_service spell_shops;
+		const bool loaded = items.load(world) && creatures.load(world) && spells.load(world) &&
+		                    dialogue.load(world) && shops.load(world) && spell_shops.load(world, spells);
+		const std::array owned = {cache_resource::items, cache_resource::creatures, cache_resource::npc_dialogue,
+		                          cache_resource::spells, cache_resource::status_effects};
+		const std::array<std::string, 1> locales = {std::string(hb::shared::net::cache_default_locale)};
+		cache_service cache;
+		check(loaded && cache.load(world, owned, locales), "content reload: the serving catalogs and cache load");
+		serving_content serving{items, creatures, spells, dialogue, shops, spell_shops, fingerprints};
+
+		// The rows the test edits, read as they stand: a weapon, a spell that costs mana, a creature and a shop.
+		std::int64_t weapon_id = 0;
+		std::int64_t weapon_damage_max = 0;
+		const hb::shared::db::row_set item_rows = world.select_rows("items", {"id", "item_type", "damage_max"}, {});
+		for (const hb::shared::db::row_set::row_view row : item_rows)
+		{
+			if (row.int64(1) == static_cast<std::int64_t>(hb::shared::game::item_type::weapon) && row.int64(2) > 0)
+			{
+				weapon_id = row.int64(0);
+				weapon_damage_max = row.int64(2);
+				break;
+			}
+		}
+		std::int64_t spell_id = 0;
+		std::int64_t spell_mana_cost = 0;
+		for (const auto& [id, spell] : spells.definitions())
+		{
+			if (spell.mana_cost > 0 && (spell_id == 0 || id < spell_id))
+			{
+				spell_id = id;
+				spell_mana_cost = spell.mana_cost;
+			}
+		}
+		std::int64_t creature_id = 0;
+		std::int64_t creature_attack_delay = 0;
+		std::int64_t creature_hp_min = 0;
+		std::int64_t creature_hp_max = 0;
+		std::int64_t creature_chase_distance = 0;
+		const hb::shared::db::row_set creature_rows =
+			world.select_rows("creatures", {"id", "attack_delay_ms", "hp_min", "hp_max", "chase_distance"}, {});
+		for (const hb::shared::db::row_set::row_view row : creature_rows)
+		{
+			if (row.int64(3) > 1)
+			{
+				creature_id = row.int64(0);
+				creature_attack_delay = row.int64(1);
+				creature_hp_min = row.int64(2);
+				creature_hp_max = row.int64(3);
+				creature_chase_distance = row.int64(4);
+				break;
+			}
+		}
+		std::int64_t shop_id = 0;
+		std::int64_t shop_can_repair = 0;
+		const hb::shared::db::row_set shop_rows = world.select_rows("shops", {"id", "can_repair"}, {});
+		if (!shop_rows.empty())
+		{
+			shop_id = shop_rows[0].int64(0);
+			shop_can_repair = shop_rows[0].int64(1);
+		}
+		std::int64_t outcome_id = 0;
+		std::int64_t outcome_beat_mode = 0;
+		const hb::shared::db::row_set outcome_rows = world.select_rows("spell_outcomes", {"id", "emits_beats"}, {});
+		if (!outcome_rows.empty())
+		{
+			outcome_id = outcome_rows[0].int64(0);
+			outcome_beat_mode = outcome_rows[0].int64(1);
+		}
+		check(weapon_id != 0 && spell_id != 0 && creature_id != 0 && shop_id != 0 && outcome_id != 0,
+		      "content reload: the verify world holds a weapon, a mana spell, a creature, a shop and an outcome to edit");
+		if (!check.ok())
+		{
+			return false;
+		}
+
+		// One check as the runtime runs it: the reader's two builds, then the tick's apply. Every swap and push is
+		// recorded in order, and `at_push` reads the serving catalog at the moment a blob goes out.
+		std::vector<std::string> events;
+		std::function<void()> at_swap;
+		std::function<bool()> at_push;
+		bool every_push_saw_the_new_rows = true;
+		sweep_hooks hooks;
+		hooks.swapped = [&events, &at_swap](content_group group)
+		{
+			events.push_back(std::format("swap {}", content_group_name(group)));
+			if (at_swap)
+			{
+				at_swap();
+			}
+		};
+		hooks.push = [&events, &at_push, &every_push_saw_the_new_rows](const hb::shared::net::cache_update& update)
+		{
+			events.push_back(std::format("push {}", update.resource));
+			if (at_push && !at_push())
+			{
+				every_push_saw_the_new_rows = false;
+			}
+		};
+		const auto run_check = [&]()
+		{
+			events.clear();
+			cache_service::rebuilt_set rebuilt = cache_service::rebuild_all(world, owned, locales);
+			content_build built = content_reload::build(world, fingerprints);
+			return content_reload::apply(std::move(built), std::move(rebuilt), serving, cache, locales.front(), hooks);
+		};
+		const auto event_at = [&events](std::string_view name)
+		{ return std::find(events.begin(), events.end(), name) - events.begin(); };
+		const auto absent = [&events, &event_at](std::string_view name)
+		{ return event_at(name) == static_cast<std::ptrdiff_t>(events.size()); };
+		const std::string push_items = std::format("push {}", static_cast<std::uint16_t>(cache_resource::items));
+		const std::string push_spells = std::format("push {}", static_cast<std::uint16_t>(cache_resource::spells));
+		const auto set_row = [&world](const std::string& table, std::int64_t id, hb::shared::db::fields values)
+		{ return world.update(table, values, {{"id", id}}) == 1; };
+
+		// 1. NOTHING CHANGED: nothing is loaded, swapped or pushed.
+		const sweep_result idle = run_check();
+		check(!idle.dropped && idle.reloaded == 0 && idle.refused == 0 && idle.pushed == 0 && events.empty(),
+		      "content reload: an unchanged check swaps nothing and pushes nothing");
+
+		// 2. AN ITEM'S DAMAGE: the catalog holds it before the items blob goes out.
+		const std::int64_t new_damage_max = weapon_damage_max + damage_step;
+		const bool item_edited = set_row("items", weapon_id, {{"damage_max", new_damage_max}});
+		at_push = [&items, weapon_id, new_damage_max]()
+		{
+			const item_definition* def = items.definition_of(static_cast<int>(weapon_id));
+			return def != nullptr && def->damage_max == new_damage_max;
+		};
+		const sweep_result item_sweep = run_check();
+		check(item_edited && item_sweep.reloaded == 1 && item_sweep.pushed == 1 && events.size() == 2 &&
+		          events[0] == "swap items" && events[1] == push_items && every_push_saw_the_new_rows,
+		      "content reload: a changed item row reaches the item catalog, and only then is the items blob pushed");
+
+		// 3. A SPELL'S MANA COST: the same order, and the spell shops are re-listed against the new catalog.
+		const std::int64_t new_mana_cost = spell_mana_cost + mana_step;
+		const bool spell_edited = set_row("spells", spell_id, {{"mana_cost", new_mana_cost}});
+		at_push = [&spells, spell_id, new_mana_cost]()
+		{
+			const spell_definition* def = spells.definition_of(static_cast<int>(spell_id));
+			return def != nullptr && def->mana_cost == new_mana_cost;
+		};
+		const sweep_result spell_sweep = run_check();
+		check(spell_edited && spell_sweep.reloaded == 2 && !absent("swap spells") && !absent("swap spell shops") &&
+		          !absent(push_spells) && event_at("swap spells") < event_at(push_spells) &&
+		          event_at("swap spell shops") < event_at(push_spells) && every_push_saw_the_new_rows,
+		      "content reload: a changed spell row reaches the spell catalog before the spells blob is pushed");
+
+		// 4. A CREATURE'S ATTACK DELAY AND HP RANGE: a live creature takes them in the swap itself.
+		const creature_template* serving_template = creatures.template_of(static_cast<int>(creature_id));
+		npc live;
+		creature_spawn_def spawn;
+		if (serving_template != nullptr)
+		{
+			init_npc_from_template(live, *serving_template, spawn, sight_floor);
+		}
+		live.max_hp = static_cast<int>(creature_hp_max);
+		live.current_hp = static_cast<int>(creature_hp_max);
+		const std::int64_t new_attack_delay = creature_attack_delay + attack_delay_step;
+		const std::int64_t lowered_hp = std::max<std::int64_t>(1, creature_hp_max / 2);
+		const bool creature_edited =
+			set_row("creatures", creature_id,
+			        {{"attack_delay_ms", new_attack_delay}, {"hp_min", lowered_hp}, {"hp_max", lowered_hp}});
+		at_push = nullptr;
+		at_swap = [&creatures, &live, creature_id]()
+		{
+			if (const creature_template* fresh = creatures.template_of(static_cast<int>(creature_id)))
+			{
+				static_cast<void>(refresh_creature(live, *fresh, sight_floor));
+			}
+		};
+		const sweep_result creature_sweep = run_check();
+		at_swap = nullptr;
+		check(creature_edited && creature_sweep.reloaded == 1 && !absent("swap creatures") &&
+		          live.attack_delay_ms == new_attack_delay && live.max_hp == lowered_hp &&
+		          live.current_hp == lowered_hp,
+		      "content reload: a changed creature row reaches the catalog and a live creature takes the new attack "
+		      "delay with its HP clamped to the new maximum");
+
+		// 4b. THE CHASE DISTANCE (HB-0271): -1 is no leash and is a valid row, one below it is a fault the reload
+		// refuses (the serving template keeps -1), and the same row at a boot is clamped to the default and reported.
+		constexpr std::int64_t no_leash_distance = creature_template::chase_unlimited;
+		constexpr std::int64_t below_no_leash = no_leash_distance - 1;
+		const bool unleashed_edited = set_row("creatures", creature_id, {{"chase_distance", no_leash_distance}});
+		const sweep_result unleashed_sweep = run_check();
+		const creature_template* unleashed_template = creatures.template_of(static_cast<int>(creature_id));
+		check(unleashed_edited && unleashed_sweep.reloaded == 1 && unleashed_sweep.refused == 0 &&
+		          unleashed_template != nullptr && unleashed_template->chase_distance == creature_template::chase_unlimited,
+		      "content reload: a chase distance of -1 (no leash) is a valid row and reaches the creature catalog");
+		const bool below_edited = set_row("creatures", creature_id, {{"chase_distance", below_no_leash}});
+		const sweep_result below_sweep = run_check();
+		const creature_template* kept_template = creatures.template_of(static_cast<int>(creature_id));
+		check(below_edited && below_sweep.refused == 1 && below_sweep.reloaded == 0 && kept_template != nullptr &&
+		          kept_template->chase_distance == creature_template::chase_unlimited,
+		      "content reload: a chase distance below -1 is refused and the serving creature keeps its old leash");
+		creature_service boot_creatures;
+		const bool boot_loaded = boot_creatures.load(world);
+		const creature_template* clamped_template = boot_creatures.template_of(static_cast<int>(creature_id));
+		check(boot_loaded && clamped_template != nullptr &&
+		          clamped_template->chase_distance == creature_template::default_chase_distance &&
+		          !boot_creatures.report().faults().empty(),
+		      "creature load: a chase distance below -1 is clamped to the default and reported as a fault");
+		const bool distance_restored = set_row("creatures", creature_id, {{"chase_distance", creature_chase_distance}});
+		const sweep_result distance_back = run_check();
+		check(distance_restored && distance_back.reloaded == 1 && distance_back.refused == 0,
+		      "content reload: the creature's own chase distance, put back, reloads cleanly");
+
+		// 5. A SHOP: not a cache resource, reloaded on the same check, nothing to push.
+		const std::int64_t new_can_repair = shop_can_repair != 0 ? 0 : 1;
+		const bool shop_edited = set_row("shops", shop_id, {{"can_repair", new_can_repair}});
+		const sweep_result shop_sweep = run_check();
+		const shop_definition* shop = shops.shop_of(static_cast<int>(shop_id));
+		check(shop_edited && shop_sweep.reloaded == 1 && shop_sweep.pushed == 0 && events.size() == 1 &&
+		          events[0] == "swap shops" && shop != nullptr && shop->can_repair == (new_can_repair != 0),
+		      "content reload: a changed shop row reaches the shop catalog on the same check, with nothing pushed");
+
+		// 6. A ROW THE CATALOG REFUSES (defense on a weapon), with a damage edit riding along: neither side moves.
+		const std::int64_t refused_damage_max = new_damage_max + second_damage_step;
+		const bool fault_edited =
+			set_row("items", weapon_id, {{"damage_max", refused_damage_max}, {"defense", misplaced_defense}});
+		const std::optional<std::uint64_t> items_fingerprint_before = fingerprints[content_group_index(content_group::items)];
+		const sweep_result refused = run_check();
+		const item_definition* kept = items.definition_of(static_cast<int>(weapon_id));
+		check(fault_edited && refused.refused == 1 && refused.reloaded == 0 && refused.pushed == 0 &&
+		          refused.withheld == 1 && events.empty() && kept != nullptr && kept->damage_max == new_damage_max &&
+		          fingerprints[content_group_index(content_group::items)] == items_fingerprint_before,
+		      "content reload: a refused reload swaps nothing, pushes nothing and keeps the old rows on both sides");
+		const sweep_result refused_again = run_check();
+		check(refused_again.refused == 1 && refused_again.pushed == 0 && events.empty(),
+		      "content reload: the next check tries the refused catalog again, and refuses it again");
+
+		// 7. THE FAULT FIXED: the held-back edit now reaches the server, then the clients.
+		const bool fault_fixed = set_row("items", weapon_id, {{"defense", std::int64_t{0}}});
+		at_push = [&items, weapon_id, refused_damage_max]()
+		{
+			const item_definition* def = items.definition_of(static_cast<int>(weapon_id));
+			return def != nullptr && def->damage_max == refused_damage_max;
+		};
+		const sweep_result fixed = run_check();
+		check(fault_fixed && fixed.reloaded == 1 && fixed.refused == 0 && fixed.pushed == 1 && events.size() == 2 &&
+		          events[0] == "swap items" && events[1] == push_items && every_push_saw_the_new_rows,
+		      "content reload: once the row is fixed the catalog reloads and the withheld blob is pushed after it");
+
+		// 8. A REFUSED SPELL CATALOG keeps back both of its blobs, and the spell shops (whose own rows stand) wait
+		// for it without a refusal of their own.
+		const std::int64_t refused_mana_cost = new_mana_cost + mana_step;
+		const bool spell_fault_edited = set_row("spells", spell_id, {{"mana_cost", refused_mana_cost}}) &&
+		                                set_row("spell_outcomes", outcome_id, {{"emits_beats", unknown_beat_mode}});
+		const sweep_result spell_refused = run_check();
+		const spell_definition* kept_spell = spells.definition_of(static_cast<int>(spell_id));
+		check(spell_fault_edited && spell_refused.refused == 1 && spell_refused.reloaded == 0 &&
+		          spell_refused.pushed == 0 && spell_refused.withheld == 2 && events.empty() &&
+		          spell_refused.verdicts[content_group_index(content_group::spell_shops)] == reload_verdict::unchanged &&
+		          kept_spell != nullptr && kept_spell->mana_cost == new_mana_cost,
+		      "content reload: a refused spell catalog keeps the old cost, withholds the spell and status blobs, and "
+		      "leaves the spell shops alone");
+		const bool spell_fault_fixed = set_row("spell_outcomes", outcome_id, {{"emits_beats", outcome_beat_mode}});
+		at_push = [&spells, spell_id, refused_mana_cost]()
+		{
+			const spell_definition* def = spells.definition_of(static_cast<int>(spell_id));
+			return def != nullptr && def->mana_cost == refused_mana_cost;
+		};
+		const sweep_result spell_fixed = run_check();
+		check(spell_fault_fixed && spell_fixed.reloaded == 2 && spell_fixed.refused == 0 && !absent(push_spells) &&
+		          event_at("swap spells") < event_at(push_spells) && every_push_saw_the_new_rows,
+		      "content reload: once the outcome is fixed the spell catalog reloads, then the spells blob is pushed");
+
+		// The verify schema is left as it was found.
+		at_push = nullptr;
+		const bool restored =
+			set_row("items", weapon_id, {{"damage_max", weapon_damage_max}}) &&
+			set_row("spells", spell_id, {{"mana_cost", spell_mana_cost}}) &&
+			set_row("creatures", creature_id,
+			        {{"attack_delay_ms", creature_attack_delay}, {"hp_min", creature_hp_min}, {"hp_max", creature_hp_max}}) &&
+			set_row("shops", shop_id, {{"can_repair", shop_can_repair}});
+		const sweep_result back = run_check();
+		const item_definition* restored_item = items.definition_of(static_cast<int>(weapon_id));
+		check(restored && back.refused == 0 && restored_item != nullptr &&
+		          restored_item->damage_max == weapon_damage_max,
+		      "content reload: the edited rows are put back, and the catalogs follow them back");
 		return check.ok();
 	}
 #endif

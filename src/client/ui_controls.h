@@ -1,9 +1,11 @@
 #pragma once
 
+#include "asset_ids.h" // the baked 9-patch frame sets
 #include "events.h"
 #include "renderer.h"
 #include "ui_colors.h" // the toggle label default
 
+#include <array>
 #include <cstddef>
 #include <string>
 #include <string_view>
@@ -17,6 +19,23 @@ namespace hb::client
 
 	// Reusable dialog controls built from the baked UI-kit slices. Each holds its own small state; the
 	// owning dialog positions it each frame and feeds it events.
+
+	// gap between a checkbox and the label beside it; every checkbox row shares it so label columns line up
+	inline constexpr int checkbox_label_gap = 8;
+
+	// the baked 9-patch frame sets (tl,t,tr,l,c,r,bl,b,br) for draw_nine_slice; the scrollbar and the slider share them
+	inline constexpr std::array<std::size_t, 9> rail_frames{
+	    ui_widgets::rail_tl, ui_widgets::rail_t, ui_widgets::rail_tr,
+	    ui_widgets::rail_l,  ui_widgets::rail_c, ui_widgets::rail_r,
+	    ui_widgets::rail_bl, ui_widgets::rail_b, ui_widgets::rail_br};
+	inline constexpr std::array<std::size_t, 9> thumb_normal_frames{
+	    ui_widgets::thumb_n_tl, ui_widgets::thumb_n_t, ui_widgets::thumb_n_tr,
+	    ui_widgets::thumb_n_l,  ui_widgets::thumb_n_c, ui_widgets::thumb_n_r,
+	    ui_widgets::thumb_n_bl, ui_widgets::thumb_n_b, ui_widgets::thumb_n_br};
+	inline constexpr std::array<std::size_t, 9> thumb_active_frames{
+	    ui_widgets::thumb_a_tl, ui_widgets::thumb_a_t, ui_widgets::thumb_a_tr,
+	    ui_widgets::thumb_a_l,  ui_widgets::thumb_a_c, ui_widgets::thumb_a_r,
+	    ui_widgets::thumb_a_bl, ui_widgets::thumb_a_b, ui_widgets::thumb_a_br};
 
 	// A vertically scrolling viewport with the baked 9-patch scrollbar in a right-hand gutter. The owner
 	// draws content between begin()/end(), shifted up by scroll_offset(), and forwards events.
@@ -55,6 +74,8 @@ namespace hb::client
 		bool handle_press(const event& incoming);
 		bool handle_move(const event& incoming);
 		bool end_drag(); // true when a thumb drag was in progress
+
+		static constexpr int scrollbar_width = 8; // rail / thumb width, hugging the viewport's right edge
 
 		rect m_viewport{};
 		int m_content_height = 0;
@@ -102,6 +123,9 @@ namespace hb::client
 		bool handle_event(const event& incoming);
 
 	private:
+		static constexpr int tab_label_pad = 12; // padding around each label
+		static constexpr int tab_gap = 2;        // gap between tabs
+
 		std::vector<std::string> m_labels;
 		std::vector<rect> m_rects; // per-tab hit rects, filled by layout()
 		int m_selected = 0;
@@ -150,6 +174,15 @@ namespace hb::client
 		[[nodiscard]] int visible_rows() const; // how many options the open popup shows at once (the rest scroll)
 		[[nodiscard]] int max_scroll() const;    // the largest valid m_scroll for the current option count
 
+		// a flat dark field with a 1px border (the closed box and the open list)
+		static void draw_field_box(renderer& target, const rect& box, bool hot);
+		// a small downward caret (filled triangle), right-aligned and vertically centred in `box`
+		static void draw_caret(renderer& target, const rect& box);
+
+		static constexpr color field_border{96, 82, 60, 255};
+		static constexpr color caret_color{182, 160, 120, 255};
+		static constexpr int field_text_pad = 7;
+		static constexpr int option_height = 18;
 		static constexpr int default_max_visible = 14; // a long list's cap before scrolling
 		static constexpr int option_hover_inset = 1;   // the hover fill stays inside the popup's 1 px border
 		static constexpr int popup_min_thumb_h = 8;    // a long list's scroll thumb never shrinks below this
@@ -192,6 +225,7 @@ namespace hb::client
 		bool end_drag(); // true when a drag was in progress
 
 		static constexpr float percent_scale = 100.0f; // the readout shows the value as a percentage
+		static constexpr int slider_thumb_w = 14;      // knob width
 
 		float m_min = 0.0f;
 		float m_max = 1.0f;

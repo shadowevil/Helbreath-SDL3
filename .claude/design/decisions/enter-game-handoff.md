@@ -97,6 +97,21 @@ client request needs it, so one request's reply window buys two or three attempt
 as long as the request waited. Measurements and the stalls this replaced: `dev-changelog.md`, branch
 `dev-06-database-tooling`.
 
+**A retried connect failure is a warning; a link down past the bound is an error** (HB-0281, user 2026-10-01:
+"a refused first connection that the login server retries anyway shouldn't be logged as an error"). A socket
+cannot know whether its owner retries, so `tcp_socket` no longer decides the level alone: it records the reason
+(`connect_failure()`, read from `SO_ERROR`, e.g. `connect failed: connection refused (winsock error 10061)`) and its
+owner picks who reports it (`connect_failure_report`). `log_error` is the default - the socket logs at error, for
+an owner that logs nothing itself (both client callers today); `caller` keeps the socket silent, and the world link
+uses it. `link_outage` (`world_link.h`) rations the link's lines: the first failure of an outage is ONE warning,
+later failures are silent, a link still down `world_link::link_down_error_after_seconds` = 12 s after that first
+failure (connect settle 5 + hello answer 5 + reconnect interval 2: one whole attempt and the wait before the next)
+is ONE error, logged at the first failed attempt at or past the bound, and the link being verified again is ONE
+info line with the downtime. The retry timing and the boot order are unchanged. Why it mattered: under load the
+Debug world server listens 2.7-4.4 s after the login server does, so the login server's first dial is refused and
+the verify scripts, which fail on any `[ERROR]` line, failed on a healthy pair. `self_test_async_world_requests`
+pins the ration.
+
 The stall this replaced (server batch G4, 2026-09-28): the synchronous link blocked the login loop for 4.03 s behind ONE character delete. `world_link::poll` now advances a background connect and routes replies, while callers (`service_enter_game_requests` / `service_delete_requests`) hold their own deadlines. `pending_replies` is socket-free, and `accept_reply` only applies to a still-registered key with `take()` single-use, so a stale or duplicate reply cannot match; `self_test_async_world_requests` drives the races that only exist since the loop stopped blocking.
 
 ## the world server's message router (BUILT; restructured 2026-09-28)

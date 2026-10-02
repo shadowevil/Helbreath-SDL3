@@ -54,7 +54,7 @@ Two shells are available and they are not interchangeable.
 & "C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe" helbreath.slnx /p:Configuration=Debug /p:Platform=x64 /m /v:minimal /nologo
 ```
 
-Output lands in `build/bin/x64/debug/`. `zstd.lib` LNK4099 warnings are pre-existing noise.
+Output lands in `build/bin/x64/debug/`. `hba.lib` and `zstd.lib` LNK4099 warnings are known noise (HB-0204): 34 lines per hba consumer and configuration.
 
 **Code change -> build AND deploy; asset-only change -> just deploy** (user rule, 2026-07-26). A build
 is minutes of compile for nothing when the change is data inside a `.hba`: the client project's
@@ -120,11 +120,12 @@ does not change the Build ID.
 So running `bin/server/worldserver.exe` by hand after a build runs the OLD binary. Note the server
 project's `<TargetName>` is `worldserver` - there is no `server.exe`, and its log is `worldserver.log`.
 
-**Never replace a `.hba` in `bin/client` under a running client.** Archives are mounted lazily: the
-directory is read at startup and each entry is read from disk on first use, so swapping the file under
-a running client can break a sound (or any entry) it has not loaded yet (a client agent's reading of the
-mount, 2026-09-10 - not yet reproduced). Check for a `client.exe` first; if one is running and you did not
-launch it, ask the user to close it rather than copying.
+**A running client holds its `.hba` archives open** (hba-lib `d323be6`, HB-0242, 2026-10-01). Each mounted
+archive is a snapshot with its files held for the life of the client, so replacing one in `bin/client` is
+REFUSED with a sharing violation instead of breaking later reads. An unchanged archive deploys fine with a
+client running (robocopy skips it); a changed one makes the deploy fail in about a second with "client asset
+deploy failed while client.exe is running ... Close the client and build or deploy again", and nothing is
+copied. If the running client is not one you launched, ask the user to close it.
 
 **`stage/` -> `bin/client` can silently go stale.** The copy is the client project's post-build step, so
 if the build is skipped (VS fast up-to-date check, or nothing under `src/` changed) an edited archive

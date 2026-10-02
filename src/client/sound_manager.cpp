@@ -4,7 +4,7 @@
 #include "ogg_decode.h"
 #include "sound_catalog.h"
 
-#include "shared/game/tile_registry.h" // tile_pixels (the world-pixels -> tiles conversion)
+#include "shared/game/tile_geometry.h" // tile_pixels (the world-pixels -> tiles conversion)
 #include "shared/util/log.h"
 
 #include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <random>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <type_traits>
 #include <unordered_map>

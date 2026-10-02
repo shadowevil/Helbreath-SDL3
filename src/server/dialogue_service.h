@@ -1,5 +1,7 @@
 #pragma once
 
+#include "service_util.h"
+
 #include "shared/db/database.h"
 
 #include <string>
@@ -66,11 +68,15 @@ namespace hb::server
 		// the node's choice buttons, ordered for display (empty for an unknown node)
 		[[nodiscard]] const std::vector<npc_talk_choice>& choices_of(int node_id) const;
 
+		// What the last load dropped or repaired, and whether a read failed (HB-0253: a live reload is judged by it).
+		[[nodiscard]] const load_report& report() const { return m_report; }
+
 	private:
 		std::unordered_map<int, std::vector<npc_offering>> m_offerings; // by creature_id, sorted by sort_order
 		std::unordered_map<int, std::vector<npc_greeting>> m_greetings; // by creature_id
 		std::unordered_map<int, npc_talk_node> m_nodes;                 // by node id
 		std::unordered_map<int, std::vector<npc_talk_choice>> m_choices; // by node_id, sorted by sort_order
+		load_report m_report;
 	};
 
 } // namespace hb::server

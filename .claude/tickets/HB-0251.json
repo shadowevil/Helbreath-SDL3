@@ -1,0 +1,23 @@
+{
+  "id": "HB-0251",
+  "summary": "Server still keys maps by name in ~160 places (npc::map_name, stream_to, map_service, ground items, fields)",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "server",
+    "cleanup"
+  ],
+  "author": "server",
+  "created": "2026-10-01T04:35:06Z",
+  "updated": "2026-10-01T04:35:06Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0248"
+    ]
+  },
+  "body": "Left over from HB-0248/0249 (server agent report, 2026-09-30).\n\nCreatures and sessions now carry `map_id`, and the tick, rosters, save sets, occupancy and decision logic use it. `npc::map_name` (a string) remains because `stream_to`, `map_service`, the spawn definitions, ground items, fields and pending casts are keyed by map name: about 160 uses in `src/server`.\n\nUser rule (2026-09-28): every key or reference is an integer id; only localization keeps a string key.\n\n**Done when:** no server structure is keyed or looked up by map name at runtime (names only at load and in log text), `npc::map_name` is gone, self-tests and the four verify scripts pass, and tick time is re-measured (Debug and Release) to show no regression.\n"
+}

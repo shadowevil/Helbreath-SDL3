@@ -81,7 +81,7 @@ namespace hb::client
 		const int strength = s.attributes[attribute_strength];
 		const double span = static_cast<double>(std::max(1, s.stat_cap - s.stat_base));
 		const double str_frac = std::clamp(static_cast<double>(strength - s.stat_base) / span, 0.0, 1.0) *
-		                        (s.str_damage_bonus_bp / basis_points_per_unit);
+		                        (s.str_damage_bonus_per_mille / per_mille_per_unit);
 		out.damage_min = static_cast<int>(std::lround(base_min * (1.0 + str_frac)));
 		out.damage_max = static_cast<int>(std::lround(base_max * (1.0 + str_frac)));
 		// percentage-defense mitigation, exactly as the server rolls it: reduction = min(cap, defense/(defense + k))

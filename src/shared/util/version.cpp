@@ -9,6 +9,7 @@
 
 namespace hb::shared
 {
+	// The text builders behind the functions version.h declares: free functions, with no class to own them.
 	namespace
 	{
 
@@ -25,15 +26,6 @@ namespace hb::shared
 				return "";
 			}
 		}
-
-		// Every displayed form is fixed for the life of the process, so all of them are built once and
-		// handed out as views.
-		struct version_text
-		{
-			std::string release;
-			std::string full;
-			std::string player_version;
-		};
 
 		std::string build_id_text()
 		{

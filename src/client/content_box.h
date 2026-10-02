@@ -23,6 +23,19 @@ namespace hb::client
 	inline constexpr int content_box_close_hover = 1;
 	inline constexpr int content_box_close_pressed = 2;
 
+	// layout choices, not slice geometry (that comes from the frame sizes); hand-tuned for the 75% chrome bake
+	inline constexpr int header1_drop = 3;       // px header type 1 drops onto the box to close the gap
+	inline constexpr int header2_drop = 6;       // px header type 2 drops onto the box to close the gap
+	inline constexpr int label_plate_height = 32; // on-screen height of the 9-slice title plate
+	inline constexpr int label_text_margin = 6;  // air between a title and the plate's decorative border, per side
+
+	// a tiled band extends one px under each piece that covers it, so a sub-pixel join never shows a hairline
+	inline constexpr int slice_underlap = 1;
+	inline constexpr int slice_underlap_both = slice_underlap * 2; // one px at each end of a tiled band
+
+	// gap between a label and its hint marker: tight, so the marker reads as attached to the word
+	inline constexpr int hint_marker_gap = 2;
+
 	// The nine slice frames of a 9-slice, in tl,t,tr,l,c,r,bl,b,br order.
 	inline constexpr std::size_t nine_slice_count = 9;
 	using nine_slice_frames = std::array<std::size_t, nine_slice_count>;

@@ -375,6 +375,8 @@ namespace hb::client
 		static constexpr color heal_number_color{86, 222, 96, 255};
 		// Resisted and Immune draw in the neutral melee ochre whatever the element (spells.md 4.75).
 		static constexpr color spell_word_color = damage_number_color;
+		// The one word for an evaded blow, melee or spell (lang.json, beside its resisted / immune siblings).
+		static constexpr std::string_view evade_word_line = "spell.hit.evaded";
 		// peak alpha (slightly translucent, like the original)
 		static constexpr int damage_number_base_alpha = 224;
 		// gap between the silhouette top (head) and the number
@@ -1060,6 +1062,8 @@ namespace hb::client
 		[[nodiscard]] std::unique_ptr<dialog> make_stat_allocate_dialog();   // Level-Up window: stage + submit a stat batch
 		[[nodiscard]] std::unique_ptr<dialog> make_minimap_dialog();         // draggable corner minimap, pointed at m_minimap
 		[[nodiscard]] std::unique_ptr<dialog> make_big_map_dialog();         // near-full-screen map (M), same LOD pyramid
+		// Feeds both map windows the player's glide position at the interpolated instant the camera follows.
+		void feed_map_windows_player(double extra_seconds);
 		// World-drop seam: drop on the player's tile, only when released over the world; confirms first if set.
 		bool drop_item_on_player_tile(const drag_payload& payload);
 		// The quantity a bag/equipped item holds (0 if not found) - drives the "is this a stack?" branch that opens
@@ -1394,7 +1398,7 @@ namespace hb::client
 		static constexpr int placeholder_points_per_level = 3;
 		static constexpr int placeholder_max_level = 160;
 		static constexpr int placeholder_hand_damage_max = 5;
-		static constexpr int placeholder_str_damage_bonus_bp = 1000;
+		static constexpr int placeholder_str_damage_bonus_per_mille = 1000;
 		static constexpr int placeholder_attack_swing_ms = 600;
 		static constexpr int placeholder_defense_k = 60;
 		static constexpr int placeholder_defense_cap_pct = 80;
@@ -1410,7 +1414,7 @@ namespace hb::client
 			// Combat-scaling inputs for the sheet's damage range (server config; STR bonus in basis points).
 			int hand_damage_min = 1;
 			int hand_damage_max = placeholder_hand_damage_max;
-			int str_damage_bonus_bp = placeholder_str_damage_bonus_bp;
+			int str_damage_bonus_per_mille = placeholder_str_damage_bonus_per_mille;
 			// attack pacing + percentage-defense config (also server-streamed) the sheet's Combat view mirrors for
 			// Attack Speed / DPS and the Damage Reduction %.
 			int attack_swing_ms = placeholder_attack_swing_ms;
@@ -1903,6 +1907,8 @@ namespace hb::client
 			// A splash figure is drawn in a smaller face (damage_number_splash_scale). Carried rather than
 			// re-derived from the column so the style helper is asked the same question at spawn and at draw.
 			bool splash = false;
+			// The "Evade" word: at most one is live per target (spawn_evade_word).
+			bool evade = false;
 		};
 		std::vector<damage_number> m_damage_numbers;
 
@@ -1962,6 +1968,13 @@ namespace hb::client
 		// The critical's reach in tiles, from the world-enter response.
 		int m_crit_attack_range = placeholder_crit_attack_range;
 
+		// What an evaded blow was: attack_event hit attack_hit_evaded, or spell_hit result evaded.
+		enum class evade_source : std::uint8_t
+		{
+			none,
+			melee,
+			spell
+		};
 		// Impact-synced numbers: shown when the strike lands; the queue also carries the flinch for bystanders.
 		struct pending_impact
 		{
@@ -1988,10 +2001,16 @@ namespace hb::client
 			std::string label;
 			// The cast this impact came from (0 = melee), so a resolve in the same pump can place it on its beat.
 			std::uint32_t cast_id = 0;
+			// Set when the target evaded the blow: the label is the evade word and every observer sees it.
+			evade_source evade = evade_source::none;
 		};
 		std::vector<pending_impact> m_pending_impacts;
 		// A resist or an immunity reads out as a word and does not stagger (spells.md 4.75).
 		static void mark_spell_word(pending_impact& impact, std::string_view line_id, bool local_is_involved);
+		// An evaded blow: the evade word for EVERY observer (user, 2026-10-01), no flinch, no hit sounds.
+		static void mark_evaded(pending_impact& impact, evade_source source);
+		// Draws the evade word over the target unless one is already live there (a status tick evades per tick).
+		void spawn_evade_word(const pending_impact& impact, double foot_world_x, double readout_world_y);
 		// A landed payload: damage or healing, and whether it staggers and sounds its recoil.
 		void mark_spell_landed(pending_impact& impact, const hb::shared::net::spell_hit& hit,
 		                       bool local_is_involved) const;

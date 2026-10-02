@@ -3,7 +3,6 @@
 #include "shared/util/log.h"
 
 #include <schemata/core/error.h>
-#include <schemata/schema/migration_files.h>
 #include <schemata/sql/dialect.h>
 
 #include <system_error>
@@ -17,9 +16,9 @@ namespace hb::shared::schema
 	}
 
 	bool collect_data_migrations(const std::filesystem::path& assets_root, hb::shared::db::schema_kind kind,
-	                             const std::string& schema_name, std::vector<schemata::Migration>& out)
+	                             const std::string& schema_name, schemata::DirectoryListing& out)
 	{
-		out.clear();
+		out = {};
 		const std::filesystem::path directory = migrations_dir(assets_root, kind);
 		std::error_code ec;
 		if (!std::filesystem::is_directory(directory, ec))
@@ -37,18 +36,18 @@ namespace hb::shared::schema
 		options.hash = schemata::FileHash::fnv1a64;
 		try
 		{
-			out = schemata::migrations_from_directory(directory, schemata::Dialect::mysql, options);
+			out = schemata::list_migration_directory(directory, schemata::Dialect::mysql, options);
 		}
 		catch (const schemata::error& failure)
 		{
 			// A bad name, a duplicate number, an unknown phase, a directive given twice: schemata names the file.
 			log::error("{}: data migrations in {} refused - {}", schema_name, directory.generic_string(),
 			           failure.what());
-			out.clear();
+			out = {};
 			return false;
 		}
 
-		for (schemata::Migration& migration : out)
+		for (schemata::Migration& migration : out.migrations)
 		{
 			// `any` would run a seed before the schema pass on a new database: before_schema is the only phase line.
 			if (migration.phase == schemata::MigrationPhase::any)
@@ -56,7 +55,7 @@ namespace hb::shared::schema
 				log::error("{}: data migration {} declares \"-- phase: any\" - the only phase line is "
 				           "\"-- phase: before_schema\" ({})",
 				           schema_name, migration.id, migration.origin);
-				out.clear();
+				out = {};
 				return false;
 			}
 			if (migration.note.empty())

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include <string_view>
 
 namespace hb::shared
@@ -87,6 +88,15 @@ namespace hb::shared
 
 	// Full sha of the commit the build started from - authoritative, unlike the 8-hex Build ID.
 	std::string_view commit_sha();
+
+	// Every displayed form is fixed for the life of the process, so all of them are built once and
+	// handed out as views.
+	struct version_text
+	{
+		std::string release;
+		std::string full;
+		std::string player_version;
+	};
 
 	// "0.0.1-alpha", for the named component.
 	std::string_view release_version(component which);

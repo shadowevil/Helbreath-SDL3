@@ -15,8 +15,10 @@ namespace hb::server
 	{
 		m_templates.clear();
 		m_spawns.clear();
+		m_members.clear();
+		m_report = load_report{};
 
-		const hb::shared::db::row_set creatures_rows = world.select_rows("creatures", {}, {});
+		const hb::shared::db::row_set creatures_rows = m_report.read(world, "creatures", {}, {});
 		const named_columns creatures_columns(creatures_rows);
 		for (const hb::shared::db::row_set::row_view row : creatures_rows)
 		{
@@ -41,6 +43,14 @@ namespace hb::server
 			tmpl.sight_range = static_cast<int>(creatures_columns.integer(row, "sight_range"));
 			tmpl.attack_range = static_cast<int>(creatures_columns.integer(row, "attack_range"));
 			tmpl.chase_distance = static_cast<int>(creatures_columns.integer(row, "chase_distance"));
+			if (tmpl.chase_distance < creature_template::chase_unlimited)
+			{
+				m_report.fault("creature '{}' (id {}) authors chase_distance {} - clamped to {}. A leash is 0 or more "
+				               "tiles, or {} for none; nothing below that means anything",
+				               tmpl.internal_name, tmpl.id, tmpl.chase_distance, creature_template::default_chase_distance,
+				               creature_template::chase_unlimited);
+				tmpl.chase_distance = creature_template::default_chase_distance;
+			}
 			tmpl.wander_distance = static_cast<int>(creatures_columns.integer(row, "wander_distance"));
 			tmpl.is_aggressive = creatures_columns.integer(row, "is_aggressive") != 0;
 			tmpl.faction = static_cast<int>(creatures_columns.integer(row, "faction"));
@@ -56,7 +66,7 @@ namespace hb::server
 
 		// resolve each spawn's map_id to the map's internal_name once (live instances are keyed by name)
 		std::unordered_map<int, std::string> map_name_of;
-		const hb::shared::db::row_set maps_rows = world.select_rows("maps", {"id", "internal_name"}, {});
+		const hb::shared::db::row_set maps_rows = m_report.read(world, "maps", {"id", "internal_name"}, {});
 		const named_columns maps_columns(maps_rows);
 		for (const hb::shared::db::row_set::row_view row : maps_rows)
 		{
@@ -64,7 +74,7 @@ namespace hb::server
 		}
 
 		const hb::shared::db::row_set creature_spawns_rows =
-			world.select_rows("creature_spawns", {}, {{"active", static_cast<std::int64_t>(1)}});
+			m_report.read(world, "creature_spawns", {}, {{"active", static_cast<std::int64_t>(1)}});
 		const named_columns creature_spawns_columns(creature_spawns_rows);
 		for (const hb::shared::db::row_set::row_view row : creature_spawns_rows)
 		{
@@ -74,7 +84,7 @@ namespace hb::server
 			spawn.multi_creature = creature_spawns_columns.integer(row, "multi_creature") != 0;
 			if (!m_templates.contains(spawn.creature_id))
 			{
-				log::warning("creature spawn {}: no template for creature_id {} (skipped)", spawn.id,
+				m_report.fault("creature spawn {}: no template for creature_id {} (skipped)", spawn.id,
 				             spawn.creature_id);
 				continue;
 			}
@@ -82,7 +92,7 @@ namespace hb::server
 			const auto map_found = map_name_of.find(map_id);
 			if (map_found == map_name_of.end())
 			{
-				log::warning("creature spawn {}: unknown map_id {} (skipped)", spawn.id, map_id);
+				m_report.fault("creature spawn {}: unknown map_id {} (skipped)", spawn.id, map_id);
 				continue;
 			}
 			spawn.map_name = map_found->second;
@@ -101,7 +111,7 @@ namespace hb::server
 		// weighted pools for the multi spawners. Members whose creature_id has no template are dropped (a
 		// spawner left with no usable members falls back to its creature_id at spawn time).
 		std::size_t member_rows = 0;
-		const hb::shared::db::row_set creature_spawn_members_rows = world.select_rows("creature_spawn_members", {}, {});
+		const hb::shared::db::row_set creature_spawn_members_rows = m_report.read(world, "creature_spawn_members", {}, {});
 		const named_columns creature_spawn_members_columns(creature_spawn_members_rows);
 		for (const hb::shared::db::row_set::row_view row : creature_spawn_members_rows)
 		{

@@ -12,6 +12,10 @@
                    "dash_flat_bonus":  5,
                    "critical_flat_bonus":  10,
                    "corpse_linger_seconds":  1.5,
+                   "creature_min_sight_range_tiles":  4,
+                   "creature_post_retry_seconds":  30.0,
+                   "creature_chase_give_up_seconds":  10.0,
+                   "creature_give_up_ignore_seconds":  30.0,
                    "max_hp":  {
                                   "vit":  3.0,
                                   "str":  1.8,

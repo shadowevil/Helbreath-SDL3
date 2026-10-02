@@ -64,9 +64,17 @@ namespace hb::client
 		return static_cast<double>(m_pyramid->levels[finest].width) / m_map->width;
 	}
 
+	minimap::covering_span minimap::cover_span(double start, double length, int level_extent)
+	{
+		// outward to whole pixels, kept inside the level: the dest is offset by the lead-in and clipped instead
+		const int first = std::clamp(static_cast<int>(std::floor(start)), 0, level_extent);
+		const int last = std::clamp(static_cast<int>(std::ceil(start + length)), first, level_extent);
+		return covering_span{first, last - first, start - first};
+	}
+
 	void minimap::draw_view(renderer& target, const rect& dest_rect, double view_left_tile, double view_top_tile,
-	                        double view_tiles_w, double view_tiles_h, sprite* marker, int player_tile_x,
-	                        int player_tile_y, double marker_angle_degrees, std::size_t marker_frame)
+	                        double view_tiles_w, double view_tiles_h, sprite* marker, double player_tile_x,
+	                        double player_tile_y, double marker_angle_degrees, std::size_t marker_frame)
 	{
 		if (m_map == nullptr || level_count() == 0 || view_tiles_w <= 0.0 || view_tiles_h <= 0.0)
 		{
@@ -137,12 +145,20 @@ namespace hb::client
 		{
 			return;
 		}
+		// whole source pixels covering the view, placed at a float dest so the sub-pixel remainder is kept; the
+		// clip trims the overhang (the same LOD-scaled blit as before, no longer rounded to source pixels)
+		const covering_span span_x = cover_span(sx, sw, level.width);
+		const covering_span span_y = cover_span(sy, sh, level.height);
+		if (span_x.count <= 0 || span_y.count <= 0)
+		{
+			return;
+		}
 		target.push_clip(dest_rect);
-		target.draw_scaled(*level.sheet,
-		                   rect{static_cast<int>(std::lround(sx)), static_cast<int>(std::lround(sy)),
-		                        static_cast<int>(std::lround(sw)), static_cast<int>(std::lround(sh))},
-		                   rect{static_cast<int>(std::lround(dx)), static_cast<int>(std::lround(dy)),
-		                        static_cast<int>(std::lround(dw)), static_cast<int>(std::lround(dh))});
+		target.draw_tinted_scaled(*level.sheet, rect{span_x.first, span_y.first, span_x.count, span_y.count},
+		                          static_cast<float>(dx - span_x.lead_in * dpx),
+		                          static_cast<float>(dy - span_y.lead_in * dpy),
+		                          static_cast<float>(span_x.count * dpx), static_cast<float>(span_y.count * dpy),
+		                          untinted_color);
 		if (marker != nullptr)
 		{
 			// the same clamped level->dest mapping, so the marker sits on its tile even when letterboxed
@@ -153,7 +169,7 @@ namespace hb::client
 		target.pop_clip();
 	}
 
-	void minimap::draw(renderer& target, const rect& widget_rect, int player_tile_x, int player_tile_y,
+	void minimap::draw(renderer& target, const rect& widget_rect, double player_tile_x, double player_tile_y,
 	                   sprite* marker, double marker_angle_degrees, std::size_t marker_frame)
 	{
 		if (m_map == nullptr || level_count() == 0)
@@ -176,17 +192,35 @@ namespace hb::client
 			const double player_py = (player_tile_y + tile_centre) * level.height / m_map->height;
 			const int window_w = std::min(widget_rect.width, level.width);
 			const int window_h = std::min(widget_rect.height, level.height);
-			const int source_x = std::clamp(static_cast<int>(std::lround(player_px - window_w / 2.0)), 0,
-			                                level.width - window_w);
-			const int source_y = std::clamp(static_cast<int>(std::lround(player_py - window_h / 2.0)), 0,
-			                                level.height - window_h);
-			const rect source{source_x, source_y, window_w, window_h};
+			// the origin stays FRACTIONAL: clamping the float is continuous, so the edge engages without a jump
+			const double source_x = std::clamp(player_px - window_w / 2.0, 0.0,
+			                                   static_cast<double>(level.width - window_w));
+			const double source_y = std::clamp(player_py - window_h / 2.0, 0.0,
+			                                   static_cast<double>(level.height - window_h));
 			// 1:1 into the widget, centred (letterboxed when a non-square map's window is the smaller)
 			const rect dest{widget_rect.x + (widget_rect.width - window_w) / 2,
 			                widget_rect.y + (widget_rect.height - window_h) / 2, window_w, window_h};
+#ifdef DEF_CLAUDE_TESTING
+			m_corner_view_probe = view_probe{source_x * m_map->width / level.width,
+			                                 source_y * m_map->height / level.height,
+			                                 source_x,
+			                                 source_y,
+			                                 player_tile_x,
+			                                 player_tile_y,
+			                                 static_cast<int>(level_for(m_view_mode))};
+#endif
 
+			// still 1:1: the whole pixels covering the window, pulled back by the sub-pixel lead-in and clipped
+			// to the window, so the map slides by window pixels instead of ticking a level pixel at a time
+			const covering_span span_x = cover_span(source_x, window_w, level.width);
+			const covering_span span_y = cover_span(source_y, window_h, level.height);
 			target.push_clip(widget_rect);
-			target.draw_scaled(*level.sheet, source, dest);
+			target.draw_tinted_scaled(*level.sheet,
+			                          rect{span_x.first, span_y.first, span_x.count, span_y.count},
+			                          static_cast<float>(dest.x - span_x.lead_in),
+			                          static_cast<float>(dest.y - span_y.lead_in),
+			                          static_cast<float>(span_x.count), static_cast<float>(span_y.count),
+			                          untinted_color);
 			const int marker_x = dest.x + static_cast<int>(std::lround(player_px - source_x));
 			const int marker_y = dest.y + static_cast<int>(std::lround(player_py - source_y));
 			if (marker != nullptr)

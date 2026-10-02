@@ -4,6 +4,7 @@
 #include "shared/net/tcp_socket.h"
 
 #include <chrono>
+#include <string>
 #include <vector>
 
 namespace hb::shared::net
@@ -46,6 +47,12 @@ namespace hb::shared::net
 		[[nodiscard]] bool is_established() const
 		{
 			return m_socket.is_open() && !m_socket.is_connecting();
+		}
+
+		// Why the background connect failed (tcp_socket::connect_failure); empty when it has not.
+		[[nodiscard]] const std::string& connect_failure() const
+		{
+			return m_socket.connect_failure();
 		}
 
 		// true while flushed bytes are still waiting for the kernel to take them

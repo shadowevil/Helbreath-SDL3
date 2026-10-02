@@ -1,11 +1,13 @@
 #include "light_emitters.h"
 
-#include "shared/game/tile_registry.h"
+#include "shared/game/tile_geometry.h"
 #include "shared/util/log.h"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <string_view>

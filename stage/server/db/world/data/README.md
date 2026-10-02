@@ -73,6 +73,10 @@ already been applied does not update anybody - it stops every server that ran it
 overwrite an existing one: pass `--replace` only while that file has not been applied anywhere, and
 `--out` with the next unused number once it has.
 
+**A file is never deleted or renamed either, a superseded one included** (HB-0143, Schemata rc.15): a
+recorded id that no file in this directory names is refused at boot, before anything runs. A fresh
+database records only the newest baseline; dev has recorded 0004 and 0005, so both files must stay.
+
 A migration here is `NNNN_<snake_case_description>.sql` with the next unused number and a
 `-- release:` header line, and is never edited or deleted once it has shipped
 (`.claude/docs/team_workflow.md`, migration authoring).

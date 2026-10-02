@@ -1,0 +1,22 @@
+{
+  "id": "HB-0277",
+  "summary": "Evade, Immune and Resisted words use the smaller floating-text style",
+  "status": "in_review",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "dev-07-creature-activity",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-01T20:26:20Z",
+  "updated": "2026-10-01T21:48:52Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/in_game_screen.cpp:4639"
+    ],
+    "tickets": [
+      "HB-0272"
+    ]
+  },
+  "body": "User 2026-10-01, after seeing the screenshot: \"evade should use the smaller text\". Today every floating word is drawn prominent (the decorative damage font at full scale, damage_number_style: \"a word is always prominent\"). Wanted: the Evade word uses the small readout style (the regular face at damage_number_low_scale, as a low hit does); Resisted / Immune unchanged unless the user says otherwise. Client; dispatch with HB-0276 after the server batch.\n\nUser 2026-10-01: \"Yes immune smaller\". Scope: Evade and Immune use the small style; Resisted stays large (not mentioned by the user - PM to confirm).\n\nUser 2026-10-01: \"and resisted*\". Final scope: Evade, Immune and Resisted all use the small style, i.e. every spell-word label.\n\nPM 2026-10-01: Release + Debug clean, four verify scripts pass. Live tester run 15:57-16:31: HB-0273 VERIFIED - 13 slime/anchor pairs all dropped \"strayed\" with the slime 9 tiles from its anchor; far caster: 3 of 22 magic_missile casts landed from beyond sight, 2 slimes followed through to a strayed drop 9 tiles from contact with no premature drop. HB-0276 VERIFIED on numbers - minimap_view origin_tile / player_tile fractional while walking at all three zoom levels, west clamp engages and releases with no jump, big-map marker moves sub-tile; the look is the user s to judge; east clamp ends at 169.0 on a 170-wide map (unexplained, not called a fault). HB-0277 PARTLY - Evade produced twice (journal + server), no capture of its on-screen size; Resisted / Immune not produced. HB-0267 and HB-0274 UNVERIFIED live (self-tests only; no way to stage two candidates or displace a guard). Max tick 37.46 ms at 16:27:53 with a foreign MSBuild started 16:26:49.\n\nUser 2026-10-01, on the items the tester could not verify live (nearest valid target, occupied post, returning creature fighting after a landed hit, size of the smaller words, Resisted / Immune): \"Looked fine for what I saw.\" Accepted by the user as seen; not a full verification of each rule.\n"
+}

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "service_util.h"
+
 #include "shared/db/database.h"
 #include "shared/util/claude_testing.h"
 
@@ -80,6 +82,9 @@ namespace hb::server
 		[[nodiscard]] const effect_definition* effect_of(int effect_id) const;
 		[[nodiscard]] std::size_t effect_count() const { return m_effects.size(); }
 
+		// What the last load dropped or repaired, and whether a read failed (HB-0253: a live reload is judged by it).
+		[[nodiscard]] const load_report& report() const { return m_report; }
+
 		// Every item naming an effect the catalog lacks, by item id. Pure and public for the self-test; load()
 		// warns for each and keeps the item (dropping it would strand every holder).
 		[[nodiscard]] static std::vector<unresolved_effect> unresolved_effects(
@@ -94,6 +99,7 @@ namespace hb::server
 	private:
 		std::unordered_map<int, item_definition> m_definitions; // by items.id
 		std::unordered_map<int, effect_definition> m_effects;   // by item_effects.id
+		load_report m_report;
 	};
 
 } // namespace hb::server

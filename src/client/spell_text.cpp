@@ -21,11 +21,6 @@ namespace hb::client::spell_text
 	// private methods of; the anonymous namespace is their only encapsulation.
 	namespace
 	{
-
-		// an int, not units::milliseconds_per_second: duration_text splits seconds and tenths with integer / and %
-		constexpr int integer_milliseconds_per_second = 1000;
-		constexpr int tenths_per_unit = 10; // the one decimal a fractional duration shows
-
 		// lang.json id -> string; the translated value for the id (item_text's helper, same job)
 		std::string localized(std::string_view id)
 		{
@@ -165,6 +160,10 @@ namespace hb::client::spell_text
 
 	std::string duration_text(int milliseconds)
 	{
+		// an int, not units::milliseconds_per_second: duration_text splits seconds and tenths with integer / and %
+		constexpr int integer_milliseconds_per_second = 1000;
+		constexpr int tenths_per_unit = 10; // the one decimal a fractional duration shows
+
 		if (milliseconds <= 0)
 		{
 			return {};

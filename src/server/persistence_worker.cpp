@@ -599,7 +599,7 @@ namespace hb::server
 
 	void persistence_worker::drop_refused_unit(std::size_t item, const hb::shared::db::failure& failure)
 	{
-		const write_unit& unit = std::get<write_unit>(m_local[item].body);
+		write_unit& unit = std::get<write_unit>(m_local[item].body);
 		std::string statements;
 		for (const write_op& op : unit.ops)
 		{
@@ -608,8 +608,13 @@ namespace hb::server
 		log::error("persistence: atomic '{}' refused ({} {}): {} - the whole unit is dropped: {}", unit.label,
 		           hb::shared::db::failure_kind_name(failure.kind), failure.native_code, failure.message, statements);
 		m_dropped_ops += unit.ops.size();
+		std::vector<persistence_completion> completions;
+		if (unit.on_refused)
+		{
+			completions.push_back(std::move(unit.on_refused));
+		}
 		m_local.erase(m_local.begin() + static_cast<std::ptrdiff_t>(item));
-		publish({});
+		publish(std::move(completions));
 	}
 
 	void persistence_worker::retire_batch(const std::vector<batch_segment>& batch)
@@ -898,13 +903,19 @@ namespace hb::server
 			const scripted_persistence_backend& fake = *backend;
 			persistence_worker worker(std::move(backend), roomy);
 			check(worker.start(), "persistence atomic refusal: the worker starts");
-			worker.enqueue(unit_of("x", 1, 1, false));
-			worker.enqueue(unit_of("y", 2, 2, true));
+			std::size_t told = 0;
+			write_unit landing = unit_of("x", 1, 1, false);
+			landing.on_refused = [&told] { told += 10; };
+			write_unit refused = unit_of("y", 2, 2, true);
+			refused.on_refused = [&told] { ++told; };
+			worker.enqueue(std::move(landing));
+			worker.enqueue(std::move(refused));
 			worker.enqueue(unit_of("z", 4, 1, false));
 			worker.pump();
 			worker.stop_and_drain();
 			check(fake.landed() == keys({1, 4}) && worker.stats().dropped_ops == 2 && fake.commits() == 1,
 			      "persistence atomic refusal: the atomic unit is dropped whole, the batch around it lands");
+			check(told == 1, "persistence atomic refusal: the dropped unit's owner is told once, on the tick; no other is");
 		}
 
 		// MULTI-ROW WRITES (HB-0223): rows of table t by shape, each an id and a value it holds.

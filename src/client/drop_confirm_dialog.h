@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dialog.h"
+#include "ui_controls.h" // checkbox_label_gap
 
 #include <functional>
 #include <string>
@@ -44,7 +45,6 @@ namespace hb::client
 		static constexpr int checkbox_to_button_gap = 6;
 		static constexpr int btn_bottom_pad = 4;
 		static constexpr int checkbox_side_inset = 8;   // the checkbox row's inset from each side of the content
-		static constexpr int checkbox_label_gap = 8;    // between the checkbox art and its label
 		static constexpr int placeholder_width = 240;   // the size minted with, before on_open fits it
 		static constexpr int placeholder_height = 140;
 		static constexpr int placeholder_content_h = 100;

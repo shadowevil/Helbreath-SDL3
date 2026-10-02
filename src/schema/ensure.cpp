@@ -86,6 +86,8 @@ namespace hb::shared::schema
 				return "duplicate id";
 			case schemata::MigrationRefusal::malformed:
 				return "malformed";
+			case schemata::MigrationRefusal::missing:
+				return "this database ran it and no file names it now - a data migration is never deleted or renamed";
 			}
 			return "refused";
 		}
@@ -132,12 +134,34 @@ namespace hb::shared::schema
 			return schemata::list_tables(native, schema).size();
 		}
 
-		// Logs a refused migration list with what a person needs to act on it. The origin is the file.
-		void log_history_refusal(const std::string& schema, const schemata::migration_history_error& failure,
-		                         const std::vector<schemata::Migration>& migrations)
+		// Every recorded migration no file names, a line each: the refusal itself names only the lowest. Never throws.
+		void log_missing_migrations(hb::shared::db::connection& shared, const std::string& schema,
+		                            const schemata::DirectoryListing& listing)
 		{
+			try
+			{
+				for (const schemata::AppliedMigration& lost :
+				     schemata::missing_migrations(shared.native(), listing.migrations, listing.superseded, schema))
+				{
+					log::error("{}:   no file for {} (applied by {}{})", schema, lost.id,
+					           lost.applied_by.empty() ? std::string("an unrecorded build") : lost.applied_by,
+					           lost.complete ? "" : ", never finished");
+				}
+			}
+			catch (const std::exception& failure)
+			{
+				log::error("{}:   the recorded migrations cannot be listed: {}", schema, failure.what());
+			}
+		}
+
+		// Logs a refused migration list with what a person needs to act on it. The origin is the file.
+		void log_history_refusal(hb::shared::db::connection& shared, const std::string& schema,
+		                         const schemata::migration_history_error& failure,
+		                         const schemata::DirectoryListing& listing)
+		{
+			const std::vector<schemata::Migration>& migrations = listing.migrations;
 			const auto found = std::ranges::find(migrations, failure.id(), &schemata::Migration::id);
-			const std::string origin = (found != migrations.end()) ? found->origin : std::string("(not on disk)");
+			const std::string origin = (found != migrations.end()) ? found->origin : std::string("not on disk");
 			log::error("{}: data migration {} refused - {} ({})", schema, failure.id(), refusal_name(failure.kind()),
 			           origin);
 			if (!failure.recorded_checksum().empty() || !failure.current_checksum().empty())
@@ -146,17 +170,26 @@ namespace hb::shared::schema
 				           failure.current_checksum());
 			}
 			log::error("{}:   {}", schema, failure.what());
+			if (failure.kind() == schemata::MigrationRefusal::missing)
+			{
+				log_missing_migrations(shared, schema, listing);
+			}
 		}
 
-		// One migrate() pass of `phase`. Throws what schemata throws.
+		// One migrate() pass of `phase`; a recorded migration no file names is refused first (HB-0143). Throws what
+		// schemata throws.
 		void run_migrations(schemata::driver::Connection& native, const std::string& schema,
-		                    const std::vector<schemata::Migration>& migrations, schemata::MigrationPhase phase)
+		                    const schemata::DirectoryListing& listing, schemata::MigrationPhase phase)
 		{
-			if (migrations.empty())
+			const std::vector<schemata::Migration>& migrations = listing.migrations;
+			// The missing check is of the list, not the pass: an empty list is checked once, before the schema pass.
+			if (migrations.empty() && phase != schemata::MigrationPhase::before_schema)
 			{
 				return;
 			}
 			schemata::MigrateOptions options;
+			options.refuse_missing = true;
+			options.known_ids = listing.superseded;
 			options.schema = schema;
 			options.phase = phase;
 			options.applied_by = std::string(hb::shared::version_string(hb::shared::component::sql));
@@ -189,7 +222,7 @@ namespace hb::shared::schema
 
 		// The body of ensure_owned; throws what schemata throws.
 		bool ensure_steps(hb::shared::db::connection& shared, schema_kind kind, const std::string& name,
-		                  const std::vector<schemata::Migration>& migrations, destructive_policy policy)
+		                  const schemata::DirectoryListing& migrations, destructive_policy policy)
 		{
 			schemata::driver::Connection& native = shared.native();
 			const schemata::Model& model = model_for(kind);
@@ -308,7 +341,7 @@ namespace hb::shared::schema
 		}
 
 		probe_result look(hb::shared::db::connection& shared, schema_kind kind,
-		                  const std::vector<schemata::Migration>& migrations)
+		                  const schemata::DirectoryListing& listing)
 		{
 			probe_result result;
 			try
@@ -354,7 +387,8 @@ namespace hb::shared::schema
 					result.detail = std::format("recorded {}, this build {}", recorded, expected);
 					return result;
 				}
-				const std::vector<std::string> pending = schemata::pending_migrations(native, migrations, name);
+				const std::vector<std::string> pending =
+					schemata::pending_migrations(native, listing.migrations, name);
 				if (!pending.empty())
 				{
 					result.state = readiness::migrations_pending;
@@ -376,7 +410,7 @@ namespace hb::shared::schema
 	                  destructive_policy policy)
 	{
 		const std::string& name = shared.schema_name(kind);
-		std::vector<schemata::Migration> migrations;
+		schemata::DirectoryListing migrations;
 		if (!collect_data_migrations(assets_root, kind, name, migrations))
 		{
 			return false;
@@ -387,7 +421,7 @@ namespace hb::shared::schema
 		}
 		catch (const schemata::migration_history_error& failure)
 		{
-			log_history_refusal(name, failure, migrations);
+			log_history_refusal(shared, name, failure, migrations);
 		}
 		catch (const std::exception& failure)
 		{
@@ -403,7 +437,7 @@ namespace hb::shared::schema
 	{
 		const std::string& name = shared.schema_name(kind);
 		const std::chrono::seconds limit = shared.config().ready_wait;
-		std::vector<schemata::Migration> migrations;
+		schemata::DirectoryListing migrations;
 		if (!collect_data_migrations(assets_root, kind, name, migrations))
 		{
 			return false;
@@ -490,7 +524,7 @@ namespace hb::shared::schema
 
 	probe_result look_at(hb::shared::db::connection& shared, schema_kind kind, const std::filesystem::path& assets_root)
 	{
-		std::vector<schemata::Migration> migrations;
+		schemata::DirectoryListing migrations;
 		if (!collect_data_migrations(assets_root, kind, shared.schema_name(kind), migrations))
 		{
 			return probe_result{readiness::absent, "its data migrations cannot be read"};

@@ -29,6 +29,7 @@
 #      keeps the old shape and rows; the history is kept.
 #   7  drift detection - an EDITED, already-applied data migration is refused (fatal, by design) naming
 #      it, and restoring the file boots again with the schema untouched.
+#      A DELETED applied data migration is refused by name the same way (HB-0143).
 #   8  duplicate-prefix abort - two data migrations at one NNNN refuse the boot.
 #   9  the name guard - a name outside the admitted set (the live hb_world / hb_player / hb_gamedata, or
 #      hb_verify_*) is refused BEFORE connecting.
@@ -607,6 +608,19 @@ try {
 	Assert-Served $run $worldListening 'restored data migration'
 	Write-Output '      restored file boots again, no ERROR'
 
+	# HB-0143: a DELETED applied data migration is refused by name too (Schemata's refuse_missing, rc.15). With the
+	# newest baseline gone the older one becomes the list, and the missing id is still refused first.
+	Remove-Item -LiteralPath $victim -Force
+	$run = Invoke-VerifyServerAlone -Directory $testDir -Exe $worldExe -LogName 'worldserver.log' -Arguments @('--run-seconds', '2')
+	$line = Assert-Refused $run $worldListening $victimId 'deleted applied data migration'
+	if ($run.log -notmatch [regex]::Escape("no file for $victimId")) { Fail "the deleted migration $victimId was refused, but not listed as a recorded migration with no file: $line" }
+	if ((Get-SchemaState $names.world) -ne $worldBefore) { Fail 'the boot refused for a deleted migration changed the world schema' }
+	Write-Output "      delete of $victimId refused by name, boot aborted, schema untouched"
+	Copy-Item -Path (Join-Path $assets "server\db\world\data\$victimId.sql") -Destination $victim -Force
+	$run = Invoke-VerifyServerAlone -Directory $testDir -Exe $worldExe -LogName 'worldserver.log' -Arguments @('--run-seconds', '2')
+	Assert-Served $run $worldListening 'restored deleted data migration'
+	Write-Output '      restored file boots again, no ERROR'
+
 	# -----------------------------------------------------------------------------------------------
 	Write-Output '[8/9] duplicate-prefix abort - two data migrations at one NNNN must refuse'
 
@@ -637,7 +651,7 @@ try {
 	# -----------------------------------------------------------------------------------------------
 	$total = $legacyCountFor['player'] + $legacyCountFor['world'] + $legacyCountFor['gamedata']
 	Write-Output ''
-	Write-Output ("PASS: all three schemas built from the model ({0} frozen chain files linted), stamped, data migrations applied, reboot a no-op, {1} cross-schema keys enforced (orphans refused, cascade works), destructive drift refused then copied and applied under the DEV opt-in, edited migration refused, duplicate prefixes refused, names outside the admitted set refused before connecting" -f $total, $crossSchemaKeys.Count)
+	Write-Output ("PASS: all three schemas built from the model ({0} frozen chain files linted), stamped, data migrations applied, reboot a no-op, {1} cross-schema keys enforced (orphans refused, cascade works), destructive drift refused then copied and applied under the DEV opt-in, edited migration refused, deleted migration refused, duplicate prefixes refused, names outside the admitted set refused before connecting" -f $total, $crossSchemaKeys.Count)
 	$exitCode = 0
 }
 catch {

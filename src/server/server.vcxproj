@@ -51,7 +51,10 @@
     <ClCompile Include="app.cpp" />
     <ClCompile Include="chat_log.cpp" />
     <ClCompile Include="combat_config.cpp" />
+    <ClCompile Include="content_reload.cpp" />
+    <ClCompile Include="creature_activity.cpp" />
     <ClCompile Include="creature_service.cpp" />
+    <ClCompile Include="tile_index.cpp" />
     <ClCompile Include="dialogue_service.cpp" />
     <ClCompile Include="item_service.cpp" />
     <ClCompile Include="leveling.cpp" />
@@ -68,6 +71,7 @@
     <ClCompile Include="spell_service.cpp" />
     <ClCompile Include="spell_shop_service.cpp" />
     <ClCompile Include="world_runtime.cpp" />
+    <ClCompile Include="world_runtime_content.cpp" />
     <ClCompile Include="world_runtime_self_test.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -75,7 +79,10 @@
     <ClInclude Include="app.h" />
     <ClInclude Include="chat_log.h" />
     <ClInclude Include="combat_config.h" />
+    <ClInclude Include="content_reload.h" />
+    <ClInclude Include="creature_activity.h" />
     <ClInclude Include="creature_service.h" />
+    <ClInclude Include="tile_index.h" />
     <ClInclude Include="dialogue_service.h" />
     <ClInclude Include="item_service.h" />
     <ClInclude Include="leveling.h" />

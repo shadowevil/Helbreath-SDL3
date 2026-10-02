@@ -13,29 +13,29 @@ refresh these archives, update the pinned commit below in the same change set.
 | | |
 |---|---|
 | Source | `https://github.com/shadowevil/schemata` (locally `source/entityframeworkcpp`) |
-| Tag | `v0.1.0-rc.14` |
-| Commit | `dd9de4c6bc801808f7585995d52105dbafe29400` (committed 2026-09-30T13:44:14-05:00) |
-| Vendored | 2026-09-30, HB-0183 (straight from rc.11: rc.12 `18797b3e` and rc.13 `dd561117` were never vendored) |
+| Tag | `v0.1.0-rc.16` |
+| Commit | `eb0a1b8aa2f9495a093cf700823fdcd984c0279f` (committed 2026-10-01T15:43:17-05:00) |
+| Vendored | 2026-10-01, HB-0257 (from rc.15) |
 | Version | Schemata 0.1.0 (CMake reports the release without its `-rc` suffix) |
 | Backends | `sch_mysql` only (MySQL client from `external/mysql`). `sch_sqlite` was vendored until MySQL plan P6 removed it, 2026-09-30 |
 | Built with | MSVC 19.51.36257.0, Windows SDK 10.0.26100.0, x64, CMake generator "Visual Studio 18 2026" |
-| Previously | `v0.1.0-rc.11` (`fed066f9`, 2026-09-29), `v0.1.0-rc.10` (`1da362e9`, 2026-09-29), `v0.1.0-rc.8` (`8f169a9c`, 2026-09-29), `v0.1.0-rc.7` (`2f62d209`, 2026-09-29), `v0.1.0-rc.5` (`3419710f`), `v0.1.0-rc.4` (`a0c07d0`) and `v0.1.0-rc.3` (`fbbbb1a`), 2026-09-16; `v0.1.0-rc.1` (`09900071`), 2026-09-15 |
+| Previously | `v0.1.0-rc.15` (`c008a826`, 2026-10-01, HB-0250), `v0.1.0-rc.14` (`dd9de4c6`, 2026-09-30, HB-0183, straight from rc.11: rc.12 `18797b3e` and rc.13 `dd561117` were never vendored), `v0.1.0-rc.11` (`fed066f9`, 2026-09-29), `v0.1.0-rc.10` (`1da362e9`, 2026-09-29), `v0.1.0-rc.8` (`8f169a9c`, 2026-09-29), `v0.1.0-rc.7` (`2f62d209`, 2026-09-29), `v0.1.0-rc.5` (`3419710f`), `v0.1.0-rc.4` (`a0c07d0`) and `v0.1.0-rc.3` (`fbbbb1a`), 2026-09-16; `v0.1.0-rc.1` (`09900071`), 2026-09-15 |
 
 The archives vendored now (sha256; configure printed `sch_sqlite : disabled`, `sch_mysql : enabled`,
 `sch_mariadb : disabled`, and both configurations built with 0 warnings):
 
 | file | sha256 |
 |---|---|
-| `lib/x64/debug/sch_cored.lib` | `5dd6c8274b99672a6e94e673d7389d4ebb062b52712ae8f096c03365fae7891a` |
-| `lib/x64/debug/sch_mysqld.lib` | `d6b5791f73318b4aa7e1afe6a273bf5eba49eb5d36e8b87765c6221cb6055d30` |
-| `lib/x64/release/sch_core.lib` | `808a5d6495ae98ca5c558bbef1ecc4ab77a68199c1d13ee3a7ee0848166fe2be` |
-| `lib/x64/release/sch_mysql.lib` | `f713c4a6bdd9d52abbbed1e92ca6690b8ca10077568503c34d8820fff89d7348` |
+| `lib/x64/debug/sch_cored.lib` | `40a4edcf3cc4f84d67a09ee84300d25600b9ba2a169656f1e1f8e2d7b5ce3bee` |
+| `lib/x64/debug/sch_mysqld.lib` | `0bef8d54f0e434f9d6ef26bda251d6455b62ba12f1ae81f114000b4b77ba7891` |
+| `lib/x64/release/sch_core.lib` | `53f0415ba3d3e51bf52d7d50466bd607467f1bfe421ac1bf252a07f670eadcff` |
+| `lib/x64/release/sch_mysql.lib` | `e1c19c501fdd8afc211a585428906f9fe52ff70106d91bf47a2ddb7210f003ec` |
 
 The tags are annotated, so a tag object's own SHA is not the commit's. Pin the TAG when
 re-fetching, never a branch, and confirm what it peels to before building:
 
 ```bash
-git -C <schemata> rev-parse "v0.1.0-rc.14^{commit}"   # expect dd9de4c6bc801808f7585995d52105dbafe29400
+git -C <schemata> rev-parse "v0.1.0-rc.16^{commit}"   # expect eb0a1b8aa2f9495a093cf700823fdcd984c0279f
 ```
 
 Run that in Git Bash, not PowerShell - PowerShell mangles `^{commit}` and will hand you the
@@ -43,13 +43,13 @@ WRONG commit without erroring.
 
 Build from an export of the tag, not from the checkout, so a checkout that has moved on (the
 upstream repo is usually mid-work) cannot leak into the archives. The build tree lives inside this
-repo - writes outside the project are refused (CLAUDE.md), so not `$TEMP`. rc.14 was built in the sql
-agent's scratch, `working/.claude-working/sql/sv14` (earlier refreshes used `build/sv<NN>`; both are
-gitignored):
+repo - writes outside the project are refused (CLAUDE.md), so not `$TEMP`. rc.16 was built in the sql
+agent's scratch, `working/.claude-working/sql/sv16` (rc.15 in `.../sv15`, rc.14 in `.../sv14`; earlier refreshes used
+`build/sv<NN>`; all are gitignored):
 
 ```bash
-mkdir -p working/.claude-working/sql/sv14/src   # a fresh directory per refresh (sv<NN> for rc.<NN>): deletes are never recursive
-git -C <schemata> archive "v0.1.0-rc.14" | tar -x -C working/.claude-working/sql/sv14/src
+mkdir -p working/.claude-working/sql/sv16/src   # a fresh directory per refresh (sv<NN> for rc.<NN>): deletes are never recursive
+git -C <schemata> archive "v0.1.0-rc.16" | tar -x -m -C working/.claude-working/sql/sv16/src
 ```
 
 and pass that `src` directory as `<schemata>` below.
@@ -60,6 +60,9 @@ and MSBuild's incremental build then keeps objects compiled against the OLD head
 refresh, `player_model.obj` (14:08) was not recompiled against a `model.h` stamped 13:44 - a silent ABI
 mismatch with archives whose vtables changed. Extract with `tar -x -m`, or `touch` every copied header
 afterwards, and check the build log lists every `src/schema` and `src/shared/db` source as compiled.
+rc.15 and rc.16 used `-m` on both `tar`s (the export above and the copy below): every header was stamped with the
+copy's time, and both configurations recompiled the nine sources that include Schemata
+(`src/shared/db/schemas.cpp` includes none of it, so it is rightly left alone).
 
 ## how these archives were built
 
@@ -67,21 +70,24 @@ The MySQL driver is compiled against `external/mysql`'s headers and import libra
 than through `MySQLClient_ROOT` because our layout (`lib/x64`) is not the one its finder searches. SQLite is
 switched off with `SCHEMATA_BUILD_SQLITE=OFF` (an upstream option since rc.11's `CMakeLists.txt`); the project
 has had no SQLite since P6 (2026-09-30). rc.14 is the first refresh built with it off, and the option behaves:
-configure printed `sch_sqlite : disabled`. The commands below are exactly the ones run for rc.14, Debug and
-Release, from PowerShell:
+configure printed `sch_sqlite : disabled`. The commands below are exactly the ones run for rc.16, Debug and
+Release, from PowerShell (rc.15's, with `sv16`):
 
 ```powershell
+$env:MSBUILDDISABLENODEREUSE = '1'   # what actually keeps MSBuild nodes from lingering: see the note below
 $repo = "<repo>"            # absolute: the cmake -D paths below must be absolute
-$sv = "$repo\working\.claude-working\sql\sv14"   # the same directory the archive was extracted under
+$sv = "$repo\working\.claude-working\sql\sv16"   # the same directory the archive was extracted under
 cmake -S "$sv\src" -B "$sv\b" -G "Visual Studio 18 2026" -A x64 `
   -D SCHEMATA_BUILD_MYSQL=ON -D SCHEMATA_BUILD_MARIADB=OFF -D SCHEMATA_BUILD_SQLITE=OFF `
   -D SCHEMATA_BUILD_TESTS=OFF -D SCHEMATA_BUILD_SCAFFOLD=OFF -D SCHEMATA_BUILD_EXAMPLES=OFF `
   -D MySQLClient_INCLUDE_DIR="$repo\external\mysql\include" `
   -D MySQLClient_LIBRARY="$repo\external\mysql\lib\x64\libmysql.lib"
 
-# /nodeReuse:false is meant to keep MSBuild nodes from outliving the build, but on rc.14 it did not: four nodes
-# ("/nodemode:1 /nodeReuse:true") were still running afterwards and were stopped by PID. Setting
-# $env:MSBUILDDISABLENODEREUSE = '1' first is the documented switch (untried here); either way, check for them.
+# /nodeReuse:false alone did not keep MSBuild nodes from outliving the build on rc.14: four nodes
+# ("/nodemode:1 /nodeReuse:true") were still running afterwards and were stopped by PID. With
+# $env:MSBUILDDISABLENODEREUSE = '1' set first (rc.15, 2026-10-01) none was left: the one MSBuild node running
+# afterwards predated the build; rc.16 (same day) left none. Check all the same, by creation time, and stop
+# only your own.
 cmake --build "$sv\b" --config Debug   --target sch_mysql -- /nodeReuse:false /m
 cmake --build "$sv\b" --config Release --target sch_mysql -- /nodeReuse:false /m
 ```
@@ -90,10 +96,11 @@ cmake --build "$sv\b" --config Release --target sch_mysql -- /nodeReuse:false /m
 length before writing its `.tlog` files, so a build directory nested deep under a long path runs past
 260 characters inside CMake's own compiler probe and configure fails with
 `error FTK1011: could not create the new file tracking log file`. `build\sv11\b` is short enough, and so is
-`working\.claude-working\sql\sv14\b` (rc.14, 2026-09-30); a session scratch directory under `%TEMP%` was
-not (2026-09-16).
+`working\.claude-working\sql\sv14\b` (rc.14, 2026-09-30) and `...\sv15\b` / `...\sv16\b` (rc.15 and rc.16, 2026-10-01); a session
+scratch directory under `%TEMP%` was not (2026-09-16).
 
-Configure must print these three lines (measured on rc.14, 2026-09-30). Read them rather than assuming - a `skipped` line means
+Configure must print these three lines (measured on rc.16, 2026-10-01, after `-- Schemata 0.1.0` and
+`Compiler : MSVC 19.51.36257.0`; both configurations then built with no warning line in either log). Read them rather than assuming - a `skipped` line means
 the archive was never built and the link failure later will not say so:
 
 ```
@@ -125,11 +132,34 @@ removed must be deleted here by literal path, since copying over the tree never 
 backend, so nothing here can include it. rc.14 copied with
 `(cd <schemata>/include && tar -cf - --exclude=schemata/sqlite.h schemata) | tar -xf - -C external/schemata/include`
 (add `-m` to the second `tar`, above). rc.14 added `query/rows.h`, `query/table_target.h` and
-`schema/migration_files.h`, and removed none.
+`schema/migration_files.h`, and removed none. rc.15 added and removed none - the two lists differ only by
+`sqlite.h` - and changed six: `core/error.h`, `driver/driver.h`, `query/bulk.h`, `schema/migrate.h`,
+`schema/migration_files.h`, `schema/snapshot.h`. rc.16 added and removed none and changed two: `driver/driver.h`
+(`StatementCacheOptions::max_partial_bulk_statements`) and `query/bulk.h`.
 
 No licence file ships here. Schemata is our own code, and the MySQL client is `external/mysql`, which
 carries its own `LICENSE`. The vendored headers still mention SQLite as upstream documentation; they are
 copied whole and never edited.
+
+## what a refresh owes the statement cache (rc.16, HB-0257)
+
+The cache is configured in one place, `src/shared/db/connection.h` (`cached_statements_max`,
+`kept_row_count_statements`, `cached_statement_idle`), and its sizing follows Schemata's rules, so re-read
+their "Upgrading from" notes against these numbers on every refresh:
+
+- **352 statements** = 128 row counts kept + 4 varying write shapes x 24 chunk statements + 128 of a server's
+  own texts. The four shapes are all on the persistence writer: `sky_state` overwrite, and `spawned_creatures`
+  as insert, overwrite and replayed keep. A new shaped row in `src/server` adds 24.
+- **128 kept row counts** (`max_partial_bulk_statements`; Schemata caps it at half the cache).
+- **Idle limit 4 hours, not Schemata's 300 s.** Measured 2026-10-01 at the live 30 s sky cadence, Debug and
+  Release: at 300 s a row count's statement was closed before the count came back, so rc.16 with 128 kept
+  still sent a PREPARE on 0.72 / 0.88 of checkpoints and a CLOSE on 0.52 / 0.62 (rc.15: 0.80 / 0.72 and
+  0.56 / 0.59), 5.2 to 5.5 commands each. At 4 hours: no CLOSE, a PREPARE only the first time a row count
+  is sent, and 4 commands (begin, clock, upsert, commit) on every repeat - what hand-prepared statements send.
+- **What bounds the memory** is the count, not the idle limit: at most 128 kept statements on a connection,
+  each under 4,096 parameters. Measured on the writer: 5.8 to 6.1 MiB of MySQL memory for 22 to 23 statements
+  (18 to 19 of them sky row counts of 34 to 79 rows), about 6 KiB a row. All 79 sky counts would be about
+  19 MiB; 128 statements of a hundred 11-column rows, the ceiling, about 115 MiB (0.9 MiB each, Schemata's figure).
 
 ## known wart: no PDBs
 

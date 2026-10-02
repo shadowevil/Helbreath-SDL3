@@ -21,7 +21,8 @@ namespace hb::client::settings_catalog
 {
 	namespace
 	{
-		// file-local binding table and its lang.json section/option ids; no class in this file to own them
+		// the binding table and the row vocabulary it is written in stay together here: this file IS the table,
+		// and it has no class to own them
 
 		// entries are stored grouped by section, in display order
 		constexpr std::string_view section_display = "settings.section_display";
@@ -454,57 +455,6 @@ namespace hb::client::settings_catalog
 		}};
 #endif
 
-		// --- dropdown option lists: the INDEX is the value, so each matches the table that decodes it ----
-		// window_mode: windowed / borderless / EXCLUSIVE (only that one takes the monitor over)
-		constexpr std::array<std::string_view, 3> window_mode_options{
-			{"settings.opt_window_windowed", "settings.opt_window_borderless", "settings.opt_window_exclusive"}};
-		// aspect_mode: letterbox / stretch ("widescreen")
-		constexpr std::array<std::string_view, 2> aspect_options{
-			{"settings.opt_aspect_letterbox", "settings.opt_aspect_widescreen"}};
-		// shadow_mode: off / crisp / crisp+soft tip / soft
-		constexpr std::array<std::string_view, 4> shadow_options{
-			{"settings.opt_shadow_off", "settings.opt_shadow_crisp", "settings.opt_shadow_crisp_soft",
-			 "settings.opt_shadow_soft"}};
-		// ui_scale_presets: 50 / 75 / 100 / 125 / 150 percent. 175 and 200 are gone with the 150% ceiling.
-		constexpr std::array<std::string_view, 5> ui_scale_options{
-			{"settings.opt_scale_50", "settings.opt_scale_75", "settings.opt_scale_100", "settings.opt_scale_125",
-			 "settings.opt_scale_150"}};
-		static_assert(ui_scale_options.size() == ui_scale_presets.size(),
-		              "one option per preset - the index IS the value");
-		// stat_value_format: numeric / current-max / percentage
-		constexpr std::array<std::string_view, 3> stat_format_options{
-			{"settings.opt_stat_numeric", "settings.opt_stat_current_max", "settings.opt_stat_percent"}};
-		// exp_value_format: percentage / remaining / current-next
-		constexpr std::array<std::string_view, 3> exp_format_options{
-			{"settings.opt_exp_percent", "settings.opt_exp_next_level", "settings.opt_exp_current_next"}};
-		// fps_display: the eight combinations of the current / average / 1%-low lines
-		constexpr std::array<std::string_view, 8> fps_readout_options{
-			{"settings.opt_fps_none", "settings.opt_fps_current", "settings.opt_fps_current_avg",
-			 "settings.opt_fps_current_avg_low", "settings.opt_fps_current_low", "settings.opt_fps_avg_low",
-			 "settings.opt_fps_avg", "settings.opt_fps_low"}};
-		// ground_names_mode: hold / toggle
-		constexpr std::array<std::string_view, 2> ground_names_options{
-			{"settings.opt_ground_hold", "settings.opt_ground_toggle"}};
-#ifdef DEF_CLAUDE_TESTING
-		// camera_zoom_presets: 1.0 / 1.25 / 1.5 / 1.75 / 2.0
-		constexpr std::array<std::string_view, 5> debug_zoom_options{
-			{"settings.opt_zoom_100", "settings.opt_zoom_125", "settings.opt_zoom_150", "settings.opt_zoom_175",
-			 "settings.opt_zoom_200"}};
-		static_assert(debug_zoom_options.size() == camera_zoom_presets.size(),
-		              "one option per preset - the index IS the value");
-		constexpr std::array<std::string_view, 3> debug_minimap_options{
-			{"settings.opt_minimap_full", "settings.opt_minimap_mid", "settings.opt_minimap_close"}};
-		static_assert(debug_minimap_options.size() == debug_minimap_option_count,
-		              "the minimap row clamps its stored LOD into this list");
-#endif
-
-		// display order; DEBUG STAYS LAST: release drops it by shortening this span, so moving it ships the dev tab
-		constexpr std::array<category, 5> all_categories{
-			{category::system, category::graphics, category::game, category::sound, category::debug}};
-		static_assert(all_categories.back() == category::debug,
-		              "release hides Debug by dropping the last entry - keep it last");
-		constexpr std::size_t release_category_count = all_categories.size() - 1;
-
 	} // namespace
 
 	std::span<const entry> entries_of(category which)
@@ -531,6 +481,50 @@ namespace hb::client::settings_catalog
 
 	std::span<const std::string_view> options_for(setting_id which)
 	{
+		// --- dropdown option lists: the INDEX is the value, so each matches the table that decodes it ----
+		// window_mode: windowed / borderless / EXCLUSIVE (only that one takes the monitor over)
+		static constexpr std::array<std::string_view, 3> window_mode_options{
+			{"settings.opt_window_windowed", "settings.opt_window_borderless", "settings.opt_window_exclusive"}};
+		// aspect_mode: letterbox / stretch ("widescreen")
+		static constexpr std::array<std::string_view, 2> aspect_options{
+			{"settings.opt_aspect_letterbox", "settings.opt_aspect_widescreen"}};
+		// shadow_mode: off / crisp / crisp+soft tip / soft
+		static constexpr std::array<std::string_view, 4> shadow_options{
+			{"settings.opt_shadow_off", "settings.opt_shadow_crisp", "settings.opt_shadow_crisp_soft",
+			 "settings.opt_shadow_soft"}};
+		// ui_scale_presets: 50 / 75 / 100 / 125 / 150 percent. 175 and 200 are gone with the 150% ceiling.
+		static constexpr std::array<std::string_view, 5> ui_scale_options{
+			{"settings.opt_scale_50", "settings.opt_scale_75", "settings.opt_scale_100", "settings.opt_scale_125",
+			 "settings.opt_scale_150"}};
+		static_assert(ui_scale_options.size() == ui_scale_presets.size(),
+		              "one option per preset - the index IS the value");
+		// stat_value_format: numeric / current-max / percentage
+		static constexpr std::array<std::string_view, 3> stat_format_options{
+			{"settings.opt_stat_numeric", "settings.opt_stat_current_max", "settings.opt_stat_percent"}};
+		// exp_value_format: percentage / remaining / current-next
+		static constexpr std::array<std::string_view, 3> exp_format_options{
+			{"settings.opt_exp_percent", "settings.opt_exp_next_level", "settings.opt_exp_current_next"}};
+		// fps_display: the eight combinations of the current / average / 1%-low lines
+		static constexpr std::array<std::string_view, 8> fps_readout_options{
+			{"settings.opt_fps_none", "settings.opt_fps_current", "settings.opt_fps_current_avg",
+			 "settings.opt_fps_current_avg_low", "settings.opt_fps_current_low", "settings.opt_fps_avg_low",
+			 "settings.opt_fps_avg", "settings.opt_fps_low"}};
+		// ground_names_mode: hold / toggle
+		static constexpr std::array<std::string_view, 2> ground_names_options{
+			{"settings.opt_ground_hold", "settings.opt_ground_toggle"}};
+#ifdef DEF_CLAUDE_TESTING
+		// camera_zoom_presets: 1.0 / 1.25 / 1.5 / 1.75 / 2.0
+		static constexpr std::array<std::string_view, 5> debug_zoom_options{
+			{"settings.opt_zoom_100", "settings.opt_zoom_125", "settings.opt_zoom_150", "settings.opt_zoom_175",
+			 "settings.opt_zoom_200"}};
+		static_assert(debug_zoom_options.size() == camera_zoom_presets.size(),
+		              "one option per preset - the index IS the value");
+		static constexpr std::array<std::string_view, 3> debug_minimap_options{
+			{"settings.opt_minimap_full", "settings.opt_minimap_mid", "settings.opt_minimap_close"}};
+		static_assert(debug_minimap_options.size() == debug_minimap_option_count,
+		              "the minimap row clamps its stored LOD into this list");
+#endif
+
 		switch (which)
 		{
 		case setting_id::window_mode: return window_mode_options;
@@ -579,9 +573,16 @@ namespace hb::client::settings_catalog
 
 	std::span<const category> active_categories()
 	{
+		// display order; DEBUG STAYS LAST: release drops it by shortening this span, so moving it ships the dev tab
+		static constexpr std::array<category, 5> all_categories{
+			{category::system, category::graphics, category::game, category::sound, category::debug}};
+		static_assert(all_categories.back() == category::debug,
+		              "release hides Debug by dropping the last entry - keep it last");
+
 #ifdef DEF_CLAUDE_TESTING
 		return all_categories;
 #else
+		constexpr std::size_t release_category_count = all_categories.size() - 1;
 		return std::span<const category>{all_categories.data(), release_category_count};
 #endif
 	}

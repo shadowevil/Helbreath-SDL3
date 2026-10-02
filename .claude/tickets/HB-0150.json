@@ -1,7 +1,7 @@
 {
   "id": "HB-0150",
   "summary": "faction_count is unused and unexplained",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "server",
   "created": "2026-09-08T00:00:00Z",
-  "updated": "2026-09-30T04:48:57Z",
+  "updated": "2026-10-01T05:15:08Z",
   "links": {
     "commits": [],
     "files": [
@@ -19,5 +19,5 @@
     ],
     "tickets": []
   },
-  "body": "From `cleanup_backlog.md` 4f (2026-09-08 review). `faction_count` is unused **and** unexplained - it wants either the\none-line note its neighbour carries or removal.\n\n### Current code\nStill at `src/shared/game/entity.h:30`, with only the generic \"Total enumerator count\" comment. Note that\n`holiday_count` (`holiday.h:26`) is also unused - check its note says why.\n"
+  "body": "From `cleanup_backlog.md` 4f (2026-09-08 review). `faction_count` is unused **and** unexplained - it wants either the\none-line note its neighbour carries or removal.\n\n### Current code\nStill at `src/shared/game/entity.h:30`, with only the generic \"Total enumerator count\" comment. Note that\n`holiday_count` (`holiday.h:26`) is also unused - check its note says why.\n\n## Queued, user 2026-09-30\n\n\"All of those recommended should be in the queue.\" On branch dev-07-creature-activity, behind the HB-0248/0249 server work (it holds the build slot).\n\n## Closed 2026-10-01 00:20 (wave 6b)\n\nPM Release + Debug builds: 0 errors, 0 new warnings. db_migrate_verify, world_boot_verify, world_self_test_verify, handoff_verify: PASS (1006 self-test ok, 0 FAIL). Fingerprints unchanged. Dev pair restarted 00:03: 0 ERROR and 0 WARN in the world log through the smoke test; client regression (login, HUD, sheet, cast, walk, round trip) verified.\n"
 }

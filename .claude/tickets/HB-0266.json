@@ -1,0 +1,21 @@
+{
+  "id": "HB-0266",
+  "summary": "Creature search and pathing efficiency: occupancy grid, replan on change, cheaper path search",
+  "status": "in_review",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-01T15:59:29Z",
+  "updated": "2026-10-01T18:09:48Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0265",
+      "HB-0264"
+    ]
+  },
+  "body": "User 2026-10-01: \"Can we make the search efficient and the pathing to be less wasteful\". Scope:\n- Per-map tile occupancy grid so tile_occupied, nearest_player and nearest_hostile_npc are lookups of nearby tiles, not scans of every player / every creature on the map.\n- Chase re-plans only when the target's tile changed or the next step is blocked, not every 0.5 s.\n- find_path reuses its working storage; an unreachable goal must not burn the 20000-node budget each time (cheaper bound for wander picks / reachability).\nMovement look and cadence stay exactly as they are (user: the per-tile stop is intended). Before/after numbers from the HB-0265 sim-report timings, Debug and Release.\nAlso from the user: creatures keep wandering around their own spawn tile (no change); guards follow the same no-home principle, waypoints come later.\n\nPM 2026-10-01: built and verified. Debug bench (300 ticks, 3 runs a side): middleland target search 1759-1889 -> 93-115 ms, occupancy 1157-1239 -> 9-12 ms, path search 481-521 -> 141-174 ms, tick_npcs 4030-4345 -> 1091-1389 ms; icebound path search 3590-3871 -> 241-307 ms, tick_npcs 4651-5055 -> 655-907 ms. Release (250 bots, 2-3 creatures awake): target search 2.1-2.5 -> 0.75-1.1 us per call; Release pathing NOT measured (load test has no creatures at the start point). Live run, 37-41 slimes awake: tick mean 0.18-0.29 ms, no tile index mismatch, 0 errors. Open: idle tick mean rose 0.033-0.035 -> 0.039-0.044 ms at 250 idle players, cause not found; icebound bench ending hash changed at the 2000-node unreachable budget.\n"
+}

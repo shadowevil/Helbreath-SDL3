@@ -62,6 +62,77 @@ death paths at Game.cpp:16156-16224). There is NO decay with time and none with 
 writes to m_iPKCount in the whole server are the increment above, the zero at character creation
 (Client.cpp:49) and the load from the character file (Game.cpp:6662).
 
+### combat_config::creature_min_sight_range_tiles = 4 - user, 2026-10-01 (`src/server/combat_config.h`, HB-0265)
+
+User: "we need to create a floor for range - which I feel like 4 is a good floor for mobs." THE LEAST AGGRO RADIUS
+AN AGGRESSIVE CREATURE GETS, in tiles (Chebyshev), whatever `creatures.sight_range` authors: slime and giant_ant
+author 2 and amphis 3 (aggressive creatures span 2..9 across 77 templates), which let a player stand two tiles from
+a hostile monster unnoticed. It is applied in `apply_creature_template` - `aggro_radius = max(floor, sight_range)`
+when `is_aggressive` - the one list a fresh roll, the boot resume from `hb_gamedata` and a content reload of
+creatures all go through, so the three can never disagree. AUTHORED DATA IS NOT CHANGED: lower the key and the
+authored values show again. A PASSIVE creature keeps its authored value, since it never acquires on sight and the
+radius means nothing for it. `worldserver.json` key `combat.creature_min_sight_range_tiles`; 0 is legal and means
+"no floor"; a negative value keeps the seeded 4 with a warning. It is read at boot (the combat block is not
+reloaded live).
+
+### combat_config::creature_post_retry_seconds = 30 - user, 2026-10-01 (`src/server/combat_config.h`, HB-0274)
+
+User: "we should make them stand next to the desired tile and have it check every 30 seconds to try to move into it
+again". THE SECONDS BETWEEN THE TRIES A POSTED CREATURE MAKES AT A POST ANOTHER BODY HOLDS. A creature with no wander
+radius (a guard, a keeper, a dummy) whose post is occupied stands beside it - which counts as back, so a leash pull
+ends there - and looks at the post again this often: free, it walks onto it on one path search; still held, it
+stays and searches for nothing. Between tries it runs no path search at all, which is the point of the wait: before
+HB-0274 a guard beside a held post planned the same blocked path every step delay. A post that frees between two
+tries is taken at the next one, so the worst case is this many seconds of a guard standing one tile off a free
+post. `worldserver.json` key `combat.creature_post_retry_seconds` (a number, fractions allowed); zero or a negative
+value keeps the seeded 30 with a warning, since zero would be a search on every beat. Read at boot (the combat block
+is not reloaded live). A sleeping creature is not ticked, so its tries wait until a player wakes it. Behaviour:
+`decisions/creatures-and-npcs/creature-movement-fixes.md` (HB-0274).
+
+### combat_config::creature_chase_give_up_seconds = 10 - user, 2026-10-01 (`src/server/combat_config.h`, HB-0278)
+
+User, approving the PM's proposal as written ("This are perfect"): "If a chasing creature has made no progress for
+10 seconds (it has not got closer to its target and has not landed or attempted a hit), it gives up. [...] The 10
+seconds is a config value.", then "That's fine" to "A completed step toward the target counts as progress, so
+only a stuck creature gives up.", and, narrowing it to terrain the same day: "The far away creatures is fine for the
+30s but up close that means people can't kite groups properly". THE SECONDS A CHASE THE TERRAIN OFFERS NO PATH FOR
+MAY GO WITHOUT PROGRESS BEFORE THE CREATURE GIVES UP. The clock runs only while the chase's last path search stopped
+short of the target (water, walls); a creature kept away by other creatures or players alone never gives up, and a
+path that reappears starts the window over. Without a path, progress is a step of the chase, standing nearer the
+target than at any earlier decision, an attempted strike, or standing in reach of the target; the clock is paused
+while a status roots the creature. So the value is how long a WALLED-OFF creature holds its target: measured, a
+slime gives up 10.4 s after its last step. Outside its wander range the give-up is a leash pull; inside it, it is
+not. `worldserver.json` key `combat.creature_chase_give_up_seconds` (a number, fractions allowed); zero or a
+negative value keeps the seeded 10 with a warning, since zero would end every walled-off chase at its first
+decision. Read at boot (the combat block is not reloaded live). Behaviour and measurements:
+`decisions/creatures-and-npcs/creature-movement-fixes.md` (HB-0278).
+
+### combat_config::creature_give_up_ignore_seconds = 30 - user, 2026-10-01 (`src/server/combat_config.h`, HB-0278)
+
+User: "Yes" to "Ignore that particular target for a while after giving up (30 s as a config value)", and then
+"Arriving home ends the ignore early; a creature that was already home serves the full 30 seconds". THE MOST SECONDS
+A CREATURE WILL NOT ACQUIRE AGAIN THE TARGET IT GAVE UP ON. A creature that gave up INSIDE its wander range serves
+all of it; one that gave up OUTSIDE it serves it only until it is back in its wander range, if that comes sooner
+(measured: home, and the target taken again, 1.2 s after the give-up when home is a step away). Without the value
+a creature that gives up inside its wander range took the same unreachable target back at the same decision
+(measured: 11 takes and 10 give-ups in 120 s). One target is remembered, the latest give-up; every other target is
+acquired as usual, and a blow from the ignored target is still answered. Measured with 30, inside the wander range:
+3 takes and 3 give-ups in 120 s, the longest wait 34.2 s, the creature wandering and settled in between.
+`worldserver.json` key `combat.creature_give_up_ignore_seconds` (a number, fractions allowed); zero or a negative
+value keeps the seeded 30 with a warning, since zero would take the target back at once. Read at boot. Behaviour:
+`decisions/creatures-and-npcs/creature-movement-fixes.md` (HB-0278).
+
+### world_runtime::unreachable_goal_node_budget = 2000 - measured, 2026-10-01 (`src/server/world_runtime.h`, HB-0266)
+
+THE NODES A CREATURE'S PATH SEARCH MAY EXPAND TOWARD A GOAL ITS MAP'S REGIONS SAY CANNOT BE REACHED. Such a search
+can only ever return a partial path - to the reachable tile nearest the goal - and under the full 20000-node budget
+it spent all of it finding that tile: on `icebound` 23 of 1322 bench searches did, each a chase toward a player
+standing in a cut-off pocket, costing 131-145 ms apiece in Debug. Replaying those 23 at smaller budgets, the partial
+path was IDENTICAL to the 20000-node one at 1000 nodes and above in 23 of 23, and differed in several at 500; 2000
+is twice the smallest budget that changed nothing. It is a constant and not a `worldserver.json` key: it trades
+search time against how good a hopeless chase's last step is, which is not a thing an operator tunes. Reachable
+goals keep the full budget and are untouched. Fourteen other maps probed the same way had no full-budget search.
+
 ### spell_tuning::summon_max_per_caster, original Magery/20 cap (`src/server/combat_config.h`)
 
 HOW MANY CONJURED CREATURES ONE CASTER MAY HOLD ALIVE AT ONCE. It is a bound on the world AND a

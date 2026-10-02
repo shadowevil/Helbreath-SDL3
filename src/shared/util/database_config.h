@@ -1,11 +1,13 @@
 #pragma once
 
 #include "shared/db/connection.h"
+#include "shared/db/schemas.h"
 #include "shared/util/claude_testing.h"
 #include "shared/util/version.h"
 
 #include <nlohmann/json.hpp>
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -25,6 +27,11 @@ namespace hb::shared::config
 	inline constexpr std::string_view database_password_key = "password";
 	inline constexpr std::string_view database_schemas_key = "schemas";
 	inline constexpr std::string_view database_ready_wait_key = "ready_wait_seconds";
+
+	// Every schema a server names, in the order the block lists them.
+	inline constexpr std::array database_schema_kinds = {hb::shared::db::schema_kind::world,
+	                                                     hb::shared::db::schema_kind::player,
+	                                                     hb::shared::db::schema_kind::gamedata};
 
 	// TEST and PROD take their credentials from these alone; the file may not carry any.
 	inline constexpr std::string_view database_user_variable = "HB_DB_USER";
