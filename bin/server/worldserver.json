@@ -50,10 +50,10 @@
         // The highest bare-hand roll; at least the minimum. Unit: HP. Range: 0 to 1000000. [live]
         "max": 5
       },
-      // How far a critical strike reaches (a basic attack reaches 1). Unit: tiles. Range: 1 to 6. [needs a restart: clients or live state hold a copy]
+      // How far a critical strike reaches (a basic attack reaches 1). Unit: tiles. Range: 1 to 6. [live]
       "crit_attack_range": 2
     },
-    // One melee swing, and the least time between two swings. Unit: ms. Range: 100 to 5000. [needs a restart: clients or live state hold a copy]
+    // One melee swing, and the least time between two swings. Unit: ms. Range: 100 to 5000. [live]
     "attack_swing_ms": 600,
     // Flat damage added to a dash attack. Unit: HP. Range: 0 to 1000000. [live]
     "dash_flat_bonus": 0,
@@ -69,13 +69,13 @@
     "creature_chase_give_up_seconds": 10.0,
     // How long a creature will not take back the target it gave up on. Unit: seconds. Range: above 0, up to 3600. [live]
     "creature_give_up_ignore_seconds": 30.0,
-    // Max HP = sum of (stat or level) x weight, floored, at least 1. Range: 0 to 1000. Terms: str vit dex int mag spi agi level. [needs a restart: clients or live state hold a copy]
+    // Max HP = sum of (stat or level) x weight, floored, at least 1. Range: 0 to 1000. Terms: str vit dex int mag spi agi level. [live]
     "max_hp": {"level":2.0,"spi":1.2,"str":1.8,"vit":3.0},
-    // Max MP, the same way. Range: 0 to 1000. Terms: str vit dex int mag spi agi level. [needs a restart: clients or live state hold a copy]
+    // Max MP, the same way. Range: 0 to 1000. Terms: str vit dex int mag spi agi level. [live]
     "max_mp": {"int":1.0,"level":2.0,"mag":3.0,"spi":1.0},
-    // Max SP, the same way. Range: 0 to 1000. Terms: str vit dex int mag spi agi level. [needs a restart: clients or live state hold a copy]
+    // Max SP, the same way. Range: 0 to 1000. Terms: str vit dex int mag spi agi level. [live]
     "max_sp": {"level":2.0,"spi":3.0,"str":0.5,"vit":1.0},
-    // A full hunger bar. Unit: points. Range: 1 to 1000000. [needs a restart: clients or live state hold a copy]
+    // A full hunger bar. Unit: points. Range: 1 to 1000000. [live]
     "hunger_max": 100,
     // Running spends SP, and SP spent and regen ticks drain hunger.
     "stamina": {
@@ -145,19 +145,17 @@
         "interval": {"spi":1.0}
       }
     },
-    // Stat ceilings; a character above one is refused at login.
+    // The per-stat ceiling; a character above it has its stats reset at login. What the seven can sum to follows from experience.max_level and points_per_level.
     "stat_caps": {
-      // The most one stat may hold. A reload never lowers it below what a character holds. Range: 20 to 100000. [needs a restart: clients or live state hold a copy]
-      "per_stat": 200,
-      // The most the seven stats may sum to; at least per_stat. Never lowered below what a character holds. Range: 80 to 100000. [needs a restart: clients or live state hold a copy]
-      "total": 560
+      // The most one stat may hold. A reload never lowers it below what a character holds. Range: 20 to 65535. [live]
+      "per_stat": 200
     },
-    // Melee damage bonus at the STR cap (1.0 = +100%). Range: 0 to 100. [needs a restart: clients or live state hold a copy]
+    // Melee damage bonus at the STR cap (1.0 = +100%). Range: 0 to 100. [live]
     "str_damage_bonus_max": 1.0,
     "defense": {
-      // Mitigation = defense / (defense + k), up to the cap; a larger k weakens defense. Range: 1 to 1000000. [needs a restart: clients or live state hold a copy]
+      // Mitigation = defense / (defense + k), up to the cap; a larger k weakens defense. Range: 1 to 1000000. [live]
       "k": 60,
-      // The most damage defense can remove (0.8 = 80%). Range: 0 to 1. [needs a restart: clients or live state hold a copy]
+      // The most damage defense can remove (0.8 = 80%). Range: 0 to 1. [live]
       "cap": 0.8
     },
     "pvp": {
@@ -211,15 +209,15 @@
   },
   // Levelling: the curve, the cap and what a kill pays.
   "experience": {
-    // The level cap. A reload never lowers it below what a character holds. Range: 1 to 10000. [needs a restart: clients or live state hold a copy]
+    // The level cap. A reload never lowers it below what a character holds. Range: 1 to 10000. [live]
     "max_level": 160,
-    // Stat points per level gained. RETROACTIVE: every character's unspent points are recomputed from it at their next login. Range: 0 to 100. [needs a restart: clients or live state hold a copy]
+    // Stat points per level gained. RETROACTIVE: every character's unspent points are recomputed from it at their next login, and a build spent past them is reset to 10s with every point given back. Range: 0 to 100. [live]
     "points_per_level": 3,
-    // Experience needed for level 1 -> 2; need(L) = base x L^exponent x curve_factor. Range: 1 to 1000000000. [needs a restart: clients or live state hold a copy]
+    // Experience needed for level 1 -> 2; need(L) = base x L^exponent x curve_factor. Range: 1 to 1000000000. [live]
     "base": 100.0,
-    // How steeply the need grows. Range: 0.1 to 8. [needs a restart: clients or live state hold a copy]
+    // How steeply the need grows. Range: 0.1 to 8. [live]
     "exponent": 0.78,
-    // Scales every level's need. Range: 0.01 to 1000. [needs a restart: clients or live state hold a copy]
+    // Scales every level's need. Range: 0.01 to 1000. [live]
     "curve_factor": 1.0,
     // Scales the experience every kill pays (2.0 = double). Range: 0 to 1000. [live]
     "gained_factor": 1.0,
@@ -241,11 +239,11 @@
   },
   // The day-night clock and the per-map weather.
   "sky": {
-    // One in-game day and night in real time. Unit: seconds. Range: above 0, up to 2592000. [needs a restart: clients or live state hold a copy]
+    // One in-game day and night in real time. Unit: seconds. Range: above 0, up to 2592000. [live]
     "day_cycle_seconds": 3600.0,
-    // The day's share of the cycle; normalized against night_percent. Range: 0 to 100. [needs a restart: clients or live state hold a copy]
+    // The day's share of the cycle; normalized against night_percent. Range: 0 to 100. [live]
     "day_percent": 50.0,
-    // The night's share of the cycle. Range: 0 to 100. [needs a restart: clients or live state hold a copy]
+    // The night's share of the cycle. Range: 0 to 100. [live]
     "night_percent": 50.0,
     // How often the weather takes a step toward its goal. Unit: seconds. Range: above 0, up to 3600. [live]
     "sim_tick_seconds": 5.0,
@@ -309,5 +307,14 @@
     "rate_period_seconds": 2.0,
     // Chat lines a player may send at once before the rate limit bites. Range: 1 to 1000. [live]
     "rate_burst": 3
+  },
+  // Shop prices the item rows do not carry; the client is sent the same numbers.
+  "shop": {
+    // A buy-back costs the sale value times this (1.15 = 15% more), rounded to 0.001. A change closes every open shop. Range: 1 to 10. [live]
+    "buyback_markup": 1.15,
+    // A full repair costs the sell value times this, in proportion to the wear; rounded to 0.001. A change closes every open shop. Range: 0 to 10. [live]
+    "repair_rate": 0.5,
+    // The most one Buy may ask for. A change closes every open shop. Range: 1 to 999. [live]
+    "max_buy_quantity": 99
   }
 }

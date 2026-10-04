@@ -55,7 +55,6 @@ namespace hb::client::settings_catalog
 		shadows,
 		tree_sway,
 		invisibility_ripple,
-		ornate_damage_numbers,
 
 		// --- game ---
 		show_stat_values,

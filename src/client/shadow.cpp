@@ -74,6 +74,27 @@ namespace hb::client
 		return true;
 	}
 
+	std::uint8_t shadow_caster::alpha_at(std::size_t sheet, std::size_t frame, int frame_x, int frame_y) const
+	{
+		if (sheet >= m_sheets.size() || frame >= m_sheets[sheet].frames.size())
+		{
+			return 0;
+		}
+		const alpha_sheet& source = m_sheets[sheet];
+		const hb::shared::sprite_sheet::sprite_frame& cell = source.frames[frame];
+		if (frame_x < 0 || frame_y < 0 || frame_x >= cell.width || frame_y >= cell.height)
+		{
+			return 0;
+		}
+		const int sheet_x = cell.x + frame_x;
+		const int sheet_y = cell.y + frame_y;
+		if (sheet_x >= source.width || sheet_y >= source.height)
+		{
+			return 0; // a frame record reaching past its own sheet
+		}
+		return source.alpha[static_cast<std::size_t>(sheet_y) * source.width + sheet_x];
+	}
+
 	shadow_caster::baked_shadow* shadow_caster::build(renderer& target, std::size_t sheet_index,
 	                                                  std::size_t frame_index)
 	{
@@ -191,7 +212,31 @@ namespace hb::client
 			}
 		}
 
-		// pass 2: the contact-hardening blur (0 at and below the contact, `blur` at the tip), baked to black RGBA
+		// pass 2: the contact-hardening blur (0 at and below the contact, `blur` at the tip), baked to black RGBA.
+		// Each box mean is read off a summed-area table: the same clipped sum and count as walking the box, at four
+		// reads a pixel instead of (2r+1)^2, so a first-sight bake no longer stalls the frame (HB-0349).
+		const std::size_t table_w = static_cast<std::size_t>(img_w) + 1; // a zero row and column lead the table
+		std::vector<std::int64_t> table(table_w * (static_cast<std::size_t>(img_h) + 1), 0);
+		for (int r = 0; r < img_h; ++r)
+		{
+			std::int64_t row_sum = 0;
+			const std::size_t above = static_cast<std::size_t>(r) * table_w;
+			const std::size_t here = above + table_w;
+			for (int c = 0; c < img_w; ++c)
+			{
+				row_sum += coverage[static_cast<std::size_t>(r) * img_w + c];
+				table[here + static_cast<std::size_t>(c) + 1] = table[above + static_cast<std::size_t>(c) + 1] + row_sum;
+			}
+		}
+		// the coverage summed over rows [top, bottom] and columns [left, right], both inclusive
+		const auto box_sum = [&table, table_w](int top, int left, int bottom, int right)
+		{
+			const std::size_t upper = static_cast<std::size_t>(top) * table_w;
+			const std::size_t lower = (static_cast<std::size_t>(bottom) + 1) * table_w;
+			const std::size_t first = static_cast<std::size_t>(left);
+			const std::size_t past = static_cast<std::size_t>(right) + 1;
+			return table[lower + past] - table[upper + past] - table[lower + first] + table[upper + first];
+		};
 		std::vector<std::uint8_t> rgba(
 			static_cast<std::size_t>(img_w) * static_cast<std::size_t>(img_h) * rgba_bytes_per_pixel, 0);
 		const int contact_oy = frame.pivot_y + contact_row;               // the ground line, in anchor space
@@ -205,32 +250,17 @@ namespace hb::client
 				const double from_base = static_cast<double>(contact_oy - oy) / span; // 0 at contact, 1 at tip
 				radius = static_cast<int>(std::lround(static_cast<double>(blur) * std::clamp(from_base, 0.0, 1.0)));
 			}
+			const int top = std::max(r - radius, 0);
+			const int bottom = std::min(r + radius, img_h - 1);
 			for (int c = 0; c < img_w; ++c)
 			{
 				int cov = coverage[static_cast<std::size_t>(r) * img_w + c];
 				if (radius > 0)
 				{
-					int sum = 0;
-					int count = 0;
-					for (int dy = -radius; dy <= radius; ++dy)
-					{
-						const int rr = r + dy;
-						if (rr < 0 || rr >= img_h)
-						{
-							continue;
-						}
-						for (int dx = -radius; dx <= radius; ++dx)
-						{
-							const int cc = c + dx;
-							if (cc < 0 || cc >= img_w)
-							{
-								continue;
-							}
-							sum += coverage[static_cast<std::size_t>(rr) * img_w + cc];
-							++count;
-						}
-					}
-					cov = count > 0 ? sum / count : cov;
+					const int left = std::max(c - radius, 0);
+					const int right = std::min(c + radius, img_w - 1);
+					const std::int64_t count = static_cast<std::int64_t>(bottom - top + 1) * (right - left + 1);
+					cov = static_cast<int>(box_sum(top, left, bottom, right) / count);
 				}
 				// pure black; the coverage becomes alpha scaled by the shadow darkness
 				rgba[(static_cast<std::size_t>(r) * img_w + c) * rgba_bytes_per_pixel + rgba_alpha_offset] =

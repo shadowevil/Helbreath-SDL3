@@ -1,6 +1,8 @@
 #include "sprite_collection.h"
 
 #include "asset_archives.h"
+#include "sharp_resampler.h"
+#include "ui_frame_sizes.h"
 
 #include "shared/util/log.h"
 
@@ -48,6 +50,20 @@ namespace hb::client
 	                                   std::string_view prefix, std::size_t first_slot, bool smooth,
 	                                   float render_density)
 	{
+		return load_slots(target, archives, prefix, first_slot, smooth, render_density, nullptr, nullptr);
+	}
+
+	bool sprite_collection::load_sharp_group(renderer& target, const asset_archives& archives, std::string_view prefix,
+	                                         std::size_t first_slot, float render_density, sharp_resampler& resampler,
+	                                         const ui_frame_sizes* sizes)
+	{
+		return load_slots(target, archives, prefix, first_slot, false, render_density, &resampler, sizes);
+	}
+
+	bool sprite_collection::load_slots(renderer& target, const asset_archives& archives, std::string_view prefix,
+	                                   std::size_t first_slot, bool smooth, float render_density,
+	                                   sharp_resampler* resampler, const ui_frame_sizes* sizes)
+	{
 		std::vector<loaded_sprite> sprites = archives.load_group(prefix);
 		if (sprites.empty())
 		{
@@ -55,6 +71,7 @@ namespace hb::client
 			return false;
 		}
 		std::size_t loaded = 0;
+		std::size_t retained_bytes = 0;
 		for (std::size_t i = 0; i < sprites.size(); ++i)
 		{
 			loaded_sprite& source = sprites[i];
@@ -76,11 +93,27 @@ namespace hb::client
 					frame.design_height = static_cast<std::uint16_t>(std::lround(frame.height / render_density));
 				}
 			}
-			set(first_slot + i, std::make_unique<sprite>(std::format("{}[{}]", prefix, i),
-			                                             std::move(sheet), std::move(source.frames)));
+			// ...unless the art declares its own (mixed-density sheets, data/ui_frame_sizes.json)
+			if (sizes != nullptr)
+			{
+				sizes->apply(prefix, i, source.frames);
+			}
+			auto made = std::make_unique<sprite>(std::format("{}[{}]", prefix, i), std::move(sheet),
+			                                     std::move(source.frames));
+			if (resampler != nullptr)
+			{
+				retained_bytes += source.rgba.size();
+				made->enable_sharp(std::move(source.rgba), source.width, source.height, *resampler);
+			}
+			set(first_slot + i, std::move(made));
 			++loaded;
 		}
 		log::info("sprite collection '{}': loaded {} sprite(s) from '{}'", m_name, loaded, prefix);
+		if (resampler != nullptr)
+		{
+			log::info("sprite collection '{}': {:.2f} MB of atlas pixels kept on the CPU for sharp resampling", m_name,
+			          static_cast<double>(retained_bytes) / bytes_per_megabyte);
+		}
 		return true;
 	}
 

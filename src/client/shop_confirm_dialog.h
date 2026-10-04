@@ -45,6 +45,9 @@ namespace hb::client
 #endif
 
 	private:
+		// one answer, by button or Escape (= No): the callback, then close
+		void answer(bool confirmed, screen_context& ctx);
+
 		// Whether the subject is an item with art (the item box draws) or an item-less subject (a spell).
 		[[nodiscard]] bool has_item_box() const;
 
@@ -73,6 +76,7 @@ namespace hb::client
 		rect m_no_rect{};
 		bool m_yes_hover = false;
 		bool m_no_hover = false;
+		bool m_checkbox_hover = false; // the cursor is on the skip row: the box brightens
 		bool m_skip = false; // the "skip this dialog" checkbox (applied only on a confirmed Yes)
 	};
 

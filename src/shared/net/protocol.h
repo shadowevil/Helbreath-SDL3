@@ -1,6 +1,7 @@
 #pragma once
 
 #include "shared/game/appearance.h"
+#include "shared/game/object_footprint.h"
 #include "shared/game/spell_magnitude.h"
 #include "shared/net/message.h"
 
@@ -145,6 +146,15 @@ namespace hb::shared::net
 		spell_shop_open_request = 0x00F5, // client: I picked a Spell Shop offering on this NPC - open its list
 		spell_shop_open = 0x00F6,         // server: the spell shop is open - its spells and their prices
 		spell_learn_request = 0x00F7,     // client: learn this spell from the open spell shop
+		// the world's rules the client mirrors (HB-0311): after world_enter_response, and after a config reload
+		// that changes any of them. Id MEASURED free on 2026-10-03.
+		world_rules = 0x00F8,
+		// click-to-use game objects (HB-0326): id-only messages; which types are clickable rides the
+		// gameobject_interactions cache. Ids MEASURED free on 2026-10-03.
+		object_interact_request = 0x00F9,     // client: I clicked this streamed object (server validates range + rules)
+		object_dialog_open = 0x00FA,          // server: that object's window is open - show this dialog kind
+		object_dialog_close_request = 0x00FB, // client: I closed the object's window (Close button / Escape)
+		object_dialog_end = 0x00FC,           // server: the object's window is over (closed, out of range, gone, ...)
 		// internal login <-> world channel: the WHOLE 0x0100 block is inter-server, and both servers refuse it on
 		// a client-facing socket (is_interserver_message below).
 		preload_request = 0x0100,
@@ -182,7 +192,7 @@ namespace hb::shared::net
 	inline constexpr std::size_t character_slot_count = 4;
 	inline constexpr std::size_t character_stat_count = 7; // str, vit, dex, int, mag, spi, agi
 	// creation: every stat starts at the base floor plus a fixed pool of creation points, validated alike by
-	// client and login; the per-level limits are server config streamed at world-enter.
+	// client and login; the per-level limits are server config streamed by world_rules.
 	inline constexpr int character_stat_base = 10;         // floor + starting value of every stat
 	inline constexpr int character_creation_points = 10;   // points distributed across stats at creation
 	inline constexpr int character_stat_creation_sum =     // total of all stats a valid new character has
@@ -573,11 +583,6 @@ namespace hb::shared::net
 		// points earned but not yet spent (level-ups grant them; a fresh character has 0). The Level-Up
 		// allocate dialog spends from this pool and submits a batch; the server re-sends the reconciled total.
 		std::uint16_t unspent_stat_points = 0;
-		// allocation limits, streamed from server config so tuning needs no client rebuild
-		std::uint16_t stat_base = 10;
-		std::uint16_t stat_cap = 200;
-		std::uint16_t stat_points_per_level = 3;
-		std::uint16_t stat_max_level = 160;
 		// the spawned character's vital pools (current + max) and hunger. current == max on entry (no combat
 		// yet); the client draws these as the bottom-left bars and updates them as combat/regen messages arrive.
 		std::int32_t hp = 0;
@@ -588,19 +593,7 @@ namespace hb::shared::net
 		std::int32_t max_sp = 0;
 		std::int32_t hunger = 0;
 		std::int32_t max_hunger = 0;
-		// the authoritative melee swing duration; the client times its swing animation and attack pace to it
-		std::int32_t attack_swing_ms = 600;
-		// the CRITICAL strike's reach in tiles (Chebyshev). Bare-hand basic attacks are always 1 tile; the
-		// critical is the only attack that reaches farther (overrides the melee range). The client mirrors this.
-		std::int32_t crit_attack_range = 2;
-		// bare-hand melee range, plus the STR bonus at max STR in per-mille (1000 = +100%), so the Character
-		// sheet mirrors roll * (1 + str_frac) without hardcoding the curve
-		std::uint16_t hand_damage_min = 1;
-		std::uint16_t hand_damage_max = 5;
-		std::uint16_t str_damage_bonus_per_mille = 1000;
-		// defense mitigation: reduction = min(defense_cap, defense / (defense + defense_k)); the cap is a whole percent
-		std::uint16_t defense_k = 60;
-		std::uint16_t defense_cap_pct = 80;
+		// the rules (swing, reach, caps, sheet maths) follow in world_rules, right after this response
 		// the player's own identity (team + PvP state). The client uses these to compute the relationship to
 		// other entities (cursor/nameplate). Default traveler/civilian/innocent until factions are assignable.
 		std::uint8_t faction = 0;       // hb::shared::game::faction (0 = traveler)
@@ -611,6 +604,32 @@ namespace hb::shared::net
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<world_enter_response> deserialize(const message& received);
+	};
+
+	// Server -> client: the world's rules the client mirrors (HB-0311), always a full snapshot. Sent right after a
+	// successful world_enter_response and again after every config reload that changes one of them. Fractions
+	// travel as per-mille (1000 = 1.0); the server prices shops with the same per-mille values it sends.
+	// stat_total_max is not a setting: min(7 x 10 + 10 + points_per_level x (max_level - 1), 7 x stat_cap_per).
+	struct world_rules
+	{
+		static constexpr message_id id = message_id::world_rules;
+
+		std::int32_t stat_cap_per = 0;                  // the most one stat may hold
+		std::int32_t stat_total_max = 0;                // the most the seven stats can sum to (derived, see below)
+		std::int32_t attack_swing_ms = 0;               // one melee swing, and the least time between two
+		std::int32_t crit_attack_range = 0;             // a critical's reach in tiles (Chebyshev); a basic hit reaches 1
+		std::int32_t hand_damage_min = 0;               // the bare-hand roll, HP
+		std::int32_t hand_damage_max = 0;
+		std::int32_t str_damage_bonus_per_mille = 0;    // melee bonus at the STR cap, 1000 = +100%
+		std::int32_t defense_k = 0;                     // mitigation = min(cap, defense / (defense + k))
+		std::int32_t defense_cap_per_mille = 0;         // the most defense removes, 800 = 80%
+		std::int32_t shop_buyback_markup_per_mille = 0; // a buy-back costs the sale value times this, 1150 = x1.15
+		std::int32_t shop_repair_rate_per_mille = 0;    // a full repair costs the sell price times this, 500 = 0.5
+		std::int32_t shop_max_buy_quantity = 0;         // the most one Buy may ask for
+
+		[[nodiscard]] bool operator==(const world_rules&) const = default;
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<world_rules> deserialize(const message& received);
 	};
 
 	//============================================================================
@@ -1151,6 +1170,8 @@ namespace hb::shared::net
 		npc_dialogue = 4,      // structure: NPC offerings + greetings + talk tree - world-enter phase
 		spells = 5,            // structure: spell definitions (display + gates + tooltip numbers) - world-enter
 		status_effects = 6,    // structure: the status catalog (aura art + the numbers a status moves) - world-enter
+		object_footprints = 7, // structure: the tiles each object type blocks (HB-0321) - world-enter
+		gameobject_interactions = 8, // structure: the click-to-use object types (range + action) - world-enter
 		loc_archetype = 10,    // strings: 'archetype.*' names - char-select phase
 		loc_item = 11,         // strings: 'item.*' names + descriptions - world-enter phase
 		loc_effect = 12,       // strings: 'effect.*' description templates - world-enter phase
@@ -1267,6 +1288,26 @@ namespace hb::shared::net
 		                                 //     and no name is drawn over any of them
 	};
 
+	// One click-to-use object TYPE as the gameobject_interactions cache carries it (HB-0326): what the client needs for
+	// the hover cursor and the walk-in. Requirements and cooldowns stay server-only. Sorted by gameobject_id.
+	struct gameobject_interaction_cache_row
+	{
+		std::uint32_t gameobject_id = 0; // hb_world gameobjects(id) - what object_appeared.gameobject_id carries
+		std::uint8_t use_range = 0;      // Chebyshev tiles to the object's anchor (1..gameobject_use_range_max)
+		std::uint8_t action = 0;         // hb::shared::game::gameobject_action
+		// the action's own kind, from which the client derives the hover cursor: for `dialog` the
+		// gameobject_dialog_kind (mailbox = 1); 0 = the action has no kind
+		std::uint8_t action_kind = 0;
+	};
+
+	// One object TYPE's footprint as the object_footprints cache carries it (HB-0321): the tiles a placement of it
+	// blocks, as offsets from the placement tile, sorted by (dy, dx). Only types with a tile are listed, sorted by id.
+	struct object_footprint_cache_row
+	{
+		std::uint32_t gameobject_id = 0; // hb_world gameobjects(id) - what object_appeared.gameobject_id carries
+		std::vector<hb::shared::game::footprint_offset> tiles;
+	};
+
 	// The NPC dialogue STRUCTURE as its cache carries it (.claude/design/decisions/npc-dialogue.md); internal names
 	// build the 'dialogue.<name>.body/.label' keys, and the text rides loc_dialogue.
 	struct npc_offering_row // one top-level button of an NPC's interaction menu
@@ -1337,6 +1378,15 @@ namespace hb::shared::net
 	[[nodiscard]] std::vector<std::uint8_t> serialize_status_effects_blob(
 		const std::vector<status_effect_cache_row>& rows);
 	[[nodiscard]] std::vector<status_effect_cache_row> parse_status_effects_blob(std::span<const std::uint8_t> bytes);
+	[[nodiscard]] std::vector<std::uint8_t> serialize_gameobject_interactions_blob(
+		const std::vector<gameobject_interaction_cache_row>& rows);
+	[[nodiscard]] std::vector<gameobject_interaction_cache_row> parse_gameobject_interactions_blob(
+		std::span<const std::uint8_t> bytes);
+	// u16 type_count, then per type: u32 gameobject_id, u16 tile_count, tile_count x (i8 dx, i8 dy).
+	[[nodiscard]] std::vector<std::uint8_t> serialize_object_footprints_blob(
+		const std::vector<object_footprint_cache_row>& rows);
+	[[nodiscard]] std::vector<object_footprint_cache_row> parse_object_footprints_blob(
+		std::span<const std::uint8_t> bytes);
 
 	// Client -> server: the hashes held for a set of resources, plus the locale; sent once per loading phase
 	struct cache_sync_request
@@ -1415,7 +1465,7 @@ namespace hb::shared::net
 		                                      // keys the creatures cache, which disambiguates shared art
 		std::uint16_t attack_delay_ms = 0;    // creatures: the swing speed (its attack ATime); the client times
 		                                      // its attack ANIMATION to this so a slow creature swings slowly. 0
-		                                      // for players (their swing speed rides world_enter_response).
+		                                      // for players (their swing speed rides world_rules).
 		std::string name; // players: the character name (<= character_name_size); empty for creatures
 		// identity for the client's relationship() (cursor frame + nameplate color). faction applies to every
 		// entity; engagement/criminal are meaningful only for player entities; invulnerable marks a keeper.
@@ -1719,6 +1769,10 @@ namespace hb::shared::net
 		                        // every gate; the client's arm state decides disarm (armed) or re-arm (released)
 		level_too_low = 22,  // the cast-time stat backstop, split three ways (2026-09-09); additive, so 18 only
 		spirit_too_low = 23, // narrows. Only the first unmet one is sent, in the order INT -> level -> SPI.
+		// object use refusals (HB-0326); an object's range, cooldown and level refusals reuse too_far, on_cooldown
+		// and level_too_low. Only the first unmet check is sent: range -> level -> faction -> item -> cooldown.
+		wrong_faction = 24,  // the object serves another faction
+		item_required = 25,  // the object needs an item the player does not carry
 	};
 
 	// Server -> client: a brief reason an action was rejected (drop onto a full tile, pickup with a full bag,
@@ -1831,7 +1885,8 @@ namespace hb::shared::net
 	};
 
 	// A static map object inside the interest area. Objects never move; display_id indexes objects.pak
-	// (object_sheet_cell_of) and object_id keys the client's object map.
+	// (object_sheet_cell_of) and object_id keys the client's object map. gameobject_id is the placement's catalog
+	// type (hb_world gameobjects.id; several types may share one display_id), appended last (HB-0326).
 	struct object_appeared
 	{
 		static constexpr message_id id = message_id::object_appeared;
@@ -1840,6 +1895,7 @@ namespace hb::shared::net
 		std::uint16_t display_id = 0;
 		std::int16_t x = 0;
 		std::int16_t y = 0;
+		std::uint32_t gameobject_id = 0; // the gameobject_interactions cache is keyed by it
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<object_appeared> deserialize(const message& received);
@@ -1854,6 +1910,69 @@ namespace hb::shared::net
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<object_vanished> deserialize(const message& received);
+	};
+
+	//============================================================================
+	// click-to-use game objects (HB-0326)
+	//============================================================================
+	// Range is Chebyshev tiles from the player's tile to the object's anchor; the server alone closes a window on
+	// range, so client and server never disagree at the boundary.
+
+	// Client -> server: use this streamed object (sent once the player is within the type's use_range; the server
+	// re-validates everything). A refusal comes back as action_notice; a stale or forged id is dropped silently.
+	struct object_interact_request
+	{
+		static constexpr message_id id = message_id::object_interact_request;
+
+		std::uint32_t object_id = 0; // object_appeared.object_id (the server instance id)
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<object_interact_request> deserialize(const message& received);
+	};
+
+	// Server -> client: the object's window is open. One object window at a time; opening it ends an NPC conversation.
+	struct object_dialog_open
+	{
+		static constexpr message_id id = message_id::object_dialog_open;
+
+		std::uint32_t object_id = 0;
+		std::uint8_t dialog_kind = 0; // hb::shared::game::gameobject_dialog_kind
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<object_dialog_open> deserialize(const message& received);
+	};
+
+	// Client -> server: the player closed the object's window (Close or Escape). Answered with object_dialog_end.
+	struct object_dialog_close_request
+	{
+		static constexpr message_id id = message_id::object_dialog_close_request;
+
+		std::uint32_t object_id = 0;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<object_dialog_close_request> deserialize(const message& received);
+	};
+
+	// Why an object window ended. Wire enum: stable values, never renumbered.
+	enum class object_dialog_end_reason : std::uint8_t
+	{
+		closed = 1,       // the player closed it (the answer to object_dialog_close_request)
+		out_of_range = 2, // a step took the player beyond the type's use_range
+		object_gone = 3,  // the object is no longer there
+		superseded = 4,   // another interaction opened (an NPC conversation, another object)
+		player_state = 5, // the player died or warped
+	};
+
+	// Server -> client: the object's window is over. The client ignores one for an object it has no window open on.
+	struct object_dialog_end
+	{
+		static constexpr message_id id = message_id::object_dialog_end;
+
+		std::uint32_t object_id = 0;
+		std::uint8_t reason = 0; // object_dialog_end_reason
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<object_dialog_end> deserialize(const message& received);
 	};
 
 	// The server warped the player to another map: load it, reset world state and snap to (x, y). Coords are

@@ -1,0 +1,22 @@
+{
+  "id": "HB-0337",
+  "summary": "HB-0321: thin props (lamp posts, fence rails) became walk-through - strip opens tiles the footprint does not re-block",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "test",
+  "created": "2026-10-04T03:13:19Z",
+  "updated": "2026-10-04T03:39:57Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/tools/map_footprint_strip/map_footprint_strip.py"
+    ],
+    "tickets": [
+      "HB-0321"
+    ]
+  },
+  "body": "Found by the test agent verifying HB-0321 (live footprints + map cleanup), 2026-10-03.\n\nThin solid props lost their blocking: the map strip cleared the map `blocked` bit on the prop's anchor tile (art covers it, blocked at every placement), but the type's drafted footprint is EMPTY (the art covers under the 25% rule), so nothing re-blocks the tile at runtime. The player walks straight through the lamp post / fence rail.\n\nEvidence (live, build 0.3.1-alpha:DEV.20516):\n- default (134,34), lamp post, catalog 238 (display 583): old map (backup set 20261003-213349-hb0321-maps-before-strip) blocked=1, current map blocked=0, no footprint rows. hb_probe tile_blocking: map_blocked false, object_blocked false, passable true. click_tile (134,34): move_confirm (seq 4786), player standing on the lamp tile; capture build/screenshots/hb0321_default_lamp_walk_through.jpg shows the character in front of the lamp pole.\n- arefarm (89,23), fence rail, catalog 155 (display 431): walked onto it (move_confirm seq 8365); captures hb0321_arefarm_a.jpg / hb0321_arefarm_b.jpg.\n- Count over 9 maps (default, icebound, godh, aresden, inferniaa, arefarm, elvine, elvfarm, middleland): 175 anchor tiles of types WITHOUT footprint rows were blocked in the old map and are open now. Top types: 71 (display 244) 50, 61 (display 96) 36, 155 (display 431) 14, 208 (display 495) 13, 63 (display 143) 8, 238 (display 583) 8, 485 (display 865) 6.\n\nWhy (read from the contract, not from code): strip rule = ANY art pixel with alpha >= 128 on a tile blocked at every placement; footprint draft rule = art covers >= 25% of the tile AND blocked at every placement. A thin pole or rail passes the first and fails the second, so the strip opens tiles the footprint never closes.\n\nNeeds a ruling (user): are lamp posts / fence rails meant to be walk-through now? If not, either give those types an anchor footprint, or make the strip skip tiles that the footprint draft did not keep (strip rule = footprint rule).\nOwner: sql (authored footprints / generator) or project (strip tool src/tools/map_footprint_strip).\n\n## Ruling + fix (user, 2026-10-03: \"Yes\" / \"Apply it\")\n\nRule added: every non-decal object also blocks its anchor tile (0,0) wherever the PRE-STRIP maps blocked it at every placement (no teleport/spawn involved). Applied through the footprint editor API: 86 prop types gained (0,0), covering 534 placements, including 238 (lamp), 155 (fence), 71, 61, 208, 63; a re-run adds nothing. JSON backup `20261003-221608-hb0337-before-anchor-rule`. Maps are NOT rewritten again: the anchors come back as `object_blocked` at runtime. Next: world data 0011 (sql), deploy, restart, a spot check of lamp default (134,34) and fence arefarm (89,23).\n\n## Live (2026-10-03 22:19)\n\nWorld data 0011 (4,688 rows, +86 anchors; sql proven: migrate + boot verify PASS) deployed and applied on a dev restart (snapshot `20261003-221909-hb0337-before-0011`). worldserver: default 67 -> 74 blocking objects, arefarm 169 -> 188; 0 ERROR. DB check: lamp 238 at default (134,34) and fence 155 at arefarm (89,23) both block their anchor now. Clients pick up the new cache 7 at world entry. In-game walk check pending (user or tester).\n\n## Retest (2026-10-03 ~22:45, pool07): verified\n\n- Lamp default (134,34): `object_blocked` true, map bit false, not passable; the player stops one tile short and click-to-move side-steps it (crop hb0337_lamp_h_on_spawn.jpg).\n- More lamps: (116,44) and (121,48) block and path around; (140,38) probes blocked.\n- Fence arefarm (89,23): blocked, the player stops beside it.\n- Regression: arefarm (99,32), opened by the strip and not re-blocked, is walkable (move confirmed). The mailbox opens from 3 tiles.\n- 0 ERROR in either server log.\n\nOpen questions for the user:\n- The mailboxes block nothing: they were placed new and the old maps never blocked their tiles.\n- The hover brightening reads modest on the dark default scene.\n"
+}

@@ -1,14 +1,14 @@
 {
   "id": "HB-0283",
   "summary": "Creature regen: user ruling on the clock-restart rule and the regen_percent reading",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
   "tags": [],
   "author": "server",
   "created": "2026-10-02T04:07:30Z",
-  "updated": "2026-10-02T04:07:30Z",
+  "updated": "2026-10-03T21:48:16Z",
   "links": {
     "commits": [],
     "files": [
@@ -18,5 +18,5 @@
       "HB-0262"
     ]
   },
-  "body": "Creature regeneration was built for testing on 2026-10-01 (HB-0262 batch 1) with two choices the user has not ruled on. Each is one function in src/server/world_runtime.cpp, flipped in one line.\n\n1. regen_clock_restarts(harmed, holds_target): built as 'damage taken OR holding a target restarts the regen_time wait'. Alternative: damage only.\n2. regen_share_of_max_hp(regen_percent): built as a FRACTION of max hp per tick (0.01 = 1%). Alternative: a whole percent (0.01 = 0.01%).\n\nAlso built and open to the same ruling: a woken wounded creature waits its regen_time before its first tick; a wounded creature with regen authored stays awake until full.\n\nMeasured (world self-test, 1 hp to full): slime 7.0-21.0 s (4-18 hp), demon 161.0-173.0 s (3060 / 680 hp; 60 s wait).\nMaster switch: worldserver.json creatures.regen_enabled (live). Spec: .claude/design/decisions/server-tuning.md, 'creature regeneration'.\n\nNeeded: the user's ruling, then either close or flip the function(s) and update the self-test and the doc.\n"
+  "body": "Creature regeneration was built for testing on 2026-10-01 (HB-0262 batch 1) with two choices the user has not ruled on. Each is one function in src/server/world_runtime.cpp, flipped in one line.\n\n1. regen_clock_restarts(harmed, holds_target): built as 'damage taken OR holding a target restarts the regen_time wait'. Alternative: damage only.\n2. regen_share_of_max_hp(regen_percent): built as a FRACTION of max hp per tick (0.01 = 1%). Alternative: a whole percent (0.01 = 0.01%).\n\nAlso built and open to the same ruling: a woken wounded creature waits its regen_time before its first tick; a wounded creature with regen authored stays awake until full.\n\nMeasured (world self-test, 1 hp to full): slime 7.0-21.0 s (4-18 hp), demon 161.0-173.0 s (3060 / 680 hp; 60 s wait).\nMaster switch: worldserver.json creatures.regen_enabled (live). Spec: .claude/design/decisions/server-tuning.md, 'creature regeneration'.\n\nNeeded: the user's ruling, then either close or flip the function(s) and update the self-test and the doc.\n\n## User rulings 2026-10-03 (both as built, no behaviour change)\n1. \"A creature should regen only when not in combat. When it combat they should not regen.\" -> damage OR a held target restarts the wait (kept).\n2. \"Ideally a fraction, so that we can fine tune.\" -> regen_percent is a fraction of max HP per tick (kept).\nDoc updated: .claude/design/decisions/server-tuning.md. Remaining: server agent drops the \"not ruled\" wording from the code comments.\n\n## Done 2026-10-03\nComments in world_runtime.h/.cpp and world_runtime_self_test.cpp now state the rulings; no behaviour change. Server Debug exit 0 (DEV.9713+60997), world_self_test_verify PASS incl. \"creature regen: damage taken or a held target restarts the wait\". Dev pair restarted on it 16:48.\n"
 }

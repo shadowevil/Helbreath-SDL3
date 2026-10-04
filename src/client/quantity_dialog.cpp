@@ -108,12 +108,12 @@ namespace hb::client
 		ctx.dialog_font_label.draw_text_centered(target, range, area.x, area.width,
 		                                         m_field_rect.y + field_h + gap_field_hint, ui_colors::panel_hint);
 
-		// the confirm / Cancel buttons
+		// the confirm / Cancel buttons: confirm is the action asked for (bold)
 		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		draw_kit_button(target, buttons, ctx.dialog_font_label, m_confirm_rect, m_confirm_label,
-		                ui_widgets::kit_btn_l_normal, m_confirm_hover, false);
-		draw_kit_button(target, buttons, ctx.dialog_font_label, m_cancel_rect, lang::get("world.drop_confirm_no"),
-		                ui_widgets::kit_btn_l_normal, m_cancel_hover, false);
+		draw_kit_button(target, buttons, ctx.dialog_button_faces(), m_confirm_rect, m_confirm_label,
+		                ui_widgets::kit_btn_l_normal, m_confirm_hover, false, kit_button_role::primary);
+		draw_kit_button(target, buttons, ctx.dialog_button_faces(), m_cancel_rect, lang::get("world.drop_confirm_no"),
+		                ui_widgets::kit_btn_l_normal, m_cancel_hover, false, kit_button_role::secondary);
 	}
 
 	int quantity_dialog::current_value() const
@@ -186,6 +186,11 @@ namespace hb::client
 		if (incoming.key == key_code::enter)
 		{
 			finish(true, current_value());
+			return true;
+		}
+		if (incoming.key == key_code::escape)
+		{
+			finish(false, 0); // Escape is Cancel
 			return true;
 		}
 		return m_boxes.handle_event(incoming); // backspace / arrows / etc.

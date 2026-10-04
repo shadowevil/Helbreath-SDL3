@@ -1,0 +1,20 @@
+{
+  "id": "HB-0345",
+  "summary": "footprint_editor: load_world(\"seed\") crashes with ValueError 'id' is not in list",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-04T20:44:03Z",
+  "updated": "2026-10-04T20:44:03Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/tools/footprint_editor/footprint_data.py:1"
+    ],
+    "tickets": []
+  },
+  "body": "Found by the HB-0340/0341 client agent (2026-10-04). `footprint_data.py load_world(\"seed\")` raises `ValueError: 'id' is not in list`, because the seed's gameobjects columns changed. MySQL mode works. Fix the column lookup to match the current seed, or retire seed mode if MySQL is the only reader left (retire-unused rule).\n"
+}

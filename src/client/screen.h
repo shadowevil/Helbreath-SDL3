@@ -1,6 +1,7 @@
 #pragma once
 
 #include "client_session.h"
+#include "content_box.h" // kit_button_faces
 #include "events.h"
 #include "font.h"
 #include "renderer.h"
@@ -33,12 +34,17 @@ namespace hb::client
 	class effect_player;
 	class shadow_caster;
 	class sound_manager;
+	class sharp_resampler;
 	struct game_settings;
 	struct sound_settings;
 	struct world_assets;
 
 	// Standard screen fade (user rule, .claude/design/decisions.md): 0.10 out + 0.10 in, tuned down from 0.25.
 	inline constexpr double standard_screen_fade_seconds = 0.10;
+
+	// A waiting popup (busy, "waiting for", entering the world) shows no button until this has passed, then a Cancel
+	// back to the screen the wait started from (user rule 2026-10-03, ui-kit.md sect. 14: "5 seconds is fine").
+	inline constexpr double waiting_popup_cancel_delay_seconds = 5.0;
 
 	// The fixed simulation tick; rendering interpolates between ticks (interpolation_alpha * step seconds).
 	// A placeholder cadence until the timing analysis pins the original's rate.
@@ -76,7 +82,13 @@ namespace hb::client
 		font& font_regular;
 		font& font_bold;
 		font& font_title;  // avqest: panel and dialog titles, NPC names
-		font& font_damage; // black_chancery: the floating combat numbers
+		font& font_combat;        // niramit_bold: floating combat text and the cast shout, at the big tier
+		font& font_overlay_small; // gulim: the small combat tier
+		// The general UI role (wine tahoma), screen density: the front-end screens draw these (font_overhaul 3a).
+		font& font_general;
+		font& font_general_bold;
+		font& font_general_label; // the small face for kit button labels
+		font& font_general_label_bold; // its bold twin: a popup's primary action label
 		font& font_label;  // the small (11px) face for kit button labels
 		font& font_icon;   // Material Icons, drawn by codepoint (ui_icons.h)
 		// the colour emoji face, pinned because the chat surfaces draw it every frame (emoji_store.h)
@@ -110,6 +122,7 @@ namespace hb::client
 		font& dialog_font_regular;
 		font& dialog_font_bold;
 		font& dialog_font_label;
+		font& dialog_font_label_bold; // the kit button label's bold twin: a popup's primary action label
 		font& dialog_font_icon;
 		font& dialog_font_title;
 		std::function<void()> apply_ui_scale; // re-targets the dialog fonts; may be empty
@@ -126,6 +139,10 @@ namespace hb::client
 		// session-lived world state the in-world screen reuses across entries (world_assets.h)
 		world_assets& world;
 
+		// draws UI art pre-resampled to its exact pixel size (sharp_resampler.h); a UI sheet a screen loads itself
+		// passes it to sprite_collection::load_sharp_group
+		sharp_resampler& resampler;
+
 		// Per-frame input state the game keeps current.
 		int mouse_x = initial_mouse_x;
 		int mouse_y = initial_mouse_y;
@@ -136,6 +153,18 @@ namespace hb::client
 		bool alt_down = false; // held Alt: the critical-attack modifier (Alt + click a target)
 		// the fraction of a fixed sim step elapsed since the last update, in [0,1), for sub-tile motion
 		double interpolation_alpha = 0.0;
+
+		// A popup's button label pair (draw_kit_button's role picks the face): the front-end screens' density...
+		[[nodiscard]] kit_button_faces general_button_faces() const
+		{
+			return kit_button_faces{font_general_label, font_general_label_bold};
+		}
+
+		// ...and the dialog density the in-game windows draw at.
+		[[nodiscard]] kit_button_faces dialog_button_faces() const
+		{
+			return kit_button_faces{dialog_font_label, dialog_font_label_bold};
+		}
 	};
 
 	// Base class for one game screen (splash, loading, login, ...). Construction is screen entry and
@@ -238,6 +267,11 @@ namespace hb::client
 		[[nodiscard]] virtual bool agent_debug_kill()
 		{
 			return false;
+		}
+
+		// Agent-bridge pivot reload: the object art's pivots moved, so anything measured from them is stale.
+		virtual void agent_pivots_reloaded()
+		{
 		}
 
 		// Agent-bridge widget discovery: the controls on screen now, in LOGICAL coordinates, from the rects

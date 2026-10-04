@@ -1,0 +1,23 @@
+{
+  "id": "HB-0340",
+  "summary": "Draw and stream objects by their art extent, not their anchor",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-04T20:34:05Z",
+  "updated": "2026-10-04T23:33:45Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/in_game_screen.cpp:1374",
+      "src/server/world_runtime.h:206"
+    ],
+    "tickets": [
+      "HB-0339"
+    ]
+  },
+  "body": "User, 2026-10-04 (screenshot of the aresden church popping in): \"large object multiple 'should' draw points, like buildings, each 4 corners should force a draw within range. Right now it doesn't.\" / \"Point of Spawn/Origin is fine for smaller objects\". Ruled step 1 of 2 (\"file both and start step 1\"); step 2 is the per-column depth ticket.\n\nToday:\n- The client culls an object by its ANCHOR's radial distance (32 tiles at the default zoom since HB-0339).\n- The server streams by the anchor's Chebyshev distance (35).\n- So a large building anchored outside range never draws, even when its art covers the screen.\n\nFix:\n- **Client:** draw an object when any part of its art rect (anchor px + pivot, w x h, per type, computed once at art load) intersects the world view rect plus a small margin. This replaces the radial anchor cull for map objects; entities keep theirs.\n- **Server:** stream per category by what can reach the view: view half-extent (13 tiles at the locked 1.25 zoom, a 25x19-tile view) + the category's largest art extent + a 3-tile margin.\n  - Art extents measured 2026-10-04 (Chebyshev tiles from the anchor, covered tiles from the footprint editor's art cache): building 21, prop 13, tree 12, decal 0.\n  - Radii: building 37, prop 29, tree 28, decal 16 (was 35 for all).\n  - Ground items, ground fields and teleport tiles keep `object_aoi_radius_tiles`.\n- **Tool check:** the footprint editor's `--report` flags any type whose art extent exceeds its category's server extent (the tool knows the game).\n\n## Client built (2026-10-04)\nClient Debug built 15:55 and deployed. Objects cull by art rect + 32 px; shadow casters grow the rect by max_stretch x art height; ground items cull by tile + 4. The client object radius was removed. A tester pass is in flight (pool09, Aresden).\n\n## Tester pass (2026-10-04, pool09, Debug 15:55)\n- HB-0340 verified: the church pops in at its art edge, an off-screen lamp shadow reaches into view, and ground-item icon and label behave at the edge.\n- HB-0341 verified on 57 (Aresden church), 58 (Elvine cathedral) and 56 (Elvfarm): behind the front columns the character is hidden, in front it draws over the building. The journal and probe agree with gameobject_footprints. Backend: gpu (vulkan); fps impression 60.\n- Unverified: a tall building's off-screen shadow, a lamp cut by a wall at night (no large objects near lights reached), and the HB-0344 limit (never seen).\n- Follow-ups: HB-0346 (stale probe readback when not live), HB-0347 (harness gaps), HB-0348 (click-to-move walks through teleport tiles).\n\nUser 2026-10-04: \"Can you go ahead and commit and push into dev. I think we can call this done and dusted\"; fonts approved for commit. Closed with the dev-08-fonts-and-config commit.\n"
+}

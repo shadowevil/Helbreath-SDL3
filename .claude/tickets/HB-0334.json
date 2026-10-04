@@ -1,0 +1,23 @@
+{
+  "id": "HB-0334",
+  "summary": "Object footprint cache (resource 7) can drift from the server's boot-applied blocking on a live hb_world edit",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "server",
+  "created": "2026-10-04T02:45:57Z",
+  "updated": "2026-10-04T02:45:57Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/server/map_service.cpp",
+      "src/shared/net/cache_service.cpp"
+    ],
+    "tickets": [
+      "HB-0321"
+    ]
+  },
+  "body": "Found while making HB-0321 footprints live (server, 2026-10-03).\n\nThe world server applies `gameobject_footprints` to its map planes ONCE at boot (`map_service::load`), but cache resource 7 `object_footprints` is rebuilt by the cache sweep from hb_world every `cache_recheck_interval_seconds` (60 s) and pushed to connected clients when its hash moves. A live edit of `gameobject_footprints` (or of `gameobject_spawns`) would therefore reach clients while the server keeps blocking the boot-time tiles: client click-to-move would plan through tiles the server rejects, or around tiles the server allows.\n\n`gameobject_interactions` (resource 8) has the same shape today, but there the server re-validates every use, so a drift is only cosmetic. For footprints the drift is a pathing disagreement.\n\nToday the table only changes through a data migration, which comes with a restart, so nothing drifts in practice. Options when it matters: gate resource 7 so it is served from the map_service boot copy (never re-read live), or make maps reload-able (re-apply footprints + rebuild the region map) and gate the push on that reload succeeding, as content_reload does for the catalog groups.\n\nMeasured: the self-test asserts served resource 7 is byte-identical to the boot-applied footprints (`map_service::self_test_footprints_applied`), which holds at boot only.\n"
+}

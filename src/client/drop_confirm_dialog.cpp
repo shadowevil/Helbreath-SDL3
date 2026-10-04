@@ -60,27 +60,22 @@ namespace hb::client
 			y += body.get_line_height() + message_line_gap;
 		}
 
-		// the "Don't ask again" checkbox: the kit box + check (frames shared by the settings toggles), label right
-		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
-		const auto box = kit.get_frame(ui_widgets::checkbox_box);
-		const int box_y = m_checkbox_rect.y + (m_checkbox_rect.height - box.logical_height()) / 2;
-		kit.draw(target, ui_widgets::checkbox_box, m_checkbox_rect.x, box_y);
-		if (m_dont_ask)
-		{
-			kit.draw(target, ui_widgets::checkbox_check, m_checkbox_rect.x, box_y);
-		}
-		const int text_x = m_checkbox_rect.x + box.logical_width() + checkbox_label_gap;
+		// the "Don't ask again" checkbox: the kit checkbox (shared with the settings toggles), label right
+		const int box_y = m_checkbox_rect.y + (m_checkbox_rect.height - checkbox_size) / 2;
+		draw_checkbox(target, checkbox_font(ctx.fonts, window_scale(ctx)), m_checkbox_rect.x, box_y, m_dont_ask,
+		              m_checkbox_hover ? checkbox_look::hover : checkbox_look::normal);
+		const int text_x = m_checkbox_rect.x + checkbox_size + checkbox_label_gap;
 		const int text_y =
 			m_checkbox_rect.y + (m_checkbox_rect.height - ctx.dialog_font_label.get_line_height()) / 2;
 		ctx.dialog_font_label.draw_text_shadowed(target, lang::get("world.drop_confirm_dont_ask"), text_x, text_y,
 		                                         ui_colors::panel_body, ui_colors::text_shadow);
 
-		// the Drop / Cancel buttons
+		// the Drop / Cancel buttons: Drop is the action asked for (bold)
 		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		draw_kit_button(target, buttons, ctx.dialog_font_label, m_drop_rect, lang::get("world.drop_confirm_yes"),
-		                ui_widgets::kit_btn_l_normal, m_drop_hover, false);
-		draw_kit_button(target, buttons, ctx.dialog_font_label, m_cancel_rect, lang::get("world.drop_confirm_no"),
-		                ui_widgets::kit_btn_l_normal, m_cancel_hover, false);
+		draw_kit_button(target, buttons, ctx.dialog_button_faces(), m_drop_rect, lang::get("world.drop_confirm_yes"),
+		                ui_widgets::kit_btn_l_normal, m_drop_hover, false, kit_button_role::primary);
+		draw_kit_button(target, buttons, ctx.dialog_button_faces(), m_cancel_rect, lang::get("world.drop_confirm_no"),
+		                ui_widgets::kit_btn_l_normal, m_cancel_hover, false, kit_button_role::secondary);
 	}
 
 	bool drop_confirm_dialog::handle_page_event(const event& incoming, int /*page*/, screen_context& ctx)
@@ -89,6 +84,7 @@ namespace hb::client
 		{
 			m_drop_hover = m_drop_rect.contains(incoming.x, incoming.y);
 			m_cancel_hover = m_cancel_rect.contains(incoming.x, incoming.y);
+			m_checkbox_hover = m_checkbox_rect.contains(incoming.x, incoming.y);
 			return false;
 		}
 		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left)
@@ -100,26 +96,31 @@ namespace hb::client
 			}
 			if (m_drop_rect.contains(incoming.x, incoming.y))
 			{
-				ctx.audio.play_ui_click();
-				if (m_on_result)
-				{
-					m_on_result(true, m_dont_ask);
-				}
-				request_close();
+				answer(true, ctx);
 				return true;
 			}
 			if (m_cancel_rect.contains(incoming.x, incoming.y))
 			{
-				ctx.audio.play_ui_click();
-				if (m_on_result)
-				{
-					m_on_result(false, false); // don't-ask-again applies only to a confirmed drop, not a cancel
-				}
-				request_close();
+				answer(false, ctx);
 				return true;
 			}
 		}
+		if (incoming.type == event_type::key_down && incoming.key == key_code::escape)
+		{
+			answer(false, ctx); // Escape is Cancel
+			return true;
+		}
 		return false;
+	}
+
+	void drop_confirm_dialog::answer(bool drop, screen_context& ctx)
+	{
+		ctx.audio.play_ui_click();
+		if (m_on_result)
+		{
+			m_on_result(drop, drop && m_dont_ask); // don't-ask-again applies only to a confirmed drop, not a cancel
+		}
+		request_close();
 	}
 
 #ifdef DEF_CLAUDE_TESTING

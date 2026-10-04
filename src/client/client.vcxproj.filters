@@ -60,6 +60,9 @@
     <ClCompile Include="agent_journal.cpp">
       <Filter>application\testing</Filter>
     </ClCompile>
+    <ClCompile Include="frame_timing.cpp">
+      <Filter>application\testing</Filter>
+    </ClCompile>
     <ClCompile Include="ambient_director.cpp">
       <Filter>helbreath\world</Filter>
     </ClCompile>
@@ -112,6 +115,9 @@
       <Filter>engine\ui</Filter>
     </ClCompile>
     <ClCompile Include="connection_lost_dialog.cpp">
+      <Filter>helbreath\dialogs</Filter>
+    </ClCompile>
+    <ClCompile Include="mailbox_dialog.cpp">
       <Filter>helbreath\dialogs</Filter>
     </ClCompile>
     <ClCompile Include="drop_confirm_dialog.cpp">
@@ -319,6 +325,12 @@
     <ClCompile Include="sprite_collection.cpp">
       <Filter>engine</Filter>
     </ClCompile>
+    <ClCompile Include="sharp_resampler.cpp">
+      <Filter>engine</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_frame_sizes.cpp">
+      <Filter>engine</Filter>
+    </ClCompile>
     <ClCompile Include="tile_atlas.cpp">
       <Filter>engine</Filter>
     </ClCompile>
@@ -361,6 +373,9 @@
       <Filter>application\testing</Filter>
     </ClInclude>
     <ClInclude Include="agent_journal.h">
+      <Filter>application\testing</Filter>
+    </ClInclude>
+    <ClInclude Include="frame_timing.h">
       <Filter>application\testing</Filter>
     </ClInclude>
     <ClInclude Include="agent_widget.h">
@@ -415,6 +430,9 @@
       <Filter>engine\ui</Filter>
     </ClInclude>
     <ClInclude Include="connection_lost_dialog.h">
+      <Filter>helbreath\dialogs</Filter>
+    </ClInclude>
+    <ClInclude Include="mailbox_dialog.h">
       <Filter>helbreath\dialogs</Filter>
     </ClInclude>
     <ClInclude Include="drop_confirm_dialog.h">
@@ -706,6 +724,12 @@
       <Filter>engine</Filter>
     </ClInclude>
     <ClInclude Include="sprite_collection.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="sharp_resampler.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_frame_sizes.h">
       <Filter>engine</Filter>
     </ClInclude>
     <ClInclude Include="stb_config.h">

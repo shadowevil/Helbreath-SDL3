@@ -11,8 +11,8 @@ namespace hb::client
 	struct screen_context;
 	class minimap;
 
-	// The near-full-screen world map: its own parchment chrome, the minimap LOD zoomed and panned into the open
-	// area under a feather overlay (see .claude/design/decisions/map-windows.md)
+	// The near-full-screen world map: its own wide parchment chrome, the minimap LOD zoomed and panned UNDER the
+	// panel's feathered open area (see .claude/design/decisions/map-windows.md)
 	class bigmap_dialog : public dialog
 	{
 	public:
@@ -28,7 +28,8 @@ namespace hb::client
 		void set_facing(int direction) { m_facing = direction; }
 		void set_map_name(std::string name) { m_map_name = std::move(name); }
 
-		void on_open(screen_context& ctx) override; // size near-full-screen + centre above the action bar
+		void on_open(screen_context& ctx) override; // fit above the action bar + centre there
+		void set_dock_floor(int logical_y) override { m_dock_floor = logical_y; } // the bar's top, at any bar scale
 
 	protected:
 		[[nodiscard]] bool draws_content_box_chrome() const override { return false; } // draws its own chrome
@@ -43,9 +44,11 @@ namespace hb::client
 		bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
 
 	private:
-		// derived from the panel sprite's baked size each frame (never cached), so they track position + scale
-		[[nodiscard]] rect open_area_rect(screen_context& ctx) const;
-		[[nodiscard]] rect close_button_rect(screen_context& ctx) const;
+		// re-fits the panel to the view (keeping its centre once placed) and remembers the art scale; per frame
+		void refit_panel(screen_context& ctx);
+		// derived from the panel art's own pixels times the fitted scale, so they track position + resolution
+		[[nodiscard]] rect open_area_rect() const;
+		[[nodiscard]] rect close_button_rect(screen_context& ctx, std::size_t state_frame) const;
 		void draw_header_banner(renderer& target, screen_context& ctx, const std::string& text) const;
 
 		void clamp_camera(const rect& open_area); // keep the view over the map at the current zoom
@@ -61,20 +64,24 @@ namespace hb::client
 			pressed,
 		};
 
-		static constexpr int action_bar_height = 82; // mirrors in_game_screen: the map fills the view above the bar
+		// the bar at 100% (in_game_screen's), the floor until the manager hands over the real one
+		static constexpr int action_bar_height = 82;
 
-		// the transparent interior where the map renders, in SOURCE px of the 516x516 frame (flood-fill verified)
-		static constexpr int source_panel_width = 516;
-		static constexpr int open_area_source_x = 40;
-		static constexpr int open_area_source_y = 40;
-		static constexpr int open_area_source_w = 438;
-		static constexpr int open_area_source_h = 438;
+		// where the map draws, in the panel ART's own pixels (807x516): the part that is not fully opaque, found by a
+		// flood fill from the centre at alpha < 255 (HB-0295), so the feathered rim always has map under it
+		static constexpr int open_area_source_x = 37;
+		static constexpr int open_area_source_y = 30;
+		static constexpr int open_area_source_w = 736;
+		static constexpr int open_area_source_h = 452;
+		// the user's cap (HB-0295): the panel never draws larger than twice the art's own pixel size
+		static constexpr double max_art_magnification = 2.0;
 
 		static constexpr int banner_text_pad = 14;  // horizontal padding around the map name inside the 3-slice banner
 		static constexpr int banner_top_offset = 2; // px the banner sits below the panel's top edge (straddles the band)
-		static constexpr int close_right_inset = 2; // px the close button pulls in from the open area's right edge
-
-		static constexpr int overlay_bleed = 1; // the feather overlay's px past the open area: hides the AA seam
+		// the close button's seat in the panel ART's pixels: the top-right rim curls away, so the button sits low in
+		// the band and pulled in, where the parchment under it is solid (HB-0295)
+		static constexpr int close_top_source = 7;
+		static constexpr int close_right_inset_source = 6;
 
 		static constexpr double zoom_step = 1.2;                // wheel notch zoom factor
 		static constexpr double max_zoom_px_per_tile = 6.0;    // close-in ceiling (clamped against blur vs LOD0)
@@ -83,6 +90,10 @@ namespace hb::client
 		static constexpr double unfitted_zoom = 1.0;            // px/tile before a map is loaded
 
 		minimap* m_minimap = nullptr; // non-owning; the screen owns the LOD pyramid
+		double m_art_scale = 1.0;     // logical px per panel-art px, from the last refit
+		bool m_placed = false;        // centred once per open; later refits keep the window's centre
+		int m_dock_floor = dialog_view_height - action_bar_height; // the view's bottom: the action bar's top
+		int m_fitted_floor = dialog_view_height - action_bar_height; // the floor the last placement fitted
 		std::string m_map_name;
 		double m_player_x = 0.0;
 		double m_player_y = 0.0;

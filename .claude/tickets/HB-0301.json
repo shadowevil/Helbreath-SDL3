@@ -1,0 +1,23 @@
+{
+  "id": "HB-0301",
+  "summary": "Replacement player marker and level badge art (no README) carries fewer pixels than the art it replaced",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "client",
+    "ui"
+  ],
+  "author": "client",
+  "created": "2026-10-03T17:46:50Z",
+  "updated": "2026-10-03T17:46:50Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0295"
+    ]
+  },
+  "body": "In `working/UI Assets/hud_set/` two frames changed without a README: the player marker (hud_set 33) and the level badge (hud_set 34). HB-0295 imported them at the seats the old art had (marker 12x18 logical, badge 24x24 logical, via data/ui_frame_sizes.json), but the new files are smaller than the old ones:\n- marker: new 19x29 px vs old 20x35 px (density ~1.6 vs ~2.0)\n- level badge: new 32x32 px vs old 48x48 px (density 1.33 vs 2.0)\n\nThey draw sharp (Catmull-Rom enlargement to the exact on-screen size) but carry less detail than before at 1080p and above. Needs the user's call: supply them at the old density, or keep as is."
+}

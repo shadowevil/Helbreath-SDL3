@@ -24,7 +24,8 @@ the hash is the one every seed header has recorded since the first. Credentials:
 An hb_verify_ schema's session runs sql_log_bin = 0.
 
 WRITING: THE MERGE FORM. A world schema is pointed at by real keys from player and gamedata (X1-X13),
-so emptying items or maps would fail or cascade: (1) gameobjects, referenced by nothing, is emptied;
+so emptying items or maps would fail or cascade: (1) gameobject_spawns, gameobject_footprints and
+gameobject_dialog, referenced by nothing, are emptied;
 (2) every table is merged parents first with INSERT ... AS new ON DUPLICATE KEY UPDATE, a
 self-referencing table (aspects) in topological order; (3) the rows the seed no longer states are
 deleted children first (NOT IN the stated keys). Backtick identifiers; a backslash in a value is
@@ -70,7 +71,16 @@ adapter below that maps an old-shape row into the new shape and passes a new-sha
   * npc_offerings  ref_id -> talk_node_id (kind 1), shop_id (kind 2), spell_shop_id (kind 5). A
                    ref_id on any other kind has nowhere to go and stops the extraction.
   * status_effects display_id '' -> NULL (NULL is what unset means).
-  * gameobjects    map -> map_id; map_teleports source_map -> source_map_id, dest_map ->
+  * gameobjects    (HB-0321) the old placements table (id, object_id, map_id, x_pos, y_pos) is SPLIT into
+                   the catalog gameobjects (id, display_id, category), gameobject_spawns
+                   (object_id -> gameobject_id) and an empty gameobject_footprints. One catalog row per
+                   display id with art: object_registry.json's 1..1030 (--object-registry; gitignored, so
+                   needed only to read the OLD shape) plus UNREGISTERED_ART. Catalog ids are 1..N in
+                   (category, display_id) order; categories are gameobject_category, read from
+                   src/shared/game/gameobject.h. A placed display id with no category stops the extraction.
+                   The catalog's footprint_reviewed column (0006 only; dropped by the model 2026-10-03) is
+                   left out: whether a type has a footprint is a query on gameobject_footprints.
+  * gameobject_spawns map -> map_id; map_teleports source_map -> source_map_id, dest_map ->
                    dest_map_id (P1, integer keys). Resolved against maps in the same snapshot,
                    BINARY-exact: a name that is missing, or matches only case-insensitively, stops
                    the extraction with the row named. A table holding both the name and the id
@@ -86,13 +96,18 @@ FIVE PROPERTIES THE OUTPUT HAS TO HAVE, and each one is a bug if it lapses:
   * COMPLETE. Every stated row is merged and every unstated row deleted, so the file alone decides
     what the tables hold.
   * BATCHED. schemata refuses "A; B" in one statement string, but one INSERT with a few hundred
-    VALUES tuples is one statement, so 50,794 gameobjects need not be 50,794 strings.
+    VALUES tuples is one statement, so 50,794 gameobject_spawns need not be 50,794 strings.
   * DETERMINISTIC. Every table is sorted by its primary key, so re-extracting after a content
     change produces a diff you can read rather than a reshuffle.
   * FK-SAFE. InnoDB checks a key per ROW, so tables are merged parents first and deleted children
     first, and a self-referencing table's rows are ordered parents first (parents_first).
   * CONSISTENT. One READ ONLY transaction with a consistent snapshot, so the seed is one moment of
     the schema even if something writes to it while this runs.
+
+EXCLUDING ROWS. --exclude-rows <table>=<id>[,<id>...] (repeatable) leaves rows of the source out of the
+seed and its hash, by single-column primary key, after the shape mapping - for rows that exist only to
+preview something not yet accepted (HB-0321: the mailbox pair, gameobject_spawns 53127 and 53128). Each
+id must be there, or the extraction stops; the seed's header names what was left out.
 
 ENCODING. The file is written UTF-8 explicitly, because localization rows are prose and the seed is
 DATA rather than source - the ASCII-only rule governs this script's console output, which is
@@ -127,9 +142,24 @@ DEFAULT_MYSQL_HOST = "127.0.0.1"
 DEFAULT_MYSQL_PORT = 3306
 
 # Merge form, step 1: tables that nothing references are emptied and refilled whole rather than
-# merged (plan 5.3 item 3) - 50,794 gameobjects rows would otherwise need a 50,794-id NOT IN list.
-# The writer refuses one that something (in any schema, when reading MySQL) does point at.
-MERGE_DELETE_FIRST = ["gameobjects"]
+# merged (plan 5.3 item 3) - 50,794 gameobject_spawns rows would otherwise need a 50,794-id NOT IN list.
+# The writer refuses one that something (in any schema, when reading MySQL) does point at. The catalog
+# gameobjects is pointed at by all three, and gameobject_use_rules by gameobject_dialog, so those are merged.
+MERGE_DELETE_FIRST = ["gameobject_spawns", "gameobject_footprints", "gameobject_dialog"]
+
+# The catalog split (HB-0321). gameobject_category's values are read from this header, never restated.
+GAMEOBJECT_HEADER = os.path.join(REPO, "src", "shared", "game", "gameobject.h")
+DEFAULT_OBJECT_REGISTRY = os.path.join(REPO, "working", "reference", "analysis", "map_data", "object_registry.json")
+# object_registry.json's category names -> gameobject_category's ("object" is the registry's word for a prop).
+REGISTRY_CATEGORIES = {"tree": "tree", "building": "building", "object": "prop", "decal": "decal"}
+# Display ids with art that the registry (1..1030) does not list: the mailbox pair, baked after it
+# (src/client/object_display_ids.h).
+UNREGISTERED_ART = {1031: "prop", 1032: "prop"}
+# The three tables the old placements table becomes: the catalog's columns, and the footprints' (all key).
+CATALOG_COLUMNS = ["id", "display_id", "category"]
+FOOTPRINT_COLUMNS = ["gameobject_id", "dx", "dy"]
+# A catalog column the 0006 baseline carried and the model dropped (derivable from gameobject_footprints).
+RETIRED_CATALOG_COLUMNS = ["footprint_reviewed"]
 
 # Values per line of a NOT IN list, so a changed id shows as a readable diff.
 KEYS_PER_LINE = 20
@@ -153,6 +183,11 @@ TABLE_ORDER = [
     "items",
     "maps",
     "gameobjects",
+    "gameobject_spawns",
+    "gameobject_footprints",
+    # After gameobjects and items (required_item_id); gameobject_dialog after the rules it is keyed on.
+    "gameobject_use_rules",
+    "gameobject_dialog",
     "map_spawn_points",
     "map_teleports",
     "creatures",
@@ -194,7 +229,7 @@ OFFERING_REFERENCE_COLUMNS = {
 # The map references P1 moved from maps.internal_name to maps.id: table -> [(name column, id
 # column)].
 MAP_REFERENCES = {
-    "gameobjects": [("map", "map_id")],
+    "gameobject_spawns": [("map", "map_id")],
     "map_teleports": [("source_map", "source_map_id"), ("dest_map", "dest_map_id")],
 }
 
@@ -389,6 +424,14 @@ def adapt_npc_offerings(source, table, columns, rows):
     return new_columns, new_rows
 
 
+def adapt_gameobjects(source, table, columns, rows):
+    """A catalog read with a column the model has since dropped passes through without it."""
+    keep = [i for i, column in enumerate(columns) if column not in RETIRED_CATALOG_COLUMNS]
+    if len(keep) == len(columns):
+        return columns, rows
+    return [columns[i] for i in keep], [tuple(row[i] for i in keep) for row in rows]
+
+
 def adapt_status_effects(source, table, columns, rows):
     if "display_id" not in columns:
         return columns, rows
@@ -401,13 +444,116 @@ def adapt_status_effects(source, table, columns, rows):
     return columns, new_rows
 
 
+def gameobject_categories():
+    """gameobject_category's name -> stored value, read from src/shared/game/gameobject.h."""
+    with open(GAMEOBJECT_HEADER, encoding="utf-8") as handle:
+        text = handle.read()
+    body = re.search(r"enum\s+class\s+gameobject_category\b[^{]*\{([^}]*)\}", text)
+    if not body:
+        sys.exit("could not read enum class gameobject_category from %s" % GAMEOBJECT_HEADER)
+    values = {name: int(value) for name, value in re.findall(r"(\w+)\s*=\s*(\d+)", body.group(1))}
+    for name in REGISTRY_CATEGORIES.values():
+        if name not in values:
+            sys.exit("gameobject_category in %s has no %r" % (GAMEOBJECT_HEADER, name))
+    return values
+
+
+def art_categories(registry_path):
+    """display_id -> stored category for every display id with art: the registry plus UNREGISTERED_ART."""
+    values = gameobject_categories()
+    if not os.path.exists(registry_path):
+        sys.exit("this schema holds the old gameobjects shape, and splitting it needs the object registry "
+                 "(%s, gitignored) for each display id's category - pass --object-registry" % registry_path)
+    with open(registry_path, encoding="utf-8") as handle:
+        registry = json.load(handle)
+    categories = {}
+    for entry in registry["objects"]:
+        name = REGISTRY_CATEGORIES.get(entry["category"])
+        if name is None:
+            sys.exit("object registry display_id %r: category %r is not one this script maps"
+                     % (entry["display_id"], entry["category"]))
+        if entry["display_id"] in categories:
+            sys.exit("object registry lists display_id %r twice" % entry["display_id"])
+        categories[entry["display_id"]] = values[name]
+    for display_id, name in UNREGISTERED_ART.items():
+        if display_id in categories:
+            sys.exit("display_id %r is in the registry and in UNREGISTERED_ART - drop it from the latter"
+                     % display_id)
+        categories[display_id] = values[name]
+    return categories
+
+
+def split_gameobject_catalog(raw, registry_path):
+    """The old placements table split into catalog, spawns and footprints (HB-0321). `raw` maps a table to
+    (columns, rows, primary key) and is returned in the new shape; a new-shape schema passes through."""
+    if "gameobjects" not in raw or "object_id" not in raw["gameobjects"][0]:
+        return raw
+    if "gameobject_spawns" in raw or "gameobject_footprints" in raw:
+        sys.exit("gameobjects is in the old shape but gameobject_spawns/gameobject_footprints exist - "
+                 "half-migrated, refusing")
+    columns, rows, keys = raw["gameobjects"]
+    categories = art_categories(registry_path)
+    at = columns.index("object_id")
+    for row in rows:
+        if row[at] not in categories:
+            sys.exit("gameobjects row %r: object_id %r has no category (not in the registry or "
+                     "UNREGISTERED_ART) - nothing is guessed" % (row[0], row[at]))
+    order = sorted(categories, key=lambda display_id: (categories[display_id], display_id))
+    catalog_id = {display_id: index + 1 for index, display_id in enumerate(order)}
+    catalog = [(catalog_id[d], d, categories[d]) for d in order]
+    spawn_columns = columns[:at] + ["gameobject_id"] + columns[at + 1:]
+    spawns = [tuple(row[:at]) + (catalog_id[row[at]],) + tuple(row[at + 1:]) for row in rows]
+    shaped = dict(raw)
+    shaped["gameobjects"] = (list(CATALOG_COLUMNS), catalog, ["id"])
+    shaped["gameobject_spawns"] = (spawn_columns, spawns, keys)
+    shaped["gameobject_footprints"] = (list(FOOTPRINT_COLUMNS), [], list(FOOTPRINT_COLUMNS))
+    return shaped
+
+
+def parse_exclusions(values):
+    """--exclude-rows <table>=<id>[,<id>...] -> {table: {id, ...}}."""
+    exclusions = {}
+    for value in values:
+        table, _sep, ids = value.partition("=")
+        if not table or not ids:
+            sys.exit("--exclude-rows %r: expected <table>=<id>[,<id>...]" % value)
+        try:
+            exclusions.setdefault(table, set()).update(int(i) for i in ids.split(","))
+        except ValueError:
+            sys.exit("--exclude-rows %r: ids are integers" % value)
+    return exclusions
+
+
+def exclude_rows(tables, keys, exclusions):
+    """`tables` without the excluded rows; every excluded id must be there, or nothing is left out silently."""
+    present = {table for table, _c, _r in tables}
+    for table in exclusions:
+        if table not in present:
+            sys.exit("--exclude-rows names %s, which this schema does not hold" % table)
+    out = []
+    for table, columns, rows in tables:
+        wanted = exclusions.get(table)
+        if not wanted:
+            out.append((table, columns, rows))
+            continue
+        if len(keys[table]) != 1:
+            sys.exit("--exclude-rows %s: its primary key is composite - not supported" % table)
+        at = columns.index(keys[table][0])
+        missing = wanted - {row[at] for row in rows}
+        if missing:
+            sys.exit("--exclude-rows %s: no row keyed %s" % (table, ", ".join(str(i) for i in sorted(missing))))
+        out.append((table, columns, [row for row in rows if row[at] not in wanted]))
+    return out
+
+
 # Old shape -> current model shape, per table. Each passes a row already in the new shape through
 # unchanged, so the same code extracts from a database before and after its schema pass. The map
 # adapter also runs the other way for FORM_NAME; the other two are the same in both forms.
 ADAPTERS = {
+    "gameobjects": adapt_gameobjects,
     "npc_offerings": adapt_npc_offerings,
     "status_effects": adapt_status_effects,
-    "gameobjects": adapt_map_references,
+    "gameobject_spawns": adapt_map_references,
     "map_teleports": adapt_map_references,
 }
 
@@ -562,7 +708,8 @@ class mysql_source:
             "SELECT TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME "
             "FROM information_schema.KEY_COLUMN_USAGE WHERE REFERENCED_TABLE_SCHEMA = %s", (self.schema,))
 
-    def read_table(self, source, table):
+    def read_table(self, table):
+        """(columns, rows sorted by primary key, primary key) as stored, before any shape mapping."""
         columns = [c for c, _t in self.columns[table]]
         types = [t for _c, t in self.columns[table]]
         keys = self.keys.get(table) or columns
@@ -571,16 +718,23 @@ class mysql_source:
         rows = [tuple(mysql_value(v, types[i], table, columns[i]) for i, v in enumerate(row)) for row in raw]
         positions = [columns.index(k) for k in keys]
         rows.sort(key=lambda row: tuple(binary_order_key(row[i]) for i in positions))
-        return adapt(source, table, columns, rows)
+        return columns, rows, keys
 
-    def collect(self, form):
+    def collect(self, form, registry_path, exclusions):
+        """Every content table in the current model's shape, in fill order, the excluded rows left out."""
         source = shape_source(lambda: self.query("SELECT id, internal_name FROM maps"), form)
-        tables = order_present([t for t in self.present
-                                if t not in EXCLUDED and not t.startswith(SCHEMATA_TABLE_PREFIX)])
-        return [(table,) + self.read_table(source, table) for table in tables]
+        raw = {table: self.read_table(table) for table in self.present
+               if table not in EXCLUDED and not table.startswith(SCHEMATA_TABLE_PREFIX)}
+        raw = split_gameobject_catalog(raw, registry_path)
+        self.table_keys = {table: keys for table, (_c, _r, keys) in raw.items()}
+        tables = []
+        for table in order_present(list(raw)):
+            columns, rows, _keys = raw[table]
+            tables.append((table,) + adapt(source, table, columns, rows))
+        return exclude_rows(tables, self.table_keys, exclusions)
 
     def primary_keys(self, tables):
-        return {table: self.keys.get(table) or [c for c, _t in self.columns[table]] for table, _c, _r in tables}
+        return {table: self.table_keys[table] for table, _c, _r in tables}
 
     def self_references(self, table):
         return [(column, referenced) for schema, source_table, column, target, referenced in self.references
@@ -685,7 +839,7 @@ def not_stated_predicate(table, keys, columns, rows):
     return " WHERE %s NOT IN (\n\t%s)" % (target, ",\n\t".join(lines))
 
 
-def write_merge_seed(out_path, release, digest, name_digest, tables, primary_keys, self_references):
+def write_merge_seed(out_path, release, digest, name_digest, tables, primary_keys, self_references, exclusions):
     """The MySQL MERGE form (plan 5.3). Returns the number of statements written."""
     statements = 0
     delete_first = [t for t in MERGE_DELETE_FIRST if t in {table for table, _c, _r in tables}]
@@ -696,6 +850,9 @@ def write_merge_seed(out_path, release, digest, name_digest, tables, primary_key
     out.write("%s\n" % BASELINE_MARKER)
     out.write("-- content sha256: %s\n" % digest)
     out.write("-- content sha256 (name form): %s\n" % name_digest)
+    for table in sorted(exclusions):
+        out.write("-- left out of the source (--exclude-rows): %s %s\n"
+                  % (table, ", ".join(str(i) for i in sorted(exclusions[table]))))
     out.write("-- world seed, MySQL: every row of the authored content, extracted by\n")
     out.write("-- src/tools/scripts/extract_world_seed.py --dialect mysql. DO NOT HAND-EDIT - change\n")
     out.write("-- the live database and re-extract into a NEW file, or the next extraction\n")
@@ -784,6 +941,10 @@ def main():
         action="store_true",
         help="overwrite an existing --out - correct ONLY while it has not been applied anywhere",
     )
+    parser.add_argument("--object-registry", default=DEFAULT_OBJECT_REGISTRY,
+                        help="object_registry.json, read only to split an old-shape gameobjects table")
+    parser.add_argument("--exclude-rows", action="append", default=[], metavar="TABLE=ID[,ID...]",
+                        help="leave these rows (by primary key, after the shape mapping) out of the seed and hash")
     hashes = parser.add_mutually_exclusive_group()
     hashes.add_argument(
         "--hash",
@@ -815,19 +976,20 @@ def main():
 
     source = mysql_source(mysql_credentials(args), args.mysql)
     label = "mysql %s" % args.mysql
+    exclusions = parse_exclusions(args.exclude_rows)
 
     if args.hash_names:
-        tables = source.collect(FORM_NAME)
+        tables = source.collect(FORM_NAME, args.object_registry, exclusions)
         source.close()
         report(tables, "content sha256 (name form)", label)
         return
 
-    tables = source.collect(FORM_ID)
+    tables = source.collect(FORM_ID, args.object_registry, exclusions)
     self_references = {table: source.self_references(table) for table, _c, _r in tables}
     self_references = {table: refs for table, refs in self_references.items() if refs}
     primary_keys = source.primary_keys(tables)
     inbound = {table: source.inbound_references(table) for table in MERGE_DELETE_FIRST}
-    name_digest = None if args.hash else content_hash(source.collect(FORM_NAME))
+    name_digest = None if args.hash else content_hash(source.collect(FORM_NAME, args.object_registry, exclusions))
     source.close()
 
     digest = report(tables, "content sha256", label)
@@ -841,7 +1003,8 @@ def main():
         if referrers:
             sys.exit("%s is emptied whole by the merge form, but %s point at it - it has to be "
                      "merged instead (drop it from MERGE_DELETE_FIRST)" % (table, ", ".join(referrers)))
-    statements = write_merge_seed(args.out, release, digest, name_digest, tables, primary_keys, self_references)
+    statements = write_merge_seed(args.out, release, digest, name_digest, tables, primary_keys, self_references,
+                                  exclusions)
     print("%d statement(s), %d bytes -> %s" % (statements, os.path.getsize(args.out), args.out))
 
 

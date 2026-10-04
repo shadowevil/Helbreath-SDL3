@@ -1,0 +1,22 @@
+{
+  "id": "HB-0341",
+  "summary": "Walk-behind depth: per-column depth rows for large objects (depth stamp + character depth test)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-04T20:34:05Z",
+  "updated": "2026-10-04T23:33:45Z",
+  "links": {
+    "commits": [],
+    "files": [
+      ".claude/design/decisions/renderer-contract.md"
+    ],
+    "tickets": [
+      "HB-0321"
+    ]
+  },
+  "body": "User, 2026-10-04: \"large buildings need to be split up into columns so that when walking behind a point it should make sure the character is drawn behind that point\" / \"We do something like this without cutting up the artwork - am I wrong?\" (not wrong: the depth stamp). Step 2 of 2.\n\nToday:\n- A whole object sorts on its anchor row.\n- Every character on a row behind it draws over the entire building. The HB-0321 map cleanup made this visible by opening the tiles behind buildings.\n\nPlan (recommended, not yet ruled in detail):\n1. Per large object type, derive a depth row per 32-px column: the front-most footprint tile in that column, computed once when cache 7 arrives (a small array per type).\n2. The depth stamp (`renderer-contract.md` sect. on the depth stamp: each sprite stamps its sort row per pixel for the light compare) takes the row per column from that array instead of one row per sprite. The art stays whole: no slicing, which respects the baked-slicing rule.\n3. Characters draw through a depth test against the stamp, hidden only where a nearer column covers them.\n4. Small objects, and backends where `depth_lit_available()` is false, keep today's single-row sort.\n5. Per-object JSON overrides (client object registry in tiles.hba) only if a building's derived rows look wrong.\n\nFirst step: the client agent investigates whether the stamp can carry a per-column row without slicing the stamp draw (shader lookup by pixel x), and reports before building.\n\n## Go (user, 2026-10-04): \"go ahead and do step 2 as well, might as well since we already technically do it\"\n\nDispatched with HB-0340 to the same client agent. It reports a short design note on the stamp (per-column row lookup without slicing, character depth test, fallback, cost) before building. Backup `20261004-153414-hb0340-41-client`.\n\n## Client built (2026-10-04)\nOccluder stamp + column shader + walk-behind test shader. 137 large types. Fallback: no shader -> today's draw. Known limit: HB-0344. The HB-0342 seam is `behind_occluder()`, with whole float4 uniform lines. A tester pass is in flight.\n\n## Tester pass (2026-10-04, pool09, Debug 15:55)\n- HB-0340 verified: the church pops in at its art edge, an off-screen lamp shadow reaches into view, and ground-item icon and label behave at the edge.\n- HB-0341 verified on 57 (Aresden church), 58 (Elvine cathedral) and 56 (Elvfarm): behind the front columns the character is hidden, in front it draws over the building. The journal and probe agree with gameobject_footprints. Backend: gpu (vulkan); fps impression 60.\n- Unverified: a tall building's off-screen shadow, a lamp cut by a wall at night (no large objects near lights reached), and the HB-0344 limit (never seen).\n- Follow-ups: HB-0346 (stale probe readback when not live), HB-0347 (harness gaps), HB-0348 (click-to-move walks through teleport tiles).\n\nUser 2026-10-04: \"Can you go ahead and commit and push into dev. I think we can call this done and dusted\"; fonts approved for commit. Closed with the dev-08-fonts-and-config commit.\n"
+}

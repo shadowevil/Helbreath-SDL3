@@ -56,17 +56,15 @@ namespace hb::client
 		// measured at the density render draws at, not 1.0: the numbers match, but a 1.0 measure would bake a
 		// second black_chancery atlas nothing ever draws from
 		const float ui_scale = effective_ui_scale(ctx.graphics.ui_scale);
-		font& name_font = ctx.fonts.at(font_face::damage, name_face_height, ui_scale);
+		font& name_font = ctx.fonts.at(font_face::fancy, name_face_height, ui_scale);
 		m_name_line = name_font.get_line_height();
 		m_element_line = ctx.dialog_font_label.get_line_height();
 		m_circle_line = ctx.dialog_font_title.get_line_height();
 		m_row_height = row_pad_top + m_name_line + m_element_line + row_pad_bottom;
 
-		// study mode's auto-advance row: the taller of the checkbox art and the label line, plus padding; sized in
+		// study mode's auto-advance row: the taller of the checkbox and the label line, plus padding; sized in
 		// every book, since a normal one simply never lays it out
-		const auto checkbox_frame = ctx.ui_widgets[ui_widgets::content_box].get_frame(ui_widgets::checkbox_box);
-		m_study_toggle_row_height =
-			std::max(static_cast<int>(checkbox_frame.logical_height()), m_element_line) + 2 * study_toggle_pad_y;
+		m_study_toggle_row_height = std::max(checkbox_size, m_element_line) + 2 * study_toggle_pad_y;
 
 		// the widest of the list, the ten-cell strip and the title plate decides the panel - "never wraps, the
 		// panel widens instead"; the title only wins while studying ("studying with <teacher>")
@@ -305,10 +303,10 @@ namespace hb::client
 		const float ui_scale = target.active_ui_scale();
 		// the two faces no pinned binding covers, at the density this draw lands at (font_cache.h: never
 		// store the reference)
-		static_cast<void>(ctx.fonts.at(font_face::damage, name_face_height, ui_scale));
-		static_cast<void>(ctx.fonts.at(font_face::title, mana_face_height, ui_scale));
-		font& name_font = ctx.fonts.at(font_face::damage, name_face_height, ui_scale);
-		font& mana_font = ctx.fonts.at(font_face::title, mana_face_height, ui_scale);
+		static_cast<void>(ctx.fonts.at(font_face::fancy, name_face_height, ui_scale));
+		static_cast<void>(ctx.fonts.at(font_face::digits, mana_face_height, ui_scale));
+		font& name_font = ctx.fonts.at(font_face::fancy, name_face_height, ui_scale);
+		font& mana_font = ctx.fonts.at(font_face::digits, mana_face_height, ui_scale);
 		font& element_font = ctx.dialog_font_label;
 
 		namespace loc = hb::shared::game::localization;
@@ -668,11 +666,11 @@ namespace hb::client
 		{
 			// the toggle draws its own label, unlike the sound page's bare ticks beside a labelled slider
 			layout_study_toggle(footer);
-			m_study_toggle.render(target, ctx.ui_widgets[ui_widgets::content_box], ctx.dialog_font_label,
+			m_study_toggle.render(target, checkbox_font(ctx.fonts, window_scale(ctx)), ctx.dialog_font_label,
 			                      lang::get("spellbook.study.auto_advance"));
 		}
 		layout_circle_cells(circle_strip_footer(footer));
-		font& numerals = ctx.dialog_font_title; // avqest, the LINING-figure face (4.26)
+		font& numerals = ctx.dialog_font_title; // avqest, the LINING-figure face (4.26); kept by user ruling
 		for (int i = 0; i < circle_count; ++i)
 		{
 			const std::string label = std::to_string(first_circle + i);
@@ -824,7 +822,7 @@ namespace hb::client
 		// the hierarchy built from size, since that face has no bold (spell_*_scale)
 		namespace ts = tooltip_style;
 		const float overlay_scale = target.active_ui_scale();
-		const ts::fonts faces = ts::bind_fonts(ctx, overlay_scale, font_face::damage, ts::spell_name_scale,
+		const ts::fonts faces = ts::bind_fonts(ctx, overlay_scale, font_face::fancy, ts::spell_name_scale,
 		                                       ts::spell_stat_scale, ts::spell_desc_scale);
 		font& name_font = faces.name;
 		font& stat_font = faces.stat;

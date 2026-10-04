@@ -248,8 +248,6 @@ namespace hb::shared::config
 			return "[live]";
 		case reload_class::new_only:
 			return std::format("[applies to new only: {}]", spec.new_scope);
-		case reload_class::deferred:
-			return "[needs a restart: clients or live state hold a copy]";
 		case reload_class::restart:
 			return "[needs a restart]";
 		}

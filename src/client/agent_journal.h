@@ -53,6 +53,9 @@ namespace hb::client
 		                  // impact_folded (a cast's impact sound landing with an identical one, sounded once)
 		visual_damage,    // damage_number, evade_word
 		visual_effect,    // effect_start, spell_start, spell_shot, cast_beat
+		render_bubble,    // bubble_changed: the see-through bubble around the local player (HB-0342)
+		perf_frame,       // frame_spike: a frame past the 60 Hz budget with its section breakdown (HB-0349); turning it
+		                  // off and on again opens a new frame-time measurement window
 		net_packet,       // packet_in, packet_out - ordinary traffic is observational, not diagnostic
 		chat_message,     // chat_line (a broadcast arrived, own lines included), chat_send (the input line sent)
 		ui_screen,        // screen_changed
@@ -68,6 +71,7 @@ namespace hb::client
 	inline constexpr std::array journal_channels{
 		journal_channel::state_player,    journal_channel::state_map,     journal_channel::state_entity,
 		journal_channel::audio_sound,     journal_channel::visual_damage,  journal_channel::visual_effect,
+		journal_channel::render_bubble,   journal_channel::perf_frame,
 		journal_channel::net_packet,      journal_channel::chat_message,   journal_channel::ui_screen,
 		journal_channel::ui_window,       journal_channel::ui_button,      journal_channel::client_warnings,
 		journal_channel::client_errors,   journal_channel::net_warnings,   journal_channel::net_errors,
@@ -90,6 +94,10 @@ namespace hb::client
 			return "visual.damage";
 		case journal_channel::visual_effect:
 			return "visual.effect";
+		case journal_channel::render_bubble:
+			return "render.bubble";
+		case journal_channel::perf_frame:
+			return "perf.frame";
 		case journal_channel::net_packet:
 			return "net.packet";
 		case journal_channel::chat_message:
@@ -346,6 +354,9 @@ namespace hb::client
 
 		[[nodiscard]] std::size_t capacity() const;
 
+		// Milliseconds since the journal came up: the clock every event's t_ms is read from.
+		[[nodiscard]] std::uint64_t elapsed_ms() const;
+
 	private:
 		agent_journal();
 
@@ -362,9 +373,6 @@ namespace hb::client
 		{
 			return 1u << static_cast<std::uint32_t>(channel);
 		}
-
-		// Milliseconds since the journal came up: the clock every event's t_ms is read from.
-		[[nodiscard]] std::uint64_t elapsed_ms() const;
 
 		// Records the eviction of one event, counting it as dropped when nobody had read it yet.
 		// Caller holds m_mutex.

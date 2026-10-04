@@ -8,6 +8,7 @@
 #include "shared/game/shop.h" // the shared economy rules (buy-back markup, repair formula, pool cap)
 #include "shared/util/claude_testing.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -117,6 +118,10 @@ namespace hb::client
 		void set_repair_all_handler(std::function<void()> handler) { m_on_repair_all = std::move(handler); }
 		// the total gold to repair every damaged item, shown beside the "Repair All" button (red when unaffordable)
 		void set_repair_all_cost(int cost) { m_repair_all_cost = cost; }
+		// the server's pushed shop rates (world_rules), fed each frame; a lowered buy cap clamps the steppers
+		void set_rates(const hb::shared::game::shop_rates& rates);
+		// the most one Buy may ask for, never below one
+		[[nodiscard]] int max_buy_quantity() const { return std::max(1, static_cast<int>(m_rates.max_buy_quantity)); }
 		// Re-resolves the slotted item on each inventory snapshot, so a finished repair shows full and an item that
 		// left the bag empties the slot. A no-op while the slot is empty.
 		void refresh_repair_slot();
@@ -281,6 +286,7 @@ namespace hb::client
 
 		int m_wearer_sex = 0;
 		int m_gold = 0;
+		hb::shared::game::shop_rates m_rates; // prices + the buy stepper cap, priced exactly as the server debits
 		std::vector<shop_stock_entry> m_stock;
 		std::vector<shop_sold_entry> m_sold;
 		std::vector<int> m_stock_qty; // per-ware buy quantity (parallel to m_stock), default 1

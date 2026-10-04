@@ -1,14 +1,14 @@
 {
   "id": "HB-0284",
-  "summary": "Retire creatures.base_crit_chance / base_crit_damage: loaded, never read",
+  "summary": "Creature crits not implemented yet: base_crit_chance / base_crit_damage are loaded, unused, and kept for it",
   "status": "open",
   "severity": "low",
   "owner_area": "sql",
-  "target_patch": "next",
+  "target_patch": "later",
   "tags": [],
   "author": "server",
   "created": "2026-10-02T04:07:30Z",
-  "updated": "2026-10-02T04:07:30Z",
+  "updated": "2026-10-03T21:43:50Z",
   "links": {
     "commits": [],
     "files": [
@@ -18,5 +18,5 @@
       "HB-0262"
     ]
   },
-  "body": "creatures.base_crit_chance and base_crit_damage (hb_world) are loaded and never used: read at src/server/creature_service.cpp:37-38 into creature_template (src/server/creature_service.h:30-31); nothing else reads either field.\n\nUser, 2026-10-01: 'Creatures have no crits'. So the two columns and the two template fields can be retired: a schema change for the sql agent (Schemata model + seed), then the server drops the two reads and fields in the same change set.\n\nFound during HB-0262 batch 1; not built there (out of scope).\n"
+  "body": "creatures.base_crit_chance and base_crit_damage (hb_world) are loaded and never used: read at src/server/creature_service.cpp:37-38 into creature_template (src/server/creature_service.h:30-31); nothing else reads either field.\n\nUser, 2026-10-01: 'Creatures have no crits'. So the two columns and the two template fields can be retired: a schema change for the sql agent (Schemata model + seed), then the server drops the two reads and fields in the same change set.\n\nFound during HB-0262 batch 1; not built there (out of scope).\n\n## User ruling 2026-10-03: NOT a retirement\n\"It's not a retirement, it's more of a not implemented yet.\" Creature crits are a future feature: the base_crit_chance / base_crit_damage columns and template fields STAY (the retire-unused rule does not apply). Nothing to build now.\n"
 }

@@ -6,6 +6,7 @@
 #include <schemata/model/model.h>
 
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -39,6 +40,12 @@ namespace hb::shared::schema::models
 
 	// world: a map's internal name is the .map file's fixed field less its NUL: 31 characters.
 	inline constexpr int map_internal_name_max_length = static_cast<int>(hb::shared::game::map_internal_name_size) - 1;
+
+	// world: a placed object's tile travels as int16 (object_appeared), so gameobject_spawns refuses a wider one.
+	inline constexpr std::int64_t gameobject_tile_max = std::numeric_limits<std::int16_t>::max();
+	// world: a footprint offset from the placement tile. The widest object art (1134x1110 px) reaches 18 tiles from
+	// its anchor; 32 leaves room without admitting a typo of hundreds.
+	inline constexpr std::int64_t gameobject_footprint_offset_limit = 32;
 
 	// The design rules every model is held to at ensure and in the self-test, beyond what validate() always checks:
 	// no nullable unique-key column (standard 2), and every foreign key's columns lead a declared index, in order

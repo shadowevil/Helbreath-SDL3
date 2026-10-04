@@ -135,6 +135,9 @@ never reaches the running game - and you then debug correct code. Force it with:
 .\src\tools\scripts\deploy_assets.ps1 -Side client -Dest bin\client
 ```
 
+Run it from **PowerShell**, never Git Bash: Bash eats the backslash and `-Dest bin\client` becomes `binclient`, a
+~790 MB stray copy at the repo root (seen 2026-10-03).
+
 The copy is robocopy `/E`, not `/MIR`, so deleted archives linger in `bin/client/data` forever. Anything
 there without a `stage/` counterpart is dead weight and is not mounted. The client mounts archives once
 at startup (`asset_archives.cpp:16-18`: general, items, entities, tiles, sounds, minimaps, effects), so
@@ -294,7 +297,7 @@ orphan rows (HB-0142; a dump replays `FOREIGN_KEY_CHECKS = 0`), and orphans fail
 
 **What is in them.** `hb_world` holds the game's authored content (maps, creatures, items, spells, the
 dialogue tree, localization), carried by the data migrations in `stage/server/db/world/data/` - the
-newest baseline is `0005_seed_world_content.sql`. `hb_player` (accounts, characters, their items and
+newest baseline is `0006_seed_world_content.sql`. `hb_player` (accounts, characters, their items and
 spells) and `hb_gamedata` (runtime state: ground items, spawned creatures, sky, buy-back) start empty and
 are throwaway. The proof that an `hb_world` still holds the seed's content:
 
@@ -317,7 +320,7 @@ the bounded waits described in sect. 3. The login <-> world link compares a hash
 cannot be mixed; start both from one configuration. Detail: `versioning/database_versioning.md`.
 
 Second trap (changed 2026-09-29, MySQL plan P1): every map and spell reference is an INTEGER id -
-`gameobjects.map_id`, `map_teleports.source_map_id` / `dest_map_id`, `character_position.map_id`,
+`gameobject_spawns.map_id`, `map_teleports.source_map_id` / `dest_map_id`, `character_position.map_id`,
 `character_spells.spell_id`, `ground_items.map_id`, `sky_state.map_id` - and `spawned_creatures` stores no
 map at all (a creature's map is its spawn's). Query by id, or join `maps` / `spells` in `hb_world` for the
 name; a `where map = 'default'` from older notes finds no such column.

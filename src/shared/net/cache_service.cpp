@@ -3,7 +3,9 @@
 #include "shared/db/cell_readers.h"
 #include "shared/game/damage.h"
 #include "shared/game/dialogue.h"
+#include "shared/game/gameobject.h"
 #include "shared/game/item.h"
+#include "shared/game/object_footprint.h"
 #include "shared/game/spell.h"
 #include "shared/game/spell_magnitude.h"
 #include "shared/net/cache_catalog_columns.h"
@@ -16,6 +18,7 @@
 #include <array>
 #include <chrono>
 #include <initializer_list>
+#include <limits>
 #include <map>
 #include <optional>
 #include <string>
@@ -237,6 +240,93 @@ namespace hb::shared::net
 			std::sort(rows.begin(), rows.end(),
 			          [](const creature_cache_row& a, const creature_cache_row& b) { return a.id < b.id; });
 			return rows;
+		}
+
+		// The click-to-use object types (HB-0326): a type is listed when it has use rules AND an action row (today the
+		// one action is a dialog). Sorted by id for a stable hash. Requirements and cooldowns stay server-only.
+		[[nodiscard]] std::vector<gameobject_interaction_cache_row> load_gameobject_interactions(
+			cache_catalog_reader& world)
+		{
+			namespace game = hb::shared::game;
+			using rule_column = gameobject_use_rule_columns;
+			using dialog_column = gameobject_dialog_columns;
+			std::unordered_map<std::int64_t, std::int64_t> range_by_type;
+			world.for_each("gameobject_use_rules", column_list(rule_column::names), {},
+			               [&range_by_type](const live_row& record)
+			{
+				range_by_type.emplace(cell_int(record, rule_column::gameobject_id), cell_int(record, rule_column::use_range));
+				return true;
+			});
+			std::vector<gameobject_interaction_cache_row> rows;
+			world.for_each("gameobject_dialog", column_list(dialog_column::names), {},
+			               [&range_by_type, &rows](const live_row& record)
+			{
+				const std::int64_t gameobject_id = cell_int(record, dialog_column::gameobject_id);
+				const std::int64_t dialog_id = cell_int(record, dialog_column::dialog_id);
+				const auto rule = range_by_type.find(gameobject_id);
+				// the dialog's key into gameobject_use_rules and the CHECKs make a miss unreachable
+				if (rule == range_by_type.end() || !game::is_valid_gameobject_use_range(rule->second) ||
+				    !game::is_valid_gameobject_dialog_kind(dialog_id) || gameobject_id <= 0 ||
+				    gameobject_id > std::numeric_limits<std::uint32_t>::max())
+				{
+					return true;
+				}
+				gameobject_interaction_cache_row row;
+				row.gameobject_id = static_cast<std::uint32_t>(gameobject_id);
+				row.use_range = static_cast<std::uint8_t>(rule->second);
+				row.action = static_cast<std::uint8_t>(game::gameobject_action::dialog);
+				row.action_kind = static_cast<std::uint8_t>(dialog_id);
+				rows.push_back(row);
+				return true;
+			});
+			std::sort(rows.begin(), rows.end(),
+			          [](const gameobject_interaction_cache_row& a, const gameobject_interaction_cache_row& b)
+			          { return a.gameobject_id < b.gameobject_id; });
+			return rows;
+		}
+
+		// The blocked tiles of each object type (HB-0321), types sorted by id and tiles by (dy, dx) for a stable hash. A
+		// type with an offset outside the wire's i8 is left out whole, never truncated; the world server refuses to boot
+		// on one, so this is unreachable while it runs.
+		[[nodiscard]] std::vector<object_footprint_cache_row> load_object_footprints(cache_catalog_reader& world)
+		{
+			namespace game = hb::shared::game;
+			using columns = gameobject_footprint_columns;
+			std::map<std::int64_t, std::vector<game::footprint_offset>> tiles_by_type;
+			std::vector<std::int64_t> refused_types;
+			world.for_each("gameobject_footprints", column_list(columns::names), {},
+			               [&tiles_by_type, &refused_types](const live_row& record)
+			{
+				const std::int64_t gameobject_id = cell_int(record, columns::gameobject_id);
+				const std::int64_t dx = cell_int(record, columns::dx);
+				const std::int64_t dy = cell_int(record, columns::dy);
+				if (gameobject_id <= 0 || gameobject_id > std::numeric_limits<std::uint32_t>::max() ||
+				    !game::is_valid_footprint_offset(dx) || !game::is_valid_footprint_offset(dy))
+				{
+					refused_types.push_back(gameobject_id);
+					return true;
+				}
+				tiles_by_type[gameobject_id].push_back(
+					game::footprint_offset{.dx = static_cast<std::int8_t>(dx), .dy = static_cast<std::int8_t>(dy)});
+				return true;
+			});
+			for (const std::int64_t refused : refused_types)
+			{
+				tiles_by_type.erase(refused);
+			}
+			std::vector<object_footprint_cache_row> rows;
+			rows.reserve(tiles_by_type.size());
+			for (auto& [gameobject_id, tiles] : tiles_by_type)
+			{
+				std::ranges::sort(tiles, game::footprint_offset_before);
+				const auto [first_duplicate, end] = std::ranges::unique(tiles);
+				tiles.erase(first_duplicate, end);
+				object_footprint_cache_row row;
+				row.gameobject_id = static_cast<std::uint32_t>(gameobject_id);
+				row.tiles = std::move(tiles);
+				rows.push_back(std::move(row));
+			}
+			return rows; // std::map iterates by id, so the rows are already sorted
 		}
 
 		// the NPC dialogue structure (offerings, greetings, talk nodes, choices) as one snapshot, each list sorted by id
@@ -670,6 +760,9 @@ namespace hb::shared::net
 			case cache_resource::npc_dialogue: return serialize_npc_dialogue_blob(load_npc_dialogue(world));
 			case cache_resource::spells: return serialize_spells_blob(load_spells(world));
 			case cache_resource::status_effects: return serialize_status_effects_blob(load_status_effects(world));
+			case cache_resource::gameobject_interactions:
+				return serialize_gameobject_interactions_blob(load_gameobject_interactions(world));
+			case cache_resource::object_footprints: return serialize_object_footprints_blob(load_object_footprints(world));
 			default: return {};
 			}
 		}

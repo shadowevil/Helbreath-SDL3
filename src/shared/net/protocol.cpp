@@ -647,10 +647,6 @@ namespace hb::shared::net
 			writer.write_u16(stat);
 		}
 		writer.write_u16(unspent_stat_points);
-		writer.write_u16(stat_base);
-		writer.write_u16(stat_cap);
-		writer.write_u16(stat_points_per_level);
-		writer.write_u16(stat_max_level);
 		writer.write_i32(hp);
 		writer.write_i32(max_hp);
 		writer.write_i32(mp);
@@ -659,13 +655,6 @@ namespace hb::shared::net
 		writer.write_i32(max_sp);
 		writer.write_i32(hunger);
 		writer.write_i32(max_hunger);
-		writer.write_i32(attack_swing_ms);
-		writer.write_i32(crit_attack_range);
-		writer.write_u16(hand_damage_min);
-		writer.write_u16(hand_damage_max);
-		writer.write_u16(str_damage_bonus_per_mille);
-		writer.write_u16(defense_k);
-		writer.write_u16(defense_cap_pct);
 		writer.write_u8(faction);
 		writer.write_u8(engagement);
 		writer.write_i32(criminal_count);
@@ -693,10 +682,6 @@ namespace hb::shared::net
 				stat = reader.read_u16();
 			}
 			response.unspent_stat_points = reader.read_u16();
-			response.stat_base = reader.read_u16();
-			response.stat_cap = reader.read_u16();
-			response.stat_points_per_level = reader.read_u16();
-			response.stat_max_level = reader.read_u16();
 			response.hp = reader.read_i32();
 			response.max_hp = reader.read_i32();
 			response.mp = reader.read_i32();
@@ -705,17 +690,47 @@ namespace hb::shared::net
 			response.max_sp = reader.read_i32();
 			response.hunger = reader.read_i32();
 			response.max_hunger = reader.read_i32();
-			response.attack_swing_ms = reader.read_i32();
-			response.crit_attack_range = reader.read_i32();
-			response.hand_damage_min = reader.read_u16();
-			response.hand_damage_max = reader.read_u16();
-			response.str_damage_bonus_per_mille = reader.read_u16();
-			response.defense_k = reader.read_u16();
-			response.defense_cap_pct = reader.read_u16();
 			response.faction = reader.read_u8();
 			response.engagement = reader.read_u8();
 			response.criminal_count = reader.read_i32();
 			response.damage_allowed = reader.read_u8();
+		});
+	}
+
+	message world_rules::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_i32(stat_cap_per);
+		writer.write_i32(stat_total_max);
+		writer.write_i32(attack_swing_ms);
+		writer.write_i32(crit_attack_range);
+		writer.write_i32(hand_damage_min);
+		writer.write_i32(hand_damage_max);
+		writer.write_i32(str_damage_bonus_per_mille);
+		writer.write_i32(defense_k);
+		writer.write_i32(defense_cap_per_mille);
+		writer.write_i32(shop_buyback_markup_per_mille);
+		writer.write_i32(shop_repair_rate_per_mille);
+		writer.write_i32(shop_max_buy_quantity);
+		return writer.take();
+	}
+
+	std::optional<world_rules> world_rules::deserialize(const message& received)
+	{
+		return read_message<world_rules>(received, [](payload_reader& reader, auto& rules)
+		{
+			rules.stat_cap_per = reader.read_i32();
+			rules.stat_total_max = reader.read_i32();
+			rules.attack_swing_ms = reader.read_i32();
+			rules.crit_attack_range = reader.read_i32();
+			rules.hand_damage_min = reader.read_i32();
+			rules.hand_damage_max = reader.read_i32();
+			rules.str_damage_bonus_per_mille = reader.read_i32();
+			rules.defense_k = reader.read_i32();
+			rules.defense_cap_per_mille = reader.read_i32();
+			rules.shop_buyback_markup_per_mille = reader.read_i32();
+			rules.shop_repair_rate_per_mille = reader.read_i32();
+			rules.shop_max_buy_quantity = reader.read_i32();
 		});
 	}
 
@@ -2147,6 +2162,92 @@ namespace hb::shared::net
 		return rows;
 	}
 
+	std::vector<std::uint8_t> serialize_gameobject_interactions_blob(
+		const std::vector<gameobject_interaction_cache_row>& rows)
+	{
+		payload_writer writer; // framing-free
+		const std::size_t count = std::min(rows.size(), max_cache_rows);
+		writer.write_u16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			writer.write_u32(rows[i].gameobject_id);
+			writer.write_u8(rows[i].use_range);
+			writer.write_u8(rows[i].action);
+			writer.write_u8(rows[i].action_kind);
+		}
+		return writer.take_bytes();
+	}
+
+	std::vector<gameobject_interaction_cache_row> parse_gameobject_interactions_blob(std::span<const std::uint8_t> bytes)
+	{
+		std::vector<gameobject_interaction_cache_row> rows;
+		payload_reader reader(bytes);
+		const std::size_t count = std::min<std::size_t>(reader.read_u16(), max_cache_rows);
+		rows.reserve(count);
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			gameobject_interaction_cache_row row;
+			row.gameobject_id = reader.read_u32();
+			row.use_range = reader.read_u8();
+			row.action = reader.read_u8();
+			row.action_kind = reader.read_u8();
+			rows.push_back(row);
+		}
+		if (!reader.is_valid())
+		{
+			return {}; // corrupt blob -> no object is clickable until the next fetch (the server still validates)
+		}
+		return rows;
+	}
+
+	std::vector<std::uint8_t> serialize_object_footprints_blob(const std::vector<object_footprint_cache_row>& rows)
+	{
+		payload_writer writer; // framing-free
+		const std::size_t count = std::min(rows.size(), max_cache_rows);
+		writer.write_u16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			const object_footprint_cache_row& row = rows[i];
+			const std::size_t tile_count = std::min(row.tiles.size(), max_cache_rows);
+			writer.write_u32(row.gameobject_id);
+			writer.write_u16(static_cast<std::uint16_t>(tile_count));
+			for (std::size_t tile = 0; tile < tile_count; ++tile)
+			{
+				// i8 rides as its two's-complement byte
+				writer.write_u8(static_cast<std::uint8_t>(row.tiles[tile].dx));
+				writer.write_u8(static_cast<std::uint8_t>(row.tiles[tile].dy));
+			}
+		}
+		return writer.take_bytes();
+	}
+
+	std::vector<object_footprint_cache_row> parse_object_footprints_blob(std::span<const std::uint8_t> bytes)
+	{
+		std::vector<object_footprint_cache_row> rows;
+		payload_reader reader(bytes);
+		const std::size_t count = std::min<std::size_t>(reader.read_u16(), max_cache_rows);
+		rows.reserve(count);
+		for (std::size_t i = 0; i < count && reader.is_valid(); ++i)
+		{
+			object_footprint_cache_row row;
+			row.gameobject_id = reader.read_u32();
+			const std::size_t tile_count = reader.read_u16();
+			for (std::size_t tile = 0; tile < tile_count && reader.is_valid(); ++tile)
+			{
+				hb::shared::game::footprint_offset offset;
+				offset.dx = static_cast<std::int8_t>(reader.read_u8());
+				offset.dy = static_cast<std::int8_t>(reader.read_u8());
+				row.tiles.push_back(offset);
+			}
+			rows.push_back(std::move(row));
+		}
+		if (!reader.is_valid())
+		{
+			return {}; // corrupt blob -> nothing blocks by footprint client-side until the next fetch (the server still does)
+		}
+		return rows;
+	}
+
 	message cache_sync_request::serialize() const
 	{
 		payload_writer writer(id);
@@ -2742,6 +2843,7 @@ namespace hb::shared::net
 		writer.write_u16(display_id);
 		writer.write_u16(static_cast<std::uint16_t>(x));
 		writer.write_u16(static_cast<std::uint16_t>(y));
+		writer.write_u32(gameobject_id);
 		return writer.take();
 	}
 
@@ -2753,6 +2855,7 @@ namespace hb::shared::net
 			value.display_id = reader.read_u16();
 			value.x = static_cast<std::int16_t>(reader.read_u16());
 			value.y = static_cast<std::int16_t>(reader.read_u16());
+			value.gameobject_id = reader.read_u32();
 		});
 	}
 
@@ -2768,6 +2871,70 @@ namespace hb::shared::net
 		return read_message<object_vanished>(received, [](payload_reader& reader, auto& value)
 		{
 			value.object_id = reader.read_u32();
+		});
+	}
+
+	message object_interact_request::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u32(object_id);
+		return writer.take();
+	}
+
+	std::optional<object_interact_request> object_interact_request::deserialize(const message& received)
+	{
+		return read_message<object_interact_request>(received, [](payload_reader& reader, auto& value)
+		{
+			value.object_id = reader.read_u32();
+		});
+	}
+
+	message object_dialog_open::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u32(object_id);
+		writer.write_u8(dialog_kind);
+		return writer.take();
+	}
+
+	std::optional<object_dialog_open> object_dialog_open::deserialize(const message& received)
+	{
+		return read_message<object_dialog_open>(received, [](payload_reader& reader, auto& value)
+		{
+			value.object_id = reader.read_u32();
+			value.dialog_kind = reader.read_u8();
+		});
+	}
+
+	message object_dialog_close_request::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u32(object_id);
+		return writer.take();
+	}
+
+	std::optional<object_dialog_close_request> object_dialog_close_request::deserialize(const message& received)
+	{
+		return read_message<object_dialog_close_request>(received, [](payload_reader& reader, auto& value)
+		{
+			value.object_id = reader.read_u32();
+		});
+	}
+
+	message object_dialog_end::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u32(object_id);
+		writer.write_u8(reason);
+		return writer.take();
+	}
+
+	std::optional<object_dialog_end> object_dialog_end::deserialize(const message& received)
+	{
+		return read_message<object_dialog_end>(received, [](payload_reader& reader, auto& value)
+		{
+			value.object_id = reader.read_u32();
+			value.reason = reader.read_u8();
 		});
 	}
 

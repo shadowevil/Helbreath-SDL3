@@ -1,0 +1,22 @@
+{
+  "id": "HB-0294",
+  "summary": "Export every UI frame from general.hba into working/UI Assets, one folder per set",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "dev-08-fonts-and-config",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-03T15:24:27Z",
+  "updated": "2026-10-03T15:31:58Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "working/.claude-working/pm/ui_quality/missing_assets.md"
+    ],
+    "tickets": [
+      "HB-0291"
+    ]
+  },
+  "body": "User 2026-10-03: \"please move each piece of set of pieces (such as the sliced artwork, kept together) into a \"UI Assets\" directory under working\". Asked to clarify, the user picked: every UI frame (the 220 in the HB-0291 inventory), exported from general.hba, one folder per set, sliced pieces kept together - so each file can be re-authored and replaced one for one.\n\n## 2026-10-03 done (client agent, read-only)\n229 frame PNGs (9 sheets; 220 inventory frames + hud_set 35-43) + 2 source sheets in working/UI Assets/<sheet>/<set>/NNN_<name>.png, index at working/UI Assets/index.md. Verified: per-sheet counts match hbacli inspect, 229/229 sizes equal the atlas rects and pixel-exact by a second crop path. Archive read from a copy; no .hba written. Verdicts now NO-HD 66, TOO-SMALL 108, OK 55.\n"
+}

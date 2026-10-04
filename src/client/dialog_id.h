@@ -28,6 +28,7 @@ namespace hb::client
 		shop_sell,      // dev harness: the shop window opened on its Sell tab (drag a bag item in to sell)
 		shop_confirm,   // the shop's Yes/No confirm modal (sell / buy-back), spawned - never registry-opened
 		spell_book,     // dev preview: a scrollable list of the baked effects; click one to arm + cast it (.claude/design/effects.md)
+		mailbox,        // the Mailbox window a mailbox object opens (server-owned: object_dialog_open / _end)
 	};
 
 	// A short stable name for logs / diagnostics only - NOT user-facing text (that lives in lang.json).
@@ -71,6 +72,8 @@ namespace hb::client
 			return "shop_confirm";
 		case dialog_id::spell_book:
 			return "spell_book";
+		case dialog_id::mailbox:
+			return "mailbox";
 		default:
 			return "unknown";
 		}

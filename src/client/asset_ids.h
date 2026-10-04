@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 
 // Slot indices into the sprite paks, in the order the (retired) assetc recipes baked them; a re-bake that
@@ -37,19 +38,18 @@ namespace hb::client::ui_widgets
 {
 	enum index : std::size_t
 	{
-		ui_kit = 0,      // the merged front-end kit: content_box + kit buttons + steppers + select_glow + checkbox
+		ui_kit = 0,      // the merged front-end kit: content_box + kit buttons + steppers + select_glow
 		hud_set = 1,     // the merged in-game set: the HUD bar + minimap frame + player marker
-		cursor = 2,      // the mouse cursor (its own texture: colorkey-keyed, drawn over every screen)
+		cursor = 2,      // the mouse cursor (its own texture, RGBA with soft alpha edges, drawn over every screen)
 		loading_bar = 3, // the loading-screen bar (its own texture, shown only during the load transition)
 		inventory = 4,   // the in-game inventory panel background (the wooden chest, its own texture)
-		bigmap = 5,      // the big-map dialog chrome (parchment panel + blend overlay + 3-slice banner + close button)
+		bigmap = 5,      // the big-map dialog chrome (the wide parchment panel + 3-slice banner + close button)
 
 		// former per-widget sprites, now frames of a merged sheet: the names resolve to that sheet
 		content_box = ui_kit,
 		buttons = ui_kit,
 		steppers = ui_kit,
 		select_glow = ui_kit,
-		checkbox = ui_kit,
 		hud = hud_set,
 		minimap_frame = hud_set,
 		player_marker = hud_set,
@@ -68,14 +68,13 @@ namespace hb::client::ui_widgets
 	// frames within the bigmap sprite (the big-map dialog chrome); see bigmap_dialog
 	enum bigmap_frame : std::size_t
 	{
-		bigmap_panel = 0,        // full feathered parchment frame with a transparent open area (the map renders inside)
-		bigmap_overlay = 1,      // feather overlay drawn OVER the map content to blend it into the frame's open area
-		bigmap_header_left = 2,  // name banner: horizontal 3-slice (left cap 1:1 | mid TILED | right cap 1:1)
-		bigmap_header_mid = 3,
-		bigmap_header_right = 4,
-		bigmap_close_normal = 5, // top-right close button: one frame per state (normal/hover/pressed), like cb_close_*
-		bigmap_close_hover = 6,
-		bigmap_close_pressed = 7,
+		bigmap_panel = 0,        // the wide parchment frame; its feathered open area fades the map drawn UNDER it
+		bigmap_header_left = 1,  // name banner: horizontal 3-slice (left cap 1:1 | mid TILED | right cap 1:1)
+		bigmap_header_mid = 2,
+		bigmap_header_right = 3,
+		bigmap_close_normal = 4, // top-right close button: one frame per state (normal/hover/pressed), like cb_close_*
+		bigmap_close_hover = 5,
+		bigmap_close_pressed = 6,
 	};
 
 	// frames within ui_kit for the character-creation steppers (arrow + plus/minus buttons), at ui_kit indices
@@ -120,10 +119,12 @@ namespace hb::client::ui_widgets
 		hud_mana_fill = 4,      // MP fill, clipped left-to-right
 		hud_stamina_fill = 5,   // stamina (green) vertical fill, clipped bottom-to-top
 		hud_hunger_fill = 6,    // hunger (yellow) vertical fill, clipped bottom-to-top
-		hud_stance_peace = 7,   // stance toggle: peace mode (grey glow)
-		hud_stance_combat = 8,  // stance toggle: combat mode (red glow)
-		hud_stance_safe = 9,    // stance toggle: combat with safe attack latched (amber glow)
-		hud_status_area = 10,   // the decorative scrollwork inset over the wooden middle
+		// the stance toggle's faces: 160px HD art, one size and pivot with the two screen overlays (35, 36), drawn
+		// scaled into the face rect (the bar-scaled exception, coding_standards/ui-kit.md sect. 14)
+		hud_stance_peace = 7,   // peace mode (grey steel)
+		hud_stance_combat = 8,  // combat mode (red)
+		hud_stance_safe = 9,    // combat with safe attack latched (gold)
+		hud_info_trim_tl = 10,  // the info panel's 8-slice gold trim: top-left corner (the rest are 37-43)
 		// the exp bar's three layers; only the fill width-clips. Gloss=12, fill=13 match the baked art on purpose.
 		hud_exp_back = 11,  // black background bar (always full)
 		hud_exp_gloss = 12, // gloss highlight (always full)
@@ -133,17 +134,52 @@ namespace hb::client::ui_widgets
 		hud_action_hover_first = 20,   // hover cells 20..25
 		hud_action_pressed_first = 26, // pressed cells 26..31
 		// the minimap pieces now share the hud_set sheet (their own former sprites were merged in)
-		hud_minimap_frame = 32, // the decorative frame drawn over the minimap
+		hud_minimap_frame = 32, // the minimap frame's 8-slice: top-left corner (the rest are 44-50)
 		hud_player_marker = 33, // the rotating player position/facing marker
 		hud_level_holder = 34,  // the round level-badge medallion seated at the portrait's bottom-right
+		// the stance toggle's SCREEN overlays, stored PREMULTIPLIED: draw only with draw_tinted_scaled_screen
+		hud_stance_highlight = 35, // over any face while hovered (and so while pressed)
+		hud_stance_critical = 36,  // over the combat face while Alt arms a critical strike
+		// the info panel's 8-slice trim, the rest of it (tl is 10); the centre is open, so the wood shows through
+		hud_info_trim_t = 37,
+		hud_info_trim_tr = 38,
+		hud_info_trim_l = 39,
+		hud_info_trim_r = 40,
+		hud_info_trim_bl = 41,
+		hud_info_trim_b = 42,
+		hud_info_trim_br = 43,
+		// the minimap frame's 8-slice, the rest of it (tl is 32); the centre is open, so the map shows through
+		hud_minimap_frame_t = 44,
+		hud_minimap_frame_tr = 45,
+		hud_minimap_frame_l = 46,
+		hud_minimap_frame_r = 47,
+		hud_minimap_frame_bl = 48,
+		hud_minimap_frame_b = 49,
+		hud_minimap_frame_br = 50,
+		// the coordinates tab's horizontal 3-slices: hanging DOWN under the minimap, or standing UP over it
+		hud_coords_down_left = 51,
+		hud_coords_down_mid = 52,
+		hud_coords_down_right = 53,
+		hud_coords_up_left = 54,
+		hud_coords_up_mid = 55,
+		hud_coords_up_right = 56,
 	};
 
-	// frames within ui_kit for the remember-username checkbox, at ui_kit indices 73-74
-	enum checkbox_frame : std::size_t
-	{
-		checkbox_box = 73,   // the empty box
-		checkbox_check = 74, // the check mark, drawn over the box when checked
-	};
+	// the minimap frame in draw_eight_slice order (tl,t,tr,l,r,bl,b,br)
+	inline constexpr std::array<std::size_t, 8> hud_minimap_frame_frames{
+	    hud_minimap_frame,    hud_minimap_frame_t,  hud_minimap_frame_tr, hud_minimap_frame_l,
+	    hud_minimap_frame_r,  hud_minimap_frame_bl, hud_minimap_frame_b,  hud_minimap_frame_br};
+
+	// the info panel trim in draw_eight_slice order (tl,t,tr,l,r,bl,b,br)
+	inline constexpr std::array<std::size_t, 8> hud_info_trim_frames{
+	    hud_info_trim_tl, hud_info_trim_t,  hud_info_trim_tr, hud_info_trim_l,
+	    hud_info_trim_r,  hud_info_trim_bl, hud_info_trim_b,  hud_info_trim_br};
+	// the panel the trim frames, HUD-local px: the retired scrollwork inset's footprint, so the map name keeps its seat
+	inline constexpr int hud_info_panel_width = 213;
+	inline constexpr int hud_info_panel_height = 49;
+
+	// ui_kit indices 73-74 are retired (HB-0295): the checkbox is an icon glyph now (content_box.h draw_checkbox);
+	// the slots stay as blank 1x1 frames so every later index keeps its number
 
 	// frames within ui_kit for the bottom tab button, at indices 75-83: a baked horizontal 3-slice per state
 	// n/h/s (caps blit, the 1px middle tiles)

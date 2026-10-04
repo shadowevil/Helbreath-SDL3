@@ -56,7 +56,7 @@ operator's view: `.claude/docs/environment.md` sect. 3.
   every key is restart class and nothing reloads. `password_pepper` has a default only on a first run: an existing
   file that lost it is refused, since a fresh pepper would invalidate every stored password.
 
-### creature regeneration - BUILT FOR TESTING, two choices not ruled (2026-10-01, HB-0262)
+### creature regeneration - BUILT, both choices ruled (2026-10-01, ruled 2026-10-03, HB-0262, HB-0283)
 
 The template columns `regen_time` / `regen_percent` / `regen_tick` were loaded and never read. Now
 (`world_runtime::step_creature_regen`): a wounded creature that has neither taken damage nor held a target for
@@ -67,11 +67,12 @@ until it is full; a creature already asleep does not catch up, and one woken wou
 finishes or is interrupted (debug), never per tick. 1999 for comparison: every 15 s, +dice(1, HitDice), never a
 summon (`Game.cpp:9005`).
 
-**The user has not ruled on two choices; each is one function, flipped in one line:**
-`regen_clock_restarts(harmed, holds_target)` - built as "either restarts the wait"; the alternative is damage only.
-`regen_share_of_max_hp(regen_percent)` - built as a FRACTION (0.01 = 1% a tick); the alternative is a whole
-percent. The data fits the fraction: 100 creatures carry 0.01, and `training_dummy` carries 100, which as a fraction
-is "full in one tick".
+**The user's rulings (2026-10-03, HB-0283), both as built:**
+`regen_clock_restarts(harmed, holds_target)` - taking damage OR holding a target restarts the wait: "A creature
+should regen only when not in combat. When it combat they should not regen." A paralyze with no damage does not
+restart it, but the paralyzed creature still holds its target, so it does not regenerate.
+`regen_share_of_max_hp(regen_percent)` - a FRACTION (0.01 = 1% a tick): "Ideally a fraction, so that we can fine
+tune." The data fits it: 100 creatures carry 0.01, and `training_dummy` carries 100 ("full in one tick").
 
 Measured (self-test `creature regen measured`, 1 hp to full from the moment it is left alone): slime (4-18 hp,
 wait 5 s, 1 hp a tick) 7.0 s to 21.0 s; demon (680-3060 hp, wait 60 s) 173.0 s at 680 hp (6 a tick) and 161.0 s at

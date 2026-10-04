@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <format>
 #include <utility>
 
 namespace hb::client
@@ -34,6 +35,158 @@ namespace hb::client
 		return &m_frames[frame_index];
 	}
 
+	void sprite::enable_sharp(std::vector<std::uint8_t> atlas_rgba, int atlas_width, int atlas_height,
+	                          sharp_resampler& resampler)
+	{
+		m_atlas_pixels = std::move(atlas_rgba);
+		m_atlas_width = atlas_width;
+		m_atlas_height = atlas_height;
+		m_resampler = &resampler;
+		m_sharp_cache.clear();
+		m_sharp_cache_bytes = 0;
+	}
+
+	const texture* sprite::sharp_texture(renderer& target, std::size_t frame_index,
+	                                     const hb::shared::sprite_sheet::sprite_frame& frame, const rect& region,
+	                                     int width, int height, std::uint8_t flags)
+	{
+		constexpr std::uint64_t size_mask = (std::uint64_t{1} << sharp_key_size_bits) - 1;
+		if (m_resampler == nullptr || width <= 0 || height <= 0 || region.width <= 0 || region.height <= 0)
+		{
+			return nullptr;
+		}
+		const std::uint64_t key = (static_cast<std::uint64_t>(frame_index) << sharp_key_frame_shift) |
+		                          (static_cast<std::uint64_t>(flags) << sharp_key_flag_shift) |
+		                          ((static_cast<std::uint64_t>(height) & size_mask) << sharp_key_size_bits) |
+		                          (static_cast<std::uint64_t>(width) & size_mask);
+		const std::uint64_t now = target.frame_serial();
+		if (const auto hit = m_sharp_cache.find(key); hit != m_sharp_cache.end())
+		{
+			hit->second.last_frame = now;
+			return hit->second.pixels.get();
+		}
+		const resample_source source{m_atlas_pixels.data(), m_atlas_width, frame.x + region.x, frame.y + region.y,
+		                             region.width, region.height};
+		const std::vector<std::uint8_t> pixels = m_resampler->resample(
+			source, width, height,
+			(flags & sharp_premultiplied) != 0 ? alpha_model::premultiplied : alpha_model::straight,
+			(flags & sharp_wrap_x) != 0 ? edge_mode::wrap : edge_mode::clamp,
+			(flags & sharp_wrap_y) != 0 ? edge_mode::wrap : edge_mode::clamp,
+			std::format("{}#{}", m_name, frame_index));
+		sharp_entry entry;
+		// a rotated blit filters only the turn (the size is already exact); every other draw is NEAREST 1:1
+		entry.pixels = target.create_texture(pixels.data(), width, height, (flags & sharp_rotated) != 0);
+		entry.bytes = pixels.size();
+		entry.last_frame = now;
+		m_sharp_cache_bytes += entry.bytes;
+		const texture* made = entry.pixels.get();
+		m_sharp_cache.insert_or_assign(key, std::move(entry));
+		trim_sharp_cache(now);
+		return made;
+	}
+
+	void sprite::trim_sharp_cache(std::uint64_t now)
+	{
+		// a size stays cached while the budget holds, so re-opening a window never resamples it again (HB-0349);
+		// past the budget, everything not drawn this frame or the last goes
+		if (m_sharp_cache_bytes <= sharp_cache_budget_bytes)
+		{
+			return;
+		}
+		for (auto it = m_sharp_cache.begin(); it != m_sharp_cache.end();)
+		{
+			if (now > it->second.last_frame + sharp_recent_frames)
+			{
+				m_sharp_cache_bytes -= it->second.bytes;
+				it = m_sharp_cache.erase(it);
+				continue;
+			}
+			++it;
+		}
+	}
+
+	bool sprite::draw_sharp(renderer& target, std::size_t frame_index, float x, float y, float width, float height,
+	                        const color& tint, pixel_blend blend, std::uint8_t flags, double angle_degrees)
+	{
+		if (m_resampler == nullptr)
+		{
+			return false;
+		}
+		const hb::shared::sprite_sheet::sprite_frame* frame = resolve_frame(frame_index);
+		if (frame == nullptr)
+		{
+			return true; // nothing to draw, and the ordinary path would draw nothing either
+		}
+		rect pixels{};
+		if (!target.ui_rect_to_pixels(x, y, width, height, pixels))
+		{
+			return false;
+		}
+		const texture* resampled = sharp_texture(target, frame_index, *frame, rect{0, 0, frame->width, frame->height}, pixels.width,
+		                                               pixels.height, flags);
+		if (resampled != nullptr)
+		{
+			target.draw_at_pixels(*resampled, rect{0, 0, pixels.width, pixels.height}, pixels, tint, blend,
+			                      angle_degrees);
+		}
+		return true;
+	}
+
+	bool sprite::draw_sharp_tiled(renderer& target, std::size_t frame_index, const rect& dest, int step_x, int step_y)
+	{
+		if (m_resampler == nullptr)
+		{
+			return false;
+		}
+		const hb::shared::sprite_sheet::sprite_frame* frame = resolve_frame(frame_index);
+		if (frame == nullptr)
+		{
+			return true;
+		}
+		rect area{};
+		rect tile{};
+		const float x = static_cast<float>(dest.x);
+		const float y = static_cast<float>(dest.y);
+		if (!target.ui_rect_to_pixels(x, y, static_cast<float>(dest.width), static_cast<float>(dest.height), area) ||
+		    !target.ui_rect_to_pixels(x, y, static_cast<float>(step_x), static_cast<float>(step_y), tile))
+		{
+			return false;
+		}
+		if (area.width <= 0 || area.height <= 0 || tile.width <= 0 || tile.height <= 0)
+		{
+			return true;
+		}
+		// resample the tile once at its pixel pitch, then repeat THAT; an axis that repeats wraps its filter taps
+		std::uint8_t flags = 0;
+		if (area.width > tile.width)
+		{
+			flags |= sharp_wrap_x;
+		}
+		if (area.height > tile.height)
+		{
+			flags |= sharp_wrap_y;
+		}
+		const texture* resampled = sharp_texture(target, frame_index, *frame, rect{0, 0, frame->width, frame->height}, tile.width,
+		                                               tile.height, flags);
+		if (resampled == nullptr)
+		{
+			return true;
+		}
+		const int right = area.x + area.width;
+		const int bottom = area.y + area.height;
+		for (int ty = area.y; ty < bottom; ty += tile.height)
+		{
+			const int h = std::min(tile.height, bottom - ty);
+			for (int tx = area.x; tx < right; tx += tile.width)
+			{
+				const int w = std::min(tile.width, right - tx); // the last tile is cut, not squeezed
+				target.draw_at_pixels(*resampled, rect{0, 0, w, h}, rect{tx, ty, w, h}, untinted_color,
+				                      pixel_blend::alpha, 0.0);
+			}
+		}
+		return true;
+	}
+
 	void sprite::draw(renderer& target, std::size_t frame_index, int x, int y)
 	{
 		draw_tinted(target, frame_index, x, y, untinted_color);
@@ -51,6 +204,11 @@ namespace hb::client
 		const int dest_y = y + frame->pivot_y;
 		const int dw = frame->logical_width();
 		const int dh = frame->logical_height();
+		if (draw_sharp(target, frame_index, static_cast<float>(dest_x), static_cast<float>(dest_y),
+		               static_cast<float>(dw), static_cast<float>(dh), tint, pixel_blend::alpha))
+		{
+			return;
+		}
 		if (dw == frame->width && dh == frame->height)
 		{
 			target.draw_tinted(*m_sheet, source, dest_x, dest_y, tint); // 1:1 (legacy / hd_scale 1)
@@ -73,6 +231,11 @@ namespace hb::client
 		const int dest_y = y + frame->pivot_y;
 		const int dw = frame->logical_width();
 		const int dh = frame->logical_height();
+		if (draw_sharp(target, frame_index, static_cast<float>(dest_x), static_cast<float>(dest_y),
+		               static_cast<float>(dw), static_cast<float>(dh), tint, pixel_blend::additive))
+		{
+			return;
+		}
 		if (dw == frame->width && dh == frame->height)
 		{
 			target.draw_tinted_additive(*m_sheet, source, dest_x, dest_y, tint); // 1:1 (legacy / hd_scale 1)
@@ -85,6 +248,12 @@ namespace hb::client
 
 	void sprite::draw_scaled(renderer& target, std::size_t frame_index, const rect& dest)
 	{
+		if (draw_sharp(target, frame_index, static_cast<float>(dest.x), static_cast<float>(dest.y),
+		               static_cast<float>(dest.width), static_cast<float>(dest.height), untinted_color,
+		               pixel_blend::alpha))
+		{
+			return;
+		}
 		const hb::shared::sprite_sheet::sprite_frame* frame = resolve_frame(frame_index);
 		if (frame == nullptr)
 		{
@@ -110,6 +279,19 @@ namespace hb::client
 		// the centered crop that fills the output preserving the frame's aspect (source-cropped, so nothing
 		// is drawn off-screen); the cover source is frame-local, so offset it by the frame's atlas position
 		const cover_fit fit = compute_cover_fit(frame->width, frame->height, out_w, out_h);
+		// sharp: the crop resampled once to the window's exact pixels, then blitted 1:1 (HB-0295)
+		if (m_resampler != nullptr)
+		{
+			const texture* resampled = sharp_texture(target, frame_index, *frame, fit.source, out_w, out_h, sharp_cover);
+			if (resampled != nullptr)
+			{
+				target.begin_overlay();
+				target.draw_at_pixels(*resampled, rect{0, 0, out_w, out_h}, rect{0, 0, out_w, out_h}, untinted_color,
+				                      pixel_blend::alpha, 0.0);
+				target.end_overlay();
+			}
+			return;
+		}
 		const rect source{frame->x + fit.source.x, frame->y + fit.source.y, fit.source.width, fit.source.height};
 		// draw across the whole physical window (the 4:3 logical view would clip it); the UI follows in the view
 		target.begin_overlay();
@@ -127,6 +309,10 @@ namespace hb::client
 		const rect source{frame->x, frame->y, frame->width, frame->height};
 		const int step_x = frame->logical_width(); // the LOGICAL tile size (== atlas size for legacy frames)
 		const int step_y = frame->logical_height();
+		if (draw_sharp_tiled(target, frame_index, dest, step_x, step_y))
+		{
+			return;
+		}
 		const bool unity = (step_x == frame->width && step_y == frame->height);
 		// repeat the source across the destination; the scissor clips the partial tiles at the far edges
 		target.push_clip(dest);
@@ -162,17 +348,39 @@ namespace hb::client
 		const int dw = frame->logical_width();
 		const int dh = frame->logical_height();
 		const rect dest{center_x - dw / 2, center_y - dh / 2, dw, dh};
+		// resampled to its on-screen size first, so the rotation's own filtering never also has to scale
+		if (draw_sharp(target, frame_index, static_cast<float>(dest.x), static_cast<float>(dest.y),
+		               static_cast<float>(dw), static_cast<float>(dh), untinted_color, pixel_blend::alpha,
+		               sharp_rotated, angle_degrees))
+		{
+			return;
+		}
 		target.draw_rotated(*m_sheet, source, dest, angle_degrees);
 	}
 
-	void sprite::draw_tinted_scaled(renderer& target, std::size_t frame_index, const rect& dest, const color& tint)
+	bool sprite::scaled_source(std::size_t frame_index, const rect& dest, rect& source)
 	{
 		const hb::shared::sprite_sheet::sprite_frame* frame = resolve_frame(frame_index);
 		if (frame == nullptr || dest.width <= 0 || dest.height <= 0)
 		{
+			return false;
+		}
+		source = rect{frame->x, frame->y, frame->width, frame->height};
+		return true;
+	}
+
+	void sprite::draw_tinted_scaled(renderer& target, std::size_t frame_index, const rect& dest, const color& tint)
+	{
+		if (draw_sharp(target, frame_index, static_cast<float>(dest.x), static_cast<float>(dest.y),
+		               static_cast<float>(dest.width), static_cast<float>(dest.height), tint, pixel_blend::alpha))
+		{
 			return;
 		}
-		const rect source{frame->x, frame->y, frame->width, frame->height};
+		rect source{};
+		if (!scaled_source(frame_index, dest, source))
+		{
+			return;
+		}
 		target.draw_tinted_scaled(*m_sheet, source, static_cast<float>(dest.x), static_cast<float>(dest.y),
 		                          static_cast<float>(dest.width), static_cast<float>(dest.height), tint);
 	}
@@ -180,14 +388,37 @@ namespace hb::client
 	void sprite::draw_tinted_scaled_additive(renderer& target, std::size_t frame_index, const rect& dest,
 	                                         const color& tint)
 	{
-		const hb::shared::sprite_sheet::sprite_frame* frame = resolve_frame(frame_index);
-		if (frame == nullptr || dest.width <= 0 || dest.height <= 0)
+		if (draw_sharp(target, frame_index, static_cast<float>(dest.x), static_cast<float>(dest.y),
+		               static_cast<float>(dest.width), static_cast<float>(dest.height), tint, pixel_blend::additive))
 		{
 			return;
 		}
-		const rect source{frame->x, frame->y, frame->width, frame->height};
+		rect source{};
+		if (!scaled_source(frame_index, dest, source))
+		{
+			return;
+		}
 		target.draw_tinted_scaled_additive(*m_sheet, source, static_cast<float>(dest.x), static_cast<float>(dest.y),
 		                                   static_cast<float>(dest.width), static_cast<float>(dest.height), tint);
+	}
+
+	void sprite::draw_tinted_scaled_screen(renderer& target, std::size_t frame_index, const rect& dest,
+	                                       const color& tint)
+	{
+		// the overlay is stored premultiplied, so it is resampled in that space as it stands
+		if (draw_sharp(target, frame_index, static_cast<float>(dest.x), static_cast<float>(dest.y),
+		               static_cast<float>(dest.width), static_cast<float>(dest.height), tint, pixel_blend::screen,
+		               sharp_premultiplied))
+		{
+			return;
+		}
+		rect source{};
+		if (!scaled_source(frame_index, dest, source))
+		{
+			return;
+		}
+		target.draw_tinted_scaled_screen(*m_sheet, source, static_cast<float>(dest.x), static_cast<float>(dest.y),
+		                                 static_cast<float>(dest.width), static_cast<float>(dest.height), tint);
 	}
 
 	void sprite::draw_partial_width(renderer& target, std::size_t frame_index, int x, int y, int clip_width)
@@ -206,6 +437,26 @@ namespace hb::client
 		}
 		const int dest_x = x + frame->pivot_x;
 		const int dest_y = y + frame->pivot_y;
+		rect whole{};
+		rect shown{};
+		if (m_resampler != nullptr &&
+		    target.ui_rect_to_pixels(static_cast<float>(dest_x), static_cast<float>(dest_y), static_cast<float>(dw),
+		                             static_cast<float>(dh), whole) &&
+		    target.ui_rect_to_pixels(static_cast<float>(dest_x), static_cast<float>(dest_y),
+		                             static_cast<float>(clip), static_cast<float>(dh), shown))
+		{
+			// the whole frame resampled once; the clip only chooses how many of its pixel columns show
+			const texture* resampled = sharp_texture(target, frame_index, *frame, rect{0, 0, frame->width, frame->height},
+			                                               whole.width, whole.height, 0);
+			const int columns = std::min(shown.width, whole.width);
+			if (resampled != nullptr && columns > 0)
+			{
+				target.draw_at_pixels(*resampled, rect{0, 0, columns, whole.height},
+				                      rect{whole.x, whole.y, columns, whole.height}, untinted_color, pixel_blend::alpha,
+				                      0.0);
+			}
+			return;
+		}
 		if (dw == frame->width && dh == frame->height)
 		{
 			const rect source{frame->x, frame->y, clip, frame->height}; // 1:1 (legacy / hd_scale 1)

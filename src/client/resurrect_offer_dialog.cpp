@@ -106,12 +106,12 @@ namespace hb::client
 		                                     std::make_format_args(seconds)),
 		                        area.x, area.width, y + countdown_gap, ui_colors::gold_label);
 
+		// Yes is the action the offer asks for (bold); No declines
 		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		draw_kit_button(target, buttons, ctx.dialog_font_label, m_yes_rect,
-		                lang::get("world.resurrect_offer_yes"), ui_widgets::kit_btn_l_normal, m_yes_hover,
-		                false);
-		draw_kit_button(target, buttons, ctx.dialog_font_label, m_no_rect,
-		                lang::get("world.resurrect_offer_no"), ui_widgets::kit_btn_l_normal, m_no_hover, false);
+		draw_kit_button(target, buttons, ctx.dialog_button_faces(), m_yes_rect, lang::get("world.resurrect_offer_yes"),
+		                ui_widgets::kit_btn_l_normal, m_yes_hover, false, kit_button_role::primary);
+		draw_kit_button(target, buttons, ctx.dialog_button_faces(), m_no_rect, lang::get("world.resurrect_offer_no"),
+		                ui_widgets::kit_btn_l_normal, m_no_hover, false, kit_button_role::secondary);
 	}
 
 	void resurrect_offer_dialog::answer(bool accept, screen_context& ctx)
@@ -149,6 +149,11 @@ namespace hb::client
 				answer(false, ctx);
 				return true;
 			}
+		}
+		if (incoming.type == event_type::key_down && incoming.key == key_code::escape)
+		{
+			answer(false, ctx); // Escape is No
+			return true;
 		}
 		return false;
 	}

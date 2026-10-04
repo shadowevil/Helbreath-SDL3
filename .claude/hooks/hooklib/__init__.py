@@ -6,6 +6,7 @@ split by concern:
     paths.py        the project root, the allow-list, and where a Windows path really lands
     shell.py        command segmentation and tokenizing, and every delete's raw targets
     cpp_source.py   the C++ lexer, Source, the rule registry and evaluate()
+    py_source.py    the Python lexer-light helpers: masking, call arguments (rule A1)
     runner.py       the one PreToolUse flow every entry point shares
     fixtures.py     self-test fixtures shared by several rule modules
     selftest.py     the `--self-test` collector

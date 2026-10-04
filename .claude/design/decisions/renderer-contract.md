@@ -88,6 +88,26 @@ _Size assessment (2026-09-29, documentation_standards sect. 1): KEPT WHOLE for n
   tile_x), so each sprite stamps its own footprint carrying its own sort row and a light compares against it.
   Ground is not stamped (its row is a pure function of pixel and camera origin), so the buffer clears to ALPHA
   ZERO = "no sprite, use the ground". It is SAMPLED by the compare shader, never composited.
+- **Walk-behind (HB-0341, 2026-10-04): large objects stamp a row per tile column, and a second stamp holds only them.**
+  A large type's silhouette is stamped whole through a column shader that picks the row by the pixel's x (a 64-entry
+  per-draw array), so the art is never cut. A separate OCCLUDER stamp, written only by large objects before anything
+  reads it, exists because the depth stamp is painter-ordered: a character sorted after a building overwrites the
+  building's value at its own pixels, so a test against it always passes. Characters draw, and stamp, through a test
+  shader that discards where the occluder holds a nearer row. Both stamps share one `begin_stamp`/`end_stamp` path
+  (`stamp_target m_depth` / `m_occluder`, same failure rules as below), and a recreate drops the state that reads the
+  stamp first. Buildings still SORT on their anchor row; the set-back-column case is HB-0344.
+- **See-through bubble (HB-0342, 2026-10-04): occluders fade per pixel inside a rounded box; the trigger is CPU alpha,
+  not the stamp.** The box is the union of the local player's textured draws (`begin_draw_bounds`), and the fade is an ellipse
+  centred on it whose core passes through the box corners (half-extents x sqrt 2), faded whole to core + 32 art px and
+  eased out by smoothstep over a further 48 px feather (tunable; peak alpha change 0.019 per art px), so nothing
+  steps at either end (user tuning: oval,
+  the fade starts at 32 px); one fixed strength, no setting (user ruling). Only objects
+  that can hide the player go through `bubble_fade` (drawn after the player, or large with a nearer column); fills never
+  do, since the shader samples t0. The trigger samples resident object alpha over the body mask: a stamp readback stalls
+  the GPU every frame and holds only large objects. The walk-behind shader's two trailing float4 lines carry the same
+  bubble: a hidden pixel inside it shows faint, or whole when the art over it is itself faded, so nothing fades twice;
+  the depth stamp keeps the plain discard. Uniforms upload once per `set_bubble`, before the state's first use in the
+  frame, so later binds cost no flush. Off, drawing exactly as before, when `bubble_available()` is false (latched).
 - **`begin_depth_stamp` returns bool and is `[[nodiscard]]` because a caller stamped anyway and corrupted the
   frame.** Every failure exit (no world layer, target cannot be created, bind fails) leaves the PREVIOUS target
   live, so stamping regardless paints the encoded row silhouettes onto the VISIBLE FRAME - row-coded colour
@@ -274,8 +294,8 @@ _Size assessment (2026-09-29, documentation_standards sect. 1): KEPT WHOLE for n
   depth stamp) rather than assuming the world target, so the restore is a fact rather than a hard-code.
 - **The depth stamp's failure handling, in order of what bit.** (1) Every FAILURE exit leaves the caller's target as it
   found it, while the stamp that follows would draw a screenful of encoded silhouettes into whatever is bound - hence
-  the bool. The lights always degraded correctly (`m_depth_valid` goes false on those paths and `begin_depth_lit`
-  refuses on it); the frame did not. (2) The one failure exit that left `m_depth_valid` alone is now invalidated too:
+  the bool. The lights always degraded correctly (`m_depth.valid` goes false on those paths and `begin_depth_lit`
+  refuses on it); the frame did not. (2) The one failure exit that left `m_depth.valid` alone is now invalidated too:
   otherwise a frame that stamps, then a frame whose world target is gone, leaves the flag TRUE over a buffer
   describing the previous view and every light compares against stale depth. (3) The render state binds the depth
   texture, so a recreate leaves it pointing at a destroyed handle. The state is dropped FIRST, before the destroy,
@@ -285,8 +305,8 @@ _Size assessment (2026-09-29, documentation_standards sect. 1): KEPT WHOLE for n
   order of one null test stood between that and a use-after-free. A state can be rebuilt; a freed handle cannot be
   un-freed. (4) A bind that fails right after a recreate leaves a NON-NULL texture of undefined VRAM, which a null
   test passes; the compare would then read occlusion out of uninitialised memory (a fixed noise pattern shredding
-  every occludable light) and never recover, since `m_depth_w/h` already match and the recreate branch never re-runs.
-  `m_depth_valid` therefore means "may the compare trust the contents"; `m_depth_active` means "does this owe a
+  every occludable light) and never recover, since `m_depth.width/height` already match and the recreate branch never re-runs.
+  `m_depth.valid` therefore means "may the compare trust the contents"; `m_depth.active` means "does this owe a
   restore". The scope is open from the BIND, not the clear, so a failed clear still reports success (the buffer is
   the live target and `end_depth_stamp` MUST run); it used to issue the clear unchecked with valid set true beneath it.
   (5) NEAREST is mandatory for this buffer: it holds an ENCODED NUMBER per pixel and a linear sample between two sort
@@ -300,12 +320,12 @@ _Size assessment (2026-09-29, documentation_standards sect. 1): KEPT WHOLE for n
   lit effect, up to six per tree for the fireflies), so everything below the state is built ONCE (device, shader,
   sampler, binding) and a warm call is a uniform upload plus a bind. The driver refusal sits below that warm return
   and is latched (`m_depth_shader_failed`), so it costs nothing per emitter; a resize drops the state and re-runs it,
-  which is correct (the check is idempotent). "The buffer exists" is not "the buffer is usable": `m_depth_valid` is
+  which is correct (the check is idempotent). "The buffer exists" is not "the buffer is usable": `m_depth.valid` is
   deliberately NOT latched into the failure flag because, unlike a backend limitation, it can clear itself - the next
   successful stamp sets it again. The capability line is ONE info log (a machine's capability, not a fault) because
   the alternative symptom is a night with no lamps and a silent log.
-- **`end_depth_stamp` after a begin that returned false** leaves without touching the target: `m_depth_active` is set
-  only where the bind succeeded, and `m_depth_return` is null on exactly those paths, which would have "restored"
+- **`end_depth_stamp` after a begin that returned false** leaves without touching the target: `m_depth.active` is set
+  only where the bind succeeded, and `m_depth.return_to` is null on exactly those paths, which would have "restored"
   drawing to the window. The state is live from `begin_depth_lit` until `end_depth_lit`; `present()` sweeps it if that
   never comes, and the end clears unconditionally (SDL reads a null state as "use your own shaders").
 - **Do not document a safety net that is not one.** `m_depth_state_texture` (the texture the state was built against,

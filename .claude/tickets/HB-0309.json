@@ -1,0 +1,22 @@
+{
+  "id": "HB-0309",
+  "summary": "icon_audit.md still describes the retired ui_kit checkbox frames 73-74",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "dev-08-fonts-and-config",
+  "tags": [],
+  "author": "client",
+  "created": "2026-10-03T18:45:53Z",
+  "updated": "2026-10-03T18:47:25Z",
+  "links": {
+    "commits": [],
+    "files": [
+      ".claude/design/plans/icon_audit.md:147"
+    ],
+    "tickets": [
+      "HB-0295"
+    ]
+  },
+  "body": "`.claude/design/plans/icon_audit.md:147` still lists the checkbox as ui_kit `checkbox_box` 73 / `checkbox_check` 74 (asset_ids.h:154-155), with hover \"faked additively\" (ui_controls.cpp:699-708). After the HB-0295 fix round none of that is true:\n\n- The checkbox is an icon glyph: check_box U+E834 and check_box_outline_blank U+E835, drawn by content_box.h draw_checkbox.\n- It has one ink per state from ui_colors.h: checkbox_ink, checkbox_ink_hover and checkbox_ink_disabled.\n- The asset_ids enum is gone.\n- Frames 73-74 are blank 1x1 slots in general.hba.\n\nThe doc row needs updating. The doc is PM-owned, so the client agent did not edit it.\n\n2026-10-03 PM: fixed - icon_audit.md row updated to the retired frames and the icon-font checkbox.\n"
+}

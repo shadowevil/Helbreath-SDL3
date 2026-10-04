@@ -144,7 +144,7 @@ All inside the merged `ui_kit` sheet unless noted; frame indices from `asset_ids
 |---|---|---|
 | content-box close button + ornament | `cb_close_ornament` 28, `cb_close_normal/hover/pressed/disabled` 29-32 (`asset_ids.h:247-251`) | 4 |
 | bigmap close button | `bigmap_close_normal/hover/pressed` 5-7 (`asset_ids.h:82-84`) | 3 |
-| checkbox box + tick | `checkbox_box` 73, `checkbox_check` 74 (`asset_ids.h:154-155`) | 2, hover faked additively (`ui_controls.cpp:699-708`) |
+| checkbox box + tick | RETIRED 2026-10-03 (HB-0295): frames 73-74 are blank 1x1 placeholders; the checkbox is now the Material Icons `check_box` / `check_box_outline_blank` glyph (`content_box::draw_checkbox`, inks in `ui_colors.h`) | off/on, hover brightens the ink, disabled greys it |
 | scrollbar rail + thumb, 9-slice | 84-110 (`asset_ids.h:175-185`) | normal + active |
 | character-creation steppers | `step_arrow_left/right_*`, `step_plus/minus_*` 53-64 (`asset_ids.h:91-102`) | 3 each |
 | tab buttons, 3-slice | 75-83 (`asset_ids.h:164-166`) | normal/hover/selected |

@@ -162,6 +162,15 @@ namespace hb::client
 		rebuild_filter_options();              // the filter dropdowns list only the types/sub-types in stock
 	}
 
+	void shop_dialog::set_rates(const hb::shared::game::shop_rates& rates)
+	{
+		m_rates = rates;
+		for (int& quantity : m_stock_qty)
+		{
+			quantity = std::min(quantity, max_buy_quantity());
+		}
+	}
+
 	void shop_dialog::set_sold(std::span<const shop_sold_entry> sold)
 	{
 		m_sold.assign(sold.begin(), sold.end());
@@ -501,7 +510,7 @@ namespace hb::client
 		}
 		// the shared client/server formula, priced from the item's own sell value (panel_item.sell_price rides
 		// in with the repair resolver) - the read-out is exactly what the server will debit
-		return hb::shared::game::shop_repair_cost(m_repair_cur, m_repair_max, m_repair_item.sell_price);
+		return hb::shared::game::shop_repair_cost(m_repair_cur, m_repair_max, m_repair_item.sell_price, m_rates);
 	}
 
 	void shop_dialog::refresh_repair_slot()
@@ -688,7 +697,7 @@ namespace hb::client
 		if (!m_sold.empty())
 		{
 			const shop_sold_entry& front = m_sold.front();
-			const int price = hb::shared::game::shop_buyback_price(front.sale_value);
+			const int price = hb::shared::game::shop_buyback_price(front.sale_value, m_rates);
 			render_card(target, ctx, m_buyback_slot, front.item, price, 1, false, m_gold >= price,
 			            lang::get("shop.buyback"), m_buyback_hover);
 			return;
@@ -833,7 +842,7 @@ namespace hb::client
 		}
 		for (std::size_t i = 0; i < m_sold_rows.size() && i < m_sold.size(); ++i)
 		{
-			const int price = hb::shared::game::shop_buyback_price(m_sold[i].sale_value);
+			const int price = hb::shared::game::shop_buyback_price(m_sold[i].sale_value, m_rates);
 			render_card(target, ctx, m_sold_rows[i], m_sold[i].item, price, 1, false, m_gold >= price,
 			            lang::get("shop.buyback"), static_cast<int>(i) == m_hover_index);
 		}
@@ -910,7 +919,7 @@ namespace hb::client
 				}
 				if (c.plus.contains(incoming.x, incoming.y))
 				{
-					m_stock_qty[stock_idx] = std::min(hb::shared::game::shop_max_buy_quantity, m_stock_qty[stock_idx] + 1);
+					m_stock_qty[stock_idx] = std::min(max_buy_quantity(), m_stock_qty[stock_idx] + 1);
 					return true;
 				}
 				if (c.button.contains(incoming.x, incoming.y))
@@ -1049,7 +1058,7 @@ namespace hb::client
 		spec.prompt = std::string(lang::get("shop.buyback_prompt"));
 		spec.item = entry.item;
 		spec.wearer_sex = m_wearer_sex;
-		spec.price = hb::shared::game::shop_buyback_price(entry.sale_value);
+		spec.price = hb::shared::game::shop_buyback_price(entry.sale_value, m_rates);
 		spec.show_skip = false;
 		spawn(std::make_unique<shop_confirm_dialog>(std::move(spec),
 		                                            [this, sold_index](bool confirmed, bool /*skip*/)

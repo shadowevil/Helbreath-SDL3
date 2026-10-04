@@ -16,6 +16,13 @@ namespace hb::client::emoji_text
 	inline constexpr char shortcode_delimiter = ':';
 	inline constexpr float unit_scale = 1.0f; // a run drawn at its own logical size
 
+	// How heavy a shadowed run draws: emboldened repeats every pass one output pixel to the right.
+	enum class text_weight
+	{
+		normal,
+		emboldened
+	};
+
 	// A run of plain text (codepoint 0) or one authored emoji token spanning its whole ":shortcode:",
 	// colons included - that span is the edit unit.
 	struct span
@@ -39,8 +46,10 @@ namespace hb::client::emoji_text
 
 	// Draws the run at `scale` with its top-left at (x, y). Text takes the three-offset shadow; an emoji
 	// takes none and fades only by `ink.a`, since a colour glyph carries its own palette.
+	// `weight` emboldened draws the text through font::draw_text_scaled_emboldened instead.
 	void draw_shadowed_scaled(renderer& target, font& body, font& emoji_face, std::string_view text, float x,
-	                          float y, float scale, const color& ink, const color& shadow);
+	                          float y, float scale, const color& ink, const color& shadow,
+	                          text_weight weight = text_weight::normal);
 
 	// font::wrap_text_hanging measured through `measure`, so a line wraps to what it will DRAW as.
 	[[nodiscard]] std::vector<std::string> wrap_hanging(const font& body, const font& emoji_face,

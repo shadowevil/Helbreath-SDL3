@@ -96,10 +96,10 @@ namespace hb::client
 
 	character_select_screen::character_select_screen(screen_context& context)
 		: screen(context),
-		  m_old_password(password_field_rects[0], context.font_regular, true, password_max),
-		  m_new_password(password_field_rects[1], context.font_regular, true, password_max),
-		  m_confirm_password(password_field_rects[2], context.font_regular, true, password_max),
-		  m_overlay(context.font_regular, context.font_title, context.ui_widgets[ui_widgets::content_box])
+		  m_old_password(password_field_rects[0], context.font_general, true, password_max),
+		  m_new_password(password_field_rects[1], context.font_general, true, password_max),
+		  m_confirm_password(password_field_rects[2], context.font_general, true, password_max),
+		  m_overlay(context)
 	{
 		m_password_boxes.add(m_old_password);
 		m_password_boxes.add(m_new_password);
@@ -350,7 +350,8 @@ namespace hb::client
 			finish_request("account.error_connect", false);
 			return;
 		}
-		m_overlay.show_busy(lang::get("charselect.delete_title"), lang::get("charselect.deleting"));
+		m_overlay.show_busy(lang::get("charselect.delete_title"), lang::get("charselect.deleting"),
+		                    [this]() { cancel_request(); });
 	}
 
 	void character_select_screen::submit_password_form()
@@ -387,10 +388,10 @@ namespace hb::client
 			finish_request("account.error_connect", false);
 			return;
 		}
-		m_overlay.show_busy(lang::get("charselect.password_title"),
-		                    lang::get("charselect.password_changing"));
-		// remembered on success so subsequent requests re-authenticate correctly
-		m_context.session.password = new_password;
+		m_overlay.show_busy(lang::get("charselect.password_title"), lang::get("charselect.password_changing"),
+		                    [this]() { cancel_request(); });
+		// adopted only on success (on_password_response), so a refused or cancelled change keeps the old one
+		m_pending_password = new_password;
 	}
 
 	void character_select_screen::send_enter_game()
@@ -415,7 +416,7 @@ namespace hb::client
 			finish_request("account.error_connect", false);
 			return;
 		}
-		m_overlay.show_busy(lang::get("entergame.title"), lang::get("world.entering"));
+		m_overlay.show_busy(lang::get("entergame.title"), lang::get("world.entering"), [this]() { cancel_request(); });
 		// the saved map's tile sheets start decoding now, under the login round trip
 		const std::string& map_name = characters[static_cast<std::size_t>(m_selected_slot)].map_name;
 		if (!map_name.empty())
@@ -438,6 +439,16 @@ namespace hb::client
 		default:
 			return "charselect.title";
 		}
+	}
+
+	void character_select_screen::cancel_request()
+	{
+		// the player gave up the wait (the overlay hid itself first): drop the request so a late answer has no
+		// connection to arrive on, and return to the idle page
+		m_request.finish();
+		m_pending = pending_request::none;
+		m_pending_password.clear();
+		close_panel();
 	}
 
 	void character_select_screen::finish_request(std::string_view lang_id, bool success)
@@ -530,6 +541,9 @@ namespace hb::client
 		using result = hb::shared::net::change_password_result;
 		if (response->result == result::ok)
 		{
+			// remembered so subsequent requests re-authenticate correctly
+			m_context.session.password = std::move(m_pending_password);
+			m_pending_password.clear();
 			finish_request("charselect.password_changed", true);
 		}
 		else if (response->result == result::bad_credentials)
@@ -603,7 +617,7 @@ namespace hb::client
 		                                       box, m_context.font_title, lang::get("charselect.delete_title")),
 		                                   .bottom_ornament = false});
 
-		font& body = m_context.font_regular;
+		font& body = m_context.font_general;
 		draw_content_box_title(target, box, area, m_context.font_title, lang::get("charselect.delete_title"));
 
 		// the name line and the question, vertically centred between the header plate and the buttons
@@ -628,12 +642,14 @@ namespace hb::client
 		const std::array<int, 2> btn_xs{delete_yes_x, delete_no_x};
 		const std::array<std::string_view, 2> btn_labels{lang::get("charselect.button_yes"),
 		                                                 lang::get("charselect.button_no")};
+		// Yes is the action the query asks for (bold); No backs out
+		const std::array<kit_button_role, 2> btn_roles{kit_button_role::primary, kit_button_role::secondary};
 		for (std::size_t i = 0; i < btn_xs.size(); ++i)
 		{
 			const bool hovered = inside_button(m_context.mouse_x, m_context.mouse_y, btn_xs[i], delete_buttons_y);
-			draw_kit_button(target, buttons, m_context.font_label,
+			draw_kit_button(target, buttons, m_context.general_button_faces(),
 			                rect{btn_xs[i], delete_buttons_y, query_button_width, query_button_height},
-			                btn_labels[i], ui_widgets::kit_btn_l_normal, hovered, false);
+			                btn_labels[i], ui_widgets::kit_btn_l_normal, hovered, false, btn_roles[i]);
 		}
 	}
 
@@ -648,7 +664,7 @@ namespace hb::client
 		                                       box, m_context.font_title, lang::get("charselect.password_title")),
 		                                   .bottom_ornament = false});
 
-		font& body = m_context.font_regular;
+		font& body = m_context.font_general;
 		draw_content_box_title(target, box, area, m_context.font_title, lang::get("charselect.password_title"));
 
 		for (std::size_t row = 0; row < password_row_count; ++row)
@@ -680,13 +696,15 @@ namespace hb::client
 		const std::array<int, 2> btn_xs{password_change_x, password_cancel_x};
 		const std::array<std::string_view, 2> btn_labels{lang::get("charselect.button_change"),
 		                                                 lang::get("account.button_cancel")};
+		// Change is the action the form asks for (bold); Cancel backs out
+		const std::array<kit_button_role, 2> btn_roles{kit_button_role::primary, kit_button_role::secondary};
 		for (std::size_t i = 0; i < btn_xs.size(); ++i)
 		{
 			const bool hovered =
 				inside_button(m_context.mouse_x, m_context.mouse_y, btn_xs[i], password_buttons_y);
-			draw_kit_button(target, buttons, m_context.font_label,
+			draw_kit_button(target, buttons, m_context.general_button_faces(),
 			                rect{btn_xs[i], password_buttons_y, query_button_width, query_button_height},
-			                btn_labels[i], ui_widgets::kit_btn_l_normal, hovered, false);
+			                btn_labels[i], ui_widgets::kit_btn_l_normal, hovered, false, btn_roles[i]);
 		}
 	}
 
@@ -694,8 +712,8 @@ namespace hb::client
 	{
 		// each card: the standing doll DRESSED in its worn gear, the big white name, then the smaller gray
 		// level and map lines under it (empty slots blank)
-		font& name_font = m_context.font_bold;
-		font& sub_font = m_context.font_label;
+		font& name_font = m_context.font_general_bold;
+		font& sub_font = m_context.font_general_label;
 		const auto& characters = m_context.session.characters;
 		for (int i = 0; i < slot_count; ++i)
 		{
@@ -794,7 +812,7 @@ namespace hb::client
 		{
 			const rect r = nav_button_rect(i);
 			const bool over = m_mode == panel_mode::none && r.contains(m_context.mouse_x, m_context.mouse_y);
-			draw_kit_button(target, nav, m_context.font_label, r, lang::get(nav_button_ids[i]),
+			draw_kit_button(target, nav, m_context.font_general_label, r, lang::get(nav_button_ids[i]),
 			                ui_widgets::kit_btn_xl_normal, over, false);
 		}
 
@@ -873,6 +891,7 @@ namespace hb::client
 			           nav_button_rect(i), page_live);
 		}
 		set_widget_owner(out, 0, "screen:character_select");
+		m_overlay.agent_widgets(out);
 		return out;
 	}
 #endif

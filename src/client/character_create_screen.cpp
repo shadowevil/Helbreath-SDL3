@@ -51,8 +51,8 @@ namespace hb::client
 	character_create_screen::character_create_screen(screen_context& context)
 		: screen(context),
 		  m_preview_doll(m_preview, preview_x, preview_y), m_panel_doll("doll"),
-		  m_name(name_rect, context.font_regular, false, name_max_length),
-		  m_overlay(context.font_regular, context.font_title, context.ui_widgets[ui_widgets::content_box])
+		  m_name(name_rect, context.font_general, false, name_max_length),
+		  m_overlay(context)
 	{
 
 		m_boxes.add(m_name);
@@ -152,7 +152,7 @@ namespace hb::client
 	{
 		const int x = m_context.mouse_x;
 		const int y = m_context.mouse_y;
-		const int line_height = m_context.font_regular.get_line_height();
+		const int line_height = m_context.font_general.get_line_height();
 
 		// the Create / Cancel row
 		if (y >= button_y && y <= button_y + button_height)
@@ -277,7 +277,7 @@ namespace hb::client
 		m_mouse_down = true;
 		const int x = incoming.x;
 		const int y = incoming.y;
-		const int line_height = m_context.font_regular.get_line_height();
+		const int line_height = m_context.font_general.get_line_height();
 
 		// appearance steppers: < at the left stud, > at the right, each wrapping
 		if (const int row = band_at(y, appearance_label_ys, line_height); row >= 0)
@@ -367,7 +367,9 @@ namespace hb::client
 			finish_request("charcreate.failed_connect", false);
 			return;
 		}
-		m_overlay.show_busy(lang::get("charcreate.title"), lang::get("charcreate.creating"));
+		// the wait's Cancel drops the request (a late answer has no connection to arrive on); the form stays as built
+		m_overlay.show_busy(lang::get("charcreate.title"), lang::get("charcreate.creating"),
+		                    [this]() { m_request.finish(); });
 	}
 
 	void character_create_screen::on_cancel()
@@ -448,7 +450,7 @@ namespace hb::client
 
 	void character_create_screen::render_derived_points(renderer& target)
 	{
-		font& body_font = m_context.font_regular;
+		font& body_font = m_context.font_general;
 		const int health = m_stats[stat_vitality] * health_per_vitality + level_one_bonus + m_stats[stat_strength] / 2;
 		const int mana = m_stats[stat_magic] * mana_per_magic + level_one_bonus + m_stats[stat_intelligence] / 2;
 		const int stamina = m_stats[stat_strength] * stamina_per_strength + level_one_bonus;
@@ -487,7 +489,7 @@ namespace hb::client
 			status = lang::get("charcreate.status_ready");
 			status_color = &status_ready_ink;
 		}
-		m_context.font_regular.draw_wrapped_centered(target, status, status_left, status_right - status_left,
+		m_context.font_general.draw_wrapped_centered(target, status, status_left, status_right - status_left,
 		                                             status_y, hint_line_height, *status_color);
 	}
 
@@ -519,7 +521,7 @@ namespace hb::client
 		draw_content_box(target, box, preview_panel, panel_style);
 		draw_content_box(target, box, hint_panel, panel_style);
 
-		font& body_font = m_context.font_regular;
+		font& body_font = m_context.font_general;
 
 		// the title on a standalone label plate above the panels (same spot as character select)
 		draw_standalone_title_plate(target, box, m_context.font_title, lang::get("charcreate.title"), native_width / 2,
@@ -601,7 +603,7 @@ namespace hb::client
 		{
 			const rect& button = m_preset_rects[i];
 			const bool hovered = button.contains(m_context.mouse_x, m_context.mouse_y);
-			draw_kit_button(target, buttons, m_context.font_label, button, preset_label(i),
+			draw_kit_button(target, buttons, m_context.font_general_label, button, preset_label(i),
 			                ui_widgets::kit_btn_l_normal, hovered, hovered && m_mouse_down);
 		}
 
@@ -616,7 +618,7 @@ namespace hb::client
 		for (std::size_t i = 0; i < button_xs.size(); ++i)
 		{
 			const bool hovered = over(button_xs[i]);
-			draw_kit_button(target, buttons, m_context.font_label,
+			draw_kit_button(target, buttons, m_context.font_general_label,
 			                rect{button_xs[i], button_y, button_width, button_height}, button_labels[i],
 			                ui_widgets::kit_btn_l_normal, hovered, hovered && m_mouse_down);
 		}
@@ -630,7 +632,7 @@ namespace hb::client
 		// every rect is the one handle_event tests: a stepper band [x0, x1] x [row top, + line height] as a rect
 		// (rect::contains is inclusive on all edges, so it is the same box, not an approximation)
 		const bool live = !m_overlay.is_active();
-		const int line_height = m_context.font_regular.get_line_height();
+		const int line_height = m_context.font_general.get_line_height();
 		const auto stepper_rect = [line_height](int x0, int x1, int row_top)
 		{ return rect{x0, row_top, x1 - x0, line_height}; };
 
@@ -687,6 +689,7 @@ namespace hb::client
 		add_widget(out, "char_create.cancel", widget_kind::button, lang::get("charcreate.button_cancel"),
 		           rect{cancel_x, button_y, button_width, button_height}, live);
 		set_widget_owner(out, 0, "screen:character_create");
+		m_overlay.agent_widgets(out);
 		return out;
 	}
 #endif

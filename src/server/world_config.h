@@ -5,6 +5,7 @@
 #include "leveling.h"
 #include "sky_service.h"
 
+#include "shared/game/shop.h"
 #include "shared/util/claude_testing.h"
 #include "shared/util/config.h"
 
@@ -81,6 +82,7 @@ namespace hb::server
 		creature_tuning creatures;
 		player_tuning players;
 		chat_tuning chat;
+		hb::shared::game::shop_rates shop; // rounded to per-mille as built, the numbers world_rules sends
 		std::size_t max_players = 500;
 		double sim_report_seconds = 60.0; // 0 turns the sim report line off
 	};
@@ -89,7 +91,6 @@ namespace hb::server
 	struct held_maxima
 	{
 		int per_stat = 0; // the highest single stat
-		int total = 0;    // the highest sum of the seven stats
 		int level = 0;
 
 		void raise(const stat_block& stats);
@@ -111,6 +112,9 @@ namespace hb::server
 
 	// The rules that span two keys (a minimum above its maximum); a fault each, empty when the document is sound.
 	[[nodiscard]] std::vector<std::string> cross_check_world_config(const nlohmann::json& document);
+	// What the seven stats of a character at the level cap can sum to (user, 2026-10-03: not a setting): the creation
+	// sum plus every level's points, and never more than seven stats at the per-stat cap.
+	[[nodiscard]] int stat_total_max(const combat_config& combat, const leveling_config& leveling);
 	// Builds the runtime's config from a checked document.
 	[[nodiscard]] world_config build_world_config(const nlohmann::json& document);
 

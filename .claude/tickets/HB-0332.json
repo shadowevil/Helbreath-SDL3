@@ -1,0 +1,22 @@
+{
+  "id": "HB-0332",
+  "summary": "Object use level refusal reads 'to cast that' (level_too_low is shared with spell casts)",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "client",
+  "created": "2026-10-04T01:00:52Z",
+  "updated": "2026-10-04T01:00:52Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/in_game_screen.cpp"
+    ],
+    "tickets": [
+      "HB-0326"
+    ]
+  },
+  "body": "Found while building the client side of HB-0326 (client agent, 2026-10-03).\n\nAn object use refused for level arrives as `action_notice` `level_too_low` (22), the code the spell cast gate also sends. The client has one string per code, so `show_notice` prints `world.notice.level_too_low` = \"You need a higher level to cast that.\" for a mailbox click. The wording is wrong for anything that is not a cast. `too_far` (\"That is too far away.\") and `on_cooldown` (\"You must wait before using that again.\") read correctly for objects. No mailbox has a min_level today (migration 0009 seeds min_level 1), so nobody sees this yet.\n\nThe client cannot tell the two cases apart: the notice carries only a code. Options:\n1. Reword `world.notice.level_too_low` to be neutral, for example \"You need a higher level for that.\" (client, lang only).\n2. Give object level refusals their own code (a packet change: server + client, agreed first).\n3. The client correlates the notice with its in-flight `object_interact_request`. This is fragile, because a cast refusal can land in the same window.\n\nOption 1 is the cheapest. It needs a decision on whether the spell line should keep naming the cast.\n"
+}

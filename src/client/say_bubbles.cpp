@@ -119,15 +119,15 @@ namespace hb::client
 
 	font& say_bubbles::face_for(bool cast) const
 	{
-		// a cast takes the spell book's calligraphic face (spells.md 4.26), pinned at screen density
-		return cast ? m_context.font_damage : m_context.font_label;
+		// a cast takes the combat face, as the 1999 shout did (SPRFONTS2 type 0), pinned at screen density
+		return cast ? m_context.font_combat : m_context.font_label;
 	}
 
 	font& say_bubbles::draw_face_for(bool cast, float glyph_scale) const
 	{
 		// rasterized at the size it lands on rather than minified; five zoom steps mint at most five sizes a face
 		const font& measured = face_for(cast);
-		return m_context.fonts.at(cast ? font_face::damage : font_face::body, measured.get_pixel_height(),
+		return m_context.fonts.at(cast ? font_face::combat : font_face::body, measured.get_pixel_height(),
 		                          glyph_scale);
 	}
 
@@ -425,7 +425,9 @@ namespace hb::client
 			emoji_text::draw_shadowed_scaled(target, face, emoji_face, row.text,
 			                                 center_x - static_cast<float>(row.width) * glyph_scale / 2.0f,
 			                                 top + static_cast<float>(index) * row_pitch, glyph_scale,
-			                                 text_color, ui_colors::text_shadow);
+			                                 text_color, ui_colors::text_shadow,
+			                                 cast ? emoji_text::text_weight::emboldened
+			                                      : emoji_text::text_weight::normal);
 		}
 	}
 

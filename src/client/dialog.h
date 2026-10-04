@@ -75,23 +75,38 @@ namespace hb::client
 		void select_tab(int index); // open straight to a given page (e.g. Settings -> Graphics)
 
 		[[nodiscard]] const rect& panel() const { return m_panel; }
+		// the window's transform: scaled about its panel centre by the user's UI scale (1.0 when it opts out); a
+		// face the window draws at its own size (the checkbox glyph) is baked at this scale
+		[[nodiscard]] float window_scale(const screen_context& ctx) const;
 		// The draggable header band, in the window's own UNSCALED space (it hangs above the panel). Public
 		// because the manager has to keep it reachable - see dialog_manager::set_drag_floor.
 		[[nodiscard]] const rect& title_band() const { return m_title_band; }
+		// Everything the window draws, in its own UNSCALED space: the panel plus the title and tab bands.
+		[[nodiscard]] rect frame_extent() const;
 		[[nodiscard]] dialog_tier tier() const { return m_tier; }
 		[[nodiscard]] dialog_id id() const { return m_id; }
 		[[nodiscard]] bool wants_close() const { return m_wants_close; }
 		[[nodiscard]] bool is_capturing() const; // mid-drag or with an open popup - gets mouse events first
 		[[nodiscard]] bool hit(int x, int y) const;
+		[[nodiscard]] bool over_ornament(int x, int y) const; // inside ornament_hit_rect, which may be empty
 		// Whether a whitespace right-click or Escape may close it. A persistent HUD widget (the minimap) or a
 		// forced-choice modal overrides to no, so Escape skips it.
 		[[nodiscard]] virtual bool dismissable() const { return true; }
+		// A user dismissal: the X, a whitespace right-click or Escape. Default: close now. A window the server owns
+		// (the Mailbox) overrides it to ask the server, and closes when the server says so.
+		virtual void dismiss() { request_close(); }
 		// Whether this window covers the play field so the world behind it should be dimmed and NOT receive
 		// clicks (the action bar still works). Default no; the near-full-screen big map overrides to yes.
 		[[nodiscard]] virtual bool blocks_world_input() const { return false; }
 		// Whether this window is scaled by the user's small-dialog UI scale. Default yes; a full-screen window
 		// (the big map) overrides to no so it renders at its baked size regardless of the UI scale.
 		[[nodiscard]] virtual bool scales_with_ui_scale() const { return true; }
+		// A piece drawn outside the panel that still takes clicks (the minimap's coordinates tab), window-local and
+		// unscaled; an empty rect adds nothing to hit().
+		[[nodiscard]] virtual rect ornament_hit_rect() const { return rect{}; }
+		// The action bar's top (screen logical y), handed over by the manager every update; a window that docks to
+		// the bottom edge rests on it instead of sliding under the bar. Default ignores it.
+		virtual void set_dock_floor(int /*logical_y*/) {}
 
 		// A dialog that RECEIVES item drops returns itself here (and inherits item_drop_target); the broker finds
 		// targets through this rather than dynamic_cast. Default: not a drop target.
@@ -219,6 +234,9 @@ namespace hb::client
 		static constexpr int content_side_pad = 4;      // left inset inside the border, before the content
 		static constexpr int content_right_pad = 3;     // right inset: small, so the scrollbar hugs the border
 		static constexpr int header_to_content_gap = 2;
+		// with a close button, the content starts below its housing: the HB-0295 housing art (ui_kit 28) reaches
+		// 11.5 px under the content top inside the content column (over the scrollbar and right-aligned values)
+		static constexpr int close_housing_clearance = 13;
 		static constexpr int content_bottom_gap = 4;    // content keeps clear of the bottom border
 		static constexpr int tab_overhang_tuck = 2;     // px the tabs tuck under the bottom edge; the rest hangs below
 		static constexpr int tab_left_inset = 8;        // tabs hang from the LEFT (not centered), inset past the corner
@@ -257,8 +275,6 @@ namespace hb::client
 		// out of view never fires and the press falls through to the window drag.
 		bool press_reaches_page(const event& press, int page, const page_bands& bands, screen_context& ctx);
 
-		// the window's transform: scaled about its panel centre by the user's UI scale (1.0 when it opts out)
-		[[nodiscard]] float window_scale(const screen_context& ctx) const;
 		void panel_pivot(int& pivot_x, int& pivot_y) const;
 		// a raw logical screen point -> this window's unscaled local space (the inverse of the render scale)
 		void screen_to_local(float scale, int screen_x, int screen_y, int& local_x, int& local_y) const;
@@ -341,6 +357,9 @@ namespace hb::client
 #endif
 
 	private:
+		// one answer, by button or Escape (= Revert): the callback, then close
+		void answer(bool keep, screen_context& ctx);
+
 		static constexpr int panel_width = 300;
 		static constexpr int panel_height = 150;
 		static constexpr int content_height = 100; // message + countdown + buttons; never scrolls
@@ -419,7 +438,17 @@ namespace hb::client
 		bool handle_event(const event& incoming, screen_context& ctx);
 		void update(double step_seconds, screen_context& ctx);
 
-		void render_under_hud(renderer& target, screen_context& ctx); // normal-tier dialogs
+		// True while an open window is too tall for the space above the action bar at the live UI scale. The
+		// normal windows then draw OVER the bar and take its presses where one covers it, so every UI scale
+		// stays usable (HB-0286).
+		[[nodiscard]] bool windows_cover_bar(const screen_context& ctx) const;
+		// The cursor is over an open window while windows_cover_bar holds: the bar must not pre-empt the press.
+		[[nodiscard]] bool covers_bar_at_cursor(screen_context& ctx) const;
+
+		// normal-tier dialogs; draws none of them while windows_cover_bar holds (render_over_bar does)
+		void render_under_hud(renderer& target, screen_context& ctx);
+		// the normal-tier dialogs again, after the action bar, only while windows_cover_bar holds
+		void render_over_bar(renderer& target, screen_context& ctx);
 		void render_over_hud(renderer& target, screen_context& ctx);   // modal veil + modal-tier dialogs
 		// cursor-anchored item tooltips, drawn LAST (after the HUD) so they sit above the action bar
 		void render_tooltip_overlay(renderer& target, screen_context& ctx);

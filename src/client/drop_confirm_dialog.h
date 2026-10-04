@@ -11,8 +11,8 @@ namespace hb::client
 
 	struct screen_context;
 
-	// The modal "drop this item?" confirm: message, "Don't ask again" checkbox, Drop / Cancel (the only way out),
-	// reporting to the in-game screen's callback (see .claude/design/decisions/dialog-base-and-routing.md)
+	// The modal "drop this item?" confirm: message, "Don't ask again" checkbox, a bold Drop and Cancel (Escape does
+	// what Cancel does), reporting to the in-game screen's callback (see .claude/design/decisions/dialog-base-and-routing.md)
 	class drop_confirm_dialog : public notification_dialog
 	{
 	public:
@@ -20,7 +20,7 @@ namespace hb::client
 
 		void set_message(std::string message) { m_message = std::move(message); }
 		void on_open(screen_context& ctx) override;
-		// no close (X) button - Drop / Cancel are the only way out
+		// no close (X) button - Drop / Cancel (or Escape) are the way out
 		[[nodiscard]] bool shows_close_button() const override { return false; }
 
 	protected:
@@ -33,6 +33,9 @@ namespace hb::client
 #endif
 
 	private:
+		// one answer, by button or Escape: the callback, then close (don't-ask-again rides a confirmed drop only)
+		void answer(bool drop, screen_context& ctx);
+
 		// panel geometry, shared by on_open (fitting) and layout_page (placing) so the two never drift apart
 		static constexpr int btn_w = 74; // kit_btn_l
 		static constexpr int btn_h = 17;
@@ -57,6 +60,7 @@ namespace hb::client
 		rect m_checkbox_rect{};
 		bool m_drop_hover = false;
 		bool m_cancel_hover = false;
+		bool m_checkbox_hover = false; // the cursor is on the checkbox row: the box brightens
 		bool m_dont_ask = false; // the "Don't ask again" checkbox (applied only when the drop is confirmed)
 	};
 

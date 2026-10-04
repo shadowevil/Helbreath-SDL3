@@ -1,0 +1,20 @@
+{
+  "id": "HB-0336",
+  "summary": "Lean wire pass: redundant fields in entity, spell and shop packets",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-04T02:46:12Z",
+  "updated": "2026-10-04T02:46:12Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/shared/net/protocol.h"
+    ],
+    "tickets": []
+  },
+  "body": "Static packet survey (2026-10-03), the lean wins after inventory_update (separate ticket):\n\n- `spell_cast_resolved` (27 + 11 B per beat, about 520 B for a Blizzard-class cast, to every observer):\n  - `variant` is always 0 (`world_runtime.cpp:7360`);\n  - `target_id` is mostly 0;\n  - the beats could be rebuilt client-side from aim + origin + the spells cache's area/line fields.\n- `entity_appeared`:\n  - a creature carries about 20 B of player-only fields;\n  - `display_id` is derivable from `creature_id` via the creatures cache;\n  - players get an extra 18 B `entity_status_changed` frame that repeats 4 of its fields (fold `combat_stance` in).\n- `entity_moved` (16 B per step to every observer, the largest steady broadcast at about 10.7 KB/s in a 20-player scene): x/y are derivable from direction for an adjacent step; direction + running fit one byte. A per-observer u16 handle instead of the u32 object_id shrinks every entity message.\n- `shop_open` / `spell_shop_open` repeat prices the items/spells caches already hold (`protocol.h:898`).\n- `entity_status_effects` entries are 19 B: a u64 `remaining_ms` and a `tick_ms` that comes from the definition.\n- Smaller fields:\n  - `entity_hp` repeats `max_hp`;\n  - `attack_event` has four u8 flags that fit one byte;\n  - `login_response` sends `map_name` strings instead of map ids.\n- `world_clock` is re-pushed every 2 s with unchanged values; the client already advances the clock.\n\nEach is a client <-> server contract change; pick by measured bandwidth (the journal records `bytes` per received packet).\n"
+}

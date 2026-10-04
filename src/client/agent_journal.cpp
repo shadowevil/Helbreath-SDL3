@@ -2,6 +2,8 @@
 
 #ifdef DEF_CLAUDE_TESTING
 
+#include "frame_timing.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -133,6 +135,8 @@ namespace hb::client
 
 	void agent_journal::on_log_line(void* context, hb::log::level entry_level, std::string_view message)
 	{
+		// every written line is a flushed file write, so the frame-time recorder counts them all (HB-0349)
+		frame_timing::get().note(frame_mark::log_lines);
 		// warning and error only (debug stays in client.log), split by severity across the diagnostic channels
 		journal_channel channel = journal_channel::client_warnings;
 		if (entry_level == hb::log::level::error)

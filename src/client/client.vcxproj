@@ -55,6 +55,7 @@
     <ClCompile Include="account_create_screen.cpp" />
     <ClCompile Include="agent_bridge.cpp" />
     <ClCompile Include="agent_journal.cpp" />
+    <ClCompile Include="frame_timing.cpp" />
     <ClCompile Include="ambient_director.cpp" />
     <ClCompile Include="application.cpp" />
     <ClCompile Include="asset_archives.cpp" />
@@ -91,6 +92,7 @@
     <ClCompile Include="dialog.cpp" />
     <ClCompile Include="drag_broker.cpp" />
     <ClCompile Include="connection_lost_dialog.cpp" />
+    <ClCompile Include="mailbox_dialog.cpp" />
     <ClCompile Include="drop_confirm_dialog.cpp" />
     <ClCompile Include="quantity_dialog.cpp" />
     <ClCompile Include="npc_dialogue_bar.cpp" />
@@ -160,6 +162,8 @@
     <ClCompile Include="stat_allocate_dialog.cpp" />
     <ClCompile Include="settings_screen.cpp" />
     <ClCompile Include="sprite_collection.cpp" />
+    <ClCompile Include="sharp_resampler.cpp" />
+    <ClCompile Include="ui_frame_sizes.cpp" />
     <ClCompile Include="tile_atlas.cpp" />
     <ClCompile Include="tile_sheet_cache.cpp" />
     <ClCompile Include="ui_controls.cpp" />
@@ -188,6 +192,7 @@
     <ClInclude Include="account_create_screen.h" />
     <ClInclude Include="agent_bridge.h" />
     <ClInclude Include="agent_journal.h" />
+    <ClInclude Include="frame_timing.h" />
     <ClInclude Include="agent_widget.h" />
     <ClInclude Include="ambient_director.h" />
     <ClInclude Include="angles.h" />
@@ -206,6 +211,7 @@
     <ClInclude Include="content_box.h" />
     <ClInclude Include="dialog.h" />
     <ClInclude Include="connection_lost_dialog.h" />
+    <ClInclude Include="mailbox_dialog.h" />
     <ClInclude Include="drop_confirm_dialog.h" />
     <ClInclude Include="quantity_dialog.h" />
     <ClInclude Include="dialog_id.h" />
@@ -302,6 +308,8 @@
     <ClInclude Include="splash_screen.h" />
     <ClInclude Include="sprite.h" />
     <ClInclude Include="sprite_collection.h" />
+    <ClInclude Include="sharp_resampler.h" />
+    <ClInclude Include="ui_frame_sizes.h" />
     <ClInclude Include="stb_config.h" />
     <ClInclude Include="tile_atlas.h" />
     <ClInclude Include="tile_sheet_cache.h" />

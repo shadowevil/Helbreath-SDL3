@@ -18,9 +18,6 @@
 namespace hb::server
 {
 
-	// The 1999 client's controller cadence (ms/tile): what a spell_definition built in memory ramps at. NOT the
-	// column's default (40, user's number 2026-09-06 - spells.md 4.45); a loaded spell reads its own column.
-	inline constexpr int spell_beat_step_fallback_ms = 80;
 	// The wire ceiling (spell_beat::offset_ms is a u16); an authored beat_step_ms above this is clamped at load.
 	inline constexpr int max_beat_offset_ms = std::numeric_limits<std::uint16_t>::max();
 
@@ -242,8 +239,8 @@ namespace hb::server
 		// spells.duration_ms is retired and not loaded (legacy world 0093): a field's lifetime is the outcome's.
 
 		// Beat ramp: ms of schedule per tile from the caster (legacy world 0066; spells.md 4.45); the damage deadline
-		// comes from it. 0 = no ramp, the pre-beat instant resolution.
-		int beat_step_ms = spell_beat_step_fallback_ms;
+		// comes from it. 0 = no ramp, the pre-beat instant resolution. Every loaded spell reads its own column (HB-0314).
+		int beat_step_ms = 0;
 
 		int cast_range_tiles = 0;
 		int area_x_tiles = 0;       // the CLIENT's ground-preview half-extents. NEVER read to resolve.

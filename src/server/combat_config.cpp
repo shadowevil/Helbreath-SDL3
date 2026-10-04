@@ -280,7 +280,6 @@ namespace hb::server
 		{
 			const auto& caps = combat["stat_caps"];
 			config.stat_cap_per = caps.value("per_stat", config.stat_cap_per);
-			config.stat_cap_total = caps.value("total", config.stat_cap_total);
 		}
 		// the two PvP damage gates (traveler immunity + the civilian opt-out). Both symmetric, both default
 		// on; an operator can lift either without a rebuild. Creature combat ignores them entirely.

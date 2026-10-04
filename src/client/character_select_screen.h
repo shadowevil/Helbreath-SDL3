@@ -225,6 +225,8 @@ namespace hb::client
 		void send_enter_game();
 		void submit_password_form();
 		void finish_request(std::string_view lang_id, bool success);
+		// a wait's Cancel: abandons the request in flight and returns to the idle page
+		void cancel_request();
 		[[nodiscard]] std::string_view pending_title_id() const;
 		// each returns false when `incoming` is not its response, so the caller keeps looking
 		bool on_delete_response(const hb::shared::net::message& incoming);
@@ -249,6 +251,7 @@ namespace hb::client
 
 		server_request m_request;
 		pending_request m_pending = pending_request::none;
+		std::string m_pending_password; // a password change's new password, adopted into the session on success
 
 		overlay m_overlay;
 		double m_anim_elapsed = 0.0;     // drives the selected-slot glow pulse and double-click timing

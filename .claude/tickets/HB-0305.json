@@ -1,0 +1,22 @@
+{
+  "id": "HB-0305",
+  "summary": "Action cells: the pressed frame never draws on the four bound cells (character, inventory, spellbook, settings)",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "dev-08-fonts-and-config",
+  "tags": [],
+  "author": "test",
+  "created": "2026-10-03T18:24:43Z",
+  "updated": "2026-10-04T23:33:43Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/in_game_screen.cpp"
+    ],
+    "tickets": [
+      "HB-0295"
+    ]
+  },
+  "body": "Found by the test agent during the HB-0295 UI sweep (2026-10-03). This is a code read plus a measurement.\n\nHB-0295 ships 3-state action cells (normal / hover / pressed), but only the two unbound cells (`hud.action3`, `hud.action4`) can ever draw the pressed frame. In `in_game_screen.cpp` (~7160-7191), a press on the character, inventory, spellbook or settings cell runs that cell's action on button DOWN and never sets `m_hud_pressed_action`. Only the `else` branch, the unbound cells, sets it. The render (~10141-10150) therefore draws the hover frame for a held press on a bound cell.\n\nMeasured with `hb_mouse_down` held for 0.4 s on `hud.inventory` in all 18 matrix cells: the mean pixel difference between the hover capture and the held capture of that cell was 0.00 every time. On `hud.action3` the same test changed 37.7-41.4 mean levels, so the pressed art itself draws correctly.\n\nEvidence: `build/screenshots/hb0295_test_cells_1080.png`, five panels left to right: normal, inventory hover, inventory held (identical to hover), action3 hover, action3 pressed. Taken at 1920x1080, UI 100, bar 100.\n\nOpen question for the user and client: should the four bound cells show the pressed frame while the button is held, and act on release instead of on press?\n\n## Fix (client, 2026-10-03, HB-0295 fix round)\n\nhandle_hud_press now sets m_hud_pressed_action for every action-grid cell it handles, so the four bound cells draw their pressed frame while the left button is held. The action stays on button-down (unchanged contract; the dialog opens on press, as before). The reset to -1 moved to the top of in_game_screen::handle_event on any left mouse_button_up, so a release consumed by a dialog that just opened cannot leave a cell stuck pressed.\n\nSelf-check at 1920x1080: inventory cell held = pressed frame, released = normal. Crops: build/screenshots/hb0295_fix_cell_inventory_held.png, hb0295_fix_cell_inventory_released.png. Awaiting the tester.\n\nUser 2026-10-04: \"Can you go ahead and commit and push into dev. I think we can call this done and dusted\"; fonts approved for commit. Closed with the dev-08-fonts-and-config commit.\n"
+}

@@ -59,11 +59,11 @@ namespace hb::client
 
 	login_screen::login_screen(screen_context& context)
 		: screen(context),
-		  m_account(rect{field_x, account_field_y, field_width, field_height}, context.font_regular, false,
+		  m_account(rect{field_x, account_field_y, field_width, field_height}, context.font_general, false,
 		            hb::shared::net::account_name_size),
-		  m_password(rect{field_x, password_field_y, field_width, field_height}, context.font_regular, true,
+		  m_password(rect{field_x, password_field_y, field_width, field_height}, context.font_general, true,
 		             hb::shared::net::account_password_size),
-		  m_overlay(context.font_regular, context.font_title, context.ui_widgets[ui_widgets::content_box])
+		  m_overlay(context)
 	{
 		m_boxes.add(m_account);
 		m_boxes.add(m_password);
@@ -100,9 +100,7 @@ namespace hb::client
 
 	rect login_screen::checkbox_rect()
 	{
-		const hb::shared::sprite_sheet::sprite_frame box =
-			m_context.ui_widgets[ui_widgets::checkbox].get_frame(ui_widgets::checkbox_box);
-		return rect{checkbox_x, checkbox_y, box.logical_width(), box.logical_height()};
+		return rect{checkbox_x, checkbox_y, checkbox_hit_size, checkbox_hit_size};
 	}
 
 	void login_screen::toggle_remember()
@@ -185,7 +183,16 @@ namespace hb::client
 			return;
 		}
 		m_waiting_shown = false;
-		m_overlay.show_busy(lang::get("login.title"), lang::get("login.connecting"));
+		m_overlay.show_busy(lang::get("login.title"), lang::get("login.connecting"), [this]() { cancel_login(); });
+	}
+
+	void login_screen::cancel_login()
+	{
+		// the player gave up the wait: drop both requests so a late answer has no connection to arrive on, and the
+		// form is live again (the overlay hid itself before calling this)
+		m_request.finish();
+		m_cache_request.finish();
+		m_fetching_cache = false;
 	}
 
 	void login_screen::begin_cache_sync()
@@ -304,7 +311,7 @@ namespace hb::client
 		if (state == server_request::status::awaiting && !m_waiting_shown)
 		{
 			m_waiting_shown = true;
-			m_overlay.show_busy(lang::get("login.title"), lang::get("login.waiting"));
+			m_overlay.show_busy(lang::get("login.title"), lang::get("login.waiting"), [this]() { cancel_login(); });
 		}
 	}
 
@@ -353,24 +360,19 @@ namespace hb::client
 		                                   .bottom_ornament = true});
 		draw_content_box_title(target, box, panel_area, m_context.font_title, lang::get("login.title"));
 
-		font& regular = m_context.font_regular;
+		font& regular = m_context.font_general;
 		regular.draw_text_shadowed(target, lang::get("login.account"), field_x, account_label_y, label_color,
 		                           label_shadow_color);
 		regular.draw_text_shadowed(target, lang::get("login.password"), field_x, password_label_y, label_color,
 		                           label_shadow_color);
 		m_boxes.render(target);
 
-		// the remember-username checkbox: the box, the check over it when set, and the label to the right
-		sprite& checkbox = m_context.ui_widgets[ui_widgets::checkbox];
+		// the remember-username checkbox (the kit checkbox), brightened under the cursor, and the label to the right
 		const rect cb = checkbox_rect();
-		checkbox.draw(target, ui_widgets::checkbox_box, cb.x, cb.y);
-		if (m_remember)
-		{
-			const hb::shared::sprite_sheet::sprite_frame chk = checkbox.get_frame(ui_widgets::checkbox_check);
-			checkbox.draw(target, ui_widgets::checkbox_check, cb.x + (cb.width - chk.logical_width()) / 2,
-			              cb.y + (cb.height - chk.logical_height()) / 2);
-		}
-		regular.draw_text_shadowed(target, lang::get("login.remember_username"), cb.x + cb.width + checkbox_label_gap,
+		const int box_y = cb.y + (cb.height - checkbox_size) / 2;
+		draw_checkbox(target, checkbox_font(m_context.fonts), cb.x, box_y, m_remember,
+		              cb.contains(m_context.mouse_x, m_context.mouse_y) ? checkbox_look::hover : checkbox_look::normal);
+		regular.draw_text_shadowed(target, lang::get("login.remember_username"), cb.x + checkbox_size + checkbox_label_gap,
 		                           cb.y + (cb.height - regular.get_line_height()) / 2, label_color, label_shadow_color);
 
 		sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
@@ -379,7 +381,7 @@ namespace hb::client
 		for (int i = 0; i < button_count; ++i)
 		{
 			const rect r = button_rect(i);
-			draw_kit_button(target, buttons, m_context.font_label, r, button_labels[i],
+			draw_kit_button(target, buttons, m_context.font_general_label, r, button_labels[i],
 			                ui_widgets::kit_btn_l_normal, r.contains(m_context.mouse_x, m_context.mouse_y), false);
 		}
 
@@ -404,6 +406,7 @@ namespace hb::client
 		add_widget(out, "login.return", widget_kind::button, lang::get("login.button_return"),
 		           button_rect(button_return), live);
 		set_widget_owner(out, 0, "screen:login");
+		m_overlay.agent_widgets(out);
 		return out;
 	}
 #endif

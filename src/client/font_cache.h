@@ -19,15 +19,20 @@ namespace hb::client
 	class asset_archives;
 
 	// Which shipped TrueType face a cache entry is cut from - the bytes and how they rasterize, never a size.
-	// title and damage are the TTF originals of the 1999 sprite-font banks, so they bake crisp at any scale.
+	// Named for the ROLE a call site draws (plans/font_overhaul.md), so the file can change under it.
 	enum class font_face
 	{
 		body,
 		body_bold,
 		icons,
 		emoji,
-		title,  // avqest - dialog and panel titles
-		damage, // black_chancery - floating combat numbers
+		title,         // avqest - dialog and panel titles, NPC names
+		fancy,         // black_chancery - the 1999 FONT1 role: spell names, the cast shout
+		combat,        // niramit_bold - floating combat text (1999 SPRFONTS2 types 0 and 1)
+		overlay_small, // gulim, Latin subset - small overlay text (1999 SPRFONTS2 type 2)
+		digits,        // open_sans_bold - gauge digits and the version line (1999 SprNum)
+		general,       // wine tahoma - general UI text (1999 GDI Tahoma); the front-end screens so far
+		general_bold,  // wine tahoma bold - the same role's bold
 	};
 
 	// Which live scale a pinned binding follows; the cache re-bakes it IN PLACE when that scale moves.
@@ -116,8 +121,8 @@ namespace hb::client
 			std::unique_ptr<font> baked;
 		};
 
-		static constexpr std::size_t font_face_count = 6;
-		// The shipped faces, in font_face order.
+		static constexpr std::size_t font_face_count = 11;
+		// The shipped faces, in font_face order. digits shares body_bold's file today: a role, not a file.
 		static constexpr std::array<face_file, font_face_count> face_files{{
 			{"fonts/open_sans.ttf", "open_sans.ttf"},
 			{"fonts/open_sans_bold.ttf", "open_sans_bold.ttf"},
@@ -125,14 +130,20 @@ namespace hb::client
 			{"fonts/noto_emoji_colr.ttf", "noto_emoji_colr.ttf"},
 			{"fonts/avqest.ttf", "avqest.ttf"},
 			{"fonts/black_chancery.ttf", "black_chancery.ttf"},
+			{"fonts/niramit_bold.ttf", "niramit_bold.ttf"},
+			{"fonts/gulim_latin.ttf", "gulim_latin.ttf"},
+			{"fonts/open_sans_bold.ttf", "open_sans_bold.ttf (digits)"},
+			{"fonts/wine_tahoma.ttf", "wine_tahoma.ttf"},
+			{"fonts/wine_tahoma_bold.ttf", "wine_tahoma_bold.ttf"},
 		}};
 
 		// Sizes key on an integer count of hundredths of a pixel: a float key never reliably compares equal,
 		// and the continuous scale chain needs buckets. Half a hundredth cannot move a glyph box.
 		static constexpr int font_size_quantum_per_pixel = 100;
-		// The lazy-atlas cap, sized as four faces times four sizes in flight, so LRU never evicts an atlas the
-		// frame in progress still draws from. Pinned entries are not counted.
-		static constexpr std::size_t max_lazy_font_atlases = 16;
+		// The lazy-atlas cap, sized for the busiest in-world frame so LRU never evicts an atlas that frame still
+		// draws from: world text 4, combat readouts 6 (three tiers, direct and splash), chat 3, HUD 3, a
+		// tooltip 3, an open dialog 4, one spare. Pinned entries are not counted.
+		static constexpr std::size_t max_lazy_font_atlases = 24;
 		// The colour emoji face keeps to its two pinned densities: a full-colour atlas per size is the memory
 		// blow-up emoji_store's max_baked_emoji cap exists to prevent.
 		static constexpr std::size_t max_emoji_atlases = 2;

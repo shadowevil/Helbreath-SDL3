@@ -47,7 +47,6 @@ namespace hb::shared::config
 	{
 		live,     // applied at the next reload
 		new_only, // applied at the next reload to things made after it
-		deferred, // clients or live state hold a copy: read at boot until a reload can refresh them
 		restart,  // read once at boot
 	};
 

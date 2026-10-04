@@ -1,12 +1,18 @@
 #include "minimap_dialog.h"
 
 #include "asset_ids.h"
+#include "content_box.h" // draw_three_slice_h / draw_eight_slice - the tab and the frame
+#include "font.h"
+#include "font_cache.h"
 #include "graphics_settings.h" // min_ui_scale / max_ui_scale
+#include "lang.h"
 #include "minimap.h"
 #include "screen.h"
 #include "sprite.h"
+#include "ui_colors.h"
 
 #include <cmath>
+#include <format>
 
 namespace hb::client
 {
@@ -38,6 +44,7 @@ namespace hb::client
 		{
 			reseat_in_corner();
 		}
+		refresh_coordinates_tab(ctx);
 	}
 
 	void minimap_dialog::render_background(renderer& target, screen_context& ctx)
@@ -48,14 +55,25 @@ namespace hb::client
 		{
 			return;
 		}
-		// the map first, then the frame on top (its lip hides the seam); the marker points the facing, 0 = north
+		// the coordinates tab first, so the frame's lip covers its tucked end; then the map, then the frame
+		m_tab_shown = !m_minimap->is_empty();
+		if (m_tab_shown)
+		{
+			render_coordinates_tab(target, ctx);
+		}
+		// the map in the frame's hole (grown under its inner edge), then the 8-slice frame around it; the marker
+		// points the facing, 0 = north
+		sprite& frame = ctx.ui_widgets[ui_widgets::minimap_frame];
+		const int border = static_cast<int>(frame.get_frame(ui_widgets::hud_minimap_frame).logical_width());
+		const int content_inset = border - overlap;
+		const int content_size = frame_size - 2 * content_inset;
 		const rect content{m_panel.x + content_inset, m_panel.y + content_inset, content_size, content_size};
 		m_minimap->draw(target, content, m_player_x, m_player_y, &ctx.ui_widgets[ui_widgets::player_marker],
 		                static_cast<double>(m_facing) * degrees_per_facing_step, ui_widgets::hud_player_marker);
-		if (!m_minimap->is_empty())
+		if (m_tab_shown)
 		{
-			ctx.ui_widgets[ui_widgets::minimap_frame].draw(target, ui_widgets::hud_minimap_frame, m_panel.x,
-			                                               m_panel.y);
+			draw_eight_slice(target, frame, ui_widgets::hud_minimap_frame_frames,
+			                 rect{m_panel.x, m_panel.y, frame_size, frame_size});
 		}
 	}
 
@@ -75,6 +93,79 @@ namespace hb::client
 		return false;
 	}
 
+	void minimap_dialog::refresh_coordinates_tab(screen_context& ctx)
+	{
+		const float scale = effective_ui_scale(ctx.graphics.ui_scale);
+		if (m_tile_x == m_measured_tile_x && m_tile_y == m_measured_tile_y && scale == m_measured_scale)
+		{
+			return;
+		}
+		m_measured_tile_x = m_tile_x;
+		m_measured_tile_y = m_tile_y;
+		m_measured_scale = scale;
+		m_coordinates_text =
+			std::vformat(lang::get("world.coordinates"), std::make_format_args(m_tile_x, m_tile_y));
+		// drawn inside the window's scale scope, so the atlas is baked at that scale (the dialog density)
+		font& face = ctx.fonts.at(font_face::overlay_small, coordinates_text_px, scale);
+		m_coordinates_text_width = face.measure_text(m_coordinates_text);
+		// the up and down art share one size, so either measures the tab
+		sprite& hud = ctx.ui_widgets[ui_widgets::minimap_frame];
+		const int caps = hud.get_frame(ui_widgets::hud_coords_down_left).logical_width() +
+		                 hud.get_frame(ui_widgets::hud_coords_down_right).logical_width();
+		m_coordinates_tab_width = m_coordinates_text_width + coordinates_label_pad * 2 + caps;
+		m_coordinates_tab_height = hud.get_frame(ui_widgets::hud_coords_down_left).logical_height();
+	}
+
+	bool minimap_dialog::tab_above() const
+	{
+		return m_panel.y + frame_size / 2 >= dialog_view_height / 2;
+	}
+
+	rect minimap_dialog::coordinates_tab_rect() const
+	{
+		const int x = m_panel.x + (frame_size - m_coordinates_tab_width) / 2;
+		const int y = tab_above() ? m_panel.y - m_coordinates_tab_height + coordinates_tab_tuck
+		                          : m_panel.y + frame_size - coordinates_tab_tuck;
+		return rect{x, y, m_coordinates_tab_width, m_coordinates_tab_height};
+	}
+
+	void minimap_dialog::render_coordinates_tab(renderer& target, screen_context& ctx)
+	{
+		const rect tab = coordinates_tab_rect();
+		const bool above = tab_above();
+		sprite& hud = ctx.ui_widgets[ui_widgets::minimap_frame];
+		if (above)
+		{
+			draw_three_slice_h(target, hud, ui_widgets::hud_coords_up_left, ui_widgets::hud_coords_up_mid,
+			                   ui_widgets::hud_coords_up_right, tab);
+		}
+		else
+		{
+			draw_three_slice_h(target, hud, ui_widgets::hud_coords_down_left, ui_widgets::hud_coords_down_mid,
+			                   ui_widgets::hud_coords_down_right, tab);
+		}
+		font& face = ctx.fonts.at(font_face::overlay_small, coordinates_text_px, m_measured_scale);
+		// centred in the part the frame leaves showing: the tucked end is the top below, the bottom above
+		const int visible_h = tab.height - coordinates_tab_tuck;
+		const int visible_top = above ? tab.y : tab.y + coordinates_tab_tuck;
+		const int text_x = tab.x + (tab.width - m_coordinates_text_width) / 2;
+		const int text_y = visible_top + (visible_h - face.get_line_height()) / 2;
+		face.draw_text_shadowed(target, m_coordinates_text, text_x, text_y, ui_colors::button_label,
+		                        ui_colors::button_label_shadow);
+	}
+
+#ifdef DEF_CLAUDE_TESTING
+	void minimap_dialog::agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx)
+	{
+		// the read-out carries no action: reported inert, with the text as drawn
+		refresh_coordinates_tab(ctx);
+		if (m_minimap != nullptr && !m_minimap->is_empty())
+		{
+			add_widget(out, "coordinates", widget_kind::button, m_coordinates_text, coordinates_tab_rect(), false);
+		}
+	}
+#endif
+
 	void minimap_dialog::snap_to_corner(bool to_right, bool to_bottom)
 	{
 		// the base renders the window scaled about its centre by m_scale, so the logical edge is not the rendered
@@ -82,7 +173,7 @@ namespace hb::client
 		const float half = static_cast<float>(frame_size) / 2.0f;
 		const int near_off = static_cast<int>(std::lround(half * (m_scale - 1.0f)));
 		const int far_x = m_ui_width - static_cast<int>(std::lround(half * (1.0f + m_scale)));
-		const int far_y = dialog_view_height - static_cast<int>(std::lround(half * (1.0f + m_scale)));
+		const int far_y = m_dock_floor - static_cast<int>(std::lround(half * (1.0f + m_scale)));
 		set_position(to_right ? far_x : near_off + corner_margin, to_bottom ? far_y : near_off + corner_margin);
 	}
 

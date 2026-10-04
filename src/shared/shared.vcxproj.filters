@@ -30,6 +30,9 @@
     <ClCompile Include="game\map_repository.cpp">
       <Filter>helbreath</Filter>
     </ClCompile>
+    <ClCompile Include="game\object_footprint.cpp">
+      <Filter>helbreath</Filter>
+    </ClCompile>
     <ClCompile Include="game\pathfinding.cpp">
       <Filter>helbreath</Filter>
     </ClCompile>
@@ -113,6 +116,9 @@
     <ClInclude Include="game\entity_registry.h">
       <Filter>helbreath</Filter>
     </ClInclude>
+    <ClInclude Include="game\gameobject.h">
+      <Filter>helbreath</Filter>
+    </ClInclude>
     <ClInclude Include="game\holiday.h">
       <Filter>helbreath</Filter>
     </ClInclude>
@@ -120,6 +126,9 @@
       <Filter>helbreath</Filter>
     </ClInclude>
     <ClInclude Include="game\map_file.h">
+      <Filter>helbreath</Filter>
+    </ClInclude>
+    <ClInclude Include="game\object_footprint.h">
       <Filter>helbreath</Filter>
     </ClInclude>
     <ClInclude Include="game\map_repository.h">

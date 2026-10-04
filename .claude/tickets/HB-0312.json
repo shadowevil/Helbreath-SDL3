@@ -1,0 +1,25 @@
+{
+  "id": "HB-0312",
+  "summary": "Stat allocation ignores the total stat cap that world entry enforces (lockout once level rules reload)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "server",
+    "bug"
+  ],
+  "author": "server",
+  "created": "2026-10-03T22:00:03Z",
+  "updated": "2026-10-03T22:24:08Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/server/world_runtime.cpp:4567"
+    ],
+    "tickets": [
+      "HB-0311"
+    ]
+  },
+  "body": "Found by the server agent while designing HB-0311 (config batch 2), 2026-10-03. Code reading, not reproduced.\n\n`handle_allocate_stats` (`src/server/world_runtime.cpp:4567-4581`) checks only the per-stat cap (`m_combat.stat_cap_per`) and the unspent pool. It never checks `combat.stat_caps.total`. `handle_world_enter` (`:795-806`) REFUSES a character whose stat sum is over `stat_cap_total` (server_error: the player cannot log in).\n\nToday this is unreachable with the defaults: the most a character can earn is 70 + 10 + 3 x 159 = 557 <= 560. It becomes reachable as soon as `experience.points_per_level` or `experience.max_level` is raised (both become live reload in HB-0311) without raising `stat_caps.total`: the character spends the extra points in-world, is saved, and is locked out at the next login.\n\n**Fix (server, lands with HB-0311):**\n1. `handle_allocate_stats` refuses a batch whose resulting sum exceeds `stat_cap_total` (re-sends the truth, like the per-stat refusal).\n2. A reload warning (not a refusal) when `80 + points_per_level x (max_level - 1) > stat_caps.total`: points earned past that can never be spent.\n3. The client's allocate dialog may bound by the total too once `world_rules` carries it.\n\n## User rulings 2026-10-03 (folded into HB-0311)\n1. Stats are enforced at world entry: a stat over the per-stat cap, under the base 10, or more points spent than earned (80 + points_per_level x (level - 1) total) resets all seven stats to 10 with every earned point unspent; the character is let in and the reset is logged. Replaces \"keep over-allocated stats\" and \"refuse entry over the caps\". Seen: level 3 with Spirit 200 entered unchanged; all-200 was refused.\n2. combat.stat_caps.total is retired: \"the max stats is derived from max level, points per level, and max stat per stat\".\n\n## Refined 2026-10-03 (user)\n\"IF we find a user with base stats above what they should have, we should not kick them, but reset their effected stat(s) to 10, allowing them to restat.\" Over-spent case: \"All raised stats\". \"Also a log\".\nRule: (1) each stat over the per-stat cap or under 10 -> that stat to 10; (2) if still more spent than earned -> every stat above 10 to 10; (3) unspent = earned - allocated; never refuse entry; (4) one \"stat enforcement:\" warning per corrected character with reason, old/new stats and unspent.\n\n## FINAL 2026-10-03 (user: \"Yes, this is the valid way.\")\nSupersedes the affected-stats refinement: any failure (a stat over the per-stat cap, a stat under 10, or more spent than earned) -> all seven stats to 10, unspent = earned, saved, one \"stat enforcement:\" warning, entry allowed.\n\n## Closed 2026-10-03 (server agent, HB-0311 batch 2): superseded by the user's stat rulings\n\nUser 2026-10-03: `combat.stat_caps.total` is retired - the most the seven stats can sum to is derived, min(7 x 10 + 10 + points_per_level x (max_level - 1), 7 x per_stat) (`stat_total_max`, `src/server/world_config.cpp`), sent to the client as `world_rules.stat_total_max`. And world entry never refuses a character for its stats: any stat over the per-stat cap or under 10, or more points spent than earned, resets all seven to 10 with every earned point unspent, persisted, with one `stat enforcement:` warning.\n\nSo the lockout this ticket described cannot happen: there is no total cap to exceed, and the allocation is bounded by the unspent pool (allocated never exceeds earned) plus the per-stat cap, which together imply the derived maximum - no separate total check was added. The \"80 + ppl x (max_level - 1) > total\" reload warning is not needed and was not kept. Self-tests: `world_runtime::self_test_config_push` (stat enforcement cases + a world entry with every stat at 200, let in reset), `self_test_world_config` (the derived total). world_self_test_verify -NoBuild PASS on the Debug build.\n"
+}

@@ -70,9 +70,9 @@ namespace hb::client
 		{
 			return true; // an earlier entry this session loaded it
 		}
-		// smooth stated outright: drawn at ~1/14 of its bake, the sampling is why the dense bake is worth carrying
-		if (!m_sheet.load_group(m_context.target, m_context.archives, icon_sheet_group, 0, true,
-		                        status_icons::bake_density))
+		// drawn at a fraction of its dense bake, so each icon is resampled sharp to its slot's pixels (HB-0295)
+		if (!m_sheet.load_sharp_group(m_context.target, m_context.archives, icon_sheet_group, 0,
+		                              status_icons::bake_density, m_context.resampler, nullptr))
 		{
 			log::warning("status icons: sprites/status_icons failed to load - the status row draws nothing");
 			return false;

@@ -58,9 +58,9 @@ namespace hb::server
 	{
 	public:
 		explicit sky_service(const sky_config& config);
-		// A reloaded worldserver.json: the weather and cadence keys take effect; the day length and split were
-		// derived at construction and keep their boot values.
-		void reconfigure(const sky_config& config);
+		// A reloaded worldserver.json, every key: the day length and split are derived again while the clock keeps
+		// its place in the day (HB-0311). True when the phase lengths moved, so the clock must be pushed now.
+		[[nodiscard]] bool reconfigure(const sky_config& config);
 
 		// `references` maps a building to its outdoor reference map, so buildings inherit their town's weather; each
 		// map's id is held for checkpoint_unit(). Boot only: reads `gamedata` and writes any cold row.
@@ -156,7 +156,10 @@ namespace hb::server
 		                double now_seconds, bool& moved);
 		[[nodiscard]] double roll_goal(std::span<const double> weights, std::span<const goal_band> bands);
 
-		// Rounds a phase duration onto the wire, clamping (loudly, once - this runs at construction) rather
+		// The day share and the two phase lengths, from m_config (normalized as the user ruled), logged once per derive.
+		void derive_phases();
+
+		// Rounds a phase duration onto the wire, clamping (loudly, once per derive) rather
 		// than letting a user-configured day_cycle_seconds wrap silently into a nonsense pace.
 		[[nodiscard]] static std::uint16_t to_wire_phase_seconds(double seconds, std::string_view phase);
 
@@ -190,7 +193,7 @@ namespace hb::server
 
 		sky_config m_config;
 		double m_day_fraction = 0.5; // normalized day share of the cycle (the culling rule applied)
-		// derived from the config ONCE in the constructor (nothing re-reads it afterwards)
+		// derived from the config by derive_phases (construction and every reload)
 		double m_day_phase_seconds = 0.0;
 		double m_night_phase_seconds = 0.0;
 		phase_durations m_wire_phase_durations;

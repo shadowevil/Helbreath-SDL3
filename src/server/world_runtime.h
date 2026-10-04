@@ -107,6 +107,8 @@ namespace hb::server
 		// Swaps in a reloaded worldserver.json between two ticks: every tunable the runtime reads, the sky's and the
 		// chat log's live keys. Things that hold a stamp of their own (a drop, a countdown) keep it.
 		void apply_config(const world_config& config);
+		// The rules the client mirrors, as world_rules carries them (HB-0311).
+		[[nodiscard]] hb::shared::net::world_rules current_rules() const;
 		// The watcher the loop asks every config_reloader::poll_interval_seconds; null (the default) = no reload.
 		void set_config_reloader(config_reloader* reloader)
 		{
@@ -201,7 +203,9 @@ namespace hb::server
 		static constexpr double hunger_percent_divisor = 100.0; // percent-of-max-hunger -> hunger points
 		static constexpr double regen_interval_cut_limit = 0.90; // hard ceiling on a passive-regen interval cut
 		static constexpr int aoi_radius_tiles = 20;        // entity streaming radius, Chebyshev tiles
-		static constexpr int object_aoi_radius_tiles = 30; // static-object streaming radius (client overhang margin)
+		// Streaming radius of ground items, ground fields and teleport tiles. Placed map objects stream per
+		// category instead (gameobject_stream_radius_tiles, HB-0340), which also covers every use range.
+		static constexpr int object_aoi_radius_tiles = 35;
 		// A creature wakes at a percent of the view range (creatures.activation_view_percent; 1.5x as seeded, user
 		// 2026-09-30), so it is already acting when it comes into view.
 		static constexpr int percent_of_whole = 100;
@@ -291,7 +295,7 @@ namespace hb::server
 		static constexpr std::string_view elvine_home_map = hb::shared::game::elvine_faction_name;
 
 		// --- world-enter wire scaling ---
-		static constexpr double str_bonus_wire_scale = 1000.0; // str_damage_bonus_per_mille carries the fraction x1000
+		static constexpr double per_mille_unit = 1000.0; // world_rules carries a fraction x1000
 		static constexpr int wire_u16_max = std::numeric_limits<std::uint16_t>::max(); // bound of a u16 wire field
 		// the milestones the boot logs the leveling curve at for review, before the last level below the cap
 		static constexpr std::array leveling_review_levels = {1, 5, 10, 20, 50, 100};
@@ -536,6 +540,12 @@ namespace hb::server
 			// The open spell shop (magic-shop.md sect. 8; 0 = none), held like shop_id; opening either closes
 			// the other.
 			std::uint32_t spell_shop_id = 0;
+			// The placed object whose window is open (HB-0326; 0 = none), never persisted. One at a time; ended by
+			// range, a warp, death, the player closing it, or another interaction opening.
+			std::uint32_t dialog_object_id = 0;
+			// When each placed object may next be used by this player (monotonic seconds), for types with a
+			// cooldown only; in memory, so a relog clears it. An entry is dropped once read past its time.
+			std::unordered_map<std::uint32_t, double> object_ready_at_seconds;
 			// Chat token bucket (chat_system.md), never persisted: starts full, refills one token per
 			// chat.rate_period_seconds up to chat.rate_burst. A zero timestamp means the player has not spoken yet,
 			// and the first line fills the bucket.
@@ -1502,11 +1512,11 @@ namespace hb::server
 		[[nodiscard]] static int scaled_creature_damage(int rolled, double damage_factor);
 		[[nodiscard]] static int scaled_creature_health(int rolled, double health_factor);
 		[[nodiscard]] static double respawn_delay_seconds(int delay_ms, double respawn_rate_factor);
-		// CREATURE REGENERATION (creatures.regen_enabled; decisions/server-tuning.md). The user has not ruled on two
-		// choices, so each is ONE function: flip it there and nowhere else.
-		// Choice 1, what restarts the wait (regen_time): taking damage, or holding a target.
+		// CREATURE REGENERATION (creatures.regen_enabled; decisions/server-tuning.md). User-ruled 2026-10-03; each
+		// rule is ONE function.
+		// No regen in combat: taking damage OR holding a target restarts the wait (regen_time).
 		[[nodiscard]] static bool regen_clock_restarts(bool harmed, bool holds_target);
-		// Choice 2, how regen_percent reads: as a FRACTION of max HP per tick (0.01 = 1%).
+		// regen_percent is a FRACTION of max HP per tick (0.01 = 1%), so it can be fine tuned.
 		[[nodiscard]] static double regen_share_of_max_hp(double regen_percent);
 		// The HP one tick restores: the share of max HP, floored, at least 1.
 		[[nodiscard]] static int regen_tick_amount(int max_hp, double regen_percent);
@@ -1541,6 +1551,24 @@ namespace hb::server
 		// Adds experience, crossing every level it covers (a level-up recomputes max pools and full-heals), and
 		// always pushes entity_experience.
 		void grant_experience(client_session& session, std::uint64_t amount);
+		// What world entry makes of a stored build (user, 2026-10-03): stats are enforced, never refused.
+		struct stat_check
+		{
+			std::string reasons; // empty = a sound build; else why all seven went back to the base
+			int earned = 0;      // creation points + points_per_level x (level - 1)
+			int allocated = 0;   // the seven stats less 7 x the base, after any reset
+			int unspent = 0;     // earned - allocated, never below 0
+		};
+		// A stat over `stat_cap_per` or under the base, or more spent than earned, sets all seven to the base and
+		// makes every earned point unspent; a sound build is left alone. `stats.level` is read, never changed.
+		[[nodiscard]] static stat_check check_entry_stats(stat_block& stats, int stat_cap_per, int points_per_level);
+		// grant_experience's state half: true when a level was gained. Pushes nothing.
+		[[nodiscard]] bool advance_experience(client_session& session, std::uint64_t amount);
+		// Crosses the levels the current curve says the held experience covers (a reloaded curve, a login under a
+		// new one); never at the cap, where it would drop the experience held. True when a level was gained.
+		[[nodiscard]] bool settle_level(client_session& session);
+		// entity_experience: level, experience into it, the next requirement and the three pools.
+		void send_experience(client_session& session);
 		// Applies a batch of stat-point spends all-or-nothing against the pool and per-stat cap (negatives
 		// refused), persists and answers stats_updated; a refused batch re-sends the unchanged truth.
 		void handle_allocate_stats(client_session& session, const hb::shared::net::allocate_stats_request& request);
@@ -2142,9 +2170,23 @@ namespace hb::server
 		[[nodiscard]] static bool self_test_posted_creature(hb::shared::db::database& world, map_service& maps);
 		// HB-0262: a reloaded config is one swap, and each new key changes what the runtime then does.
 		[[nodiscard]] static bool self_test_config_apply(hb::shared::db::database& world, map_service& maps);
+		// HB-0311: a swap that moves the rules, the pools, hunger, the curve, the day or the shop rates updates what
+		// live sessions hold and only then pushes; world entry sends world_rules right behind the response.
+		[[nodiscard]] static bool self_test_config_push(hb::shared::db::database& world, map_service& maps);
+		// The messages queued on a session's connection from byte `from` on (a self-test runs no flush).
+		[[nodiscard]] static std::vector<hb::shared::net::message> self_test_queued_messages(
+			const client_session& session, std::size_t from);
 		// HB-0282: the bag limit counts slots - stacks, worn pieces, gold, a lowered limit, the top-up rule, the
 		// split mint, a partial pickup, the placement fan and the snapshot's bound.
 		[[nodiscard]] static bool self_test_bag_slots(hb::shared::db::database& world, map_service& maps);
+		// HB-0326: the object messages and the gameobject_interactions blob - ids, sizes, round trips.
+		[[nodiscard]] static bool self_test_object_interaction_wire();
+		// HB-0326: the use gate's checks and their order, the cooldown, and "none" for faction and item.
+		[[nodiscard]] static bool self_test_object_use_refusal();
+		// HB-0326: on the self-test's world, a placed interactive object streams its type, opens in range, is
+		// refused one tile out, closes on request and on a step away, and ignores stale requests. SKIPS, warned,
+		// when no interactive object is placed.
+		[[nodiscard]] static bool self_test_object_dialog(hb::shared::db::database& world, map_service& maps);
 		// The first loaded map with a clear square of `field_half` tiles each way, and that square's centre.
 		struct self_test_field
 		{
@@ -2498,6 +2540,35 @@ namespace hb::server
 		// move so walking away ends the conversation like the plan demands.
 		void enforce_npc_interaction_range(client_session& session);
 
+		// --- click-to-use game objects (HB-0326) ---
+		// Everything the use gate decides on, gathered by handle_object_interact so the decision needs no session.
+		struct object_use_input
+		{
+			int distance = 0;           // Chebyshev tiles from the player's tile to the object's anchor
+			int level = 1;              // session.stats.level
+			hb::shared::game::faction faction = hb::shared::game::faction::traveler;
+			bool carries_required_item = false; // the rule's item is in the bag or worn (ignored when none is required)
+			double now = 0.0;
+			double ready_at = 0.0;      // when this player may next use this object (0 = never used)
+		};
+		// The use gate as a pure verdict: the FIRST unmet check, range -> level -> faction -> item -> cooldown, or
+		// nullopt. One code fits on the wire, so the order is the rule.
+		[[nodiscard]] static std::optional<hb::shared::net::notice_code> object_use_refusal(
+			const gameobject_use_rule& rule, const object_use_input& input);
+		// Whether the session holds at least one of item_id in the bag or worn (storage does not count).
+		[[nodiscard]] static bool carries_item(const client_session& session, std::int64_t item_id);
+		// Opens the object's window when every check passes; a refusal is an action_notice, a stale or forged
+		// request (unknown object, not streamed, not interactive, a corpse) is dropped silently.
+		void handle_object_interact(client_session& session, const hb::shared::net::object_interact_request& request,
+		                            double now);
+		// The player closed the window: ends it (answered with object_dialog_end) when it names the open object.
+		void handle_object_dialog_close(client_session& session,
+		                                const hb::shared::net::object_dialog_close_request& request);
+		// Ends the open object window (if any) and, when notify is true, tells the client why.
+		void end_object_dialog(client_session& session, hb::shared::net::object_dialog_end_reason reason, bool notify);
+		// After each accepted step: a player beyond the type's use_range, or whose object is gone, loses the window.
+		void enforce_object_dialog_range(client_session& session);
+
 		// --- shops (.claude/design/plans/completed/shop-dialog.md) ---
 		// A Shop offering picked in an open interaction, validated like a talk one: replies shop_open, sets shop_id.
 		void handle_shop_open(client_session& session, const hb::shared::net::shop_open_request& request);
@@ -2650,6 +2721,27 @@ namespace hb::server
 		bool m_resave_every_creature = false; // set_resave_every_creature
 #endif
 
+		// What a config swap moved that live state holds a copy of (HB-0311).
+		struct config_swap
+		{
+			bool curve_moved = false;  // experience.base / exponent / curve_factor / max_level: the level table
+			bool pools_moved = false;  // combat.max_hp / max_mp / max_sp: every player's maxima
+			bool hunger_moved = false; // combat.hunger_max: every player's bar
+		};
+		// The per-level requirement table from m_leveling, with the curve logged at a few milestones.
+		void rebuild_level_table();
+		// apply_config's state step: the level table, every entered player's pools, hunger and level. Returns the
+		// object ids the new curve levelled up. Pushes nothing.
+		[[nodiscard]] std::vector<std::uint32_t> refresh_held_copies(const config_swap& swap);
+		// apply_config's push step, strictly after the state: the rules if they moved, open shops closed on a rate
+		// change, each player's experience, pools and hunger, and the clock if the day moved.
+		void push_after_swap(const config_swap& swap, const std::vector<std::uint32_t>& levelled,
+		                     const hb::shared::net::world_rules& old_rules, bool shop_moved, bool clock_moved);
+		// world_rules to every entered session, logged with the count.
+		void broadcast_world_rules(const hb::shared::net::world_rules& rules);
+		// world_clock to every entered session, and the cadence restamped.
+		void push_world_clock();
+
 		// --- tunable config (worldserver.json): set at construction, swapped whole by apply_config on a reload ---
 		combat_config m_combat;        // tunable HP/MP/SP pool formulas, hand damage, regen, caps
 		leveling_config m_leveling;    // the exp-curve shape + the curve/reward multipliers
@@ -2657,6 +2749,7 @@ namespace hb::server
 		creature_tuning m_creature_tuning; // the dials across every creature, and the three global factors
 		player_tuning m_player_tuning;     // the arrival grace
 		chat_tuning m_chat_tuning;         // the chat rate limit
+		hb::shared::game::shop_rates m_shop_rates; // shop prices, the per-mille numbers world_rules sends
 		level_table m_levels;          // the per-level requirement table, built from m_leveling at construction
 		// The reload watcher, when the process has one (app.cpp owns it); polled between ticks.
 		config_reloader* m_config_reloader = nullptr;

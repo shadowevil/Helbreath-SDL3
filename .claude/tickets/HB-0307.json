@@ -1,0 +1,20 @@
+{
+  "id": "HB-0307",
+  "summary": "Big map draws over the corner minimap and its tab; at 640x480 it hides it entirely - intended?",
+  "status": "wont_do",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "dev-08-fonts-and-config",
+  "tags": [],
+  "author": "test",
+  "created": "2026-10-03T18:24:43Z",
+  "updated": "2026-10-03T18:57:14Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0295"
+    ]
+  },
+  "body": "Found by the test agent during the HB-0295 UI sweep (2026-10-03). This is a design question rather than a clear fault.\n\nThe big map (M) is centred in the view above the action bar and is drawn above the corner minimap, so it covers part of the minimap and, for a bottom dock, its coordinates tab. Measured from `hb_widgets` (`big_map.title` against `minimap.title`) at ui_width 853:\n- 1920x1080, bar 100: big map x 111..742, minimap x 727..853 (15 logical px overlap at UI 100; more at UI 150, where the minimap is 189 px wide at x 664).\n- 1920x1080, bar 50: big map x 81..772.\n- 640x480: the big map is x 4..635 (bar 100) or 0..640 (bar 50), so it hides the minimap completely.\n- 2560x1440: the big map is capped at 2x art (538x344 logical = 1615x1032 px), x 157..695, so there is no overlap at UI 100.\n\nThe close button, header and parchment backing all sit correctly, and the click-through checks pass (see the HB-0295 test report). The open question is only whether the big map should be allowed over the minimap, or should avoid or hide it while open.\n\nEvidence: `build/screenshots/hb0295_test_bigmap_overlaps_minimap.jpg` (1080p: b50 and u150/b150 rows, minimap top and bottom docked), `build/screenshots/hb0295_test_bigmap_640.jpg`.\n\nUser 2026-10-03: \"covering is fine\" - the big map may draw over the minimap; no change.\n"
+}

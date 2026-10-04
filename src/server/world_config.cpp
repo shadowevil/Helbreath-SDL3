@@ -8,8 +8,10 @@
 #include "shared/util/version.h"
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <fstream>
+#include <limits>
 #include <string_view>
 #include <system_error>
 #include <unordered_map>
@@ -39,7 +41,7 @@ namespace hb::server
 		constexpr double factor_low = 0.01;          // a factor that divides may not be zero
 		constexpr double factor_high = 1000.0;
 		constexpr double tiles_high = 200.0;         // no map distance is longer
-		constexpr double view_tiles_high = 30.0;     // the object streaming radius
+		constexpr double view_tiles_high = 30.0;     // the bound on a sight or summon radius (not a streaming radius)
 		constexpr double regen_interval_low_ms = 500.0; // the regen tick's own floor
 		constexpr double regen_cut_high = 0.9;       // the hard ceiling on an interval cut
 		constexpr double weight_high = 1000.0;       // a pool-formula multiplier
@@ -51,7 +53,11 @@ namespace hb::server
 		constexpr double activation_percent_high = 400.0;
 		constexpr double players_high = 100'000.0;
 		constexpr double level_high = 10'000.0;
-		constexpr double stat_cap_high = 100'000.0;
+		// A stat travels as a u16 (world_enter_response.stats, stats_updated): no cap above it can be shown (HB-0313).
+		constexpr double stat_cap_per_high = static_cast<double>(std::numeric_limits<std::uint16_t>::max());
+		constexpr double shop_markup_low = 1.0; // below it selling and buying back earns gold
+		constexpr double shop_rate_high = 10.0;
+		constexpr double shop_buy_quantity_high = 999.0;
 		constexpr double experience_base_high = 1.0e9;
 		constexpr double retention_days_high = 36500.0;
 		constexpr double chat_period_low_seconds = 0.1;
@@ -61,11 +67,9 @@ namespace hb::server
 		// A stat cap below what a new character is made with would refuse every character.
 		constexpr double stat_cap_per_low =
 			static_cast<double>(hb::shared::net::character_stat_base + hb::shared::net::character_creation_points);
-		constexpr double stat_cap_total_low = static_cast<double>(hb::shared::net::character_stat_creation_sum);
 
 		// The keys a reload treats specially.
 		constexpr std::string_view stat_cap_per_path = "combat.stat_caps.per_stat";
-		constexpr std::string_view stat_cap_total_path = "combat.stat_caps.total";
 		constexpr std::string_view max_level_path = "experience.max_level";
 		constexpr std::string_view points_per_level_path = "experience.points_per_level";
 
@@ -151,6 +155,18 @@ namespace hb::server
 			return spec;
 		}
 
+		// A per-mille shop rate as the number the file holds (1150 -> 1.15), and back, rounded to 0.001.
+		[[nodiscard]] double rate_of(std::int32_t per_mille)
+		{
+			return static_cast<double>(per_mille) / static_cast<double>(hb::shared::game::shop_per_mille_unit);
+		}
+
+		[[nodiscard]] std::int32_t per_mille_of(double rate)
+		{
+			return static_cast<std::int32_t>(
+				std::llround(rate * static_cast<double>(hb::shared::game::shop_per_mille_unit)));
+		}
+
 		void add_process_keys(std::vector<key_spec>& keys)
 		{
 			keys.push_back(text_key("bind_address", "0.0.0.0", reload_class::restart,
@@ -215,10 +231,10 @@ namespace hb::server
 			keys.push_back(integer_key("combat.hand.base_damage.max", seeded.hand_damage_max, 0.0, amount_high,
 			                           reload_class::live, "The highest bare-hand roll; at least the minimum.", "HP"));
 			keys.push_back(integer_key("combat.hand.crit_attack_range", seeded.crit_attack_range, 1.0, crit_range_high,
-			                           reload_class::deferred, "How far a critical strike reaches (a basic attack reaches 1).",
+			                           reload_class::live, "How far a critical strike reaches (a basic attack reaches 1).",
 			                           "tiles"));
 			keys.push_back(integer_key("combat.attack_swing_ms", seeded.attack_swing_ms, swing_low_ms, swing_high_ms,
-			                           reload_class::deferred, "One melee swing, and the least time between two swings.",
+			                           reload_class::live, "One melee swing, and the least time between two swings.",
 			                           "ms"));
 			keys.push_back(integer_key("combat.dash_flat_bonus", seeded.dash_flat_bonus, 0.0, amount_high,
 			                           reload_class::live, "Flat damage added to a dash attack.", "HP"));
@@ -247,13 +263,13 @@ namespace hb::server
 			                                seeded.creature_give_up_ignore_seconds, 0.0, one_hour_seconds,
 			                                reload_class::live,
 			                                "How long a creature will not take back the target it gave up on.", "seconds")));
-			keys.push_back(stat_map_key("combat.max_hp", seeded.max_hp.terms, weight_high, reload_class::deferred,
+			keys.push_back(stat_map_key("combat.max_hp", seeded.max_hp.terms, weight_high, reload_class::live,
 			                            "Max HP = sum of (stat or level) x weight, floored, at least 1."));
-			keys.push_back(stat_map_key("combat.max_mp", seeded.max_mp.terms, weight_high, reload_class::deferred,
+			keys.push_back(stat_map_key("combat.max_mp", seeded.max_mp.terms, weight_high, reload_class::live,
 			                            "Max MP, the same way."));
-			keys.push_back(stat_map_key("combat.max_sp", seeded.max_sp.terms, weight_high, reload_class::deferred,
+			keys.push_back(stat_map_key("combat.max_sp", seeded.max_sp.terms, weight_high, reload_class::live,
 			                            "Max SP, the same way."));
-			keys.push_back(integer_key("combat.hunger_max", seeded.hunger_max, 1.0, amount_high, reload_class::deferred,
+			keys.push_back(integer_key("combat.hunger_max", seeded.hunger_max, 1.0, amount_high, reload_class::live,
 			                           "A full hunger bar.", "points"));
 			keys.push_back(number_key("combat.stamina.run_cost_per_tile", seeded.run_stamina_per_tile, 0.0, weight_high,
 			                          reload_class::live, "SP spent per tile run (0.5 = 1 SP per 2 tiles).", "SP"));
@@ -269,18 +285,14 @@ namespace hb::server
 			add_regen_keys(keys, "hp", seeded.regen_hp);
 			add_regen_keys(keys, "mp", seeded.regen_mp);
 			add_regen_keys(keys, "sp", seeded.regen_sp);
-			keys.push_back(integer_key(stat_cap_per_path, seeded.stat_cap_per, stat_cap_per_low, stat_cap_high,
-			                           reload_class::deferred,
+			keys.push_back(integer_key(stat_cap_per_path, seeded.stat_cap_per, stat_cap_per_low, stat_cap_per_high,
+			                           reload_class::live,
 			                           "The most one stat may hold. A reload never lowers it below what a character holds."));
-			keys.push_back(integer_key(stat_cap_total_path, seeded.stat_cap_total, stat_cap_total_low, stat_cap_high,
-			                           reload_class::deferred,
-			                           "The most the seven stats may sum to; at least per_stat. Never lowered below what "
-			                           "a character holds."));
 			keys.push_back(number_key("combat.str_damage_bonus_max", seeded.str_damage_bonus_max, 0.0, percent_whole,
-			                          reload_class::deferred, "Melee damage bonus at the STR cap (1.0 = +100%)."));
-			keys.push_back(integer_key("combat.defense.k", seeded.defense_k, 1.0, amount_high, reload_class::deferred,
+			                          reload_class::live, "Melee damage bonus at the STR cap (1.0 = +100%)."));
+			keys.push_back(integer_key("combat.defense.k", seeded.defense_k, 1.0, amount_high, reload_class::live,
 			                           "Mitigation = defense / (defense + k), up to the cap; a larger k weakens defense."));
-			keys.push_back(number_key("combat.defense.cap", seeded.defense_cap, 0.0, whole, reload_class::deferred,
+			keys.push_back(number_key("combat.defense.cap", seeded.defense_cap, 0.0, whole, reload_class::live,
 			                          "The most damage defense can remove (0.8 = 80%)."));
 			keys.push_back(switch_key("combat.pvp.traveler_immunity", seeded.pvp.traveler_immunity, reload_class::live,
 			                          "A traveler neither deals nor takes player damage."));
@@ -341,18 +353,19 @@ namespace hb::server
 		void add_experience_keys(std::vector<key_spec>& keys)
 		{
 			const leveling_config seeded;
-			keys.push_back(integer_key(max_level_path, seeded.max_level, 1.0, level_high, reload_class::deferred,
+			keys.push_back(integer_key(max_level_path, seeded.max_level, 1.0, level_high, reload_class::live,
 			                           "The level cap. A reload never lowers it below what a character holds."));
 			keys.push_back(integer_key(points_per_level_path, seeded.points_per_level, 0.0, percent_whole,
-			                           reload_class::deferred,
+			                           reload_class::live,
 			                           "Stat points per level gained. RETROACTIVE: every character's unspent points are "
-			                           "recomputed from it at their next login."));
-			keys.push_back(number_key("experience.base", seeded.base, 1.0, experience_base_high, reload_class::deferred,
+			                           "recomputed from it at their next login, and a build spent past them is reset to "
+			                           "10s with every point given back."));
+			keys.push_back(number_key("experience.base", seeded.base, 1.0, experience_base_high, reload_class::live,
 			                          "Experience needed for level 1 -> 2; need(L) = base x L^exponent x curve_factor."));
 			keys.push_back(number_key("experience.exponent", seeded.exponent, leveling_min_exponent,
-			                          leveling_max_exponent, reload_class::deferred, "How steeply the need grows."));
+			                          leveling_max_exponent, reload_class::live, "How steeply the need grows."));
 			keys.push_back(number_key("experience.curve_factor", seeded.curve_factor, leveling_min_curve_factor,
-			                          factor_high, reload_class::deferred, "Scales every level's need."));
+			                          factor_high, reload_class::live, "Scales every level's need."));
 			keys.push_back(number_key("experience.gained_factor", seeded.gained_factor, 0.0, factor_high,
 			                          reload_class::live, "Scales the experience every kill pays (2.0 = double)."));
 			keys.push_back(number_key("experience.creature_defense_softness", seeded.creature_defense_softness, 1.0,
@@ -388,12 +401,12 @@ namespace hb::server
 			const sky_config seeded;
 			constexpr double day_cycle_high_seconds = 30.0 * one_day_seconds;
 			keys.push_back(above(number_key("sky.day_cycle_seconds", seeded.day_cycle_seconds, 0.0,
-			                                day_cycle_high_seconds, reload_class::deferred,
+			                                day_cycle_high_seconds, reload_class::live,
 			                                "One in-game day and night in real time.", "seconds")));
-			keys.push_back(number_key("sky.day_percent", seeded.day_percent, 0.0, percent_whole, reload_class::deferred,
+			keys.push_back(number_key("sky.day_percent", seeded.day_percent, 0.0, percent_whole, reload_class::live,
 			                          "The day's share of the cycle; normalized against night_percent."));
 			keys.push_back(number_key("sky.night_percent", seeded.night_percent, 0.0, percent_whole,
-			                          reload_class::deferred, "The night's share of the cycle."));
+			                          reload_class::live, "The night's share of the cycle."));
 			keys.push_back(above(number_key("sky.sim_tick_seconds", seeded.sim_tick_seconds, 0.0, one_hour_seconds,
 			                                reload_class::live, "How often the weather takes a step toward its goal.",
 			                                "seconds")));
@@ -480,6 +493,19 @@ namespace hb::server
 			                          "A player earns back one chat line this often.", "seconds"));
 			keys.push_back(integer_key("chat.rate_burst", chat.rate_burst, 1.0, weight_high, reload_class::live,
 			                           "Chat lines a player may send at once before the rate limit bites."));
+
+			const hb::shared::game::shop_rates shop;
+			keys.push_back(number_key("shop.buyback_markup", rate_of(shop.buyback_markup_per_mille), shop_markup_low,
+			                          shop_rate_high, reload_class::live,
+			                          "A buy-back costs the sale value times this (1.15 = 15% more), rounded to 0.001. A "
+			                          "change closes every open shop."));
+			keys.push_back(number_key("shop.repair_rate", rate_of(shop.repair_rate_per_mille), 0.0, shop_rate_high,
+			                          reload_class::live,
+			                          "A full repair costs the sell value times this, in proportion to the wear; rounded "
+			                          "to 0.001. A change closes every open shop."));
+			keys.push_back(integer_key("shop.max_buy_quantity", shop.max_buy_quantity, 1.0, shop_buy_quantity_high,
+			                           reload_class::live,
+			                           "The most one Buy may ask for. A change closes every open shop."));
 		}
 
 		[[nodiscard]] std::vector<config::block_note> world_block_notes()
@@ -490,7 +516,8 @@ namespace hb::server
 				{"combat.hand", "Bare-hand combat; a worn weapon brings its own numbers."},
 				{"combat.stamina", "Running spends SP, and SP spent and regen ticks drain hunger."},
 				{"combat.regen", "Passive regen per pool: a rolled wait and a rolled amount, each scaled by a weight map."},
-				{"combat.stat_caps", "Stat ceilings; a character above one is refused at login."},
+				{"combat.stat_caps", "The per-stat ceiling; a character above it has its stats reset at login. What the "
+				                     "seven can sum to follows from experience.max_level and points_per_level."},
 				{"combat.criminal", "The criminal brand."},
 				{"combat.spells", "Spell dials the spell catalog has no column for."},
 				{"combat.durability", "Gear wear."},
@@ -503,6 +530,7 @@ namespace hb::server
 				              "multiply the authored values (1.0 = as authored)."},
 				{"players", "Player rules that are not combat."},
 				{"chat", "The chat rate limit."},
+				{"shop", "Shop prices the item rows do not carry; the client is sent the same numbers."},
 			};
 		}
 
@@ -532,10 +560,6 @@ namespace hb::server
 			{
 				return held.per_stat;
 			}
-			if (path == stat_cap_total_path)
-			{
-				return held.total;
-			}
 			if (path == max_level_path)
 			{
 				return held.level;
@@ -547,14 +571,10 @@ namespace hb::server
 
 	void held_maxima::raise(const stat_block& stats)
 	{
-		const std::array<int, hb::shared::game::primary_stat_count> values = primary_stats_of(stats);
-		int sum = 0;
-		for (const int value : values)
+		for (const int value : primary_stats_of(stats))
 		{
 			per_stat = std::max(per_stat, value);
-			sum += value;
 		}
-		total = std::max(total, sum);
 		level = std::max(level, stats.level);
 	}
 
@@ -599,9 +619,18 @@ namespace hb::server
 			check_ordered(document, prefix + "interval_min_ms", prefix + "interval_max_ms", faults);
 			check_ordered(document, prefix + "amount_min", prefix + "amount_max", faults);
 		}
-		check_ordered(document, stat_cap_per_path, stat_cap_total_path, faults);
 		check_ordered(document, "sky.dwell_min_seconds", "sky.dwell_max_seconds", faults);
 		return faults;
+	}
+
+	int stat_total_max(const combat_config& combat, const leveling_config& leveling)
+	{
+		const std::int64_t earnable =
+			static_cast<std::int64_t>(hb::shared::net::character_stat_creation_sum) +
+			static_cast<std::int64_t>(leveling.points_per_level) * std::max(0, leveling.max_level - 1);
+		const std::int64_t all_capped =
+			static_cast<std::int64_t>(combat.stat_cap_per) * static_cast<std::int64_t>(hb::shared::net::character_stat_count);
+		return static_cast<int>(std::min(earnable, all_capped));
 	}
 
 	world_config build_world_config(const nlohmann::json& document)
@@ -643,6 +672,13 @@ namespace hb::server
 		built.chat.rate_period_seconds = chat.value("rate_period_seconds", built.chat.rate_period_seconds);
 		built.chat.rate_burst = chat.value("rate_burst", built.chat.rate_burst);
 
+		const nlohmann::json& shop = block("shop");
+		hb::shared::game::shop_rates& rates = built.shop;
+		rates.buyback_markup_per_mille =
+			per_mille_of(shop.value("buyback_markup", rate_of(rates.buyback_markup_per_mille)));
+		rates.repair_rate_per_mille = per_mille_of(shop.value("repair_rate", rate_of(rates.repair_rate_per_mille)));
+		rates.max_buy_quantity = shop.value("max_buy_quantity", rates.max_buy_quantity);
+
 		built.max_players = document.value("max_players", built.max_players);
 		built.sim_report_seconds = document.value("sim_report_seconds", built.sim_report_seconds);
 		return built;
@@ -662,9 +698,10 @@ namespace hb::server
 			if (spec.path == points_per_level_path)
 			{
 				plan.warnings.push_back(std::format(
-					"config: {} changed {} -> {}: this is RETROACTIVE - once it is in effect every character's unspent "
-					"stat points are recomputed from it at their next login",
-					spec.path, value_text(change.before), after_text));
+					"config: {} changed {} -> {}: this is RETROACTIVE - every character's unspent stat points are "
+					"recomputed from it at their next login, and a character that has spent more than it now earns has "
+					"all seven stats reset to {} with every point it earns given back to spend",
+					spec.path, value_text(change.before), after_text, hb::shared::net::character_stat_base));
 			}
 			const std::optional<int> floor = held_floor_of(spec.path, held);
 			if (floor.has_value() && change.after.is_number() && change.after.get<double>() < *floor)
@@ -674,6 +711,16 @@ namespace hb::server
 					spec.path, current_text, after_text, *floor, current_text));
 				continue;
 			}
+			if (spec.path == max_level_path && floor.has_value() && *floor > 0 && change.after.is_number() &&
+			    change.after.get<std::int64_t>() == *floor && current != nullptr && current->is_number() &&
+			    current->get<std::int64_t>() > *floor)
+			{
+				plan.warnings.push_back(std::format(
+					"config: {} lowered to {}, the highest level a character holds: a character at it banks no more "
+					"experience, and the experience it holds into that level is dropped at its next kill",
+					spec.path, after_text));
+			}
+
 			const bool applies = spec.reload == reload_class::live || spec.reload == reload_class::new_only;
 			if (applies)
 			{
@@ -715,6 +762,11 @@ namespace hb::server
 			log::debug("config reload: the files were saved with the same content - nothing to do");
 			return std::nullopt;
 		}
+		// Misspelt keys are named even when the same save is refused (HB-0285).
+		for (const std::string& note : loaded.unknown)
+		{
+			log::warning("config: {}", note);
+		}
 		if (loaded.faults.empty())
 		{
 			loaded.faults = cross_check_world_config(loaded.document);
@@ -729,10 +781,6 @@ namespace hb::server
 			           "running. Fix the file and save it again.",
 			           loaded.faults.size());
 			return std::nullopt;
-		}
-		for (const std::string& note : loaded.unknown)
-		{
-			log::warning("config: {}", note);
 		}
 		reload_plan plan = plan_reload(m_running, m_seen, loaded.document, held);
 		// A planned document mixes new values with kept ones: it must still hold the two-key rules.
@@ -820,9 +868,22 @@ namespace hb::server
 		{
 			return left.combat == right.combat && left.leveling == right.leveling && left.ground == right.ground &&
 			       left.sky == right.sky && left.chat_log == right.chat_log && left.creatures == right.creatures &&
-			       left.players == right.players && left.chat == right.chat && left.max_players == right.max_players &&
+			       left.players == right.players && left.chat == right.chat && left.shop == right.shop &&
+			       left.max_players == right.max_players &&
 			       left.sim_report_seconds == right.sim_report_seconds;
 		}
+
+		// The log lines written while a check runs, in order (log::set_observer).
+		struct log_capture
+		{
+			std::vector<std::string> lines;
+
+			static void on_line(void* context, log::level entry_level, std::string_view message)
+			{
+				static_cast<log_capture*>(context)->lines.push_back(
+					std::format("{}: {}", static_cast<int>(entry_level), message));
+			}
+		};
 
 		// Keys app.cpp reads itself at boot; build_world_config has no field for them.
 		[[nodiscard]] bool is_process_key(std::string_view path)
@@ -847,17 +908,17 @@ namespace hb::server
 		std::vector<std::string> unknown;
 		table.check(defaults, "defaults", faults, unknown);
 		bool described = true;
-		std::array<std::size_t, 4> per_class{};
+		constexpr std::size_t reload_class_count = 3; // live, new_only, restart
+		std::array<std::size_t, reload_class_count> per_class{};
 		for (const key_spec& spec : table.keys())
 		{
 			described = described && !spec.description.empty() &&
 			            (spec.reload != reload_class::new_only || !spec.new_scope.empty());
 			++per_class[static_cast<std::size_t>(spec.reload)];
 		}
-		log::info("world config table: {} key(s) - {} live, {} new-only, {} deferred to a restart, {} restart",
-		          table.keys().size(), per_class[static_cast<std::size_t>(reload_class::live)],
+		log::info("world config table: {} key(s) - {} live, {} new-only, {} restart", table.keys().size(),
+		          per_class[static_cast<std::size_t>(reload_class::live)],
 		          per_class[static_cast<std::size_t>(reload_class::new_only)],
-		          per_class[static_cast<std::size_t>(reload_class::deferred)],
 		          per_class[static_cast<std::size_t>(reload_class::restart)]);
 		check(described && faults.empty() && unknown.empty() && cross_check_world_config(defaults).empty(),
 		      "world config: every key has a description, and the defaults pass every check");
@@ -908,20 +969,32 @@ namespace hb::server
 		};
 		constexpr int above_hand_max = 50;
 		constexpr int below_regen_min = 600;
-		constexpr int below_per_stat = 100;
 		check(cross_check_world_config(with("combat.hand.base_damage.min", above_hand_max)).size() == 1 &&
 		          cross_check_world_config(with("combat.regen.mp.interval_max_ms", below_regen_min)).size() == 1 &&
-		          cross_check_world_config(with("combat.stat_caps.total", below_per_stat)).size() == 1 &&
 		          cross_check_world_config(with("sky.dwell_min_seconds", 1000.0)).size() == 1,
-		      "world config: a minimum above its maximum, and a total cap below the per-stat cap, are faults");
+		      "world config: a minimum above its maximum is a fault");
+		// The total is derived, not a key (user, 2026-10-03): an old file that still names it is warned about only.
+		std::vector<std::string> old_total_faults;
+		std::vector<std::string> old_total_unknown;
+		constexpr int old_total = 560;
+		table.check(with("combat.stat_caps.total", old_total), "an old file", old_total_faults, old_total_unknown);
+		const world_config seeded_rules = build_world_config(defaults);
+		constexpr int derived_default_total = 557; // 80 + 3 x 159
+		constexpr int narrow_cap = 30;              // 7 x 30 = 210 binds before the levels do
+		combat_config narrow = seeded_rules.combat;
+		narrow.stat_cap_per = narrow_cap;
+		check(old_total_faults.empty() && old_total_unknown.size() == 1 &&
+		          stat_total_max(seeded_rules.combat, seeded_rules.leveling) == derived_default_total &&
+		          stat_total_max(narrow, seeded_rules.leveling) ==
+		              narrow_cap * static_cast<int>(hb::shared::net::character_stat_count),
+		      "world config: the stat total is derived from the level cap, points per level and the per-stat cap; an old "
+		      "total key is an unknown-key warning, never a refusal");
 
 		// THE RELOAD PLAN.
 		constexpr int held_stat = 150;
-		constexpr int held_total = 400;
 		constexpr int held_level = 90;
 		held_maxima held;
 		held.per_stat = held_stat;
-		held.total = held_total;
 		held.level = held_level;
 		const auto says = [](const std::vector<std::string>& lines, std::string_view text)
 		{
@@ -963,30 +1036,55 @@ namespace hb::server
 		const reload_plan restored = plan_reload(defaults, port_moved, defaults, held);
 		check(!restored.changed && restored.warnings.empty() && says(restored.lines, "back to"),
 		      "config reload: a restart key put back is reported once, as back to the running value");
+		// HB-0311: a key the client mirrors is live; the runtime pushes it after the swap.
 		constexpr int new_swing_ms = 500;
-		const reload_plan deferred = plan_reload(defaults, defaults, with("combat.attack_swing_ms", new_swing_ms), held);
-		check(!deferred.changed && says(deferred.warnings, "[needs a restart: clients or live state hold a copy]") &&
-		          deferred.running == defaults,
-		      "config reload: a key clients hold a copy of waits for a restart");
+		const reload_plan swing = plan_reload(defaults, defaults, with("combat.attack_swing_ms", new_swing_ms), held);
+		check(swing.changed && swing.warnings.empty() &&
+		          says(swing.lines, "config: combat.attack_swing_ms: 600 -> 500 [live]") &&
+		          *hb::shared::config::key_table::value_at(swing.running, "combat.attack_swing_ms") == new_swing_ms,
+		      "config reload: a key the client mirrors (the swing) is applied live");
 		constexpr int low_cap = 120;
 		constexpr int fine_cap = 180;
 		const reload_plan refused = plan_reload(defaults, defaults, with(stat_cap_per_path, low_cap), held);
 		const reload_plan allowed = plan_reload(defaults, defaults, with(stat_cap_per_path, fine_cap), held);
 		check(!refused.changed && says(refused.warnings, "REFUSED: a character holds 150") &&
-		          says(refused.warnings, "keeping 200") && !says(allowed.warnings, "REFUSED") &&
-		          says(allowed.warnings, "needs a restart"),
+		          says(refused.warnings, "keeping 200") && allowed.changed && allowed.warnings.empty(),
 		      "config reload: a per-stat cap lowered below what a character holds is refused, the old value kept");
-		constexpr int low_total = 300;
 		constexpr int low_level = 50;
-		check(says(plan_reload(defaults, defaults, with(stat_cap_total_path, low_total), held).warnings,
-		           "REFUSED: a character holds 400") &&
-		          says(plan_reload(defaults, defaults, with(max_level_path, low_level), held).warnings,
-		               "REFUSED: a character holds 90") &&
+		check(says(plan_reload(defaults, defaults, with(max_level_path, low_level), held).warnings,
+		           "REFUSED: a character holds 90") &&
 		          !says(plan_reload(defaults, defaults, with(max_level_path, held_level), held).warnings, "REFUSED"),
-		      "config reload: the total cap and the level cap are held the same way; a cap at what is held passes");
-		constexpr int new_points = 4;
-		check(says(plan_reload(defaults, defaults, with(points_per_level_path, new_points), held).warnings, "RETROACTIVE"),
-		      "config reload: a points_per_level change is logged loudly as retroactive");
+		      "config reload: the level cap is held the same way; a cap at what is held passes");
+		// Lowering points_per_level is allowed (user, 2026-10-03): over-spent characters are reset at their next entry.
+		constexpr int fewer_points = 1;
+		const reload_plan fewer = plan_reload(defaults, defaults, with(points_per_level_path, fewer_points), held);
+		check(fewer.changed && says(fewer.warnings, "RETROACTIVE") && says(fewer.warnings, "reset to 10") &&
+		          !says(fewer.warnings, "REFUSED"),
+		      "config reload: a lowered points_per_level is applied and logged loudly: over-spent characters are reset");
+		check(says(plan_reload(defaults, defaults, with(max_level_path, held_level), held).warnings,
+		           "the highest level a character holds"),
+		      "config reload: a level cap lowered to exactly the highest held level is applied with a loud warning");
+		// HB-0313: a stat is a u16 on the wire, so a per-stat cap above 65535 is refused.
+		constexpr int wire_stat_max = 65535;
+		std::vector<std::string> wide_faults;
+		std::vector<std::string> wide_unknown;
+		std::vector<std::string> wire_faults;
+		table.check(with(stat_cap_per_path, wire_stat_max + 1), "past the wire", wide_faults, wide_unknown);
+		table.check(with(stat_cap_per_path, wire_stat_max), "at the wire", wire_faults, wide_unknown);
+		check(wide_faults.size() == 1 && wire_faults.empty(),
+		      "config: a per-stat cap ranges up to 65535, what a stat can be on the wire");
+		// The shop rates are rounded to the per-mille numbers world_rules sends.
+		constexpr double unrounded_markup = 1.2346;
+		constexpr double quarter = 0.25;
+		nlohmann::json priced = with("shop.buyback_markup", unrounded_markup);
+		hb::shared::config::key_table::set_value(priced, "shop.repair_rate", quarter);
+		const world_config priced_config = build_world_config(priced);
+		constexpr std::int32_t rounded_markup = 1235;
+		constexpr std::int32_t quarter_rate = 250;
+		check(build_world_config(defaults).shop == hb::shared::game::shop_rates{} &&
+		          priced_config.shop.buyback_markup_per_mille == rounded_markup &&
+		          priced_config.shop.repair_rate_per_mille == quarter_rate,
+		      "config: the shop rates build as per-mille, rounded to 0.001, and default to the shared shop_rates");
 		// a refused cap does not stop the rest of the same save
 		nlohmann::json mixed = with(stat_cap_per_path, low_cap);
 		hb::shared::config::key_table::set_value(mixed, "combat.dash_flat_bonus", new_dash);
@@ -1043,6 +1141,23 @@ namespace hb::server
 			const std::optional<world_config> out_of_range = settle(reloader, held);
 			check(!broken.has_value() && !mistyped.has_value() && !out_of_range.has_value(),
 			      "config reload: a syntax error, a wrong type and an out-of-range value are each refused whole");
+			// HB-0285: a misspelt key is warned about in a save that is refused, ahead of the refusal.
+			static log_capture refused_log;
+			refused_log.lines.clear();
+			hb::log::set_observer(&log_capture::on_line, &refused_log);
+			put(local_file, "{\n  \"creatures\": { \"damge_factor\": 1.0, \"damage_factor\": -3.0 } }\n");
+			const std::optional<world_config> typo_refused = settle(reloader, held);
+			hb::log::set_observer(nullptr, nullptr);
+			const auto position_of = [](const std::vector<std::string>& lines, std::string_view text)
+			{
+				const auto found = std::find_if(lines.begin(), lines.end(), [text](const std::string& line)
+				                                { return line.find(text) != std::string::npos; });
+				return static_cast<std::size_t>(found - lines.begin());
+			};
+			const std::size_t warned_at = position_of(refused_log.lines, "unknown key 'creatures.damge_factor'");
+			const std::size_t refused_at = position_of(refused_log.lines, "config reload REFUSED");
+			check(!typo_refused.has_value() && warned_at < refused_log.lines.size() && warned_at < refused_at,
+			      "config reload: an unknown key is warned about in a refused save, ahead of the refusal");
 			put(local_file, "{\n  \"creatures\": { \"damage_factor\": 3.0, \"wander_stay_chance\": 0.5 } }\n");
 			const std::optional<world_config> fixed = settle(reloader, held);
 			check(fixed.has_value() && fixed->creatures.damage_factor == 3.0 && fixed->creatures.wander_stay_chance == 0.5,

@@ -1,0 +1,21 @@
+{
+  "id": "HB-0335",
+  "summary": "inventory_update resends the whole inventory on every durability tick",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-04T02:46:12Z",
+  "updated": "2026-10-04T02:46:12Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/server/world_runtime.cpp:2638",
+      "src/shared/net/protocol.cpp:2727"
+    ],
+    "tickets": []
+  },
+  "body": "Static packet survey (2026-10-03, read-only, from the code): the largest single non-cache packet is `inventory_update`: 8 + 26 B per row, so 216 B with the 8-item test kit, about 1.6 KB with a full 50-slot bag plus worn, 6.6 KB at the 256-row wire cap.\n\n`send_inventory_snapshot` (`world_runtime.cpp:2638`) resends every row with no delta. `wear_item` calls it on every wear tick (:11436, :11449):\n- `apply_weapon_wear` runs on every landed player melee swing (:4432), every 600 ms;\n- `apply_armor_wear` runs on every hit a player takes (:4430, :4508).\n\nSo a fighting player gets the full bag about 2-3 times a second. Busy-scene estimate (6 players meleeing): 3.5 KB/s with the kit, 26 KB/s with full bags - the top bandwidth item, above entity_moved (10.7 KB/s).\n\nFix: per-row messages (upsert one row / remove one row / set one row's durability, about 20 B) instead of a full snapshot after the entry snapshot. Also trimmable per row:\n- `max_durability` (in the items cache);\n- `pos_x/y/z` (only the entry snapshot needs them);\n- the u64 guid (u32 per character would do).\n\nClient <-> server packet contract change.\n"
+}

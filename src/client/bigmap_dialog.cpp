@@ -1,6 +1,8 @@
 #include "bigmap_dialog.h"
 
 #include "asset_ids.h"
+#include "content_box.h" // draw_three_slice_h - the name banner
+#include "font.h"
 #include "minimap.h"
 #include "screen.h"
 #include "sprite.h"
@@ -22,34 +24,71 @@ namespace hb::client
 
 	void bigmap_dialog::on_open(screen_context& ctx)
 	{
-		// size to the baked chrome + centre in the area above the action bar, BEFORE the first render (no flash).
-		const hb::shared::sprite_sheet::sprite_frame panel =
-			ctx.ui_widgets[ui_widgets::bigmap].get_frame(ui_widgets::bigmap_panel);
-		set_size(panel.logical_width(), panel.logical_height());
-		center_in(ctx.target.ui_width(), dialog_view_height - action_bar_height);
+		// fit + centre in the area above the action bar BEFORE the first render (no flash)
+		m_placed = false;
+		refit_panel(ctx);
 		m_centred_on_open = false; // auto-centre the camera on the player on the first render with a live tile
 	}
 
-	// (see .claude/design/decisions/art-derivations.md)
-	rect bigmap_dialog::open_area_rect(screen_context& ctx) const
+	void bigmap_dialog::refit_panel(screen_context& ctx)
 	{
+		// the panel fills the view above the bar, keeping the art's aspect, and never exceeds twice its pixel size
 		const hb::shared::sprite_sheet::sprite_frame panel =
 			ctx.ui_widgets[ui_widgets::bigmap].get_frame(ui_widgets::bigmap_panel);
-		const double to_logical = panel.logical_width() / static_cast<double>(source_panel_width);
-		return rect{m_panel.x + static_cast<int>(std::lround(open_area_source_x * to_logical)),
-		            m_panel.y + static_cast<int>(std::lround(open_area_source_y * to_logical)),
-		            static_cast<int>(std::lround(open_area_source_w * to_logical)),
-		            static_cast<int>(std::lround(open_area_source_h * to_logical))};
+		if (panel.width == 0 || panel.height == 0)
+		{
+			return;
+		}
+		const int view_w = ctx.target.ui_width();
+		// the bar resizes with its own scale: a moved floor re-centres the panel above it
+		if (m_dock_floor != m_fitted_floor)
+		{
+			m_fitted_floor = m_dock_floor;
+			m_placed = false;
+		}
+		const int view_h = m_fitted_floor;
+		const double pixels_per_logical = std::max(static_cast<double>(ctx.target.logical_scale()), 1.0e-3);
+		m_art_scale = std::min({static_cast<double>(view_w) / panel.width, static_cast<double>(view_h) / panel.height,
+		                        max_art_magnification / pixels_per_logical});
+		const int width = static_cast<int>(std::floor(panel.width * m_art_scale));
+		const int height = static_cast<int>(std::floor(panel.height * m_art_scale));
+		if (!m_placed)
+		{
+			set_size(width, height);
+			center_in(view_w, view_h);
+			m_placed = true;
+			return;
+		}
+		if (width != m_panel.width || height != m_panel.height)
+		{
+			// a resolution change while open: keep the window's centre, take the new size
+			const int centre_x = m_panel.x + m_panel.width / 2;
+			const int centre_y = m_panel.y + m_panel.height / 2;
+			set_size(width, height);
+			set_position(centre_x - width / 2, centre_y - height / 2);
+		}
 	}
 
-	rect bigmap_dialog::close_button_rect(screen_context& ctx) const
+	// (see .claude/design/decisions/art-derivations.md)
+	rect bigmap_dialog::open_area_rect() const
 	{
-		const hb::shared::sprite_sheet::sprite_frame btn =
-			ctx.ui_widgets[ui_widgets::bigmap].get_frame(ui_widgets::bigmap_close_normal);
-		const rect open = open_area_rect(ctx);
-		const int band = open.y - m_panel.y; // the top border thickness (the open area's top inset)
-		return rect{open.x + open.width - btn.logical_width() - close_right_inset,
-		            m_panel.y + (band - btn.logical_height()) / 2, btn.logical_width(), btn.logical_height()};
+		return rect{m_panel.x + static_cast<int>(std::lround(open_area_source_x * m_art_scale)),
+		            m_panel.y + static_cast<int>(std::lround(open_area_source_y * m_art_scale)),
+		            static_cast<int>(std::lround(open_area_source_w * m_art_scale)),
+		            static_cast<int>(std::lround(open_area_source_h * m_art_scale))};
+	}
+
+	rect bigmap_dialog::close_button_rect(screen_context& ctx, std::size_t state_frame) const
+	{
+		// the button's art scales with the panel (the user: "scale to fit should happen in the client"), seated in
+		// the top band at the open area's right edge; each state keeps its own art size
+		const hb::shared::sprite_sheet::sprite_frame btn = ctx.ui_widgets[ui_widgets::bigmap].get_frame(state_frame);
+		const int w = std::max(1, static_cast<int>(std::lround(btn.width * m_art_scale)));
+		const int h = std::max(1, static_cast<int>(std::lround(btn.height * m_art_scale)));
+		const int right = m_panel.x + static_cast<int>(std::lround(
+			(open_area_source_x + open_area_source_w - close_right_inset_source) * m_art_scale));
+		const int top = m_panel.y + static_cast<int>(std::lround(close_top_source * m_art_scale));
+		return rect{right - w, top, w, h};
 	}
 
 	void bigmap_dialog::draw_header_banner(renderer& target, screen_context& ctx, const std::string& text) const
@@ -65,10 +104,8 @@ namespace hb::client
 		const int banner_w = left.logical_width() + inner + right.logical_width();
 		const int banner_x = m_panel.x + (m_panel.width - banner_w) / 2;
 		const int banner_y = m_panel.y + banner_top_offset;
-		chrome.draw(target, ui_widgets::bigmap_header_left, banner_x, banner_y);
-		chrome.draw_scaled(target, ui_widgets::bigmap_header_mid,
-		                   rect{banner_x + left.logical_width(), banner_y, inner, header_h});
-		chrome.draw(target, ui_widgets::bigmap_header_right, banner_x + left.logical_width() + inner, banner_y);
+		draw_three_slice_h(target, chrome, ui_widgets::bigmap_header_left, ui_widgets::bigmap_header_mid,
+		                   ui_widgets::bigmap_header_right, rect{banner_x, banner_y, banner_w, header_h});
 		f.draw_text_shadowed(target, text, banner_x + left.logical_width() + (inner - text_w) / 2,
 		                     banner_y + (header_h - f.get_line_height()) / 2, ui_colors::button_label,
 		                     ui_colors::button_label_shadow);
@@ -76,10 +113,13 @@ namespace hb::client
 
 	void bigmap_dialog::render_background(renderer& target, screen_context& ctx)
 	{
+		refit_panel(ctx);
 		sprite& chrome = ctx.ui_widgets[ui_widgets::bigmap];
-		chrome.draw(target, ui_widgets::bigmap_panel, m_panel.x, m_panel.y);
-
-		const rect open_area = open_area_rect(ctx);
+		const rect open_area = open_area_rect();
+		// the open area is bare in the art: back it with the rim's parchment, so a map narrower than the wide panel
+		// leaves paper beside it, never the world
+		target.fill_rect(open_area, ui_colors::bigmap_backing);
+		// the map first: the panel's feathered rim then fades it into the parchment (the overlay is retired)
 		if (m_minimap != nullptr && !m_minimap->is_empty())
 		{
 			if (!m_centred_on_open)
@@ -90,7 +130,6 @@ namespace hb::client
 				m_centred_on_open = true;
 			}
 			clamp_camera(open_area);
-			// the map LOD zoomed + panned into the open area with the marker, then the feather overlay on top
 			const double view_w_tiles = open_area.width / m_zoom_px_per_tile;
 			const double view_h_tiles = open_area.height / m_zoom_px_per_tile;
 			m_minimap->draw_view(target, open_area, m_centre_tile_x - view_w_tiles / 2.0,
@@ -98,20 +137,18 @@ namespace hb::client
 			                     &ctx.ui_widgets[ui_widgets::player_marker], m_player_x, m_player_y,
 			                     static_cast<double>(m_facing) * degrees_per_facing_step,
 			                     ui_widgets::hud_player_marker);
-			const rect overlay_dest{open_area.x - overlay_bleed, open_area.y - overlay_bleed,
-			                        open_area.width + overlay_bleed * 2, open_area.height + overlay_bleed * 2};
-			chrome.draw_scaled(target, ui_widgets::bigmap_overlay, overlay_dest);
 		}
+		chrome.draw_scaled(target, ui_widgets::bigmap_panel, m_panel);
 
 		draw_header_banner(target, ctx, m_map_name.empty() ? std::string("Map") : m_map_name);
-		chrome.draw(target, ui_widgets::bigmap_close_normal + static_cast<std::size_t>(m_close_state),
-		            close_button_rect(ctx).x, close_button_rect(ctx).y);
+		const std::size_t close_frame = ui_widgets::bigmap_close_normal + static_cast<std::size_t>(m_close_state);
+		chrome.draw_scaled(target, close_frame, close_button_rect(ctx, close_frame));
 	}
 
 	bool bigmap_dialog::handle_page_event(const event& incoming, int /*page*/, screen_context& ctx)
 	{
-		const rect close_rect = close_button_rect(ctx);
-		const rect open_area = open_area_rect(ctx);
+		const rect close_rect = close_button_rect(ctx, ui_widgets::bigmap_close_normal);
+		const rect open_area = open_area_rect();
 		if (incoming.type == event_type::mouse_move)
 		{
 			if (m_panning)

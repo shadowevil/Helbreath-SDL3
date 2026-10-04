@@ -40,10 +40,9 @@ namespace hb::client
 		return false;
 	}
 
-	int settings_dialog::mute_column_width(screen_context& ctx)
+	int settings_dialog::mute_column_width()
 	{
-		const auto box_frame = ctx.ui_widgets[ui_widgets::content_box].get_frame(ui_widgets::checkbox_box);
-		return box_frame.logical_width() + checkbox_label_gap;
+		return checkbox_size + checkbox_label_gap;
 	}
 
 	settings_dialog::settings_dialog(screen_context& ctx)
@@ -331,7 +330,7 @@ namespace hb::client
 			int badge_x = 0; // where this row's info badge goes, once its label has been drawn
 			if (row.tog != nullptr)
 			{
-				row.tog->render(target, kit, body, label, ui_colors::gold_label);
+				row.tog->render(target, checkbox_font(ctx.fonts, window_scale(ctx)), body, label, ui_colors::gold_label);
 				badge_x = area.x + indent + body.measure_text(label);
 			}
 			else
@@ -369,11 +368,11 @@ namespace hb::client
 		}
 	}
 
-	void settings_dialog::layout_sound(const rect& area, int top_y, screen_context& ctx)
+	void settings_dialog::layout_sound(const rect& area, int top_y)
 	{
 		// [label] at the left edge, [slider][box] right-aligned; the box is an ENABLED tick (checked = plays)
 		int y = top_y + row_pad;
-		const int box_col = mute_column_width(ctx);
+		const int box_col = mute_column_width();
 		const int control_w = std::min(control_max_w, area.width - label_col) - box_col;
 		const auto place_row = [&](slider& control, toggle& box) {
 			const int control_y = y + (row_h - control_h) / 2;
@@ -398,7 +397,7 @@ namespace hb::client
 		m_top_y = top_y;
 		if (category_of(page) == settings_catalog::category::sound)
 		{
-			layout_sound(area, top_y, ctx); // per-channel rows, generated rather than declared
+			layout_sound(area, top_y); // per-channel rows, generated rather than declared
 			return;
 		}
 		layout_rows(area, top_y, rows_for(page)); // System's read-outs have no controls, so this no-ops
@@ -511,12 +510,13 @@ namespace hb::client
 	{
 		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
 		font& body = ctx.dialog_font_regular;
+		font& box_font = checkbox_font(ctx.fonts, window_scale(ctx));
 		const auto volume_row = [&](slider& control, toggle& box, std::string_view label) {
 			const rect bounds = control.bounds();
 			const int label_y = bounds.y + (control_h - body.get_line_height()) / 2;
 			body.draw_text(target, label, area.x, label_y, ui_colors::gold_label);
 			control.render(target, kit, body);
-			box.render(target, kit, body, {}); // the bare tick; the row's own label names it
+			box.render(target, box_font, body, {}); // the bare tick; the row's own label names it
 		};
 		volume_row(m_master_volume, m_master_enabled, lang::get("settings.sound_master"));
 		for (int channel = 0; channel < sound_channel_count; ++channel)

@@ -87,8 +87,8 @@ namespace hb::client
 		// percentage-defense mitigation, exactly as the server rolls it: reduction = min(cap, defense/(defense + k))
 		const double k = static_cast<double>(std::max(1, s.defense_k));
 		const double raw_reduction = static_cast<double>(out.defense) / (static_cast<double>(out.defense) + k);
-		out.damage_reduction_pct =
-			std::min(s.defense_cap_pct, static_cast<int>(std::lround(raw_reduction * percent_per_unit)));
+		const double reduction = std::min(s.defense_cap_per_mille / per_mille_per_unit, raw_reduction);
+		out.damage_reduction_pct = static_cast<int>(std::lround(reduction * percent_per_unit));
 		// attack speed (full swings per second) + DPS (average damage across that cadence)
 		out.attack_speed =
 			s.attack_swing_ms > 0 ? units::milliseconds_per_second / static_cast<double>(s.attack_swing_ms) : 0.0;

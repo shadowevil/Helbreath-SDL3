@@ -1,0 +1,23 @@
+{
+  "id": "HB-0338",
+  "summary": "Admins edit an object's footprint in game (keep the path open, gated)",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-04T19:00:01Z",
+  "updated": "2026-10-04T19:00:01Z",
+  "links": {
+    "commits": [],
+    "files": [
+      ".claude/design/plans/object_footprints.md"
+    ],
+    "tickets": [
+      "HB-0321",
+      "HB-0334"
+    ]
+  },
+  "body": "User, 2026-10-04: \"Eventually we will also want to allow admins to modify the footprint of an object in-game, so make sure we keep that open and properly gated\".\n\n## Already open (built in HB-0321)\n- The shared, ref-counted `apply_object_footprint` / `remove_object_footprint` (`src/shared/game/object_footprint.h`) can swap a type's footprint at every placement while the world runs.\n- The client already clears and re-applies every object footprint whenever cache resource 7 changes, and `cache_update` can push it.\n- The footprint lives in hb_world (`gameobject_footprints`), not in the map files, so an edit never touches a `.map`.\n\n## Gaps before it can ship\n1. **No admin concept exists.** Measured 2026-10-04: no role, privilege or admin column or check anywhere in src/server, src/loginserver, src/shared or src/schema. It needs an account role (login DB, sql), carried to the world server on entry, checked SERVER-side on every admin request (never trusted from the client), and an audit log line per edit (who, type, old -> new tiles).\n2. **The server applies footprints at boot only (HB-0334).** It needs a live path: validate the new tiles exactly like boot (no teleport source / spawn point, i8 offsets, on-map), remove the old footprint at every placement, apply the new one, rebuild that map's region map, then push cache 7.\n3. **One source of truth.** Today the editor's authored JSON -> generated migration is the source. A live DB edit would fork from it, and the next re-export (a whole-table replace) would silently revert it. Decide: (a) live edits are the source and the generator exports FROM hb_world back to the JSON, or (b) admin edits write the JSON / a pending migration. Never two sources.\n4. **Environment rules.** It has to be decided whether a PROD admin may edit live content, or only DEV/TEST (versioning/ environment rules).\n5. **The wire.** New admin request/response messages (a client <-> server contract) plus an in-client footprint editing UI. That UI is new testing/admin capability, so it is gated by role, not by DEF_CLAUDE_TESTING.\n\nUntil then, nothing in HB-0321 may close these openings: keep footprints DB-owned and runtime-applied, keep the shared helpers ref-counted, and keep the client re-applying on a cache change.\n"
+}

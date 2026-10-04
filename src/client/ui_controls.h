@@ -249,15 +249,20 @@ namespace hb::client
 		// Puts the checkbox at the row's RIGHT edge, label left, so a settings list keeps one right margin.
 		// The whole row stays clickable.
 		void set_box_on_right(bool on) { m_box_right = on; }
+		// a disabled toggle draws its box greyed and ignores clicks
+		void set_enabled(bool on) { m_enabled = on; }
+		[[nodiscard]] bool enabled() const { return m_enabled; }
 
-		// `label_color` defaults to the pale panel ink; a list whose other rows label in gold passes that.
-		void render(renderer& target, sprite& kit, font& label_font, std::string_view label,
+		// `box_font` is checkbox_font() at the density this draws at (content_box.h). `label_color` defaults to the
+		// pale panel ink; a list whose other rows label in gold passes that.
+		void render(renderer& target, font& box_font, font& label_font, std::string_view label,
 		            const color& label_color = ui_colors::panel_body) const;
 		// A left click on the row flips the value. Returns consumed; sets `changed` when it flipped.
 		bool handle_event(const event& incoming, bool& changed);
 
 	private:
 		bool m_value = false;
+		bool m_enabled = true;
 		bool m_box_right = false;
 		bool m_hot = false; // cursor over the row: the box draws lifted
 

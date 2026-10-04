@@ -154,7 +154,7 @@ namespace hb::client
 		// --- the book page: row + list layout ---
 		// The longest 1999 spell name plus headroom, so the circle strip, not the name, is what widens the panel.
 		static constexpr int name_column_width = 207;
-		static constexpr int mana_column_width = 34; // three digits of avqest plus air; the cost is right-aligned in it
+		static constexpr int mana_column_width = 34; // three digits of the digit face plus air; the cost is right-aligned in it
 		static constexpr int column_gap = 8;
 		static constexpr int row_pad_x = 8;
 		static constexpr int row_pad_top = 3;
@@ -163,8 +163,9 @@ namespace hb::client
 		// Rows shown before the page scrolls: the deepest circle of the 64-spell catalogue (spells.md 4.25).
 		static constexpr int visible_rows = 8;
 
-		// The two faces beyond the pinned dialog label: black_chancery for names, avqest for the mana numerals
-		// - black_chancery's old-style figures wander off a shared baseline (spells.md 4.26).
+		// The faces beyond the pinned dialog label: black_chancery for names, the digit face for the mana
+		// costs - black_chancery's old-style figures wander off a shared baseline (4.26). The circle numerals
+		// stay on the pinned title face.
 		static constexpr float name_face_height = 19.0f;
 		static constexpr float mana_face_height = 14.0f;
 

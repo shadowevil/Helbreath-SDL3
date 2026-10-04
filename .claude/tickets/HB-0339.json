@@ -1,0 +1,22 @@
+{
+  "id": "HB-0339",
+  "summary": "Object draw distance +5 tiles",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-04T20:23:09Z",
+  "updated": "2026-10-04T23:33:45Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/in_game_screen.h:603",
+      "src/server/world_runtime.h:206",
+      ".claude/design/decisions/camera-zoom.md"
+    ],
+    "tickets": []
+  },
+  "body": "User, 2026-10-04: \"Increase the object draw distance by 5 tiles\".\n\nToday:\n- The client culls objects radially at `base_object_render_radius_tiles` = 21 (1.5x the 14-tile ground radius) times the camera zoom. The locked default zoom is 1.25, so the radius is ceil(26.25) = 27 tiles.\n- The server streams static objects (and ground items) within `object_aoi_radius_tiles` = 30 Chebyshev, a 3-tile overhang margin over 27.\n\nChange: client 27 -> 32 tiles at the default zoom (base 21 -> 25.6, i.e. ceil(base * 1.25) = 32); server streaming 30 -> 35, keeping the 3-tile margin. No packet change. `gameobject_use_range_max` (30) stays within the new radius. The config bound `view_tiles_high` (30, caps sight/summon radii) is unrelated and stays.\n\n## Built + live (2026-10-04 15:25)\n\nClient: `base_object_render_radius_tiles` 25 (32 at the default 1.25 zoom, static_assert), Debug built + deployed 15:24. Server: `object_aoi_radius_tiles` 35 (also bounds teleport tiles, ground items, ground-field cells); `view_tiles_high` comment corrected. The dev servers restarted on the 15:24 worldserver build, 0 ERROR. Cost (server agent, hb_world counts): towns +5 to +13 object_appeared on entry, dense hunting maps about +160 to +450 (+15-30%). The camera-zoom decision doc is updated. The Release build is still to run once the user's client is closed.\n\nUser 2026-10-04: \"Can you go ahead and commit and push into dev. I think we can call this done and dusted\"; fonts approved for commit. Closed with the dev-08-fonts-and-config commit.\n"
+}

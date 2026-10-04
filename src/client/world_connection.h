@@ -193,6 +193,11 @@ namespace hb::client
 			{message_id::spell_hit, "spell_hit"},
 			{message_id::spell_learned, "spell_learned"},
 			{message_id::entity_status_effects, "entity_status_effects"},
+			{message_id::world_rules, "world_rules"},
+			{message_id::object_interact_request, "object_interact_request"},
+			{message_id::object_dialog_open, "object_dialog_open"},
+			{message_id::object_dialog_close_request, "object_dialog_close_request"},
+			{message_id::object_dialog_end, "object_dialog_end"},
 		});
 		static constexpr std::string_view unnamed_message_type = "unknown"; // a payload too short to carry an id
 

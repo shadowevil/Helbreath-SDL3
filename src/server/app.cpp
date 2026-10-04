@@ -25,11 +25,13 @@
 #include "shared/util/self_test.h"
 #include "shared/util/version.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -43,6 +45,9 @@ namespace hb::server
 	{
 
 #ifdef DEF_CLAUDE_TESTING
+		// An auto-increment catalog key starts at 1, so 0 is never a gameobjects row.
+		constexpr std::int64_t unknown_gameobject_id = 0;
+
 		// In-process self-test of spawn validation and reservation (no networking or seeded characters); the
 		// preload's read runs against a scripted store here, and against MySQL in the handoff integration test.
 		bool run_self_test(map_service& maps, const spell_service& spells, hb::shared::db::database& world,
@@ -67,6 +72,79 @@ namespace hb::server
 			      "unknown map rejected");
 			check(!maps.resolve_spawn(starting_map_name, 100000, 100000, default_spawn_direction).has_value(),
 			      "out-of-bounds spawn rejected");
+
+			// Object catalog (HB-0321): the catalog loaded, an unknown id resolves to nothing, and every placed
+			// object on every active map carries the display id its catalog row names.
+			check(maps.gameobject_count() > 0, "gameobject catalog loaded");
+			check(maps.gameobject_of(unknown_gameobject_id) == nullptr, "unknown gameobject id has no definition");
+			bool placements_resolve = true;
+			for (const map_identity& loaded : maps.loaded_maps())
+			{
+				const map_data* loaded_data = maps.map_of(loaded.name);
+				if (loaded_data == nullptr)
+				{
+					continue;
+				}
+				std::vector<map_object_instance> placed;
+				maps.objects_in_interest(loaded.name, 0, 0, std::max(loaded_data->width, loaded_data->height), placed);
+				for (const map_object_instance& object : placed)
+				{
+					const gameobject_definition* definition = maps.gameobject_of(object.gameobject_id);
+					placements_resolve = placements_resolve && definition != nullptr &&
+					                     definition->display_id == object.display_id;
+				}
+			}
+			check(placements_resolve, "placed objects resolve their display id through the catalog");
+
+			// Per-category object streaming (HB-0340): a placement carries its category radius (widened to its use
+			// range), and it streams at exactly that radius and not one tile past it.
+			bool radii_match = true;
+			bool boundary_holds = true;
+			std::set<gameobject_category> categories_probed;
+			for (const map_identity& loaded : maps.loaded_maps())
+			{
+				const map_data* loaded_data = maps.map_of(loaded.name);
+				if (loaded_data == nullptr)
+				{
+					continue;
+				}
+				std::vector<map_object_instance> placed;
+				maps.objects_in_interest(loaded.name, 0, 0, std::max(loaded_data->width, loaded_data->height), placed);
+				for (const map_object_instance& object : placed)
+				{
+					const gameobject_definition* definition = maps.gameobject_of(object.gameobject_id);
+					if (definition == nullptr)
+					{
+						continue;
+					}
+					const int use_range = definition->use_rule.has_value() ? definition->use_rule->use_range : 0;
+					radii_match = radii_match && object.stream_radius_tiles >= use_range &&
+					              object.stream_radius_tiles ==
+					                  gameobject_stream_radius_tiles(definition->category, use_range);
+					if (!categories_probed.insert(definition->category).second)
+					{
+						continue;
+					}
+					std::vector<map_object_instance> at_edge;
+					maps.objects_streamed_to(loaded.name, object.x + object.stream_radius_tiles, object.y, at_edge);
+					std::vector<map_object_instance> past_edge;
+					maps.objects_streamed_to(loaded.name, object.x + object.stream_radius_tiles + 1, object.y,
+					                         past_edge);
+					const auto holds = [&object](const std::vector<map_object_instance>& streamed)
+					{
+						return std::any_of(streamed.begin(), streamed.end(), [&object](const map_object_instance& other)
+						                   { return other.object_id == object.object_id; });
+					};
+					boundary_holds = boundary_holds && holds(at_edge) && !holds(past_edge);
+				}
+			}
+			check(radii_match, "placed objects carry their category stream radius, widened to their use range");
+			check(boundary_holds, "an object streams at exactly its radius and not one tile past it");
+			check(gameobject_stream_radius_tiles(gameobject_category::prop, gameobject_use_range_max) ==
+			          gameobject_use_range_max &&
+			      gameobject_stream_radius_tiles(gameobject_category::building, gameobject_use_range_max) ==
+			          gameobject_category_stream_radius_tiles(gameobject_category::building),
+			      "a use range widens a stream radius only when it outreaches the category's");
 
 			if (map != nullptr)
 			{
@@ -133,8 +211,22 @@ namespace hb::server
 			      "creature regen: the wait, the tick, the restart, the switch and no sleep while wounded");
 			check(world_runtime::self_test_config_apply(world, maps),
 			      "config apply: a reloaded config is one swap and each new key takes effect");
+			check(world_runtime::self_test_config_push(world, maps),
+			      "config push: a swap updates what live sessions hold, then pushes; entry enforces stats and sends the rules");
 			check(world_runtime::self_test_bag_slots(world, maps),
 			      "bag slots: the limit counts slots on every way into the bag, and a pickup takes what fits");
+			// HB-0326: the first click-to-use object (the mailbox) - its wire, its gate and its window's life.
+			check(world_runtime::self_test_object_interaction_wire(),
+			      "object wire: ids, the appended catalog id, the dialog messages and the interactions blob");
+			check(world_runtime::self_test_object_use_refusal(),
+			      "object use gate: each check, \"none\" for faction and item, the cooldown and the order");
+			check(world_runtime::self_test_object_dialog(world, maps),
+			      "object dialog: streams its type, opens in range, refuses past it, closes on request and walk-away");
+			// HB-0321: placed objects block their footprint tiles, and the client is served the same footprints.
+			check(map_service::self_test_object_footprints(),
+			      "object footprints: apply, overlap, removal, the cache blob and the boot refusal");
+			check(maps.self_test_footprints_applied(world),
+			      "object footprints: the loaded world blocks each placement's footprint and serves resource 7 to match");
 			check(world_runtime::self_test_step_occupancy(), "spell beat occupancy rule");
 			check(world_runtime::self_test_move_rate_budget(), "anti-speedhack movement budget");
 			check(world_runtime::self_test_roll_group_pick(), "spell outcome roll_group weighted pick");

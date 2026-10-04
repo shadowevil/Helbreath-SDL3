@@ -142,8 +142,9 @@ namespace hb::server
 		regen_config regen_mp;
 		regen_config regen_sp;
 
-		int stat_cap_per = 200;   // per-stat hard cap (anti-cheat), also the level-up allocation ceiling
-		int stat_cap_total = 560; // total-stat hard cap = 7 stats*base 10 + creation 10 + 160 levels*3
+		// per-stat hard cap, also the level-up allocation ceiling. There is no total cap: what the seven stats can
+		// sum to follows from the creation points, the level cap and points per level (stat_total_max).
+		int stat_cap_per = 200;
 
 		hb::shared::game::pvp_rules pvp; // the two PvP damage gates (shared/game/relationship.h), both symmetric
 		criminal_config criminal;        // the criminal brand: mutual-combat window, per-kill increment, death decay
