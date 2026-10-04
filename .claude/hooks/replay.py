@@ -11,6 +11,8 @@ the measurement before any rule is enforced.
     python .claude/hooks/replay.py --show W3 --sample 40  # writes outside the project root
     python .claude/hooks/replay.py --pre-move --show W5   # a sub-agent calling the Agent tool
     python .claude/hooks/replay.py --pre-move --show S1q --sample 40   # SQL text / native client in the DB layer
+    python .claude/hooks/replay.py --pre-move --show A1b --sample 40   # soft art resize (A1c client, A1d no filter)
+    python .claude/hooks/replay.py --show P1d --sample 40              # a src/client popup with no kit button (P1k: prompt lang key)
 
 Offline, so it differs from the live hook: files are not read, so an Edit is judged on
 its new_string alone (diffed against old_string) and a Write as a new file. The rules
@@ -42,6 +44,17 @@ old_string), a Write as a new file - so every SQL literal of a re-written existi
 and the Write figures overstate what the live hook (which diffs against the file on disk) reports.
 The summary splits Edit/MultiEdit from Write for that reason.
 
+A1c/A1b/A1d ("art scaling is nearest neighbour or a sharp resample") are judged like the C++ rules offline: an Edit
+on its new_string against its old_string, a Write as a new file (every call of a re-written script counts as new,
+so the Write figures overstate the live hook), and an Edit snippet has no import to gate on, so A1d (no filter named)
+sees Writes and shell scripts only. Bash/PowerShell calls are judged by a1_sharp_scaling.evaluate_shell (inline
+`python -c` / heredoc scripts). The summary splits Edit/MultiEdit, Write and shell.
+
+P1d/P1k ("every popup has a button") are judged offline like the C++ rules: whole-file Writes of a src/client .cpp only (an
+Edit snippet is not the whole file, so P1d is quiet on it; P1k sees the edit's new lines). The one thing replay does read from
+disk is P1d's E4 sibling header, from TODAY's tree, so a historical Write is judged against today's header. The summary splits
+Edit and Write.
+
 W3 ("every write stays inside the project root") uses the recorded `cwd` as the root, exactly as
 the live hook falls back to the hook input's `cwd` when CLAUDE_PROJECT_DIR is unset (never hard-
 coded to Helbreath). Checked for Write/Edit/MultiEdit/NotebookEdit (w3_outside_root.evaluate_tool)
@@ -61,12 +74,15 @@ from hooklib import cpp_source  # noqa: E402
 from rules.delete import w2_literal_delete_paths  # noqa: E402
 from rules.dispatch import w5_agent_spawns_agent  # noqa: E402
 from rules.execute import w1_dev_servers  # noqa: E402
+from rules.write import a1_sharp_scaling  # noqa: E402
+from rules.write import p1_popup_buttons  # noqa: E402
 from rules.write import cpp  # noqa: E402 - importing it registers the C++ rules in cpp_source.RULES
 from rules.write import s1_schemata_gap  # noqa: E402
 from rules.write import w3_outside_root  # noqa: E402
 
 MSG = {**cpp.MSG, **w1_dev_servers.MSG, **w2_literal_delete_paths.MSG, **w3_outside_root.MSG,
-       **w5_agent_spawns_agent.MSG, **s1_schemata_gap.MSG}
+       **w5_agent_spawns_agent.MSG, **s1_schemata_gap.MSG, **a1_sharp_scaling.MSG,
+       **p1_popup_buttons.MSG}
 
 PROJECTS = os.path.join(os.path.expanduser("~"), ".claude", "projects")
 DEFAULT_ROOT = os.path.join(PROJECTS, "C--Users-ShadowEvil-source-Helbreath-SDL-Helbreath")
@@ -149,6 +165,10 @@ def main():
     s1_by = collections.defaultdict(lambda: {"calls": 0, "lines": 0, "files": set(), "Write": 0, "Edit": 0})
     s1_judged = {"Write": 0, "Edit": 0}
     s1_shown = []
+    a1_by = collections.defaultdict(lambda: {"calls": 0, "lines": 0, "files": set(), "Write": 0, "Edit": 0, "shell": 0})
+    a1_shown = []
+    p1_by = collections.defaultdict(lambda: {"calls": 0, "lines": 0, "files": set(), "Write": 0, "Edit": 0})
+    p1_shown = []
     for ts, session, block, agent_id, cwd in tool_calls(roots, args.since):
         calls += 1
         name = block.get("name")
@@ -188,6 +208,28 @@ def main():
                     if args.show == rid:
                         for ln, text in found:
                             s1_shown.append((ts, rel, name, ln + 1, text))
+            if name != "NotebookEdit":
+                a1_event = {"tool_name": name, "tool_input": block.get("input") or {}}
+                for rel, rid, found, _whole in a1_sharp_scaling.evaluate_tool(a1_event, offline=True):
+                    agg = a1_by[rid]
+                    agg["calls"] += 1
+                    agg["lines"] += len(found)
+                    agg["files"].add(rel)
+                    agg["Write" if name == "Write" else "Edit"] += 1
+                    if args.show == rid:
+                        for ln, text in found:
+                            a1_shown.append((ts, rel, name, ln + 1, text))
+            if name != "NotebookEdit":
+                p1_event = {"tool_name": name, "tool_input": block.get("input") or {}}
+                for rel, rid, found, _whole in p1_popup_buttons.evaluate_tool(p1_event, offline=True):
+                    agg = p1_by[rid]
+                    agg["calls"] += 1
+                    agg["lines"] += len(found)
+                    agg["files"].add(rel)
+                    agg["Write" if name == "Write" else "Edit"] += 1
+                    if args.show == rid:
+                        for ln, text in found:
+                            p1_shown.append((ts, rel, name, ln + 1, text))
             w3ev = {"tool_name": name, "cwd": cwd, "tool_input": block.get("input") or {}}
             t0 = time.perf_counter()
             w3_hits = w3_outside_root.evaluate_tool(w3ev)
@@ -207,6 +249,14 @@ def main():
                 if args.show == "W1":
                     w1_shown.append((ts, session, name, action, cmd))
             if cmd:
+                for rid, text in a1_sharp_scaling.evaluate_shell(event):
+                    agg = a1_by[rid]
+                    agg["calls"] += 1
+                    agg["lines"] += 1
+                    agg["files"].add(session)
+                    agg["shell"] += 1
+                    if args.show == rid:
+                        a1_shown.append((ts, session[:12], name, 0, text))
                 found = w2_literal_delete_paths.find_delete_hits(cmd, name == "PowerShell")
                 if found:
                     w2_calls += 1
@@ -241,6 +291,15 @@ def main():
         agg = s1_by.get(rid, {"calls": 0, "lines": 0, "files": set(), "Write": 0, "Edit": 0})
         print("%-5s %6d calls (%d Edit, %d Write) %6d lines %6d files  %s"
               % (rid, agg["calls"], agg["Edit"], agg["Write"], agg["lines"], len(agg["files"]), ascii(MSG[rid][:60])))
+    for rid in a1_sharp_scaling.MSG:
+        agg = a1_by.get(rid, {"calls": 0, "lines": 0, "files": set(), "Write": 0, "Edit": 0, "shell": 0})
+        print("%-5s %6d calls (%d Edit, %d Write, %d shell) %6d lines %6d files  %s"
+              % (rid, agg["calls"], agg["Edit"], agg["Write"], agg["shell"], agg["lines"], len(agg["files"]),
+                 ascii(MSG[rid][:50])))
+    for rid in p1_popup_buttons.MSG:
+        agg = p1_by.get(rid, {"calls": 0, "lines": 0, "files": set(), "Write": 0, "Edit": 0})
+        print("%-5s %6d calls (%d Edit, %d Write) %6d lines %6d files  %s"
+              % (rid, agg["calls"], agg["Edit"], agg["Write"], agg["lines"], len(agg["files"]), ascii(MSG[rid][:60])))
     print("\nbash/powershell calls: %d, W1 hits: %d  %s"
           % (shell_calls, w1_calls, ascii(MSG["W1"][:70])))
     print("bash/powershell calls: %d, W2 calls flagged: %d, W2 target hits: %d  %s"
@@ -259,7 +318,7 @@ def main():
               "median %.3fms  p95 %.3fms  max %.3fms  (n=%d)"
               % (st[0] * 1000, st[n // 2] * 1000, st[int(n * 0.95)] * 1000, st[-1] * 1000, n))
     if args.show and args.show not in ("W1", "W2", "W3", "W5"):
-        all_hits = shown + s1_shown
+        all_hits = shown + s1_shown + a1_shown + p1_shown
         rows = list(all_hits)
         if args.sample:
             random.Random(args.seed).shuffle(rows)

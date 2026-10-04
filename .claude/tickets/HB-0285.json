@@ -1,0 +1,22 @@
+{
+  "id": "HB-0285",
+  "summary": "Config reload: unknown-key warnings are not logged when the same save is refused",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "server",
+  "created": "2026-10-02T04:07:30Z",
+  "updated": "2026-10-04T23:33:42Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/server/world_config.cpp"
+    ],
+    "tickets": [
+      "HB-0262"
+    ]
+  },
+  "body": "On a live config reload that is REFUSED (a type or range fault), the unknown-key warnings of the same file are not logged: plan_reload returns on the faults before the warnings are written. Seen 2026-10-01 on a verify pair: an override with damage_factor 5000 and a misspelt 'damge_factor' logged the range fault and the refusal, but no warning for the misspelt key. Once the fault is fixed the warning does appear, so nothing is lost; it only costs a second save to see the typo.\n\nFix: log the candidate's warnings before returning the refusal (src/server/world_config.cpp config_reloader::poll, src/shared/util/config.cpp load_at_boot).\n\n## User 2026-10-03: \"We might want to log them then.\" Approved; dispatched to server.\n\n## Built 2026-10-03\nconfig_reloader::poll (world_config.cpp) now logs the unknown-key warnings before the faults and the refusal. load_at_boot already logged them first (unchanged). New self_test_world_config case: an override with a misspelt creatures.damge_factor plus an out-of-range value is refused and the warning lands ahead of the \"config reload REFUSED\" line. Server Debug exit 0, world_self_test_verify PASS. Dev pair restarted on it 16:48. Not run: a live refused save on the dev pair.\n\nUser 2026-10-04: \"Can you go ahead and commit and push into dev. I think we can call this done and dusted\"; fonts approved for commit. Closed with the dev-08-fonts-and-config commit.\n"
+}

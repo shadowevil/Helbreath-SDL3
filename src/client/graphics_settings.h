@@ -120,8 +120,6 @@ namespace hb::client
 		bool vsync = true;
 		aspect_mode aspect = aspect_mode::letterbox;
 		shadow_mode shadow = shadow_mode::crisp; // object/entity shadow style (default = the authentic crisp look)
-		// damage numbers in the decorative 1999 script face; false = the bold UI font
-		bool damage_numbers_decorative = true;
 		// anti-aliasing for the magnified world only (bilinear vs. crisp); the UI is unaffected
 		bool antialiasing = false;
 		// the trees' gentle canopy sway; off = trees draw static

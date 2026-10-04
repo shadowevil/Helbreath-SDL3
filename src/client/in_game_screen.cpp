@@ -4,10 +4,12 @@
 #include "angles.h"
 #include "asset_ids.h"
 #include "character_select_screen.h"
+#include "content_box.h" // draw_eight_slice_scaled - the info panel's trim
 #include "content_cache.h"
 #include "dialogs.h"
 #include "entity_renderer.h"
 #include "fireflies.h"
+#include "frame_timing.h" // gated internally by DEF_CLAUDE_TESTING
 #include "font_cache.h" // the glyph-atlas size cache: post-scaled text takes its atlas from here
 #include "game_settings.h"
 #include "graphics_settings.h"
@@ -221,48 +223,45 @@ namespace hb::client
 		return rect{hud_x + hud_stance_x, hud_y + hud_stance_y, hud_stance_size, hud_stance_size};
 	}
 
-	rect in_game_screen::hud_action_cell_rect(sprite& hud, int index)
+	rect in_game_screen::hud_action_cell_rect(int index)
 	{
 		const int col = index % hud_grid_cols;
 		const int row = index / hud_grid_cols;
-		int x = hud_x + hud_grid_x;
-		for (int c = 0; c < col; ++c)
-		{
-			int widest = 0;
-			for (int r = 0; r < hud_grid_rows; ++r)
-			{
-				const int cell_width = static_cast<int>(
-					hud.get_frame(ui_widgets::hud_action_first + r * hud_grid_cols + c).logical_width());
-				widest = std::max(widest, cell_width);
-			}
-			x += widest;
-		}
-		int y = hud_y + hud_grid_y;
-		for (int r = 0; r < row; ++r)
-		{
-			int tallest = 0;
-			for (int c = 0; c < hud_grid_cols; ++c)
-			{
-				const int cell_height = static_cast<int>(
-					hud.get_frame(ui_widgets::hud_action_first + r * hud_grid_cols + c).logical_height());
-				tallest = std::max(tallest, cell_height);
-			}
-			y += tallest;
-		}
-		const auto cell = hud.get_frame(ui_widgets::hud_action_first + index);
-		return rect{x, y, static_cast<int>(cell.logical_width()), static_cast<int>(cell.logical_height())};
+		return rect{hud_x + hud_grid_x + col * hud_cell_pitch, hud_y + hud_grid_y + row * hud_cell_pitch,
+		            hud_cell_pitch, hud_cell_pitch};
 	}
 
-	int in_game_screen::hud_action_cell_at(sprite& hud, int x, int y)
+	int in_game_screen::hud_action_cell_at(int x, int y)
 	{
 		for (int i = 0; i < hud_grid_cols * hud_grid_rows; ++i)
 		{
-			if (hud_action_cell_rect(hud, i).contains(x, y))
+			if (hud_action_cell_rect(i).contains(x, y))
 			{
 				return i;
 			}
 		}
 		return -1;
+	}
+
+	rect in_game_screen::fit_action_cell_art(const rect& slot, const hb::shared::sprite_sheet::sprite_frame& art)
+	{
+		if (art.width == 0 || art.height == 0)
+		{
+			return slot;
+		}
+		// contain-fit: the art's own aspect, never stretched to the square slot (its circles stay round)
+		const double aspect = static_cast<double>(art.width) / static_cast<double>(art.height);
+		int w = slot.width;
+		int h = static_cast<int>(std::lround(slot.width / aspect));
+		if (h > slot.height)
+		{
+			h = slot.height;
+			w = static_cast<int>(std::lround(slot.height * aspect));
+		}
+		// drawn a touch under the slot so neighbouring cells never overlap; the hit rect is the full slot (HB-0310)
+		w = std::max(1, static_cast<int>(std::lround(w * hud_action_cell_art_scale)));
+		h = std::max(1, static_cast<int>(std::lround(h * hud_action_cell_art_scale)));
+		return rect{slot.x + (slot.width - w) / 2, slot.y + (slot.height - h) / 2, w, h};
 	}
 
 	std::string in_game_screen::format_stat_value(int current, int maximum, stat_value_format mode)
@@ -589,7 +588,7 @@ namespace hb::client
 		m_chat.viewer_dead = [this]() { return m_player_dead; };
 		if (!m_connection.begin(world_host, world_port))
 		{
-			mark_enter_failed();
+			mark_enter_failed("world.enter_failed_connect");
 			return;
 		}
 		// Prime the content cache before the world_enter claim, so item and creature caches land first.
@@ -626,7 +625,6 @@ namespace hb::client
 		const int anchor_y = static_cast<int>(std::lround(character_anchor_y * zoom));
 		m_camera.set_viewport(view_w, view_h, anchor_x, anchor_y);
 		m_render_radius_tiles = static_cast<int>(std::ceil(base_render_radius_tiles * zoom));
-		m_object_render_radius_tiles = static_cast<int>(std::ceil(base_object_render_radius_tiles * zoom));
 	}
 
 	void in_game_screen::reset_session_view_state()
@@ -643,13 +641,28 @@ namespace hb::client
 		g.run_toggle = false;
 	}
 
-	void in_game_screen::mark_enter_failed()
+	void in_game_screen::mark_enter_failed(std::string_view reason_id)
 	{
 		m_phase = phase::failed;
-		// Swap the entering popup to the failure notice; Escape then returns to character select.
+		// Swap the entering popup to the failure notice; its button and Escape return to character select.
 		if (auto* entering = m_dialogs.find_as<entering_dialog>(dialog_id::entering))
 		{
-			entering->set_message(std::string(lang::get("world.enter_failed")));
+			entering->show_failure(std::string(lang::get(reason_id)));
+		}
+	}
+
+	std::string_view in_game_screen::enter_refusal_reason_id(hb::shared::net::world_enter_result result)
+	{
+		using hb::shared::net::world_enter_result;
+		switch (result)
+		{
+		case world_enter_result::bad_ticket:
+			return "world.enter_failed_ticket";
+		case world_enter_result::server_error:
+			return "world.enter_failed_server";
+		case world_enter_result::ok:
+		default:
+			return "world.enter_failed";
 		}
 	}
 
@@ -681,7 +694,7 @@ namespace hb::client
 		            spawn.max_mp,      spawn.sp,               spawn.max_sp,
 		            spawn.hunger,      spawn.max_hunger,       spawn.experience,
 		            spawn.experience_next, static_cast<int>(spawn.level)};
-		// the seven primary attributes, the unspent point pool, and the allocation limits (server config)
+		// the seven primary attributes and the unspent point pool; the limits arrive next, in world_rules
 		for (std::size_t i = 0; i < m_stats.attributes.size(); ++i)
 		{
 			m_stats.attributes[i] = static_cast<int>(spawn.stats[i]);
@@ -690,24 +703,9 @@ namespace hb::client
 		// before they arrived re-binds against the real ones
 		m_spell_book_dirty = true;
 		m_stats.unspent_points = static_cast<int>(spawn.unspent_stat_points);
-		m_stats.base = static_cast<int>(spawn.stat_base);
-		m_stats.cap = static_cast<int>(spawn.stat_cap);
-		m_stats.points_per_level = static_cast<int>(spawn.stat_points_per_level);
-		m_stats.max_level = static_cast<int>(spawn.stat_max_level);
-		m_stats.hand_damage_min = static_cast<int>(spawn.hand_damage_min);
-		m_stats.hand_damage_max = static_cast<int>(spawn.hand_damage_max);
-		m_stats.str_damage_bonus_per_mille = static_cast<int>(spawn.str_damage_bonus_per_mille);
-		m_stats.attack_swing_ms = static_cast<int>(spawn.attack_swing_ms);
-		m_stats.defense_k = static_cast<int>(spawn.defense_k);
-		m_stats.defense_cap_pct = static_cast<int>(spawn.defense_cap_pct);
 		// Warm the wind-up clip so its first cast does not pay the decode.
 		m_context.audio.preload(
 			sound_bindings::character(sound_bindings::character_sound::cast, m_player.look().sex));
-		// time the player's swing animation + pacing to the server's authoritative swing speed, so the
-		// animation lasts exactly one swing and the client never swings faster than a hit can land
-		m_player.set_attack_swing_seconds(static_cast<double>(spawn.attack_swing_ms) / units::milliseconds_per_second);
-		// mirror the server's critical reach (basic hand reach + dash distance are fixed constants)
-		m_crit_attack_range = spawn.crit_attack_range;
 		// our own identity, so relationship() against other entities (cursor + nameplate) reads correctly
 		m_player.set_faction(static_cast<game::faction>(spawn.faction));
 		m_player.set_engagement(static_cast<game::engagement>(spawn.engagement));
@@ -736,7 +734,7 @@ namespace hb::client
 		hb::log::info("entered world '{}' as '{}' (object {}) at ({},{})", spawn.map_name, spawn.name,
 		              spawn.object_id, spawn.x, spawn.y);
 		// Fresh entry: the streamed sets are owned by the spawn/warp reset.
-		m_map_objects.clear();
+		clear_map_objects();
 		m_teleport_tiles.clear();
 		m_remote_entities.clear();
 		// The inventory is character-wide: cleared on entry, never on a warp.
@@ -744,6 +742,8 @@ namespace hb::client
 		m_ground_items.clear();
 		// No queued intent crosses a map boundary; set explicitly here as on a warp.
 		m_pending_interact_id = 0;
+		m_pending_object_use_id = 0;
+		close_object_window_locally("map_left");
 		m_pending_attack_id = 0;
 		m_attack_target_id = 0;
 		m_path.clear();
@@ -755,16 +755,58 @@ namespace hb::client
 		load_world_map();
 	}
 
+	void in_game_screen::apply_world_rules(const hb::shared::net::world_rules& rules)
+	{
+		// the sheet, crit cursor and Level-Up window read these per frame, so a reload shows on the next one
+		m_stats.cap = static_cast<int>(rules.stat_cap_per);
+		m_stats.total_max = static_cast<int>(rules.stat_total_max);
+		m_stats.hand_damage_min = static_cast<int>(rules.hand_damage_min);
+		m_stats.hand_damage_max = static_cast<int>(rules.hand_damage_max);
+		m_stats.str_damage_bonus_per_mille = static_cast<int>(rules.str_damage_bonus_per_mille);
+		m_stats.attack_swing_ms = static_cast<int>(rules.attack_swing_ms);
+		m_stats.defense_k = static_cast<int>(rules.defense_k);
+		m_stats.defense_cap_per_mille = static_cast<int>(rules.defense_cap_per_mille);
+		// time the player's swing animation + pacing to the server's authoritative swing speed, so the
+		// animation lasts exactly one swing and the client never swings faster than a hit can land
+		m_player.set_attack_swing_seconds(static_cast<double>(rules.attack_swing_ms) / units::milliseconds_per_second);
+		// mirror the server's critical reach (basic hand reach + dash distance are fixed constants)
+		m_crit_attack_range = static_cast<int>(rules.crit_attack_range);
+		// the shop prices with these exact per-mille integers, so the shown price is the debited one
+		m_shop_rates.buyback_markup_per_mille = rules.shop_buyback_markup_per_mille;
+		m_shop_rates.repair_rate_per_mille = rules.shop_repair_rate_per_mille;
+		m_shop_rates.max_buy_quantity = rules.shop_max_buy_quantity;
+		refresh_shop_wallet(); // the Repair-All total is priced with the repair rate
+#ifdef DEF_CLAUDE_TESTING
+		journal_record(journal_channel::state_player, "world_rules", [&](journal_fields& fields)
+		{
+			fields.add("stat_cap_per", rules.stat_cap_per)
+				.add("stat_total_max", rules.stat_total_max)
+				.add("attack_swing_ms", rules.attack_swing_ms)
+				.add("crit_attack_range", rules.crit_attack_range)
+				.add("hand_damage_min", rules.hand_damage_min)
+				.add("hand_damage_max", rules.hand_damage_max)
+				.add("str_damage_bonus_per_mille", rules.str_damage_bonus_per_mille)
+				.add("defense_k", rules.defense_k)
+				.add("defense_cap_per_mille", rules.defense_cap_per_mille)
+				.add("shop_buyback_markup_per_mille", rules.shop_buyback_markup_per_mille)
+				.add("shop_repair_rate_per_mille", rules.shop_repair_rate_per_mille)
+				.add("shop_max_buy_quantity", rules.shop_max_buy_quantity);
+		});
+#endif
+	}
+
 	void in_game_screen::apply_warp(const hb::shared::net::world_warp& warp)
 	{
 		// Snap to the destination behind full black, then drop the old map's AOI; the buffered new AOI is
 		// flagged for replay, which drains in this same frame's pump before the draw.
-		m_map_objects.clear();
+		clear_map_objects();
 		m_teleport_tiles.clear();
 		m_remote_entities.clear();
 		m_ground_items.clear();
 		// Queued intents are anchored to guids on the map just left; abandon them (the "talk survives a warp" bug).
 		m_pending_interact_id = 0;
+		m_pending_object_use_id = 0;
+		close_object_window_locally("map_left"); // its object streamed out with the map
 		m_pending_attack_id = 0;
 		m_attack_target_id = 0;
 		// The queued path was plotted over the old map's grid.
@@ -988,7 +1030,8 @@ namespace hb::client
 
 	void in_game_screen::draw_swaying_tree(renderer& target, sprite& sheet, std::size_t frame_index,
 	                                       const hb::shared::sprite_sheet::sprite_frame& frame, float art_left,
-	                                       float art_top, double time, double phase)
+	                                       float art_top, double time, double phase, const color& tint,
+	                                       tint_blend blend)
 	{
 		// Whole-pixel band offsets never resample or gap; the bottom band rounds to 0, pinning the trunk.
 		const int base_x = static_cast<int>(std::lround(art_left));
@@ -1002,7 +1045,7 @@ namespace hb::client
 				std::lround(band_sway_offset(tree_sway_shape, band_center, frame.height, time, phase)));
 			sheet.draw_region_tinted(target, frame_index,
 			                         rect{0, band_top, frame.width, band_bottom - band_top},
-			                         base_x + offset, base_y + band_top, untinted_color);
+			                         base_x + offset, base_y + band_top, tint, blend);
 		}
 	}
 
@@ -1326,9 +1369,9 @@ namespace hb::client
 
 	void in_game_screen::build_draw_items(double extra_seconds)
 	{
-		const int player_x = m_player.tile_x();
-		const int player_y = m_player.tile_y();
-		const int radius_squared = m_object_render_radius_tiles * m_object_render_radius_tiles;
+		const int origin_x = m_camera.origin_x();
+		const int origin_y = m_camera.origin_y();
+		const bool shadows_on = m_context.graphics.shadow != shadow_mode::off;
 
 		// draw_item and its sort rule live in the header, shared by the shadow and sprite passes.
 		constexpr int streak_draw_tie = air_draw_tie; // a streak draws after the object/entity on its tile
@@ -1339,13 +1382,25 @@ namespace hb::client
 		for (const auto& entry : m_map_objects)
 		{
 			const map_object& object = entry.second;
-			const int offset_x = object.tile_x - player_x;
-			const int offset_y = object.tile_y - player_y;
-			if (offset_x * offset_x + offset_y * offset_y > radius_squared)
+			// HB-0340: by the art rect, not the anchor, so a building whose anchor is off-view still draws
+			const object_art_extent extent = object_art_extent_of(object.display_id);
+			const rect art{origin_x + object.tile_x * tile_pixels + extent.left,
+			               origin_y + object.tile_y * tile_pixels + extent.top, extent.width, extent.height};
+			const bool art_in_view = reaches_view(art, object_cull_margin_pixels);
+			// a shadow can fall into view from art that is not: kept for the shadow passes alone
+			if (!art_in_view
+			    && (!shadows_on || extent.shadow_reach <= 0
+			        || !reaches_view(art, object_cull_margin_pixels + extent.shadow_reach)))
 			{
-				continue; // outside the object render radius
+				continue;
 			}
 			items.push_back({live_draw_band, object.tile_y, object.tile_x, 0, &object, nullptr});
+			items.back().shadow_only = !art_in_view;
+			const object_depth_columns& columns = depth_columns_of(object);
+			if (art_in_view && columns.large)
+			{
+				items.back().depth_columns = &columns;
+			}
 		}
 		// Illusion's appearance swap (legacy world 0106 `masks_identity`) is a viewer property, resolved once per frame.
 		const bool mask_identity = illusion_masks_identity();
@@ -1399,11 +1454,12 @@ namespace hb::client
 		for (const auto& entry : m_ground_items)
 		{
 			const ground_item& gi = entry.second;
-			const int offset_x = gi.tile_x - player_x;
-			const int offset_y = gi.tile_y - player_y;
-			if (offset_x * offset_x + offset_y * offset_y > radius_squared)
+			// HB-0340: by its tile against the view, as the objects cull by their art
+			const rect cell{origin_x + gi.tile_x * tile_pixels, origin_y + gi.tile_y * tile_pixels, tile_pixels,
+			                tile_pixels};
+			if (!reaches_view(cell, ground_item_cull_margin_pixels))
 			{
-				continue; // outside the object render radius
+				continue;
 			}
 			const std::uint32_t key = pack_tile(gi.tile_x, gi.tile_y);
 			const auto found = ground_tops.find(key);
@@ -1480,6 +1536,8 @@ namespace hb::client
 				return a.tie < b.tie;
 			return a.layer_order < b.layer_order;
 		});
+		// the large objects, in the order they will stamp and draw
+		collect_walk_behind_occluders();
 
 		// Resolve each player's worn gear once for all three passes; the pool reuses its vectors.
 		std::size_t worn_slot = 0;
@@ -2014,8 +2072,12 @@ namespace hb::client
 					draw_caster_shadow(target, item, extra_seconds, shadow);
 				}
 			}
-			// Body only: the band itself is cast from the body sprite alone.
-			stamp_caster_silhouette(target, item, extra_seconds, {}, unshadowed);
+			// Body only: the band itself is cast from the body sprite alone. Art that is off-view has nothing to
+			// stamp back (HB-0340: in the list for its shadow alone).
+			if (!item.shadow_only)
+			{
+				stamp_caster_silhouette(target, item, extra_seconds, {}, unshadowed);
+			}
 		}
 	}
 
@@ -2231,18 +2293,666 @@ namespace hb::client
 	void in_game_screen::draw_world_depth(renderer& target, double extra_seconds)
 	{
 		// the row the encoding is relative to: the tile at the view's own origin
-		const int view_tile_y = static_cast<int>(std::floor(m_camera.to_world_y(0) / tile_pixels));
+		const int view_tile_y = depth_view_tile_y();
 		for (const draw_item& item : m_draw_items)
 		{
+			if (item.shadow_only)
+			{
+				continue; // in the list for its shadow alone; its art is off-view
+			}
+			// HB-0341: a large object stamps each tile column at its own row, so a light between its walls is cut by
+			// the wall in front of it rather than by the whole building
+			if (item.occluder_index >= 0 && m_walk_behind_live)
+			{
+				const walk_behind_occluder& occluder =
+					m_walk_behind_occluders[static_cast<std::size_t>(item.occluder_index)];
+				if (begin_object_columns(target, occluder, view_tile_y))
+				{
+					// white: the shader writes the rows; the tint carries only the coverage
+					stamp_caster_silhouette(target, item, extra_seconds, {}, untinted_color);
+					target.end_column_depth();
+					continue;
+				}
+			}
 			// An entity's row is its real position, an object's its tile centre: one origin for the whole buffer.
-			const double row = item.entity != nullptr
-			                       ? entity_render_center(*item.entity, extra_seconds, tile_pixels).y / tile_pixels
-			                       : static_cast<double>(item.tile_y) + depth_tile_center_row;
+			const world_point center = item.entity != nullptr ? entity_render_center(*item.entity, extra_seconds,
+			                                                                         tile_pixels)
+			                                                  : world_point{};
+			const double row = item.entity != nullptr ? center.y / tile_pixels
+			                                          : static_cast<double>(item.tile_y) + depth_tile_center_row;
+			// A character's stamp is cut where a nearer column covers it, so the light agrees with the picture; the
+			// stamp keeps the plain discard, since the bubble is a picture, not a depth.
+			const std::size_t item_index = static_cast<std::size_t>(&item - m_draw_items.data());
+			const bool tested = item.entity != nullptr && item.draw_band != corpse_draw_band
+			                    && begin_subject_walk_behind(target, center, view_tile_y, item_index, false);
 			// Back to front, so each pixel holds the visible row; with the gear, unlike the shadow mask.
 			stamp_caster_silhouette(target, item, extra_seconds, worn_of(item),
 			                        depth_tint_for(row, view_tile_y));
+			if (tested)
+			{
+				target.end_walk_behind();
+			}
 		}
 	}
+
+	int in_game_screen::depth_view_tile_y() const
+	{
+		return static_cast<int>(std::floor(m_camera.to_world_y(0) / tile_pixels));
+	}
+
+	//=============================================================================
+	// HB-0340: objects cull by their art rect, measured once per display id; ground items by their tile.
+	//=============================================================================
+
+	in_game_screen::object_art_extent in_game_screen::object_art_extent_of(std::uint16_t display_id)
+	{
+		if (display_id >= m_object_art_extents.size())
+		{
+			m_object_art_extents.resize(static_cast<std::size_t>(display_id) + 1);
+		}
+		object_art_extent& extent = m_object_art_extents[display_id];
+		if (extent.measured)
+		{
+			return extent;
+		}
+		const game::object_sheet_cell cell = game::object_sheet_cell_of(display_id);
+		const hb::shared::sprite_sheet::sprite_frame frame =
+			m_context.object_sprites[cell.sprite].get_frame(cell.frame);
+		if (frame.width == 0 || frame.height == 0)
+		{
+			// art not loaded yet, or a blank cell: an empty rect never reaches the view, and is measured again
+			return extent;
+		}
+		// the rect the object is drawn at: anchor tile + the frame's own pivot, as draw_world_sprites places it
+		extent.left = frame.pivot_x - object_anchor_offset;
+		extent.top = frame.pivot_y - object_anchor_offset;
+		extent.width = frame.width;
+		extent.height = frame.height;
+		// the furthest a shadow can fall: every light reins its stretch in at max_stretch per pixel of height
+		extent.shadow_reach = object_casts_shadow(display_id)
+		                          ? static_cast<int>(std::ceil(light_source::max_stretch * frame.height))
+		                          : 0;
+		extent.measured = true;
+#ifdef DEF_CLAUDE_TESTING
+		frame_timing::get().note(frame_mark::art_rect_measures);
+#endif
+		return extent;
+	}
+
+	bool in_game_screen::reaches_view(const rect& area, int margin) const
+	{
+		if (area.width <= 0 || area.height <= 0)
+		{
+			return false;
+		}
+		return area.x + area.width + margin > 0 && area.x - margin < m_camera.view_width()
+		       && area.y + area.height + margin > 0 && area.y - margin < m_camera.view_height();
+	}
+
+	bool in_game_screen::rects_overlap(const rect& a, const rect& b)
+	{
+		return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+	}
+
+	//=============================================================================
+	// HB-0341 walk-behind depth: a large object's art stays whole; its rows vary per tile column, in a stamp.
+	//=============================================================================
+
+	const in_game_screen::object_depth_columns& in_game_screen::depth_columns_of(const map_object& object)
+	{
+		// the answer for a type not yet derivable (its art is not loaded): the single anchor row, not cached
+		static const object_depth_columns single_row{};
+		constexpr int key_display_bits = 16; // display ids are u16
+		const std::uint64_t key =
+			(static_cast<std::uint64_t>(object.gameobject_id) << key_display_bits) | object.display_id;
+		if (const auto found = m_object_depth_columns.find(key); found != m_object_depth_columns.end())
+		{
+			return found->second;
+		}
+		const object_art_extent extent = object_art_extent_of(object.display_id);
+		if (!extent.measured)
+		{
+			return single_row;
+		}
+		object_depth_columns columns;
+		// the tile columns the art spans, from the anchor tile; columns are world-tile aligned, not art aligned
+		const auto tile_column_of = [](int pixel)
+		{
+			return static_cast<int>(std::floor(static_cast<double>(pixel) / tile_pixels));
+		};
+		columns.first_dx = tile_column_of(extent.left);
+		const int column_count = tile_column_of(extent.left + extent.width - 1) - columns.first_dx + 1;
+		const std::span<const game::footprint_offset> footprint =
+			m_context.content.object_footprint_of(object.gameobject_id);
+		if (column_count > 1 && !footprint.empty())
+		{
+			if (static_cast<std::size_t>(column_count) > column_depth_max_columns)
+			{
+				hb::log::warning("walk-behind: gameobject {} art spans {} tile columns, past the shader's {} - it "
+				                 "keeps the single anchor row",
+				                 object.gameobject_id, column_count, column_depth_max_columns);
+			}
+			else
+			{
+				columns.front_dy.resize(static_cast<std::size_t>(column_count));
+				for (int column = 0; column < column_count; ++column)
+				{
+					// the front-most (largest dy) footprint tile in this column; a column with none takes the
+					// nearest column's, the nearer-front one on a tie, so an overhang hides rather than shows
+					const int dx = columns.first_dx + column;
+					int best_distance = std::numeric_limits<int>::max();
+					int front = 0;
+					for (const game::footprint_offset& tile : footprint)
+					{
+						const int distance = std::abs(tile.dx - dx);
+						if (distance < best_distance || (distance == best_distance && tile.dy > front))
+						{
+							best_distance = distance;
+							front = tile.dy;
+						}
+					}
+					columns.front_dy[static_cast<std::size_t>(column)] = front;
+				}
+				columns.max_front_dy = *std::ranges::max_element(columns.front_dy);
+				// all at the anchor row is exactly the single-row picture: no shader for nothing
+				columns.large = std::ranges::any_of(columns.front_dy, [](int dy) { return dy != 0; });
+				// SEAM (HB-0341 step 4): a per-type authored override from the client object registry would replace
+				// front_dy here, before it is cached. None exists yet; the derived rows are the whole answer.
+			}
+		}
+		const auto inserted = m_object_depth_columns.emplace(key, std::move(columns));
+#ifdef DEF_CLAUDE_TESTING
+		frame_timing::get().note(frame_mark::row_derivations);
+		if (inserted.first->second.large)
+		{
+			journal_depth_columns(object, inserted.first->second);
+		}
+#endif
+		return inserted.first->second;
+	}
+
+	void in_game_screen::collect_walk_behind_occluders()
+	{
+		m_walk_behind_occluders.clear();
+		const int origin_x = m_camera.origin_x();
+		const int origin_y = m_camera.origin_y();
+		for (std::size_t index = 0; index < m_draw_items.size(); ++index)
+		{
+			draw_item& item = m_draw_items[index];
+			if (item.depth_columns == nullptr)
+			{
+				continue;
+			}
+			const object_art_extent extent = object_art_extent_of(item.object->display_id);
+			item.occluder_index = static_cast<int>(m_walk_behind_occluders.size());
+			m_walk_behind_occluders.push_back(walk_behind_occluder{
+				index, item.object, item.depth_columns,
+				rect{origin_x + item.object->tile_x * tile_pixels + extent.left,
+			         origin_y + item.object->tile_y * tile_pixels + extent.top, extent.width, extent.height}});
+		}
+	}
+
+	void in_game_screen::draw_world_occluders(renderer& target)
+	{
+		const int view_tile_y = depth_view_tile_y();
+		for (const walk_behind_occluder& occluder : m_walk_behind_occluders)
+		{
+			if (!begin_object_columns(target, occluder, view_tile_y))
+			{
+				return; // an incomplete stamp: m_walk_behind_live stays false, so nothing tests against it
+			}
+			// white: the shader writes the rows; the tint carries only the coverage
+			stamp_caster_silhouette(target, m_draw_items[occluder.item_index], 0.0, {}, untinted_color);
+			target.end_column_depth();
+		}
+		m_walk_behind_live = true;
+	}
+
+	bool in_game_screen::begin_object_columns(renderer& target, const walk_behind_occluder& occluder, int view_tile_y)
+	{
+		const std::vector<int>& front_dy = occluder.columns->front_dy;
+		const std::size_t count = std::min(front_dy.size(), m_column_rows.size());
+		for (std::size_t column = 0; column < count; ++column)
+		{
+			const double row = static_cast<double>(occluder.object->tile_y + front_dy[column]) + depth_tile_center_row;
+			m_column_rows[column] = static_cast<float>(depth_row_biased(row, view_tile_y));
+		}
+		const int first_tile_x = occluder.object->tile_x + occluder.columns->first_dx;
+		const column_depth_rows rows{static_cast<float>(m_camera.origin_x() + first_tile_x * tile_pixels),
+		                             static_cast<float>(tile_pixels),
+		                             std::span<const float>(m_column_rows.data(), count)};
+		return target.begin_column_depth(rows);
+	}
+
+	bool in_game_screen::begin_subject_walk_behind(renderer& target, const world_point& foot, int view_tile_y,
+	                                               std::size_t item_index, bool bubble)
+	{
+		if (!m_walk_behind_live)
+		{
+			return false;
+		}
+		const double row = foot.y / tile_pixels;
+		const rect reach{m_camera.to_screen_x(foot.x) - walk_behind_subject_half_width,
+		                 m_camera.to_screen_y(foot.y) - walk_behind_subject_height, 2 * walk_behind_subject_half_width,
+		                 walk_behind_subject_height + walk_behind_subject_depth};
+		bool tested = false;
+		// HB-0342: drawn before every art that can hide it, and the bubble fades each of them over it
+		bool under_faded_art = true;
+		for (const walk_behind_occluder& occluder : m_walk_behind_occluders)
+		{
+			// only an object with a column nearer than this character can hide any of it
+			const double nearest = static_cast<double>(occluder.object->tile_y + occluder.columns->max_front_dy)
+			                       + depth_tile_center_row;
+			if (nearest > row && rects_overlap(reach, occluder.art))
+			{
+				tested = true;
+				if (occluder.item_index < item_index || !m_draw_items[occluder.item_index].bubble_fade)
+				{
+					under_faded_art = false;
+				}
+			}
+		}
+		if (!tested)
+		{
+			return false;
+		}
+		const bool in_bubble = bubble && m_bubble_amount > 0.0f && rects_overlap(reach, m_bubble_grown);
+		const bubble_reveal reveal = !in_bubble        ? bubble_reveal::none
+		                             : under_faded_art ? bubble_reveal::whole
+		                                               : bubble_reveal::faint;
+		const bool opened = target.begin_walk_behind(static_cast<float>(depth_row_biased(row, view_tile_y)), reveal);
+		if (opened && in_bubble)
+		{
+			++m_bubble_revealed;
+		}
+		return opened;
+	}
+
+	double in_game_screen::occluder_column_row(const walk_behind_occluder& occluder, int view_x, int& column) const
+	{
+		const int first_left = m_camera.origin_x() + (occluder.object->tile_x + occluder.columns->first_dx) * tile_pixels;
+		const int count = static_cast<int>(occluder.columns->front_dy.size());
+		column = std::clamp(static_cast<int>(std::floor(static_cast<double>(view_x - first_left) / tile_pixels)), 0,
+		                    count - 1);
+		const int front_dy = occluder.columns->front_dy[static_cast<std::size_t>(column)];
+		return static_cast<double>(occluder.object->tile_y + front_dy) + depth_tile_center_row;
+	}
+
+	//=============================================================================
+	// HB-0342 see-through bubble: around the local player, nearer art fades and hidden characters show faintly.
+	//=============================================================================
+
+	bool in_game_screen::object_can_hide(const map_object& object)
+	{
+		// standing art casts a shadow (objects, trees) or blocks tiles (buildings); a decal or a walk-on does neither
+		return object_casts_shadow(object.display_id) || !object.footprint.empty();
+	}
+
+	void in_game_screen::prepare_bubble(renderer& target, double extra_seconds)
+	{
+		m_bubble_hidden = false;
+		m_bubble_covered = 0;
+		m_bubble_samples = 0;
+		m_bubble_faded = 0;
+		m_bubble_revealed = 0;
+		m_bubble_amount = 0.0f;
+		m_bubble_shape = see_through_bubble{};
+		m_bubble_body = rect{};
+		m_bubble_grown = rect{};
+		m_bubble_box_drawn = rect{};
+		m_bubble_candidates.clear();
+		// a corpse draws under everything, so a dead player gets no bubble
+		const auto player = std::ranges::find_if(m_draw_items, [this](const draw_item& item)
+		{
+			return item.entity == &m_player && item.draw_band == live_draw_band;
+		});
+		if (!target.bubble_available() || !m_bubble_has_measure || player == m_draw_items.end())
+		{
+			m_bubble_weight = 0.0; // the fallback draws exactly as before, and a later bubble eases in from nothing
+			target.set_bubble(m_bubble_shape);
+			return;
+		}
+		m_bubble_player_item = static_cast<std::size_t>(player - m_draw_items.begin());
+		const world_point foot = entity_render_center(m_player, extra_seconds, tile_pixels);
+		const int anchor_x = m_camera.to_screen_x(foot.x);
+		const int anchor_y = m_camera.to_screen_y(foot.y);
+		const auto box_at = [&](const bubble_extent& box)
+		{
+			const int left = static_cast<int>(std::floor(anchor_x + box.left));
+			const int top = static_cast<int>(std::floor(anchor_y + box.top));
+			return rect{left, top, static_cast<int>(std::ceil(anchor_x + box.right)) - left,
+			            static_cast<int>(std::ceil(anchor_y + box.bottom)) - top};
+		};
+		// occlusion samples the body as last drawn; the shape follows the eased box
+		m_bubble_body = box_at(m_bubble_measured);
+		const bubble_extent& eased = m_bubble_has_box ? m_bubble_box : m_bubble_measured;
+		m_bubble_amount = bubble_strength * static_cast<float>(m_bubble_weight);
+		// centred on the drawn box, the core through its corners; whole to +margin, then eased out to +edge
+		const double half_x = (eased.right - eased.left) / 2.0;
+		const double half_y = (eased.bottom - eased.top) / 2.0;
+		const double centre_x = anchor_x + eased.left + half_x;
+		const double centre_y = anchor_y + eased.top + half_y;
+		m_bubble_shape = see_through_bubble{static_cast<float>(centre_x),
+		                                    static_cast<float>(centre_y),
+		                                    static_cast<float>(half_x) * bubble_core_scale,
+		                                    static_cast<float>(half_y) * bubble_core_scale,
+		                                    bubble_margin_pixels,
+		                                    bubble_feather_pixels,
+		                                    m_bubble_amount};
+		m_bubble_box_drawn = box_at(eased);
+		const double reach_x = m_bubble_shape.core_x + bubble_edge_pixels;
+		const double reach_y = m_bubble_shape.core_y + bubble_edge_pixels;
+		const int grown_left = static_cast<int>(std::floor(centre_x - reach_x));
+		const int grown_top = static_cast<int>(std::floor(centre_y - reach_y));
+		m_bubble_grown = rect{grown_left, grown_top, static_cast<int>(std::ceil(centre_x + reach_x)) - grown_left,
+		                      static_cast<int>(std::ceil(centre_y + reach_y)) - grown_top};
+		const double player_row = foot.y / tile_pixels;
+		const int origin_x = m_camera.origin_x();
+		const int origin_y = m_camera.origin_y();
+		for (std::size_t index = 0; index < m_draw_items.size(); ++index)
+		{
+			draw_item& item = m_draw_items[index];
+			if (item.object == nullptr || item.shadow_only || !object_can_hide(*item.object))
+			{
+				continue;
+			}
+			const bool after = index > m_bubble_player_item;
+			if (!after)
+			{
+				// drawn before the player: only a large object's nearer column can hide it, and only while the
+				// walk-behind test is live this frame (without it the player simply draws over the object)
+				if (item.occluder_index < 0 || !m_walk_behind_live)
+				{
+					continue;
+				}
+				const walk_behind_occluder& occluder =
+					m_walk_behind_occluders[static_cast<std::size_t>(item.occluder_index)];
+				const double nearest = static_cast<double>(occluder.object->tile_y + occluder.columns->max_front_dy)
+				                       + depth_tile_center_row;
+				if (nearest <= player_row)
+				{
+					continue;
+				}
+			}
+			const object_art_extent extent = object_art_extent_of(item.object->display_id);
+			const rect art{origin_x + item.object->tile_x * tile_pixels + extent.left,
+			               origin_y + item.object->tile_y * tile_pixels + extent.top, extent.width, extent.height};
+			if (!rects_overlap(art, m_bubble_grown))
+			{
+				continue;
+			}
+			item.bubble_fade = true;
+			if (rects_overlap(art, m_bubble_body))
+			{
+				m_bubble_candidates.push_back(bubble_candidate{&item, art, after});
+			}
+		}
+		// the body's own solid pixels on a coarse grid, each tested against every art that overlaps the body
+		if (!m_bubble_candidates.empty())
+		{
+			for (int y = m_bubble_body.y; y < m_bubble_body.y + m_bubble_body.height; y += bubble_sample_step)
+			{
+				for (int x = m_bubble_body.x; x < m_bubble_body.x + m_bubble_body.width; x += bubble_sample_step)
+				{
+					if (!m_hitmask.hit_test(m_player, true, x - anchor_x, y - anchor_y, 0))
+					{
+						continue;
+					}
+					++m_bubble_samples;
+					if (std::ranges::any_of(m_bubble_candidates, [&](const bubble_candidate& candidate)
+					    {
+						    return bubble_point_hidden(candidate, x, y, player_row);
+					    }))
+					{
+						++m_bubble_covered;
+					}
+				}
+			}
+		}
+		m_bubble_hidden = m_bubble_covered >= bubble_min_covered_samples;
+		target.set_bubble(m_bubble_shape);
+	}
+
+	bool in_game_screen::bubble_point_hidden(const bubble_candidate& candidate, int view_x, int view_y,
+	                                         double player_row) const
+	{
+		if (!candidate.art.contains(view_x, view_y))
+		{
+			return false;
+		}
+		const map_object& object = *candidate.item->object;
+		const game::object_sheet_cell cell = game::object_sheet_cell_of(object.display_id);
+		const std::uint8_t alpha = m_context.object_shadows.alpha_at(cell.sprite, cell.frame,
+		                                                             view_x - candidate.art.x, view_y - candidate.art.y);
+		if (alpha < bubble_cover_alpha)
+		{
+			return false;
+		}
+		if (candidate.after)
+		{
+			return true; // it draws over the player wherever it is opaque
+		}
+		// drawn before the player: hidden only under a column nearer than it, as the walk-behind test decides
+		int column = 0;
+		const walk_behind_occluder& occluder =
+			m_walk_behind_occluders[static_cast<std::size_t>(candidate.item->occluder_index)];
+		return occluder_column_row(occluder, view_x, column) > player_row;
+	}
+
+	void in_game_screen::advance_bubble(double step_seconds)
+	{
+		if (m_bubble_has_measure)
+		{
+			if (!m_bubble_has_box)
+			{
+				m_bubble_box = m_bubble_measured;
+				m_bubble_has_box = true;
+			}
+			else
+			{
+				// exponential follow: the same pace whatever the frame rate
+				const double follow = 1.0 - std::exp(-step_seconds / bubble_box_smoothing_seconds);
+				m_bubble_box.left += (m_bubble_measured.left - m_bubble_box.left) * follow;
+				m_bubble_box.top += (m_bubble_measured.top - m_bubble_box.top) * follow;
+				m_bubble_box.right += (m_bubble_measured.right - m_bubble_box.right) * follow;
+				m_bubble_box.bottom += (m_bubble_measured.bottom - m_bubble_box.bottom) * follow;
+			}
+		}
+		// linear in and out over the ease time
+		const double goal = m_bubble_hidden ? 1.0 : 0.0;
+		const double step = step_seconds / bubble_ease_seconds;
+		m_bubble_weight = goal > m_bubble_weight ? std::min(goal, m_bubble_weight + step)
+		                                         : std::max(goal, m_bubble_weight - step);
+	}
+
+#ifdef DEF_CLAUDE_TESTING
+	const in_game_screen::walk_behind_occluder* in_game_screen::occluder_in_front(int view_x, int view_y, double row,
+	                                                                              int& column) const
+	{
+		// back to front in reverse: the last drawn holds the pixel
+		for (auto it = m_walk_behind_occluders.rbegin(); it != m_walk_behind_occluders.rend(); ++it)
+		{
+			if (!it->art.contains(view_x, view_y))
+			{
+				continue;
+			}
+			int at = 0;
+			if (occluder_column_row(*it, view_x, at) > row)
+			{
+				column = at;
+				return &*it;
+			}
+		}
+		return nullptr;
+	}
+
+	void in_game_screen::journal_depth_columns(const map_object& object, const object_depth_columns& columns)
+	{
+		journal_record(journal_channel::state_map, "walk_behind_columns", [&](journal_fields& fields)
+		{
+			std::string rows;
+			for (const int dy : columns.front_dy)
+			{
+				rows += rows.empty() ? std::to_string(dy) : "," + std::to_string(dy);
+			}
+			fields.add("gameobject", object.gameobject_id)
+				.add("display", object.display_id)
+				.add("first_dx", columns.first_dx)
+				.add("columns", columns.front_dy.size())
+				.add("front_dy", rows);
+		});
+	}
+
+	void in_game_screen::journal_walk_behind(double extra_seconds)
+	{
+		const world_point foot = entity_render_center(m_player, extra_seconds, tile_pixels);
+		const double row = foot.y / tile_pixels;
+		// a point inside the body, half a tile above the feet, is what a wall in front would cover first
+		const int view_x = m_camera.to_screen_x(foot.x);
+		const int view_y = m_camera.to_screen_y(foot.y) - tile_pixels / 2;
+		int column = 0;
+		const walk_behind_occluder* front =
+			m_walk_behind_live ? occluder_in_front(view_x, view_y, row, column) : nullptr;
+		const std::uint64_t key = front != nullptr ? pack_tile(front->object->tile_x, front->object->tile_y)
+		                                           : no_walk_behind_object;
+		if (key == m_walk_behind_journaled)
+		{
+			return;
+		}
+		m_walk_behind_journaled = key;
+		journal_record(journal_channel::state_player, "walk_behind_changed", [&](journal_fields& fields)
+		{
+			fields.add("behind", front != nullptr).add("player_row", row).add("live", m_walk_behind_live);
+			if (front != nullptr)
+			{
+				fields.add("anchor_x", front->object->tile_x)
+					.add("anchor_y", front->object->tile_y)
+					.add("gameobject", front->object->gameobject_id)
+					.add("display", front->object->display_id)
+					.add("column", column)
+					.add("column_row", static_cast<double>(front->object->tile_y
+					                                       + front->columns->front_dy[static_cast<std::size_t>(column)])
+					                       + depth_tile_center_row);
+			}
+		});
+	}
+
+	std::string in_game_screen::walk_behind_probe(int logical_x, int logical_y) const
+	{
+		// the world-view pixel under the point, by the same mapping the click-to-move picker uses
+		int view_x = logical_x;
+		int view_y = logical_y;
+		m_context.target.map_ui_to_world(view_x, view_y, view_x, view_y);
+		view_x = static_cast<int>(std::lround(view_x * m_camera_zoom));
+		view_y = static_cast<int>(std::lround(view_y * m_camera_zoom));
+		const double player_row = entity_render_center(m_player, 0.0, tile_pixels).y / tile_pixels;
+		const int view_tile_y = depth_view_tile_y();
+		nlohmann::json walk = {{"available", m_context.target.walk_behind_available()},
+		                       {"live", m_walk_behind_live},
+		                       {"occluders", m_walk_behind_occluders.size()},
+		                       {"pixel", {view_x, view_y}},
+		                       {"player_row", player_row}};
+		// THE GPU's answer: the occluder stamp read back at this pixel, decoded as the test shader decodes it
+		color stamped{0, 0, 0, 0};
+		// only a stamp drawn this frame: an older one describes a view long gone, and the readback stalls the GPU for
+		// ~20 ms in Debug on every probe (HB-0349)
+		if (m_walk_behind_live && m_context.target.debug_read_occluder(view_x, view_y, stamped) && stamped.a > 0)
+		{
+			const double coverage = stamped.a / static_cast<double>(depth_channel_max);
+			const double red = stamped.r / static_cast<double>(depth_channel_max);
+			const double green = stamped.g / static_cast<double>(depth_channel_max);
+			const double biased = red / coverage * depth_channel_max + green / coverage;
+			const double stamped_row = biased + view_tile_y - depth_tile_bias;
+			walk["stamp"] = {{"coverage", coverage},
+			                 {"row", stamped_row},
+			                 {"hides_player", coverage >= walk_behind_coverage_cut && stamped_row > player_row}};
+		}
+		else
+		{
+			walk["stamp"] = nullptr; // nothing large here, or no stamp this frame
+		}
+		// The CPU's account of the same pixel: which large object's column, by art rect (not coverage).
+		int column = 0;
+		if (const walk_behind_occluder* front =
+		        occluder_in_front(view_x, view_y, std::numeric_limits<double>::lowest(), column);
+		    front != nullptr)
+		{
+			const int front_dy = front->columns->front_dy[static_cast<std::size_t>(column)];
+			walk["column"] = {{"anchor", {front->object->tile_x, front->object->tile_y}},
+			                  {"gameobject", front->object->gameobject_id},
+			                  {"display", front->object->display_id},
+			                  {"first_dx", front->columns->first_dx},
+			                  {"index", column},
+			                  {"front_dy", front_dy},
+			                  {"row", static_cast<double>(front->object->tile_y + front_dy) + depth_tile_center_row}};
+		}
+		return walk.dump();
+	}
+
+	std::string in_game_screen::bubble_probe() const
+	{
+		nlohmann::json bubble = {{"available", m_context.target.bubble_available()},
+		                         {"active", m_bubble_amount > 0.0f},
+		                         {"hidden", m_bubble_hidden},
+		                         {"weight", m_bubble_weight},
+		                         {"strength", bubble_strength},
+		                         {"amount", m_bubble_amount},
+		                         {"margin", bubble_margin_pixels},
+		                         {"feather", bubble_feather_pixels},
+		                         {"edge", bubble_edge_pixels},
+		                         {"samples", m_bubble_samples},
+		                         {"covered", m_bubble_covered},
+		                         {"faded", m_bubble_faded},
+		                         {"revealed", m_bubble_revealed}};
+		// view pixels: the eased drawn box, the ellipse centred on it (the core's semi-axes, where the whole fade ends,
+		// where the feather ends), the grown bounds, and the body box occlusion sampled
+		bubble["box"] = {m_bubble_box_drawn.x, m_bubble_box_drawn.y, m_bubble_box_drawn.x + m_bubble_box_drawn.width,
+		                 m_bubble_box_drawn.y + m_bubble_box_drawn.height};
+		bubble["centre"] = {m_bubble_shape.centre_x, m_bubble_shape.centre_y};
+		bubble["core"] = {m_bubble_shape.core_x, m_bubble_shape.core_y};
+		bubble["whole"] = {m_bubble_shape.core_x + bubble_margin_pixels, m_bubble_shape.core_y + bubble_margin_pixels};
+		bubble["outer"] = {m_bubble_shape.core_x + bubble_edge_pixels, m_bubble_shape.core_y + bubble_edge_pixels};
+		bubble["grown"] = {m_bubble_grown.x, m_bubble_grown.y, m_bubble_grown.x + m_bubble_grown.width,
+		                   m_bubble_grown.y + m_bubble_grown.height};
+		bubble["body"] = {m_bubble_body.x, m_bubble_body.y, m_bubble_body.x + m_bubble_body.width,
+		                  m_bubble_body.y + m_bubble_body.height};
+		return bubble.dump();
+	}
+
+	void in_game_screen::journal_bubble()
+	{
+		const bubble_journal_key key{m_bubble_amount > 0.0f, m_bubble_hidden, m_bubble_faded};
+		if (key == m_bubble_journaled)
+		{
+			return;
+		}
+		m_bubble_journaled = key;
+		journal_record(journal_channel::render_bubble, "bubble_changed", [&](journal_fields& fields)
+		{
+			fields.add("active", key.active)
+				.add("hidden", key.hidden)
+				.add("faded", key.faded)
+				.add("weight", m_bubble_weight)
+				.add("amount", static_cast<double>(m_bubble_amount))
+				.add("covered", m_bubble_covered)
+				.add("samples", m_bubble_samples)
+				.add("revealed", m_bubble_revealed)
+				.add("centre_x", static_cast<double>(m_bubble_shape.centre_x))
+				.add("centre_y", static_cast<double>(m_bubble_shape.centre_y))
+				.add("core_x", static_cast<double>(m_bubble_shape.core_x))
+				.add("core_y", static_cast<double>(m_bubble_shape.core_y));
+		});
+	}
+
+	void in_game_screen::agent_pivots_reloaded()
+	{
+		// everything measured from the old pivots; the next frame re-measures on sight
+		m_object_art_extents.clear();
+		m_object_depth_columns.clear();
+		m_walk_behind_occluders.clear();
+		m_draw_items.clear();
+	}
+#endif
 
 	// The world itself, in depth order. It no longer draws over a shadow field - the shadows are in the light
 	// buffer now - so this pass is purely the sprites.
@@ -2250,8 +2960,19 @@ namespace hb::client
 	{
 		const int origin_x = m_camera.origin_x();
 		const int origin_y = m_camera.origin_y();
+		// the click-to-use object under the pointer draws brighter (ui_colors::object_hover_brighten)
+		const map_object* hovered_object = nullptr;
+		if (const auto found = m_map_objects.find(hovered_object_id()); found != m_map_objects.end())
+		{
+			hovered_object = &found->second;
+		}
+		const int view_tile_y = depth_view_tile_y();
 		for (const draw_item& item : m_draw_items)
 		{
+			if (item.shadow_only)
+			{
+				continue; // in the list for its shadow alone; its art is off-view
+			}
 			if (item.aura_index >= 0)
 			{
 				// a status aura at the ground layer, under the entity that owns it (see draw_status_aura)
@@ -2312,12 +3033,34 @@ namespace hb::client
 				// (the object's ground shadow is already down - PASS 1 laid the whole shadow field first)
 				const int anchor_x = origin_x + item.object->tile_x * tile_pixels - object_anchor_offset;
 				const int anchor_y = origin_y + item.object->tile_y * tile_pixels - object_anchor_offset;
+				sprite& art = m_context.object_sprites[cell.sprite];
+				const bool hovered = item.object == hovered_object;
+				// HB-0342: the art's own draws through the bubble fade; the fireflies (untextured fills) never are
+				const auto draw_faded = [&](const auto& draw_art)
+				{
+					const bool faded = item.bubble_fade && m_bubble_amount > 0.0f && target.begin_bubble_fade();
+					draw_art();
+					if (faded)
+					{
+						++m_bubble_faded;
+						target.end_bubble_fade();
+					}
+				};
+				// the plain static draw, plus the additive brightening pass over it while hovered
+				const auto draw_static_art = [&]()
+				{
+					art.draw(target, cell.frame, anchor_x, anchor_y);
+					if (hovered)
+					{
+						art.draw_tinted_additive(target, cell.frame, anchor_x, anchor_y,
+						                         ui_colors::object_hover_brighten);
+					}
+				};
 				if (object_is_tree(item.object->display_id))
 				{
 					// trees live: the canopy sways (trunk pinned) and fireflies circle the crown - the
 					// far half of each orbit draws UNDER the art here, the near half OVER it below
-					const hb::shared::sprite_sheet::sprite_frame frame =
-						m_context.object_sprites[cell.sprite].get_frame(cell.frame);
+					const hb::shared::sprite_sheet::sprite_frame frame = art.get_frame(cell.frame);
 					const double time = m_ambient_life_seconds + extra_seconds;
 					const double tree_phase = item.object->tile_x * tree_phase_per_tile_x
 					    + item.object->tile_y * tree_phase_per_tile_y;
@@ -2338,21 +3081,30 @@ namespace hb::client
 						}
 					};
 					draw_bug_pass(false); // the far side of the orbits, behind the branches
-					if (m_context.graphics.tree_sway)
+					draw_faded([&]()
 					{
-						draw_swaying_tree(target, m_context.object_sprites[cell.sprite], cell.frame,
-						                  frame, art_left, art_top, time, tree_phase);
-					}
-					else
-					{
-						// sway disabled (Graphics toggle): the tree draws as plain static art
-						m_context.object_sprites[cell.sprite].draw(target, cell.frame, anchor_x, anchor_y);
-					}
+						if (m_context.graphics.tree_sway)
+						{
+							draw_swaying_tree(target, art, cell.frame, frame, art_left, art_top, time, tree_phase,
+							                  untinted_color, tint_blend::alpha);
+							if (hovered)
+							{
+								// the same bands at the same offsets, so the brightening sways with the canopy
+								draw_swaying_tree(target, art, cell.frame, frame, art_left, art_top, time,
+								                  tree_phase, ui_colors::object_hover_brighten,
+								                  tint_blend::additive);
+							}
+						}
+						else
+						{
+							draw_static_art(); // sway disabled (Graphics toggle): the tree draws as plain static art
+						}
+					});
 					draw_bug_pass(true); // the near side (and any bug lifted above the crown)
 				}
 				else
 				{
-					m_context.object_sprites[cell.sprite].draw(target, cell.frame, anchor_x, anchor_y);
+					draw_faded(draw_static_art);
 				}
 			}
 			else
@@ -2473,6 +3225,17 @@ namespace hb::client
 						                               : tint_blend::alpha);
 					}
 				};
+				// HB-0341: every layer of the body below is hidden where a large object's nearer column covers it. A
+				// corpse is exempt: its band draws before every object, so the art already covers it wherever it is.
+				const std::size_t item_index = static_cast<std::size_t>(&item - m_draw_items.data());
+				const bool walk_tested = item.draw_band != corpse_draw_band
+				                         && begin_subject_walk_behind(target, center, view_tile_y, item_index, true);
+				// HB-0342: the local player's layers measure the bubble's box (gear and overlays included)
+				const bool measure_bubble = item.entity == &m_player && item.draw_band == live_draw_band;
+				if (measure_bubble)
+				{
+					target.begin_draw_bounds();
+				}
 				// The ripple, only where the veil carries one and the Graphics toggle allows it (spells.md 4.80).
 				if (m_context.graphics.invisibility_ripple && item.status_veil_ripple.enabled())
 				{
@@ -2490,6 +3253,18 @@ namespace hb::client
 				else
 				{
 					draw_body_at(screen_x);
+				}
+				if (rect drawn{}; measure_bubble && target.end_draw_bounds(drawn))
+				{
+					m_bubble_measured = bubble_extent{static_cast<double>(drawn.x - screen_x),
+					                                  static_cast<double>(drawn.y - screen_y),
+					                                  static_cast<double>(drawn.x + drawn.width - screen_x),
+					                                  static_cast<double>(drawn.y + drawn.height - screen_y)};
+					m_bubble_has_measure = true;
+				}
+				if (walk_tested)
+				{
+					target.end_walk_behind();
 				}
 			}
 		}
@@ -2590,6 +3365,8 @@ namespace hb::client
 		// shop's capability flags and every action routes back over the wire.
 		m_dialogs.register_dialog(dialog_id::shop, [this]() { return make_shop_dialog(); });
 		m_dialogs.register_dialog(dialog_id::spell_book, [this]() { return make_spell_book_dialog(); });
+		// the Mailbox: opened by the server's object_dialog_open; Close and Escape ask the server to end it
+		m_dialogs.register_dialog(dialog_id::mailbox, [this]() { return make_mailbox_dialog(); });
 		// data/spells.json (effects.hba) -> casting, parsed once per session; a failure empties the catalogue and
 		// is reported. Effects and lightmaps load on the loading screen, never at map entry (user ruling).
 		m_spells.load(m_context.archives, m_context.world.spells);
@@ -2621,7 +3398,8 @@ namespace hb::client
 		spell_sounds.stop_loop = [this](spell_player::sound_loop loop)
 		{ m_context.audio.stop(static_cast<voice_handle>(loop)); };
 		m_spells.set_sound_hooks(std::move(spell_sounds));
-		m_dialogs.register_dialog(dialog_id::entering, []() { return std::make_unique<entering_dialog>(); });
+		m_dialogs.register_dialog(dialog_id::entering, [this]()
+		                          { return std::make_unique<entering_dialog>([this]() { switch_character(); }); });
 		m_dialogs.register_dialog(dialog_id::connection_lost, [this]()
 		                          { return std::make_unique<connection_lost_dialog>([this]() { leave_to_menu(); }); });
 		m_dialogs.register_dialog(dialog_id::drop_confirm, [this]()
@@ -3847,6 +4625,7 @@ namespace hb::client
 		auto shop = std::make_unique<shop_dialog>(dialog_id::shop);
 		shop->set_wearer_sex(m_player.look().sex);
 		shop->set_skip_sell_confirm(m_context.game.shop_skip_sell_confirm);
+		shop->set_rates(m_shop_rates);
 		// every action routes to a wire sender; the SERVER moves the money/items and answers with
 		// inventory_update (+ shop_state for the buy-back pool), so nothing here mutates the bag optimistically
 		shop->set_buy_handler([this](int stock_index, int quantity)
@@ -3996,7 +4775,8 @@ namespace hb::client
 			{
 				gold += item.quantity;
 			}
-			repair_total += game::shop_repair_cost(item.current_durability, item.max_durability, item.sell_price);
+			repair_total +=
+				game::shop_repair_cost(item.current_durability, item.max_durability, item.sell_price, m_shop_rates);
 		};
 		for (const panel_item& owned : m_owned_items)
 		{
@@ -4057,6 +4837,7 @@ namespace hb::client
 		if (auto* mm = m_dialogs.find_as<minimap_dialog>(dialog_id::minimap))
 		{
 			mm->set_player(tile_x, tile_y);
+			mm->set_coordinates(m_player.tile_x(), m_player.tile_y()); // the tab shows the tile, not the glide
 		}
 		if (auto* bm = m_dialogs.find_as<bigmap_dialog>(dialog_id::big_map))
 		{
@@ -4330,6 +5111,11 @@ namespace hb::client
 				return cursor_frame_default; // passive (a corpse included): plain pointer
 			}
 		}
+		// a click-to-use object: the cursor its interaction derives (the mailbox envelope, else actionable)
+		if (const auto* interaction = object_interaction(hovered_object_id()); interaction != nullptr)
+		{
+			return object_cursor_frame(*interaction);
+		}
 		// hovering a ground item (and not a creature): the grab hand, animating between its two frames
 		if (is_hovering_ground_item())
 		{
@@ -4397,16 +5183,16 @@ namespace hb::client
 		// The pinned face carries the logical metrics; the atlas is baked at the world scale. Resolved once.
 		font& label_font = m_context.font_regular;
 		font& draw_font = m_context.fonts.at(font_face::body, label_font.get_pixel_height(), world_scale);
-		const int player_x = m_player.tile_x();
-		const int player_y = m_player.tile_y();
-		const int radius_squared = m_object_render_radius_tiles * m_object_render_radius_tiles;
+		const int origin_x = m_camera.origin_x();
+		const int origin_y = m_camera.origin_y();
 
 		std::unordered_map<std::uint32_t, tile_label> tiles;
 		for (const auto& [instance_id, gi] : m_ground_items)
 		{
-			const int offset_x = gi.tile_x - player_x;
-			const int offset_y = gi.tile_y - player_y;
-			if (offset_x * offset_x + offset_y * offset_y > radius_squared)
+			// HB-0340: the same tile-against-view cull the item's icon takes, so a label never outlives its icon
+			const rect cell{origin_x + gi.tile_x * tile_pixels, origin_y + gi.tile_y * tile_pixels, tile_pixels,
+			                tile_pixels};
+			if (!reaches_view(cell, ground_item_cull_margin_pixels))
 			{
 				continue;
 			}
@@ -4564,7 +5350,7 @@ namespace hb::client
 			}
 		}
 
-		// Floating damage numbers: pop in, rise and fade; small hits use a plainer face.
+		// Floating damage numbers: pop in, rise and fade; the face and size follow the 1999 tiers.
 		// Each is a world object, so its size, gap and rise scale with the world.
 		for (const damage_number& number : m_damage_numbers)
 		{
@@ -4572,7 +5358,7 @@ namespace hb::client
 			const double life_t = std::clamp(age / damage_number_lifetime_seconds, 0.0, 1.0);
 
 			// the face and the size come from the one helper the column's own measurements used at spawn, so
-			// what is drawn is exactly what was measured (a SPLASH figure is the smaller of the two sizes)
+			// what is drawn is exactly what was measured (a SPLASH figure is its direct figure scaled down, floored at the small tier)
 			const readout_style style =
 				damage_number_style(number.amount, !number.label.empty(), number.splash);
 			const double value_scale = style.scale;
@@ -4656,30 +5442,50 @@ namespace hb::client
 	in_game_screen::readout_style in_game_screen::damage_number_style(int amount, bool has_label,
 	                                                                  bool splash) const
 	{
-		// The one place face and size are chosen for the draw and both measures; a word is always the small style.
-		const bool prominent = !has_label && amount >= damage_number_prominent_threshold;
+		// The one place face and size are chosen for the draw and both measures.
+		const readout_tier tier = damage_number_tier(amount, has_label);
 		readout_style style;
-		style.base = prominent ? (m_context.graphics.damage_numbers_decorative ? &m_context.font_damage
-		                                                                      : &m_context.font_bold)
-		                       : &m_context.font_regular;
-		style.face = prominent ? (m_context.graphics.damage_numbers_decorative ? font_face::damage
-		                                                                      : font_face::body_bold)
-		                       : font_face::body;
-		style.scale = prominent ? 1.0 : damage_number_low_scale;
+		if (tier == readout_tier::small)
+		{
+			style.base = &m_context.font_overlay_small;
+			style.face = font_face::overlay_small;
+		}
+		else
+		{
+			// One pinned combat face serves both tiers: the scale is the tier's height over the pinned height.
+			style.base = &m_context.font_combat;
+			style.face = font_face::combat;
+			const float tier_height =
+				tier == readout_tier::big ? damage_number_big_height : damage_number_medium_height;
+			const float pinned_height = style.base->get_pixel_height();
+			style.scale = pinned_height > 0.0f ? static_cast<double>(tier_height / pinned_height) : 1.0;
+		}
 		if (!splash)
 		{
 			return style;
 		}
 		style.scale *= damage_number_splash_scale;
-		// Floor a splash figure at the low size, so it is never too small to read nor taller than its direct figure.
-		const double floor_height =
-			static_cast<double>(m_context.font_regular.get_line_height()) * damage_number_low_scale;
+		// Floor a splash figure at the small tier, so it is never too small to read nor taller than its direct figure.
+		const double floor_height = static_cast<double>(m_context.font_overlay_small.get_line_height());
 		const double line_height = static_cast<double>(style.base->get_line_height());
 		if (line_height > 0.0 && line_height * style.scale < floor_height)
 		{
 			style.scale = floor_height / line_height;
 		}
 		return style;
+	}
+
+	in_game_screen::readout_tier in_game_screen::damage_number_tier(int amount, bool has_label)
+	{
+		if (has_label)
+		{
+			return readout_tier::medium;
+		}
+		if (amount >= damage_number_big_threshold)
+		{
+			return readout_tier::big;
+		}
+		return amount >= damage_number_medium_threshold ? readout_tier::medium : readout_tier::small;
 	}
 
 	float in_game_screen::damage_number_height(int amount, bool has_label, bool splash) const
@@ -4729,9 +5535,9 @@ namespace hb::client
 		{
 			return 0.0f; // the base row was free: this readout sits at the head gap, exactly as before
 		}
-		// The depth cap: each column capped at the height of its own max rows of prominent figures.
+		// The depth cap: each column capped at the height of its own max rows of big-tier figures.
 		const float tallest =
-			damage_number_height(damage_number_prominent_threshold, false, column != readout_column::centre);
+			damage_number_height(damage_number_big_threshold, false, column != readout_column::centre);
 		const float cap = (damage_number_stack_max_rows - 1)
 		                  * (tallest + static_cast<float>(damage_number_stack_gap_pixels));
 		return std::min(candidate, cap);
@@ -4902,6 +5708,11 @@ namespace hb::client
 		m_cursor_pick = pick_at(m_context.mouse_x, m_context.mouse_y);
 		m_cursor_self = self_pick_at(m_context.mouse_x, m_context.mouse_y, m_cursor_pick);
 		m_hovered_creature_id = m_cursor_pick.id;
+		// our own drawn body and an open window both sit in front of any object
+		const bool object_covered =
+			m_cursor_self.on_sprite || m_dialogs.point_over_any_open_window(m_context);
+		m_cursor_object_id =
+			object_covered ? 0 : object_at(m_context.mouse_x, m_context.mouse_y, object_pick_filter::interactive);
 	}
 
 	bool in_game_screen::tile_walkable(int tile_x, int tile_y) const
@@ -5627,6 +6438,9 @@ namespace hb::client
 		case hb::shared::net::notice_code::safe_mode_forbids: id = "world.notice.safe_mode_forbids"; break;
 		// A status refused the action (notice_code 21), for all three gates, so the string names neither.
 		case hb::shared::net::notice_code::status_forbids: id = "world.notice.status_forbids"; break;
+		// Object use refusals (HB-0326); range, level and cooldown reuse too_far, level_too_low and on_cooldown.
+		case hb::shared::net::notice_code::wrong_faction: id = "world.notice.wrong_faction"; break;
+		case hb::shared::net::notice_code::item_required: id = "world.notice.item_required"; break;
 		case hb::shared::net::notice_code::none:
 		default: return; // nothing to show
 		}
@@ -5692,6 +6506,7 @@ namespace hb::client
 			return; // dead: cannot attack until revive
 		}
 		m_pending_interact_id = 0; // choosing a fight abandons any walk-to-talk intent
+		m_pending_object_use_id = 0; // ...and any walk-to-use intent
 		const std::uint32_t target_id = target.id();
 		const int reach = game::chebyshev_distance(m_player.tile_x(), m_player.tile_y(), target.tile_x(),
 		                                           target.tile_y());
@@ -5797,6 +6612,7 @@ namespace hb::client
 		// Talking replaces combat intent; clear the held flags now, since the bar eats the mouse-up.
 		m_pending_attack_id = 0;
 		m_attack_target_id = 0;
+		m_pending_object_use_id = 0; // a walk to an object is abandoned too
 		m_left_held = false;  // not a held action-follow (update_held_left_action)
 		m_mouse_held = false; // not a held repath-to-cursor
 		const int reach = game::chebyshev_distance(m_player.tile_x(), m_player.tile_y(), target.tile_x(),
@@ -5893,7 +6709,8 @@ namespace hb::client
 		hb::shared::net::shop_buy_request request;
 		request.npc_guid = m_shop_npc_guid;
 		request.item_id = item_id;
-		request.quantity = static_cast<std::uint32_t>(std::clamp(quantity, 1, game::shop_max_buy_quantity));
+		const int max_quantity = std::max(1, static_cast<int>(m_shop_rates.max_buy_quantity)); // the server clamps alike
+		request.quantity = static_cast<std::uint32_t>(std::clamp(quantity, 1, max_quantity));
 		m_connection.queue(request.serialize());
 	}
 
@@ -6468,7 +7285,9 @@ namespace hb::client
 		                 probe_anchor_y + cursor_clearance);
 	}
 
-	std::uint32_t in_game_screen::object_at_cursor(int ui_x, int ui_y) const
+#endif
+
+	std::uint32_t in_game_screen::object_at(int ui_x, int ui_y, object_pick_filter filter) const
 	{
 		// the same UI -> world mapping the click-to-move picker uses
 		m_context.target.map_ui_to_world(ui_x, ui_y, ui_x, ui_y);
@@ -6479,6 +7298,12 @@ namespace hb::client
 		int best_tile_x = 0;
 		for (const auto& [object_id, object] : m_map_objects)
 		{
+			if (filter == object_pick_filter::interactive
+			    && m_context.content.gameobject_interaction_of(object.gameobject_id) == nullptr)
+			{
+				continue;
+			}
+			// the art rect the object is drawn with: anchor tile + the frame's own pivot
 			const game::object_sheet_cell cell = game::object_sheet_cell_of(object.display_id);
 			const hb::shared::sprite_sheet::sprite_frame frame =
 				m_context.object_sprites[cell.sprite].get_frame(cell.frame);
@@ -6499,6 +7324,337 @@ namespace hb::client
 			}
 		}
 		return best;
+	}
+
+	void in_game_screen::block_object_tiles([[maybe_unused]] std::uint32_t object_id, map_object& object)
+	{
+		const std::span<const game::footprint_offset> tiles =
+			m_context.content.object_footprint_of(object.gameobject_id);
+		object.footprint.assign(tiles.begin(), tiles.end());
+		if (object.footprint.empty())
+		{
+			return; // the type blocks nothing, or the cache has not arrived (refresh_object_footprints catches up)
+		}
+		[[maybe_unused]] const game::footprint_change change =
+			game::apply_object_footprint(m_map, object.tile_x, object.tile_y, object.footprint);
+#ifdef DEF_CLAUDE_TESTING
+		journal_object_footprint("object_footprint_set", object_id, object, change);
+#endif
+	}
+
+	void in_game_screen::unblock_object_tiles([[maybe_unused]] std::uint32_t object_id, map_object& object)
+	{
+		if (object.footprint.empty())
+		{
+			return;
+		}
+		[[maybe_unused]] const game::footprint_change change =
+			game::remove_object_footprint(m_map, object.tile_x, object.tile_y, object.footprint);
+#ifdef DEF_CLAUDE_TESTING
+		journal_object_footprint("object_footprint_cleared", object_id, object, change);
+#endif
+		object.footprint.clear();
+	}
+
+	void in_game_screen::clear_map_objects()
+	{
+		m_map_objects.clear();
+		game::clear_object_footprints(m_map);
+	}
+
+	void in_game_screen::refresh_object_footprints()
+	{
+		m_footprint_cache_generation = m_context.content.generation();
+		// the walk-behind columns derive from the same rows (HB-0341): re-derived on next sight
+		m_object_depth_columns.clear();
+		m_walk_behind_occluders.clear();
+		game::clear_object_footprints(m_map);
+		for (auto& [object_id, object] : m_map_objects)
+		{
+			object.footprint.clear(); // already lifted wholesale above
+			block_object_tiles(object_id, object);
+		}
+	}
+
+#ifdef DEF_CLAUDE_TESTING
+	void in_game_screen::journal_object_footprint(std::string_view type, std::uint32_t object_id,
+	                                              const map_object& object, const game::footprint_change& change)
+	{
+		journal_record(journal_channel::state_map, type, [&](journal_fields& fields)
+		{
+			fields.add("object", object_id)
+				.add("gameobject", object.gameobject_id)
+				.add("x", object.tile_x)
+				.add("y", object.tile_y)
+				.add("tiles", object.footprint.size())
+				.add("changed", change.changed)
+				.add("off_map", change.off_map);
+		});
+	}
+#endif
+
+	const hb::shared::net::gameobject_interaction_cache_row* in_game_screen::object_interaction(
+		std::uint32_t object_id) const
+	{
+		if (object_id == 0)
+		{
+			return nullptr;
+		}
+		const auto found = m_map_objects.find(object_id);
+		if (found == m_map_objects.end())
+		{
+			return nullptr;
+		}
+		return m_context.content.gameobject_interaction_of(found->second.gameobject_id);
+	}
+
+	std::uint32_t in_game_screen::hovered_object_id() const
+	{
+		// the same precedence cursor_frame walks before it reaches an object
+		const bool pointer_taken = m_warp_fade != warp_fade::none || !m_cast_spell_id.empty()
+		                           || !m_cast_effect_id.empty() || is_charging_spell() || m_phase != phase::entered
+		                           || m_player_dead;
+		const bool entity_in_front = m_cursor_pick.identifiable && !m_cursor_self.hides_pick
+		                             && remote_of(m_cursor_pick.id) != nullptr;
+		if (pointer_taken || entity_in_front || object_interaction(m_cursor_object_id) == nullptr)
+		{
+			return 0;
+		}
+		return m_cursor_object_id;
+	}
+
+	int in_game_screen::object_cursor_frame(const hb::shared::net::gameobject_interaction_cache_row& row)
+	{
+		for (const object_cursor_rule& rule : object_cursor_rules)
+		{
+			if (static_cast<std::uint8_t>(rule.action) == row.action && rule.action_kind == row.action_kind)
+			{
+				return rule.frame;
+			}
+		}
+		return cursor_frame_actionable; // interactive, but no cursor of its own yet
+	}
+
+	void in_game_screen::begin_object_use(std::uint32_t object_id)
+	{
+		if (m_player_dead)
+		{
+			return; // dead: no object use until revive
+		}
+		const auto found = m_map_objects.find(object_id);
+		const hb::shared::net::gameobject_interaction_cache_row* row = object_interaction(object_id);
+		if (found == m_map_objects.end() || row == nullptr)
+		{
+			return;
+		}
+		// Using an object replaces every other intent; the held flags go too, as the window may eat the mouse-up.
+		m_pending_attack_id = 0;
+		m_attack_target_id = 0;
+		m_pending_interact_id = 0;
+		m_left_held = false;
+		m_mouse_held = false;
+		const map_object& object = found->second;
+		const int use_range = static_cast<int>(row->use_range);
+		const int reach =
+			game::chebyshev_distance(m_player.tile_x(), m_player.tile_y(), object.tile_x, object.tile_y);
+		game::tile_coord goal{};
+		if (reach <= use_range || !nearest_use_tile(object, use_range, goal))
+		{
+			// in range now - or no tile in range to walk to, so the server's refusal says why
+			m_pending_object_use_id = 0;
+			m_path.clear();
+			m_path_index = 0;
+			m_has_move_goal = false;
+			send_object_interact_request(object_id);
+			return;
+		}
+		// out of range: walk in (user ruling), and update_pending_object_use sends the request on arrival
+		m_pending_object_use_id = object_id;
+		m_repath_timer_seconds = 0.0;
+		issue_move_to(goal.x, goal.y);
+	}
+
+	bool in_game_screen::nearest_use_tile(const map_object& object, int use_range, game::tile_coord& tile) const
+	{
+		const int player_x = m_player.tile_x();
+		const int player_y = m_player.tile_y();
+		bool found = false;
+		int best_reach = 0;
+		int best_squared = 0;
+		for (int dy = -use_range; dy <= use_range; ++dy)
+		{
+			for (int dx = -use_range; dx <= use_range; ++dx)
+			{
+				const int x = object.tile_x + dx;
+				const int y = object.tile_y + dy;
+				if (!tile_walkable(x, y))
+				{
+					continue;
+				}
+				// nearest by steps (Chebyshev), then by straight-line distance, so the walk ends facing the object
+				const int reach = game::chebyshev_distance(player_x, player_y, x, y);
+				const int squared = (x - player_x) * (x - player_x) + (y - player_y) * (y - player_y);
+				if (!found || reach < best_reach || (reach == best_reach && squared < best_squared))
+				{
+					found = true;
+					best_reach = reach;
+					best_squared = squared;
+					tile = game::tile_coord{x, y};
+				}
+			}
+		}
+		return found;
+	}
+
+	void in_game_screen::update_pending_object_use()
+	{
+		if (m_pending_object_use_id == 0)
+		{
+			return;
+		}
+		const auto found = m_map_objects.find(m_pending_object_use_id);
+		const hb::shared::net::gameobject_interaction_cache_row* row = object_interaction(m_pending_object_use_id);
+		if (found == m_map_objects.end() || row == nullptr)
+		{
+			m_pending_object_use_id = 0; // the object streamed out or stopped being usable
+			return;
+		}
+		if (m_player.is_moving())
+		{
+			return;
+		}
+		const int reach = game::chebyshev_distance(m_player.tile_x(), m_player.tile_y(), found->second.tile_x,
+		                                           found->second.tile_y);
+		if (reach <= static_cast<int>(row->use_range))
+		{
+			m_path.clear();
+			m_path_index = 0;
+			m_has_move_goal = false;
+			send_object_interact_request(m_pending_object_use_id);
+			m_pending_object_use_id = 0;
+		}
+		else if (m_path_index >= m_path.size() && !m_has_move_goal)
+		{
+			m_pending_object_use_id = 0; // walked as close as possible but still out of range: give up
+		}
+	}
+
+	void in_game_screen::send_object_interact_request(std::uint32_t object_id)
+	{
+		if (!m_networked)
+		{
+			return; // object use is server-run; a local test has no server to answer
+		}
+		hb::shared::net::object_interact_request request;
+		request.object_id = object_id;
+		m_connection.queue(request.serialize());
+#ifdef DEF_CLAUDE_TESTING
+		m_object_request_in_flight = object_id;
+		journal_object_use("object_use_requested", object_id, {});
+#endif
+	}
+
+	void in_game_screen::send_object_dialog_close_request()
+	{
+		if (!m_networked || m_object_window_id == 0)
+		{
+			return;
+		}
+		hb::shared::net::object_dialog_close_request request;
+		request.object_id = m_object_window_id;
+		m_connection.queue(request.serialize());
+#ifdef DEF_CLAUDE_TESTING
+		journal_object_use("object_close_requested", m_object_window_id, {});
+#endif
+	}
+
+	void in_game_screen::handle_object_dialog_open(const hb::shared::net::object_dialog_open& open)
+	{
+#ifdef DEF_CLAUDE_TESTING
+		m_object_request_in_flight = 0;
+		journal_object_use("object_dialog_opened", open.object_id, std::to_string(open.dialog_kind));
+#endif
+		if (open.dialog_kind != static_cast<std::uint8_t>(game::gameobject_dialog_kind::mailbox))
+		{
+			// a window this client cannot show: say so, and hand it straight back so the server closes it
+			hb::log::warning("object window: object {} opened unknown dialog kind {}", open.object_id,
+			                 open.dialog_kind);
+			m_object_window_id = open.object_id;
+			send_object_dialog_close_request();
+			return;
+		}
+		// one object window at a time: the server already ended the previous one (superseded)
+		m_object_window_id = open.object_id;
+		m_dialogs.open(dialog_id::mailbox); // replaces an open instance in place, with a fresh Close
+		hb::log::info("object window: mailbox opened at object {}", open.object_id);
+	}
+
+	void in_game_screen::handle_object_dialog_end(const hb::shared::net::object_dialog_end& end)
+	{
+		const bool ours = end.object_id == m_object_window_id && m_object_window_id != 0;
+#ifdef DEF_CLAUDE_TESTING
+		journal_object_use("object_dialog_ended", end.object_id,
+		                   std::string(object_end_reason_name(end.reason)) + (ours ? "" : " ignored"));
+#endif
+		if (!ours)
+		{
+			return; // a window this client already dropped (it left our view or the map)
+		}
+		m_object_window_id = 0;
+		m_dialogs.close(dialog_id::mailbox);
+		hb::log::info("object window: object {} ended (reason {})", end.object_id, end.reason);
+	}
+
+	void in_game_screen::close_object_window_locally(std::string_view reason)
+	{
+		if (m_object_window_id == 0)
+		{
+			return;
+		}
+#ifdef DEF_CLAUDE_TESTING
+		journal_object_use("object_dialog_closed_locally", m_object_window_id, reason);
+#endif
+		hb::log::info("object window: object {} closed locally ({})", m_object_window_id, reason);
+		m_object_window_id = 0;
+		m_dialogs.close(dialog_id::mailbox);
+	}
+
+	std::unique_ptr<dialog> in_game_screen::make_mailbox_dialog()
+	{
+		return std::make_unique<mailbox_dialog>([this]() { send_object_dialog_close_request(); });
+	}
+
+#ifdef DEF_CLAUDE_TESTING
+	std::string_view in_game_screen::object_end_reason_name(std::uint8_t reason)
+	{
+		using end_reason = hb::shared::net::object_dialog_end_reason;
+		switch (static_cast<end_reason>(reason))
+		{
+		case end_reason::closed: return "closed";
+		case end_reason::out_of_range: return "out_of_range";
+		case end_reason::object_gone: return "object_gone";
+		case end_reason::superseded: return "superseded";
+		case end_reason::player_state: return "player_state";
+		default: return "unknown";
+		}
+	}
+
+	void in_game_screen::journal_object_use(std::string_view type, std::uint32_t object_id, std::string_view detail)
+	{
+		journal_record(journal_channel::state_player, type, [&](journal_fields& fields)
+		{
+			fields.add("object", object_id);
+			if (const auto found = m_map_objects.find(object_id); found != m_map_objects.end())
+			{
+				fields.add("gameobject", found->second.gameobject_id)
+					.add("x", found->second.tile_x)
+					.add("y", found->second.tile_y);
+			}
+			if (!detail.empty())
+			{
+				fields.add("detail", detail);
+			}
+		});
 	}
 #endif
 
@@ -6620,23 +7776,19 @@ namespace hb::client
 	}
 
 	void in_game_screen::draw_hud_number(renderer& target, const hud_transform& t, const rect& anchor,
-	                                     hud_number_align align, std::string_view text, float px,
-	                                     const color& tint, bool additive) const
+	                                     hud_number_align align, std::string_view text, font_face face,
+	                                     float px, const color& tint, bool additive) const
 	{
-		const float base_height = m_context.font_regular.get_pixel_height();
-		// size the glyphs so their pixel height is `px` HUD-local px (guard a zero-height font)
-		const float glyph_scale = base_height > 0.0f ? px / base_height : 1.0f;
-		const float hud_scale = effective_action_bar_scale(m_context.graphics.action_bar_scale);
-		// Nearest-sampled atlases are crisp only at their draw density: glyph fit x bar scale (no UI scale here),
+		// The face is requested AT `px`, so its metrics are already HUD-local and no other face's height is read.
+		const float draw_scale = effective_action_bar_scale(m_context.graphics.action_bar_scale);
+		// Nearest-sampled atlases are crisp only at their draw density: the bar scale (no UI scale here),
 		// requested at the snapped bar scale while the draw stays exact.
-		const float draw_scale = glyph_scale * hud_scale;
 		const float snapped_bar_scale =
 			hud_number_atlas_scale_quantum
 			* std::round(m_context.graphics.action_bar_scale / hud_number_atlas_scale_quantum);
-		const float atlas_scale = glyph_scale * effective_action_bar_scale(snapped_bar_scale);
-		font& num_font = m_context.fonts.at(font_face::body, base_height, atlas_scale);
-		const int text_w = static_cast<int>(std::lround(num_font.measure_text(text) * glyph_scale));
-		const int text_h = static_cast<int>(std::lround(num_font.get_line_height() * glyph_scale));
+		font& num_font = m_context.fonts.at(face, px, effective_action_bar_scale(snapped_bar_scale));
+		const int text_w = num_font.measure_text(text);
+		const int text_h = num_font.get_line_height();
 		// place the text box inside the anchor per the alignment (each branch mirrors its call site's rounding)
 		int local_x = anchor.x + (anchor.width - text_w) / 2;
 		int local_y = anchor.y + (anchor.height - text_h) / 2;
@@ -6653,6 +7805,9 @@ namespace hb::client
 		default:
 			break; // the span-centre computed above
 		}
+		// the bar's bottom is the window's: a line box centred on the thin exp strip would hang its baseline past
+		// it, so no number's line box may end below the HUD (HB-0304)
+		local_y = std::min(local_y, hud_y + hud_height - text_h);
 		const rect on = hud_scale_rect(t, rect{local_x, local_y, text_w, text_h});
 		if (additive)
 		{
@@ -6690,6 +7845,23 @@ namespace hb::client
 		close_connection_on_purpose();
 	}
 
+	void in_game_screen::handle_entry_event(const event& incoming)
+	{
+		// Escape does what the entering popup's button does, and only while that shows: the Cancel after the shared
+		// waiting delay, or the way back once entry failed (which shows at once)
+		if (incoming.type == event_type::key_down && incoming.key == key_code::escape)
+		{
+			const entering_dialog* entering = m_dialogs.find_as<entering_dialog>(dialog_id::entering);
+			if (m_phase == phase::failed || (entering != nullptr && entering->offers_leave()))
+			{
+				switch_character();
+			}
+			return;
+		}
+		// no world was entered: the failure notice's button is the only live control
+		m_dialogs.handle_event(incoming, m_context);
+	}
+
 	void in_game_screen::switch_character()
 	{
 		// Drop the link and return to character select, still signed in.
@@ -6722,6 +7894,7 @@ namespace hb::client
 		m_pickup_held = false;
 		m_pending_attack_id = 0;
 		m_pending_interact_id = 0; // a dying click-to-talk intent dies with us
+		m_pending_object_use_id = 0; // ...and a walk-to-use one (the server ends an open object window itself)
 		m_attack_target_id = 0;
 		m_swing_busy_seconds = 0.0;
 		m_player_flinch_seconds = 0.0;
@@ -7145,10 +8318,12 @@ namespace hb::client
 			}
 			else
 			{
-				const int cell = hud_action_cell_at(m_context.ui_widgets[ui_widgets::hud], hud_px, hud_py);
+				const int cell = hud_action_cell_at(hud_px, hud_py);
 				if (cell >= 0)
 				{
 					m_context.audio.play_ui_click(); // every action-grid cell click clicks
+					// every cell shows its pressed art while the button is held; the action itself stays on the press
+					m_hud_pressed_action = cell;
 				}
 				if (cell == hud_settings_cell)
 				{
@@ -7173,10 +8348,6 @@ namespace hb::client
 					// the (0,2) action button opens the spell-book: the effect-preview list (.claude/design/effects.md)
 					m_dialogs.toggle(dialog_id::spell_book);
 				}
-				else
-				{
-					m_hud_pressed_action = cell;
-				}
 			}
 		}
 		return true;
@@ -7190,13 +8361,10 @@ namespace hb::client
 			m_dialogs.handle_event(incoming, m_context);
 			return;
 		}
-		if (m_phase == phase::failed)
+		if (m_phase == phase::failed ||
+		    (m_phase == phase::connecting && incoming.type == event_type::key_down && incoming.key == key_code::escape))
 		{
-			// No world was entered: Escape returns to character select.
-			if (incoming.type == event_type::key_down && incoming.key == key_code::escape)
-			{
-				switch_character();
-			}
+			handle_entry_event(incoming);
 			return;
 		}
 		// a mouse click during an Alt hold marks it as Alt+click (not a clean tap), so the ground-label toggle
@@ -7205,10 +8373,18 @@ namespace hb::client
 		{
 			m_alt_click_since_press = true;
 		}
+		// the action-grid press ends with the left button, whichever window takes the release: a cell that opened
+		// a window under the cursor would otherwise never see it and stay drawn pressed (HB-0305)
+		if (incoming.type == event_type::mouse_button_up && incoming.button == mouse_button::left)
+		{
+			m_hud_pressed_action = -1;
+		}
 		// Hit-test order follows draw order: the bar's press outranks normal windows, but not a modal,
-		// a capturing window or a live item drag (measured 2026-09-06: a window over the bar ate its clicks).
+		// a capturing window or a live item drag (measured 2026-09-06: a window over the bar ate its clicks),
+		// nor a window drawn over the bar because it is too tall to fit above it (HB-0286).
 		if (m_phase == phase::entered && !m_dialogs.has_modal() && !m_dialogs.any_capturing()
-		    && !m_dialogs.broker().active() && handle_hud_press(incoming))
+		    && !m_dialogs.broker().active() && !m_dialogs.covers_bar_at_cursor(m_context)
+		    && handle_hud_press(incoming))
 		{
 			return;
 		}
@@ -7452,6 +8628,17 @@ namespace hb::client
 					}
 				}
 			}
+			// a click-to-use object (the mailbox): use it, walking in first when out of range. Our own drawn body
+			// in front of it keeps the click, as the hover cursor does.
+			if (!self.on_sprite)
+			{
+				if (const std::uint32_t object_id = object_at(incoming.x, incoming.y, object_pick_filter::interactive);
+				    object_id != 0)
+				{
+					begin_object_use(object_id);
+					return;
+				}
+			}
 			// clicking your OWN character (silhouette, sprite box or foot tile) initiates a pickup, never a move.
 			if (self.on_sprite || pointer_on_self(incoming.x, incoming.y))
 			{
@@ -7462,6 +8649,7 @@ namespace hb::client
 			m_pending_attack_id = 0;   // a plain ground click clears any queued attack
 			m_attack_target_id = 0;    // ...and disengages the hold-to-attack target
 			m_pending_interact_id = 0; // ...and abandons a walk-to-talk intent (the player changed their mind)
+			m_pending_object_use_id = 0; // ...and a walk-to-use intent
 			// A PLAIN GROUND CLICK IS PLAYER INTENT, so it is one of the two places Illusion Movement's
 			// mirror applies (illusion_mirror_goal; a no-op when no inverting status is live).
 			const game::tile_coord target = illusion_mirror_goal(tile_at_screen(incoming.x, incoming.y));
@@ -7474,7 +8662,6 @@ namespace hb::client
 			m_left_held = false;
 			m_mouse_held = false;
 			m_pickup_held = false; // releasing ends a hold-to-pickup
-			m_hud_pressed_action = -1; // release the action-grid press feedback
 			// releasing the button ends a hold-to-attack sequence. A swing already queued (m_pending_attack_id)
 			// still fires once, so even a quick click lands exactly one swing.
 			m_attack_target_id = 0;
@@ -7523,7 +8710,7 @@ namespace hb::client
 		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::middle
 		    && m_context.game.debug_object_ids)
 		{
-			m_debug_target_object = object_at_cursor(incoming.x, incoming.y);
+			m_debug_target_object = object_at(incoming.x, incoming.y, object_pick_filter::any);
 		}
 #endif
 	}
@@ -7659,6 +8846,7 @@ namespace hb::client
 		m_light.advance(step_seconds);
 		advance_world_clock(step_seconds);
 		m_ambient_life_seconds += step_seconds;  // the tree-sway / firefly clock
+		advance_bubble(step_seconds);            // HB-0342: the see-through bubble's fade and box
 		m_status_aura_seconds += step_seconds;   // the ONE clock every status aura on screen takes its frame from
 		if (m_map_light == map_environment::map_light::indoor)
 		{
@@ -7730,14 +8918,14 @@ namespace hb::client
 			sheet_stats.unspent_points = m_stats.unspent_points;
 			// combat-scaling inputs so the sheet can derive the potential Damage range (bare-hand/weapon roll scaled
 			// by STR) and cap the STR ramp - the same formula the server rolls
-			sheet_stats.stat_base = m_stats.base;
+			sheet_stats.stat_base = hb::shared::net::character_stat_base;
 			sheet_stats.stat_cap = m_stats.cap;
 			sheet_stats.hand_damage_min = m_stats.hand_damage_min;
 			sheet_stats.hand_damage_max = m_stats.hand_damage_max;
 			sheet_stats.str_damage_bonus_per_mille = m_stats.str_damage_bonus_per_mille;
 			sheet_stats.attack_swing_ms = m_stats.attack_swing_ms;
 			sheet_stats.defense_k = m_stats.defense_k;
-			sheet_stats.defense_cap_pct = m_stats.defense_cap_pct;
+			sheet_stats.defense_cap_per_mille = m_stats.defense_cap_per_mille;
 			// Flat defence from active statuses, summed as the server sums it; an unresolved status adds nothing.
 			int status_defense = 0;
 			for (const hb::shared::net::active_status_entry& live : m_player_statuses)
@@ -7751,11 +8939,11 @@ namespace hb::client
 			sheet_stats.status_defense_bonus = status_defense;
 			sheet->set_stats(sheet_stats);
 		}
-		// feed the open Level-Up window the live attributes + pool + cap each frame (staging is kept locally in the
+		// feed the open Level-Up window the live attributes + pool + caps each frame (staging is kept locally in the
 		// dialog; a server stats_updated flows in through m_stats and re-syncs it).
 		if (auto* allocate = m_dialogs.find_as<stat_allocate_dialog>(dialog_id::stat_allocate))
 		{
-			allocate->set_state(m_stats.attributes, m_stats.unspent_points, m_stats.cap);
+			allocate->set_state(m_stats.attributes, m_stats.unspent_points, m_stats.cap, m_stats.total_max);
 		}
 		// feed the open inventory window the live bag items + wearer sex each frame (it is a dialog now; its
 		// double-click timer counts down in its own update via the manager).
@@ -7771,6 +8959,7 @@ namespace hb::client
 			shop->set_wearer_sex(m_player.look().sex);
 			shop->set_gold(m_player_gold);
 			shop->set_repair_all_cost(m_repair_all_cost);
+			shop->set_rates(m_shop_rates);
 			shop->set_skip_sell_confirm(m_context.game.shop_skip_sell_confirm);
 		}
 		else if (m_shop_npc_guid != 0)
@@ -7851,6 +9040,11 @@ namespace hb::client
 		{
 			m_spell_cache_generation = m_context.content.generation();
 			refresh_spell_book();
+		}
+		// the footprint cache arrived or changed under the streamed objects: re-block them from the fresh rows
+		if (m_context.content.generation() != m_footprint_cache_generation)
+		{
+			refresh_object_footprints();
 		}
 		m_pickup_cooldown_seconds = std::max(0.0, m_pickup_cooldown_seconds - step_seconds); // pickup anti-spam
 		m_notice_seconds = std::max(0.0, m_notice_seconds - step_seconds); // action-rejection notice fade-out
@@ -8072,6 +9266,7 @@ namespace hb::client
 				}
 			}
 		}
+		update_pending_object_use();
 
 
 		// Hold-to-attack: the next swing as soon as the player is ready.
@@ -8354,6 +9549,15 @@ namespace hb::client
 				}
 				continue;
 			}
+			// The rules follow world_enter_response and re-arrive on a config reload, so handle them in any phase.
+			if (id == hb::shared::net::message_id::world_rules)
+			{
+				if (const auto rules = hb::shared::net::world_rules::deserialize(incoming))
+				{
+					apply_world_rules(*rules);
+				}
+				continue;
+			}
 			// The spell book arrives in the entry burst, so handle it in any phase. Additive, never revoked (4.17).
 			if (id == hb::shared::net::message_id::spell_learned)
 			{
@@ -8401,7 +9605,7 @@ namespace hb::client
 				else
 				{
 					hb::log::warning("world entry denied (result {})", static_cast<int>(spawn->result));
-					mark_enter_failed();
+					mark_enter_failed(enter_refusal_reason_id(spawn->result));
 				}
 				continue;
 			}
@@ -8489,6 +9693,7 @@ namespace hb::client
 						              is_creature ? "creature" : "player", appeared->object_id,
 						              appeared->display_id, appeared->x, appeared->y);
 #ifdef DEF_CLAUDE_TESTING
+						frame_timing::get().note(frame_mark::entities_appeared);
 						journal_record(journal_channel::state_entity, "entity_appeared", [&](journal_fields& fields)
 						{
 							fields.add("object_id", appeared->object_id)
@@ -8958,15 +10163,48 @@ namespace hb::client
 					// a static map object entered our interest area (server-streamed); store it for drawing
 					if (const auto appeared = hb::shared::net::object_appeared::deserialize(incoming))
 					{
-						m_map_objects[appeared->object_id] =
-							map_object{appeared->display_id, appeared->x, appeared->y};
+						// a re-sent id replaces the old placement, so its old footprint goes first
+						map_object& object = m_map_objects[appeared->object_id];
+						unblock_object_tiles(appeared->object_id, object);
+						object = map_object{appeared->display_id, appeared->x, appeared->y, appeared->gameobject_id, {}};
+						block_object_tiles(appeared->object_id, object);
+#ifdef DEF_CLAUDE_TESTING
+						frame_timing::get().note(frame_mark::objects_appeared);
+#endif
 					}
 				}
 				else if (id == hb::shared::net::message_id::object_vanished)
 				{
 					if (const auto vanished = hb::shared::net::object_vanished::deserialize(incoming))
 					{
-						m_map_objects.erase(vanished->object_id);
+						if (const auto found = m_map_objects.find(vanished->object_id); found != m_map_objects.end())
+						{
+							unblock_object_tiles(found->first, found->second);
+							m_map_objects.erase(found);
+						}
+						// an object out of view takes its window and any walk toward it with it
+						if (vanished->object_id == m_object_window_id)
+						{
+							close_object_window_locally("object_vanished");
+						}
+						if (vanished->object_id == m_pending_object_use_id)
+						{
+							m_pending_object_use_id = 0;
+						}
+					}
+				}
+				else if (id == hb::shared::net::message_id::object_dialog_open)
+				{
+					if (const auto open = hb::shared::net::object_dialog_open::deserialize(incoming))
+					{
+						handle_object_dialog_open(*open);
+					}
+				}
+				else if (id == hb::shared::net::message_id::object_dialog_end)
+				{
+					if (const auto end = hb::shared::net::object_dialog_end::deserialize(incoming))
+					{
+						handle_object_dialog_end(*end);
 					}
 				}
 				else if (id == hb::shared::net::message_id::world_clock)
@@ -9041,6 +10279,15 @@ namespace hb::client
 						const auto code = static_cast<hb::shared::net::notice_code>(notice->code);
 						apply_cast_notice(code);
 						show_notice(code);
+#ifdef DEF_CLAUDE_TESTING
+						// an object request answered with a refusal (range, level, faction, item, cooldown)
+						if (m_object_request_in_flight != 0)
+						{
+							journal_object_use("object_use_refused", m_object_request_in_flight,
+							                   std::to_string(notice->code));
+							m_object_request_in_flight = 0;
+						}
+#endif
 					}
 				}
 				else if (id == hb::shared::net::message_id::resurrect_offer)
@@ -9323,7 +10570,7 @@ namespace hb::client
 		if (!alive && m_phase == phase::connecting)
 		{
 			hb::log::warning("world connection dropped before entry");
-			mark_enter_failed();
+			mark_enter_failed("world.enter_failed_connect");
 		}
 		// A drop after entry (mid-warp included); mark_connection_lost moves the phase, so it fires once.
 		else if (!alive && m_phase == phase::entered)
@@ -9368,6 +10615,10 @@ namespace hb::client
 			else
 #endif
 			{
+#ifdef DEF_CLAUDE_TESTING
+				// HB-0349: the in-world render split into consecutive sections for the frame-time recorder
+				frame_lap lap;
+#endif
 				// Advance the eased camera follow at the interpolated instant.
 				const double extra_seconds = m_context.interpolation_alpha * simulation_step_seconds;
 				m_camera.update(extra_seconds, frame_seconds);
@@ -9391,6 +10642,9 @@ namespace hb::client
 				{
 					draw_tile_tints(target); // teleport/object/non-walkable tints, on the ground beneath objects
 				}
+#endif
+#ifdef DEF_CLAUDE_TESTING
+				lap.split(frame_section::render_map);
 #endif
 				// Rain splashes lie at tile level, under the sprites; streaks sort into the sprite pass.
 				m_weather.set_view_origin(m_camera.to_world_x(0), m_camera.to_world_y(0));
@@ -9548,6 +10802,26 @@ namespace hb::client
 #endif
 				// The depth-sorted list is built once and read by the sprites and the shadow field.
 				build_draw_items(extra_seconds);
+#ifdef DEF_CLAUDE_TESTING
+				lap.split(frame_section::render_items);
+#endif
+				// HB-0341: the occluder stamp BEFORE anything reads it - the light stamp and the sprite pass both test
+				// characters against it. Nothing large in view, or no backend support: characters draw as before.
+				m_walk_behind_live = false;
+				if (!m_walk_behind_occluders.empty() && target.walk_behind_available() && target.begin_occluder_stamp())
+				{
+					draw_world_occluders(target);
+					target.end_occluder_stamp();
+				}
+#ifdef DEF_CLAUDE_TESTING
+				lap.split(frame_section::render_occluders);
+#endif
+				// HB-0342: which art fades around the local player, and whether it is hidden at all, before any draw
+				prepare_bubble(target, extra_seconds);
+#ifdef DEF_CLAUDE_TESTING
+				lap.split(frame_section::render_bubble);
+				journal_walk_behind(extra_seconds);
+#endif
 				// Gate the depth stamp on the machine capability (depth_lit_available), not only the setting.
 				const bool depth_lit_wanted = m_context.game.debug_depth_lit && target.depth_lit_available();
 				// the depth OVERLAY draws the buffer itself, so it needs the pass run even on a backend where
@@ -9562,7 +10836,14 @@ namespace hb::client
 						target.end_depth_stamp();
 					}
 				}
+#ifdef DEF_CLAUDE_TESTING
+				lap.split(frame_section::render_depth);
+#endif
 				draw_world_sprites(target, extra_seconds);
+#ifdef DEF_CLAUDE_TESTING
+				lap.split(frame_section::render_sprites);
+				journal_bubble();
+#endif
 				// The light field starts black; the sun and moon fills ADD to the old ambient (exact at noon and
 				// midnight) and stay two draws so occlusion can mask them apart.
 				target.begin_light_layer();
@@ -9616,7 +10897,7 @@ namespace hb::client
 				target.end_shadow_mask();
 				// The focus light goes after the clouds and outside the merge scratch, so nothing in the sky dims it.
 				// Every radial emitter draws in one loop; the depth origin matches draw_world_depth's.
-				const int depth_view_tile_y = static_cast<int>(std::floor(m_camera.to_world_y(0) / tile_pixels));
+				const int depth_view_tile_y = this->depth_view_tile_y();
 				{
 					const rect glow_source{0, 0, night_glow_texture_size, night_glow_texture_size};
 					const std::span<const light_emitter> pool_emitters = m_lights.emitters();
@@ -9929,8 +11210,14 @@ namespace hb::client
 				}
 #endif
 
+#ifdef DEF_CLAUDE_TESTING
+				lap.split(frame_section::render_lights);
+#endif
 				target.end_world_layer(static_cast<float>(m_camera.subpixel_x()),
 				                       static_cast<float>(m_camera.subpixel_y()));
+#ifdef DEF_CLAUDE_TESTING
+				lap.split(frame_section::render_composite);
+#endif
 
 				// combat-feedback overlay (creature names + floating damage numbers) on top of the composited
 				// world, drawn crisp in the UI layer (positioned from the world view via the camera)
@@ -9947,8 +11234,13 @@ namespace hb::client
 				{
 					draw_object_id_labels(target); // per-object display ids, same crisp UI overlay layer
 				}
+				lap.split(frame_section::render_overlays);
 #endif
 			}
+#ifdef DEF_CLAUDE_TESTING
+			// the HUD's share: everything from here to the end of the in-world render
+			frame_lap hud_lap;
+#endif
 
 #ifdef DEF_CLAUDE_TESTING
 			// Draw cost is this render()'s time; the FPS moved to the user-facing counter.
@@ -10036,8 +11328,15 @@ namespace hb::client
 				                                       hud_y + hud_portrait_disc_cy - hud_portrait_disc_r,
 				                                       2 * hud_portrait_disc_r, 2 * hud_portrait_disc_r}),
 				                m_player.look(), m_equipped_items); // worn set -> portrait reflects equipment live
-				// the decorative scrollwork inset over the wooden middle (a translucent overlay)
-				blit(ui_widgets::hud_status_area, hud_x + hud_status_x, hud_y + hud_status_y);
+				// the info panel: the 8-slice gold trim over the wooden middle, its open centre showing the wood
+				const rect info_panel{
+					hud_x + hud_status_x + hud_info_gap_after_bars, hud_y + hud_status_y + hud_info_margin_top,
+					ui_widgets::hud_info_panel_width - hud_info_gap_after_bars - hud_info_gap_before_stance,
+					ui_widgets::hud_info_panel_height - hud_info_margin_top - hud_info_margin_bottom};
+				const rect info_on_screen = hud_scale_rect(t, info_panel);
+				draw_eight_slice_scaled(target, hud, ui_widgets::hud_info_trim_frames,
+				                        rect{info_on_screen.x, info_on_screen.y, info_panel.width, info_panel.height},
+				                        t.scale_y);
 
 				// HP / MP horizontal fills, clipped left-to-right to the eased fraction
 				const auto draw_hbar = [&](std::size_t frame, int local_y, double frac)
@@ -10067,8 +11366,8 @@ namespace hb::client
 						const std::string text = format_stat_value(current, maximum, m_context.game.stat_format);
 						const rect anchor{hud_x + hud_hp_x, hud_y + local_y, hud_bar_h_w - bar_number_right_margin,
 						                  hud_bar_h_h};
-						draw_hud_number(target, t, anchor, hud_number_align::right, text, bar_number_px,
-						                bar_number_color, true);
+						draw_hud_number(target, t, anchor, hud_number_align::right, text, font_face::digits,
+						                bar_number_px, bar_number_color, true);
 					};
 					draw_bar_value(hud_hp_y, m_vitals.hp, m_vitals.max_hp);
 					draw_bar_value(hud_mp_y, m_vitals.mp, m_vitals.max_mp);
@@ -10090,20 +11389,35 @@ namespace hb::client
 				draw_vbar(ui_widgets::hud_stamina_fill, hud_stamina_x, m_vital_fill[2]);
 				draw_vbar(ui_widgets::hud_hunger_fill, hud_hunger_x, m_vital_fill[3]);
 
-				// The stance toggle's three faces (user found the amber one, 2026-09-08): grey peace, amber combat +
-				// safe attack, red combat unprotected. Peace hides the latch, which a cast still reads.
+				// Hover is the cursor mapped back into unscaled HUD space (the stance toggle and the action grid).
+				int hover_x = 0;
+				int hover_y = 0;
+				hud_local_point(m_context.mouse_x, m_context.mouse_y, hover_x, hover_y);
+
+				// The stance toggle's three faces (user found the amber one, 2026-09-08): grey peace, gold combat +
+				// safe attack, red combat unprotected. Peace hides the latch, which a cast still reads. The HD faces
+				// scale into their square; the overlays SCREEN over it: the critical while Alt arms a critical
+				// strike in combat stance (user ruling 2026-10-03), the highlight on hover.
 				const std::size_t stance_frame =
 					!m_player.is_combat_stance() ? ui_widgets::hud_stance_peace
 					: m_context.game.safe_attack ? ui_widgets::hud_stance_safe
 					                             : ui_widgets::hud_stance_combat;
-				blit(stance_frame, hud_x + hud_stance_x, hud_y + hud_stance_y);
+				const rect stance_face = hud_scale_rect(
+					t, rect{hud_x + hud_stance_face_x, hud_y + hud_stance_y, hud_stance_face_size, hud_stance_face_size});
+				hud.draw_scaled(target, stance_frame, stance_face);
+				if (m_player.is_combat_stance() && m_context.alt_down)
+				{
+					hud.draw_tinted_scaled_screen(target, ui_widgets::hud_stance_critical, stance_face, untinted_color);
+				}
+				if (hud_stance_rect().contains(hover_x, hover_y))
+				{
+					hud.draw_tinted_scaled_screen(target, ui_widgets::hud_stance_highlight, stance_face,
+					                              ui_colors::stance_hover_screen_tint);
+				}
 
 				// action-button grid: each cell drawn from its own sliced frame; the hovered or pressed cell
-				// swaps in its lit frame. Hover uses the cursor mapped back into unscaled HUD space.
-				int hover_x = 0;
-				int hover_y = 0;
-				hud_local_point(m_context.mouse_x, m_context.mouse_y, hover_x, hover_y);
-				const int hover_cell = hud_action_cell_at(hud, hover_x, hover_y);
+				// swaps in its lit frame.
+				const int hover_cell = hud_action_cell_at(hover_x, hover_y);
 				const int lit_cell = m_hud_pressed_action >= 0 ? m_hud_pressed_action : hover_cell;
 				for (int i = 0; i < hud_grid_cols * hud_grid_rows; ++i)
 				{
@@ -10114,14 +11428,15 @@ namespace hb::client
 						                                                    : ui_widgets::hud_action_hover_first;
 						frame = base + static_cast<std::size_t>(i);
 					}
-					const rect cell = hud_action_cell_rect(hud, i);
-					blit(frame, cell.x, cell.y);
+					// the slot maps to the screen first, so the fitted art is centred on whole on-screen pixels
+					const rect slot = hud_scale_rect(t, hud_action_cell_rect(i));
+					hud.draw_scaled(target, frame, fit_action_cell_art(slot, hud.get_frame(frame)));
 				}
 				// pulse the Character button while stat points are unspent (mirrors the sheet's Level-Up pulse), so
 				// the player is nudged to spend them without a separate badge.
 				if (m_stats.unspent_points > 0)
 				{
-					const rect cchar = hud_action_cell_rect(hud, hud_character_cell);
+					const rect cchar = hud_scale_rect(t, hud_action_cell_rect(hud_character_cell));
 					constexpr double pulse_peak_alpha = 130.0;
 					constexpr color pulse_tint{255, 232, 168, 255};
 					const std::size_t char_frame =
@@ -10129,7 +11444,7 @@ namespace hb::client
 					const auto glow = static_cast<std::uint8_t>(std::lround(pulse_peak_alpha * m_hud_pulse));
 					// re-draw the button's OWN icon additively (not a flat rect) so the glow is exactly the button
 					// shape + size at any HUD scale, matching the sheet's Level-Up pulse.
-					hud.draw_tinted_scaled_additive(target, char_frame, hud_scale_rect(t, cchar),
+					hud.draw_tinted_scaled_additive(target, char_frame, fit_action_cell_art(cchar, hud.get_frame(char_frame)),
 					                                color{pulse_tint.r, pulse_tint.g, pulse_tint.b, glow});
 				}
 
@@ -10159,8 +11474,8 @@ namespace hb::client
 					                                          m_context.game.exp_format);
 					const int gh = static_cast<int>(hud.get_frame(ui_widgets::hud_exp_fill).logical_height());
 					const rect anchor{exp_left, layer_y, hud_exp_w, gh}; // centre on the bar's midline
-					draw_hud_number(target, t, anchor, hud_number_align::centred, text, bar_number_px,
-					                bar_number_color, true);
+					draw_hud_number(target, t, anchor, hud_number_align::centred, text, font_face::digits,
+					                bar_number_px, bar_number_color, true);
 				}
 
 				// The level badge over the portrait disc, drawn last; its number is additive.
@@ -10171,24 +11486,16 @@ namespace hb::client
 					const std::string text = std::format("{}", m_vitals.level);
 					const rect anchor{hud_x + hud_level_x, hud_y + hud_level_y, badge.logical_width(),
 					                  badge.logical_height()};
-					draw_hud_number(target, t, anchor, hud_number_align::badge_centred, text, hud_level_number_px,
-					                level_number_color, true);
+					draw_hud_number(target, t, anchor, hud_number_align::badge_centred, text, font_face::digits,
+					                hud_level_number_px, level_number_color, true);
 				}
 
-				// Map name + coordinates, centred in the bar's middle band.
+				// The map name, centred in the info panel (the coordinates hang under the minimap, minimap_dialog).
 				{
-					const std::string map_name = localized_map_name();
-					const int mtx = m_player.tile_x();
-					const int mty = m_player.tile_y();
-					const std::string map_loc = std::vformat(std::string(lang::get("world.location")),
-					                                         std::make_format_args(map_name, mtx, mty));
-					constexpr float map_px = 12.0f;
 					constexpr color map_text_color{224, 214, 188, 255}; // warm parchment label over the wooden bar
-					const rect anchor{hud_x + hud_status_x, hud_y + hud_status_y, hud_stance_x - hud_status_x,
-					                  hud_stance_size};
 					// non-additive: draw_hud_number lays its own 1px drop shadow under the flat label
-					draw_hud_number(target, t, anchor, hud_number_align::centred, map_loc, map_px, map_text_color,
-					                false);
+					draw_hud_number(target, t, info_panel, hud_number_align::centred, localized_map_name(),
+					                font_face::overlay_small, hud_map_line_px, map_text_color, false);
 				}
 
 				// The status icon row above the bar: positive left, negative right, laid out in HUD-local space.
@@ -10263,6 +11570,14 @@ namespace hb::client
 				m_npc_bar.render(target, hud_top - npc_bar_hud_gap);
 			}
 
+			// a window too tall for the space above the bar lifts the normal windows over it (HB-0286); an item
+			// dragged between them floats above them again
+			if (m_dialogs.windows_cover_bar(m_context))
+			{
+				m_dialogs.render_over_bar(target, m_context);
+				m_dialogs.broker().render_overlay(target, m_context);
+			}
+
 			// modal dialogs (a confirm-revert) dim the screen and sit ON TOP of the HUD; the normal dialogs
 			// and the inventory already rendered UNDER the HUD above
 			m_dialogs.render_over_hud(target, m_context);
@@ -10284,6 +11599,9 @@ namespace hb::client
 				// the whole window, including any letterbox bars - not just the 640x480 logical view
 				target.fill_output(color{0, 0, 0, alpha});
 			}
+#ifdef DEF_CLAUDE_TESTING
+			hud_lap.split(frame_section::render_hud);
+#endif
 			return;
 		}
 
@@ -10560,6 +11878,48 @@ namespace hb::client
 			// Where a ground click would send the player (mirrored under Illusion Movement).
 			const game::tile_coord walk_to = illusion_mirror_goal(tile);
 			probe["walk_goal_tile"] = {static_cast<int>(walk_to.x), static_cast<int>(walk_to.y)};
+			// HB-0321: why the tile blocks - the map file's own bit versus a streamed object's footprint
+			nlohmann::json blocking_objects = nlohmann::json::array();
+			for (const auto& [object_id, object] : m_map_objects)
+			{
+				const bool covers = std::any_of(object.footprint.begin(), object.footprint.end(),
+				                                [&](const game::footprint_offset& offset)
+				                                {
+					                                return object.tile_x + offset.dx == tile.x
+					                                       && object.tile_y + offset.dy == tile.y;
+				                                });
+				if (covers)
+				{
+					blocking_objects.push_back(object_id);
+				}
+			}
+			probe["tile_blocking"] = {
+				{"map_blocked", m_map.in_bounds(tile.x, tile.y)
+				                    && (m_map.attributes[m_map.index(tile.x, tile.y)] & game::map_flags::blocked) != 0},
+				{"object_blocked", m_map.is_object_blocked(tile.x, tile.y)},
+				{"object_count", game::object_block_count(m_map, tile.x, tile.y)},
+				{"water", m_map.is_water(tile.x, tile.y)},
+				{"passable", m_map.is_passable(tile.x, tile.y)},
+				{"objects", std::move(blocking_objects)}};
+			probe["walk_behind"] = nlohmann::json::parse(walk_behind_probe(logical_x, logical_y));
+			probe["bubble"] = nlohmann::json::parse(bubble_probe());
+			// The click-to-use object a click here would use (live entities still take the click first).
+			if (const std::uint32_t object_id = object_at(logical_x, logical_y, object_pick_filter::interactive);
+			    object_id != 0)
+			{
+				const map_object& object = m_map_objects.at(object_id);
+				const hb::shared::net::gameobject_interaction_cache_row& row = *object_interaction(object_id);
+				probe["object"] = {{"object_id", object_id},
+				                   {"gameobject_id", object.gameobject_id},
+				                   {"display_id", object.display_id},
+				                   {"tile", {object.tile_x, object.tile_y}},
+				                   {"use_range", row.use_range},
+				                   {"action", row.action},
+				                   {"action_kind", row.action_kind},
+				                   {"cursor_frame", object_cursor_frame(row)}};
+			}
+			probe["object_window"] = m_object_window_id;
+			probe["pending_object_use"] = m_pending_object_use_id;
 			// The pick a real click resolves, with both verdicts reported separately.
 			const cursor_pick hit = pick_at(logical_x, logical_y);
 			if (hit.identifiable)
@@ -10655,7 +12015,6 @@ namespace hb::client
 
 		// The HUD bar is reported before the windows, in handle_event's order; rects go through hud_scale_rect.
 		const hud_transform transform = hud_bg_transform();
-		sprite& hud = m_context.ui_widgets[ui_widgets::hud];
 		std::vector<agent_widget> screen_widgets;
 
 		add_widget_value(screen_widgets, "hud.stance", widget_kind::button, {},
@@ -10672,7 +12031,7 @@ namespace hb::client
 			// the icon cells carry no text of their own - the id is the handle here, which is exactly why the
 			// widget record allows an empty label
 			add_widget(screen_widgets, std::string(cell_ids[cell]), widget_kind::button, {},
-			           hud_scale_rect(transform, hud_action_cell_rect(hud, cell)), live);
+			           hud_scale_rect(transform, hud_action_cell_rect(cell)), live);
 		}
 
 		// The status icon row through the same transform; display-only slots.
@@ -10686,8 +12045,10 @@ namespace hb::client
 		std::vector<agent_widget> windows = m_dialogs.agent_widgets(m_context);
 		std::vector<agent_widget> out;
 		out.reserve(screen_widgets.size() + windows.size());
-		std::vector<agent_widget>& first = modal ? windows : screen_widgets;
-		std::vector<agent_widget>& second = modal ? screen_widgets : windows;
+		// windows drawn over the bar are hit first, as a modal is
+		const bool windows_first = modal || m_dialogs.windows_cover_bar(m_context);
+		std::vector<agent_widget>& first = windows_first ? windows : screen_widgets;
+		std::vector<agent_widget>& second = windows_first ? screen_widgets : windows;
 		out.insert(out.end(), std::make_move_iterator(first.begin()), std::make_move_iterator(first.end()));
 		out.insert(out.end(), std::make_move_iterator(second.begin()), std::make_move_iterator(second.end()));
 		return out;

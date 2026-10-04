@@ -20,9 +20,11 @@ messages, rule ids and `ENFORCE`; replay counts, self-test total and deny output
                           paths.py       project root, allow-list, MSYS/8.3/junction resolution
                           shell.py       command segmentation, tokenizing, every delete's targets
                           cpp_source.py  C++ lexer, Source, the rule registry, evaluate()
+                          py_source.py   Python lexer-light helpers: masking, call arguments (A1)
                           runner.py      the PreToolUse flow every entry point shares
                           fixtures.py, selftest.py   the `--self-test` collector
-      rules/write/        w3_outside_root.py (W3); s1_schemata_gap.py (S1q, S1n); cpp/ - one module per
+      rules/write/        w3_outside_root.py (W3); s1_schemata_gap.py (S1q, S1n); a1_sharp_scaling.py (A1c,
+                          A1b, A1d); p1_popup_buttons.py (P1d, P1k); cpp/ - one module per
                           C++ rule section below,
                           cpp/__init__.py the aggregate that runs them over one shared Source
       rules/delete/       w2_literal_delete_paths.py (W2)
@@ -51,6 +53,8 @@ messages, rule ids and `ENFORCE`; replay counts, self-test total and deny output
 | 25 | W3, W3-unresolved | `rules/write/w3_outside_root.py` |
 | 26 | W5 | `rules/dispatch/w5_agent_spawns_agent.py` |
 | 27 | S1q, S1n | `rules/write/s1_schemata_gap.py` |
+| 28 | A1c, A1b, A1d | `rules/write/a1_sharp_scaling.py` |
+| 29 | P1d, P1k | `rules/write/p1_popup_buttons.py` |
 
 - Entry points: each is wired in `.claude/settings.json` as
   `python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/<entry>.py"`, so a git worktree runs its own copy,
@@ -84,11 +88,13 @@ messages, rule ids and `ENFORCE`; replay counts, self-test total and deny output
   for both the C++ path and the shell path.
 - `--self-test` on any entry point (`python -I -S .claude/hooks/std_guard.py --self-test`) runs every
   rule module's own cases and checks, then the few that span modules (every message ASCII, `ENFORCE`
-  holds only the user's ids, one call's C++ and W3 denies merged). 607 cases, 0 failures (2026-09-29);
+  holds only the user's ids, one call's C++ and W3 denies merged). 607 cases, 0 failures (2026-09-29); 789 with
+  sect. 28's A1 module (182 cases), 0 failures (2026-10-03); 845 with sect. 29's P1 module (56 cases), 0 failures
+  (2026-10-03);
   the "23 rules" it prints is the C++ ids plus W1, W2 and W3, as the monolith counted it.
 - `replay.py`: runs the same rule modules over past transcripts (`--pre-move` adds the
   `repos4-Helbreath` history; `--show <id> --sample N` prints hits, including `--show W1`,
-  `--show W2`, `--show W3`, `--show W5`, `--show S1q` and `--show S1n`).
+  `--show W2`, `--show W3`, `--show W5`, `--show S1q`, `--show S1n`, `--show A1c`, `--show A1b`, `--show A1d`, `--show P1d` and `--show P1k`).
 - Hits are appended to `build/hooks/hits.jsonl`, resolved from `hooklib/output.py`'s own location, so a
   copy of the tree elsewhere logs under its own grandparent, never here. The file rotates to `.1` at
   5 MB.
@@ -888,6 +894,215 @@ below, and a further shape could still find a gap.
 - **Consequence to know**: past the bound the parts that could not be diffed within the budget count as changed,
   so the C rules can log hits on lines the write did not touch (log-only). Only mass edits of a large repetitive
   file reach it; normal edits do not.
+
+## 28. art scaling is nearest neighbour or a high-sharpness resample - A1c, A1b, A1d (class c, log-only)
+
+User, 2026-10-03: "no art scaling without using nearest neighbor or a high sharpness upscale/reduction to
+ensure quality". Recorded in CLAUDE.md (code section, "Any art scaling is nearest neighbour or a high-sharpness
+resample, never plain linear") and `coding_standards/ui-kit.md` ("How art is scaled"): offline bakes and in-client
+draws alike, Lanczos-class for reductions, plain bilinear/box not acceptable, the UI authored for 1440p at 150%.
+
+- **Classification: (c) partly checkable.** Not covered by an existing id (C1-C21 police style, W1-W5 the workflow;
+  CLAUDE.md "resize art ON THE ASSET" has none). The checkable part is the place a filter is CHOSEN, which is
+  nearly always a literal: SDL's texture scale mode in `src/client` (A1c) and the `resample` / `method` /
+  `interpolation` argument of a Pillow or OpenCV resize in a written `.py` file or an inline script (A1b a soft
+  filter named, A1d none named). Not checkable (d), left to review: the sharpness of a hand-rolled resampler (a
+  kernel written in C++ or numpy); which filter a draw ends up with when the mode is set elsewhere (a texture's
+  mode is runtime state, A1c sees only the line that sets it); art made by an external tool (ImageMagick, ffmpeg,
+  the Workbench); and whether a given Python resize is art or a view (the exemption below is a heuristic).
+- **Build-time or git fits the C++ half better, a bake helper the Python half.** A hook sees only edits, so the
+  one existing offender (the census below) was never an edit it could have caught. A one-line tree check in the
+  build/verify script (`rg SDL_SCALEMODE_LINEAR src/client` against an allow-list of file:line) would judge the
+  whole tree on every build, and a pre-commit hook would judge exactly the staged change; either would make the
+  A1c hook a courtesy. For Python the strongest enforcement is not a check: one shared `resample()` helper under
+  `src/tools/` that names Lanczos/nearest, so a bake never chooses a filter at all. The hook stays the early
+  warning while agents write the code; the PM weighs the build check.
+- **Scope: a PROJECT hook, built generalized.** This could be a global hook because the Python half is
+  project-agnostic: "never resize art with a bilinear/box/default filter" is the user's art-quality standard and
+  holds for any image script on this machine, and `python_rel` / `scan_python` read no project path (the one
+  project-specific part is `CLIENT_PREFIX`, the SDL3 renderer under `src/client/`). A global install needs the
+  user's approval (global-hooks rule, 2026-09-28) and a split: the Python half global, the C++ half per project.
+- **Where it hangs.** One module, `rules/write/a1_sharp_scaling.py`, registered with the write action in
+  `std_guard.py` (Write/Edit/MultiEdit of C++ in `src/client` and of any `.py`) and in `shell_guard.py` (the
+  inline-script text of a Bash/PowerShell command, the same dual face as W3). `settings.json` needs no change: both
+  entry points are already wired. New library: `hooklib/py_source.py` (comment/string masking, call arguments).
+- **A1c**: a CHANGED line in `src/client/*.{h,cpp}` that selects plain linear sampling: `SDL_SCALEMODE_LINEAR`,
+  SDL2's `SDL_ScaleModeLinear` / `Best`, `SDL_HINT_RENDER_SCALE_QUALITY`, or a soft stb_image_resize filter
+  (`STBIR_FILTER_BOX|TRIANGLE|CUBICBSPLINE`). Comments and string contents are ignored; a `#define` line is
+  scanned (review fix, 2026-10-03: preprocessor lines were skipped wholesale); a comparison (`mode ==
+  SDL_SCALEMODE_LINEAR`, a log label) reads a mode and is not a selection. Exempt: ONLY the world anti-aliasing
+  selector expression itself - `<..>antialias<..> ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_PIXELART|NEAREST`, one
+  line or wrapped within two lines either side (`sdl_renderer.cpp:376`) - and a `scale-ok` waiver. Review fix:
+  the exemption used to be "the line or the two before it mention `antialias`, `world_mode` or
+  `world_scale_mode`", which also excused a new LINEAR line just after :376 and any `world_mode_*` variable; now
+  only the LINEAR token inside the selector match is excused, so those fire. NEAREST and PIXELART never fire (the
+  1:1 composited targets). The waiver is `scale-ok` in a comment on the line OR in the run of comment lines
+  (up to 3) directly above it (`// scale-ok: <why>`; Python `# scale-ok: <why>`); the client agent already writes
+  it above the line at `sdl_renderer.cpp` (the `smooth ? LINEAR : NEAREST` texture path), which is why the census
+  now reads 0.
+- **A1b**: `.resize(` / `.thumbnail(` / `ImageOps.fit|contain|cover|pad(` / `cv2.resize(` whose filter argument
+  (`resample=`, `method=`, `interpolation=`, or the positional slot) is BILINEAR, BOX, HAMMING, LINEAR, a
+  `cv2.INTER_LINEAR|AREA`, or the integer values of those (Pillow 2 4 5, OpenCV 1 3). Lanczos, nearest,
+  antialias and bicubic pass. A filter name bound once (`RS = Image.BILINEAR`) is resolved through ONE alias
+  map built per text on first use (review fix: it was rescanned per call, quadratic: 2,000 calls in 72 KB took
+  10 s, a 5,000-call heredoc 29 s). An argument this reader cannot resolve (a function parameter) is "unknown"
+  and passes. A bare integer is a Pillow filter only in the `resample=` keyword form or when the size argument
+  is a tuple/list literal (review fix: `self.resize(3, 4)` in a PIL-importing file fired); a call whose receiver
+  is `self`/`cls`, whose size argument is a bare number or is missing is not a Pillow call at all and is skipped
+  (also for A1d). Accepted miss: `im.resize(size, 4)` (a bare-name size and a positional int) - if it cannot
+  tell, it does not fire. **A1d**: the same calls naming no filter at all; Pillow's default depends on its
+  version and the image mode, cv2's is linear.
+- Python gate and exemptions: A1d needs a `PIL` / `cv2` import (or `Image.open|fromarray|new`) in the text, so
+  `arr.resize((3, 3))` and a class's own `resize()` never fire; A1b may also fire on a qualified `Image.BOX`
+  with no import in a snippet. A script is a PREVIEW, not art, and skipped, when its text or file name says
+  screenshot / `.jpg` / `quality=` / contact / preview / review / annotate / view-only / `ImageDraw` AND it never
+  names an art destination (`stage/`, `.hba`, bake, assetc, ui_kit, UI Assets). Like the C++ rules, only calls on
+  lines the write changes are judged (diff against the file on disk; offline an Edit is its new_string against
+  old_string). A write that adds neither a resize call nor a filter name is not judged at all (a prefilter on the
+  added text).
+- Inline scripts: a Bash/PowerShell command is scanned only when one of its shell SEGMENTS is a Python run - the
+  command word is `python`/`python3`/`py`/`pythonw` (any path, `.exe`) and it takes `-c`, `-` (stdin) or a
+  heredoc (`hooklib.shell.split_top_level`, `shell_tokens`, `heredoc_openers`). Review item, done: Python that
+  is only QUOTED by another command - a `git commit -m "... python -c '...Image.BILINEAR'"`, a heredoc commit
+  message, an `echo`, a `grep` pattern - has a different command word and no longer fires A1b. Still a known
+  false-positive class: a python run whose own text quotes resize code as DATA (a hook author's fixtures, a
+  patch script). A shell command past 300,000 characters is skipped.
+- Never in `ENFORCE`; `decide(..., enforce={"A1b"})` builds the ASCII deny (self-tested, and the real `ENFORCE`
+  does not deny).
+- **Self-test: 182 cases in the module, 789 across the suite, 0 failures** (`python -m py_compile` clean). 115
+  table cases (A1c 20 must-fire / 22 must-not-fire, A1b 17 / 28, A1d 10 / 18), 21 shell cases (9 / 12), 6
+  Python and 4 C++ edit cases, a MultiEdit, 3 on-disk diff cases, 9 malformed events, 7 hostile inputs against a
+  2 s budget (worst 0.3 s) and 7 + 1 bare-name inputs against a 0.5 s budget (5,000 calls each, in a Write and in
+  a heredoc; 0.04-0.11 s), the size cap, log rows, ASCII messages and the deny path. Each review fix has cases
+  and a mutant that fails them (checked by monkeypatching the old behaviour back: the quadratic alias scan
+  fails the five bare-name budgets at 17-32 s each; integers-always-filters fails 7 cases; the old broad AA
+  context fails 6; skipping `#define` fails 2; "any python mention is inline" fails 4).
+  Must-not-fire includes the world AA ternary verbatim from `sdl_renderer.cpp:376` (one-line and wrapped, with
+  `: NEAREST`, with `m_settings->antialiasing`), the 1:1 NEAREST targets (light, shadow mask), PIXELART,
+  `world_scale_mode`, a comparison, LINEAR in a comment or a string, a waiver on the line or above it,
+  `src/server`, `src/shared` and a `working/reference/` path. Must-fire includes a LINEAR line right after the
+  selector, `world_mode_blur = LINEAR`, `bool antialiasing; ... LINEAR`, and `#define X SDL_SCALEMODE_LINEAR`.
+- **Replay** (`replay.py --pre-move`, 6,095 Write/Edit/MultiEdit and 23,389 Bash/PowerShell calls; the transcripts
+  hold 134 Pillow resize/thumbnail calls outside this hooks session): A1c 0 hits, A1b 0, A1d 1, hand-checked.
+  The 134 split: 98 name NEAREST or LANCZOS, 0 name a soft filter, 36 name none, of which 35 are screenshot
+  previews (exempt) and 1 is `sheet.paste(im.resize((480, 360)))`, a contact-sheet montage, a false positive. The
+  replay prints more (3 A1b, 10 A1d at the time of writing): every other row is this hooks session's own fixtures
+  and probes (heredocs that quote resize code as data, above), and the number grows as the session does. History is
+  clean because agents already name NEAREST/LANCZOS.
+- **Census** (the 5,101 current files under `src/`, `working/`, `stage/`, `external/`, `build/`, `.claude/`, each
+  a whole-file Write): 0 hits. The one it found earlier, `src/client/sdl_renderer.cpp` (`smooth ?
+  SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST`, ~line 1339-1342), now carries the client agent's `// scale-ok:`
+  comment above it ("`smooth` is asked for only by procedural gradients ... UI art draws through the sharp
+  pre-resample path"), so the waiver is honoured. Correction of the earlier note: `smooth_backdrops` is no
+  longer in the working tree (the client agent removed it); that `smooth` parameter is what remains, and it is
+  the one place the client is replacing with the sharp pre-resample path. Python: 8 files hold a resize call; 6
+  already name a sharp filter and the 2 default ones are `working/.claude-working/contact_sheet.py` and
+  `annotated_sheet.py`, view-only sheets the preview heuristic skips (without it: 2 A1d). Git history: of the three
+  commits that ever added a `SDL_SCALEMODE_LINEAR` line, the AA selector lines are exempt and the `smooth`
+  line is the hit; the `world_mode_name` comparison is not a selection.
+- Cost: the module adds about 5 ms of import to every Write/Edit and shell call (median of 30 alternating
+  subprocess runs, with start-up, 2026-10-03 after the fixes: a client C++ Edit with no scale mode +16 ms, a
+  500-resize Python Write +21 ms, a shell call with inline Python +12 ms, a plain shell call +18 ms). The
+  prefilter keeps the C++ half from building a second Source for an edit that does not mention a scale mode.
+- Open for the user, before any enforcing: (1) is bicubic "high sharpness"? It passes today (Pillow's own default
+  is bicubic and the standard names Lanczos only as an example); (2) is PIXELART (SDL 3.4's sharp-edged
+  nearest) acceptable? It passes, as the world's non-AA mode; (3) the `scale-ok` waiver is a convention this
+  rule invented that the client already uses, not yet written into CLAUDE.md; (4) whether the world AA LINEAR
+  stays sanctioned.
+- Not ready to enforce. The mechanics are sound (fail-open, ASCII, 0.3 s worst case, linear in the input), but the
+  history has no real violation to prove precision on, the Python preview exemption is a heuristic with one
+  measured miss, and the waiver convention is not yet in CLAUDE.md. Run log-only for a week of live client work
+  and read the A1c rows; enforce A1c only after the waiver convention is in CLAUDE.md.
+
+## 29. every popup has a button, and a waiting popup gets its Cancel late - P1d, P1k (class c, log-only)
+
+User, 2026-10-03: "all popup dialogs need to have an OK or some kind of button, not "esc to do action" type of
+thing. Escape should be an option, and any action button requested by the user should be boldened to represent an
+action the user should take. But when disconnected or unable to login, a button would be nice along side the ESC
+key". Same day, a second clause: "The button should only show when N seconds have passed and allows the player to
+cancel, returning to the character screen or login screen. Further more, any "waiting for..." screen should only
+have a button after N seconds, as a standard rule." Recorded in `coding_standards/ui-kit.md` sect. 14 ("Every popup
+has a button", "Waiting popups get their Cancel late").
+
+- **Classification: (c) partly checkable.** Not covered by an existing id (C1-C21 police style, W1-W5 the
+  workflow). The prompt text is `lang.json` inside `general.hba`, edited through the Workbench, so no Write/Edit
+  ever shows it. What a write to `src/client` does show is the popup CLASS and its dismissal code.
+  - **Checkable (P1d, P1k).** A popup built in a `.cpp` that has no kit-button draw call anywhere in the file
+    (this also covers a waiting popup that never grows a Cancel); a localization key whose name is a keystroke
+    prompt.
+  - **Not checkable (d), left to a test pass.** Bold on the action button (which button is "the action" is a design
+    judgement; `draw_kit_button` takes a font argument, and every popup today passes `dialog_font_label`);
+    "Esc does what the dismiss button does" (semantic); the waiting popup's Cancel appearing only after N seconds
+    (a runtime gate on an elapsed timer, with no marker a write hook can see); that the delay is ONE shared constant
+    (a tree-wide property, not a property of one write, and the constant does not exist yet to name); that Cancel
+    returns to the screen the wait started from (control flow across screens). Inventing a constant name or a
+    "cancel_after" pattern to grep for would be a rule fitted to code that is not written yet.
+- **A test-agent UI sweep, then a build check, fit the rest better than a hook.** The test agent drives the bridge:
+  open each busy / waiting state (connect, create, delete, enter world), `hb_widgets` at t=0 (no Cancel) and after N
+  seconds (a Cancel is listed), press it and read the screen (login or character select), press Esc on every
+  message popup and compare with the button's result, and read the label font of the action button. Once the shared
+  delay constant exists, a one-line build/verify check (`rg` for a second literal delay in `src/client`, and that
+  every `show_busy` caller is on the one constant) judges the whole tree on every build.
+- **Scope: a PROJECT hook.** Everything it reads is this repo's client: `src/client`, `notification_dialog`,
+  `dialog_tier::modal`, `draw_kit_button`, `lang::get`. Nothing in it generalizes to another project, so it is not a
+  global candidate.
+- **Where it hangs.** One module, `rules/write/p1_popup_buttons.py`, registered with the write action in
+  `std_guard.py` (Write/Edit/MultiEdit of `src/client` C++). `settings.json` needs no change: the entry point is
+  already wired.
+- **P1d**: a whole `.cpp` under `src/client` that builds a popup and has no `draw_*button(` call. A popup is any of:
+  - E1 its constructor initializes the `notification_dialog` base (the modal, no-X base);
+  - E2 a `dialog` / `closable_dialog` / `conditional_close_dialog` constructor passes `dialog_tier::modal`;
+  - E3 it dismisses on a `key == key_code::escape` AND `key == key_code::enter` comparison plus a
+    `mouse_button_down`, with no `.contains(` hit test in the file (the click-anywhere-or-Esc shape);
+  - E4 its sibling `.h` (read from disk) makes it non-closable AND non-dismissable (`can_close` and `dismissable`
+    both `return false`) and the `.cpp` wraps a message (`wrap_text(`): the forced-choice notice, as opposed to a
+    HUD window like the minimap, which wraps none.
+  A `confirm_dialog` descendant is not a popup here (its base draws the buttons).
+  Reported when the write creates the file, removes the last button call, or changes the reported line (the
+  constructor initializer, or the Esc comparison for E3); an edit elsewhere in an old offender stays quiet, like
+  every rule here. Whole files only: an Edit that cannot be applied to the file on disk is a snippet and stays quiet.
+- **P1k**: a CHANGED line in `src/client` that calls `lang::get("<ns>.<key>")` where the last key segment names a
+  keystroke PROMPT: `continue_hint`, `dismiss_hint`, `click_to_continue`, `press_any` / `press_esc`, `esc_to` /
+  `esc_hint` (also `escape_`), or `any_key`. A bare `esc` / `escape` token or a `click_` / `press_` / `tap_` prefix
+  is NOT a prompt (review note B, 2026-10-03: `settings.click_sound`, `controls.click_to_move`,
+  `controls.press_to_talk`, `audio.tap_volume`, `key.escape`, `spell.escape` are settings and keybinding labels and
+  are must-not-fire cases). It sees the key NAME only, never the text, so `world.enter_failed` (whose text is the
+  Esc prompt) passes: this is the weaker half and advisory.
+- **E4 cost, and E's file-level masking (documented limits).** E4's two file-level facts (the header makes it a
+  no-X notice; the `.cpp` wraps a message) are computed once per file, not per constructor line: rescanning per line
+  was quadratic (32 s at 8,000 constructors, review note A); the self-test now times that repro, 0.125 s. E3, and
+  E4's `wrap_text(` and the no-button test, are judged over the WHOLE file: one file that holds a popup and an
+  unrelated class that has a button (or one that wraps text) is judged as one, so a button elsewhere in the file
+  masks a button-less popup, and a second class's `wrap_text(` can make E4 claim a HUD window. File-level masking is
+  the price of not parsing classes; it errs toward silence on the first and toward a log row on the second.
+- **Waiver**: `// popup-ok: <why>` on the line, or in the comment lines (up to 3) directly above it, for a file the
+  heuristics take for a popup and is not one. A busy / waiting popup is NOT waivable: the second clause gives it a
+  Cancel after the delay, so it needs a button call too.
+- **Measured 2026-10-03 (log-only).** Census, all 230 current `src/client` `.h`/`.cpp` as whole-file Writes through
+  the real module (0.54 s in all): P1d 2 files, both real by reading - `entering_dialog.cpp` (E4: the "entering the
+  world" popup and its failure notice, `in_game_screen.cpp` swaps the text and Esc returns to character select, no
+  button) and `overlay.cpp` (E3: `show_message` is dismissed by any click, Enter or Esc, with a `continue_hint` line
+  instead of a button; it serves every login, account-create, character-create and character-select message, and
+  its `busy` state is the "waiting for" popup with no Cancel) - and P1k 1 hit, real (`overlay.cpp:136`,
+  `overlay.continue_hint`). 0 false positives of 3. The first cut of E3 also fired on `window.cpp` (the SDL key map
+  `return key_code::escape`); requiring a `key ==` comparison removed it. The seven popups that carry buttons
+  (`connection_lost`, `drop_confirm`, `quantity`, `resurrect_offer`, `shop_confirm`, `revive`, `dialog.cpp`'s
+  `confirm_dialog`) all pass.
+  Replay, `--pre-move`, 6,205 Write/Edit calls, 2,976 C++ under `src/`: P1d 0, P1k 0. That is a measurement of the
+  history, not of the rule: only 47 of the 1,436 recorded `src/client` writes are whole-file `.cpp` Writes, and none
+  creates or touches the two offenders, so the hand-checked false-positive sample is empty. The rule's precision
+  rests on the census and the 38-case table (56 cases with the on-disk, log, hostile-input and E4 timing checks). Live: a Write that touches `overlay.cpp:58` logged one
+  log-only `P1d` row, printed nothing, 4 ms in the rule, 159 ms wall including interpreter start-up.
+- **Because only edits are seen, the two offenders are not catchable by this hook until someone touches them.** A
+  tree check at build time (the census script's logic, or `rg -L draw_kit_button` over files that name a popup
+  base) would judge them on every build; a pre-commit hook would judge exactly the staged change. Either would make
+  the hook a courtesy; the PM weighs it.
+- Ready to enforce? **No.** The mechanics are sound (fail-open, ASCII, log-only, linear, timed), but there is no
+  historical hit to prove precision on and E4 reads a sibling header, which is the most fitted of the four
+  popup shapes. Run it log-only through the UI-remaster work (HB-0291), read the P1d rows, and enforce only after
+  the user rules on it. Open for the user: (1) is P1k worth keeping, given it reads a key name and not the text; (2)
+  should the waiting-popup delay get a named shared constant first, so a second rule (every `show_busy` caller uses
+  it) has something to check.
 
 ## install, 2026-09-28
 

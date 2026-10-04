@@ -18,7 +18,15 @@ anything in this directory runs (a file may ask to run before the schema pass in
 | `0002_seed_world_content.sql` | Baseline in the 2026-09-16 shape, maps referenced by name. Superseded by 0003; kept as history. |
 | `0003_seed_world_content.sql` | SQLite baseline, map references as ids (P1, 2026-09-29), delete-first. Superseded by 0004; kept as history. |
 | `0004_seed_world_content.sql` | The first MySQL baseline: every row of all 26 content tables in the MERGE form (P4, 2026-09-29). Superseded by 0005; kept as history. |
-| `0005_seed_world_content.sql` | The current **baseline**: 0004's content with 11 rows corrected (HB-0152, 2026-09-30), below. |
+| `0005_seed_world_content.sql` | Baseline: 0004's content with 11 rows corrected (HB-0152, 2026-09-30), below. Superseded by 0006; kept as history. |
+| `0006_seed_world_content.sql` | Baseline: 0005's content with the object placements split into the `gameobjects` catalog and `gameobject_spawns` (HB-0321, 2026-10-03), below. Superseded by 0008; kept as history. |
+| `0007_empty_placements_for_the_catalog.sql` | `-- phase: before_schema`: empties the old `gameobjects` placements so the schema pass can reshape it into the catalog (HB-0321). Superseded by 0008; kept as history. |
+| `0008_seed_world_content.sql` | The current **baseline**: 0006's content without the catalog's dropped `footprint_reviewed` column (HB-0321, 2026-10-03), below. |
+| `0009_mailbox_interactions.sql` | The two mailbox types' use rules and dialog, and a placed pair on map 1 (HB-0326, 2026-10-03), below. |
+| `0010_object_footprints.sql` | The blocked tiles of every object type, generated from the footprint editor's JSON (HB-0321, 2026-10-03), below. |
+| `0011_object_footprints.sql` | The same table re-exported with the anchor rule: 86 prop types gain their anchor tile (HB-0337, 2026-10-03), below. |
+| `0012_object_footprints.sql` | The same table re-exported with the two mailbox types blocking their own tile (HB-0326, 2026-10-04), below. |
+| `0013_object_footprints.sql` | The same table re-exported with the user's hand review in the footprint editor (HB-0321, 2026-10-04), below. |
 
 **What 0005 changed** (HB-0152): ten teleports and one start point aimed at tiles the server refuses
 (`map_service::resolve_spawn`: out of bounds or blocked), all three inherited from the 1999 map
@@ -33,6 +41,88 @@ and none of which is a teleport tile, read from the `.map` files:
 
 It was extracted from a copy of `hb_world` holding those three UPDATEs, not from the live schema: an
 existing `hb_world` gets the rows when the baseline runs.
+
+**What 0006 and 0007 changed** (HB-0321): `gameobjects` was the placements table (`id, object_id, map_id,
+x_pos, y_pos`). It is now the object CATALOG, one row per object type (`id, display_id, category`; `display_id` is the
+client art id the server streams, and is NOT unique - variants share art and differ in footprint or
+category; `category` is `gameobject_category` in `src/shared/game/gameobject.h`). 0006 also stated a
+`footprint_reviewed` column and a unique `display_id`; both were retired the same day (0008, below). The placements are `gameobject_spawns`
+(`gameobject_id` -> `gameobjects.id`, NO ACTION), and `gameobject_footprints(gameobject_id, dx, dy)` holds
+each type's blocked tiles (empty for now). 0006 states 1,032 catalog rows - display ids 1..1030 from the
+gitignored `object_registry.json`, plus the mailbox pair 1031/1032 - numbered 1..1032 in (category,
+display_id) order, so a catalog id never equals its display id by accident; and the same 50,794 placements
+0005 stated, keyed by catalog id. It was extracted from the live `hb_world` (old shape) through the
+extractor's split, with `--exclude-rows gameobject_spawns=53127,53128`: the two mailbox placements there are
+a preview the user has not accepted. Every other table is byte-identical to 0005.
+
+Schemata cannot rename a table in the model, so the old table is reshaped in place, and that needs it
+empty: 0007 (before the schema pass) deletes the placements, the schema pass reshapes it under the DEV
+`--allow-destructive-schema` opt-in, and 0006 (after it) states them again. 0007 is numbered AFTER the
+baseline on purpose - a file before the newest baseline is superseded and never runs. Take a
+`db_snapshot.ps1` snapshot of `hb_world` before that boot: the opt-in's `__pd_` copy is taken after 0007
+has run (HB-0324). A boot WITHOUT the opt-in runs 0007 and then refuses the reshape, leaving no placements
+until a boot with it.
+
+**What 0008 changed** (HB-0321): the catalog lost `footprint_reviewed` (whether a type has a footprint is
+a query on `gameobject_footprints`; the review state lives in the authoring tool's JSON) and
+`UX_gameobjects_display_id` became the plain `idx_gameobjects_display_id`. It is a NEW BASELINE, not a plain
+data migration, because a fresh schema runs only the newest baseline: 0006 names `footprint_reviewed` in
+its catalog INSERT, which the new shape refuses. Extracted from the live `hb_world` after 0006 + 0007 ran
+there (no rows left out); every row is 0006's. On an existing schema the drop is destructive, so it needs
+the DEV `--allow-destructive-schema` boot (an ordinary boot refuses it by name and writes nothing), and
+then 0008 runs as a merge.
+
+**What 0009 added** (HB-0326): the first usable objects. `gameobject_use_rules` (one row per usable catalog
+type: `use_range` in Chebyshev tiles 1..`gameobject_use_range_max`, `cooldown_seconds`, `min_level`, a player
+`faction` or NULL for any, a `required_item_id` or NULL) and `gameobject_dialog` (the window a usable type
+opens, keyed on its use rules so a dialog cannot exist without them; `dialog_id` is `gameobject_dialog_kind`
+in `src/shared/game/gameobject.h`). Rows for the mailbox types 607 (display 1031) and 608 (display 1032):
+range 3, dialog 1 (mailbox); and two placements on map 1 at (132,38) and (136,38), ids 53129 and 53130 - the
+HB-0321 preview's ids 53127 and 53128 are not reused. It is a plain data migration: the two tables are new,
+so the schema pass adds them on an ordinary boot, and a fresh schema runs it after 0008.
+
+**What 0010 added** (HB-0321): the rows of `gameobject_footprints` - 4,602 blocked tiles over 398 of the 1,032
+catalog types (the other 634 entries are authored as blocking nothing and have no rows). The source is the footprint
+editor's file `stage/server/db/world/authoring/object_footprints.json`
+(`{"version":1,"objects":[{"gameobject_id","flags","reviewed","tiles":[[dx,dy],...]}]}`), and EVERY entry counts,
+reviewed or not: the user applied the drafts. `gameobject_id` is the catalog id, `dx`/`dy` are offsets from a
+placement; `flags` and `reviewed` are the editor's and are not stored. It is a plain data migration - the table
+already exists - and it REPLACES the table: `DELETE FROM gameobject_footprints`, then the rows in primary-key order
+(19 INSERTs), so the file alone decides what the table holds.
+
+It is generated by `src/tools/scripts/gen_object_footprints_migration.py`, never by hand:
+
+```
+python src/tools/scripts/gen_object_footprints_migration.py --mysql <schema> --out stage/server/db/world/data/NNNN_object_footprints.sql
+```
+
+`--mysql` names a schema holding the content BEFORE the file (a fresh schema that ran the baseline and every file
+up to the previous one); it is read only. The script checks that content against the previous file's own header
+hash, swaps in the JSON's footprints, and writes the `-- release:` line and the `-- content sha256:` / name-form
+lines for the result with the same code as `extract_world_seed.py --hash` (README rule, HB-0331). It refuses a
+`gameobject_id` that is not a catalog row, an offset beyond the model's bound, a repeated tile, and an existing
+`--out` (`--replace` only for a scratch copy). The same JSON and base content always give the same bytes.
+
+**A later re-export is a NEW migration, never an edit of 0010**: export the editor's JSON again, run the script with
+the next unused number against a schema at the previous file's content, and the new file replaces the whole table
+again. A fresh schema then runs 0010 and the new file in order; an existing one runs only the new file.
+
+**What 0011 changed** (HB-0337): the first re-export, by the rule above. Thin props whose art covers under 25% of
+their tile had empty footprints, so the map cleanup left lamp posts and fence rails walk-through. The rule now adds
+the anchor tile (0,0) to every non-decal object that the pre-strip maps blocked at every placement; applied to the
+authored JSON, it added the anchor to 86 prop types (534 placements). 0011 is 0010 plus exactly those 86 rows: 4,688
+rows, 4,602 + 86. It was generated against a copy of `hb_world` at 0010 with
+`--note` lines carrying the why into the header. On a dev database at 0010 it runs as the next file on an ordinary
+boot; a fresh schema runs 0008, 0009, 0010 and 0011. `--note <text>` (repeatable, one ASCII line) is how a re-export
+states why it differs.
+
+**What 0012 changed** (HB-0326): the second re-export. The two mailbox types (catalog 607 and 608) were authored with
+footprint tile (0,0) so a mailbox blocks its own tile. 0012 is 0011 plus exactly those 2 rows: 4,690 rows. Generated
+against a copy of `hb_world` at 0011 (its hash matched 0011's header), with `--note` carrying the why.
+
+**What 0013 changed** (HB-0321): the third re-export, the user's hand review in the footprint editor: 117 entries
+`reviewed`, 111 types changed, 4,690 -> 4,853 rows over 473 types (464 before). Generated against `hb_world` at 0012
+(its hash matched 0012's header; read only), with `--note` carrying the why. It replaces the table like 0010-0012.
 
 A seed is **generated, not hand-written**, from the live database:
 
@@ -65,6 +155,11 @@ the integer-key reshape also records `-- content sha256 (name form):`, the same 
 id written back as its name (`--hash-names`): it equals the old shape's `--hash`, which is how the
 reshape was proven to keep every row.
 
+**A data migration after a baseline states the content hash after it** (HB-0331): its leading block carries
+`-- content sha256:` (and the name form), measured with `--hash` / `--hash-names` on a fresh schema that ran
+the baseline and every file up to it. `world_boot_verify.ps1` checks a fresh world against the newest file's
+hash, and fails by name a file that states none - so add the line before the file is applied anywhere.
+
 ## Append-only applies to the seed too
 
 Schemata records a checksum of every migration - on MySQL the FNV-1a hash of the file's BYTES - and
@@ -75,7 +170,7 @@ overwrite an existing one: pass `--replace` only while that file has not been ap
 
 **A file is never deleted or renamed either, a superseded one included** (HB-0143, Schemata rc.15): a
 recorded id that no file in this directory names is refused at boot, before anything runs. A fresh
-database records only the newest baseline; dev has recorded 0004 and 0005, so both files must stay.
+database records only the newest baseline; dev has recorded 0004 to 0007, so every file must stay.
 
 A migration here is `NNNN_<snake_case_description>.sql` with the next unused number and a
 `-- release:` header line, and is never edited or deleted once it has shipped

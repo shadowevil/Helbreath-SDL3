@@ -13,8 +13,10 @@
 #include "screen.h"
 #include "screen_manager.h"
 #include "shadow.h"
+#include "sharp_resampler.h"
 #include "sound_manager.h"
 #include "sprite_collection.h"
+#include "ui_frame_sizes.h"
 #include "world_assets.h"
 
 #include "shared/game/entity_registry.h"
@@ -84,7 +86,14 @@ namespace hb::client
 		static constexpr float icon_height = 9.0f;
 		// the decorative faces keep the 20px glyph box of the sprite-font banks they replaced
 		static constexpr float title_text_height = 20.0f;
-		static constexpr float damage_text_height = 20.0f;
+		// The combat face pins at its BIG tier (1999 type 0), the size the cast shout draws at; the medium
+		// tier is a smaller lazy bake.
+		static constexpr float combat_text_height = 18.0f;
+		// The general UI face. The 1999 Tahoma was 16; 13 / 10 keep today's widths (plans/font_overhaul.md Q4).
+		static constexpr float general_text_height = 13.0f;
+		static constexpr float general_label_height = 10.0f;
+		// The 1999 type 2 sprite font: 8px capitals in an 11px cell, about 10 of our height units.
+		static constexpr float overlay_small_text_height = 10.0f;
 
 		// Archive paths: the data files, then the sprite groups this object loads and owns.
 		static constexpr std::string_view data_directory = "data";
@@ -100,8 +109,9 @@ namespace hb::client
 		static constexpr std::string_view ui_widgets_group = "sprites/ui_widgets";
 		static constexpr std::string_view objects_group = "sprites/objects";
 		static constexpr std::size_t first_group_slot = 0;
-		static constexpr bool smooth_backdrops = true; // ui_screens load LINEAR, the widget chrome NEAREST
-		static constexpr bool crisp_chrome = false;
+		static constexpr bool crisp_chrome = false; // the item icon sheets sample NEAREST
+		// the backdrops are authored at screen size: drawn by cover fit, never at a logical size of their own
+		static constexpr float backdrop_density = 1.0f;
 		static constexpr float round_to_nearest = 0.5f;
 
 		// the --start-screen value that runs the load itself instead of running it up front
@@ -126,11 +136,22 @@ namespace hb::client
 		// Every TrueType size the client draws with; the screen_context bindings are PINNED entries, re-baked
 		// in place on a rescale. Constructed in initialize() once the renderer is known.
 		std::optional<font_cache> m_fonts;
-		font* m_font_damage = nullptr; // the combat numbers' face, pinned at SCREEN density
+		// Pinned at SCREEN density: world text sits on the display's pixel grid, never a dialog's.
+		font* m_font_combat = nullptr;        // floating combat text and the cast shout
+		font* m_font_overlay_small = nullptr; // the small combat tier
+		font* m_font_general = nullptr;       // the front end's body text
+		font* m_font_general_bold = nullptr;  // the front end's bold names
+		font* m_font_general_label = nullptr; // the front end's kit button labels
+		font* m_font_general_label_bold = nullptr; // ...and their bold twin, a popup's primary action
+		font* m_dialog_font_label_bold = nullptr;  // the dialog-density kit label's bold twin (dialog density)
 		font* m_font_emoji = nullptr;  // the colour emoji face, pinned at SCREEN density (chat draws it every frame)
 
 		// The mounted data/*.hba set, file-backed and lazy; every screen loads its art from it.
 		std::optional<asset_archives> m_assets;
+		// the UI art's sharp resampler and the per-frame logical sizes it lays out by; declared before every
+		// collection that points at it, so it outlives them (HB-0295)
+		sharp_resampler m_sharp_resampler;
+		ui_frame_sizes m_ui_frame_sizes;
 		sprite_collection m_ui_screens;
 		sprite_collection m_ui_widgets;
 		sprite_collection m_item_atlases; // the item icon sheets: ground / pack / equip

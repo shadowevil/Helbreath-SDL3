@@ -24,9 +24,9 @@ namespace hb::client
 		void on_open(screen_context& ctx) override; // centre in the live UI width before the first render
 		void update(double step_seconds) override;  // drives the middle-button auto-repeat (+1 every 100ms)
 
-		// the authoritative attributes, unspent pool and per-stat cap, fed each frame; staging is kept apart, so
-		// a re-sync never disturbs an in-progress stage
-		void set_state(const attribute_values& attributes, int unspent, int cap);
+		// the authoritative attributes, unspent pool, per-stat cap and most the seven may sum to, fed each frame;
+		// staging is kept apart, so a re-sync only trims a stage the new limits no longer allow
+		void set_state(const attribute_values& attributes, int unspent, int cap, int total_max);
 		// submits the staged batch: the owner sends allocate_stats_request with these per-stat deltas.
 		void set_apply_handler(std::function<void(const attribute_values&)> handler)
 		{
@@ -47,7 +47,8 @@ namespace hb::client
 
 	private:
 		[[nodiscard]] int staged_total() const; // sum of all staged deltas
-		[[nodiscard]] int points_remaining() const; // unspent pool minus what is staged
+		[[nodiscard]] int spend_limit() const;      // the unspent pool, bounded by the room under the total max
+		[[nodiscard]] int points_remaining() const; // spend_limit minus what is staged
 		// points one +/- click applies: Shift 10, Ctrl 5, Ctrl+Shift all (the pool for +, the stat's stage for -),
 		// else 1; the middle-button hold always steps by 1
 		[[nodiscard]] int click_step(screen_context& ctx, int stat_index, bool is_plus) const;
@@ -68,6 +69,7 @@ namespace hb::client
 		static constexpr int btn_gap = 8;
 		static constexpr int btn_bottom_pad = 8;
 		static constexpr int default_cap = 200; // the per-stat cap before the first authoritative set_state
+		static constexpr int default_total_max = default_cap * static_cast<int>(attribute_count); // no extra bound
 
 		// the modifier steps click_step applies
 		static constexpr int shift_step = 10;
@@ -80,6 +82,7 @@ namespace hb::client
 		attribute_values m_attributes{};
 		int m_unspent = 0;
 		int m_cap = default_cap;
+		int m_total_max = default_total_max;
 		attribute_values m_staged{}; // per-stat points staged this session (not yet submitted)
 
 		std::function<void(const attribute_values&)> m_on_apply;

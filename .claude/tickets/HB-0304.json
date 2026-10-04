@@ -1,0 +1,22 @@
+{
+  "id": "HB-0304",
+  "summary": "Exp bar label is clipped by the bottom window edge at every resolution and bar scale",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "dev-08-fonts-and-config",
+  "tags": [],
+  "author": "test",
+  "created": "2026-10-03T18:24:42Z",
+  "updated": "2026-10-04T23:33:43Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/in_game_screen.cpp"
+    ],
+    "tickets": [
+      "HB-0295"
+    ]
+  },
+  "body": "Found by the test agent during the HB-0295 UI sweep (2026-10-03, Debug client, pool03), using full-window PrintWindow captures.\n\nThe exp bar's centred label (`0 / 506`) runs past the bottom edge of the window, so the lower part of every glyph is cut off. It reproduces in all 18 matrix cells: 640x480, 1920x1080 and 2560x1440, at UI scale 50/100/150 and bar scale 50/100/150. The bridge's own `hb_screenshot` shows the same cut at 1080p, so the capture method is not the cause. At bar 50% on 640x480 the label is also too small to read.\n\nRepro: enter the world at any resolution and look at the exp label under the action bar.\n\nEvidence: `build/screenshots/hb0295_test_exp_label_clipped.png`, three crops top to bottom: 640x480 b100 at 4x, 1920x1080 b100 at 3x, 2560x1440 b150 at 2x.\n\nLikely area: the exp bar draw in `src/client/in_game_screen.cpp` (HUD render, the \"Exp bar\" block near line 10171). The label's baseline or the bar's text rect sits too low for the face's line height. This is unverified against HEAD, so it may predate HB-0295.\n\n## Fix (client, 2026-10-03, HB-0295 fix round)\n\nCause: not HB-0295 and not the font overhaul. The label came in with commit 0e9549e (exp bar + value text): draw_hud_number centres the number's whole line box on the thin exp strip at hud_y + 71, so the baseline hangs ~0.8 px past y 480 and the digits' bottoms are cut. The overhaul only swapped the face to font_face::digits.\n\nFix: draw_hud_number clamps every HUD number's line box to end at or above the HUD bottom (hud_y + hud_height - text_h).\n\nSelf-check over the bridge: digits fully on screen at 1920x1080 bar 100 (~6 px clear) and bar 150, and at 640x480 bar 100 (~2 px clear). Crops: build/screenshots/hb0295_fix_exp_1080_100.png, hb0295_fix_exp_1080_150.png, hb0295_fix_exp_640_100.png. Awaiting the tester.\n\nUser 2026-10-04: \"Can you go ahead and commit and push into dev. I think we can call this done and dusted\"; fonts approved for commit. Closed with the dev-08-fonts-and-config commit.\n"
+}

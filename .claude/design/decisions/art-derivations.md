@@ -39,7 +39,12 @@ raw pixels 698,880 -> 873,600 bytes (+25%); entry compressed 0.184 MB -> 0.241 M
 5,391,936 source px and stored 4 x 91 x 120 = 43,680 (123.4x cut per symbol). The +15% the user asked
 for on 2026-09-07 ("a bit harder to see") is the LOGICAL size only, independent of the bake.
 
-## mailbox pivots (`client/object_display_ids.h`) - BUILT 2026-09-08
+## mailbox pivots (`client/object_display_ids.h`) - BUILT 2026-09-08, art replaced 2026-10-03
+
+**2026-10-03 (HB-0320):** the pair was re-authored by the user at **32x64** (`working/game_objects/mailbox_32_{sw,se}.png`),
+placed 1:1 into the same frames 6/7; size approved in game ("It's good from what I can tell"). Same rule: `pivot_y` =
+32 - 64 = -32; the post sits at x 11..20 on BOTH sprites (centre 15.5), so `pivot_x` = 0 (the old index-midpoint floor
+would give +1; 0 centres the 10 px post on the tile with 11 px each side). The 40x60 numbers below are history.
 
 Both mailbox variants are 40x60 tight crops, about 1.88 tiles at `tile_pixels` = 32. The art was
 re-authored on 2026-09-08: the first bake was 61x89 / 61x91 (2.8 tiles), taller than the player, and

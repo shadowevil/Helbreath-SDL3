@@ -59,6 +59,8 @@ namespace hb::client
 		// the remember-username checkbox, its label to the right
 		static constexpr int checkbox_x = panel_area.x + field_inset_x;
 		static constexpr int checkbox_y = panel_area.y + 100;
+		// the click target stays the old 18 px square (the box is smaller than that) with the box centred in it
+		static constexpr int checkbox_hit_size = 18;
 
 		// Login / Return as kit L buttons, a centred row near the bottom of the panel
 		static constexpr int button_gap = 16;
@@ -87,6 +89,8 @@ namespace hb::client
 
 		void on_connect();
 		void on_return();
+		// the wait's Cancel: abandons the login (and any cache sync) and leaves the form idle
+		void cancel_login();
 		void toggle_remember();
 		// After login: fetch the char-select cache (plans/partial/cache-system.md), then enter character select;
 		// success, failure and timeout all funnel through enter_character_select.

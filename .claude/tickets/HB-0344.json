@@ -1,0 +1,20 @@
+{
+  "id": "HB-0344",
+  "summary": "Walk-behind: a character in front of a set-back building column but behind the anchor row is still covered",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-04T20:44:03Z",
+  "updated": "2026-10-04T20:44:03Z",
+  "links": {
+    "commits": [],
+    "files": [
+      ".claude/design/decisions/camera-zoom.md:1"
+    ],
+    "tickets": []
+  },
+  "body": "Known limit of HB-0341 (client agent design note, 2026-10-04). Buildings still SORT on their anchor row, which sits mid-building (dy runs -12..+13). HB-0341 fixes the reported case: a character behind the front columns but in front of the anchor row now hides behind them. The reverse case is unchanged: a character in FRONT of a set-back column but BEHIND the anchor row draws before the building, so the art covers it. 52 types have such a column (e.g. type 43: 7 of its 27 columns).\n\nFix direction: sort large objects at their back-most column row. Then every later-sorted sprite that overlaps the art (trees, props, effects, ground items, not only characters) has to run the walk-behind test, or it would pop over the front walls. Land it after HB-0341 and measure the extra flushes.\n"
+}

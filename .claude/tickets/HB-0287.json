@@ -1,0 +1,22 @@
+{
+  "id": "HB-0287",
+  "summary": "Wine Tahoma notice lacks the Bitstream Vera permission text; Niramit OFL text was composed, not fetched",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "client",
+  "created": "2026-10-02T04:33:25Z",
+  "updated": "2026-10-04T23:33:46Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "external/fonts/wine-tahoma-LGPL-2.1.txt"
+    ],
+    "tickets": [
+      "HB-0275"
+    ]
+  },
+  "body": "HB-0275 phase 0 vendored Wine Tahoma (`external/fonts/wine_tahoma.ttf`, `wine_tahoma_bold.ttf`) under LGPL 2.1 with `external/fonts/wine-tahoma-LGPL-2.1.txt`.\n\n- The fonts' own copyright record says \"Based on Bitstream Vera Sans Copyright (c) 2003 by Bitstream, Inc.\" The Bitstream Vera licence asks that its copyright and permission notice travel with copies and derivatives. Our notice reproduces the copyright LINE from the name table but not the Vera permission notice text: no copy of it exists in this repo and none was downloaded (a download needs the user's OK).\n- The LGPL 2.1 text itself was taken verbatim from `external/mysql/LICENSE` (the identical FSF text), not fetched from gnu.org.\n- `external/fonts/niramit-OFL.txt` was composed from the font's own name-table copyright line plus the standard OFL 1.1 body already in `noto-emoji-OFL.txt`, not fetched from the Niramit repository.\n\nWanted (project / user call): fetch the upstream Bitstream Vera `COPYRIGHT.TXT` and the upstream Niramit `OFL.txt`, add the Vera notice to `wine-tahoma-LGPL-2.1.txt`, and re-run `python src/tools/scripts/gen_third_party_notices.py`. Nothing ships Tahoma to players until phase 3 draws it, but the entries are already inside `general.hba`.\n\nPM 2026-10-04 (the user chose \"Download and fix first\"):\n- Niramit: the upstream OFL.txt was fetched from github.com/cadsondemak/Niramit and replaces the composed body in `external/fonts/niramit-OFL.txt`; the header is kept.\n- Bitstream Vera: COPYRIGHT.TXT was fetched from the GNOME ttf-bitstream-vera 1.10 release. The notice block already in `wine-tahoma-LGPL-2.1.txt` matches it verbatim (2,300 chars, whitespace-normalised), so no change was needed.\n- THIRD-PARTY-NOTICES regenerated (14 components) and deployed; stage = bin.\n"
+}

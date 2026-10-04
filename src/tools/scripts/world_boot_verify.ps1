@@ -157,7 +157,7 @@ try {
 	}
 	if (($log + $run.login_log) -match 'declares no') { Fail 'a migration was applied without a release declaration' }
 
-	Write-Output "[5/5] world seed content hash == its header's"
+	Write-Output "[5/5] world content hash == the newest data migration's header (baseline onward)"
 	$seed = Get-VerifySeedHeader (Join-Path $repoRoot 'stage\server\db\world\data')
 	if ($null -eq $seed) { Fail 'no -- baseline world seed under stage/server/db/world/data' }
 	if (-not $seed.content_sha256) { Fail "$($seed.file.Name) states no '-- content sha256:' header" }

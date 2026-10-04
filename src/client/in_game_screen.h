@@ -34,11 +34,14 @@
 #include "world_connection.h"
 
 #include "shared/game/dialogue.h" // offering_kind (the talk-vs-shop offering click routing)
+#include "shared/game/gameobject.h" // gameobject_action / gameobject_dialog_kind (the object hover cursor + window)
 #include "shared/game/holiday.h"
 #include "shared/game/map_file.h"
+#include "shared/game/object_footprint.h" // footprint_offset - the tiles a streamed object blocks (HB-0321)
 #include "shared/game/pathfinding.h"
 #include "shared/game/player.h"
 #include "shared/game/relationship.h" // combatant_identity - what the nameplate/cursor resolve against
+#include "shared/game/shop.h"         // shop_rates - the pushed prices the shop window and buy clamp use
 #include "shared/util/claude_testing.h"
 
 #include <array>
@@ -48,6 +51,7 @@
 #include <deque>
 #include <map>
 #include <memory>
+#include <numbers>
 #include <span>
 #include <string>
 #include <string_view>
@@ -62,8 +66,20 @@ namespace hb::client
 	struct map_object
 	{
 		std::uint16_t display_id = 0;
-		int tile_x = 0;
+		int tile_x = 0; // the anchor tile: object use range is measured to it (Chebyshev)
 		int tile_y = 0;
+		std::uint32_t gameobject_id = 0; // the catalog type; keys the gameobject_interactions cache (0 = unknown)
+		// The footprint tiles this placement set on the map (HB-0321): a copy, so a vanish clears exactly what was
+		// applied even if the cache changed since.
+		std::vector<hb::shared::game::footprint_offset> footprint;
+	};
+
+	// One row of the object hover-cursor table: an interaction (action + its kind) and the cursor frame it shows.
+	struct object_cursor_rule
+	{
+		hb::shared::game::gameobject_action action{};
+		std::uint8_t action_kind = 0;
+		int frame = 0;
 	};
 
 	// A ground item streamed into our interest area; only the top (highest z) item per tile is drawn and picked.
@@ -202,6 +218,8 @@ namespace hb::client
 		[[nodiscard]] bool agent_preview_status(std::string_view internal_name) override;
 		// Agent-bridge widgets: in handle_event's click order, HUD rects mapped through hud_scale_rect.
 		[[nodiscard]] std::vector<agent_widget> agent_widgets() override;
+		// Agent-bridge pivot reload: the object art rects and walk-behind columns are re-measured on next sight.
+		void agent_pivots_reloaded() override;
 #endif
 
 	private:
@@ -243,8 +261,8 @@ namespace hb::client
 		// vertical gap between the name and faction lines
 		static constexpr int nameplate_line_gap_pixels = 1;
 
-		// cursor sprite frames (ui_widgets::cursor) by intent, per .claude/design/combat_design.md section 7. The art is
-		// the original interface cursor sheet (frames 0-12); these are the meaningful ones for combat.
+		// cursor sprite frames (ui_widgets::cursor) by intent, per .claude/design/combat_design.md section 7. Frames 0-11
+		// are the original interface cursor sheet (these are the meaningful ones for combat); 12 is the mailbox.
 		static constexpr int cursor_frame_default = 0;     // plain pointer
 		static constexpr int cursor_frame_grab_1 = 1;      // grab hand, animation frame A (over a ground item)
 		static constexpr int cursor_frame_grab_2 = 2;      // grab hand, animation frame B
@@ -302,6 +320,13 @@ namespace hb::client
 #endif
 		static constexpr int cursor_frame_actionable = 6;  // an interactable keeper (shop/quest)
 		static constexpr int cursor_frame_hourglass = 8;   // input blocked (warps/transitions)
+		static constexpr int cursor_frame_mailbox = 12;    // a mailbox object: a click opens the Mailbox (HB-0326)
+		// The object hover cursor is DERIVED from the cache row's (action, action_kind), never stored (user,
+		// 2026-10-03); an interactive pair not listed here shows cursor_frame_actionable.
+		static constexpr std::array<object_cursor_rule, 1> object_cursor_rules{{
+			{hb::shared::game::gameobject_action::dialog,
+			 static_cast<std::uint8_t>(hb::shared::game::gameobject_dialog_kind::mailbox), cursor_frame_mailbox},
+		}};
 		// the grab hand flips between its two frames every this many seconds while hovering a ground item
 		static constexpr double grab_anim_frame_interval = 0.2;
 
@@ -389,16 +414,19 @@ namespace hb::client
 		// graceful slide distance over its life (logical px)
 		static constexpr int damage_number_rise_pixels = 26;
 		static constexpr double damage_number_fade_start = 0.55;      // fraction of life before it begins fading out
-		// >= this uses the full/chosen font; below is small
-		static constexpr int damage_number_prominent_threshold = 12;
-		// Size multiplier for low (< threshold) damage numbers.
-		static constexpr double damage_number_low_scale = 0.7;
+		// The 1999 tiers (DrawChatMsgBox): under 12 the small overlay face, 12 to 39 medium, 40 and up big.
+		static constexpr int damage_number_medium_threshold = 12;
+		static constexpr int damage_number_big_threshold = 40;
+		// The combat face's two tiers shared one 15px sprite cell and differed in weight; one bold weight is
+		// shipped, so a size step stands in for the weight step.
+		static constexpr float damage_number_big_height = 18.0f;
+		static constexpr float damage_number_medium_height = 16.0f;
 		// Simultaneous outcomes on one target stack: a new number takes the lowest row not occupied right now.
 		// Rows are tested where numbers are now (they rise), so consecutive blows restart at the head.
 		static constexpr int damage_number_stack_gap_pixels = 3;
-		// The column's depth cap, in prominent-readout rows; deeper numbers share the top row rather than drop.
+		// The column's depth cap, in big-tier rows; deeper numbers share the top row rather than drop.
 		static constexpr int damage_number_stack_max_rows = 4;
-		// Splash figures draw in side columns, smaller: 0.7 is the geometric midpoint of the two shipped sizes.
+		// Splash figures draw in side columns at 0.7 of the direct figure, floored at the small tier.
 		static constexpr double damage_number_splash_scale = 0.7;
 		// Minimum horizontal clearance between the centre column and a side column.
 		static constexpr int damage_number_splash_side_gap_pixels = 6;
@@ -496,10 +524,17 @@ namespace hb::client
 		static constexpr int hud_stance_x = 472;
 		static constexpr int hud_stance_y = 19;
 		static constexpr int hud_stance_size = 45;
+		// the HD face's square: centred on the 1999 disc's centre (494.5, 42.5) and as tall as that disc (45x47)
+		static constexpr int hud_stance_face_x = 471;
+		static constexpr int hud_stance_face_size = 47;
 		static constexpr int hud_grid_x = 520;
 		static constexpr int hud_grid_y = 22;
-		// the action grid; cell sizes/positions come from the sliced cell frames
+		// the action grid: square slots at the 1999 pitch; each cell's art is fitted inside its slot
 		static constexpr int hud_grid_cols = 3;
+		static constexpr int hud_cell_pitch = 20; // the 1999 cell (40 atlas px at bake density 2), logical px
+		// each cell's art is drawn at 95% of its slot-fitted size so neighbouring cells do not overlap (the hit rect stays
+		// the full slot)
+		static constexpr double hud_action_cell_art_scale = 0.95;
 		// the bottom-right action cell opens the Settings window (user rule)
 		static constexpr int hud_settings_cell = 5;
 		static constexpr int hud_inventory_cell = 1; // the (row 0, col 1) action cell toggles the inventory window
@@ -512,8 +547,13 @@ namespace hb::client
 		static constexpr int hud_exp_y = 71;
 		static constexpr int hud_exp_w = 600;      // = the exp fill frame's logical width
 		static constexpr int hud_exp_layer_dy = 1; // centres the 7px fill/gloss in the 8px strip interior
-		static constexpr int hud_status_x = 257;   // the decorative scrollwork inset over the wooden middle
-		static constexpr int hud_status_y = 18;    // the plank's centre line (42.25) less half the 49px frame
+		static constexpr int hud_status_x = 257;   // the info panel (the 8-slice gold trim) over the wooden middle
+		static constexpr int hud_status_y = 18;    // the plank's centre line (42.25) less half the 49px panel
+		// the info panel inset from that footprint so it does not hug its neighbours (user, 2026-10-03)
+		static constexpr int hud_info_gap_after_bars = 3;     // left: 257 -> 260, 6px clear of the hunger bar (ends 254)
+		static constexpr int hud_info_gap_before_stance = 6;  // right: 470 -> 464, 7px clear of the stance face (471)
+		static constexpr int hud_info_margin_top = 1;         // 19: 2px under the plank's top rail (17)
+		static constexpr int hud_info_margin_bottom = 1;      // 66: 1px over its bottom rail (67); the corners need 46
 		// the round level-badge medallion, tracking the portrait ring's measured centre. Seating it dead on the
 		// ring's 45-degree rim would be (69,53), which pushes it into the exp strip - deliberately not done.
 		static constexpr int hud_level_x = 68;
@@ -524,6 +564,8 @@ namespace hb::client
 		static constexpr int hud_portrait_disc_cy = 43;
 		static constexpr int hud_portrait_disc_r = 25;
 		static constexpr float hud_level_number_px = 11.0f; // the level digits centered on the medallion's dark face
+		// the map name: the small overlay face at its own size, not the digits' 12 (its em is larger)
+		static constexpr float hud_map_line_px = 10.0f;
 
 		// HUD value-text shared across the HP/MP + exp read-outs (drawn additively as a soft highlight over the bar)
 		// HP/MP + exp value text height, in HUD-local pixels
@@ -540,11 +582,14 @@ namespace hb::client
 
 		[[nodiscard]] static rect hud_stance_rect();
 
-		// Action-grid cell `index` rect; columns advance by their widest cell because the baked cells differ.
-		[[nodiscard]] static rect hud_action_cell_rect(sprite& hud, int index);
+		// Action-grid cell `index` rect (HUD-local): the 1999 grid's square slot, which is also its hit rect.
+		[[nodiscard]] static rect hud_action_cell_rect(int index);
 
 		// the action-grid cell under (x, y) in screen coords, or -1 when none
-		[[nodiscard]] static int hud_action_cell_at(sprite& hud, int x, int y);
+		[[nodiscard]] static int hud_action_cell_at(int x, int y);
+
+		// A cell's art fitted into its on-screen slot, keeping the art's own aspect, centred (HB-0295).
+		[[nodiscard]] static rect fit_action_cell_art(const rect& slot, const hb::shared::sprite_sheet::sprite_frame& art);
 
 		// The HP/MP bar value text: the current value formatted per the player's chosen stat_value_format. Drawn
 		// additively, right-aligned at the bar's far right (stationary - it shows the true value, not the eased fill).
@@ -557,8 +602,33 @@ namespace hb::client
 		// Base ground render radius in tiles at zoom 1; reaches past every view corner (user: radial, 14 tiles).
 		static constexpr int base_render_radius_tiles = 14;
 
-		// Objects cull at 1.5x the tile radius so a tall object anchored off the ground edge does not blip in.
-		static constexpr int base_object_render_radius_tiles = base_render_radius_tiles * 3 / 2; // 1.5x = 21 tiles
+		// HB-0340: a map object draws when its ART RECT (anchor + frame pivot, frame size) reaches the world view,
+		// grown by this margin for what reaches past the frame: the canopy sway, the fireflies, the hover brighten.
+		static constexpr int object_cull_margin_pixels = tile_pixels;
+		// Ground items and their labels cull by their tile, grown by this much so a name wider than its tile draws.
+		static constexpr int ground_item_cull_margin_pixels = 4 * tile_pixels;
+
+		// HB-0341: the box around a character's foot point its art can reach, for "is it near a large object?".
+		// Generous on purpose: a false positive costs one state bind, a false negative draws it over a wall.
+		static constexpr int walk_behind_subject_half_width = 3 * tile_pixels;
+		static constexpr int walk_behind_subject_height = 6 * tile_pixels;
+		static constexpr int walk_behind_subject_depth = tile_pixels; // below the foot point
+
+		// HB-0342 see-through bubble, an oval (user, 2026-10-04): whole fade out to 32 px past the model, then a gentle
+		// ease out over the feather beyond it. Art px, so it scales with the zoom like the art does.
+		// The core ellipse passes through the drawn box's corners: its semi-axes are the half-extents times sqrt 2.
+		static constexpr float bubble_core_scale = std::numbers::sqrt2_v<float>;
+		static constexpr float bubble_margin_pixels = 32.0f;  // the whole fade reaches this far past the core
+		static constexpr float bubble_feather_pixels = 48.0f; // then eases out (smoothstep) over this
+		static constexpr float bubble_edge_pixels = bubble_margin_pixels + bubble_feather_pixels; // nothing past it
+		// How much of the art fades at the bubble's centre: one value for everyone (user, 2026-10-04: no setting).
+		static constexpr float bubble_strength = 0.6f;
+		static constexpr double bubble_ease_seconds = 0.15;          // fades in or out once hidden or clear
+		static constexpr double bubble_box_smoothing_seconds = 0.1;  // a swing or a pose change eases, never snaps
+		// Occlusion samples over the body: a grid this coarse is about 100 lookups for a standing character.
+		static constexpr int bubble_sample_step = 6;
+		// Hidden means at least this many body samples under art: one alone is an anti-aliased fringe.
+		static constexpr int bubble_min_covered_samples = 2;
 
 		// Objects anchor at the tile's top-left, as the original drew them at (tile centre - 16).
 		static constexpr int object_anchor_offset = 0;
@@ -656,6 +726,9 @@ namespace hb::client
 		// The depth stamp encodes (tile_y, tile_x) relative to the view in two 8-bit channels, biased for the margin.
 		static constexpr int depth_tile_bias = 8;      // tiles of headroom before the view origin
 		static constexpr int depth_channel_max = 255;  // one 8-bit channel
+		// HB-0342: an art pixel this opaque hides what is behind it - the walk-behind test's own coverage cut, rounded.
+		static constexpr int bubble_cover_alpha =
+			static_cast<int>(walk_behind_coverage_cut * static_cast<float>(depth_channel_max) + 0.5f);
 
 		// A tile's row sits half a row in: the one origin the stamp and every light share.
 		static constexpr double depth_tile_center_row = 0.5;
@@ -849,10 +922,18 @@ namespace hb::client
 		};
 
 		void apply_spawn(const hb::shared::net::world_enter_response& spawn);
+		// Mirrors the server's world_rules snapshot (HB-0311): stat limits, combat config, swing, crit reach, shop
+		// rates. Arrives after entry and again on every config reload that changes one.
+		void apply_world_rules(const hb::shared::net::world_rules& rules);
 		// The map's localized name from the content cache, or the raw internal name until it arrives.
 		[[nodiscard]] std::string localized_map_name() const;
-		// Entry could not complete: mark failed and swap the entering popup to the failure notice.
-		void mark_enter_failed();
+		// Entry could not complete: mark failed and swap the entering popup to the failure notice, whose body is the
+		// lang.json `reason_id` and whose bold button (or Escape) returns to character select.
+		void mark_enter_failed(std::string_view reason_id);
+		// The failure notice's reason for a refused entry (world_enter_result); an unknown code gets the generic one.
+		[[nodiscard]] static std::string_view enter_refusal_reason_id(hb::shared::net::world_enter_result result);
+		// Input before entry: the entering popup is the whole screen (its button, and Escape when that shows).
+		void handle_entry_event(const event& incoming);
 		// The link dropped after entry: freeze the world, show the drop notice; Escape goes to the login screen.
 		void mark_connection_lost();
 		// The server teleported the player: snap to the destination, drop old-map state and load the new map.
@@ -867,6 +948,37 @@ namespace hb::client
 		void load_map_objects();
 
 		// The draw band outranks tile_y: a corpse draws behind every other renderable (user rule).
+		// HB-0340: an object type's art rect relative to its anchor tile's top-left, measured once per display id.
+		struct object_art_extent
+		{
+			int left = 0;
+			int top = 0;
+			int width = 0;
+			int height = 0;
+			int shadow_reach = 0; // px the type's shadow can fall past its art; 0 for a type that casts none
+			bool measured = false;
+		};
+
+		// HB-0341: a type's walk-behind rows, one per tile column its art spans, derived once per type. LARGE (the
+		// rule): the art spans more than one tile column, the type has a footprint, and some column's front row
+		// differs from the anchor row - otherwise the single anchor row is exactly the same picture.
+		struct object_depth_columns
+		{
+			int first_dx = 0;          // the art's leftmost tile column, from the anchor tile
+			std::vector<int> front_dy; // per column: the front-most footprint row, from the anchor row
+			int max_front_dy = 0;      // the nearest of them, for the cheap "could it hide this character" test
+			bool large = false;
+		};
+
+		// One large object in view this frame, in draw order: what the occluder stamp holds, for the CPU tests.
+		struct walk_behind_occluder
+		{
+			std::size_t item_index = 0; // its entry in m_draw_items
+			const map_object* object = nullptr;
+			const object_depth_columns* columns = nullptr;
+			rect art; // view pixels
+		};
+
 		// A band, not an entity rule, because the sort needs a strict weak ordering.
 		static constexpr int corpse_draw_band = 0; // dead entities: behind everything else in the pass
 		static constexpr int live_draw_band = 1;   // everything else, ordered by tile row as before
@@ -916,6 +1028,31 @@ namespace hb::client
 			std::uint8_t status_veil_alpha = opaque_body_alpha;
 			// The veil's ripple (spells.md 4.80), its reach scaled by the veil's level.
 			status_ripple status_veil_ripple;
+			// HB-0340: an object whose art is off-view but whose shadow can reach it - the shadow passes only.
+			bool shadow_only = false;
+			// HB-0341: a large object's column rows (null = the single anchor row), and its slot in
+			// m_walk_behind_occluders once collect_walk_behind_occluders has run (-1 = none).
+			const object_depth_columns* depth_columns = nullptr;
+			int occluder_index = -1;
+			// HB-0342: an object that can hide the local player and reaches its bubble; its art fades inside it.
+			bool bubble_fade = false;
+		};
+
+		// HB-0342: the local player's drawn box, relative to its foot anchor (view px).
+		struct bubble_extent
+		{
+			double left = 0.0;
+			double top = 0.0;
+			double right = 0.0;
+			double bottom = 0.0;
+		};
+
+		// HB-0342: one object whose art overlaps the local player's body this frame, for the occlusion samples.
+		struct bubble_candidate
+		{
+			const draw_item* item = nullptr;
+			rect art;           // view pixels
+			bool after = false; // draws after the player, so any opaque pixel of it hides the player
 		};
 
 		// The status aura (spells.md 4.39, spell_rendering.md D.4): stateless, drawn at the entity's current
@@ -1030,6 +1167,50 @@ namespace hb::client
 		void draw_world_sprites(renderer& target, double extra_seconds);
 		// The depth stamp: each item's footprint tinted with its sort row; the ground is derived, not stamped.
 		void draw_world_depth(renderer& target, double extra_seconds);
+		// The tile row the depth stamp's encoding is relative to: the one at the view's own origin.
+		[[nodiscard]] int depth_view_tile_y() const;
+
+		// --- HB-0340 art-extent culling ---
+		// By value: the table grows on first sight of an id, which would move a returned reference.
+		[[nodiscard]] object_art_extent object_art_extent_of(std::uint16_t display_id);
+		// Whether a view-pixel rect, grown by `margin` on every side, touches the world view.
+		[[nodiscard]] bool reaches_view(const rect& area, int margin) const;
+		[[nodiscard]] static bool rects_overlap(const rect& a, const rect& b);
+
+		// --- HB-0341 walk-behind depth ---
+		// The type's columns, derived on first sight after each content change (refresh_object_footprints clears).
+		[[nodiscard]] const object_depth_columns& depth_columns_of(const map_object& object);
+		// The large objects in the sorted list, in draw order, with their art rects this frame.
+		void collect_walk_behind_occluders();
+		// The occluder stamp: every large object in view, its whole silhouette, each column at its own row.
+		void draw_world_occluders(renderer& target);
+		// Opens the column scope for one large object's silhouette; false = stamp its single row as before.
+		[[nodiscard]] bool begin_object_columns(renderer& target, const walk_behind_occluder& occluder,
+		                                        int view_tile_y);
+		// Opens the walk-behind test for a character whose art can meet a nearer column; false = draw as before.
+		// `item_index` is its slot in m_draw_items; `bubble` false keeps the old discard (the depth stamp).
+		[[nodiscard]] bool begin_subject_walk_behind(renderer& target, const world_point& foot, int view_tile_y,
+		                                             std::size_t item_index, bool bubble);
+		// The row of the occluder's tile column under a view x, clamped to the columns it has.
+		[[nodiscard]] double occluder_column_row(const walk_behind_occluder& occluder, int view_x, int& column) const;
+
+		// --- HB-0342 see-through bubble ---
+		// Whether the object's art stands up and so can hide a character: decals and flat walk-ons cannot.
+		[[nodiscard]] static bool object_can_hide(const map_object& object);
+		// Marks the objects to fade, tests whether the local player is hidden, and hands the renderer this frame's
+		// bubble. Runs after the draw list and the occluder stamp, before anything draws.
+		void prepare_bubble(renderer& target, double extra_seconds);
+		// Whether one object's art hides the view pixel from the local player at `player_row`.
+		[[nodiscard]] bool bubble_point_hidden(const bubble_candidate& candidate, int view_x, int view_y,
+		                                       double player_row) const;
+		// Eases the bubble's weight and box toward this frame's measurement.
+		void advance_bubble(double step_seconds);
+#ifdef DEF_CLAUDE_TESTING
+		// The CPU's account for the probe and journal: the last-drawn large object whose art rect holds the view
+		// pixel and whose column there is nearer than `row` (by rect, not coverage).
+		[[nodiscard]] const walk_behind_occluder* occluder_in_front(int view_x, int view_y, double row,
+		                                                            int& column) const;
+#endif
 		// One path emitter's light; `amount` is this tier's share (spill in the light layer, excess in over-expose).
 		void draw_channel_light(renderer& target, const light_emitter& emitter, double amount);
 
@@ -1119,6 +1300,15 @@ namespace hb::client
 			font_face face = font_face::body;  // what the draw pass resolves its atlas from
 			double scale = 1.0;                // pre-world-scale multiplier applied to that face
 		};
+		// Which of the three 1999 size tiers a readout draws in.
+		enum class readout_tier : std::uint8_t
+		{
+			small,  // the small overlay face
+			medium, // the combat face
+			big     // the combat face, one size step up
+		};
+		// A word is always medium (1999 drew " * Failed! *" in type 1); a figure tiers by its amount.
+		[[nodiscard]] static readout_tier damage_number_tier(int amount, bool has_label);
 		// The face/size for one readout; `splash` shrinks it down to a floor (damage_number_splash_scale).
 		[[nodiscard]] readout_style damage_number_style(int amount, bool has_label, bool splash) const;
 		// Ages the floating damage numbers (rise + fade) and drops expired ones.
@@ -1278,9 +1468,6 @@ namespace hb::client
 		void draw_light_overlay_readout(renderer& target);
 		// Debug object-id labels; middle-click targets an object and the cursor probe reads art-local pixels.
 		void draw_object_id_labels(renderer& target);
-		// The topmost streamed object whose art bounds contain the UI-logical point (draw order: greater
-		// tile y, then x, wins). 0 when the point hits no object.
-		[[nodiscard]] std::uint32_t object_at_cursor(int ui_x, int ui_y) const;
 
 		// Agent journal: one record per streamed entity message whose content a two-client test asserts on.
 		void journal_entity_moved(std::uint32_t object_id, int x, int y, bool running);
@@ -1342,10 +1529,10 @@ namespace hb::client
 		phase m_phase = phase::connecting;
 
 		// camera zoom (HARD-CODED to default_camera_zoom, not a user setting): the linear zoom factor scales
-		// the world view + render radii. apply_camera_zoom (both ctors + the dev 'z' key) sets all three.
+		// the world view + the ground render radius. apply_camera_zoom (both ctors + the dev 'z' key) sets both;
+		// objects and ground items cull against the view itself (HB-0340), so they need no radius.
 		float m_camera_zoom = default_camera_zoom;
-		int m_render_radius_tiles = 0;        // ground render radius in tiles (ceil(base * zoom))
-		int m_object_render_radius_tiles = 0; // object render radius in tiles (ceil(base * zoom))
+		int m_render_radius_tiles = 0; // ground render radius in tiles (ceil(base * zoom))
 
 		// teleport fade transition. 'none' = not transitioning; 'out' = fading to black (the map switch runs
 		// at the fade-out midpoint); 'in' = fading back in on the new map. Movement is locked while != none.
@@ -1392,26 +1579,25 @@ namespace hb::client
 			int level = 1;
 		};
 		vitals m_vitals;
-		// The seven attributes, point pool and allocation limits, from world entry and stats_updated.
-		// Placeholders for the server's stat and combat config until world entry streams the real values.
+		// The seven attributes and point pool (world entry, stats_updated) plus the limits world_rules streams.
+		// Placeholders for the server's stat and combat config until world_rules streams the real values.
 		static constexpr int placeholder_stat_cap = 200;
-		static constexpr int placeholder_points_per_level = 3;
-		static constexpr int placeholder_max_level = 160;
+		// no total bound beyond the per-stat cap until the server's derived total arrives
+		static constexpr int placeholder_stat_total_max =
+			placeholder_stat_cap * static_cast<int>(hb::shared::net::character_stat_count);
 		static constexpr int placeholder_hand_damage_max = 5;
 		static constexpr int placeholder_str_damage_bonus_per_mille = 1000;
 		static constexpr int placeholder_attack_swing_ms = 600;
 		static constexpr int placeholder_defense_k = 60;
-		static constexpr int placeholder_defense_cap_pct = 80;
+		static constexpr int placeholder_defense_cap_per_mille = 800;
 		static constexpr int placeholder_crit_attack_range = 2;
 		struct stat_state
 		{
 			std::array<int, hb::shared::net::character_stat_count> attributes{}; // str, vit, dex, int, mag, spi, agi
 			int unspent_points = 0;
-			int base = hb::shared::net::character_stat_base;
-			int cap = placeholder_stat_cap;
-			int points_per_level = placeholder_points_per_level;
-			int max_level = placeholder_max_level;
-			// Combat-scaling inputs for the sheet's damage range (server config; STR bonus in basis points).
+			int cap = placeholder_stat_cap;             // the most one stat may hold
+			int total_max = placeholder_stat_total_max; // the most the seven stats may sum to
+			// Combat-scaling inputs for the sheet's damage range (server config; STR bonus in per-mille).
 			int hand_damage_min = 1;
 			int hand_damage_max = placeholder_hand_damage_max;
 			int str_damage_bonus_per_mille = placeholder_str_damage_bonus_per_mille;
@@ -1419,7 +1605,7 @@ namespace hb::client
 			// Attack Speed / DPS and the Damage Reduction %.
 			int attack_swing_ms = placeholder_attack_swing_ms;
 			int defense_k = placeholder_defense_k;
-			int defense_cap_pct = placeholder_defense_cap_pct;
+			int defense_cap_per_mille = placeholder_defense_cap_per_mille;
 		};
 		stat_state m_stats;
 #ifdef DEF_CLAUDE_TESTING
@@ -1437,6 +1623,77 @@ namespace hb::client
 		// this map's objects, keyed by the server's object instance id (filled by object_appeared, dropped by
 		// object_vanished). Empty until the server streams objects into the player's interest area.
 		std::unordered_map<std::uint32_t, map_object> m_map_objects;
+		// --- object footprints (HB-0321): a streamed object blocks its type's tiles on m_map, so click-to-move routes
+		// around it. Only objects in the interest area are known; the server's grid stays the authority. ---
+		// Sets the type's cached footprint at the object's anchor and keeps the copy on the object.
+		void block_object_tiles(std::uint32_t object_id, map_object& object);
+		// Clears exactly the copy the object holds (ref-counted, so a tile another object blocks stays blocked).
+		void unblock_object_tiles(std::uint32_t object_id, map_object& object);
+		// Drops every streamed object together with every tile it blocked (entry, warp).
+		void clear_map_objects();
+		// The footprint cache changed under the streamed objects: re-block every one from the fresh rows.
+		void refresh_object_footprints();
+		// the content generation the streamed objects' footprints were last blocked against
+		std::uint64_t m_footprint_cache_generation = 0;
+		// HB-0340: art rects by display id, measured on first sight (agent_pivots_reloaded re-measures)
+		std::vector<object_art_extent> m_object_art_extents;
+		// HB-0341: walk-behind columns by type, (gameobject_id << 16) | display_id; refresh_object_footprints clears
+		std::unordered_map<std::uint64_t, object_depth_columns> m_object_depth_columns;
+		// this frame's large objects in view, in draw order (collect_walk_behind_occluders)
+		std::vector<walk_behind_occluder> m_walk_behind_occluders;
+		// one draw's column rows in stamp units, reused so a frame allocates nothing
+		std::array<float, column_depth_max_columns> m_column_rows{};
+		// the occluder stamp was drawn this frame, so characters may be tested against it
+		bool m_walk_behind_live = false;
+
+		// HB-0342: the local player's last drawn box (relative to its foot) and the box the bubble eases toward it
+		bubble_extent m_bubble_measured{};
+		bool m_bubble_has_measure = false;
+		bubble_extent m_bubble_box{};
+		bool m_bubble_has_box = false;
+		double m_bubble_weight = 0.0;      // 0..1, eased toward "hidden" over bubble_ease_seconds
+		bool m_bubble_hidden = false;      // the local player was hidden behind nearer art this frame
+		float m_bubble_amount = 0.0f;      // this frame's fade at the centre: strength x weight, 0 = no bubble
+		see_through_bubble m_bubble_shape{}; // this frame's bubble as handed to the renderer
+		std::size_t m_bubble_player_item = 0; // the local player's slot in m_draw_items this frame
+		int m_bubble_covered = 0;          // hidden body samples this frame
+		int m_bubble_samples = 0;          // body samples tested this frame
+		int m_bubble_faded = 0;            // occluders the fade wrapped this frame
+		int m_bubble_revealed = 0;         // hidden characters drawn through the bubble this frame
+		rect m_bubble_body{};              // the body box occlusion was sampled over this frame (view px)
+		rect m_bubble_grown{};             // the bubble's outer bounds this frame (view px)
+		rect m_bubble_box_drawn{};         // the eased drawn box the bubble is centred on (view px)
+		std::vector<bubble_candidate> m_bubble_candidates; // reused, so a frame allocates nothing
+#ifdef DEF_CLAUDE_TESTING
+		// One state.map record per type derived as large, so a tester can audit its rows.
+		void journal_depth_columns(const map_object& object, const object_depth_columns& columns);
+		// One state.player record whenever the large object in front of the local player changes.
+		void journal_walk_behind(double extra_seconds);
+		// The probe's walk-behind block as a JSON object: the occluder stamp read back under the point against the
+		// player's row (a string, so this header need not pull in the JSON library).
+		[[nodiscard]] std::string walk_behind_probe(int logical_x, int logical_y) const;
+		// The probe's bubble block, a JSON object (a string, as above).
+		[[nodiscard]] std::string bubble_probe() const;
+		// One render.bubble record whenever the bubble turns on or off, the player is hidden or clear, or the
+		// number of faded occluders changes.
+		void journal_bubble();
+		struct bubble_journal_key
+		{
+			bool active = false;
+			bool hidden = false;
+			int faded = 0;
+			bool operator==(const bubble_journal_key&) const = default;
+		};
+		bubble_journal_key m_bubble_journaled{};
+		// The anchor (packed tile) of the large object last journaled in front of the local player.
+		static constexpr std::uint64_t no_walk_behind_object = ~std::uint64_t{0};
+		std::uint64_t m_walk_behind_journaled = no_walk_behind_object;
+#endif
+#ifdef DEF_CLAUDE_TESTING
+		// Agent journal: one state.map record per footprint set or cleared on the map.
+		void journal_object_footprint(std::string_view type, std::uint32_t object_id, const map_object& object,
+		                              const hb::shared::game::footprint_change& change);
+#endif
 		// This map's teleport tiles as packed keys, streamed; the teleport decision is server-side.
 		std::unordered_set<std::uint32_t> m_teleport_tiles;
 
@@ -1494,7 +1751,7 @@ namespace hb::client
 		bool m_has_move_goal = false;
 		bool m_mouse_held = false;
 		bool m_right_held = false;
-		int m_hud_pressed_action = -1; // action-grid cell held down by the mouse (placeholder feedback), or -1
+		int m_hud_pressed_action = -1; // action-grid cell held down by the left button (drawn pressed), or -1
 		// a slow brightness breathe for the action-bar Character button while stat points are unspent (mirrors the
 		// sheet's Level-Up pulse). m_hud_pulse rides 0..1 off the accumulating phase, driven in update().
 		double m_hud_pulse_phase = 0.0;
@@ -1571,6 +1828,54 @@ namespace hb::client
 		// the conversation bar itself (non-modal, rides above the HUD action bar); driven by the
 		// npc_interact_open / npc_talk_state / npc_interact_end handlers in poll_network
 		npc_dialogue_bar m_npc_bar{m_context};
+
+		// --- click-to-use game objects (HB-0326) ---
+		// Which streamed objects object_at considers: every one (the debug probe) or click-to-use ones only.
+		enum class object_pick_filter : std::uint8_t
+		{
+			any,
+			interactive,
+		};
+		// The topmost streamed object whose drawn art rect holds the UI-logical point (draw order: greater tile y,
+		// then x, wins). 0 when the point hits none.
+		[[nodiscard]] std::uint32_t object_at(int ui_x, int ui_y, object_pick_filter filter) const;
+		// The click-to-use row of a streamed object instance, or nullptr (not streamed, or not interactive).
+		[[nodiscard]] const hb::shared::net::gameobject_interaction_cache_row* object_interaction(
+			std::uint32_t object_id) const;
+		// The click-to-use object the pointer is over AND shows its cursor for (0 = none): a warp, a cast, death or a
+		// streamed entity in front takes the pointer first. The hover cursor and the hover brightening both read it.
+		[[nodiscard]] std::uint32_t hovered_object_id() const;
+		// The hover cursor an interaction shows: object_cursor_rules, else cursor_frame_actionable.
+		[[nodiscard]] static int object_cursor_frame(const hb::shared::net::gameobject_interaction_cache_row& row);
+		// Click-to-use: request now when within use_range, else walk in (user ruling) and request on arrival.
+		void begin_object_use(std::uint32_t object_id);
+		// The walkable tile within `use_range` of the object's anchor nearest the player; false when none is.
+		[[nodiscard]] bool nearest_use_tile(const map_object& object, int use_range,
+		                                    hb::shared::game::tile_coord& tile) const;
+		// The walk-in's arrival check, once per update: request in range, give up when the walk ended short.
+		void update_pending_object_use();
+		// id-only senders (no-ops when not networked)
+		void send_object_interact_request(std::uint32_t object_id);
+		void send_object_dialog_close_request();
+		// The server opened / ended an object's window; one object window at a time.
+		void handle_object_dialog_open(const hb::shared::net::object_dialog_open& open);
+		void handle_object_dialog_end(const hb::shared::net::object_dialog_end& end);
+		// The object left our view (vanished, or the map was left): drop its window without a server answer.
+		void close_object_window_locally(std::string_view reason);
+		// The Mailbox window; its Close / Escape route to send_object_dialog_close_request.
+		[[nodiscard]] std::unique_ptr<dialog> make_mailbox_dialog();
+		// the object being walked to for a click-to-use (0 = none); cleared by any other world click
+		std::uint32_t m_pending_object_use_id = 0;
+		// the object whose window is open (0 = none): set by object_dialog_open, cleared by object_dialog_end
+		std::uint32_t m_object_window_id = 0;
+#ifdef DEF_CLAUDE_TESTING
+		// The object request awaiting an answer, so the journal can attribute a refusal notice to it (0 = none).
+		std::uint32_t m_object_request_in_flight = 0;
+		// Agent journal: one record per object-use step (requested / opened / ended / refused / closed locally).
+		void journal_object_use(std::string_view type, std::uint32_t object_id, std::string_view detail);
+		// object_dialog_end's reason as its wire name, for the journal
+		[[nodiscard]] static std::string_view object_end_reason_name(std::uint8_t reason);
+#endif
 
 		// --- chat (chat_system.md, phases 3 + 4) ---
 		// The faction log and input line; say lines go straight to m_say via on_say.
@@ -1684,6 +1989,7 @@ namespace hb::client
 		std::vector<hb::shared::net::shop_sold_row> m_shop_sold;   // the buy-back pool (card index -> buyback_id)
 		int m_player_gold = 0;     // summed bag gold stacks (the shop wallet read-out + affordability tints)
 		int m_repair_all_cost = 0; // summed shared repair cost over every damaged owned + equipped item
+		hb::shared::game::shop_rates m_shop_rates; // the world_rules shop rates; shared defaults until they arrive
 
 		// --- the magic shop: the spell book studying (magic-shop.md sect. 5c.1) ---
 		// A spell_shop offering puts the book into study mode; ending it restores what the player had.
@@ -1811,9 +2117,10 @@ namespace hb::client
 
 		// Draws a tree with its canopy sway: horizontal bands sheared by a height-scaled wave, the
 		// trunk pinned at the base.
+		// tint + blend let the hover brightening pass reuse the exact band offsets of the base draw.
 		void draw_swaying_tree(renderer& target, sprite& sheet, std::size_t frame_index,
 		                       const hb::shared::sprite_sheet::sprite_frame& frame, float art_left, float art_top,
-		                       double time, double phase);
+		                       double time, double phase, const color& tint, tint_blend blend);
 		// Draws one firefly: its 1px trail, then the head. The bugs still fly and still draw; the tiny
 		// night glow each one used to add to the light layer went with the other bespoke emitters.
 		void draw_firefly(renderer& target, float art_left, float art_top, double tree_phase, int bug,
@@ -1866,9 +2173,11 @@ namespace hb::client
 			centred,
 			badge_centred
 		};
-		// Draw one HUD number at `px` HUD-local pixels in its anchor; additive glow or a flat shadowed label.
+		// Draw one HUD number in `face` at `px` HUD-local pixels in its anchor; additive glow or a flat
+		// shadowed label.
 		void draw_hud_number(renderer& target, const hud_transform& t, const rect& anchor, hud_number_align align,
-		                     std::string_view text, float px, const color& tint, bool additive) const;
+		                     std::string_view text, font_face face, float px, const color& tint,
+		                     bool additive) const;
 
 		minimap m_minimap;
 
@@ -1881,6 +2190,8 @@ namespace hb::client
 		cursor_pick m_cursor_pick;
 		// The frame's self verdict for the same point, resolved beside the pick.
 		self_pick m_cursor_self;
+		// The click-to-use object under the cursor (0 = none), resolved beside the pick; the hover cursor reads it.
+		std::uint32_t m_cursor_object_id = 0;
 		// floating combat damage numbers: each rises from a foot world position and fades over its lifetime.
 		// The font (decorative script face vs default bold TTF) is the live graphics setting, read each draw.
 		struct damage_number
@@ -1965,7 +2276,7 @@ namespace hb::client
 		double m_ghost_capture_timer = 0.0;
 		double m_ghost_collapse_timer = 0.0;
 
-		// The critical's reach in tiles, from the world-enter response.
+		// The critical's reach in tiles, from world_rules.
 		int m_crit_attack_range = placeholder_crit_attack_range;
 
 		// What an evaded blow was: attack_event hit attack_hit_evaded, or spell_hit result evaded.

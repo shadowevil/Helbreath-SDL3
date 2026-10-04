@@ -14,6 +14,8 @@ namespace hb::client
 {
 
 	class asset_archives;
+	class sharp_resampler;
+	class ui_frame_sizes;
 
 	// Indexed sprite slots (the original's m_pSprite[]): dense O(1) access that never crashes - a missing
 	// index reports once and draws as the shared empty sprite, a no-op.
@@ -42,11 +44,23 @@ namespace hb::client
 		                              std::string_view prefix, std::size_t first_slot = 0,
 		                              bool smooth = false, float render_density = native_render_density);
 
+		// The UI form of load_group (HB-0295): `sizes` (nullable) overrides frames' logical sizes, and every sprite
+		// keeps its atlas on the CPU so `resampler` can draw each frame pre-resampled to its exact pixel size.
+		[[nodiscard]] bool load_sharp_group(renderer& target, const asset_archives& archives, std::string_view prefix,
+		                                    std::size_t first_slot, float render_density, sharp_resampler& resampler,
+		                                    const ui_frame_sizes* sizes);
+
 		void set(std::size_t index, std::unique_ptr<sprite> loaded);
 		void clear();
 
 	private:
 		static constexpr float native_render_density = 1.0f; // the art IS its on-screen size
+		static constexpr double bytes_per_megabyte = 1024.0 * 1024.0;
+
+		// The shared body of both loads; the sharp pair is null for an ordinary group.
+		[[nodiscard]] bool load_slots(renderer& target, const asset_archives& archives, std::string_view prefix,
+		                              std::size_t first_slot, bool smooth, float render_density,
+		                              sharp_resampler* resampler, const ui_frame_sizes* sizes);
 
 		// The shared fallback every missing slot resolves to; drawing it is a no-op.
 		[[nodiscard]] static sprite& empty_sprite();

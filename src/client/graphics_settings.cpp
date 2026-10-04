@@ -130,10 +130,8 @@ namespace hb::client
 			                               settings.aspect);
 			settings.shadow = parse_shadow(graphics.value("shadow_mode", shadow_name(settings.shadow)),
 			                               settings.shadow);
-			// the retired "damage_numbers_sprite_font" key is a load-only fallback, like fps_cap
-			settings.damage_numbers_decorative =
-				graphics.value("damage_numbers_decorative",
-				               graphics.value("damage_numbers_sprite_font", settings.damage_numbers_decorative));
+			// the retired "damage_numbers_decorative" / "damage_numbers_sprite_font" keys are ignored and
+			// dropped on the next save: combat text has one face per tier now (plans/font_overhaul.md)
 			settings.antialiasing = graphics.value("antialiasing", settings.antialiasing);
 			settings.tree_sway = graphics.value("tree_sway", settings.tree_sway);
 			settings.invisibility_ripple = graphics.value("invisibility_ripple", settings.invisibility_ripple);
@@ -171,7 +169,6 @@ namespace hb::client
 		graphics["vsync"] = settings.vsync;
 		graphics["aspect_mode"] = aspect_name(settings.aspect);
 		graphics["shadow_mode"] = shadow_name(settings.shadow);
-		graphics["damage_numbers_decorative"] = settings.damage_numbers_decorative;
 		graphics["antialiasing"] = settings.antialiasing;
 		graphics["tree_sway"] = settings.tree_sway;
 		graphics["invisibility_ripple"] = settings.invisibility_ripple;

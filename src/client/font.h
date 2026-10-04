@@ -130,6 +130,11 @@ namespace hb::client
 		void draw_text_scaled_shadowed(renderer& target, std::string_view text, float x, float y, float scale,
 		                               const color& text_color, const color& shadow_color);
 
+		// The shadowed draw EMBOLDENED: the whole shadow twice (base, then one output pixel right), then the
+		// text twice the same way, shadows first so no shadow pass lands on a text pass.
+		void draw_text_scaled_emboldened(renderer& target, std::string_view text, float x, float y, float scale,
+		                                 const color& text_color, const color& shadow_color);
+
 		// Centers one line inside [left, left + width).
 		void draw_text_centered(renderer& target, std::string_view text, int left, int width, int y,
 		                        const color& text_color);
@@ -220,6 +225,11 @@ namespace hb::client
 		static constexpr int icon_pack_ranges = 1;   // the one explicit-codepoint range
 		static constexpr int emoji_glyph_gutter = 1; // transparent px so a NEAREST sample never picks a neighbour
 
+		// the three-pass drop shadow's reach, in logical pixels
+		static constexpr float shadow_offset_pixels = 1.0f;
+		// an emboldened draw repeats its passes this many OUTPUT pixels to the right
+		static constexpr float embolden_output_pixels = 1.0f;
+
 		// pixel values
 		static constexpr std::uint8_t channel_max = 255;
 		static constexpr std::size_t colour_channels = 3; // RGB before the alpha
@@ -239,6 +249,10 @@ namespace hb::client
 		// line snaps crisp. (x, y) is the text top-left in logical units.
 		void draw_glyph_run(renderer& target, std::string_view text, float x, float y, float scale,
 		                    const color& text_color, bool additive);
+
+		// The original's three shadow passes (Game.cpp::PutString, cBGtype 1), one logical pixel at any scale.
+		void draw_shadow_passes(renderer& target, std::string_view text, float x, float y, float scale,
+		                        const color& shadow_color);
 
 		// Bakes (or re-bakes) at pixel_height * device_scale: glyph sources in atlas pixels, metrics logical.
 		void bake_truetype(renderer& target, float pixel_height, float device_scale);

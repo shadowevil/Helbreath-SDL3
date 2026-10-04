@@ -129,7 +129,7 @@ namespace hb::client::settings_catalog
 
 		// --- the table: label, control, hint, section AND binding on one row, so a mismatch shows ---------
 
-		constexpr std::array<entry, 13> graphics_entries{{
+		constexpr std::array<entry, 12> graphics_entries{{
 			{setting_id::resolution, kind::dropdown, "settings.row_resolution", "settings.hint_resolution",
 			 section_display,
 			 [](const settings_bundle& values) {
@@ -263,17 +263,6 @@ namespace hb::client::settings_catalog
 			 "settings.hint_invisibility_ripple", section_quality,
 			 [](const settings_bundle& values) { return setting_value::from_bool(values.graphics.invisibility_ripple); },
 			 [](settings_bundle& values, setting_value chosen) { values.graphics.invisibility_ripple = chosen.as_bool(); },
-			 live_graphics},
-
-			// the damage numbers' face: ticked = the 1999 decorative script, unticked = the plain bold UI font
-			{setting_id::ornate_damage_numbers, kind::toggle, "settings.row_ornate_damage_numbers",
-			 "settings.hint_ornate_damage_numbers", section_quality,
-			 [](const settings_bundle& values) {
-				 return setting_value::from_bool(values.graphics.damage_numbers_decorative);
-			 },
-			 [](settings_bundle& values, setting_value chosen) {
-				 values.graphics.damage_numbers_decorative = chosen.as_bool();
-			 },
 			 live_graphics},
 		}};
 

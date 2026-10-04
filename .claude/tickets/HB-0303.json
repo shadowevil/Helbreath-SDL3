@@ -1,0 +1,20 @@
+{
+  "id": "HB-0303",
+  "summary": "Hook A1 (sharp scaling): fix the review notes before it can be enforced",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "docs"
+  ],
+  "author": "pm",
+  "created": "2026-10-03T17:57:43Z",
+  "updated": "2026-10-03T22:29:31Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "Hook A1 (user rule 2026-10-03, sharp art scaling) installed LOG-ONLY on 2026-10-03 after two read-only reviews (both PASS WITH NOTES). Self-test 789/789 from the live path; replay: one real false positive in history (a contact-sheet montage). Backup set 20261003-125720-hook-a1-sharp-scaling.\n\nFix before any enforcement (second review):\n- A shell command with any python-run segment is scanned WHOLE, so a following `grep \"...BILINEAR...\"` or `git commit -m` quoting resize code fires A1b; scan only the python segment's own text. RULES.md sect. 28 overstates this as quiet.\n- AA exemption is name-based: any `*antialias* ? LINEAR : NEAREST` passes (e.g. a UI texture), and a second LINEAR on the same line as a valid selector is exempt; require the world selector and judge each LINEAR token.\n- The above-the-line `scale-ok` waiver attaches by adjacency: a new line inserted between an existing waiver and its statement inherits it; any text containing \"scale-ok\" waives.\n- `arr.resize((3,3))` in a file that imports PIL fires A1d.\n- Worst case ~2.8 s (2,800 padded LINEAR lines); RULES.md says 0.3 s. AA window search re-scans 5 lines per LINEAR.\n- Misses: `uv run / poetry run / env / timeout / xargs python -c`, `$(python -c)`, `bash -c \"python -c\"`, `Start-Process python`, a script written then run.\nAlso: the reviewer's throwaway copies remain in working/.claude-working/hooks/sharp_scaling_review/ (stage/, base/ ~2,000 files, gitignored); removing them needs a recursive delete, which the delete rule forbids - the user's call.\nOpen questions for the user: do bicubic and SDL PIXELART count as sharp (both pass today)? Keep the `scale-ok` waiver convention?\n\n## Hook P1 notes (2026-10-03, installed log-only)\nReview of P1 (popup buttons) passed with an optional note: P1k alternatives esc_to / any_key / continue_hint / dismiss_hint lack an end boundary (would fire on esc_toggles_menu, any_keyboard, show_continue_hints); anchor with (?:_|$) before any enforce decision. File-level masking (a button elsewhere in the file hides a button-less popup) is a documented limit; a tree-wide/pre-commit check would cover the two existing offenders.\n"
+}

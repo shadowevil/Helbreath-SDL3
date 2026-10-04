@@ -37,11 +37,11 @@ namespace hb::client
 
 	account_create_screen::account_create_screen(screen_context& context)
 		: screen(context),
-		  m_username(rect{field_x, field_ys[0], field_width, field_height}, context.font_regular, false, username_max),
-		  m_password(rect{field_x, field_ys[1], field_width, field_height}, context.font_regular, true, password_max),
-		  m_confirm(rect{field_x, field_ys[2], field_width, field_height}, context.font_regular, true, password_max),
-		  m_email(rect{field_x, field_ys[3], field_width, field_height}, context.font_regular, false, email_max),
-		  m_overlay(context.font_regular, context.font_title, context.ui_widgets[ui_widgets::content_box])
+		  m_username(rect{field_x, field_ys[0], field_width, field_height}, context.font_general, false, username_max),
+		  m_password(rect{field_x, field_ys[1], field_width, field_height}, context.font_general, true, password_max),
+		  m_confirm(rect{field_x, field_ys[2], field_width, field_height}, context.font_general, true, password_max),
+		  m_email(rect{field_x, field_ys[3], field_width, field_height}, context.font_general, false, email_max),
+		  m_overlay(context)
 	{
 		m_boxes.add(m_username);
 		m_boxes.add(m_password);
@@ -119,7 +119,8 @@ namespace hb::client
 			finish_request("account.error_connect", false);
 			return;
 		}
-		m_overlay.show_busy(lang::get("account.title"), lang::get("account.creating"));
+		// the wait's Cancel drops the request (a late answer has no connection to arrive on); the form stays filled
+		m_overlay.show_busy(lang::get("account.title"), lang::get("account.creating"), [this]() { m_request.finish(); });
 	}
 
 	void account_create_screen::finish_request(std::string_view lang_id, bool success)
@@ -208,7 +209,7 @@ namespace hb::client
 		                                   .bottom_ornament = true});
 		draw_content_box_title(target, box, panel_area, m_context.font_title, lang::get("account.title"));
 
-		font& regular = m_context.font_regular;
+		font& regular = m_context.font_general;
 		const std::array<std::string_view, field_count> labels{
 			lang::get("account.username"), lang::get("account.password"), lang::get("account.confirm_password"),
 			lang::get("account.email")};
@@ -227,7 +228,7 @@ namespace hb::client
 		                                                               lang::get("account.button_cancel")};
 		for (int i = 0; i < button_count; ++i)
 		{
-			draw_kit_button(target, buttons, m_context.font_label,
+			draw_kit_button(target, buttons, m_context.font_general_label,
 			                rect{button_xs[i], button_y, button_width, button_height}, button_labels[i],
 			                ui_widgets::kit_btn_l_normal, hovered == i, false);
 		}
@@ -264,6 +265,7 @@ namespace hb::client
 			           rect{button_xs[i], button_y, button_width, button_height}, live);
 		}
 		set_widget_owner(out, 0, "screen:account_create");
+		m_overlay.agent_widgets(out);
 		return out;
 	}
 #endif

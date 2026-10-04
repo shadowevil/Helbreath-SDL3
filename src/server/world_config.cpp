@@ -1,0 +1,1182 @@
+#include "world_config.h"
+
+#include "shared/net/ports.h"
+#include "shared/net/protocol.h"
+#include "shared/util/database_config.h"
+#include "shared/util/log.h"
+#include "shared/util/self_test.h"
+#include "shared/util/version.h"
+
+#include <algorithm>
+#include <cmath>
+#include <format>
+#include <fstream>
+#include <limits>
+#include <string_view>
+#include <system_error>
+#include <unordered_map>
+
+namespace hb::server
+{
+
+	// The table's row builders and bounds: free functions no other file calls.
+	namespace
+	{
+
+		namespace config = hb::shared::config;
+		using config::key_spec;
+		using config::reload_class;
+		using config::value_kind;
+
+		// --- bounds the rows share; each is a sanity limit on a hand-edited file, not a tested engine limit ---
+		constexpr double port_low = 1.0;
+		constexpr double port_high = 65535.0;
+		constexpr double one_hour_seconds = 3600.0;
+		constexpr double one_day_seconds = 86400.0;
+		constexpr double one_hour_ms = 3'600'000.0;
+		constexpr double one_day_ms = 86'400'000.0;
+		constexpr double whole = 1.0;           // a fraction or a chance tops out here
+		constexpr double percent_whole = 100.0; // and a percent here
+		constexpr double amount_high = 1'000'000.0;  // points, damage, counts
+		constexpr double factor_low = 0.01;          // a factor that divides may not be zero
+		constexpr double factor_high = 1000.0;
+		constexpr double tiles_high = 200.0;         // no map distance is longer
+		constexpr double view_tiles_high = 30.0;     // the bound on a sight or summon radius (not a streaming radius)
+		constexpr double regen_interval_low_ms = 500.0; // the regen tick's own floor
+		constexpr double regen_cut_high = 0.9;       // the hard ceiling on an interval cut
+		constexpr double weight_high = 1000.0;       // a pool-formula multiplier
+		constexpr double crit_range_high = 6.0;
+		constexpr double swing_low_ms = 100.0;
+		constexpr double swing_high_ms = 5000.0;
+		constexpr double creature_rest_low_seconds = 0.1; // below it a creature swings every other tick
+		constexpr double activation_percent_low = 100.0;  // below the view range creatures would pop in
+		constexpr double activation_percent_high = 400.0;
+		constexpr double players_high = 100'000.0;
+		constexpr double level_high = 10'000.0;
+		// A stat travels as a u16 (world_enter_response.stats, stats_updated): no cap above it can be shown (HB-0313).
+		constexpr double stat_cap_per_high = static_cast<double>(std::numeric_limits<std::uint16_t>::max());
+		constexpr double shop_markup_low = 1.0; // below it selling and buying back earns gold
+		constexpr double shop_rate_high = 10.0;
+		constexpr double shop_buy_quantity_high = 999.0;
+		constexpr double experience_base_high = 1.0e9;
+		constexpr double retention_days_high = 36500.0;
+		constexpr double chat_period_low_seconds = 0.1;
+		constexpr double ground_lifetime_low_ms = 1000.0;
+		// The soft cap (user, 2026-10-01): what one inventory snapshot frame carries. The wire's u16 is the hard one.
+		constexpr double bag_slots_high = 1800.0;
+		// A stat cap below what a new character is made with would refuse every character.
+		constexpr double stat_cap_per_low =
+			static_cast<double>(hb::shared::net::character_stat_base + hb::shared::net::character_creation_points);
+
+		// The keys a reload treats specially.
+		constexpr std::string_view stat_cap_per_path = "combat.stat_caps.per_stat";
+		constexpr std::string_view max_level_path = "experience.max_level";
+		constexpr std::string_view points_per_level_path = "experience.points_per_level";
+
+		[[nodiscard]] key_spec make_key(std::string_view path, value_kind kind, nlohmann::json fallback,
+		                                reload_class reload, std::string_view description)
+		{
+			key_spec spec;
+			spec.path = std::string(path);
+			spec.kind = kind;
+			spec.fallback = std::move(fallback);
+			spec.reload = reload;
+			spec.description = std::string(description);
+			return spec;
+		}
+
+		[[nodiscard]] key_spec integer_key(std::string_view path, std::int64_t fallback, double low, double high,
+		                                   reload_class reload, std::string_view description,
+		                                   std::string_view unit = {})
+		{
+			key_spec spec = make_key(path, value_kind::integer, fallback, reload, description);
+			spec.low = low;
+			spec.high = high;
+			spec.unit = std::string(unit);
+			return spec;
+		}
+
+		[[nodiscard]] key_spec number_key(std::string_view path, double fallback, double low, double high,
+		                                  reload_class reload, std::string_view description, std::string_view unit = {})
+		{
+			key_spec spec = make_key(path, value_kind::number, fallback, reload, description);
+			spec.low = low;
+			spec.high = high;
+			spec.unit = std::string(unit);
+			return spec;
+		}
+
+		[[nodiscard]] key_spec switch_key(std::string_view path, bool fallback, reload_class reload,
+		                                  std::string_view description)
+		{
+			return make_key(path, value_kind::boolean, fallback, reload, description);
+		}
+
+		[[nodiscard]] key_spec text_key(std::string_view path, nlohmann::json fallback, reload_class reload,
+		                                std::string_view description)
+		{
+			return make_key(path, value_kind::text, std::move(fallback), reload, description);
+		}
+
+		// A {stat or level: number} map in the formula vocabulary.
+		[[nodiscard]] key_spec stat_map_key(std::string_view path, const std::unordered_map<std::string, double>& terms,
+		                                    double high, reload_class reload, std::string_view description)
+		{
+			key_spec spec = make_key(path, value_kind::number_map, terms, reload, description);
+			spec.low = 0.0;
+			spec.high = high;
+			spec.map_terms = {"str", "vit", "dex", "int", "mag", "spi", "agi", "level"};
+			return spec;
+		}
+
+		[[nodiscard]] key_spec weights_key(std::string_view path, std::span<const double> weights,
+		                                   std::string_view description)
+		{
+			key_spec spec = make_key(path, value_kind::number_list, std::vector<double>(weights.begin(), weights.end()),
+			                         reload_class::live, description);
+			spec.low = 0.0;
+			spec.high = amount_high;
+			spec.list_size = weights.size();
+			return spec;
+		}
+
+		// The lower bound itself is not allowed.
+		[[nodiscard]] key_spec above(key_spec spec)
+		{
+			spec.low_exclusive = true;
+			return spec;
+		}
+
+		// Applies on reload to things made after it; `scope` names them.
+		[[nodiscard]] key_spec for_new(key_spec spec, std::string_view scope)
+		{
+			spec.reload = reload_class::new_only;
+			spec.new_scope = std::string(scope);
+			return spec;
+		}
+
+		// A per-mille shop rate as the number the file holds (1150 -> 1.15), and back, rounded to 0.001.
+		[[nodiscard]] double rate_of(std::int32_t per_mille)
+		{
+			return static_cast<double>(per_mille) / static_cast<double>(hb::shared::game::shop_per_mille_unit);
+		}
+
+		[[nodiscard]] std::int32_t per_mille_of(double rate)
+		{
+			return static_cast<std::int32_t>(
+				std::llround(rate * static_cast<double>(hb::shared::game::shop_per_mille_unit)));
+		}
+
+		void add_process_keys(std::vector<key_spec>& keys)
+		{
+			keys.push_back(text_key("bind_address", "0.0.0.0", reload_class::restart,
+			                        "The interface both listeners bind; 0.0.0.0 is every interface."));
+			keys.push_back(integer_key("port", hb::shared::net::game_server_port, port_low, port_high,
+			                           reload_class::restart, "The port game clients connect to."));
+			keys.push_back(integer_key("interserver_port", hb::shared::net::world_interserver_port, port_low, port_high,
+			                           reload_class::restart, "The login server's private link; never client-facing."));
+			keys.push_back(integer_key("max_players", static_cast<std::int64_t>(world_config{}.max_players), 1.0,
+			                           players_high, reload_class::live,
+			                           "Most players in the world at once; a full world refuses new entries only."));
+			keys.push_back(text_key("assets_dir", ".", reload_class::restart,
+			                        "Where db/ and maps/ are read from; . is the server's own folder."));
+			keys.push_back(number_key("sim_report_seconds", world_config{}.sim_report_seconds, 0.0, one_day_seconds,
+			                          reload_class::live, "Seconds between sim report log lines; 0 turns the line off."));
+
+			config::append_database_keys(keys, hb::shared::channel());
+#ifdef DEF_CLAUDE_TESTING
+			// Measurement overrides app.cpp reads on a Debug build; never written to the file.
+			key_spec testing = make_key("claude_testing_persistence", value_kind::block, nlohmann::json{},
+			                            reload_class::restart, "Debug measurement overrides.");
+			testing.in_template = false;
+			keys.push_back(std::move(testing));
+#endif
+		}
+
+		void add_regen_keys(std::vector<key_spec>& keys, std::string_view pool, const regen_config& seeded)
+		{
+			const std::string prefix = std::format("combat.regen.{}.", pool);
+			keys.push_back(integer_key(prefix + "interval_min_ms", seeded.interval_min_ms, regen_interval_low_ms,
+			                           one_hour_ms, reload_class::live,
+			                           "The wait before a regen tick is rolled between min and max, then cut by the "
+			                           "interval weights; a wait already rolled finishes first.",
+			                           "ms"));
+			keys.push_back(integer_key(prefix + "interval_max_ms", seeded.interval_max_ms, regen_interval_low_ms,
+			                           one_hour_ms, reload_class::live, "The longest rolled wait; at least the minimum.",
+			                           "ms"));
+			keys.push_back(integer_key(prefix + "amount_min", seeded.amount_min, 1.0, amount_high, reload_class::live,
+			                           "Points a tick restores are rolled between min and max, then raised by the "
+			                           "amount weights."));
+			keys.push_back(integer_key(prefix + "amount_max", seeded.amount_max, 1.0, amount_high, reload_class::live,
+			                           "The most a tick rolls before the bonus; at least the minimum."));
+			keys.push_back(number_key(prefix + "amount_bonus_max", seeded.amount_bonus_max, 0.0, percent_whole,
+			                          reload_class::live,
+			                          "The most the amount weights add to a tick (2.0 = +200%)."));
+			keys.push_back(number_key(prefix + "interval_cut_max", seeded.interval_cut_max, 0.0, regen_cut_high,
+			                          reload_class::live,
+			                          "The most the interval weights cut from the wait (0.4 = -40%), across all its stats."));
+			keys.push_back(stat_map_key(prefix + "amount", seeded.amount.terms, whole, reload_class::live,
+			                            "Who drives how much a tick restores: shares that sum to 1.0."));
+			keys.push_back(stat_map_key(prefix + "interval", seeded.interval.terms, whole, reload_class::live,
+			                            "Who drives how often a tick fires: shares that sum to 1.0."));
+		}
+
+		void add_combat_keys(std::vector<key_spec>& keys)
+		{
+			const combat_config seeded = parse_combat_config(nlohmann::json::object());
+			keys.push_back(integer_key("combat.hand.base_damage.min", seeded.hand_damage_min, 0.0, amount_high,
+			                           reload_class::live,
+			                           "Bare-hand damage is rolled between min and max; a worn weapon replaces the roll.",
+			                           "HP"));
+			keys.push_back(integer_key("combat.hand.base_damage.max", seeded.hand_damage_max, 0.0, amount_high,
+			                           reload_class::live, "The highest bare-hand roll; at least the minimum.", "HP"));
+			keys.push_back(integer_key("combat.hand.crit_attack_range", seeded.crit_attack_range, 1.0, crit_range_high,
+			                           reload_class::live, "How far a critical strike reaches (a basic attack reaches 1).",
+			                           "tiles"));
+			keys.push_back(integer_key("combat.attack_swing_ms", seeded.attack_swing_ms, swing_low_ms, swing_high_ms,
+			                           reload_class::live, "One melee swing, and the least time between two swings.",
+			                           "ms"));
+			keys.push_back(integer_key("combat.dash_flat_bonus", seeded.dash_flat_bonus, 0.0, amount_high,
+			                           reload_class::live, "Flat damage added to a dash attack.", "HP"));
+			keys.push_back(integer_key("combat.critical_flat_bonus", seeded.critical_flat_bonus, 0.0, amount_high,
+			                           reload_class::live, "Flat damage added to a critical attack.", "HP"));
+			keys.push_back(number_key("combat.corpse_linger_seconds", seeded.corpse_linger_seconds, 0.0,
+			                          one_hour_seconds, reload_class::live,
+			                          "How long a slain creature's body stays before it is removed.", "seconds"));
+			keys.push_back(for_new(integer_key("combat.creature_min_sight_range_tiles",
+			                                   seeded.creature_min_sight_range_tiles, 0.0, view_tiles_high,
+			                                   reload_class::new_only,
+			                                   "The least aggro radius an aggressive creature gets, whatever its "
+			                                   "template says; 0 = no floor.",
+			                                   "tiles"),
+			                       "creatures spawned or reloaded after the change"));
+			keys.push_back(above(number_key("combat.creature_post_retry_seconds", seeded.creature_post_retry_seconds, 0.0,
+			                                one_hour_seconds, reload_class::live,
+			                                "Seconds between a posted creature's tries at a post another body holds.",
+			                                "seconds")));
+			keys.push_back(above(number_key("combat.creature_chase_give_up_seconds",
+			                                seeded.creature_chase_give_up_seconds, 0.0, one_hour_seconds,
+			                                reload_class::live,
+			                                "How long a chase the terrain offers no path for may go without progress.",
+			                                "seconds")));
+			keys.push_back(above(number_key("combat.creature_give_up_ignore_seconds",
+			                                seeded.creature_give_up_ignore_seconds, 0.0, one_hour_seconds,
+			                                reload_class::live,
+			                                "How long a creature will not take back the target it gave up on.", "seconds")));
+			keys.push_back(stat_map_key("combat.max_hp", seeded.max_hp.terms, weight_high, reload_class::live,
+			                            "Max HP = sum of (stat or level) x weight, floored, at least 1."));
+			keys.push_back(stat_map_key("combat.max_mp", seeded.max_mp.terms, weight_high, reload_class::live,
+			                            "Max MP, the same way."));
+			keys.push_back(stat_map_key("combat.max_sp", seeded.max_sp.terms, weight_high, reload_class::live,
+			                            "Max SP, the same way."));
+			keys.push_back(integer_key("combat.hunger_max", seeded.hunger_max, 1.0, amount_high, reload_class::live,
+			                           "A full hunger bar.", "points"));
+			keys.push_back(number_key("combat.stamina.run_cost_per_tile", seeded.run_stamina_per_tile, 0.0, weight_high,
+			                          reload_class::live, "SP spent per tile run (0.5 = 1 SP per 2 tiles).", "SP"));
+			keys.push_back(number_key("combat.stamina.hunger_percent_per_stamina", seeded.hunger_percent_per_stamina, 0.0,
+			                          percent_whole, reload_class::live,
+			                          "Percent of max hunger drained per SP spent running."));
+			keys.push_back(number_key("combat.stamina.regen_hunger_percent", seeded.regen_hunger_percent, 0.0,
+			                          percent_whole, reload_class::live,
+			                          "Percent of max hunger a regen tick that restored anything costs, once."));
+			keys.push_back(number_key("combat.stamina.regen_pause_seconds", seeded.run_regen_pause_seconds, 0.0,
+			                          one_hour_seconds, reload_class::live, "How long SP regen pauses after a running step.",
+			                          "seconds"));
+			add_regen_keys(keys, "hp", seeded.regen_hp);
+			add_regen_keys(keys, "mp", seeded.regen_mp);
+			add_regen_keys(keys, "sp", seeded.regen_sp);
+			keys.push_back(integer_key(stat_cap_per_path, seeded.stat_cap_per, stat_cap_per_low, stat_cap_per_high,
+			                           reload_class::live,
+			                           "The most one stat may hold. A reload never lowers it below what a character holds."));
+			keys.push_back(number_key("combat.str_damage_bonus_max", seeded.str_damage_bonus_max, 0.0, percent_whole,
+			                          reload_class::live, "Melee damage bonus at the STR cap (1.0 = +100%)."));
+			keys.push_back(integer_key("combat.defense.k", seeded.defense_k, 1.0, amount_high, reload_class::live,
+			                           "Mitigation = defense / (defense + k), up to the cap; a larger k weakens defense."));
+			keys.push_back(number_key("combat.defense.cap", seeded.defense_cap, 0.0, whole, reload_class::live,
+			                          "The most damage defense can remove (0.8 = 80%)."));
+			keys.push_back(switch_key("combat.pvp.traveler_immunity", seeded.pvp.traveler_immunity, reload_class::live,
+			                          "A traveler neither deals nor takes player damage."));
+			keys.push_back(switch_key("combat.pvp.civilian_immunity", seeded.pvp.civilian_immunity, reload_class::live,
+			                          "A civilian neither deals nor takes player damage."));
+			keys.push_back(for_new(number_key("combat.criminal.mutual_combat_window_seconds",
+			                                  seeded.criminal.mutual_combat_window_seconds, 0.0, one_day_seconds,
+			                                  reload_class::new_only,
+			                                  "How long a struck player may hit or kill back with no brand; 0 = nobody "
+			                                  "is exempt.",
+			                                  "seconds"),
+			                       "aggression marks made after the change"));
+			keys.push_back(integer_key("combat.criminal.brand_per_kill", seeded.criminal.brand_per_kill, 0.0, weight_high,
+			                           reload_class::live, "How much a branded kill adds to the killer's count."));
+			keys.push_back(switch_key("combat.criminal.decay_on_death", seeded.criminal.decay_on_death,
+			                          reload_class::live, "Whether a criminal sheds one count each time they die."));
+			keys.push_back(integer_key("combat.spells.summon_max_per_caster", seeded.spells.summon_max_per_caster, 0.0,
+			                           percent_whole, reload_class::live,
+			                           "Summons one caster may keep alive; 0 turns summoning off."));
+			keys.push_back(for_new(integer_key("combat.spells.summon_default_lifetime_ms",
+			                                   seeded.spells.summon_default_lifetime_ms, 1.0, one_day_ms,
+			                                   reload_class::new_only,
+			                                   "How long a summon lasts when its spell authors no duration.", "ms"),
+			                       "summons conjured after the change"));
+			keys.push_back(integer_key("combat.spells.summon_placement_radius_tiles",
+			                           seeded.spells.summon_placement_radius_tiles, 1.0, view_tiles_high,
+			                           reload_class::live, "How far from the summoner a free tile is looked for.",
+			                           "tiles"));
+			keys.push_back(integer_key("combat.spells.summon_follow_distance_tiles",
+			                           seeded.spells.summon_follow_distance_tiles, 0.0, view_tiles_high, reload_class::live,
+			                           "How close a summon heels to its summoner.", "tiles"));
+			keys.push_back(integer_key("combat.spells.summon_leash_tiles", seeded.spells.summon_leash_tiles, 1.0,
+			                           tiles_high, reload_class::live,
+			                           "How far from its summoner a summon chases before it heels again.", "tiles"));
+			keys.push_back(integer_key("combat.spells.summon_retarget_delay_ms", seeded.spells.summon_retarget_delay_ms,
+			                           0.0, one_hour_ms, reload_class::live,
+			                           "The least time between two targets a summon takes from its summoner.", "ms"));
+			keys.push_back(switch_key("combat.spells.summon_defends_summoner", seeded.spells.summon_defends_summoner,
+			                          reload_class::live, "Whether a summon attacks what attacks its summoner."));
+			keys.push_back(above(number_key("combat.spells.resurrect_hp_fraction", seeded.spells.resurrect_hp_fraction,
+			                                0.0, whole, reload_class::live,
+			                                "The share of max HP a resurrected player stands up with.")));
+			keys.push_back(for_new(integer_key("combat.spells.resurrect_offer_ms", seeded.spells.resurrect_offer_ms, 1.0,
+			                                   one_hour_ms, reload_class::new_only,
+			                                   "How long a resurrection offer stands before it lapses.", "ms"),
+			                       "offers made after the change"));
+			keys.push_back(integer_key("combat.durability.weapon_wear_per_hit", seeded.weapon_wear_per_hit, 0.0,
+			                           weight_high, reload_class::live,
+			                           "Durability a landed hit takes off the attacker's weapon; 0 = weapons never wear."));
+			keys.push_back(integer_key("combat.durability.armor_wear_per_hit", seeded.armor_wear_per_hit, 0.0,
+			                           weight_high, reload_class::live,
+			                           "Durability a hit taken shaves off one random worn piece; 0 = armour never wears."));
+			keys.push_back(above(number_key("combat.death.revive_hp_fraction", seeded.revive_hp_fraction, 0.0, whole,
+			                                reload_class::live,
+			                                "The share of max HP a player has after the Revive button (1.0 = full).")));
+		}
+
+		void add_experience_keys(std::vector<key_spec>& keys)
+		{
+			const leveling_config seeded;
+			keys.push_back(integer_key(max_level_path, seeded.max_level, 1.0, level_high, reload_class::live,
+			                           "The level cap. A reload never lowers it below what a character holds."));
+			keys.push_back(integer_key(points_per_level_path, seeded.points_per_level, 0.0, percent_whole,
+			                           reload_class::live,
+			                           "Stat points per level gained. RETROACTIVE: every character's unspent points are "
+			                           "recomputed from it at their next login, and a build spent past them is reset to "
+			                           "10s with every point given back."));
+			keys.push_back(number_key("experience.base", seeded.base, 1.0, experience_base_high, reload_class::live,
+			                          "Experience needed for level 1 -> 2; need(L) = base x L^exponent x curve_factor."));
+			keys.push_back(number_key("experience.exponent", seeded.exponent, leveling_min_exponent,
+			                          leveling_max_exponent, reload_class::live, "How steeply the need grows."));
+			keys.push_back(number_key("experience.curve_factor", seeded.curve_factor, leveling_min_curve_factor,
+			                          factor_high, reload_class::live, "Scales every level's need."));
+			keys.push_back(number_key("experience.gained_factor", seeded.gained_factor, 0.0, factor_high,
+			                          reload_class::live, "Scales the experience every kill pays (2.0 = double)."));
+			keys.push_back(number_key("experience.creature_defense_softness", seeded.creature_defense_softness, 1.0,
+			                          amount_high, reload_class::live,
+			                          "How much defense counts toward a creature's toughness when its reward is placed "
+			                          "in its authored band; larger = defense counts less."));
+			keys.push_back(switch_key("experience.level_up_full_heal", seeded.level_up_full_heal, reload_class::live,
+			                          "Whether gaining a level refills HP, MP and SP."));
+		}
+
+		void add_ground_keys(std::vector<key_spec>& keys)
+		{
+			const ground_item_config seeded;
+			keys.push_back(integer_key("ground_items.per_tile_max", seeded.per_tile_max, 1.0, weight_high,
+			                           reload_class::live, "Items one tile may hold; a drop onto a full tile is refused."));
+			keys.push_back(for_new(integer_key("ground_items.lifetime_ms", seeded.lifetime_ms, ground_lifetime_low_ms,
+			                                   one_day_ms, reload_class::new_only,
+			                                   "How long a dropped item lies before it despawns.", "ms"),
+			                       "items dropped after the change"));
+			keys.push_back(for_new(integer_key("ground_items.owner_protect_ms", seeded.owner_protect_ms, 0.0, one_hour_ms,
+			                                   reload_class::new_only,
+			                                   "How long only the dropper may pick a drop back up.", "ms"),
+			                       "items dropped after the change"));
+			keys.push_back(integer_key("ground_items.inventory_item_max", seeded.inventory_item_max, 1.0, bag_slots_high,
+			                           reload_class::live,
+			                           "The most SLOTS a character holds. A stack is one slot up to the item's max stack; "
+			                           "worn pieces count; gold takes none. Lowering it takes nothing away: a character "
+			                           "over it is logged and gains no new slot until back under."));
+		}
+
+		void add_sky_keys(std::vector<key_spec>& keys)
+		{
+			const sky_config seeded;
+			constexpr double day_cycle_high_seconds = 30.0 * one_day_seconds;
+			keys.push_back(above(number_key("sky.day_cycle_seconds", seeded.day_cycle_seconds, 0.0,
+			                                day_cycle_high_seconds, reload_class::live,
+			                                "One in-game day and night in real time.", "seconds")));
+			keys.push_back(number_key("sky.day_percent", seeded.day_percent, 0.0, percent_whole, reload_class::live,
+			                          "The day's share of the cycle; normalized against night_percent."));
+			keys.push_back(number_key("sky.night_percent", seeded.night_percent, 0.0, percent_whole,
+			                          reload_class::live, "The night's share of the cycle."));
+			keys.push_back(above(number_key("sky.sim_tick_seconds", seeded.sim_tick_seconds, 0.0, one_hour_seconds,
+			                                reload_class::live, "How often the weather takes a step toward its goal.",
+			                                "seconds")));
+			keys.push_back(above(number_key("sky.max_step_percent", seeded.max_step_percent, 0.0, percent_whole,
+			                                reload_class::live, "The biggest single weather step, in percent of the range.")));
+			keys.push_back(number_key("sky.dwell_min_seconds", seeded.dwell_min_seconds, 0.0, one_day_seconds,
+			                          reload_class::live, "The shortest hold at a reached goal before a new one is rolled.",
+			                          "seconds"));
+			keys.push_back(number_key("sky.dwell_max_seconds", seeded.dwell_max_seconds, 0.0, one_day_seconds,
+			                          reload_class::live, "The longest hold; at least the minimum.", "seconds"));
+			keys.push_back(above(number_key("sky.clock_push_seconds", seeded.clock_push_seconds, 0.0, one_hour_seconds,
+			                                reload_class::live, "How often the clock is re-sent to every client.",
+			                                "seconds")));
+			keys.push_back(above(number_key("sky.checkpoint_seconds", seeded.checkpoint_seconds, 0.0, one_day_seconds,
+			                                reload_class::live, "How often the sky is saved, so a crash resumes it.",
+			                                "seconds")));
+			keys.push_back(weights_key("sky.cloud_weights", seeded.cloud_weights,
+			                           "Goal-roll weights for clear, light, cloudy, dense; all zero = clear sky."));
+			keys.push_back(weights_key("sky.weather_weights", seeded.weather_weights,
+			                           "Goal-roll weights for none, drizzle, rainy, heavy, thunderstorm."));
+		}
+
+		void add_remaining_keys(std::vector<key_spec>& keys)
+		{
+			const chat_log_config log_seeded;
+			keys.push_back(switch_key("chat_log.enabled", log_seeded.enabled, reload_class::restart,
+			                          "Whether the chat moderation log is written."));
+			keys.push_back(text_key("chat_log.directory", log_seeded.directory, reload_class::restart,
+			                        "Where the daily chat log files go."));
+			keys.push_back(integer_key("chat_log.retention_days", log_seeded.retention_days, 0.0, retention_days_high,
+			                           reload_class::live, "Days a chat log file is kept; 0 keeps every file.", "days"));
+			keys.push_back(switch_key("chat_log.compress_rotated", log_seeded.compress_rotated, reload_class::live,
+			                          "Whether a finished day file is gzipped."));
+
+			const creature_tuning creatures;
+			keys.push_back(number_key("creatures.attack_min_seconds", creatures.attack_min_seconds,
+			                          creature_rest_low_seconds, one_hour_seconds, reload_class::live,
+			                          "The least rest between a creature's swings; below it the template's "
+			                          "attack_delay_ms is ignored.",
+			                          "seconds"));
+			keys.push_back(integer_key("creatures.attack_variance_ms", creatures.attack_variance_ms, 0.0, one_hour_ms,
+			                           reload_class::live,
+			                           "Each swing rests the template's attack_delay_ms less a roll of 0 to this.", "ms"));
+			keys.push_back(number_key("creatures.wander_stay_chance", creatures.wander_stay_chance, 0.0, whole,
+			                          reload_class::live, "Chance a wandering creature idles instead of stepping on."));
+			keys.push_back(number_key("creatures.sleep_grace_seconds", creatures.sleep_grace_seconds, 0.0,
+			                          one_day_seconds, reload_class::live,
+			                          "How long no player must be in range before a settled creature sleeps.", "seconds"));
+			keys.push_back(integer_key("creatures.activation_view_percent", creatures.activation_view_percent,
+			                           activation_percent_low, activation_percent_high, reload_class::live,
+			                           "A creature wakes when a player is within this percent of the 20-tile view "
+			                           "(150 = 30 tiles)."));
+			keys.push_back(for_new(integer_key("creatures.respawn_jitter_ms", creatures.respawn_jitter_ms, 0.0,
+			                                   one_hour_ms, reload_class::new_only,
+			                                   "A roll of 0 to this is added to every spawn's own respawn delay.", "ms"),
+			                       "respawn countdowns started after the change"));
+			keys.push_back(number_key("creatures.damage_factor", creatures.damage_factor, 0.0, factor_high,
+			                          reload_class::live,
+			                          "Multiplies every creature's rolled damage at the swing; 1.0 = as authored, 2.0 = "
+			                          "double."));
+			keys.push_back(for_new(number_key("creatures.health_factor", creatures.health_factor, factor_low, factor_high,
+			                                  reload_class::new_only,
+			                                  "Multiplies a creature's rolled max HP; 1.0 = as authored."),
+			                       "creatures spawned after the change"));
+			keys.push_back(for_new(number_key("creatures.respawn_rate_factor", creatures.respawn_rate_factor, factor_low,
+			                                  factor_high, reload_class::new_only,
+			                                  "How fast spawns refill; 1.0 = as authored, 2.0 = twice as fast (half the "
+			                                  "delay)."),
+			                       "respawn countdowns started after the change"));
+			keys.push_back(switch_key("creatures.regen_enabled", creatures.regen_enabled, reload_class::live,
+			                          "Whether a wounded creature regenerates HP by its template's regen_time, "
+			                          "regen_percent and regen_tick."));
+
+			keys.push_back(for_new(number_key("players.arrival_grace_seconds", player_tuning{}.arrival_grace_seconds, 0.0,
+			                                  one_hour_seconds, reload_class::new_only,
+			                                  "How long a just-arrived player cannot be hunted or harmed; their first "
+			                                  "input ends it sooner. 0 = no grace.",
+			                                  "seconds"),
+			                       "players who arrive after the change"));
+
+			const chat_tuning chat;
+			keys.push_back(number_key("chat.rate_period_seconds", chat.rate_period_seconds, chat_period_low_seconds,
+			                          one_hour_seconds, reload_class::live,
+			                          "A player earns back one chat line this often.", "seconds"));
+			keys.push_back(integer_key("chat.rate_burst", chat.rate_burst, 1.0, weight_high, reload_class::live,
+			                           "Chat lines a player may send at once before the rate limit bites."));
+
+			const hb::shared::game::shop_rates shop;
+			keys.push_back(number_key("shop.buyback_markup", rate_of(shop.buyback_markup_per_mille), shop_markup_low,
+			                          shop_rate_high, reload_class::live,
+			                          "A buy-back costs the sale value times this (1.15 = 15% more), rounded to 0.001. A "
+			                          "change closes every open shop."));
+			keys.push_back(number_key("shop.repair_rate", rate_of(shop.repair_rate_per_mille), 0.0, shop_rate_high,
+			                          reload_class::live,
+			                          "A full repair costs the sell value times this, in proportion to the wear; rounded "
+			                          "to 0.001. A change closes every open shop."));
+			keys.push_back(integer_key("shop.max_buy_quantity", shop.max_buy_quantity, 1.0, shop_buy_quantity_high,
+			                           reload_class::live,
+			                           "The most one Buy may ask for. A change closes every open shop."));
+		}
+
+		[[nodiscard]] std::vector<config::block_note> world_block_notes()
+		{
+			return {
+				config::database_block_note(),
+				{"combat", "Combat tuning: damage, pools, regen, caps, PvP gates, spell dials."},
+				{"combat.hand", "Bare-hand combat; a worn weapon brings its own numbers."},
+				{"combat.stamina", "Running spends SP, and SP spent and regen ticks drain hunger."},
+				{"combat.regen", "Passive regen per pool: a rolled wait and a rolled amount, each scaled by a weight map."},
+				{"combat.stat_caps", "The per-stat ceiling; a character above it has its stats reset at login. What the "
+				                     "seven can sum to follows from experience.max_level and points_per_level."},
+				{"combat.criminal", "The criminal brand."},
+				{"combat.spells", "Spell dials the spell catalog has no column for."},
+				{"combat.durability", "Gear wear."},
+				{"combat.death", "What dying costs; only the Revive button's HP exists so far."},
+				{"experience", "Levelling: the curve, the cap and what a kill pays."},
+				{"ground_items", "Items lying on the ground, and the bag cap."},
+				{"sky", "The day-night clock and the per-map weather."},
+				{"chat_log", "The chat moderation log: one JSONL file per UTC day."},
+				{"creatures", "Dials across every creature; per-creature numbers live in hb_world. The three factors "
+				              "multiply the authored values (1.0 = as authored)."},
+				{"players", "Player rules that are not combat."},
+				{"chat", "The chat rate limit."},
+				{"shop", "Shop prices the item rows do not carry; the client is sent the same numbers."},
+			};
+		}
+
+		[[nodiscard]] std::string value_text(const nlohmann::json& value)
+		{
+			return value.is_null() ? std::string("(unset)") : value.dump();
+		}
+
+		// A `low` key above its `high` partner is a fault.
+		void check_ordered(const nlohmann::json& document, std::string_view low_path, std::string_view high_path,
+		                   std::vector<std::string>& faults)
+		{
+			const nlohmann::json* low = config::key_table::value_at(document, low_path);
+			const nlohmann::json* high = config::key_table::value_at(document, high_path);
+			if (low != nullptr && high != nullptr && low->is_number() && high->is_number() &&
+			    low->get<double>() > high->get<double>())
+			{
+				faults.push_back(std::format("'{}' ({}) is above '{}' ({})", low_path, low->dump(), high_path,
+				                             high->dump()));
+			}
+		}
+
+		// What characters hold against a lowered cap; nullopt for a key that is not a cap.
+		[[nodiscard]] std::optional<int> held_floor_of(std::string_view path, const held_maxima& held)
+		{
+			if (path == stat_cap_per_path)
+			{
+				return held.per_stat;
+			}
+			if (path == max_level_path)
+			{
+				return held.level;
+			}
+			return std::nullopt;
+		}
+
+	} // namespace
+
+	void held_maxima::raise(const stat_block& stats)
+	{
+		for (const int value : primary_stats_of(stats))
+		{
+			per_stat = std::max(per_stat, value);
+		}
+		level = std::max(level, stats.level);
+	}
+
+	const hb::shared::config::key_table& world_key_table()
+	{
+		static const hb::shared::config::key_table table = []
+		{
+			std::vector<key_spec> keys;
+			add_process_keys(keys);
+			add_combat_keys(keys);
+			add_experience_keys(keys);
+			add_ground_keys(keys);
+			add_sky_keys(keys);
+			add_remaining_keys(keys);
+			return hb::shared::config::key_table(std::move(keys), world_block_notes());
+		}();
+		return table;
+	}
+
+	std::span<const std::string> world_config_header()
+	{
+		static const std::vector<std::string> header = {
+			"worldserver.json - the world server's settings. Every key is listed here at its default.",
+			"Put your own values in worldserver.local.json beside this file (untracked): it holds only the keys you",
+			"change, and lies over this file. The server re-reads both a few seconds after a save.",
+			"Each comment ends with how a change takes effect on a running server:",
+			"  [live]                   applied at the next re-read",
+			"  [applies to new only: X] applied at the next re-read, to X; what already exists keeps its value",
+			"  [needs a restart ...]    read once at boot; a change is logged and waits for the restart",
+			"A file with a syntax error, a wrong type or a value out of range is refused whole: the running values stay.",
+		};
+		return header;
+	}
+
+	std::vector<std::string> cross_check_world_config(const nlohmann::json& document)
+	{
+		std::vector<std::string> faults;
+		check_ordered(document, "combat.hand.base_damage.min", "combat.hand.base_damage.max", faults);
+		for (const std::string_view pool : {"hp", "mp", "sp"})
+		{
+			const std::string prefix = std::format("combat.regen.{}.", pool);
+			check_ordered(document, prefix + "interval_min_ms", prefix + "interval_max_ms", faults);
+			check_ordered(document, prefix + "amount_min", prefix + "amount_max", faults);
+		}
+		check_ordered(document, "sky.dwell_min_seconds", "sky.dwell_max_seconds", faults);
+		return faults;
+	}
+
+	int stat_total_max(const combat_config& combat, const leveling_config& leveling)
+	{
+		const std::int64_t earnable =
+			static_cast<std::int64_t>(hb::shared::net::character_stat_creation_sum) +
+			static_cast<std::int64_t>(leveling.points_per_level) * std::max(0, leveling.max_level - 1);
+		const std::int64_t all_capped =
+			static_cast<std::int64_t>(combat.stat_cap_per) * static_cast<std::int64_t>(hb::shared::net::character_stat_count);
+		return static_cast<int>(std::min(earnable, all_capped));
+	}
+
+	world_config build_world_config(const nlohmann::json& document)
+	{
+		const nlohmann::json empty = nlohmann::json::object();
+		const auto block = [&document, &empty](std::string_view name) -> const nlohmann::json&
+		{
+			const auto found = document.find(name);
+			return found != document.end() && found->is_object() ? *found : empty;
+		};
+		world_config built;
+		built.combat = parse_combat_config(block("combat"));
+		built.leveling = parse_leveling_config(block("experience"));
+		built.sky = parse_sky_config(block("sky"));
+		built.chat_log = parse_chat_log_config(block("chat_log"));
+
+		const nlohmann::json& ground = block("ground_items");
+		built.ground.per_tile_max = ground.value("per_tile_max", built.ground.per_tile_max);
+		built.ground.lifetime_ms = ground.value("lifetime_ms", built.ground.lifetime_ms);
+		built.ground.owner_protect_ms = ground.value("owner_protect_ms", built.ground.owner_protect_ms);
+		built.ground.inventory_item_max = ground.value("inventory_item_max", built.ground.inventory_item_max);
+
+		const nlohmann::json& creatures = block("creatures");
+		creature_tuning& tuning = built.creatures;
+		tuning.attack_min_seconds = creatures.value("attack_min_seconds", tuning.attack_min_seconds);
+		tuning.attack_variance_ms = creatures.value("attack_variance_ms", tuning.attack_variance_ms);
+		tuning.wander_stay_chance = creatures.value("wander_stay_chance", tuning.wander_stay_chance);
+		tuning.sleep_grace_seconds = creatures.value("sleep_grace_seconds", tuning.sleep_grace_seconds);
+		tuning.activation_view_percent = creatures.value("activation_view_percent", tuning.activation_view_percent);
+		tuning.respawn_jitter_ms = creatures.value("respawn_jitter_ms", tuning.respawn_jitter_ms);
+		tuning.damage_factor = creatures.value("damage_factor", tuning.damage_factor);
+		tuning.health_factor = creatures.value("health_factor", tuning.health_factor);
+		tuning.respawn_rate_factor = creatures.value("respawn_rate_factor", tuning.respawn_rate_factor);
+		tuning.regen_enabled = creatures.value("regen_enabled", tuning.regen_enabled);
+
+		built.players.arrival_grace_seconds =
+			block("players").value("arrival_grace_seconds", built.players.arrival_grace_seconds);
+		const nlohmann::json& chat = block("chat");
+		built.chat.rate_period_seconds = chat.value("rate_period_seconds", built.chat.rate_period_seconds);
+		built.chat.rate_burst = chat.value("rate_burst", built.chat.rate_burst);
+
+		const nlohmann::json& shop = block("shop");
+		hb::shared::game::shop_rates& rates = built.shop;
+		rates.buyback_markup_per_mille =
+			per_mille_of(shop.value("buyback_markup", rate_of(rates.buyback_markup_per_mille)));
+		rates.repair_rate_per_mille = per_mille_of(shop.value("repair_rate", rate_of(rates.repair_rate_per_mille)));
+		rates.max_buy_quantity = shop.value("max_buy_quantity", rates.max_buy_quantity);
+
+		built.max_players = document.value("max_players", built.max_players);
+		built.sim_report_seconds = document.value("sim_report_seconds", built.sim_report_seconds);
+		return built;
+	}
+
+	reload_plan plan_reload(const nlohmann::json& running, const nlohmann::json& seen,
+	                        const nlohmann::json& candidate, const held_maxima& held)
+	{
+		reload_plan plan;
+		plan.running = running;
+		for (const hb::shared::config::key_change& change : world_key_table().diff(seen, candidate))
+		{
+			const key_spec& spec = *change.spec;
+			const nlohmann::json* current = config::key_table::value_at(running, spec.path);
+			const std::string current_text = current != nullptr ? value_text(*current) : value_text(nlohmann::json{});
+			const std::string after_text = value_text(change.after);
+			if (spec.path == points_per_level_path)
+			{
+				plan.warnings.push_back(std::format(
+					"config: {} changed {} -> {}: this is RETROACTIVE - every character's unspent stat points are "
+					"recomputed from it at their next login, and a character that has spent more than it now earns has "
+					"all seven stats reset to {} with every point it earns given back to spend",
+					spec.path, value_text(change.before), after_text, hb::shared::net::character_stat_base));
+			}
+			const std::optional<int> floor = held_floor_of(spec.path, held);
+			if (floor.has_value() && change.after.is_number() && change.after.get<double>() < *floor)
+			{
+				plan.warnings.push_back(std::format(
+					"config: {}: {} -> {} REFUSED: a character holds {}, and a lower cap would lock it out - keeping {}",
+					spec.path, current_text, after_text, *floor, current_text));
+				continue;
+			}
+			if (spec.path == max_level_path && floor.has_value() && *floor > 0 && change.after.is_number() &&
+			    change.after.get<std::int64_t>() == *floor && current != nullptr && current->is_number() &&
+			    current->get<std::int64_t>() > *floor)
+			{
+				plan.warnings.push_back(std::format(
+					"config: {} lowered to {}, the highest level a character holds: a character at it banks no more "
+					"experience, and the experience it holds into that level is dropped at its next kill",
+					spec.path, after_text));
+			}
+
+			const bool applies = spec.reload == reload_class::live || spec.reload == reload_class::new_only;
+			if (applies)
+			{
+				plan.lines.push_back(std::format("config: {}: {} -> {} {}", spec.path, current_text, after_text,
+				                                 config::key_table::reload_tag(spec)));
+				config::key_table::set_value(plan.running, spec.path, change.after);
+				plan.changed = true;
+				continue;
+			}
+			if (current != nullptr && *current == change.after)
+			{
+				plan.lines.push_back(std::format("config: {}: back to {}, the value the server is running", spec.path,
+				                                 current_text));
+				continue;
+			}
+			plan.warnings.push_back(std::format("config: {}: {} -> {} {} - NOT applied, the server keeps {}", spec.path,
+			                                    current_text, after_text, config::key_table::reload_tag(spec),
+			                                    current_text));
+		}
+		return plan;
+	}
+
+	config_reloader::config_reloader(const std::filesystem::path& base, const std::filesystem::path& local,
+	                                 const hb::shared::config::candidate& booted)
+		: m_files{base, local}, m_watch({base, local}), m_content_hash(booted.content_hash), m_seen(booted.document),
+		  m_running(booted.document)
+	{
+	}
+
+	std::optional<world_config> config_reloader::poll(const held_maxima& held)
+	{
+		if (!m_watch.poll())
+		{
+			return std::nullopt;
+		}
+		hb::shared::config::candidate loaded = hb::shared::config::load_candidate(world_key_table(), m_files);
+		if (loaded.content_hash == m_content_hash)
+		{
+			log::debug("config reload: the files were saved with the same content - nothing to do");
+			return std::nullopt;
+		}
+		// Misspelt keys are named even when the same save is refused (HB-0285).
+		for (const std::string& note : loaded.unknown)
+		{
+			log::warning("config: {}", note);
+		}
+		if (loaded.faults.empty())
+		{
+			loaded.faults = cross_check_world_config(loaded.document);
+		}
+		if (!loaded.faults.empty())
+		{
+			for (const std::string& fault : loaded.faults)
+			{
+				log::error("config reload REFUSED: {}", fault);
+			}
+			log::error("config reload REFUSED: {} fault(s) - nothing was applied, the server keeps the config it is "
+			           "running. Fix the file and save it again.",
+			           loaded.faults.size());
+			return std::nullopt;
+		}
+		reload_plan plan = plan_reload(m_running, m_seen, loaded.document, held);
+		// A planned document mixes new values with kept ones: it must still hold the two-key rules.
+		const std::vector<std::string> mixed_faults = cross_check_world_config(plan.running);
+		if (!mixed_faults.empty())
+		{
+			for (const std::string& fault : mixed_faults)
+			{
+				log::error("config reload REFUSED: with the keys that wait for a restart kept, {}", fault);
+			}
+			log::error("config reload REFUSED: nothing was applied, the server keeps the config it is running.");
+			return std::nullopt;
+		}
+		m_content_hash = loaded.content_hash;
+		m_seen = std::move(loaded.document);
+		for (const std::string& line : plan.lines)
+		{
+			log::info("{}", line);
+		}
+		for (const std::string& warning : plan.warnings)
+		{
+			log::warning("{}", warning);
+		}
+		if (plan.lines.empty() && plan.warnings.empty())
+		{
+			log::info("config reload: the files changed but no key did");
+		}
+		if (!plan.changed)
+		{
+			return std::nullopt;
+		}
+		log::info("config reload: {} key(s) applied", plan.lines.size());
+		m_running = std::move(plan.running);
+		return build_world_config(m_running);
+	}
+
+#ifdef DEF_CLAUDE_TESTING
+	// self_test_world_config's helpers.
+	namespace
+	{
+
+		// A value of the key's kind, inside its range, that differs from `current`.
+		[[nodiscard]] nlohmann::json another_value(const key_spec& spec, const nlohmann::json& current)
+		{
+			constexpr double step = 1.0;
+			constexpr double half = 0.5;
+			const auto moved = [&spec](double value)
+			{
+				return value + step <= spec.high ? value + step : value * half;
+			};
+			switch (spec.kind)
+			{
+			case value_kind::boolean:
+				return !current.get<bool>();
+			case value_kind::integer:
+			{
+				const std::int64_t value = current.get<std::int64_t>();
+				return static_cast<double>(value) + step <= spec.high ? value + 1 : value - 1;
+			}
+			case value_kind::number:
+				return moved(current.get<double>());
+			case value_kind::text:
+				return current.get<std::string>() + "x";
+			case value_kind::number_map:
+			{
+				nlohmann::json changed = current;
+				nlohmann::json& first = changed.begin().value();
+				first = moved(first.get<double>());
+				return changed;
+			}
+			case value_kind::number_list:
+			{
+				nlohmann::json changed = current;
+				changed[0] = moved(changed[0].get<double>());
+				return changed;
+			}
+			case value_kind::block:
+				break;
+			}
+			return current;
+		}
+
+		// Every tunable the runtime reads, compared whole.
+		[[nodiscard]] bool same_config(const world_config& left, const world_config& right)
+		{
+			return left.combat == right.combat && left.leveling == right.leveling && left.ground == right.ground &&
+			       left.sky == right.sky && left.chat_log == right.chat_log && left.creatures == right.creatures &&
+			       left.players == right.players && left.chat == right.chat && left.shop == right.shop &&
+			       left.max_players == right.max_players &&
+			       left.sim_report_seconds == right.sim_report_seconds;
+		}
+
+		// The log lines written while a check runs, in order (log::set_observer).
+		struct log_capture
+		{
+			std::vector<std::string> lines;
+
+			static void on_line(void* context, log::level entry_level, std::string_view message)
+			{
+				static_cast<log_capture*>(context)->lines.push_back(
+					std::format("{}: {}", static_cast<int>(entry_level), message));
+			}
+		};
+
+		// Keys app.cpp reads itself at boot; build_world_config has no field for them.
+		[[nodiscard]] bool is_process_key(std::string_view path)
+		{
+			constexpr std::array<std::string_view, 6> process_keys = {"bind_address", "port", "interserver_port",
+			                                                          "assets_dir", "database.",
+			                                                          "claude_testing_persistence"};
+			return std::any_of(process_keys.begin(), process_keys.end(),
+			                   [path](std::string_view key) { return path.starts_with(key); });
+		}
+
+	} // namespace
+
+	bool self_test_world_config(const std::filesystem::path& scratch_dir)
+	{
+		hb::shared::util::self_test_checks check;
+		const hb::shared::config::key_table& table = world_key_table();
+		const nlohmann::json defaults = table.defaults();
+
+		// THE TABLE IS SOUND: every row is described, the defaults pass their own checks and rules.
+		std::vector<std::string> faults;
+		std::vector<std::string> unknown;
+		table.check(defaults, "defaults", faults, unknown);
+		bool described = true;
+		constexpr std::size_t reload_class_count = 3; // live, new_only, restart
+		std::array<std::size_t, reload_class_count> per_class{};
+		for (const key_spec& spec : table.keys())
+		{
+			described = described && !spec.description.empty() &&
+			            (spec.reload != reload_class::new_only || !spec.new_scope.empty());
+			++per_class[static_cast<std::size_t>(spec.reload)];
+		}
+		log::info("world config table: {} key(s) - {} live, {} new-only, {} restart", table.keys().size(),
+		          per_class[static_cast<std::size_t>(reload_class::live)],
+		          per_class[static_cast<std::size_t>(reload_class::new_only)],
+		          per_class[static_cast<std::size_t>(reload_class::restart)]);
+		check(described && faults.empty() && unknown.empty() && cross_check_world_config(defaults).empty(),
+		      "world config: every key has a description, and the defaults pass every check");
+
+		// ONE SOURCE OF DEFAULTS: the table's defaults build exactly what the parsers seed on an empty file.
+		const world_config seeded = build_world_config(nlohmann::json::object());
+		const world_config from_table = build_world_config(defaults);
+		check(same_config(seeded, from_table), "world config: the table's defaults equal the parsers' own");
+
+		// EVERY KEY IS READ: moving any one tunable key moves the built config.
+		std::string unread;
+		for (const key_spec& spec : table.keys())
+		{
+			if (is_process_key(spec.path))
+			{
+				continue;
+			}
+			nlohmann::json moved = defaults;
+			const nlohmann::json other = another_value(spec, spec.fallback);
+			std::vector<std::string> move_faults;
+			std::vector<std::string> move_unknown;
+			hb::shared::config::key_table::set_value(moved, spec.path, other);
+			table.check(moved, "moved", move_faults, move_unknown);
+			if (!move_faults.empty() || same_config(build_world_config(moved), from_table))
+			{
+				unread += unread.empty() ? spec.path : ", " + spec.path;
+			}
+		}
+		if (!unread.empty())
+		{
+			log::error("world config: key(s) the build does not read: {}", unread);
+		}
+		check(unread.empty(), "world config: every tunable key in the table changes the config the runtime is built from");
+
+		// THE WRITTEN FILE: the commented template reads back as the defaults.
+		const std::string written = table.commented_template(world_config_header());
+		check(nlohmann::json::parse(written, nullptr, true, true) == defaults &&
+		          written.find("\"claude_testing_persistence\"") == std::string::npos &&
+		          written.find("// Multiplies every creature's rolled damage") != std::string::npos,
+		      "world config: the commented worldserver.json parses back to the defaults and leaves the test block out");
+
+		// TWO-KEY RULES.
+		const auto with = [&defaults](std::string_view path, const nlohmann::json& value)
+		{
+			nlohmann::json document = defaults;
+			hb::shared::config::key_table::set_value(document, path, value);
+			return document;
+		};
+		constexpr int above_hand_max = 50;
+		constexpr int below_regen_min = 600;
+		check(cross_check_world_config(with("combat.hand.base_damage.min", above_hand_max)).size() == 1 &&
+		          cross_check_world_config(with("combat.regen.mp.interval_max_ms", below_regen_min)).size() == 1 &&
+		          cross_check_world_config(with("sky.dwell_min_seconds", 1000.0)).size() == 1,
+		      "world config: a minimum above its maximum is a fault");
+		// The total is derived, not a key (user, 2026-10-03): an old file that still names it is warned about only.
+		std::vector<std::string> old_total_faults;
+		std::vector<std::string> old_total_unknown;
+		constexpr int old_total = 560;
+		table.check(with("combat.stat_caps.total", old_total), "an old file", old_total_faults, old_total_unknown);
+		const world_config seeded_rules = build_world_config(defaults);
+		constexpr int derived_default_total = 557; // 80 + 3 x 159
+		constexpr int narrow_cap = 30;              // 7 x 30 = 210 binds before the levels do
+		combat_config narrow = seeded_rules.combat;
+		narrow.stat_cap_per = narrow_cap;
+		check(old_total_faults.empty() && old_total_unknown.size() == 1 &&
+		          stat_total_max(seeded_rules.combat, seeded_rules.leveling) == derived_default_total &&
+		          stat_total_max(narrow, seeded_rules.leveling) ==
+		              narrow_cap * static_cast<int>(hb::shared::net::character_stat_count),
+		      "world config: the stat total is derived from the level cap, points per level and the per-stat cap; an old "
+		      "total key is an unknown-key warning, never a refusal");
+
+		// THE RELOAD PLAN.
+		constexpr int held_stat = 150;
+		constexpr int held_level = 90;
+		held_maxima held;
+		held.per_stat = held_stat;
+		held.level = held_level;
+		const auto says = [](const std::vector<std::string>& lines, std::string_view text)
+		{
+			return std::any_of(lines.begin(), lines.end(),
+			                   [text](const std::string& line) { return line.find(text) != std::string::npos; });
+		};
+		constexpr int new_dash = 7;
+		const reload_plan live = plan_reload(defaults, defaults, with("combat.dash_flat_bonus", new_dash), held);
+		check(live.changed && live.warnings.empty() && live.lines.size() == 1 &&
+		          live.lines.front() == "config: combat.dash_flat_bonus: 0 -> 7 [live]" &&
+		          *hb::shared::config::key_table::value_at(live.running, "combat.dash_flat_bonus") == new_dash,
+		      "config reload: a live key is applied, with one line giving the key, old and new value and [live]");
+		constexpr int new_lifetime_ms = 60000;
+		const reload_plan new_only = plan_reload(defaults, defaults, with("ground_items.lifetime_ms", new_lifetime_ms), held);
+		check(new_only.changed &&
+		          says(new_only.lines, "ground_items.lifetime_ms: 300000 -> 60000 [applies to new only: items dropped "
+		                               "after the change]"),
+		      "config reload: a new-only key is applied and its line says what it applies to");
+		// HB-0282: the bag limit's soft cap is one snapshot frame, and lowering it is accepted as a live key.
+		constexpr int bag_soft_cap = 1800;
+		constexpr int lowered_bag_limit = 10;
+		constexpr std::string_view bag_limit_path = "ground_items.inventory_item_max";
+		std::vector<std::string> at_cap_faults;
+		std::vector<std::string> over_cap_faults;
+		std::vector<std::string> bag_unknown;
+		table.check(with(bag_limit_path, bag_soft_cap), "at the cap", at_cap_faults, bag_unknown);
+		table.check(with(bag_limit_path, bag_soft_cap + 1), "over the cap", over_cap_faults, bag_unknown);
+		const reload_plan bag_lowered = plan_reload(defaults, defaults, with(bag_limit_path, lowered_bag_limit), held);
+		check(at_cap_faults.empty() && over_cap_faults.size() == 1 && bag_lowered.changed &&
+		          bag_lowered.warnings.empty() &&
+		          says(bag_lowered.lines, "ground_items.inventory_item_max: 50 -> 10 [live]"),
+		      "config reload: the bag limit ranges 1 to 1800 and a lower value is applied live");
+		constexpr int new_port = 12999;
+		const nlohmann::json port_moved = with("port", new_port);
+		const reload_plan restart = plan_reload(defaults, defaults, port_moved, held);
+		check(!restart.changed && restart.lines.empty() && says(restart.warnings, "[needs a restart]") &&
+		          says(restart.warnings, "NOT applied") && restart.running == defaults,
+		      "config reload: a restart key that changed is named as needing a restart and is not applied");
+		const reload_plan restored = plan_reload(defaults, port_moved, defaults, held);
+		check(!restored.changed && restored.warnings.empty() && says(restored.lines, "back to"),
+		      "config reload: a restart key put back is reported once, as back to the running value");
+		// HB-0311: a key the client mirrors is live; the runtime pushes it after the swap.
+		constexpr int new_swing_ms = 500;
+		const reload_plan swing = plan_reload(defaults, defaults, with("combat.attack_swing_ms", new_swing_ms), held);
+		check(swing.changed && swing.warnings.empty() &&
+		          says(swing.lines, "config: combat.attack_swing_ms: 600 -> 500 [live]") &&
+		          *hb::shared::config::key_table::value_at(swing.running, "combat.attack_swing_ms") == new_swing_ms,
+		      "config reload: a key the client mirrors (the swing) is applied live");
+		constexpr int low_cap = 120;
+		constexpr int fine_cap = 180;
+		const reload_plan refused = plan_reload(defaults, defaults, with(stat_cap_per_path, low_cap), held);
+		const reload_plan allowed = plan_reload(defaults, defaults, with(stat_cap_per_path, fine_cap), held);
+		check(!refused.changed && says(refused.warnings, "REFUSED: a character holds 150") &&
+		          says(refused.warnings, "keeping 200") && allowed.changed && allowed.warnings.empty(),
+		      "config reload: a per-stat cap lowered below what a character holds is refused, the old value kept");
+		constexpr int low_level = 50;
+		check(says(plan_reload(defaults, defaults, with(max_level_path, low_level), held).warnings,
+		           "REFUSED: a character holds 90") &&
+		          !says(plan_reload(defaults, defaults, with(max_level_path, held_level), held).warnings, "REFUSED"),
+		      "config reload: the level cap is held the same way; a cap at what is held passes");
+		// Lowering points_per_level is allowed (user, 2026-10-03): over-spent characters are reset at their next entry.
+		constexpr int fewer_points = 1;
+		const reload_plan fewer = plan_reload(defaults, defaults, with(points_per_level_path, fewer_points), held);
+		check(fewer.changed && says(fewer.warnings, "RETROACTIVE") && says(fewer.warnings, "reset to 10") &&
+		          !says(fewer.warnings, "REFUSED"),
+		      "config reload: a lowered points_per_level is applied and logged loudly: over-spent characters are reset");
+		check(says(plan_reload(defaults, defaults, with(max_level_path, held_level), held).warnings,
+		           "the highest level a character holds"),
+		      "config reload: a level cap lowered to exactly the highest held level is applied with a loud warning");
+		// HB-0313: a stat is a u16 on the wire, so a per-stat cap above 65535 is refused.
+		constexpr int wire_stat_max = 65535;
+		std::vector<std::string> wide_faults;
+		std::vector<std::string> wide_unknown;
+		std::vector<std::string> wire_faults;
+		table.check(with(stat_cap_per_path, wire_stat_max + 1), "past the wire", wide_faults, wide_unknown);
+		table.check(with(stat_cap_per_path, wire_stat_max), "at the wire", wire_faults, wide_unknown);
+		check(wide_faults.size() == 1 && wire_faults.empty(),
+		      "config: a per-stat cap ranges up to 65535, what a stat can be on the wire");
+		// The shop rates are rounded to the per-mille numbers world_rules sends.
+		constexpr double unrounded_markup = 1.2346;
+		constexpr double quarter = 0.25;
+		nlohmann::json priced = with("shop.buyback_markup", unrounded_markup);
+		hb::shared::config::key_table::set_value(priced, "shop.repair_rate", quarter);
+		const world_config priced_config = build_world_config(priced);
+		constexpr std::int32_t rounded_markup = 1235;
+		constexpr std::int32_t quarter_rate = 250;
+		check(build_world_config(defaults).shop == hb::shared::game::shop_rates{} &&
+		          priced_config.shop.buyback_markup_per_mille == rounded_markup &&
+		          priced_config.shop.repair_rate_per_mille == quarter_rate,
+		      "config: the shop rates build as per-mille, rounded to 0.001, and default to the shared shop_rates");
+		// a refused cap does not stop the rest of the same save
+		nlohmann::json mixed = with(stat_cap_per_path, low_cap);
+		hb::shared::config::key_table::set_value(mixed, "combat.dash_flat_bonus", new_dash);
+		const reload_plan both = plan_reload(defaults, defaults, mixed, held);
+		check(both.changed && says(both.warnings, "REFUSED") &&
+		          *hb::shared::config::key_table::value_at(both.running, "combat.dash_flat_bonus") == new_dash &&
+		          *hb::shared::config::key_table::value_at(both.running, stat_cap_per_path) ==
+		              *hb::shared::config::key_table::value_at(defaults, stat_cap_per_path),
+		      "config reload: a refused cap keeps its value while the other keys of the save are applied");
+
+		// THE RELOADER ON REAL FILES: the base file as the server writes it, an override beside it.
+		std::error_code code;
+		std::filesystem::create_directories(scratch_dir, code);
+		const std::filesystem::path base_file = scratch_dir / "world_config_self_test.json";
+		const std::filesystem::path local_file = hb::shared::config::local_override_of(base_file);
+		const auto put = [](const std::filesystem::path& file, std::string_view text)
+		{
+			std::ofstream out(file, std::ios::binary | std::ios::trunc);
+			out << text;
+		};
+		const auto settle = [](config_reloader& reloader, const held_maxima& maxima)
+		{
+			// a change is acted on at the second poll that sees the same stamp
+			std::optional<world_config> first = reloader.poll(maxima);
+			if (first.has_value())
+			{
+				return first;
+			}
+			return reloader.poll(maxima);
+		};
+		std::filesystem::remove(base_file, code);
+		std::filesystem::remove(local_file, code);
+		const std::optional<hb::shared::config::candidate> booted =
+			hb::shared::config::load_at_boot(table, base_file, local_file, world_config_header());
+		check(booted.has_value() && std::filesystem::exists(base_file) && booted->document == defaults,
+		      "config boot: a missing worldserver.json is written with its comments and loads as the defaults");
+		if (booted.has_value())
+		{
+			config_reloader reloader(base_file, local_file, *booted);
+			check(!reloader.poll(held).has_value() && !reloader.poll(held).has_value(),
+			      "config reload: nothing happens while the files hold still");
+			put(local_file, "{\n  // a tuning session\n  \"creatures\": { \"damage_factor\": 2.0 },\n  \"port\": 12999\n}\n");
+			const bool waits = !reloader.poll(held).has_value();
+			const std::optional<world_config> doubled = reloader.poll(held);
+			check(waits && doubled.has_value() && doubled->creatures.damage_factor == 2.0 &&
+			          doubled->combat == seeded.combat,
+			      "config reload: an override saved beside the base file is applied one poll after it stops moving, the "
+			      "restart key in it left alone");
+			put(local_file, "{\n  \"creatures\": { \"damage_factor\": 3.0 \n");
+			const std::optional<world_config> broken = settle(reloader, held);
+			put(local_file, "{\n  \"creatures\": { \"damage_factor\": \"3.0\" } }\n");
+			const std::optional<world_config> mistyped = settle(reloader, held);
+			put(local_file, "{\n  \"creatures\": { \"damage_factor\": -3.0 } }\n");
+			const std::optional<world_config> out_of_range = settle(reloader, held);
+			check(!broken.has_value() && !mistyped.has_value() && !out_of_range.has_value(),
+			      "config reload: a syntax error, a wrong type and an out-of-range value are each refused whole");
+			// HB-0285: a misspelt key is warned about in a save that is refused, ahead of the refusal.
+			static log_capture refused_log;
+			refused_log.lines.clear();
+			hb::log::set_observer(&log_capture::on_line, &refused_log);
+			put(local_file, "{\n  \"creatures\": { \"damge_factor\": 1.0, \"damage_factor\": -3.0 } }\n");
+			const std::optional<world_config> typo_refused = settle(reloader, held);
+			hb::log::set_observer(nullptr, nullptr);
+			const auto position_of = [](const std::vector<std::string>& lines, std::string_view text)
+			{
+				const auto found = std::find_if(lines.begin(), lines.end(), [text](const std::string& line)
+				                                { return line.find(text) != std::string::npos; });
+				return static_cast<std::size_t>(found - lines.begin());
+			};
+			const std::size_t warned_at = position_of(refused_log.lines, "unknown key 'creatures.damge_factor'");
+			const std::size_t refused_at = position_of(refused_log.lines, "config reload REFUSED");
+			check(!typo_refused.has_value() && warned_at < refused_log.lines.size() && warned_at < refused_at,
+			      "config reload: an unknown key is warned about in a refused save, ahead of the refusal");
+			put(local_file, "{\n  \"creatures\": { \"damage_factor\": 3.0, \"wander_stay_chance\": 0.5 } }\n");
+			const std::optional<world_config> fixed = settle(reloader, held);
+			check(fixed.has_value() && fixed->creatures.damage_factor == 3.0 && fixed->creatures.wander_stay_chance == 0.5,
+			      "config reload: the fixed file is applied, from the value that was kept while it was refused");
+			put(local_file, "{\n  \"creatures\": { \"damage_factor\": 3.0, \"wander_stay_chance\": 0.5 } }\n");
+			check(!settle(reloader, held).has_value(), "config reload: saving the same content again applies nothing");
+			std::filesystem::remove(local_file, code);
+			const std::optional<world_config> removed = settle(reloader, held);
+			check(removed.has_value() && same_config(*removed, seeded),
+			      "config reload: removing the override puts every key back to the base file's value");
+		}
+		// A bad file at boot is refused, never replaced by defaults.
+		put(local_file, "{ \"creatures\": { \"damage_factor\": } }");
+		check(!hb::shared::config::load_at_boot(table, base_file, local_file, world_config_header()).has_value(),
+		      "config boot: a syntax error in either file refuses the boot (the two REFUSED lines above are this check)");
+		std::filesystem::remove(base_file, code);
+		std::filesystem::remove(local_file, code);
+		return check.ok();
+	}
+#endif
+
+} // namespace hb::server

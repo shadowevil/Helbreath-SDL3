@@ -92,12 +92,30 @@ namespace hb::server
 		return config;
 	}
 
+	bool sky_service::reconfigure(const sky_config& config)
+	{
+		const bool phases_moved = config.day_cycle_seconds != m_config.day_cycle_seconds ||
+		                          config.day_percent != m_config.day_percent ||
+		                          config.night_percent != m_config.night_percent;
+		m_config = config;
+		if (phases_moved)
+		{
+			derive_phases(); // m_time01 is untouched: the clock keeps its place and runs at the new pace
+		}
+		return phases_moved;
+	}
+
 	sky_service::sky_service(const sky_config& config)
 		: m_config(config),
 		  m_rng(static_cast<std::uint64_t>(
 			  std::chrono::steady_clock::now().time_since_epoch().count()))
 	{
-		// normalize the day/night split ONCE (the user rule): past 100 the higher wins and the lower
+		derive_phases();
+	}
+
+	void sky_service::derive_phases()
+	{
+		// normalize the day/night split (the user rule): past 100 the higher wins and the lower
 		// is culled to the remainder (day favored on a tie); a shortfall scales both up to fill 100
 		double day = m_config.day_percent;
 		double night = m_config.night_percent;
@@ -130,7 +148,7 @@ namespace hb::server
 			log::info("sky config: day/night percents under 100; scaled to {:.1f}/{:.1f}", day, night);
 		}
 		m_day_fraction = day / percent_full;
-		// Fixed for the server's lifetime, derived once so nothing recomputes (and re-warns) per call site.
+		// Derived here only, so nothing recomputes (and re-warns) per call site.
 		m_day_phase_seconds = m_config.day_cycle_seconds * m_day_fraction;
 		m_night_phase_seconds = m_config.day_cycle_seconds * (1.0 - m_day_fraction);
 		m_wire_phase_durations.day_seconds = to_wire_phase_seconds(m_day_phase_seconds, "day");

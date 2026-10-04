@@ -1,0 +1,27 @@
+{
+  "id": "HB-0297",
+  "summary": "Settings System tab: right-aligned values clipped by about one glyph at 1920x1080, UI scale 50%",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "client",
+    "ui",
+    "bug"
+  ],
+  "author": "client",
+  "created": "2026-10-03T17:46:50Z",
+  "updated": "2026-10-03T17:46:50Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/settings_screen.cpp"
+    ],
+    "tickets": [
+      "HB-0295",
+      "HB-0275"
+    ]
+  },
+  "body": "Found during the HB-0295 self-check (Debug client, 2026-10-03).\n\nAt 1920x1080 with UI scale 50% (dialog scale 1.125 output px per logical px), each right-aligned value in the Settings > System tab loses its last glyph or so at the panel's right edge: `2026-10-03 12:38:1`, `17:38:15 UTC` (C cut), `1 ms` (s cut), `1920 x 108`, `Windowe`. The same tab is NOT clipped at 1920x1080 100% / 150%, at 2560x1440 50% / 100%, or at 640x480 100%, so it looks like a measure-vs-draw width mismatch for the dialog face at that one fractional density, not a layout constant.\n\nEvidence: `build/screenshots/hb0295_settings_1080_50_clipped_values.png` (3x nearest crop).\n\nLikely in the font overhaul's dialog-face measurement (uncommitted work, HB-0275); HB-0295 did not touch the settings layout or the font code."
+}

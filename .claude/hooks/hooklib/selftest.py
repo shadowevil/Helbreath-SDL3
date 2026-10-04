@@ -14,11 +14,14 @@ def main():
     from rules.delete import w2_literal_delete_paths
     from rules.dispatch import w5_agent_spawns_agent
     from rules.execute import w1_dev_servers
+    from rules.write import a1_sharp_scaling
     from rules.write import cpp
+    from rules.write import p1_popup_buttons
     from rules.write import s1_schemata_gap
     from rules.write import w3_outside_root
 
-    modules = (cpp, w1_dev_servers, w2_literal_delete_paths, w3_outside_root, w5_agent_spawns_agent, s1_schemata_gap)
+    modules = (cpp, w1_dev_servers, w2_literal_delete_paths, w3_outside_root, w5_agent_spawns_agent, s1_schemata_gap,
+               a1_sharp_scaling, p1_popup_buttons)
     n_cases = 0
     failures = []
     for mod in modules:

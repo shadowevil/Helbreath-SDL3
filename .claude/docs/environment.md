@@ -135,6 +135,9 @@ never reaches the running game - and you then debug correct code. Force it with:
 .\src\tools\scripts\deploy_assets.ps1 -Side client -Dest bin\client
 ```
 
+Run it from **PowerShell**, never Git Bash: Bash eats the backslash and `-Dest bin\client` becomes `binclient`, a
+~790 MB stray copy at the repo root (seen 2026-10-03).
+
 The copy is robocopy `/E`, not `/MIR`, so deleted archives linger in `bin/client/data` forever. Anything
 there without a `stage/` counterpart is dead weight and is not mounted. The client mounts archives once
 at startup (`asset_archives.cpp:16-18`: general, items, entities, tiles, sounds, minimaps, effects), so
@@ -184,6 +187,20 @@ exe is locked. Track the PIDs you launch yourself and stop only those - never a 
 `bin/server/supervisor.log`), copies the exes out of `build/bin/x64/<config>` at each restart, and on
 startup force-kills any rival supervisor plus any running `worldserver`/`loginserver` - including a
 session the user is mid-test on. Check whether they are already up before starting your own.
+
+**The server config is two files, and comments are allowed** (2026-10-01, HB-0262). `bin/server/worldserver.json`
+is tracked and GENERATED: every key at its default with a `//` comment giving its range and how it reloads -
+regenerate it with `build\bin\x64\release\worldserver.exe --write-default-config <file>` after a key is added, never
+by hand. Your own values go in `bin/server/worldserver.local.json` (untracked, `.gitignore`), which holds only the
+keys you change and lies over the first; `loginserver.json` / `loginserver.local.json` work the same way. The world
+server re-reads both files about 2-4 s after a save and logs one `config: <key>: <old> -> <new> [<class>]` line per
+changed key; a file with a mistake is refused whole (`config reload REFUSED: <file>: ...`) and the running values
+stay. **At boot a mistake stops the server**: it logs `config REFUSED`, exits with code 78, and the supervisor logs
+`CONFIG REFUSED` and exits WITHOUT restarting - fix the file, then start the supervisor again. Scripts never parse
+these files with a bare `ConvertFrom-Json` / `json.load` (comments break both) and never rewrite them: PowerShell
+dot-sources `src/tools/scripts/server_config.ps1` (`Get-HbServerConfig`), Python uses
+`hb_driver.common.read_server_config` or `extract_world_seed.py`'s `read_database_block`. Why:
+`.claude/design/decisions/server-tuning.md` (first section).
 
 **The servers need MySQL** (2026-09-29, MySQL switch). The supervisor refuses to start, with one line in
 `supervisor.log`, unless the three MySQL client DLLs (`libmysql.dll`, `libssl-3-x64.dll`,
@@ -280,7 +297,7 @@ orphan rows (HB-0142; a dump replays `FOREIGN_KEY_CHECKS = 0`), and orphans fail
 
 **What is in them.** `hb_world` holds the game's authored content (maps, creatures, items, spells, the
 dialogue tree, localization), carried by the data migrations in `stage/server/db/world/data/` - the
-newest baseline is `0005_seed_world_content.sql`. `hb_player` (accounts, characters, their items and
+newest baseline is `0006_seed_world_content.sql`. `hb_player` (accounts, characters, their items and
 spells) and `hb_gamedata` (runtime state: ground items, spawned creatures, sky, buy-back) start empty and
 are throwaway. The proof that an `hb_world` still holds the seed's content:
 
@@ -303,7 +320,7 @@ the bounded waits described in sect. 3. The login <-> world link compares a hash
 cannot be mixed; start both from one configuration. Detail: `versioning/database_versioning.md`.
 
 Second trap (changed 2026-09-29, MySQL plan P1): every map and spell reference is an INTEGER id -
-`gameobjects.map_id`, `map_teleports.source_map_id` / `dest_map_id`, `character_position.map_id`,
+`gameobject_spawns.map_id`, `map_teleports.source_map_id` / `dest_map_id`, `character_position.map_id`,
 `character_spells.spell_id`, `ground_items.map_id`, `sky_state.map_id` - and `spawned_creatures` stores no
 map at all (a creature's map is its spawn's). Query by id, or join `maps` / `spells` in `hb_world` for the
 name; a `where map = 'default'` from older notes finds no such column.

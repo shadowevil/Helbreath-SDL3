@@ -683,34 +683,24 @@ namespace hb::client
 
 	// -------------------------------------------------------------------- toggle
 
-	void toggle::render(renderer& target, sprite& kit, font& label_font, std::string_view label,
+	void toggle::render(renderer& target, font& box_font, font& label_font, std::string_view label,
 	                    const color& label_color) const
 	{
-		// the additive lift drawn over a hovered checkbox - low enough to read as a highlight rather
-		// than a state change, since the box already uses brightness to mean checked
-		constexpr color checkbox_hover_lift{58, 52, 40, 255};
-
-		const auto box_frame = kit.get_frame(ui_widgets::checkbox_box);
-		const int box_y = m_row.y + (m_row.height - box_frame.logical_height()) / 2;
+		const int box_y = m_row.y + (m_row.height - checkbox_size) / 2;
 		// default: [box] [label]. Right-aligned: [label] ............ [box], so the box shares the column
 		// every other control's right edge sits in.
-		const int box_x = m_box_right ? m_row.x + m_row.width - box_frame.logical_width() : m_row.x;
-		const int text_x = m_box_right ? m_row.x : m_row.x + box_frame.logical_width() + checkbox_label_gap;
-		kit.draw(target, ui_widgets::checkbox_box, box_x, box_y);
-		if (m_value)
+		const int box_x = m_box_right ? m_row.x + m_row.width - checkbox_size : m_row.x;
+		const int text_x = m_box_right ? m_row.x : m_row.x + checkbox_size + checkbox_label_gap;
+		checkbox_look look = checkbox_look::normal;
+		if (!m_enabled)
 		{
-			kit.draw(target, ui_widgets::checkbox_check, box_x, box_y);
+			look = checkbox_look::disabled;
 		}
-		if (m_hot)
+		else if (m_hot)
 		{
-			// a faint ADDITIVE pass over the same art lifts it. Modulation could only ever darken, and the
-			// kit has no baked hover frame for the checkbox the way the buttons and scrollbar thumb do.
-			kit.draw_tinted_additive(target, ui_widgets::checkbox_box, box_x, box_y, checkbox_hover_lift);
-			if (m_value)
-			{
-				kit.draw_tinted_additive(target, ui_widgets::checkbox_check, box_x, box_y, checkbox_hover_lift);
-			}
+			look = checkbox_look::hover;
 		}
+		draw_checkbox(target, box_font, box_x, box_y, m_value, look);
 		const int text_y = m_row.y + (m_row.height - label_font.get_line_height()) / 2;
 		label_font.draw_text_shadowed(target, label, text_x, text_y, label_color, ui_colors::text_shadow);
 	}
@@ -725,7 +715,7 @@ namespace hb::client
 			m_hot = m_row.contains(incoming.x, incoming.y);
 			return false;
 		}
-		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left &&
+		if (m_enabled && incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left &&
 		    m_row.contains(incoming.x, incoming.y))
 		{
 			m_value = !m_value;

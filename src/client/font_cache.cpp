@@ -101,7 +101,12 @@ namespace hb::client
 		const face_source& body = register_face(font_face::body, archives, face_kind::text);
 		register_face(font_face::body_bold, archives, face_kind::text);
 		register_face(font_face::title, archives, face_kind::text);
-		register_face(font_face::damage, archives, face_kind::text);
+		register_face(font_face::fancy, archives, face_kind::text);
+		register_face(font_face::combat, archives, face_kind::text);
+		register_face(font_face::overlay_small, archives, face_kind::text);
+		register_face(font_face::digits, archives, face_kind::text);
+		register_face(font_face::general, archives, face_kind::text);
+		register_face(font_face::general_bold, archives, face_kind::text);
 
 		face_source& icons = register_face(font_face::icons, archives, face_kind::sparse_icon);
 		const std::span<const int> icon_codepoints = ui_icons::baked_codepoints();

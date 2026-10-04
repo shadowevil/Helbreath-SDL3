@@ -429,6 +429,14 @@ namespace hb::client
 		                              ui_colors::button_label_shadow);
 	}
 
+	void draw_kit_button(renderer& target, sprite& buttons, const kit_button_faces& faces, const rect& area,
+	                     std::string_view label, std::size_t base_frame, bool hovered, bool pressed,
+	                     kit_button_role role)
+	{
+		font& label_font = role == kit_button_role::primary ? faces.bold : faces.regular;
+		draw_kit_button(target, buttons, label_font, area, label, base_frame, hovered, pressed);
+	}
+
 	void draw_three_slice_h(renderer& target, sprite& kit, std::size_t left, std::size_t mid,
 	                        std::size_t right, const rect& dest)
 	{
@@ -466,7 +474,41 @@ namespace hb::client
 		{
 			return;
 		}
-		// corner sizes come from the corner frames; edges/centre tile to fill the gaps
+		// outward-in: the centre first (tiled both ways under its border by the underlap), then the border over it
+		const int lw = kit.get_frame(f[slice_tl]).logical_width();
+		const int rw = kit.get_frame(f[slice_tr]).logical_width();
+		const int th = kit.get_frame(f[slice_tl]).logical_height();
+		const int bh = kit.get_frame(f[slice_bl]).logical_height();
+		const int mid_w = dest.width - lw - rw;
+		const int mid_h = dest.height - th - bh;
+		if (mid_w > 0 && mid_h > 0)
+		{
+			kit.draw_tiled(target, f[slice_c], rect{dest.x + lw - slice_underlap, dest.y + th - slice_underlap,
+			                                        mid_w + slice_underlap_both, mid_h + slice_underlap_both});
+		}
+		draw_eight_slice(target, kit,
+		                 eight_slice_frames{f[slice_tl], f[slice_t], f[slice_tr], f[slice_l], f[slice_r], f[slice_bl],
+		                                    f[slice_b], f[slice_br]},
+		                 dest);
+	}
+
+	void draw_eight_slice(renderer& target, sprite& kit, const eight_slice_frames& f, const rect& dest)
+	{
+		// eight_slice_frames positions
+		constexpr std::size_t slice_tl = 0;
+		constexpr std::size_t slice_t = 1;
+		constexpr std::size_t slice_tr = 2;
+		constexpr std::size_t slice_l = 3;
+		constexpr std::size_t slice_r = 4;
+		constexpr std::size_t slice_bl = 5;
+		constexpr std::size_t slice_b = 6;
+		constexpr std::size_t slice_br = 7;
+
+		if (dest.width <= 0 || dest.height <= 0)
+		{
+			return;
+		}
+		// corner sizes come from the corner frames; edges tile to fill the gaps between them
 		const int lw = kit.get_frame(f[slice_tl]).logical_width();  // left column (tl/l/bl)
 		const int rw = kit.get_frame(f[slice_tr]).logical_width();  // right column (tr/r/br)
 		const int th = kit.get_frame(f[slice_tl]).logical_height(); // top row (tl/t/tr)
@@ -478,12 +520,7 @@ namespace hb::client
 		const int mid_w = dest.width - lw - rw;
 		const int mid_h = dest.height - th - bh;
 
-		// outward-in: centre, then edges, then corners on top, each band under the piece that covers it
-		if (mid_w > 0 && mid_h > 0)
-		{
-			kit.draw_tiled(target, f[slice_c], rect{ax + lw - slice_underlap, ay + th - slice_underlap,
-			                                        mid_w + slice_underlap_both, mid_h + slice_underlap_both});
-		}
+		// edges, then corners on top, each band under the piece that covers it
 		if (mid_w > 0)
 		{
 			kit.draw_tiled(target, f[slice_t], rect{ax + lw - slice_underlap, ay, mid_w + slice_underlap_both, th});
@@ -500,6 +537,15 @@ namespace hb::client
 		kit.draw(target, f[slice_tr], axr - rw, ay);
 		kit.draw(target, f[slice_bl], ax, ayb - bh);
 		kit.draw(target, f[slice_br], axr - rw, ayb - bh);
+	}
+
+	void draw_eight_slice_scaled(renderer& target, sprite& kit, const eight_slice_frames& frames, const rect& dest,
+	                             float scale)
+	{
+		// the scope scales about the top-left, so `dest` keeps its seat and grows by `scale` at whole-pixel edges
+		target.push_scale_about(scale, dest.x, dest.y);
+		draw_eight_slice(target, kit, frames, dest);
+		target.pop_scale();
 	}
 
 	//-----------------------------------------------------------------------------
@@ -648,6 +694,27 @@ namespace hb::client
 	{
 		// top-aligned, so the glyph reads as a superscript on the word rather than a second word
 		icon_font.draw_icon(target, ui_icons::info, label_end_x + hint_marker_gap, y, ink);
+	}
+
+	font& checkbox_font(font_cache& fonts, float draw_scale)
+	{
+		return fonts.at(font_face::icons, checkbox_em, draw_scale);
+	}
+
+	void draw_checkbox(renderer& target, font& box_font, int x, int y, bool checked, checkbox_look look)
+	{
+		color ink = ui_colors::checkbox_ink;
+		if (look == checkbox_look::hover)
+		{
+			ink = ui_colors::checkbox_ink_hover;
+		}
+		else if (look == checkbox_look::disabled)
+		{
+			ink = ui_colors::checkbox_ink_disabled;
+		}
+		// the glyph's line box is its em, so pull it back by the em's margin to put the square at (x, y)
+		box_font.draw_icon(target, checked ? ui_icons::check_box : ui_icons::check_box_outline_blank,
+		                   x - checkbox_glyph_inset, y - checkbox_glyph_inset, ink);
 	}
 
 	overlay_bounds cursor_overlay_bounds(float overlay_scale, int cursor, int box_extent, int view_extent)

@@ -67,6 +67,8 @@ namespace hb::shared::game
 			nodamage = 0x08, // no combat damage on this tile (teleport/waypoint pads, shrine interiors). The
 			                 // per-MAP damage_allowed flag (hb_world) covers whole buildings; this is per-tile.
 			                 // Authored by the map compiler later; the runtime gate is in place now.
+			object_blocked = 0x10, // RUNTIME ONLY, never in a file: a placed object's footprint stands here (HB-0321).
+			                       // Set and cleared through object_footprint.h, which keeps the per-tile count.
 		};
 	}
 
@@ -80,6 +82,9 @@ namespace hb::shared::game
 		std::uint64_t content_hash = 0;
 		std::vector<std::uint16_t> tile_id;
 		std::vector<std::uint8_t> attributes;
+		// RUNTIME ONLY: how many placed objects block each tile (object_footprint.h). Empty until the first footprint
+		// is applied, so a map no object blocks costs nothing.
+		std::vector<std::uint8_t> object_block_counts;
 
 		// Width-stride indexing (NOT the original server's x + y*sizeY aliasing, quirk #1).
 		[[nodiscard]] std::size_t index(int x, int y) const
@@ -92,11 +97,22 @@ namespace hb::shared::game
 			return x >= 0 && y >= 0 && x < width && y < height;
 		}
 
+		// Terrain OR a placed object's footprint: every walkability caller sees both.
 		[[nodiscard]] bool is_blocked(int x, int y) const
 		{
 			if (!in_bounds(x, y))
 				return true;
-			return (attributes[index(x, y)] & map_flags::blocked) != 0;
+			return (attributes[index(x, y)] & (map_flags::blocked | map_flags::object_blocked)) != 0;
+		}
+
+		// Only a placed object's footprint (the runtime bit); out of bounds is not one.
+		[[nodiscard]] bool is_object_blocked(int x, int y) const
+		{
+			if (!in_bounds(x, y))
+			{
+				return false;
+			}
+			return (attributes[index(x, y)] & map_flags::object_blocked) != 0;
 		}
 
 		[[nodiscard]] bool is_water(int x, int y) const

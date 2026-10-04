@@ -128,6 +128,16 @@ namespace hb::server
 		double next_attack_time = 0.0; // earliest time this creature may strike its target again (attack cadence)
 		double flinch_until = 0.0; // staggered by a hit until this time: cannot move or strike while it plays
 
+		// Regeneration (world_runtime::step_creature_regen): the template's regen_time / regen_percent / regen_tick,
+		// then the clock. Memory only below the three; a summon never regenerates.
+		int regen_delay_ms = 0;
+		double regen_percent = 0.0;
+		int regen_tick_ms = 0;
+		double regen_ready_time = 0.0;   // the earliest time its next tick may land; pushed out as the clock restarts
+		double regen_started_time = 0.0; // when the run in hand began, for its finish line
+		bool regenerating = false;       // between the start and the finish log lines
+		bool regen_pending = false;      // wounded with regen owed: not settled, so it stays awake until full
+
 		// death: when current_hp hits 0 the creature enters a brief dying state (plays the dying animation on
 		// observers) before it is removed and its spawn slot frees for a respawn.
 		bool dead = false;

@@ -1,6 +1,7 @@
 #include "sdl_renderer.h"
 
 #include "graphics_settings.h"
+#include "frame_timing.h"  // gated internally by DEF_CLAUDE_TESTING
 #include "light_shaders.h" // the in-code fragment shaders - there are no shader files to ship
 
 #include "shared/util/log.h"
@@ -161,50 +162,17 @@ namespace hb::client
 		}
 		if (m_probe_state == nullptr)
 		{
-			SDL_GPUDevice* const device = gpu_device();
-			if (device == nullptr)
-			{
-				// a capability report, not a fault: only the `gpu` backend can take a fragment shader
-				log::info("shader probe unavailable: backend '{}' exposes no GPU device", get_backend_name());
-				m_probe_failed = true;
-				return;
-			}
-			// pick the blob whose bytecode format this device accepts
-			const shader_blob* chosen = choose_shader_blob(light_probe_blobs, SDL_GetGPUShaderFormats(device));
-			if (chosen == nullptr)
-			{
-				// not fatal: the game renders correctly without custom shaders
-				log::info("shader probe unavailable: no embedded blob matches device '{}'",
-				          SDL_GetGPUDeviceDriver(device));
-				m_probe_failed = true;
-				return;
-			}
-			SDL_GPUShaderCreateInfo shader_info{};
-			shader_info.code = chosen->code;
-			shader_info.code_size = chosen->size;
-			shader_info.entrypoint = shader_entry_point.data();
-			shader_info.format = to_sdl_shader_format(chosen->format);
-			shader_info.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
-			// must match the shader's sampler declarations exactly or creation fails
-			shader_info.num_samplers = probe_shader_samplers;
-			m_probe_shader = SDL_CreateGPUShader(device, &shader_info);
-			if (m_probe_shader == nullptr)
-			{
-				log::warning("shader probe: SDL_CreateGPUShader failed: {}", SDL_GetError());
-				m_probe_failed = true;
-				return;
-			}
-			SDL_GPURenderStateCreateInfo state_info{};
-			state_info.fragment_shader = m_probe_shader;
-			m_probe_state = SDL_CreateGPURenderState(m_renderer, &state_info);
+			// the probe binds nothing beyond the sprite and takes no uniforms
+			constexpr std::uint32_t probe_uniform_buffers = 0;
+			m_probe_shader = create_fragment_shader(light_probe_blobs, probe_shader_samplers, probe_uniform_buffers,
+			                                        "shader probe");
+			m_probe_state = m_probe_shader != nullptr ? create_render_state(m_probe_shader, nullptr, "shader probe")
+			                                          : nullptr;
 			if (m_probe_state == nullptr)
 			{
-				log::warning("shader probe: SDL_CreateGPURenderState failed: {}", SDL_GetError());
 				m_probe_failed = true;
 				return;
 			}
-			log::info("shader probe ready: {} bytes of {} on '{}'", chosen->size,
-			          shader_format_name(chosen->format), get_backend_name());
 		}
 		if (!SDL_SetGPURenderState(m_renderer, m_probe_state))
 		{
@@ -373,6 +341,7 @@ namespace hb::client
 
 		// world magnify filter: LINEAR with anti-aliasing, else PIXELART (sharp-bilinear); both honour the
 		// sub-pixel scroll
+		// scale-ok: the world's anti-aliasing setting; the UI never draws through this mode
 		const SDL_ScaleMode world_mode = settings.antialiasing ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_PIXELART;
 		m_world_scale_mode = static_cast<int>(world_mode);
 		update_world_scale_mode();
@@ -566,6 +535,7 @@ namespace hb::client
 		SDL_FlushRenderer(m_renderer);
 		SDL_SetRenderLogicalPresentation(m_renderer, m_logical_width, m_logical_height,
 		                                 SDL_LOGICAL_PRESENTATION_DISABLED);
+		m_output_space = true;
 	}
 
 	void sdl_renderer::leave_output_space()
@@ -574,6 +544,7 @@ namespace hb::client
 		SDL_FlushRenderer(m_renderer);
 		SDL_SetRenderLogicalPresentation(m_renderer, m_ui_width, m_logical_height,
 		                                 static_cast<SDL_RendererLogicalPresentation>(m_presentation_mode));
+		m_output_space = false;
 	}
 
 	void sdl_renderer::fill_output(const color& fill)
@@ -637,9 +608,15 @@ namespace hb::client
 	{
 		// GPU objects before the renderer that owns their device: states are renderer-scoped, shaders and
 		// samplers belong to the device
-		if (m_depth_state != nullptr)
+		destroy_stamp_reader(m_depth_state);
+		destroy_stamp_reader(m_walk_state);
+		if (m_column_state != nullptr)
 		{
-			SDL_DestroyGPURenderState(m_depth_state);
+			SDL_DestroyGPURenderState(m_column_state);
+		}
+		if (m_bubble_state != nullptr)
+		{
+			SDL_DestroyGPURenderState(m_bubble_state);
 		}
 #ifdef DEF_CLAUDE_TESTING
 		// the probe's pair too, released the same way as the depth objects
@@ -654,9 +631,21 @@ namespace hb::client
 			{
 				SDL_ReleaseGPUShader(device, m_depth_shader);
 			}
-			if (m_depth_gpu_sampler != nullptr)
+			if (m_column_shader != nullptr)
 			{
-				SDL_ReleaseGPUSampler(device, m_depth_gpu_sampler);
+				SDL_ReleaseGPUShader(device, m_column_shader);
+			}
+			if (m_walk_shader != nullptr)
+			{
+				SDL_ReleaseGPUShader(device, m_walk_shader);
+			}
+			if (m_bubble_shader != nullptr)
+			{
+				SDL_ReleaseGPUShader(device, m_bubble_shader);
+			}
+			if (m_point_sampler != nullptr)
+			{
+				SDL_ReleaseGPUSampler(device, m_point_sampler);
 			}
 #ifdef DEF_CLAUDE_TESTING
 			if (m_probe_shader != nullptr)
@@ -685,9 +674,13 @@ namespace hb::client
 		{
 			SDL_DestroyTexture(m_overexpose_target);
 		}
-		if (m_depth_target != nullptr)
+		if (m_depth.texture != nullptr)
 		{
-			SDL_DestroyTexture(m_depth_target);
+			SDL_DestroyTexture(m_depth.texture);
+		}
+		if (m_occluder.texture != nullptr)
+		{
+			SDL_DestroyTexture(m_occluder.texture);
 		}
 		if (m_circle_compose != nullptr)
 		{
@@ -708,15 +701,17 @@ namespace hb::client
 
 	void sdl_renderer::present()
 	{
-		// A depth-compare state must never cross a frame, or the next frame's world and UI all run through
-		// it. Guarded on the flag: the unset call errors on every backend but `gpu`.
-		if (m_depth_state_bound)
+		// A custom state must never cross a frame, or the next frame's world and UI all run through it.
+		// Guarded on the flag: the unset call errors on every backend but `gpu`.
+		if (m_custom_state_bound)
 		{
-			log::warning("depth-aware light state was still bound at present - an unbalanced begin_depth_lit");
+			log::warning("a custom render state was still bound at present - an unbalanced begin_depth_lit, "
+			             "begin_column_depth, begin_walk_behind or begin_bubble_fade");
 			SDL_SetGPURenderState(m_renderer, nullptr);
-			m_depth_state_bound = false;
+			m_custom_state_bound = false;
 		}
 		SDL_RenderPresent(m_renderer);
+		++m_frame_serial;
 	}
 
 	void sdl_renderer::begin_world_layer(int view_width, int view_height)
@@ -742,6 +737,9 @@ namespace hb::client
 			}
 			m_world_target_w = want_w;
 			m_world_target_h = want_h;
+#ifdef DEF_CLAUDE_TESTING
+			frame_timing::get().note_texture(want_w, want_h);
+#endif
 			// the chosen magnify filter; opaque, since the layer covers the view
 			SDL_SetTextureScaleMode(m_world_target, static_cast<SDL_ScaleMode>(m_world_scale_mode));
 			SDL_SetTextureBlendMode(m_world_target, SDL_BLENDMODE_NONE);
@@ -801,6 +799,9 @@ namespace hb::client
 			}
 			m_light_target_w = m_world_target_w;
 			m_light_target_h = m_world_target_h;
+#ifdef DEF_CLAUDE_TESTING
+			frame_timing::get().note_texture(m_world_target_w, m_world_target_h);
+#endif
 			SDL_SetTextureScaleMode(m_light_target, SDL_SCALEMODE_NEAREST); // composited 1:1, never scaled
 		}
 		if (!SDL_SetRenderTarget(m_renderer, m_light_target))
@@ -864,7 +865,7 @@ namespace hb::client
 			return; // no world layer to over-expose (its creation failed); draws fall through harmlessly
 		}
 		// legal only directly inside the world layer, after the multiply; refuse any other nesting
-		if (m_light_layer_active || m_light_merge_active || m_shadow_mask_active || m_depth_active
+		if (m_light_layer_active || m_light_merge_active || m_shadow_mask_active || m_depth.active || m_occluder.active
 		    || m_overexpose_active)
 		{
 			log::warning("over-expose layer opened inside another render scope - ignored");
@@ -889,6 +890,9 @@ namespace hb::client
 			}
 			m_overexpose_w = m_world_target_w;
 			m_overexpose_h = m_world_target_h;
+#ifdef DEF_CLAUDE_TESTING
+			frame_timing::get().note_texture(m_world_target_w, m_world_target_h);
+#endif
 			SDL_SetTextureScaleMode(m_overexpose_target, SDL_SCALEMODE_NEAREST); // composited 1:1, never scaled
 		}
 		// remember the target to restore rather than assuming the world target
@@ -931,85 +935,112 @@ namespace hb::client
 	// and a stamp drawn after a false would paint the depth field over the visible frame.
 	bool sdl_renderer::begin_depth_stamp()
 	{
+		return begin_stamp(m_depth, m_depth_state, "depth stamp");
+	}
+
+	void sdl_renderer::end_depth_stamp()
+	{
+		end_stamp(m_depth, "depth stamp");
+	}
+
+	bool sdl_renderer::begin_occluder_stamp()
+	{
+		return begin_stamp(m_occluder, m_walk_state, "occluder stamp");
+	}
+
+	void sdl_renderer::end_occluder_stamp()
+	{
+		end_stamp(m_occluder, "occluder stamp");
+	}
+
+	void sdl_renderer::destroy_stamp_reader(SDL_GPURenderState*& reader)
+	{
+		if (reader == nullptr)
+		{
+			return;
+		}
+		SDL_DestroyGPURenderState(reader);
+		reader = nullptr;
+	}
+
+	bool sdl_renderer::begin_stamp(stamp_target& stamp, SDL_GPURenderState*& reader, std::string_view what)
+	{
 		if (m_world_target == nullptr)
 		{
-			// invalidate here too, or lights would compare against the previous view's stale stamp
-			m_depth_valid = false;
+			// invalidate here too, or a reader would compare against the previous view's stale stamp
+			stamp.valid = false;
 			return false; // no world layer to describe the depth of
 		}
-		if (m_depth_target == nullptr || m_depth_w != m_world_target_w || m_depth_h != m_world_target_h)
+		if (stamp.texture == nullptr || stamp.width != m_world_target_w || stamp.height != m_world_target_h)
 		{
-			// the state binds this texture: drop it here, BEFORE the destroy, so a failed create can never
+			// the reader binds this texture: drop it here, BEFORE the destroy, so a failed create can never
 			// leave a state holding a freed handle
-			if (m_depth_state != nullptr)
-			{
-				SDL_DestroyGPURenderState(m_depth_state);
-				m_depth_state = nullptr;
-				m_depth_state_bound = false;
-			}
+			destroy_stamp_reader(reader);
 			// the replacement has not been cleared yet, and everything from here to the clear below can fail
-			m_depth_valid = false;
-			if (m_depth_target != nullptr)
+			stamp.valid = false;
+			if (stamp.texture != nullptr)
 			{
-				SDL_DestroyTexture(m_depth_target);
-				m_depth_target = nullptr;
+				SDL_DestroyTexture(stamp.texture);
+				stamp.texture = nullptr;
 			}
-			m_depth_target = SDL_CreateTexture(m_renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET,
-			                                   m_world_target_w, m_world_target_h);
-			if (m_depth_target == nullptr)
+			stamp.texture = SDL_CreateTexture(m_renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET,
+			                                  m_world_target_w, m_world_target_h);
+			if (stamp.texture == nullptr)
 			{
-				log::error("depth stamp target {}x{} failed: {}", m_world_target_w, m_world_target_h,
-				           SDL_GetError());
-				return false; // non-fatal: lights simply keep washing the frame as they do today
+				log::error("{} target {}x{} failed: {}", what, m_world_target_w, m_world_target_h, SDL_GetError());
+				return false; // non-fatal: the reader simply degrades as it does without the stamp
 			}
-			m_depth_w = m_world_target_w;
-			m_depth_h = m_world_target_h;
+			stamp.width = m_world_target_w;
+			stamp.height = m_world_target_h;
+#ifdef DEF_CLAUDE_TESTING
+			frame_timing::get().note_texture(m_world_target_w, m_world_target_h);
+#endif
 			// NEAREST is mandatory: a linear sample between two encoded rows invents a row
-			SDL_SetTextureScaleMode(m_depth_target, SDL_SCALEMODE_NEAREST);
+			SDL_SetTextureScaleMode(stamp.texture, SDL_SCALEMODE_NEAREST);
 		}
 		// remember the target to restore; this scope may open over any target
-		m_depth_return = SDL_GetRenderTarget(m_renderer);
-		if (!SDL_SetRenderTarget(m_renderer, m_depth_target))
+		stamp.return_to = SDL_GetRenderTarget(m_renderer);
+		if (!SDL_SetRenderTarget(m_renderer, stamp.texture))
 		{
-			log::warning("set depth target failed: {}", SDL_GetError());
+			log::warning("set {} target failed: {}", what, SDL_GetError());
 			// a failed bind leaves undefined VRAM behind a non-null texture, and no scope is open to restore
-			m_depth_valid = false;
-			m_depth_return = nullptr;
-			return false; // m_depth_active stays false, and the caller's target is untouched
+			stamp.valid = false;
+			stamp.return_to = nullptr;
+			return false; // stamp.active stays false, and the caller's target is untouched
 		}
-		// TRANSPARENT = no sprite here, which the compare reads as the ground's own row
+		// TRANSPARENT = no sprite here, which a reader takes as "nothing in front"
 		SDL_SetRenderDrawBlendMode(m_renderer, SDL_BLENDMODE_NONE);
 		SDL_SetRenderDrawColor(m_renderer, transparent_level, transparent_level, transparent_level,
 		                       transparent_level);
 		// the scope is open from the bind, so a failed clear still returns true; it only invalidates the contents
 		if (!SDL_RenderClear(m_renderer))
 		{
-			log::warning("clear depth stamp failed: {}", SDL_GetError());
-			m_depth_valid = false;
+			log::warning("clear {} failed: {}", what, SDL_GetError());
+			stamp.valid = false;
 		}
 		else
 		{
 			// the only point at which every pixel holds a defined value
-			m_depth_valid = true;
+			stamp.valid = true;
 		}
-		m_depth_active = true;
+		stamp.active = true;
 		return true;
 	}
 
-	void sdl_renderer::end_depth_stamp()
+	void sdl_renderer::end_stamp(stamp_target& stamp, std::string_view what)
 	{
 		// safe after a begin that returned false: nothing was bound, so there is nothing to restore
-		if (!m_depth_active)
+		if (!stamp.active)
 		{
 			return;
 		}
-		m_depth_active = false;
+		stamp.active = false;
 		// nothing is composited: the stamp is data for a later sampler
-		if (!SDL_SetRenderTarget(m_renderer, m_depth_return))
+		if (!SDL_SetRenderTarget(m_renderer, stamp.return_to))
 		{
-			log::warning("restore target after depth stamp failed: {}", SDL_GetError());
+			log::warning("restore target after {} failed: {}", what, SDL_GetError());
 		}
-		m_depth_return = nullptr;
+		stamp.return_to = nullptr;
 		// No flush here: SDL handles the transition, and a per-frame flush was part of a measured frame-rate
 		// regression. Do not add one back without a measurement.
 	}
@@ -1047,14 +1078,137 @@ namespace hb::client
 		return true;
 	}
 
+	SDL_GPUShader* sdl_renderer::create_fragment_shader(std::span<const shader_blob> blobs, std::uint32_t samplers,
+	                                                    std::uint32_t uniform_buffers, std::string_view what)
+	{
+		SDL_GPUDevice* const device = gpu_device();
+		if (device == nullptr)
+		{
+			// a capability report, not a fault: the game draws correctly without custom shaders
+			log::info("{} unavailable: backend '{}' exposes no GPU device", what, get_backend_name());
+			return nullptr;
+		}
+		const shader_blob* chosen = choose_shader_blob(blobs, SDL_GetGPUShaderFormats(device));
+		if (chosen == nullptr)
+		{
+			log::info("{} unavailable: no embedded blob matches device '{}'", what, SDL_GetGPUDeviceDriver(device));
+			return nullptr;
+		}
+		SDL_GPUShaderCreateInfo shader_info{};
+		shader_info.code = chosen->code;
+		shader_info.code_size = chosen->size;
+		shader_info.entrypoint = shader_entry_point.data();
+		shader_info.format = to_sdl_shader_format(chosen->format);
+		shader_info.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
+		// must match exactly what is bound, or SDL asserts a missing sampler binding
+		shader_info.num_samplers = samplers;
+		shader_info.num_uniform_buffers = uniform_buffers;
+		SDL_GPUShader* const shader = SDL_CreateGPUShader(device, &shader_info);
+		if (shader == nullptr)
+		{
+			log::warning("{}: SDL_CreateGPUShader failed: {}", what, SDL_GetError());
+			return nullptr;
+		}
+		log::info("{} ready: {} bytes of {} on '{}'", what, chosen->size, shader_format_name(chosen->format),
+		          get_backend_name());
+#ifdef DEF_CLAUDE_TESTING
+		frame_timing::get().note(frame_mark::gpu_state_creates);
+#endif
+		return shader;
+	}
+
+	bool sdl_renderer::ensure_point_sampler(std::string_view what)
+	{
+		if (m_point_sampler != nullptr)
+		{
+			return true;
+		}
+		SDL_GPUDevice* const device = gpu_device();
+		if (device == nullptr)
+		{
+			return false;
+		}
+		// POINT filtering, as for a stamp's own texture; clamped so the edge cannot wrap
+		SDL_GPUSamplerCreateInfo sampler_info{};
+		sampler_info.min_filter = SDL_GPU_FILTER_NEAREST;
+		sampler_info.mag_filter = SDL_GPU_FILTER_NEAREST;
+		sampler_info.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+		sampler_info.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+		sampler_info.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+		sampler_info.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+		m_point_sampler = SDL_CreateGPUSampler(device, &sampler_info);
+		if (m_point_sampler == nullptr)
+		{
+			log::warning("{}: SDL_CreateGPUSampler failed: {}", what, SDL_GetError());
+			return false;
+		}
+#ifdef DEF_CLAUDE_TESTING
+		frame_timing::get().note(frame_mark::gpu_state_creates);
+#endif
+		return true;
+	}
+
+	SDL_GPURenderState* sdl_renderer::create_render_state(SDL_GPUShader* shader, SDL_Texture* sampled,
+	                                                      std::string_view what)
+	{
+		SDL_GPUTextureSamplerBinding binding{};
+		SDL_GPURenderStateCreateInfo state_info{};
+		state_info.fragment_shader = shader;
+		if (sampled != nullptr)
+		{
+			// the stamp's own GPU texture, which is what the shader samples at t1
+			auto* const sampled_gpu = static_cast<SDL_GPUTexture*>(SDL_GetPointerProperty(
+				SDL_GetTextureProperties(sampled), SDL_PROP_TEXTURE_GPU_TEXTURE_POINTER, nullptr));
+			if (sampled_gpu == nullptr)
+			{
+				log::warning("{}: the stamp exposes no GPU texture", what);
+				return nullptr;
+			}
+			binding.texture = sampled_gpu;
+			binding.sampler = m_point_sampler;
+			state_info.num_sampler_bindings = depth_state_sampler_bindings;
+			state_info.sampler_bindings = &binding;
+		}
+		SDL_GPURenderState* const state = SDL_CreateGPURenderState(m_renderer, &state_info);
+#ifdef DEF_CLAUDE_TESTING
+		frame_timing::get().note(frame_mark::gpu_state_creates);
+#endif
+		if (state == nullptr)
+		{
+			log::warning("{}: SDL_CreateGPURenderState failed: {}", what, SDL_GetError());
+		}
+		return state;
+	}
+
+	bool sdl_renderer::bind_render_state(SDL_GPURenderState* state, std::span<const float> params,
+	                                     std::string_view what)
+	{
+		// slot 1: SDL overwrites slot 0 with its own constants on every draw. Changing the uniforms of a state
+		// already used this frame makes SDL flush first - the per-draw cost every reader here pays.
+		if (!SDL_SetGPURenderStateFragmentUniforms(state, depth_uniform_slot, params.data(),
+		                                           static_cast<std::uint32_t>(params.size_bytes())))
+		{
+			log::warning("{}: fragment uniforms failed: {}", what, SDL_GetError());
+			return false;
+		}
+		if (!SDL_SetGPURenderState(m_renderer, state))
+		{
+			log::warning("{}: SDL_SetGPURenderState failed: {}", what, SDL_GetError());
+			return false;
+		}
+		// bound until the matching end; present() sweeps it if that never comes
+		m_custom_state_bound = true;
+		return true;
+	}
+
 	bool sdl_renderer::begin_depth_lit(float light_row, float row_softness)
 	{
-		if (m_depth_shader_failed || m_depth_target == nullptr)
+		if (m_depth_shader_failed || m_depth.texture == nullptr)
 		{
 			return false;
 		}
 		// a non-null target can still hold undefined VRAM; not latched, since the next good stamp clears it
-		if (!m_depth_valid)
+		if (!m_depth.valid)
 		{
 			return false;
 		}
@@ -1069,87 +1223,23 @@ namespace hb::client
 			m_depth_shader_failed = true;
 			return false;
 		}
-		SDL_GPUDevice* const device = gpu_device();
-		if (device == nullptr)
-		{
-			// a capability report, not a fault: lights keep washing the frame as before
-			log::info("depth-aware light unavailable: backend '{}' exposes no GPU device", get_backend_name());
-			m_depth_shader_failed = true;
-			return false;
-		}
-		// the depth stamp's own GPU texture, which is what the shader samples at t1
-		auto* const depth_gpu = static_cast<SDL_GPUTexture*>(SDL_GetPointerProperty(
-			SDL_GetTextureProperties(m_depth_target), SDL_PROP_TEXTURE_GPU_TEXTURE_POINTER, nullptr));
-		if (depth_gpu == nullptr)
-		{
-			log::warning("depth-aware light: the depth target exposes no GPU texture");
-			m_depth_shader_failed = true;
-			return false;
-		}
 		// Needs Vulkan: SDL_GPU's D3D12 cannot build a custom-shader pipeline (measured 2026-07-30). The DXIL
 		// row stays in the table for the day that is fixed.
 		if (m_depth_shader == nullptr)
 		{
-			const shader_blob* chosen = choose_shader_blob(light_depth_blobs, SDL_GetGPUShaderFormats(device));
-			if (chosen == nullptr)
-			{
-				log::info("depth-aware light unavailable: no embedded blob matches device '{}'",
-				          SDL_GetGPUDeviceDriver(device));
-				m_depth_shader_failed = true;
-				return false;
-			}
-			SDL_GPUShaderCreateInfo shader_info{};
-			shader_info.code = chosen->code;
-			shader_info.code_size = chosen->size;
-			shader_info.entrypoint = shader_entry_point.data();
-			shader_info.format = to_sdl_shader_format(chosen->format);
-			shader_info.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
-			// must match exactly what is bound, or SDL asserts a missing sampler binding
-			shader_info.num_samplers = depth_shader_samplers;
-			shader_info.num_uniform_buffers = depth_shader_uniform_buffers;
-			m_depth_shader = SDL_CreateGPUShader(device, &shader_info);
-			if (m_depth_shader == nullptr)
-			{
-				log::warning("depth-aware light: SDL_CreateGPUShader failed: {}", SDL_GetError());
-				m_depth_shader_failed = true;
-				return false;
-			}
-			log::info("depth-aware light ready: {} bytes of {} on '{}'", chosen->size,
-			          shader_format_name(chosen->format), get_backend_name());
+			m_depth_shader = create_fragment_shader(light_depth_blobs, depth_shader_samplers,
+			                                        depth_shader_uniform_buffers, "depth-aware light");
 		}
-		if (m_depth_gpu_sampler == nullptr)
+		if (m_depth_shader == nullptr || !ensure_point_sampler("depth-aware light"))
 		{
-			// POINT filtering, as for the stamp's own texture; clamped so the edge cannot wrap
-			SDL_GPUSamplerCreateInfo sampler_info{};
-			sampler_info.min_filter = SDL_GPU_FILTER_NEAREST;
-			sampler_info.mag_filter = SDL_GPU_FILTER_NEAREST;
-			sampler_info.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
-			sampler_info.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-			sampler_info.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-			sampler_info.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-			m_depth_gpu_sampler = SDL_CreateGPUSampler(device, &sampler_info);
-			if (m_depth_gpu_sampler == nullptr)
-			{
-				log::warning("depth-aware light: SDL_CreateGPUSampler failed: {}", SDL_GetError());
-				m_depth_shader_failed = true;
-				return false;
-			}
+			m_depth_shader_failed = true;
+			return false;
 		}
+		m_depth_state = create_render_state(m_depth_shader, m_depth.texture, "depth-aware light");
+		if (m_depth_state == nullptr)
 		{
-			SDL_GPUTextureSamplerBinding binding{};
-			binding.texture = depth_gpu;
-			binding.sampler = m_depth_gpu_sampler;
-			SDL_GPURenderStateCreateInfo state_info{};
-			state_info.fragment_shader = m_depth_shader;
-			state_info.num_sampler_bindings = depth_state_sampler_bindings;
-			state_info.sampler_bindings = &binding;
-			m_depth_state = SDL_CreateGPURenderState(m_renderer, &state_info);
-			if (m_depth_state == nullptr)
-			{
-				log::warning("depth-aware light: SDL_CreateGPURenderState failed: {}", SDL_GetError());
-				m_depth_shader_failed = true;
-				return false;
-			}
+			m_depth_shader_failed = true;
+			return false;
 		}
 		return set_depth_lit_uniforms(light_row, row_softness);
 	}
@@ -1157,25 +1247,14 @@ namespace hb::client
 	bool sdl_renderer::set_depth_lit_uniforms(float light_row, float row_softness)
 	{
 		// the depth texel size (pixel position -> UV), then this light's row and softness
-		const std::array<float, depth_uniform_floats> params{1.0f / static_cast<float>(m_depth_w),
-		                                                     1.0f / static_cast<float>(m_depth_h), light_row,
+		const std::array<float, depth_uniform_floats> params{1.0f / static_cast<float>(m_depth.width),
+		                                                     1.0f / static_cast<float>(m_depth.height), light_row,
 		                                                     row_softness};
-		// slot 1: SDL overwrites slot 0 with its own constants on every draw
-		if (!SDL_SetGPURenderStateFragmentUniforms(m_depth_state, depth_uniform_slot, params.data(),
-		                                           sizeof(params)))
+		if (!bind_render_state(m_depth_state, params, "depth-aware light"))
 		{
-			log::warning("depth-aware light: fragment uniforms failed: {}", SDL_GetError());
 			m_depth_shader_failed = true;
 			return false;
 		}
-		if (!SDL_SetGPURenderState(m_renderer, m_depth_state))
-		{
-			log::warning("depth-aware light: SDL_SetGPURenderState failed: {}", SDL_GetError());
-			m_depth_shader_failed = true;
-			return false;
-		}
-		// bound until end_depth_lit; present() sweeps it if that never comes
-		m_depth_state_bound = true;
 		return true;
 	}
 
@@ -1183,19 +1262,265 @@ namespace hb::client
 	{
 		// unconditional: a null state means SDL's own shaders
 		SDL_SetGPURenderState(m_renderer, nullptr);
-		m_depth_state_bound = false;
+		m_custom_state_bound = false;
+	}
+
+	bool sdl_renderer::walk_behind_available() const
+	{
+		// the same capability as the light compare (a custom fragment shader that is not silently dropped)
+		return !m_walk_behind_failed && depth_lit_available();
+	}
+
+	bool sdl_renderer::begin_column_depth(const column_depth_rows& columns)
+	{
+		if (!walk_behind_available() || columns.rows.empty() || columns.rows.size() > column_depth_max_columns
+		    || columns.column_width <= 0.0f || m_custom_state_bound)
+		{
+			return false; // the caller stamps its single row, as before
+		}
+		if (m_column_state == nullptr)
+		{
+			if (m_column_shader == nullptr)
+			{
+				m_column_shader = create_fragment_shader(column_depth_blobs, column_shader_samplers,
+				                                         depth_shader_uniform_buffers, "walk-behind column stamp");
+			}
+			m_column_state = m_column_shader != nullptr
+			                     ? create_render_state(m_column_shader, nullptr, "walk-behind column stamp")
+			                     : nullptr;
+			if (m_column_state == nullptr)
+			{
+				m_walk_behind_failed = true;
+				return false;
+			}
+		}
+		// the shader reads fragment positions, which are TARGET pixels: carry this target's render scale over
+		float scale_x = 1.0f;
+		float scale_y = 1.0f;
+		SDL_GetRenderScale(m_renderer, &scale_x, &scale_y);
+		// the header (origin, width, count, one row's red step), then the rows; unused columns stay zero
+		std::array<float, column_header_floats + column_depth_max_columns> params{
+			columns.origin_x * scale_x, columns.column_width * scale_x, static_cast<float>(columns.rows.size()),
+			1.0f / channel_max_f};
+		std::ranges::copy(columns.rows, params.begin() + column_header_floats);
+		if (!bind_render_state(m_column_state, params, "walk-behind column stamp"))
+		{
+			m_walk_behind_failed = true;
+			return false;
+		}
+		return true;
+	}
+
+	void sdl_renderer::end_column_depth()
+	{
+		SDL_SetGPURenderState(m_renderer, nullptr);
+		m_custom_state_bound = false;
+	}
+
+	bool sdl_renderer::begin_walk_behind(float subject_row, bubble_reveal reveal)
+	{
+		// only against an occluder stamp cleared this frame; a stale one would hide characters at random
+		if (!walk_behind_available() || m_occluder.texture == nullptr || !m_occluder.valid || m_occluder.active
+		    || m_custom_state_bound)
+		{
+			return false;
+		}
+		if (m_walk_state == nullptr)
+		{
+			if (m_walk_shader == nullptr)
+			{
+				m_walk_shader = create_fragment_shader(walk_behind_blobs, walk_shader_samplers,
+				                                       depth_shader_uniform_buffers, "walk-behind test");
+			}
+			if (m_walk_shader == nullptr || !ensure_point_sampler("walk-behind test"))
+			{
+				m_walk_behind_failed = true;
+				return false;
+			}
+			m_walk_state = create_render_state(m_walk_shader, m_occluder.texture, "walk-behind test");
+			if (m_walk_state == nullptr)
+			{
+				m_walk_behind_failed = true;
+				return false;
+			}
+		}
+		// the header, then the bubble's lines: no reveal (the old discard) unless a live bubble fades the art too
+		const bool revealed = reveal != bubble_reveal::none && bubble_available() && m_bubble.amount > 0.0f;
+		const std::array<float, bubble_uniform_floats> bubble = bubble_uniforms(
+			revealed ? m_bubble.amount : 0.0f, reveal == bubble_reveal::whole ? bubble_reveal_whole : 0.0f);
+		std::array<float, walk_uniform_floats> params{1.0f / static_cast<float>(m_occluder.width),
+		                                              1.0f / static_cast<float>(m_occluder.height), subject_row,
+		                                              walk_behind_coverage_cut};
+		std::ranges::copy(bubble, params.begin() + walk_header_floats);
+		if (!bind_render_state(m_walk_state, params, "walk-behind test"))
+		{
+			m_walk_behind_failed = true;
+			return false;
+		}
+		return true;
+	}
+
+	void sdl_renderer::end_walk_behind()
+	{
+		SDL_SetGPURenderState(m_renderer, nullptr);
+		m_custom_state_bound = false;
+	}
+
+	bool sdl_renderer::bubble_available() const
+	{
+		// the same capability as the light compare: a custom fragment shader that is not silently dropped
+		return !m_bubble_failed && depth_lit_available();
+	}
+
+	void sdl_renderer::set_bubble(const see_through_bubble& bubble)
+	{
+		m_bubble = bubble;
+		m_bubble_uniforms_stale = true;
+	}
+
+	std::array<float, sdl_renderer::bubble_uniform_floats> sdl_renderer::bubble_uniforms(float reveal,
+	                                                                                      float whole) const
+	{
+		// the shaders read fragment positions, which are TARGET pixels: carry this target's render scale over
+		float scale_x = 1.0f;
+		float scale_y = 1.0f;
+		SDL_GetRenderScale(m_renderer, &scale_x, &scale_y);
+		return {m_bubble.centre_x * scale_x, m_bubble.centre_y * scale_y, m_bubble.core_x * scale_x,
+		        m_bubble.core_y * scale_y,   m_bubble.margin * scale_x,   m_bubble.feather * scale_x,
+		        reveal,                      whole};
+	}
+
+	bool sdl_renderer::begin_bubble_fade()
+	{
+		if (!bubble_available() || m_bubble.amount <= 0.0f || m_custom_state_bound)
+		{
+			return false; // the art draws opaque, as before
+		}
+		if (m_bubble_state == nullptr)
+		{
+			if (m_bubble_shader == nullptr)
+			{
+				m_bubble_shader = create_fragment_shader(bubble_fade_blobs, bubble_shader_samplers,
+				                                         depth_shader_uniform_buffers, "see-through bubble");
+			}
+			m_bubble_state = m_bubble_shader != nullptr
+			                     ? create_render_state(m_bubble_shader, nullptr, "see-through bubble")
+			                     : nullptr;
+			if (m_bubble_state == nullptr)
+			{
+				// once: the latch stops every later frame asking again
+				log::warning("see-through bubble off: its shader or render state could not be built");
+				m_bubble_failed = true;
+				return false;
+			}
+		}
+		// one upload per set_bubble, before the state's first use this frame, so binding it again costs no flush
+		if (m_bubble_uniforms_stale)
+		{
+			const std::array<float, bubble_uniform_floats> params = bubble_uniforms(m_bubble.amount, 0.0f);
+			if (!SDL_SetGPURenderStateFragmentUniforms(m_bubble_state, depth_uniform_slot, params.data(),
+			                                           static_cast<std::uint32_t>(sizeof(params))))
+			{
+				log::warning("see-through bubble off: fragment uniforms failed: {}", SDL_GetError());
+				m_bubble_failed = true;
+				return false;
+			}
+			m_bubble_uniforms_stale = false;
+		}
+		if (!SDL_SetGPURenderState(m_renderer, m_bubble_state))
+		{
+			log::warning("see-through bubble off: SDL_SetGPURenderState failed: {}", SDL_GetError());
+			m_bubble_failed = true;
+			return false;
+		}
+		m_custom_state_bound = true;
+		return true;
+	}
+
+	void sdl_renderer::end_bubble_fade()
+	{
+		SDL_SetGPURenderState(m_renderer, nullptr);
+		m_custom_state_bound = false;
+	}
+
+	void sdl_renderer::begin_draw_bounds()
+	{
+		m_bounds_open = true;
+		m_bounds_any = false;
+	}
+
+	bool sdl_renderer::end_draw_bounds(rect& bounds)
+	{
+		m_bounds_open = false;
+		if (!m_bounds_any)
+		{
+			return false;
+		}
+		// outward to whole pixels: a rect a fraction too large is harmless, one too small loses the outermost pixel
+		const int left = static_cast<int>(std::floor(m_bounds_left));
+		const int top = static_cast<int>(std::floor(m_bounds_top));
+		bounds = rect{left, top, static_cast<int>(std::ceil(m_bounds_right)) - left,
+		              static_cast<int>(std::ceil(m_bounds_bottom)) - top};
+		return true;
+	}
+
+	void sdl_renderer::note_draw_bounds(float x, float y, float width, float height)
+	{
+		if (!m_bounds_open || width <= 0.0f || height <= 0.0f)
+		{
+			return;
+		}
+		if (!m_bounds_any)
+		{
+			m_bounds_any = true;
+			m_bounds_left = x;
+			m_bounds_top = y;
+			m_bounds_right = x + width;
+			m_bounds_bottom = y + height;
+			return;
+		}
+		m_bounds_left = std::min(m_bounds_left, x);
+		m_bounds_top = std::min(m_bounds_top, y);
+		m_bounds_right = std::max(m_bounds_right, x + width);
+		m_bounds_bottom = std::max(m_bounds_bottom, y + height);
 	}
 
 #ifdef DEF_CLAUDE_TESTING
 	void sdl_renderer::debug_blit_depth()
 	{
-		if (m_depth_target == nullptr)
+		if (m_depth.texture == nullptr)
 		{
 			return;
 		}
 		// alpha-blended, so the unstamped ground stays visible under the footprints
-		SDL_SetTextureBlendMode(m_depth_target, SDL_BLENDMODE_BLEND);
-		SDL_RenderTexture(m_renderer, m_depth_target, nullptr, nullptr);
+		SDL_SetTextureBlendMode(m_depth.texture, SDL_BLENDMODE_BLEND);
+		SDL_RenderTexture(m_renderer, m_depth.texture, nullptr, nullptr);
+	}
+
+	bool sdl_renderer::debug_read_occluder(int x, int y, color& out)
+	{
+		if (m_occluder.texture == nullptr || !m_occluder.valid || m_occluder.active || x < 0 || y < 0
+		    || x >= m_occluder.width || y >= m_occluder.height)
+		{
+			return false;
+		}
+		// a readback stalls the GPU: a probe-only path, run between frames
+		SDL_Texture* const restore_to = SDL_GetRenderTarget(m_renderer);
+		if (!SDL_SetRenderTarget(m_renderer, m_occluder.texture))
+		{
+			return false;
+		}
+		const SDL_Rect pixel{x, y, 1, 1};
+		SDL_Surface* const read = SDL_RenderReadPixels(m_renderer, &pixel);
+		SDL_SetRenderTarget(m_renderer, restore_to);
+		if (read == nullptr)
+		{
+			log::warning("occluder readback failed: {}", SDL_GetError());
+			return false;
+		}
+		const bool got = SDL_ReadSurfacePixel(read, 0, 0, &out.r, &out.g, &out.b, &out.a);
+		SDL_DestroySurface(read);
+		return got;
 	}
 #endif
 
@@ -1225,6 +1550,9 @@ namespace hb::client
 			}
 			m_shadow_mask_w = m_light_target_w;
 			m_shadow_mask_h = m_light_target_h;
+#ifdef DEF_CLAUDE_TESTING
+			frame_timing::get().note_texture(m_light_target_w, m_light_target_h);
+#endif
 			SDL_SetTextureScaleMode(m_shadow_mask_target, SDL_SCALEMODE_NEAREST); // composited 1:1
 		}
 		// composite back onto the opening target: the light layer (sky) or a lamp's merge scratch
@@ -1286,6 +1614,9 @@ namespace hb::client
 			}
 			m_light_merge_w = m_light_target_w;
 			m_light_merge_h = m_light_target_h;
+#ifdef DEF_CLAUDE_TESTING
+			frame_timing::get().note_texture(m_light_target_w, m_light_target_h);
+#endif
 			SDL_SetTextureScaleMode(m_light_merge_target, SDL_SCALEMODE_NEAREST); // composited 1:1
 		}
 		if (!SDL_SetRenderTarget(m_renderer, m_light_merge_target))
@@ -1332,7 +1663,12 @@ namespace hb::client
 			SDL_DestroyTexture(native);
 			throw std::runtime_error(std::format("SDL_UpdateTexture failed: {}", SDL_GetError()));
 		}
+#ifdef DEF_CLAUDE_TESTING
+		frame_timing::get().note_texture(width, height);
+#endif
 		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND);
+		// scale-ok: `smooth` is asked for only by procedural gradients (glows, light maps), a rotated blit whose size is
+		// already exact, and the fallback atlas of an HD sheet; UI art draws through the sharp pre-resample path
 		SDL_SetTextureScaleMode(native, smooth ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
 		return std::make_unique<sdl_texture>(native);
 	}
@@ -1352,6 +1688,7 @@ namespace hb::client
 		SDL_FRect dest_rect{static_cast<float>(dest.x), static_cast<float>(dest.y),
 		                    static_cast<float>(dest.width), static_cast<float>(dest.height)};
 		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
+		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 		SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
 	}
 
@@ -1367,6 +1704,7 @@ namespace hb::client
 		                    static_cast<float>(dest.width), static_cast<float>(dest.height)};
 		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 		// center = nullptr rotates about the destination's center
+		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 		SDL_RenderTextureRotated(m_renderer, native, &source_rect, &dest_rect, angle_degrees, nullptr,
 		                         SDL_FLIP_NONE);
 	}
@@ -1382,6 +1720,7 @@ namespace hb::client
 		SDL_FRect dest_rect{static_cast<float>(dest_x), static_cast<float>(dest_y),
 		                    static_cast<float>(source.width), static_cast<float>(source.height)};
 		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
+		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 		SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
 	}
 
@@ -1397,6 +1736,7 @@ namespace hb::client
 		SDL_FRect dest_rect{static_cast<float>(dest_x), static_cast<float>(dest_y),
 		                    static_cast<float>(source.width), static_cast<float>(source.height)};
 		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
+		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 		SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
 		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
 	}
@@ -1431,6 +1771,7 @@ namespace hb::client
 		SDL_FRect dest_rect{static_cast<float>(dest_x), static_cast<float>(dest_y),
 		                    static_cast<float>(source.width), static_cast<float>(source.height)};
 		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
+		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 		SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
 		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
 	}
@@ -1446,6 +1787,7 @@ namespace hb::client
 		                            static_cast<float>(source.width), static_cast<float>(source.height)};
 		SDL_FRect dest_rect{dest_x, dest_y, dest_width, dest_height};
 		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h, snap); // text/fill smooth; HD chrome snaps
+		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 		SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
 	}
 
@@ -1461,6 +1803,7 @@ namespace hb::client
 		                            static_cast<float>(source.width), static_cast<float>(source.height)};
 		SDL_FRect dest_rect{dest_x, dest_y, dest_width, dest_height};
 		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h, snap); // glowing text smooth; HD chrome snaps
+		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 		SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
 		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
 	}
@@ -1496,6 +1839,7 @@ namespace hb::client
 		                            static_cast<float>(source.width), static_cast<float>(source.height)};
 		SDL_FRect dest_rect{dest_x, dest_y, dest_width, dest_height};
 		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h, false);
+		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 		SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
 		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
 	}
@@ -1504,22 +1848,14 @@ namespace hb::client
 	                                             float dest_x, float dest_y, float dest_width,
 	                                             float dest_height, const color& tint)
 	{
-		// screen: dst + src * (1 - dst), source premultiplied. The alpha half is ADD's (ZERO, ONE), keeping
-		// dstA opaque; ONE_MINUS_DST_COLOR as the alpha factor would read (1 - dstA).
-		if (m_screen_blend == 0)
-		{
-			m_screen_blend = static_cast<std::uint32_t>(SDL_ComposeCustomBlendMode(
-			    SDL_BLENDFACTOR_ONE_MINUS_DST_COLOR, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD,
-			    SDL_BLENDFACTOR_ZERO, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD));
-		}
 		SDL_Texture* native = to_sdl(source_texture).get_native();
-		if (!SDL_SetTextureBlendMode(native, static_cast<SDL_BlendMode>(m_screen_blend)))
+		if (!SDL_SetTextureBlendMode(native, static_cast<SDL_BlendMode>(screen_blend_mode())))
 		{
 			// no custom blends (the software renderer): degrade to additive rather than stamp opaquely
 			if (!m_screen_blend_unsupported)
 			{
 				m_screen_blend_unsupported = true;
-				log::warning("screen blend unsupported by '{}'; light pools fall back to additive",
+				log::warning("screen blend unsupported by '{}'; screen overlays fall back to additive",
 				             get_backend_name());
 			}
 			draw_tinted_scaled_additive(source_texture, source, dest_x, dest_y, dest_width, dest_height,
@@ -1532,7 +1868,104 @@ namespace hb::client
 		                            static_cast<float>(source.width), static_cast<float>(source.height)};
 		SDL_FRect dest_rect{dest_x, dest_y, dest_width, dest_height};
 		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h, false);
+		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 		SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
+		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
+	}
+
+	std::uint32_t sdl_renderer::screen_blend_mode()
+	{
+		// screen: dst + src * (1 - dst), source premultiplied (= lerp(dst, screen(s, dst), a) for straight s, a).
+		// The alpha half is ADD's (ZERO, ONE), keeping dstA opaque; ONE_MINUS_DST_COLOR there would read (1 - dstA).
+		if (m_screen_blend == 0)
+		{
+			m_screen_blend = static_cast<std::uint32_t>(SDL_ComposeCustomBlendMode(
+			    SDL_BLENDFACTOR_ONE_MINUS_DST_COLOR, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD,
+			    SDL_BLENDFACTOR_ZERO, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD));
+		}
+		return m_screen_blend;
+	}
+
+	void sdl_renderer::ui_pixel_transform(float& offset_x, float& offset_y, float& scale_x, float& scale_y) const
+	{
+		offset_x = 0.0f;
+		offset_y = 0.0f;
+		scale_x = 1.0f;
+		scale_y = 1.0f;
+		// a texture target draws logical coordinates 1:1, and so does the output-space overlay
+		if (m_output_space || SDL_GetRenderTarget(m_renderer) != nullptr)
+		{
+			return;
+		}
+		SDL_FRect content{};
+		if (SDL_GetRenderLogicalPresentationRect(m_renderer, &content) && content.w > 0.0f && content.h > 0.0f &&
+		    m_ui_width > 0 && m_logical_height > 0)
+		{
+			offset_x = content.x;
+			offset_y = content.y;
+			scale_x = content.w / static_cast<float>(m_ui_width);
+			scale_y = content.h / static_cast<float>(m_logical_height);
+		}
+	}
+
+	bool sdl_renderer::ui_rect_to_pixels(float x, float y, float width, float height, rect& pixels) const
+	{
+#ifdef DEF_CLAUDE_TESTING
+		if (m_render_scaled)
+		{
+			return false; // the debug overview scales every coordinate; draw the ordinary way under it
+		}
+#endif
+		apply_ui_scale(x, y, width, height, false);
+		float offset_x = 0.0f, offset_y = 0.0f, scale_x = 1.0f, scale_y = 1.0f;
+		ui_pixel_transform(offset_x, offset_y, scale_x, scale_y);
+		// each EDGE snaps (never the size), so two pieces sharing an edge meet on the same pixel
+		const int x0 = static_cast<int>(std::lround(offset_x + x * scale_x));
+		const int y0 = static_cast<int>(std::lround(offset_y + y * scale_y));
+		const int x1 = static_cast<int>(std::lround(offset_x + (x + width) * scale_x));
+		const int y1 = static_cast<int>(std::lround(offset_y + (y + height) * scale_y));
+		pixels = rect{x0, y0, std::max(0, x1 - x0), std::max(0, y1 - y0)};
+		return true;
+	}
+
+	void sdl_renderer::draw_at_pixels(const texture& source_texture, const rect& source, const rect& pixels,
+	                                  const color& tint, pixel_blend blend, double angle_degrees)
+	{
+		SDL_Texture* native = to_sdl(source_texture).get_native();
+		SDL_BlendMode mode = SDL_BLENDMODE_BLEND;
+		if (blend == pixel_blend::additive)
+		{
+			mode = SDL_BLENDMODE_ADD;
+		}
+		else if (blend == pixel_blend::screen)
+		{
+			mode = static_cast<SDL_BlendMode>(screen_blend_mode());
+		}
+		if (!SDL_SetTextureBlendMode(native, mode))
+		{
+			// no custom blends (the software renderer): the screen overlay degrades to additive, as elsewhere
+			SDL_SetTextureBlendMode(native, SDL_BLENDMODE_ADD);
+		}
+		SDL_SetTextureColorMod(native, tint.r, tint.g, tint.b);
+		SDL_SetTextureAlphaMod(native, blend == pixel_blend::screen ? channel_max : tint.a);
+		// target pixels back into the coordinates the presentation maps onto them, so they land exactly there
+		float offset_x = 0.0f, offset_y = 0.0f, scale_x = 1.0f, scale_y = 1.0f;
+		ui_pixel_transform(offset_x, offset_y, scale_x, scale_y);
+		const SDL_FRect source_rect{static_cast<float>(source.x), static_cast<float>(source.y),
+		                            static_cast<float>(source.width), static_cast<float>(source.height)};
+		const SDL_FRect dest_rect{(static_cast<float>(pixels.x) - offset_x) / scale_x,
+		                          (static_cast<float>(pixels.y) - offset_y) / scale_y,
+		                          static_cast<float>(pixels.width) / scale_x,
+		                          static_cast<float>(pixels.height) / scale_y};
+		if (angle_degrees != 0.0)
+		{
+			SDL_RenderTextureRotated(m_renderer, native, &source_rect, &dest_rect, angle_degrees, nullptr,
+			                         SDL_FLIP_NONE);
+		}
+		else
+		{
+			SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
+		}
 		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
 	}
 
@@ -1583,6 +2016,11 @@ namespace hb::client
 			vertices[corner].color = vertex_color;
 			vertices[corner].tex_coord = SDL_FPoint{corner_us[corner], corner_vs[corner]};
 		}
+		const auto [min_x, max_x] = std::ranges::minmax(
+			{vertices[0].position.x, vertices[1].position.x, vertices[2].position.x, vertices[3].position.x});
+		const auto [min_y, max_y] = std::ranges::minmax(
+			{vertices[0].position.y, vertices[1].position.y, vertices[2].position.y, vertices[3].position.y});
+		note_draw_bounds(min_x, min_y, max_x - min_x, max_y - min_y);
 		SDL_RenderGeometry(m_renderer, native, vertices.data(), static_cast<int>(vertices.size()), quad_indices.data(),
 		                   quad_index_count);
 		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
@@ -1874,6 +2312,7 @@ namespace hb::client
 		{
 			log::warning("set render scale failed: {}", SDL_GetError());
 		}
+		m_render_scaled = scale_x != 1.0f || scale_y != 1.0f;
 	}
 #endif // DEF_CLAUDE_TESTING
 

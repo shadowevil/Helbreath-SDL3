@@ -95,6 +95,37 @@ namespace hb::shared::net
 		static constexpr hb::shared::db::column_index internal_name = position_of(names, "internal_name");
 	};
 
+	// hb_world gameobject_use_rules (HB-0326): the gates every click-to-use object type shares. faction and
+	// required_item_id are NULL for "any faction" / "no item".
+	struct gameobject_use_rule_columns
+	{
+		static constexpr auto names = std::to_array<std::string_view>(
+			{"gameobject_id", "use_range", "cooldown_seconds", "min_level", "faction", "required_item_id"});
+		static constexpr hb::shared::db::column_index gameobject_id = position_of(names, "gameobject_id");
+		static constexpr hb::shared::db::column_index use_range = position_of(names, "use_range");
+		static constexpr hb::shared::db::column_index cooldown_seconds = position_of(names, "cooldown_seconds");
+		static constexpr hb::shared::db::column_index min_level = position_of(names, "min_level");
+		static constexpr hb::shared::db::column_index faction = position_of(names, "faction");
+		static constexpr hb::shared::db::column_index required_item_id = position_of(names, "required_item_id");
+	};
+
+	// hb_world gameobject_dialog (HB-0326): the window a click-to-use type opens (gameobject_dialog_kind).
+	struct gameobject_dialog_columns
+	{
+		static constexpr auto names = std::to_array<std::string_view>({"gameobject_id", "dialog_id"});
+		static constexpr hb::shared::db::column_index gameobject_id = position_of(names, "gameobject_id");
+		static constexpr hb::shared::db::column_index dialog_id = position_of(names, "dialog_id");
+	};
+
+	// hb_world gameobject_footprints (HB-0321): one blocked tile of an object type, as an offset from its placement.
+	struct gameobject_footprint_columns
+	{
+		static constexpr auto names = std::to_array<std::string_view>({"gameobject_id", "dx", "dy"});
+		static constexpr hb::shared::db::column_index gameobject_id = position_of(names, "gameobject_id");
+		static constexpr hb::shared::db::column_index dx = position_of(names, "dx");
+		static constexpr hb::shared::db::column_index dy = position_of(names, "dy");
+	};
+
 	struct npc_offering_columns
 	{
 		static constexpr auto names = std::to_array<std::string_view>(

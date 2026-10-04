@@ -1,30 +1,44 @@
-## Creatures keep acting after you walk away, arriving players get a moment of safety, and the world saves creatures in small steps
+## New fonts, sharper interface art, solid buildings you can walk behind, a usable mailbox, and live server settings
 
 **Fixed**
-- A creature you disturbed no longer freezes in place the moment you walk out of its range; it finishes what it was doing and settles about a minute later.
-- When game content such as an item, spell, creature or shop price is adjusted while the server is running, the game and what you are shown now change together instead of disagreeing until the next restart.
-- Creatures no longer make the same sequence of random choices after every server restart.
+- A typing mistake in the server settings file no longer makes the world quietly run on default settings; the server now refuses the file and says where the mistake is, and also points out any misspelt setting names in it.
+- Buying or picking up more of an item than one stack can hold now starts a new stack rather than making one oversized stack.
+- New items no longer land outside the bag window when the bag holds many items.
+- Large buildings no longer pop into view late; they appear as soon as any part of them reaches the screen.
+- Your character is now hidden by the part of a large building that stands in front of them, instead of drawing over its walls.
+- Thin objects such as lamp posts and fence rails can no longer be walked through.
+- The experience numbers under the action bar are no longer cut off by the bottom of the window.
+- The character, bag, spellbook and settings buttons now show a pressed look while held.
+- The close button on a window no longer covers its scroll bar or its first line.
+- A minimap placed at the bottom of the screen no longer hides under the action bar.
+- Esc now cancels every confirmation popup, and a failed world entry shows a clear button back to character select.
+- Opening a window no longer causes a brief stutter, and reopening one costs nothing.
 
 **Added**
-- Summoned creatures now follow you when you travel to another map.
-- When you enter the world or arrive on a new map, nothing can attack or harm you for ten seconds or until you first act, so you are no longer killed while the map is still loading.
-- A creature can be set to chase its target anywhere on its map with no limit (not used by any creature yet).
+- Most server settings can now be changed while the world is running, and take effect a few seconds after the file is saved.
+- The settings file now explains every setting beside it, including whether a change applies at once or needs a restart.
+- Creature damage, health and respawn speed can each be scaled for the whole world with one number.
+- Wounded creatures that are left alone now slowly heal back to full health.
+- More of the world's rules can be tuned, such as creature attack pacing, chat limits, equipment wear, shop prices and how much health a revived character returns with.
+- Server rule changes reach players without relogging, and the character sheet, level-up window and shop follow them.
+- Picking up a stack that only partly fits now takes what fits and leaves the rest on the ground.
+- A new set of fonts across the game, with smooth text and separate faces for combat numbers, small overlay text and the general interface.
+- Buildings, trees and other placed objects now block the tiles they stand on, while the open ground beside and behind them is walkable.
+- A see-through bubble fades the part of a building around your character when you stand behind it, so you can always see where you are and who is near you.
+- Mailboxes can be clicked to open a mailbox window, with their own envelope cursor, and interactive objects light up under the mouse.
+- Your coordinates now show in a small tab under the minimap, which moves above it when the minimap sits at the bottom of the screen.
+- Every popup has a button you can click, the main action stands out in bold, and a slow wait offers Cancel after 5 seconds.
 
 **Changed**
-- Creatures are already moving when they come into view, because they wake from farther away.
-- The world server does far less work each moment when few players are near creatures, and saves creature state in small steps instead of one large burst.
-- Game art and maps load about a tenth faster.
-- The server saves each map's weather in one small step, and only for maps where the weather actually changed.
-- Hostile creatures notice you from at least 4 tiles away, and turn toward you even while they are walking somewhere else.
-- A creature chases only so far from where it first noticed you, then gives up and heads back to its own area, ignoring everyone until it gets there.
-- A creature heading back shrugs off attacks from far away, showing "Evade" above it; attack it from close to its home and it turns and fights.
-- The server finds nearby targets and plans creature routes with far less work, so crowded maps cost less.
-- A creature attacked from far away now comes after its attacker instead of standing there taking hits.
-- A creature picks the closest target it is actually allowed to attack, rather than giving up when the closest one is off limits.
-- A guard whose post is taken waits beside it and steps back onto it once it is free.
-- The minimap scrolls smoothly as you walk instead of jumping a tile at a time.
-- The "Evade", "Immune" and "Resisted" words over a target are drawn in the smaller text.
-- A creature that cannot reach its target because of walls or water gives up after a short while, heads home, and leaves that target alone for a bit; one held back only by other creatures keeps coming.
-- After a server restart, creatures reappear at fresh spots within their own area instead of exactly where they stood.
+- Lowering the stat or level limits below what an existing character already has is refused rather than applied.
+- The bag limit now counts stacks and worn equipment as slots, not the total number of items, and gold never takes a slot.
+- Characters with impossible stats are reset so their points can be spent again, instead of being refused entry.
+- The action bar buttons, combat button, minimap frame, big map, window corners, checkboxes and close buttons use new, sharper artwork that stays crisp at any resolution and scale.
+- The action bar's location panel has a new gold frame and shows only the map name.
+- The big map is now a wide parchment panel.
+- Objects are drawn from further away.
 
-Summary: Creatures behave more naturally around players, arriving players are safe while their map loads, and the server spends much less effort on creatures nobody is near. (2026-10-01)
+**Removed**
+- The decorative damage-numbers option; combat numbers now always use the new combat font.
+
+Summary: The game gets a new font set, sharper interface art and solid world objects you can walk behind with a see-through bubble, plus the first usable object, the mailbox. Server settings are documented, checked and reloadable without a restart, creatures heal when left alone, and the bag limit counts stacks. (2026-10-04)

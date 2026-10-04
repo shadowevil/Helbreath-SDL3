@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <string_view>
 
 namespace hb::client
@@ -39,6 +40,10 @@ namespace hb::client
 	// The nine slice frames of a 9-slice, in tl,t,tr,l,c,r,bl,b,br order.
 	inline constexpr std::size_t nine_slice_count = 9;
 	using nine_slice_frames = std::array<std::size_t, nine_slice_count>;
+
+	// The eight border frames of an 8-slice (a 9-slice with an open centre), in tl,t,tr,l,r,bl,b,br order.
+	inline constexpr std::size_t eight_slice_count = 8;
+	using eight_slice_frames = std::array<std::size_t, eight_slice_count>;
 
 	// How a content box is composed: border, header, label plate and bottom ornament.
 	struct content_box_style
@@ -101,6 +106,25 @@ namespace hb::client
 	void draw_kit_button(renderer& target, sprite& buttons, font& label_font, const rect& area,
 	                     std::string_view label, std::size_t base_frame, bool hovered, bool pressed);
 
+	// A popup's button label faces at one density: the regular face and its bold twin (screen_context hands them out).
+	struct kit_button_faces
+	{
+		font& regular;
+		font& bold;
+	};
+
+	// What a popup button does (ui-kit.md sect. 14, "Every popup has a button").
+	enum class kit_button_role : std::uint8_t
+	{
+		secondary, // Cancel, No, Close, Revert: the regular label
+		primary,   // the action the popup asks the user to take (OK, Yes, Keep, ...): the bold label
+	};
+
+	// a popup's kit button; the role picks the label face, so the bold choice lives here alone
+	void draw_kit_button(renderer& target, sprite& buttons, const kit_button_faces& faces, const rect& area,
+	                     std::string_view label, std::size_t base_frame, bool hovered, bool pressed,
+	                     kit_button_role role);
+
 	// a horizontal 3-slice from pre-baked frames: caps at native size, the middle tiled (never stretched);
 	// dest.height should match the cap height
 	void draw_three_slice_h(renderer& target, sprite& kit, std::size_t left, std::size_t mid,
@@ -108,6 +132,14 @@ namespace hb::client
 
 	// a 9-slice from pre-baked frames: corners at native size, edges tiled along their axis, the centre both ways
 	void draw_nine_slice(renderer& target, sprite& kit, const nine_slice_frames& frames, const rect& dest);
+
+	// the same border with no centre: whatever is under `dest` shows through the middle
+	void draw_eight_slice(renderer& target, sprite& kit, const eight_slice_frames& frames, const rect& dest);
+
+	// draw_eight_slice scaled by `scale` about dest's top-left, for chrome in a scaled space (the action bar). Opens a
+	// UI scale scope, so never call it inside one.
+	void draw_eight_slice_scaled(renderer& target, sprite& kit, const eight_slice_frames& frames, const rect& dest,
+	                             float scale);
 
 	// a filled rectangle with `radius`-px rounded corners (alpha-blended, like fill_rect)
 	void fill_rounded_rect(renderer& target, const rect& area, int radius, const color& fill);
@@ -147,5 +179,25 @@ namespace hb::client
 
 	// the small info glyph flagging a hover hint, top-aligned after `label_end_x`; pass the small icon face
 	void draw_hint_marker(renderer& target, font& icon_font, int label_end_x, int y, const color& ink);
+
+	// The kit checkbox (HB-0295): the whole box is one Material Icons glyph (check_box / check_box_outline_blank),
+	// drawn in one ink per look - no art frame and no primitive square.
+	enum class checkbox_look : std::uint8_t
+	{
+		normal,
+		hover,
+		disabled,
+	};
+	// the drawn box, logical px: the glyph's square spans 3/4 of its em, so the em is size * 4 / 3
+	inline constexpr int checkbox_size = 12;
+	inline constexpr float checkbox_em = 16.0f;
+	inline constexpr int checkbox_glyph_inset = 2; // the em's blank margin around the square (64 of 512 units, 1/8 em)
+
+	inline constexpr float checkbox_screen_scale = 1.0f; // a screen draws its checkbox unscaled
+
+	// the icon face at the checkbox's em; a dialog passes its window scale, a screen takes the default
+	[[nodiscard]] font& checkbox_font(font_cache& fonts, float draw_scale = checkbox_screen_scale);
+	// the box with its top-left at (x, y), checkbox_size square
+	void draw_checkbox(renderer& target, font& box_font, int x, int y, bool checked, checkbox_look look);
 
 } // namespace hb::client

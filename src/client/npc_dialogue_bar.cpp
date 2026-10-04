@@ -36,9 +36,9 @@ namespace hb::client
 		{
 			return;
 		}
-		// LINEAR HD: dense art, UI-sized frames (same load the dialog test screen uses)
-		m_portraits_loaded = m_portraits.load_group(m_context.target, m_context.archives,
-		                                            portraits_group, 0, true, portrait_bake_density);
+		// dense art drawn at UI size: each face resampled sharp to its exact pixels, never filtered LINEAR (HB-0295)
+		m_portraits_loaded = m_portraits.load_sharp_group(m_context.target, m_context.archives, portraits_group, 0,
+		                                                  portrait_bake_density, m_context.resampler, nullptr);
 		if (!m_portraits_loaded)
 		{
 			hb::log::warning("npc dialogue: npc_portraits.pak failed to load - conversations show no face");

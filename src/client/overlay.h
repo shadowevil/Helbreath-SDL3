@@ -1,10 +1,13 @@
 #pragma once
 
 #include "events.h"
-#include "font.h"
 #include "renderer.h"
-#include "sprite.h"
 
+#include "shared/util/claude_testing.h"
+
+#include "agent_widget.h" // gated internally by DEF_CLAUDE_TESTING (agent_widgets below)
+
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -13,16 +16,19 @@
 namespace hb::client
 {
 
+	struct screen_context;
+
 	// Modal activity/response overlay: a dimmed screen and a content-box panel showing either ongoing activity
-	// (animated dots, not dismissable) or a response message (click, Enter or Escape). Consumes all input.
+	// (animated dots; a Cancel appears after the shared waiting delay) or a response message with a bold OK button
+	// (a click anywhere, Enter or Escape also dismiss it). Consumes all input while up.
 	class overlay
 	{
 	public:
-		// content_box_sprite: the ui_widgets::content_box slice sprite the panel is composed from.
-		// title_font is the decorative title face; the body keeps the plain one, so the two differ here.
-		overlay(font& body_font, font& title_font, sprite& content_box_sprite);
+		explicit overlay(screen_context& context);
 
-		void show_busy(std::string_view title, std::string_view text);
+		// `on_cancel` runs when the player gives up the wait (the Cancel shown after the shared delay, or Escape once
+		// it shows); the overlay is already hidden then. Empty = the wait offers no Cancel.
+		void show_busy(std::string_view title, std::string_view text, std::function<void()> on_cancel);
 		void show_message(std::string_view title, std::string_view text,
 		                  std::function<void()> on_dismiss = {});
 		void hide();
@@ -36,6 +42,11 @@ namespace hb::client
 		void update(double step_seconds);
 		void render(renderer& target);
 
+#ifdef DEF_CLAUDE_TESTING
+		// the overlay's live button (overlay.ok / overlay.cancel), put at the FRONT of the screen's widget report
+		void agent_widgets(std::vector<agent_widget>& out) const;
+#endif
+
 	private:
 		enum class state : std::uint8_t
 		{
@@ -44,7 +55,7 @@ namespace hb::client
 			message,
 		};
 
-		// The 4:3 logical view the panel centres in.
+		// The 4:3 logical view the panel centres in (the front-end screens keep the classic centred view).
 		static constexpr int ui_view_width = 640;
 		static constexpr int ui_view_height = 480;
 
@@ -55,7 +66,8 @@ namespace hb::client
 		static constexpr int panel_height = 160;
 		static constexpr int text_side_margin = 28;   // body wrap inset from the panel sides
 		static constexpr int body_top_offset = 28;    // body starts below the top border / header label
-		static constexpr int hint_bottom_offset = 32; // the "click to continue" hint sits up from the bottom
+		static constexpr int content_gap = 5;         // air between the frame's border slice and the button
+		static constexpr int button_body_gap = 4;     // air between the body block and the button row
 		static constexpr int line_gap = 3;
 		static constexpr int label_header_style = 2;  // content_box header 2: the label plate carrying the title
 
@@ -64,16 +76,19 @@ namespace hb::client
 		static constexpr int dot_count = 3;
 		static constexpr char busy_dot = '.';
 
-		void show(state new_state, std::string_view title, std::string_view text,
-		          std::function<void()> on_dismiss);
+		void show(state new_state, std::string_view title, std::string_view text, std::function<void()> action);
+		// the button's action: dismiss a message, or give up a wait; hides before the callback runs
+		void activate();
+		// a message always shows OK; a wait shows Cancel once the shared delay has passed and a Cancel exists
+		[[nodiscard]] bool button_visible() const;
+		[[nodiscard]] rect panel_area() const;
 
-		font& m_body_font;
-		font& m_title_font;
-		sprite& m_content_box;
+		screen_context& m_context;
+		rect m_button_rect{}; // the kit frame's own size, bottom-centred in the panel; measured once
 		state m_state = state::hidden;
 		std::string m_title;
 		std::vector<std::string> m_lines; // the body, wrapped once when shown
-		std::function<void()> m_on_dismiss;
+		std::function<void()> m_action;   // the message's dismiss, or the wait's cancel
 		double m_elapsed = 0.0;
 	};
 

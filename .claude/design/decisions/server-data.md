@@ -18,7 +18,7 @@ responsibilities:
 | database | owner / writer | contents |
 |---|---|---|
 | `player.db` | loginserver (accounts), world server (characters + sub-tables) | durable player data: accounts, characters, and per-character/per-account sub-tables (position now; items/skills/stats later). Child tables carry `<parent>_id ... ON DELETE CASCADE`; ACID transactions make character saves atomic (kills dupe/corruption classes by construction) |
-| `world.db` | edited rarely (admin/dev); servers read at boot | durable developer-authored static definitions: item store, NPC store, the **map registry** + spawn points, and the map-derived **game objects** (`gameobjects` table, seeded from a pipeline-generated migration derived from the analysis sidecars - see `world-objects.md`). Teleport tiles are not yet in `world.db` (the `.maptele.json` layer is unported) |
+| `world.db` | edited rarely (admin/dev); servers read at boot | durable developer-authored static definitions: item store, NPC store, the **map registry** + spawn points, and the map-derived **game objects** (`gameobjects` catalog of object types + `gameobject_spawns` placements + `gameobject_footprints`, HB-0321; seeded from a pipeline-generated migration derived from the analysis sidecars - see `world-objects.md`). Teleport tiles are not yet in `world.db` (the `.maptele.json` layer is unported) |
 | `gamedata.db` | world server | live runtime world state: currently spawned NPCs, ground items, current server time — a cache/override layer over `world.db` definitions, **regenerated from `world.db` when absent** (safe to delete) |
 
 - WAL mode; one writer per table domain; same-host multi-process access is safe.

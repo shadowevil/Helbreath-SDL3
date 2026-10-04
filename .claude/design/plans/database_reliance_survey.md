@@ -23,7 +23,7 @@ client, project (PM). "Tuned" = how often a designer would realistically change 
 
 | layer | content | evidence |
 |---|---|---|
-| `hb_world` (26 tables) | content: items, item_effects, creatures, creature_spawns(+members), maps, map_teleports, map_spawn_points, gameobjects, spells, spell_outcomes(+sets), aspects, status_effects(+damage modifiers), shops, shop_items, spell_shops, spell_shop_spells, npc offerings/greetings/talk nodes/choices, archetype_presets, localization | `src/schema/models/world_model.cpp` (one `table_builder` per table, lines 19-481) |
+| `hb_world` (28 tables) | content: items, item_effects, creatures, creature_spawns(+members), maps, map_teleports, map_spawn_points, gameobjects (catalog), gameobject_spawns, gameobject_footprints, spells, spell_outcomes(+sets), aspects, status_effects(+damage modifiers), shops, shop_items, spell_shops, spell_shop_spells, npc offerings/greetings/talk nodes/choices, archetype_presets, localization | `src/schema/models/world_model.cpp` (one `table_builder` per table, lines 19-481) |
 | `hb_gamedata` (5 tables) | live world state: spawned_creatures, ground_items, sky_state, world_clock_state, buyback_history | `src/schema/models/gamedata_model.cpp` |
 | `hb_player` (5 tables) | accounts, characters, character_position, character_spells, player_items | `src/schema/models/player_model.cpp` |
 | `worldserver.json` + defaults table | process settings AND gameplay tunables, mixed | `src/server/app.cpp:44-148` (defaults), `bin/server/worldserver.json` |
@@ -104,7 +104,7 @@ is PM tooling - not determined whether the game intends one).
 |---|---|---|---|
 | Items | `items`, `item_effects` | `item_service.cpp:29,68,83` | no (boot only); client blob yes (60 s) |
 | Creatures + spawns | `creatures`, `creature_spawns`, `creature_spawn_members` | `creature_service.cpp:23,61,102` | no |
-| Maps | `maps` (active, damage_allowed), `map_teleports`, `map_spawn_points`, `gameobjects`; tiles from `.map` files | `map_service.cpp:51,90,106,240,261` | no |
+| Maps | `maps` (active, damage_allowed), `map_teleports`, `map_spawn_points`, `gameobjects` + `gameobject_spawns`; tiles from `.map` files | `map_service.cpp:51,90,106,240,261` | no |
 | Spells | `spells`, `spell_outcome_sets`, `spell_outcomes`, `aspects` | `spell_service.cpp:383,453,741,882` | no; client blob yes |
 | Status effects | `status_effects`, `status_effect_damage_modifiers` | `spell_service.cpp:268,993` | no; client blob yes |
 | Shops | `shops`, `shop_items`, `spell_shops`, `spell_shop_spells` | `shop_service.cpp:22,35`, `spell_shop_service.cpp:24,33,43` | no |

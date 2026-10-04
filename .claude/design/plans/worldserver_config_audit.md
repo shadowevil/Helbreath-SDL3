@@ -16,6 +16,21 @@ and re-measured here.
 "Not determined" means exactly that; nothing here is guessed. Suggested ranges are my reading of what the code tolerates,
 not tested limits, and say so. Counting rule: a `{stat: weight}` map is one key; a pool block counts its leaf keys.
 
+**BATCH 1 BUILT 2026-10-01 (HB-0262), not committed.** Section 7.1 items 1-18 are in the tree: the key table
+(`src/server/world_config.cpp`, 120 keys in Debug: 76 live, 10 new-only, 19 deferred, 15 restart), the candidate loader,
+the reload, the comments and the two-file layout. What differs from this audit: (1) sections 2-3 are HISTORY - the key
+list now lives in the table and the generated `bin/server/worldserver.json`, so do not maintain these tables; (2) the
+hazards of 2.7 and the gaps of 2.8 are fixed; (3) 2.5 / 2.6 are resolved - the tracked file is the generated template
+and the machine's values moved to the untracked `worldserver.local.json`; (4) section 4.1's "live with care" keys are
+classed `deferred` (19 of them): logged "needs a restart: clients or live state hold a copy" and not applied until the
+client push of 4.5, which is batch 2 and NOT built; (5) the trigger is 4.3's mtime poll (2 s) with a one-poll debounce
+and a content hash; (6) section 5 was built with real `//` comments (5.2), generated from the table (5.3), and the tool
+readers were fixed (`server_config.ps1`, `db_schemas.ps1`, `dev_servers.ps1`, `extract_world_seed.py`,
+`hb_driver/common.py`, `hb_driver/player_db.py`); (7) added beyond 7.1 on the user's word: three global creature
+factors, `sim_report_seconds`, and creature regeneration behind `creatures.regen_enabled` (built for testing, two
+choices unruled). Still open: batch 2 (care keys + client push, shop rates), batch 3, and 7.2. As built:
+`.claude/design/decisions/server-tuning.md`, first section.
+
 ## 1. Summary
 
 1. **97 production keys exist** (14 process, 58 combat, 6 experience, 4 ground_items, 11 sky, 4 chat_log; plus 4 Debug-only
@@ -134,7 +149,7 @@ the flat bonuses, `corpse_linger_seconds`, `hunger_max`, the `stamina` four, eve
 | `ground_items.per_tile_max` | 12 | absent | items >= 1 | `place_ground_item` `:3101` | - (0 refuses every drop) | live |
 | `ground_items.lifetime_ms` | 300000 | absent | ms > 0 | stamped `:3114`, boot clamp `:2922` | - (<= 0 despawns on the next sweep) | care (each item holds its own `despawn_at`) |
 | `ground_items.owner_protect_ms` | 15000 | absent | ms >= 0 | stamped `:3115`, boot clamp `:2923` | - | care (item stamp, and the client gets the absolute time per item) |
-| `ground_items.inventory_item_max` | 50 | **1000** | items >= 1 (bag capacity by quantity) | `:3298,6033,8011,10063,10199` | - | live |
+| `ground_items.inventory_item_max` | 50 | **1000** | slots 1..1800 (bag limit in SLOTS since HB-0282: a stack is one, worn pieces count, gold none) | `bag_intake_of` (`world_runtime.cpp`), asked by pickup, both spell grants, shop buy and buy-back | - | live |
 | `chat_log.enabled` | true | absent | bool | `chat_log.cpp:308,378,441` | type errors reset the whole block to defaults (`:283-301`) | care (turning ON needs the directory opened) |
 | `chat_log.directory` | "logs/chat" | absent | relative path | `chat_log.cpp:315` | empty becomes the default (`:293-296`) | restart |
 | `chat_log.retention_days` | 90 | absent | days; <= 0 keeps forever | sweep `chat_log.cpp:596-621` | - | live |
@@ -172,7 +187,7 @@ invisible), which defeats a balancing file.
 | `combat.dash_flat_bonus` | 0 | 5 | dev value (tracked) |
 | `combat.critical_flat_bonus` | 0 | 10 | dev value (tracked) |
 | `combat.spells.summon_placement_radius_tiles` | 3 | 2 | dev value |
-| `ground_items.inventory_item_max` | 50 | 1000 | dev value (the bag cap counts quantity, `bag_item_load`, while the wire holds at most 256 items, `protocol.h:206`; not determined whether 1000 is reachable or breaks anything) |
+| `ground_items.inventory_item_max` | 50 | 1000 | dev value (the limit counts slots since HB-0282, so 1000 rows are reachable while the wire still holds at most 256 items, `protocol.h:206`; the server logs an error when a snapshot drops rows, until the packet change lands) |
 
 Everything else in the file equals the table (checked key by key). The file is also formatted by PowerShell 5.1
 (`"key":  value`, double space), so someone or something rewrote it through `ConvertTo-Json`; which tool is not determined.

@@ -76,7 +76,28 @@ namespace hb::client
 
 	bool dialog::hit(int x, int y) const
 	{
-		return m_panel.contains(x, y) || m_title_band.contains(x, y) || m_tab_band.contains(x, y);
+		return m_panel.contains(x, y) || m_title_band.contains(x, y) || m_tab_band.contains(x, y) || over_ornament(x, y);
+	}
+
+	bool dialog::over_ornament(int x, int y) const
+	{
+		const rect ornament = ornament_hit_rect();
+		return ornament.width > 0 && ornament.height > 0 && ornament.contains(x, y);
+	}
+
+	rect dialog::frame_extent() const
+	{
+		int top = m_panel.y;
+		int bottom = m_panel.y + m_panel.height;
+		if (m_title_band.height > 0)
+		{
+			top = std::min(top, m_title_band.y);
+		}
+		if (m_tab_band.height > 0)
+		{
+			bottom = std::max(bottom, m_tab_band.y + m_tab_band.height);
+		}
+		return rect{m_panel.x, top, m_panel.width, bottom - top};
 	}
 
 	float dialog::window_scale(const screen_context& ctx) const
@@ -159,7 +180,8 @@ namespace hb::client
 		const int tab_h = has_tabs ? kit.get_frame(ui_widgets::tab_n_left).logical_height() : 0;
 
 		// the content seats just inside the TOP BORDER (top_h, not header_h): the header straddles above the panel
-		const int content_top = m_panel.y + top_h + header_to_content_gap;
+		const int housing = shows_close_button() ? close_housing_clearance : 0;
+		const int content_top = m_panel.y + top_h + header_to_content_gap + housing;
 		const int content_bottom = m_panel.y + m_panel.height - bottom - content_bottom_gap;
 		const int left_x = m_panel.x + side + content_side_pad;
 		const int right_x = m_panel.x + m_panel.width - side - content_right_pad;
@@ -188,8 +210,9 @@ namespace hb::client
 		const int top_h = kit.get_frame(ui_widgets::cb_thick_t).logical_height();
 		const int side = kit.get_frame(ui_widgets::cb_thick_l).logical_width();
 		const int bottom = kit.get_frame(ui_widgets::cb_thick_b).logical_height();
+		const int housing = shows_close_button() ? close_housing_clearance : 0;
 		set_size(content_w + 2 * side + content_side_pad + content_right_pad,
-		         content_h + top_h + header_to_content_gap + bottom + content_bottom_gap);
+		         content_h + top_h + header_to_content_gap + housing + bottom + content_bottom_gap);
 	}
 
 	int dialog::title_content_width(screen_context& ctx) const
@@ -440,7 +463,7 @@ namespace hb::client
 		{
 			// the title band hangs above the panel and counts as the window, as it does for the drag start
 			const bool over_title_band = m_title_band.contains(incoming.x, incoming.y);
-			if (!over_title_band && !m_panel.contains(incoming.x, incoming.y))
+			if (!over_title_band && !m_panel.contains(incoming.x, incoming.y) && !over_ornament(incoming.x, incoming.y))
 			{
 				return false; // outside the panel AND the title band: not ours, fall through to the world
 			}
@@ -452,7 +475,7 @@ namespace hb::client
 			}
 			if (dismissable())
 			{
-				request_close();
+				dismiss();
 			}
 			return true; // consume the right-press inside the panel or the title band either way
 		}
@@ -469,7 +492,7 @@ namespace hb::client
 		if (can_close() && content_box_close_rect(kit, m_panel).contains(incoming.x, incoming.y))
 		{
 			ctx.audio.play_ui_click();
-			request_close();
+			dismiss();
 			return true;
 		}
 		if (m_tabs.handle_event(incoming)) // the tabs hang below the panel
@@ -491,7 +514,8 @@ namespace hb::client
 		{
 			return true;
 		}
-		if (m_title_band.contains(incoming.x, incoming.y) || m_panel.contains(incoming.x, incoming.y))
+		if (m_title_band.contains(incoming.x, incoming.y) || m_panel.contains(incoming.x, incoming.y) ||
+		    over_ornament(incoming.x, incoming.y))
 		{
 			// only whitespace reaches here: the whole window is a drag handle. The grab offset is in RAW space so
 			// the drag tracks the cursor 1:1 (see the mid-drag block in handle_event)
@@ -1088,7 +1112,7 @@ namespace hb::client
 			{
 				continue; // a persistent HUD widget (the minimap) never closes on Escape
 			}
-			window->request_close(); // close the top-most dismissable dialog
+			window->dismiss(); // dismiss the top-most dismissable dialog (most close now)
 			return true;
 		}
 		return modal;
@@ -1142,6 +1166,7 @@ namespace hb::client
 		for (const std::unique_ptr<dialog>& window : m_dialogs)
 		{
 			window->update(step_seconds);
+			window->set_dock_floor(m_drag_floor == no_drag_floor ? dialog_view_height : m_drag_floor);
 			keep_grip_reachable(*window, ctx); // no window may settle with its grip under the action bar
 		}
 		// open any child dialogs a dialog requested this frame (e.g. a confirm-revert modal). Collect first so
@@ -1183,6 +1208,34 @@ namespace hb::client
 		target.pop_scale();
 	}
 
+	bool dialog_manager::windows_cover_bar(const screen_context& ctx) const
+	{
+		if (m_drag_floor == no_drag_floor)
+		{
+			return false; // no action bar on this screen
+		}
+		for (const std::unique_ptr<dialog>& window : m_dialogs)
+		{
+			// a window that ignores the UI scale (the big map) is full-screen by design and stays under the bar
+			if (window->tier() != dialog_tier::normal || !window->scales_with_ui_scale())
+			{
+				continue;
+			}
+			// the space above the bar runs from the view's top to the drag floor
+			const rect drawn = window->local_to_screen(window->window_scale(ctx), window->frame_extent());
+			if (drawn.height > m_drag_floor)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	bool dialog_manager::covers_bar_at_cursor(screen_context& ctx) const
+	{
+		return windows_cover_bar(ctx) && point_over_any_open_window(ctx);
+	}
+
 	void dialog_manager::render_under_hud(renderer& target, screen_context& ctx)
 	{
 		m_ctx = &ctx;
@@ -1190,9 +1243,26 @@ namespace hb::client
 		{
 			target.fill_output(world_block_veil); // dim the world behind a full-screen window; the HUD draws over this
 		}
+		const bool over_bar = windows_cover_bar(ctx);
 		for (const std::unique_ptr<dialog>& window : m_dialogs)
 		{
 			prime(*window, ctx); // place a dialog opened before any pass set m_ctx, before its first draw
+			if (window->tier() == dialog_tier::normal && !over_bar)
+			{
+				render_window_scaled(target, ctx, *window);
+			}
+		}
+	}
+
+	void dialog_manager::render_over_bar(renderer& target, screen_context& ctx)
+	{
+		m_ctx = &ctx;
+		if (!windows_cover_bar(ctx))
+		{
+			return;
+		}
+		for (const std::unique_ptr<dialog>& window : m_dialogs)
+		{
 			if (window->tier() == dialog_tier::normal)
 			{
 				render_window_scaled(target, ctx, *window);
@@ -1331,11 +1401,12 @@ namespace hb::client
 		                                     std::make_format_args(seconds)),
 		                        area.x, area.width, y + countdown_top_gap, ui_colors::gold_label);
 
+		// Keep is the action the popup asks for (bold); Revert backs out
 		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		draw_kit_button(target, buttons, ctx.dialog_font_label, m_keep_rect, lang::get("settings.confirm_keep"),
-		                ui_widgets::kit_btn_l_normal, m_keep_hover, false);
-		draw_kit_button(target, buttons, ctx.dialog_font_label, m_revert_rect, lang::get("settings.confirm_revert"),
-		                ui_widgets::kit_btn_l_normal, m_revert_hover, false);
+		draw_kit_button(target, buttons, ctx.dialog_button_faces(), m_keep_rect, lang::get("settings.confirm_keep"),
+		                ui_widgets::kit_btn_l_normal, m_keep_hover, false, kit_button_role::primary);
+		draw_kit_button(target, buttons, ctx.dialog_button_faces(), m_revert_rect, lang::get("settings.confirm_revert"),
+		                ui_widgets::kit_btn_l_normal, m_revert_hover, false, kit_button_role::secondary);
 	}
 
 	bool confirm_dialog::handle_page_event(const event& incoming, int /*page*/, screen_context& ctx)
@@ -1350,26 +1421,33 @@ namespace hb::client
 		{
 			if (m_keep_rect.contains(incoming.x, incoming.y))
 			{
-				ctx.audio.play_ui_click();
-				if (m_on_keep)
-				{
-					m_on_keep();
-				}
-				request_close();
+				answer(true, ctx);
 				return true;
 			}
 			if (m_revert_rect.contains(incoming.x, incoming.y))
 			{
-				ctx.audio.play_ui_click();
-				if (m_on_revert)
-				{
-					m_on_revert();
-				}
-				request_close();
+				answer(false, ctx);
 				return true;
 			}
 		}
+		if (incoming.type == event_type::key_down && incoming.key == key_code::escape)
+		{
+			answer(false, ctx); // Escape is Revert, the safe way out of a risky change
+			return true;
+		}
 		return false;
+	}
+
+	void confirm_dialog::answer(bool keep, screen_context& ctx)
+	{
+		ctx.audio.play_ui_click();
+		const std::function<void()>& action = keep ? m_on_keep : m_on_revert;
+		if (action)
+		{
+			action();
+		}
+		m_remaining = 0.0; // answered: the countdown must not fire the revert as well
+		request_close();
 	}
 
 #ifdef DEF_CLAUDE_TESTING

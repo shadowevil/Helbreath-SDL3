@@ -76,8 +76,17 @@ namespace hb::client::emoji_text
 	}
 
 	void draw_shadowed_scaled(renderer& target, font& body, font& emoji_face, std::string_view text, float x,
-	                          float y, float scale, const color& ink, const color& shadow)
+	                          float y, float scale, const color& ink, const color& shadow, text_weight weight)
 	{
+		const auto draw_text = [&](std::string_view run, float run_x)
+		{
+			if (weight == text_weight::emboldened)
+			{
+				body.draw_text_scaled_emboldened(target, run, run_x, y, scale, ink, shadow);
+				return;
+			}
+			body.draw_text_scaled_shadowed(target, run, run_x, y, scale, ink, shadow);
+		};
 		float pen = x;
 		std::size_t at = 0;
 		span token;
@@ -86,7 +95,7 @@ namespace hb::client::emoji_text
 			const std::string_view lead = text.substr(at, token.begin - at);
 			if (!lead.empty())
 			{
-				body.draw_text_scaled_shadowed(target, lead, pen, y, scale, ink, shadow);
+				draw_text(lead, pen);
 				pen += static_cast<float>(body.measure_text(lead)) * scale;
 			}
 			// no shadow pass and no tint - an emoji is a painted, multi-layer picture carrying its own
@@ -98,7 +107,7 @@ namespace hb::client::emoji_text
 		const std::string_view tail = text.substr(at);
 		if (!tail.empty())
 		{
-			body.draw_text_scaled_shadowed(target, tail, pen, y, scale, ink, shadow);
+			draw_text(tail, pen);
 		}
 	}
 

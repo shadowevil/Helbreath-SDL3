@@ -1,0 +1,23 @@
+{
+  "id": "HB-0330",
+  "summary": "Game object use rules are boot-only: no content-reload group, so a live edit to gameobject_use_rules/gameobject_dialog is not applied until restart",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "server",
+  "created": "2026-10-04T00:46:50Z",
+  "updated": "2026-10-04T00:46:50Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/server/content_reload.cpp",
+      "src/server/map_service.cpp"
+    ],
+    "tickets": [
+      "HB-0326"
+    ]
+  },
+  "body": "Found while building HB-0326 (server, 2026-10-03).\n\nmap_service reads gameobject_use_rules and gameobject_dialog once at boot (load_gameobject_interactions). No content_reload group covers the gameobject tables (content_reload::tables_of lists items, creatures, spells, dialogue, shops and spell shops only), so editing them in a running world changes nothing on the server until a restart.\n\nThe new cache resource gameobject_interactions (8) is in the world server's owned set, and no content group gates it. If another group's reload rebuilds the cache, resource 8 is re-read from the database and pushed while the server still validates against the boot rules. The client can then show a type as clickable, or use a different range, from what the server enforces. The server's refusal (too_far, or a silent drop for a non-interactive type) still keeps it authoritative. In DEV the visible result is a cursor that lies.\n\nFix direction: add a `gameobjects` content group (gameobjects, gameobject_use_rules, gameobject_dialog) that swaps the catalog's interaction fields in place and gates resource 8. Open dialogs stay valid because they key on the instance id; any whose type stopped being interactive end with reason object_gone at the next step.\n"
+}

@@ -111,6 +111,15 @@ namespace hb::client
 			return m_current != nullptr && m_current->agent_preview_status(internal_name);
 		}
 
+		// Agent bridge: tell the active screen the object pivots moved (see screen::agent_pivots_reloaded).
+		void current_screen_pivots_reloaded()
+		{
+			if (m_current != nullptr)
+			{
+				m_current->agent_pivots_reloaded();
+			}
+		}
+
 		// Agent bridge: the active screen's interactive widgets (see screen::agent_widgets).
 		[[nodiscard]] std::vector<agent_widget> current_screen_widgets()
 		{

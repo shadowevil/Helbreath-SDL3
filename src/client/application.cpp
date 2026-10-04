@@ -3,6 +3,7 @@
 #include "screen.h" // simulation tick constants (shared with screens)
 
 #include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
+#include "frame_timing.h"  // the same
 
 #include "shared/net/tcp_socket.h"
 #include "shared/util/log.h"
@@ -193,6 +194,10 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 			// stamped first, so every event appended this frame carries this frame's number
 			journal.begin_frame();
+			// closes the previous frame's timing record (HB-0349); the perf.frame channel opens and closes its window
+			frame_timing::get().begin_frame(journal.frame(), journal.elapsed_ms(),
+			                                journal.enabled(journal_channel::perf_frame));
+			frame_lap lap;
 #endif
 			events.clear();
 			m_window.poll_events(events);
@@ -231,6 +236,10 @@ namespace hb::client
 				last_output_h = output_h;
 				last_fullscreen = fullscreen_now;
 			}
+#ifdef DEF_CLAUDE_TESTING
+			frame_timing::get().note(frame_mark::input_events, static_cast<std::uint32_t>(events.size()));
+			lap.split(frame_section::events);
+#endif
 
 			const auto current_time = std::chrono::steady_clock::now();
 			accumulator_seconds += std::chrono::duration<double>(current_time - previous_time).count();
@@ -251,10 +260,17 @@ namespace hb::client
 			{
 				accumulator_seconds = 0.0;
 			}
+#ifdef DEF_CLAUDE_TESTING
+			frame_timing::get().note(frame_mark::sim_steps, static_cast<std::uint32_t>(updates_this_frame));
+			lap.split(frame_section::update);
+#endif
 
 			// pump the network once per rendered frame, after the fixed sim step(s), so sends/reads run at the
 			// full frame rate instead of the fixed update cadence
 			m_game.poll_network();
+#ifdef DEF_CLAUDE_TESTING
+			lap.split(frame_section::network);
+#endif
 
 			// skip rendering (and presenting) without a real drawable area, or the game would size its
 			// targets off a 0x0 output
@@ -265,17 +281,22 @@ namespace hb::client
 				++frames_rendered;
 			}
 #ifdef DEF_CLAUDE_TESTING
+			lap.split(frame_section::render);
 			// Pump the bridge unconditionally (after render, before present) so it keeps answering even while
 			// minimized (agent_bridge_playbook.md); only a screenshot taken then reads back a stale frame.
 			if (m_bridge.is_listening())
 			{
 				m_bridge.poll(m_game, m_renderer);
 			}
+			lap.split(frame_section::bridge);
 #endif
 			if (has_drawable_area)
 			{
 				m_renderer.present();
 			}
+#ifdef DEF_CLAUDE_TESTING
+			lap.split(frame_section::present);
+#endif
 
 			// vsync paces the loop when on; otherwise refresh_rate does (0 = uncapped)
 			if (!has_drawable_area)
@@ -293,14 +314,25 @@ namespace hb::client
 				const auto now = std::chrono::steady_clock::now();
 				if (next_frame_deadline < now)
 				{
+#ifdef DEF_CLAUDE_TESTING
+					frame_timing::get().add(frame_section::pacing_lost, now - next_frame_deadline);
+					frame_timing::get().note(frame_mark::pacing_resyncs);
+#endif
 					next_frame_deadline = now;
 				}
 				else
 				{
 					// a plain sleep_until wakes on the 15.6 ms timer quantum, which held menus at ~40 fps
 					hb::shared::util::precise_sleep_until(next_frame_deadline);
+#ifdef DEF_CLAUDE_TESTING
+					frame_timing::get().add(frame_section::pacing_late,
+					                        std::chrono::steady_clock::now() - next_frame_deadline);
+#endif
 				}
 			}
+#ifdef DEF_CLAUDE_TESTING
+			lap.split(frame_section::pacing);
+#endif
 		}
 
 		m_game.close_network();

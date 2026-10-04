@@ -1,166 +1,115 @@
-## Creatures keep acting after you walk away, arriving players get a moment of safety, and the world saves creatures in small steps
+## New fonts, sharper interface art, solid buildings you can walk behind, a usable mailbox, and live server settings
 
 ### SQL
 
-**Fixed**
-- The refused-migration log line no longer prints doubled parentheses around "not on disk".
-- Sky checkpoint repeats send 4 commands with no PREPARE or CLOSE (was 5.3-5.4 on average), equal to hand-prepared statements; a PREPARE remains only the first time a row count is sent (HB-0257).
-
 **Added**
-- A data migration a database has recorded but no file names is refused at boot, by id, before anything runs (HB-0143; Schemata `refuse_missing` with the superseded files as `known_ids`), and the refusal lists every recorded migration with no file and the build that applied it.
-- Facade self-test checks that a multi-row write is kept prepared by its shape and reused on repeat (HB-0245).
+- `hb_world.items.max_stack` carries `CHECK (max_stack = -1 OR max_stack BETWEEN 1 AND 32767)`: -1 is unlimited (gold), the upper bound is the client cache's int16 (HB-0282).
+- `hb_world.gameobjects` is the object-type catalog (unique display_id, category, footprint_reviewed) and placements move to `gameobject_spawns`; baseline 0006 restates all content in the new shape (1,032 types, 50,794 placements) and before_schema 0007 empties the old placements (HB-0321).
+- `hb_world.gameobject_use_rules` and `gameobject_dialog`; world data migration 0009 makes the two mailbox types usable from 3 tiles and places a pair at default (132,38)/(136,38) (HB-0326).
+- `hb_world.gameobject_footprints(gameobject_id, dx, dy)`, filled by world data migrations 0010-0013 (each a whole-table replace generated from the footprint editor's JSON): 0010 the drafts (4,602 tiles), 0011 the anchor rule for thin props (4,688, HB-0337), 0012 the mailboxes block their tile (4,690), 0013 the user's hand review (117 entries reviewed, 111 types changed, 4,853 tiles over 473 types).
+- Every post-baseline data migration states its after-content hash (`-- content sha256:`), and the world data README requires it (HB-0331).
 
 **Changed**
-- Schemata re-vendored at `v0.1.0-rc.15` (`c008a826`), headers and Debug / Release archives; `external/schemata/refresh.md` records the pin, hashes and procedure (HB-0250).
-- Multi-row writes are cut by Schemata's default (4,096 parameters a statement) and kept prepared by shape: the 100-row world save went from 6 wire commands a batch to 3 (Release median 106 ms to 43 ms for 47 batches; raw MySQL 38 ms).
-- Single-row `upsert` is one Execute a call instead of four commands (Release median 262 ms to 92 ms per 1,000; raw 81 ms).
-- The statement cache stays at 256 per connection, with its sizing evidence in `connection.h`.
-- First rc.15 boot re-read each dev schema once and applied nothing; model fingerprints are now world `4eb3e75c35c4f54a`, player `4a99d7bf0ef3a7a4`, gamedata `222c837a67d901fd`.
-- `stage/server/db/world/data/README.md` states that a data migration file is never deleted or renamed, superseded ones included.
-- Statement cache resized for Schemata rc.16: 352 statements (128 kept row counts + 4 varying write shapes x 24 chunk statements + 128 own texts), `max_partial_bulk_statements` 128, as named constants in `connection.h` (HB-0257).
-- Cached-statement idle limit 300 s to 4 h: at 300 s a sky row count's statement was closed before the count recurred (PREPARE on 0.72-0.88 of checkpoints, CLOSE on 0.52-0.62).
-
-**Removed**
-- The facade's own `bulk_rows_per_statement = 500` cut.
+- World model fingerprint is now `18106a970521bced` (was `4eb3e75c35c4f54a`); an existing `hb_world` takes the CHECK as one additive statement on an ordinary boot, with no data migration and no destructive opt-in.
+- `extract_world_seed.py` covers the catalog, use-rule and dialog tables, splits the old placement table and gains `--exclude-rows`.
 
 ### Server (login/world)
 
 **Fixed**
-- A creature no longer freezes mid-action the instant its player leaves range (HB-0248).
-- A crowd of creatures woken by one step no longer all decide on one tick: each first decision is spread over the next decision interval (57 ms Debug hitch measured before the spread).
-- `kill_creature` on an already-dead creature no longer repeats its bookkeeping.
-- The arrival grace log line says whether the grace had expired before the input that cleared it, and by how long.
-- A blow that lands on a player is logged (`damage: player ...`, debug); a creature's hit used to leave no line (HB-0255).
-- `npc::attack_delay_ms` comment said "minimum time between strikes"; it is the longest rest (HB-0258).
-- HB-0253: an `hb_world` content edit reached clients within 60 s while the world server computed with its boot copy until restart; the server now reloads first and pushes after.
-- `creature_service::load` did not clear its multi-spawn member pools, so a second load would have appended to them.
-- A creature struck from beyond its chase distance no longer drops the attacker at the next decision and stands taking every blow (HB-0273).
-- A posted creature whose post is occupied no longer stays leash-pulled forever or re-plans the same blocked path every step delay (HB-0274).
-- A concealed, arriving or non-hostile nearer candidate no longer hides a valid farther one; a concealed creature is refused at acquisition instead of taken and dropped (HB-0267).
-- The creature rng was never seeded, so every boot rolled the same sequence (4706 of 4709 creatures landed on the same tiles on a second restart); `run()` seeds it from `std::random_device`.
-- A guard saved off its post no longer gets a new post from its saved tile, and wander patches no longer drift across restarts (HB-0268).
-- A refused first world-link connect no longer logs `[ERROR] connect failed (winsock error 0)`: the login server's link reports one warning and retries, so the boot and migration verify scripts pass on a loaded machine; a failed connect reports its real reason from `SO_ERROR` (HB-0281).
+- A syntax error in `worldserver.json` no longer makes the world run on all defaults: the file is refused with the file and line named.
+- A wrong-typed config value no longer throws out of the parsers; it is reported by key and the whole config is refused.
+- Unknown config keys now warn in every block, not only `combat`.
+- A shop buy, buy-back or pickup no longer mints one row over the item's `max_stack`; `grant_item` fills under-max stacks first and splits the leftover into rows of at most `max_stack`, and pickup now goes through it (HB-0282).
+- New bag rows wrap the placement fan every 25 rows (`next_bag_slot`) instead of walking off the chest.
+- A bag larger than the inventory snapshot's 256-row bound logs an error naming the character and the rows dropped, instead of clamping silently.
+- A config reload refused for a type or range fault now still logs the same file's unknown-key warnings, ahead of the refusal (`config_reloader::poll`; self-test case added, HB-0285).
+- Bare-hand damage changes reach connected clients; raising points-per-level or max level can no longer lock a character out (HB-0312); a corpse levelled by a curve change is not healed.
 
 **Added**
-- `creature_activity` (`src/server/creature_activity.*`): awake, corpse and summon id lists, a per-map roster and awake-since-last-save set keyed by integer map id, and the save cycle scheduler.
-- Creature map save cycle (HB-0249): 300 s (`save_cycle_seconds`), one map per step, interval derived from the live map count; a map with nothing awake since its last step is skipped unscanned; each map is its own `creature map save (map N)` unit.
-- One save gate (`take_creature_save`) shared by the sleep save, the map step and shutdown, with per-creature and per-map last-synced times in memory.
-- Summons follow their owner across maps (`bring_summons` from `perform_warp`).
-- `world: sim report` line every 60 s (`sim_report_seconds` in `worldserver.json`, 0 turns it off) and a `world: creature save cycle` line per cycle.
-- Debug-only `--npc-activation-radius <tiles>` world-server argument, for measurement.
-- Self-tests `self_test_creature_activity` and `self_test_creature_save_cycle` (27 checks).
-- Arrival grace (HB-0151): a player entering the world or changing map cannot be acquired, chased, struck, afflicted or ticked for `arrival_grace_seconds` (10 s) or until their first input; a same-map warp grants none; server-only, no packet change.
-- `self_test_arrival_grace`: the window bounds, corpse and cleared cases, and which messages end the grace.
-- `parse_combat_config` warns on every unknown `combat` key with its dotted path, via `unknown_combat_keys` (HB-0147).
-- `self_test_combat_config`: `parse_combat_config(default_config()["combat"])` equals the seeded defaults and carries no unknown key (HB-0148).
-- `map_service::load` recomputes each active map's content hash and refuses the boot on a mismatch with its header (HB-0240).
-- `world: sim report` names how many maps hold awake creatures and the busiest map's id and awake count; `map service` logs the number of maps whose content hash verified; each creature sleep save logs the creature ids it wrote, capped at 16 (debug).
-- `world_runtime::creature_swing_rest_seconds` (static, no change in result) and `self_test_creature_swing_rest`: the slime range of 1.4 to 2.1 s, every variance roll, the 0.6 s floor and the slowing-status stretch.
-- `content_reload`: per-catalog fingerprints over the `hb_world` tables each service reads, a reader-side build of fresh catalogs for the groups that moved (items, creatures, spells with statuses, dialogue, shops, spell shops), and a tick-side apply that swaps, refreshes live copies, then swaps and pushes the cache.
-- `load_report` on every catalog service: a reload carrying a new dropped, skipped or clamped row, or a failed read, is refused with one ERROR line and its cache resources withheld; both sides keep the old data until the next check.
-- Live-copy refresh after a swap: creature template fields with rolled pools clamped, re-announce of creatures whose visible fields changed, ground item display id and name, held item maximum durability, worn gear re-broadcast, known-spell pruning, and closing of open shop, spell shop and dialogue windows.
-- Self-tests `self_test_content_refresh` and `self_test_content_reload` (28 checks) and a `content: <trigger> check` log line per sweep.
-- `combat.creature_min_sight_range_tiles` (default 4): the least aggro radius an aggressive creature gets, applied in `apply_creature_template` at spawn, boot resume and content reload (HB-0265).
-- `world: sim report` carries per-part creature AI cost: target search, path search (max, nodes, budget hits, unreachable goals) and occupancy (HB-0265).
-- `tile_index`: per-map 8x8-cell occupancy of players and live creatures, kept current through `world_runtime::sync_tile` at every tile, map or presence change (HB-0266).
-- `path_scratch` and `region_map` in `shared/game/pathfinding`: a `find_path` overload on caller-owned storage, and a map's connected walkable regions built once at boot (HB-0266).
-- Self-tests for the sight floor, targeting on a real `world_runtime`, the chase re-plan rule, path search identity and a creature AI bench; a Debug server checks the tile index against a full scan once per sim report.
-- `creatures.chase_distance` -1 (`creature_template::chase_unlimited`) means no leash: `judge_leash` never reports the target beyond it or the creature strayed, at the chase-drop and at acquisition (HB-0271).
-- A leash-pulled creature evades harm from a striker farther than `chase_distance` from its own spawn tile (`within_spawn_leash`, `strike_evaded`) on melee, casts, fields and status ticks; struck from inside it, it takes the blow and retaliates from a fresh contact point (HB-0272).
-- Wire: `attack_event.hit` 2 = `attack_hit_evaded` (with named 0/1 constants) and `spell_hit_result::evaded` = 3; no packet size change (HB-0272).
-- `npc::post_stand` and a timed retry of a held post, `combat.creature_post_retry_seconds` (default 30), with settle and back-on-post debug lines (HB-0274).
-- Self-tests `self_test_leash_reach`, `self_test_acquisition_filters` and `self_test_posted_creature`; a debug line when a creature turns on its attacker.
-- `world: boot placement` log line, chase give-up counts on the sim report, and self-tests `self_test_chase_give_up` and `self_test_boot_placement`.
-- Chase give-up: a chasing creature the terrain offers no path to its target (`world_runtime::terrain_offers_path`, the last chase search's verdict) gives up after `combat.creature_chase_give_up_seconds` (10) as `gave_up`; the clock resets when a path reappears and pauses while rooted; a creature blocked only by bodies never gives up (HB-0278).
-- The given-up target is not acquired again for `combat.creature_give_up_ignore_seconds` (30); a give-up outside the wander range is a leash pull whose ignore ends on arrival home, one inside it serves the full time; a blow from that target is never ignored (HB-0278).
-- `tcp_socket::connect_failure()`, the `connect_failure_report` policy and `link_outage`: the world link logs one warning per outage, one error after 12 s down, and `world link: up after N s down` (HB-0281).
+- One key table (`world_key_table()` in `src/server/world_config.h/.cpp`, mechanism in `src/shared/util/config.h/.cpp`) holds every key's default, unit, range, reload class and description, and drives validation, the diff log and the generated comments.
+- Hot reload of `worldserver.json`: a 2 s time/size poll with a one-poll debounce and content hash, a tick-boundary swap, and one `config: key: old -> new [class]` line per changed key; a bad file is refused whole and the running config kept.
+- An untracked `worldserver.local.json` / `loginserver.local.json` override layered over the tracked file (`bin/server/*.local.json` in `.gitignore`).
+- `--write-default-config <file>` on both servers writes the commented template.
+- A refused config at boot exits with code 78.
+- Keys `creatures.attack_min_seconds`, `attack_variance_ms`, `wander_stay_chance`, `sleep_grace_seconds`, `activation_view_percent`, `respawn_jitter_ms`, `players.arrival_grace_seconds`, `combat.durability.weapon_wear_per_hit`, `armor_wear_per_hit`, `combat.death.revive_hp_fraction`, `experience.creature_defense_softness`, `experience.level_up_full_heal`, `chat.rate_period_seconds`, `chat.rate_burst` and `sim_report_seconds`, each seeded with the constant it replaces.
+- Global creature factors `creatures.damage_factor` (live), `creatures.health_factor` and `creatures.respawn_rate_factor` (new spawns and new countdowns only), 1.0 being the authored value.
+- Creature HP regeneration from the template's `regen_time` / `regen_percent` / `regen_tick`, behind the live switch `creatures.regen_enabled`; summons and corpses never regenerate; damage or a held target restarts the wait and `regen_percent` is a fraction of max HP (user rulings, HB-0283).
+- Lowering `combat.stat_caps.per_stat`, `.total` or `experience.max_level` below what a character holds is refused per key on reload.
+- `bag_intake_of`, `bag_slots_used`, `row_slots`, `stack_cap` and `self_grant_slots_wanted`: the one slot rule every way into the bag asks, with `bag_tops_up_at` as the single switch for topping up a stack while at or over the limit.
+- Partial pickup: what fits is taken and the ground stack keeps its instance id with a reduced quantity (`ground_row_update`, re-streamed as vanish + appear).
+- `log_bags_over_limit`: lowering the bag limit is accepted and logs each entered character over it.
+- `self_test_bag_slots` (27 checks) and a bag-limit range/reload check in `self_test_world_config`.
+- `world_rules` (0x00F8) is sent after `world_enter_response` and after any reload that changes it; `shop.buyback_markup`, `repair_rate` and `max_buy_quantity` keys with shared per-mille maths (`shared/game/shop.h`) (HB-0311).
+- World-entry stat enforcement: over cap, under 10 or over-spent resets to all 10s with every earned point unspent, saved, with a `stat enforcement:` warning; never refused.
+- The world loads the object catalog at boot and resolves each placement through it (`shared/game/gameobject.h` `gameobject_category`).
+- Object interaction: `object_interact_request` / `object_dialog_open` / `object_dialog_close_request` / `object_dialog_end` (0x00F9-0x00FC), gated by Chebyshev range, min level, faction, carried item and a per-player per-object cooldown; notice codes 24 wrong_faction and 25 item_required; an open object window ends on step-away, warp, death, close request or an NPC conversation; cache resource 8 `gameobject_interactions` (HB-0326).
+- Placed objects block their footprint tiles: `map_service` sets the runtime-only `map_flags::object_blocked` (0x10) per placement before the region map, through shared ref-counted `apply/remove/clear_object_footprint(s)` (`shared/game/object_footprint.h`); boot refuses a footprint over a teleport source or spawn point; cache resource 7 `object_footprints` is served (HB-0321).
+- `gameobject_category_extents` / `gameobject_stream_radius_tiles` with static_asserts and `map_service::objects_streamed_to` (HB-0340).
+- Self-tests for the object wire format, use-rule gates, footprints (apply/overlap/remove, blob round trip, boot refusal) and served resources 7 and 8.
 
 **Changed**
-- Activation radius is `aoi_radius_tiles` x 150% = 30 tiles (was `aoi_radius_tiles + 4`).
-- A creature wakes on a player step, arrival or in-place resurrection inside the radius, or on being struck, afflicted or hunted; it sleeps only when settled and 60 s (`sleep_grace_seconds`) have passed with no player in range, with one save.
-- `tick_npcs`, `advance_entities`, the status sweep and reaping walk the awake, corpse and summon lists, not `m_npcs`; respawn uses a per-spawn head count kept at spawn and death.
-- Idle sim tick, mean: Debug 5.32 ms to 0.05 ms, Release 0.65 ms to 0.006 ms; one player on the 660-creature map: Release 0.77 ms to 0.14 ms with 91 awake.
-- `find_npc` is a hash lookup; reaping removes by swap-and-pop; tile occupancy, `npc_at`, `nearest_hostile_npc`, spell tile occupants and player-to-creature streaming walk one map's roster.
-- Creatures and sessions carry `map_id`; the tick resolves map data by id (`npc::map_name` remains for the name-keyed callers).
-- The periodic 240 s world save is players only; `--resave-creatures` forces whole-map units per step and at shutdown (worst tick 95.9 ms to 10.1 ms, largest unit 4,709 to 660 rows).
-- Wire member `world_enter_response::str_damage_bonus_bp` renamed `str_damage_bonus_per_mille`; byte layout unchanged, matched by the client in the same change set (HB-0117).
-- 39 log and self-test strings name `hb_world` or `legacy world NNNN` instead of `world.db` (HB-0235).
-- `shared/game` frame timing uses `units::milliseconds_per_second` (HB-0239).
-- The combat config structs and `pvp_rules` gained defaulted `operator==`.
-- A lone creature overwrite is a one-row upsert, the same statement a run uses, so a missing row is put back whether the save was alone or not; measured equal to the UPDATE it replaces (Release median about 0.2 ms a statement either way).
-- An overwrite with no shape is refused as invalid.
-- Sim report line reads "awake now (peak N since the last report)"; the peak is tracked per tick and reset at each report.
-- Standards sweep (HB-0243): the 39 file-scope constants in server and shared `.cpp` files moved to their users - 25 into the one function that uses each, 1 into its class, 9 into the owning header; no value or type changed (391 `constexpr` declarations compared before and after).
-- Ten types moved out of shared `.cpp` files into their headers; the pathfinding and map-file ones gained `path_` and `map_` prefixes.
-- `protocol.cpp`'s two anonymous namespaces are one, every remaining shared anonymous namespace carries a one-line reason, and the logger's five file-local helpers are private static members of `hb::log`.
-- `long` / `std::lround` replaced by `std::int64_t` / `std::llround` in the `world_enter_response` clamps; six comments cut to two lines.
-- The cache sweep's reader job builds client blobs first and server catalogs after; the idle check runs 20 more statements a minute on the reader (Release about +3 to +6 ms, Debug about +17 ms) and costs the tick nothing more.
-- The cache sweep and reload members moved from `world_runtime.cpp` to `world_runtime_content.cpp` (MSVC C1128 section limit in Debug).
-- Sky checkpoint is the clock update plus one multi-row upsert of only the maps whose sky changed, in one transaction: 82 wire commands per checkpoint became 5 and Debug executed time 19.2 ms became 1.8 ms (HB-0259).
-- `write_unit::on_refused` lets a unit react to a refused write; a refused sky checkpoint re-reads `hb_world.maps` and drops missing maps with a warning instead of failing every checkpoint (HB-0259).
-- A dropped chase wanders from where the creature stands; only a creature with wander off walks back to its spawn tile, as an ordinary wander that still acquires (HB-0265).
-- Chase-drop and acquisition share one leash test (`judge_leash`), so a target past the leash is never re-acquired (HB-0265).
-- `tile_occupied`, `nearest_player`, `nearest_hostile_npc` and the activation check read the tile index instead of scanning every session and creature; Debug bench on middleland: target search 1759-1889 ms to 93-115 ms, occupancy 1157-1239 ms to 9-12 ms (HB-0266).
-- A chase plans a path only when its target's tile changed, its path ran out somewhere new, or a step was blocked; a wander goal in another region is skipped and a chase toward an unreachable target searches 2000 nodes instead of 20000 (icebound Debug bench path search 3590-3871 ms to 241-307 ms) (HB-0266).
-- `creature_service::load` treats `chase_distance` below -1 as a data fault: clamps to the default 12 and reports it, so a live reload carrying it is refused (HB-0271).
-- The creature chase leash is measured from the point of contact (`npc::chase_contact`, its tile when it took the target) instead of the spawn tile; `world_runtime::take_target` is the single path that sets a creature's target (HB-0272).
-- A chase dropped by the leash outside the wander range sets `npc::leash_pulled`: no acquisition until back within `wander_radius` of the spawn tile, or on it when wander is off (HB-0272).
-- Every chase drop logs one debug line with its reason, tile, anchor and leash, replacing the concealment-only line.
-- `judge_leash` measures only the creature's own distance from its point of contact (`leash_measure::creature`), so a chase ends at `chase_distance` + 1 tiles, logged `strayed`; a pet leashed to its summoner keeps the target half (HB-0273).
-- Acquisition takes the nearest candidate that passes every filter (`player_is_prey` / `creature_is_prey` inside `tile_index::nearest`), players and creatures together, a player winning a tie; about 5% on the target search in the Debug bench (HB-0267).
-- A posted creature's walk home is `return_to_post`; beside a held post counts as returned in `leash_return_done` (HB-0274).
-- Boot resume rolls each saved creature onto a fresh tile of its spawner's area with `pick_spawn_tile`, and that tile is its spawn point; guid, stats and saved pools are kept, nothing is written at boot and the 300 s save cycle rewrites the stale rows (boot 102 to 117 ms in Debug, rolls 14-17 ms) (HB-0268).
+- `bin/server/worldserver.json` and `loginserver.json` are generated, `//`-commented, all-defaults files; the dev values moved to `worldserver.local.json`.
+- `world_runtime` takes one `world_config`; the tuning constants it replaced are gone from the header.
+- The login server validates its config against a key table (all restart class) and refuses a file with no `password_pepper`.
+- The 19 client-mirrored keys are logged as needing a restart on reload and are not applied until the client push message exists.
+- `ground_items.inventory_item_max` counts slots, not quantity: a stack is one slot up to `max_stack`, worn pieces count, gold takes none; range 1..1800, still live.
+- The self-grant spell gate, the impact grant, shop buy and buy-back refuse whole when the grant does not fit in slots.
+- The 19 client-mirrored keys reload live (pools, hunger, level table, sky re-derived after the swap, then pushed); a shop-rate change closes open shops; `world_enter_response` drops 11 rule fields; entry clamps hunger and settles levels under the current curve; stat total max is derived as min(80 + ppl x (max_level - 1), 7 x per-stat cap).
+- `object_appeared` carries the catalog `gameobject_id` (16 bytes).
+- `map_data::is_blocked` includes object footprints (step validation, NPC A*, region maps, spawns, landings), and `load_map` refuses a `.map` carrying the runtime-only bit.
+- Map objects stream per category (view half-extent 13 + category art extent + 3: building 37, prop 29, tree 28, decal 16 tiles; was a flat 30, then 35 under HB-0339); an interactive object streams at least to its use range; streaming volume measured down 30-70% on dense maps (HB-0340).
 
 **Removed**
-- The per-tick `nearest_player` dormancy scan over every creature.
-- The 240 s whole-world creature scan in the periodic save.
-- `tile_registry` and `object_registry` classes, their four files and project entries (HB-0110).
-- `faction_count`, `holiday_count` and `game::ms_per_second`, none of which had a reader (HB-0150, HB-0239).
-- `spell_service` no longer checks for columns the model declares: the "has no 'X' column" boot warnings, their fallback reads, `named_columns::has` and `persists_through_death_world_schema` (HB-0252).
-- `mysql_persistence_backend::execute_overwrite`.
-- The anonymous namespaces in `entity.cpp`, `connection.cpp` and `map_repository.cpp`.
-- `npc::ai_state::returning` and `summon_chase_leashed` (HB-0265).
-- `nearest_player` / `nearest_hostile_npc` and their unfiltered scan twins, replaced by the filtered prey lookups (HB-0267).
+- `default_config()` in both servers, and `unknown_combat_keys` with its `combat`-only warning (the key table supersedes them).
+- `bag_item_load` (the quantity sum).
+- `combat.stat_caps.total`, `reload_class::deferred` and `spell_beat_step_fallback_ms` (HB-0314).
 
 ### Client
 
+**Fixed**
+- Map objects cull by their art rect against the world view (+32 px margin) instead of the anchor's radial distance, so large buildings no longer pop in late (HB-0340).
+- A character behind a large building's front wall is hidden by it, through a per-tile-column walk-behind depth test (HB-0341).
+- The exp-bar label stays inside the window (HB-0304); action cells show their pressed frame while held (HB-0305); closable dialogs start their content below the close housing (HB-0306); a bottom-docked minimap rests on the action bar's real top.
+- Esc cancels drop-confirm, quantity, shop-confirm, settings Keep/Revert and resurrection-offer modals; a failed world entry shows a bold Character Select button naming the reason; a password change waits for the server's confirmation; the Keep/Revert countdown cannot fire after an answer (HB-0316).
+- Sharp-resampled UI sizes stay cached until their sprite exceeds its 32 MiB budget instead of dropping after 300 idle frames, and the resampler splits its passes across an owned `std::jthread` pool (identical output): first-open dialog frames 37-43 ms -> 23-27 ms in Debug, and the user reports Release smooth (HB-0349).
+- The object-shadow contact-hardening blur reads a summed-area table (bit-identical), and `hb_probe` reads the occluder back only when a stamp was drawn that frame (HB-0346).
+
 **Added**
-- An evaded blow floats a localized "Evade" word (`spell.hit.evaded` in `general.hba: data/lang.json`) over the struck entity for melee and spells, shown to every observer, at most one live per target (`mark_evaded`, `spawn_evade_word`) (HB-0272).
-- Agent journal: `visual.damage` gains `evade_word` (`target`, `source`, `shown`) and `attack_event` gains an `evaded` field.
-- `hb_probe` reports `minimap_view` (`origin_tile`, `origin_px`, `player_tile`, `level`) from the corner minimap's last draw, under `DEF_CLAUDE_TESTING` (HB-0276).
+- Font overhaul (HB-0275): faces `fancy` (Black Chancery), `combat` (Niramit Bold, three combat tiers), `overlay_small` (Gulim Latin subset), `digits` (Open Sans Bold) and `general` / `general_bold` (Wine Tahoma), all smooth-rendered and pinned per density; emboldened shadowed draws; the fonts are vendored under `external/fonts/` with their licence texts.
+- `sharp_resampler` (Lanczos-3 reduce, nearest whole-number enlarge, Catmull-Rom otherwise) resizes UI art once to its exact on-screen pixels and draws it 1:1 unfiltered; `data/ui_frame_sizes.json` holds per-frame size overrides (HB-0295).
+- UI kit: `draw_eight_slice`, `draw_checkbox` (Material Icons glyph, one ink per state), `toggle::set_enabled`, `draw_kit_button` primary/secondary roles with bold primary labels, an overlay OK button and a 5 s Cancel on every waiting popup (HB-0295, HB-0316).
+- HD stance button with hover and Alt-critical overlays (HB-0288); minimap coordinates tab (HB-0289, HB-0292); 8-slice gold info-panel trim (HB-0290).
+- `world_rules` (0x00F8) handled in any phase; shop rates pushed into the shop dialog; the level-up window bounded by the pushed caps (HB-0311).
+- Mailbox interaction: click or walk-to-use within use_range, `mailbox_dialog` with a bold Close, an object hover cursor derived from (action, action_kind) with the new envelope cursor frame 12, and interactive objects drawn 25% brighter under the mouse (HB-0326).
+- Object footprints from cache resource 7 are set on `object_appeared` and cleared on vanish or map change, so click-to-move routes around objects (HB-0321).
+- Walk-behind: an occluder stamp written only by large objects (137 types) through a column shader, per-type column rows derived from the footprint cache, and a character test shader; shadow casters stay listed while their shadow can reach the view (HB-0341, HB-0340).
+- See-through bubble: occluder art fades per pixel in an ellipse around the local player's drawn layers (whole to 32 px, smoothstep feather 48 px, fixed strength 0.6, eased 0.15 s) through a `bubble_fade` shader, triggered by CPU alpha sampling over the body mask; hidden characters inside it draw faintly (HB-0342).
+- DEF_CLAUDE_TESTING: the `frame_timing` recorder (19 sections, 13 first-use counters), probe blocks `frame_times`, `walk_behind`, `bubble` and `tile_blocking`, and journal channels `perf.frame` and `render.bubble` plus walk-behind and footprint records.
 
 **Changed**
-- Ten client files include `shared/game/tile_geometry.h` instead of `tile_registry.h` / `object_registry.h`, with the standard headers those had supplied by accident now included directly (HB-0109).
-- The client's `str_damage_bonus_bp` members are `str_damage_bonus_per_mille` and `basis_points_per_unit` is `per_mille_per_unit`, matching the renamed wire member (HB-0117).
-- Re-vendored `hba.lib`, `zstd.lib` and the hba headers from hba-lib `d323be6` (was `cdf88b4`); `archive.h` layout changed, `profile.h` is new, no client source change was needed (HB-0242).
-- A mounted archive holds its files open for the life of the client (11 handles for the seven archives) and reads them as a snapshot with positional, thread-safe reads.
-- Archive materialize is 9-13% faster in Debug and Release (tiles group 218.7 to 198.7 ms Release, minimaps 1842.7 to 1617.1 ms); mount time, boot time and memory are unchanged within noise.
-- `external/hba/refresh.md` records the commit, sha256 of all ten vendored files, flags, behaviour changes and the before/after measurements.
-- Standards sweep (HB-0243): 148 file-scope `constexpr` moved out of client `.cpp` files - 137 into their one function, 15 into their class, 17 to the owning header (`content_box.h`, `ui_controls.h`, `status_overlays.h`, `sound_settings.h`, `emoji_store.h`); values and types unchanged (423 declarations compared, the only differences being 9 removed duplicates).
-- `checkbox_label_gap` is one constant in `ui_controls.h` instead of six per-class copies, and the settings hint tooltip takes its fill, border, corner radius and cursor offset from `tooltip_style` instead of four duplicate constants.
-- `dropdown::draw_field_box` / `draw_caret` and `status_overlays::spelling_of` / `log_record` are private statics instead of anonymous-namespace helpers; `ui_controls.cpp` and `ui_icons.cpp` no longer have an anonymous namespace, and every remaining client one carries a reason.
-- `emoji_table` and `catalog_store` are declared in their headers; `emoji_store` uses `lang::string_hash` instead of its own copy.
-- `spell_player::spawn_shot` marks `shot_index` `[[maybe_unused]]` (read only by the testing journal), clearing Release warning C4100 (HB-0175).
-- Melee impact and pain sounds and the flinch play only for `attack_hit_landed`, so an evaded swing sounds like a miss.
-- Minimap and big map take the player's fractional glide position (`entity_render_center` at the camera's interpolated instant, fed from `render()`) instead of the integer tile; `minimap::draw` keeps a fractional view origin and blits the covering source span at a float destination clipped to the widget (HB-0276).
-- `damage_number_style` gives every spell-word label (Evade, Immune, Resisted) the small readout style, regular face at `damage_number_low_scale`; colour unchanged (HB-0277).
+- general.hba UI sheets repacked with the user's re-authored art (2 px extrusion); the action cells were re-imported as the art was revised (HB-0310); front-end backdrops are resampled sharp instead of LINEAR; the big map is a wide parchment panel.
+- Every checkbox draws through `draw_checkbox`, and the kit checkbox glyph is a third smaller.
+- Ground items and labels cull by tile against the view plus a 4-tile margin; the object draw distance first grew by 5 tiles (HB-0339), then moved to art-rect culling.
+- The stamp targets share one begin/end path and the custom shaders one create/state/bind path.
 
 **Removed**
-- `shop_dialog::preview_confirm`, `preview_repair_item`, `set_force_sell_cue` and `m_force_sell_cue`: testing hooks with no caller (HB-0112).
+- The decorative damage-numbers setting, `hud_status_area`, the `world.location` lang key, ui_kit checkbox frames 73-74, the big map feather overlay, the `smooth_backdrops` LINEAR path and the client object render radius.
 
 ### Project
 
 **Added**
-- `.claude/design/plans/database_reliance_survey.md`: what game data and tunables still live outside the database, with a move / stay recommendation per item (HB-0247).
-- `.claude/design/plans/worldserver_config_audit.md`: the 97 existing config keys, 27 hardcoded balance values, their hot-reload class, the loader's hazards and a comment convention (HB-0262).
+- `src/tools/scripts/server_config.ps1`, the comment-tolerant, override-aware config reader for the PowerShell tools, with a `-SelfTest`.
+- `src/tools/footprint_editor/` (object footprint authoring) and `src/tools/scripts/gen_object_footprints_migration.py` (byte-reproducible footprint migrations with a base-hash check and `--note`) (HB-0321).
+- `src/tools/map_footprint_strip/` clears the maps' own blocked bit under object art on tiles blocked at every placement, skipping water, decals, edges and region joins; 39 of 79 stage maps stripped (HB-0321).
+- Hooks A1 (sharp scaling) and P1 (popup buttons), log-only.
 
 **Changed**
-- Coding standards: a constant used by one function lives inside that function (`formatting-and-naming.md`, user ruling 2026-09-30).
-- `creature-spawning.md`, `movement-and-pathfinding.md` and `network-dual-connection.md` describe the awake list, the sleep rule and the 300 s map save cycle.
-- `db_migrate_verify.ps1` step 7 also proves a deleted applied data migration is refused by name with the schema untouched (HB-0143).
-- Ticket closures and findings from the overnight waves; HB-0171 closed (root `worldserver.json` already retired).
-- `.claude/agents/test.md` lists the three test-kit facts that are by design (30 HP start, no summon spell, buy-back rows kept); `server-data.md` opens with the current MySQL state and marks its SQLite text as history (HB-0254).
-- `deploy_assets.ps1` says a changed `.hba` cannot be replaced while a running client has it mounted, instead of a bare robocopy failure; `environment.md`, `assets.md` and `external/readme.md` describe the held-open archives and the 34-line LNK4099 noise (HB-0242).
-- Schemata vendored at `v0.1.0-rc.16` (`eb0a1b8`); headers `driver/driver.h` and `query/bulk.h` changed, model fingerprints and existing schemas unchanged; `external/schemata/refresh.md` carries the pin, commands, hashes and the statement-cache sizing rules.
+- `dev_servers.ps1` logs `CONFIG REFUSED` on exit code 78 and exits without restarting the pair.
+- `db_schemas.ps1`, `dev_servers.ps1`, `extract_world_seed.py` and `hb_driver` (`common.py` `read_server_config`, `player_db.py`) read the layered, commented config.
+- `server-tuning.md`, `environment.md` sect. 3 and `worldserver_config_audit.md` describe the two-file layout, the reload classes and exit 78.
+- `decisions/item-systems.md`, `worldserver_config_audit.md` and two dev fixture comments describe the slot rule; `plans/inventory_limit.md` is the HB-0282 plan.
+- `world_boot_verify` step 5 checks the newest data migration's content hash from the baseline onward (HB-0331).
+- The upstream Niramit OFL text replaces the composed one, and the third-party notices are regenerated (HB-0287).
+- `renderer-contract.md` (walk-behind, bubble), `camera-zoom.md`, `plans/object_footprints.md`, `plans/font_overhaul.md` and the UI-kit standard describe the new systems.
 
-Summary: Creature simulation moved to an awake list with a settle-and-grace sleep rule, creature saves to a 300 s per-map cycle, arriving players get a 10 s server-side grace, world content now reloads on the server before it is pushed to clients, Schemata rc.16 and hba-lib d323be6 were vendored, and the coding-standards stragglers were swept. (2026-10-01)
+Summary: the font overhaul and the HB-0295 UI remaster (sharp resampler, re-authored art, popup buttons), the world config as a validated hot-reloaded key table with pushed client rules, the object catalog with footprints, interactions (mailbox) and per-category streaming, walk-behind and see-through shaders in the client, and frame-time fixes; SQL world data migrations 0006-0013. (2026-10-04)

@@ -1,6 +1,7 @@
 #include "loading_screen.h"
 
 #include "asset_ids.h"
+#include "font_cache.h"
 #include "lang.h"
 #include "main_menu_screen.h"
 #include "screen_manager.h"
@@ -88,14 +89,16 @@ namespace hb::client
 		const std::size_t shown = total == 0 ? 0 : std::min(m_stage, total - 1);
 		const std::string_view label_id = total == 0 ? fallback_label : m_context.loading_stages[shown].label_id;
 		const std::string status = std::format("{} {}", lang::get("loading.title"), lang::get(label_id));
-		const int text_x = (target.ui_width() - m_context.font_regular.measure_text(status)) / 2;
-		const int text_y = bar_y - text_gap - m_context.font_regular.get_line_height();
-		m_context.font_regular.draw_text_shadowed(target, status, text_x, text_y, loading_text_color,
+		const int text_x = (target.ui_width() - m_context.font_general.measure_text(status)) / 2;
+		const int text_y = bar_y - text_gap - m_context.font_general.get_line_height();
+		m_context.font_general.draw_text_shadowed(target, status, text_x, text_y, loading_text_color,
 		                                          loading_text_shadow);
 
 		// the exact build, so a non-production build says so on sight (version_display.md); formatted once
 		static const std::string version_line = std::format("client {}", hb::shared::version_string(hb::shared::component::client));
-		m_context.font_regular.draw_text(target, version_line, version_x, version_y, version_color);
+		// the 1999 client drew its version in the gauge digits: the same face here, at the body text's size
+		font& version_font = m_context.fonts.at(font_face::digits, m_context.font_regular.get_pixel_height());
+		version_font.draw_text(target, version_line, version_x, version_y, version_color);
 	}
 
 } // namespace hb::client

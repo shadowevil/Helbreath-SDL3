@@ -198,6 +198,11 @@ Format, per-environment rules, the generator and the `schema_migrations` history
   task needs one, ask the user rather than falling back to code scaling. **Exception** (user, 2026-09-07):
   art whose draw size scales with a bar, a panel or the window resolution keeps a high-resolution source
   (e.g. 75% of the original) and is scaled in-game - `coding_standards/ui-kit.md` sect. 14.
+- **Any art scaling is nearest neighbour or a high-sharpness resample, never plain linear** (user rule,
+  2026-10-03: "no art scaling without using nearest neighbor or a high sharpness upscale/reduction to
+  ensure quality"). Applies to offline bakes and in-client draws alike (e.g. Lanczos for reductions);
+  the UI targets 1440p at 150% scale. Hook A1 (log-only) flags new LINEAR selection in `src/client` and soft or
+  unnamed Python resize filters; mark a deliberate exception `// scale-ok: <why>`.
 - **Slicing art is baked too - never slice client-side** (binding user rule). If a sheet needs
   splitting into parts, that happens in the asset, not at draw time.
 - **A derived bake MUST report its cost** (binding user rule, 2026-07-28) - anything generated from

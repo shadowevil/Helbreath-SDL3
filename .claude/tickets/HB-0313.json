@@ -1,0 +1,25 @@
+{
+  "id": "HB-0313",
+  "summary": "Config key ranges exceed their wire widths; stat_cap is cast to u16 and wraps",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "server",
+    "bug"
+  ],
+  "author": "server",
+  "created": "2026-10-03T22:00:14Z",
+  "updated": "2026-10-04T23:33:44Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/server/world_runtime.cpp:961"
+    ],
+    "tickets": [
+      "HB-0311"
+    ]
+  },
+  "body": "Found by the server agent while designing HB-0311, 2026-10-03. Code reading.\n\nSeveral worldserver.json key ranges (`src/server/world_config.cpp:38-64`) exceed the wire width the value travels in, and the encoders cast rather than clamp:\n\n| key | key range | wire | encoder |\n|---|---|---|---|\n| `combat.stat_caps.per_stat` | up to `stat_cap_high` 100,000 | `world_enter_response.stat_cap` u16 | `static_cast<std::uint16_t>` (`world_runtime.cpp:961`) - WRAPS, not clamps |\n| `combat.stat_caps.per_stat` / `total` | up to 100,000 | every stat is u16 in `world_enter_response.stats` / `stats_updated` | a stat above 65,535 cannot be shown at all |\n| `combat.hand.base_damage.min/max` | up to `amount_high` 1,000,000 | u16 | clamped (`:975-976`) |\n| `combat.defense.k` | up to 1,000,000 | u16 | clamped (`:979`) |\n| `combat.str_damage_bonus_max` | 0..100 (x1000 = 100,000 per mille) | u16 | clamped to 65,535 (`:977-978`) |\n\n**Proposed:** HB-0311's new `world_rules` message carries these as i32 (no clamp needed), and the stat cap keys' upper bound drops to 65,535 (what a stat can be on the wire), so the range validation refuses what the wire cannot carry.\n\n## Built 2026-10-03 (server agent, HB-0311): in review\n\n`world_rules` carries every rule as i32 (no u16 cast or clamp left: the 11 u16/i32 rule fields of `world_enter_response` are gone). `combat.stat_caps.per_stat` now ranges up to 65535 (`stat_cap_per_high`, world_config.cpp), what a stat can be on the wire; 65536 is refused (self-test \"a per-stat cap ranges up to 65535\"). `combat.stat_caps.total` is retired (HB-0312). Hand damage and defense.k keep their wide key ranges; they travel as i32 now. world_self_test_verify -NoBuild PASS (Debug).\n\nUser 2026-10-04: \"Can you go ahead and commit and push into dev. I think we can call this done and dusted\"; fonts approved for commit. Closed with the dev-08-fonts-and-config commit.\n"
+}

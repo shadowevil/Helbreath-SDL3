@@ -65,7 +65,7 @@ namespace hb::client
 			// authoritative world-enter / stats-updated data
 			std::array<int, attribute_count> attributes{};
 			int unspent_points = 0;
-			// combat-scaling server config streamed at world-enter (these defaults hold until it lands): the STR
+			// combat-scaling server config streamed by world_rules (these defaults hold until it lands): the STR
 			// ramp bounds, the bare-hand range and the STR bonus at max STR in basis points (1000 = +100%)
 			int stat_base = 10;
 			int stat_cap = 200;
@@ -76,7 +76,7 @@ namespace hb::client
 			// reduction = min(cap, defense / (defense + k))
 			int attack_swing_ms = 600;
 			int defense_k = 60;
-			int defense_cap_pct = 80;
+			int defense_cap_per_mille = 800; // the most defense removes, 800 = 80%
 			// flat defence from active statuses (status_effect_cache_row::defense_bonus, spells.md 4.39/4.41), in
 			// the items.defense unit: folded into Defense and shown separately. 0 = nothing active.
 			int status_defense_bonus = 0;

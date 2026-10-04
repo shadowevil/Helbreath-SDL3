@@ -1,0 +1,22 @@
+{
+  "id": "HB-0292",
+  "summary": "Minimap coordinates tab: hidden when the minimap docks at the bottom, and clicks on it fall through to the world",
+  "status": "in_progress",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "dev-08-fonts-and-config",
+  "tags": [],
+  "author": "client",
+  "created": "2026-10-03T15:07:25Z",
+  "updated": "2026-10-03T16:58:15Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/minimap_dialog.cpp"
+    ],
+    "tickets": [
+      "HB-0289"
+    ]
+  },
+  "body": "Found while building HB-0289 (2026-10-03). The coordinates tab hangs below the minimap frame, outside the dialog's 168x168 panel, so:\n\n1. When the minimap is snapped to a BOTTOM corner the tab hangs below the view (or over the action bar) and is not visible. The ruling forbids flipped art, so whether it should move above, hide, or the panel grow to include it is a user call.\n2. A click on the tab is outside the window's hit area, so it falls through to the world (walks the player).\n\nFix direction if wanted: grow the minimap's panel to include the tab and update snap_to_corner / reseat_in_corner to the taller footprint (src/client/minimap_dialog.cpp).\n\nUser 2026-10-03: \"Put the coordinates tab above the minimap when docked at the bottom.\" Which way the tab faces up there (mirrored rounded-top art vs the same downward tab) is \"Deferred until new assets\" - for now the existing tab art is placed above the minimap's top edge.\n\nCORRECTION 2026-10-03 (user): \"the moving of the coordinates on the minimap should be deferred\" - the whole move above a bottom-docked minimap waits for the new assets, not just the art choice. The dispatched client work was stopped before any edit (files verified unchanged against backup set 20261003-102431-hb0292-tab-above).\n\n2026-10-03: unblocked - the user supplied coordinates_frame_down.png and coordinates_frame_up.png (working/UI Assets/hud_set/minimap). Built under HB-0295.\n"
+}

@@ -1,0 +1,24 @@
+{
+  "id": "HB-0331",
+  "summary": "world_boot_verify step 5 fails whenever a data migration follows the newest baseline",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "sql",
+  "created": "2026-10-04T00:47:21Z",
+  "updated": "2026-10-04T23:33:45Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/tools/scripts/world_boot_verify.ps1",
+      "stage/server/db/world/data/0009_mailbox_interactions.sql",
+      "src/tools/scripts/verify_servers.ps1"
+    ],
+    "tickets": [
+      "HB-0326"
+    ]
+  },
+  "body": "`world_boot_verify.ps1` step 5 compares a fresh world's `extract_world_seed.py --hash` with the NEWEST BASELINE's\n`-- content sha256:` header. That only holds while no data migration follows the baseline. With HB-0326's\n`0009_mailbox_interactions.sql` (a plain after-schema data migration after the 0008 baseline) a fresh world holds\n0008 + 0009, so the check fails although the content is right:\n\n    FAIL: world content hash 19702cc0f1cf387a056e483083ec156a821c1a5137fb1428526afc77f0c51781 != 0008_seed_world_content's\n    header db5d8e647a4fa0871e9102b100b47165c2b48dea548a61aa7e4635ae1190af42 - the seed did not land whole\n\nMeasured 2026-10-03: the same 19702cc0... is what a copy of the live dev hb_world (0004..0008) hashes to after an\nordinary boot applies 0009, and a per-table comparison of that copy shows the 28 pre-existing tables identical once\nspawns 53129/53130 are left out - only the 0009 rows moved. So the content is correct; the check's assumption is not.\n\nOptions: (a) step 5 compares against the baseline only when no data migration follows it, and otherwise against\na hash the newest file states (e.g. a `-- content sha256 after:` line the author records); (b) a policy that every\ncontent change re-extracts a new baseline (then 0009 would have been 0009_seed_world_content.sql). db_migrate_verify\npasses 9/9 with 0009 in place.\n\n## Ruling (PM, 2026-10-03): fix the script\n\n`Get-VerifySeedHeader` now returns the `-- content sha256:` of the NEWEST data migration from the newest baseline onward; a later migration with no hash fails step 5 naming that file. Rule: a data migration after a baseline states the content hash after it. 0009 (applied nowhere persistent, dev tops at 0008) gets its header from the sql agent, then world_boot_verify + db_migrate_verify re-run.\n\n## Done (2026-10-03)\n\n0009 states `-- content sha256: 19702cc0...51781` + name form (backup `20261003-194948-hb0331-0009-hash`); README states the rule. `world_boot_verify.ps1 -NoBuild` PASS (step 5 vs 0009's header), `db_migrate_verify.ps1 -NoBuild` PASS 9/9. The deployed `bin/server` copy of 0009 was refreshed (hash-equal to stage) before dev could apply the stale one.\n\nUser 2026-10-04: \"Can you go ahead and commit and push into dev. I think we can call this done and dusted\"; fonts approved for commit. Closed with the dev-08-fonts-and-config commit.\n"
+}

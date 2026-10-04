@@ -555,13 +555,33 @@ namespace hb::client
 	void font::draw_text_scaled_shadowed(renderer& target, std::string_view text, float x, float y,
 	                                     float scale, const color& text_color, const color& shadow_color)
 	{
-		// the original's three passes (Game.cpp::PutString, cBGtype 1), one logical pixel at any scale
-		constexpr float shadow_offset_pixels = 1.0f;
+		draw_shadow_passes(target, text, x, y, scale, shadow_color);
+		draw_glyph_run(target, text, x, y, scale, text_color, false);
+	}
+
+	void font::draw_text_scaled_emboldened(renderer& target, std::string_view text, float x, float y,
+	                                       float scale, const color& text_color, const color& shadow_color)
+	{
+		// one OUTPUT pixel, expressed in the logical units the glyph walk takes
+		const float output_scale = target.logical_scale();
+		float embolden = embolden_output_pixels;
+		if (output_scale > 0.0f)
+		{
+			embolden = embolden_output_pixels / output_scale;
+		}
+		draw_shadow_passes(target, text, x, y, scale, shadow_color);
+		draw_shadow_passes(target, text, x + embolden, y, scale, shadow_color);
+		draw_glyph_run(target, text, x, y, scale, text_color, false);
+		draw_glyph_run(target, text, x + embolden, y, scale, text_color, false);
+	}
+
+	void font::draw_shadow_passes(renderer& target, std::string_view text, float x, float y, float scale,
+	                              const color& shadow_color)
+	{
 		draw_glyph_run(target, text, x, y + shadow_offset_pixels, scale, shadow_color, false);
 		draw_glyph_run(target, text, x + shadow_offset_pixels, y + shadow_offset_pixels, scale, shadow_color,
 		               false);
 		draw_glyph_run(target, text, x + shadow_offset_pixels, y, scale, shadow_color, false);
-		draw_glyph_run(target, text, x, y, scale, text_color, false);
 	}
 
 	std::vector<std::string> font::wrap_text(std::string_view text, int max_width) const

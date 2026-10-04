@@ -68,6 +68,8 @@ namespace hb::client
 		case net::cache_resource::npc_dialogue: return "npc_dialogue";
 		case net::cache_resource::spells: return "spells";
 		case net::cache_resource::status_effects: return "status_effects";
+		case net::cache_resource::object_footprints: return "object_footprints";
+		case net::cache_resource::gameobject_interactions: return "gameobject_interactions";
 		case net::cache_resource::loc_archetype: return "loc_archetype";
 		case net::cache_resource::loc_item: return "loc_item";
 		case net::cache_resource::loc_effect: return "loc_effect";
@@ -265,6 +267,30 @@ namespace hb::client
 			}
 		}
 
+		// the click-to-use object types, keyed by gameobject catalog id (object_appeared.gameobject_id)
+		m_gameobject_interactions.clear();
+		const auto interactions = m_blobs.find(net::cache_resource::gameobject_interactions);
+		if (interactions != m_blobs.end())
+		{
+			for (const net::gameobject_interaction_cache_row& row :
+			     net::parse_gameobject_interactions_blob(interactions->second.bytes))
+			{
+				m_gameobject_interactions.emplace(row.gameobject_id, row);
+			}
+		}
+
+		// the object footprints, keyed by gameobject catalog id: the tiles a placement of that type blocks
+		m_object_footprints.clear();
+		const auto footprints = m_blobs.find(net::cache_resource::object_footprints);
+		if (footprints != m_blobs.end())
+		{
+			for (net::object_footprint_cache_row& row : net::parse_object_footprints_blob(footprints->second.bytes))
+			{
+				const std::uint32_t id = row.gameobject_id;
+				m_object_footprints.insert_or_assign(id, std::move(row.tiles));
+			}
+		}
+
 		// the NPC dialogue views; offerings and choices re-sort from id order to their authored sort_order
 		m_npc_offerings.clear();
 		m_npc_greeting_by_id.clear();
@@ -365,6 +391,24 @@ namespace hb::client
 		static const std::vector<hb::shared::net::npc_talk_choice_row> none;
 		const auto found = m_talk_choices.find(node_id);
 		return found != m_talk_choices.end() ? found->second : none;
+	}
+
+	const hb::shared::net::gameobject_interaction_cache_row* content_cache::gameobject_interaction_of(
+		std::uint32_t gameobject_id) const
+	{
+		const auto found = m_gameobject_interactions.find(gameobject_id);
+		return found != m_gameobject_interactions.end() ? &found->second : nullptr;
+	}
+
+	std::span<const hb::shared::game::footprint_offset> content_cache::object_footprint_of(
+		std::uint32_t gameobject_id) const
+	{
+		const auto found = m_object_footprints.find(gameobject_id);
+		if (found == m_object_footprints.end())
+		{
+			return {};
+		}
+		return found->second;
 	}
 
 } // namespace hb::client

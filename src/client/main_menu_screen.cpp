@@ -5,6 +5,7 @@
 #include "content_box.h"
 #include "cover_fit.h"
 #include "exit_screen.h"
+#include "font_cache.h"
 #include "lang.h"
 #include "login_screen.h"
 #include "screen_manager.h"
@@ -258,7 +259,7 @@ namespace hb::client
 		sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
 		for (std::size_t i = 0; i < button_count; ++i)
 		{
-			draw_kit_button(target, buttons, m_context.font_label, button_rect(i), lang::get(button_labels[i]),
+			draw_kit_button(target, buttons, m_context.font_general_label, button_rect(i), lang::get(button_labels[i]),
 			                ui_widgets::kit_btn_l_normal, i == m_focus, static_cast<int>(i) == m_pressed);
 		}
 
@@ -266,21 +267,22 @@ namespace hb::client
 		// draws at logical_scale(); formatted once
 		static const std::string version_line = std::format("client {}", hb::shared::version_string(hb::shared::component::client));
 		const float pixel_scale = target.logical_scale();
+		// the 1999 client drew its version in the gauge digits: the same face here, at the body text's size
+		font& version_font = m_context.fonts.at(font_face::digits, m_context.font_regular.get_pixel_height());
 		const float footer_x = static_cast<float>(version_margin) * pixel_scale;
 		const float footer_y =
 			static_cast<float>(out_h)
-			- static_cast<float>(version_margin + m_context.font_regular.get_line_height()) * pixel_scale;
+			- static_cast<float>(version_margin + version_font.get_line_height()) * pixel_scale;
 
 		target.begin_overlay();
 		for (const auto& [shadow_dx, shadow_dy] : version_shadow_offsets)
 		{
-			m_context.font_regular.draw_text_scaled(target, version_line,
-			                                        footer_x + static_cast<float>(shadow_dx) * pixel_scale,
-			                                        footer_y + static_cast<float>(shadow_dy) * pixel_scale,
-			                                        pixel_scale, version_shadow);
+			version_font.draw_text_scaled(target, version_line,
+			                              footer_x + static_cast<float>(shadow_dx) * pixel_scale,
+			                              footer_y + static_cast<float>(shadow_dy) * pixel_scale, pixel_scale,
+			                              version_shadow);
 		}
-		m_context.font_regular.draw_text_scaled(target, version_line, footer_x, footer_y, pixel_scale,
-		                                        version_color);
+		version_font.draw_text_scaled(target, version_line, footer_x, footer_y, pixel_scale, version_color);
 		target.end_overlay();
 	}
 

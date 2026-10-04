@@ -22,6 +22,14 @@ namespace hb::client::ui_colors
 	// REMAKE: the gold used for this project's panel titles and field labels.
 	inline constexpr color gold_title{232, 196, 122, 255};
 	inline constexpr color gold_label{206, 174, 116, 255};
+	// REMAKE (HB-0295): the kit checkbox's one ink per state - the whole box is an icon glyph drawn in it.
+	inline constexpr color checkbox_ink = gold_label;                      // the kit gold
+	inline constexpr color checkbox_ink_hover{255, 222, 150, 255};         // brighter gold: the mouse is on it
+	inline constexpr color checkbox_ink_disabled{124, 117, 105, 255};      // greyed: not applicable here
+
+	// REMAKE: half-strength hover overlay on the stance button, user 2026-10-03 (the screen blend adds src * mod, so a
+	// colour mod of 128/255 halves what the overlay adds; the alpha mod is ignored on that blend).
+	inline constexpr color stance_hover_screen_tint{128, 128, 128, 255};
 
 	// ORIGINAL: character-select slot text (Game.cpp::UpdateScreen_OnSelectCharacter).
 	inline constexpr color charselect_text{51, 0, 51, 255};
@@ -29,6 +37,9 @@ namespace hb::client::ui_colors
 	// REMAKE: dark inks for form text on the parchment/stone dialog art (character creation, password form).
 	inline constexpr color parchment_ink{5, 5, 5, 255};
 	inline constexpr color parchment_value_ink{25, 35, 25, 255};
+
+	// REMAKE: the big map panel's rim parchment, filled under the map where a narrow map leaves the open area bare.
+	inline constexpr color bigmap_backing{137, 112, 77, 255};
 
 	// REMAKE: live form feedback - green for satisfied/ready, red for mismatches and destructive warnings.
 	inline constexpr color form_good{20, 90, 20, 255};
@@ -44,6 +55,11 @@ namespace hb::client::ui_colors
 
 	// REMAKE: the additive hover/drag tint shared by the inventory bag, paper-doll, and equip slots.
 	inline constexpr color item_hover_highlight{255, 238, 190, 95};
+
+	// REMAKE: an interactive world object under the cursor draws 25% brighter (user, 2026-10-03). A second ADDITIVE
+	// pass of the same frame adds src * src_alpha * 64/255 (~0.25): white keeps the hue, and the sprite's own alpha
+	// shapes the add, so the outline and soft edges stay exactly the art's.
+	inline constexpr color object_hover_brighten{255, 255, 255, 64};
 
 	// REMAKE: the red modulation a broken item's icon draws with (0 durability of a positive max).
 	// See .claude/design/plans/completed/shop-dialog.md, phase 2a.

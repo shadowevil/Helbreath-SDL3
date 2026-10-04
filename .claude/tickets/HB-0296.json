@@ -1,0 +1,20 @@
+{
+  "id": "HB-0296",
+  "summary": "Licence terms for the Citadel GUI pack used in the UI remaster are not in the repo",
+  "status": "wont_do",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-03T16:58:28Z",
+  "updated": "2026-10-03T18:57:14Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0295"
+    ]
+  },
+  "body": "Found 2026-10-03 while analysing the UI remaster (HB-0295). `working/UI Assets/Citadel/` is a commercial GUI pack (\"CITDADEL\"; its General Documentation asks for an invoice number or proof of purchase for support) with 710 files: PSDs, sliced PNGs and fonts (GenBkBas, Rooters, Source Sans Pro). The big map header remaster comes from `Citadel/Sliced/Box - Big Map/bmap_heading_remaster.png`, so pack-derived art is about to ship inside general.hba.\nThe pack contains no licence text, only two .rtf docs on usage and slicing. Unknown: the redistribution terms (marketplace standard licence?), whether attribution is required, whether THIRD-PARTY-NOTICES needs an entry (gen_third_party_notices.py). The bundled fonts carry their own licences (Source Sans Pro OFL; GenBkBas = Gentium Book Basic, OFL; Rooters unknown); none is used by the client today.\nWanted from the user: the licence the pack was bought under (marketplace + licence name, or the text), to record under external/ or the notices.\n\n2026-10-03 PM: the HB-0295 client agent concluded no Citadel-derived art shipped. That is doubtful: `working/UI Assets/bigmap/bigmap_header/bmap_heading_remaster slice.png` (516x223, imported as the big map header 3-slice) shares its name with `Citadel/Sliced/Box - Big Map/bmap_heading_remaster.png` (2172x724), so the header is most likely derived from the pack and now ships in general.hba. Still open for the user.\n\nUser 2026-10-03: \"it's an itch.io bundle I bought for 3$ - I don't think there needs to be a license.\" Closed on the user's ruling: purchased asset pack, no licence file or notices entry added.\n"
+}

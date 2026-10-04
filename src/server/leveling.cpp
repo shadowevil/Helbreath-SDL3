@@ -20,6 +20,10 @@ namespace hb::server
 		                             leveling_max_exponent);
 		config.curve_factor = std::max(leveling_min_curve_factor, experience.value("curve_factor", config.curve_factor));
 		config.gained_factor = std::max(0.0, experience.value("gained_factor", config.gained_factor));
+		config.creature_defense_softness =
+			std::max(leveling_min_defense_softness,
+			         experience.value("creature_defense_softness", config.creature_defense_softness));
+		config.level_up_full_heal = experience.value("level_up_full_heal", config.level_up_full_heal);
 		return config;
 	}
 

@@ -117,25 +117,21 @@ namespace hb::client
 
 		if (m_spec.show_skip)
 		{
-			sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
-			const hb::shared::sprite_sheet::sprite_frame cb = kit.get_frame(ui_widgets::checkbox_box);
-			const int cb_y = m_checkbox_rect.y + (m_checkbox_rect.height - cb.logical_height()) / 2;
-			kit.draw(target, ui_widgets::checkbox_box, m_checkbox_rect.x, cb_y);
-			if (m_skip)
-			{
-				kit.draw(target, ui_widgets::checkbox_check, m_checkbox_rect.x, cb_y);
-			}
+			const int cb_y = m_checkbox_rect.y + (m_checkbox_rect.height - checkbox_size) / 2;
+			draw_checkbox(target, checkbox_font(ctx.fonts, window_scale(ctx)), m_checkbox_rect.x, cb_y, m_skip,
+			              m_checkbox_hover ? checkbox_look::hover : checkbox_look::normal);
 			label.draw_text_shadowed(target, lang::get("shop.skip_dialog"),
-			                         m_checkbox_rect.x + cb.logical_width() + checkbox_label_gap,
+			                         m_checkbox_rect.x + checkbox_size + checkbox_label_gap,
 			                         m_checkbox_rect.y + (m_checkbox_rect.height - label.get_line_height()) / 2,
 			                         ui_colors::panel_body, ui_colors::text_shadow);
 		}
 
+		// Yes is the action asked for (bold); No backs out
 		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		draw_kit_button(target, buttons, label, m_yes_rect, lang::get("shop.confirm_yes"), ui_widgets::kit_btn_l_normal,
-		                m_yes_hover, false);
-		draw_kit_button(target, buttons, label, m_no_rect, lang::get("shop.confirm_no"), ui_widgets::kit_btn_l_normal,
-		                m_no_hover, false);
+		draw_kit_button(target, buttons, ctx.dialog_button_faces(), m_yes_rect, lang::get("shop.confirm_yes"),
+		                ui_widgets::kit_btn_l_normal, m_yes_hover, false, kit_button_role::primary);
+		draw_kit_button(target, buttons, ctx.dialog_button_faces(), m_no_rect, lang::get("shop.confirm_no"),
+		                ui_widgets::kit_btn_l_normal, m_no_hover, false, kit_button_role::secondary);
 	}
 
 	bool shop_confirm_dialog::handle_page_event(const event& incoming, int /*page*/, screen_context& ctx)
@@ -144,6 +140,7 @@ namespace hb::client
 		{
 			m_yes_hover = m_yes_rect.contains(incoming.x, incoming.y);
 			m_no_hover = m_no_rect.contains(incoming.x, incoming.y);
+			m_checkbox_hover = m_spec.show_skip && m_checkbox_rect.contains(incoming.x, incoming.y);
 			return false;
 		}
 		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left)
@@ -155,26 +152,31 @@ namespace hb::client
 			}
 			if (m_yes_rect.contains(incoming.x, incoming.y))
 			{
-				ctx.audio.play_ui_click();
-				if (m_on_result)
-				{
-					m_on_result(true, m_skip);
-				}
-				request_close();
+				answer(true, ctx);
 				return true;
 			}
 			if (m_no_rect.contains(incoming.x, incoming.y))
 			{
-				ctx.audio.play_ui_click();
-				if (m_on_result)
-				{
-					m_on_result(false, false); // skip applies only to a confirmed sell, not a cancel
-				}
-				request_close();
+				answer(false, ctx);
 				return true;
 			}
 		}
+		if (incoming.type == event_type::key_down && incoming.key == key_code::escape)
+		{
+			answer(false, ctx); // Escape is No
+			return true;
+		}
 		return false;
+	}
+
+	void shop_confirm_dialog::answer(bool confirmed, screen_context& ctx)
+	{
+		ctx.audio.play_ui_click();
+		if (m_on_result)
+		{
+			m_on_result(confirmed, confirmed && m_skip); // skip applies only to a confirmed sell, not a cancel
+		}
+		request_close();
 	}
 
 #ifdef DEF_CLAUDE_TESTING

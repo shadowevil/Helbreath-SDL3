@@ -1,0 +1,18 @@
+{
+  "id": "HB-0348",
+  "summary": "Click-to-move paths across teleport tiles that are not the destination, changing map unasked",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "backlog",
+  "tags": [],
+  "author": "test",
+  "created": "2026-10-04T21:30:44Z",
+  "updated": "2026-10-04T21:30:44Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "Found by the test agent during the HB-0340 / HB-0341 verify run (2026-10-04, Elvine, map 35).\n\nClick-to-move routes THROUGH teleport tiles that are not the destination, so a click on an ordinary tile can change map.\n\nMeasured: `hb_flow click_tile` from (129,80) to (137,73) on Elvine. The path stepped onto the `cath_2` teleport tiles ((131,77), (132,76/77), (133,76) -> map 21 (40,40), `hb_world.map_teleports` ids 445-448) and the player arrived inside the cathedral at (40,40) instead of at (137,73). No warning, no confirmation.\n\nQuestion for the owner (may be by design - the 1999 client may have done the same): should the client pathfinder treat teleport tiles as blocked unless the clicked tile IS the teleport? If it is by design, close this as wont_do and the test harness will route around them.\n"
+}

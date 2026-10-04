@@ -1,7 +1,7 @@
 {
   "id": "HB-0257",
   "summary": "Adopt Schemata max_partial_bulk_statements when rc.16 is tagged (SCH-0028)",
-  "status": "in_review",
+  "status": "done",
   "severity": "low",
   "owner_area": "sql",
   "target_patch": "next",
@@ -12,7 +12,7 @@
   ],
   "author": "pm",
   "created": "2026-10-01T06:16:45Z",
-  "updated": "2026-10-01T22:41:39Z",
+  "updated": "2026-10-02T03:09:18Z",
   "links": {
     "commits": [],
     "files": [],

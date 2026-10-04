@@ -7,7 +7,9 @@ Two linked user directives landed together.
 
 **(1) Game objects are world.db rows, modeled exactly like map tiles.** Static world objects moved
 from the per-map `<name>.mapobj.json` sidecars (read at server boot) into a `world.db` table
-`gameobjects(id, object_id, map, x_pos, y_pos)` (migration `0004_gameobjects.sql`, index on `map`).
+`gameobjects(id, object_id, map, x_pos, y_pos)` (migration `0004_gameobjects.sql`, index on `map`). **Since 2026-10-03
+(HB-0321)** placements are `gameobject_spawns(id, gameobject_id, map_id, x_pos, y_pos)` and `gameobjects` is the catalog
+of object TYPES (`id`, unique `display_id`, `category`, `footprint_reviewed`); see `plans/object_footprints.md`.
 The `object_id` column holds the SINGLE stable store id - the same id the object registry calls
 `display_id` - which addresses `objects.pak` by pure arithmetic (`object_sheet_cell_of`), exactly as
 a tile's single `tile_id` addresses the tile atlas. The original sprite band id + frame are

@@ -1,0 +1,14 @@
+-- release: 0.1.2-alpha
+-- phase: before_schema
+-- HB-0321: gameobjects becomes the object catalog (one row per type) and its placements move to
+-- gameobject_spawns. Schemata cannot rename a table in the model, so the schema pass reshapes the old
+-- table in place - and a NOT NULL display_id, its CHECK and its UNIQUE cannot be added over 50,794
+-- placement rows. So the rows go first, here; the 0006 baseline, which runs after the schema pass,
+-- states every placement again in the new shape (catalog + gameobject_spawns).
+--
+-- Numbered AFTER the baseline on purpose: only the newest baseline and the files after it are run, so a
+-- file before 0006 would be superseded and never reach a database that still holds the old shape.
+-- The reshape is destructive (four columns dropped): the world server applies it only under the DEV
+-- --allow-destructive-schema opt-in. Take a db_snapshot.ps1 snapshot of hb_world first - the opt-in's
+-- __pd_ copy is taken after this file has run (HB-0324). On a new schema this is recorded without running.
+DELETE FROM `gameobjects`;

@@ -74,7 +74,8 @@ render the world's trees/buildings/props correctly seated on the ground.
 
 **O3 + O4 BUILT - server-streamed objects (world.db-backed since 2026-06-14).** The world server
 OWNS and STREAMS map objects. **O3 (server load):** `map_service` loads each active map's objects at
-boot with a single `SELECT object_id, x_pos, y_pos FROM gameobjects WHERE map = <name>` against
+boot with a single `SELECT object_id, x_pos, y_pos FROM gameobjects WHERE map = <name>` (since HB-0321: `gameobject_spawns`
+{gameobject_id, x_pos, y_pos} per map, the display id resolved through the `gameobjects` catalog) against
 `world.db` - the stored `object_id` IS the single store id (streamed verbatim as the display_id);
 each gets a server instance id from a high `map_object_id_base` = 0x40000000 (so object ids never
 collide with the low entity ids; the client keys both streams by one uint32). NO sidecar and NO
@@ -103,7 +104,7 @@ per-pak colorkey tuning for a few solid decals; animated/additive objects (defer
 and the build-time tool that minted these ids (`assetc objreg`, above) is no longer in the tree, so nothing else in tracked
 source says what an id draws; `object_display_ids.h` is the durable record of the named ones and a name is added there when
 art is. **Append to the END of the LAST object sheet only.** Inserting earlier silently renumbers every later object, and
-`world.db` holds about 50,794 `gameobjects` rows that reference these ids by number; the arithmetic also assumes every
+`world.db` holds about 50,794 `gameobject_spawns` rows that reference these ids by number; the arithmetic also assumes every
 earlier sheet is exactly full, so measure the frame counts before appending (1030 was the last id in use before the
 mailboxes: sheets 00-03 hold 256 each, 04 holds 6, then two mailbox frames took 1031 and 1032 - `art-derivations.md`). The
 per-id shadow and tree tables are generated from the data (`src/tools/scripts/gen_object_shadow_table.ps1`,

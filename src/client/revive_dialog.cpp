@@ -51,8 +51,10 @@ namespace hb::client
 			body.draw_text_centered(target, line, area.x, area.width, y, ui_colors::panel_body);
 			y += line_step;
 		}
-		draw_kit_button(target, ctx.ui_widgets[ui_widgets::buttons], ctx.dialog_font_label, m_revive_rect,
-		                lang::get("world.revive"), ui_widgets::kit_btn_l_normal, m_revive_hover, false);
+		// Revive is the action the window asks for (bold)
+		draw_kit_button(target, ctx.ui_widgets[ui_widgets::buttons], ctx.dialog_button_faces(), m_revive_rect,
+		                lang::get("world.revive"), ui_widgets::kit_btn_l_normal, m_revive_hover, false,
+		                kit_button_role::primary);
 	}
 
 	bool revive_dialog::handle_page_event(const event& incoming, int /*page*/, screen_context& ctx)

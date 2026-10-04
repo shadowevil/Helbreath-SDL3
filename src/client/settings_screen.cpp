@@ -273,10 +273,7 @@ namespace hb::client
 			const int row_x = area.x + at.indent;
 			// controls RIGHT-align to one margin (a single column for the eye); a scale row's Preview button
 			// sits LEFT of its control, and a sound row's slider gives up the width of its on/off tick
-			const int checkbox_col = m_context.ui_widgets[ui_widgets::content_box]
-			                             .get_frame(ui_widgets::checkbox_box)
-			                             .logical_width() +
-			                         checkbox_label_gap;
+			const int checkbox_col = checkbox_size + checkbox_label_gap;
 			const int row_control_w = row.mute != nullptr ? control_w - checkbox_col : control_w;
 			const int control_x =
 				area.x + area.width - (row.mute != nullptr ? checkbox_col : 0) - row_control_w;
@@ -306,7 +303,7 @@ namespace hb::client
 			{
 				const int label_x = row_x;
 				const rect label_area{label_x, y,
-				                      m_context.font_regular.measure_text(row.label) +
+				                      m_context.font_general.measure_text(row.label) +
 				                          hint_marker_width(m_context.font_icon),
 				                      row_h};
 				if (label_area.contains(m_context.mouse_x, m_context.mouse_y) &&
@@ -332,7 +329,8 @@ namespace hb::client
 	void settings_screen::render_rows(renderer& target, const rect& area, const std::vector<setting_row>& rows)
 	{
 		sprite& kit = m_context.ui_widgets[ui_widgets::content_box];
-		font& body = m_context.font_regular;
+		font& body = m_context.font_general;
+		font& box_font = checkbox_font(m_context.fonts);
 		// the same walk layout_rows used, from the same origin (toggles expose no bounds to derive it from)
 		section_band_walk walk{screen_sections, area.y + row_pad, row_h};
 		for (const setting_row& row : rows)
@@ -352,14 +350,14 @@ namespace hb::client
 			int badge_x = 0; // where the row's info badge goes, once its label has been drawn
 			if (row.tog != nullptr)
 			{
-				row.tog->render(target, kit, body, row.label, ui_colors::gold_label);
+				row.tog->render(target, box_font, body, row.label, ui_colors::gold_label);
 				badge_x = area.x + indent + body.measure_text(row.label);
 			}
 			else if (row.drop != nullptr || row.sld != nullptr)
 			{
 				if (row.mute != nullptr)
 				{
-					row.mute->render(target, kit, body, {}); // the bare box; the label is drawn below
+					row.mute->render(target, box_font, body, {}); // the bare box; the label is drawn below
 				}
 				const int label_x = area.x + indent;
 				body.draw_text_shadowed(target, row.label, label_x, label_y, ui_colors::gold_label,
@@ -377,7 +375,7 @@ namespace hb::client
 				{
 					const rect b = preview_btn_rect(row);
 					const bool hover = b.contains(m_context.mouse_x, m_context.mouse_y);
-					draw_kit_button(target, m_context.ui_widgets[ui_widgets::buttons], m_context.font_label, b,
+					draw_kit_button(target, m_context.ui_widgets[ui_widgets::buttons], m_context.font_general_label, b,
 					                lang::get("settings.preview"), ui_widgets::kit_btn_s_normal, hover, false);
 				}
 			}
@@ -406,14 +404,14 @@ namespace hb::client
 		{
 			return;
 		}
-		draw_hint_tooltip(target, m_context.font_regular, lang::get(m_hover.candidate()), m_context.mouse_x,
+		draw_hint_tooltip(target, m_context.font_general, lang::get(m_hover.candidate()), m_context.mouse_x,
 		                  m_context.mouse_y, m_context.target.ui_width(), native_height);
 	}
 
 	void settings_screen::render_popups(renderer& target, const std::vector<setting_row>& rows)
 	{
 		sprite& kit = m_context.ui_widgets[ui_widgets::content_box];
-		font& body = m_context.font_regular;
+		font& body = m_context.font_general;
 		for (const setting_row& row : rows)
 		{
 			if (row.drop != nullptr)
@@ -573,14 +571,16 @@ namespace hb::client
 	void settings_screen::render_preview(renderer& target)
 	{
 		sprite& kit = m_context.ui_widgets[ui_widgets::content_box];
-		font& body = m_context.font_regular;
+		font& body = m_context.font_general;
 		const int ui_w = m_context.target.ui_width();
 		const int line_h = body.get_line_height();
 
 		body.draw_text_shadowed(target, lang::get("settings.preview_prompt"), side_margin, title_y,
 		                        ui_colors::gold_label, ui_colors::text_shadow);
-		draw_kit_button(target, m_context.ui_widgets[ui_widgets::buttons], m_context.font_label, preview_done_rect(),
-		                lang::get("settings.back"), ui_widgets::kit_btn_l_normal, m_done_hover != 0, false);
+		// Back is the action the preview asks for (bold)
+		draw_kit_button(target, m_context.ui_widgets[ui_widgets::buttons], m_context.general_button_faces(),
+		                preview_done_rect(), lang::get("settings.back"), ui_widgets::kit_btn_l_normal, m_done_hover != 0,
+		                false, kit_button_role::primary);
 
 		// the sample dialog, drawn at its native size and scaled about its centre exactly like the in-game windows
 		{
@@ -624,7 +624,13 @@ namespace hb::client
 			                     static_cast<int>(f.logical_width() * bs), static_cast<int>(f.logical_height() * bs)});
 		};
 		inset(hud_portrait_x, hud_portrait_y, ui_widgets::hud_portrait_frame);
-		inset(hud_status_x, hud_status_y, ui_widgets::hud_status_area);
+		// the info panel's 8-slice trim, scaled with the bar exactly as the in-game HUD draws it
+		draw_eight_slice_scaled(target, hud, ui_widgets::hud_info_trim_frames,
+		                        rect{b.x + static_cast<int>((hud_status_x + hud_info_gap_after_bars) * bs),
+		                             b.y + static_cast<int>((hud_status_y + hud_info_margin_top) * bs),
+		                             ui_widgets::hud_info_panel_width - hud_info_gap_after_bars - hud_info_gap_before_stance,
+		                             ui_widgets::hud_info_panel_height - hud_info_margin_top - hud_info_margin_bottom},
+		                        bs);
 
 		// label the action bar (the sample window already carries its own title plate)
 		body.draw_text_shadowed(target, lang::get("settings.preview_action_bar"), b.x,
@@ -881,13 +887,13 @@ namespace hb::client
 	void settings_screen::render_content(renderer& target)
 	{
 		sprite& kit = m_context.ui_widgets[ui_widgets::content_box];
-		font& body = m_context.font_regular;
+		font& body = m_context.font_general;
 		const int ui_w = m_context.target.ui_width();
 
 		// the title plate, centred at the top, and the Back button at the bottom
 		draw_standalone_title_plate(target, kit, m_context.font_title, lang::get("settings.title"), ui_w / 2,
 		                            title_y + content_box_label_height(kit), 0);
-		draw_kit_button(target, m_context.ui_widgets[ui_widgets::buttons], m_context.font_label, back_button_rect(),
+		draw_kit_button(target, m_context.ui_widgets[ui_widgets::buttons], m_context.font_general_label, back_button_rect(),
 		                lang::get("settings.back"), ui_widgets::kit_btn_l_normal, m_back_hover != 0, false);
 
 		// the category nav in the catalog's order, the selected entry lit with a gold edge
@@ -938,7 +944,7 @@ namespace hb::client
 		int y = last.y + last.height + emoji_probe_gap;
 
 		const std::span<const int> codepoints = emoji_store::baked_codepoints();
-		font& body = m_context.font_label;
+		font& body = m_context.font_general_label;
 		body.draw_text_shadowed(target, std::format(emoji_probe_heading, codepoints.size()),
 		                        side_margin, y, ui_colors::gold_label, ui_colors::text_shadow);
 		y += body.get_line_height() + emoji_probe_gap / 2;

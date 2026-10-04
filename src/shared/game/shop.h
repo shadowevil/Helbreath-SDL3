@@ -1,7 +1,8 @@
 #pragma once
 
 #include <algorithm>
-#include <cmath>
+#include <cstdint>
+#include <limits>
 
 namespace hb::shared::game
 {
@@ -17,23 +18,45 @@ namespace hb::shared::game
 	// still goes through but is NOT tracked for buy-back.
 	inline constexpr int shop_buyback_pool_max = 12;
 
-	// the largest quantity a single Buy transaction may request (matches the client's +/- stepper cap).
-	inline constexpr int shop_max_buy_quantity = 99;
+	// A rate in thousandths: 1000 is 1.0.
+	inline constexpr std::int64_t shop_per_mille_unit = 1000;
 
-	// buying back costs 15% more than the item sold for, so sell/rebuy churn is not free.
-	inline constexpr double shop_buyback_markup = 1.15;
-
-	// the repair-cost slope: a fully broken item costs about half its sell value to restore.
-	inline constexpr double shop_repair_rate = 0.5;
-
-	[[nodiscard]] inline int shop_buyback_price(int sale_value)
+	// The tunable shop rates (worldserver.json "shop", HB-0311). The server rounds its config to these per-mille
+	// values and sends them in world_rules, so both sides price with the same integers.
+	struct shop_rates
 	{
-		return static_cast<int>(std::lround(static_cast<double>(sale_value) * shop_buyback_markup));
+		static constexpr std::int32_t default_buyback_markup_per_mille = 1150; // a buy-back costs 15% more than the sale
+		static constexpr std::int32_t default_repair_rate_per_mille = 500;     // a broken item costs half its sell value
+		static constexpr std::int32_t default_max_buy_quantity = 99;           // the client's +/- stepper cap
+
+		std::int32_t buyback_markup_per_mille = default_buyback_markup_per_mille;
+		std::int32_t repair_rate_per_mille = default_repair_rate_per_mille;
+		std::int32_t max_buy_quantity = default_max_buy_quantity; // the most one Buy may ask for
+
+		[[nodiscard]] bool operator==(const shop_rates&) const = default;
+	};
+
+	// A non-negative int64 cost as an int, saturated rather than wrapped.
+	[[nodiscard]] inline int shop_saturate(std::int64_t cost)
+	{
+		return static_cast<int>(std::clamp<std::int64_t>(cost, 0, std::numeric_limits<int>::max()));
 	}
 
-	// Gold to fully restore an item: ceil(missing/max * sell_price * repair_rate); 0 when indestructible, whole or
+	// Gold to buy a sold item back: sale_value x markup, rounded half up; 0 for a worthless sale.
+	[[nodiscard]] inline int shop_buyback_price(int sale_value, const shop_rates& rates)
+	{
+		if (sale_value <= 0)
+		{
+			return 0;
+		}
+		const std::int64_t scaled = static_cast<std::int64_t>(sale_value) * std::max(0, rates.buyback_markup_per_mille);
+		return shop_saturate((scaled + shop_per_mille_unit / 2) / shop_per_mille_unit);
+	}
+
+	// Gold to fully restore an item: ceil(missing/max x sell_price x repair_rate); 0 when indestructible, whole or
 	// worthless (the server refuses a worthless one rather than repairing it free).
-	[[nodiscard]] inline int shop_repair_cost(int current_durability, int max_durability, int sell_price)
+	[[nodiscard]] inline int shop_repair_cost(int current_durability, int max_durability, int sell_price,
+	                                          const shop_rates& rates)
 	{
 		if (max_durability <= 0 || sell_price <= 0)
 		{
@@ -44,9 +67,11 @@ namespace hb::shared::game
 		{
 			return 0;
 		}
-		const double missing_fraction =
-			static_cast<double>(max_durability - current) / static_cast<double>(max_durability);
-		return static_cast<int>(std::ceil(missing_fraction * static_cast<double>(sell_price) * shop_repair_rate));
+		// exact integer ceiling: missing x price x rate / (max x 1000)
+		const std::int64_t numerator = static_cast<std::int64_t>(max_durability - current) * sell_price *
+		                               std::max(0, rates.repair_rate_per_mille);
+		const std::int64_t denominator = static_cast<std::int64_t>(max_durability) * shop_per_mille_unit;
+		return shop_saturate((numerator + denominator - 1) / denominator);
 	}
 
 } // namespace hb::shared::game

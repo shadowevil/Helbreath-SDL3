@@ -29,6 +29,25 @@ and several screen-local color sets. Reusing the kit is now the standard, not an
   dialog header's label plate; `draw_standalone_title_plate(...)` draws a floating plate above
   a headerless panel. Do not hand-roll the label-rect + `measure_text` + centering math.
 
+### Every popup has a button (user rule, 2026-10-03)
+
+> "all popup dialogs need to have an OK or some kind of button, not "esc to do action" type of thing. Escape should
+> be an option, and any action button requested by the user should be boldened to represent an action the user should
+> take. But when disconnected or unable to login, a button would be nice along side the ESC key"
+
+- Every popup (confirmations, notices, errors, the disconnect and login-failure messages) carries at least one
+  clickable kit button (`draw_kit_button`). A "press Esc to ..." prompt is never the only way out.
+- Esc stays as a keyboard alternative: it does what the dismiss / cancel button does.
+- The button for the action the popup asks the user to take (OK, Confirm, Buy, Reconnect) has a **bold** label;
+  secondary buttons (Cancel, Close) keep the regular label face.
+- **Waiting popups get their Cancel late** (user rule, 2026-10-03: "The button should only show when N seconds have
+  passed and allows the player to cancel, returning to the character screen or login screen. Further more, any
+  "waiting for..." screen should only have a button after N seconds, as a standard rule."). A busy / "waiting for" /
+  "entering" popup shows no button at first; after one shared, named delay it shows a Cancel that returns to the
+  screen the wait started from (character select or login). The delay is one constant (5 s, user 2026-10-03), never per-popup literals.
+- Hook P1 (log-only, `.claude/hooks/RULES.md` sect. 29) flags a popup-shaped `src/client` file with no button draw
+  (P1d) and an Esc/any-key prompt lang key (P1k); `// popup-ok: <why>` marks a file that only looks like a popup.
+
 ### Shared resources
 
 - **Colors live in `ui_colors.h`** - `button_label`, `button_label_shadow`, `title_on_label`,
@@ -89,6 +108,12 @@ remains), not keep 75%. Concrete case: the status-effect icon row, drawn with `d
 whether the element has a single fixed draw size: fixed -> bake at it; scales with something -> keep the
 art high and scale down. When unsure, ask. (The re-bake at a new size still has no supported path, per
 the note above.)
+
+**How art is scaled (user rule, 2026-10-03):** "no art scaling without using nearest neighbor or a high
+sharpness upscale/reduction to ensure quality". Whether art is scaled offline or at draw time, the
+filter is nearest neighbour or a high-sharpness resample (Lanczos-class); plain bilinear/box filtering
+is not acceptable. The UI is authored for 1440p at 150% scale (`working/UI Assets/index.md`, HB-0291). Hook A1
+(log-only, `.claude/hooks/RULES.md` sect. 28) flags violations; `// scale-ok: <why>` marks a deliberate exception.
 
 ### Slicing art is baked too - no client-side slicing
 

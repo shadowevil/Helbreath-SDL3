@@ -12,6 +12,73 @@ sidecar split would trade this for a folder of files a few hundred bytes to a co
 no cohesion gained (documentation standards sect. 6). Reassess if any one section's own story grows past what
 the rest of the file carries combined._
 
+## worldserver.json: the key table, the two files and the reload - 2026-10-01 (HB-0262)
+
+**The key list is not kept here.** `world_key_table()` (`src/server/world_config.cpp`) is the one source for every
+key's default, unit, range, reload class and one-line description; the tracked `bin/server/worldserver.json` is
+GENERATED from it (`worldserver.exe --write-default-config <file>`, a Release build) with a `//` comment above each
+key, so read that file for the list. This section records only why the mechanism is the way it is. Layout and the
+operator's view: `.claude/docs/environment.md` sect. 3.
+
+- **Two files.** `worldserver.json` is every key at its default, tracked. `worldserver.local.json` beside it is
+  untracked (`.gitignore`), holds only the keys this machine changes, and lies over the first: objects merge key by
+  key, a `{stat: weight}` map is replaced whole. So a tuning experiment never shows up in `git status`.
+- **A bad file is refused whole.** Syntax error, wrong type, value out of range, or a cross-key rule broken: at boot
+  the server logs every fault with file and key (or line) and exits with code 78, which `dev_servers.ps1` treats as
+  "do not restart" (a restart loop on a typo helps nobody); on a running server nothing is applied and the running
+  config stays. It never falls back to defaults: the old loader did, on any parse error, silently.
+- **Unknown keys warn**, in every block, and are otherwise ignored - a typo is visible and harmless.
+- **Reload.** The loop polls both files' time and size every 2 s (`config_reloader::poll_interval_seconds`), acts on a
+  change once it has held still for one poll (an editor's save is several writes), skips a save whose content hash
+  did not change, and swaps the whole config between two ticks (`world_runtime::apply_config`). Every changed key
+  is one log line: `config: <key>: <old> -> <new> [<class>]`.
+- **Four classes.** `[live]`: the next read sees it. `[applies to new only: ...]`: stored state keeps the old value
+  (a creature's rolled HP, a countdown already running), and the line says which. `[needs a restart: clients or live
+  state hold a copy]`: the 19 keys a client mirrors or a session derived from (pool formulas, cast timings, stat caps,
+  the level curve); logged and NOT applied until batch 2 brings the client push. `[needs a restart]`: process wiring
+  (ports, database, assets), logged and not applied.
+- **Lowering a cap is refused.** `combat.stat_caps.per_stat` / `.total` and `experience.max_level` cannot drop below
+  the highest value any character holds (scanned from `characters` at boot, raised as players enter, allocate and
+  level); the key keeps its old value with a warning and the rest of the reload applies.
+  `experience.points_per_level` is retroactive (spendable points are derived), so its change is logged loudly.
+- **New keys in batch 1, all seeded with the constant they replace**, so behaviour is unchanged until one is edited:
+  `creatures.attack_min_seconds` 0.6, `attack_variance_ms` 700, `wander_stay_chance` 0.25, `sleep_grace_seconds` 60,
+  `activation_view_percent` 150, `respawn_jitter_ms` 3000; `players.arrival_grace_seconds` 10;
+  `combat.durability.weapon_wear_per_hit` / `armor_wear_per_hit` 1; `combat.death.revive_hp_fraction` 1.0;
+  `experience.creature_defense_softness` 50, `level_up_full_heal` true; `chat.rate_period_seconds` 2, `rate_burst` 3;
+  `sim_report_seconds` 60.
+- **Three global creature factors** (user, 2026-10-01), 1.0 = as authored: `creatures.damage_factor` multiplies the
+  roll at the swing (live); `creatures.health_factor` multiplies the max HP a creature rolls as it spawns (new
+  spawns only: a living creature keeps its pool, and a creature's experience follows its effective HP, so a raised
+  factor raises the reward inside its band); `creatures.respawn_rate_factor` divides a respawn countdown as it
+  starts (2.0 = half the wait; countdowns already running keep theirs).
+- **`loginserver.json`** gets the same table, comments, unknown-key warnings and optional `loginserver.local.json`;
+  every key is restart class and nothing reloads. `password_pepper` has a default only on a first run: an existing
+  file that lost it is refused, since a fresh pepper would invalidate every stored password.
+
+### creature regeneration - BUILT, both choices ruled (2026-10-01, ruled 2026-10-03, HB-0262, HB-0283)
+
+The template columns `regen_time` / `regen_percent` / `regen_tick` were loaded and never read. Now
+(`world_runtime::step_creature_regen`): a wounded creature that has neither taken damage nor held a target for
+`regen_time` ms restores `floor(max_hp * regen_percent)` HP, at least 1, every `regen_tick` ms until full. HP only.
+A summon and a corpse never regenerate. A wounded creature with regen authored is not settled, so it stays awake
+until it is full; a creature already asleep does not catch up, and one woken wounded waits its `regen_time` first.
+`creatures.regen_enabled` (default true, live) switches all of it off. The log says when a creature starts,
+finishes or is interrupted (debug), never per tick. 1999 for comparison: every 15 s, +dice(1, HitDice), never a
+summon (`Game.cpp:9005`).
+
+**The user's rulings (2026-10-03, HB-0283), both as built:**
+`regen_clock_restarts(harmed, holds_target)` - taking damage OR holding a target restarts the wait: "A creature
+should regen only when not in combat. When it combat they should not regen." A paralyze with no damage does not
+restart it, but the paralyzed creature still holds its target, so it does not regenerate.
+`regen_share_of_max_hp(regen_percent)` - a FRACTION (0.01 = 1% a tick): "Ideally a fraction, so that we can fine
+tune." The data fits it: 100 creatures carry 0.01, and `training_dummy` carries 100 ("full in one tick").
+
+Measured (self-test `creature regen measured`, 1 hp to full from the moment it is left alone): slime (4-18 hp,
+wait 5 s, 1 hp a tick) 7.0 s to 21.0 s; demon (680-3060 hp, wait 60 s) 173.0 s at 680 hp (6 a tick) and 161.0 s at
+3060 hp (30 a tick). At 1% a tick every creature is full about 100 s after its wait; the floor makes small pools a
+little slower or faster.
+
 ## movement floor is a token bucket (`move_burst_steps`, `loop_hitch_warn_seconds`) - 2026-09-08
 
 Normal walking produced five false speedhack refusals in 170 steps, all inside a repeating ~5 s stall
@@ -85,8 +152,8 @@ stays and searches for nothing. Between tries it runs no path search at all, whi
 HB-0274 a guard beside a held post planned the same blocked path every step delay. A post that frees between two
 tries is taken at the next one, so the worst case is this many seconds of a guard standing one tile off a free
 post. `worldserver.json` key `combat.creature_post_retry_seconds` (a number, fractions allowed); zero or a negative
-value keeps the seeded 30 with a warning, since zero would be a search on every beat. Read at boot (the combat block
-is not reloaded live). A sleeping creature is not ticked, so its tries wait until a player wakes it. Behaviour:
+value is refused by the key table (range: above 0, up to 3600). Live: a save of the config files reaches the
+running server. A sleeping creature is not ticked, so its tries wait until a player wakes it. Behaviour:
 `decisions/creatures-and-npcs/creature-movement-fixes.md` (HB-0274).
 
 ### combat_config::creature_chase_give_up_seconds = 10 - user, 2026-10-01 (`src/server/combat_config.h`, HB-0278)
@@ -103,8 +170,8 @@ target than at any earlier decision, an attempted strike, or standing in reach o
 while a status roots the creature. So the value is how long a WALLED-OFF creature holds its target: measured, a
 slime gives up 10.4 s after its last step. Outside its wander range the give-up is a leash pull; inside it, it is
 not. `worldserver.json` key `combat.creature_chase_give_up_seconds` (a number, fractions allowed); zero or a
-negative value keeps the seeded 10 with a warning, since zero would end every walled-off chase at its first
-decision. Read at boot (the combat block is not reloaded live). Behaviour and measurements:
+negative value is refused by the key table, since zero would end every walled-off chase at its first
+decision. Live. Behaviour and measurements:
 `decisions/creatures-and-npcs/creature-movement-fixes.md` (HB-0278).
 
 ### combat_config::creature_give_up_ignore_seconds = 30 - user, 2026-10-01 (`src/server/combat_config.h`, HB-0278)
@@ -119,7 +186,7 @@ a creature that gives up inside its wander range took the same unreachable targe
 acquired as usual, and a blow from the ignored target is still answered. Measured with 30, inside the wander range:
 3 takes and 3 give-ups in 120 s, the longest wait 34.2 s, the creature wandering and settled in between.
 `worldserver.json` key `combat.creature_give_up_ignore_seconds` (a number, fractions allowed); zero or a negative
-value keeps the seeded 30 with a warning, since zero would take the target back at once. Read at boot. Behaviour:
+value is refused by the key table, since zero would take the target back at once. Live. Behaviour:
 `decisions/creatures-and-npcs/creature-movement-fixes.md` (HB-0278).
 
 ### world_runtime::unreachable_goal_node_budget = 2000 - measured, 2026-10-01 (`src/server/world_runtime.h`, HB-0266)

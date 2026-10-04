@@ -1,0 +1,23 @@
+{
+  "id": "HB-0318",
+  "summary": "Config reload logs a no-op 'per_stat: 200 -> 200 [live]' after a REFUSED key is removed",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "backlog",
+  "tags": [
+    "server",
+    "tooling"
+  ],
+  "author": "test",
+  "created": "2026-10-03T22:55:46Z",
+  "updated": "2026-10-03T22:55:46Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/server/world_config.cpp"
+    ],
+    "tickets": []
+  },
+  "body": "Found by the test agent verifying config batch 2 (HB-0311), 2026-10-03.\n\n**Observed** (bin/server/worldserver.log):\n\n```\n17:38:50.317 [WARN] config: combat.stat_caps.per_stat: 200 -> 20 REFUSED: a character holds 200, and a lower cap would lock it out - keeping 200\n   (local.json then edited: per_stat line replaced by an unknown key combat.stat_caps.total only)\n17:39:22.335 [WARN] config: worldserver.local.json: unknown key 'combat.stat_caps.total' - nothing reads it ...\n17:39:22.340 [INFO] config: combat.stat_caps.per_stat: 200 -> 200 [live]\n17:39:22.340 [INFO] config reload: 1 key(s) applied\n```\n\nAfter a per-key REFUSED the file value (20) stays the \"seen\" value, so when the key is removed from local.json the diff against the refused value logs a no-op change `200 -> 200 [live]` and counts it as one applied key. Nothing is wrong with the running config and no world_rules push followed; it is a misleading log line and an off-by-one in \"N key(s) applied\".\n\n**Ask**: compare against the running value (or drop a change whose before and after render the same) so no `X -> X` line is logged. Cause is in the reload diff (`plan_reload` in src/server/world_config.cpp, `diff(seen, candidate)`).\n\n**Also noted, not a fault**: the held floor behind the REFUSED line (200) is the user's offline character ShadowEvil (spirit 200 at level 3, hb_player id 26), not a pool character - the floor reads the whole database, not just connected sessions. That character is over-spent and will be reset by the new stat enforcement at its next login.\n"
+}

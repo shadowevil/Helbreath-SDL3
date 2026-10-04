@@ -1,0 +1,31 @@
+{
+  "id": "HB-0295",
+  "summary": "UI remaster batch 1: import the user's re-authored UI art and draw it sharp at every scale",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "dev-08-fonts-and-config",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-03T16:58:28Z",
+  "updated": "2026-10-04T23:33:43Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0291",
+      "HB-0292",
+      "HB-0294",
+      "HB-0297",
+      "HB-0298",
+      "HB-0299",
+      "HB-0300",
+      "HB-0301",
+      "HB-0302",
+      "HB-0304",
+      "HB-0305",
+      "HB-0306"
+    ]
+  },
+  "body": "User 2026-10-03: \"Alright, I have finished the remaster of somethings - analyze all and rebuild, no art scaling without using nearest neighbor or a high sharpness upscale/reduction to ensure quality. Then run your UI tests to ensure no gaps and everything sits where it should. There are README.md files with any notes I have.\" Then: \"Make your best effort to make decisions, if you run into something you can't make a decision on. Please advise after. I will be back later.\"\n\nSource folder: `working/UI Assets/` (index.md). The user's README notes:\n- bigmap/bigmap_chrome: \"We removed the map overlay for now. This is the full art authored big map. It should not exceed 2x the size at any resolution and the size is now wide vs square.\"\n- bigmap/bigmap_close: \"Reauthored at higher resolution, scale to fit should happen in the client.\"\n- bigmap/bigmap_header: \"Remastered into a 3 slice - HD version\"\n- hud_set/action_cells: \"Remastered and reworked into the original icons. Resize in client not author. Top: Normal / Middle: Hover / Bottom: Pressed\" (one sheet, hud_action_buttons.png)\n- hud_set/minimap: \"New drop down/up coordinate tab and the minimap hud is now a 8 slice for expansion instead of static size.\"\n- ui_kit/checkbox (New Text Document.txt): \"Redesign using a text glyph checkmark and a primitive drawn square. A few mockups would be nice to choose from. Using existing font glyphs\"\nFiles changed without a README: hud_set/bar_chrome/001_hud_portrait_frame.png, ui_kit/close_button/028, 032, ui_kit/content_box/017-020 (corners), ui_kit/content_box_bottom/027.\n\nThe user explicitly asks for client-side resizing of the remastered art (action cells, bigmap close), which the resize-on-asset rule allows only when asked; their quality rule applies to every scale: nearest neighbour or a high-sharpness resample, never plain linear filtering.\n\n## Client agent, 2026-10-03: built, installed, self-checked (Debug)\n\n- general.hba: ui_widgets sheets 00, 01, 05 repacked and `data/ui_frame_sizes.json` added through the Workbench; re-read from disk: pixels + frame tables match the packed files, sha256 5178ccb3...; deployed to bin/client (hash equal).\n- Sharp path: every ui_widgets / ui_screens / status icon / NPC bar draw resamples once to its exact on-screen pixel size (Lanczos-3 reduce, nearest whole-number enlarge, Catmull-Rom other enlarge, premultiplied), caches it, and blits 1:1 NEAREST. Backdrops no longer sample LINEAR.\n- Self-check over the bridge at 640x480, 1920x1080, 2560x1440 x UI/bar scale 50/100/150: HUD + action cells (normal/hover/pressed), minimap frame + tab (top, bottom-left, bottom-right), big map, Settings with new corners/close/bottom. Evidence: build/screenshots/hb0295_*.\n- Fixed during the check: big map open area backed with parchment (the square map left the world showing in the wide panel); close seated where the rim is solid; big map and bottom-docked minimap rest on the action bar's live top at any bar scale.\n- Release cost unmeasured (PM builds Release). Findings: HB-0297..HB-0302.\n\nUser 2026-10-03: checkbox mockup choice - \"D would be my option\": the whole box from the icon font (Material Icons check_box U+E834 / check_box_outline_blank U+E835), no primitive. To build after the HB-0295 UI test finishes (a rebuild would swap the client under the tester).\n\nUser 2026-10-03: option D colours - one colour per state, drawn by the icon font with the client's tint; \"on the hover can we brighten the color to indicate mouse interaction?\" -> yes: normal kit gold, a brighter gold on hover, greyed when disabled. Colours as named ui_colors constants so they are easy to change.\n\n## Fix round (client, 2026-10-03)\n\n- Checkbox is now mockup D: the whole box is a Material Icons glyph (check_box U+E834 / check_box_outline_blank U+E835) drawn by content_box draw_checkbox in one ink per state, ui_colors checkbox_ink / checkbox_ink_hover / checkbox_ink_disabled. Replaced at every use: Settings dialog + front-end Settings (rows and Sound mutes), spellbook study toggle, drop-confirm and shop-confirm ticks, login Remember username.\n- ui_kit frames 73-74 (old checkbox box + tick) retired: no reader left in code; blanked in stage general.hba (pixels + 2 px extrusion cleared, frames shrunk to 1x1, indices kept so 75+ keep their numbers). general.hba sha256 91cc926c...\n- HB-0304, HB-0305, HB-0306 fixed, in_review.\n- Crops: build/screenshots/hb0295_fix_*.png.\n\nUser 2026-10-03 (testing the login screen): \"Checkbox needs to shrink by 35%\". Current geometry: checkbox_em 24, checkbox_size 18, glyph inset 3 (content_box.h:173-175).\n\nUser 2026-10-04: \"Can you go ahead and commit and push into dev. I think we can call this done and dusted\"; fonts approved for commit. Closed with the dev-08-fonts-and-config commit.\n"
+}

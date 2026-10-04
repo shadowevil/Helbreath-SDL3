@@ -1,0 +1,23 @@
+{
+  "id": "HB-0346",
+  "summary": "hb_probe walk_behind.stamp returns a stale reading when no occluder stamp was drawn (live false, occluders 0)",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "test",
+  "created": "2026-10-04T21:30:44Z",
+  "updated": "2026-10-04T23:33:45Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/in_game_screen.cpp"
+    ],
+    "tickets": [
+      "HB-0341",
+      "HB-0349"
+    ]
+  },
+  "body": "Found by the test agent during the HB-0340 / HB-0341 verify run (2026-10-04, client DEV.42338+6095, gpu/vulkan).\n\n`hb_probe`'s `walk_behind.stamp` (the GPU readback of the occluder stamp, `in_game_screen::walk_behind_probe`, `debug_read_occluder`) returns a non-null reading when no stamp was drawn this frame.\n\nMeasured, after entering the Elvine cathedral interior (map 21, `cath_2`), player at (38,40), probe at window (960,540):\n\n```\n\"walk_behind\": {\"available\": true, \"live\": false, \"occluders\": 0, \"pixel\": [400,300],\n  \"player_row\": 40.5, \"stamp\": {\"coverage\": 1.0, \"hides_player\": false, \"row\": 38.498039215686276}}\n```\n\n`live` is false and `occluders` is 0, yet `stamp` reports full coverage at row 38.5. The interior has no large objects, so this is a texture left over from the previous map / frame, decoded against the current view. A few seconds later in Elvine and on Traveler Zone the same probe over open ground returned `stamp: null` as expected.\n\nImpact: probe only - characters are tested against the stamp only while `live` is true (`begin_subject_walk_behind` returns early), and nothing on screen looked wrong. But a tester reading `stamp` alone gets false evidence.\n\nDone when: `stamp` is null (or flagged stale) whenever the stamp was not drawn this frame, e.g. gate the readback on `m_walk_behind_live`, or clear the stamp target when there are no occluders.\n\n## Client agent, 2026-10-04: fixed under HB-0349\n\nwalk_behind_probe now reads the occluder back only when `m_walk_behind_live` is set, that is, only when a stamp was drawn this frame. So:\n- a frame with no stamp reports no `stamp` block instead of a stale one;\n- a probe no longer stalls about 20 ms in Debug on the GPU readback.\n\nNeeds the test agent to confirm in a Debug build containing the change: with live false and occluders 0, hb_probe should return no walk_behind.stamp.\n\nUser 2026-10-04: \"Can you go ahead and commit and push into dev. I think we can call this done and dusted\"; fonts approved for commit. Closed with the dev-08-fonts-and-config commit.\n"
+}

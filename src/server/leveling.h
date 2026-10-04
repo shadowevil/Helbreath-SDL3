@@ -12,6 +12,7 @@ namespace hb::server
 	inline constexpr double leveling_min_exponent = 0.1;
 	inline constexpr double leveling_max_exponent = 8.0;
 	inline constexpr double leveling_min_curve_factor = 0.01;
+	inline constexpr double leveling_min_defense_softness = 1.0; // it divides
 
 	// Leveling (worldserver.json "experience"): bracket(L) = base * L^exponent * curve_factor; gained_factor scales
 	// kill rewards. `base` is a placeholder (working/reference/historical/docs/plans/leveling-and-experience.md).
@@ -23,6 +24,11 @@ namespace hb::server
 		double exponent = 0.78;      // curve steepness; ~0.78 puts level 19->20 at ~1000 (solved from the anchors)
 		double curve_factor = 1.0;   // scales the requirement (the limit), baked into the table
 		double gained_factor = 1.0; // scales the reward per kill; 1.0 = neutral (creature exp is stat-derived)
+		// How much defense counts toward a creature's effective hp when its reward is placed in its band.
+		double creature_defense_softness = 50.0;
+		bool level_up_full_heal = true; // a level-up refills HP, MP and SP (the 1999 rule)
+
+		[[nodiscard]] bool operator==(const leveling_config&) const = default;
 	};
 
 	[[nodiscard]] leveling_config parse_leveling_config(const nlohmann::json& experience);

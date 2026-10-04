@@ -1,0 +1,25 @@
+{
+  "id": "HB-0302",
+  "summary": "decisions/map-windows.md is stale after HB-0295: big map overlay retired, 2x cap, parchment backing, minimap 8-slice and bottom dock",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "docs"
+  ],
+  "author": "client",
+  "created": "2026-10-03T17:46:50Z",
+  "updated": "2026-10-03T17:50:52Z",
+  "links": {
+    "commits": [],
+    "files": [
+      ".claude/design/decisions/map-windows.md"
+    ],
+    "tickets": [
+      "HB-0295",
+      "HB-0292"
+    ]
+  },
+  "body": "`.claude/design/decisions/map-windows.md` still describes the big map's feather overlay drawn ON TOP of the map (retired by the user's new art) and a fixed 480-high minimap snap. After HB-0295:\n- Big map: map first, then the wide panel whose feathered rim fades it; the bare open area is backed with the rim's parchment (`ui_colors::bigmap_backing`) so a square map in the wide panel never shows the world; the panel fits the view above the action bar's live top (any bar scale) and never draws above 2x its art pixels; the close button is seated at fixed art-pixel offsets where the rim is solid; the name banner is a 3-slice via draw_three_slice_h.\n- Minimap: the frame is an 8-slice (draw_eight_slice); the coordinates tab hangs under the frame, or stands above it when docked in a bottom corner (HB-0292); the tab takes clicks (dialog::ornament_hit_rect); a bottom dock rests on the action bar's top (dialog::set_dock_floor) instead of sliding under the bar.\nThe decisions docs are PM-owned, so this is filed rather than edited.\n\n2026-10-03 PM: fixed - map-windows.md updated (big map draw order, parchment backing, 2x cap, header 3-slice; minimap 8-slice, tab below/above, ornament_hit_rect, set_dock_floor). Symbols checked in the tree.\n"
+}

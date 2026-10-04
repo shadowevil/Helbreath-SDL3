@@ -1,6 +1,7 @@
 #pragma once
 
 #include "shared/game/localization.h"
+#include "shared/game/object_footprint.h"
 #include "shared/net/protocol.h"
 
 #include <array>
@@ -25,18 +26,20 @@ namespace hb::client
 			hb::shared::net::cache_resource::archetype_presets, hb::shared::net::cache_resource::loc_archetype,
 			// loc_map too, for the character cards' map names; world_enter keeps it for a direct-to-world path
 			hb::shared::net::cache_resource::loc_map};
-		inline constexpr std::array<hb::shared::net::cache_resource, 12> world_enter = {
+		inline constexpr std::array<hb::shared::net::cache_resource, 14> world_enter = {
 			hb::shared::net::cache_resource::items, hb::shared::net::cache_resource::creatures,
 			hb::shared::net::cache_resource::npc_dialogue, hb::shared::net::cache_resource::spells,
-			hb::shared::net::cache_resource::status_effects, hb::shared::net::cache_resource::loc_item,
+			hb::shared::net::cache_resource::status_effects, hb::shared::net::cache_resource::object_footprints,
+			hb::shared::net::cache_resource::gameobject_interactions, hb::shared::net::cache_resource::loc_item,
 			hb::shared::net::cache_resource::loc_effect, hb::shared::net::cache_resource::loc_map,
 			hb::shared::net::cache_resource::loc_creature, hb::shared::net::cache_resource::loc_dialogue,
 			hb::shared::net::cache_resource::loc_spell, hb::shared::net::cache_resource::loc_status};
-		inline constexpr std::array<hb::shared::net::cache_resource, 14> all = {
+		inline constexpr std::array<hb::shared::net::cache_resource, 16> all = {
 			hb::shared::net::cache_resource::archetype_presets, hb::shared::net::cache_resource::loc_archetype,
 			hb::shared::net::cache_resource::items, hb::shared::net::cache_resource::creatures,
 			hb::shared::net::cache_resource::npc_dialogue, hb::shared::net::cache_resource::spells,
-			hb::shared::net::cache_resource::status_effects, hb::shared::net::cache_resource::loc_item,
+			hb::shared::net::cache_resource::status_effects, hb::shared::net::cache_resource::object_footprints,
+			hb::shared::net::cache_resource::gameobject_interactions, hb::shared::net::cache_resource::loc_item,
 			hb::shared::net::cache_resource::loc_effect, hb::shared::net::cache_resource::loc_map,
 			hb::shared::net::cache_resource::loc_creature, hb::shared::net::cache_resource::loc_dialogue,
 			hb::shared::net::cache_resource::loc_spell, hb::shared::net::cache_resource::loc_status};
@@ -112,6 +115,14 @@ namespace hb::client
 		[[nodiscard]] const hb::shared::net::npc_talk_node_row* talk_node(std::uint32_t node_id) const;
 		[[nodiscard]] const std::vector<hb::shared::net::npc_talk_choice_row>& choices_of(
 			std::uint32_t node_id) const;
+		// the click-to-use row for a gameobject catalog type (object_appeared.gameobject_id), or nullptr: the type
+		// is not interactive, or the cache has not arrived (the server validates every use regardless)
+		[[nodiscard]] const hb::shared::net::gameobject_interaction_cache_row* gameobject_interaction_of(
+			std::uint32_t gameobject_id) const;
+		// the BLOCKED tiles of a gameobject catalog type, as offsets from its placement (HB-0321); empty when the
+		// type blocks nothing or the cache has not arrived (the server's own grid is the authority regardless)
+		[[nodiscard]] std::span<const hb::shared::game::footprint_offset> object_footprint_of(
+			std::uint32_t gameobject_id) const;
 
 	private:
 		struct blob
@@ -172,6 +183,10 @@ namespace hb::client
 		std::unordered_map<std::uint32_t, hb::shared::net::npc_greeting_row> m_npc_greeting_by_id;
 		std::unordered_map<std::uint32_t, hb::shared::net::npc_talk_node_row> m_talk_nodes;
 		std::unordered_map<std::uint32_t, std::vector<hb::shared::net::npc_talk_choice_row>> m_talk_choices;
+		// click-to-use object types by gameobject catalog id (hover cursor + walk-in range)
+		std::unordered_map<std::uint32_t, hb::shared::net::gameobject_interaction_cache_row> m_gameobject_interactions;
+		// object footprints by gameobject catalog id (click-to-move routes around them)
+		std::unordered_map<std::uint32_t, std::vector<hb::shared::game::footprint_offset>> m_object_footprints;
 		std::uint64_t m_generation = 0; // bumped on each rebuild_derived (see generation())
 	};
 

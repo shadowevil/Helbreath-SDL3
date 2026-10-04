@@ -9,8 +9,8 @@ namespace hb::client
 
 	struct screen_context;
 
-	// The "You have died" window: NORMAL-tier, and only Revive or leaving the world clears it
-	// (see .claude/design/decisions/dialog-base-and-routing.md)
+	// The "You have died" window: NORMAL-tier, and only its bold Revive or leaving the world clears it; a forced
+	// choice, so Escape does nothing here (see .claude/design/decisions/dialog-base-and-routing.md)
 	class revive_dialog : public dialog
 	{
 	public:
@@ -18,7 +18,7 @@ namespace hb::client
 
 		void on_open(screen_context& ctx) override; // centre in the live UI width before the first render (no flash)
 
-		[[nodiscard]] bool dismissable() const override { return false; } // Escape leaves the world, never closes this
+		[[nodiscard]] bool dismissable() const override { return false; } // a forced choice: Escape never closes this
 
 	protected:
 		[[nodiscard]] bool can_close() const override { return false; }        // cannot be closed - revive (or leave)

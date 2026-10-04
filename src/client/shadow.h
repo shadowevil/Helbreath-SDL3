@@ -72,6 +72,10 @@ namespace hb::client
 			return !m_sheets.empty();
 		}
 
+		// The resident alpha of one pixel of (sheet, frame), in the frame's own coordinates; 0 outside it or when
+		// the sheet is not loaded. The see-through bubble asks whether an object's art covers a point.
+		[[nodiscard]] std::uint8_t alpha_at(std::size_t sheet, std::size_t frame, int frame_x, int frame_y) const;
+
 #ifdef DEF_CLAUDE_TESTING
 		// LIVE PIVOT RELOAD (pivot_reload.h): adopt fresh pivots for ONE sheet and drop its anchor-space bakes.
 		// False, changing nothing, when the frame count differs.

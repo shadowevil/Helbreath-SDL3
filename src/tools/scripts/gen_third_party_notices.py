@@ -69,7 +69,39 @@ MANIFEST = [
         "url": "No upstream home - a 1993 public-domain font by Doug Miles, outlines by Earl Allen & Doug Miles",
         "licence": "Public Domain",
         "source": "fonts/black-chancery-public-domain.txt",
-        "note": "Shipped as data/general.hba -> fonts/black_chancery.ttf (spell book rows, damage numbers).",
+        "note": "Shipped as data/general.hba -> fonts/black_chancery.ttf (spell book rows, the cast shout).",
+    },
+    {
+        "title": "Niramit (Bold)",
+        "url": "https://github.com/cadsondemak/Niramit",
+        "licence": "SIL Open Font License 1.1",
+        "source": "fonts/niramit-OFL.txt",
+        "note": "Shipped as data/general.hba -> fonts/niramit_bold.ttf, unmodified (floating combat text).",
+    },
+    {
+        "title": "Gulim",
+        "url": "https://github.com/googlefonts/gulim",
+        "licence": "SIL Open Font License 1.1",
+        "source": "fonts/gulim-OFL.txt",
+        "note": (
+            "Shipped as data/general.hba -> fonts/gulim_latin.ttf (small overlay text).\n"
+            "\n"
+            "MODIFICATION NOTICE: the shipped font is a SUBSET of the upstream gulim.ttf. It keeps the\n"
+            "Basic Latin and Latin-1 glyphs only and drops the hinting instructions. No glyph outline\n"
+            "was altered."
+        ),
+    },
+    {
+        "title": "Tahoma (Wine's replacement font, Regular and Bold)",
+        "url": "https://www.winehq.org",
+        "licence": "GNU LGPL 2.1 or later",
+        "source": "fonts/wine-tahoma-LGPL-2.1.txt",
+        "note": (
+            "Shipped as data/general.hba -> fonts/wine_tahoma.ttf and fonts/wine_tahoma_bold.ttf,\n"
+            "unmodified. Each is a separate data file inside the archive and can be replaced without\n"
+            "relinking the game. Source: the Wine source tree, fonts/tahoma.sfd and fonts/tahomabd.sfd\n"
+            "(https://gitlab.winehq.org/wine/wine)."
+        ),
     },
     {
         "title": "AvQest",

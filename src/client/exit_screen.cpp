@@ -35,7 +35,7 @@ namespace hb::client
 		: screen(context)
 	{
 		m_lines = message_lines(lang::get("exit.message"));
-		font& text_font = m_context.font_regular;
+		font& text_font = m_context.font_general;
 		const int line_count = static_cast<int>(m_lines.size());
 		int max_width = 0;
 		for (const std::string_view line : m_lines)
@@ -89,7 +89,7 @@ namespace hb::client
 		                                   .fill_opacity = panel_fill_opacity,
 		                                   .fill_darken = panel_fill_darken});
 
-		font& text_font = m_context.font_regular;
+		font& text_font = m_context.font_general;
 		const int line_height = text_font.get_line_height();
 		int y = m_panel.y + (m_panel.height - m_block_height) / 2;
 		for (const std::string_view line : m_lines)

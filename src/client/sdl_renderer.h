@@ -77,8 +77,22 @@ namespace hb::client
 		[[nodiscard]] bool depth_lit_available() const override;
 		[[nodiscard]] bool begin_depth_lit(float light_row, float row_softness) override;
 		void end_depth_lit() override;
+		[[nodiscard]] bool walk_behind_available() const override;
+		[[nodiscard]] bool begin_occluder_stamp() override;
+		void end_occluder_stamp() override;
+		[[nodiscard]] bool begin_column_depth(const column_depth_rows& columns) override;
+		void end_column_depth() override;
+		[[nodiscard]] bool begin_walk_behind(float subject_row, bubble_reveal reveal) override;
+		void end_walk_behind() override;
+		[[nodiscard]] bool bubble_available() const override;
+		void set_bubble(const see_through_bubble& bubble) override;
+		[[nodiscard]] bool begin_bubble_fade() override;
+		void end_bubble_fade() override;
+		void begin_draw_bounds() override;
+		[[nodiscard]] bool end_draw_bounds(rect& bounds) override;
 #ifdef DEF_CLAUDE_TESTING
 		void debug_blit_depth() override;
+		[[nodiscard]] bool debug_read_occluder(int x, int y, color& out) override;
 #endif
 
 		// textures and draws
@@ -106,6 +120,11 @@ namespace hb::client
 		void draw_tinted_scaled_screen(const texture& source_texture, const rect& source, float dest_x,
 		                               float dest_y, float dest_width, float dest_height,
 		                               const color& tint) override;
+		[[nodiscard]] bool ui_rect_to_pixels(float x, float y, float width, float height,
+		                                     rect& pixels) const override;
+		void draw_at_pixels(const texture& source_texture, const rect& source, const rect& pixels,
+		                    const color& tint, pixel_blend blend, double angle_degrees) override;
+		[[nodiscard]] std::uint64_t frame_serial() const override { return m_frame_serial; }
 		void draw_quad(const texture& source_texture, const rect& source, const quad_corners& corner_xs,
 		               const quad_corners& corner_ys, const color& tint) override;
 		void draw_quad_additive(const texture& source_texture, const rect& source, const quad_corners& corner_xs,
@@ -172,7 +191,17 @@ namespace hb::client
 		static constexpr std::uint32_t depth_shader_uniform_buffers = 2; // its block sits at b1, so slots 0..1
 		static constexpr std::uint32_t depth_uniform_slot = 1;          // SDL owns slot 0 for its own constants
 		static constexpr std::size_t depth_uniform_floats = 4;          // texel w, texel h, light row, softness
-		static constexpr std::uint32_t depth_state_sampler_bindings = 1; // the depth stamp
+		static constexpr std::uint32_t depth_state_sampler_bindings = 1; // one stamp at t1, for every stamp reader
+		// the walk-behind pair (HB-0341): the column stamp reads only its silhouette; the test reads the occluder too
+		static constexpr std::uint32_t column_shader_samplers = 1;        // the silhouette at t0
+		static constexpr std::uint32_t walk_shader_samplers = 2;          // the sprite at t0, the occluder at t1
+		static constexpr std::size_t column_header_floats = 4;            // origin, width, count, row step
+		static constexpr std::size_t walk_header_floats = 4;              // texel w, texel h, row, coverage cut
+		// the see-through bubble (HB-0342): the fade reads only its sprite; both shaders end with the same two lines
+		static constexpr std::uint32_t bubble_shader_samplers = 1;        // the sprite at t0
+		static constexpr std::size_t bubble_uniform_floats = 8;           // centre, core axes, margin, feather, amount, whole
+		static constexpr std::size_t walk_uniform_floats = walk_header_floats + bubble_uniform_floats;
+		static constexpr float bubble_reveal_whole = 1.0f;                // the shaders' flag: draw a hidden pixel unfaded
 
 		// pixel values
 		static constexpr std::uint8_t channel_max = 255;
@@ -223,6 +252,41 @@ namespace hb::client
 		void enter_output_space();
 		void leave_output_space();
 
+		// A world-sized buffer of encoded rows: cleared transparent, sampled NEAREST by a shader, never composited.
+		struct stamp_target
+		{
+			SDL_Texture* texture = nullptr;
+			int width = 0;
+			int height = 0;
+			bool active = false;             // a scope is open and owes a restore
+			SDL_Texture* return_to = nullptr;
+			bool valid = false;              // set only by a successful clear; a failed bind leaves undefined VRAM
+		};
+
+		// The shared body of begin_depth_stamp and begin_occluder_stamp. `reader` is the render state that binds
+		// this texture; it is dropped BEFORE any recreate, so a failed create never leaves it holding a freed handle.
+		[[nodiscard]] bool begin_stamp(stamp_target& stamp, SDL_GPURenderState*& reader, std::string_view what);
+		void end_stamp(stamp_target& stamp, std::string_view what);
+		void destroy_stamp_reader(SDL_GPURenderState*& reader);
+
+		// One embedded fragment shader for this device, or nullptr (logged as a capability, not a fault).
+		[[nodiscard]] SDL_GPUShader* create_fragment_shader(std::span<const shader_blob> blobs, std::uint32_t samplers,
+		                                                    std::uint32_t uniform_buffers, std::string_view what);
+		// The POINT sampler every stamp is read through; false when it cannot be created.
+		[[nodiscard]] bool ensure_point_sampler(std::string_view what);
+		// A render state for `shader` that also binds `sampled` (a stamp) at t1, or binds nothing extra when null.
+		[[nodiscard]] SDL_GPURenderState* create_render_state(SDL_GPUShader* shader, SDL_Texture* sampled,
+		                                                      std::string_view what);
+		// Pushes `params` at the uniform slot and binds the state; false on failure.
+		[[nodiscard]] bool bind_render_state(SDL_GPURenderState* state, std::span<const float> params,
+		                                     std::string_view what);
+
+		// The bubble's uniform lines in target pixels (the render scale applied), `whole` in the last float.
+		[[nodiscard]] std::array<float, bubble_uniform_floats> bubble_uniforms(float reveal, float whole) const;
+
+		// Grows the open draw-bounds capture by one destination rect; a no-op when none is open.
+		void note_draw_bounds(float x, float y, float width, float height);
+
 		// The warm half of begin_depth_lit: push this light's row and bind the state.
 		[[nodiscard]] bool set_depth_lit_uniforms(float light_row, float row_softness);
 
@@ -233,6 +297,13 @@ namespace hb::client
 		// Logs what the selected backend can do: render targets, the custom blends, a GPU device.
 		void log_backend_capabilities();
 #endif
+
+		// Target pixels per UI-logical unit and the presentation offset, for the current render target: the window
+		// under the UI presentation, or 1:1 for a texture target or the output-space overlay.
+		void ui_pixel_transform(float& offset_x, float& offset_y, float& scale_x, float& scale_y) const;
+
+		// The composed screen blend (dst + src * (1 - dst)), or 0 when this backend has no custom blends.
+		[[nodiscard]] std::uint32_t screen_blend_mode();
 
 		// Transforms a destination rect by the active UI-scale scope; snap=true edge-snaps to window pixels.
 		void apply_ui_scale(float& x, float& y, float& w, float& h, bool snap = true) const;
@@ -259,10 +330,33 @@ namespace hb::client
 		// and begin_depth_stamp drops the state wherever it recreates the texture the state binds.
 		SDL_GPUShader* m_depth_shader = nullptr;
 		SDL_GPURenderState* m_depth_state = nullptr;
-		SDL_GPUSampler* m_depth_gpu_sampler = nullptr;
+		SDL_GPUSampler* m_point_sampler = nullptr; // shared by every stamp reader
 		bool m_depth_shader_failed = false; // same one-shot rule as the probe
-		bool m_depth_state_bound = false;   // bound between begin/end_depth_lit; present() sweeps a leak
+		// any custom state bound between a begin and its end (one at a time); present() sweeps a leak
+		bool m_custom_state_bound = false;
 		mutable bool m_depth_backend_reported = false; // depth_lit_backend_blocked has logged its line
+
+		// The walk-behind pair (HB-0341), built once on first use; either failing latches the feature off.
+		SDL_GPUShader* m_column_shader = nullptr;
+		SDL_GPURenderState* m_column_state = nullptr;
+		SDL_GPUShader* m_walk_shader = nullptr;
+		SDL_GPURenderState* m_walk_state = nullptr; // binds the occluder stamp; dropped wherever that is recreated
+		bool m_walk_behind_failed = false;
+
+		// The see-through bubble (HB-0342): the fade shader, built once on first use; a failure latches it off.
+		SDL_GPUShader* m_bubble_shader = nullptr;
+		SDL_GPURenderState* m_bubble_state = nullptr;
+		bool m_bubble_failed = false;
+		see_through_bubble m_bubble{};    // this frame's (set_bubble)
+		bool m_bubble_uniforms_stale = true; // the fade state's uniforms predate the last set_bubble
+
+		// the draw-bounds capture (begin_draw_bounds): the union so far, in draw space
+		bool m_bounds_open = false;
+		bool m_bounds_any = false;
+		float m_bounds_left = 0.0f;
+		float m_bounds_top = 0.0f;
+		float m_bounds_right = 0.0f;
+		float m_bounds_bottom = 0.0f;
 
 		std::vector<rect> m_clip_stack;
 
@@ -296,14 +390,10 @@ namespace hb::client
 		bool m_overexpose_active = false;
 		SDL_Texture* m_overexpose_return = nullptr;
 
-		// the depth stamp: cleared transparent, sampled by the compare shader, never composited
-		SDL_Texture* m_depth_target = nullptr;
-		int m_depth_w = 0;
-		int m_depth_h = 0;
-		bool m_depth_active = false;
-		SDL_Texture* m_depth_return = nullptr;
-		// set only by a successful clear; a non-null texture whose bind failed holds undefined VRAM
-		bool m_depth_valid = false;
+		// the depth stamp: every sprite's sort row, sampled by the light compare
+		stamp_target m_depth;
+		// the occluder stamp (HB-0341): large objects' column rows only, sampled by the walk-behind test
+		stamp_target m_occluder;
 
 		// the requested world VIEW size (before the margin); larger than logical when zoomed out
 		int m_world_view_w = 0;
@@ -315,6 +405,11 @@ namespace hb::client
 		int m_ui_width = native_width; // recomputed in apply_settings
 		bool m_ui_fill = false;            // set each frame by the screen manager (set_ui_fill)
 		float m_logical_scale = 1.0f;
+		bool m_output_space = false;       // between enter_output_space and leave_output_space
+		std::uint64_t m_frame_serial = 0;  // advanced by present()
+#ifdef DEF_CLAUDE_TESTING
+		bool m_render_scaled = false;      // set_render_scale is not 1:1 (the debug map overview)
+#endif
 		int m_world_scale_mode = 0;        // an SDL_ScaleMode
 		int m_presentation_mode = 0;       // the UI's SDL_RendererLogicalPresentation (always aspect-correct)
 		int m_world_presentation_mode = 0; // the world's: STRETCH under the stretch aspect, else the UI's

@@ -1,0 +1,18 @@
+{
+  "id": "HB-0291",
+  "summary": "UI kit sprites lost most of their resolution when the UI sprites were repacked",
+  "status": "blocked",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "dev-08-fonts-and-config",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-03T14:50:09Z",
+  "updated": "2026-10-03T15:37:20Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-03: \"It also appears when we repacked the UI sprites, we reduced the quality by a metric ton. Is there a way to fix that?\" - screenshot of the UI kit sheet (red arrow / minus / plus buttons, lion latch plate, scrollwork corners, round close buttons, long bar plates) where every piece is soft, as if stored low-res and upscaled.\n\nPM 2026-10-03: read-only investigation dispatched (root cause, source vs stored pixel sizes, HD sources in working/HD Assets, fix options against the resize / bake rules). The Workbench is not used for it while the client agent edits general.hba for HB-0288..0290.\n\n## 2026-10-03 PM: investigation result (read-only agent, archive read with hba-lib hbacli on a copy, not the Workbench)\n\n- No repack lost quality: ui_kit and ui_widgets sheets 02-05 in general.hba are byte-identical to the pre-migration ui_widgets.pak (039c211^); the hash is unchanged since.\n- Cause: ccefbbf (2026-06-24, \"high-resolution interface pass\") baked at bake_density 2 from sources only ~1-2x the 1999 art (`working/HD Assets/`, a 2018 pack, and native placeholders in `working/reference/`), so most frames were UPSCALED 1.5-2x with the retired baker's box filter (assetc/main.cpp:742-743 says lower-res sources \"bake upscaled (soft)\").\n- Render path ruled out (LINEAR sampling, sprite_collection.cpp:60).\n- Inventory, one row per frame with the size to author at: `working/.claude-working/pm/ui_quality/missing_assets.md` (220 frames: 66 NO-HD placeholder, 104 TOO-SMALL, 50 OK, 0 missing files). Evidence: cmp_close.png, cmp_corner.png, kit_bottom.png in the same folder.\n- Fix needs new art at the listed sizes, then a one-off repack (Workbench replace_entry + import_frames_json; a new script needs the user's approval) and a per-sheet density in helbreath_game.cpp. ~4-5 MB more texture memory for ui_kit + hud_set.\n- Agent error corrected by the PM: it reported hud_stamina_fill, hud_hunger_fill and hud_stance_safe as unreferenced; they are used in in_game_screen.cpp render (the vertical bars and the stance face).\n\nBlocked on the user: art authoring from the inventory.\n\n2026-10-03 (HB-0294 export): re-import note - the packer left 1 px of duplicated edge pixels around 99/120 ui_kit, 5/12 cursor and 5/8 bigmap frames (and 2 px around the info trim slices, deliberate). Exported PNGs exclude it; a repack must re-add it or tiled/scaled frames get seams. Per-frame files to re-author: working/UI Assets/ (index.md).\n\nUser 2026-10-03: \"The goal with this UI rework is to improve the quality - so some assets may need reworked.\" Re-authoring is in scope, not only a repack.\n\nUser 2026-10-03: target resolution is 1440p - \"We are going to try to build for 1440p so that it looks crispy at all resolutions and scales\". working/UI Assets/index.md now has an AUTHOR @1440p UI150% column (1080p UI150% need x 4/3) and stored-vs-1440p: 18 OK (status icons), 197 SHORT, 14 not measured (NPC portraits, contain-fit). The HB-0288 stance faces (stored 160, need 194) can be re-baked from the existing ~280 px source without new art.\n\nUser 2026-10-03: \"We are going to hold off on the tool for now\" - no re-import script is built yet; ask again when re-authored art is ready.\n"
+}

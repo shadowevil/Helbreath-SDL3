@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Footprint Editor</title>
+	<link rel="stylesheet" href="style.css">
+</head>
+<body>
+	<header class="topbar">
+		<span class="brand">Footprint Editor</span>
+		<span id="progress" class="progress"></span>
+		<span id="source" class="muted"></span>
+	</header>
+	<main class="layout">
+		<aside class="list-pane">
+			<div class="filters">
+				<input id="search" type="search" placeholder="id or d:display id" autocomplete="off">
+				<div class="filter-row">
+					<select id="category-filter">
+						<option value="">all categories</option>
+					</select>
+					<select id="status-filter">
+						<option value="">all</option>
+						<option value="open">not saved</option>
+						<option value="done">saved</option>
+					</select>
+				</div>
+				<label class="check"><input id="placed-only" type="checkbox" checked> placed only</label>
+			</div>
+			<div id="list-count" class="muted list-count"></div>
+			<ol id="object-list" class="object-list"></ol>
+		</aside>
+		<section class="canvas-pane">
+			<div class="toolbar">
+				<span id="object-title" class="object-title">-</span>
+				<span class="spacer"></span>
+				<button id="zoom-out" title="zoom out (-)">-</button>
+				<span id="zoom-label" class="zoom-label">1x</span>
+				<button id="zoom-in" title="zoom in (+)">+</button>
+				<button id="zoom-fit" title="fit (f)">fit</button>
+				<label class="check">sprite (v)
+					<select id="sprite-opacity">
+						<option value="1">full</option>
+						<option value="0.5">50%</option>
+						<option value="0">off</option>
+					</select>
+				</label>
+			</div>
+			<div class="actions">
+				<button id="save" class="primary">save (s)</button>
+				<button id="clear">all walkable (c)</button>
+				<button id="undo">undo changes (z)</button>
+				<span id="result" class="result"></span>
+				<span id="save-state" class="muted"></span>
+			</div>
+			<div id="stage" class="stage">
+				<canvas id="grid"></canvas>
+			</div>
+			<div id="hover-info" class="hover-info muted">hover a tile</div>
+		</section>
+		<aside class="info-pane">
+			<h2>Legend</h2>
+			<ul class="legend">
+				<li><i class="swatch blocked"></i> NOT walkable</li>
+				<li><i class="swatch walkable"></i> walkable (everything else)</li>
+				<li><i class="swatch anchor"></i> the tile the object is placed on</li>
+			</ul>
+			<p class="muted">What you see is what gets saved: the red tiles are this object's not-walkable tiles.</p>
+			<h2>How</h2>
+			<ul class="hints">
+				<li>Click or drag: NOT walkable.</li>
+				<li>Shift + click or drag: walkable.</li>
+				<li>Save (s) when it looks right; the object then counts as done.</li>
+				<li>An orange edge in the list is a draft waiting for your review: check it, fix it, save. An object with no draft opens with one taken from today's maps. Nothing is used until you save it.</li>
+				<li>Keys: j / k or arrows next / prev, n next not saved, s save, c all walkable, z undo changes, f fit, v sprite full / 50% / off, + / - zoom.</li>
+			</ul>
+			<h2>Object</h2>
+			<dl id="facts" class="facts"></dl>
+		</aside>
+	</main>
+	<script src="app.js"></script>
+</body>
+</html>

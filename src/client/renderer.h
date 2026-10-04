@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <span>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -44,6 +45,14 @@ namespace hb::client
 		subtractive  // source subtracted: darkens without colouring; a backend that cannot draws nothing
 	};
 
+	// How draw_at_pixels combines a pre-resampled UI frame with the target.
+	enum class pixel_blend
+	{
+		alpha,
+		additive,
+		screen // the source must be PREMULTIPLIED, as for draw_tinted_scaled_screen
+	};
+
 	struct rect
 	{
 		int x = 0;
@@ -56,6 +65,41 @@ namespace hb::client
 		{
 			return point_x >= x && point_x <= x + width && point_y >= y && point_y <= y + height;
 		}
+	};
+
+	// The walk-behind column shader's row array (HB-0341): one row per 32-px tile column. The widest object art
+	// measured 2026-10-04 is 36 columns (1134 px); wider art keeps the single anchor row.
+	inline constexpr std::size_t column_depth_max_columns = 64;
+	// An occluder-stamp pixel at least half covered belongs to the object; an anti-aliased fringe below it does not.
+	inline constexpr float walk_behind_coverage_cut = 0.5f;
+
+	// One large object's per-column stamp rows, in draw space: column 0 starts at origin_x.
+	struct column_depth_rows
+	{
+		float origin_x = 0.0f;
+		float column_width = 0.0f;
+		std::span<const float> rows; // stamp units, left to right; at most column_depth_max_columns
+	};
+
+	// The see-through bubble (HB-0342), in draw space: an ellipse whose semi-axes are the core's + `margin` fades
+	// fully, then eases to nothing over `feather` beyond it. Nearer art fades; amount 0 is no bubble.
+	struct see_through_bubble
+	{
+		float centre_x = 0.0f;
+		float centre_y = 0.0f;
+		float core_x = 0.0f;  // the core ellipse's semi-axes (through the drawn box's corners)
+		float core_y = 0.0f;
+		float margin = 0.0f;  // the whole fade reaches this far past the core
+		float feather = 0.0f; // then eases out (smoothstep) over this
+		float amount = 0.0f;  // how much of the art fades where the fade is whole
+	};
+
+	// How a character hidden behind a nearer column shows inside the bubble.
+	enum class bubble_reveal
+	{
+		none,  // not at all, as without a bubble (the depth stamp)
+		faint, // drawn AFTER the art that hides it: shows at the bubble's own fade
+		whole, // drawn BEFORE that art, which the bubble fades over it: drawn unfaded, so it never fades twice
 	};
 
 	// Opaque GPU texture handle owned by whoever created it (RAII).
@@ -181,10 +225,26 @@ namespace hb::client
 		                                    float dest_y, float dest_width, float dest_height,
 		                                    const color& tint) = 0;
 
-		// Same but SCREEN-blended (a + b - a*b); takes a premultiplied glow. Dormant like the max blend.
+		// Same but SCREEN-blended (a + b - a*b); the source MUST be premultiplied (a transparent texel is then 0 and
+		// adds nothing). The HUD stance overlays draw through it.
 		virtual void draw_tinted_scaled_screen(const texture& source_texture, const rect& source, float dest_x,
 		                                       float dest_y, float dest_width, float dest_height,
 		                                       const color& tint) = 0;
+
+		// --- pixel-exact UI draws (the sharp resample path, HB-0295) ---
+		// The whole TARGET pixels a UI-logical rect covers once the active UI scale and the presentation apply,
+		// each edge snapped: the size a frame pre-resampled for it must have to land 1:1. False when the path
+		// cannot be honoured right now (a debug render scale), so the caller draws the ordinary way.
+		[[nodiscard]] virtual bool ui_rect_to_pixels(float x, float y, float width, float height,
+		                                             rect& pixels) const = 0;
+
+		// Blits `source` onto the target pixels `pixels` (ui_rect_to_pixels' space), rotated clockwise about
+		// their centre by `angle_degrees`. Same-size source and pixels give a 1:1 copy.
+		virtual void draw_at_pixels(const texture& source_texture, const rect& source, const rect& pixels,
+		                            const color& tint, pixel_blend blend, double angle_degrees) = 0;
+
+		// Counts presented frames, so a cache can drop what no recent frame has drawn.
+		[[nodiscard]] virtual std::uint64_t frame_serial() const = 0;
 
 		// Blits a source rectangle onto an arbitrary quad (corners TL, TR, BR, BL), tinted.
 		virtual void draw_quad(const texture& source_texture, const rect& source, const quad_corners& corner_xs,
@@ -233,9 +293,46 @@ namespace hb::client
 		[[nodiscard]] virtual bool begin_depth_lit(float light_row, float row_softness) = 0;
 		virtual void end_depth_lit() = 0;
 
+		// --- walk-behind depth (HB-0341): large objects' per-column rows, characters tested against them ---
+		// Whether both walk-behind shaders can run here; false = whole objects sort on their anchor row, as before.
+		[[nodiscard]] virtual bool walk_behind_available() const = 0;
+
+		// The occluder stamp: the depth-stamp encoding, written by large objects only. Same contract as
+		// begin_depth_stamp: draw into it only on true; end_occluder_stamp is always safe.
+		[[nodiscard]] virtual bool begin_occluder_stamp() = 0;
+		virtual void end_occluder_stamp() = 0;
+
+		// Wraps ONE whole silhouette draw into a stamp: each pixel takes the row of the tile column under it,
+		// looked up by x, so the art is never cut. False = stamp the single row as before.
+		[[nodiscard]] virtual bool begin_column_depth(const column_depth_rows& columns) = 0;
+		virtual void end_column_depth() = 0;
+
+		// Wraps a character's draws: a pixel where the occluder stamp holds a NEARER row is not drawn, except inside
+		// the bubble, where `reveal` says how it shows. False (draw as before) when unavailable or the occluder stamp
+		// is not valid this frame.
+		[[nodiscard]] virtual bool begin_walk_behind(float subject_row, bubble_reveal reveal) = 0;
+		virtual void end_walk_behind() = 0;
+
+		// --- the see-through bubble (HB-0342) ---
+		// Whether the fade shader can run here; false = every occluder draws opaque, as before.
+		[[nodiscard]] virtual bool bubble_available() const = 0;
+		// This frame's bubble, read by the fade and the walk-behind test; set before either opens.
+		virtual void set_bubble(const see_through_bubble& bubble) = 0;
+		// Wraps one occluder's TEXTURED draws: its alpha fades inside the bubble. False = draw it as before.
+		[[nodiscard]] virtual bool begin_bubble_fade() = 0;
+		virtual void end_bubble_fade() = 0;
+
+		// Collects the union of every textured draw's destination rect (draw space) until the end; false when
+		// nothing was drawn. The bubble measures the local player's layers with it. Not nestable.
+		virtual void begin_draw_bounds() = 0;
+		[[nodiscard]] virtual bool end_draw_bounds(rect& bounds) = 0;
+
 #ifdef DEF_CLAUDE_TESTING
 		// Blits the depth stamp over the current target: red = row, green = column, transparent = ground.
 		virtual void debug_blit_depth() = 0;
+
+		// Reads one pixel of the occluder stamp (world-target pixels) back to the CPU; false when it holds nothing.
+		[[nodiscard]] virtual bool debug_read_occluder(int x, int y, color& out) = 0;
 #endif
 
 		// Alpha-blended filled rectangle - screen fades, dialog shading.

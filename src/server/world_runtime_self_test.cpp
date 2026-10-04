@@ -1163,7 +1163,7 @@ namespace hb::server
 
 		// THE WINDOW: open from the arrival up to, not including, the deadline.
 		constexpr double arrived = 500.0;
-		constexpr double deadline = arrived + arrival_grace_seconds;
+		constexpr double deadline = arrived + player_tuning{}.arrival_grace_seconds;
 		constexpr double moment = 0.001;
 		check(arrival_grace_active(deadline, false, arrived), "arrival grace: protected at the instant of arrival");
 		check(arrival_grace_active(deadline, false, deadline - moment), "arrival grace: protected just before the limit");
@@ -1197,7 +1197,7 @@ namespace hb::server
 			message_id::use_item_request,   message_id::pickup_request,    message_id::drop_item_request,
 			message_id::equip_request,      message_id::unequip_request,   message_id::stance_change_request,
 			message_id::facing_change_request, message_id::npc_interact_request, message_id::shop_buy_request,
-			message_id::chat_send_request,  message_id::inventory_move_request};
+			message_id::chat_send_request,  message_id::inventory_move_request, message_id::object_interact_request};
 		bool every_action_ends_it = true;
 		for (const message_id id : acting_messages)
 		{
@@ -1205,7 +1205,7 @@ namespace hb::server
 		}
 		check(every_action_ends_it, "arrival grace: attacking, casting, looting, using, trading or talking ends it");
 		// a creature re-reads the grace every decision, so the limit must span more than one
-		check(arrival_grace_seconds > npc_decision_interval_seconds,
+		check(player_tuning{}.arrival_grace_seconds > npc_decision_interval_seconds,
 		      "arrival grace: the limit outlasts a creature's decision interval");
 		return check.ok();
 	}
@@ -4778,14 +4778,15 @@ namespace hb::server
 		constexpr int poison_status_id = 6;
 		constexpr double woke_at = 100.0;
 		constexpr double fight_seconds = 10.0;
-		constexpr double short_of_grace = creature_activity::sleep_grace_seconds - 0.5;
-		constexpr double long_after = 10.0 * creature_activity::sleep_grace_seconds;
+		constexpr double sleep_grace_seconds = creature_tuning{}.sleep_grace_seconds;
+		constexpr double short_of_grace = sleep_grace_seconds - 0.5;
+		constexpr double long_after = 10.0 * sleep_grace_seconds;
 		constexpr int heel_x = 30;
 		constexpr int heel_y = 31;
 
 		// THE RADIUS is a ratio of the view range (user, 2026-09-30: 1.5x), never a number of its own.
-		check(npc_activation_radius_tiles == aoi_radius_tiles * npc_activation_view_percent / percent_of_whole &&
-		          npc_activation_radius_tiles > aoi_radius_tiles && creature_activity::sleep_grace_seconds == 60.0,
+		check(npc_activation_radius_tiles == activation_radius_tiles(creature_tuning{}.activation_view_percent) &&
+		          npc_activation_radius_tiles > aoi_radius_tiles && sleep_grace_seconds == 60.0,
 		      "creature activity: the activation radius is 1.5x the view range, and the grace is 60 s");
 
 		creature_activity activity;
@@ -4810,18 +4811,18 @@ namespace hb::server
 		const double later = woke_at + long_after;
 		wolf.target_id = hunter_id;
 		wolf.state = npc::ai_state::chase;
-		const bool chasing_stays = !creature_activity::may_sleep(wolf, later);
+		const bool chasing_stays = !creature_activity::may_sleep(wolf, later, sleep_grace_seconds);
 		wolf.target_id = 0;
 		wolf.state = npc::ai_state::wander;
 		wolf.path.assign(1, hb::shared::game::tile_coord{11, 10});
 		wolf.path_index = 0;
-		const bool walking_stays = !creature_activity::may_sleep(wolf, later);
+		const bool walking_stays = !creature_activity::may_sleep(wolf, later, sleep_grace_seconds);
 		wolf.path_index = wolf.path.size();
 		wolf.moving_streamed = true;
-		const bool gliding_stays = !creature_activity::may_sleep(wolf, later);
+		const bool gliding_stays = !creature_activity::may_sleep(wolf, later, sleep_grace_seconds);
 		wolf.moving_streamed = false;
 		wolf.flinch_until = later + fight_seconds;
-		const bool staggered_stays = !creature_activity::may_sleep(wolf, later);
+		const bool staggered_stays = !creature_activity::may_sleep(wolf, later, sleep_grace_seconds);
 		wolf.flinch_until = 0.0;
 		check(chasing_stays && walking_stays && gliding_stays && staggered_stays,
 		      "creature activity: a disturbed creature stays awake after the player leaves - a target, a path, "
@@ -4831,24 +4832,24 @@ namespace hb::server
 		active_status poison;
 		poison.status_effect_id = poison_status_id;
 		wolf.statuses.push_back(poison);
-		const bool afflicted_stays = !creature_activity::may_sleep(wolf, later);
+		const bool afflicted_stays = !creature_activity::may_sleep(wolf, later, sleep_grace_seconds);
 		wolf.statuses.clear();
 		check(afflicted_stays && creature_activity::is_settled(wolf, later),
 		      "creature activity: a status keeps its carrier awake until it expires, then it is settled");
 
 		// 5. THE GRACE: settled is not enough - no player in range for the whole 60 s, counted from the last one.
-		check(!creature_activity::may_sleep(wolf, woke_at + short_of_grace) &&
-		          creature_activity::may_sleep(wolf, woke_at + creature_activity::sleep_grace_seconds),
+		check(!creature_activity::may_sleep(wolf, woke_at + short_of_grace, sleep_grace_seconds) &&
+		          creature_activity::may_sleep(wolf, woke_at + sleep_grace_seconds, sleep_grace_seconds),
 		      "creature activity: a settled creature sleeps at the grace, not before");
 		const double seen_again = woke_at + short_of_grace;
 		activity.wake(wolf, seen_again);
-		check(!creature_activity::may_sleep(wolf, woke_at + creature_activity::sleep_grace_seconds) &&
-		          creature_activity::may_sleep(wolf, seen_again + creature_activity::sleep_grace_seconds),
+		check(!creature_activity::may_sleep(wolf, woke_at + sleep_grace_seconds, sleep_grace_seconds) &&
+		          creature_activity::may_sleep(wolf, seen_again + sleep_grace_seconds, sleep_grace_seconds),
 		      "creature activity: a player back in range restarts the grace");
 
 		// 6. SLEEP: off the tick's list; a wake brings it back.
 		activity.put_to_sleep(wolf);
-		check(!wolf.awake && activity.awake().empty() && !creature_activity::may_sleep(wolf, later),
+		check(!wolf.awake && activity.awake().empty() && !creature_activity::may_sleep(wolf, later, sleep_grace_seconds),
 		      "creature activity: a sleeping creature is off the tick's list");
 		check(activity.wake(wolf, later) && activity.awake().size() == 1,
 		      "creature activity: a returning player wakes it again");
@@ -4859,7 +4860,7 @@ namespace hb::server
 		pet.state = npc::ai_state::wander;
 		activity.enlist(pet, woke_at);
 		check(pet.awake && listed(activity.summons(), pet_guid) && !pet.save_listed &&
-		          !creature_activity::may_sleep(pet, later) && !take_creature_save(pet, later, true).has_value(),
+		          !creature_activity::may_sleep(pet, later, sleep_grace_seconds) && !take_creature_save(pet, later, true).has_value(),
 		      "creature activity: a summon is always awake and never saved");
 
 		// 8. A SUMMON FOLLOWS ITS OWNER'S MAP: left behind on the old map, it lands at heel on the new one.
@@ -4896,35 +4897,205 @@ namespace hb::server
 		// melee-combat-timing.md: rest = max(floor, attack_delay_ms - rand(0..variance)), as 1999's NpcProcess.
 		constexpr int slime_delay_ms = 2100; // the slime row HB-0258 measured
 		constexpr double unscaled = 1.0;
+		constexpr int full_variance_ms = creature_tuning{}.attack_variance_ms;
+		constexpr double min_rest = creature_tuning{}.attack_min_seconds;
 		constexpr double tolerance = 1e-9;
 		constexpr double slime_longest_seconds = 2.1;
 		constexpr double slime_shortest_seconds = 1.4; // 2100 ms less the whole 700 ms variance
-		const double longest = creature_swing_rest_seconds(slime_delay_ms, 0, unscaled);
-		const double shortest = creature_swing_rest_seconds(slime_delay_ms, creature_attack_variance_ms, unscaled);
+		const double longest = creature_swing_rest_seconds(slime_delay_ms, 0, min_rest, unscaled);
+		const double shortest = creature_swing_rest_seconds(slime_delay_ms, full_variance_ms, min_rest, unscaled);
 		check(std::abs(longest - slime_longest_seconds) < tolerance,
 		      "swing rest: no variance rolled rests the whole attack delay");
 		check(std::abs(shortest - slime_shortest_seconds) < tolerance,
 		      "swing rest: the full variance shaves 700 ms off the delay");
 		bool inside = true;
-		for (int variance_ms = 0; variance_ms <= creature_attack_variance_ms; ++variance_ms)
+		for (int variance_ms = 0; variance_ms <= full_variance_ms; ++variance_ms)
 		{
-			const double rest = creature_swing_rest_seconds(slime_delay_ms, variance_ms, unscaled);
+			const double rest = creature_swing_rest_seconds(slime_delay_ms, variance_ms, min_rest, unscaled);
 			inside = inside && rest >= shortest - tolerance && rest <= longest + tolerance;
 		}
 		check(inside, "swing rest: every roll lands between the shaved delay and the delay, never past it");
 		// THE FLOOR: a fast creature never strikes faster than the floor, whatever is rolled.
 		constexpr int fast_delay_ms = 800;
-		check(std::abs(creature_swing_rest_seconds(fast_delay_ms, creature_attack_variance_ms, unscaled) -
-		               creature_attack_min_seconds) < tolerance,
+		check(std::abs(creature_swing_rest_seconds(fast_delay_ms, full_variance_ms, min_rest, unscaled) -
+		               min_rest) < tolerance,
 		      "swing rest: the floor holds when the variance would cut below it");
 		// A SLOWING STATUS stretches the result, floor included (the 1999 freeze's +50%).
 		constexpr double chilled = 1.5;
-		check(std::abs(creature_swing_rest_seconds(slime_delay_ms, 0, chilled) - slime_longest_seconds * chilled) <
+		check(std::abs(creature_swing_rest_seconds(slime_delay_ms, 0, min_rest, chilled) - slime_longest_seconds * chilled) <
 		          tolerance,
 		      "swing rest: a slowing status stretches the rest");
-		check(std::abs(creature_swing_rest_seconds(fast_delay_ms, creature_attack_variance_ms, chilled) -
-		               creature_attack_min_seconds * chilled) < tolerance,
+		check(std::abs(creature_swing_rest_seconds(fast_delay_ms, full_variance_ms, min_rest, chilled) -
+		               min_rest * chilled) < tolerance,
 		      "swing rest: a slowing status stretches the floor too");
+		// THE FLOOR AND THE VARIANCE ARE CONFIG (creatures.attack_min_seconds / attack_variance_ms): a raised floor holds.
+		constexpr double raised_floor_seconds = 1.8;
+		check(std::abs(creature_swing_rest_seconds(slime_delay_ms, full_variance_ms, raised_floor_seconds, unscaled) -
+		               raised_floor_seconds) < tolerance,
+		      "swing rest: a raised creatures.attack_min_seconds is the new floor");
+		// THE THREE GLOBAL FACTORS: 1.0 is the authored value, health never rolls below 1, a doubled rate halves the wait.
+		constexpr int rolled = 15;
+		constexpr int delay_ms = 4000;
+		check(scaled_creature_damage(rolled, 1.0) == rolled && scaled_creature_damage(rolled, 2.0) == 30 &&
+		          scaled_creature_damage(rolled, 0.5) == 8 && scaled_creature_damage(rolled, 0.0) == 0,
+		      "creature factors: damage is the roll times the factor, rounded");
+		check(scaled_creature_health(rolled, 1.0) == rolled && scaled_creature_health(rolled, 3.0) == 45 &&
+		          scaled_creature_health(1, 0.01) == 1,
+		      "creature factors: health is the roll times the factor, never below 1");
+		check(std::abs(respawn_delay_seconds(delay_ms, 1.0) - 4.0) < tolerance &&
+		          std::abs(respawn_delay_seconds(delay_ms, 2.0) - 2.0) < tolerance &&
+		          std::abs(respawn_delay_seconds(delay_ms, 0.5) - 8.0) < tolerance,
+		      "creature factors: the respawn rate divides the countdown");
+		constexpr int max_hp = 87;
+		check(revive_hp_of(max_hp, 1.0) == max_hp && revive_hp_of(max_hp, 0.5) == 43 && revive_hp_of(max_hp, 0.001) == 1 &&
+		          revive_hp_of(1, 0.5) == 1,
+		      "revive: the Revive button stands a player up at the configured share of max hp, at least 1");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_creature_regen(hb::shared::db::database& world, map_service& maps)
+	{
+		hb::shared::util::self_test_checks check;
+		constexpr std::uint32_t creature_guid = creature_guid_base + 1;
+		constexpr std::int64_t any_map = 1;
+		constexpr std::int64_t summoner = 9;
+		constexpr std::uint32_t some_target = 31;
+		constexpr int home = 10;
+		constexpr double start = 1000.0;
+		constexpr double step_seconds = 0.05; // one sim tick
+		constexpr double tolerance = 1e-6;
+		constexpr int max_hp = 200;
+		constexpr int delay_ms = 5000;
+		constexpr int tick_ms = 1000;
+		constexpr double one_percent = 0.01;
+		constexpr double delay_seconds = 5.0;
+
+		// THE TWO USER RULINGS (2026-10-03): damage or a held target restarts the wait, and the percent is a fraction.
+		check(regen_clock_restarts(true, false) && regen_clock_restarts(false, true) && !regen_clock_restarts(false, false),
+		      "creature regen: damage taken or a held target restarts the wait, nothing else");
+		check(regen_tick_amount(max_hp, one_percent) == 2 && regen_tick_amount(18, one_percent) == 1 &&
+		          regen_tick_amount(3060, one_percent) == 30 && regen_tick_amount(max_hp, 100.0) == max_hp &&
+		          regen_tick_amount(max_hp, 0.0) == 1,
+		      "creature regen: a tick is the fraction of max hp, floored, at least 1 and at most the pool");
+
+		self_test_rig rig(world, maps);
+		check(rig.loaded, "creature regen: the catalogs load");
+		if (!rig.loaded)
+		{
+			return check.ok();
+		}
+		world_runtime& sim = *rig.sim;
+		const auto wounded = [&](int hp)
+		{
+			npc subject = self_test_creature(creature_guid, any_map, home, home);
+			subject.max_hp = max_hp;
+			subject.current_hp = hp;
+			subject.regen_delay_ms = delay_ms;
+			subject.regen_percent = one_percent;
+			subject.regen_tick_ms = tick_ms;
+			return subject;
+		};
+		// Runs the regen step tick by tick until full or `limit_seconds`; the seconds it took.
+		const auto run_to_full = [&](npc& subject, double from, double limit_seconds)
+		{
+			const int steps = static_cast<int>(limit_seconds / step_seconds);
+			for (int step = 0; step <= steps; ++step)
+			{
+				const double now = from + step * step_seconds;
+				sim.step_creature_regen(subject, now);
+				if (subject.current_hp >= subject.max_hp)
+				{
+					return now - from;
+				}
+			}
+			return -1.0;
+		};
+
+		// THE WAIT AND THE TICK: nothing for regen_time, then one tick every regen_tick until full.
+		npc subject = wounded(max_hp - 10);
+		sim.restart_regen_clock(subject, start);
+		sim.step_creature_regen(subject, start + delay_seconds - step_seconds);
+		check(subject.current_hp == max_hp - 10 && subject.regen_pending && !subject.regenerating &&
+		          !creature_activity::is_settled(subject, start),
+		      "creature regen: nothing is restored inside regen_time, and a wounded creature is not settled");
+		sim.step_creature_regen(subject, start + delay_seconds);
+		sim.step_creature_regen(subject, start + delay_seconds + step_seconds);
+		check(subject.current_hp == max_hp - 8 && subject.regenerating,
+		      "creature regen: the first tick lands when regen_time is up, and the next only a regen_tick later");
+		const double took = run_to_full(subject, start + delay_seconds + step_seconds, 60.0);
+		check(took > 0.0 && std::abs(took + step_seconds - 4.0) < step_seconds + tolerance && !subject.regenerating &&
+		          !subject.regen_pending && creature_activity::is_settled(subject, start),
+		      "creature regen: 10 hp at 2 a tick is full four ticks after the first, and then it may settle");
+
+		// THE RESTART: a held target, and a blow, each start the wait over.
+		npc hunting = wounded(1);
+		sim.restart_regen_clock(hunting, start);
+		hunting.target_id = some_target;
+		sim.step_creature_regen(hunting, start + delay_seconds * 3);
+		check(hunting.current_hp == 1 && hunting.regen_ready_time == start + delay_seconds * 3 + delay_seconds,
+		      "creature regen: a creature holding a target does not regenerate and its wait starts over");
+		hunting.target_id = 0;
+		sim.step_creature_regen(hunting, start + delay_seconds * 4);
+		check(hunting.current_hp == 3 && hunting.regenerating, "creature regen: the target dropped, it starts after regen_time");
+		sim.restart_regen_clock(hunting, start + delay_seconds * 4);
+		sim.step_creature_regen(hunting, start + delay_seconds * 4 + step_seconds);
+		check(hunting.current_hp == 3 && !hunting.regenerating, "creature regen: a blow interrupts the run and restarts the wait");
+
+		// NEVER: a summon, a corpse, a template that authors none, and the master switch off.
+		npc pet = wounded(1);
+		pet.summoner_character_id = summoner;
+		npc corpse = wounded(1);
+		corpse.dead = true;
+		npc unauthored = wounded(1);
+		unauthored.regen_percent = 0.0;
+		for (npc* never : {&pet, &corpse, &unauthored})
+		{
+			sim.step_creature_regen(*never, start + delay_seconds * 10);
+		}
+		check(pet.current_hp == 1 && corpse.current_hp == 1 && unauthored.current_hp == 1 && !pet.regen_pending &&
+		          !unauthored.regen_pending,
+		      "creature regen: a summon, a corpse and a creature with no regen authored never regenerate");
+		npc switched = wounded(1);
+		world_config off = build_world_config(nlohmann::json::object());
+		off.creatures.regen_enabled = false;
+		sim.apply_config(off);
+		sim.step_creature_regen(switched, start + delay_seconds * 10);
+		check(switched.current_hp == 1 && !switched.regen_pending && creature_activity::is_settled(switched, start),
+		      "creature regen: creatures.regen_enabled off restores nothing and lets a wounded creature settle");
+		sim.apply_config(build_world_config(nlohmann::json::object()));
+		sim.step_creature_regen(switched, start + delay_seconds * 10);
+		check(switched.current_hp == 3, "creature regen: switched back on, the next tick restores");
+
+		// MEASURED ON THE REAL TEMPLATES: 1 hp to full, from the moment it is left alone.
+		constexpr int slime_id = 1;
+		constexpr int demon_id = 37;
+		constexpr double measure_limit_seconds = 600.0;
+		for (const int creature_id : {slime_id, demon_id})
+		{
+			const creature_template* tmpl = sim.m_creatures.template_of(creature_id);
+			check(tmpl != nullptr, "creature regen: the measured template exists");
+			if (tmpl == nullptr)
+			{
+				continue;
+			}
+			for (const int pool : {tmpl->hp_min, tmpl->hp_max})
+			{
+				npc measured = self_test_creature(creature_guid, any_map, home, home);
+				sim.apply_creature_template(measured, *tmpl, 0);
+				measured.max_hp = pool;
+				measured.current_hp = 1;
+				sim.restart_regen_clock(measured, start);
+				const double seconds = run_to_full(measured, start, measure_limit_seconds);
+				const int amount = regen_tick_amount(pool, tmpl->regen_percent);
+				const int ticks = (pool - 1 + amount - 1) / amount;
+				const double expected = (tmpl->regen_time + (ticks - 1) * tmpl->regen_tick) / hb::shared::units::milliseconds_per_second;
+				log::info("creature regen measured: '{}' max hp {} from 1 hp is full {:.1f} s after it is left alone "
+				          "(wait {} ms, then {} tick(s) of {} hp every {} ms)",
+				          tmpl->internal_name, pool, seconds, tmpl->regen_time, ticks, amount, tmpl->regen_tick);
+				check(seconds >= 0.0 && std::abs(seconds - expected) <= ticks * step_seconds + step_seconds,
+				      "creature regen: the measured time to full is the wait plus the ticks");
+			}
+		}
 		return check.ok();
 	}
 
@@ -7335,7 +7506,7 @@ namespace hb::server
 		const std::uint32_t past_concealed = choice();
 		sim.m_concealed_ids.erase(near_id);
 		check(past_concealed == far_id, "acquisition: a concealed player beside it does not hide a visible one farther off");
-		near_player.arrival_grace_until = now + arrival_grace_seconds;
+		near_player.arrival_grace_until = now + player_tuning{}.arrival_grace_seconds;
 		const std::uint32_t past_arriving = choice();
 		near_player.arrival_grace_until = 0.0;
 		check(past_arriving == far_id,
@@ -7693,10 +7864,11 @@ namespace hb::server
 		// The serving side as app.cpp builds it.
 		loaded = items.load(world) && creatures.load(world) && spells.load(world) && dialogue.load(world) &&
 		         shops.load(world) && spell_shops.load(world, spells);
+		world_config config = build_world_config(nlohmann::json::object());
+		config.max_players = 1;
 		sim = std::make_unique<world_runtime>(world, maps, creatures, items, dialogue, shops, spells, spell_shops, sky,
-		                                      chat, writer, reader, parse_combat_config(nlohmann::json::object()),
-		                                      leveling_config{}, ground_item_config{}, std::uint16_t{0},
-		                                      std::uint16_t{0}, std::size_t{1}, std::string{});
+		                                      chat, writer, reader, config, std::uint16_t{0}, std::uint16_t{0},
+		                                      std::string{});
 	}
 
 	world_runtime::self_test_rig::~self_test_rig() = default;
@@ -8360,6 +8532,1152 @@ namespace hb::server
 		check(restored && back.refused == 0 && restored_item != nullptr &&
 		          restored_item->damage_max == weapon_damage_max,
 		      "content reload: the edited rows are put back, and the catalogs follow them back");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_config_apply(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		hb::shared::util::self_test_checks check;
+
+		constexpr int field_half = 4;
+		constexpr std::uint32_t player_id = 31;
+		constexpr std::int64_t player_character = 71;
+		constexpr std::uint32_t creature_guid = creature_guid_base + 1;
+		constexpr double now = 1000.0;
+		constexpr int flat_damage = 10;
+		constexpr double tripled = 3.0;
+		constexpr int wide_view_percent = 200;
+		constexpr double short_grace_seconds = 4.0;
+		constexpr double half = 0.5;
+		constexpr std::size_t fewer_players = 7;
+		constexpr double slow_clock_push_seconds = 9.0;
+		constexpr double other_day_cycle_seconds = 10.0;
+		constexpr int kept_days = 12;
+		constexpr int wounded_hp = 1;
+
+		self_test_rig rig(world, maps);
+		world_runtime& sim = *rig.sim;
+		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
+		check(rig.loaded && found_field.has_value(), "config apply: the catalogs load and a map has clear ground to test on");
+		if (!rig.loaded || !found_field.has_value())
+		{
+			return check.ok();
+		}
+		const game::tile_coord centre = found_field->centre;
+		npc striker = self_test_creature(creature_guid, found_field->identity.id, centre.x, centre.y);
+		striker.damage_min = flat_damage;
+		striker.damage_max = flat_damage;
+		sim.m_clients.reserve(1); // the session is held by reference below
+		client_session& player = sim.self_test_enter_player(player_id, player_character, found_field->identity,
+		                                                    centre.x + 1, centre.y);
+
+		// BEFORE: the seeded behaviour of each new key.
+		const world_config seeded = build_world_config(nlohmann::json::object());
+		const sky_service::phase_durations phases_before = rig.sky.wire_phase_durations();
+		sim.begin_arrival_grace(player, now);
+		const bool seeded_grace = player.arrival_grace_until == now + seeded.players.arrival_grace_seconds;
+		player.stats.level = 1;
+		sim.recompute_max_pools(player);
+		player.current_hp = wounded_hp;
+		sim.grant_experience(player, sim.m_levels.bracket(1));
+		check(sim.roll_creature_damage(striker) == flat_damage && seeded_grace &&
+		          sim.m_npc_activation_radius_tiles == npc_activation_radius_tiles && player.stats.level == 2 &&
+		          player.current_hp == player.max_hp,
+		      "config apply: as seeded a creature deals its roll, the grace is 10 s, the radius 30 tiles, and a level-up heals");
+
+		// THE SWAP: one call, and the next read of every key sees the new value.
+		world_config tuned = seeded;
+		tuned.creatures.damage_factor = tripled;
+		tuned.creatures.activation_view_percent = wide_view_percent;
+		tuned.players.arrival_grace_seconds = short_grace_seconds;
+		tuned.chat.rate_burst = 1;
+		tuned.combat.revive_hp_fraction = half;
+		tuned.leveling.level_up_full_heal = false;
+		tuned.max_players = fewer_players;
+		tuned.sim_report_seconds = 0.0;
+		tuned.sky.clock_push_seconds = slow_clock_push_seconds;
+		tuned.sky.day_cycle_seconds = other_day_cycle_seconds;
+		tuned.chat_log.retention_days = kept_days;
+		sim.apply_config(tuned);
+		check(sim.m_combat == tuned.combat && sim.m_leveling == tuned.leveling && sim.m_ground == tuned.ground &&
+		          sim.m_creature_tuning == tuned.creatures && sim.m_player_tuning == tuned.players &&
+		          sim.m_chat_tuning == tuned.chat && sim.m_max_players == fewer_players &&
+		          sim.m_sim_report_interval_seconds == 0.0,
+		      "config apply: every tunable block is swapped in one call");
+		check(sim.roll_creature_damage(striker) == flat_damage * static_cast<int>(tripled),
+		      "config apply: creatures.damage_factor 3.0 triples the next swing's roll");
+		check(sim.m_npc_activation_radius_tiles == activation_radius_tiles(wide_view_percent) &&
+		          sim.m_npc_activation_radius_tiles == 2 * aoi_radius_tiles,
+		      "config apply: creatures.activation_view_percent 200 wakes creatures at twice the view range");
+		sim.begin_arrival_grace(player, now);
+		check(player.arrival_grace_until == now + short_grace_seconds,
+		      "config apply: players.arrival_grace_seconds is what the next arrival gets");
+		const bool first_line = sim.take_chat_token(player, now);
+		const bool second_line = sim.take_chat_token(player, now);
+		check(first_line && !second_line, "config apply: chat.rate_burst 1 lets one line through, then limits");
+		player.current_hp = wounded_hp;
+		sim.grant_experience(player, sim.m_levels.bracket(2));
+		check(player.stats.level == 3 && player.current_hp == wounded_hp,
+		      "config apply: with experience.level_up_full_heal off a level-up leaves the pools as they were");
+		check(revive_hp_of(player.max_hp, sim.m_combat.revive_hp_fraction) ==
+		          std::max(1, static_cast<int>(std::floor(player.max_hp * half))),
+		      "config apply: combat.death.revive_hp_fraction 0.5 revives at half hp");
+		const sky_service::phase_durations phases_after = rig.sky.wire_phase_durations();
+		check(rig.sky.clock_push_seconds() == slow_clock_push_seconds &&
+		          phases_after.day_seconds != phases_before.day_seconds &&
+		          phases_after.day_seconds + phases_after.night_seconds == static_cast<int>(other_day_cycle_seconds),
+		      "config apply: the sky takes every key, the day length derived again (HB-0311)");
+		return check.ok();
+	}
+
+	std::vector<hb::shared::net::message> world_runtime::self_test_queued_messages(const client_session& session,
+	                                                                               std::size_t from)
+	{
+		namespace net = hb::shared::net;
+		const std::vector<std::uint8_t>& bytes = session.conn.queued_bytes();
+		std::vector<net::message> found;
+		std::size_t at = from;
+		while (at + net::frame_header_size <= bytes.size())
+		{
+			const std::size_t size = static_cast<std::size_t>(bytes[at]) |
+			                         (static_cast<std::size_t>(bytes[at + 1]) << hb::shared::units::bits_per_byte);
+			const std::size_t start = at + net::frame_header_size;
+			if (start + size > bytes.size())
+			{
+				break;
+			}
+			net::message one;
+			one.payload.assign(bytes.begin() + static_cast<std::ptrdiff_t>(start),
+			                   bytes.begin() + static_cast<std::ptrdiff_t>(start + size));
+			found.push_back(std::move(one));
+			at = start + size;
+		}
+		return found;
+	}
+
+	bool world_runtime::self_test_config_push(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+
+		// 1. THE WIRE: the id, then twelve i32 in the contract's order.
+		constexpr std::size_t rules_field_count = 12;
+		constexpr std::size_t rules_payload_bytes = net::message_id_size + rules_field_count * sizeof(std::int32_t);
+		constexpr std::uint8_t rules_id_low = 0xF8;
+		net::world_rules sample;
+		sample.stat_cap_per = 1;
+		sample.stat_total_max = 2;
+		sample.attack_swing_ms = 3;
+		sample.crit_attack_range = 4;
+		sample.hand_damage_min = 5;
+		sample.hand_damage_max = 6;
+		sample.str_damage_bonus_per_mille = 7;
+		sample.defense_k = 8;
+		sample.defense_cap_per_mille = 9;
+		sample.shop_buyback_markup_per_mille = 10;
+		sample.shop_repair_rate_per_mille = 11;
+		sample.shop_max_buy_quantity = 12;
+		const net::message packed = sample.serialize();
+		const std::optional<net::world_rules> read_back = net::world_rules::deserialize(packed);
+		bool fields_in_order = packed.payload.size() == rules_payload_bytes;
+		for (std::size_t field = 0; fields_in_order && field < rules_field_count; ++field)
+		{
+			fields_in_order = packed.payload[net::message_id_size + field * sizeof(std::int32_t)] == field + 1;
+		}
+		check(fields_in_order && packed.payload[0] == rules_id_low && packed.payload[1] == 0 &&
+		          read_back.has_value() && *read_back == sample,
+		      "world_rules: id 0x00F8 then twelve little-endian i32 in the contract's order, 50 bytes, round trip");
+
+		constexpr int field_half = 4;
+		constexpr int player_offset = 2;
+		constexpr std::uint32_t first_id = 61;
+		constexpr std::uint32_t second_id = 62;
+		constexpr std::uint32_t entering_id_floor = 63;
+		constexpr std::int64_t first_character = 161;
+		constexpr std::int64_t second_character = 162;
+		constexpr std::int64_t entering_character = 163;
+		constexpr int start_level = 5;
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
+		check(rig.loaded && found_field.has_value(), "config push: the catalogs load and a map has clear ground to test on");
+		if (!rig.loaded || !found_field.has_value())
+		{
+			return check.ok();
+		}
+		world_runtime& sim = *rig.sim;
+		const game::tile_coord centre = found_field->centre;
+		sim.m_clients.reserve(3); // the sessions are held by reference below
+		client_session& first = sim.self_test_enter_player(first_id, first_character, found_field->identity,
+		                                                   centre.x + player_offset, centre.y);
+		client_session& second = sim.self_test_enter_player(second_id, second_character, found_field->identity,
+		                                                    centre.x - player_offset, centre.y);
+		const world_config seeded = build_world_config(nlohmann::json::object());
+		for (client_session* session : {&first, &second})
+		{
+			for (int* stat : {&session->stats.strength, &session->stats.vitality, &session->stats.dexterity,
+			                  &session->stats.intelligence, &session->stats.magic, &session->stats.spirit,
+			                  &session->stats.agility})
+			{
+				*stat = net::character_stat_base;
+			}
+			session->stats.level = start_level;
+			sim.recompute_max_pools(*session);
+			session->current_hp = session->max_hp;
+			session->current_mp = session->max_mp;
+			session->current_sp = session->max_sp;
+			session->max_hunger = seeded.combat.hunger_max;
+			session->hunger = seeded.combat.hunger_max;
+		}
+		second.dead = true;
+		second.current_hp = 0;
+		const auto since = [](const client_session& session) { return session.conn.queued_bytes().size(); };
+		const auto ids_of = [](const std::vector<net::message>& messages)
+		{
+			std::vector<net::message_id> ids;
+			for (const net::message& one : messages)
+			{
+				ids.push_back(net::peek_message_id(one).value_or(net::message_id::world_enter_request));
+			}
+			return ids;
+		};
+		const auto count_of = [&ids_of](const std::vector<net::message>& messages, net::message_id id)
+		{
+			const std::vector<net::message_id> ids = ids_of(messages);
+			return std::count(ids.begin(), ids.end(), id);
+		};
+		const auto last_of = [](const std::vector<net::message>& messages, net::message_id id) -> const net::message*
+		{
+			for (auto it = messages.rbegin(); it != messages.rend(); ++it)
+			{
+				if (net::peek_message_id(*it) == id)
+				{
+					return &*it;
+				}
+			}
+			return nullptr;
+		};
+
+		// 2. THE DEFAULTS as world_rules carries them: fractions per-mille, the total derived.
+		constexpr std::int32_t full_bonus_per_mille = 1000;
+		constexpr std::int32_t eighty_percent_per_mille = 800;
+		constexpr std::int32_t derived_total = 557; // 80 + 3 x 159
+		const net::world_rules seeded_rules = sim.current_rules();
+		check(seeded_rules.stat_cap_per == seeded.combat.stat_cap_per && seeded_rules.stat_total_max == derived_total &&
+		          seeded_rules.attack_swing_ms == seeded.combat.attack_swing_ms &&
+		          seeded_rules.str_damage_bonus_per_mille == full_bonus_per_mille &&
+		          seeded_rules.defense_cap_per_mille == eighty_percent_per_mille &&
+		          seeded_rules.shop_buyback_markup_per_mille == game::shop_rates::default_buyback_markup_per_mille &&
+		          seeded_rules.shop_max_buy_quantity == game::shop_rates::default_max_buy_quantity,
+		      "config push: the seeded rules, per-mille fractions and the derived stat total");
+
+		// 3. A SWAP THE CLIENT DOES NOT MIRROR sends nothing.
+		world_config tuned = seeded;
+		tuned.creatures.damage_factor = 2.0;
+		std::size_t mark = since(first);
+		sim.apply_config(tuned);
+		check(self_test_queued_messages(first, mark).empty(), "config push: a server-only key pushes nothing");
+
+		// 4. A MIRRORED KEY: world_rules to every entered session, once, with the new value.
+		constexpr int slower_swing_ms = 900;
+		constexpr int wider_crit = 3;
+		tuned.combat.attack_swing_ms = slower_swing_ms;
+		tuned.combat.crit_attack_range = wider_crit;
+		tuned.combat.hand_damage_min = 2; // a batch-1 live key the client mirrors
+		mark = since(first);
+		std::size_t mark_second = since(second);
+		sim.apply_config(tuned);
+		const std::vector<net::message> after_swing = self_test_queued_messages(first, mark);
+		const net::message* rules_sent = last_of(after_swing, net::message_id::world_rules);
+		const std::optional<net::world_rules> pushed =
+			rules_sent != nullptr ? net::world_rules::deserialize(*rules_sent) : std::nullopt;
+		check(after_swing.size() == 1 && pushed.has_value() && pushed->attack_swing_ms == slower_swing_ms &&
+		          pushed->crit_attack_range == wider_crit && pushed->hand_damage_min == 2 &&
+		          count_of(self_test_queued_messages(second, mark_second), net::message_id::world_rules) == 1,
+		      "config push: a swing, crit or hand-damage change sends world_rules once to every entered player");
+
+		// 5. POOLS: maxima re-derived, the current trimmed never raised, the dead left dead; pushed after the state.
+		const int old_max_hp = first.max_hp;
+		for (auto& [term, weight] : tuned.combat.max_hp.terms)
+		{
+			weight *= 2.0;
+		}
+		mark = since(first);
+		sim.apply_config(tuned);
+		const int doubled_max = tuned.combat.max_hp.evaluate(first.stats);
+		const std::vector<net::message> after_raise = self_test_queued_messages(first, mark);
+		const net::message* stats_sent = last_of(after_raise, net::message_id::stats_updated);
+		const std::optional<net::stats_updated> stats_pushed =
+			stats_sent != nullptr ? net::stats_updated::deserialize(*stats_sent) : std::nullopt;
+		check(first.max_hp == doubled_max && doubled_max > old_max_hp && first.current_hp == old_max_hp &&
+		          stats_pushed.has_value() && stats_pushed->max_hp == doubled_max &&
+		          count_of(after_raise, net::message_id::entity_hp) >= 1 &&
+		          count_of(after_raise, net::message_id::vitals_update) == 1 &&
+		          count_of(after_raise, net::message_id::world_rules) == 0,
+		      "config push: a raised max HP is re-derived without a heal, and stats_updated carries the new maximum");
+		for (auto& [term, weight] : tuned.combat.max_hp.terms)
+		{
+			weight *= 0.125;
+		}
+		sim.apply_config(tuned);
+		check(first.current_hp == first.max_hp && first.max_hp < old_max_hp && second.current_hp == 0,
+		      "config push: a lowered max HP trims the current pool to it; a dead player stays at 0");
+
+		// 6. HUNGER: the bar's maximum and the current value follow, and vitals_update says so.
+		constexpr int small_hunger = 40;
+		tuned.combat.hunger_max = small_hunger;
+		mark = since(first);
+		sim.apply_config(tuned);
+		const std::vector<net::message> after_hunger = self_test_queued_messages(first, mark);
+		const net::message* vitals_sent = last_of(after_hunger, net::message_id::vitals_update);
+		const std::optional<net::vitals_update> vitals_pushed =
+			vitals_sent != nullptr ? net::vitals_update::deserialize(*vitals_sent) : std::nullopt;
+		check(first.max_hunger == small_hunger && first.hunger == small_hunger && vitals_pushed.has_value() &&
+		          vitals_pushed->max_hunger == small_hunger && vitals_pushed->hunger == small_hunger,
+		      "config push: a lowered hunger_max trims every player's hunger and pushes vitals_update");
+
+		// 7. THE CURVE: the table rebuilt, a player it now owes a level levelled (points, no corpse healed), the bar sent.
+		first.experience = sim.m_levels.bracket(start_level) - 1;
+		second.experience = sim.m_levels.bracket(start_level) - 1;
+		const int unspent_before = first.unspent_stat_points;
+		tuned.leveling.base = seeded.leveling.base / 2.0;
+		mark = since(first);
+		sim.apply_config(tuned);
+		const std::vector<net::message> after_curve = self_test_queued_messages(first, mark);
+		const int gained = first.stats.level - start_level;
+		check(gained >= 1 &&
+		          first.unspent_stat_points == unspent_before + gained * tuned.leveling.points_per_level &&
+		          second.stats.level > start_level && second.current_hp == 0 &&
+		          count_of(after_curve, net::message_id::entity_experience) == 1 &&
+		          count_of(after_curve, net::message_id::stats_updated) == 1,
+		      "config push: a lowered curve levels up who it now owes, grants the points, heals no corpse, and pushes");
+		const int levelled_to = first.stats.level;
+		tuned.leveling.base = seeded.leveling.base * 2.0;
+		mark = since(first);
+		sim.apply_config(tuned);
+		check(first.stats.level == levelled_to &&
+		          count_of(self_test_queued_messages(first, mark), net::message_id::entity_experience) == 1,
+		      "config push: a raised curve never takes a level away, and the bar is re-sent");
+		constexpr std::uint64_t held_at_cap = 50;
+		const int real_level = first.stats.level;
+		const std::uint64_t real_experience = first.experience;
+		first.stats.level = sim.m_levels.max_level();
+		first.experience = held_at_cap;
+		const bool settled_at_cap = sim.settle_level(first);
+		check(!settled_at_cap && first.experience == held_at_cap,
+		      "config push: settling a character at the cap keeps the experience it holds");
+		first.stats.level = real_level;
+		first.experience = real_experience;
+
+		// 8. THE DAY: phases derived again, the clock keeps its place, and world_clock goes out now.
+		const double time_before = rig.sky.time01();
+		constexpr double short_day_seconds = 600.0;
+		tuned.sky.day_cycle_seconds = short_day_seconds;
+		mark = since(first);
+		sim.apply_config(tuned);
+		check(rig.sky.time01() == time_before &&
+		          count_of(self_test_queued_messages(first, mark), net::message_id::world_clock) == 1,
+		      "config push: a new day length keeps the time of day and pushes world_clock at once");
+
+		// 9. SHOP RATES: the rules carry them, an open shop is closed, and the server prices with them.
+		constexpr std::uint32_t shop_npc_guid = 99;
+		constexpr std::int32_t steeper_markup = 1300;
+		constexpr int sale_value = 100;
+		constexpr int steeper_price = 130;
+		first.talk_npc_guid = shop_npc_guid;
+		first.shop_id = 1;
+		tuned.shop.buyback_markup_per_mille = steeper_markup;
+		mark = since(first);
+		sim.apply_config(tuned);
+		const std::vector<net::message> after_shop = self_test_queued_messages(first, mark);
+		const std::vector<net::message_id> shop_ids = ids_of(after_shop);
+		const net::message* shop_rules = last_of(after_shop, net::message_id::world_rules);
+		const std::optional<net::world_rules> shop_pushed =
+			shop_rules != nullptr ? net::world_rules::deserialize(*shop_rules) : std::nullopt;
+		check(first.shop_id == 0 && first.talk_npc_guid == 0 && shop_ids.size() == 2 &&
+		          shop_ids[0] == net::message_id::world_rules && shop_ids[1] == net::message_id::npc_interact_end &&
+		          shop_pushed.has_value() && shop_pushed->shop_buyback_markup_per_mille == steeper_markup &&
+		          game::shop_buyback_price(sale_value, sim.m_shop_rates) == steeper_price,
+		      "config push: a shop-rate change sends the rates, then closes the open shop; the server prices with them");
+
+		// 10. THE SHARED PRICES: integer per-mille maths, half up, ceiling for repairs, a worthless sale free.
+		const game::shop_rates rates;
+		constexpr int odd_sale = 10;      // 11.5 rounds up to 12
+		constexpr int odd_buyback = 12;
+		constexpr int sell_price = 7;
+		constexpr int max_durability = 3;
+		constexpr int two_left = 2;       // one point missing: 1/3 x 7 x 0.5 = 1.17 -> 2
+		constexpr int repair_one = 2;
+		check(game::shop_buyback_price(odd_sale, rates) == odd_buyback && game::shop_buyback_price(0, rates) == 0 &&
+		          game::shop_repair_cost(two_left, max_durability, sell_price, rates) == repair_one &&
+		          game::shop_repair_cost(max_durability, max_durability, sell_price, rates) == 0 &&
+		          game::shop_repair_cost(0, 0, sell_price, rates) == 0,
+		      "shop prices: buy-back rounds half up, repair is an exact ceiling, whole or indestructible costs nothing");
+
+		// 11. STAT ENFORCEMENT (user, 2026-10-03): any failing build goes back to the base with every point unspent.
+		constexpr int level_three = 3;
+		constexpr int earned_at_three = 16; // 10 + 3 x 2
+		constexpr int all_high = 200;
+		constexpr int over_cap = 250;
+		constexpr int under_base = 9;
+		constexpr int raised = 15;
+		constexpr int sixty = 60;
+		constexpr int sound_allocated = 6; // +4 STR, +2 DEX
+		const auto build = [](std::array<int, net::character_stat_count> values, int level)
+		{
+			stat_block stats;
+			stats.strength = values[0];
+			stats.vitality = values[1];
+			stats.dexterity = values[2];
+			stats.intelligence = values[3];
+			stats.magic = values[4];
+			stats.spirit = values[5];
+			stats.agility = values[6];
+			stats.level = level;
+			return stats;
+		};
+		const auto all_base = [](const stat_block& stats)
+		{
+			const std::array<int, game::primary_stat_count> values = primary_stats_of(stats);
+			return std::all_of(values.begin(), values.end(),
+			                   [](int value) { return value == net::character_stat_base; });
+		};
+		const int cap = seeded.combat.stat_cap_per;
+		const int ppl = seeded.leveling.points_per_level;
+		const int base = net::character_stat_base;
+		stat_block everything = build({all_high, all_high, all_high, all_high, all_high, all_high, all_high}, level_three);
+		const stat_check everything_check = check_entry_stats(everything, cap, ppl);
+		stat_block spirit = build({base, base, base, base, base, all_high, base}, level_three);
+		const stat_check spirit_check = check_entry_stats(spirit, cap, ppl);
+		stat_block strong = build({over_cap, base, raised, base, base, base, base}, level_three);
+		const stat_check strong_check = check_entry_stats(strong, cap, ppl);
+		stat_block weak = build({under_base, base, base, base, base, base, base}, level_three);
+		const stat_check weak_check = check_entry_stats(weak, cap, ppl);
+		stat_block pair = build({sixty, base, sixty, base, base, base, base}, level_three);
+		const stat_check pair_check = check_entry_stats(pair, cap, ppl);
+		const stat_block sound_before = build({base + 4, base, base + 2, base, base, base, base}, level_three);
+		stat_block sound = sound_before;
+		const stat_check sound_check = check_entry_stats(sound, cap, ppl);
+		check(all_base(everything) && everything_check.unspent == earned_at_three && !everything_check.reasons.empty() &&
+		          all_base(spirit) && spirit_check.unspent == earned_at_three &&
+		          all_base(strong) && strong_check.unspent == earned_at_three &&
+		          strong_check.reasons.find("over the cap") != std::string::npos &&
+		          all_base(weak) && weak_check.unspent == earned_at_three &&
+		          weak_check.reasons.find("under the base") != std::string::npos &&
+		          all_base(pair) && pair_check.unspent == earned_at_three,
+		      "stat enforcement: all at 200, Spirit 200, STR 250 + DEX 15, a 9 and STR + DEX 60 at level 3 each reset "
+		      "all seven to 10 with the 16 earned points unspent");
+		check(sound_check.reasons.empty() && primary_stats_of(sound) == primary_stats_of(sound_before) &&
+		          sound_check.unspent == earned_at_three - sound_allocated && everything.level == level_three,
+		      "stat enforcement: a sound build is untouched and only its unspent pool reconciled");
+
+		// 12. WORLD ENTRY: a failing build is let in reset, with the warning; world_rules rides right behind the
+		// response, and hunger comes in under the current bar.
+		constexpr std::string_view entering_name = "Enforced";
+		constexpr std::string_view entering_ticket = "0311031103110311031103110311abcd";
+		constexpr int stored_hunger = 999;
+		pending_entry entry;
+		entry.ticket = std::string(entering_ticket);
+		entry.account_id = entering_character;
+		entry.character_id = entering_character;
+		entry.character_name = std::string(entering_name);
+		entry.map_name = found_field->identity.name;
+		entry.spawn = spawn_point{.x = centre.x, .y = centre.y, .direction = 0};
+		stored_character_row& row = entry.character.row;
+		row.name = std::string(entering_name);
+		for (std::int64_t* stat : {&row.strength, &row.vitality, &row.dexterity, &row.intelligence, &row.magic,
+		                           &row.spirit, &row.agility})
+		{
+			*stat = all_high;
+		}
+		row.level = level_three;
+		row.hunger = stored_hunger;
+		sim.m_pending.reserve(std::move(entry));
+		sim.m_next_object_id = std::max(sim.m_next_object_id, entering_id_floor);
+		sim.m_clients.push_back(client_session{net::connection(net::tcp_socket{}), false, 0, 0, std::string{},
+		                                       std::string{}, game::player{}, 0.0});
+		client_session& entering = sim.m_clients.back();
+		net::world_enter_request request;
+		request.character = std::string(entering_name);
+		request.ticket = std::string(entering_ticket);
+		// The log lines written while the entry runs (the observer must outlive its removal; this frame does).
+		struct entry_log_capture
+		{
+			std::vector<std::string> lines;
+
+			static void on_line(void* context, hb::log::level entry_level, std::string_view message)
+			{
+				static_cast<void>(entry_level);
+				static_cast<entry_log_capture*>(context)->lines.push_back(std::string(message));
+			}
+		};
+		entry_log_capture entry_log;
+		hb::log::set_observer(&entry_log_capture::on_line, &entry_log);
+		const bool admitted = sim.admit_to_world(entering, request.serialize());
+		hb::log::set_observer(nullptr, nullptr);
+		const std::vector<net::message> entry_messages = self_test_queued_messages(entering, 0);
+		const std::optional<net::world_enter_response> response =
+			entry_messages.empty() ? std::nullopt : net::world_enter_response::deserialize(entry_messages[0]);
+		const bool warned = std::any_of(entry_log.lines.begin(), entry_log.lines.end(), [](const std::string& line)
+		                                { return line.find("stat enforcement: character 163 ('Enforced')") !=
+		                                         std::string::npos; });
+		check(admitted && entering.entered && response.has_value() &&
+		          response->result == net::world_enter_result::ok && entry_messages.size() >= 2 &&
+		          net::peek_message_id(entry_messages[1]) == net::message_id::world_rules,
+		      "world entry: a character over every cap is let in, and world_rules follows the response at once");
+		check(response.has_value() &&
+		          std::all_of(response->stats.begin(), response->stats.end(),
+		                      [](std::uint16_t value) { return value == net::character_stat_base; }) &&
+		          response->unspent_stat_points == earned_at_three && response->hunger == small_hunger && warned,
+		      "world entry: the reset build, every earned point unspent, hunger under the current bar, and one "
+		      "'stat enforcement:' warning naming the character");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_bag_slots(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		namespace net = hb::shared::net;
+		namespace unix_time = hb::shared::util;
+		hb::shared::util::self_test_checks check;
+
+		// Seeded items the rule is measured on (hb_world items).
+		constexpr int dagger_id = 1;
+		constexpr int potion_id = 3;
+		constexpr int potion_stack = 50;
+		constexpr int field_half = 2;
+		constexpr std::uint32_t player_id = 41;
+		constexpr std::int64_t player_character = 81;
+		constexpr std::int64_t minted_guid_floor = 5000; // clear of the hand-numbered rows below
+		constexpr std::uint64_t hand_guid_base = 1000;
+
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
+		check(rig.loaded && found_field.has_value(), "bag slots: the catalogs load and a map has clear ground to test on");
+		if (!rig.loaded || !found_field.has_value())
+		{
+			return check.ok();
+		}
+		world_runtime& sim = *rig.sim;
+		const item_definition* dagger_def = rig.items.definition_of(dagger_id);
+		const item_definition* potion_def = rig.items.definition_of(potion_id);
+		const item_definition* gold_def = rig.items.definition_of(game::gold_item_id);
+		const bool seeded = dagger_def != nullptr && potion_def != nullptr && gold_def != nullptr &&
+		                    dagger_def->max_stack == 1 && potion_def->max_stack == potion_stack &&
+		                    gold_def->max_stack < 0 &&
+		                    gold_def->item_type == static_cast<int>(game::item_type::currency);
+		check(seeded, "bag slots: the seed holds a dagger (no stack), a potion (stack 50) and gold (unlimited currency)");
+		if (!seeded)
+		{
+			return check.ok();
+		}
+		const item_definition& dagger = *dagger_def;
+		const item_definition& potion = *potion_def;
+		const item_definition& gold = *gold_def;
+
+		const game::tile_coord centre = found_field->centre;
+		sim.m_clients.reserve(1); // the session is held by reference below
+		client_session& player =
+			sim.self_test_enter_player(player_id, player_character, found_field->identity, centre.x, centre.y);
+		static_cast<void>(sim.m_item_guids.seed(minted_guid_floor));
+		const unix_time::unix_seconds stamp = unix_time::now_unix_seconds();
+		const world_config defaults = build_world_config(nlohmann::json::object());
+		const auto set_limit = [&sim, &defaults](int slots)
+		{
+			world_config tuned = defaults;
+			tuned.ground.inventory_item_max = slots;
+			sim.apply_config(tuned);
+		};
+		std::uint64_t next_hand_guid = hand_guid_base;
+		const auto hold = [&player, &next_hand_guid](const item_definition& def, int quantity, std::uint8_t location)
+		{
+			net::inventory_item row;
+			row.guid = next_hand_guid++;
+			row.item_id = static_cast<std::uint32_t>(def.id);
+			row.quantity = static_cast<std::uint32_t>(quantity);
+			row.location = location;
+			player.inventory.push_back(row);
+		};
+		const auto drop_rows_of = [&player](const item_definition& def)
+		{
+			std::erase_if(player.inventory, [&def](const net::inventory_item& row)
+			              { return static_cast<int>(row.item_id) == def.id; });
+		};
+
+		// 1. A SLOT: one row up to max_stack; a row over it counts each stack; currency none; unknown one.
+		constexpr int two_stacks = 2;
+		constexpr int three_stacks = 3;
+		constexpr int gold_pile = 10000;
+		item_definition endless = dagger;
+		endless.max_stack = -1;
+		check(row_slots(&potion, 1) == 1 && row_slots(&potion, potion_stack) == 1 &&
+		          row_slots(&potion, potion_stack + 1) == two_stacks &&
+		          row_slots(&potion, two_stacks * potion_stack) == two_stacks &&
+		          row_slots(&potion, two_stacks * potion_stack + 1) == three_stacks,
+		      "bag slots: a stack is one slot up to max_stack, and a row over it counts ceil(quantity / max_stack)");
+		check(row_slots(&gold, gold_pile) == 0 && row_slots(&dagger, 1) == 1 && row_slots(nullptr, 1) == 1 &&
+		          row_slots(&endless, gold_pile) == 1,
+		      "bag slots: gold takes no slot, an unlimited stack is one, and an unknown item counts one");
+		check(defaults.ground.inventory_item_max == 50, "bag slots: the default limit is 50");
+
+		// 2. THE 99-POTION BUY on an empty bag: two slots, minted as 50 + 49 (was one row of 99).
+		constexpr int bought = 99;
+		const bag_intake big_buy = sim.bag_intake_of(player, potion, bought);
+		write_unit buy = atomic_unit(unit_shop_buy);
+		const int granted = grant_item(player, potion, bought, potion.max_durability, sim.m_item_guids, stamp, buy);
+		check(big_buy.accepted == bought && big_buy.topped_up == 0 && big_buy.slots == two_stacks &&
+		          big_buy.slots_wanted == two_stacks && granted == bought && player.inventory.size() == 2 &&
+		          player.inventory[0].quantity == potion_stack && player.inventory[1].quantity == bought - potion_stack &&
+		          buy.ops.size() == 2 && sim.bag_slots_used(player) == two_stacks,
+		      "bag slots: buying 99 potions takes two slots and mints rows of 50 and 49, never one over-max row");
+		const bag_intake one_more = sim.bag_intake_of(player, potion, 1);
+		write_unit top_up = atomic_unit(unit_shop_buy);
+		static_cast<void>(grant_item(player, potion, 1, potion.max_durability, sim.m_item_guids, stamp, top_up));
+		check(one_more.accepted == 1 && one_more.topped_up == 1 && one_more.slots == 0 &&
+		          player.inventory.size() == 2 && player.inventory[1].quantity == potion_stack &&
+		          top_up.ops.size() == 1 && top_up.ops.front().kind == write_kind::update,
+		      "bag slots: a grant fills an existing under-max stack first, taking no slot and minting no row");
+
+		// 3. WORN PIECES COUNT, gold does not, so taking gear off never changes the count.
+		hold(dagger, 1, location_equipped);
+		hold(gold, gold_pile, location_inventory);
+		const int with_worn = sim.bag_slots_used(player);
+		player.inventory[2].location = location_inventory;
+		const int taken_off = sim.bag_slots_used(player);
+		player.inventory[2].location = location_equipped;
+		check(with_worn == three_stacks && taken_off == with_worn,
+		      "bag slots: a worn piece occupies a slot and gold none, so unequipping cannot push a character over");
+
+		// 4. AT THE LIMIT: limit - 1 takes one, a grant past it is refused whole, a pickup would take what fits.
+		constexpr int limit = 4;
+		constexpr int short_stack = 40;
+		constexpr int stack_room = potion_stack - short_stack;
+		constexpr int gold_gain = 5000;
+		set_limit(limit);
+		const bag_intake one_dagger = sim.bag_intake_of(player, dagger, 1);
+		const bag_intake two_daggers = sim.bag_intake_of(player, dagger, 2);
+		check(one_dagger.accepted == 1 && two_daggers.accepted == 1 && two_daggers.slots_wanted == 2,
+		      "bag slots: one slot under the limit takes one item whole, and only one of two (a purchase is refused)");
+		write_unit last = atomic_unit(unit_shop_buy);
+		static_cast<void>(grant_item(player, dagger, 1, dagger.max_durability, sim.m_item_guids, stamp, last));
+		check(sim.bag_slots_used(player) == limit && sim.bag_intake_of(player, dagger, 1).accepted == 0 &&
+		          sim.bag_intake_of(player, potion, 1).accepted == 0,
+		      "bag slots: at the limit nothing that needs a slot comes in");
+		player.inventory[1].quantity = short_stack;
+		const bag_intake fits = sim.bag_intake_of(player, potion, stack_room);
+		const bag_intake spills = sim.bag_intake_of(player, potion, stack_room + 1);
+		check(fits.accepted == stack_room && fits.slots == 0 && spills.accepted == stack_room &&
+		          spills.slots_wanted == 1 && sim.bag_intake_of(player, gold, gold_gain).accepted == gold_gain,
+		      "bag slots: at the limit a stack still tops up, the unit past it does not fit, and gold always does");
+
+		// 5. LOWERED BELOW WHAT IS HELD: accepted, nothing taken, no NEW slot until back under.
+		constexpr int lowered = 2;
+		set_limit(lowered);
+		const int held_over = sim.bag_slots_used(player);
+		const int top_up_expected = bag_tops_up_at(held_over, lowered) ? stack_room : 0;
+		check(sim.m_ground.inventory_item_max == lowered && held_over == limit && player.inventory.size() == 5 &&
+		          sim.bag_intake_of(player, dagger, 1).accepted == 0 &&
+		          sim.bag_intake_of(player, gold, gold_gain).accepted == gold_gain,
+		      "bag slots: a lowered limit is applied, takes nothing away, and an over-limit bag gains no new slot");
+		check(sim.bag_intake_of(player, potion, stack_room + 1).accepted == top_up_expected,
+		      "bag slots: an over-limit bag tops up an existing stack exactly as bag_tops_up_at rules, and no further");
+		drop_rows_of(dagger);
+		const bool still_full = sim.bag_slots_used(player) == lowered && sim.bag_intake_of(player, dagger, 1).accepted == 0;
+		player.inventory.erase(player.inventory.begin() + 1); // the short potion stack
+		check(still_full && sim.bag_slots_used(player) == lowered - 1 && sim.bag_intake_of(player, dagger, 1).accepted == 1,
+		      "bag slots: back AT the limit still takes nothing, back UNDER it takes a new slot again");
+
+		// 6. A LEGACY OVER-MAX ROW counts each stack in it and takes no top-up.
+		constexpr int legacy_quantity = 120;
+		constexpr int roomy_limit = 10;
+		set_limit(roomy_limit);
+		player.inventory.front().quantity = legacy_quantity;
+		const bag_intake beside_legacy = sim.bag_intake_of(player, potion, 1);
+		check(sim.bag_slots_used(player) == three_stacks && beside_legacy.topped_up == 0 && beside_legacy.slots == 1,
+		      "bag slots: a stored row of 120 potions counts three slots and is never topped up");
+
+		// 7. A PARTIAL PICKUP: what fits is taken, the rest stays on the ground under the same id.
+		constexpr int ground_quantity = 120;
+		player.inventory.clear();
+		hold(potion, short_stack, location_inventory);
+		set_limit(two_stacks);
+		write_unit placed_unit = atomic_unit(unit_drop);
+		const std::uint32_t ground_id = sim.spawn_ground_item(player.map_name, centre.x, centre.y, potion,
+		                                                      ground_quantity, std::nullopt, std::nullopt, placed_unit);
+		const auto on_ground = [&sim, ground_id]()
+		{
+			for (const ground_item& item : sim.m_ground_items)
+			{
+				if (item.instance_id == ground_id)
+				{
+					return item.quantity;
+				}
+			}
+			return 0;
+		};
+		std::string detail;
+		const bool first_take = sim.take_top_ground_item(player, player.map_name, centre.x, centre.y, true, detail);
+		constexpr int first_taken = stack_room + potion_stack;
+		check(ground_id != 0 && first_take && player.inventory.size() == 2 &&
+		          player.inventory[0].quantity == potion_stack && player.inventory[1].quantity == potion_stack &&
+		          on_ground() == ground_quantity - first_taken &&
+		          std::ranges::count(player.known_ground_item_ids, ground_id) == 1,
+		      "bag slots: a pickup of 120 into one free slot and a 40 stack takes 60 and leaves 60 lying, shown again");
+		const bool refused = !sim.take_top_ground_item(player, player.map_name, centre.x, centre.y, true, detail);
+		check(refused && on_ground() == ground_quantity - first_taken && player.inventory.size() == 2,
+		      "bag slots: a pickup into a full bag takes nothing and leaves the ground stack as it was");
+		set_limit(three_stacks);
+		const bool second_take = sim.take_top_ground_item(player, player.map_name, centre.x, centre.y, true, detail);
+		constexpr int after_second = ground_quantity - first_taken - potion_stack;
+		const int left_after_second = on_ground();
+		set_limit(roomy_limit);
+		const bool last_take = sim.take_top_ground_item(player, player.map_name, centre.x, centre.y, true, detail);
+		check(second_take && left_after_second == after_second && last_take && on_ground() == 0 &&
+		          player.inventory.size() == 4 && player.inventory[3].quantity == after_second &&
+		          std::ranges::count(player.known_ground_item_ids, ground_id) == 0,
+		      "bag slots: each further pickup takes one more stack, and the last one removes the ground item");
+		set_limit(static_cast<int>(player.inventory.size()));
+		write_unit gold_unit = atomic_unit(unit_drop);
+		const std::uint32_t gold_ground = sim.spawn_ground_item(player.map_name, centre.x, centre.y, gold, gold_gain,
+		                                                        std::nullopt, std::nullopt, gold_unit);
+		const bool gold_taken = sim.take_top_ground_item(player, player.map_name, centre.x, centre.y, true, detail);
+		check(gold_ground != 0 && gold_taken && sim.m_ground_items.empty() &&
+		          player.inventory.back().quantity == static_cast<std::uint32_t>(gold_gain) &&
+		          sim.bag_slots_used(player) == sim.m_ground.inventory_item_max,
+		      "bag slots: gold is picked up whole into a full bag and takes no slot");
+		const write_op shrunk = ground_row_update(static_cast<std::int64_t>(ground_id), {{"quantity", std::int64_t{1}}});
+		check(shrunk.kind == write_kind::update && shrunk.schema == hb::shared::db::schema_kind::gamedata &&
+		          shrunk.table == ground_items_table && shrunk.condition.size() == 1 &&
+		          std::get<std::int64_t>(shrunk.condition.at("ground_instance_id")) == static_cast<std::int64_t>(ground_id),
+		      "bag slots: the ground stack's smaller quantity is one keyed update of its own row");
+
+		// 8. A SPELL'S GRANTS TO ITS CASTER: quantities per item, a roll group as its heaviest member.
+		constexpr int conjured = 60;
+		constexpr int roll_group = 1;
+		const auto conjure = [](const item_definition& def, int quantity, int group)
+		{
+			spell_outcome_def outcome;
+			outcome.kind = static_cast<int>(game::outcome_kind::create_item);
+			outcome.target = static_cast<int>(game::outcome_target::caster);
+			outcome.item_id = def.id;
+			outcome.quantity = quantity;
+			outcome.roll_group = group;
+			return outcome;
+		};
+		spell_definition conjuring;
+		conjuring.outcomes = {conjure(potion, conjured, 0), conjure(dagger, 1, roll_group),
+		                      conjure(potion, potion_stack, roll_group)};
+		player.inventory.clear();
+		const int into_empty = sim.self_grant_slots_wanted(player, conjuring);
+		hold(potion, short_stack, location_inventory);
+		const int beside_stack = sim.self_grant_slots_wanted(player, conjuring);
+		check(into_empty == three_stacks && beside_stack == two_stacks,
+		      "bag slots: a self-grant cast wants 2 + 1 slots into an empty bag and one less beside a 40 stack");
+
+		// 9. THE FAN WRAPS: a new row always lands on the chest, however many the bag holds.
+		constexpr int many_rows = 200;
+		constexpr int fan_reach_x = (pickup_fan_columns / 2) * pickup_fan_step;
+		constexpr int fan_reach_y = (pickup_fan_rows / 2) * pickup_fan_step;
+		player.inventory.clear();
+		const bag_slot first_slot = next_bag_slot(player);
+		bool on_chest = true;
+		bool wraps = false;
+		for (int row = 1; row <= many_rows; ++row)
+		{
+			hold(dagger, 1, location_inventory);
+			const bag_slot slot = next_bag_slot(player);
+			on_chest = on_chest && std::abs(slot.x - inventory_center_x) <= fan_reach_x &&
+			           std::abs(slot.y - inventory_center_y) <= fan_reach_y;
+			if (row == pickup_fan_columns * pickup_fan_rows)
+			{
+				wraps = slot.x == first_slot.x && slot.y == first_slot.y;
+			}
+		}
+		check(on_chest && wraps, "bag slots: the placement fan starts over after 25 rows, so row 200 is still on the chest");
+
+		// 10. THE SNAPSHOT'S BOUND: rows the wire cannot carry are counted (and logged), not dropped in silence.
+		constexpr std::size_t rows_over = 44;
+		player.inventory.clear();
+		for (std::size_t row = 0; row < net::max_inventory_items + rows_over; ++row)
+		{
+			hold(dagger, 1, location_inventory);
+		}
+		sim.send_inventory_snapshot(player);
+		const std::size_t reported = player.snapshot_rows_dropped;
+		player.inventory.resize(net::max_inventory_items);
+		sim.send_inventory_snapshot(player);
+		check(reported == rows_over && player.snapshot_rows_dropped == 0,
+		      "bag slots: a bag past the snapshot's bound reports how many rows the client cannot see");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_object_interaction_wire()
+	{
+		namespace game = hb::shared::game;
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+
+		// the field widths the contract names, so each expected size reads as the sum of its fields
+		constexpr std::size_t u8_bytes = 1;
+		constexpr std::size_t u16_bytes = 2;
+		constexpr std::size_t u32_bytes = 4;
+		constexpr std::size_t id_only_bytes = net::message_id_size + u32_bytes;              // 6
+		constexpr std::size_t id_and_byte_bytes = net::message_id_size + u32_bytes + u8_bytes; // 7
+		constexpr std::size_t appeared_u16_fields = 3; // display_id, x, y
+		constexpr std::size_t gameobject_id_at = net::message_id_size + u32_bytes + appeared_u16_fields * u16_bytes;
+		constexpr std::size_t appeared_bytes = gameobject_id_at + u32_bytes; // 16
+		constexpr std::uint32_t low_byte_mask = 0xFF;
+		constexpr std::size_t blob_row_bytes = u32_bytes + u8_bytes + u8_bytes + u8_bytes; // id, range, action, kind
+		constexpr std::uint32_t object_id = 0x40000123;
+		constexpr std::uint32_t gameobject_id = 0x00A1B2C3;
+		constexpr std::uint16_t display_id = 1031;
+		constexpr std::int16_t tile_x = 132;
+		constexpr std::int16_t tile_y = 38;
+		constexpr std::uint8_t mailbox_range = 3;
+		constexpr std::uint32_t second_type = 608;
+		constexpr std::uint8_t widest_range = 30;
+
+		// 1. THE IDS: 0x00F9..0x00FC as agreed, none in the inter-server block; resource 8 below the loc slices.
+		check(static_cast<std::uint16_t>(net::message_id::object_interact_request) == 0x00F9 &&
+		          static_cast<std::uint16_t>(net::message_id::object_dialog_open) == 0x00FA &&
+		          static_cast<std::uint16_t>(net::message_id::object_dialog_close_request) == 0x00FB &&
+		          static_cast<std::uint16_t>(net::message_id::object_dialog_end) == 0x00FC &&
+		          !net::is_interserver_message(net::message_id::object_interact_request) &&
+		          !net::is_interserver_message(net::message_id::object_dialog_end) &&
+		          static_cast<std::uint16_t>(net::cache_resource::gameobject_interactions) == 8 &&
+		          static_cast<std::uint16_t>(net::cache_resource::gameobject_interactions) <
+		              net::first_localized_cache_resource &&
+		          static_cast<std::uint16_t>(net::notice_code::wrong_faction) == 24 &&
+		          static_cast<std::uint16_t>(net::notice_code::item_required) == 25,
+		      "object wire: ids 0x00F9-0x00FC, cache resource 8, notice codes 24 and 25");
+
+		// 2. object_appeared: the catalog id appended LAST, so the old fields keep their offsets.
+		net::object_appeared appeared;
+		appeared.object_id = object_id;
+		appeared.display_id = display_id;
+		appeared.x = tile_x;
+		appeared.y = tile_y;
+		appeared.gameobject_id = gameobject_id;
+		const net::message appeared_message = appeared.serialize();
+		const std::optional<net::object_appeared> appeared_back = net::object_appeared::deserialize(appeared_message);
+		bool tail_is_type = appeared_message.payload.size() == appeared_bytes;
+		for (std::size_t byte = 0; tail_is_type && byte < u32_bytes; ++byte)
+		{
+			tail_is_type = appeared_message.payload[gameobject_id_at + byte] ==
+			               ((gameobject_id >> (byte * hb::shared::units::bits_per_byte)) & low_byte_mask);
+		}
+		check(tail_is_type && appeared_back.has_value() && appeared_back->object_id == object_id &&
+		          appeared_back->display_id == display_id && appeared_back->x == tile_x && appeared_back->y == tile_y &&
+		          appeared_back->gameobject_id == gameobject_id,
+		      "object wire: object_appeared is 16 bytes, the u32 gameobject_id last, and round-trips");
+
+		// 3. THE FOUR MESSAGES: sizes and round trips.
+		const net::message request_message = net::object_interact_request{.object_id = object_id}.serialize();
+		const std::optional<net::object_interact_request> request_back =
+			net::object_interact_request::deserialize(request_message);
+		const net::object_dialog_open open{
+			.object_id = object_id, .dialog_kind = static_cast<std::uint8_t>(game::gameobject_dialog_kind::mailbox)};
+		const net::message open_message = open.serialize();
+		const std::optional<net::object_dialog_open> open_back = net::object_dialog_open::deserialize(open_message);
+		const net::message close_message = net::object_dialog_close_request{.object_id = object_id}.serialize();
+		const std::optional<net::object_dialog_close_request> close_back =
+			net::object_dialog_close_request::deserialize(close_message);
+		const net::object_dialog_end end{
+			.object_id = object_id, .reason = static_cast<std::uint8_t>(net::object_dialog_end_reason::out_of_range)};
+		const net::message end_message = end.serialize();
+		const std::optional<net::object_dialog_end> end_back = net::object_dialog_end::deserialize(end_message);
+		check(request_message.payload.size() == id_only_bytes && request_back.has_value() &&
+		          request_back->object_id == object_id && close_message.payload.size() == id_only_bytes &&
+		          close_back.has_value() && close_back->object_id == object_id,
+		      "object wire: object_interact_request and object_dialog_close_request are 6 bytes and round-trip");
+		check(open_message.payload.size() == id_and_byte_bytes && open_back.has_value() &&
+		          open_back->object_id == object_id && open_back->dialog_kind == open.dialog_kind &&
+		          end_message.payload.size() == id_and_byte_bytes && end_back.has_value() &&
+		          end_back->object_id == object_id && end_back->reason == end.reason,
+		      "object wire: object_dialog_open and object_dialog_end are 7 bytes and round-trip");
+
+		// 4. THE CACHE BLOB: a u16 count, then 6-byte rows; a truncated blob parses as nothing.
+		const auto dialog_action = static_cast<std::uint8_t>(game::gameobject_action::dialog);
+		const auto mailbox_kind = static_cast<std::uint8_t>(game::gameobject_dialog_kind::mailbox);
+		const std::vector<net::gameobject_interaction_cache_row> rows = {
+			{.gameobject_id = gameobject_id, .use_range = mailbox_range, .action = dialog_action,
+			 .action_kind = mailbox_kind},
+			{.gameobject_id = second_type, .use_range = widest_range, .action = dialog_action, .action_kind = 0}};
+		const std::vector<std::uint8_t> blob = net::serialize_gameobject_interactions_blob(rows);
+		const std::vector<net::gameobject_interaction_cache_row> parsed = net::parse_gameobject_interactions_blob(blob);
+		const std::vector<std::uint8_t> truncated(blob.begin(), blob.end() - 1);
+		check(blob.size() == u16_bytes + rows.size() * blob_row_bytes && parsed.size() == rows.size() &&
+		          parsed[0].gameobject_id == gameobject_id && parsed[0].use_range == mailbox_range &&
+		          parsed[0].action == dialog_action && parsed[0].action_kind == mailbox_kind &&
+		          parsed[1].gameobject_id == second_type && parsed[1].use_range == widest_range &&
+		          parsed[1].action_kind == 0 && blob[u16_bytes + blob_row_bytes - u8_bytes] == mailbox_kind &&
+		          net::parse_gameobject_interactions_blob(truncated).empty(),
+		      "object wire: the gameobject_interactions blob (7-byte rows, action_kind last) round-trips and a "
+		      "truncated one parses as nothing");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_object_use_refusal()
+	{
+		namespace game = hb::shared::game;
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+
+		constexpr int range = 3;
+		constexpr int min_level = 10;
+		constexpr std::int64_t key_item = 7;
+		constexpr double now = 100.0;
+		constexpr double later = 130.0;
+
+		gameobject_use_rule open_rule;
+		open_rule.use_range = range;
+		object_use_input input;
+		input.now = now;
+
+		// 1. RANGE is Chebyshev and inclusive: the edge and its diagonal open, one tile past refuses.
+		input.distance = range;
+		const bool at_edge = !object_use_refusal(open_rule, input).has_value();
+		input.distance = game::chebyshev_distance(0, 0, range, range);
+		const bool diagonal = !object_use_refusal(open_rule, input).has_value();
+		input.distance = range + 1;
+		check(at_edge && diagonal && object_use_refusal(open_rule, input) == net::notice_code::too_far,
+		      "object use: range 3 opens at 3 and at (3,3), and refuses at 4 with too_far");
+
+		// 2. "NONE": no faction, no item, level 1 and no cooldown admit any player, whatever it carries.
+		input.distance = range;
+		input.level = 1;
+		input.faction = game::faction::elvine;
+		input.carries_required_item = false;
+		input.ready_at = 0.0;
+		check(!object_use_refusal(open_rule, input).has_value(),
+		      "object use: a rule with no requirements opens for any faction and level, carrying nothing");
+
+		// 3. EACH GATE ALONE.
+		gameobject_use_rule gated = open_rule;
+		gated.min_level = min_level;
+		gated.faction = game::faction::aresden;
+		gated.required_item_id = key_item;
+		object_use_input met = input;
+		met.level = min_level;
+		met.faction = game::faction::aresden;
+		met.carries_required_item = true;
+		object_use_input low = met;
+		low.level = min_level - 1;
+		object_use_input foreign = met;
+		foreign.faction = game::faction::elvine;
+		object_use_input empty_handed = met;
+		empty_handed.carries_required_item = false;
+		object_use_input cooling = met;
+		cooling.ready_at = later;
+		object_use_input cooled = met;
+		cooled.now = later;
+		cooled.ready_at = later;
+		check(!object_use_refusal(gated, met).has_value() &&
+		          object_use_refusal(gated, low) == net::notice_code::level_too_low &&
+		          object_use_refusal(gated, foreign) == net::notice_code::wrong_faction &&
+		          object_use_refusal(gated, empty_handed) == net::notice_code::item_required &&
+		          object_use_refusal(gated, cooling) == net::notice_code::on_cooldown &&
+		          !object_use_refusal(gated, cooled).has_value(),
+		      "object use: level, faction, item and cooldown each refuse alone, and the cooldown ends at its time");
+
+		// 4. THE ORDER: range -> level -> faction -> item -> cooldown, so the first unmet one is the message.
+		object_use_input everything_wrong = cooling;
+		everything_wrong.distance = range + 1;
+		everything_wrong.level = 1;
+		everything_wrong.faction = game::faction::traveler;
+		everything_wrong.carries_required_item = false;
+		object_use_input from_level = everything_wrong;
+		from_level.distance = range;
+		object_use_input from_faction = from_level;
+		from_faction.level = min_level;
+		object_use_input from_item = from_faction;
+		from_item.faction = game::faction::aresden;
+		check(object_use_refusal(gated, everything_wrong) == net::notice_code::too_far &&
+		          object_use_refusal(gated, from_level) == net::notice_code::level_too_low &&
+		          object_use_refusal(gated, from_faction) == net::notice_code::wrong_faction &&
+		          object_use_refusal(gated, from_item) == net::notice_code::item_required,
+		      "object use: the first unmet check wins, range -> level -> faction -> item -> cooldown");
+
+		// 5. CARRYING: in the bag or worn counts; in storage or an empty row does not.
+		client_session holder{net::connection(net::tcp_socket{}), false, 0, 0, std::string{}, std::string{},
+		                      game::player{}, 0.0};
+		const auto hold = [&holder](std::int64_t item_id, std::uint32_t quantity, game::item_location location)
+		{
+			net::inventory_item row;
+			row.item_id = static_cast<std::uint32_t>(item_id);
+			row.quantity = quantity;
+			row.location = static_cast<std::uint8_t>(location);
+			holder.inventory.push_back(row);
+		};
+		hold(key_item, 1, game::item_location::storage);
+		hold(key_item, 0, game::item_location::inventory);
+		const bool stored_only = carries_item(holder, key_item);
+		hold(key_item, 1, game::item_location::equipped);
+		const bool worn = carries_item(holder, key_item);
+		holder.inventory.clear();
+		hold(key_item, 1, game::item_location::inventory);
+		check(!stored_only && worn && carries_item(holder, key_item) && !carries_item(holder, key_item + 1),
+		      "object use: a required item counts in the bag or worn, never in storage or as an empty row");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_object_dialog(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+
+		constexpr std::uint32_t player_id = 71;
+		constexpr std::int64_t player_character = 171;
+		constexpr std::uint32_t never_streamed_id = 0x7FFFFFFF;
+		constexpr double now = 10.0;
+		constexpr int whole_map_radius = std::numeric_limits<int>::max();
+
+		// 1. A PLACED INTERACTIVE OBJECT on the self-test's world (the mailboxes, world data 0009).
+		std::optional<map_identity> object_map;
+		map_object_instance object;
+		const gameobject_definition* definition = nullptr;
+		for (const map_identity& identity : maps.loaded_maps())
+		{
+			std::vector<map_object_instance> placed;
+			maps.objects_in_interest(identity.name, 0, 0, whole_map_radius, placed);
+			for (const map_object_instance& candidate : placed)
+			{
+				const gameobject_definition* type = maps.gameobject_of(candidate.gameobject_id);
+				if (type != nullptr && type->interactive())
+				{
+					object_map = identity;
+					object = candidate;
+					definition = type;
+					break;
+				}
+			}
+			if (object_map.has_value())
+			{
+				break;
+			}
+		}
+		if (!object_map.has_value())
+		{
+			log::warning("object dialog self-test: no interactive object is placed in this world (world data 0009 "
+			             "not applied?) - SKIPPED");
+			return check.ok();
+		}
+		self_test_rig rig(world, maps);
+		check(rig.loaded, "object dialog: the catalogs load");
+		if (!rig.loaded)
+		{
+			return check.ok();
+		}
+		world_runtime& sim = *rig.sim;
+		const int range = definition->use_rule->use_range;
+		sim.m_clients.reserve(1); // the session is held by reference below
+		client_session& player =
+			sim.self_test_enter_player(player_id, player_character, *object_map, object.x + range, object.y);
+		const auto mark = [&player]() { return player.conn.queued_bytes().size(); };
+		const auto sent_since = [&player](std::size_t from)
+		{
+			std::vector<net::message_id> ids;
+			for (const net::message& one : self_test_queued_messages(player, from))
+			{
+				if (const std::optional<net::message_id> id = net::peek_message_id(one))
+				{
+					ids.push_back(*id);
+				}
+			}
+			return ids;
+		};
+		const auto last_of_kind = [&player](std::size_t from, net::message_id kind) -> std::optional<net::message>
+		{
+			std::optional<net::message> found;
+			for (const net::message& one : self_test_queued_messages(player, from))
+			{
+				if (net::peek_message_id(one) == kind)
+				{
+					found = one;
+				}
+			}
+			return found;
+		};
+		const net::object_interact_request use{.object_id = object.object_id};
+
+		// 2. STREAMED with its catalog type.
+		std::size_t from = mark();
+		sim.stream_objects(player);
+		bool streamed_with_type = false;
+		for (const net::message& one : self_test_queued_messages(player, from))
+		{
+			const std::optional<net::object_appeared> appeared = net::object_appeared::deserialize(one);
+			streamed_with_type = streamed_with_type ||
+			                     (appeared.has_value() && appeared->object_id == object.object_id &&
+			                      appeared->gameobject_id == static_cast<std::uint32_t>(object.gameobject_id));
+		}
+		check(streamed_with_type, "object dialog: object_appeared carries the placement's catalog type");
+
+		// 3. OPENS at exactly use_range.
+		from = mark();
+		sim.handle_object_interact(player, use, now);
+		const std::optional<net::message> opened = last_of_kind(from, net::message_id::object_dialog_open);
+		const std::optional<net::object_dialog_open> open =
+			opened.has_value() ? net::object_dialog_open::deserialize(*opened) : std::nullopt;
+		check(open.has_value() && open->object_id == object.object_id &&
+		          open->dialog_kind == static_cast<std::uint8_t>(*definition->dialog) &&
+		          player.dialog_object_id == object.object_id,
+		      "object dialog: a request at exactly use_range opens the type's dialog");
+
+		// 4. CLOSE: a close naming another object is ignored; the open one is answered with end(closed).
+		from = mark();
+		sim.handle_object_dialog_close(player, net::object_dialog_close_request{.object_id = object.object_id + 1});
+		const bool other_ignored = sent_since(from).empty() && player.dialog_object_id == object.object_id;
+		sim.handle_object_dialog_close(player, net::object_dialog_close_request{.object_id = object.object_id});
+		const std::optional<net::message> closed = last_of_kind(from, net::message_id::object_dialog_end);
+		const std::optional<net::object_dialog_end> close_end =
+			closed.has_value() ? net::object_dialog_end::deserialize(*closed) : std::nullopt;
+		check(other_ignored && close_end.has_value() &&
+		          close_end->reason == static_cast<std::uint8_t>(net::object_dialog_end_reason::closed) &&
+		          player.dialog_object_id == 0,
+		      "object dialog: a close for another object is ignored, the open one ends with reason closed");
+
+		// 5. ONE TILE OUT is refused with too_far, and nothing opens.
+		sim.self_test_place(player, object.x + range + 1, object.y);
+		from = mark();
+		sim.handle_object_interact(player, use, now);
+		const std::optional<net::message> notice = last_of_kind(from, net::message_id::action_notice);
+		const std::optional<net::action_notice> refused =
+			notice.has_value() ? net::action_notice::deserialize(*notice) : std::nullopt;
+		check(refused.has_value() && refused->code == static_cast<std::uint16_t>(net::notice_code::too_far) &&
+		          !last_of_kind(from, net::message_id::object_dialog_open).has_value() && player.dialog_object_id == 0,
+		      "object dialog: one tile past use_range is refused with too_far and opens nothing");
+
+		// 6. WALKING AWAY: opened at the edge, a step out ends it with reason out_of_range; staying in keeps it.
+		sim.self_test_place(player, object.x + range, object.y);
+		sim.handle_object_interact(player, use, now);
+		from = mark();
+		sim.enforce_object_dialog_range(player);
+		const bool kept_in_range = sent_since(from).empty() && player.dialog_object_id == object.object_id;
+		sim.self_test_place(player, object.x + range + 1, object.y);
+		sim.enforce_object_dialog_range(player);
+		const std::optional<net::message> walked = last_of_kind(from, net::message_id::object_dialog_end);
+		const std::optional<net::object_dialog_end> walk_end =
+			walked.has_value() ? net::object_dialog_end::deserialize(*walked) : std::nullopt;
+		check(kept_in_range && walk_end.has_value() && walk_end->object_id == object.object_id &&
+		          walk_end->reason == static_cast<std::uint8_t>(net::object_dialog_end_reason::out_of_range) &&
+		          player.dialog_object_id == 0,
+		      "object dialog: in range the window stays; a step past use_range ends it with reason out_of_range");
+
+		// 7. RE-OPENING the open object sends no end; stale ids and a corpse are dropped without a reply.
+		sim.self_test_place(player, object.x + range, object.y);
+		sim.handle_object_interact(player, use, now);
+		from = mark();
+		sim.handle_object_interact(player, use, now);
+		const std::vector<net::message_id> reopened = sent_since(from);
+		from = mark();
+		sim.handle_object_interact(player, net::object_interact_request{.object_id = never_streamed_id}, now);
+		player.dead = true;
+		sim.handle_object_interact(player, use, now);
+		player.dead = false;
+		check(reopened.size() == 1 && reopened[0] == net::message_id::object_dialog_open && sent_since(from).empty(),
+		      "object dialog: re-opening the open object sends only the open; an unknown id and a corpse get nothing");
 		return check.ok();
 	}
 #endif

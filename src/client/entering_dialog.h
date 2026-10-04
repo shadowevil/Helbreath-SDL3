@@ -2,41 +2,74 @@
 
 #include "dialog.h"
 
+#include <functional>
 #include <string>
+#include <vector>
 
 namespace hb::client
 {
 
 	struct screen_context;
 
-	// The "entering the world" popup (or its failure notice); NORMAL-tier so Escape still reaches the screen
-	// behind it (see .claude/design/decisions/dialog-base-and-routing.md)
+	// The "entering the world" popup, and its failure notice; NORMAL-tier and screen-owned (see
+	// .claude/design/decisions/dialog-base-and-routing.md). A waiting popup (ui-kit.md sect. 14): no button at first,
+	// a Cancel once the shared waiting delay has passed; once entry fails, a bold Character Select at once. Both run
+	// `on_leave` (back to character select); the screen routes Escape to the same place while the button shows.
 	class entering_dialog : public dialog
 	{
 	public:
-		entering_dialog();
+		explicit entering_dialog(std::function<void()> on_leave);
 
-		void set_message(std::string message) { m_message = std::move(message); } // swap the body (e.g. to the failure notice)
+		// entry failed: the body becomes `message` and the button the bold way back, shown at once
+		void show_failure(std::string message);
+		// whether the button shows now, so Escape may do what it does
+		[[nodiscard]] bool offers_leave() const;
 
-		[[nodiscard]] bool dismissable() const override { return false; } // Escape leaves the world, never closes this
+		[[nodiscard]] bool dismissable() const override { return false; } // its button leaves; never closes alone
 
-		void on_open(screen_context& ctx) override; // centre in the live UI width before the first render (no flash)
+		void on_open(screen_context& ctx) override; // fits + centres against the live UI width, once
+		void update(double step_seconds) override;
 
 	protected:
 		[[nodiscard]] bool can_close() const override { return false; }            // no working close button; screen-owned
-		[[nodiscard]] int page_content_height(int /*page*/) const override;
-		void layout_page(int /*page*/, const rect& /*area*/, int /*top_y*/, screen_context& /*ctx*/) override {}
+		[[nodiscard]] int page_content_height(int page) const override;
+		void layout_page(int page, const rect& area, int top_y, screen_context& ctx) override;
 		void render_contents(renderer& target, int page, const rect& area, screen_context& ctx) override;
-		bool handle_page_event(const event& /*incoming*/, int /*page*/, screen_context& /*ctx*/) override { return false; }
+		bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
+#ifdef DEF_CLAUDE_TESTING
+		void agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx) override;
+#endif
 
 	private:
-		static constexpr int popup_width = 380;            // wide enough for the failure notice to wrap to a few lines
-		static constexpr int popup_height = 128;
-		// the body region the message centres within - kept below the chrome-inset viewport so it never scrolls
-		static constexpr int content_region_height = 72;
-		static constexpr int line_gap = 2; // extra px between wrapped message lines
+		// the size before on_open fits the panel to its content (the popup's former fixed size)
+		static constexpr int placeholder_width = 380;
+		static constexpr int placeholder_height = 128;
+		static constexpr int content_width = 340; // wide enough for a failure reason to wrap to two or three lines
+		static constexpr int message_band_height = 48; // the message centres within this band above the button row
+		static constexpr int button_gap = 6;  // between the message band and the button row
+		static constexpr int bottom_gap = 4;  // under the button to the panel's inner edge
+		static constexpr int line_gap = 2;    // extra px between wrapped message lines
 
+		// the button's label for the current phase (Cancel while waiting, the way back once failed)
+		[[nodiscard]] std::string_view button_label() const;
+		void leave(screen_context& ctx);
+
+		std::function<void()> m_on_leave;
 		std::string m_message;
+		std::vector<std::string> m_lines; // m_message wrapped; re-wrapped only when the message changes
+		bool m_lines_stale = true;
+		bool m_failed = false;
+		bool m_left = false;      // one way back only: the screen is already on its way out
+		double m_elapsed = 0.0;   // since the popup opened, against the shared waiting delay
+		// the kit frames' own sizes (Cancel = l, the longer Character Select = xl), measured once in on_open
+		int m_cancel_w = 0;
+		int m_cancel_h = 0;
+		int m_back_w = 0;
+		int m_back_h = 0;
+		int m_row_h = 0; // the taller of the two, so the panel never resizes between phases
+		rect m_cancel_rect{};
+		rect m_back_rect{};
+		bool m_button_hover = false;
 	};
 
 } // namespace hb::client

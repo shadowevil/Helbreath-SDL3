@@ -2,6 +2,7 @@
 
 #include "shared/net/message.h"
 #include "shared/net/tcp_socket.h"
+#include "shared/util/claude_testing.h"
 
 #include <chrono>
 #include <string>
@@ -75,6 +76,14 @@ namespace hb::shared::net
 		}
 
 		void close();
+
+#ifdef DEF_CLAUDE_TESTING
+		// The framed bytes queued and not yet flushed, for a self-test that checks what a step sent.
+		[[nodiscard]] const std::vector<std::uint8_t>& queued_bytes() const
+		{
+			return m_outbound;
+		}
+#endif
 
 	private:
 		tcp_socket m_socket;

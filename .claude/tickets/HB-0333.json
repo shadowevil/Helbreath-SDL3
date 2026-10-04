@@ -1,0 +1,23 @@
+{
+  "id": "HB-0333",
+  "summary": "Stream a map object as catalog id + position only",
+  "status": "wont_do",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-04T02:39:05Z",
+  "updated": "2026-10-04T02:39:17Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/shared/net/protocol.h:1876"
+    ],
+    "tickets": [
+      "HB-0321",
+      "HB-0326"
+    ]
+  },
+  "body": "User, 2026-10-03: \"The object footprints should also be cache sent to the client so we're only streaming one single value for the object\" / \"Or well, 3 values, object and position\".\n\nFootprints (cache 7) and interactions (cache 8) already ride the cache keyed by catalog `gameobject_id`. But `object_appeared` still carries 5 values (16 bytes): server instance `object_id` u32, `display_id` u16, x, y, `gameobject_id` u32.\n\nTarget: `object_appeared` = catalog id + x + y. Needs:\n- the display id from a catalog cache resource (gameobject_id -> display_id; resource 9 is free);\n- a decision on what identifies a placed object for `object_vanished`, `object_interact_request` and `object_dialog_*`. PM recommendation: the tile, since no two placements share one (measured 0 of 50,796 on 2026-10-03), plus a UNIQUE (map_id, x_pos, y_pos) on `gameobject_spawns`. The alternative keeps an instance id (4 values) for future stacked objects.\n\nClient <-> server packet contract change (both land together); sql adds the unique key. Queued AFTER the HB-0321 live-footprint wave so no in-flight work is reworked.\n\n## Closed (user, 2026-10-03): \"It's fine the way it is, as long as it's efficient and lean\"\n\nKept as is: `object_appeared` is 16 bytes, sent once per object entering the interest area; footprints and interaction rules already ride the cache once per type, never per object.\n"
+}

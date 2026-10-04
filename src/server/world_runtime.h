@@ -10,6 +10,7 @@
 #include "persistence.h"
 #include "server_services.h"
 #include "tile_index.h"
+#include "world_config.h"
 
 #include "shared/db/database.h"
 #include "shared/game/damage.h"
@@ -53,26 +54,12 @@ namespace hb::server
 	inline constexpr std::uint32_t ground_field_id_base = 0x40000000;
 	inline constexpr std::uint32_t ground_field_cell_id_base = 0x50000000;
 
-	// Chat rate limit (chat_system.md): a per-player token bucket; a breach means a modified client, and the
-	// dropped line gets a chat_rejected notice back. In the header because a fresh session starts full.
-	inline constexpr double chat_rate_period_seconds = 2.0;
-	inline constexpr int chat_rate_burst = 3;
 	// Upper bound of Confuse Language's per-line jumble seed (legacy world 0101): the range of a nonce, not a
 	// tunable - the spell's balance lives in its duration and status columns.
 	inline constexpr int chat_jumble_seed_max = 1'000'000;
 
 	// Summon and resurrection numbers live in worldserver.json combat.spells (spell_tuning), moved there on
 	// 2026-09-08 as balance tunables; max_field_cells stays a constant because it bounds the wire.
-
-	// Ground-item + inventory tunables, from the worldserver.json "ground_items" block (so non-technical
-	// edits need no rebuild). Defaults applied when a key is missing.
-	struct ground_item_config
-	{
-		int per_tile_max = 12;       // max items stacked on one tile; a drop onto a full tile is rejected
-		int lifetime_ms = 300000;    // a dropped item despawns this long after it lands (5 minutes)
-		int owner_protect_ms = 15000; // the owner-only pickup head-start after a drop (15 seconds)
-		int inventory_item_max = 50; // bag capacity: pickup is rejected at/above it (bag-located items only)
-	};
 
 	// One rolled strike of a multi-strike outcome (spells.md 4.48). It carries its ROLL index, not its list
 	// position: an off-map strike is dropped, and the stagger belongs to the roll, so the hole must stay.
@@ -103,10 +90,8 @@ namespace hb::server
 		world_runtime(hb::shared::db::database& world, map_service& maps, creature_service& creatures,
 		              item_service& items, dialogue_service& dialogue, shop_service& shops,
 		              spell_service& spells, spell_shop_service& spell_shops, sky_service& sky, chat_log& chat,
-		              persistence_worker& persistence, persistence_worker& cache_reader, const combat_config& combat,
-		              const leveling_config& leveling, const ground_item_config& ground,
-		              std::uint16_t interserver_port, std::uint16_t game_port, std::size_t max_players,
-		              std::string bind_address);
+		              persistence_worker& persistence, persistence_worker& cache_reader, const world_config& config,
+		              std::uint16_t interserver_port, std::uint16_t game_port, std::string bind_address);
 		// Drains both database workers while this runtime is whole: a completion holds `this`, so none may run
 		// after it is gone (risk R5). run() drains first on every normal path; this covers a throw out of run().
 		~world_runtime();
@@ -119,10 +104,15 @@ namespace hb::server
 		[[nodiscard]] int run(hb::shared::db::database& player, hb::shared::db::database& gamedata,
 		                      double run_seconds);
 
-		// How often the sim report line is logged (worldserver.json sim_report_seconds); 0 or less turns it off.
-		void set_sim_report_interval(double seconds)
+		// Swaps in a reloaded worldserver.json between two ticks: every tunable the runtime reads, the sky's and the
+		// chat log's live keys. Things that hold a stamp of their own (a drop, a countdown) keep it.
+		void apply_config(const world_config& config);
+		// The rules the client mirrors, as world_rules carries them (HB-0311).
+		[[nodiscard]] hb::shared::net::world_rules current_rules() const;
+		// The watcher the loop asks every config_reloader::poll_interval_seconds; null (the default) = no reload.
+		void set_config_reloader(config_reloader* reloader)
 		{
-			m_sim_report_interval_seconds = seconds;
+			m_config_reloader = reloader;
 		}
 
 		// The fingerprint each catalog was loaded at (app.cpp hashes before it loads). A group left unset is
@@ -142,6 +132,7 @@ namespace hb::server
 		void set_npc_activation_radius(int tiles)
 		{
 			m_npc_activation_radius_tiles = tiles;
+			m_activation_radius_overridden = true;
 		}
 #endif
 
@@ -212,12 +203,18 @@ namespace hb::server
 		static constexpr double hunger_percent_divisor = 100.0; // percent-of-max-hunger -> hunger points
 		static constexpr double regen_interval_cut_limit = 0.90; // hard ceiling on a passive-regen interval cut
 		static constexpr int aoi_radius_tiles = 20;        // entity streaming radius, Chebyshev tiles
-		static constexpr int object_aoi_radius_tiles = 30; // static-object streaming radius (client overhang margin)
-		// A creature wakes at 1.5x the view range (user, 2026-09-30), so it is already acting when it comes into view.
-		static constexpr int npc_activation_view_percent = 150;
+		// Streaming radius of ground items, ground fields and teleport tiles. Placed map objects stream per
+		// category instead (gameobject_stream_radius_tiles, HB-0340), which also covers every use range.
+		static constexpr int object_aoi_radius_tiles = 35;
+		// A creature wakes at a percent of the view range (creatures.activation_view_percent; 1.5x as seeded, user
+		// 2026-09-30), so it is already acting when it comes into view.
 		static constexpr int percent_of_whole = 100;
+		[[nodiscard]] static constexpr int activation_radius_tiles(int view_percent)
+		{
+			return aoi_radius_tiles * view_percent / percent_of_whole;
+		}
 		static constexpr int npc_activation_radius_tiles =
-			aoi_radius_tiles * npc_activation_view_percent / percent_of_whole;
+			aoi_radius_tiles * creature_tuning{}.activation_view_percent / percent_of_whole;
 		static constexpr double npc_decision_interval_seconds = 0.5;
 		// What a leash measures from its anchor.
 		enum class leash_measure : std::uint8_t
@@ -225,9 +222,6 @@ namespace hb::server
 			creature,            // the creature's own travel from its point of contact (user, 2026-10-01, HB-0273)
 			creature_and_target, // a pet leashed to its present summoner: the pet and its target both stay inside
 		};
-		// ARRIVAL GRACE (HB-0151): how long a just-arrived player cannot be hunted or harmed, unless their own
-		// first input ends it sooner. About 5x the slowest measured map load (1.9 s, Debug, 2026-09-30).
-		static constexpr double arrival_grace_seconds = 10.0;
 		static constexpr int npc_wander_goal_attempts = 8;      // tries to find a passable wander tile before idling
 		// Nodes a creature's path search may expand toward a goal its map's regions say cannot be reached: enough
 		// to find the reachable tile nearest it, a tenth of the full budget (see decisions/server-tuning.md).
@@ -239,10 +233,8 @@ namespace hb::server
 		static constexpr int tile_recovery_radius_tiles = 30;
 
 		// --- creature wander / respawn / ground-item sweep cadence ---
-		static constexpr double creature_wander_stay_chance = 0.25;
 		static constexpr int beside_post_tiles = 1; // "beside its post" is one of the eight tiles around it
 		static constexpr double respawn_check_interval_seconds = 0.5;
-		static constexpr int respawn_jitter_ms = 3000;
 		static constexpr double ground_despawn_check_interval_seconds = 1.0;
 
 		// --- inventory panel layout (wire-facing pickup placement) ---
@@ -250,6 +242,7 @@ namespace hb::server
 		static constexpr int inventory_center_y = 125;
 		static constexpr int pickup_fan_step = 16;   // spacing of the fan-out grid around the centre
 		static constexpr int pickup_fan_columns = 5; // the fan wraps every this many slots
+		static constexpr int pickup_fan_rows = 5;    // and starts over after this many rows, so it stays on the chest
 		static constexpr int inventory_pos_z_max = std::numeric_limits<std::uint8_t>::max(); // wire bound (u8)
 		static constexpr auto location_equipped = static_cast<std::uint8_t>(hb::shared::game::item_location::equipped);
 		static constexpr auto location_inventory = static_cast<std::uint8_t>(hb::shared::game::item_location::inventory);
@@ -260,8 +253,6 @@ namespace hb::server
 		static constexpr int dash_distance_tiles = 2;
 		static constexpr double attack_swing_grace_seconds = 0.15; // absorbs tick quantization + client frame jitter
 		static constexpr double player_stop_grace_seconds = 0.15; // delay before entity_stopped; no per-step flicker
-		static constexpr double creature_attack_min_seconds = 0.6;
-		static constexpr int creature_attack_variance_ms = 700;
 		static constexpr std::uint8_t attack_type_basic = 0; // attack_request.attack_type values
 		static constexpr std::uint8_t attack_type_dash = 1;
 		static constexpr std::uint8_t attack_type_critical = 2;
@@ -270,9 +261,6 @@ namespace hb::server
 		static constexpr double facing_change_min_interval_seconds = 0.05; // floor between accepted turns (ours)
 
 		// --- combat / durability ---
-		static constexpr double creature_defense_softness = 50.0; // effective-hp shaping for experience reward
-		static constexpr int weapon_wear_per_hit = 1; // durability shaved off the attacker's weapon per landed hit
-		static constexpr int armor_wear_per_hit = 1;  // durability shaved off one worn piece per hit taken
 
 		// --- spell resolution ---
 		static constexpr int max_wire_stacks = 255;   // entity_status_effects.stacks is a u8
@@ -307,7 +295,7 @@ namespace hb::server
 		static constexpr std::string_view elvine_home_map = hb::shared::game::elvine_faction_name;
 
 		// --- world-enter wire scaling ---
-		static constexpr double str_bonus_wire_scale = 1000.0; // str_damage_bonus_per_mille carries the fraction x1000
+		static constexpr double per_mille_unit = 1000.0; // world_rules carries a fraction x1000
 		static constexpr int wire_u16_max = std::numeric_limits<std::uint16_t>::max(); // bound of a u16 wire field
 		// the milestones the boot logs the leveling curve at for review, before the last level below the cap
 		static constexpr std::array leveling_review_levels = {1, 5, 10, 20, 50, 100};
@@ -531,6 +519,8 @@ namespace hb::server
 			std::unordered_set<std::uint64_t> worn_item_guids;
 			// The character's buy-back pool, loaded at entry; every sale and buy-back changes it here first.
 			std::vector<buyback_pool_row> buyback_pool;
+			// Rows the last inventory snapshot could not carry (0 = it carried them all); logged when it changes.
+			std::size_t snapshot_rows_dropped = 0;
 			// ground-item instance ids this connection has been told about (a parallel interest set, like
 			// known_object_ids). Driven by the observer's movement AND by drops/pickups/despawns nearby.
 			std::vector<std::uint32_t> known_ground_item_ids;
@@ -550,9 +540,16 @@ namespace hb::server
 			// The open spell shop (magic-shop.md sect. 8; 0 = none), held like shop_id; opening either closes
 			// the other.
 			std::uint32_t spell_shop_id = 0;
+			// The placed object whose window is open (HB-0326; 0 = none), never persisted. One at a time; ended by
+			// range, a warp, death, the player closing it, or another interaction opening.
+			std::uint32_t dialog_object_id = 0;
+			// When each placed object may next be used by this player (monotonic seconds), for types with a
+			// cooldown only; in memory, so a relog clears it. An entry is dropped once read past its time.
+			std::unordered_map<std::uint32_t, double> object_ready_at_seconds;
 			// Chat token bucket (chat_system.md), never persisted: starts full, refills one token per
-			// chat_rate_period_seconds up to chat_rate_burst. A zero timestamp means the player has not spoken yet.
-			double chat_tokens = static_cast<double>(chat_rate_burst);
+			// chat.rate_period_seconds up to chat.rate_burst. A zero timestamp means the player has not spoken yet,
+			// and the first line fills the bucket.
+			double chat_tokens = 0.0;
 			double chat_tokens_seconds = 0.0;
 			// Who attacked this player recently, and until when (aggression_mark); read when a player kills a player.
 			// Expired entries drop as the list is walked, so it holds at most one per current opponent.
@@ -932,6 +929,11 @@ namespace hb::server
 		// Seeds the player_items / buyback_history id sequences from MAX + 1 (user decision Q5). False = the world
 		// cannot number new rows and must not serve.
 		[[nodiscard]] bool seed_row_id_sequences(hb::shared::db::database& player, hb::shared::db::database& gamedata);
+		// Reads what every stored character holds (highest stat, stat total, level): the floor a reload may not
+		// lower a cap below. Boot only.
+		void seed_held_maxima(hb::shared::db::database& player);
+		// Asks the config watcher on its own timer and swaps in what it returns.
+		void poll_config_reload(double now);
 
 		// --- the barriers (db_off_tick 4.5): answer login once every write queued before its question landed ---
 		// The live login link with this id, or nullptr once it closed.
@@ -1057,11 +1059,12 @@ namespace hb::server
 		// Drops an owned bag item onto the player's tile (refused with a notice at the per-tile cap), removes its
 		// row, and streams it to the owner and nearby observers.
 		void handle_drop(client_session& session, const hb::shared::net::drop_item_request& request);
-		// Picks up the top item on the player's own tile (owner window, range and bag cap checked, a notice on
+		// Picks up the top item on the player's own tile (owner window, range and bag limit checked, a notice on
 		// each refusal) through take_top_ground_item.
 		void handle_pickup(client_session& session, const hb::shared::net::pickup_request& request);
 		// Takes the top ground item on one tile into one player's bag - the whole of a pickup, with the tile as a
 		// parameter so Possession (#26; spells.md 4.50 item 29) is the same code. `detail` gets a one-line account.
+		// A stack that only partly fits is taken in part: the rest stays on the ground (user, 2026-10-01).
 		[[nodiscard]] bool take_top_ground_item(client_session& session, const std::string& map_name, int x,
 		                                        int y, bool enforce_owner_window, std::string& detail);
 		// Remove every ground item whose despawn_at has passed (a per-tick sweep, independent per item): delete
@@ -1176,11 +1179,37 @@ namespace hb::server
 
 	private:
 		// Count the bag-located item ROWS a session owns (drives the pickup panel-slot fan-out; equipped/storage
-		// excluded). NOT the cap metric - a stack is one row here regardless of quantity.
+		// excluded). NOT the limit's metric - see bag_slots_used.
 		[[nodiscard]] static int bag_item_count(const client_session& session);
-		// The bag's cap LOAD: the total carried item quantity (stacks count in full), currency (gold) excluded.
-		// This is what the pickup cap (inventory_item_max) is measured against.
-		[[nodiscard]] int bag_item_load(const client_session& session) const;
+
+		// --- the bag limit (HB-0282; user rulings, 2026-10-01): ground_items.inventory_item_max counts SLOTS ---
+		// The most one row of this item holds: max_stack, or unlimited_stack_cap for -1.
+		[[nodiscard]] static int stack_cap(const item_definition& def);
+		// Slots one row takes: none for currency, else one per max_stack of quantity (a legacy over-max row
+		// counts each). An unknown definition counts one.
+		[[nodiscard]] static int row_slots(const item_definition* def, int quantity);
+		// Slots a character holds: bag rows and WORN rows, so taking gear off never pushes a bag over. Storage
+		// and currency rows take none.
+		[[nodiscard]] int bag_slots_used(const client_session& session) const;
+		// May a bag at or over its limit still fill a stack it already holds? A top-up takes no new slot.
+		// PM assumption, unconfirmed by the user: yes. To refuse while over: `return slots_used <= slot_limit;`.
+		[[nodiscard]] static bool bag_tops_up_at(int slots_used, int slot_limit);
+		// What the bag does with `quantity` of one item coming in.
+		struct bag_intake
+		{
+			int accepted = 0;     // units the bag takes: existing stacks first, then free slots
+			int topped_up = 0;    // of those, the units that go into stacks already held
+			int slots = 0;        // slots the accepted units take
+			int slots_wanted = 0; // slots the WHOLE quantity would take
+		};
+		// The one rule every way into the bag asks (pickup, both spell grants, shop buy, buy-back).
+		[[nodiscard]] bag_intake bag_intake_of(const client_session& session, const item_definition& def,
+		                                       int quantity) const;
+		// Slots the caster's own create_item outcomes may take: quantities summed per item, a roll group
+		// counted as its most demanding member.
+		[[nodiscard]] int self_grant_slots_wanted(const client_session& session, const spell_definition& spell) const;
+		// After the limit is lowered: one line per entered character now over it, and the count.
+		void log_bags_over_limit() const;
 
 		// Where a newly minted stack lands in the bag panel: fanned near the chest's middle, on top. One function
 		// for both ways an item is minted (pickup and every grant), which used to carry copies.
@@ -1475,9 +1504,32 @@ namespace hb::server
 		// Takes the shared entity, so both strikes share one attack rate.
 		void begin_creature_swing(npc& subject, const hb::shared::game::entity& victim, double now);
 		// The rest before a creature's next strike: attack_delay_ms less the variance rolled (0 to
-		// creature_attack_variance_ms), floored, then stretched by a slowing status. 1999's NpcProcess timing.
+		// creatures.attack_variance_ms), floored at min_rest_seconds, then stretched by a slowing status. 1999's
+		// NpcProcess timing.
 		[[nodiscard]] static double creature_swing_rest_seconds(int attack_delay_ms, int variance_ms,
-		                                                        double speed_scale);
+		                                                        double min_rest_seconds, double speed_scale);
+		// The three global creature factors (worldserver.json creatures.*_factor; 1.0 = as authored).
+		[[nodiscard]] static int scaled_creature_damage(int rolled, double damage_factor);
+		[[nodiscard]] static int scaled_creature_health(int rolled, double health_factor);
+		[[nodiscard]] static double respawn_delay_seconds(int delay_ms, double respawn_rate_factor);
+		// CREATURE REGENERATION (creatures.regen_enabled; decisions/server-tuning.md). User-ruled 2026-10-03; each
+		// rule is ONE function.
+		// No regen in combat: taking damage OR holding a target restarts the wait (regen_time).
+		[[nodiscard]] static bool regen_clock_restarts(bool harmed, bool holds_target);
+		// regen_percent is a FRACTION of max HP per tick (0.01 = 1%), so it can be fine tuned.
+		[[nodiscard]] static double regen_share_of_max_hp(double regen_percent);
+		// The HP one tick restores: the share of max HP, floored, at least 1.
+		[[nodiscard]] static int regen_tick_amount(int max_hp, double regen_percent);
+		// Whether its template authors any regeneration at all.
+		[[nodiscard]] static bool regen_authored(const npc& subject);
+		// Starts the wait over; a run in hand ends, logged.
+		void restart_regen_clock(npc& subject, double now);
+		// One awake creature's regeneration for this tick: at most one regen tick, logged at start and finish only.
+		void step_creature_regen(npc& subject, double now);
+		// A creature's damage roll for one swing, with creatures.damage_factor applied.
+		[[nodiscard]] int roll_creature_damage(const npc& subject);
+		// The HP the Revive button stands a player up with: a share of the maximum, at least 1.
+		[[nodiscard]] static int revive_hp_of(int max_hp, double fraction);
 		// A creature strikes its adjacent player target: cadence, facing, damage, wear, then apply_health_delta.
 		void creature_attack(npc& subject, client_session& target, double now);
 		// A creature strikes another creature (a guard on a monster): cadence, facing, damage minus defense, then
@@ -1499,6 +1551,24 @@ namespace hb::server
 		// Adds experience, crossing every level it covers (a level-up recomputes max pools and full-heals), and
 		// always pushes entity_experience.
 		void grant_experience(client_session& session, std::uint64_t amount);
+		// What world entry makes of a stored build (user, 2026-10-03): stats are enforced, never refused.
+		struct stat_check
+		{
+			std::string reasons; // empty = a sound build; else why all seven went back to the base
+			int earned = 0;      // creation points + points_per_level x (level - 1)
+			int allocated = 0;   // the seven stats less 7 x the base, after any reset
+			int unspent = 0;     // earned - allocated, never below 0
+		};
+		// A stat over `stat_cap_per` or under the base, or more spent than earned, sets all seven to the base and
+		// makes every earned point unspent; a sound build is left alone. `stats.level` is read, never changed.
+		[[nodiscard]] static stat_check check_entry_stats(stat_block& stats, int stat_cap_per, int points_per_level);
+		// grant_experience's state half: true when a level was gained. Pushes nothing.
+		[[nodiscard]] bool advance_experience(client_session& session, std::uint64_t amount);
+		// Crosses the levels the current curve says the held experience covers (a reloaded curve, a login under a
+		// new one); never at the cap, where it would drop the experience held. True when a level was gained.
+		[[nodiscard]] bool settle_level(client_session& session);
+		// entity_experience: level, experience into it, the next requirement and the three pools.
+		void send_experience(client_session& session);
 		// Applies a batch of stat-point spends all-or-nothing against the pool and per-stat cap (negatives
 		// refused), persists and answers stats_updated; a refused batch re-sends the unchanged truth.
 		void handle_allocate_stats(client_session& session, const hb::shared::net::allocate_stats_request& request);
@@ -2054,6 +2124,7 @@ namespace hb::server
 		[[nodiscard]] static bool self_test_creature_activity();
 		// HB-0258: a creature's rest between strikes is its delay less up to the variance, floored, status-scaled.
 		[[nodiscard]] static bool self_test_creature_swing_rest();
+		[[nodiscard]] static bool self_test_creature_regen(hb::shared::db::database& world, map_service& maps);
 		// HB-0249: the one save gate, the map cycle's order and skip, a step's cost, the writer's cap and shutdown.
 		[[nodiscard]] static bool self_test_creature_save_cycle();
 		// HB-0253, pure: a live creature takes a changed template and keeps its HP clamped; a held item takes a
@@ -2097,6 +2168,25 @@ namespace hb::server
 		// HB-0274: a posted creature whose post is held stands beside it, which counts as back, and tries the
 		// post again every combat.creature_post_retry_seconds - searching for no path in between.
 		[[nodiscard]] static bool self_test_posted_creature(hb::shared::db::database& world, map_service& maps);
+		// HB-0262: a reloaded config is one swap, and each new key changes what the runtime then does.
+		[[nodiscard]] static bool self_test_config_apply(hb::shared::db::database& world, map_service& maps);
+		// HB-0311: a swap that moves the rules, the pools, hunger, the curve, the day or the shop rates updates what
+		// live sessions hold and only then pushes; world entry sends world_rules right behind the response.
+		[[nodiscard]] static bool self_test_config_push(hb::shared::db::database& world, map_service& maps);
+		// The messages queued on a session's connection from byte `from` on (a self-test runs no flush).
+		[[nodiscard]] static std::vector<hb::shared::net::message> self_test_queued_messages(
+			const client_session& session, std::size_t from);
+		// HB-0282: the bag limit counts slots - stacks, worn pieces, gold, a lowered limit, the top-up rule, the
+		// split mint, a partial pickup, the placement fan and the snapshot's bound.
+		[[nodiscard]] static bool self_test_bag_slots(hb::shared::db::database& world, map_service& maps);
+		// HB-0326: the object messages and the gameobject_interactions blob - ids, sizes, round trips.
+		[[nodiscard]] static bool self_test_object_interaction_wire();
+		// HB-0326: the use gate's checks and their order, the cooldown, and "none" for faction and item.
+		[[nodiscard]] static bool self_test_object_use_refusal();
+		// HB-0326: on the self-test's world, a placed interactive object streams its type, opens in range, is
+		// refused one tile out, closes on request and on a step away, and ignores stale requests. SKIPS, warned,
+		// when no interactive object is placed.
+		[[nodiscard]] static bool self_test_object_dialog(hb::shared::db::database& world, map_service& maps);
 		// The first loaded map with a clear square of `field_half` tiles each way, and that square's centre.
 		struct self_test_field
 		{
@@ -2450,6 +2540,35 @@ namespace hb::server
 		// move so walking away ends the conversation like the plan demands.
 		void enforce_npc_interaction_range(client_session& session);
 
+		// --- click-to-use game objects (HB-0326) ---
+		// Everything the use gate decides on, gathered by handle_object_interact so the decision needs no session.
+		struct object_use_input
+		{
+			int distance = 0;           // Chebyshev tiles from the player's tile to the object's anchor
+			int level = 1;              // session.stats.level
+			hb::shared::game::faction faction = hb::shared::game::faction::traveler;
+			bool carries_required_item = false; // the rule's item is in the bag or worn (ignored when none is required)
+			double now = 0.0;
+			double ready_at = 0.0;      // when this player may next use this object (0 = never used)
+		};
+		// The use gate as a pure verdict: the FIRST unmet check, range -> level -> faction -> item -> cooldown, or
+		// nullopt. One code fits on the wire, so the order is the rule.
+		[[nodiscard]] static std::optional<hb::shared::net::notice_code> object_use_refusal(
+			const gameobject_use_rule& rule, const object_use_input& input);
+		// Whether the session holds at least one of item_id in the bag or worn (storage does not count).
+		[[nodiscard]] static bool carries_item(const client_session& session, std::int64_t item_id);
+		// Opens the object's window when every check passes; a refusal is an action_notice, a stale or forged
+		// request (unknown object, not streamed, not interactive, a corpse) is dropped silently.
+		void handle_object_interact(client_session& session, const hb::shared::net::object_interact_request& request,
+		                            double now);
+		// The player closed the window: ends it (answered with object_dialog_end) when it names the open object.
+		void handle_object_dialog_close(client_session& session,
+		                                const hb::shared::net::object_dialog_close_request& request);
+		// Ends the open object window (if any) and, when notify is true, tells the client why.
+		void end_object_dialog(client_session& session, hb::shared::net::object_dialog_end_reason reason, bool notify);
+		// After each accepted step: a player beyond the type's use_range, or whose object is gone, loses the window.
+		void enforce_object_dialog_range(client_session& session);
+
 		// --- shops (.claude/design/plans/completed/shop-dialog.md) ---
 		// A Shop offering picked in an open interaction, validated like a talk one: replies shop_open, sets shop_id.
 		void handle_shop_open(client_session& session, const hb::shared::net::shop_open_request& request);
@@ -2514,8 +2633,9 @@ namespace hb::server
 		static void apply_gold_debit(client_session& session, const std::vector<gold_debit_step>& plan);
 		// Add `amount` gold to the character's bag (merged into an existing stack, or minted) into `unit`.
 		void grant_gold(client_session& session, std::int64_t amount, write_unit& unit);
-		// Grants `quantity` into the bag (stackables merged, the rest minted with ids from `guids` and fanned),
-		// every statement appended to `unit`. Returns the count granted: all of it, since nothing waits on MySQL.
+		// Grants `quantity` into the bag (stacks topped up, the rest minted in rows of at most max_stack with ids
+		// from `guids`, fanned), every statement appended to `unit`. Returns the count granted: all of it - the
+		// caller asks bag_intake_of first.
 		static int grant_item(client_session& session, const item_definition& def, int quantity, int durability,
 		                      row_id_sequence& guids, hb::shared::util::unix_seconds now, write_unit& unit);
 
@@ -2601,11 +2721,41 @@ namespace hb::server
 		bool m_resave_every_creature = false; // set_resave_every_creature
 #endif
 
-		// --- tunable config, snapshotted at construction (worldserver.json) ---
+		// What a config swap moved that live state holds a copy of (HB-0311).
+		struct config_swap
+		{
+			bool curve_moved = false;  // experience.base / exponent / curve_factor / max_level: the level table
+			bool pools_moved = false;  // combat.max_hp / max_mp / max_sp: every player's maxima
+			bool hunger_moved = false; // combat.hunger_max: every player's bar
+		};
+		// The per-level requirement table from m_leveling, with the curve logged at a few milestones.
+		void rebuild_level_table();
+		// apply_config's state step: the level table, every entered player's pools, hunger and level. Returns the
+		// object ids the new curve levelled up. Pushes nothing.
+		[[nodiscard]] std::vector<std::uint32_t> refresh_held_copies(const config_swap& swap);
+		// apply_config's push step, strictly after the state: the rules if they moved, open shops closed on a rate
+		// change, each player's experience, pools and hunger, and the clock if the day moved.
+		void push_after_swap(const config_swap& swap, const std::vector<std::uint32_t>& levelled,
+		                     const hb::shared::net::world_rules& old_rules, bool shop_moved, bool clock_moved);
+		// world_rules to every entered session, logged with the count.
+		void broadcast_world_rules(const hb::shared::net::world_rules& rules);
+		// world_clock to every entered session, and the cadence restamped.
+		void push_world_clock();
+
+		// --- tunable config (worldserver.json): set at construction, swapped whole by apply_config on a reload ---
 		combat_config m_combat;        // tunable HP/MP/SP pool formulas, hand damage, regen, caps
 		leveling_config m_leveling;    // the exp-curve shape + the curve/reward multipliers
 		ground_item_config m_ground;   // ground-item + inventory tunables (per-tile cap, lifetime, owner window, cap)
+		creature_tuning m_creature_tuning; // the dials across every creature, and the three global factors
+		player_tuning m_player_tuning;     // the arrival grace
+		chat_tuning m_chat_tuning;         // the chat rate limit
+		hb::shared::game::shop_rates m_shop_rates; // shop prices, the per-mille numbers world_rules sends
 		level_table m_levels;          // the per-level requirement table, built from m_leveling at construction
+		// The reload watcher, when the process has one (app.cpp owns it); polled between ticks.
+		config_reloader* m_config_reloader = nullptr;
+		double m_last_config_poll_seconds = 0.0;
+		// The highest stats and level any character holds: the boot scan, raised as players enter, allocate and level.
+		held_maxima m_held;
 
 		// --- construction parameters kept for reference, and the preload -> enter-game handoff ---
 		pending_entries m_pending;
@@ -2708,6 +2858,9 @@ namespace hb::server
 		std::unordered_map<std::int64_t, const hb::shared::game::map_data*> m_map_data_by_id; // loaded maps
 		std::unordered_map<int, int> m_alive_per_spawn; // spawn id -> living instances (a corpse does not count)
 		int m_npc_activation_radius_tiles = npc_activation_radius_tiles;
+#ifdef DEF_CLAUDE_TESTING
+		bool m_activation_radius_overridden = false; // set_npc_activation_radius: a reload leaves the override alone
+#endif
 		creature_save_cycle m_save_cycle;
 		// Id snapshots the creature sweeps walk, so a kill or a wake mid-sweep never moves the list underfoot.
 		std::vector<std::uint32_t> m_tick_ids;

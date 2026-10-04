@@ -4,6 +4,7 @@
 
 #include "agent_journal.h"
 #include "agent_widget.h"
+#include "frame_timing.h"
 #include "events.h"
 #include "game.h"
 #include "renderer.h"
@@ -687,6 +688,8 @@ namespace hb::client
 		{
 			result["detail"] = json::object();
 		}
+		// HB-0349: the frame-time window (p50 / p99 / max per section, the worst frames), on any screen
+		result["frame_times"] = json::parse(frame_timing::get().report_json());
 	}
 
 	void agent_bridge::run_reload_pivots(const json& args, game& active_game, json& result, std::string& error)

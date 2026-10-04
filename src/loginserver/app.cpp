@@ -32,6 +32,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -46,25 +47,69 @@ namespace hb::server::login
 	namespace
 	{
 
-		nlohmann::json default_config()
+		// loginserver.json's key table: every key is process wiring, read once at boot. `fresh_pepper` is the
+		// default written into a first-run file; empty leaves the pepper with no default, so a file that lost it
+		// is refused instead of hashing against a new one.
+		hb::shared::config::key_table login_key_table(const std::string& fresh_pepper)
 		{
-			return {
-				{"bind_address", "0.0.0.0"},
-				{"port", hb::shared::net::login_server_port},
-				{"max_connections", 100},
-				// secret server-side pepper mixed into every password hash; generated once at
-				// first provision - keep it with the config, never in the database
-				{"password_pepper", hb::shared::password::generate_salt_hex()},
-				// the MySQL server and the three schema names; credentials are written on a DEV build only
-				{hb::shared::config::database_block_key, hb::shared::config::default_database_block(hb::shared::channel())},
-				// Assets root, the server's own run folder; "." resolves migrations from the working directory.
-				{"assets_dir", "."},
-				// the world server: where to reach its internal channel for enter-game preloads,
-				// and the address+port the client is told to connect to once admitted
-				{"world_address", "127.0.0.1"},
-				{"world_interserver_port", hb::shared::net::world_interserver_port},
-				{"world_game_port", hb::shared::net::game_server_port},
+			namespace config = hb::shared::config;
+			constexpr double port_low = 1.0;
+			constexpr double port_high = 65535.0;
+			constexpr double connections_high = 100'000.0;
+			constexpr std::int64_t default_max_connections = 100;
+			std::vector<config::key_spec> keys;
+			const auto add = [&keys](std::string_view path, config::value_kind kind, nlohmann::json fallback,
+			                         std::string_view description) -> config::key_spec&
+			{
+				config::key_spec spec;
+				spec.path = std::string(path);
+				spec.kind = kind;
+				spec.fallback = std::move(fallback);
+				spec.reload = config::reload_class::restart;
+				spec.description = std::string(description);
+				keys.push_back(std::move(spec));
+				return keys.back();
 			};
+			const auto add_port = [&add, port_low, port_high](std::string_view path, std::uint16_t fallback,
+			                                                  std::string_view description)
+			{
+				config::key_spec& spec = add(path, config::value_kind::integer, fallback, description);
+				spec.low = port_low;
+				spec.high = port_high;
+			};
+			add("bind_address", config::value_kind::text, "0.0.0.0",
+			    "The interface the listener binds; 0.0.0.0 is every interface.");
+			add_port("port", hb::shared::net::login_server_port, "The port game clients log in on.");
+			config::key_spec& connections = add("max_connections", config::value_kind::integer, default_max_connections,
+			                                    "Most client connections held at once.");
+			connections.low = 1.0;
+			connections.high = connections_high;
+			add("password_pepper", config::value_kind::text,
+			    fresh_pepper.empty() ? nlohmann::json{} : nlohmann::json(fresh_pepper),
+			    "SECRET mixed into every password hash, generated once at first run. Changing or losing it "
+			    "invalidates every stored password. Keep it with this file, never in the database.");
+			config::append_database_keys(keys, hb::shared::channel());
+			add("assets_dir", config::value_kind::text, ".",
+			    "Where db/ is read from; . is the server's own folder.");
+			add("world_address", config::value_kind::text, "127.0.0.1",
+			    "The world server: where its private link is reached, and the address clients are sent to.");
+			add_port("world_interserver_port", hb::shared::net::world_interserver_port,
+			         "The world server's private link.");
+			add_port("world_game_port", hb::shared::net::game_server_port,
+			         "The world server's client port, handed to an admitted client.");
+			return config::key_table(std::move(keys), {config::database_block_note()});
+		}
+
+		const std::vector<std::string>& login_config_header()
+		{
+			static const std::vector<std::string> header = {
+				"loginserver.json - the login server's settings. Every key is listed here.",
+				"Put your own values in loginserver.local.json beside this file (untracked): it holds only the keys you",
+				"change, and lies over this file.",
+				"Every key is read once at boot [needs a restart]; nothing here reloads on a running server.",
+				"A file with a syntax error, a wrong type or a value out of range stops the server from starting.",
+			};
+			return header;
 		}
 
 		// Deserializes the request, hands it to the service call, and queues the serialized
@@ -722,6 +767,18 @@ namespace hb::server::login
 		}
 
 		// "--run-seconds <n>": exit after n seconds (agent/test automation)
+		// "--write-default-config <file>": write the commented loginserver.json, with a fresh pepper, and exit.
+		for (std::size_t i = 1; i + 1 < arguments.size(); ++i)
+		{
+			if (arguments[i] == "--write-default-config")
+			{
+				const bool written = hb::shared::config::write_template(
+					login_key_table(hb::shared::password::generate_salt_hex()), std::filesystem::path(arguments[i + 1]),
+					login_config_header());
+				return written ? 0 : 1;
+			}
+		}
+
 		double run_seconds = 0.0;
 #ifdef DEF_CLAUDE_TESTING
 		for (std::size_t i = 1; i + 1 < arguments.size(); ++i)
@@ -757,8 +814,29 @@ namespace hb::server::login
 		}
 #endif
 
-		const nlohmann::json config = hb::shared::config::load_or_create(login_config_file_name, default_config());
-		const auto pepper = config.at("password_pepper").get<std::string>();
+		// loginserver.json, then loginserver.local.json over it (untracked, optional), checked whole against the
+		// key table. Only a first run gets a fresh pepper: an existing file must carry its own.
+		const std::filesystem::path config_file{login_config_file_name};
+		std::error_code config_code;
+		const bool first_run = !std::filesystem::exists(config_file, config_code);
+		const hb::shared::config::key_table config_table =
+			login_key_table(first_run ? hb::shared::password::generate_salt_hex() : std::string{});
+		const std::optional<hb::shared::config::candidate> loaded_config = hb::shared::config::load_at_boot(
+			config_table, config_file, hb::shared::config::local_override_of(config_file), login_config_header());
+		if (!loaded_config.has_value())
+		{
+			return hb::shared::config::config_refused_exit_code;
+		}
+		const nlohmann::json& config = loaded_config->document;
+		const auto found_pepper = config.find("password_pepper");
+		if (found_pepper == config.end() || found_pepper->get_ref<const std::string&>().empty())
+		{
+			log::error("config REFUSED: {} has no 'password_pepper' - the server will not start, since a new pepper "
+			           "would invalidate every stored password. Put the original value back.",
+			           login_config_file_name);
+			return hb::shared::config::config_refused_exit_code;
+		}
+		const auto pepper = found_pepper->get<std::string>();
 		const auto max_connections = config.at("max_connections").get<std::size_t>();
 		const std::filesystem::path assets_dir = config.value("assets_dir", std::string("."));
 		const std::optional<hb::shared::db::database_config> database_settings =

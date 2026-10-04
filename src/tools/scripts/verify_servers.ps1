@@ -358,7 +358,9 @@ function Get-VerifyAppliedDataMigrations {
 }
 
 function Get-VerifySeedHeader {
-	<# The newest -- baseline file of stage/server/db/<kind>/data and its '-- content sha256:' value. #>
+	<# The content hash a fresh <kind> database must hold: the '-- content sha256:' of the NEWEST data migration
+	   from the newest -- baseline onward (HB-0331). A data migration after the baseline changes the content, so it
+	   states the hash after it; one that states none yields a null content_sha256 naming that file. #>
 	param(
 		[Parameter(Mandatory)][string]$DataDirectory
 	)
@@ -376,15 +378,17 @@ function Get-VerifySeedHeader {
 			}
 			$leading += $trimmed
 		}
-		if ($leading -match '^--\s*baseline\s*$') {
-			$hash = $null
-			foreach ($line in $leading) {
-				if ($line -match '^--\s*content sha256:\s*([0-9a-f]{64})\s*$') {
-					$hash = $Matches[1]
-				}
-			}
-			$baseline = [pscustomobject]@{ file = $file; id = $file.BaseName; content_sha256 = $hash }
+		$is_baseline = [bool]($leading -match '^--\s*baseline\s*$')
+		if (-not $is_baseline -and $null -eq $baseline) {
+			continue
 		}
+		$hash = $null
+		foreach ($line in $leading) {
+			if ($line -match '^--\s*content sha256:\s*([0-9a-f]{64})\s*$') {
+				$hash = $Matches[1]
+			}
+		}
+		$baseline = [pscustomobject]@{ file = $file; id = $file.BaseName; content_sha256 = $hash }
 	}
 	return $baseline
 }

@@ -1,0 +1,21 @@
+{
+  "id": "HB-0289",
+  "summary": "Minimap: coordinates move off the action bar into a drop-down tab under the minimap",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "dev-08-fonts-and-config",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-03T14:43:53Z",
+  "updated": "2026-10-04T23:33:42Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/minimap_dialog.cpp",
+      "src/client/ui_controls.cpp"
+    ],
+    "tickets": []
+  },
+  "body": "User 2026-10-03: \"Using the tab design, can we add a small drop down tab to display current coordinates under the mini map and get it out of the action bar.\"\n\nUser rulings 2026-10-03:\n- Coordinates ONLY move; the map name stays on the action bar's middle band.\n- The tab reuses the settings dialog's tab art (`tab_strip`, kit frames `tab_n_*`), which already hangs downward with a rounded bottom - no new or flipped art.\n\nToday the location line (\"Traveler Zone  (115, 72)\") is drawn in `in_game_screen.cpp` render (the \"Map name + coordinates\" block, lang key `world.location`).\n\n## 2026-10-03 built (client agent), PM build Release + Debug exit 0, deployed to bin/client (Debug)\nSelf-checked over the bridge with pool02 at 640x480 and 1920x1080 bar 150%. Evidence in build/screenshots/: hb0288_640_stance_states.png, hb0288_1080_bar150_stance_states.png, hb0289_1080_minimap_tab.png, hb0289_1080_minimap_moved_then_hidden.png, hb0290_1080_bar150_padding_before_after.png, hb0290_1080_bar150_tile_ticks_before_after.png, hb0290_640_padding_before_after.png, hb0290_640_after_full.png, hb0290_640_settings_preview_bar.png.\n- HB-0288: hud_set frames 7-9 replaced, 35 highlight + 36 critical added (premultiplied, screen blend dst + src_pm*(1-dst)); edge verified to 0 past the disc. Bake 0.409 Mpx, ~0.55 s; sheet 1280x732 -> 1280x896 (+839,680 texture bytes).\n- HB-0289: tab under the minimap (kit tab art), follows it, hides with it; lang `world.location` retired for `world.coordinates`. Follow-up HB-0292 (tab off-screen when the minimap docks at the bottom).\n- HB-0290: 8 slices (frame 10 + 37-43), panel inset to 260,19 204x47 (user padding feedback); tile seams were LINEAR bleed into the transparent gutter, fixed with 2 px extruded edges. Corners upscale ~1.7x at 1080p bar 150% (slightly soft).\nUnverified: stance hover while a dialog covers the bar. Uncommitted with the font overhaul until the user OKs it.\n\nUser 2026-10-04: \"Can you go ahead and commit and push into dev. I think we can call this done and dusted\"; fonts approved for commit. Closed with the dev-08-fonts-and-config commit.\n"
+}

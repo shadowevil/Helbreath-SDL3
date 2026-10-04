@@ -55,7 +55,7 @@ class db_connection:
 		config_path = config_path or common.world_config_path
 		block = {}
 		if os.path.isfile(config_path):
-			block = common.read_json_file(config_path).get("database") or {}
+			block = common.read_server_config(config_path).get("database") or {}
 		self.host = str(block.get("host") or default_host)
 		self.port = int(block.get("port") or default_port)
 		self.user = os.environ.get("HB_DB_USER") or block.get("user")

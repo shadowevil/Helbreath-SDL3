@@ -76,27 +76,41 @@ namespace hb::client
 			return false;
 		}
 
-		if (!m_ui_screens.load_group(target, *m_assets, ui_screens_group, first_group_slot, smooth_backdrops))
+		// the backdrops are resampled sharp to the window's exact pixels too, never filtered LINEAR (HB-0295)
+		if (!m_ui_screens.load_sharp_group(target, *m_assets, ui_screens_group, first_group_slot, backdrop_density,
+		                                   m_sharp_resampler, nullptr))
 		{
 			return false;
 		}
-		// ui_widgets art is baked at ui_widgets::bake_density x its on-screen size and drawn at atlas / density
-		if (!m_ui_widgets.load_group(target, *m_assets, ui_widgets_group, first_group_slot, crisp_chrome,
-		                             ui_widgets::bake_density))
+		// ui_widgets art is baked at ui_widgets::bake_density x its on-screen size (or the size ui_frame_sizes.json
+		// declares) and drawn pre-resampled to its exact pixel size, never filtered by the GPU (HB-0295)
+		static_cast<void>(m_ui_frame_sizes.load(m_assets->read_data(ui_frame_sizes::data_entry)));
+		if (!m_ui_widgets.load_sharp_group(target, *m_assets, ui_widgets_group, first_group_slot,
+		                                   ui_widgets::bake_density, m_sharp_resampler, &m_ui_frame_sizes))
 		{
 			return false;
 		}
 
-		// the damage and emoji faces at SCREEN density: the numbers sit on the display's pixel grid, and the
-		// emoji face is pinned so the LRU cannot evict it from under chat
+		// the world-text and emoji faces at SCREEN density: world text sits on the display's pixel grid, and
+		// the emoji face is pinned so the LRU cannot evict it from under chat
 		try
 		{
-			m_font_damage = &m_fonts->pin(font_face::damage, damage_text_height, font_density::screen);
+			m_font_combat = &m_fonts->pin(font_face::combat, combat_text_height, font_density::screen);
+			m_font_overlay_small =
+				&m_fonts->pin(font_face::overlay_small, overlay_small_text_height, font_density::screen);
+			m_font_general = &m_fonts->pin(font_face::general, general_text_height, font_density::screen);
+			m_font_general_bold =
+				&m_fonts->pin(font_face::general_bold, general_text_height, font_density::screen);
+			m_font_general_label = &m_fonts->pin(font_face::general, general_label_height, font_density::screen);
+			// a popup's primary action label is bold (ui-kit.md sect. 14): one twin per kit label density
+			m_font_general_label_bold =
+				&m_fonts->pin(font_face::general_bold, general_label_height, font_density::screen);
+			m_dialog_font_label_bold = &m_fonts->pin(font_face::body_bold, label_text_height, font_density::dialog);
 			m_font_emoji = &m_fonts->pin(font_face::emoji, emoji_store::emoji_face_height, font_density::screen);
 		}
 		catch (const std::exception& error)
 		{
-			log::error("damage font load failed: {}", error.what());
+			log::error("world text font load failed: {}", error.what());
 			return false;
 		}
 		const std::vector<std::uint8_t> lang_bytes = m_assets->read_data(lang_path);
@@ -120,7 +134,9 @@ namespace hb::client
 		m_sound_manager->apply_settings(sound_cfg);
 		m_screen_context.emplace(screen_context{m_ui_screens, m_ui_widgets, m_item_atlases, m_object_sprites,
 		                                        m_object_shadows, m_effect_player, screen_faces->regular,
-		                                        screen_faces->bold, screen_faces->title, *m_font_damage,
+		                                        screen_faces->bold, screen_faces->title, *m_font_combat,
+		                                        *m_font_overlay_small, *m_font_general, *m_font_general_bold,
+		                                        *m_font_general_label, *m_font_general_label_bold,
 		                                        screen_faces->label, screen_faces->icon, *m_font_emoji, *m_fonts,
 		                                        m_screen_manager,
 		                                        target, asset_root, *m_assets, m_session, *m_content_cache,
@@ -129,12 +145,12 @@ namespace hb::client
 		                                        settings, std::move(persist_settings),
 		                                        game_cfg, std::move(persist_game), std::move(apply_display),
 			                                        dialog_faces->regular, dialog_faces->bold,
-			                                        dialog_faces->label, dialog_faces->icon,
+			                                        dialog_faces->label, *m_dialog_font_label_bold, dialog_faces->icon,
 			                                        dialog_faces->title,
 			                                        [this]() { retarget_dialog_fonts(); },
 			                                        *m_sound_manager, sound_cfg, std::move(persist_sound),
 			                                        [this, &sound_cfg]() { m_sound_manager->apply_settings(sound_cfg); }, m_loading_stages,
-			                                        *m_world_assets});
+			                                        *m_world_assets, m_sharp_resampler});
 		m_screen_manager.set_context(*m_screen_context);
 
 		build_loading_stages(target);
@@ -382,6 +398,8 @@ namespace hb::client
 				cursor_sprite.draw_scaled(target, cursor_frame, rect{cx, cy, cursor_w, cursor_h});
 			}
 		}
+		// one cost line per burst of UI resamples (a resize, a scale change), never per frame
+		m_sharp_resampler.end_frame();
 	}
 
 #ifdef DEF_CLAUDE_TESTING
@@ -445,7 +463,10 @@ namespace hb::client
 	std::string helbreath_game::agent_reload_pivots(std::string_view archive, std::string_view entry,
 	                                                std::string_view dir)
 	{
-		return pivot_reload_json(m_pivot_reload.reload(pivot_groups(), archive, entry, dir));
+		const std::string report = pivot_reload_json(m_pivot_reload.reload(pivot_groups(), archive, entry, dir));
+		// the in-world screen measures object art rects from these pivots (HB-0340)
+		m_screen_manager.current_screen_pivots_reloaded();
+		return report;
 	}
 
 	bool helbreath_game::agent_debug_kill()

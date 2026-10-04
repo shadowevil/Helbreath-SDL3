@@ -1,0 +1,23 @@
+{
+  "id": "HB-0327",
+  "summary": "agent_mcp flows/README still say overlay messages have no bridge widget (now overlay.ok / overlay.cancel)",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "client",
+  "created": "2026-10-04T00:17:54Z",
+  "updated": "2026-10-04T00:17:54Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/tools/agent_mcp/hb_driver/flows.py",
+      "src/tools/agent_mcp/README.md"
+    ],
+    "tickets": [
+      "HB-0316"
+    ]
+  },
+  "body": "HB-0316 made the front-end overlay visible to the agent bridge: a message now reports `overlay.ok` and a wait reports `overlay.cancel` (after the shared 5 s delay), listed FIRST in `hb_widgets` (owner `overlay`). Click-anywhere dismissal of a message was kept, so the flows still work unchanged.\n\nStale now:\n- `src/tools/agent_mcp/hb_driver/flows.py:7-11` docstring and `src/tools/agent_mcp/README.md:107-110` say overlay messages are invisible to the bridge (no widget) and must be dismissed with a click on a widget-free point.\n- `flows.resolve_request` could click `overlay.ok` by name instead of probing `neutral_point`.\n\nAlso: the entering popup now reports `entering.cancel` (after 5 s) and `entering.back` (on failure).\n"
+}

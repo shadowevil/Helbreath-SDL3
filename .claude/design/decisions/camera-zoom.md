@@ -40,6 +40,14 @@ camera only for now (server streaming unchanged).
   so it was left unchanged. Zooming past 1.25x (still possible via `z`) would show the client-loaded
   ground but thinning streamed objects/entities at the far edges until the AOI is raised again (or made
   zoom-aware) - a later server task.
+- **Object draw distance +5 (2026-10-04, HB-0339).** User: "Increase the object draw distance by 5 tiles". The
+  client's object radius is now its own base of 25 tiles at zoom 1 (no longer 1.5x the ground radius), so 32 at the
+  locked 1.25x, up from 27; the server's `object_aoi_radius_tiles` went 30 -> 35 to keep the 3-tile margin. It still
+  bounds teleport tiles, ground items and ground-field cells. Measured cost: towns about +5 to +13 `object_appeared`
+  on entry, dense hunting maps about +160 to +450 (+15-30%).
+  Superseded on the client by HB-0340 (2026-10-04): objects cull by their art rect and ground items by tile against
+  the view, so the client object radius is gone; the server streams per category (building 37, prop 29, tree 28,
+  decal 16 tiles, an interactive object at least its use range).
 - Verified by screenshot across the quarter steps (1.0 / 1.25 / 1.5 / 2.0: progressively more world,
   player centered, sharp, no seams, UI/HUD fixed size); adversarial review clean. Mouse click-to-move
   while zoomed needs a live click to confirm (the headless harness injects logical coords).

@@ -7,6 +7,7 @@
 #include "persistence.h"
 #include "schema_identity.h"
 #include "server_services.h"
+#include "world_config.h"
 #include "world_runtime.h"
 
 #include "schema/schema.h"
@@ -24,11 +25,13 @@
 #include "shared/util/self_test.h"
 #include "shared/util/version.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -41,121 +44,10 @@ namespace hb::server
 	namespace
 	{
 
-		nlohmann::json default_config()
-		{
-			return {
-				{"bind_address", "0.0.0.0"},
-				{"port", hb::shared::net::game_server_port},
-				{"max_players", 500},
-				// the MySQL server and the three schema names; credentials are written on a DEV build only
-				{hb::shared::config::database_block_key, hb::shared::config::default_database_block(hb::shared::channel())},
-				// internal login <-> world channel port (never client-facing)
-				{"interserver_port", hb::shared::net::world_interserver_port},
-				// Assets root, the server's own run folder ("." resolves migrations/maps from the working
-				// directory - never the client's asset tree).
-				{"assets_dir", "."},
-				// Combat tunables (pool formulas, hand damage, regen cadence, stat caps) - see combat_config.h.
-				{"combat",
-				 // Nesting is the parser's: parse_combat_config reads combat.hand.base_damage.{min,max} and
-				 // combat.hand.crit_attack_range (plans/cleanup_backlog.md 2a: the dead keys).
-				 {{"hand", {{"base_damage", {{"min", 1}, {"max", 5}}}, {"crit_attack_range", 2}}},
-				  {"attack_swing_ms", 600},
-				  // Flat bonuses on top of rolled hand damage, and how long a slain body lingers.
-				  {"dash_flat_bonus", 0},
-				  {"critical_flat_bonus", 0},
-				  {"corpse_linger_seconds", 1.5},
-				  // The least aggro radius, in tiles, an aggressive creature gets whatever its template authors.
-				  {"creature_min_sight_range_tiles", 4},
-				  // Seconds between a posted creature's tries at a post another body holds.
-				  {"creature_post_retry_seconds", 30.0},
-				  // Seconds a chase may go without progress before the creature gives up.
-				  {"creature_chase_give_up_seconds", 10.0},
-				  // Seconds the target it gave up on is not acquired again.
-				  {"creature_give_up_ignore_seconds", 30.0},
-				  // Pool weights (HP is VIT-major, MP MAG-major, SP Spirit-major) + a per-Level bonus on top.
-				  {"max_hp", {{"vit", 3.0}, {"str", 1.8}, {"spi", 1.2}, {"level", 2.0}}},
-				  {"max_mp", {{"mag", 3.0}, {"int", 1.0}, {"spi", 1.0}, {"level", 2.0}}},
-				  {"max_sp", {{"spi", 3.0}, {"str", 0.5}, {"vit", 1.0}, {"level", 2.0}}},
-				  {"hunger_max", 100},
-				  // Running spends stamina (1 SP per 2 tiles) and nibbles hunger; a regen tick that restores anything
-				  // charges regen_hunger_percent once (plans/cleanup_backlog.md 2a).
-				  {"stamina",
-				   {{"run_cost_per_tile", 0.5},
-				    {"hunger_percent_per_stamina", 0.05},
-				    {"regen_hunger_percent", 1.0},
-				    {"regen_pause_seconds", 1.5}}},
-				  // Per-pool passive regen: a randomized interval + a rolled amount, each scaled by a {stat: share}
-				  // weight map summing to 1.0 - "amount" drives how much a tick restores, "interval" how often.
-				  {"regen",
-				   {{"hp", {{"interval_min_ms", 11000}, {"interval_max_ms", 19000}, {"amount_min", 2}, {"amount_max", 5}, {"amount_bonus_max", 2.0}, {"interval_cut_max", 0.40},
-				            {"amount", {{"vit", 1.0}}}, {"interval", {{"vit", 0.5}, {"spi", 0.5}}}}},
-				    {"mp", {{"interval_min_ms", 15000}, {"interval_max_ms", 25000}, {"amount_min", 1}, {"amount_max", 3}, {"amount_bonus_max", 2.0}, {"interval_cut_max", 0.40},
-				            {"amount", {{"mag", 0.65}, {"spi", 0.25}, {"int", 0.06}, {"level", 0.04}}},
-				            {"interval", {{"spi", 0.65}, {"mag", 0.25}, {"int", 0.06}, {"level", 0.04}}}}},
-				    {"sp", {{"interval_min_ms", 6000}, {"interval_max_ms", 10000}, {"amount_min", 5}, {"amount_max", 9}, {"amount_bonus_max", 2.0}, {"interval_cut_max", 0.20},
-				            {"amount", {{"spi", 1.0}}}, {"interval", {{"spi", 1.0}}}}}}},
-				  {"stat_caps", {{"per_stat", 200}, {"total", 560}}},
-				  // STR melee-damage scaling + percentage defense mitigation with an 80% hard cap:
-				  // mitigation = min(cap, def/(def+k)).
-				  {"str_damage_bonus_max", 1.0},
-				  {"defense", {{"k", 60}, {"cap", 0.80}}},
-				  // The two PvP damage gates, both symmetric (shared/game/relationship.h); creature combat is
-				  // untouched by both.
-				  {"pvp", {{"traveler_immunity", true}, {"civilian_immunity", true}}},
-				  // The criminal brand (combat_config.h criminal_config): retaliation exemption window, brand
-				  // gain per kill, whether dying sheds a count.
-				  {"criminal",
-				   {{"mutual_combat_window_seconds", 300.0}, {"brand_per_kill", 1}, {"decay_on_death", true}}},
-				  // Spell-outcome dials the spell catalog has no column for (combat_config.h spell_tuning):
-				  // summon caps/lifetime/leash, resurrect HP fraction and consent window.
-				  {"spells",
-				   {{"summon_max_per_caster", 3},
-				    {"summon_default_lifetime_ms", 60000},
-				    {"summon_placement_radius_tiles", 3},
-				    {"summon_follow_distance_tiles", 2},
-				    {"summon_leash_tiles", 12},
-				    {"summon_retarget_delay_ms", 1500},
-				    {"summon_defends_summoner", true},
-				    {"resurrect_hp_fraction", 0.5},
-				    {"resurrect_offer_ms", 30000}}}}},
-				// Leveling: bracket(L) = base * L^exponent * curve_factor; gained_factor scales exp per kill (1.0 =
-				// neutral). Creature exp is stat-derived (migration 0019); see leveling.h.
-				{"experience",
-				 {{"max_level", 160},
-				  {"points_per_level", 3},
-				  {"base", 100.0},
-				  {"exponent", 0.78},
-				  {"curve_factor", 1.0},
-				  {"gained_factor", 1.0}}},
-				// per_tile_max caps a tile's item stack (a full-tile drop is rejected, never destroyed);
-				// owner_protect_ms is the owner-only pickup head-start after a drop.
-				{"ground_items",
-				 {{"per_tile_max", 12}, {"lifetime_ms", 300000}, {"owner_protect_ms", 15000}, {"inventory_item_max", 50}}},
-				// One real-time hour per in-game day, split by day/night percents. Weather rolls per-map goals
-				// from the weighted bands and slides toward them by up to max_step_percent per sim tick.
-				{"sky",
-				 {{"day_cycle_seconds", 3600.0},
-				  {"day_percent", 50.0},
-				  {"night_percent", 50.0},
-				  {"sim_tick_seconds", 5.0},
-				  {"max_step_percent", 2.0},
-				  {"dwell_min_seconds", 180.0},
-				  {"dwell_max_seconds", 600.0},
-				  {"clock_push_seconds", 2.0},
-				  {"checkpoint_seconds", 30.0},
-				  {"cloud_weights", {30.0, 30.0, 25.0, 15.0}},
-				  {"weather_weights", {45.0, 20.0, 18.0, 10.0, 7.0}}}},
-				// Chat moderation log (plans/completed/chat_system.md phase 8): one JSONL file per UTC day, never
-				// read by the game or sent to a player. retention_days <= 0 keeps every file forever.
-				{"chat_log",
-				 {{"enabled", true},
-				  {"directory", std::string(chat_log_default_directory)},
-				  {"retention_days", chat_log_default_retention_days},
-				  {"compress_rotated", true}}},
-			};
-		}
-
 #ifdef DEF_CLAUDE_TESTING
+		// An auto-increment catalog key starts at 1, so 0 is never a gameobjects row.
+		constexpr std::int64_t unknown_gameobject_id = 0;
+
 		// In-process self-test of spawn validation and reservation (no networking or seeded characters); the
 		// preload's read runs against a scripted store here, and against MySQL in the handoff integration test.
 		bool run_self_test(map_service& maps, const spell_service& spells, hb::shared::db::database& world,
@@ -180,6 +72,79 @@ namespace hb::server
 			      "unknown map rejected");
 			check(!maps.resolve_spawn(starting_map_name, 100000, 100000, default_spawn_direction).has_value(),
 			      "out-of-bounds spawn rejected");
+
+			// Object catalog (HB-0321): the catalog loaded, an unknown id resolves to nothing, and every placed
+			// object on every active map carries the display id its catalog row names.
+			check(maps.gameobject_count() > 0, "gameobject catalog loaded");
+			check(maps.gameobject_of(unknown_gameobject_id) == nullptr, "unknown gameobject id has no definition");
+			bool placements_resolve = true;
+			for (const map_identity& loaded : maps.loaded_maps())
+			{
+				const map_data* loaded_data = maps.map_of(loaded.name);
+				if (loaded_data == nullptr)
+				{
+					continue;
+				}
+				std::vector<map_object_instance> placed;
+				maps.objects_in_interest(loaded.name, 0, 0, std::max(loaded_data->width, loaded_data->height), placed);
+				for (const map_object_instance& object : placed)
+				{
+					const gameobject_definition* definition = maps.gameobject_of(object.gameobject_id);
+					placements_resolve = placements_resolve && definition != nullptr &&
+					                     definition->display_id == object.display_id;
+				}
+			}
+			check(placements_resolve, "placed objects resolve their display id through the catalog");
+
+			// Per-category object streaming (HB-0340): a placement carries its category radius (widened to its use
+			// range), and it streams at exactly that radius and not one tile past it.
+			bool radii_match = true;
+			bool boundary_holds = true;
+			std::set<gameobject_category> categories_probed;
+			for (const map_identity& loaded : maps.loaded_maps())
+			{
+				const map_data* loaded_data = maps.map_of(loaded.name);
+				if (loaded_data == nullptr)
+				{
+					continue;
+				}
+				std::vector<map_object_instance> placed;
+				maps.objects_in_interest(loaded.name, 0, 0, std::max(loaded_data->width, loaded_data->height), placed);
+				for (const map_object_instance& object : placed)
+				{
+					const gameobject_definition* definition = maps.gameobject_of(object.gameobject_id);
+					if (definition == nullptr)
+					{
+						continue;
+					}
+					const int use_range = definition->use_rule.has_value() ? definition->use_rule->use_range : 0;
+					radii_match = radii_match && object.stream_radius_tiles >= use_range &&
+					              object.stream_radius_tiles ==
+					                  gameobject_stream_radius_tiles(definition->category, use_range);
+					if (!categories_probed.insert(definition->category).second)
+					{
+						continue;
+					}
+					std::vector<map_object_instance> at_edge;
+					maps.objects_streamed_to(loaded.name, object.x + object.stream_radius_tiles, object.y, at_edge);
+					std::vector<map_object_instance> past_edge;
+					maps.objects_streamed_to(loaded.name, object.x + object.stream_radius_tiles + 1, object.y,
+					                         past_edge);
+					const auto holds = [&object](const std::vector<map_object_instance>& streamed)
+					{
+						return std::any_of(streamed.begin(), streamed.end(), [&object](const map_object_instance& other)
+						                   { return other.object_id == object.object_id; });
+					};
+					boundary_holds = boundary_holds && holds(at_edge) && !holds(past_edge);
+				}
+			}
+			check(radii_match, "placed objects carry their category stream radius, widened to their use range");
+			check(boundary_holds, "an object streams at exactly its radius and not one tile past it");
+			check(gameobject_stream_radius_tiles(gameobject_category::prop, gameobject_use_range_max) ==
+			          gameobject_use_range_max &&
+			      gameobject_stream_radius_tiles(gameobject_category::building, gameobject_use_range_max) ==
+			          gameobject_category_stream_radius_tiles(gameobject_category::building),
+			      "a use range widens a stream radius only when it outreaches the category's");
 
 			if (map != nullptr)
 			{
@@ -235,8 +200,33 @@ namespace hb::server
 
 			// Each check below is pure (no world/map/session needed) and pins a rule whose failure is invisible
 			// or misleading in an ordinary play session - see the check's own message for what it verifies.
-			check(self_test_combat_config(default_config()["combat"]),
-			      "combat config: the default block round-trips and carries no unknown key");
+			check(self_test_combat_config(world_key_table().defaults()["combat"]),
+			      "combat config: the default block round-trips");
+			// HB-0262: the key table, the layered load and the reload, on files in the test's own folder.
+			check(hb::shared::config::self_test_key_table(std::filesystem::current_path()),
+			      "config table: types, ranges, unknown keys, comments, layering, the refusal and the change watch");
+			check(self_test_world_config(std::filesystem::current_path()),
+			      "world config: the key table against the parsers, the reload plan and a reload on real files");
+			check(world_runtime::self_test_creature_regen(world, maps),
+			      "creature regen: the wait, the tick, the restart, the switch and no sleep while wounded");
+			check(world_runtime::self_test_config_apply(world, maps),
+			      "config apply: a reloaded config is one swap and each new key takes effect");
+			check(world_runtime::self_test_config_push(world, maps),
+			      "config push: a swap updates what live sessions hold, then pushes; entry enforces stats and sends the rules");
+			check(world_runtime::self_test_bag_slots(world, maps),
+			      "bag slots: the limit counts slots on every way into the bag, and a pickup takes what fits");
+			// HB-0326: the first click-to-use object (the mailbox) - its wire, its gate and its window's life.
+			check(world_runtime::self_test_object_interaction_wire(),
+			      "object wire: ids, the appended catalog id, the dialog messages and the interactions blob");
+			check(world_runtime::self_test_object_use_refusal(),
+			      "object use gate: each check, \"none\" for faction and item, the cooldown and the order");
+			check(world_runtime::self_test_object_dialog(world, maps),
+			      "object dialog: streams its type, opens in range, refuses past it, closes on request and walk-away");
+			// HB-0321: placed objects block their footprint tiles, and the client is served the same footprints.
+			check(map_service::self_test_object_footprints(),
+			      "object footprints: apply, overlap, removal, the cache blob and the boot refusal");
+			check(maps.self_test_footprints_applied(world),
+			      "object footprints: the loaded world blocks each placement's footprint and serves resource 7 to match");
 			check(world_runtime::self_test_step_occupancy(), "spell beat occupancy rule");
 			check(world_runtime::self_test_move_rate_budget(), "anti-speedhack movement budget");
 			check(world_runtime::self_test_roll_group_pick(), "spell outcome roll_group weighted pick");
@@ -439,6 +429,18 @@ namespace hb::server
 			}
 		}
 
+		// "--write-default-config <file>": write the commented worldserver.json (every key at its default) and exit.
+		// An OPERATOR flag: it is how the tracked bin/server/worldserver.json is regenerated after a key is added.
+		for (std::size_t i = 1; i + 1 < arguments.size(); ++i)
+		{
+			if (arguments[i] == "--write-default-config")
+			{
+				const bool written = hb::shared::config::write_template(
+					world_key_table(), std::filesystem::path(arguments[i + 1]), world_config_header());
+				return written ? 0 : 1;
+			}
+		}
+
 		// "--run-seconds <n>": exit after n seconds. "--self-test": run the in-process checks and exit.
 		double run_seconds = 0.0;
 		bool self_test = false;
@@ -471,7 +473,29 @@ namespace hb::server
 		static_cast<void>(self_test);
 #endif
 
-		const nlohmann::json config = hb::shared::config::load_or_create(world_config_file_name, default_config());
+		// worldserver.json, then worldserver.local.json over it (untracked, optional), checked whole against the key
+		// table. A fault in either stops the boot: the server never runs on defaults it was not asked for.
+		const std::filesystem::path config_file{world_config_file_name};
+		const std::filesystem::path local_config_file = hb::shared::config::local_override_of(config_file);
+		const std::optional<hb::shared::config::candidate> loaded_config =
+			hb::shared::config::load_at_boot(world_key_table(), config_file, local_config_file, world_config_header());
+		if (!loaded_config.has_value())
+		{
+			return hb::shared::config::config_refused_exit_code;
+		}
+		const nlohmann::json& config = loaded_config->document;
+		const std::vector<std::string> config_rule_faults = cross_check_world_config(config);
+		if (!config_rule_faults.empty())
+		{
+			for (const std::string& fault : config_rule_faults)
+			{
+				log::error("config REFUSED: {}", fault);
+			}
+			log::error("config REFUSED: {} fault(s) in the config files - the server will not start. Fix the file(s) "
+			           "and start it again.",
+			           config_rule_faults.size());
+			return hb::shared::config::config_refused_exit_code;
+		}
 		const std::filesystem::path assets_dir = config.value("assets_dir", std::string("."));
 		const std::optional<hb::shared::db::database_config> database_settings =
 			hb::shared::config::load_database_config(config, world_config_file_name);
@@ -645,28 +669,15 @@ namespace hb::server
 		const auto interserver_port =
 			config.value("interserver_port", hb::shared::net::world_interserver_port);
 		const auto game_port = config.at("port").get<std::uint16_t>();
-		const auto max_players = config.at("max_players").get<std::size_t>();
 		const auto bind_address = config.at("bind_address").get<std::string>();
 		log::info("game server configured: {}:{}", bind_address, game_port);
 
-		const combat_config combat = parse_combat_config(config.value("combat", nlohmann::json::object()));
-		const leveling_config leveling = parse_leveling_config(config.value("experience", nlohmann::json::object()));
-
-		// ground-item + inventory tunables (per-tile cap, despawn window, owner head-start, bag cap). Missing
-		// keys keep the struct defaults; an absent block yields pure defaults.
-		ground_item_config ground;
-		if (const auto found = config.find("ground_items"); found != config.end() && found->is_object())
-		{
-			ground.per_tile_max = found->value("per_tile_max", ground.per_tile_max);
-			ground.lifetime_ms = found->value("lifetime_ms", ground.lifetime_ms);
-			ground.owner_protect_ms = found->value("owner_protect_ms", ground.owner_protect_ms);
-			ground.inventory_item_max = found->value("inventory_item_max", ground.inventory_item_max);
-		}
+		// Every tunable the runtime reads, built from the checked document; a reload builds the same thing again.
+		const world_config tuning = build_world_config(config);
 
 		// the server-owned sky: the global day-night clock + a weather sim per loaded map, resumed
 		// from hb_gamedata so restarts (and crashes, via the periodic checkpoint) keep the same sky
-		const sky_config sky_settings = parse_sky_config(config.value("sky", nlohmann::json::object()));
-		sky_service sky(sky_settings);
+		sky_service sky(tuning.sky);
 		// A map whose teleports lead to exactly one other map is a building, whose weather reference is that
 		// map; sky_service resolves the chain transitively (building -> hall -> town).
 		const std::vector<map_identity> loaded_maps = maps.loaded_maps();
@@ -684,17 +695,14 @@ namespace hb::server
 
 		// plans/completed/chat_system.md phase 8. Constructed here so it outlives the runtime and its
 		// destructor flushes even on an early return.
-		chat_log chat(parse_chat_log_config(config.value("chat_log", nlohmann::json::object())));
+		chat_log chat(tuning.chat_log);
 
 		world_runtime runtime(world, maps, creatures, items, dialogue, shops, spells, spell_shops, sky, chat,
-		                      persistence, recheck_worker, combat, leveling, ground, interserver_port, game_port,
-		                      max_players, bind_address);
+		                      persistence, recheck_worker, tuning, interserver_port, game_port, bind_address);
 		runtime.set_content_fingerprints(loaded_at);
-		// "sim_report_seconds": the sim report line's period; absent keeps the runtime's default.
-		if (const auto report = config.find("sim_report_seconds"); report != config.end() && report->is_number())
-		{
-			runtime.set_sim_report_interval(report->get<double>());
-		}
+		// The hot reload (HB-0262): the loop asks this every few seconds and swaps a changed config between ticks.
+		config_reloader reloader(config_file, local_config_file, *loaded_config);
+		runtime.set_config_reloader(&reloader);
 #ifdef DEF_CLAUDE_TESTING
 		runtime.set_resave_every_creature(resave_creatures);
 		if (npc_activation_radius > 0)

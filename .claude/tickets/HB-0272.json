@@ -1,14 +1,14 @@
 {
   "id": "HB-0272",
   "summary": "Chase distance is measured from the point of contact, not the spawn tile",
-  "status": "in_review",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
   "tags": [],
   "author": "user",
   "created": "2026-10-01T18:38:19Z",
-  "updated": "2026-10-01T21:48:52Z",
+  "updated": "2026-10-02T03:09:17Z",
   "links": {
     "commits": [],
     "files": [],

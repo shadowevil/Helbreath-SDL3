@@ -8,6 +8,7 @@
 #include "drop_confirm_dialog.h"
 #include "entering_dialog.h"
 #include "inventory_dialog.h"
+#include "mailbox_dialog.h"
 #include "minimap_dialog.h"
 #include "quantity_dialog.h"
 #include "resurrect_offer_dialog.h"

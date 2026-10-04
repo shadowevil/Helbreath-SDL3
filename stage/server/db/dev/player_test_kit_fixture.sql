@@ -63,8 +63,8 @@
 --                                                            (learn costs 100..800) many times over;
 --                                                            a stackable stored NULL (HB-0135)
 --
--- Bag load is 1 + 5 + 5 + 10 = 21 against inventory_item_max 50 (gold and worn gear are exempt), so
--- 29 units of shop purchases or pickups fit before an inventory_full notice. hunger is set to 50 and
+-- The limit counts SLOTS (HB-0282): a stack is one slot, worn pieces count, gold takes none. The kit
+-- holds few slots against inventory_item_max 50, so purchases and pickups fit. hunger is set to 50 and
 -- cur_hp to 30 so a potion, a meal and the Heal spell each move a bar visibly (a use at full still
 -- spends the item and restores 0 - apply_item_effect). HP regenerates, so use them early.
 --

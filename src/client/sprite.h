@@ -1,6 +1,7 @@
 #pragma once
 
 #include "renderer.h"
+#include "sharp_resampler.h"
 
 #include "shared/game/sprite_sheet.h"
 #include "shared/util/claude_testing.h"
@@ -8,6 +9,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -49,6 +51,10 @@ namespace hb::client
 		void draw_tinted_scaled_additive(renderer& target, std::size_t frame_index, const rect& dest,
 		                                 const color& tint);
 
+		// Same as draw_tinted_scaled but SCREEN-blended (1 - (1 - s)(1 - d)). The frame must be stored PREMULTIPLIED,
+		// so a transparent pixel adds nothing; tint scales the overlay's strength.
+		void draw_tinted_scaled_screen(renderer& target, std::size_t frame_index, const rect& dest, const color& tint);
+
 		// Draws only the leftmost clip_width pixels of the frame (the original's PutSpriteFastWidth).
 		void draw_partial_width(renderer& target, std::size_t frame_index, int x, int y, int clip_width);
 
@@ -60,6 +66,11 @@ namespace hb::client
 		// ignored.
 		void draw_region_tinted(renderer& target, std::size_t frame_index, const rect& region, int x, int y,
 		                        const color& tint, tint_blend blend = tint_blend::alpha);
+
+		// Sharp mode (the UI sheets, HB-0295): keeps the atlas on the CPU and draws every frame pre-resampled to its
+		// exact on-screen pixel size, cached until the size changes; draws fall back to the GPU path otherwise.
+		void enable_sharp(std::vector<std::uint8_t> atlas_rgba, int atlas_width, int atlas_height,
+		                  sharp_resampler& resampler);
 
 		[[nodiscard]] bool is_empty() const
 		{
@@ -83,13 +94,59 @@ namespace hb::client
 	private:
 		// nullptr (reported once per index) when the sprite is empty or the index is out of range
 		const hb::shared::sprite_sheet::sprite_frame* resolve_frame(std::size_t frame_index);
+		// the whole-frame source rect for a draw into `dest`; false (draw nothing) when unresolved or dest is empty
+		bool scaled_source(std::size_t frame_index, const rect& dest, rect& source);
+
+		// One frame resampled to one pixel size, as a NEAREST texture drawn 1:1.
+		struct sharp_entry
+		{
+			std::unique_ptr<texture> pixels;
+			std::size_t bytes = 0;
+			std::uint64_t last_frame = 0; // renderer::frame_serial() when last drawn
+		};
+
+		// cache-key flags: how a frame was resampled besides its size
+		static constexpr std::uint8_t sharp_premultiplied = 1; // the screen overlays' premultiplied art
+		static constexpr std::uint8_t sharp_wrap_x = 2;        // a tile repeating horizontally
+		static constexpr std::uint8_t sharp_wrap_y = 4;        // a tile repeating vertically
+		static constexpr std::uint8_t sharp_rotated = 8;       // sampled LINEAR by a rotated blit (the marker)
+		static constexpr std::uint8_t sharp_cover = 16;        // a cover-fit crop of the frame (the backdrops)
+
+		// The frame's frame-local `region` resampled to `width` x `height` (cached), or nullptr when sharp mode is
+		// off or it is empty. Only a sharp_cover draw passes less than the whole frame.
+		const texture* sharp_texture(renderer& target, std::size_t frame_index,
+		                             const hb::shared::sprite_sheet::sprite_frame& frame, const rect& region, int width,
+		                             int height, std::uint8_t flags);
+		// Draws the frame into the UI-logical rect through the sharp path; false = not available, draw normally.
+		bool draw_sharp(renderer& target, std::size_t frame_index, float x, float y, float width, float height,
+		                const color& tint, pixel_blend blend, std::uint8_t flags = 0, double angle_degrees = 0.0);
+		// Tiles the frame at its pixel pitch across the UI-logical `dest`; false = not available.
+		bool draw_sharp_tiled(renderer& target, std::size_t frame_index, const rect& dest, int step_x, int step_y);
+		// Drops cached sizes nothing drew lately once the cache outgrows its budget.
+		void trim_sharp_cache(std::uint64_t now);
 
 		static constexpr std::string_view empty_sprite_name = "(empty)";
+		// the cache's bound per sprite: under it every resampled size is kept, past it everything not drawn this
+		// frame or the last is dropped (a resize or scale change leaves its old sizes to this)
+		static constexpr std::size_t sharp_cache_budget_bytes = 32u * 1024u * 1024u;
+		// "this frame or the last": a size drawn this recently is in use and never dropped
+		static constexpr std::uint64_t sharp_recent_frames = 1;
+		static constexpr int sharp_key_size_bits = 16; // each cached width / height fits in 16 bits
+		static constexpr int sharp_key_flag_shift = 32;
+		static constexpr int sharp_key_frame_shift = 40;
 
 		std::string m_name{empty_sprite_name};
 		std::unique_ptr<texture> m_sheet;
 		std::vector<hb::shared::sprite_sheet::sprite_frame> m_frames;
 		std::unordered_set<std::size_t> m_reported_frames;
+
+		// sharp mode: the atlas pixels, the resampler, and the per-size cache keyed by (frame, flags, width, height)
+		std::vector<std::uint8_t> m_atlas_pixels;
+		int m_atlas_width = 0;
+		int m_atlas_height = 0;
+		sharp_resampler* m_resampler = nullptr; // non-owning; the game owns it for the process
+		std::unordered_map<std::uint64_t, sharp_entry> m_sharp_cache;
+		std::size_t m_sharp_cache_bytes = 0;
 	};
 
 } // namespace hb::client

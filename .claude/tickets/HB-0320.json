@@ -1,0 +1,20 @@
+{
+  "id": "HB-0320",
+  "summary": "Replace the mailbox object art with the new 32x64 pair; preview at the spawn, then seat on the tile centre",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-03T23:11:44Z",
+  "updated": "2026-10-04T23:33:44Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/object_display_ids.h"
+    ],
+    "tickets": []
+  },
+  "body": "User 2026-10-03: \"We previously created a mailbox game object. I want to replace them with new ones. They will need positioned properly in the game in the center of a tile. But before we jump into that I need to know if the authored size is correct, can you throw it into the game at the spawn so I can see it\"\n\nNew art: working/game_objects/mailbox_32_se.png and mailbox_32_sw.png, each 32x64 RGBA (alpha bbox the full 32x64). Replaces tiles.hba sprites/objects/04 frames 6 (sw) / 7 (se), today 40x60 (display ids 1031 / 1032, .claude/design/decisions/art-derivations.md \"mailbox pivots\").\n\nStep 1 (this ticket now): swap the art, provisional pivots by the existing rule (pivot_y = 32 - h, pivot_x = 16 - post_x), deploy, two TEMPORARY gameobjects rows at the map-1 spawn (134,37) for the user to judge the size. Step 2 (after the user's verdict): proper tile-centre placement; remove the temporary rows.\n\n## Temporary preview rows (PM, 2026-10-03 18:14)\nhb_world.gameobjects ids 53127 (1031 sw at default 132,38) and 53128 (1032 se at default 136,38), beside the map-1 spawn (134,37). REMOVE both after the user's size verdict (DELETE FROM gameobjects WHERE id IN (53127,53128)). Map objects load at boot, so the world needs a restart to show them.\n\n## Art swapped and deployed (client agent, 2026-10-03 18:14)\nsprites/objects/04 frames 6/7 now 32x64, art placed 1:1, provisional pivots (0,-32) (post at x 11..20 on both, centre 15.5 -> pivot_x 0; the floor rule of the 40x60 pair would give +1). Sheet not repacked; every other entry and pixel byte-identical (hbacli). stage = bin tiles.hba. Servers restarted 18:15 so the preview rows load (default: 870 objects).\nStray: the agent ran deploy_assets.ps1 from Git Bash once, creating C:\\Users\\ShadowEvil\\source\\Helbreath-SDL\\Helbreath\binclient\\ (754 MB, untracked); removal needs a recursive delete, so it is the user's call. environment.md now warns to run the deploy from PowerShell.\n\nCorrection: the stray folder path is repo-root/binclient (the path above was mangled by the shell).\n\n## User verdict 2026-10-03: \"It's good from what I can tell\" (32x64 size approved)\nThe preview rows were left out of the new world baseline (HB-0321) and are gone from the dev world after the 19:00 migration. Remaining: decide where mailboxes are placed for real (no placement asked for yet), and the pivot +0/+1 note in art-derivations.md.\n\nUser 2026-10-04: \"Can you go ahead and commit and push into dev. I think we can call this done and dusted\"; fonts approved for commit. Closed with the dev-08-fonts-and-config commit.\n"
+}

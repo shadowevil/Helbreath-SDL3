@@ -163,7 +163,12 @@ namespace hb::client
 		static constexpr int hud_portrait_x = 29;      // the inset pieces' HUD-local positions
 		static constexpr int hud_portrait_y = 12;
 		static constexpr int hud_status_x = 257;
-		static constexpr int hud_status_y = 21;
+		static constexpr int hud_status_y = 18; // in_game_screen's: the plank's centre line less half the panel
+		// in_game_screen's info panel insets, so the preview trim sits where the live one does
+		static constexpr int hud_info_gap_after_bars = 3;
+		static constexpr int hud_info_gap_before_stance = 6;
+		static constexpr int hud_info_margin_top = 1;
+		static constexpr int hud_info_margin_bottom = 1;
 		static constexpr int preview_bar_label_gap = 2;
 		static constexpr int preview_track_label_w = 122;
 		static constexpr int preview_track_w = 210;

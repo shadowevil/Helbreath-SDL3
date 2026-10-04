@@ -86,9 +86,9 @@ namespace hb::client
 		[[nodiscard]] static bool is_staged(settings_catalog::setting_id which); // one of staged_display_ids
 
 		// --- the Sound page and the per-page renderers ---
-		void layout_sound(const rect& area, int top_y, screen_context& ctx);
-		// the sound rows' rightmost column for the enabled tick: box art + gap
-		[[nodiscard]] static int mute_column_width(screen_context& ctx);
+		void layout_sound(const rect& area, int top_y);
+		// the sound rows' rightmost column for the enabled tick: the checkbox + gap
+		[[nodiscard]] static int mute_column_width();
 		// push the mixer into the sound engine + persist (the generated Sound page names its own applies)
 		void apply_sound_live(screen_context& ctx);
 

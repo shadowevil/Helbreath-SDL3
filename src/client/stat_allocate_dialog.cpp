@@ -31,13 +31,19 @@ namespace hb::client
 		center_in(ctx.target.ui_width(), dialog_view_height);
 	}
 
-	void stat_allocate_dialog::set_state(const attribute_values& attributes, int unspent, int cap)
+	void stat_allocate_dialog::set_state(const attribute_values& attributes, int unspent, int cap, int total_max)
 	{
 		m_attributes = attributes;
 		m_unspent = unspent;
 		m_cap = cap;
-		// drop a stage the authoritative pool no longer covers, so the UI never submits more than the server takes
-		if (staged_total() > m_unspent)
+		m_total_max = total_max;
+		// a lowered per-stat cap trims each stage to the headroom left under it
+		for (std::size_t i = 0; i < m_staged.size(); ++i)
+		{
+			m_staged[i] = std::clamp(m_staged[i], 0, std::max(0, m_cap - m_attributes[i]));
+		}
+		// drop a stage the pool or the total max no longer covers, so the UI never submits more than the server takes
+		if (staged_total() > spend_limit())
 		{
 			m_staged.fill(0);
 		}
@@ -53,9 +59,19 @@ namespace hb::client
 		return total;
 	}
 
+	int stat_allocate_dialog::spend_limit() const
+	{
+		int attribute_sum = 0;
+		for (const int value : m_attributes)
+		{
+			attribute_sum += value;
+		}
+		return std::min(m_unspent, std::max(0, m_total_max - attribute_sum));
+	}
+
 	int stat_allocate_dialog::points_remaining() const
 	{
-		return m_unspent - staged_total();
+		return spend_limit() - staged_total();
 	}
 
 	int stat_allocate_dialog::click_step(screen_context& ctx, int stat_index, bool is_plus) const
@@ -79,7 +95,7 @@ namespace hb::client
 	void stat_allocate_dialog::stage_plus(int stat_index, int amount)
 	{
 		const auto idx = static_cast<std::size_t>(stat_index);
-		const int room_pool = points_remaining();                          // points still unspent
+		const int room_pool = points_remaining();                          // points still spendable
 		const int room_cap = m_cap - (m_attributes[idx] + m_staged[idx]); // headroom under the per-stat cap
 		const int add = std::max(0, std::min({amount, room_pool, room_cap}));
 		m_staged[idx] += add;

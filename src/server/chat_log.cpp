@@ -303,6 +303,12 @@ namespace hb::server
 		return config;
 	}
 
+	void chat_log::reconfigure(const chat_log_config& config)
+	{
+		m_config.retention_days = config.retention_days;
+		m_config.compress_rotated = config.compress_rotated;
+	}
+
 	chat_log::chat_log(const chat_log_config& config) : m_config(config)
 	{
 		if (!m_config.enabled)

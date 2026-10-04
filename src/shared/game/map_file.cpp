@@ -170,6 +170,10 @@ namespace hb::shared::game
 			case map_section::attributes:
 				reader.require(!have_attributes, "duplicate attributes section");
 				reader.require(raw.size() == tile_count, "attributes section wrong size");
+				// object_blocked is runtime state with a count beside it; a file carrying it could never be cleared
+				reader.require(std::ranges::none_of(raw, [](std::uint8_t flags)
+				                                    { return (flags & map_flags::object_blocked) != 0; }),
+				               "attributes carry the runtime-only object_blocked bit");
 				map.attributes = std::move(raw);
 				have_attributes = true;
 				break;

@@ -1,4 +1,9 @@
 #include "schema/models/models.h"
+#include "shared/game/entity.h"
+#include "shared/game/gameobject.h"
+
+#include <format>
+#include <string>
 
 // world - authored content, the one schema whose rows ship with it (seed: stage/server/db/world/data/); ensured first. A
 // map's or spell's id is never reassigned to other content: its key would silently re-point a saved character.
@@ -12,6 +17,7 @@ namespace hb::shared::schema::models
 
 		schemata::Model build()
 		{
+			namespace game = hb::shared::game;
 			schemata::Model model;
 			declare_collations(model);
 
@@ -120,14 +126,79 @@ namespace hb::shared::schema::models
 			}
 
 			{
+				// The window a usable object type opens (HB-0326). Keyed on its use rules, so the database refuses a
+				// dialog for a type that cannot be used. dialog_id is gameobject_dialog_kind (src/shared/game/gameobject.h).
+				table_builder t("gameobject_dialog");
+				t.integer("gameobject_id").key();
+				t.integer("dialog_id").check(std::format("dialog_id BETWEEN {} AND {}", game::gameobject_dialog_kind_first,
+				                                         game::gameobject_dialog_kind_last));
+				t.references("gameobject_id", "gameobject_use_rules", "gameobject_id",
+				             schemata::ReferentialAction::cascade);
+				model.add_table(t.take());
+			}
+
+			{
+				// Who may use an object type, and from how far (HB-0326); a type with no row is not usable. Range is
+				// Chebyshev tiles to the anchor, within gameobject_use_range_min..max (src/shared/game/gameobject.h).
+				table_builder t("gameobject_use_rules");
+				t.integer("gameobject_id").key();
+				t.integer("use_range").check(std::format("use_range BETWEEN {} AND {}", game::gameobject_use_range_min,
+				                                         game::gameobject_use_range_max));
+				t.integer("cooldown_seconds").defaults("0").check("cooldown_seconds >= 0");
+				t.integer("min_level").defaults("1").check("min_level >= 1");
+				// The player faction allowed to use it (traveler, aresden, elvine), or NULL for any.
+				t.integer("faction").null().check(
+					std::format("faction IN ({}, {}, {})", static_cast<int>(game::faction::traveler),
+				                static_cast<int>(game::faction::aresden), static_cast<int>(game::faction::elvine)));
+				// An item the player must carry, or NULL for none.
+				t.integer("required_item_id").null();
+				t.references("gameobject_id", "gameobjects", "id", schemata::ReferentialAction::cascade);
+				t.references("required_item_id", "items", "id", schemata::ReferentialAction::no_action);
+				t.index("idx_gameobject_use_rules_required_item_id", {"required_item_id"});
+				model.add_table(t.take());
+			}
+
+			{
+				// The blocked tiles of an object type, as offsets from its placement tile (HB-0321); a reviewed type
+				// with no rows blocks nothing.
+				table_builder t("gameobject_footprints");
+				const std::string offset_bounds = std::format("BETWEEN -{0} AND {0}", gameobject_footprint_offset_limit);
+				t.integer("gameobject_id").key();
+				t.integer("dx").key().check("dx " + offset_bounds);
+				t.integer("dy").key().check("dy " + offset_bounds);
+				t.references("gameobject_id", "gameobjects", "id", schemata::ReferentialAction::cascade);
+				model.add_table(t.take());
+			}
+
+			{
+				// Where each object type is placed. A type still placed cannot be deleted (NO ACTION).
+				table_builder t("gameobject_spawns");
+				const std::string tile_bounds = std::format("BETWEEN 0 AND {}", gameobject_tile_max);
+				t.integer("id").key().rowid();
+				t.integer("gameobject_id");
+				t.integer("map_id");
+				t.integer("x_pos").check("x_pos " + tile_bounds);
+				t.integer("y_pos").check("y_pos " + tile_bounds);
+				t.references("gameobject_id", "gameobjects", "id", schemata::ReferentialAction::no_action);
+				t.references("map_id", "maps", "id", schemata::ReferentialAction::cascade);
+				t.index("idx_gameobject_spawns_gameobject_id", {"gameobject_id"});
+				t.index("idx_gameobject_spawns_map_id", {"map_id"});
+				model.add_table(t.take());
+			}
+
+			{
+				// The static map object catalog, one row per type. display_id is the client art id the server
+				// streams verbatim; NOT unique - variants share art and differ in footprint or category. category is
+				// gameobject_category (src/shared/game/gameobject.h). Whether a type has a footprint is a query on
+				// gameobject_footprints, not a column; review state lives in the authoring JSON.
 				table_builder t("gameobjects");
 				t.integer("id").key().rowid();
-				t.integer("object_id");
-				t.integer("map_id");
-				t.integer("x_pos");
-				t.integer("y_pos");
-				t.references("map_id", "maps", "id", schemata::ReferentialAction::cascade);
-				t.index("idx_gameobjects_map_id", {"map_id"});
+				t.integer("display_id")
+					.check(std::format("display_id BETWEEN {} AND {}", game::gameobject_display_id_first,
+				                       game::gameobject_display_id_last));
+				t.integer("category").check(std::format("category BETWEEN {} AND {}", game::gameobject_category_first,
+				                                        game::gameobject_category_last));
+				t.index("idx_gameobjects_display_id", {"display_id"});
 				model.add_table(t.take());
 			}
 
@@ -151,7 +222,8 @@ namespace hb::shared::schema::models
 				t.integer("item_type").defaults("0");
 				t.integer("item_sub_type").defaults("0");
 				t.integer("is_equippable").defaults("0").flag();
-				t.integer("max_stack").defaults("1");
+				// -1 = UNLIMITED (gold), a real state; otherwise 1..32767, the client cache's int16 (HB-0282).
+				t.integer("max_stack").defaults("1").check("max_stack = -1 OR max_stack BETWEEN 1 AND 32767");
 				// item_effects.id, or 0 for "no effect" - a real state, so NOT NULL and not a foreign key.
 				t.integer("effect_id").defaults("0");
 				t.integer("effect_value1").defaults("0");
