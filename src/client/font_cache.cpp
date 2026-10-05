@@ -65,9 +65,12 @@ namespace hb::client
 	{
 		switch (density)
 		{
-			case font_density::screen: return m_device_scale;
-			case font_density::dialog: return m_device_scale * m_dialog_scale;
-			default: return m_device_scale;
+			case font_density::screen:
+				return m_device_scale;
+			case font_density::dialog:
+				return m_device_scale * m_dialog_scale;
+			default:
+				return m_device_scale;
 		}
 	}
 

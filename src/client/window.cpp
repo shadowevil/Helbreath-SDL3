@@ -135,38 +135,70 @@ namespace hb::client
 	{
 		switch (native)
 		{
-		case SDLK_UP: return key_code::up;
-		case SDLK_DOWN: return key_code::down;
-		case SDLK_LEFT: return key_code::left;
-		case SDLK_RIGHT: return key_code::right;
-		case SDLK_RETURN: return key_code::enter;
-		case SDLK_KP_ENTER: return key_code::enter;
-		case SDLK_ESCAPE: return key_code::escape;
-		case SDLK_BACKSPACE: return key_code::backspace;
-		case SDLK_DELETE: return key_code::del;
-		case SDLK_HOME: return key_code::home;
-		case SDLK_END: return key_code::end;
-		case SDLK_TAB: return key_code::tab;
-		case SDLK_A: return key_code::a;
-		case SDLK_C: return key_code::c;
-		case SDLK_G: return key_code::g;
-		case SDLK_H: return key_code::h;
-		case SDLK_M: return key_code::m;
-		case SDLK_O: return key_code::o;
-		case SDLK_P: return key_code::p;
-		case SDLK_R: return key_code::r;
-		case SDLK_S: return key_code::s;
-		case SDLK_U: return key_code::u;
-		case SDLK_V: return key_code::v;
-		case SDLK_W: return key_code::w;
-		case SDLK_X: return key_code::x;
-		case SDLK_Z: return key_code::z;
-		case SDLK_PLUS: return key_code::plus;
-		case SDLK_EQUALS: return key_code::plus;
-		case SDLK_KP_PLUS: return key_code::plus;
-		case SDLK_MINUS: return key_code::minus;
-		case SDLK_KP_MINUS: return key_code::minus;
-		default: return key_code::other;
+		case SDLK_UP:
+			return key_code::up;
+		case SDLK_DOWN:
+			return key_code::down;
+		case SDLK_LEFT:
+			return key_code::left;
+		case SDLK_RIGHT:
+			return key_code::right;
+		case SDLK_RETURN:
+			return key_code::enter;
+		case SDLK_KP_ENTER:
+			return key_code::enter;
+		case SDLK_ESCAPE:
+			return key_code::escape;
+		case SDLK_BACKSPACE:
+			return key_code::backspace;
+		case SDLK_DELETE:
+			return key_code::del;
+		case SDLK_HOME:
+			return key_code::home;
+		case SDLK_END:
+			return key_code::end;
+		case SDLK_TAB:
+			return key_code::tab;
+		case SDLK_A:
+			return key_code::a;
+		case SDLK_C:
+			return key_code::c;
+		case SDLK_G:
+			return key_code::g;
+		case SDLK_H:
+			return key_code::h;
+		case SDLK_M:
+			return key_code::m;
+		case SDLK_O:
+			return key_code::o;
+		case SDLK_P:
+			return key_code::p;
+		case SDLK_R:
+			return key_code::r;
+		case SDLK_S:
+			return key_code::s;
+		case SDLK_U:
+			return key_code::u;
+		case SDLK_V:
+			return key_code::v;
+		case SDLK_W:
+			return key_code::w;
+		case SDLK_X:
+			return key_code::x;
+		case SDLK_Z:
+			return key_code::z;
+		case SDLK_PLUS:
+			return key_code::plus;
+		case SDLK_EQUALS:
+			return key_code::plus;
+		case SDLK_KP_PLUS:
+			return key_code::plus;
+		case SDLK_MINUS:
+			return key_code::minus;
+		case SDLK_KP_MINUS:
+			return key_code::minus;
+		default:
+			return key_code::other;
 		}
 	}
 
@@ -174,10 +206,14 @@ namespace hb::client
 	{
 		switch (native)
 		{
-		case SDL_BUTTON_LEFT: return mouse_button::left;
-		case SDL_BUTTON_RIGHT: return mouse_button::right;
-		case SDL_BUTTON_MIDDLE: return mouse_button::middle;
-		default: return mouse_button::other;
+		case SDL_BUTTON_LEFT:
+			return mouse_button::left;
+		case SDL_BUTTON_RIGHT:
+			return mouse_button::right;
+		case SDL_BUTTON_MIDDLE:
+			return mouse_button::middle;
+		default:
+			return mouse_button::other;
 		}
 	}
 

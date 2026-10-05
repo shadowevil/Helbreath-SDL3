@@ -171,10 +171,14 @@ namespace hb::client
 		// hidden kinds (quest) wait for their slices rather than show dead buttons; repair is a shop flag now
 		switch (kind)
 		{
-		case hb::shared::game::offering_kind::talk: return "npc.action.talk";
-		case hb::shared::game::offering_kind::shop: return "npc.action.shop";
-		case hb::shared::game::offering_kind::spell_shop: return "npc.action.spell_shop";
-		default: return {};
+		case hb::shared::game::offering_kind::talk:
+			return "npc.action.talk";
+		case hb::shared::game::offering_kind::shop:
+			return "npc.action.shop";
+		case hb::shared::game::offering_kind::spell_shop:
+			return "npc.action.spell_shop";
+		default:
+			return {};
 		}
 	}
 

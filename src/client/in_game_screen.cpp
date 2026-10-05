@@ -585,7 +585,8 @@ namespace hb::client
 		case hb::shared::net::notice_code::wrong_faction: id = "world.notice.wrong_faction"; break;
 		case hb::shared::net::notice_code::item_required: id = "world.notice.item_required"; break;
 		case hb::shared::net::notice_code::none:
-		default: return; // nothing to show
+		default:
+			return; // nothing to show
 		}
 		show_local_notice(id);
 	}

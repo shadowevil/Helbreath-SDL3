@@ -34,11 +34,16 @@ namespace hb::client
 	{
 		switch (mode)
 		{
-		case shadow_mode::off: return lang::get("world.shadow.off");
-		case shadow_mode::crisp: return lang::get("world.shadow.crisp");
-		case shadow_mode::crisp_soft: return lang::get("world.shadow.crisp_soft");
-		case shadow_mode::soft: return lang::get("world.shadow.soft");
-		default: return lang::get("world.shadow.crisp");
+		case shadow_mode::off:
+			return lang::get("world.shadow.off");
+		case shadow_mode::crisp:
+			return lang::get("world.shadow.crisp");
+		case shadow_mode::crisp_soft:
+			return lang::get("world.shadow.crisp_soft");
+		case shadow_mode::soft:
+			return lang::get("world.shadow.soft");
+		default:
+			return lang::get("world.shadow.crisp");
 		}
 	}
 
@@ -46,11 +51,16 @@ namespace hb::client
 	{
 		switch (mode)
 		{
-		case shadow_mode::off: return shadow_mode::crisp;
-		case shadow_mode::crisp: return shadow_mode::crisp_soft;
-		case shadow_mode::crisp_soft: return shadow_mode::soft;
-		case shadow_mode::soft: return shadow_mode::off;
-		default: return shadow_mode::crisp;
+		case shadow_mode::off:
+			return shadow_mode::crisp;
+		case shadow_mode::crisp:
+			return shadow_mode::crisp_soft;
+		case shadow_mode::crisp_soft:
+			return shadow_mode::soft;
+		case shadow_mode::soft:
+			return shadow_mode::off;
+		default:
+			return shadow_mode::crisp;
 		}
 	}
 

@@ -30,16 +30,26 @@ namespace hb::client
 		using ep = game::equip_position;
 		switch (static_cast<ep>(equip_position))
 		{
-		case ep::back: return 0;        // cape (its real depth is facing-driven; see cape_over_body_rank)
-		case ep::pants: return 10;
-		case ep::leggings: return 20;   // boots
-		case ep::body: return 30;       // chest armour
-		case ep::arms: return 40;
-		case ep::head: return 50;       // helm (over the hair)
-		case ep::left_hand: return 60;  // shield / off-hand
-		case ep::right_hand: return 70; // one-handed weapon
-		case ep::two_hand: return 80;   // two-handed weapon / bow
-		default: return 90;             // neck / fingers: no world overlay, drawn last if ever present
+		case ep::back:
+			return 0; // cape (its real depth is facing-driven; see cape_over_body_rank)
+		case ep::pants:
+			return 10;
+		case ep::leggings:
+			return 20; // boots
+		case ep::body:
+			return 30; // chest armour
+		case ep::arms:
+			return 40;
+		case ep::head:
+			return 50; // helm (over the hair)
+		case ep::left_hand:
+			return 60; // shield / off-hand
+		case ep::right_hand:
+			return 70; // one-handed weapon
+		case ep::two_hand:
+			return 80; // two-handed weapon / bow
+		default:
+			return 90; // neck / fingers: no world overlay, drawn last if ever present
 		}
 	}
 

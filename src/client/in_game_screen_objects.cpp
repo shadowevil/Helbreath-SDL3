@@ -384,12 +384,18 @@ namespace hb::client
 		using end_reason = hb::shared::net::object_dialog_end_reason;
 		switch (static_cast<end_reason>(reason))
 		{
-		case end_reason::closed: return "closed";
-		case end_reason::out_of_range: return "out_of_range";
-		case end_reason::object_gone: return "object_gone";
-		case end_reason::superseded: return "superseded";
-		case end_reason::player_state: return "player_state";
-		default: return "unknown";
+		case end_reason::closed:
+			return "closed";
+		case end_reason::out_of_range:
+			return "out_of_range";
+		case end_reason::object_gone:
+			return "object_gone";
+		case end_reason::superseded:
+			return "superseded";
+		case end_reason::player_state:
+			return "player_state";
+		default:
+			return "unknown";
 		}
 	}
 

@@ -45,9 +45,12 @@ namespace hb::client
 		{
 			switch (team)
 			{
-			case game::faction::aresden: return std::string(lang::get("world.faction.aresden_criminal"));
-			case game::faction::elvine: return std::string(lang::get("world.faction.elvine_criminal"));
-			default: return std::string(lang::get("world.faction.criminal"));
+			case game::faction::aresden:
+				return std::string(lang::get("world.faction.aresden_criminal"));
+			case game::faction::elvine:
+				return std::string(lang::get("world.faction.elvine_criminal"));
+			default:
+				return std::string(lang::get("world.faction.criminal"));
 			}
 		}
 		// a faction-aligned CREATURE is a town guard - always a combatant; a faction PLAYER reads their own
@@ -55,16 +58,20 @@ namespace hb::client
 		const bool combatant = is_player ? (eng == game::engagement::combatant) : true;
 		switch (team)
 		{
-		case game::faction::traveler: return std::string(lang::get("world.faction.traveler"));
-		case game::faction::neutral: return std::string(lang::get("world.faction.neutral"));
-		case game::faction::enemy: return std::string(lang::get("world.faction.enemy"));
+		case game::faction::traveler:
+			return std::string(lang::get("world.faction.traveler"));
+		case game::faction::neutral:
+			return std::string(lang::get("world.faction.neutral"));
+		case game::faction::enemy:
+			return std::string(lang::get("world.faction.enemy"));
 		case game::faction::aresden:
 			return std::string(lang::get(combatant ? "world.faction.aresden_combatant"
 			                                       : "world.faction.aresden_civilian"));
 		case game::faction::elvine:
 			return std::string(lang::get(combatant ? "world.faction.elvine_combatant"
 			                                       : "world.faction.elvine_civilian"));
-		default: return std::string(lang::get("world.faction.neutral"));
+		default:
+			return std::string(lang::get("world.faction.neutral"));
 		}
 	}
 

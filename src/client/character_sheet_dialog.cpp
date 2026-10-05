@@ -43,16 +43,25 @@ namespace hb::client
 		using ep = game::equip_position;
 		switch (static_cast<ep>(equip_position))
 		{
-		case ep::pants: return layer_leggings;
-		case ep::arms: return layer_shirt;
-		case ep::leggings: return layer_feet;
-		case ep::body: return layer_chest_armor;
-		case ep::head: return layer_helm;
-		case ep::back: return layer_cape;
+		case ep::pants:
+			return layer_leggings;
+		case ep::arms:
+			return layer_shirt;
+		case ep::leggings:
+			return layer_feet;
+		case ep::body:
+			return layer_chest_armor;
+		case ep::head:
+			return layer_helm;
+		case ep::back:
+			return layer_cape;
 		case ep::right_hand:
-		case ep::two_hand: return layer_main_hand;
-		case ep::left_hand: return layer_off_hand;
-		default: return layer_undrawn;
+		case ep::two_hand:
+			return layer_main_hand;
+		case ep::left_hand:
+			return layer_off_hand;
+		default:
+			return layer_undrawn;
 		}
 	}
 
@@ -153,19 +162,32 @@ namespace hb::client
 		using ep = game::equip_position;
 		switch (static_cast<ep>(equip_position))
 		{
-		case ep::head: return "item.equip.head";
-		case ep::body: return "item.equip.body";
-		case ep::arms: return "item.equip.arms";
-		case ep::pants: return "item.equip.pants";
-		case ep::leggings: return "item.equip.leggings";
-		case ep::neck: return "item.equip.neck";
-		case ep::back: return "item.equip.back";
-		case ep::right_hand: return "item.equip.right_hand";
-		case ep::two_hand: return "item.equip.two_hand";
-		case ep::left_hand: return "item.equip.left_hand";
-		case ep::right_finger: return "item.equip.right_finger";
-		case ep::left_finger: return "item.equip.left_finger";
-		default: return "item.equip.head";
+		case ep::head:
+			return "item.equip.head";
+		case ep::body:
+			return "item.equip.body";
+		case ep::arms:
+			return "item.equip.arms";
+		case ep::pants:
+			return "item.equip.pants";
+		case ep::leggings:
+			return "item.equip.leggings";
+		case ep::neck:
+			return "item.equip.neck";
+		case ep::back:
+			return "item.equip.back";
+		case ep::right_hand:
+			return "item.equip.right_hand";
+		case ep::two_hand:
+			return "item.equip.two_hand";
+		case ep::left_hand:
+			return "item.equip.left_hand";
+		case ep::right_finger:
+			return "item.equip.right_finger";
+		case ep::left_finger:
+			return "item.equip.left_finger";
+		default:
+			return "item.equip.head";
 		}
 	}
 

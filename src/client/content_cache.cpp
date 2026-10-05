@@ -62,23 +62,40 @@ namespace hb::client
 	{
 		switch (resource)
 		{
-		case net::cache_resource::archetype_presets: return "archetype_presets";
-		case net::cache_resource::items: return "items";
-		case net::cache_resource::creatures: return "creatures";
-		case net::cache_resource::npc_dialogue: return "npc_dialogue";
-		case net::cache_resource::spells: return "spells";
-		case net::cache_resource::status_effects: return "status_effects";
-		case net::cache_resource::object_footprints: return "object_footprints";
-		case net::cache_resource::gameobject_interactions: return "gameobject_interactions";
-		case net::cache_resource::loc_archetype: return "loc_archetype";
-		case net::cache_resource::loc_item: return "loc_item";
-		case net::cache_resource::loc_effect: return "loc_effect";
-		case net::cache_resource::loc_map: return "loc_map";
-		case net::cache_resource::loc_creature: return "loc_creature";
-		case net::cache_resource::loc_dialogue: return "loc_dialogue";
-		case net::cache_resource::loc_spell: return "loc_spell";
-		case net::cache_resource::loc_status: return "loc_status";
-		default: return "unknown";
+		case net::cache_resource::archetype_presets:
+			return "archetype_presets";
+		case net::cache_resource::items:
+			return "items";
+		case net::cache_resource::creatures:
+			return "creatures";
+		case net::cache_resource::npc_dialogue:
+			return "npc_dialogue";
+		case net::cache_resource::spells:
+			return "spells";
+		case net::cache_resource::status_effects:
+			return "status_effects";
+		case net::cache_resource::object_footprints:
+			return "object_footprints";
+		case net::cache_resource::gameobject_interactions:
+			return "gameobject_interactions";
+		case net::cache_resource::loc_archetype:
+			return "loc_archetype";
+		case net::cache_resource::loc_item:
+			return "loc_item";
+		case net::cache_resource::loc_effect:
+			return "loc_effect";
+		case net::cache_resource::loc_map:
+			return "loc_map";
+		case net::cache_resource::loc_creature:
+			return "loc_creature";
+		case net::cache_resource::loc_dialogue:
+			return "loc_dialogue";
+		case net::cache_resource::loc_spell:
+			return "loc_spell";
+		case net::cache_resource::loc_status:
+			return "loc_status";
+		default:
+			return "unknown";
 		}
 	}
 

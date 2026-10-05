@@ -97,12 +97,17 @@ namespace hb::client
 	{
 		switch (gate)
 		{
-		case move_gate::cast: return "cast";
-		case move_gate::swing: return "swing";
-		case move_gate::hit_reaction: return "hit_reaction";
-		case move_gate::hold: return "hold";
+		case move_gate::cast:
+			return "cast";
+		case move_gate::swing:
+			return "swing";
+		case move_gate::hit_reaction:
+			return "hit_reaction";
+		case move_gate::hold:
+			return "hold";
 		case move_gate::none:
-		default: return "none";
+		default:
+			return "none";
 		}
 	}
 
@@ -110,12 +115,17 @@ namespace hb::client
 	{
 		switch (gate)
 		{
-		case move_gate::cast: return m_server_cast_seconds; // the wind-up; an aim in flight waits on the server
-		case move_gate::swing: return m_swing_busy_seconds;
-		case move_gate::hit_reaction: return std::max(m_server_stagger_seconds, m_player_flinch_seconds);
-		case move_gate::hold: return m_move_hold_seconds;
+		case move_gate::cast:
+			return m_server_cast_seconds; // the wind-up; an aim in flight waits on the server
+		case move_gate::swing:
+			return m_swing_busy_seconds;
+		case move_gate::hit_reaction:
+			return std::max(m_server_stagger_seconds, m_player_flinch_seconds);
+		case move_gate::hold:
+			return m_move_hold_seconds;
 		case move_gate::none:
-		default: return 0.0;
+		default:
+			return 0.0;
 		}
 	}
 

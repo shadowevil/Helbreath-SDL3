@@ -22,11 +22,16 @@ namespace hb::client
 	{
 		switch (mode)
 		{
-		case shadow_mode::crisp: return crisp_tip_blur;
-		case shadow_mode::crisp_soft: return crisp_soft_tip_blur;
-		case shadow_mode::soft: return soft_tip_blur;
-		case shadow_mode::off: return crisp_tip_blur;
-		default: return crisp_tip_blur;
+		case shadow_mode::crisp:
+			return crisp_tip_blur;
+		case shadow_mode::crisp_soft:
+			return crisp_soft_tip_blur;
+		case shadow_mode::soft:
+			return soft_tip_blur;
+		case shadow_mode::off:
+			return crisp_tip_blur;
+		default:
+			return crisp_tip_blur;
 		}
 	}
 
