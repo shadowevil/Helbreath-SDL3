@@ -181,6 +181,9 @@ namespace hb::client
 		// the controls it lays out there on demand.
 		[[nodiscard]] rect agent_footer_rect(screen_context& ctx);
 		[[nodiscard]] rect agent_header_rect(screen_context& ctx);
+		// The visible scroll viewport of the active page, as the last layout pass left it: a scrolled row whose centre
+		// is outside it takes no press (press_reaches_page), so a report marks it not visible.
+		[[nodiscard]] rect agent_scroll_viewport(screen_context& ctx);
 
 		// The derived window's own controls in its UNSCALED LOCAL space, with bare ids ("confirm");
 		// agent_widgets() prefixes the dialog_id name and maps them to screen space. Default: none.

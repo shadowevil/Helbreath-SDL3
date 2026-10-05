@@ -214,7 +214,13 @@ def _sound_category(ids):
 	raise common.flow_error("no Sound category among the Settings widgets: {}".format(sorted(ids)))
 
 
+# The master mute checkbox's id (settings.sound_<master|ambiance|effect|music|ui>_enabled, client batch 3-4).
+master_enabled_id = "settings.sound_master_enabled"
+
+
 def _master_enabled(ids):
+	if master_enabled_id in ids:
+		return master_enabled_id
 	for widget_id in ids:
 		if widget_id.startswith("settings.") and "master" in widget_id and widget_id.endswith("_enabled"):
 			return widget_id
@@ -226,15 +232,16 @@ def set_master_mute(sess, muted, client_json=None, leave_session=False, timeout_
 
 	The in-game Settings window reports no setting rows (HB-0158), so this runs from the main menu,
 	whose Settings screen reports every row by id. Located by id pattern, not pixels: the category
-	`settings.cat_*sound*`, then the tick `settings.*master*_enabled` whose value is `on` when sound
-	PLAYS. It SETS the state (never a blind toggle - client.json may already hold either). When
-	`client_json` is given, the persisted `audio.master_muted` is checked too. A client in the world
-	or on character select is refused unless leave_session=True (it would be logged out).
-	Returns {previous_muted, muted, clicked, widget}. Ends on the main menu.
+	`settings.cat_*sound*`, then the tick `settings.sound_master_enabled` (older builds: any
+	`settings.*master*_enabled`) whose value is `on` when sound PLAYS. It SETS the state (never a blind
+	toggle - client.json may already hold either). When `client_json` is given, the persisted
+	`audio.master_muted` is checked too. A client in the world or on character select is muted live with
+	the bridge's `set_audio` instead (no logout, `via: set_audio`); leave_session=True takes the Settings
+	route anyway, logging it out first. Returns {previous_muted, muted, clicked, widget, via}. The Settings
+	route ends on the main menu.
 	"""
 	if sess.screen() in logged_in_screens and not leave_session:
-		raise common.flow_error("set_master_mute runs from the main menu; this client is logged in (pass "
-		                        "leave_session=True to log it out first - HB-0158)")
+		return set_audio_mute(sess, muted, client_json, timeout_s)
 	go_to_main_menu(sess, timeout_s)
 	sess.click_widget("main_menu.settings")
 	sess.wait_screen(settings_screen, timeout_s)
@@ -261,7 +268,35 @@ def set_master_mute(sess, muted, client_json=None, leave_session=False, timeout_
 			raise common.flow_error("{} audio.master_muted is not {}".format(client_json, bool(muted)))
 	sess.click_widget("settings.back")
 	sess.wait_screen(main_menu, timeout_s)
-	return {"previous_muted": before == checkbox_off, "muted": bool(muted), "clicked": clicked, "widget": tick_id}
+	return {"previous_muted": before == checkbox_off, "muted": bool(muted), "clicked": clicked, "widget": tick_id,
+	        "via": "settings"}
+
+
+def set_audio_mute(sess, muted, client_json=None, timeout_s=default_timeout_s):
+	"""Mute / unmute the master volume on a logged-in client through the bridge's set_audio, proven by its
+	read-back (and by client.json when given - it is then saved with persist). Raises for a client that has
+	no set_audio. Returns the set_master_mute shape with via set_audio."""
+	try:
+		before = sess.set_audio()
+		reply = sess.set_audio(master_muted=bool(muted), persist=bool(client_json))
+	except bridge.bridge_error as error:
+		if "unknown cmd" in str(error):
+			raise common.flow_error("this client has no set_audio and is logged in: pass leave_session=True to "
+			                        "mute through the Settings screen instead (it logs the client out)")
+		raise
+	if reply.get("master_muted") is not bool(muted):
+		raise common.flow_error("set_audio did not change master_muted to {} (reads {})".format(bool(muted), reply))
+	if client_json:
+		def persisted():
+			try:
+				return common.read_json_file(client_json).get("audio", {}).get("master_muted") == bool(muted)
+			except (OSError, ValueError):
+				return False
+		if not common.poll_until(persisted, timeout_s, poll_s):
+			raise common.flow_error("{} audio.master_muted is not {}".format(client_json, bool(muted)))
+	return {"previous_muted": bool(before.get("master_muted")), "muted": bool(muted),
+	        "clicked": before.get("master_muted") is not bool(muted), "widget": None, "via": "set_audio",
+	        "audio": reply}
 
 
 def read_config_mute(client_json, timeout_s=default_timeout_s):
@@ -282,12 +317,11 @@ def prove_launch_mute(sess, mode, client_json, timeout_s=default_timeout_s):
 
 	On the main menu (or any screen that can walk back to it) the Settings tick is read back. On a
 	logged-in start screen (charselect, charcreate) the tick is unreachable without logging out
-	(HB-0158), so a config mute is proven from client.json instead; a bridge mute cannot be done there.
+	(HB-0158), so a config mute is proven from client.json, and a bridge mute is made with set_audio.
 	"""
 	if sess.screen() in logged_in_screens:
 		if mode != "config":
-			raise common.flow_error("mute 'bridge' clicks the Settings tick, which needs the main menu; this "
-			                        "client started on '{}' - use mute 'config'".format(sess.screen()))
+			return set_audio_mute(sess, True, client_json, timeout_s)
 		return read_config_mute(client_json, timeout_s)
 	return set_master_mute(sess, True, client_json=client_json, timeout_s=timeout_s)
 

@@ -298,6 +298,16 @@ namespace hb::client
 		{
 			return {};
 		}
+
+		// Agent-bridge world commands (agent_world_command): the reply as a JSON object, or false with `error`.
+		[[nodiscard]] virtual bool agent_world(const agent_world_request& request, std::string& reply_json,
+		                                       std::string& error)
+		{
+			static_cast<void>(request);
+			static_cast<void>(reply_json);
+			error = "this command needs the entered world";
+			return false;
+		}
 #endif
 
 	protected:

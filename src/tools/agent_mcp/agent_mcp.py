@@ -932,8 +932,11 @@ TOOLS = [
 		               "absent on a menu screen, so they identify which character a client is playing. In the "
 		               "world it also carries spawned (the first world frame has run, so a probe is meaningful), "
 		               "sky_time01, map {id, name, light, weather}, map_id (flat, for a wait_for condition), "
-		               "modal_open and windows[] (the open dialogs).",
-		"inputSchema": {"type": "object", "properties": {}},
+		               "modal_open and windows[] (the open dialogs), audio (master_muted and the three volumes, one "
+		               "line) and memory (working set, commit, clip / tile-sheet / minimap caches in MB, one "
+		               "line); raw:true gives the whole JSON.",
+		"inputSchema": {"type": "object", "properties": {
+			"raw": {"type": "boolean", "description": "the client's full JSON, audio and memory as objects"}}},
 	},
 	{
 		"name": "hb_probe",
@@ -1183,7 +1186,9 @@ TOOLS = [
 		               "timeout is a normal outcome, not an error - satisfied:false with the events seen meanwhile, "
 		               "which is how you verify something did NOT happen. Use this instead of hb_wait + poll. The reply lists "
 		               "only the last 10 events of the trail by default (the event that fired is always shown); "
-		               "'trail' widens it (true = every event, N = the last N) or silences it (false).",
+		               "'trail' widens it (true = every event, N = the last N) or silences it (false). An EVENT condition also "
+			               "takes object_id (an entity id) and message_contains (text) beside channel / type / match, "
+			               "matched by the client: {channel:'chat.message', message_contains:'hello'}.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
@@ -1253,6 +1258,11 @@ TOOLS = [
 				                             "action to see exactly what it produced"},
 				"before_seq": {"type": "integer",
 				               "description": "only events with seq < this - pass older_before_seq to page older"},
+				"object_id": {"type": "integer",
+				              "description": "only events about this entity (the client matches the event data's "
+				                             "object / entity / creature / attacker / target ids)"},
+				"message_contains": {"type": "string",
+				                     "description": "only events whose message or text field (a packet name, a chat line) contains this"},
 			},
 		},
 	},
@@ -1354,16 +1364,135 @@ TOOLS = [
 		"inputSchema": {"type": "object", "properties": {}},
 	},
 	{
+		"name": "hb_entities",
+		"description": "List what is around the player, NEAREST FIRST: players, NPCs, creatures and ground items, "
+		               "each with its object_id, raw name, tile, distance, hp, whether it is attackable / "
+		               "interactable, and the click point (logical + window pixels) that reaches it. A row the "
+		               "client says is clickable carries click_action (attack, talk, use_object, pickup, move); "
+		               "one that is not names blocked_by (off_screen, no_art, missed, self, entity:<id>, a "
+		               "window owner or a front kind). Items are never clickable by entity: stand on the tile "
+		               "(hb_walk_to) and click yourself. One compact line per entity (raw:true for the JSON); "
+		               "max defaults to 25. Pair with hb_click_entity.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"kinds": {"type": "array", "items": {"type": "string", "enum": ["player", "npc", "creature", "item"]},
+				          "description": "only these kinds (default all)"},
+				"radius": {"type": "integer", "description": "only entities within this many tiles (Chebyshev)"},
+				"max": {"type": "integer", "description": "at most this many rows, nearest first (default 25)"},
+				"on_screen": {"type": "boolean", "description": "only entities inside the view"},
+				"raw": {"type": "boolean", "description": "return the client's JSON instead of the compact lines"},
+			},
+		},
+	},
+	{
+		"name": "hb_click_entity",
+		"description": "Click an entity BY object_id (from hb_entities) instead of by pixel: its click point is "
+		               "resolved through the client's own pick, then clicked with space:'window'. REFUSED, naming "
+		               "blocked_by, when the client says it cannot be clicked (off screen, covered by a window, "
+		               "behind another entity, ...). The reply names the click_action it expected (attack, talk, "
+		               "use_object, pickup, move) and what consumed the click. Two bridge commands, so a fast "
+		               "mover can step off its point in between - a refusal or a miss says so; re-run it.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"object_id": {"type": "integer", "description": "the entity's object_id from hb_entities"},
+				"right": {"type": "boolean", "description": "right button instead of left (default false)"},
+				"shift": {"type": "boolean", "description": "hold shift (default false)"},
+				"ctrl": {"type": "boolean", "description": "hold ctrl (default false)"},
+			},
+			"required": ["object_id"],
+		},
+	},
+	{
+		"name": "hb_tile_to_screen",
+		"description": "Where a map TILE is on screen: its window and logical pixel, whether it is in bounds / "
+		               "on screen, and - when on screen - which tile a click there resolves to (round_trip), what "
+		               "is in front of it (world, a window, the bar ...), whether it is the player's own sprite, "
+		               "and any entity there. The exact inverse of hb_probe; use it to aim instead of measuring "
+		               "a pitch.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"x": {"type": "integer", "description": "map tile x"},
+				"y": {"type": "integer", "description": "map tile y"},
+				"raw": {"type": "boolean", "description": "return the client's JSON"},
+			},
+			"required": ["x", "y"],
+		},
+	},
+	{
+		"name": "hb_walk_to",
+		"description": "Walk to a map TILE by the client's own pathing (the same order a ground click gives), "
+		               "with no pixel to aim: it works for a tile off screen or behind the player's own sprite. "
+		               "Returns when the walk STARTS (status walking, path_len, reachable) unless wait:true, "
+		               "which blocks until the client journals walk_arrived or walk_stopped for this goal (or "
+		               "timeout_ms passes) and reports how it ended. Refused with a named reason when the player "
+		               "is dead, teleporting, in a shop or conversation, casting, the tile is outside the map or "
+		               "only a teleport leads there. It is not a click: to test what a real click does, use "
+		               "hb_click / hb_flow click_tile.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"x": {"type": "integer", "description": "map tile x"},
+				"y": {"type": "integer", "description": "map tile y"},
+				"wait": {"type": "boolean", "description": "block until walk_arrived / walk_stopped (default false)"},
+				"timeout_ms": {"type": "integer", "description": "with wait: how long to wait (default 15000, "
+				                                                 "max {})".format(WAIT_FOR_MAX_MS)},
+			},
+			"required": ["x", "y"],
+		},
+	},
+	{
+		"name": "hb_set_time_of_day",
+		"description": "Force the client's sky clock for look-and-light tests: t01 in [0, 1) (0 and 1 are "
+		               "midnight, 0.5 noon) holds the sky at that time; 'off' returns to the server's clock. "
+		               "Client-side only (the server's world clock is untouched). Replies with the override, "
+		               "the sky_time01 now drawn and the map's light mode (a map that does not follow the "
+		               "cycle ignores the sky time). hb_get_state reports sky_time_override.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"t01": {"description": "a number 0..1, or the string 'off'"},
+			},
+			"required": ["t01"],
+		},
+	},
+	{
+		"name": "hb_set_audio",
+		"description": "Set the client's audio live, in the world or on any screen: master_muted (bool), master / "
+		               "music / effects (whole numbers 0..100). With NO arguments it reads back. persist:true also "
+		               "writes the change to client.json (default false: the change lasts until the client "
+		               "exits). Replies with what is now set - master PLAYING or MUTED, the three volumes, whether "
+		               "it was persisted. hb_get_state carries the same as 'audio'. This is the in-world mute: "
+		               "the Settings window's Sound rows are `settings.sound_<master|ambiance|effect|music|ui>_"
+		               "volume` (slider) and `..._enabled` (checkbox) widgets for testing the UI itself.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"master_muted": {"type": "boolean", "description": "true mutes everything, false unmutes"},
+				"master": {"type": "integer", "description": "master volume 0..100"},
+				"music": {"type": "integer", "description": "music volume 0..100"},
+				"effects": {"type": "integer", "description": "effects volume 0..100"},
+				"persist": {"type": "boolean", "description": "also save to client.json (default false)"},
+			},
+		},
+	},
+	{
 		"name": "hb_flow",
 		"description": "Run one whole hb_driver FLOW (src/tools/agent_mcp/hb_driver) on this client in ONE call - "
 		               "each walks the UI by widget id, waits on the game (never a blind sleep) and proves where "
-		               "it landed, or fails saying where it stopped. Flows: main_menu, mute / unmute (front-end "
-		               "Settings > Sound > Master; refuses a logged-in client unless leave_session), "
+		               "it landed, or fails saying where it stopped. Flows: main_menu, mute / unmute ("
+		               "master volume - on the main menu through the Settings tick, logged in through set_audio with no "
+		               "logout; leave_session logs out and uses Settings), "
 		               "create_account / login / create_character / delete_character (need identity_file: an "
 		               "hb_driver identity JSON under working/, made with `hb_flow.py identity-new`; the password "
 		               "never appears in a reply), select / enter (name), switch, logout, player_tile, step "
-		               "(direction n..nw), click_tile (x, y), time_entry (Start -> first confirmed move, from "
-		               "character select), wait_screen (screen). Flow names take underscores or hyphens "
+		               "(direction n..nw; a real click - only the tile north of you, under the click-on-self box, falls "
+		               "back to walking, say via walk_to; walk_fallback:true forces the fallback for any failure, "
+		               "false never), click_tile (x, y), time_entry (Start -> first confirmed move, from "
+		               "character select), wait_screen (screen). To walk to a tile use the hb_walk_to TOOL "
+		               "(there is no walk_to flow). Flow names take underscores or hyphens "
 		               "(click_tile / click-tile). Arguments are TOP-LEVEL and checked per flow: a key the flow "
 		               "does not take (an 'args' wrapper, 'object_id') is an error naming the keys it does. "
 		               "click_tile / step follow the walk until it ends and report arrived, ended (arrived / "
@@ -1380,6 +1509,9 @@ TOOLS = [
 				"appearance": {"type": "object", "description": "create_character: {gender|skin|hair_style|"
 				                                                "hair_color|underwear: value}"},
 				"direction": {"type": "string", "description": "step: n ne e se s sw w nw"},
+				"walk_fallback": {"type": "boolean", "description": "step: absent = walk instead of click only "
+				                  "for the tile north of you; true = for any no-clickable-point failure; "
+				                  "false = never"},
 				"x": {"type": "integer", "description": "click_tile: world tile x"},
 				"y": {"type": "integer", "description": "click_tile: world tile y"},
 				"screen": {"type": "string", "description": "wait_screen: screen id, e.g. login_screen"},
@@ -1463,6 +1595,19 @@ TOOL_NAMES = {tool["name"] for tool in TOOLS}
 
 def text_content(text):
 	return [{"type": "text", "text": text}]
+
+
+# The client's refusal for a list row laid out but outside its window's viewport (`visible: false` in widgets).
+SCROLLED_OUT_NEEDLE = "scrolled out of view"
+SCROLL_HINT = ("scroll the list (hb_wheel over its window) until hb_widgets no longer flags the widget HIDDEN, "
+               "then retry")
+
+
+def with_scroll_hint(message):
+	"""The client's scrolled-out refusal with what to do about it; any other message unchanged."""
+	if SCROLLED_OUT_NEEDLE in message and SCROLL_HINT not in message:
+		return "{} - {}".format(message, SCROLL_HINT)
+	return message
 
 
 def tool_error(text):
@@ -1681,6 +1826,7 @@ def format_widgets(result):
 			row += '  "{}"'.format(widget["label"])
 		if widget.get("value") is not None:
 			row += "  = {}".format(widget["value"])
+		row += format_widget_extras(widget)
 		# A widget that is present but dead is a finding in its own right, so it is never dropped
 		# from the list - it is flagged, and hb_click_widget refuses it rather than clicking nothing.
 		if not widget.get("enabled", True):
@@ -1688,8 +1834,41 @@ def format_widgets(result):
 		# Another surface takes a click at its centre (HB-0122); hb_click_widget refuses it too.
 		if widget.get("covered_by"):
 			row += "  [COVERED by {}]".format(widget["covered_by"])
+		# Laid out but scrolled out of its window's viewport: a click would not reach it (the client refuses).
+		if widget.get("visible") is False:
+			row += "  [HIDDEN - scrolled out of view; scroll the list to reveal it]"
 		lines.append(row)
 	return "\n".join(lines)
+
+
+def format_rect(box):
+	"""A {x, y, w, h} rect as 'x,y wxh'."""
+	if not isinstance(box, dict):
+		return "?"
+	return "{},{} {}x{}".format(box.get("x"), box.get("y"), box.get("w"), box.get("h"))
+
+
+def format_widget_extras(widget):
+	"""The optional fields of a widget row on one tail: an inventory / character-sheet slot (slot, item_id,
+	quantity), a slider's track and thumb, a dropdown's options and selection."""
+	extra = ""
+	if widget.get("slot") is not None:
+		if widget.get("item_id") is None:
+			extra += "  slot {} empty".format(widget["slot"])
+		else:
+			extra += "  slot {} item #{} x{}".format(widget["slot"], widget["item_id"], widget.get("quantity", 1))
+	if widget.get("track") is not None:
+		extra += "  track ({}) thumb ({})".format(format_rect(widget["track"]), format_rect(widget.get("thumb")))
+	if widget.get("options"):
+		extra += "  options [{}]".format(" | ".join(str(option) for option in widget["options"]))
+		if widget.get("selected") is not None:
+			extra += " selected {}".format(widget["selected"])
+		if widget.get("option_rects"):
+			extra += " (open: {} option rows from #{}, in option_rects)".format(
+				len(widget["option_rects"]), widget.get("option_first", 0))
+	elif widget.get("selected") is not None:
+		extra += "  selected {}".format(widget["selected"])
+	return extra
 
 
 def compact_probe(result):
@@ -1708,6 +1887,129 @@ def compact_probe(result):
 	compact = dict(result)
 	compact["detail"] = trimmed
 	return compact, left_out
+
+
+def format_entity(entity):
+	"""One entity row on one line: id, kind, raw name, tile, distance, hp, and how a click reaches it."""
+	name = str(entity.get("name") or "?")
+	if entity.get("kind") == "item":
+		name = "{} x{}".format(name, entity.get("quantity", 1))
+	tile = entity.get("tile") or ["?", "?"]
+	row = "#{} {} {} ({},{}) d{}".format(entity.get("object_id"), entity.get("kind"), name, tile[0], tile[1],
+	                                    entity.get("distance"))
+	if entity.get("hp") is not None:
+		row += " hp {}/{}".format(entity.get("hp"), entity.get("max_hp", "?"))
+	if entity.get("dead"):
+		row += " DEAD"
+	flags = [flag for flag in ("attackable", "interactable") if entity.get(flag)]
+	if flags:
+		row += " [{}]".format(",".join(flags))
+	window = (entity.get("point") or {}).get("window")
+	if entity.get("clickable"):
+		row += " -> {} at window ({},{})".format(entity.get("click_action", "click"), window[0], window[1]) \
+			if window else " -> {}".format(entity.get("click_action", "click"))
+	elif entity.get("kind") == "item":
+		row += " item_id {} (pick up: stand on the tile, click yourself)".format(entity.get("item_id"))
+	else:
+		row += " NOT CLICKABLE: {}".format(entity.get("blocked_by", "?"))
+	return row
+
+
+def format_entities(result):
+	entities = result.get("entities") or []
+	tile = result.get("player_tile") or ["?", "?"]
+	lines = ["player ({},{}) - {} of {} entities, nearest first{}".format(
+		tile[0], tile[1], result.get("count", len(entities)), result.get("total", len(entities)),
+		" (TRUNCATED: raise max)" if result.get("truncated") else "")]
+	lines.extend("  " + format_entity(entity) for entity in entities)
+	if not entities:
+		lines.append("  (none match)")
+	return "\n".join(lines)
+
+
+def format_tile_to_screen(result):
+	tile = result.get("tile") or ["?", "?"]
+	if not result.get("in_bounds", True):
+		return "tile ({},{}) is OUTSIDE the map".format(tile[0], tile[1])
+	window = result.get("window") or ["?", "?"]
+	logical = result.get("logical") or ["?", "?"]
+	text = "tile ({},{}) -> window ({},{}) logical ({},{})".format(tile[0], tile[1], window[0], window[1],
+	                                                             logical[0], logical[1])
+	if not result.get("on_screen"):
+		return text + " - OFF SCREEN (player at {})".format(tuple(result.get("player_tile") or ()))
+	resolved = result.get("resolves_to") or ["?", "?"]
+	front = result.get("front") or {}
+	text += ", on screen, a click there resolves to ({},{}){}".format(
+		resolved[0], resolved[1], "" if result.get("round_trip") else " - NOT this tile")
+	text += ", front {}{}".format(front.get("kind", "?"), " " + str(front["owner"]) if front.get("owner") else "")
+	if result.get("on_self"):
+		text += ", ON THE PLAYER'S OWN SPRITE (a click picks up, never moves)"
+	if result.get("entity_id") is not None:
+		text += ", entity #{}".format(result["entity_id"])
+	return text
+
+
+def format_walk_to(reply, ended=None, waited_ms=None):
+	"""A walk_to reply, plus how the wait ended when it waited ({event, timed_out})."""
+	goal = reply.get("goal") or ["?", "?"]
+	origin = reply.get("from") or ["?", "?"]
+	text = "walk_to ({},{}) from ({},{}) on {}: {}".format(goal[0], goal[1], origin[0], origin[1], reply.get("map", "?"),
+	                                                      reply.get("status", "?"))
+	if reply.get("status") == "walking":
+		text += ", path_len {}{}".format(reply.get("path_len"), "" if reply.get("reachable", True)
+		                                 else ", NOT reachable (walks as near as it can)")
+	if ended is None:
+		return text
+	event = ended.get("event")
+	if event is not None:
+		data = event.get("data") or {}
+		where = "({},{})".format(data.get("tile_x"), data.get("tile_y"))
+		if event.get("type") == "walk_arrived":
+			text += " -> ARRIVED at {} after {} ms".format(where, waited_ms)
+		else:
+			text += " -> STOPPED at {} (reason {}) after {} ms".format(where, data.get("reason", "?"), waited_ms)
+	else:
+		text += " -> TIMED OUT after {} ms with no walk_arrived / walk_stopped for this goal".format(waited_ms)
+	return text
+
+
+def format_audio(audio):
+	"""get_state.audio / a set_audio reply on one line."""
+	if not isinstance(audio, dict):
+		return "(none reported)"
+	text = "master {}, volumes master {} music {} effects {}".format(
+		"MUTED" if audio.get("master_muted") else "playing", audio.get("master"), audio.get("music"), audio.get("effects"))
+	if "persisted" in audio:
+		text += " (saved to client.json)" if audio["persisted"] else " (not saved)"
+	return text
+
+
+def format_memory(memory):
+	"""get_state.memory on one line, sizes in MB."""
+	if not isinstance(memory, dict):
+		return "(none reported)"
+
+	def mb(key, per=1024.0):
+		value = memory.get(key)
+		return "?" if not isinstance(value, (int, float)) else "{:.1f}".format(value / per)
+
+	text = "working set {} MB (peak {}), commit {} MB; clip cache {} / {} MB budget ({} entries); tile sheets {} MB; minimap {} MB".format(
+		mb("working_set_kb"), mb("peak_working_set_kb"), mb("commit_kb"),
+		mb("clip_cache_bytes", per=1048576.0), mb("clip_cache_budget_bytes", per=1048576.0),
+		memory.get("clip_cache_entries", "?"), mb("tile_sheet_cache_bytes", per=1048576.0),
+		mb("minimap_cache_bytes", per=1048576.0))
+	return text
+
+
+def format_state(result):
+	"""get_state as JSON, with audio and memory (the client's big blocks) folded into one line each."""
+	rest = {key: value for key, value in result.items() if key not in ("audio", "memory")}
+	text = json.dumps(rest, indent=2)
+	if "audio" in result:
+		text += "\naudio: " + format_audio(result["audio"])
+	if "memory" in result:
+		text += "\nmemory: " + format_memory(result["memory"])
+	return text
 
 
 def format_consumed(result):
@@ -1962,15 +2264,33 @@ BATCH_ALLOWED = {
 	# One whole flow (a tile step, a mute, a login) as a batch step: "step, journal, screenshot" is one
 	# call. The flow borrows this server's own connection, so it interleaves with its neighbours safely.
 	"hb_flow",
+	# The world tools: look up what is around (entities, a tile's pixel), act on it (click an entity, walk to a
+	# tile, set the sky), so "list, click, wait" is one call.
+	"hb_entities", "hb_click_entity", "hb_tile_to_screen", "hb_walk_to", "hb_set_time_of_day", "hb_set_audio",
 }
 
 JOURNAL_DRAIN_KEYS = ("client", "channels", "types", "exclude_types", "max", "from_ms", "to_ms", "after_seq",
-                      "before_seq")
+                      "before_seq", "object_id", "message_contains")
 # Where a caller tends to put a journal argument that belongs under another name.
 JOURNAL_DRAIN_HINTS = {
 	"from": "from_ms", "to": "to_ms", "since": "after_seq", "after": "after_seq", "before": "before_seq",
-	"limit": "max", "count": "max", "type": "types", "channel": "channels",
+	"limit": "max", "count": "max", "type": "types", "channel": "channels", "entity_id": "object_id",
+	"contains": "message_contains", "text": "message_contains",
 }
+# The world tools take a closed set of keys too; an unknown one is refused, never dropped.
+WORLD_TOOL_KEYS = {
+	"hb_entities": ("client", "kinds", "radius", "max", "on_screen", "raw"),
+	"hb_click_entity": ("client", "object_id", "right", "shift", "ctrl"),
+	"hb_tile_to_screen": ("client", "x", "y", "raw"),
+	"hb_walk_to": ("client", "x", "y", "wait", "timeout_ms"),
+	"hb_set_time_of_day": ("client", "t01"),
+	"hb_set_audio": ("client", "master_muted", "master", "music", "effects", "persist"),
+}
+AUDIO_VOLUME_KEYS = ("master", "music", "effects")
+ENTITY_KINDS = ("player", "npc", "creature", "item")
+# hb_entities replies at most this many rows unless `max` says otherwise (a busy map lists hundreds).
+ENTITIES_DEFAULT_MAX = 25
+WALK_WAIT_DEFAULT_MS = 15000
 
 
 def unknown_keys_problem(tool, arguments, allowed, hints=None):
@@ -1995,6 +2315,8 @@ def step_argument_problem(tool, arguments):
 		return "arguments must be an object"
 	if tool == "hb_journal_drain":
 		return unknown_keys_problem(tool, arguments, JOURNAL_DRAIN_KEYS, JOURNAL_DRAIN_HINTS)
+	if tool in WORLD_TOOL_KEYS:
+		return unknown_keys_problem(tool, arguments, WORLD_TOOL_KEYS[tool]) or world_tool_problem(tool, arguments)
 	if tool == "hb_wait_for":
 		try:
 			trail_limit(arguments)
@@ -2011,6 +2333,58 @@ def step_argument_problem(tool, arguments):
 		except Exception as error:
 			return str(error)
 	return None
+
+
+def world_tool_problem(tool, arguments):
+	"""Argument values a world tool cannot run without, checked before a batch starts. None when fine."""
+	if tool in ("hb_walk_to", "hb_tile_to_screen"):
+		for key in ("x", "y"):
+			if parse_int(arguments.get(key)) is None:
+				return "{} needs integer tile coordinates x and y (got {}={!r})".format(tool, key, arguments.get(key))
+	if tool == "hb_click_entity" and parse_int(arguments.get("object_id")) is None:
+		return "hb_click_entity needs an integer object_id (from hb_entities)"
+	if tool == "hb_entities":
+		kinds = arguments.get("kinds")
+		if kinds is not None and (not isinstance(kinds, list) or any(kind not in ENTITY_KINDS for kind in kinds)):
+			return "hb_entities 'kinds' must be a list of {}".format(", ".join(ENTITY_KINDS))
+	if tool == "hb_set_audio":
+		for key in AUDIO_VOLUME_KEYS:
+			if key in arguments and (parse_int(arguments[key]) is None or not 0 <= parse_int(arguments[key]) <= 100):
+				return "hb_set_audio {} must be a whole number 0..100 (got {!r})".format(key, arguments[key])
+		for key in ("master_muted", "persist"):
+			if key in arguments and not isinstance(arguments[key], bool):
+				return "hb_set_audio {} must be true or false (got {!r})".format(key, arguments[key])
+	if tool == "hb_set_time_of_day":
+		try:
+			parse_time_of_day(arguments.get("t01"))
+		except ValueError as error:
+			return str(error)
+	return None
+
+
+def parse_int(value):
+	"""An int from an int / integral float / numeric string, else None (bool is not a number here)."""
+	if isinstance(value, bool) or value is None:
+		return None
+	try:
+		return int(value)
+	except (TypeError, ValueError):
+		return None
+
+
+def parse_time_of_day(value):
+	"""hb_set_time_of_day's t01 as a float in [0, 1] or the string 'off'; ValueError names what is accepted."""
+	if isinstance(value, str) and value.strip().lower() == "off":
+		return "off"
+	if isinstance(value, bool) or value is None:
+		raise ValueError("hb_set_time_of_day needs t01: a number 0..1, or 'off'")
+	try:
+		number = float(value)
+	except (TypeError, ValueError):
+		raise ValueError("hb_set_time_of_day t01 must be a number 0..1 or 'off' (got {!r})".format(value))
+	if not (0.0 <= number <= 1.0):
+		raise ValueError("hb_set_time_of_day t01 must be within 0..1 (got {:g})".format(number))
+	return number
 
 
 def load_mcp_flows():
@@ -2604,6 +2978,134 @@ def run_clients(arguments):
 	                  "default.".format(action))
 
 
+def run_world_tool(name, arguments, target):
+	"""hb_entities, hb_click_entity, hb_tile_to_screen, hb_walk_to, hb_set_time_of_day."""
+	problem = (unknown_keys_problem(name, arguments, WORLD_TOOL_KEYS[name]) or world_tool_problem(name, arguments))
+	if problem:
+		return tool_error(problem)
+
+	if name == "hb_entities":
+		result, error = require_bridge(target, "entities", entities_args(arguments))
+		if error:
+			return tool_error(error)
+		text = json.dumps(result) if arguments.get("raw") else format_entities(result)
+		return {"content": text_content(headed(target, text))}
+
+	if name == "hb_tile_to_screen":
+		result, error = require_bridge(target, "tile_to_screen", {"x": parse_int(arguments["x"]), "y": parse_int(arguments["y"])})
+		if error:
+			return tool_error(error)
+		text = json.dumps(result) if arguments.get("raw") else format_tile_to_screen(result)
+		return {"content": text_content(headed(target, text))}
+
+	if name == "hb_set_time_of_day":
+		wanted = parse_time_of_day(arguments.get("t01"))
+		result, error = require_bridge(target, "set_time_of_day", {"t01": wanted})
+		if error:
+			return tool_error(error)
+		override = result.get("sky_time_override")
+		text = "sky time override {} (sky_time01 now {}, map light {})".format(
+			"OFF - the server's clock" if override is None else "{:g}".format(override),
+			result.get("sky_time01"), result.get("map_light"))
+		return {"content": text_content(label(target) + text)}
+
+	if name == "hb_set_audio":
+		args = {key: arguments[key] for key in ("master_muted", "persist") if key in arguments}
+		args.update({key: parse_int(arguments[key]) for key in AUDIO_VOLUME_KEYS if key in arguments})
+		result, error = require_bridge(target, "set_audio", args)
+		if error:
+			return tool_error(error)
+		return {"content": text_content(label(target) + ("audio now: " if args else "audio: ") + format_audio(result))}
+
+	if name == "hb_walk_to":
+		return run_walk_to(arguments, target)
+
+	return run_click_entity(arguments, target)
+
+
+def entities_args(arguments):
+	"""hb_entities' arguments on the wire, with the harness's default row cap."""
+	args = {"max": ENTITIES_DEFAULT_MAX}
+	if arguments.get("kinds"):
+		args["kinds"] = [str(kind) for kind in arguments["kinds"]]
+	for key in ("radius", "max"):
+		if arguments.get(key) is not None:
+			args[key] = int(arguments[key])
+	if arguments.get("on_screen"):
+		args["on_screen"] = True
+	return args
+
+
+def run_click_entity(arguments, target):
+	"""Resolve an entity's click point through `entities`, refuse a blocked one, click its window pixel."""
+	object_id = parse_int(arguments.get("object_id"))
+	result, error = require_bridge(target, "entities", {})
+	if error:
+		return tool_error(error)
+	entity = next((row for row in result.get("entities") or [] if row.get("object_id") == object_id), None)
+	if entity is None:
+		return tool_error("{}no entity with object_id {} is known to the client right now ({} listed) - "
+		                  "hb_entities shows what is around".format(label(target), object_id, result.get("total", 0)))
+	described = "#{} ({} {})".format(object_id, entity.get("kind"), entity.get("name"))
+	if not entity.get("clickable"):
+		if entity.get("kind") == "item":
+			return tool_error("{}entity {} is a ground item: pick it up by standing on its tile {} "
+			                  "(hb_walk_to) and clicking the player's own sprite".format(
+				                  label(target), described, tuple(entity.get("tile") or ())))
+		return tool_error("{}entity {} is not clickable: blocked_by {} (distance {}, on_screen {})".format(
+			label(target), described, entity.get("blocked_by", "?"), entity.get("distance"), entity.get("on_screen")))
+	window = (entity.get("point") or {}).get("window")
+	if not window:
+		return tool_error("{}entity {} reported no window point".format(label(target), described))
+	args = {"x": int(window[0]), "y": int(window[1]), "space": "window",
+	        "right": bool(arguments.get("right", False)), "shift": bool(arguments.get("shift", False)),
+	        "ctrl": bool(arguments.get("ctrl", False))}
+	clicked, error = require_bridge(target, "click", args)
+	if error:
+		return tool_error(error)
+	button = "right" if args["right"] else "left"
+	return {"content": text_content("{}{}-clicked entity {} at window ({},{}) - expected {}{}".format(
+		label(target), button, described, args["x"], args["y"], entity.get("click_action", "click"),
+		format_consumed(clicked)))}
+
+
+def run_walk_to(arguments, target):
+	"""walk_to, optionally waiting for this goal's walk_arrived / walk_stopped (registered BEFORE the order)."""
+	x, y = parse_int(arguments["x"]), parse_int(arguments["y"])
+	wait = bool(arguments.get("wait"))
+	timeout_ms = parse_int(arguments.get("timeout_ms")) or WALK_WAIT_DEFAULT_MS
+	if timeout_ms <= 0 or timeout_ms > WAIT_FOR_MAX_MS:
+		return tool_error("hb_walk_to timeout_ms must be 1..{}".format(WAIT_FOR_MAX_MS))
+	pending = None
+	if wait:
+		# Matched on this goal, so the previous walk's own end (walk_stopped / new_order, fired by this very
+		# order) is not mistaken for this one's. Registered first: a wait sees only events after it.
+		goal = {"goal_x": x, "goal_y": y}
+		conditions = [{"channel": "state.player", "type": "walk_arrived", "match": dict(goal)},
+		              {"channel": "state.player", "type": "walk_stopped", "match": dict(goal)}]
+		try:
+			pending = target.bridge.submit("wait_for", {"conditions": conditions, "timeout_ms": timeout_ms})
+		except RuntimeError as error:
+			return tool_error("Client '{}' not reachable at {} ({})".format(target.handle, target.address(), error))
+	started = time.monotonic()
+	reply, error = require_bridge(target, "walk_to", {"x": x, "y": y})
+	if error:
+		return tool_error(error)
+	if not wait:
+		return {"content": text_content(label(target) + format_walk_to(reply))}
+	try:
+		settled = pending.wait(timeout_ms / 1000.0 + WAIT_FOR_SLACK_SECONDS)
+	except RuntimeError as error:
+		return tool_error("walk_to ({},{}) started but the wait failed: {}".format(x, y, error))
+	result = settled.get("result") or {}
+	matched = result.get("matched") or {}
+	ended = {"event": matched.get("event")} if result.get("satisfied") else {}
+	waited_ms = int((time.monotonic() - started) * 1000)
+	text = format_walk_to(reply, ended, waited_ms)
+	# a stop or a timeout is a RESULT, not an error: the text says which
+	return {"content": text_content(label(target) + text)}
+
+
 def run_flow_tool(arguments, target):
 	"""hb_flow: one hb_driver flow over THIS server's connection to the client (a client accepts one).
 
@@ -2753,6 +3255,9 @@ def dispatch_tool(name, arguments, target=None):
 	if name == "hb_flow":
 		return run_flow_tool(arguments, target)
 
+	if name in WORLD_TOOL_KEYS:
+		return run_world_tool(name, arguments, target)
+
 	if name == "hb_reload_pivots":
 		args = {}
 		for key in ("archive", "entry", "dir"):
@@ -2781,9 +3286,11 @@ def dispatch_tool(name, arguments, target=None):
 		if problem:
 			return tool_error(problem)
 		args = {}
-		for key in ("max", "from_ms", "to_ms", "after_seq", "before_seq"):
+		for key in ("max", "from_ms", "to_ms", "after_seq", "before_seq", "object_id"):
 			if arguments.get(key) is not None:
 				args[key] = int(arguments[key])
+		if arguments.get("message_contains"):
+			args["message_contains"] = str(arguments["message_contains"])
 		if arguments.get("channels"):
 			args["channels"] = [str(item) for item in arguments["channels"]]
 		for key in ("types", "exclude_types"):
@@ -2826,7 +3333,7 @@ def dispatch_tool(name, arguments, target=None):
 		}
 		result, error = require_bridge(target, "widget_click", args)
 		if error:
-			return tool_error(error)
+			return tool_error(with_scroll_hint(error))
 		button = "right" if args["right"] else "left"
 		# Echo the resolved point: it is what a screenshot can be checked against, and it is the only
 		# evidence that the id landed where the caller believed it would.
@@ -2861,7 +3368,8 @@ def dispatch_tool(name, arguments, target=None):
 		result, error = require_bridge(target, "get_state")
 		if error:
 			return tool_error(error)
-		return {"content": text_content(headed(target, json.dumps(result, indent=2)))}
+		text = json.dumps(result, indent=2) if arguments.get("raw") else format_state(result)
+		return {"content": text_content(headed(target, text))}
 
 	if name == "hb_probe":
 		args = with_space(arguments, {"x": int(arguments.get("x", 0)), "y": int(arguments.get("y", 0))})

@@ -682,6 +682,12 @@ namespace hb::client
 		return rect{content_area.x, content_area.y, content_area.width, page_header_height(active_page())};
 	}
 
+	rect dialog::agent_scroll_viewport(screen_context& ctx)
+	{
+		ensure_pages();
+		return layout_active_page(ctx).scroll_viewport;
+	}
+
 	// (see .claude/design/decisions/dialog-base-and-routing.md)
 	std::vector<agent_widget> dialog::agent_widgets(screen_context& ctx)
 	{
@@ -732,6 +738,18 @@ namespace hb::client
 		for (agent_widget& widget : out)
 		{
 			widget.bounds = local_to_screen(scale, widget.bounds);
+			if (widget.track.has_value())
+			{
+				widget.track = local_to_screen(scale, *widget.track);
+			}
+			if (widget.thumb.has_value())
+			{
+				widget.thumb = local_to_screen(scale, *widget.thumb);
+			}
+			for (rect& option : widget.option_rects)
+			{
+				option = local_to_screen(scale, option);
+			}
 		}
 		set_widget_owner(out, 0, agent_owner());
 		return out;

@@ -15,6 +15,10 @@
 #include "shared/game/item.h"
 #include "shared/util/units.h"
 
+#ifdef DEF_CLAUDE_TESTING
+#include "shop_dialog.h" // item_display_name: the name a slot row reports
+#endif
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -916,5 +920,29 @@ namespace hb::client
 		m_pulse_phase += step_seconds * pulse_speed;
 		m_points_pulse = 0.5 + 0.5 * std::sin(m_pulse_phase);
 	}
+
+#ifdef DEF_CLAUDE_TESTING
+	// (see .claude/design/decisions/agent-test-harness.md)
+	void character_sheet_dialog::agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx)
+	{
+		// the 11 equip slots in layout order (the slot index); an empty one is reported too, disabled, because it is a
+		// drop target and not a source. `value` names the slot (Head, Body, ...), `label` the worn item
+		for (std::size_t i = 0; i < m_slot_rects.size(); ++i)
+		{
+			const slot_rect& cell = m_slot_rects[i];
+			const panel_item* worn = equipped_in(cell.equip_position);
+			add_widget_value(out, "slot" + std::to_string(i), widget_kind::slot,
+			                 worn != nullptr ? item_display_name(ctx, *worn) : std::string{}, cell.area,
+			                 std::string(lang::get(slot_lang_id(cell.equip_position))), worn != nullptr);
+			agent_widget& widget = out.back();
+			widget.slot = static_cast<int>(i);
+			if (worn != nullptr)
+			{
+				widget.item_id = worn->item_id;
+				widget.quantity = worn->quantity;
+			}
+		}
+	}
+#endif
 
 } // namespace hb::client

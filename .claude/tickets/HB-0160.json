@@ -1,7 +1,7 @@
 {
   "id": "HB-0160",
   "summary": "Document hb_wait_for: multiple conditions mean ANY, not ALL",
-  "status": "in_progress",
+  "status": "done",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
@@ -11,11 +11,11 @@
   ],
   "author": "test",
   "created": "2026-09-30T05:23:50Z",
-  "updated": "2026-10-05T18:15:51Z",
+  "updated": "2026-10-05T18:24:27Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "Measured in the timing run: `hb_wait_for` with several conditions fires when **any one** matches (OR). `agent_bridge_playbook.md` does not say which. Document it, and say whether an ALL mode is wanted.\n\nSource: all-maps login timing run, 2026-09-30 (test agent), results in `working/.claude-working/test/all_maps_timing.md` + `.csv` (79 maps, 3 passes, client 1ea9f584, servers 964df90).\n"
+  "body": "Measured in the timing run: `hb_wait_for` with several conditions fires when **any one** matches (OR). `agent_bridge_playbook.md` does not say which. Document it, and say whether an ALL mode is wanted.\n\nSource: all-maps login timing run, 2026-09-30 (test agent), results in `working/.claude-working/test/all_maps_timing.md` + `.csv` (79 maps, 3 passes, client 1ea9f584, servers 964df90).\n\nDone (2026-10-05): playbook sect. 3b says hb_wait_for conditions mean ANY (no ALL mode, by decision; chain state conditions with hb_batch); trail documented.\n"
 }

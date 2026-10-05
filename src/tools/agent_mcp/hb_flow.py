@@ -231,12 +231,18 @@ def run_player_tile(args):
 
 def run_step(args):
 	with _session(args) as sess:
-		return world.step(sess, args.dir, arrive=not args.no_arrive)
+		fallback = False if args.no_walk_fallback else (True if args.walk_fallback else None)
+		return world.step(sess, args.dir, arrive=not args.no_arrive, walk_fallback=fallback)
 
 
 def run_click_tile(args):
 	with _session(args) as sess:
 		return world.click_tile(sess, (args.x, args.y), arrive=not args.no_arrive)
+
+
+def run_walk_to(args):
+	with _session(args) as sess:
+		return world.walk_to(sess, (args.x, args.y), arrive=not args.no_arrive)
 
 
 def run_time_entry(args):
@@ -314,11 +320,11 @@ def build_parser():
 	sub.add_argument("--after-seq", type=int, default=0)
 	sub.add_argument("--channels", nargs="*")
 	add("main-menu", run_main_menu, "walk back to the main menu from anywhere")
-	for name, handler, text in (("mute", run_mute, "Settings > Master muted (front-end Settings screen)"),
-	                            ("unmute", run_unmute, "Settings > Master playing")):
+	for name, handler, text in (("mute", run_mute, "master muted: the Settings tick on the main menu, set_audio when logged in"),
+	                            ("unmute", run_unmute, "master playing (same routes as mute)")):
 		sub = add(name, handler, text)
 		sub.add_argument("--client-json", default=os.path.join(common.client_dir, common.client_json_name))
-		sub.add_argument("--leave-session", action="store_true", help="log out first if in the world")
+		sub.add_argument("--leave-session", action="store_true", help="use the Settings screen even when logged in: log out first (default: set_audio, no logout)")
 
 	for name, handler, text in (("create-account", run_create_account, "New Account page"),
 	                            ("login", run_login, "log in (main menu or login screen)")):
@@ -357,7 +363,16 @@ def build_parser():
 	sub = add("step", run_step, "one tile: n ne e se s sw w nw")
 	sub.add_argument("--dir", required=True, choices=sorted(world.directions))
 	sub.add_argument("--no-arrive", action="store_true")
+	sub.add_argument("--no-walk-fallback", action="store_true",
+	                 help="never walk (walk_to) instead of clicking: fail even for the tile north of you")
+	sub.add_argument("--walk-fallback", action="store_true",
+	                 help="walk (walk_to) whenever no click can reach the tile; by default only the click-on-self "
+	                      "box (the tile north of you) does")
 	sub = add("click-tile", run_click_tile, "click-to-move to a visible tile")
+	sub.add_argument("--x", type=int, required=True)
+	sub.add_argument("--y", type=int, required=True)
+	sub.add_argument("--no-arrive", action="store_true")
+	sub = add("walk-to", run_walk_to, "walk to a map tile by the client's own pathing (no pixel; any tile)")
 	sub.add_argument("--x", type=int, required=True)
 	sub.add_argument("--y", type=int, required=True)
 	sub.add_argument("--no-arrive", action="store_true")

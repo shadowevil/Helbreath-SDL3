@@ -19,8 +19,10 @@ from . import identity
 from . import world
 
 flow_names = ("main_menu", "mute", "unmute", "create_account", "login", "create_character", "select", "enter",
-              "switch", "logout", "delete_character", "player_tile", "step", "click_tile", "time_entry",
-              "wait_screen")
+              "switch", "logout", "delete_character", "player_tile", "step", "click_tile",
+              "time_entry", "wait_screen")
+# Flows that are tools here (not flows), named so a caller who tries one is told where it went.
+moved_to_tools = {"walk_to": "hb_walk_to {x, y, wait?} (the tool replaces the walk_to flow)"}
 
 # Keys every flow accepts: the flow itself, the client selector the MCP layer resolves, the per-step timeout.
 common_keys = ("flow", "client", "timeout_s")
@@ -38,7 +40,7 @@ flow_keys = {
 	"logout": (),
 	"delete_character": ("identity_file", "name"),
 	"player_tile": ("recalibrate",),
-	"step": ("direction", "recalibrate"),
+	"step": ("direction", "walk_fallback", "recalibrate"),
 	"click_tile": ("x", "y", "recalibrate"),
 	"time_entry": ("name", "capture_logs"),
 	"wait_screen": ("screen",),
@@ -74,6 +76,8 @@ def check_arguments(arguments):
 	"""Validate an hb_flow call's arguments without running anything. Returns the canonical flow name,
 	raises common.flow_error with a message naming the valid keys. Cheap: no bridge traffic."""
 	flow = normalize_flow(arguments.get("flow"))
+	if flow in moved_to_tools:
+		raise common.flow_error("'{}' is not a flow: use {}".format(flow, moved_to_tools[flow]))
 	if flow not in flow_names:
 		raise common.flow_error("unknown flow '{}'. Flows: {}".format(arguments.get("flow"), ", ".join(flow_names)))
 	allowed = set(common_keys) | set(flow_keys[flow])
@@ -160,12 +164,18 @@ def run_flow(flow, arguments, sess):
 	if flow == "player_tile":
 		return {"player_tile": world.player_tile(sess), "view": world.calibrate(sess).as_dict()}
 	if flow == "step":
-		return world.step(sess, str(arguments.get("direction") or ""))
+		return world.step(sess, str(arguments.get("direction") or ""), walk_fallback=_fallback(arguments))
 	if flow == "click_tile":
 		return world.click_tile(sess, (_int(arguments, "x"), _int(arguments, "y")))
 	if flow == "time_entry":
 		return world.time_entry(sess, _name(arguments, False), capture_logs=arguments.get("capture_logs", True))
 	return sess.wait_screen(str(arguments.get("screen") or ""), timeout_s)
+
+
+def _fallback(arguments):
+	"""step's walk_fallback: absent = automatic (only the click-on-self box), true = force, false = never."""
+	value = arguments.get("walk_fallback")
+	return None if value is None else bool(value)
 
 
 def _int(arguments, key):

@@ -53,6 +53,7 @@
 #include <map>
 #include <memory>
 #include <numbers>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -225,6 +226,9 @@ namespace hb::client
 		[[nodiscard]] agent_front agent_front_at(int logical_x, int logical_y) override;
 		// Agent-bridge pivot reload: the object art rects and walk-behind columns are re-measured on next sight.
 		void agent_pivots_reloaded() override;
+		// Agent-bridge world commands: entities, tile_to_screen, walk_to and set_time_of_day.
+		[[nodiscard]] bool agent_world(const agent_world_request& request, std::string& reply_json,
+		                               std::string& error) override;
 #endif
 
 	private:
@@ -2428,8 +2432,83 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 		// true once the entered world has drawn a frame: get_state's `spawned`
 		bool m_agent_world_frame_drawn = false;
+		// world_ready has been journalled: once per in-world screen, at the end of the first drawn world frame
+		bool m_agent_world_ready_recorded = false;
 		// the front answer for a window (minimap, big_map, modal or plain window)
 		[[nodiscard]] static agent_front agent_front_of_window(const dialog& window);
+
+		// One point in the bridge's two click spaces: UI-logical, and the OUTPUT pixel (a screenshot pixel, the
+		// bridge's space:"window") that output_to_logical maps onto it.
+		struct agent_click_point
+		{
+			int logical_x = 0;
+			int logical_y = 0;
+			int window_x = 0;
+			int window_y = 0;
+		};
+		// An entity's click point as a click really resolves it, or why there is none.
+		struct agent_entity_aim
+		{
+			bool found = false;
+			agent_click_point point;  // the verified point, else the nearest-to-centre candidate tried
+			std::string blocked_by;   // off_screen, no_art, self, entity:<id>, or the owner a front surface names
+		};
+		// How many aim candidates an entity is tried at, spread from the silhouette's middle outward.
+		static constexpr std::size_t agent_aim_tries = 16;
+
+		// A world-VIEW pixel (the zoomed world the entities draw in) in the click spaces: pick_at's mapping undone.
+		[[nodiscard]] agent_click_point agent_point_from_view(int view_x, int view_y) const;
+		[[nodiscard]] bool agent_view_on_screen(int view_x, int view_y) const;
+		// Tries the entity's solid pixels through the bridge's own path (output pixel -> logical -> pick_at).
+		[[nodiscard]] agent_entity_aim agent_aim_at(std::uint32_t object_id, const remote_entity& remote);
+		// The entity kind a remote reports as (entity_kind): player, npc or creature.
+		[[nodiscard]] std::string_view agent_entity_kind(const remote_entity& remote) const;
+		// What a left click on a picked entity does: attack, talk, else what the ground click falls through to.
+		[[nodiscard]] std::string_view agent_click_action(const cursor_pick& hit, int logical_x, int logical_y);
+		// pointer_on_self's sprite box (one tile wide, 52 px up), corner to corner in the click spaces.
+		void agent_self_box(agent_click_point& top_left, agent_click_point& bottom_right) const;
+		[[nodiscard]] std::string agent_self_box_json() const;
+
+		// The world commands, each answering a JSON object.
+		[[nodiscard]] std::string agent_entities(const agent_world_request& request);
+		[[nodiscard]] std::string agent_tile_to_screen(int tile_x, int tile_y);
+		[[nodiscard]] bool agent_walk_to(int tile_x, int tile_y, std::string& reply_json, std::string& error);
+		[[nodiscard]] std::string agent_set_time_of_day(std::optional<double> time01);
+
+		// WALK TRACKING (HB-0103): every move order journals walk_started, then exactly one walk_arrived or
+		// walk_stopped on state.player. A re-path to the same goal is the same walk.
+		struct agent_walk_track
+		{
+			bool active = false;
+			hb::shared::game::tile_coord goal{};
+			std::string map;            // the map the walk was ordered on
+			std::string_view stop_hint; // why the path was cleared, set where it is; empty = inferred
+		};
+		// What issue_move_to made of the last order, for walk_to's reply.
+		enum class agent_walk_outcome : std::uint8_t
+		{
+			none,    // an early return: dead, teleporting or casting
+			started, // a path was adopted
+			here,    // the goal is the player's own tile
+			refused, // only a teleport leads there (HB-0348)
+			no_path, // no step leads any nearer
+		};
+		// The source a walk_started names: an ordinary order (a click, an approach) or the bridge's walk_to.
+		static constexpr std::string_view agent_walk_source_order = "order";
+		static constexpr std::string_view agent_walk_source_bridge = "walk_to";
+		// Called where issue_move_to adopts a path: opens the walk, or continues it for the same goal.
+		void agent_walk_ordered();
+		// Remembers why the path was cleared, for the walk_stopped the watch then journals.
+		void agent_walk_hint(std::string_view reason);
+		// Journals the walk's end (`arrived` as walk_arrived, anything else as walk_stopped) and closes it.
+		void agent_walk_end(std::string_view reason);
+		// Per update: settles a walk whose path is spent and whose body has stopped.
+		void agent_walk_watch();
+		agent_walk_track m_agent_walk;
+		agent_walk_outcome m_agent_walk_outcome = agent_walk_outcome::none;
+		std::string_view m_agent_walk_source = agent_walk_source_order;
+		// set_time_of_day (HB-0319): the frozen sky t, or nullopt to follow the server's clock. Lighting only.
+		std::optional<double> m_agent_sky_time_override;
 #endif
 		// When the local player's last entity_status_effects arrived; every countdown is measured from it.
 		std::chrono::steady_clock::time_point m_player_statuses_received_at{};

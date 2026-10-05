@@ -147,6 +147,8 @@ namespace hb::client
 		void set_render_scale(float scale_x, float scale_y) override;
 		void set_shader_probe(bool enabled) override;
 		void agent_set_cursor(int logical_x, int logical_y) override;
+		void logical_to_output(int logical_x, int logical_y, int& output_x, int& output_y) const override;
+		void map_world_to_ui(int world_x, int world_y, int& ui_x, int& ui_y) const override;
 #endif
 
 		[[nodiscard]] std::string_view get_backend_name() const override;

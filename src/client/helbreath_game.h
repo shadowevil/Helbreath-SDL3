@@ -60,6 +60,11 @@ namespace hb::client
 		[[nodiscard]] bool agent_debug_kill() override;
 		[[nodiscard]] bool agent_preview_status(std::string_view internal_name) override;
 		[[nodiscard]] std::vector<agent_widget> agent_widgets() override;
+		void agent_frame_presented() override;
+		[[nodiscard]] bool agent_set_audio(const agent_audio_request& request, std::string& reply_json,
+		                                   std::string& error) override;
+		[[nodiscard]] bool agent_world(const agent_world_request& request, std::string& reply_json,
+		                               std::string& error) override;
 		input_modifiers agent_set_modifier_latch(std::optional<bool> shift, std::optional<bool> ctrl,
 		                                         std::optional<bool> alt) override;
 #endif

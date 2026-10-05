@@ -1,7 +1,7 @@
 {
   "id": "HB-0180",
   "summary": "Bridge readout of process memory and client cache sizes",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -13,7 +13,7 @@
   ],
   "author": "pm",
   "created": "2026-09-30T15:05:44Z",
-  "updated": "2026-10-05T00:04:52Z",
+  "updated": "2026-10-05T19:09:23Z",
   "links": {
     "commits": [],
     "files": [],
@@ -21,5 +21,5 @@
       "HB-0164"
     ]
   },
-  "body": "hb_get_state has no process memory or cache sizes, so memory bounds cannot be verified over the bridge.\n\nSeen 2026-09-30 (test agent, map-entry verification): the tester read the working set by spawning tasklist, which put 100-133 ms frame gaps every 10 s into the idle run and made it inconclusive. It then used GetProcessMemoryInfo from outside. The 32 MiB clip-cache bound (HB-0164) could not be exercised at all.\n\n**Done when:** hb_get_state (DEF_CLAUDE_TESTING only) reports working_set_kb, commit_kb, the clip-cache bytes and entry count, and the tile-sheet and minimap cache bytes; HB-0164's bound is then verified with it.\n"
+  "body": "hb_get_state has no process memory or cache sizes, so memory bounds cannot be verified over the bridge.\n\nSeen 2026-09-30 (test agent, map-entry verification): the tester read the working set by spawning tasklist, which put 100-133 ms frame gaps every 10 s into the idle run and made it inconclusive. It then used GetProcessMemoryInfo from outside. The 32 MiB clip-cache bound (HB-0164) could not be exercised at all.\n\n**Done when:** hb_get_state (DEF_CLAUDE_TESTING only) reports working_set_kb, commit_kb, the clip-cache bytes and entry count, and the tile-sheet and minimap cache bytes; HB-0164's bound is then verified with it.\n\nDone (2026-10-05, bridge batches 3-4, client): verified live in Debug; see dev-changelog Client bullets. Harness tools follow.\n"
 }

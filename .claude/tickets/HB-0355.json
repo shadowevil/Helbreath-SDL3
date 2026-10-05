@@ -1,0 +1,23 @@
+{
+  "id": "HB-0355",
+  "summary": "Teleport glow sits beside the Blacksmith door instead of in front of it",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "bug",
+    "client"
+  ],
+  "author": "user",
+  "created": "2026-10-05T19:01:59Z",
+  "updated": "2026-10-05T19:09:14Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0348"
+    ]
+  },
+  "body": "User report 2026-10-05 (screenshot: a Blacksmith building with the teleport glow on the grass to the right of and below the door): \"The teleport indication should be in front of the object in this picture. Might need some adjusting specifically for this building\".\n\nThe HB-0348 glow is drawn on the streamed teleport tiles, so either this building's teleport tiles sit off from its door art, or the glow needs a per-building visual offset. The user confirmed the elvined1 hatch tiles are correct, so do not assume a general offset. Investigate first: which map, which teleport tiles, and where the door sits in the building art.\n\n- Located (user, 2026-10-05): Elvine (map 35), player at (239,109) by the Blacksmith.\n\n### Investigation (2026-10-05)\nNo data or client fault. Elvine Blacksmith (gameobject 59, display 1030, anchor (233,107)) signed-door group is (239,107) (240,107) (241,106) (241,107), identical to the 1999 elvine.maptele.json; door threshold y=107.0, door centre x ~240.3; the group centroid sits ~+0.45 x / +0.25 y of the door front. The glow draws beneath objects (in_game_screen.cpp ~10860-10868), so the wall hides its northern half and only the right/below part shows. Placement code is exact (teleport_smoke.cpp:351, :316). Other buildings vary with no shared offset (wizard tower ~(+1,+1.4), cathedral ~(+1.7,+1.7); command hall and barracks gate aligned).\nOptions put to the user (no answer yet): a per-building-type visual offset in data/teleport_smoke.json keyed by display id, versus moving the tiles via a migration; drawing doorway glow over the building base; scope.\n\n- User, 2026-10-05: \"Can we layer the teleport effect into the depth sort of the world?\" - proposed: the glow, haze and mote blooms take part in the world's depth order the way characters do (the walk-behind occluder test from HB-0341), so a building only covers the parts of the glow that are really behind it. Likely makes the per-building offset unnecessary; re-check the Blacksmith after.\n"
+}

@@ -388,6 +388,11 @@ namespace hb::client
 
 		// The bridge's injected mouse (UI-logical): the drawn cursor sits there until the real mouse moves.
 		virtual void agent_set_cursor(int logical_x, int logical_y) = 0;
+
+		// The bridge's inverse projections: the OUTPUT pixel (a screenshot pixel) output_to_logical maps onto a
+		// UI-logical point, and map_ui_to_world undone (world-logical back to UI-logical).
+		virtual void logical_to_output(int logical_x, int logical_y, int& output_x, int& output_y) const = 0;
+		virtual void map_world_to_ui(int world_x, int world_y, int& ui_x, int& ui_y) const = 0;
 #endif
 
 		[[nodiscard]] virtual std::string_view get_backend_name() const = 0;

@@ -37,11 +37,18 @@ arrive_progress_s = 10.0
 arrive_max_s = 60.0
 arrive_settle_s = 2.0
 arrive_poll_s = 0.1
-# The client's walk-end journal events (HB-0347 item 4, client batch 2). Absent on an older client: the
-# journal's own player_moved events and the probe decide instead. Align these with the client's names.
+# A walk_started whose end event never arrives (a client fault): at the target this long, accept the journal.
+arrive_event_grace_s = 1.0
+# The client's walk events on state.player (client batch 2): every walk journals walk_started, then ends with
+# walk_arrived {tile_x, tile_y, goal_x, goal_y, arrived: true} or walk_stopped {..., arrived: false, reason}
+# (reason: new_order, refused, blocked, interrupted, map_changed, dead, in_range). They are judged FIRST; on a
+# client without them the journal's own player_moved events and the probe decide instead.
 walk_event_channel = "state.player"
-walk_end_event_types = ("walk_arrived", "walk_ended", "walk_stopped", "walk_end")
+walk_end_event_types = ("walk_arrived", "walk_stopped")
+walk_started_event_type = "walk_started"
 moved_event_type = "player_moved"
+# What a walk that makes no progress is reported as stopped for, when no walk_stopped event says why.
+no_progress_reason = "no_progress"
 entry_timeout_ms = 45000
 entry_move_timeout_ms = 15000
 # After the move answer, let the frame that drained it finish journaling before reading back.
@@ -162,7 +169,7 @@ def _clickable(detail, tile, allow_entities):
 	# The client now reports on_self_sprite (a pixel-perfect hit on the player's art) on every probe, and
 	# self_hides_pick is TRUE on any ground nothing else contests - so only on_self_sprite means "this
 	# click would be a pickup". An older client reported just self_hides_pick, and only when it applied.
-	# on_self_box is the generous click-on-self box (one tile wide, 52 px up) should the client expose it.
+	# on_self_box is the generous click-on-self box (one tile wide, 52 px up): a click there is a pickup.
 	if detail.get("on_self_sprite") or detail.get("on_self_box"):
 		return False
 	if "on_self_sprite" not in detail and detail.get("self_hides_pick"):
@@ -173,7 +180,7 @@ def _clickable(detail, tile, allow_entities):
 
 
 # The probe fields worth quoting in an error; the whole probe is dozens of blocks of diagnostics.
-probe_summary_keys = ("on_hud", "on_self_sprite", "self_hides_pick", "front", "covered_by", "walk_goal_tile",
+probe_summary_keys = ("on_hud", "on_self_sprite", "on_self_box", "self_hides_pick", "front", "covered_by", "walk_goal_tile",
                       "world_tile", "attackable", "interactable", "creature_id")
 
 
@@ -181,9 +188,37 @@ def probe_summary(detail):
 	return {key: detail[key] for key in probe_summary_keys if key in detail}
 
 
+class no_clickable_point(common.flow_error):
+	"""No point in the tile reaches the world with a click. `reason` is why: self_box (under the player's own
+	click-on-self box - the tile north of you), covered (a window or the HUD takes the click) or other (off
+	screen, blocked, under a sprite). Only self_box makes step() fall back to walk_to on its own."""
+
+	def __init__(self, message, reason="other"):
+		super().__init__(message)
+		self.reason = reason
+
+
+def tile_view(sess, tile):
+	"""A calibration around `tile` from the client's own tile_to_screen (exact: three calls instead of ~40
+	probes), or None - an older client without the command, or a tile off screen."""
+	try:
+		here = sess.call("tile_to_screen", {"x": int(tile[0]), "y": int(tile[1])})
+		if not here.get("on_screen") or not here.get("logical"):
+			return None
+		east = sess.call("tile_to_screen", {"x": int(tile[0]) + 1, "y": int(tile[1])})
+		south = sess.call("tile_to_screen", {"x": int(tile[0]), "y": int(tile[1]) + 1})
+	except bridge.bridge_error:
+		return None
+	pitch_x = abs(east["logical"][0] - here["logical"][0])
+	pitch_y = abs(south["logical"][1] - here["logical"][1])
+	if pitch_x <= 0 or pitch_y <= 0:
+		return None
+	return calibration(None, tuple(here["logical"]), tuple(tile), float(pitch_x), float(pitch_y))
+
+
 def aim_tile(sess, tile, view=None, allow_entities=False):
 	"""A logical point whose click walks to `tile`, proven by probe. Returns (x, y, probe detail)."""
-	view = view or calibrate(sess)
+	view = view or tile_view(sess, tile) or calibrate(sess)
 	x, y = view.estimate(tile)
 	detail = {}
 	for _ in range(aim_iterations):
@@ -196,53 +231,74 @@ def aim_tile(sess, tile, view=None, allow_entities=False):
 		x += int(round((tile[0] - got[0]) * view.pitch_x))
 		y += int(round((tile[1] - got[1]) * view.pitch_y))
 	covered = set()
+	self_box = False
+	on_tile = False
 	for fraction_x, fraction_y in aim_offsets:
 		candidate = (int(round(x + fraction_x * view.pitch_x)), int(round(y + fraction_y * view.pitch_y)))
 		detail = probe_detail(sess, *candidate)
 		if _clickable(detail, tile, allow_entities):
 			return candidate[0], candidate[1], detail
-		if tuple(detail.get("walk_goal_tile") or ()) == tuple(tile) and covered_by(detail):
-			covered.add(covered_by(detail))
+		if tuple(detail.get("walk_goal_tile") or ()) == tuple(tile):
+			on_tile = True
+			if covered_by(detail):
+				covered.add(covered_by(detail))
+			elif detail.get("on_self_sprite") or detail.get("on_self_box"):
+				self_box = True
 	if covered:
-		raise common.flow_error("tile {} is covered: a click there would go to {}, not the world (close it or "
-		                        "pick another tile)".format(tile, ", ".join(sorted(covered))))
-	raise common.flow_error("no clickable point for tile {} (last probe {}); it may be off-screen, blocked, "
-	                        "under the HUD or under a sprite".format(tile, probe_summary(detail)))
+		raise no_clickable_point("tile {} is covered: a click there would go to {}, not the world (close it, "
+		                         "pick another tile, or hb_walk_to it; step walk_fallback:true walks instead)"
+		                         .format(tile, ", ".join(sorted(covered))), "covered")
+	if self_box and on_tile:
+		raise no_clickable_point("no clickable point for tile {}: it is under the player's own click-on-self box (the "
+		                         "tile north of you), where a click is a pickup, never a move (last probe {})"
+		                         .format(tile, probe_summary(detail)), "self_box")
+	raise no_clickable_point("no clickable point for tile {} (last probe {}); it may be off-screen, blocked, "
+	                         "under the HUD or under a sprite - hb_walk_to walks there without a click"
+	                         .format(tile, probe_summary(detail)))
 
 
 def _tile_of(data):
-	"""(x, y) from an event payload, whichever field names it uses; None when it has none."""
-	for keys in (("to_x", "to_y"), ("tile_x", "tile_y"), ("x", "y")):
+	"""(x, y) from an event payload (player_moved's to_x / to_y, a walk event's tile_x / tile_y); None if absent."""
+	for keys in (("to_x", "to_y"), ("tile_x", "tile_y")):
 		if all(isinstance(data.get(key), int) for key in keys):
 			return (data[keys[0]], data[keys[1]])
 	return None
 
 
 def walk_summary(events, target):
-	"""What the state.player events (oldest first, after the click) say about a walk to `target`.
+	"""What the state.player events (oldest first, after the order) say about a walk to `target`.
 
-	`last_to` is the tile of the newest player_moved (the journal's own integer tile - the probe's
-	player_tile can read one tile short at the end of a diagonal step), `moves` counts them, and
-	`walk_end` is the client's walk-end event when it sends one (None on an older client), with
-	`walk_end_arrived` read from its `arrived` flag, else from its tile compared to `target`.
+	`last_to` is the newest player_moved's tile (the journal's own integer tile - the probe's player_tile can
+	read a tile off at the end of a step), `moves` counts them. `walk_end` is the newest walk_arrived /
+	walk_stopped FOR THIS GOAL (another walk's end - the previous order's new_order stop, fired by this very
+	click - carries a different goal and is skipped), with `walk_end_arrived` from its `arrived` flag and
+	`reason` from a stop. None while the client has sent no such event (an older client).
+	`open` is True while a walk_started for this goal has no end after it: the walk's own end event is still
+	to come, so the journal's player_moved is not yet the verdict (it lands first, one frame early).
 	"""
-	summary = {"moves": 0, "last_to": None, "walk_end": None, "walk_end_arrived": None}
+	summary = {"moves": 0, "last_to": None, "walk_end": None, "walk_end_arrived": None, "reason": None, "open": False}
 	for event in events:
 		if event.get("channel") != walk_event_channel:
 			continue
 		data = event.get("data") or {}
-		if event.get("type") == moved_event_type:
+		kind = event.get("type")
+		if kind == moved_event_type:
 			summary["moves"] += event.get("count") or 1
 			tile = _tile_of(data)
 			if tile is not None:
 				summary["last_to"] = tile
-		elif event.get("type") in walk_end_event_types:
+		elif kind == walk_started_event_type:
+			goal = (data.get("goal_x"), data.get("goal_y"))
+			if None in goal or goal == tuple(target):
+				summary.update({"walk_end": None, "walk_end_arrived": None, "reason": None, "open": True})
+		elif kind in walk_end_event_types:
+			goal = (data.get("goal_x"), data.get("goal_y"))
+			if None not in goal and goal != tuple(target):
+				continue
+			summary["open"] = False
 			summary["walk_end"] = event
-			if isinstance(data.get("arrived"), bool):
-				summary["walk_end_arrived"] = data["arrived"]
-			else:
-				tile = _tile_of(data)
-				summary["walk_end_arrived"] = None if tile is None else tile == tuple(target)
+			summary["walk_end_arrived"] = bool(data.get("arrived", kind == "walk_arrived"))
+			summary["reason"] = data.get("reason")
 	return summary
 
 
@@ -251,25 +307,37 @@ def _distance(a, b):
 
 
 def wait_walk(sess, target, seq0):
-	"""Follow a confirmed walk until it ends. Returns {arrived, ended, player_tile, last_move_to, moves,
-	tiles_short, walk_end}. `ended` says why it stopped following: arrived, walk_end_event, stopped
-	(no progress for arrive_settle_s) or timeout (still moving at arrive_max_s)."""
+	"""Follow a walk until it ends. Returns {arrived, ended, reason, judged_by, player_tile, last_move_to,
+	moves, tiles_short, walk_end}.
+
+	`ended` is arrived / stopped / timeout. The client's walk_arrived / walk_stopped event for this goal is
+	judged FIRST (`judged_by: event`, and a stop carries its `reason`); without one - an older client - the
+	journal's newest player_moved and the probe's tile decide (`judged_by: journal`), a walk with no progress
+	for arrive_settle_s is stopped (reason no_progress), and one still moving at arrive_max_s is a timeout.
+	"""
 	target = tuple(target)
-	types = [moved_event_type] + list(walk_end_event_types)
+	types = [moved_event_type, walk_started_event_type] + list(walk_end_event_types)
 	started = time.monotonic()
 	progress_at = started
 	deadline = started + arrive_progress_s
 	last_signature = None
+	at_target_since = None
 	while True:
 		events = sess.drain_journal(after_seq=seq0, channels=[walk_event_channel], types=types)
 		summary = walk_summary(events, target)
 		tile = player_tile(sess)
 		now = time.monotonic()
-		ended = None
+		ended = judged_by = reason = None
 		if tile == target or summary["last_to"] == target:
-			ended = "arrived"
-		elif summary["walk_end"] is not None:
-			ended = "walk_end_event"
+			at_target_since = at_target_since if at_target_since is not None else now
+		if summary["walk_end"] is not None:
+			ended = "arrived" if summary["walk_end_arrived"] else "stopped"
+			judged_by = "event"
+			reason = summary["reason"]
+		elif (tile == target or summary["last_to"] == target) and (not summary["open"] or (
+				at_target_since is not None and now - at_target_since >= arrive_event_grace_s)):
+			# a walk_started with no end yet holds this verdict back, up to a grace if the end never comes
+			ended, judged_by = "arrived", "journal"
 		else:
 			signature = (summary["moves"], tile)
 			if signature != last_signature:
@@ -277,15 +345,18 @@ def wait_walk(sess, target, seq0):
 				progress_at = now
 				deadline = min(started + arrive_max_s, now + arrive_progress_s)
 			elif now - progress_at >= arrive_settle_s:
-				ended = "stopped"
+				ended, judged_by, reason = "stopped", "journal", no_progress_reason
 			if ended is None and now >= deadline:
-				ended = "timeout"
+				ended, judged_by = "timeout", "journal"
 		if ended:
-			arrived = ended == "arrived" or (ended == "walk_end_event" and bool(summary["walk_end_arrived"]))
+			arrived = ended == "arrived"
 			best = summary["last_to"] if summary["last_to"] is not None else tile
-			return {"arrived": arrived, "ended": ended, "player_tile": tile, "last_move_to": summary["last_to"],
-			        "moves": summary["moves"], "tiles_short": 0 if arrived else _distance(best, target),
-			        "walk_end": summary["walk_end"]}
+			end_tile = _tile_of((summary["walk_end"] or {}).get("data") or {})
+			if end_tile is not None:
+				best = end_tile
+			return {"arrived": arrived, "ended": ended, "reason": reason, "judged_by": judged_by,
+			        "player_tile": tile, "last_move_to": summary["last_to"], "moves": summary["moves"],
+			        "tiles_short": 0 if arrived else _distance(best, target), "walk_end": summary["walk_end"]}
 		time.sleep(arrive_poll_s)
 
 
@@ -331,13 +402,53 @@ def click_tile(sess, tile, arrive=True, timeout_ms=move_timeout_ms, view=None, a
 	return result
 
 
-def step(sess, direction, arrive=True, timeout_ms=move_timeout_ms):
-	"""One tile in a compass direction (n, ne, e, se, s, sw, w, nw)."""
+def walk_to(sess, tile, arrive=True):
+	"""Walk to a map tile by the client's own pathing (`walk_to`): no pixel is aimed, so it works for a tile
+	off screen or under the player's own click-on-self box. Not a click - use click_tile to test what a click
+	does. Raises bridge_error with the client's `walk_to refused: ...` reason when it will not walk.
+
+	Result: via, from, target, status (walking / arrived), path_len, reachable and - when followed (arrive) -
+	wait_walk's fields (arrived, ended, reason, player_tile, ...).
+	"""
+	start = player_tile(sess)
+	seq0, _ = sess.journal_clock()
+	reply = sess.call("walk_to", {"x": int(tile[0]), "y": int(tile[1])})
+	result = {"via": "walk_to", "from": start, "target": tuple(tile), "status": reply.get("status"),
+	          "path_len": reply.get("path_len"), "reachable": reply.get("reachable"), "map": reply.get("map"),
+	          "arrived": None}
+	if arrive:
+		result.update(wait_walk(sess, tile, seq0))
+	return result
+
+
+def step(sess, direction, arrive=True, timeout_ms=move_timeout_ms, walk_fallback=None):
+	"""One tile in a compass direction (n, ne, e, se, s, sw, w, nw), by a real click.
+
+	The tile directly north of the player lies under the click-on-self box (a click there is a pickup), so no
+	click can reach it. walk_fallback None (default, automatic) makes just THAT step with walk_to and says so
+	(via walk_to, click_blocked); any other failure (covered by a window or the HUD, off screen, blocked)
+	raises with its reason, so a click test is never silently turned into a walk. True forces the walk_to
+	fallback for every no-clickable-point failure; False never falls back.
+	"""
 	if direction not in directions:
 		raise common.flow_error("direction must be one of {}".format(sorted(directions)))
 	here = player_tile(sess)
 	delta = directions[direction]
-	return click_tile(sess, (here[0] + delta[0], here[1] + delta[1]), arrive, timeout_ms)
+	target = (here[0] + delta[0], here[1] + delta[1])
+	try:
+		return click_tile(sess, target, arrive, timeout_ms)
+	except no_clickable_point as blocked:
+		if walk_fallback is False or (walk_fallback is None and blocked.reason != "self_box"):
+			raise
+		try:
+			result = walk_to(sess, target, arrive)
+		except bridge.bridge_error as error:
+			if "unknown cmd" in str(error):
+				raise blocked  # an older client has no walk_to: the click failure is the honest answer
+			raise
+		result["click_blocked"] = str(blocked).split(" (last probe")[0]
+		result["click_blocked_reason"] = blocked.reason
+		return result
 
 
 # --- map-entry timing ----------------------------------------------------------------------------
@@ -384,6 +495,12 @@ def entry_milestones(events):
 	map_changed = _first(events, _is("state.map", "map_changed"))
 	screen = _first(events, _is("ui.screen", "screen_changed", to=flows.in_game))
 	closed = _first(events, _is("ui.window", "window_closed", window="entering"))
+	# the client's own readiness markers (HB-0159, client batch 3-4): the in-game screen fully shown, its first
+	# presented frame, and the end of the frame that first drew the entered world. An older client has none,
+	# and the spawn frame (below) stands in.
+	active = _first(events, _is("ui.screen", "screen_active", screen=flows.in_game), _t(screen))
+	presented = _first(events, _is("ui.screen", "first_frame_presented", screen=flows.in_game), _t(screen))
+	ready = _first(events, _is("ui.screen", "world_ready"))
 	spawn_frame = closed.get("frame") if closed else None
 	frame_events = [event for event in events if spawn_frame is not None and event.get("frame") == spawn_frame]
 	frame_end = max((event.get("t_ms_last", event.get("t_ms", 0)) for event in frame_events), default=None)
@@ -396,6 +513,7 @@ def entry_milestones(events):
 	attacks = [event for event in events if _is("net.packet", "packet_in", message="attack_event")(event)]
 	points = {"A_start_click": _t(start), "D_entering_opened": _t(opened), "G_world_enter_response": _t(response),
 	          "map_changed": _t(map_changed), "screen_changed": _t(screen), "entering_closed": _t(closed),
+	          "screen_active": _t(active), "first_frame_presented": _t(presented), "world_ready": _t(ready),
 	          "spawn_frame_last_event": frame_end, "next_frame_first_event": _t(after_frame),
 	          "H_move_request": _t(move_out), "J_move_answer": _t(answer), "revive_opened": _t(revive)}
 	outcome = "timeout"
@@ -410,10 +528,17 @@ def entry_milestones(events):
 		             "response_to_closed": _span(points["G_world_enter_response"], points["entering_closed"]),
 		             "closed_to_frame_end": _span(points["entering_closed"], frame_end),
 		             "frame_end_to_move_request": _span(frame_end, points["H_move_request"]),
+		             "start_to_world_ready": _span(points["A_start_click"], points["world_ready"]),
+		             "response_to_world_ready": _span(points["G_world_enter_response"], points["world_ready"]),
+		             "world_ready_to_move_request": _span(points["world_ready"], points["H_move_request"]),
 		             "move_round_trip": _span(points["H_move_request"], points["J_move_answer"])},
 		"total_ms": _span(points["A_start_click"], points["J_move_answer"]) if outcome != "killed" else None,
 		"outcome": outcome,
 		"spawn_frame": spawn_frame,
+		"ready_marker": "world_ready" if ready else "spawn_frame",
+		"world_ready_at": ({"map": (ready.get("data") or {}).get("map"),
+		                    "tile": ((ready.get("data") or {}).get("tile_x"), (ready.get("data") or {}).get("tile_y"))}
+		                   if ready else None),
 		"map_changed_to": (map_changed.get("data") or {}).get("to") if map_changed else None,
 		"spawn_tile": ((map_changed.get("data") or {}).get("x"), (map_changed.get("data") or {}).get("y")) if map_changed else None,
 		"moved": ({"from": (moved["data"].get("from_x"), moved["data"].get("from_y")),
@@ -451,7 +576,10 @@ def time_entry(sess, name=None, click=None, capture_logs=True, timeout_ms=entry_
 	write; when it fires, poll get_state until `object_id` shows the spawn applied (it may land before
 	or after the swap - HB-0156); then register a wait on move_confirm / move_reject (or revive) and
 	click the tile east of the player in the same write; then read the journal and the logs. The
-	spawn frame and `entering` window are still REPORTED as milestones, not used as triggers.
+	client's own markers (`screen_active`, `first_frame_presented`, `world_ready {map, tile}`, HB-0159)
+	are reported as milestones with their spans (`start_to_world_ready`, `world_ready_to_move_request`);
+	a client without them falls back to the spawn frame (`ready_marker`). The `entering` window is still
+	REPORTED as a milestone, not used as a trigger.
 	`click` overrides the point ({x, y, space}).
 	Returns milestones (journal ms = client uptime), spans, total_ms, outcome (move_confirm,
 	move_reject, killed, no_entry, timeout) and, with capture_logs, the log lines aligned to the

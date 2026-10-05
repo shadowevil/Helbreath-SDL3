@@ -76,8 +76,9 @@ Messages are a working channel, never a record: anything that must survive the t
   supervisors and every running server, including the session the user is testing on.
 - Run every `.ps1` and every build through PowerShell, never the Bash tool. Python is `python`.
 - **20MB is a hard cap on `build/screenshots/`** (user rule), not a threshold to prune at: check the
-  size when you add captures and get back under it before you report. **Only prune your own
-  captures** - the user's recordings live there too - so if it is still over once yours are gone,
+  size when you add captures and get back under it before you report. A full frame is 4-6 MB: take
+  `hb_screenshot` with `region` / `scale` / `format:"jpg"` (needs Pillow) unless the whole frame is the
+  evidence. **Only prune your own captures** - the user's recordings live there too - so if it is still over once yours are gone,
   say so in your report.
 - ASCII only in anything you write.
 - **Scratch lives in `working/.claude-working/test/` and is gone before you report** (user
@@ -127,8 +128,10 @@ This is the whole job, so it is spelled out.
 # The tools you have
 
 - **The MCP bridge** (`mcp__helbreath-client__hb_*`) - drives a running DEBUG client. Only answers
-  while one is up, and accepts **one connection at a time**. The playbook has a raw-socket fallback
-  for when the tools were not loaded at session start.
+  while one is up, and accepts **one connection at a time** (a user decision, 2026-10-05: it stays), so the
+  `hb_flow.py` CLI and the MCP server cannot share a client: once a client is registered, run flows with the MCP
+  `hb_flow` tool (playbook sect. 2b). The playbook has a raw-socket fallback for when the tools were not loaded
+  at session start.
 - **`hb_driver` / `hb_flow.py`** (`src/tools/agent_mcp/`) - the tracked flows for launch, mute, account,
   login, characters, enter, switch, move, entry timing, and the guarded position write (playbook sect. 2b).
   Use them instead of a scratch `drv.py`. A gap in them is a harness finding, not a reason to fork a
@@ -142,6 +145,10 @@ This is the whole job, so it is spelled out.
   `bin/server/supervisor.log`, and `runtime_error.log` for a crash. Reading a log for the parse-path
   lines (`loaded N effect(s)`, `loaded N spell(s)`) and any warnings is the cheapest real check
   there is - do it before anything elaborate.
+- **Frame times** (HB-0349): `hb_probe {x,y,frame_times:true}` returns p50 / p99 / max per frame section, the
+  over-budget counts and the 12 worst frames over a window that opens when the `perf.frame` channel is turned on
+  (playbook sect. 4). Quote frame times from it, not from the Settings overlay (an EMA of render CPU time that
+  hides spikes); measure Debug AND Release.
 - **The server databases** (MySQL, 2026-09-29): schemas `hb_world`, `hb_player`, `hb_gamedata` on
   `127.0.0.1:3306`. Dot-source `src/tools/scripts/db_schemas.ps1` and run
   `Invoke-HbMysql -Query "SELECT ..." -Schema hb_player` - read-only SELECTs only. SQLite is gone
@@ -171,9 +178,49 @@ This is the whole job, so it is spelled out.
 - **A Release build leaves `bin/client` bridgeless** - both configurations deploy there, last build
   wins, and Release has no bridge compiled in. Use the Debug-exe launch above rather than rebuilding.
 - **The camera is player-locked**: a fixed screen pixel maps to a different tile once the player
-  moves. Re-`hb_probe` between moves; never reuse a coordinate across a move.
-- **`hb_get_state` is shallow** - screen id, transition, cursor, mouse, font-cache stats. It carries
-  no world state at all; position, tiles and creatures come from `hb_probe`, one point per call.
+  moves. Never reuse a coordinate across a move: re-resolve it (`hb_tile_to_screen`, `hb_entities`, `hb_probe`)
+  or use `hb_walk_to` / `hb_click_entity`, which need no pixel.
+- **`hb_get_state` carries the world's keys but no positions or creatures.** In the world: `spawned`,
+  `sky_time01`, `map {id, name, light, weather}` (+ flat `map_id`), `modal_open`, `windows[]` (back to front),
+  beside `character` / `object_id` / `server_ping_ms`; the font-cache fields are gone. The player's tile,
+  tiles and creatures still come from `hb_probe`, one point per call (playbook sect. 7).
+- **Read what a click will reach before you click.** The probe's `front` / `covered_by` and a click's
+  `consumed_by` (kinds: world, screen, window, modal, minimap, big_map, action_bar, npc_bar, shop_lock, dead,
+  widget) say whether a window, the bar or a lock took it; `ui.window/click_consumed` journals it. **Do not aim
+  by `self_hides_pick`** - it is true on any uncontested ground; `on_self_sprite` says the player's art is under
+  the point and `on_self_box` that a ground click there would be a pickup (playbook sect. 4).
+- **Do not aim by pixel or guess a creature; ask the client** (bridge batch 2, playbook sect. 3c).
+  `hb_entities` lists players, NPCs, creatures and ground items nearest first with their `object_id`;
+  `hb_click_entity {object_id}` clicks one (refused, naming `blocked_by`, when no click reaches it). Its
+  `click_action` is what the client EXPECTED, not proof: read `consumed_by` and the journal (filter it with
+  `object_id` / `message_contains`). `hb_walk_to {x, y, wait:true}` goes to any tile on the map, off screen or
+  directly north; ARRIVED / STOPPED (with a reason) / TIMED OUT are results, not errors, so a stop is a finding to
+  report, and it refuses a route whose only way through is a teleport. `hb_flow step` is a real click, judged by
+  the walk events; it falls back to `walk_to` ONLY for the click-on-self box (the tile north of you: `via: walk_to`,
+  `click_blocked_reason: self_box`), any other failure keeps its reason, `walk_fallback:true` forces the walk and
+  `false` never walks - a fallen-back step is no evidence about a click. `hb_tile_to_screen` gives a tile's pixel and what a click
+  there reaches. Walk events (`walk_started` / `walk_arrived` / `walk_stopped {reason}`) are on `state.player`.
+- **Widgets now cover the bag, the character sheet and the Settings controls** (bridge batches 3-4, playbook
+  sect. 6): `inventory.slot0..N` and `character_sheet.slot0..10` carry `slot`, `item_id` and `quantity` (the sheet also
+  `value` = slot name and `label` = worn item); Settings rows are `settings.<name>`, the Sound rows
+  `settings.sound_<master|ambiance|effect|music|ui>_volume` / `_enabled`. A row with `visible:false` is scrolled out
+  of view and `hb_click_widget` refuses it - scroll first. A slider has `track` / `thumb`, a dropdown `options` /
+  `selected` and, open, `option_rects`. A widget value is still not proof of what is drawn (above).
+- **Mute in the world with `hb_set_audio {master_muted: true}`** (no logout; `persist:true` to save). `hb_flow mute`
+  does this when logged in. `hb_get_state` shows `audio:` and `memory:` lines (`raw:true` for JSON) - read `memory`
+  to check a cache bound or a leak rather than guessing.
+- **New journal facts** (playbook sect. 3b): login-socket `net.packet` events carry `socket:"login"`; `net.errors`
+  has `connect_failed` and `request_failed`; a world `packet_in` carries `read_us` and `read_to_drain_us`; `ui.screen`
+  has the markers `screen_active`, `first_frame_presented` and `world_ready` (what `time_entry` reports);
+  `message_contains` matches `message` and `text`, so chat lines match; a `hb_wait_for` sees only events after it
+  registers, so register it BEFORE the trigger.
+- **`hb_set_time_of_day {t01 | "off"}` fakes the client's sky** for light and night checks (client only, no
+  packet). It shows only on `map_light: "cycle"` maps, and you set it back with `"off"` before you report.
+- **`c`, `h`, `g`, `v` and `p` are debug toggles in a Debug world, not ordinary keys**: `c` detaches the camera
+  (free cam - probes and click-to-move then resolve against the detached view), `h` toggles the tile tints. Do not
+  send them through `hb_key` unless you are driving that overlay, and put them back (playbook sect. 3).
+- **`hb_wait_for` with several conditions fires on ANY one** (no all-of mode, HB-0160); chain waits in an
+  `hb_batch` for ALL. `hb_wait` is capped at 10 s.
 
 # Fixtures
 

@@ -1,7 +1,7 @@
 {
   "id": "HB-0100",
   "summary": "Journal the login / char-select socket",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
@@ -12,7 +12,7 @@
   ],
   "author": "user",
   "created": "2026-09-29T00:00:00Z",
-  "updated": "2026-09-30T04:48:57Z",
+  "updated": "2026-10-05T19:09:22Z",
   "links": {
     "commits": [],
     "files": [
@@ -22,5 +22,5 @@
       "HB-0101"
     ]
   },
-  "body": "*Filed by the user for the next patch (2026-09-29, \"File those as tickets for the next patch\"); was T1 in\n`.claude/design/plans/next_patch.md`.*\n\n**Found by:** the all-maps login timing (2026-09-29). Only the world socket is journalled (`world_connection::queue` /\n`pump` -> `record_packet`); login and char-select traffic goes through `server_request` and records nothing, so the\nleg from the Start click to the login server's enter-game grant cannot be broken down - a measurement can only\nshow it as the remainder before `world_enter_request`, and a login-side check needs screenshots plus server-log\nhashes (the P5 cache test).\n\n**Ask:** `packet_out` / `packet_in` `net.packet` events for every `server_request` exchange (message name, bytes), on\nthe game thread like the world socket's, inside `DEF_CLAUDE_TESTING`.\n\n**Done when:** a journal read shows the Start click's login request and the grant, and the all-maps timing can split\nthe login leg.\n\nAlso reported in `cleanup_backlog.md` 5g (P5 live test): login/char-select traffic (`cache_sync_request` at login)\nis invisible to the journal.\n"
+  "body": "*Filed by the user for the next patch (2026-09-29, \"File those as tickets for the next patch\"); was T1 in\n`.claude/design/plans/next_patch.md`.*\n\n**Found by:** the all-maps login timing (2026-09-29). Only the world socket is journalled (`world_connection::queue` /\n`pump` -> `record_packet`); login and char-select traffic goes through `server_request` and records nothing, so the\nleg from the Start click to the login server's enter-game grant cannot be broken down - a measurement can only\nshow it as the remainder before `world_enter_request`, and a login-side check needs screenshots plus server-log\nhashes (the P5 cache test).\n\n**Ask:** `packet_out` / `packet_in` `net.packet` events for every `server_request` exchange (message name, bytes), on\nthe game thread like the world socket's, inside `DEF_CLAUDE_TESTING`.\n\n**Done when:** a journal read shows the Start click's login request and the grant, and the all-maps timing can split\nthe login leg.\n\nAlso reported in `cleanup_backlog.md` 5g (P5 live test): login/char-select traffic (`cache_sync_request` at login)\nis invisible to the journal.\n\nDone (2026-10-05, bridge batches 3-4, client): verified live in Debug; see dev-changelog Client bullets. Harness tools follow.\n"
 }

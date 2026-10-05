@@ -16,7 +16,8 @@ ones that cost time when skipped):
 1. **How it fits together** - the client, the bridge, the MCP server.
 2. **Launch a client to drive** - the commands, the flags, and what to check first.
 2a. **SEVERAL clients at once** - the multi-client recipe, and what "at the same moment" buys you.
-3. **The tools (26)** - one line each, then the testing kill (3a) and the journal (3b).
+2b. **Reusable flows** - `hb_flow`, the one-connection rule, the pool accounts.
+3. **The tools (33)** - one line each, then the testing kill (3a), the journal (3b) and finding / reaching things (3c).
 4. **Coordinates (READ THIS)** - logical vs output pixels; the single most expensive mistake here.
 5. **End-to-end** - log in -> world -> combat.
 6. **Known-good coordinates** - logical 640x480 menu positions.
@@ -146,6 +147,10 @@ clients driven from one MCP server.
    **With one client registered, everything behaves exactly as it always has** - same arguments, same
    reply text. Once a second exists, replies gain a `[c2]` tag and screenshots gain a `_c2` filename
    suffix.
+5. **Stale handles.** `forget` and `discover` no longer bring a phantom `c1` back: forgetting or
+   discovering the last client leaves nothing registered. `register` on a port that does not answer names
+   who holds it (`netstat` listeners and peers): a stale handle here, or another process already connected,
+   since a client takes ONE bridge connection (sect. 2b).
 
 **Discovery attaches to ANY client on 8791-8798 - including the user's.** A Debug client the user is
 playing listens on 8791, so `discover` registers it as `c1` and makes it the default; on 2026-09-10 a
@@ -182,14 +187,47 @@ list at Claude Code session start.
 Do not write a scratch driver. Import `src/tools/agent_mcp/hb_driver` or run the CLI `python
 src/tools/agent_mcp/hb_flow.py <flow> --port N` (`--help` lists the flows; the README section "Reusable
 flows" lists the API). With the MCP host, the `hb_flow` tool runs the same flows on a registered client.
+- **One connection per client** (user decision, 2026-10-05: this stays - `agent_bridge.h` keeps one `m_client`).
+  The CLI and the MCP server therefore cannot share a client: once the MCP has registered a port, the CLI
+  fails with `bridge did not answer 'ping' within 5s` (HB-0182, HB-0236). **Once a client is registered, use
+  the MCP `hb_flow` tool**; use the CLI only for a client the MCP never touched, or `hb_clients forget` it first.
+- **MCP `hb_flow` arguments** are top-level (`identity_file`, `x`, `y`, `direction`), never an `args:{}` wrapper;
+  a key the flow does not take is REFUSED with the list it does take (it used to be dropped silently). Flow
+  names take `_` or `-` (`click_tile` / `click-tile`). It is batchable (`step -> journal -> screenshot` is one
+  `hb_batch`). Aiming a click starts from the client's `tile_to_screen` (three calls, exact) and falls back to a
+  probe-measured calibration - cached per client connection, `recalibrate:true` re-measures it after a camera
+  zoom - for an off-screen tile or a client without the command. A CLI path argument (`--backup-dir`, `--pid-file`, `--proof-file`, `--identity`) may be
+  relative: it resolves against the repo root.
+- `click_tile` / `step` judge a walk by its progress and report `ended` (`arrived` / `stopped` / `timeout`),
+  `moves` and `tiles_short`, so a walk that ends one tile short reads as such; they REFUSE a target a window,
+  modal or the minimap covers (the probe's `covered_by`, named in the error) or that has no clickable point
+  (HUD, under the player's click-on-self box), instead of returning `no_answer`. **`step` is a real click**, and a
+  single step is judged by the walk events like any walk (`judged_by: event`, `walk_end`, a stop's `reason`;
+  without them the journal and the probe decide, and 2 s with no progress is a stop with reason `no_progress`).
+  Only ONE case falls back to the `walk_to` command on its own: the tile directly north, which lies under the
+  click-on-self box (a click there is a pickup). The result then says `via: walk_to`, `click_blocked` and
+  `click_blocked_reason: self_box` - a fallen-back step is NOT evidence about a click. A tile covered by a window
+  or the HUD, off screen or blocked FAILS with its reason, so a click test is never silently turned into a walk.
+  `walk_fallback:true` forces the walk for every such failure, `false` never walks. To go to a tile on purpose use
+  `hb_walk_to` (sect. 3c), not `click_tile` chains; there is no `walk_to` flow over MCP any more (the CLI keeps
+  `hb_flow.py walk-to`).
 - `running.launch_client(port)` launches the debug exe from its existing path with stdout and stderr to
   null (otherwise the Bash tool hangs), mutes through `client.json`, and on any exit stops only that PID and
   restores `client.json` and `remembered_account.txt` byte-identical.
 - Identities (account + password) live in a JSON file under `working/` and are never printed.
 - Enter-world readiness is `screen_changed {to: in_game_screen}` plus `get_state.object_id`, never
-  `window_closed entering` (it fires up to 83 ms before the in-game screen is active).
+  `window_closed entering` (it fires up to 83 ms before the in-game screen is active). The client also journals
+  the `ui.screen` markers `screen_active` (the fade-in ended), `first_frame_presented` (first present after a screen
+  change) and `world_ready {map, tile_x, tile_y}` (the end of the first drawn world frame, once per world entry);
+  `hb_flow time_entry` reports all three as milestones with their spans and uses `world_ready` as its ready marker.
+- **Mute.** `hb_flow mute` / `unmute` on a logged-in client uses the bridge's `set_audio` with no logout (the result
+  says `via: set_audio`); on the main menu it clicks the Settings tick (`via: settings`); `leave_session:true`
+  forces the Settings route by logging out first. The launch mute proof reads the Settings tick on the main menu; on
+  a logged-in start screen (`charselect`, `charcreate`) a config mute is proven from `client.json`'s
+  `audio.master_muted` and a bridge mute is made with `set_audio`.
 - Traps the flows already handle: Enter on character select enters the world, so never press it to dismiss
-  a message; editing the login account field deletes `bin/client/remembered_account.txt`.
+  a message (an overlay message is dismissed by clicking `overlay.ok`); editing the login account field
+  deletes `bin/client/remembered_account.txt`.
 
 **Test accounts (HB-0205).** Do not make an account per run: ask the PM (SendMessage to `main`: purpose, how
 long) for one of the pool's `pool01`..`pool10` (one kitted character each, `Pool01`..`Pool10`). The PM
@@ -200,23 +238,45 @@ The store `working/test_accounts/accounts.json` is gitignored and the PM's alone
 `provision --pm` / `checkout --pm --by "<who: why>"` (kits it; the character must be logged out) /
 `release --pm --account <name>` / `kit --pm --account <name>`; `list` shows the leases.
 
-## 3. The tools (26)
+## 3. The tools (33)
 
-`hb_ping`, `hb_get_state`, `hb_probe`, `hb_widgets`, `hb_screenshot {name?}`,
-`hb_mouse_move {x,y,space?}`, `hb_click {x,y,space?,right?,shift?,ctrl?}`,
+`hb_ping`, `hb_get_state`, `hb_probe {x,y,space?,full?,frame_times?}`, `hb_widgets`,
+`hb_screenshot {name?,path?,region?,scale?,format?,quality?,inline?}`, `hb_mouse_move {x,y,space?}`, `hb_click {x,y,space?,right?,shift?,ctrl?}`,
 `hb_click_widget {id,right?,shift?,ctrl?}`, `hb_mouse_down` / `hb_mouse_up` (same arguments as
 `hb_click`), `hb_key {name,shift?,ctrl?,repeat?}`, `hb_modifiers {shift?,ctrl?,alt?}`,
 `hb_text {value}`, `hb_set_text {value}`, `hb_wheel {x,y,space?,notches}`, `hb_wait {ms}`,
-`hb_kill_player`. Full schemas in the README.
+`hb_kill_player`, plus `hb_wait_for`, `hb_batch`, `hb_flow` (sect. 2b), the journal tools (sect. 3b), the world
+tools `hb_entities`, `hb_click_entity`, `hb_tile_to_screen`, `hb_walk_to` and `hb_set_time_of_day` (sect. 3c),
+`hb_set_audio` (below) and `hb_reload_pivots` (re-reads sprite pivots from the watched `.hba` tree; Debug only). Full schemas in the README.
+`hb_wait` is capped at 10 s by design (the sleep runs in the MCP server; use `hb_wait_for` to wait on the
+game, or several waits across batches).
 
 **Every one of them takes an optional `client` handle** (section 2a); omit it for the single-client
 case. Two tools address clients instead of being addressed at one: **`hb_clients`** (list / discover /
 register / forget / default) and **`hb_parallel`** (release several clients from one barrier).
 
 Highlights:
-- **`hb_screenshot`** auto-saves to `build/screenshots/` AND returns the PNG inline. Optional `name` stem.
+- **`hb_screenshot`** auto-saves to `build/screenshots/` AND returns the image inline. Optional `name` stem,
+  or `path` for an exact file (relative = under `build/screenshots`, absolute must be inside the repo).
+  `region {x,y,w,h}` (output pixels), `scale` (0.05-1, Lanczos, applied after the crop), `format` png|jpg,
+  `quality` and `inline:false` keep the 4-6 MB full frame off the 20 MB cap. They run in the MCP server and
+  need **Pillow**, which is OPTIONAL: without it they return an error and a plain capture still works. The
+  game cursor is drawn at the INJECTED mouse position (until the real mouse moves), so a hover cursor can be
+  captured. Inside `hb_batch` / `hb_parallel` a screenshot step's image comes back too, up to 4 per call; a
+  later step is still saved and says it was not attached.
+- **`hb_set_audio {master_muted?, master?, music?, effects?, persist?}`** is the in-world mute: it sets the mixer
+  live on ANY screen (`master_muted` a bool, the three volumes whole numbers 0..100) through the same callbacks the
+  Settings sliders run, and with no arguments reads back. Without `persist:true` the change lasts until the client
+  exits and `client.json` is untouched. The reply (and `hb_get_state`'s `audio:` line) says master PLAYING or
+  MUTED plus the three volumes. It is batchable. The Settings window's own Sound rows are widgets for testing the
+  UI itself (sect. 6).
+- **`hb_get_state`'s `audio:` and `memory:` lines** (on every screen; `raw:true` gives the JSON objects).
+  `memory` is the process's working set, commit and peak working set, the sound clip cache against its 32 MiB
+  budget (bytes, entries), and the tile-sheet and minimap caches; use it to see a leak or a cache bound without
+  an external tool.
 - **`hb_set_text`** clears then types - use it, not `hb_text`, for a field that may be prefilled.
-- **`hb_probe`** is your friend in-world (see next section).
+- **`hb_probe`** is your friend in-world (see next section). Its reply is COMPACT by default; `full:true`
+  brings back the verbose blocks and `frame_times:true` the frame-time report (sect. 4).
 - **`hb_widgets` + `hb_click_widget` are how you drive MENUS now** - ask what is on screen, click it
   by name. Section 6's coordinates are kept only as a cross-check and a fallback.
   **If those three tools are ABSENT from your tool list, your MCP host predates them** - project MCP
@@ -228,7 +288,13 @@ Highlights:
   (section 3a), it does not fake death locally.
 - `hb_key` names: `up down left right enter escape backspace delete home end tab` and letters
   `a c g h m o p r s u v w x z` and `plus minus`. `tab` toggles combat stance in-world.
-- **The arrow keys do NOT move the player.** They are accepted and do nothing in-world - measured
+  **`c`, `h`, `g`, `v` and `p` are NOT ordinary keys in a Debug world** (`in_game_screen.cpp`, the
+  `DEF_CLAUDE_TESTING` block): `c` toggles the debug FREE CAMERA (the camera detaches from the player and the
+  arrows pan it, so `world_tile` probes and click-to-move resolve against the detached view until `c` again
+  - HB-0319; the character sheet is `hud.character`, not `c`), `h` toggles the tile tints (teleport / object / non-walkable), `g` the grid, `v`
+  the overview, `p` the path overlay. Press one only to drive that overlay, and press it again to put it back.
+- **The arrow keys do NOT move the player.** They are accepted and do nothing in-world (bar panning the
+  debug free camera, above) - measured
   2026-09-03, 8 presses produced zero journal events of any kind, not even a rejection. **Movement
   is click-only**, so anything needing sustained directional input (walking into a wall to provoke
   a server `move_reject`) has no reachable input path: click-to-move pre-filters against the
@@ -284,7 +350,10 @@ what has actually bitten someone. All of it was measured 2026-09-03.
 - **Latency (2026-09-29, client network thread):** `hb_get_state` carries `server_ping_ms` in-world (the wire
   round trip, stamped on the network thread), and each probe journals `net.packet` / `latency_probe` with
   `round_trip_us`, `queue_to_write_us` and `read_to_drain_us` (the frame wait the ping no longer includes).
-  Only the world socket is journalled; login/char-select traffic is not.
+  A world `packet_in` also carries `read_us` (the journal clock, in microseconds, when the network thread read
+  it) and `read_to_drain_us`. The LOGIN socket is journalled too (login, account and character-select requests):
+  its `packet_in` / `packet_out` carry `socket:"login"`, and `net.errors` has `connect_failed {host, port}` (also
+  for the login socket, with `socket`) and `request_failed {reason: timeout|dropped, elapsed_ms, socket}`.
 - **Hunting one packet:** read `channels:["net.packet"]` over the window (`from_ms`/`to_ms`) and filter
   on the nested `message` yourself - `types` matches `packet_in`/`packet_out`, never a message name.
   World heartbeats (`server_time_*`, `world_clock`) arrive about once a second, so page older with
@@ -295,13 +364,34 @@ what has actually bitten someone. All of it was measured 2026-09-03.
 - **Sound journal events** (`audio.sound`): `sound_play` (`id`, `source`, `looping`, `positional`,
   `pitch`), `sound_refused` (with a reason), `sound_stop` (`source`, and `reason: restarted` when the cap
   restarted an older copy), `impact_folded` (`id`, `cast` - a simultaneous identical impact that played
-  once) and `field_loop`. They prove a voice STARTED, never how it sounds.
+  once), `field_loop`, and `music_start` / `music_stop {id, reason}` (start: `requested` | `audible`; stop:
+  `replaced` | `stopped` | `muted` | `cut`). They prove a voice STARTED, never how it sounds.
 - **Movement journal events** are on `state.player`, NOT `state.entity`: `player_moved` with `from_x`,
   `from_y`, `to_x`, `to_y`, `direction`, `running` and `predicted` (true for a step the client took).
   A server reject records the same type with `predicted: false`, `reason: "move_reject"`,
   `reject_reason` and `repathed` (`in_game_screen.cpp`). So wait for arrival on a tile with
   `{"channel": "state.player", "type": "player_moved", "match": {"to_x": 131, "to_y": 39}}` - a
   `state.entity` condition with `tile_x` / `tile_y` never fires (measured 2026-09-15).
+- **Walk events** (batch 2) are on `state.player` too, for EVERY walk (a ground click, a click on a creature, an
+  `hb_walk_to`): `walk_started {from_x, from_y, goal_x, goal_y, path_len, reachable, source}` (`source` is
+  `walk_to` for the tool, `order` for anything else), then exactly one of `walk_arrived {tile_x, tile_y, goal_x,
+  goal_y, arrived:true}` or `walk_stopped {..., arrived:false, reason}`. Reasons: `new_order` (another order took
+  over), `refused` (only a teleport leads there - `move_refused` is journalled beside it), `blocked` (no path, or the
+  path ended short of the goal), `interrupted` (an action cleared the path), `map_changed`, `dead`, and `in_range`
+  (the target - an NPC or an object - came within use range, so the walk ended there). Match on `goal_x` / `goal_y`
+  so the previous walk's own end is not mistaken for this one's.
+- **Other entities' motion is `state.entity.motion`** (`entity_moved` / `entity_stopped`), its own channel
+  because a monster field floods it; `state.entity` still selects both it and `entity_appeared` / `entity_left`.
+  Switch the flood off alone with `hb_journal_config {channels:{"state.entity.motion":false}}`.
+- **UI and map events.** `ui.window`: `window_opened`, `window_closed` with `via` = `close` (programmatic),
+  `dismissed` (the Close X) or `esc`, and `click_consumed {x,y,button,kind,owner}` when an `hb_click` /
+  `hb_mouse_down` was taken by a window, modal, bar, minimap, big map or lock instead of the world, and for every
+  `hb_click_widget` (`kind:"widget"`, plus the widget `id`); a click that reached the world or a menu journals
+  nothing. The reply's `consumed_by` is in sect. 4.
+  `ui.screen`: `screen_changed`, and the one-off markers `screen_active {screen}`, `first_frame_presented {screen}`
+  and `world_ready {map, tile_x, tile_y}` (sect. 2b).
+  `state.map`: `map_changed`, and `weather_changed {map, clouds, weather, clouds01, weather01, applied}` - the
+  levels a push carried and whether they took effect here.
 - **A widget value is not proof of what is DRAWN.** `hb_widgets` and the journal report what the client
   BELIEVES - a row's computed state, a window's id and rect - not the pixels. A run on 2026-09-15 called
   the magic shop's rows verified off `spell_book.study_*` values while the rows on screen drew no price,
@@ -343,6 +433,65 @@ what has actually bitten someone. All of it was measured 2026-09-03.
   {"channel": "client.warnings", "type": "sound_refused", "match": {"id": "char_footstep_run"}}
   {"state": "screen", "equals": "in_game_screen"}
   ```
+- **Several conditions mean ANY, not ALL** (HB-0160, decided: there is NO all-of mode). The first condition to
+  match ends the wait and is named in the reply (`index`); up to 16, `timeout_ms` up to 60000. To require two
+  things, chain waits in one `hb_batch` (`hb_wait_for` is a batch step), each with its own condition, and mind the
+  registration rule in sect. 7. The reply lists the last 10 trail events by default; `trail` = `true` (all),
+  `false` (none) or N (the last N). The event that fired is always shown.
+- **Journal reads and `hb_wait_for` event conditions filter on an entity or a message.** `object_id` admits an
+  event naming that id under any of `object_id`, `attacker_id`, `target_id`, `caster` or `anchor`;
+  `message_contains` is a substring test on the event's `message` string (a `net.packet`'s message name, a
+  `log_line`'s text) or its `text` string (a `chat_line`'s text), so chat lines match.
+  The client applies both inside the read, so `max` counts only matches. In a wait they sit beside `channel` /
+  `type` / `match`: `{"channel":"chat.message","message_contains":"hello"}`. A wait fires only on events AFTER it
+  registers, so register it BEFORE its trigger (`hb_walk_to wait:true` and `hb_flow` already do).
+- **`hb_journal_drain` refuses an unknown key** and names the ones it takes (a misspelt `channel`, say), instead of
+  silently running a different query. `hb_journal_config` is batchable, so a quiet-the-flood step can open a batch.
+
+## 3c. Finding and reaching things (`hb_entities`, `hb_click_entity`, `hb_walk_to`, `hb_tile_to_screen`, `hb_set_time_of_day`)
+
+Bridge batch 2 (2026-10-05). They replace guessing a pixel: the client itself says where a creature is, what a
+click on it would do and how to walk to a tile. All five need the entered world, are batchable and take a closed
+key set (an unknown key is refused, naming the valid ones).
+
+- **Find, then click: `hb_entities {kinds?, radius?, max?, on_screen?, raw?}` -> `hb_click_entity {object_id,
+  right?, shift?, ctrl?}`.** `hb_entities` lists what is around NEAREST FIRST (Chebyshev tiles, ties by id): `kinds`
+  = `player` / `npc` / `creature` / `item`, `max` defaults to 25 (a `TRUNCATED` flag says when to raise it). One line
+  each: `#id kind name (x,y) dN hp a/b [attackable,interactable] -> <click_action> at window (x,y)`, or `NOT CLICKABLE:
+  <blocked_by>`. Names are RAW (a creature's template internal name). `blocked_by` is `off_screen`, `no_art`,
+  `missed`, `self` (your own sprite is in front), `entity:<id>` (another entity is in front), a window owner or a
+  front kind. An item is never clickable by entity (its row carries the tile): `hb_walk_to` onto the tile, then click
+  yourself. `hb_click_entity` re-resolves the point, REFUSES a blocked one naming `blocked_by`, and clicks it with
+  `space:"window"`; it is two bridge commands, so a fast mover can step off its point in between - re-run it.
+  **`click_action` (`attack` / `talk` / `use_object` / `pickup` / `move`) is what the client EXPECTS the click to do,
+  replayed from its own click order - not proof it did.** Read the reply's `consumed_by`, then the journal
+  (`net.packet` `packet_out`, `attack_event`) for what happened. Use `object_id` to filter that journal (above).
+- **Go to a tile: `hb_walk_to {x, y, wait?, timeout_ms?}`**, for any tile on the current map - off screen, or the
+  one directly north that no click can reach. It gives the same order a ground click does, with no pixel to aim.
+  Without `wait` it returns when the walk STARTS (`walking`, `path_len`, `reachable`; `arrived` at once if you are
+  there). With `wait:true` it blocks (`timeout_ms` default 15000, max 60000) until the client journals
+  `walk_arrived` or `walk_stopped` FOR THIS GOAL and reports **ARRIVED**, **STOPPED (reason ...)** or **TIMED OUT**
+  as RESULTS, not errors - a stop is a finding (`reason` is in 3b). It is REFUSED, as an error naming the reason,
+  when the player is dead, teleporting, in a shop or conversation, casting, the tile is outside the map, no step
+  leads nearer, or **the only way through is a teleport** (stepping on one always warps, so a route crosses none
+  but the goal's own cluster; a teleport goal itself is allowed and counts as reached on any tile of its cluster).
+  A tile the walk cannot reach reports `reachable:false` and walks as near as it can. `hb_walk_to` is NOT a click:
+  to test what a real click does, use `hb_click` / `hb_flow click_tile` / `step`.
+- **`hb_flow step` is a real click.** It falls back to `walk_to` only for the click-on-self box (the tile north of
+  you; the result carries `via: walk_to`, `click_blocked`, `click_blocked_reason: self_box`); any other failure
+  keeps its reason. `walk_fallback:true` forces the walk, `false` never walks (sect. 2b). The `walk_to` FLOW is
+  retired in favour of `hb_walk_to`.
+- **`hb_tile_to_screen {x, y, raw?}`** is the exact inverse of `hb_probe`: the tile's window and logical pixel,
+  `in_bounds`, `on_screen`, and - when on screen - `resolves_to` (the tile a click there reaches, `round_trip` true
+  when it is this one), the `front` surface, `on_self` (the player's sprite or click box is there: a click picks up,
+  never moves) and any `entity_id` there. Use it to aim a `hb_click` or to see what covers a tile; it replaces
+  measuring a tile pitch.
+- **`hb_set_time_of_day {t01 | "off"}`** freezes the CLIENT's sky clock for light and night checks: `t01` in [0, 1]
+  (0 and 1 are midnight, 0.5 noon), `"off"` returns to the server's clock (the next `world_clock` push snaps to it).
+  Client-only: no packet, the server's clock is untouched, and the server's pushes are ignored while it is set. The
+  reply gives the override, the `sky_time01` now drawn and the map's `map_light`; **it only shows on a
+  `map_light: "cycle"` map** (`indoor` and `night` maps hold their own light). `hb_get_state` reports
+  `sky_time_override` (null while following the server). Put it back with `"off"` when you are done.
 
 ## 4. Coordinates (READ THIS)
 
@@ -374,12 +523,44 @@ the pick is not a player, the `player_tile`, `combat_stance`, and whether
 the point hits the HUD / stance button. Probe before clicking to confirm you are aimed at the right
 tile/creature (or the right button). Screen centre always maps to the player's own tile.
 
+**What a click here would reach (batch 1, 2026-10-05).** The in-world probe always reports `front {kind,
+owner}` - the surface a click at that point hits first - and, when that is not the world, `covered_by` (the
+owner, e.g. `dialog:inventory`; the in-world screen's own is `screen:in_game`); the MCP reply then adds a
+`COVERED` line. Kinds: `world`, `screen`, `window`, `modal`, `minimap`, `big_map`, `action_bar`, `npc_bar`,
+`shop_lock`, `dead` (and `widget`, in a `hb_click_widget` reply). It also always reports
+`on_self_sprite` (a pixel-perfect hit on the player's own art: a click there is on the player) and
+`self_hides_pick`. **Do not aim by `self_hides_pick`: it is true on ANY ground nothing else contests**, and means
+something only beside a picked entity; `on_self_sprite` is the field that says the player's art is under the
+point. It is the pixel-accurate hit only: a click's own-sprite box is wider, so the probe also reports
+**`on_self_box`** (true where a ground click would pick up instead of moving: the generous box, one tile wide and 52
+px up, or the foot tile) and **`self_box`** (that box as `logical` / `window` `{x,y,w,h}` plus `foot_tile`; also in
+`hb_get_state` in the world). Trust `on_self_box`, not `on_self_sprite`, to ask "would this click be a pickup".
+The `hb_click`, `hb_mouse_down` and `hb_click_widget` replies end `-> consumed by <kind> <owner>`
+(`hb_mouse_up` does not report), read BEFORE the click lands, so a window the click closes still names itself.
+The reply is compact by default; `full:true` brings back `bubble`, `teleport_smoke`, `minimap_view`, `walk_behind`
+and `ground_fields`.
+
+**`frame_times` (HB-0349) - where a frame's time went.** `hb_probe {frame_times:true}` adds the client's
+frame-time report, on any screen (the MCP drops it otherwise). It covers a measurement WINDOW: frames since the
+`perf.frame` channel was last turned on, so `hb_journal_config {channels:{"perf.frame":false}}` then `true`
+starts a fresh one (`window.open`, `first_frame`, `frames`, `truncated` if the 32768-frame ring dropped its
+start). It reports `mean_fps`, `over_budget` (frames past the 16.7 ms budget), `missed_period` (past 25 ms),
+`work_over_budget`, `sections_ms` (p50 / p99 / max for `total`, `work` and each section: `events`, `update`,
+`network`, `render` and its `render_*` parts, `present`, `pacing`, ...), `marks_total` (first-use work:
+`art_rect_measures`, `row_derivations`, `gpu_state_creates`, `textures_created`, `sharp_resamples`, ...) and
+`worst[]`, the 12 worst frames with their section and mark breakdown. A frame over 20 ms also journals
+`perf.frame/frame_spike`. The probe's own GPU readback is excluded (`bridge_heavy_frames_excluded`). Read it after
+a fixed route, and measure Debug AND Release before naming a cause (`performance_measurement.md`).
+
 **Camera is player-locked:** a fixed screen pixel maps to a DIFFERENT tile once the player moves. Do
 NOT reuse a screen coordinate across moves - re-`hb_probe` or re-screenshot each time. (Spamming a
-fixed pixel chases a scrolling target and walks past things.)
+fixed pixel chases a scrolling target and walks past things.) To reach a tile or an entity you do not need a pixel
+at all: `hb_walk_to` and `hb_click_entity` (sect. 3c) resolve it in the client, and `hb_tile_to_screen` gives the
+exact pixel of a tile when a test needs to click one.
 
-**The tile pitch is not 32 logical px square:** measured 34 x 25.5 at `ui_width` 853 (2026-09-30). Aim
-with `hb_driver`'s `world.aim_tile`, which probes.
+**The tile pitch is not 32 logical px square:** measured 34 x 25.5 at `ui_width` 853 (2026-09-30). Do not measure
+or calibrate it to aim: `hb_tile_to_screen` reports a tile's pixel and whether a click there round-trips to it
+(`hb_driver`'s `world.aim_tile` still probes, for the flows that click).
 
 ## 5. End-to-end: log in -> world -> combat
 
@@ -411,11 +592,15 @@ The verified sequence (menu-screen coords are logical; in-world uses `space:"win
 4. **Enter world**: click the character slot (slot 0 = 136,142) then **Start** (72,447). Wait ~5 s for
    the login->world handoff + map load; `hb_get_state` -> `in_game_screen`. Back to char-select from the
    world: `hb_click_widget hud.settings`, then `settings.switch_character` (Escape does nothing in-world).
-5. **Move**: left-click ground with `space:"window"`. Read position from the HUD ("Traveler Zone (x,y)")
-   or `hb_probe` `player_tile`. The camera scrolls; the player stays centred.
-6. **Combat**: press **Tab** to enter combat stance (the HUD stance button turns RED). Probe to find the
-   creature's on-screen hit-point (`creature_id` + `attackable:true`), then left-click it - the player
-   auto-paths into reach and swings, and green damage numbers pop over the target.
+   On char-select, **Log Out (`char_select.log_out`) and Escape go to the MAIN MENU, not the login screen**
+   (`character_select_screen.cpp`, `button_back`; HB-0182), so a re-login starts from `main_menu`.
+5. **Move**: to reach a tile, `hb_walk_to {x, y, wait:true}` (any tile on the map, no pixel; ARRIVED / STOPPED /
+   TIMED OUT, sect. 3c). To test what a real click does, left-click ground with `space:"window"`. Read position
+   from the HUD ("Traveler Zone (x,y)") or `hb_probe` `player_tile`. The camera scrolls; the player stays centred.
+6. **Combat**: press **Tab** to enter combat stance (the HUD stance button turns RED). `hb_entities {kinds:
+   ["creature"]}` lists what is near with its `object_id`; `hb_click_entity {object_id}` clicks a point on it that
+   the client says reaches it - the player auto-paths into reach and swings, and green damage numbers pop over the
+   target. (Probing a pixel, `creature_id` + `attackable:true`, still works for a hand-aimed click.)
 
 ## 6. Widgets by name, and the old coordinates as a fallback
 
@@ -442,15 +627,33 @@ Notes that save a session:
   `set_text` landed, without a live password in a tool result.
 - **A disabled widget is REPORTED, and `hb_click_widget` REFUSES it** (`widget is disabled: <id>`).
   "The button is there and dead" and "the button is missing" are different findings. An unknown id
-  errors too - a click that silently does nothing is the failure this removes.
+  errors too - a click that silently does nothing is the failure this removes. A widget another surface sits
+  over is listed `[COVERED by <owner>]` and `hb_click_widget` refuses it (`widget is covered by ...`) rather than
+  clicking whatever is in front; close the cover first.
 - **`char_create.preset0..N` carry the archetype NAME**, which kills the old "(205,438) is
   BATTLEMAGE" trap - the measured order is Archer / Battlemage / Mage / Support / Warrior, and it
   comes from server data, so read it rather than assume it.
 - `char_create.create` reports `enabled:false` while the name is empty or stat points remain, which
   is exactly the state that used to produce a silently-ignored click.
-- **Item grids are NOT enumerated** (`inventory`, `character_sheet`): their cells are
-  addressed by item GUID, not a stable id. Nor are `big_map` / `minimap` (no discrete controls).
-  Those still need coordinates.
+- **Item slots are widgets now.** `inventory.slot0..N` is one row per carried item (the bag has no fixed grid:
+  items float at their own positions, so the index is the order the owner fed them, and the bounds are the item's
+  opaque art), labelled with the item's display name. `character_sheet.slot0..10` are the 11 equip slots in layout
+  order: `value` names the slot (Head, Body, ...), `label` the worn item, and an empty slot is REPORTED but disabled
+  (a drop target, not a source). Both carry `slot` (the index), `item_id` (absent = empty) and `quantity`; the
+  `hb_widgets` row ends `slot N item #id xQty` or `slot N empty`. `big_map` / `minimap` have no discrete controls and
+  still need coordinates.
+- **Settings controls are widgets, in the world and on the front-end Settings screen.** A row is
+  `settings.<name>` (`settings.vsync`, `settings.show_stat_values`: its label key minus `settings.row_`); the front-end
+  screen adds `settings.cat_<name>` for its sidebar, `settings.back` and, for the scale rows, `_preview`. The Sound
+  rows are `settings.sound_<master|ambiance|effect|music|ui>_volume` (a slider) and `..._enabled` (a checkbox: on =
+  plays). In the in-world window the footer adds `settings.switch_character`, `settings.logout` and, while a display
+  change is staged, `settings.apply`.
+- **Optional fields on a widget row.** `visible:false` (only ever reported false): the row is laid out but scrolled out
+  of its window's viewport - `hb_widgets` tags it `[HIDDEN]` and `hb_click_widget` REFUSES it (`widget is scrolled out
+  of view: <id>`) with a hint to scroll first (`hb_wheel` over the window, then re-list). A slider reports `track` and
+  `thumb` rects (a click on the rail jumps to that step) and its `value`. A dropdown reports `options`, `selected`
+  and `value` (the selected text), and while its list is OPEN `option_rects` with `option_first` (the index of
+  `option_rects[0]`: only the rows the open list shows). Aim at an option's rect to pick it.
 - Widgets cover UI only. In-world targeting is `space:"window"` + `hb_probe`; a creature is not a
   widget.
 
@@ -475,16 +678,23 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
 
 - **Peace vs combat stance.** Peace stance plays a BOW motion and deals ZERO damage; only combat stance
   lands hits. Toggle with **Tab** (or the HUD stance button). Confirm via `hb_probe` `combat_stance`.
-- **Camera-locked coordinates.** See section 4 - re-probe between moves; do not reuse a screen pixel.
+- **Camera-locked coordinates.** See section 4 - do not reuse a screen pixel between moves; resolve the tile or
+  entity again (`hb_tile_to_screen`, `hb_entities`) or skip the pixel (`hb_walk_to`, `hb_click_entity`).
 - **Town vs monster maps.** The starting spawn (map 1, "Traveler Zone") is a safe town with NPCs and a
   practice `dummy` at tile **(141,35)** (attackable, great for combat tests). Real monsters
   (slime/orc/skeleton/...) spawn on OTHER maps (see `hb_world.creature_spawns`).
 - **Prefilled login field** -> `hb_set_text` (not `hb_text`, which appends and a full field ignores).
-- **`hb_get_state` is shallow** (screen id, cursor, mouse). For world position / creatures / tiles use
-  `hb_probe`. Note `hb_probe` only returns anything IN THE WORLD - the in-game screen is the only one
-  that implements it, so probing a menu returns `{}`. Its fields are nested under `detail`, and are
-  conditional: `on_stance_button` appears only when `on_hud`, `world_tile`/`entity_id` only when not,
-  and `creature_id` only when the pick is a creature rather than a player.
+- **`hb_get_state` carries the world's own keys, but no positions or creatures.** Everywhere: `screen`,
+  `transitioning`, `cursor_visible`, `mouse_x/y`, `latch_*`, `server_ping_ms` (in-world), `frame_rendered`. In
+  the world also `character`, `object_id`, `spawned` (the first world frame has run - wait for it before a
+  probe), `sky_time01`, `sky_time_override` (null unless `hb_set_time_of_day` froze it), `self_box`, `map {id,
+  name, light, weather}` plus the flat `map_id` (a `wait_for` state condition reads
+  only top-level keys), `modal_open` and `windows[]` (`{name, modal, x, y, w, h}`, back to front); a menu has
+  `spawned:false` and none of those. `audio` and `memory` are on every screen (above). The font-cache fields are gone. Creatures and ground items are
+  `hb_entities`, a tile's pixel `hb_tile_to_screen`, and what is under one point `hb_probe`. `hb_probe` only returns world detail IN THE WORLD - the in-game
+  screen is the only one that implements it, so probing a menu returns an empty `detail` (only `frame_times`
+  comes back). Its fields are nested under `detail`, and are conditional: `on_stance_button` appears only when
+  `on_hud`, `world_tile`/`entity_id` only when not, and `creature_id` only when the pick is a creature.
 - **`safe_attack` in a probe is the ARMED value**, not the sticky toggle (corrected 2026-09-06 - it
   used to report the latch alone, so a held-Ctrl modifier read wrong while blows were landing and
   contradicted `attackable` in the same reply). The probe also breaks out `safe_attack_toggle` and
@@ -561,7 +771,8 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   ```
   Move in SEVERAL steps, not one: a grip that tracks the pointer per motion event gets one sample from
   a single jump, and a drag that must cross a threshold may never register it.
-- **Screenshots are ~3.7 MB** full-window PNGs, so five of them exhaust a quarter of the budget.
+- **Screenshots are 4-6 MB** full-window PNGs (measured 3.7 MB in 2026-09, 4.4-5.7 MB since), so four of them
+  exhaust a quarter of the budget. `hb_screenshot` takes `region`, `scale` and `format:"jpg"` now (sect. 3): use them.
   **The 20 MB cap on `build/screenshots` is HARD and has no shot-heavy exemption** - a binding user
   rule, restated 2026-09-03 in `CLAUDE.md`. This line previously claimed the rule was suspended during
   a shot-heavy session; it was stale and wrong. Crop to the region you are asserting on rather than
@@ -594,29 +805,36 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   `sequence exceeded its 180s budget`, leaving the client partway through the sequence. Batching long
   waits to sit out a regen window does not work; break it into several batches.
 - **A world click that resolves to NOTHING is silent.** `hb_click` reports `ok` whether it attacked,
-  walked, started a pickup or did nothing. Worst case, measured 2026-09-06: a click directly on the
-  player's own sprite starts a pickup and returns before entity targeting, and the sprite covers the
-  tile NORTH of the foot tile - so **a target standing directly north is unattackable by click**
-  while `hb_probe` at that same pixel reports `attackable: true`. Attack from a diagonal or from the
-  north instead. Twenty clicks produced zero `attack_event`s before this was spotted.
+  walked, started a pickup or did nothing (`consumed by world` says only that nothing in front took it). Worst case, measured 2026-09-06: a click on the
+  player's own click box starts a pickup and returns before entity targeting, and the box covers the tile NORTH
+  of the foot tile (and reaches 2 tiles up) - so a ground click there is a pickup, and `hb_probe` at that pixel
+  reported `attackable: true`. Twenty clicks produced zero `attack_event`s before this was spotted. **Retired by
+  batch 2 as a trap, not as a fact:** the probe's `on_self_box` says it in advance, `hb_entities` finds a point on
+  the target's own art that a click really reaches (or says `blocked_by: self`), `hb_click_entity` refuses a blocked
+  one, and `hb_walk_to` / a `step` fallback walk to the tile north without a click. The tile itself is still not
+  clickable.
 - **The practice dummy is a RANGED spawn, not a fixed tile.** This playbook, `CLAUDE.md` and
   `.claude/agents/test.md` all say (141,35); the live instance was at (141,35) and its successors
-  respawned at (141,35) then (136,38). Read it as "near (141,35)" and re-probe each time.
+  respawned at (141,35) then (136,38). Read it as "near (141,35)" and ask `hb_entities` each time.
 - **An aim click that lands on an open dialog leaves NO trace.** The dialog consumes it before the cast
   code sees it, so there is no `packet_out` and not even the `client.warnings` / `cast_click_ignored` a
   genuinely ignored world click records. Measured 2026-09-15: a self-cast aimed at screen centre (427,240)
-  fell inside the still-open spell book (~(315,76)-(537,394)) and produced zero journal events. Close any
-  dialog covering the tile you aim at before the click.
+  fell inside the still-open spell book (~(315,76)-(537,394)) and produced zero journal events. Since batch 1
+  (2026-10-05) the click itself is no longer silent: its reply says `consumed by window dialog:spell_book` and
+  `ui.window/click_consumed` is journalled, and the probe's `covered_by` names the dialog before you click. The cast
+  code still sees nothing, so close any dialog covering the tile you aim at.
 - **Turning in place (`facing_change_request`) is a right-button HOLD, not a click.** `hb_mouse_down`
   with `right:true` on a tile other than your own, wait at least 0.1 s (`facing_throttle_seconds` in
   `in_game_screen.cpp`, which fires `face_cursor`), then `hb_mouse_up`. The journal shows
   `state.player/facing_requested`. Measured 2026-09-28. A click target north of the player is also
-  swallowed by `self_hides_pick` at 2 tiles, not just 1.
+  swallowed by the player's own click box at 2 tiles, not just 1 (`on_self_box` in the probe says so;
+  `self_hides_pick` cannot: it is true on any uncontested ground). To face a tile, hold the right button on a point
+  `hb_tile_to_screen` reports as not `on_self`.
 - **Picking up is a click on your OWN sprite, standing still ON the item's tile.** For example,
   `hb_click {960,500, space:"window"}` at 1920x1080. `begin_pickup` silently does nothing while you
   are moving or busy (`in_game_screen.cpp:7892-7896`), or when your tile holds no item (`:7919`).
-  Walk onto the tile, wait for `move_confirm`, then click. Measured 2026-09-28: `pickup_request`
-  17 ms after the click.
+  Walk onto the tile (`hb_walk_to {x, y, wait:true}`; an item row in `hb_entities` gives the tile), then click.
+  Measured 2026-09-28: `pickup_request` 17 ms after the click.
 
 ## 8. Test fixtures + direct-wire check
 
@@ -624,7 +842,7 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   the old accounts (`wave2test`, `syncacc01`..`08`, `botprobe`) are gone; `pool01`..`pool10` (characters
   `Pool01`..`Pool10`) replace them. **Request one from the PM** (SendMessage to `main`): it checks one out,
   which resets that character to the standard kit, and replies with the names; read the password through
-  `test_accounts.py password` (`.claude/agents/test.md`, Fixtures). Make your own account through the client's
+  `src/tools/test_accounts/test_accounts.py password` (`.claude/agents/test.md`, Fixtures). Make your own account through the client's
   **New Account page** (or over the wire: `account_create_request` / `character_create_request`) only when the
   PM says the pool is exhausted, and say so in your report. Passwords are hashed, so an existing account's
   cannot be recovered. Never touch `ShadowEvil` if it exists - it is the user's.
@@ -694,7 +912,7 @@ Drive the bridge directly (no MCP host), e.g. to smoke-test after a change. **Ea
 connection at a time** - if the `helbreath-client` MCP server has that client registered it holds that
 client's socket for its whole process lifetime, so this snippet will just wait. Use one or the other
 for a given client (a client the MCP server has never touched is free; a scan is what makes it touch
-one). Remember the wire argument names (`value`, `name`, `path`) differ from the tool schemas - see
+one). The `hb_flow.py` CLI is one such connection too (sect. 2b). Remember the wire argument names (`value`, `name`, `path`) differ from the tool schemas - see
 section 5.
 ```python
 import json, socket

@@ -1308,4 +1308,21 @@ namespace hb::client
 		return m_impl->ready;
 	}
 
+#ifdef DEF_CLAUDE_TESTING
+	sound_manager::clip_cache_usage sound_manager::clip_cache_stats() const
+	{
+		clip_cache_usage usage;
+		usage.bytes = m_impl->clip_bytes;
+		usage.budget_bytes = clip_cache_budget_bytes;
+		for (const auto& entry : m_impl->clips)
+		{
+			if (!entry.second.clip.empty())
+			{
+				++usage.entries;
+			}
+		}
+		return usage;
+	}
+#endif
+
 } // namespace hb::client

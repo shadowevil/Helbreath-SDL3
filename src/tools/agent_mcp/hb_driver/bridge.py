@@ -37,13 +37,18 @@ class bridge_error(common.flow_error):
 	"""The bridge refused a command or could not be reached."""
 
 
-def event_condition(channel, event_type=None, match=None):
-	"""A wait_for EVENT condition. `match` keys must ALL equal the event's data."""
+def event_condition(channel, event_type=None, match=None, object_id=None, message_contains=None):
+	"""A wait_for EVENT condition. `match` keys must ALL equal the event's data; `object_id` (an entity id) and
+	`message_contains` (text) are matched by the client."""
 	condition = {"channel": channel}
 	if event_type:
 		condition["type"] = event_type
 	if match:
 		condition["match"] = dict(match)
+	if object_id is not None:
+		condition["object_id"] = int(object_id)
+	if message_contains:
+		condition["message_contains"] = str(message_contains)
 	return condition
 
 
@@ -188,7 +193,18 @@ class session:
 
 	def click_widget(self, widget_id, right=False, shift=False, ctrl=False):
 		"""Click a widget by id; the client refuses an unknown or DISABLED one (no silent no-op)."""
-		return self.call("widget_click", {"id": widget_id, "right": right, "shift": shift, "ctrl": ctrl})
+		try:
+			return self.call("widget_click", {"id": widget_id, "right": right, "shift": shift, "ctrl": ctrl})
+		except bridge_error as error:
+			hinted = agent_mcp.with_scroll_hint(str(error))
+			if hinted != str(error):
+				raise bridge_error(hinted) from None
+			raise
+
+	def set_audio(self, **args):
+		"""set_audio {master_muted?, master?, music?, effects?, persist?}; no args reads back. Returns
+		{master_muted, master, music, effects, persisted}."""
+		return self.call("set_audio", {key: value for key, value in args.items() if value is not None})
 
 	def click(self, x, y, space=None, right=False, shift=False, ctrl=False):
 		args = {"x": int(x), "y": int(y), "right": right, "shift": shift, "ctrl": ctrl}
@@ -290,6 +306,8 @@ class session:
 				return None
 			if enabled and not widget.get("enabled", True):
 				return None
+			if widget.get("visible") is False:
+				return None  # scrolled out of its window's viewport: present, but a click would not reach it
 			return widget
 		widget = common.poll_until(found, timeout_s, poll_interval_s)
 		if not widget:
@@ -300,13 +318,15 @@ class session:
 	# --- journal ------------------------------------------------------------------------------
 
 	def journal(self, channels=None, types=None, exclude_types=None, max_events=None, after_seq=None,
-	            before_seq=None, from_ms=None, to_ms=None):
+	            before_seq=None, from_ms=None, to_ms=None, object_id=None, message_contains=None):
 		"""One NON-consuming journal_query: live (newest first) with no window, history with one."""
 		args = {}
 		for key, value in (("max", max_events), ("after_seq", after_seq), ("before_seq", before_seq),
-		                   ("from_ms", from_ms), ("to_ms", to_ms)):
+		                   ("from_ms", from_ms), ("to_ms", to_ms), ("object_id", object_id)):
 			if value is not None:
 				args[key] = int(value)
+		if message_contains:
+			args["message_contains"] = str(message_contains)
 		for key, value in (("channels", channels), ("types", types), ("exclude_types", exclude_types)):
 			if value:
 				args[key] = list(value)

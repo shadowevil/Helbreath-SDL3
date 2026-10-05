@@ -61,8 +61,9 @@ namespace hb::client
 		                  // off and on again opens a new frame-time measurement window
 		net_packet,       // packet_in, packet_out - ordinary traffic is observational, not diagnostic
 		chat_message,     // chat_line (a broadcast arrived, own lines included), chat_send (the input line sent)
-		ui_screen,        // screen_changed
-		ui_window,        // window_opened, window_closed (via close / dismissed / esc), click_routed
+		ui_screen,        // screen_changed, and the one-off readiness markers: screen_active (the fade-in ended),
+		                  // first_frame_presented (first present after a change), world_ready (the spawn frame ended)
+		ui_window,        // window_opened, window_closed (via close / dismissed / esc), click_consumed
 		ui_button,        // button_activated
 		client_warnings,  // sound_refused, log_line (warning), and future recoverable client faults
 		client_errors,    // log_line (error), and future hard client faults
@@ -163,22 +164,50 @@ namespace hb::client
 		std::string data;
 	};
 
-	// What one drain selects: `channels` by dotted-segment prefix, `types` then `exclude_types` by EXACT type.
-	// An empty list is no restriction. Filtered inside the drain, so `max` counts only events returned.
+	// The data keys that name an entity: an `object_id` filter admits an event carrying the id under any of them.
+	inline constexpr std::array<std::string_view, 5> journal_object_id_keys{"object_id", "attacker_id", "target_id",
+	                                                                        "caster", "anchor"};
+	// Where a `message_contains` filter reads: the `message` string (a packet's message name, a log line's text) or
+	// the `text` string (a chat line's words); either containing the needle admits the event.
+	inline constexpr std::array<std::string_view, 2> journal_message_openings{"\"message\":\"", "\"text\":\""};
+
+	// Filters on an event's DATA text, read without parsing it: `object_id` as any journal_object_id_keys
+	// value, `message_contains` as a substring of the `message` or `text` string. Empty = no restriction.
+	class journal_data_filter
+	{
+	public:
+		// Admits only events naming this object id.
+		void set_object_id(std::int64_t object_id);
+		void set_message_contains(std::string needle);
+
+		[[nodiscard]] bool admits(std::string_view data) const;
+
+	private:
+		// `"key":<id>` per id key, built once; a hit must end at ',' or '}' so 5 never matches 57.
+		std::vector<std::string> m_object_id_needles;
+		// true when the first string value under `opening` contains the needle
+		[[nodiscard]] bool string_field_contains(std::string_view data, std::string_view opening) const;
+		std::string m_message_contains;
+	};
+
+	// What one drain selects: `channels` by dotted-segment prefix, `types` then `exclude_types` by EXACT type,
+	// then the data filter. An empty list is no restriction. Filtered inside the drain, so `max` counts only
+	// events returned.
 	struct journal_selector
 	{
 		std::vector<std::string> channels;
 		std::vector<std::string> types;
 		std::vector<std::string> exclude_types;
+		journal_data_filter data;
 
-		[[nodiscard]] bool matches(journal_channel channel, std::string_view type) const
+		[[nodiscard]] bool matches(const journal_event& candidate) const
 		{
 			if (!channels.empty())
 			{
 				bool wanted = false;
 				for (const std::string& selector : channels)
 				{
-					if (journal_channel_matches(channel, selector))
+					if (journal_channel_matches(candidate.channel, selector))
 					{
 						wanted = true;
 						break;
@@ -189,11 +218,15 @@ namespace hb::client
 					return false;
 				}
 			}
-			if (!types.empty() && std::ranges::find(types, type) == types.end())
+			if (!types.empty() && std::ranges::find(types, candidate.type) == types.end())
 			{
 				return false;
 			}
-			return std::ranges::find(exclude_types, type) == exclude_types.end();
+			if (std::ranges::find(exclude_types, candidate.type) != exclude_types.end())
+			{
+				return false;
+			}
+			return data.admits(candidate.data);
 		}
 	};
 
@@ -362,6 +395,8 @@ namespace hb::client
 
 		// Milliseconds since the journal came up: the clock every event's t_ms is read from.
 		[[nodiscard]] std::uint64_t elapsed_ms() const;
+		// The same clock in microseconds, for an instant taken elsewhere (a network-thread read stamp); 0 before it.
+		[[nodiscard]] std::uint64_t micros_at(std::chrono::steady_clock::time_point instant) const;
 
 	private:
 		agent_journal();

@@ -56,6 +56,8 @@
     <ClCompile Include="agent_bridge.cpp" />
     <ClCompile Include="agent_journal.cpp" />
     <ClCompile Include="frame_timing.cpp" />
+    <ClCompile Include="packet_journal.cpp" />
+    <ClCompile Include="process_memory.cpp" />
     <ClCompile Include="ambient_director.cpp" />
     <ClCompile Include="application.cpp" />
     <ClCompile Include="asset_archives.cpp" />
@@ -195,6 +197,8 @@
     <ClInclude Include="agent_bridge.h" />
     <ClInclude Include="agent_journal.h" />
     <ClInclude Include="frame_timing.h" />
+    <ClInclude Include="packet_journal.h" />
+    <ClInclude Include="process_memory.h" />
     <ClInclude Include="agent_widget.h" />
     <ClInclude Include="ambient_director.h" />
     <ClInclude Include="angles.h" />

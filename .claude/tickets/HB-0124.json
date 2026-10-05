@@ -1,7 +1,7 @@
 {
   "id": "HB-0124",
   "summary": "Inventory and dialog item slots have no widget ids",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
@@ -13,7 +13,7 @@
   ],
   "author": "test",
   "created": "2026-09-29T00:00:00Z",
-  "updated": "2026-10-05T00:04:50Z",
+  "updated": "2026-10-05T19:09:21Z",
   "links": {
     "commits": [],
     "files": [
@@ -21,5 +21,5 @@
     ],
     "tickets": []
   },
-  "body": "From `cleanup_backlog.md` 5g (2026-09-29). Inventory / dialog item slots have no widget ids, so a test finds them\nfrom screenshot pixels only.\n\n### Current code\n`inventory_dialog.cpp` has no `agent_page_widgets` (only the shop, spell book, settings and similar dialogs do).\n"
+  "body": "From `cleanup_backlog.md` 5g (2026-09-29). Inventory / dialog item slots have no widget ids, so a test finds them\nfrom screenshot pixels only.\n\n### Current code\n`inventory_dialog.cpp` has no `agent_page_widgets` (only the shop, spell book, settings and similar dialogs do).\n\nDone (2026-10-05, bridge batches 3-4, client): verified live in Debug; see dev-changelog Client bullets. Harness tools follow.\n"
 }

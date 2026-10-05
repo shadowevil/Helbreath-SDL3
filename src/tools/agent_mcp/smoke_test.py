@@ -238,6 +238,25 @@ class fake_bridge(threading.Thread):
                     "matched": {"index": 0, "condition": first, "observed": "in_game_screen"},
                     "state": {"screen": "in_game_screen"},
                     "cursor": 42, "dropped": 0, "events": []}}
+            if first.get("type") == "walk_arrived":
+                goal = first.get("match") or {}
+                if goal.get("goal_x") == 77:
+                    return {"id": rid, "ok": True, "result": {
+                        "satisfied": True, "matched": {"index": 1, "condition": conditions[1], "event": {
+                            "seq": 50, "t_ms": 2000, "frame": 30, "channel": "state.player", "type": "walk_stopped",
+                            "data": {"tile_x": 76, "tile_y": 5, "goal_x": 77, "goal_y": 5, "arrived": False,
+                                     "reason": "blocked"}}},
+                        "state": {"screen": "in_game_screen"}, "cursor": 51, "dropped": 0, "events": []}}
+                if goal.get("goal_x") == 88:
+                    return {"id": rid, "ok": True, "result": {
+                        "satisfied": False, "state": {"screen": "in_game_screen"}, "cursor": 51, "dropped": 0,
+                        "events": []}}
+                return {"id": rid, "ok": True, "result": {
+                    "satisfied": True, "matched": {"index": 0, "condition": first, "event": {
+                        "seq": 50, "t_ms": 2000, "frame": 30, "channel": "state.player", "type": "walk_arrived",
+                        "data": {"tile_x": goal.get("goal_x"), "tile_y": goal.get("goal_y"),
+                                 "goal_x": goal.get("goal_x"), "goal_y": goal.get("goal_y"), "arrived": True}}},
+                    "state": {"screen": "in_game_screen"}, "cursor": 51, "dropped": 0, "events": []}}
             if first.get("channel") == "client.warnings":
                 # an EVENT condition reports the event that fired it
                 return {"id": rid, "ok": True, "result": {
@@ -258,11 +277,78 @@ class fake_bridge(threading.Thread):
                 "satisfied": False, "state": {"screen": "login_screen"},
                 "cursor": 42, "dropped": 0, "events": []}}
         if cmd == "get_state":
-            return {"id": rid, "ok": True, "result": {"screen": "login_screen", "transitioning": False}}
+            return {"id": rid, "ok": True, "result": {
+                "screen": "login_screen", "transitioning": False,
+                "audio": {"master_muted": True, "master": 80, "music": 50, "effects": 70},
+                "memory": {"working_set_kb": 524288, "commit_kb": 600000, "peak_working_set_kb": 600000,
+                           "clip_cache_bytes": 12582912, "clip_cache_entries": 120,
+                           "clip_cache_budget_bytes": 67108864, "tile_sheet_cache_bytes": 4194304,
+                           "minimap_cache_bytes": 524288}}}
+        if cmd == "set_audio":
+            args = request.get("args") or {}
+            return {"id": rid, "ok": True, "result": {
+                "master_muted": args.get("master_muted", False), "master": args.get("master", 100),
+                "music": args.get("music", 80), "effects": args.get("effects", 70),
+                "persisted": bool(args.get("persist"))}}
+        if cmd == "widgets":
+            return {"id": rid, "ok": True, "result": {"ui_width": 853, "ui_height": 480, "widgets": [
+                {"id": "inventory.slot0", "kind": "slot", "label": "", "owner": "dialog:inventory", "x": 10, "y": 20,
+                 "w": 32, "h": 32, "enabled": True, "slot": 0, "item_id": 115, "quantity": 2},
+                {"id": "inventory.slot1", "kind": "slot", "label": "", "owner": "dialog:inventory", "x": 50, "y": 20,
+                 "w": 32, "h": 32, "enabled": True, "slot": 1, "quantity": 0},
+                {"id": "inventory.slot30", "kind": "slot", "label": "", "owner": "dialog:inventory", "x": 50, "y": 900,
+                 "w": 32, "h": 32, "enabled": True, "slot": 30, "quantity": 0, "visible": False},
+                {"id": "settings.sound_master_volume", "kind": "slider", "label": "Master", "owner": "dialog:settings",
+                 "x": 100, "y": 60, "w": 120, "h": 12, "enabled": True, "value": "80%",
+                 "track": {"x": 100, "y": 64, "w": 120, "h": 4}, "thumb": {"x": 196, "y": 60, "w": 8, "h": 12}},
+                {"id": "settings.language", "kind": "dropdown", "label": "Language", "owner": "dialog:settings",
+                 "x": 100, "y": 90, "w": 120, "h": 16, "enabled": True, "options": ["English", "Deutsch"],
+                 "selected": 0}]}}
+        if cmd == "widget_click":
+            args = request.get("args") or {}
+            if args.get("id") == "inventory.slot30":
+                return {"id": rid, "ok": False, "error": "widget is scrolled out of view: inventory.slot30"}
+            return {"id": rid, "ok": True, "result": {"id": args.get("id"), "x": 1, "y": 2}}
         if cmd == "screenshot":
             path = (request.get("args") or {}).get("path")
             write_png(path, 192, 108)
             return {"id": rid, "ok": True, "result": {"path": path}}
+        if cmd == "entities":
+            return {"id": rid, "ok": True, "result": {
+                "player_tile": [134, 37], "total": 3, "count": 3, "truncated": False, "entities": [
+                    {"object_id": 19, "kind": "npc", "name": "gandalf", "display_id": 7, "tile": [136, 36],
+                     "distance": 2, "alive": True, "dead": False, "attackable": False, "interactable": True,
+                     "on_screen": True, "clickable": True, "click_action": "talk",
+                     "point": {"logical": [470, 220], "window": [1060, 480]}},
+                    {"object_id": 44, "kind": "creature", "name": "slime", "creature_id": 3, "display_id": 9,
+                     "tile": [150, 40], "distance": 16, "hp": 8, "max_hp": 20, "alive": True, "dead": False,
+                     "attackable": True, "interactable": False, "on_screen": False, "clickable": False,
+                     "blocked_by": "off_screen", "point": {"logical": [999, 300], "window": [2100, 700]}},
+                    {"object_id": 7001, "kind": "item", "name": "dagger", "item_id": 115, "quantity": 2, "z": 0,
+                     "tile": [134, 38], "distance": 1, "on_screen": True, "clickable": False, "point_kind": "tile",
+                     "point": {"logical": [426, 265], "window": [960, 590]}},
+                ]}}
+        if cmd == "tile_to_screen":
+            args = request.get("args") or {}
+            if args.get("x") == 999:
+                return {"id": rid, "ok": True, "result": {"tile": [999, 5], "in_bounds": False, "on_screen": False,
+                                                          "logical": [0, 0], "window": [0, 0], "player_tile": [134, 37]}}
+            return {"id": rid, "ok": True, "result": {
+                "tile": [args.get("x"), args.get("y")], "in_bounds": True, "on_screen": True, "logical": [460, 240],
+                "window": [1034, 540], "player_tile": [134, 37], "resolves_to": [args.get("x"), args.get("y")],
+                "round_trip": True, "front": {"kind": "world", "owner": "screen:in_game"}, "on_self": False}}
+        if cmd == "walk_to":
+            args = request.get("args") or {}
+            if args.get("x") == 99:
+                return {"id": rid, "ok": False, "error": "walk_to refused: only a teleport leads to (99,9)"}
+            return {"id": rid, "ok": True, "result": {"goal": [args["x"], args["y"]], "from": [134, 37],
+                                                      "map": "default", "status": "walking", "path_len": 6,
+                                                      "reachable": True}}
+        if cmd == "set_time_of_day":
+            t01 = (request.get("args") or {}).get("t01")
+            return {"id": rid, "ok": True, "result": {
+                "sky_time_override": None if t01 == "off" else t01, "sky_time01": 0.1 if t01 == "off" else t01,
+                "map_light": "cycle"}}
         if cmd == "click":
             return {"id": rid, "ok": True, "result": {"consumed_by": {"kind": "window", "owner": "inventory"}}}
         if cmd == "mouse_down":
@@ -567,9 +653,9 @@ badtrail = rpc("tools/call", {"name": "hb_wait_for", "arguments": {
     "conditions": [{"channel": "state.player"}], "timeout_ms": 1000, "trail": "lots"}})
 check("a bad trail is an error", badtrail["result"].get("isError") is True, badtrail)
 
-stray = rpc("tools/call", {"name": "hb_journal_drain", "arguments": {"object_id": 7}})
+stray = rpc("tools/call", {"name": "hb_journal_drain", "arguments": {"entity": 7}})
 check("hb_journal_drain refuses an unknown key", stray["result"].get("isError") is True
-      and "object_id" in stray["result"]["content"][0]["text"], stray)
+      and "entity" in stray["result"]["content"][0]["text"], stray)
 strict_batch = rpc("tools/call", {"name": "hb_batch", "arguments": {"steps": [
     {"tool": "hb_ping", "arguments": {}}, {"tool": "hb_journal_drain", "arguments": {"limit": 5}}]}})
 check("an unknown journal key in a batch is caught up front", strict_batch["result"].get("isError") is True
@@ -591,6 +677,154 @@ check("format_consumed degrades on a missing or malformed field",
 config = rpc("tools/call", {"name": "hb_batch", "arguments": {"steps": [
     {"tool": "hb_journal_config", "arguments": {}}]}})
 check("hb_journal_config is a batch step", not config["result"].get("isError"), config)
+
+print("  -- world tools (client batch 2) --")
+entities = rpc("tools/call", {"name": "hb_entities", "arguments": {"kinds": ["npc", "creature", "item"]}})
+text = entities["result"]["content"][0]["text"]
+check("hb_entities is one compact line per entity, nearest first", not entities["result"].get("isError")
+      and text.splitlines()[0].startswith("player (134,37) - 3 of 3 entities") and len(text.splitlines()) == 4, text)
+check("a clickable row names its action and window point",
+      "#19 npc gandalf (136,36) d2 [interactable] -> talk at window (1060,480)" in text, text)
+check("a blocked row names blocked_by", "#44 creature slime (150,40) d16 hp 8/20 [attackable] NOT CLICKABLE: off_screen" in text, text)
+check("an item row says how to pick it up", "#7001 item dagger x2" in text and "stand on the tile" in text, text)
+wire = [r for r in bridge.seen if r["cmd"] == "entities"][-1]["args"]
+check("the harness caps rows by default and passes the filter through",
+      wire == {"max": agent_mcp.ENTITIES_DEFAULT_MAX, "kinds": ["npc", "creature", "item"]}, wire)
+check("raw:true returns the client's JSON",
+      '"entities"' in rpc("tools/call", {"name": "hb_entities", "arguments": {"raw": True}})["result"]["content"][0]["text"])
+badkind = rpc("tools/call", {"name": "hb_entities", "arguments": {"kinds": ["dragon"]}})
+check("an unknown kind is refused", badkind["result"].get("isError") is True, badkind)
+stray_key = rpc("tools/call", {"name": "hb_entities", "arguments": {"radius_tiles": 5}})
+check("an unknown hb_entities key is refused, not dropped", stray_key["result"].get("isError") is True
+      and "radius_tiles" in stray_key["result"]["content"][0]["text"], stray_key)
+
+seen_before = len(bridge.seen)
+clicked = rpc("tools/call", {"name": "hb_click_entity", "arguments": {"object_id": 19}})
+text = clicked["result"]["content"][0]["text"]
+sent_click = [r for r in bridge.seen[seen_before:] if r["cmd"] == "click"]
+check("hb_click_entity clicks the entity's WINDOW point and reports the expected action and consumer",
+      not clicked["result"].get("isError") and sent_click and sent_click[0]["args"]["space"] == "window"
+      and (sent_click[0]["args"]["x"], sent_click[0]["args"]["y"]) == (1060, 480)
+      and "expected talk" in text and "consumed by window inventory" in text, (text, sent_click))
+seen_before = len(bridge.seen)
+blocked = rpc("tools/call", {"name": "hb_click_entity", "arguments": {"object_id": 44}})
+text = blocked["result"]["content"][0]["text"]
+check("hb_click_entity refuses a blocked entity by name and sends no click", blocked["result"].get("isError") is True
+      and "blocked_by off_screen" in text and not [r for r in bridge.seen[seen_before:] if r["cmd"] == "click"], text)
+item = rpc("tools/call", {"name": "hb_click_entity", "arguments": {"object_id": 7001}})
+check("an item is not clicked by entity", item["result"].get("isError") is True
+      and "ground item" in item["result"]["content"][0]["text"], item)
+missing = rpc("tools/call", {"name": "hb_click_entity", "arguments": {"object_id": 5}})
+check("an unknown object_id is a named error", missing["result"].get("isError") is True
+      and "no entity with object_id 5" in missing["result"]["content"][0]["text"], missing)
+
+tts = rpc("tools/call", {"name": "hb_tile_to_screen", "arguments": {"x": 140, "y": 38}})
+text = tts["result"]["content"][0]["text"]
+check("hb_tile_to_screen is one line with the pixel, the round trip and the front",
+      text.startswith("tile (140,38) -> window (1034,540) logical (460,240), on screen, a click there resolves to (140,38)")
+      and "front world screen:in_game" in text and "\n" not in text, text)
+off = rpc("tools/call", {"name": "hb_tile_to_screen", "arguments": {"x": 999, "y": 5}})
+check("a tile outside the map says so", "OUTSIDE the map" in off["result"]["content"][0]["text"], off)
+
+walk = rpc("tools/call", {"name": "hb_walk_to", "arguments": {"x": 140, "y": 38}})
+text = walk["result"]["content"][0]["text"]
+check("hb_walk_to returns at the start by default", "walking, path_len 6" in text and "ARRIVED" not in text, text)
+walked = rpc("tools/call", {"name": "hb_walk_to", "arguments": {"x": 140, "y": 38, "wait": True, "timeout_ms": 3000}})
+text = walked["result"]["content"][0]["text"]
+wait_wire = [r for r in bridge.seen if r["cmd"] == "wait_for" and r["args"]["conditions"][0].get("type") == "walk_arrived"][-1]["args"]
+check("hb_walk_to wait:true reports the arrival", "ARRIVED at (140,38)" in text, text)
+check("the wait is registered for THIS goal only (so the previous walk's stop is not mistaken for it)",
+      wait_wire["conditions"][0]["match"] == {"goal_x": 140, "goal_y": 38}
+      and wait_wire["conditions"][1]["type"] == "walk_stopped" and wait_wire["timeout_ms"] == 3000, wait_wire)
+stopped = rpc("tools/call", {"name": "hb_walk_to", "arguments": {"x": 77, "y": 5, "wait": True}})
+check("a walk_stopped is a result with its reason, not an error", not stopped["result"].get("isError")
+      and "STOPPED at (76,5) (reason blocked)" in stopped["result"]["content"][0]["text"], stopped)
+timed = rpc("tools/call", {"name": "hb_walk_to", "arguments": {"x": 88, "y": 5, "wait": True, "timeout_ms": 500}})
+check("a wait that times out says so", "TIMED OUT" in timed["result"]["content"][0]["text"], timed)
+refused = rpc("tools/call", {"name": "hb_walk_to", "arguments": {"x": 99, "y": 9, "wait": True}})
+check("a refused walk_to is an error carrying the client's reason", refused["result"].get("isError") is True
+      and "walk_to refused" in refused["result"]["content"][0]["text"], refused)
+nocoord = rpc("tools/call", {"name": "hb_walk_to", "arguments": {"x": 1}})
+check("hb_walk_to without y is refused", nocoord["result"].get("isError") is True, nocoord)
+
+day = rpc("tools/call", {"name": "hb_set_time_of_day", "arguments": {"t01": 0.75}})
+check("hb_set_time_of_day sets the override", "override 0.75" in day["result"]["content"][0]["text"], day)
+off_day = rpc("tools/call", {"name": "hb_set_time_of_day", "arguments": {"t01": "off"}})
+check("'off' returns to the server clock", "OFF" in off_day["result"]["content"][0]["text"], off_day)
+bad_day = rpc("tools/call", {"name": "hb_set_time_of_day", "arguments": {"t01": 2}})
+check("an out-of-range time is refused before the wire", bad_day["result"].get("isError") is True, bad_day)
+
+look = rpc("tools/call", {"name": "hb_batch", "arguments": {"steps": [
+    {"tool": "hb_entities", "arguments": {"max": 2}},
+    {"tool": "hb_tile_to_screen", "arguments": {"x": 1, "y": 2}},
+    {"tool": "hb_click_entity", "arguments": {"object_id": 19}},
+    {"tool": "hb_walk_to", "arguments": {"x": 3, "y": 4, "wait": True}},
+    {"tool": "hb_set_time_of_day", "arguments": {"t01": 0.5}}]}})
+check("every world tool is a batch step", not look["result"].get("isError")
+      and "step 4 [hb_set_time_of_day]: ok" in look["result"]["content"][0]["text"], look["result"]["content"][0]["text"])
+badstep = rpc("tools/call", {"name": "hb_batch", "arguments": {"steps": [
+    {"tool": "hb_ping", "arguments": {}}, {"tool": "hb_walk_to", "arguments": {"x": 1, "tile": 2}}]}})
+check("a bad world-tool step is caught before the batch runs", badstep["result"].get("isError") is True
+      and "BATCH FAILED" not in badstep["result"]["content"][0]["text"], badstep)
+
+filtered = rpc("tools/call", {"name": "hb_journal_drain", "arguments": {"object_id": 19, "message_contains": "hello"}})
+wire = [r for r in bridge.seen if r["cmd"] == "journal_query"][-1]["args"]
+check("hb_journal_drain passes object_id and message_contains to the client",
+      not filtered["result"].get("isError") and wire.get("object_id") == 19 and wire.get("message_contains") == "hello", wire)
+cond = {"channel": "chat.message", "message_contains": "hello", "object_id": 19}
+rpc("tools/call", {"name": "hb_wait_for", "arguments": {"conditions": [cond], "timeout_ms": 500}})
+wire = [r["args"] for r in bridge.seen if r["cmd"] == "wait_for"
+        and r["args"]["conditions"][0].get("channel") == "chat.message"][-1]
+check("a wait_for condition's object_id / message_contains reach the client untouched",
+      wire["conditions"] == [cond], wire)
+
+audio_read = rpc("tools/call", {"name": "hb_set_audio", "arguments": {}})
+text = audio_read["result"]["content"][0]["text"]
+wire = [r for r in bridge.seen if r["cmd"] == "set_audio"][-1]["args"]
+check("hb_set_audio with no arguments reads back", wire == {} and not audio_read["result"].get("isError")
+      and text.split("audio: ")[1].startswith("master playing"), (wire, text))
+audio_set = rpc("tools/call", {"name": "hb_set_audio", "arguments": {
+    "master_muted": True, "music": 30, "persist": True}})
+text = audio_set["result"]["content"][0]["text"]
+wire = [r for r in bridge.seen if r["cmd"] == "set_audio"][-1]["args"]
+check("hb_set_audio sends only what was given and reports what is now set",
+      wire == {"master_muted": True, "music": 30, "persist": True} and "audio now: master MUTED" in text
+      and "music 30" in text and "(saved to client.json)" in text, (wire, text))
+for bad in ({"master": 101}, {"music": "loud"}, {"master_muted": "yes"}, {"volume": 5}):
+    refused_audio = rpc("tools/call", {"name": "hb_set_audio", "arguments": bad})
+    check("hb_set_audio refuses {}".format(bad), refused_audio["result"].get("isError") is True, refused_audio)
+batched = rpc("tools/call", {"name": "hb_batch", "arguments": {"steps": [
+    {"tool": "hb_set_audio", "arguments": {"master_muted": True}}, {"tool": "hb_get_state", "arguments": {}}]}})
+check("hb_set_audio is a batch step", not batched["result"].get("isError")
+      and "step 0 [hb_set_audio]: ok" in batched["result"]["content"][0]["text"], batched["result"]["content"][0]["text"])
+
+state = rpc("tools/call", {"name": "hb_get_state", "arguments": {}})
+text = state["result"]["content"][0]["text"]
+check("hb_get_state folds audio and memory into one line each",
+      "audio: master MUTED, volumes master 80 music 50 effects 70" in text
+      and "memory: working set 512.0 MB (peak 585.9), commit 585.9 MB; clip cache 12.0 / 64.0 MB budget (120 entries)" in text
+      and '"master_muted"' not in text and '"working_set_kb"' not in text, text)
+raw_state = rpc("tools/call", {"name": "hb_get_state", "arguments": {"raw": True}})
+check("raw:true gives the client's whole JSON", '"working_set_kb": 524288' in raw_state["result"]["content"][0]["text"],
+      raw_state)
+
+widgets = rpc("tools/call", {"name": "hb_widgets", "arguments": {}})
+text = widgets["result"]["content"][0]["text"]
+check("hb_widgets shows an item slot, an empty slot, a hidden slot, a slider and a dropdown on one line each",
+      "slot 0 item #115 x2" in text and "slot 1 empty" in text
+      and "[HIDDEN - scrolled out of view" in text and "track (100,64 120x4) thumb (196,60 8x12)" in text
+      and "options [English | Deutsch] selected 0" in text, text)
+scrolled = rpc("tools/call", {"name": "hb_click_widget", "arguments": {"id": "inventory.slot30"}})
+text = scrolled["result"]["content"][0]["text"]
+check("clicking a scrolled-out widget is refused with a scroll hint", scrolled["result"].get("isError") is True
+      and "scrolled out of view: inventory.slot30" in text and "hb_wheel" in text, text)
+slot_click = rpc("tools/call", {"name": "hb_click_widget", "arguments": {"id": "inventory.slot0"}})
+check("a visible slot is clicked by its id", not slot_click["result"].get("isError")
+      and "inventory.slot0" in slot_click["result"]["content"][0]["text"], slot_click)
+walk_flow = rpc("tools/call", {"name": "hb_flow", "arguments": {"flow": "walk_to", "x": 1, "y": 2}})
+text = walk_flow["result"]["content"][0]["text"]
+check("hb_flow walk_to is gone and the error names the tool", walk_flow["result"].get("isError") is True
+      and "hb_walk_to" in text, text)
 
 print("  -- hb_clients --")
 dup = rpc("tools/call", {"name": "hb_clients", "arguments": {"action": "register", "port": PORT, "client": "twin"}})

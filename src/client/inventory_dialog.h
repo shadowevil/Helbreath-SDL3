@@ -53,6 +53,9 @@ namespace hb::client
 		void render_cursor_overlay(renderer& target, screen_context& ctx) override; // the held-item tooltip
 		bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
 		void update(double step_seconds) override;
+#ifdef DEF_CLAUDE_TESTING
+		void agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx) override;
+#endif
 
 	private:
 		// the front-most item whose silhouette (plus the hit margin) the panel-local point lands on, or 0

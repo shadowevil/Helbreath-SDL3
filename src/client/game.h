@@ -96,6 +96,32 @@ namespace hb::client
 		// agent_bridge widgets: the active screen's controls, front to back, in logical coordinates
 		[[nodiscard]] virtual std::vector<agent_widget> agent_widgets() { return {}; }
 
+		// agent_bridge world commands (entities, tile_to_screen, walk_to, set_time_of_day): the reply as a JSON
+		// object, or false with `error`
+		[[nodiscard]] virtual bool agent_world(const agent_world_request& request, std::string& reply_json,
+		                                       std::string& error)
+		{
+			static_cast<void>(request);
+			static_cast<void>(reply_json);
+			error = "no game";
+			return false;
+		}
+
+		// agent_bridge markers: called by the application after every present, so the first present of a new screen
+		// can be journalled (ui.screen / first_frame_presented)
+		virtual void agent_frame_presented() {}
+
+		// agent_bridge set_audio: applies the mixer change live on any screen, saves it only when asked; the reply is
+		// the resulting mixer as a JSON object, or false with `error`
+		[[nodiscard]] virtual bool agent_set_audio(const agent_audio_request& request, std::string& reply_json,
+		                                           std::string& error)
+		{
+			static_cast<void>(request);
+			static_cast<void>(reply_json);
+			error = "no game";
+			return false;
+		}
+
 		// agent_bridge modifiers: a latch OR-ed over the hardware state (the event vocabulary has no key_up);
 		// nullopt leaves a key unchanged. Returns the latch, not the effective state.
 		virtual input_modifiers agent_set_modifier_latch(std::optional<bool> shift, std::optional<bool> ctrl,

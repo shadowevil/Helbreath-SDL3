@@ -15,6 +15,7 @@
 - Values on the Settings System page are no longer clipped at small interface scales.
 - A large action bar no longer runs off the edges of a small window.
 - Every popup and alert, including login messages, now sits in the exact centre of the window.
+- The ping shown in Settings no longer carries over a stale value after logging out or switching character.
 - The version text in the corner is smaller, lighter, crisp, not bold, and in the same spot on every screen.
 
 **Added**

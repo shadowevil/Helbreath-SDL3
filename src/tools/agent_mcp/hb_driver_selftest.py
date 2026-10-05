@@ -114,7 +114,17 @@ class fake_client:
 		self.swallow_clicks = False   # a world click that sends nothing (blocked tile, dialog, busy)
 		self.max_steps = None         # a walk that stops this many steps in (blocked / interrupted)
 		self.steps_taken = 0
-		self.emit_walk_end = False    # the client's walk-end journal event (client batch 2)
+		self.emit_walk_end = False    # the client's walk events on a plain click (client batch 2); walk_to always emits
+		self.walk_to_active = False   # the walk in progress was ordered by walk_to
+		self.has_walk_to = True       # the client knows walk_to / tile_to_screen (False = a batch-1 client)
+		self.has_tile_to_screen = False
+		self.walk_refusal = None      # a walk_to refusal message
+		self.counts = {}              # wire commands received, by name
+		self.cover_all = False        # with report_fronts: a window covers every point of the view
+		self.has_set_audio = True     # the client knows set_audio (client batch 3-4)
+		self.audio_volumes = {"master": 100, "music": 80, "effects": 70}
+		self.hidden_ids = set()       # widget ids the client reports scrolled out of view
+		self.emit_ready_markers = False   # world_ready / first_frame_presented / screen_active (client batch 3-4)
 		self.probe_lag = False        # the probe's player_tile reads one tile short
 		self.new_probe_fields = False # on_self_sprite + self_hides_pick on EVERY probe (self_hides_pick true on open ground)
 		self.report_fronts = False    # the probe / click report front / covered_by / consumed_by (client batch 1)
@@ -347,6 +357,27 @@ class fake_client:
 			self.dialog_open = False
 			self.set_screen("character_select_screen" if wid == "settings.switch_character" else "main_menu_screen")
 
+	def start_walk(self, goal, source):
+		self.path = [goal]
+		self.walk_to_active = source == "walk_to"
+		if self.emit_walk_end or self.walk_to_active:
+			self.record("state.player", "walk_started", from_x=self.player[0], from_y=self.player[1], goal_x=goal[0],
+			            goal_y=goal[1], path_len=max(abs(goal[0] - self.player[0]), abs(goal[1] - self.player[1])),
+			            reachable=True, source=source)
+
+	def end_walk(self, arrived):
+		if self.emit_walk_end or self.walk_to_active:
+			goal = self.path[0]
+			if arrived:
+				self.record("state.player", "walk_arrived", tile_x=self.player[0], tile_y=self.player[1],
+				            goal_x=goal[0], goal_y=goal[1], arrived=True)
+			else:
+				self.record("state.player", "walk_stopped", tile_x=self.player[0], tile_y=self.player[1],
+				            goal_x=goal[0], goal_y=goal[1], arrived=False, reason="blocked")
+		self.path = []
+		self.steps_taken = 0
+		self.walk_to_active = False
+
 	def dismiss_message(self):
 		dismiss = self.overlay.get("dismiss")
 		self.overlay = None
@@ -369,7 +400,9 @@ class fake_client:
 			detail = self.probe_detail(x, y)
 			if detail.get("on_hud") or detail.get("on_self_sprite"):
 				return
-			self.path = [tuple(detail["walk_goal_tile"])]
+			if detail.get("on_self_box"):
+				return  # a click in the click-on-self box is a pickup, never a move
+			self.start_walk(tuple(detail["walk_goal_tile"]), "order")
 			return
 		for item in self.widgets()["widgets"]:
 			if item["x"] <= x <= item["x"] + item["w"] and item["y"] <= y <= item["y"] + item["h"] and item["enabled"]:
@@ -390,7 +423,7 @@ class fake_client:
 		detail.update({"on_hud": False, "world_tile": list(tile), "walk_goal_tile": list(tile)})
 		if self.report_fronts:
 			# a window covers the right-hand strip of the view
-			covered = x > world_ui_width - 90
+			covered = self.cover_all or x > world_ui_width - 90
 			detail["front"] = {"kind": "window" if covered else "world", "owner": "inventory" if covered else ""}
 			if covered:
 				detail["covered_by"] = "inventory"
@@ -398,6 +431,8 @@ class fake_client:
 		if self.new_probe_fields:
 			# the current client: both keys on every probe, self_hides_pick true on any uncontested ground
 			detail.update({"on_self_sprite": False, "self_hides_pick": True})
+		if self.new_probe_fields and tile in (self.player, (self.player[0], self.player[1] - 1)):
+			detail["on_self_box"] = True   # the generous click-on-self box covers its own tile and the one north
 		if tile in (self.player, (self.player[0], self.player[1] - 1)) and (y - 240) % 32 < 20:
 			detail.update({"identifiable": True, "is_player": True, "on_self_sprite": True, "self_hides_pick": True})
 		if self.creature_tile and tile == self.creature_tile:
@@ -443,11 +478,7 @@ class fake_client:
 					self.steps_taken += 1
 					target = self.path[0]
 					if self.player == target or (self.max_steps is not None and self.steps_taken >= self.max_steps):
-						if self.emit_walk_end:
-							self.record("state.player", "walk_arrived", arrived=self.player == target,
-							            to_x=self.player[0], to_y=self.player[1])
-						self.path = []
-						self.steps_taken = 0
+						self.end_walk(self.player == target)
 			return self.settle()
 
 	def on_enter_screen(self, previous):
@@ -459,6 +490,11 @@ class fake_client:
 		self.record("state.map", "map_changed", **{"from": "", "to": "default", "x": self.player[0], "y": self.player[1], "reason": "entry"})
 		self.record("ui.window", "window_closed", window="entering", via="dismissed")
 		self.spawned = True
+		if self.emit_ready_markers:
+			if self.screen == "in_game_screen":
+				self.record("ui.screen", "first_frame_presented", screen="in_game_screen")
+				self.record("ui.screen", "screen_active", screen="in_game_screen")
+			self.record("ui.screen", "world_ready", map="default", tile_x=self.player[0], tile_y=self.player[1])
 
 	def settle(self):
 		replies = []
@@ -511,6 +547,47 @@ class fake_client:
 			return {"id": rid, "ok": True, "result": result}
 
 	def run(self, cmd, args):
+		self.counts[cmd] = self.counts.get(cmd, 0) + 1
+		if cmd == "tile_to_screen" and self.has_tile_to_screen:
+			pitch_x = 32 * world_ui_width / 640.0
+			tx, ty = args["x"], args["y"]
+			lx = world_ui_width / 2 + (tx - self.player[0]) * pitch_x
+			ly = 240 + (ty - self.player[1]) * 32
+			on_screen = 0 <= lx <= world_ui_width and 0 <= ly <= 440
+			reply = {"tile": [tx, ty], "in_bounds": True, "on_screen": on_screen,
+			         "logical": [int(round(lx)), int(round(ly))],
+			         "window": [int(round(lx * out_w / world_ui_width)), int(round(ly * out_h / 480.0))],
+			         "player_tile": list(self.player)}
+			if on_screen:
+				detail = self.probe_detail(lx, ly)
+				reply.update({"resolves_to": detail.get("world_tile"), "round_trip": detail.get("world_tile") == [tx, ty],
+				              "front": {"kind": "world", "owner": "screen:in_game"}, "on_self": bool(detail.get("on_self_sprite"))})
+			return reply
+		if cmd == "set_audio" and self.has_set_audio:
+			if "master_muted" in args:
+				self.muted = bool(args["master_muted"])
+			for key in self.audio_volumes:
+				if key in args:
+					self.audio_volumes[key] = int(args[key])
+			if args.get("persist"):
+				self.persist()
+			return dict(self.audio_volumes, master_muted=self.muted, persisted=bool(args.get("persist")))
+		if cmd == "walk_to" and self.has_walk_to:
+			if self.walk_refusal:
+				return "walk_to refused: " + self.walk_refusal
+			goal = (args["x"], args["y"])
+			if goal == self.player:
+				self.path = [goal]
+				self.walk_to_active = True
+				self.record("state.player", "walk_started", from_x=goal[0], from_y=goal[1], goal_x=goal[0], goal_y=goal[1],
+				            path_len=0, reachable=True, source="walk_to")
+				self.end_walk(True)
+				return {"goal": list(goal), "from": list(self.player), "map": "default", "status": "arrived",
+				        "path_len": 0, "reachable": True}
+			origin = list(self.player)
+			self.start_walk(goal, "walk_to")
+			return {"goal": list(goal), "from": origin, "map": "default", "status": "walking",
+			        "path_len": max(abs(goal[0] - origin[0]), abs(goal[1] - origin[1])), "reachable": True}
 		if cmd == "ping":
 			return {"pong": True, "build": "0.0.0-selftest"}
 		if cmd == "get_state":
@@ -521,6 +598,8 @@ class fake_client:
 			found = next((w for w in self.widgets()["widgets"] if w["id"] == args["id"]), None)
 			if found is None:
 				return "unknown widget id: " + args["id"]
+			if args["id"] in self.hidden_ids:
+				return "widget is scrolled out of view: " + args["id"]
 			if not found["enabled"]:
 				return "widget is disabled: " + args["id"]
 			self.activate(args["id"])
@@ -810,6 +889,12 @@ def test_mcp_flow_arguments():
 	print("hb_flow argument checks (HB-0236 strictness)")
 	check("a hyphenated name is canonicalized", mcp_flows.check_arguments({"flow": "click-tile", "x": 1, "y": 2}) == "click_tile")
 	check("so is a mixed-case one", mcp_flows.check_arguments({"flow": "Wait-Screen", "screen": "x"}) == "wait_screen")
+	expect_error("walk_to is a tool, not a flow, and the error names it",
+	             lambda: mcp_flows.check_arguments({"flow": "walk-to", "x": 1, "y": 2}), "hb_walk_to")
+	check("step takes walk_fallback", mcp_flows.check_arguments({"flow": "step", "direction": "n", "walk_fallback": True}) == "step")
+	check("an absent walk_fallback is automatic, a given one is forced either way",
+	      mcp_flows._fallback({}) is None and mcp_flows._fallback({"walk_fallback": True}) is True
+	      and mcp_flows._fallback({"walk_fallback": False}) is False)
 	check("client and timeout_s are accepted by every flow",
 	      mcp_flows.check_arguments({"flow": "main_menu", "client": "c1", "timeout_s": 5}) == "main_menu")
 	expect_error("an args wrapper is refused with the fix", lambda: mcp_flows.check_arguments(
@@ -893,7 +978,24 @@ def test_flows():
 		entered = flows.enter_world(sess, name)
 		check("enter_world selects by name, waits for the spawn, confirms the character",
 		      entered["character"] == name and sess.screen() == "in_game_screen", entered)
-		expect_error("mute refuses a logged-in client", lambda: flows.set_master_mute(sess, False), "logged in")
+		game.muted = False
+		before_logins = game.counts.get("widget_click", 0)
+		live_mute = flows.set_master_mute(sess, True, client_json=game.client_json)
+		check("mute on a logged-in client uses set_audio: no logout, no widget clicks, proven by read-back and client.json",
+		      live_mute["via"] == "set_audio" and game.muted and game.screen == "in_game_screen"
+		      and game.counts.get("widget_click", 0) == before_logins and live_mute["audio"]["persisted"] is True
+		      and live_mute["previous_muted"] is False, live_mute)
+		live_unmute = flows.set_master_mute(sess, False)
+		check("and unmute likewise, without persisting when no client.json is named",
+		      not game.muted and live_unmute["via"] == "set_audio" and live_unmute["audio"]["persisted"] is False, live_unmute)
+		game.has_set_audio = False
+		expect_error("a logged-in client without set_audio is told to use leave_session",
+		             lambda: flows.set_master_mute(sess, True), "leave_session")
+		game.has_set_audio = True
+		game.hidden_ids.add("hud.settings")
+		expect_error("a widget the client reports scrolled out of view is refused with a scroll hint",
+		             lambda: sess.click_widget("hud.settings"), "scroll the list")
+		game.hidden_ids.clear()
 
 		view = world.calibrate(sess)
 		check("calibration measures the non-square pitch", abs(view.pitch_x - 42.66) < 3 and abs(view.pitch_y - 32) < 3,
@@ -940,10 +1042,118 @@ def test_flows():
 		ended = world.click_tile(sess, (141, 37))
 		game.emit_walk_end = False
 		game.max_steps = None
-		check("a walk-end event saying arrived:false ends the wait as not arrived",
-		      ended["arrived"] is False and ended["ended"] == "walk_end_event"
-		      and ended["walk_end"]["data"]["arrived"] is False, ended)
+		check("a walk_stopped event ends the wait as not arrived, with its reason",
+		      ended["arrived"] is False and ended["ended"] == "stopped" and ended["reason"] == "blocked"
+		      and ended["judged_by"] == "event" and ended["walk_end"]["data"]["arrived"] is False, ended)
 		world.click_tile(sess, (138, 37))
+		game.emit_walk_end = True
+		arrived_by_event = world.click_tile(sess, (137, 37))
+		game.emit_walk_end = False
+		check("an arrival is judged by the walk_arrived event first",
+		      arrived_by_event["arrived"] is True and arrived_by_event["judged_by"] == "event"
+		      and arrived_by_event["walk_end"]["type"] == "walk_arrived", arrived_by_event)
+		check("without walk events the journal decides", far["judged_by"] == "journal", far)
+		stale = [{"channel": "state.player", "type": "walk_stopped", "seq": 1,
+		          "data": {"tile_x": 1, "tile_y": 1, "goal_x": 9, "goal_y": 9, "arrived": False, "reason": "new_order"}},
+		         {"channel": "state.player", "type": "walk_arrived", "seq": 2,
+		          "data": {"tile_x": 5, "tile_y": 5, "goal_x": 5, "goal_y": 5, "arrived": True}}]
+		summary = world.walk_summary(stale, (5, 5))
+		check("another walk's end (the previous order's new_order stop) is not this walk's",
+		      summary["walk_end"]["type"] == "walk_arrived" and summary["walk_end_arrived"] is True, summary)
+		check("a stop for another goal alone leaves the walk unended",
+		      world.walk_summary(stale[:1], (5, 5))["walk_end"] is None)
+
+		goal = (7, 7)
+		started = {"channel": "state.player", "type": "walk_started", "seq": 1,
+		           "data": {"from_x": 6, "from_y": 7, "goal_x": 7, "goal_y": 7, "path_len": 1, "reachable": True}}
+		moved = {"channel": "state.player", "type": "player_moved", "seq": 2,
+		         "data": {"from_x": 6, "from_y": 7, "to_x": 7, "to_y": 7}}
+		arrived_event = {"channel": "state.player", "type": "walk_arrived", "seq": 3,
+		                 "data": {"tile_x": 7, "tile_y": 7, "goal_x": 7, "goal_y": 7, "arrived": True}}
+		check("a walk_started with no end yet is open", world.walk_summary([started, moved], goal)["open"] is True)
+		check("its end event closes it", world.walk_summary([started, moved, arrived_event], goal)["open"] is False)
+		check("a walk_started for another goal does not open this one",
+		      world.walk_summary([dict(started, data=dict(started["data"], goal_x=9))], goal)["open"] is False)
+
+		class scripted_session:
+			"""drain_journal answers each poll with the next scripted event list (the last one repeats)."""
+			def __init__(self, polls):
+				self.polls = polls
+				self.reads = 0
+
+			def drain_journal(self, **_):
+				batch = self.polls[min(self.reads, len(self.polls) - 1)]
+				self.reads += 1
+				return batch
+
+		real_player_tile = world.player_tile
+		world.player_tile = lambda _sess: goal
+		saved_poll = world.arrive_poll_s
+		world.arrive_poll_s = 0.01
+		try:
+			early = scripted_session([[started, moved], [started, moved], [started, moved, arrived_event]])
+			held = world.wait_walk(early, goal, 0)
+			check("player_moved showing the target does not end a walk whose walk_started has no end yet: the walk "
+			      "event decides", held["judged_by"] == "event" and held["ended"] == "arrived"
+			      and held["walk_end"]["type"] == "walk_arrived" and early.reads >= 3, (held, early.reads))
+			saved_grace = world.arrive_event_grace_s
+			world.arrive_event_grace_s = 0.15
+			never = world.wait_walk(scripted_session([[started, moved]]), goal, 0)
+			world.arrive_event_grace_s = saved_grace
+			check("a walk_started whose end never comes falls back to the journal after the grace",
+			      never["judged_by"] == "journal" and never["arrived"] is True and never["walk_end"] is None, never)
+			old_client = world.wait_walk(scripted_session([[moved]]), goal, 0)
+			check("a client with no walk events is still judged by the journal at once",
+			      old_client["judged_by"] == "journal" and old_client["arrived"] is True, old_client)
+		finally:
+			world.player_tile = real_player_tile
+			world.arrive_poll_s = saved_poll
+
+		print("walk_to, tile_to_screen and step n (client batch 2)")
+		game.has_tile_to_screen = True
+		sess.view_calibration = None
+		before = dict(game.counts)
+		aimed = world.click_tile(sess, (game.player[0] + 1, game.player[1]))
+		spent = game.counts.get("probe_point", 0) - before.get("probe_point", 0)
+		check("aiming from tile_to_screen replaces the ~40 calibration probes", aimed["arrived"] is True
+		      and game.counts.get("tile_to_screen", 0) - before.get("tile_to_screen", 0) == 3 and spent < 15
+		      and sess.view_calibration is None, (spent, game.counts))
+		there = (game.player[0] - 3, game.player[1] + 2)
+		walked = world.walk_to(sess, there)
+		check("walk_to arrives by the client's own walk events", walked["via"] == "walk_to" and walked["arrived"] is True
+		      and walked["judged_by"] == "event" and walked["status"] == "walking" and game.player == there, walked)
+		here_again = world.walk_to(sess, game.player)
+		check("walk_to the tile you stand on is arrived at once", here_again["status"] == "arrived"
+		      and here_again["arrived"] is True and here_again["ended"] == "arrived", here_again)
+		game.walk_refusal = "an open shop or conversation pins the player"
+		expect_error("walk_to refused carries the client's reason", lambda: world.walk_to(sess, (140, 40)), "walk_to refused")
+		game.walk_refusal = None
+
+		game.new_probe_fields = True
+		north = world.step(sess, "n")
+		check("step n (the click-on-self box covers the tile north) walks via walk_to and says why",
+		      north["via"] == "walk_to" and north["arrived"] is True and "click_blocked" in north
+		      and game.player == (there[0], there[1] - 1), north)
+		check("the automatic fallback names its reason", north.get("click_blocked_reason") == "self_box", north)
+		expect_error("step n with walk_fallback off raises the no-clickable-point error",
+		             lambda: world.step(sess, "n", walk_fallback=False), "no clickable point")
+		game.report_fronts = True
+		game.cover_all = True
+		expect_error("a covered step fails with its reason instead of silently walking",
+		             lambda: world.step(sess, "w"), "is covered")
+		forced = world.step(sess, "w", walk_fallback=True)
+		check("walk_fallback:true forces the walk for a covered tile and says why",
+		      forced["via"] == "walk_to" and forced["arrived"] is True and forced["click_blocked_reason"] == "covered", forced)
+		game.cover_all = False
+		game.report_fronts = False
+		game.has_walk_to = False
+		expect_error("on a client without walk_to the click failure is the answer", lambda: world.step(sess, "n"),
+		             "no clickable point")
+		game.has_walk_to = True
+		diagonal = world.step(sess, "ne")
+		check("a diagonal step is still a real click", diagonal.get("via") != "walk_to" and diagonal["arrived"] is True, diagonal)
+		game.new_probe_fields = False
+		game.has_tile_to_screen = False
 
 		game.report_fronts = True
 		game.swallow_clicks = True
@@ -981,8 +1191,12 @@ def test_flows():
 		off_menu = flows.prove_launch_mute(sess, "config", game.client_json)
 		check("a config mute is proven from client.json on a logged-in start screen (HB-0217)",
 		      off_menu["proof"] == "client.json" and game.screen == "in_game_screen", off_menu)
-		expect_error("a bridge mute cannot run on a logged-in start screen, and says why",
-		             lambda: flows.prove_launch_mute(sess, "bridge", game.client_json), "needs the main menu")
+		game.muted = False
+		bridged = flows.prove_launch_mute(sess, "bridge", game.client_json)
+		check("a bridge mute on a logged-in start screen is made with set_audio",
+		      bridged["via"] == "set_audio" and game.muted and game.screen == "in_game_screen", bridged)
+		game.muted = False
+		game.persist()
 
 		switched = flows.switch_character(sess)
 		check("switch_character opens Settings, finds System, lands on character select",
@@ -1004,6 +1218,22 @@ def test_flows():
 		check("time_entry clicked one tile east through window space",
 		      timing["click"]["space"] == "window" and timing["moved"]["to"][0] == timing["moved"]["from"][0] + 1, timing)
 
+		check("without the client's markers the spawn frame stands in", timing["ready_marker"] == "spawn_frame"
+		      and points["world_ready"] is None, timing)
+		flows.switch_character(sess)
+		game.emit_ready_markers = True
+		game.spawn_after_swap = True
+		timing = world.time_entry(sess, name, capture_logs=False)
+		game.spawn_after_swap = False
+		game.emit_ready_markers = False
+		points = timing["points_ms"]
+		check("time_entry uses world_ready / first_frame_presented / screen_active when the client sends them",
+		      timing["ready_marker"] == "world_ready" and points["world_ready"] is not None
+		      and points["first_frame_presented"] is not None and points["screen_active"] is not None
+		      and timing["world_ready_at"]["map"] == "default"
+		      and timing["spans_ms"]["start_to_world_ready"] == points["world_ready"] - points["A_start_click"]
+		      and timing["spans_ms"]["world_ready_to_move_request"] is not None, timing)
+
 		flows.log_out(sess)
 		check("log_out from the world reaches the main menu", sess.screen() == "main_menu_screen")
 		flows.log_in(sess, ident)
@@ -1011,6 +1241,8 @@ def test_flows():
 		check("delete_character removes a character this tooling made", second not in game.characters[ident.account], deleted)
 		expect_error("delete refuses a character this tooling did not make",
 		             lambda: flows.delete_character(sess, ident, "Stranger"), "refused")
+		game.muted = True
+		game.persist()
 		unmute = flows.set_master_mute(sess, False, client_json=game.client_json, leave_session=True)
 		check("unmute with leave_session logs out first, then plays", not game.muted and unmute["clicked"], unmute)
 		sess.close()

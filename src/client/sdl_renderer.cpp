@@ -2365,6 +2365,29 @@ namespace hb::client
 		m_agent_cursor_active = true;
 	}
 
+	void sdl_renderer::logical_to_output(int logical_x, int logical_y, int& output_x, int& output_y) const
+	{
+		// output_to_logical's content rect, inverted; its lround makes the logical pixel's CENTRE the exact point
+		SDL_FRect content{};
+		if (!SDL_GetRenderLogicalPresentationRect(m_renderer, &content) || content.w <= 0.0f || content.h <= 0.0f)
+		{
+			int out_w = 0, out_h = 0;
+			SDL_GetRenderOutputSize(m_renderer, &out_w, &out_h);
+			content = SDL_FRect{0.0f, 0.0f, static_cast<float>(out_w), static_cast<float>(out_h)};
+		}
+		const int wide = m_ui_width > 0 ? m_ui_width : m_logical_width;
+		output_x = static_cast<int>(std::lround(content.x + static_cast<float>(logical_x) * content.w / wide));
+		output_y = static_cast<int>(std::lround(content.y + static_cast<float>(logical_y) * content.h / m_logical_height));
+	}
+
+	void sdl_renderer::map_world_to_ui(int world_x, int world_y, int& ui_x, int& ui_y) const
+	{
+		// map_ui_to_world's width ratio, the other way (vertical is 1:1)
+		const int wide = m_ui_width > 0 ? m_ui_width : m_logical_width;
+		ui_x = static_cast<int>(std::lround(static_cast<double>(world_x) * wide / m_logical_width));
+		ui_y = world_y;
+	}
+
 	bool sdl_renderer::save_screenshot(const std::filesystem::path& output_path)
 	{
 		// the WHOLE output, bars included, so a screenshot pixel is an output pixel on a pillarboxed menu too (the

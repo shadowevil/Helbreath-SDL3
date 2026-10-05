@@ -63,6 +63,12 @@
     <ClCompile Include="frame_timing.cpp">
       <Filter>application\testing</Filter>
     </ClCompile>
+    <ClCompile Include="packet_journal.cpp">
+      <Filter>application\testing</Filter>
+    </ClCompile>
+    <ClCompile Include="process_memory.cpp">
+      <Filter>application\testing</Filter>
+    </ClCompile>
     <ClCompile Include="ambient_director.cpp">
       <Filter>helbreath\world</Filter>
     </ClCompile>
@@ -382,6 +388,12 @@
       <Filter>application\testing</Filter>
     </ClInclude>
     <ClInclude Include="frame_timing.h">
+      <Filter>application\testing</Filter>
+    </ClInclude>
+    <ClInclude Include="packet_journal.h">
+      <Filter>application\testing</Filter>
+    </ClInclude>
+    <ClInclude Include="process_memory.h">
       <Filter>application\testing</Filter>
     </ClInclude>
     <ClInclude Include="agent_widget.h">

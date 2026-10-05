@@ -293,6 +293,9 @@ namespace hb::client
 			if (has_drawable_area)
 			{
 				m_renderer.present();
+#ifdef DEF_CLAUDE_TESTING
+				m_game.agent_frame_presented();
+#endif
 			}
 #ifdef DEF_CLAUDE_TESTING
 			lap.split(frame_section::present);

@@ -248,6 +248,11 @@ namespace hb::client
 		return rect{x, y, slider_thumb_w, slider_thumb_h};
 	}
 
+	std::string slider::readout_text() const
+	{
+		return std::to_string(static_cast<int>(m_value * percent_scale + 0.5f)) + "%";
+	}
+
 	void slider::render(renderer& target, sprite& kit, font& label_font) const
 	{
 		constexpr int slider_rail_h = 8; // rail thickness (matches the scrollbar rail)
@@ -259,7 +264,7 @@ namespace hb::client
 		// the draggable knob (lit while hovered or dragged)
 		draw_nine_slice(target, kit, m_hot ? thumb_active_frames : thumb_normal_frames, thumb_rect());
 		// the value readout (e.g. "75%"), right-aligned in the reserved area
-		const std::string text = std::to_string(static_cast<int>(m_value * percent_scale + 0.5f)) + "%";
+		const std::string text = readout_text();
 		const int text_x = m_box.x + m_box.width - label_font.measure_text(text);
 		const int text_y = m_box.y + (m_box.height - label_font.get_line_height()) / 2;
 		label_font.draw_text(target, text, text_x, text_y, ui_colors::panel_body);

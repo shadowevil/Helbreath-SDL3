@@ -108,6 +108,18 @@ namespace hb::client
 		// False when running silent (no device / init failure); play calls no-op.
 		[[nodiscard]] bool device_ready() const;
 
+#ifdef DEF_CLAUDE_TESTING
+		// The decoded one-shot cache: bytes resident, clips held (a failed decode is negative-cached and not
+		// counted), and its budget - the bound HB-0164 set (agent_bridge get_state `memory`).
+		struct clip_cache_usage
+		{
+			std::size_t bytes = 0;
+			std::size_t entries = 0;
+			std::size_t budget_bytes = 0;
+		};
+		[[nodiscard]] clip_cache_usage clip_cache_stats() const;
+#endif
+
 	private:
 		// The global voice budget: when full, the quietest one-shot is stolen (oldest breaks a tie); loops
 		// are never stolen.
